@@ -1,0 +1,2145 @@
+[
+ {
+  "suite": "iso",
+  "row": "meta",
+  "load1": 9.2,
+  "electron": "44.4.5",
+  "chrome": "152.0.7977.130",
+  "features": null
+ },
+ {
+  "suite": "iso",
+  "row": "iso.iframe",
+  "load1": 9.2,
+  "host": "file",
+  "hostPid": 6250,
+  "hostOrigin": "file://",
+  "frames": {
+   "a1": {
+    "sandbox": "opaque",
+    "pid": 6255,
+    "rph": 5,
+    "origin": "null",
+    "url": "ext-app://a/index.html",
+    "type": "Tab"
+   },
+   "a2": {
+    "sandbox": "opaque",
+    "pid": 6255,
+    "rph": 5,
+    "origin": "null",
+    "url": "ext-app://a/index.html",
+    "type": "Tab"
+   },
+   "b1": {
+    "sandbox": "opaque",
+    "pid": 6264,
+    "rph": 6,
+    "origin": "null",
+    "url": "ext-app://b/index.html",
+    "type": "Tab"
+   },
+   "c1": {
+    "sandbox": "origin",
+    "pid": 6284,
+    "rph": 7,
+    "origin": "ext-app://c",
+    "url": "ext-app://c/index.html",
+    "type": "Tab"
+   },
+   "c2": {
+    "sandbox": "origin",
+    "pid": 6284,
+    "rph": 7,
+    "origin": "ext-app://c",
+    "url": "ext-app://c/index.html",
+    "type": "Tab"
+   },
+   "d1": {
+    "sandbox": "origin",
+    "pid": 6296,
+    "rph": 8,
+    "origin": "ext-app://d",
+    "url": "ext-app://d/index.html",
+    "type": "Tab"
+   },
+   "e1": {
+    "sandbox": "none",
+    "pid": 6332,
+    "rph": 9,
+    "origin": "ext-app://e",
+    "url": "ext-app://e/index.html",
+    "type": "Tab"
+   },
+   "e2": {
+    "sandbox": "none",
+    "pid": 6332,
+    "rph": 9,
+    "origin": "ext-app://e",
+    "url": "ext-app://e/index.html",
+    "type": "Tab"
+   },
+   "a3": {
+    "sandbox": "origin",
+    "pid": 6387,
+    "rph": 10,
+    "origin": "ext-app://a",
+    "url": "ext-app://a/index.html",
+    "type": "Tab"
+   }
+  },
+  "rendererCount": 7
+ },
+ {
+  "suite": "iso",
+  "row": "iso.iframe",
+  "load1": 9.2,
+  "host": "maws-host",
+  "hostPid": 6397,
+  "hostOrigin": "maws-host://host",
+  "frames": {
+   "a1": {
+    "sandbox": "opaque",
+    "pid": 6413,
+    "rph": 12,
+    "origin": "null",
+    "url": "ext-app://a/index.html",
+    "type": "Tab"
+   },
+   "a2": {
+    "sandbox": "opaque",
+    "pid": 6413,
+    "rph": 12,
+    "origin": "null",
+    "url": "ext-app://a/index.html",
+    "type": "Tab"
+   },
+   "b1": {
+    "sandbox": "opaque",
+    "pid": 6421,
+    "rph": 13,
+    "origin": "null",
+    "url": "ext-app://b/index.html",
+    "type": "Tab"
+   },
+   "c1": {
+    "sandbox": "origin",
+    "pid": 6451,
+    "rph": 14,
+    "origin": "ext-app://c",
+    "url": "ext-app://c/index.html",
+    "type": "Tab"
+   },
+   "c2": {
+    "sandbox": "origin",
+    "pid": 6451,
+    "rph": 14,
+    "origin": "ext-app://c",
+    "url": "ext-app://c/index.html",
+    "type": "Tab"
+   },
+   "d1": {
+    "sandbox": "origin",
+    "pid": 6487,
+    "rph": 15,
+    "origin": "ext-app://d",
+    "url": "ext-app://d/index.html",
+    "type": "Tab"
+   },
+   "e1": {
+    "sandbox": "none",
+    "pid": 6511,
+    "rph": 16,
+    "origin": "ext-app://e",
+    "url": "ext-app://e/index.html",
+    "type": "Tab"
+   },
+   "e2": {
+    "sandbox": "none",
+    "pid": 6511,
+    "rph": 16,
+    "origin": "ext-app://e",
+    "url": "ext-app://e/index.html",
+    "type": "Tab"
+   },
+   "a3": {
+    "sandbox": "origin",
+    "pid": 6555,
+    "rph": 17,
+    "origin": "ext-app://a",
+    "url": "ext-app://a/index.html",
+    "type": "Tab"
+   }
+  },
+  "rendererCount": 7
+ },
+ {
+  "suite": "iso",
+  "row": "iso.iframe.twoWindows",
+  "load1": 9.2,
+  "originApp": [
+   6591,
+   6591
+  ],
+  "opaqueApp": [
+   6592,
+   6592
+  ],
+  "hosts": [
+   6571,
+   6587
+  ]
+ },
+ {
+  "suite": "iso",
+  "row": "iso.wcv",
+  "load1": 9.2,
+  "host": 6593,
+  "appA": 6618,
+  "appAsecondView": 6619,
+  "appB": 6623,
+  "appAotherPartition": 6624
+ },
+ {
+  "suite": "caps",
+  "shape": "iframe",
+  "row": "meta",
+  "load1": 9.2,
+  "electron": "44.4.5",
+  "chrome": "152.0.7977.130",
+  "features": null
+ },
+ {
+  "suite": "caps",
+  "shape": "iframe",
+  "row": "caps.iframe.opaque",
+  "load1": 9.3,
+  "hostCrossOriginIsolated": false,
+  "caps": {
+   "crossOriginIsolated": false,
+   "fullscreenEnabled": true,
+   "idb": "throw: SecurityError: Failed to execute 'open' on 'IDBFactory': access to the Indexed Database API is denied in this context.",
+   "localStorage": "throw: SecurityError",
+   "offscreenWorkerBlob": {
+    "sab": false,
+    "webgl2": true
+   },
+   "offscreenWorkerUrl": "worker throw: SecurityError: Failed to construct 'Worker': Script at 'ext-app://a/worker.js' cannot be accessed from origin 'null'.",
+   "opfs": "throw: SecurityError: Storage directory access is denied because the context is sandboxed and lacks the 'allow-same-origin' flag.",
+   "origin": "null",
+   "quotaGB": "throw: TypeError",
+   "sabDefined": false,
+   "secure": true,
+   "wasm": true,
+   "wasmSharedMemory": true,
+   "webgl2": true,
+   "webgpu": {
+    "adapter": "apple metal-3",
+    "canvasContext": true,
+    "drew": true
+   }
+  },
+  "fullscreenDenied": "timeout 5000 ms",
+  "fullscreenGranted": "entered",
+  "fsState": {
+   "windowFullScreen": false,
+   "windowVisible": false,
+   "windowBounds": {
+    "x": 8,
+    "y": 324,
+    "width": 960,
+    "height": 600
+   },
+   "inPage": true
+  },
+  "fsExit": "exited",
+  "pointerLock": "rejected: WrongDocumentError: The root document of this element is not valid for pointer lock.",
+  "clipboardRead": "rejected: NotAllowedError: Failed to execute 'readText' on 'Clipboard': Document is not focused.",
+  "drop": {
+   "syntheticDropFiles": 1
+  },
+  "events": [
+   "enter-html-full-screen",
+   "leave-html-full-screen"
+  ],
+  "permissions": [
+   {
+    "kind": "check",
+    "permission": "automatic-fullscreen",
+    "origin": "file:///"
+   },
+   {
+    "kind": "request",
+    "permission": "fullscreen",
+    "origin": "ext-app://a/index.html?kind=probe",
+    "frame": "sub",
+    "granted": true
+   },
+   {
+    "kind": "request",
+    "permission": "fullscreen",
+    "origin": "ext-app://a/index.html?kind=probe",
+    "frame": "sub",
+    "granted": false
+   }
+  ]
+ },
+ {
+  "suite": "caps",
+  "shape": "iframe",
+  "row": "caps.iframe.origin",
+  "load1": 9,
+  "hostCrossOriginIsolated": false,
+  "caps": {
+   "crossOriginIsolated": false,
+   "fullscreenEnabled": true,
+   "idb": {
+    "ok": true,
+    "prior": null
+   },
+   "localStorage": true,
+   "offscreenWorkerBlob": {
+    "sab": false,
+    "webgl2": true
+   },
+   "offscreenWorkerUrl": {
+    "sab": false,
+    "webgl2": true
+   },
+   "opfs": {
+    "ok": true,
+    "prior": null
+   },
+   "origin": "ext-app://a",
+   "quotaGB": 115.3,
+   "sabDefined": false,
+   "secure": true,
+   "wasm": true,
+   "wasmSharedMemory": true,
+   "webgl2": true,
+   "webgpu": {
+    "adapter": "apple metal-3",
+    "canvasContext": true,
+    "drew": true
+   }
+  },
+  "fullscreenDenied": "timeout 5000 ms",
+  "fullscreenGranted": "entered",
+  "fsState": {
+   "windowFullScreen": false,
+   "windowVisible": false,
+   "windowBounds": {
+    "x": 8,
+    "y": 324,
+    "width": 960,
+    "height": 600
+   },
+   "inPage": true
+  },
+  "fsExit": "exited",
+  "pointerLock": "rejected: WrongDocumentError: The root document of this element is not valid for pointer lock.",
+  "clipboardRead": "rejected: NotAllowedError: Failed to execute 'readText' on 'Clipboard': Document is not focused.",
+  "drop": {
+   "syntheticDropFiles": 1
+  },
+  "events": [
+   "enter-html-full-screen",
+   "leave-html-full-screen"
+  ],
+  "permissions": [
+   {
+    "kind": "check",
+    "permission": "automatic-fullscreen",
+    "origin": "file:///"
+   },
+   {
+    "kind": "request",
+    "permission": "fullscreen",
+    "origin": "ext-app://a/index.html?kind=probe",
+    "frame": "sub",
+    "granted": true
+   },
+   {
+    "kind": "request",
+    "permission": "fullscreen",
+    "origin": "ext-app://a/index.html?kind=probe",
+    "frame": "sub",
+    "granted": false
+   }
+  ]
+ },
+ {
+  "suite": "caps",
+  "shape": "iframe",
+  "row": "caps.iframe.opaque+coi app only",
+  "load1": 9,
+  "hostCrossOriginIsolated": false,
+  "caps": {
+   "crossOriginIsolated": false,
+   "fullscreenEnabled": true,
+   "idb": "throw: SecurityError: Failed to execute 'open' on 'IDBFactory': access to the Indexed Database API is denied in this context.",
+   "localStorage": "throw: SecurityError",
+   "offscreenWorkerBlob": {
+    "sab": false,
+    "webgl2": true
+   },
+   "offscreenWorkerUrl": "worker throw: SecurityError: Failed to construct 'Worker': Script at 'ext-app://a/worker.js?coi=1' cannot be accessed from origin 'null'.",
+   "opfs": "throw: SecurityError: Storage directory access is denied because the context is sandboxed and lacks the 'allow-same-origin' flag.",
+   "origin": "null",
+   "quotaGB": "throw: TypeError",
+   "sabDefined": false,
+   "secure": true,
+   "wasm": true,
+   "wasmSharedMemory": true,
+   "webgl2": true,
+   "webgpu": {
+    "adapter": "apple metal-3",
+    "canvasContext": true,
+    "drew": true
+   }
+  }
+ },
+ {
+  "suite": "caps",
+  "shape": "iframe",
+  "row": "caps.iframe.origin+coi app only",
+  "load1": 9,
+  "hostCrossOriginIsolated": false,
+  "caps": {
+   "crossOriginIsolated": false,
+   "fullscreenEnabled": true,
+   "idb": {
+    "ok": true,
+    "prior": "a"
+   },
+   "localStorage": true,
+   "offscreenWorkerBlob": {
+    "sab": false,
+    "webgl2": true
+   },
+   "offscreenWorkerUrl": {
+    "sab": false,
+    "webgl2": true
+   },
+   "opfs": {
+    "ok": true,
+    "prior": "a"
+   },
+   "origin": "ext-app://a",
+   "quotaGB": 115.3,
+   "sabDefined": false,
+   "secure": true,
+   "wasm": true,
+   "wasmSharedMemory": true,
+   "webgl2": true,
+   "webgpu": {
+    "adapter": "apple metal-3",
+    "canvasContext": true,
+    "drew": true
+   }
+  }
+ },
+ {
+  "suite": "caps",
+  "shape": "iframe",
+  "row": "caps.iframe.opaque+coi host+app",
+  "load1": 9,
+  "hostCrossOriginIsolated": true,
+  "caps": {
+   "crossOriginIsolated": true,
+   "fullscreenEnabled": true,
+   "idb": "throw: SecurityError: Failed to execute 'open' on 'IDBFactory': access to the Indexed Database API is denied in this context.",
+   "localStorage": "throw: SecurityError",
+   "offscreenWorkerBlob": {
+    "sab": true,
+    "sabValue": 42,
+    "webgl2": true
+   },
+   "offscreenWorkerUrl": "worker throw: SecurityError: Failed to construct 'Worker': Script at 'ext-app://a/worker.js?coi=1' cannot be accessed from origin 'null'.",
+   "opfs": "throw: SecurityError: Storage directory access is denied because the context is sandboxed and lacks the 'allow-same-origin' flag.",
+   "origin": "null",
+   "quotaGB": "throw: TypeError",
+   "sabDefined": true,
+   "sabPostMessage": true,
+   "secure": true,
+   "wasm": true,
+   "wasmSharedMemory": true,
+   "webgl2": true,
+   "webgpu": {
+    "adapter": "apple metal-3",
+    "canvasContext": true,
+    "drew": true
+   }
+  }
+ },
+ {
+  "suite": "caps",
+  "shape": "iframe",
+  "row": "caps.iframe.origin+coi host+app",
+  "load1": 9,
+  "hostCrossOriginIsolated": true,
+  "caps": {
+   "crossOriginIsolated": true,
+   "fullscreenEnabled": true,
+   "idb": {
+    "ok": true,
+    "prior": null
+   },
+   "localStorage": true,
+   "offscreenWorkerBlob": {
+    "sab": true,
+    "sabValue": 42,
+    "webgl2": true
+   },
+   "offscreenWorkerUrl": {
+    "sab": true,
+    "sabValue": 42,
+    "webgl2": true
+   },
+   "opfs": {
+    "ok": true,
+    "prior": null
+   },
+   "origin": "ext-app://a",
+   "quotaGB": 115.3,
+   "sabDefined": true,
+   "sabPostMessage": true,
+   "secure": true,
+   "wasm": true,
+   "wasmSharedMemory": true,
+   "webgl2": true,
+   "webgpu": {
+    "adapter": "apple metal-3",
+    "canvasContext": true,
+    "drew": true
+   }
+  }
+ },
+ {
+  "suite": "caps",
+  "shape": "iframe",
+  "row": "caps.iframe.storage.origin",
+  "load1": 9,
+  "seq": [
+   {
+    "app": "a",
+    "idb": {
+     "ok": true,
+     "prior": "a"
+    },
+    "opfs": {
+     "ok": true,
+     "prior": "a"
+    },
+    "localStorage": true
+   },
+   {
+    "app": "b",
+    "idb": {
+     "ok": true,
+     "prior": null
+    },
+    "opfs": {
+     "ok": true,
+     "prior": null
+    },
+    "localStorage": true
+   },
+   {
+    "app": "a",
+    "idb": {
+     "ok": true,
+     "prior": "a"
+    },
+    "opfs": {
+     "ok": true,
+     "prior": "a"
+    },
+    "localStorage": true
+   }
+  ]
+ },
+ {
+  "suite": "caps",
+  "shape": "iframe",
+  "row": "caps.iframe.storage.opaque",
+  "load1": 9,
+  "seq": [
+   {
+    "app": "a",
+    "idb": "throw: SecurityError: Failed to execute 'open' on 'IDBFactory': access to the Indexed Database API is denied in this context.",
+    "opfs": "throw: SecurityError: Storage directory access is denied because the context is sandboxed and lacks the 'allow-same-origin' flag.",
+    "localStorage": "throw: SecurityError"
+   },
+   {
+    "app": "b",
+    "idb": "throw: SecurityError: Failed to execute 'open' on 'IDBFactory': access to the Indexed Database API is denied in this context.",
+    "opfs": "throw: SecurityError: Storage directory access is denied because the context is sandboxed and lacks the 'allow-same-origin' flag.",
+    "localStorage": "throw: SecurityError"
+   },
+   {
+    "app": "a",
+    "idb": "throw: SecurityError: Failed to execute 'open' on 'IDBFactory': access to the Indexed Database API is denied in this context.",
+    "opfs": "throw: SecurityError: Storage directory access is denied because the context is sandboxed and lacks the 'allow-same-origin' flag.",
+    "localStorage": "throw: SecurityError"
+   }
+  ]
+ },
+ {
+  "suite": "caps",
+  "shape": "iframe",
+  "row": "caps.iframe.focused.origin",
+  "load1": 9,
+  "focus": false,
+  "clipboardRead": "rejected: NotAllowedError: Failed to execute 'readText' on 'Clipboard': Document is not focused.",
+  "pointerLock": "rejected: SecurityError: The root document of this element is not valid for pointer lock.",
+  "clipboardWrite": "not tried (the owner clipboard holds more than plain text)",
+  "permissions": [
+   {
+    "kind": "request",
+    "permission": "pointerLock",
+    "origin": "ext-app://a/index.html?kind=probe",
+    "frame": "sub",
+    "granted": false
+   }
+  ]
+ },
+ {
+  "suite": "caps",
+  "shape": "iframe",
+  "row": "caps.iframe.focused.opaque",
+  "load1": 9,
+  "focus": false,
+  "clipboardRead": "rejected: NotAllowedError: Failed to execute 'readText' on 'Clipboard': Document is not focused.",
+  "pointerLock": "rejected: SecurityError: The root document of this element is not valid for pointer lock.",
+  "clipboardWrite": "not tried (the owner clipboard holds more than plain text)",
+  "permissions": [
+   {
+    "kind": "request",
+    "permission": "pointerLock",
+    "origin": "ext-app://a/index.html?kind=probe",
+    "frame": "sub",
+    "granted": false
+   }
+  ]
+ },
+ {
+  "suite": "caps",
+  "shape": "iframe",
+  "row": "caps.iframe.video.opaque",
+  "load1": 10.8,
+  "video": {
+   "advancedS": 1.51,
+   "decoded": 611,
+   "dropped": 0,
+   "duration": 60,
+   "error": null,
+   "metadataMs": 0,
+   "play": true,
+   "seek0.3": {
+    "at": 18.03,
+    "frame": 18.03,
+    "ms": 958,
+    "seeked": true
+   },
+   "seek0.75": {
+    "at": 45.03,
+    "frame": 45.03,
+    "ms": 642,
+    "seeked": true
+   },
+   "seek0.92": {
+    "at": 55.23,
+    "frame": 55.23,
+    "ms": 476,
+    "seeked": true
+   }
+  },
+  "ranges": {
+   "requests": 6,
+   "statuses": [
+    206
+   ],
+   "firstFew": [
+    "bytes=0- -> 206",
+    "bytes=3114860544- -> 206",
+    "bytes=262144- -> 206",
+    "bytes=2595717120- -> 206",
+    "bytes=519143424- -> 206",
+    "bytes=2076573696- -> 206"
+   ],
+   "maxStartGB": 2.9
+  }
+ },
+ {
+  "suite": "caps",
+  "shape": "iframe",
+  "row": "caps.iframe.video.origin",
+  "load1": 10.9,
+  "video": {
+   "advancedS": 1.51,
+   "decoded": 611,
+   "dropped": 0,
+   "duration": 60,
+   "error": null,
+   "metadataMs": 0,
+   "play": true,
+   "seek0.3": {
+    "at": 18.04,
+    "frame": 18.03,
+    "ms": 700,
+    "seeked": true
+   },
+   "seek0.75": {
+    "at": 45.04,
+    "frame": 45.03,
+    "ms": 432,
+    "seeked": true
+   },
+   "seek0.92": {
+    "at": 55.23,
+    "frame": 55.23,
+    "ms": 735,
+    "seeked": true
+   }
+  },
+  "ranges": {
+   "requests": 6,
+   "statuses": [
+    206
+   ],
+   "firstFew": [
+    "bytes=0- -> 206",
+    "bytes=3114860544- -> 206",
+    "bytes=524288- -> 206",
+    "bytes=2595717120- -> 206",
+    "bytes=519143424- -> 206",
+    "bytes=2076573696- -> 206"
+   ],
+   "maxStartGB": 2.9
+  }
+ },
+ {
+  "suite": "caps",
+  "shape": "wcv",
+  "row": "meta",
+  "load1": 10.9,
+  "electron": "44.4.5",
+  "chrome": "152.0.7977.130",
+  "features": null
+ },
+ {
+  "suite": "caps",
+  "shape": "wcv",
+  "row": "caps.wcv.plain",
+  "load1": 10.5,
+  "caps": {
+   "origin": "ext-app://a",
+   "secure": true,
+   "crossOriginIsolated": false,
+   "sabDefined": false,
+   "webgl2": true,
+   "webgpu": {
+    "drew": true,
+    "canvasContext": true,
+    "adapter": "apple metal-3"
+   },
+   "offscreenWorkerBlob": {
+    "sab": false,
+    "webgl2": true
+   },
+   "offscreenWorkerUrl": {
+    "sab": false,
+    "webgl2": true
+   },
+   "wasm": true,
+   "wasmSharedMemory": true,
+   "idb": {
+    "ok": true,
+    "prior": null
+   },
+   "opfs": {
+    "ok": true,
+    "prior": null
+   },
+   "localStorage": true,
+   "quotaGB": 115.3,
+   "fullscreenEnabled": true
+  },
+  "fullscreenDenied": "timeout 5000 ms",
+  "fullscreenGranted": "entered",
+  "fsState": {
+   "windowFullScreen": false,
+   "windowVisible": false,
+   "windowBounds": {
+    "x": 8,
+    "y": 324,
+    "width": 960,
+    "height": 600
+   },
+   "inPage": true
+  },
+  "fsExit": "exited",
+  "pointerLock": "rejected: WrongDocumentError: The root document of this element is not valid for pointer lock.",
+  "clipboardRead": "rejected: NotAllowedError: Failed to execute 'readText' on 'Clipboard': Document is not focused.",
+  "drop": {
+   "syntheticDropFiles": 1
+  },
+  "events": [
+   "enter-html-full-screen",
+   "leave-html-full-screen"
+  ],
+  "permissions": [
+   {
+    "kind": "check",
+    "permission": "automatic-fullscreen",
+    "origin": "ext-app://a/"
+   },
+   {
+    "kind": "request",
+    "permission": "fullscreen",
+    "origin": "ext-app://a/index.html?kind=probe",
+    "frame": "main",
+    "granted": true
+   },
+   {
+    "kind": "request",
+    "permission": "fullscreen",
+    "origin": "ext-app://a/index.html?kind=probe",
+    "frame": "main",
+    "granted": false
+   }
+  ]
+ },
+ {
+  "suite": "caps",
+  "shape": "wcv",
+  "row": "caps.wcv.coi",
+  "load1": 10.5,
+  "caps": {
+   "origin": "ext-app://a",
+   "secure": true,
+   "crossOriginIsolated": true,
+   "sabDefined": true,
+   "webgl2": true,
+   "webgpu": {
+    "drew": true,
+    "canvasContext": true,
+    "adapter": "apple metal-3"
+   },
+   "offscreenWorkerBlob": {
+    "sab": true,
+    "webgl2": true,
+    "sabValue": 42
+   },
+   "offscreenWorkerUrl": {
+    "sab": true,
+    "webgl2": true,
+    "sabValue": 42
+   },
+   "wasm": true,
+   "wasmSharedMemory": true,
+   "sabPostMessage": true,
+   "idb": {
+    "ok": true,
+    "prior": null
+   },
+   "opfs": {
+    "ok": true,
+    "prior": null
+   },
+   "localStorage": true,
+   "quotaGB": 115.3,
+   "fullscreenEnabled": true
+  }
+ },
+ {
+  "suite": "caps",
+  "shape": "wcv",
+  "row": "caps.wcv.storage",
+  "load1": 10.5,
+  "seq": [
+   {
+    "app": "a",
+    "idb": {
+     "ok": true,
+     "prior": null
+    },
+    "opfs": {
+     "ok": true,
+     "prior": null
+    }
+   },
+   {
+    "app": "b",
+    "idb": {
+     "ok": true,
+     "prior": null
+    },
+    "opfs": {
+     "ok": true,
+     "prior": null
+    }
+   },
+   {
+    "app": "a",
+    "idb": {
+     "ok": true,
+     "prior": "a"
+    },
+    "opfs": {
+     "ok": true,
+     "prior": "a"
+    }
+   }
+  ]
+ },
+ {
+  "suite": "caps",
+  "shape": "wcv",
+  "row": "caps.wcv.focused",
+  "load1": 10.5,
+  "focus": true,
+  "clipboardRead": "rejected: NotAllowedError: Failed to execute 'readText' on 'Clipboard': Read permission denied.",
+  "pointerLock": "rejected: WrongDocumentError: The root document of this element is not valid for pointer lock.",
+  "clipboardWrite": "not tried (the owner clipboard holds more than plain text)",
+  "permissions": [
+   {
+    "kind": "request",
+    "permission": "clipboard-read",
+    "origin": "ext-app://a/index.html?kind=probe",
+    "frame": "main",
+    "granted": false
+   }
+  ]
+ },
+ {
+  "suite": "caps",
+  "shape": "wcv",
+  "row": "caps.wcv.video",
+  "load1": 10.3,
+  "video": {
+   "duration": 60,
+   "metadataMs": 0,
+   "play": true,
+   "advancedS": 1.5,
+   "seek0.92": {
+    "seeked": true,
+    "ms": 441,
+    "at": 55.23,
+    "frame": 55.23
+   },
+   "seek0.3": {
+    "seeked": true,
+    "ms": 617,
+    "at": 18.03,
+    "frame": 18.03
+   },
+   "seek0.75": {
+    "seeked": true,
+    "ms": 408,
+    "at": 45.03,
+    "frame": 45.03
+   },
+   "error": null,
+   "dropped": 0,
+   "decoded": 611
+  },
+  "ranges": {
+   "requests": 6,
+   "statuses": [
+    206
+   ],
+   "firstFew": [
+    "bytes=0- -> 206",
+    "bytes=3114860544- -> 206",
+    "bytes=393216- -> 206",
+    "bytes=2595717120- -> 206",
+    "bytes=519143424- -> 206",
+    "bytes=2076573696- -> 206"
+   ],
+   "maxStartGB": 2.9
+  }
+ },
+ {
+  "suite": "blast",
+  "shape": "iframe",
+  "row": "meta",
+  "load1": 10.3,
+  "electron": "44.4.5",
+  "chrome": "152.0.7977.130",
+  "features": null
+ },
+ {
+  "suite": "blast",
+  "shape": "iframe",
+  "row": "blast.iframe.baseline",
+  "load1": 9.9,
+  "raf": {
+   "n": 480,
+   "p50": 8.3,
+   "p95": 9.2,
+   "max": 9.4,
+   "mean": 8.33
+  },
+  "fps": 120.3,
+  "lag": {
+   "n": 400,
+   "p50": 0,
+   "p95": 0.8,
+   "max": 1.3,
+   "mean": 0.23
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 40,
+   "p50": 0.28,
+   "p95": 0.61,
+   "max": 0.79,
+   "mean": 0.3
+  }
+ },
+ {
+  "suite": "blast",
+  "shape": "iframe",
+  "row": "blast.iframe.canvas.blur+readback",
+  "load1": 9.7,
+  "raf": {
+   "n": 12,
+   "p50": 8.7,
+   "p95": 1045.9,
+   "max": 1045.9,
+   "mean": 339.23
+  },
+  "fps": 3.3,
+  "lag": {
+   "n": 412,
+   "p50": 0,
+   "p95": 1.1,
+   "max": 1.3,
+   "mean": 0.2
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 41,
+   "p50": 0.29,
+   "p95": 0.38,
+   "max": 3.38,
+   "mean": 0.37
+  },
+  "app": {
+   "fps": 2,
+   "raf": {
+    "max": 1058.4,
+    "mean": 675.27,
+    "n": 3,
+    "p50": 975,
+    "p95": 1058.4
+   }
+  },
+  "gpu": {
+   "pid": 11229,
+   "type": "GPU",
+   "name": "GPU",
+   "workingSetMB": 724.6,
+   "footprintMB": 2869.9,
+   "cpu": 0
+  }
+ },
+ {
+  "suite": "blast",
+  "shape": "iframe",
+  "row": "blast.iframe.canvas.blur",
+  "load1": 9.6,
+  "raf": {
+   "n": 3,
+   "p50": 1000.1,
+   "p95": 1049.9,
+   "max": 1049.9,
+   "mean": 1002.5
+  },
+  "fps": 1,
+  "lag": {
+   "n": 425,
+   "p50": 0,
+   "p95": 1.1,
+   "max": 1.6,
+   "mean": 0.25
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 43,
+   "p50": 0.32,
+   "p95": 0.71,
+   "max": 1.07,
+   "mean": 0.38
+  },
+  "app": {
+   "fps": 2,
+   "raf": {
+    "max": 1033.4,
+    "mean": 982.27,
+    "n": 3,
+    "p50": 983.3,
+    "p95": 1033.4
+   }
+  },
+  "gpu": {
+   "pid": 11229,
+   "type": "GPU",
+   "name": "GPU",
+   "workingSetMB": 819.1,
+   "footprintMB": 3000.5,
+   "cpu": 5
+  }
+ },
+ {
+  "suite": "blast",
+  "shape": "iframe",
+  "row": "blast.iframe.canvas.plain",
+  "load1": 8.4,
+  "raf": {
+   "n": 480,
+   "p50": 8.3,
+   "p95": 9.1,
+   "max": 9.4,
+   "mean": 8.33
+  },
+  "fps": 120.3,
+  "lag": {
+   "n": 400,
+   "p50": 0,
+   "p95": 0.8,
+   "max": 1.3,
+   "mean": 0.23
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 40,
+   "p50": 0.28,
+   "p95": 0.37,
+   "max": 0.4,
+   "mean": 0.28
+  },
+  "app": {
+   "fps": 121,
+   "raf": {
+    "max": 9.3,
+    "mean": 8.33,
+    "n": 241,
+    "p50": 8.3,
+    "p95": 9.1
+   }
+  },
+  "gpu": {
+   "pid": 11229,
+   "type": "GPU",
+   "name": "GPU",
+   "workingSetMB": 682.7,
+   "footprintMB": 329.2,
+   "cpu": 4
+  }
+ },
+ {
+  "suite": "blast",
+  "shape": "iframe",
+  "row": "blast.iframe.three",
+  "load1": 8.3,
+  "raf": {
+   "n": 481,
+   "p50": 8.3,
+   "p95": 9.2,
+   "max": 9.4,
+   "mean": 8.33
+  },
+  "fps": 120.5,
+  "lag": {
+   "n": 400,
+   "p50": 0.3,
+   "p95": 1,
+   "max": 1.3,
+   "mean": 0.35
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 40,
+   "p50": 0.27,
+   "p95": 0.4,
+   "max": 0.45,
+   "mean": 0.28
+  },
+  "app": {
+   "fps": 121,
+   "raf": {
+    "max": 9.4,
+    "mean": 8.33,
+    "n": 241,
+    "p50": 8.3,
+    "p95": 9.1
+   }
+  }
+ },
+ {
+  "suite": "blast",
+  "shape": "iframe",
+  "row": "blast.iframe.alloc2GB",
+  "load1": 8,
+  "raf": {
+   "n": 481,
+   "p50": 8.3,
+   "p95": 9.2,
+   "max": 9.4,
+   "mean": 8.33
+  },
+  "fps": 120.5,
+  "lag": {
+   "n": 400,
+   "p50": 0.2,
+   "p95": 0.9,
+   "max": 2.8,
+   "mean": 0.32
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 40,
+   "p50": 0.27,
+   "p95": 0.36,
+   "max": 0.39,
+   "mean": 0.27
+  },
+  "alloc": {
+   "mb": 2048,
+   "ok": true
+  },
+  "appProcess": {
+   "pid": 16459,
+   "type": "Tab",
+   "workingSetMB": 2138.9,
+   "footprintMB": 2069.4,
+   "cpu": 0
+  },
+  "gone": []
+ },
+ {
+  "suite": "blast",
+  "shape": "iframe",
+  "row": "blast.iframe.busy",
+  "load1": 8,
+  "raf": {
+   "n": 480,
+   "p50": 8.3,
+   "p95": 9.2,
+   "max": 9.4,
+   "mean": 8.33
+  },
+  "fps": 120.3,
+  "lag": {
+   "n": 400,
+   "p50": 0,
+   "p95": 0.8,
+   "max": 1.3,
+   "mean": 0.22
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 40,
+   "p50": 0.27,
+   "p95": 0.34,
+   "max": 0.38,
+   "mean": 0.27
+  },
+  "appAnsweredWhileBusy": "timeout 2000 ms",
+  "pidBefore": 17388,
+  "recovered": {
+   "hostAlive": 2,
+   "deadFrame": {
+    "stillListed": false
+   },
+   "newPid": 18361,
+   "reloadMs": 928,
+   "appWorks": true
+  },
+  "gone": [],
+  "after": {
+   "raf": {
+    "n": 240,
+    "p50": 8.3,
+    "p95": 9.2,
+    "max": 9.4,
+    "mean": 8.33
+   },
+   "fps": 120.5,
+   "lag": {
+    "n": 200,
+    "p50": 0.2,
+    "p95": 0.8,
+    "max": 1.6,
+    "mean": 0.3
+   },
+   "vis": "visible",
+   "mainToHostRtt": {
+    "n": 20,
+    "p50": 0.27,
+    "p95": 0.38,
+    "max": 0.38,
+    "mean": 0.27
+   }
+  }
+ },
+ {
+  "suite": "blast",
+  "shape": "iframe",
+  "row": "blast.iframe.busyNavigate",
+  "load1": 8.3,
+  "pidHung": 18361,
+  "navigatedWithoutKill": false,
+  "note": "host set the iframe src of a hung same-app frame"
+ },
+ {
+  "suite": "blast",
+  "shape": "wcv",
+  "row": "meta",
+  "load1": 8.3,
+  "electron": "44.4.5",
+  "chrome": "152.0.7977.130",
+  "features": null
+ },
+ {
+  "suite": "blast",
+  "shape": "wcv",
+  "row": "blast.wcv.baseline",
+  "load1": 8.3,
+  "raf": {
+   "n": 480,
+   "p50": 8.3,
+   "p95": 9.3,
+   "max": 9.4,
+   "mean": 8.33
+  },
+  "fps": 120.3,
+  "lag": {
+   "n": 400,
+   "p50": 0.1,
+   "p95": 1,
+   "max": 1.3,
+   "mean": 0.3
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 40,
+   "p50": 0.3,
+   "p95": 0.62,
+   "max": 0.79,
+   "mean": 0.32
+  }
+ },
+ {
+  "suite": "blast",
+  "shape": "wcv",
+  "row": "blast.wcv.canvas.blur+readback",
+  "load1": 9.4,
+  "raf": {
+   "n": 12,
+   "p50": 8.4,
+   "p95": 992.3,
+   "max": 992.3,
+   "mean": 334.72
+  },
+  "fps": 3.3,
+  "lag": {
+   "n": 407,
+   "p50": 0.1,
+   "p95": 1.1,
+   "max": 1.4,
+   "mean": 0.21
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 41,
+   "p50": 0.3,
+   "p95": 0.38,
+   "max": 0.42,
+   "mean": 0.31
+  },
+  "app": {
+   "raf": {
+    "n": 4,
+    "p50": 975,
+    "p95": 1000.8,
+    "max": 1000.8,
+    "mean": 736.42
+   },
+   "fps": 2.5
+  },
+  "gpu": {
+   "pid": 19969,
+   "type": "GPU",
+   "name": "GPU",
+   "workingSetMB": 677.9,
+   "footprintMB": 2832.8,
+   "cpu": 0
+  }
+ },
+ {
+  "suite": "blast",
+  "shape": "wcv",
+  "row": "blast.wcv.canvas.blur",
+  "load1": 9.1,
+  "raf": {
+   "n": 3,
+   "p50": 1000.2,
+   "p95": 1067.4,
+   "max": 1067.4,
+   "mean": 1019.67
+  },
+  "fps": 1,
+  "lag": {
+   "n": 401,
+   "p50": 0,
+   "p95": 1.1,
+   "max": 1.2,
+   "mean": 0.22
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 40,
+   "p50": 0.31,
+   "p95": 0.47,
+   "max": 0.83,
+   "mean": 0.33
+  },
+  "app": {
+   "raf": {
+    "n": 3,
+    "p50": 967.1,
+    "p95": 991.6,
+    "max": 991.6,
+    "mean": 972.07
+   },
+   "fps": 2
+  },
+  "gpu": {
+   "pid": 19969,
+   "type": "GPU",
+   "name": "GPU",
+   "workingSetMB": 772.7,
+   "footprintMB": 2979.5,
+   "cpu": 5.2
+  }
+ },
+ {
+  "suite": "blast",
+  "shape": "wcv",
+  "row": "blast.wcv.canvas.plain",
+  "load1": 9,
+  "raf": {
+   "n": 480,
+   "p50": 8.3,
+   "p95": 9.2,
+   "max": 9.4,
+   "mean": 8.33
+  },
+  "fps": 120.3,
+  "lag": {
+   "n": 399,
+   "p50": 0,
+   "p95": 0.8,
+   "max": 1.3,
+   "mean": 0.24
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 40,
+   "p50": 0.29,
+   "p95": 0.47,
+   "max": 0.65,
+   "mean": 0.31
+  },
+  "app": {
+   "raf": {
+    "n": 242,
+    "p50": 8.3,
+    "p95": 9.2,
+    "max": 9.3,
+    "mean": 8.27
+   },
+   "fps": 121.5
+  },
+  "gpu": {
+   "pid": 19969,
+   "type": "GPU",
+   "name": "GPU",
+   "workingSetMB": 459.4,
+   "footprintMB": 214.6,
+   "cpu": 3.5
+  }
+ },
+ {
+  "suite": "blast",
+  "shape": "wcv",
+  "row": "blast.wcv.three",
+  "load1": 9.5,
+  "raf": {
+   "n": 481,
+   "p50": 8.3,
+   "p95": 9.2,
+   "max": 9.4,
+   "mean": 8.32
+  },
+  "fps": 120.5,
+  "lag": {
+   "n": 400,
+   "p50": 0,
+   "p95": 0.7,
+   "max": 1.2,
+   "mean": 0.23
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 40,
+   "p50": 0.28,
+   "p95": 0.47,
+   "max": 0.51,
+   "mean": 0.3
+  },
+  "app": {
+   "raf": {
+    "n": 241,
+    "p50": 8.3,
+    "p95": 9,
+    "max": 9.4,
+    "mean": 8.32
+   },
+   "fps": 121
+  }
+ },
+ {
+  "suite": "blast",
+  "shape": "wcv",
+  "row": "blast.wcv.alloc2GB",
+  "load1": 9.5,
+  "raf": {
+   "n": 480,
+   "p50": 8.3,
+   "p95": 9.2,
+   "max": 9.3,
+   "mean": 8.33
+  },
+  "fps": 120.3,
+  "lag": {
+   "n": 400,
+   "p50": 0.1,
+   "p95": 0.8,
+   "max": 1.8,
+   "mean": 0.29
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 40,
+   "p50": 0.27,
+   "p95": 0.37,
+   "max": 0.38,
+   "mean": 0.28
+  },
+  "alloc": {
+   "ok": true,
+   "mb": 2048
+  },
+  "appProcess": {
+   "pid": 25626,
+   "type": "Tab",
+   "workingSetMB": 1983.5,
+   "footprintMB": 2070,
+   "cpu": 0
+  },
+  "gone": []
+ },
+ {
+  "suite": "blast",
+  "shape": "wcv",
+  "row": "blast.wcv.busy",
+  "load1": 8.5,
+  "raf": {
+   "n": 482,
+   "p50": 8.3,
+   "p95": 9.2,
+   "max": 9.4,
+   "mean": 8.31
+  },
+  "fps": 120.8,
+  "lag": {
+   "n": 401,
+   "p50": 0,
+   "p95": 0.9,
+   "max": 1.4,
+   "mean": 0.24
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 40,
+   "p50": 0.27,
+   "p95": 0.31,
+   "max": 0.46,
+   "mean": 0.27
+  },
+  "appAnsweredWhileBusy": "timeout 2000 ms",
+  "pidBefore": 26617,
+  "recovered": {
+   "hostAlive": 2,
+   "newPid": 27567,
+   "reloadMs": 881,
+   "appWorks": true
+  },
+  "gone": [
+   {
+    "event": "app render-process-gone",
+    "isHost": false,
+    "reason": "killed"
+   },
+   {
+    "app": "z",
+    "reason": "killed"
+   }
+  ],
+  "after": {
+   "raf": {
+    "n": 240,
+    "p50": 8.3,
+    "p95": 9.3,
+    "max": 9.4,
+    "mean": 8.31
+   },
+   "fps": 120.5,
+   "lag": {
+    "n": 200,
+    "p50": 0,
+    "p95": 0.8,
+    "max": 1.2,
+    "mean": 0.24
+   },
+   "vis": "visible",
+   "mainToHostRtt": {
+    "n": 20,
+    "p50": 0.26,
+    "p95": 0.36,
+    "max": 0.36,
+    "mean": 0.26
+   }
+  }
+ },
+ {
+  "suite": "cost",
+  "shape": "iframe",
+  "row": "meta",
+  "load1": 8.5,
+  "electron": "44.4.5",
+  "chrome": "152.0.7977.130",
+  "features": null
+ },
+ {
+  "suite": "cost",
+  "shape": "iframe",
+  "row": "cost.iframe.memory.trivial",
+  "load1": 9.3,
+  "steps": [
+   {
+    "apps": 1,
+    "totalFootprintMB": 35.6,
+    "rendererFootprintMB": 18.4,
+    "gpuFootprintMB": 12.4,
+    "totalWorkingSetMB": 99,
+    "firstPaintMs": 84
+   },
+   {
+    "apps": 2,
+    "totalFootprintMB": 53.5,
+    "rendererFootprintMB": 37.1,
+    "gpuFootprintMB": 10.5,
+    "totalWorkingSetMB": 190.9,
+    "firstPaintMs": 79
+   },
+   {
+    "apps": 3,
+    "totalFootprintMB": 78.5,
+    "rendererFootprintMB": 56.1,
+    "gpuFootprintMB": 15.5,
+    "totalWorkingSetMB": 282.8,
+    "firstPaintMs": 106
+   }
+  ],
+  "perAppFootprintMB": 26.2,
+  "firstAppFootprintMB": 35.6,
+  "marginalFootprintMB": 21.4,
+  "baseTotalFootprintMB": 110.2,
+  "procs": [
+   "Browser:48",
+   "GPU:58.2",
+   "Utility:7.1",
+   "Tab:23.5",
+   "Tab:17.6",
+   "Tab:17.4",
+   "Tab:16.9"
+  ]
+ },
+ {
+  "suite": "cost",
+  "shape": "iframe",
+  "row": "cost.iframe.memory.three",
+  "load1": 9.1,
+  "steps": [
+   {
+    "apps": 1,
+    "totalFootprintMB": 344.8,
+    "rendererFootprintMB": 51.2,
+    "gpuFootprintMB": 293.5,
+    "totalWorkingSetMB": 148.1,
+    "firstPaintMs": 96
+   },
+   {
+    "apps": 2,
+    "totalFootprintMB": 441.2,
+    "rendererFootprintMB": 105,
+    "gpuFootprintMB": 329.5,
+    "totalWorkingSetMB": 291.4,
+    "firstPaintMs": 79
+   },
+   {
+    "apps": 3,
+    "totalFootprintMB": 537,
+    "rendererFootprintMB": 160.9,
+    "gpuFootprintMB": 370.1,
+    "totalWorkingSetMB": 414,
+    "firstPaintMs": 96
+   }
+  ],
+  "perAppFootprintMB": 179,
+  "firstAppFootprintMB": 344.8,
+  "marginalFootprintMB": 96.1,
+  "baseTotalFootprintMB": 126.9,
+  "procs": [
+   "Browser:52.5",
+   "GPU:416.6",
+   "Utility:7.1",
+   "Tab:31",
+   "Tab:53.2",
+   "Tab:52",
+   "Tab:51.7"
+  ]
+ },
+ {
+  "suite": "cost",
+  "shape": "iframe",
+  "row": "cost.iframe.memory.video-360p",
+  "load1": 10.1,
+  "steps": [
+   {
+    "apps": 1,
+    "totalFootprintMB": 24,
+    "rendererFootprintMB": 25.5,
+    "gpuFootprintMB": 4,
+    "totalWorkingSetMB": 113.7,
+    "firstPaintMs": 82
+   },
+   {
+    "apps": 2,
+    "totalFootprintMB": 51.7,
+    "rendererFootprintMB": 52.9,
+    "gpuFootprintMB": 4.4,
+    "totalWorkingSetMB": 226.1,
+    "firstPaintMs": 102
+   },
+   {
+    "apps": 3,
+    "totalFootprintMB": 88.3,
+    "rendererFootprintMB": 80.4,
+    "gpuFootprintMB": 3.1,
+    "totalWorkingSetMB": 332.6,
+    "firstPaintMs": 94
+   }
+  ],
+  "perAppFootprintMB": 29.4,
+  "firstAppFootprintMB": 24,
+  "marginalFootprintMB": 32.1,
+  "baseTotalFootprintMB": 135.3,
+  "procs": [
+   "Browser:56.8",
+   "GPU:59.2",
+   "Utility:6.9",
+   "Tab:20.5",
+   "Tab:27.4",
+   "Tab:27.2",
+   "Tab:26"
+  ]
+ },
+ {
+  "suite": "cost",
+  "shape": "iframe",
+  "row": "cost.iframe.memory.video-415Mbps",
+  "load1": 9,
+  "steps": [
+   {
+    "apps": 1,
+    "totalFootprintMB": 368.9,
+    "rendererFootprintMB": 323.8,
+    "gpuFootprintMB": 11.2,
+    "totalWorkingSetMB": 424.3,
+    "firstPaintMs": 102
+   },
+   {
+    "apps": 2,
+    "totalFootprintMB": 737.9,
+    "rendererFootprintMB": 696.6,
+    "gpuFootprintMB": 32.3,
+    "totalWorkingSetMB": 914.5,
+    "firstPaintMs": 86
+   },
+   {
+    "apps": 3,
+    "totalFootprintMB": 1124,
+    "rendererFootprintMB": 1066.4,
+    "gpuFootprintMB": 43.9,
+    "totalWorkingSetMB": 1355.1,
+    "firstPaintMs": 121
+   }
+  ],
+  "perAppFootprintMB": 374.7,
+  "firstAppFootprintMB": 368.9,
+  "marginalFootprintMB": 377.6,
+  "baseTotalFootprintMB": 136.4,
+  "procs": [
+   "Browser:58.1",
+   "GPU:106.3",
+   "Utility:6.9",
+   "Tab:25.6",
+   "Tab:371.1",
+   "Tab:371.2",
+   "Tab:322"
+  ]
+ },
+ {
+  "suite": "cost",
+  "shape": "iframe",
+  "row": "cost.iframe.firstPaint",
+  "load1": 11.7,
+  "coldMs": [
+   80,
+   89,
+   85,
+   82
+  ],
+  "prewarmedRevealMs": [
+   25,
+   23,
+   21,
+   19
+  ],
+  "parkedRevealMs": [
+   14,
+   20,
+   12,
+   15
+  ],
+  "cold": {
+   "n": 4,
+   "p50": 85,
+   "p95": 89,
+   "max": 89,
+   "mean": 84
+  },
+  "prewarmed": {
+   "n": 4,
+   "p50": 23,
+   "p95": 25,
+   "max": 25,
+   "mean": 22
+  },
+  "parked": {
+   "n": 4,
+   "p50": 15,
+   "p95": 20,
+   "max": 20,
+   "mean": 15.25
+  }
+ },
+ {
+  "suite": "cost",
+  "shape": "iframe",
+  "row": "cost.iframe.hidden.visible",
+  "load1": 11.7,
+  "rafPerS": 120,
+  "timer10msPerS": 99.9,
+  "appCpuPct": 12.7,
+  "gpuCpuPct": 17.2,
+  "vis": "visible"
+ },
+ {
+  "suite": "cost",
+  "shape": "iframe",
+  "row": "cost.iframe.hidden.display:none",
+  "load1": 11.8,
+  "rafPerS": 0,
+  "timer10msPerS": 1,
+  "appCpuPct": 0,
+  "gpuCpuPct": 9.3,
+  "vis": "visible"
+ },
+ {
+  "suite": "cost",
+  "shape": "iframe",
+  "row": "cost.iframe.hidden.visibility:hidden",
+  "load1": 11.1,
+  "rafPerS": 1,
+  "timer10msPerS": 100.3,
+  "appCpuPct": 0.5,
+  "gpuCpuPct": 9.1,
+  "vis": "visible"
+ },
+ {
+  "suite": "cost",
+  "shape": "iframe",
+  "row": "cost.iframe.hidden.offscreen",
+  "load1": 10.4,
+  "rafPerS": 0,
+  "timer10msPerS": 1,
+  "appCpuPct": 0,
+  "gpuCpuPct": 9.5,
+  "vis": "visible"
+ },
+ {
+  "suite": "cost",
+  "shape": "iframe",
+  "row": "cost.iframe.hidden.covered",
+  "load1": 9.8,
+  "rafPerS": 120,
+  "timer10msPerS": 100.2,
+  "appCpuPct": 11.9,
+  "gpuCpuPct": 17,
+  "vis": "visible"
+ },
+ {
+  "suite": "cost",
+  "shape": "iframe",
+  "row": "cost.iframe.unloadRestore",
+  "load1": 9.1,
+  "freedFootprintMB": 274.3,
+  "restoreToFirstPaintMs": 96,
+  "restoreToSceneReadyMs": 167,
+  "unloadCallMs": 33
+ },
+ {
+  "suite": "overlay",
+  "row": "meta",
+  "load1": 5.9,
+  "electron": "44.4.5",
+  "chrome": "152.0.7977.130",
+  "features": null
+ },
+ {
+  "suite": "overlay",
+  "row": "overlay.wcv",
+  "load1": 8.2,
+  "appFpsAlone": {
+   "raf": {
+    "n": 361,
+    "p50": 8.3,
+    "p95": 9.2,
+    "max": 9.3,
+    "mean": 8.32
+   },
+   "fps": 120.7
+  },
+  "appFpsWithOverlay": {
+   "raf": {
+    "n": 361,
+    "p50": 8.3,
+    "p95": 9,
+    "max": 9.3,
+    "mean": 8.31
+   },
+   "fps": 120.7
+  },
+  "overlayFirstPaintMs": 89,
+  "overlayProcess": {
+   "pid": 23111,
+   "type": "Tab",
+   "workingSetMB": 82.7,
+   "footprintMB": 16.4,
+   "cpu": 0
+  },
+  "pixels": {
+   "bubble": [
+    255,
+    0,
+    255
+   ],
+   "appUnderTransparentArea": [
+    53,
+    94,
+    103
+   ],
+   "size": [
+    1800,
+    1120
+   ]
+  },
+  "capturePageMs": {
+   "n": 5,
+   "p50": 9.28,
+   "p95": 15.14,
+   "max": 15.14,
+   "mean": 9.15
+  },
+  "stillSize": {
+   "width": 1800,
+   "height": 1072
+  }
+ },
+ {
+  "suite": "overlay",
+  "row": "overlay.keyboard",
+  "load1": 8,
+  "wcv": {
+   "focusState": {
+    "appFocused": false,
+    "hostFocused": false
+   },
+   "mainSawOnHost": [],
+   "mainSawOnApp": [
+    "q",
+    "q",
+    "w",
+    "w"
+   ],
+   "appPageGot": [
+    "q",
+    "w"
+   ]
+  },
+  "iframe": {
+   "shown": {
+    "hostWebContentsFocused": false,
+    "frameHasFocus": true,
+    "mainSawOnHost": [
+     "e",
+     "e",
+     "r",
+     "r"
+    ],
+    "framePageGot": [],
+    "hostPageGot": [
+     "doc:e",
+     "doc:r"
+    ],
+    "frameInputValue": ""
+   },
+   "hidden": {
+    "hostWebContentsFocused": false,
+    "frameHasFocus": true,
+    "mainSawOnHost": [
+     "e",
+     "e",
+     "r",
+     "r"
+    ],
+    "framePageGot": [],
+    "hostPageGot": [
+     "doc:e",
+     "doc:r"
+    ],
+    "frameInputValue": ""
+   }
+  }
+ },
+ {
+  "suite": "overlay",
+  "row": "overlay.drag.iframe",
+  "load1": 8,
+  "host": {
+   "raf": {
+    "n": 359,
+    "p50": 8.3,
+    "p95": 9.3,
+    "max": 15.7,
+    "mean": 8.36
+   },
+   "fps": 120,
+   "lag": {
+    "n": 300,
+    "p50": 0,
+    "p95": 0.8,
+    "max": 1.3,
+    "mean": 0.24
+   },
+   "vis": "visible"
+  },
+  "app": {
+   "fps": 120.7,
+   "raf": {
+    "max": 9.4,
+    "mean": 8.33,
+    "n": 361,
+    "p50": 8.3,
+    "p95": 9.3
+   }
+  },
+  "resizeLagMs": {
+   "n": 336,
+   "p50": 7,
+   "p95": 8,
+   "max": 16,
+   "mean": 7.27,
+   "widthsSet": 361,
+   "resizeEventsSeen": 336
+  }
+ },
+ {
+  "suite": "overlay",
+  "row": "overlay.drag.wcv",
+  "load1": 7.7,
+  "host": {
+   "raf": {
+    "n": 359,
+    "p50": 8.3,
+    "p95": 9.3,
+    "max": 16.7,
+    "mean": 8.36
+   },
+   "fps": 120,
+   "lag": {
+    "n": 300,
+    "p50": 0,
+    "p95": 0.9,
+    "max": 1.2,
+    "mean": 0.25
+   },
+   "vis": "visible"
+  },
+  "app": {
+   "raf": {
+    "n": 360,
+    "p50": 8.3,
+    "p95": 9.3,
+    "max": 16.6,
+    "mean": 8.34
+   },
+   "fps": 120.3
+  },
+  "resizeLagMs": {
+   "n": 169,
+   "p50": 4,
+   "p95": 8,
+   "max": 10,
+   "mean": 4.45,
+   "widthsSet": 174,
+   "resizeEventsSeen": 169
+  },
+  "setBoundsCalls": 174,
+  "setBoundsMs": {
+   "n": 174,
+   "p50": 0.18,
+   "p95": 0.21,
+   "max": 0.26,
+   "mean": 0.18
+  }
+ }
+]

@@ -1,0 +1,8 @@
+{
+  "name": "maws-spike-ext-container",
+  "private": true,
+  "type": "module",
+  "description": "Spike: iframe on a per-app origin versus a WebContentsView per app, for third-party apps in MAWS. Findings only, never product code. Runs on the repository's Electron (44.4.5) or, with --electron=45, on 45.x installed under scratch/deps.",
+  "main": "main.mjs",
+  "scripts": { "spike": "node run.mjs" }
+}
