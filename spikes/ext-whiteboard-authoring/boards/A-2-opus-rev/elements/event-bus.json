@@ -1,0 +1,49 @@
+{
+  "id": "event-bus",
+  "type": "rectangle",
+  "x": 1400,
+  "y": 1170,
+  "width": 220,
+  "height": 70,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "#ffffff",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "dashed",
+  "roughness": 1,
+  "opacity": 100,
+  "roundness": {
+    "type": 3
+  },
+  "groupIds": [
+    "grp-data"
+  ],
+  "frameId": null,
+  "boundElements": [
+    {
+      "type": "text",
+      "id": "event-bus-label"
+    },
+    {
+      "type": "arrow",
+      "id": "order-to-event-bus"
+    },
+    {
+      "type": "arrow",
+      "id": "event-bus-to-notification"
+    },
+    {
+      "type": "arrow",
+      "id": "event-bus-to-analytics"
+    }
+  ],
+  "index": "ag",
+  "seed": 1043,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false
+}

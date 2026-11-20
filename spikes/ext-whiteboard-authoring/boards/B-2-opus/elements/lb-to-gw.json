@@ -1,0 +1,9 @@
+{
+ "type": "arrow",
+ "start": {
+  "id": "load-balancer"
+ },
+ "end": {
+  "id": "api-gateway"
+ }
+}

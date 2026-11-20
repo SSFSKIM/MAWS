@@ -1,0 +1,14 @@
+{
+ "type": "rectangle",
+ "x": -115.0,
+ "y": 94.0,
+ "width": 230,
+ "height": 72,
+ "label": {
+  "text": "iOS app"
+ },
+ "backgroundColor": "#ffffff",
+ "groupIds": [
+  "group-clients"
+ ]
+}

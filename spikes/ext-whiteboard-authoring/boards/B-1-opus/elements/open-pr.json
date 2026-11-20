@@ -1,0 +1,11 @@
+{
+  "type": "rectangle",
+  "x": 420,
+  "y": 200,
+  "width": 240,
+  "height": 70,
+  "label": {
+    "text": "Open pull request"
+  },
+  "backgroundColor": "#d0bfff"
+}

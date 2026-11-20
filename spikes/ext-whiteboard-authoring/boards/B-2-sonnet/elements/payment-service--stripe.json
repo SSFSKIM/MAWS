@@ -1,0 +1,20 @@
+{
+ "type": "arrow",
+ "start": {
+  "id": "payment-service"
+ },
+ "end": {
+  "id": "stripe"
+ },
+ "roughness": 0,
+ "z": 1,
+ "label": {
+  "text": "API"
+ },
+ "via": [
+  [
+   1340,
+   400
+  ]
+ ]
+}

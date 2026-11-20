@@ -1,0 +1,15 @@
+{
+ "type": "rectangle",
+ "x": 680,
+ "y": 750,
+ "width": 200,
+ "height": 60,
+ "label": {
+  "text": "Search index"
+ },
+ "backgroundColor": "#d0bfff",
+ "roughness": 0,
+ "groupIds": [
+  "group-data"
+ ]
+}

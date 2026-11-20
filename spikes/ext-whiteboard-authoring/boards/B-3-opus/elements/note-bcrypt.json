@@ -1,0 +1,9 @@
+{
+  "type": "text",
+  "x": 994,
+  "y": 437,
+  "text": "passwords are compared\nwith bcrypt",
+  "fontSize": 16,
+  "strokeColor": "#495057",
+  "frameId": "login-sequence"
+}

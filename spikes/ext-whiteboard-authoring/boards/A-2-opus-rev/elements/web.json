@@ -1,0 +1,45 @@
+{
+  "id": "web",
+  "type": "rectangle",
+  "x": 210,
+  "y": 75,
+  "width": 220,
+  "height": 70,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "#ffffff",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 1,
+  "opacity": 100,
+  "roundness": {
+    "type": 3
+  },
+  "groupIds": [
+    "grp-clients"
+  ],
+  "frameId": null,
+  "boundElements": [
+    {
+      "type": "text",
+      "id": "web-label"
+    },
+    {
+      "type": "arrow",
+      "id": "web-to-cdn"
+    },
+    {
+      "type": "arrow",
+      "id": "web-to-lb"
+    }
+  ],
+  "index": "aA",
+  "seed": 1011,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false
+}

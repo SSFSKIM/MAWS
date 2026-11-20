@@ -1,0 +1,20 @@
+{
+ "type": "line",
+ "x": 1500,
+ "y": 120,
+ "points": [
+  [
+   0,
+   0
+  ],
+  [
+   0,
+   940
+  ]
+ ],
+ "strokeStyle": "dashed",
+ "strokeColor": "#868e96",
+ "roughness": 0,
+ "frameId": "login-seq",
+ "z": -1
+}

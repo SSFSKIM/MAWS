@@ -1,0 +1,14 @@
+{
+ "type": "rectangle",
+ "x": -115.0,
+ "y": 264.0,
+ "width": 230,
+ "height": 72,
+ "label": {
+  "text": "Android app"
+ },
+ "backgroundColor": "#ffffff",
+ "groupIds": [
+  "group-clients"
+ ]
+}

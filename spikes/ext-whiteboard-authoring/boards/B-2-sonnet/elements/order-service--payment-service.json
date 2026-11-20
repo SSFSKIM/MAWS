@@ -1,0 +1,14 @@
+{
+ "type": "arrow",
+ "start": {
+  "id": "order-service"
+ },
+ "end": {
+  "id": "payment-service"
+ },
+ "roughness": 0,
+ "z": 1,
+ "label": {
+  "text": "charge"
+ }
+}

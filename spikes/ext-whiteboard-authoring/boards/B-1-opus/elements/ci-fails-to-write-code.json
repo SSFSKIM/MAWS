@@ -1,0 +1,24 @@
+{
+  "type": "arrow",
+  "start": {
+    "id": "ci-checks"
+  },
+  "end": {
+    "id": "write-code"
+  },
+  "via": [
+    [
+      1180,
+      360
+    ],
+    [
+      220,
+      360
+    ]
+  ],
+  "label": {
+    "text": "fails"
+  },
+  "strokeColor": "#e03131",
+  "strokeStyle": "dashed"
+}

@@ -1,0 +1,14 @@
+{
+ "type": "rectangle",
+ "x": 1525.0,
+ "y": 1074.0,
+ "width": 230,
+ "height": 72,
+ "label": {
+  "text": "Analytics"
+ },
+ "backgroundColor": "#ffffff",
+ "groupIds": [
+  "group-external"
+ ]
+}

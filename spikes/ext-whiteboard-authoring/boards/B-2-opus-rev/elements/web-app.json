@@ -1,0 +1,14 @@
+{
+ "type": "rectangle",
+ "x": -115.0,
+ "y": -76.0,
+ "width": 230,
+ "height": 72,
+ "label": {
+  "text": "Web app"
+ },
+ "backgroundColor": "#ffffff",
+ "groupIds": [
+  "group-clients"
+ ]
+}

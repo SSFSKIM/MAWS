@@ -1,0 +1,15 @@
+{
+ "type": "rectangle",
+ "x": 685,
+ "y": 515,
+ "width": 190,
+ "height": 70,
+ "label": {
+  "text": "Catalog\nservice"
+ },
+ "backgroundColor": "#ffec99",
+ "roughness": 0,
+ "groupIds": [
+  "group-services"
+ ]
+}

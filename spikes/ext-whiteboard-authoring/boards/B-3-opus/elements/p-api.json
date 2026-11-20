@@ -1,0 +1,12 @@
+{
+  "type": "rectangle",
+  "x": 610,
+  "y": 60,
+  "width": 180,
+  "height": 60,
+  "label": {
+    "text": "API server"
+  },
+  "backgroundColor": "#a5d8ff",
+  "frameId": "login-sequence"
+}

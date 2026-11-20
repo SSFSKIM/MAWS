@@ -1,0 +1,59 @@
+{
+  "id": "payment-to-stripe",
+  "type": "arrow",
+  "x": 1015.0,
+  "y": 900.0,
+  "width": 530.0,
+  "height": 0.0,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "transparent",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 0,
+  "opacity": 100,
+  "roundness": {
+    "type": 2
+  },
+  "groupIds": [],
+  "frameId": null,
+  "boundElements": [
+    {
+      "type": "text",
+      "id": "payment-to-stripe-label"
+    }
+  ],
+  "index": "b0C",
+  "seed": 1525,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false,
+  "points": [
+    [
+      0.0,
+      0.0
+    ],
+    [
+      530.0,
+      0.0
+    ]
+  ],
+  "startBinding": {
+    "elementId": "payment",
+    "focus": 0,
+    "gap": 5
+  },
+  "endBinding": {
+    "elementId": "stripe",
+    "focus": 0,
+    "gap": 5
+  },
+  "startArrowhead": null,
+  "endArrowhead": "arrow",
+  "elbowed": false,
+  "lastCommittedPoint": null
+}

@@ -1,0 +1,13 @@
+{
+ "type": "arrow",
+ "start": {
+  "id": "catalog-service"
+ },
+ "end": {
+  "id": "search-index"
+ },
+ "label": {
+  "text": "query",
+  "fontSize": 16
+ }
+}

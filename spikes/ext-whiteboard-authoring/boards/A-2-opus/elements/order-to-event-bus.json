@@ -1,0 +1,59 @@
+{
+  "id": "order-to-event-bus",
+  "type": "arrow",
+  "x": 1510,
+  "y": 700,
+  "width": 0,
+  "height": 465,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "transparent",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 1,
+  "opacity": 100,
+  "roundness": {
+    "type": 2
+  },
+  "groupIds": [],
+  "frameId": null,
+  "boundElements": [
+    {
+      "type": "text",
+      "id": "order-to-event-bus-label"
+    }
+  ],
+  "index": "b0D",
+  "seed": 1076,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false,
+  "points": [
+    [
+      0,
+      0
+    ],
+    [
+      0,
+      465
+    ]
+  ],
+  "startBinding": {
+    "elementId": "order",
+    "focus": 0,
+    "gap": 5
+  },
+  "endBinding": {
+    "elementId": "event-bus",
+    "focus": 0,
+    "gap": 5
+  },
+  "startArrowhead": null,
+  "endArrowhead": "arrow",
+  "elbowed": false,
+  "lastCommittedPoint": null
+}

@@ -1,0 +1,57 @@
+{
+  "id": "gw",
+  "type": "rectangle",
+  "x": 440,
+  "y": 505.0,
+  "width": 200,
+  "height": 70,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "#ffffff",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 0,
+  "opacity": 100,
+  "roundness": {
+    "type": 3
+  },
+  "groupIds": [
+    "grp-edge"
+  ],
+  "frameId": null,
+  "boundElements": [
+    {
+      "type": "text",
+      "id": "gw-label"
+    },
+    {
+      "type": "arrow",
+      "id": "lb-to-gw"
+    },
+    {
+      "type": "arrow",
+      "id": "gw-to-auth"
+    },
+    {
+      "type": "arrow",
+      "id": "gw-to-catalog"
+    },
+    {
+      "type": "arrow",
+      "id": "gw-to-cart"
+    },
+    {
+      "type": "arrow",
+      "id": "gw-to-order"
+    }
+  ],
+  "index": "aL",
+  "seed": 1154,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false
+}

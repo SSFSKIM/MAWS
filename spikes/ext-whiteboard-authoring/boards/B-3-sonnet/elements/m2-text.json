@@ -1,0 +1,8 @@
+{
+ "type": "text",
+ "x": 584,
+ "y": 278,
+ "text": "POST /login",
+ "fontSize": 20,
+ "frameId": "login-seq"
+}

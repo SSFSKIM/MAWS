@@ -1,0 +1,49 @@
+{
+  "id": "bus",
+  "type": "rectangle",
+  "x": 1180,
+  "y": 940.0,
+  "width": 200,
+  "height": 70,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "#ffffff",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 0,
+  "opacity": 100,
+  "roundness": {
+    "type": 3
+  },
+  "groupIds": [
+    "grp-data"
+  ],
+  "frameId": null,
+  "boundElements": [
+    {
+      "type": "text",
+      "id": "bus-label"
+    },
+    {
+      "type": "arrow",
+      "id": "order-to-bus"
+    },
+    {
+      "type": "arrow",
+      "id": "bus-to-notif"
+    },
+    {
+      "type": "arrow",
+      "id": "bus-to-analytics"
+    }
+  ],
+  "index": "ah",
+  "seed": 1308,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false
+}

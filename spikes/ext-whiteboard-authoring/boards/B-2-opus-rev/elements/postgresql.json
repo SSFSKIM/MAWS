@@ -1,0 +1,15 @@
+{
+ "type": "rectangle",
+ "x": 1525.0,
+ "y": 504.0,
+ "width": 230,
+ "height": 72,
+ "label": {
+  "text": "PostgreSQL"
+ },
+ "backgroundColor": "#ffffff",
+ "groupIds": [
+  "group-data"
+ ],
+ "strokeStyle": "dashed"
+}

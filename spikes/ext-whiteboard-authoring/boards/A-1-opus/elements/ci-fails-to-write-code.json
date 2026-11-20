@@ -1,0 +1,65 @@
+{
+  "id": "ci-fails-to-write-code",
+  "type": "arrow",
+  "x": 1180.0,
+  "y": 275,
+  "width": 960.0,
+  "height": 65,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "transparent",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "dashed",
+  "roughness": 1,
+  "opacity": 100,
+  "roundness": null,
+  "groupIds": [],
+  "frameId": null,
+  "boundElements": [
+    {
+      "type": "text",
+      "id": "ci-fails-label"
+    }
+  ],
+  "index": "aE",
+  "seed": 1015,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false,
+  "points": [
+    [
+      0.0,
+      0
+    ],
+    [
+      0.0,
+      65
+    ],
+    [
+      -960.0,
+      65
+    ],
+    [
+      -960.0,
+      0
+    ]
+  ],
+  "startBinding": {
+    "elementId": "ci-checks",
+    "focus": 0,
+    "gap": 5
+  },
+  "endBinding": {
+    "elementId": "write-code",
+    "focus": 0,
+    "gap": 5
+  },
+  "startArrowhead": null,
+  "endArrowhead": "arrow",
+  "elbowed": false,
+  "lastCommittedPoint": null
+}

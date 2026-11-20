@@ -1,0 +1,14 @@
+{
+ "type": "arrow",
+ "start": {
+  "id": "cdn"
+ },
+ "end": {
+  "id": "object-storage"
+ },
+ "roughness": 0,
+ "z": 1,
+ "label": {
+  "text": "origin"
+ }
+}

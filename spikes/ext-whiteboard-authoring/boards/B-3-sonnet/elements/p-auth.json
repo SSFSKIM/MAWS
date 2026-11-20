@@ -1,0 +1,13 @@
+{
+ "type": "rectangle",
+ "x": 1010,
+ "y": 60,
+ "width": 180,
+ "height": 60,
+ "label": {
+  "text": "Auth service"
+ },
+ "backgroundColor": "#d0bfff",
+ "roughness": 0,
+ "frameId": "login-seq"
+}

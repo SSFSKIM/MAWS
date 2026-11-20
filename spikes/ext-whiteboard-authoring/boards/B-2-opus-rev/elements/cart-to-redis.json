@@ -1,0 +1,9 @@
+{
+ "type": "arrow",
+ "start": {
+  "id": "cart-service"
+ },
+ "end": {
+  "id": "redis-cache"
+ }
+}

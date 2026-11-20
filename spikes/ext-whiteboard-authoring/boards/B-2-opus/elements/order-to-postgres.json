@@ -1,0 +1,9 @@
+{
+ "type": "arrow",
+ "start": {
+  "id": "order-service"
+ },
+ "end": {
+  "id": "postgresql"
+ }
+}

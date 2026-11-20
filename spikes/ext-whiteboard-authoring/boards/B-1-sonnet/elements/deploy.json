@@ -1,0 +1,11 @@
+{
+ "type": "rectangle",
+ "x": 1200,
+ "y": 200,
+ "width": 240,
+ "height": 70,
+ "label": {
+  "text": "Deploy"
+ },
+ "backgroundColor": "#b2f2bb"
+}

@@ -1,0 +1,13 @@
+{
+ "type": "arrow",
+ "start": {
+  "id": "event-bus"
+ },
+ "end": {
+  "id": "analytics"
+ },
+ "label": {
+  "text": "stream",
+  "fontSize": 16
+ }
+}

@@ -1,0 +1,19 @@
+{
+  "board": "boards/A-3-sonnet",
+  "mode": "A-repair",
+  "idsSame": true,
+  "geometryDiffersAcrossLoads": [],
+  "naiveDiffersAcrossLoads": [],
+  "naiveVsDisk": {
+    "files": 33,
+    "filesDiffering": 14,
+    "fieldsDiffering": {
+      "x": 13,
+      "width": 14
+    }
+  },
+  "patchAfterNoEdit": [
+    [],
+    []
+  ]
+}

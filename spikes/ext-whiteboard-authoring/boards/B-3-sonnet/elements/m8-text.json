@@ -1,0 +1,8 @@
+{
+ "type": "text",
+ "x": 266,
+ "y": 958,
+ "text": "show dashboard",
+ "fontSize": 20,
+ "frameId": "login-seq"
+}

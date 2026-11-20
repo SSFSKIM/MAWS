@@ -1,0 +1,10 @@
+{
+ "type": "text",
+ "x": -107,
+ "y": 46,
+ "text": "Clients",
+ "fontSize": 28,
+ "groupIds": [
+  "group-clients"
+ ]
+}

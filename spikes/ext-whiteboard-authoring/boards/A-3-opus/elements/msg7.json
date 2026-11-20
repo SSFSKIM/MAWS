@@ -1,0 +1,46 @@
+{
+  "id": "msg7",
+  "type": "arrow",
+  "x": 700,
+  "y": 610,
+  "width": 280,
+  "height": 0,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "transparent",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "dashed",
+  "roughness": 1,
+  "opacity": 100,
+  "roundness": {
+    "type": 2
+  },
+  "groupIds": [],
+  "frameId": "login-frame",
+  "boundElements": [],
+  "index": "aS",
+  "seed": 1029,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false,
+  "points": [
+    [
+      0,
+      0
+    ],
+    [
+      -280,
+      0
+    ]
+  ],
+  "startBinding": null,
+  "endBinding": null,
+  "startArrowhead": null,
+  "endArrowhead": "arrow",
+  "elbowed": false,
+  "lastCommittedPoint": null
+}

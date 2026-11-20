@@ -1,0 +1,8 @@
+{
+ "type": "text",
+ "x": 1252,
+ "y": 628,
+ "text": "user row",
+ "fontSize": 20,
+ "frameId": "login-seq"
+}

@@ -1,0 +1,14 @@
+{
+ "type": "rectangle",
+ "x": 135,
+ "y": 445,
+ "width": 1590,
+ "height": 170,
+ "backgroundColor": "#fff9db",
+ "strokeColor": "#e67700",
+ "roughness": 0,
+ "z": -1,
+ "groupIds": [
+  "group-services"
+ ]
+}

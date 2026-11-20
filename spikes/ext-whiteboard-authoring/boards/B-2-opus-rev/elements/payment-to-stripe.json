@@ -1,0 +1,13 @@
+{
+ "type": "arrow",
+ "start": {
+  "id": "payment-service"
+ },
+ "end": {
+  "id": "stripe"
+ },
+ "label": {
+  "text": "API",
+  "fontSize": 16
+ }
+}

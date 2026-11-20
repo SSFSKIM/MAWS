@@ -1,0 +1,11 @@
+{
+ "type": "rectangle",
+ "x": 0,
+ "y": 200,
+ "width": 240,
+ "height": 70,
+ "label": {
+  "text": "Write code"
+ },
+ "backgroundColor": "#a5d8ff"
+}

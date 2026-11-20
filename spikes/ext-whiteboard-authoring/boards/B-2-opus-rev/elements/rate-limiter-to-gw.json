@@ -1,0 +1,9 @@
+{
+ "type": "arrow",
+ "start": {
+  "id": "rate-limiter"
+ },
+ "end": {
+  "id": "api-gateway"
+ }
+}

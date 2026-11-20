@@ -1,0 +1,8 @@
+{
+  "type": "text",
+  "x": 174,
+  "y": 172,
+  "text": "enter email + password",
+  "fontSize": 16,
+  "frameId": "login-sequence"
+}

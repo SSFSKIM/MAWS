@@ -1,0 +1,54 @@
+{
+  "id": "rate-limiter-to-gateway",
+  "type": "arrow",
+  "x": 1115,
+  "y": 385,
+  "width": 110,
+  "height": 0,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "transparent",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 1,
+  "opacity": 100,
+  "roundness": {
+    "type": 2
+  },
+  "groupIds": [],
+  "frameId": null,
+  "boundElements": [],
+  "index": "b0N",
+  "seed": 1103,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false,
+  "points": [
+    [
+      0,
+      0
+    ],
+    [
+      110,
+      0
+    ]
+  ],
+  "startBinding": {
+    "elementId": "rate-limiter",
+    "focus": 0,
+    "gap": 5
+  },
+  "endBinding": {
+    "elementId": "gateway",
+    "focus": 0,
+    "gap": 5
+  },
+  "startArrowhead": null,
+  "endArrowhead": "arrow",
+  "elbowed": false,
+  "lastCommittedPoint": null
+}

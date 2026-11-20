@@ -1,0 +1,14 @@
+{
+ "type": "rectangle",
+ "x": 355.0,
+ "y": 344.0,
+ "width": 230,
+ "height": 72,
+ "label": {
+  "text": "API gateway"
+ },
+ "backgroundColor": "#ffffff",
+ "groupIds": [
+  "group-edge"
+ ]
+}

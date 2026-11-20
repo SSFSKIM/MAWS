@@ -1,0 +1,41 @@
+{
+  "id": "objstore",
+  "type": "rectangle",
+  "x": 1180,
+  "y": 340.0,
+  "width": 200,
+  "height": 70,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "#ffffff",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 0,
+  "opacity": 100,
+  "roundness": {
+    "type": 3
+  },
+  "groupIds": [
+    "grp-data"
+  ],
+  "frameId": null,
+  "boundElements": [
+    {
+      "type": "text",
+      "id": "objstore-label"
+    },
+    {
+      "type": "arrow",
+      "id": "cdn-to-objstore"
+    }
+  ],
+  "index": "aZ",
+  "seed": 1252,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false
+}

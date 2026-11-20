@@ -1,0 +1,14 @@
+{
+ "type": "arrow",
+ "start": {
+  "id": "android-app"
+ },
+ "end": {
+  "id": "load-balancer"
+ },
+ "roughness": 0,
+ "z": 1,
+ "label": {
+  "text": "HTTPS"
+ }
+}

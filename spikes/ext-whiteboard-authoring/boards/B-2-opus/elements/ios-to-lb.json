@@ -1,0 +1,13 @@
+{
+ "type": "arrow",
+ "start": {
+  "id": "ios-app"
+ },
+ "end": {
+  "id": "load-balancer"
+ },
+ "label": {
+  "text": "HTTPS",
+  "fontSize": 16
+ }
+}

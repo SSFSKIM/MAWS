@@ -1,0 +1,59 @@
+{
+  "id": "gw-to-auth",
+  "type": "arrow",
+  "x": 601.67,
+  "y": 500.0,
+  "width": 246.67,
+  "height": 160.0,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "transparent",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 0,
+  "opacity": 100,
+  "roundness": {
+    "type": 2
+  },
+  "groupIds": [],
+  "frameId": null,
+  "boundElements": [
+    {
+      "type": "text",
+      "id": "gw-to-auth-label"
+    }
+  ],
+  "index": "b00",
+  "seed": 1441,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false,
+  "points": [
+    [
+      0.0,
+      0.0
+    ],
+    [
+      246.67,
+      -160.0
+    ]
+  ],
+  "startBinding": {
+    "elementId": "gw",
+    "focus": 0,
+    "gap": 5
+  },
+  "endBinding": {
+    "elementId": "auth",
+    "focus": 0,
+    "gap": 5
+  },
+  "startArrowhead": null,
+  "endArrowhead": "arrow",
+  "elbowed": false,
+  "lastCommittedPoint": null
+}

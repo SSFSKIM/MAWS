@@ -1,0 +1,17 @@
+{
+ "type": "arrow",
+ "x": 500,
+ "y": 310,
+ "points": [
+  [
+   0,
+   0
+  ],
+  [
+   300,
+   0
+  ]
+ ],
+ "roughness": 0,
+ "frameId": "login-seq"
+}

@@ -1,0 +1,53 @@
+{
+  "id": "order",
+  "type": "rectangle",
+  "x": 810,
+  "y": 715.0,
+  "width": 200,
+  "height": 70,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "#ffffff",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 0,
+  "opacity": 100,
+  "roundness": {
+    "type": 3
+  },
+  "groupIds": [
+    "grp-services"
+  ],
+  "frameId": null,
+  "boundElements": [
+    {
+      "type": "text",
+      "id": "order-label"
+    },
+    {
+      "type": "arrow",
+      "id": "gw-to-order"
+    },
+    {
+      "type": "arrow",
+      "id": "order-to-pg"
+    },
+    {
+      "type": "arrow",
+      "id": "order-to-payment"
+    },
+    {
+      "type": "arrow",
+      "id": "order-to-bus"
+    }
+  ],
+  "index": "aT",
+  "seed": 1210,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false
+}

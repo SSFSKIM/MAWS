@@ -1,0 +1,41 @@
+{
+  "id": "email",
+  "type": "rectangle",
+  "x": 1550,
+  "y": 1105.0,
+  "width": 200,
+  "height": 70,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "#ffffff",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 0,
+  "opacity": 100,
+  "roundness": {
+    "type": 3
+  },
+  "groupIds": [
+    "grp-external"
+  ],
+  "frameId": null,
+  "boundElements": [
+    {
+      "type": "text",
+      "id": "email-label"
+    },
+    {
+      "type": "arrow",
+      "id": "notif-to-email"
+    }
+  ],
+  "index": "an",
+  "seed": 1350,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false
+}

@@ -1,0 +1,9 @@
+{
+  "type": "arrow",
+  "start": {
+    "id": "open-pr"
+  },
+  "end": {
+    "id": "review"
+  }
+}

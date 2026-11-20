@@ -1,0 +1,23 @@
+{
+  "board": "boards/B-3-opus",
+  "mode": "B",
+  "idsSame": true,
+  "geometryDiffersAcrossLoads": [],
+  "naiveDiffersAcrossLoads": [],
+  "naiveVsDisk": {
+    "files": 28,
+    "filesDiffering": 14,
+    "fieldsDiffering": {
+      "z": 5,
+      "x": 9,
+      "y": 1,
+      "width": 1,
+      "height": 1,
+      "points": 8
+    }
+  },
+  "patchAfterNoEdit": [
+    [],
+    []
+  ]
+}

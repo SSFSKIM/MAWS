@@ -1,0 +1,56 @@
+{
+  "mode": "B",
+  "board": "boards/B-3-opus",
+  "fileCount": 28,
+  "sceneCount": 33,
+  "dropped": [],
+  "extra": [],
+  "errors": [],
+  "repairs": [],
+  "indicesRewritten": null,
+  "checks": {
+    "counts": {
+      "textOverflow": 0,
+      "textOverlap": 0,
+      "freeTextAcrossShape": 0,
+      "shapeOverlap": 0,
+      "arrowUnbound": 8,
+      "bindingNotReciprocal": 0,
+      "arrowEndDetached": 0,
+      "arrowThroughShape": 0,
+      "arrowLabelOff": 0,
+      "frameClipped": 0,
+      "orderHidesElement": 0,
+      "indexInvalid": 0
+    },
+    "findings": {
+      "textOverflow": [],
+      "textOverlap": [],
+      "freeTextAcrossShape": [],
+      "shapeOverlap": [],
+      "arrowUnbound": [
+        "m1-arrow: start+end unbound",
+        "m2-arrow: start+end unbound",
+        "m3-arrow: start+end unbound",
+        "m4-arrow: start+end unbound",
+        "m5-arrow: start+end unbound",
+        "m6-arrow: start+end unbound",
+        "m7-arrow: start+end unbound",
+        "m8-arrow: start+end unbound"
+      ],
+      "bindingNotReciprocal": [],
+      "arrowEndDetached": [],
+      "arrowThroughShape": [],
+      "arrowLabelOff": [],
+      "frameClipped": [],
+      "orderHidesElement": [],
+      "indexInvalid": []
+    },
+    "elementCount": 33
+  },
+  "blocked": [],
+  "consoleErrors": [
+    "Permissions policy violation: unload is not allowed in this document."
+  ],
+  "ms": 952
+}

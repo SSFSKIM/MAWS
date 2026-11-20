@@ -1,0 +1,11 @@
+{
+ "type": "arrow",
+ "start": {
+  "id": "catalog-service"
+ },
+ "end": {
+  "id": "postgresql"
+ },
+ "roughness": 0,
+ "z": 1
+}

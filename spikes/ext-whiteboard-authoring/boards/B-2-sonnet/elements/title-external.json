@@ -1,0 +1,10 @@
+{
+ "type": "text",
+ "x": 1803,
+ "y": 316,
+ "text": "External",
+ "fontSize": 28,
+ "groupIds": [
+  "group-external"
+ ]
+}

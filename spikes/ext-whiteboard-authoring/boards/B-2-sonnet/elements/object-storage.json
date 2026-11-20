@@ -1,0 +1,15 @@
+{
+ "type": "rectangle",
+ "x": -100,
+ "y": 750,
+ "width": 200,
+ "height": 60,
+ "label": {
+  "text": "Object storage"
+ },
+ "backgroundColor": "#d0bfff",
+ "roughness": 0,
+ "groupIds": [
+  "group-data"
+ ]
+}

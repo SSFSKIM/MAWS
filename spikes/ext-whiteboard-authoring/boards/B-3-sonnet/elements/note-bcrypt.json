@@ -1,0 +1,8 @@
+{
+ "type": "text",
+ "x": 1125,
+ "y": 560,
+ "text": "passwords are compared\nwith bcrypt",
+ "fontSize": 16,
+ "frameId": "login-seq"
+}

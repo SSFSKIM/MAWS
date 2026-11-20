@@ -1,0 +1,21 @@
+{
+  "board": "boards/B-3-sonnet",
+  "mode": "B",
+  "idsSame": true,
+  "geometryDiffersAcrossLoads": [],
+  "naiveDiffersAcrossLoads": [],
+  "naiveVsDisk": {
+    "files": 28,
+    "filesDiffering": 21,
+    "fieldsDiffering": {
+      "z": 5,
+      "x": 8,
+      "points": 8,
+      "fontSize": 8
+    }
+  },
+  "patchAfterNoEdit": [
+    [],
+    []
+  ]
+}

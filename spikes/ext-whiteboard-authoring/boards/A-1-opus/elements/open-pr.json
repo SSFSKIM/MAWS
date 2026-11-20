@@ -1,0 +1,43 @@
+{
+  "id": "open-pr",
+  "type": "rectangle",
+  "x": 420,
+  "y": 200,
+  "width": 240,
+  "height": 70,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "#d0bfff",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 1,
+  "opacity": 100,
+  "roundness": {
+    "type": 3
+  },
+  "groupIds": [],
+  "frameId": null,
+  "boundElements": [
+    {
+      "type": "text",
+      "id": "open-pr-label"
+    },
+    {
+      "type": "arrow",
+      "id": "write-code-to-open-pr"
+    },
+    {
+      "type": "arrow",
+      "id": "open-pr-to-review"
+    }
+  ],
+  "index": "a2",
+  "seed": 1003,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false
+}

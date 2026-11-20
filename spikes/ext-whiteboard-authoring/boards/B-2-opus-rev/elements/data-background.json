@@ -1,0 +1,13 @@
+{
+ "type": "rectangle",
+ "x": 1495.0,
+ "y": -156.0,
+ "width": 290.0,
+ "height": 922.0,
+ "backgroundColor": "#e9ecef",
+ "opacity": 55,
+ "groupIds": [
+  "group-data"
+ ],
+ "z": -1
+}
