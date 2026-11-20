@@ -1,0 +1,8 @@
+{
+ "type": "text",
+ "x": 878,
+ "y": 738,
+ "text": "signed token",
+ "fontSize": 20,
+ "frameId": "login-seq"
+}

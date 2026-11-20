@@ -1,0 +1,14 @@
+{
+ "type": "arrow",
+ "start": {
+  "id": "web-app"
+ },
+ "end": {
+  "id": "cdn"
+ },
+ "roughness": 0,
+ "z": 1,
+ "label": {
+  "text": "static assets"
+ }
+}

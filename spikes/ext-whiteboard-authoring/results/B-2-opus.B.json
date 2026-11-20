@@ -1,0 +1,47 @@
+{
+  "mode": "B",
+  "board": "boards/B-2-opus",
+  "fileCount": 50,
+  "sceneCount": 83,
+  "dropped": [],
+  "extra": [],
+  "errors": [],
+  "repairs": [],
+  "indicesRewritten": null,
+  "checks": {
+    "counts": {
+      "textOverflow": 0,
+      "textOverlap": 0,
+      "freeTextAcrossShape": 0,
+      "shapeOverlap": 0,
+      "arrowUnbound": 0,
+      "bindingNotReciprocal": 0,
+      "arrowEndDetached": 0,
+      "arrowThroughShape": 0,
+      "arrowLabelOff": 0,
+      "frameClipped": 0,
+      "orderHidesElement": 0,
+      "indexInvalid": 0
+    },
+    "findings": {
+      "textOverflow": [],
+      "textOverlap": [],
+      "freeTextAcrossShape": [],
+      "shapeOverlap": [],
+      "arrowUnbound": [],
+      "bindingNotReciprocal": [],
+      "arrowEndDetached": [],
+      "arrowThroughShape": [],
+      "arrowLabelOff": [],
+      "frameClipped": [],
+      "orderHidesElement": [],
+      "indexInvalid": []
+    },
+    "elementCount": 83
+  },
+  "blocked": [],
+  "consoleErrors": [
+    "Permissions policy violation: unload is not allowed in this document."
+  ],
+  "ms": 970
+}

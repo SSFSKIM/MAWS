@@ -1,0 +1,54 @@
+{
+  "id": "gw-to-catalog",
+  "type": "arrow",
+  "x": 645.0,
+  "y": 557.03,
+  "width": 160.0,
+  "height": 25.95,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "transparent",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 0,
+  "opacity": 100,
+  "roundness": {
+    "type": 2
+  },
+  "groupIds": [],
+  "frameId": null,
+  "boundElements": [],
+  "index": "b02",
+  "seed": 1455,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false,
+  "points": [
+    [
+      0.0,
+      0.0
+    ],
+    [
+      160.0,
+      25.95
+    ]
+  ],
+  "startBinding": {
+    "elementId": "gw",
+    "focus": 0,
+    "gap": 5
+  },
+  "endBinding": {
+    "elementId": "catalog",
+    "focus": 0,
+    "gap": 5
+  },
+  "startArrowhead": null,
+  "endArrowhead": "arrow",
+  "elbowed": false,
+  "lastCommittedPoint": null
+}

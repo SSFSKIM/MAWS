@@ -1,0 +1,14 @@
+{
+ "type": "rectangle",
+ "x": 1105.0,
+ "y": 804.0,
+ "width": 230,
+ "height": 72,
+ "label": {
+  "text": "Notification\nservice"
+ },
+ "backgroundColor": "#ffffff",
+ "groupIds": [
+  "group-services"
+ ]
+}

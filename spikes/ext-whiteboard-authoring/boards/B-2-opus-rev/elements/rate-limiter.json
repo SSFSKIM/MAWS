@@ -1,0 +1,14 @@
+{
+ "type": "rectangle",
+ "x": 355.0,
+ "y": 219.0,
+ "width": 230,
+ "height": 72,
+ "label": {
+  "text": "Rate limiter"
+ },
+ "backgroundColor": "#ffffff",
+ "groupIds": [
+  "group-edge"
+ ]
+}

@@ -1,0 +1,9 @@
+{
+ "type": "arrow",
+ "start": {
+  "id": "ci-checks"
+ },
+ "end": {
+  "id": "deploy"
+ }
+}

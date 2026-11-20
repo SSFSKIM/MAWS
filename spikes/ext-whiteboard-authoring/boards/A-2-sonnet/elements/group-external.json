@@ -1,0 +1,32 @@
+{
+  "id": "group-external",
+  "type": "rectangle",
+  "x": 1520,
+  "y": 810.0,
+  "width": 260,
+  "height": 395.0,
+  "angle": 0,
+  "strokeColor": "#e03131",
+  "backgroundColor": "#ffc9c9",
+  "fillStyle": "solid",
+  "strokeWidth": 1,
+  "strokeStyle": "solid",
+  "roughness": 0,
+  "opacity": 100,
+  "roundness": {
+    "type": 3
+  },
+  "groupIds": [
+    "grp-external"
+  ],
+  "frameId": null,
+  "boundElements": [],
+  "index": "a5",
+  "seed": 1042,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false
+}

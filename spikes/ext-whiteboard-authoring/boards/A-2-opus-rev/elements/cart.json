@@ -1,0 +1,45 @@
+{
+  "id": "cart",
+  "type": "rectangle",
+  "x": 720,
+  "y": 625,
+  "width": 220,
+  "height": 70,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "#ffffff",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 1,
+  "opacity": 100,
+  "roundness": {
+    "type": 3
+  },
+  "groupIds": [
+    "grp-services"
+  ],
+  "frameId": null,
+  "boundElements": [
+    {
+      "type": "text",
+      "id": "cart-label"
+    },
+    {
+      "type": "arrow",
+      "id": "gateway-to-cart"
+    },
+    {
+      "type": "arrow",
+      "id": "cart-to-redis"
+    }
+  ],
+  "index": "aO",
+  "seed": 1025,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false
+}

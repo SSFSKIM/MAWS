@@ -1,0 +1,121 @@
+{
+  "board": "boards/B-2-opus",
+  "mode": "B",
+  "label": "Load balancer",
+  "shape": "load-balancer",
+  "move": {
+    "moved": {
+      "dx": 120,
+      "dy": 0
+    },
+    "bound": [
+      {
+        "type": "text",
+        "id": "load-balancer#label"
+      },
+      {
+        "id": "android-to-lb",
+        "type": "arrow"
+      },
+      {
+        "id": "ios-to-lb",
+        "type": "arrow"
+      },
+      {
+        "id": "lb-to-gw",
+        "type": "arrow"
+      },
+      {
+        "id": "web-to-lb",
+        "type": "arrow"
+      }
+    ],
+    "touched": [
+      "edge-background",
+      "android-to-lb",
+      "api-gateway",
+      "cdn-to-objstore",
+      "cdn",
+      "edge-title",
+      "gw-to-auth",
+      "gw-to-cart",
+      "gw-to-catalog",
+      "gw-to-order",
+      "ios-to-lb",
+      "lb-to-gw",
+      "load-balancer",
+      "web-to-cdn",
+      "web-to-lb",
+      "api-gateway#label",
+      "cdn#label",
+      "load-balancer#label"
+    ],
+    "filesWritten": [
+      "elements/edge-background.json",
+      "elements/api-gateway.json",
+      "elements/cdn.json",
+      "elements/edge-title.json",
+      "elements/load-balancer.json"
+    ],
+    "patch": {
+      "elements/edge-background.json": "{\n  \"type\": \"rectangle\",\n  \"x\": 445,\n  \"y\": -156,\n  \"width\": 290,\n  \"height\": 602,\n  \"backgroundColor\": \"#d0bfff\",\n  \"opacity\": 55,\n  \"groupIds\": [\n    \"group-edge\"\n  ],\n  \"z\": -1\n}",
+      "elements/api-gateway.json": "{\n  \"type\": \"rectangle\",\n  \"x\": 475,\n  \"y\": 344,\n  \"width\": 230,\n  \"height\": 72,\n  \"label\": {\n    \"text\": \"API gateway\"\n  },\n  \"backgroundColor\": \"#ffffff\",\n  \"groupIds\": [\n    \"group-edge\"\n  ]\n}",
+      "elements/cdn.json": "{\n  \"type\": \"rectangle\",\n  \"x\": 475,\n  \"y\": -76,\n  \"width\": 230,\n  \"height\": 72,\n  \"label\": {\n    \"text\": \"CDN\"\n  },\n  \"backgroundColor\": \"#ffffff\",\n  \"groupIds\": [\n    \"group-edge\"\n  ]\n}",
+      "elements/edge-title.json": "{\n  \"type\": \"text\",\n  \"x\": 465,\n  \"y\": -140,\n  \"text\": \"Edge\",\n  \"fontSize\": 28,\n  \"groupIds\": [\n    \"group-edge\"\n  ]\n}",
+      "elements/load-balancer.json": "{\n  \"type\": \"rectangle\",\n  \"x\": 475,\n  \"y\": 94,\n  \"width\": 230,\n  \"height\": 72,\n  \"label\": {\n    \"text\": \"Load balancer\"\n  },\n  \"backgroundColor\": \"#ffffff\",\n  \"groupIds\": [\n    \"group-edge\"\n  ]\n}"
+    },
+    "roundTripDrift": [
+      {
+        "id": "android-to-lb",
+        "px": 5.9
+      },
+      {
+        "id": "cdn-to-objstore",
+        "px": 0.8
+      },
+      {
+        "id": "gw-to-auth",
+        "px": 7.1
+      },
+      {
+        "id": "gw-to-cart",
+        "px": 2.2
+      },
+      {
+        "id": "gw-to-catalog",
+        "px": 2.6
+      },
+      {
+        "id": "gw-to-order",
+        "px": 7.2
+      },
+      {
+        "id": "ios-to-lb",
+        "px": 0.8
+      },
+      {
+        "id": "lb-to-gw",
+        "px": 4.2
+      },
+      {
+        "id": "web-to-cdn",
+        "px": 0.8
+      },
+      {
+        "id": "web-to-lb",
+        "px": 6.1
+      }
+    ]
+  },
+  "rename": {
+    "touched": [
+      "load-balancer#label"
+    ],
+    "filesWritten": [
+      "elements/load-balancer.json"
+    ],
+    "patch": {
+      "elements/load-balancer.json": "{\n  \"type\": \"rectangle\",\n  \"x\": 355,\n  \"y\": 94,\n  \"width\": 230,\n  \"height\": 72,\n  \"label\": {\n    \"text\": \"Renamed step\"\n  },\n  \"backgroundColor\": \"#ffffff\",\n  \"groupIds\": [\n    \"group-edge\"\n  ]\n}"
+    }
+  }
+}

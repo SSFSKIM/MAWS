@@ -1,0 +1,59 @@
+{
+  "id": "notification-to-email",
+  "type": "arrow",
+  "x": 1965,
+  "y": 830,
+  "width": 150,
+  "height": 0,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "transparent",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 1,
+  "opacity": 100,
+  "roundness": {
+    "type": 2
+  },
+  "groupIds": [],
+  "frameId": null,
+  "boundElements": [
+    {
+      "type": "text",
+      "id": "notification-to-email-label"
+    }
+  ],
+  "index": "b0H",
+  "seed": 1080,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false,
+  "points": [
+    [
+      0,
+      0
+    ],
+    [
+      150,
+      0
+    ]
+  ],
+  "startBinding": {
+    "elementId": "notification",
+    "focus": 0,
+    "gap": 5
+  },
+  "endBinding": {
+    "elementId": "email",
+    "focus": 0,
+    "gap": 5
+  },
+  "startArrowhead": null,
+  "endArrowhead": "arrow",
+  "elbowed": false,
+  "lastCommittedPoint": null
+}

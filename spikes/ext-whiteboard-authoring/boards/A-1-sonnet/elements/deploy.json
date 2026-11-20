@@ -1,0 +1,39 @@
+{
+  "id": "deploy",
+  "type": "rectangle",
+  "x": 1380,
+  "y": 100,
+  "width": 240,
+  "height": 70,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "#b2f2bb",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 1,
+  "opacity": 100,
+  "roundness": {
+    "type": 3
+  },
+  "groupIds": [],
+  "frameId": null,
+  "boundElements": [
+    {
+      "type": "text",
+      "id": "deploy-label"
+    },
+    {
+      "type": "arrow",
+      "id": "ci-checks-to-deploy"
+    }
+  ],
+  "index": "a4",
+  "seed": 1005,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false
+}

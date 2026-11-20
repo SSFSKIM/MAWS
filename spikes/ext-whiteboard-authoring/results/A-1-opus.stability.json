@@ -1,0 +1,19 @@
+{
+  "board": "boards/A-1-opus",
+  "mode": "A-repair",
+  "idsSame": true,
+  "geometryDiffersAcrossLoads": [],
+  "naiveDiffersAcrossLoads": [],
+  "naiveVsDisk": {
+    "files": 16,
+    "filesDiffering": 6,
+    "fieldsDiffering": {
+      "x": 6,
+      "width": 6
+    }
+  },
+  "patchAfterNoEdit": [
+    [],
+    []
+  ]
+}

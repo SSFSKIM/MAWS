@@ -1,0 +1,14 @@
+{
+ "type": "arrow",
+ "start": {
+  "id": "catalog-service"
+ },
+ "end": {
+  "id": "search-index"
+ },
+ "roughness": 0,
+ "z": 1,
+ "label": {
+  "text": "query"
+ }
+}

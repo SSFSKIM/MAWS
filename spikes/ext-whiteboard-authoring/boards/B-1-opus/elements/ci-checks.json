@@ -1,0 +1,11 @@
+{
+  "type": "rectangle",
+  "x": 1060,
+  "y": 200,
+  "width": 240,
+  "height": 70,
+  "label": {
+    "text": "CI checks"
+  },
+  "backgroundColor": "#e9ecef"
+}

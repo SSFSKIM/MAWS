@@ -1,0 +1,32 @@
+{
+  "id": "group-data",
+  "type": "rectangle",
+  "x": 1150,
+  "y": 285.0,
+  "width": 260,
+  "height": 755.0,
+  "angle": 0,
+  "strokeColor": "#6741d9",
+  "backgroundColor": "#d0bfff",
+  "fillStyle": "solid",
+  "strokeWidth": 1,
+  "strokeStyle": "solid",
+  "roughness": 0,
+  "opacity": 100,
+  "roundness": {
+    "type": 3
+  },
+  "groupIds": [
+    "grp-data"
+  ],
+  "frameId": null,
+  "boundElements": [],
+  "index": "a4",
+  "seed": 1035,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false
+}

@@ -1,0 +1,32 @@
+{
+  "id": "group-services",
+  "type": "rectangle",
+  "x": 350,
+  "y": 550,
+  "width": 1640,
+  "height": 345,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "#b2f2bb",
+  "fillStyle": "solid",
+  "strokeWidth": 1,
+  "strokeStyle": "solid",
+  "roughness": 1,
+  "opacity": 100,
+  "roundness": {
+    "type": 3
+  },
+  "groupIds": [
+    "grp-services"
+  ],
+  "frameId": null,
+  "boundElements": [],
+  "index": "a2",
+  "seed": 1003,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false
+}

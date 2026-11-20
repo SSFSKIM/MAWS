@@ -1,0 +1,17 @@
+{
+  "type": "arrow",
+  "x": 1260,
+  "y": 530,
+  "points": [
+    [
+      0,
+      0
+    ],
+    [
+      -280,
+      0
+    ]
+  ],
+  "strokeStyle": "dashed",
+  "frameId": "login-sequence"
+}

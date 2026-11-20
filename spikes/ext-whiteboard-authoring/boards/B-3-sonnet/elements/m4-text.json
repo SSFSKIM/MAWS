@@ -1,0 +1,8 @@
+{
+ "type": "text",
+ "x": 1180,
+ "y": 498,
+ "text": "SELECT user by email",
+ "fontSize": 20,
+ "frameId": "login-seq"
+}

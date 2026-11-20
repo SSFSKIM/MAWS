@@ -1,0 +1,14 @@
+{
+ "type": "arrow",
+ "start": {
+  "id": "event-bus"
+ },
+ "end": {
+  "id": "notification-service"
+ },
+ "roughness": 0,
+ "z": 1,
+ "label": {
+  "text": "consume"
+ }
+}

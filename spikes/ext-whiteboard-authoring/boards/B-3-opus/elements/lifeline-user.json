@@ -1,0 +1,20 @@
+{
+  "type": "line",
+  "x": 140,
+  "y": 120,
+  "points": [
+    [
+      0,
+      0
+    ],
+    [
+      0,
+      680
+    ]
+  ],
+  "strokeStyle": "dashed",
+  "strokeColor": "#868e96",
+  "strokeWidth": 1,
+  "z": -1,
+  "frameId": "login-sequence"
+}

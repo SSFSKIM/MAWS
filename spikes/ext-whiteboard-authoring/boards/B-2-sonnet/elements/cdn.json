@@ -1,0 +1,15 @@
+{
+ "type": "rectangle",
+ "x": -100,
+ "y": 310,
+ "width": 200,
+ "height": 60,
+ "label": {
+  "text": "CDN"
+ },
+ "backgroundColor": "#b2f2bb",
+ "roughness": 0,
+ "groupIds": [
+  "group-edge"
+ ]
+}

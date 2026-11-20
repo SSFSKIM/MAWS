@@ -1,0 +1,14 @@
+{
+ "type": "rectangle",
+ "x": 1525.0,
+ "y": 664.0,
+ "width": 230,
+ "height": 72,
+ "label": {
+  "text": "Event bus"
+ },
+ "backgroundColor": "#ffffff",
+ "groupIds": [
+  "group-data"
+ ]
+}

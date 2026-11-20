@@ -1,0 +1,54 @@
+{
+  "id": "review-to-ci-checks",
+  "type": "arrow",
+  "x": 985,
+  "y": 135.0,
+  "width": 70,
+  "height": 0,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "transparent",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 1,
+  "opacity": 100,
+  "roundness": {
+    "type": 2
+  },
+  "groupIds": [],
+  "frameId": null,
+  "boundElements": [],
+  "index": "aC",
+  "seed": 1013,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false,
+  "points": [
+    [
+      0,
+      0
+    ],
+    [
+      70,
+      0
+    ]
+  ],
+  "startBinding": {
+    "elementId": "review",
+    "focus": 0,
+    "gap": 5
+  },
+  "endBinding": {
+    "elementId": "ci-checks",
+    "focus": 0,
+    "gap": 5
+  },
+  "startArrowhead": null,
+  "endArrowhead": "arrow",
+  "elbowed": false,
+  "lastCommittedPoint": null
+}

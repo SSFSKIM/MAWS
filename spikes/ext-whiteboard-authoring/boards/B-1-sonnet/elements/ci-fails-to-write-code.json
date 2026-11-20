@@ -1,0 +1,23 @@
+{
+ "type": "arrow",
+ "start": {
+  "id": "ci-checks"
+ },
+ "end": {
+  "id": "write-code"
+ },
+ "via": [
+  [
+   1020.0,
+   380
+  ],
+  [
+   120.0,
+   380
+  ]
+ ],
+ "label": {
+  "text": "fails"
+ },
+ "strokeColor": "#c92a2a"
+}

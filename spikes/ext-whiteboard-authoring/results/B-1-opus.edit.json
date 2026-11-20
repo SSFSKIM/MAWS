@@ -1,0 +1,59 @@
+{
+  "board": "boards/B-1-opus",
+  "mode": "B",
+  "label": "Review",
+  "shape": "review",
+  "move": {
+    "moved": {
+      "dx": 0,
+      "dy": 150
+    },
+    "bound": [
+      {
+        "type": "text",
+        "id": "review#label"
+      },
+      {
+        "id": "open-pr-to-review",
+        "type": "arrow"
+      },
+      {
+        "id": "review-to-ci-checks",
+        "type": "arrow"
+      }
+    ],
+    "touched": [
+      "open-pr-to-review",
+      "review-to-ci-checks",
+      "review",
+      "review#label"
+    ],
+    "filesWritten": [
+      "elements/review.json"
+    ],
+    "patch": {
+      "elements/review.json": "{\n  \"type\": \"rectangle\",\n  \"x\": 740,\n  \"y\": 350,\n  \"width\": 240,\n  \"height\": 70,\n  \"label\": {\n    \"text\": \"Review\"\n  },\n  \"backgroundColor\": \"#ffec99\"\n}"
+    },
+    "roundTripDrift": [
+      {
+        "id": "open-pr-to-review",
+        "px": 15
+      },
+      {
+        "id": "review-to-ci-checks",
+        "px": 14.9
+      }
+    ]
+  },
+  "rename": {
+    "touched": [
+      "review#label"
+    ],
+    "filesWritten": [
+      "elements/review.json"
+    ],
+    "patch": {
+      "elements/review.json": "{\n  \"type\": \"rectangle\",\n  \"x\": 740,\n  \"y\": 200,\n  \"width\": 240,\n  \"height\": 70,\n  \"label\": {\n    \"text\": \"Renamed step\"\n  },\n  \"backgroundColor\": \"#ffec99\"\n}"
+    }
+  }
+}

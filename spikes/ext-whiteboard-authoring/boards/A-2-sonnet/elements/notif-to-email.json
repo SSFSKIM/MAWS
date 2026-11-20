@@ -1,0 +1,59 @@
+{
+  "id": "notif-to-email",
+  "type": "arrow",
+  "x": 1015.0,
+  "y": 1140.0,
+  "width": 530.0,
+  "height": 0.0,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "transparent",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 0,
+  "opacity": 100,
+  "roundness": {
+    "type": 2
+  },
+  "groupIds": [],
+  "frameId": null,
+  "boundElements": [
+    {
+      "type": "text",
+      "id": "notif-to-email-label"
+    }
+  ],
+  "index": "b0I",
+  "seed": 1567,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false,
+  "points": [
+    [
+      0.0,
+      0.0
+    ],
+    [
+      530.0,
+      0.0
+    ]
+  ],
+  "startBinding": {
+    "elementId": "notif",
+    "focus": 0,
+    "gap": 5
+  },
+  "endBinding": {
+    "elementId": "email",
+    "focus": 0,
+    "gap": 5
+  },
+  "startArrowhead": null,
+  "endArrowhead": "arrow",
+  "elbowed": false,
+  "lastCommittedPoint": null
+}

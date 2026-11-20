@@ -1,0 +1,59 @@
+{
+  "id": "order-to-payment",
+  "type": "arrow",
+  "x": 910.0,
+  "y": 790.0,
+  "width": 0.0,
+  "height": 70.0,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "transparent",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 0,
+  "opacity": 100,
+  "roundness": {
+    "type": 2
+  },
+  "groupIds": [],
+  "frameId": null,
+  "boundElements": [
+    {
+      "type": "text",
+      "id": "order-to-payment-label"
+    }
+  ],
+  "index": "b0A",
+  "seed": 1511,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false,
+  "points": [
+    [
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      70.0
+    ]
+  ],
+  "startBinding": {
+    "elementId": "order",
+    "focus": 0,
+    "gap": 5
+  },
+  "endBinding": {
+    "elementId": "payment",
+    "focus": 0,
+    "gap": 5
+  },
+  "startArrowhead": null,
+  "endArrowhead": "arrow",
+  "elbowed": false,
+  "lastCommittedPoint": null
+}

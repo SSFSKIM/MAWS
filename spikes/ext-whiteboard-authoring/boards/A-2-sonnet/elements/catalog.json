@@ -1,0 +1,49 @@
+{
+  "id": "catalog",
+  "type": "rectangle",
+  "x": 810,
+  "y": 565.0,
+  "width": 200,
+  "height": 70,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "#ffffff",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 0,
+  "opacity": 100,
+  "roundness": {
+    "type": 3
+  },
+  "groupIds": [
+    "grp-services"
+  ],
+  "frameId": null,
+  "boundElements": [
+    {
+      "type": "text",
+      "id": "catalog-label"
+    },
+    {
+      "type": "arrow",
+      "id": "gw-to-catalog"
+    },
+    {
+      "type": "arrow",
+      "id": "catalog-to-search"
+    },
+    {
+      "type": "arrow",
+      "id": "catalog-to-pg"
+    }
+  ],
+  "index": "aR",
+  "seed": 1196,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false
+}

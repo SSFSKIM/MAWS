@@ -1,0 +1,15 @@
+{
+ "type": "rectangle",
+ "x": 1815,
+ "y": 370,
+ "width": 200,
+ "height": 60,
+ "label": {
+  "text": "Stripe"
+ },
+ "backgroundColor": "#ffc9c9",
+ "roughness": 0,
+ "groupIds": [
+  "group-external"
+ ]
+}

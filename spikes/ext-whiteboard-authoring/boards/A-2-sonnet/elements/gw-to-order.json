@@ -1,0 +1,54 @@
+{
+  "id": "gw-to-order",
+  "type": "arrow",
+  "x": 610.48,
+  "y": 580.0,
+  "width": 229.05,
+  "height": 130.0,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "transparent",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 0,
+  "opacity": 100,
+  "roundness": {
+    "type": 2
+  },
+  "groupIds": [],
+  "frameId": null,
+  "boundElements": [],
+  "index": "b04",
+  "seed": 1469,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false,
+  "points": [
+    [
+      0.0,
+      0.0
+    ],
+    [
+      229.05,
+      130.0
+    ]
+  ],
+  "startBinding": {
+    "elementId": "gw",
+    "focus": 0,
+    "gap": 5
+  },
+  "endBinding": {
+    "elementId": "order",
+    "focus": 0,
+    "gap": 5
+  },
+  "startArrowhead": null,
+  "endArrowhead": "arrow",
+  "elbowed": false,
+  "lastCommittedPoint": null
+}

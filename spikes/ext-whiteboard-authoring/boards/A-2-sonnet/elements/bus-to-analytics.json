@@ -1,0 +1,59 @@
+{
+  "id": "bus-to-analytics",
+  "type": "arrow",
+  "x": 1385.0,
+  "y": 987.77,
+  "width": 160.0,
+  "height": 19.46,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "transparent",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 0,
+  "opacity": 100,
+  "roundness": {
+    "type": 2
+  },
+  "groupIds": [],
+  "frameId": null,
+  "boundElements": [
+    {
+      "type": "text",
+      "id": "bus-to-analytics-label"
+    }
+  ],
+  "index": "b0K",
+  "seed": 1581,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false,
+  "points": [
+    [
+      0.0,
+      0.0
+    ],
+    [
+      160.0,
+      19.46
+    ]
+  ],
+  "startBinding": {
+    "elementId": "bus",
+    "focus": 0,
+    "gap": 5
+  },
+  "endBinding": {
+    "elementId": "analytics",
+    "focus": 0,
+    "gap": 5
+  },
+  "startArrowhead": null,
+  "endArrowhead": "arrow",
+  "elbowed": false,
+  "lastCommittedPoint": null
+}

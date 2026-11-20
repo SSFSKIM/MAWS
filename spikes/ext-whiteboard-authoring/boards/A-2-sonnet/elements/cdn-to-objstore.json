@@ -1,0 +1,65 @@
+{
+  "id": "cdn-to-objstore",
+  "type": "arrow",
+  "x": 540.0,
+  "y": 260.0,
+  "width": 740.0,
+  "height": 165.0,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "transparent",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 0,
+  "opacity": 100,
+  "roundness": null,
+  "groupIds": [],
+  "frameId": null,
+  "boundElements": [
+    {
+      "type": "text",
+      "id": "cdn-to-objstore-label"
+    }
+  ],
+  "index": "ax",
+  "seed": 1420,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false,
+  "points": [
+    [
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      -90.0
+    ],
+    [
+      740.0,
+      -90.0
+    ],
+    [
+      740.0,
+      75.0
+    ]
+  ],
+  "startBinding": {
+    "elementId": "cdn",
+    "focus": 0,
+    "gap": 5
+  },
+  "endBinding": {
+    "elementId": "objstore",
+    "focus": 0,
+    "gap": 5
+  },
+  "startArrowhead": null,
+  "endArrowhead": "arrow",
+  "elbowed": false,
+  "lastCommittedPoint": null
+}

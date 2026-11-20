@@ -1,0 +1,19 @@
+{
+  "name": "maws-spike-ext-whiteboard-authoring",
+  "private": true,
+  "type": "module",
+  "description": "Spike: can an agent author Excalidraw boards (one file per element) from a written guide alone, with no page code on the machine? Findings only, never product code.",
+  "scripts": {
+    "build": "node build.mjs",
+    "judge": "node judge.mjs"
+  },
+  "dependencies": {
+    "@excalidraw/excalidraw": "0.18.1",
+    "react": "19.2.0",
+    "react-dom": "19.2.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "playwright-core": "1.63.0"
+  }
+}

@@ -1,0 +1,13 @@
+{
+ "type": "rectangle",
+ "x": 795.0,
+ "y": 24.0,
+ "width": 570.0,
+ "height": 882.0,
+ "backgroundColor": "#b2f2bb",
+ "opacity": 55,
+ "groupIds": [
+  "group-services"
+ ],
+ "z": -1
+}

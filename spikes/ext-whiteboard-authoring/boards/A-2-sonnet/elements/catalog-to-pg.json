@@ -1,0 +1,54 @@
+{
+  "id": "catalog-to-pg",
+  "type": "arrow",
+  "x": 975.78,
+  "y": 640.0,
+  "width": 238.44,
+  "height": 145.0,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "transparent",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 0,
+  "opacity": 100,
+  "roundness": {
+    "type": 2
+  },
+  "groupIds": [],
+  "frameId": null,
+  "boundElements": [],
+  "index": "b07",
+  "seed": 1490,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false,
+  "points": [
+    [
+      0.0,
+      0.0
+    ],
+    [
+      238.44,
+      145.0
+    ]
+  ],
+  "startBinding": {
+    "elementId": "catalog",
+    "focus": 0,
+    "gap": 5
+  },
+  "endBinding": {
+    "elementId": "pg",
+    "focus": 0,
+    "gap": 5
+  },
+  "startArrowhead": null,
+  "endArrowhead": "arrow",
+  "elbowed": false,
+  "lastCommittedPoint": null
+}

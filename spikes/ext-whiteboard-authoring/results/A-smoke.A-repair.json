@@ -1,0 +1,51 @@
+{
+  "mode": "A-repair",
+  "board": "boards/test/A-smoke",
+  "fileCount": 5,
+  "sceneCount": 5,
+  "dropped": [],
+  "extra": [],
+  "errors": [],
+  "repairs": [
+    "client: added arrow req to boundElements",
+    "server: added arrow req to boundElements",
+    "server-t: moved into its container by 12px"
+  ],
+  "indicesRewritten": 5,
+  "checks": {
+    "counts": {
+      "textOverflow": 0,
+      "textOverlap": 0,
+      "freeTextAcrossShape": 0,
+      "shapeOverlap": 0,
+      "arrowUnbound": 0,
+      "bindingNotReciprocal": 0,
+      "arrowEndDetached": 0,
+      "arrowThroughShape": 0,
+      "arrowLabelOff": 0,
+      "frameClipped": 0,
+      "orderHidesElement": 0,
+      "indexInvalid": 0
+    },
+    "findings": {
+      "textOverflow": [],
+      "textOverlap": [],
+      "freeTextAcrossShape": [],
+      "shapeOverlap": [],
+      "arrowUnbound": [],
+      "bindingNotReciprocal": [],
+      "arrowEndDetached": [],
+      "arrowThroughShape": [],
+      "arrowLabelOff": [],
+      "frameClipped": [],
+      "orderHidesElement": [],
+      "indexInvalid": []
+    },
+    "elementCount": 5
+  },
+  "blocked": [],
+  "consoleErrors": [
+    "Permissions policy violation: unload is not allowed in this document."
+  ],
+  "ms": 943
+}

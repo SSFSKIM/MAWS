@@ -1,0 +1,10 @@
+{
+ "type": "text",
+ "x": 345.0,
+ "y": -140.0,
+ "text": "Edge",
+ "fontSize": 28,
+ "groupIds": [
+  "group-edge"
+ ]
+}

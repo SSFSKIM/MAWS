@@ -1,0 +1,11 @@
+{
+ "type": "rectangle",
+ "x": 600,
+ "y": 200,
+ "width": 240,
+ "height": 70,
+ "label": {
+  "text": "Review"
+ },
+ "backgroundColor": "#ffec99"
+}

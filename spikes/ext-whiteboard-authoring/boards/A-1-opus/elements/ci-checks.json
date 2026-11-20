@@ -1,0 +1,47 @@
+{
+  "id": "ci-checks",
+  "type": "rectangle",
+  "x": 1060,
+  "y": 200,
+  "width": 240,
+  "height": 70,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "#ffc9c9",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 1,
+  "opacity": 100,
+  "roundness": {
+    "type": 3
+  },
+  "groupIds": [],
+  "frameId": null,
+  "boundElements": [
+    {
+      "type": "text",
+      "id": "ci-checks-label"
+    },
+    {
+      "type": "arrow",
+      "id": "review-to-ci-checks"
+    },
+    {
+      "type": "arrow",
+      "id": "ci-checks-to-deploy"
+    },
+    {
+      "type": "arrow",
+      "id": "ci-fails-to-write-code"
+    }
+  ],
+  "index": "a6",
+  "seed": 1007,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false
+}

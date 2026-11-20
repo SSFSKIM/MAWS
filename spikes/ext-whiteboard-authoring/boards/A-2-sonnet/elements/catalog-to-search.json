@@ -1,0 +1,59 @@
+{
+  "id": "catalog-to-search",
+  "type": "arrow",
+  "x": 1015.0,
+  "y": 621.28,
+  "width": 160.0,
+  "height": 32.43,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "transparent",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 0,
+  "opacity": 100,
+  "roundness": {
+    "type": 2
+  },
+  "groupIds": [],
+  "frameId": null,
+  "boundElements": [
+    {
+      "type": "text",
+      "id": "catalog-to-search-label"
+    }
+  ],
+  "index": "b05",
+  "seed": 1476,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false,
+  "points": [
+    [
+      0.0,
+      0.0
+    ],
+    [
+      160.0,
+      32.43
+    ]
+  ],
+  "startBinding": {
+    "elementId": "catalog",
+    "focus": 0,
+    "gap": 5
+  },
+  "endBinding": {
+    "elementId": "search",
+    "focus": 0,
+    "gap": 5
+  },
+  "startArrowhead": null,
+  "endArrowhead": "arrow",
+  "elbowed": false,
+  "lastCommittedPoint": null
+}

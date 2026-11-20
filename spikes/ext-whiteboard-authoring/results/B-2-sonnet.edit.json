@@ -1,0 +1,121 @@
+{
+  "board": "boards/B-2-sonnet",
+  "mode": "B",
+  "label": "Load balancer",
+  "shape": "load-balancer",
+  "move": {
+    "moved": {
+      "dx": 120,
+      "dy": 0
+    },
+    "bound": [
+      {
+        "type": "text",
+        "id": "load-balancer#label"
+      },
+      {
+        "id": "android-app--load-balancer",
+        "type": "arrow"
+      },
+      {
+        "id": "ios-app--load-balancer",
+        "type": "arrow"
+      },
+      {
+        "id": "load-balancer--api-gateway",
+        "type": "arrow"
+      },
+      {
+        "id": "web-app--load-balancer",
+        "type": "arrow"
+      }
+    ],
+    "touched": [
+      "bg-edge",
+      "api-gateway",
+      "cdn",
+      "load-balancer",
+      "title-edge",
+      "android-app--load-balancer",
+      "api-gateway--auth-service",
+      "api-gateway--cart-service",
+      "api-gateway--catalog-service",
+      "api-gateway--order-service",
+      "cdn--object-storage",
+      "ios-app--load-balancer",
+      "load-balancer--api-gateway",
+      "web-app--cdn",
+      "web-app--load-balancer",
+      "api-gateway#label",
+      "cdn#label",
+      "load-balancer#label"
+    ],
+    "filesWritten": [
+      "elements/bg-edge.json",
+      "elements/api-gateway.json",
+      "elements/cdn.json",
+      "elements/load-balancer.json",
+      "elements/title-edge.json"
+    ],
+    "patch": {
+      "elements/bg-edge.json": "{\n  \"type\": \"rectangle\",\n  \"x\": -10,\n  \"y\": 240,\n  \"width\": 910,\n  \"height\": 160,\n  \"backgroundColor\": \"#ebfbee\",\n  \"strokeColor\": \"#2f9e44\",\n  \"roughness\": 0,\n  \"z\": -1,\n  \"groupIds\": [\n    \"group-edge\"\n  ]\n}",
+      "elements/api-gateway.json": "{\n  \"type\": \"rectangle\",\n  \"x\": 670,\n  \"y\": 310,\n  \"width\": 200,\n  \"height\": 60,\n  \"label\": {\n    \"text\": \"API gateway\"\n  },\n  \"backgroundColor\": \"#b2f2bb\",\n  \"roughness\": 0,\n  \"groupIds\": [\n    \"group-edge\"\n  ]\n}",
+      "elements/cdn.json": "{\n  \"type\": \"rectangle\",\n  \"x\": 20,\n  \"y\": 310,\n  \"width\": 200,\n  \"height\": 60,\n  \"label\": {\n    \"text\": \"CDN\"\n  },\n  \"backgroundColor\": \"#b2f2bb\",\n  \"roughness\": 0,\n  \"groupIds\": [\n    \"group-edge\"\n  ]\n}",
+      "elements/load-balancer.json": "{\n  \"type\": \"rectangle\",\n  \"x\": 345,\n  \"y\": 310,\n  \"width\": 200,\n  \"height\": 60,\n  \"label\": {\n    \"text\": \"Load balancer\"\n  },\n  \"backgroundColor\": \"#b2f2bb\",\n  \"roughness\": 0,\n  \"groupIds\": [\n    \"group-edge\"\n  ]\n}",
+      "elements/title-edge.json": "{\n  \"type\": \"text\",\n  \"x\": 8,\n  \"y\": 256,\n  \"text\": \"Edge\",\n  \"fontSize\": 28,\n  \"groupIds\": [\n    \"group-edge\"\n  ]\n}"
+    },
+    "roundTripDrift": [
+      {
+        "id": "android-app--load-balancer",
+        "px": 5.8
+      },
+      {
+        "id": "api-gateway--auth-service",
+        "px": 11.3
+      },
+      {
+        "id": "api-gateway--cart-service",
+        "px": 6.9
+      },
+      {
+        "id": "api-gateway--catalog-service",
+        "px": 4.1
+      },
+      {
+        "id": "api-gateway--order-service",
+        "px": 6.8
+      },
+      {
+        "id": "cdn--object-storage",
+        "px": 4.4
+      },
+      {
+        "id": "ios-app--load-balancer",
+        "px": 5.5
+      },
+      {
+        "id": "load-balancer--api-gateway",
+        "px": 0.8
+      },
+      {
+        "id": "web-app--cdn",
+        "px": 5.5
+      },
+      {
+        "id": "web-app--load-balancer",
+        "px": 10.1
+      }
+    ]
+  },
+  "rename": {
+    "touched": [
+      "load-balancer#label"
+    ],
+    "filesWritten": [
+      "elements/load-balancer.json"
+    ],
+    "patch": {
+      "elements/load-balancer.json": "{\n  \"type\": \"rectangle\",\n  \"x\": 225,\n  \"y\": 310,\n  \"width\": 200,\n  \"height\": 60,\n  \"label\": {\n    \"text\": \"Renamed step\"\n  },\n  \"backgroundColor\": \"#b2f2bb\",\n  \"roughness\": 0,\n  \"groupIds\": [\n    \"group-edge\"\n  ]\n}"
+    }
+  }
+}

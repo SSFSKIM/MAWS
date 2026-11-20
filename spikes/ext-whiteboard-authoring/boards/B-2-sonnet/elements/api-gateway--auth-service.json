@@ -1,0 +1,14 @@
+{
+ "type": "arrow",
+ "start": {
+  "id": "api-gateway"
+ },
+ "end": {
+  "id": "auth-service"
+ },
+ "roughness": 0,
+ "z": 1,
+ "label": {
+  "text": "verify token"
+ }
+}

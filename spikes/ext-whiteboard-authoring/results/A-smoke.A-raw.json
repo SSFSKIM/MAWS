@@ -1,0 +1,52 @@
+{
+  "mode": "A-raw",
+  "board": "boards/test/A-smoke",
+  "fileCount": 5,
+  "sceneCount": 5,
+  "dropped": [],
+  "extra": [],
+  "errors": [],
+  "repairs": [],
+  "indicesRewritten": 5,
+  "checks": {
+    "counts": {
+      "textOverflow": 1,
+      "textOverlap": 0,
+      "freeTextAcrossShape": 0,
+      "shapeOverlap": 0,
+      "arrowUnbound": 0,
+      "bindingNotReciprocal": 2,
+      "arrowEndDetached": 0,
+      "arrowThroughShape": 0,
+      "arrowLabelOff": 0,
+      "frameClipped": 0,
+      "orderHidesElement": 0,
+      "indexInvalid": 0
+    },
+    "findings": {
+      "textOverflow": [
+        "server-t \"Server with a long name\" spills 40px out of server"
+      ],
+      "textOverlap": [],
+      "freeTextAcrossShape": [],
+      "shapeOverlap": [],
+      "arrowUnbound": [],
+      "bindingNotReciprocal": [
+        "req.start -> client lacks the arrow in boundElements",
+        "req.end -> server lacks the arrow in boundElements"
+      ],
+      "arrowEndDetached": [],
+      "arrowThroughShape": [],
+      "arrowLabelOff": [],
+      "frameClipped": [],
+      "orderHidesElement": [],
+      "indexInvalid": []
+    },
+    "elementCount": 5
+  },
+  "blocked": [],
+  "consoleErrors": [
+    "Permissions policy violation: unload is not allowed in this document."
+  ],
+  "ms": 1162
+}

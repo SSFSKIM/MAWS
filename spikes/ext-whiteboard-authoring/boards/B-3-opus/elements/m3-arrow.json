@@ -1,0 +1,16 @@
+{
+  "type": "arrow",
+  "x": 700,
+  "y": 340,
+  "points": [
+    [
+      0,
+      0
+    ],
+    [
+      280,
+      0
+    ]
+  ],
+  "frameId": "login-sequence"
+}

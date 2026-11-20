@@ -1,0 +1,14 @@
+{
+ "type": "arrow",
+ "start": {
+  "id": "notification-service"
+ },
+ "end": {
+  "id": "email-provider"
+ },
+ "roughness": 0,
+ "z": 1,
+ "label": {
+  "text": "send"
+ }
+}

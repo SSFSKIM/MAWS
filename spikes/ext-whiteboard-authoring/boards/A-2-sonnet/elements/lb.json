@@ -1,0 +1,53 @@
+{
+  "id": "lb",
+  "type": "rectangle",
+  "x": 440,
+  "y": 385.0,
+  "width": 200,
+  "height": 70,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "#ffffff",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 0,
+  "opacity": 100,
+  "roundness": {
+    "type": 3
+  },
+  "groupIds": [
+    "grp-edge"
+  ],
+  "frameId": null,
+  "boundElements": [
+    {
+      "type": "text",
+      "id": "lb-label"
+    },
+    {
+      "type": "arrow",
+      "id": "web-to-lb"
+    },
+    {
+      "type": "arrow",
+      "id": "ios-to-lb"
+    },
+    {
+      "type": "arrow",
+      "id": "android-to-lb"
+    },
+    {
+      "type": "arrow",
+      "id": "lb-to-gw"
+    }
+  ],
+  "index": "aJ",
+  "seed": 1140,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false
+}

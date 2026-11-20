@@ -1,0 +1,14 @@
+{
+ "type": "rectangle",
+ "x": 1785,
+ "y": 300,
+ "width": 260,
+ "height": 540,
+ "backgroundColor": "#fff5f5",
+ "strokeColor": "#e03131",
+ "roughness": 0,
+ "z": -1,
+ "groupIds": [
+  "group-external"
+ ]
+}

@@ -1,0 +1,45 @@
+{
+  "id": "payment",
+  "type": "rectangle",
+  "x": 1740,
+  "y": 625,
+  "width": 220,
+  "height": 70,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "#ffffff",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 1,
+  "opacity": 100,
+  "roundness": {
+    "type": 3
+  },
+  "groupIds": [
+    "grp-services"
+  ],
+  "frameId": null,
+  "boundElements": [
+    {
+      "type": "text",
+      "id": "payment-label"
+    },
+    {
+      "type": "arrow",
+      "id": "order-to-payment"
+    },
+    {
+      "type": "arrow",
+      "id": "payment-to-stripe"
+    }
+  ],
+  "index": "aU",
+  "seed": 1031,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false
+}

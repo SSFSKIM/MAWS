@@ -1,0 +1,32 @@
+{
+  "id": "group-edge",
+  "type": "rectangle",
+  "x": 10,
+  "y": 275,
+  "width": 1470,
+  "height": 175,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "#d0bfff",
+  "fillStyle": "solid",
+  "strokeWidth": 1,
+  "strokeStyle": "solid",
+  "roughness": 1,
+  "opacity": 100,
+  "roundness": {
+    "type": 3
+  },
+  "groupIds": [
+    "grp-edge"
+  ],
+  "frameId": null,
+  "boundElements": [],
+  "index": "a1",
+  "seed": 1002,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false
+}

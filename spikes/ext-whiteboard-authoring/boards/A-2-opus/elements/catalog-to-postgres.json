@@ -1,0 +1,54 @@
+{
+  "id": "catalog-to-postgres",
+  "type": "arrow",
+  "x": 1170,
+  "y": 700,
+  "width": 0,
+  "height": 465,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "transparent",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 1,
+  "opacity": 100,
+  "roundness": {
+    "type": 2
+  },
+  "groupIds": [],
+  "frameId": null,
+  "boundElements": [],
+  "index": "b06",
+  "seed": 1069,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false,
+  "points": [
+    [
+      0,
+      0
+    ],
+    [
+      0,
+      465
+    ]
+  ],
+  "startBinding": {
+    "elementId": "catalog",
+    "focus": 0,
+    "gap": 5
+  },
+  "endBinding": {
+    "elementId": "postgres",
+    "focus": 0,
+    "gap": 5
+  },
+  "startArrowhead": null,
+  "endArrowhead": "arrow",
+  "elbowed": false,
+  "lastCommittedPoint": null
+}

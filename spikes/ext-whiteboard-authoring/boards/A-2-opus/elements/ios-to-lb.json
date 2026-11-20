@@ -1,0 +1,59 @@
+{
+  "id": "ios-to-lb",
+  "type": "arrow",
+  "x": 660,
+  "y": 150,
+  "width": 0,
+  "height": 195,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "transparent",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 1,
+  "opacity": 100,
+  "roundness": {
+    "type": 2
+  },
+  "groupIds": [],
+  "frameId": null,
+  "boundElements": [
+    {
+      "type": "text",
+      "id": "ios-to-lb-label"
+    }
+  ],
+  "index": "as",
+  "seed": 1055,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false,
+  "points": [
+    [
+      0,
+      0
+    ],
+    [
+      0,
+      195
+    ]
+  ],
+  "startBinding": {
+    "elementId": "ios",
+    "focus": 0,
+    "gap": 5
+  },
+  "endBinding": {
+    "elementId": "lb",
+    "focus": 0,
+    "gap": 5
+  },
+  "startArrowhead": null,
+  "endArrowhead": "arrow",
+  "elbowed": false,
+  "lastCommittedPoint": null
+}

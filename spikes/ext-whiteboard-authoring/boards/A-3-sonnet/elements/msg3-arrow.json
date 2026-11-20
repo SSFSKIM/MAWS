@@ -1,0 +1,46 @@
+{
+  "id": "msg3-arrow",
+  "type": "arrow",
+  "x": 670,
+  "y": 310,
+  "width": 270,
+  "height": 0,
+  "angle": 0,
+  "strokeColor": "#1e1e1e",
+  "backgroundColor": "transparent",
+  "fillStyle": "solid",
+  "strokeWidth": 2,
+  "strokeStyle": "solid",
+  "roughness": 1,
+  "opacity": 100,
+  "roundness": {
+    "type": 2
+  },
+  "groupIds": [],
+  "frameId": "login-frame",
+  "boundElements": [],
+  "index": "aK",
+  "seed": 1147,
+  "version": 1,
+  "versionNonce": 0,
+  "isDeleted": false,
+  "updated": 1,
+  "link": null,
+  "locked": false,
+  "points": [
+    [
+      0,
+      0
+    ],
+    [
+      270,
+      0
+    ]
+  ],
+  "startBinding": null,
+  "endBinding": null,
+  "startArrowhead": null,
+  "endArrowhead": "arrow",
+  "lastCommittedPoint": null,
+  "elbowed": false
+}

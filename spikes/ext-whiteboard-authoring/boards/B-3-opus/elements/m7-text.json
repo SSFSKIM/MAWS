@@ -1,0 +1,8 @@
+{
+  "type": "text",
+  "x": 464,
+  "y": 642,
+  "text": "200 + session cookie",
+  "fontSize": 16,
+  "frameId": "login-sequence"
+}

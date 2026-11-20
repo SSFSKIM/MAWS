@@ -1,0 +1,56 @@
+{
+  "board": "boards/A-1-sonnet",
+  "mode": "A-repair",
+  "label": "Review",
+  "shape": "review",
+  "move": {
+    "moved": {
+      "dx": 0,
+      "dy": 150
+    },
+    "bound": [
+      {
+        "type": "text",
+        "id": "review-label"
+      },
+      {
+        "type": "arrow",
+        "id": "open-pr-to-review"
+      },
+      {
+        "type": "arrow",
+        "id": "review-to-ci-checks"
+      }
+    ],
+    "touched": [
+      "review",
+      "review-label",
+      "open-pr-to-review",
+      "review-to-ci-checks"
+    ],
+    "filesWritten": [
+      "elements/review.json",
+      "elements/review-label.json",
+      "elements/open-pr-to-review.json",
+      "elements/review-to-ci-checks.json"
+    ],
+    "patch": {
+      "elements/review.json": "{\n  \"id\": \"review\",\n  \"type\": \"rectangle\",\n  \"x\": 740,\n  \"y\": 250.00003051757812,\n  \"width\": 240,\n  \"height\": 70,\n  \"angle\": 0,\n  \"strokeColor\": \"#1e1e1e\",\n  \"backgroundColor\": \"#a5d8ff\",\n  \"fillStyle\": \"solid\",\n  \"strokeWidth\": 2,\n  \"strokeStyle\": \"solid\",\n  \"roughness\": 1,\n  \"opacity\": 100,\n  \"roundness\": {\n    \"type\": 3\n  },\n  \"groupIds\": [],\n  \"frameId\": null,\n  \"boundElements\": [\n    {\n      \"type\": \"text\",\n      \"id\": \"review-label\"\n    },\n    {\n      \"type\": \"arrow\",\n      \"id\": \"open-pr-to-review\"\n    },\n    {\n      \"type\": \"arrow\",\n      \"id\": \"review-to-ci-checks\"\n    }\n  ],\n  \"index\": \"a2\",\n  \"seed\": 1003,\n  \"version\": 1,\n  \"versionNonce\": 0,\n  \"isDeleted\": false,\n  \"updated\": 1,\n  \"link\": null,\n  \"locked\": false\n}",
+      "elements/review-label.json": "{\n  \"id\": \"review-label\",\n  \"type\": \"text\",\n  \"x\": 824,\n  \"y\": 272.5000305175781,\n  \"width\": 72,\n  \"height\": 25,\n  \"angle\": 0,\n  \"strokeColor\": \"#1e1e1e\",\n  \"backgroundColor\": \"transparent\",\n  \"fillStyle\": \"solid\",\n  \"strokeWidth\": 2,\n  \"strokeStyle\": \"solid\",\n  \"roughness\": 1,\n  \"opacity\": 100,\n  \"roundness\": null,\n  \"groupIds\": [],\n  \"frameId\": null,\n  \"boundElements\": [],\n  \"index\": \"a7\",\n  \"seed\": 1008,\n  \"version\": 1,\n  \"versionNonce\": 0,\n  \"isDeleted\": false,\n  \"updated\": 1,\n  \"link\": null,\n  \"locked\": false,\n  \"text\": \"Review\",\n  \"originalText\": \"Review\",\n  \"fontSize\": 20,\n  \"fontFamily\": 5,\n  \"lineHeight\": 1.25,\n  \"textAlign\": \"center\",\n  \"verticalAlign\": \"middle\",\n  \"containerId\": \"review\",\n  \"autoResize\": true\n}",
+      "elements/open-pr-to-review.json": "{\n  \"id\": \"open-pr-to-review\",\n  \"type\": \"arrow\",\n  \"x\": 628.2306806772593,\n  \"y\": 171.5238786355189,\n  \"width\": 160.4195465307114,\n  \"height\": 76.9522732465403,\n  \"angle\": 0,\n  \"strokeColor\": \"#1e1e1e\",\n  \"backgroundColor\": \"transparent\",\n  \"fillStyle\": \"solid\",\n  \"strokeWidth\": 2,\n  \"strokeStyle\": \"solid\",\n  \"roughness\": 1,\n  \"opacity\": 100,\n  \"roundness\": {\n    \"type\": 2\n  },\n  \"groupIds\": [],\n  \"frameId\": null,\n  \"boundElements\": [],\n  \"index\": \"aB\",\n  \"seed\": 1012,\n  \"version\": 1,\n  \"versionNonce\": 0,\n  \"isDeleted\": false,\n  \"updated\": 1,\n  \"link\": null,\n  \"locked\": false,\n  \"points\": [\n    [\n      0,\n      0\n    ],\n    [\n      160.4195465307114,\n      76.9522732465403\n    ]\n  ],\n  \"startBinding\": {\n    \"elementId\": \"open-pr\",\n    \"focus\": 0,\n    \"gap\": 5\n  },\n  \"endBinding\": {\n    \"elementId\": \"review\",\n    \"focus\": 0,\n    \"gap\": 5\n  },\n  \"startArrowhead\": null,\n  \"endArrowhead\": \"arrow\",\n  \"elbowed\": false,\n  \"lastCommittedPoint\": null\n}",
+      "elements/review-to-ci-checks.json": "{\n  \"id\": \"review-to-ci-checks\",\n  \"type\": \"arrow\",\n  \"x\": 931.5209878160583,\n  \"y\": 248.4761518820592,\n  \"width\": 160.53742764796175,\n  \"height\": 76.95227324654027,\n  \"angle\": 0,\n  \"strokeColor\": \"#1e1e1e\",\n  \"backgroundColor\": \"transparent\",\n  \"fillStyle\": \"solid\",\n  \"strokeWidth\": 2,\n  \"strokeStyle\": \"solid\",\n  \"roughness\": 1,\n  \"opacity\": 100,\n  \"roundness\": {\n    \"type\": 2\n  },\n  \"groupIds\": [],\n  \"frameId\": null,\n  \"boundElements\": [],\n  \"index\": \"aC\",\n  \"seed\": 1013,\n  \"version\": 1,\n  \"versionNonce\": 0,\n  \"isDeleted\": false,\n  \"updated\": 1,\n  \"link\": null,\n  \"locked\": false,\n  \"points\": [\n    [\n      0,\n      0\n    ],\n    [\n      160.53742764796175,\n      -76.95227324654027\n    ]\n  ],\n  \"startBinding\": {\n    \"elementId\": \"review\",\n    \"focus\": 0,\n    \"gap\": 5\n  },\n  \"endBinding\": {\n    \"elementId\": \"ci-checks\",\n    \"focus\": 0,\n    \"gap\": 5\n  },\n  \"startArrowhead\": null,\n  \"endArrowhead\": \"arrow\",\n  \"elbowed\": false,\n  \"lastCommittedPoint\": null\n}"
+    },
+    "roundTripDrift": []
+  },
+  "rename": {
+    "touched": [
+      "review-label"
+    ],
+    "filesWritten": [
+      "elements/review-label.json"
+    ],
+    "patch": {
+      "elements/review-label.json": "{\n  \"id\": \"review-label\",\n  \"type\": \"text\",\n  \"x\": 792.5000534057617,\n  \"y\": 122.5,\n  \"width\": 134.99989318847656,\n  \"height\": 25,\n  \"angle\": 0,\n  \"strokeColor\": \"#1e1e1e\",\n  \"backgroundColor\": \"transparent\",\n  \"fillStyle\": \"solid\",\n  \"strokeWidth\": 2,\n  \"strokeStyle\": \"solid\",\n  \"roughness\": 1,\n  \"opacity\": 100,\n  \"roundness\": null,\n  \"groupIds\": [],\n  \"frameId\": null,\n  \"boundElements\": [],\n  \"index\": \"a7\",\n  \"seed\": 1008,\n  \"version\": 1,\n  \"versionNonce\": 0,\n  \"isDeleted\": false,\n  \"updated\": 1,\n  \"link\": null,\n  \"locked\": false,\n  \"text\": \"Renamed step\",\n  \"originalText\": \"Renamed step\",\n  \"fontSize\": 20,\n  \"fontFamily\": 5,\n  \"lineHeight\": 1.25,\n  \"textAlign\": \"center\",\n  \"verticalAlign\": \"middle\",\n  \"containerId\": \"review\",\n  \"autoResize\": true\n}"
+    }
+  }
+}
