@@ -1,0 +1,336 @@
+[
+ {
+  "suite": "blast",
+  "shape": "iframe",
+  "row": "meta",
+  "load1": 6.6,
+  "electron": "44.4.5",
+  "chrome": "152.0.7977.130",
+  "features": null
+ },
+ {
+  "suite": "blast",
+  "shape": "iframe",
+  "row": "blast.iframe.baseline",
+  "load1": 6.6,
+  "raf": {
+   "n": 480,
+   "p50": 8.3,
+   "p95": 10,
+   "max": 10.4,
+   "mean": 8.33
+  },
+  "fps": 120.3,
+  "lag": {
+   "n": 400,
+   "p50": 0,
+   "p95": 1.2,
+   "max": 2.2,
+   "mean": 0.33
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 40,
+   "p50": 0.28,
+   "p95": 0.53,
+   "max": 1.21,
+   "mean": 0.31
+  }
+ },
+ {
+  "suite": "blast",
+  "shape": "iframe",
+  "row": "blast.iframe.canvas.blur+readback",
+  "load1": 6.7,
+  "raf": {
+   "n": 481,
+   "p50": 8.3,
+   "p95": 10,
+   "max": 10.4,
+   "mean": 8.34
+  },
+  "fps": 120.5,
+  "lag": {
+   "n": 401,
+   "p50": 0,
+   "p95": 1.5,
+   "max": 2.3,
+   "mean": 0.37
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 40,
+   "p50": 0.27,
+   "p95": 0.37,
+   "max": 0.46,
+   "mean": 0.28
+  },
+  "app": {
+   "fps": 11,
+   "raf": {
+    "max": 109.1,
+    "mean": 96.42,
+    "n": 21,
+    "p50": 100.1,
+    "p95": 108.7
+   }
+  },
+  "gpu": {
+   "pid": 29833,
+   "type": "GPU",
+   "name": "GPU",
+   "workingSetMB": 82.3,
+   "footprintMB": 60.5,
+   "cpu": 0
+  }
+ },
+ {
+  "suite": "blast",
+  "shape": "iframe",
+  "row": "blast.iframe.canvas.blur",
+  "load1": 6.1,
+  "raf": {
+   "n": 480,
+   "p50": 8.3,
+   "p95": 9.9,
+   "max": 10.4,
+   "mean": 8.33
+  },
+  "fps": 120.3,
+  "lag": {
+   "n": 400,
+   "p50": 0,
+   "p95": 1.5,
+   "max": 2.4,
+   "mean": 0.41
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 40,
+   "p50": 0.26,
+   "p95": 0.32,
+   "max": 0.35,
+   "mean": 0.26
+  },
+  "app": {
+   "fps": 11,
+   "raf": {
+    "max": 116.4,
+    "mean": 97.89,
+    "n": 21,
+    "p50": 100.1,
+    "p95": 110.3
+   }
+  },
+  "gpu": {
+   "pid": 29833,
+   "type": "GPU",
+   "name": "GPU",
+   "workingSetMB": 82.9,
+   "footprintMB": 58.7,
+   "cpu": 1.1
+  }
+ },
+ {
+  "suite": "blast",
+  "shape": "iframe",
+  "row": "blast.iframe.canvas.plain",
+  "load1": 6,
+  "raf": {
+   "n": 480,
+   "p50": 8.3,
+   "p95": 10.3,
+   "max": 10.4,
+   "mean": 8.33
+  },
+  "fps": 120.3,
+  "lag": {
+   "n": 400,
+   "p50": 0,
+   "p95": 2,
+   "max": 2.6,
+   "mean": 0.46
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 40,
+   "p50": 0.27,
+   "p95": 0.39,
+   "max": 0.58,
+   "mean": 0.28
+  },
+  "app": {
+   "fps": 69,
+   "raf": {
+    "max": 18.7,
+    "mean": 14.6,
+    "n": 137,
+    "p50": 16.6,
+    "p95": 18.2
+   }
+  },
+  "gpu": {
+   "pid": 29833,
+   "type": "GPU",
+   "name": "GPU",
+   "workingSetMB": 83.4,
+   "footprintMB": 76.7,
+   "cpu": 1.2
+  }
+ },
+ {
+  "suite": "blast",
+  "shape": "iframe",
+  "row": "blast.iframe.three",
+  "load1": 6.2,
+  "raf": {
+   "n": 480,
+   "p50": 8.3,
+   "p95": 10,
+   "max": 10.4,
+   "mean": 8.34
+  },
+  "fps": 120.3,
+  "lag": {
+   "n": 400,
+   "p50": 0.1,
+   "p95": 1.1,
+   "max": 1.9,
+   "mean": 0.32
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 40,
+   "p50": 0.28,
+   "p95": 0.34,
+   "max": 0.4,
+   "mean": 0.28
+  },
+  "app": {
+   "fps": 121,
+   "raf": {
+    "max": 10.4,
+    "mean": 8.32,
+    "n": 241,
+    "p50": 8.3,
+    "p95": 10.1
+   }
+  }
+ },
+ {
+  "suite": "blast",
+  "shape": "iframe",
+  "row": "blast.iframe.alloc2GB",
+  "load1": 6,
+  "raf": {
+   "n": 477,
+   "p50": 8.3,
+   "p95": 10.2,
+   "max": 34.5,
+   "mean": 8.39
+  },
+  "fps": 119.5,
+  "lag": {
+   "n": 400,
+   "p50": 0.1,
+   "p95": 1.3,
+   "max": 2.7,
+   "mean": 0.35
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 40,
+   "p50": 0.27,
+   "p95": 0.42,
+   "max": 0.58,
+   "mean": 0.28
+  },
+  "alloc": {
+   "mb": 2048,
+   "ok": true
+  },
+  "appProcess": {
+   "pid": 35389,
+   "type": "Tab",
+   "workingSetMB": 2138.9,
+   "footprintMB": 2069.3,
+   "cpu": 0
+  },
+  "gone": []
+ },
+ {
+  "suite": "blast",
+  "shape": "iframe",
+  "row": "blast.iframe.busy",
+  "load1": 6.3,
+  "raf": {
+   "n": 480,
+   "p50": 8.3,
+   "p95": 10,
+   "max": 10.4,
+   "mean": 8.34
+  },
+  "fps": 120.3,
+  "lag": {
+   "n": 400,
+   "p50": 0.1,
+   "p95": 1.2,
+   "max": 2.1,
+   "mean": 0.37
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 40,
+   "p50": 0.25,
+   "p95": 0.34,
+   "max": 0.4,
+   "mean": 0.26
+  },
+  "appAnsweredWhileBusy": "timeout 2000 ms",
+  "pidBefore": 36372,
+  "recovered": {
+   "hostAlive": 2,
+   "deadFrame": {
+    "stillListed": false
+   },
+   "newPid": 37490,
+   "reloadMs": 924,
+   "appWorks": true
+  },
+  "gone": [],
+  "after": {
+   "raf": {
+    "n": 240,
+    "p50": 8.3,
+    "p95": 10.1,
+    "max": 10.4,
+    "mean": 8.34
+   },
+   "fps": 120.5,
+   "lag": {
+    "n": 200,
+    "p50": 0.1,
+    "p95": 1.3,
+    "max": 2.1,
+    "mean": 0.36
+   },
+   "vis": "visible",
+   "mainToHostRtt": {
+    "n": 20,
+    "p50": 0.25,
+    "p95": 0.34,
+    "max": 0.34,
+    "mean": 0.25
+   }
+  }
+ },
+ {
+  "suite": "blast",
+  "shape": "iframe",
+  "row": "blast.iframe.busyNavigate",
+  "load1": 6.1,
+  "pidHung": 37490,
+  "navigatedWithoutKill": false,
+  "note": "host set the iframe src of a hung same-app frame"
+ }
+]

@@ -1,0 +1,964 @@
+[
+ {
+  "suite": "iso",
+  "row": "meta",
+  "load1": 7.3,
+  "electron": "45.4.1",
+  "chrome": "156.0.8078.100",
+  "features": null
+ },
+ {
+  "suite": "iso",
+  "row": "iso.iframe",
+  "load1": 7.3,
+  "host": "file",
+  "hostPid": 25387,
+  "hostOrigin": "file://",
+  "frames": {
+   "a1": {
+    "sandbox": "opaque",
+    "pid": 25392,
+    "rph": 5,
+    "origin": "null",
+    "url": "ext-app://a/index.html",
+    "type": "Tab"
+   },
+   "a2": {
+    "sandbox": "opaque",
+    "pid": 25392,
+    "rph": 5,
+    "origin": "null",
+    "url": "ext-app://a/index.html",
+    "type": "Tab"
+   },
+   "b1": {
+    "sandbox": "opaque",
+    "pid": 25399,
+    "rph": 6,
+    "origin": "null",
+    "url": "ext-app://b/index.html",
+    "type": "Tab"
+   },
+   "c1": {
+    "sandbox": "origin",
+    "pid": 25403,
+    "rph": 7,
+    "origin": "ext-app://c",
+    "url": "ext-app://c/index.html",
+    "type": "Tab"
+   },
+   "c2": {
+    "sandbox": "origin",
+    "pid": 25403,
+    "rph": 7,
+    "origin": "ext-app://c",
+    "url": "ext-app://c/index.html",
+    "type": "Tab"
+   },
+   "d1": {
+    "sandbox": "origin",
+    "pid": 25413,
+    "rph": 8,
+    "origin": "ext-app://d",
+    "url": "ext-app://d/index.html",
+    "type": "Tab"
+   },
+   "e1": {
+    "sandbox": "none",
+    "pid": 25433,
+    "rph": 9,
+    "origin": "ext-app://e",
+    "url": "ext-app://e/index.html",
+    "type": "Tab"
+   },
+   "e2": {
+    "sandbox": "none",
+    "pid": 25433,
+    "rph": 9,
+    "origin": "ext-app://e",
+    "url": "ext-app://e/index.html",
+    "type": "Tab"
+   },
+   "a3": {
+    "sandbox": "origin",
+    "pid": 25436,
+    "rph": 10,
+    "origin": "ext-app://a",
+    "url": "ext-app://a/index.html",
+    "type": "Tab"
+   }
+  },
+  "rendererCount": 7
+ },
+ {
+  "suite": "iso",
+  "row": "iso.iframe",
+  "load1": 7.3,
+  "host": "maws-host",
+  "hostPid": 25437,
+  "hostOrigin": "maws-host://host",
+  "frames": {
+   "a1": {
+    "sandbox": "opaque",
+    "pid": 25438,
+    "rph": 12,
+    "origin": "null",
+    "url": "ext-app://a/index.html",
+    "type": "Tab"
+   },
+   "a2": {
+    "sandbox": "opaque",
+    "pid": 25438,
+    "rph": 12,
+    "origin": "null",
+    "url": "ext-app://a/index.html",
+    "type": "Tab"
+   },
+   "b1": {
+    "sandbox": "opaque",
+    "pid": 25439,
+    "rph": 13,
+    "origin": "null",
+    "url": "ext-app://b/index.html",
+    "type": "Tab"
+   },
+   "c1": {
+    "sandbox": "origin",
+    "pid": 25459,
+    "rph": 14,
+    "origin": "ext-app://c",
+    "url": "ext-app://c/index.html",
+    "type": "Tab"
+   },
+   "c2": {
+    "sandbox": "origin",
+    "pid": 25459,
+    "rph": 14,
+    "origin": "ext-app://c",
+    "url": "ext-app://c/index.html",
+    "type": "Tab"
+   },
+   "d1": {
+    "sandbox": "origin",
+    "pid": 25465,
+    "rph": 15,
+    "origin": "ext-app://d",
+    "url": "ext-app://d/index.html",
+    "type": "Tab"
+   },
+   "e1": {
+    "sandbox": "none",
+    "pid": 25480,
+    "rph": 16,
+    "origin": "ext-app://e",
+    "url": "ext-app://e/index.html",
+    "type": "Tab"
+   },
+   "e2": {
+    "sandbox": "none",
+    "pid": 25480,
+    "rph": 16,
+    "origin": "ext-app://e",
+    "url": "ext-app://e/index.html",
+    "type": "Tab"
+   },
+   "a3": {
+    "sandbox": "origin",
+    "pid": 25481,
+    "rph": 17,
+    "origin": "ext-app://a",
+    "url": "ext-app://a/index.html",
+    "type": "Tab"
+   }
+  },
+  "rendererCount": 7
+ },
+ {
+  "suite": "iso",
+  "row": "iso.iframe.twoWindows",
+  "load1": 7.3,
+  "originApp": [
+   25596,
+   25596
+  ],
+  "opaqueApp": [
+   25608,
+   25608
+  ],
+  "hosts": [
+   25541,
+   25571
+  ]
+ },
+ {
+  "suite": "iso",
+  "row": "iso.wcv",
+  "load1": 7.3,
+  "host": 25625,
+  "appA": 25670,
+  "appAsecondView": 25676,
+  "appB": 25732,
+  "appAotherPartition": 25744
+ },
+ {
+  "suite": "caps",
+  "shape": "iframe",
+  "row": "meta",
+  "load1": 7.3,
+  "electron": "45.4.1",
+  "chrome": "156.0.8078.100",
+  "features": null
+ },
+ {
+  "suite": "caps",
+  "shape": "iframe",
+  "row": "caps.iframe.opaque",
+  "load1": 7.2,
+  "hostCrossOriginIsolated": false,
+  "caps": {
+   "crossOriginIsolated": false,
+   "fullscreenEnabled": true,
+   "idb": "throw: SecurityError: Failed to execute 'open' on 'IDBFactory': access to the Indexed Database API is denied in this context.",
+   "localStorage": "throw: SecurityError",
+   "offscreenWorkerBlob": {
+    "sab": false,
+    "webgl2": true
+   },
+   "offscreenWorkerUrl": "worker throw: SecurityError: Failed to construct 'Worker': Script at 'ext-app://a/worker.js' cannot be accessed from origin 'null'.",
+   "opfs": "throw: SecurityError: Storage directory access is denied because the context is sandboxed and lacks the 'allow-same-origin' flag.",
+   "origin": "null",
+   "quotaGB": "throw: TypeError",
+   "sabDefined": false,
+   "secure": true,
+   "wasm": true,
+   "wasmSharedMemory": true,
+   "webgl2": true,
+   "webgpu": {
+    "adapter": "apple metal-3",
+    "canvasContext": true,
+    "drew": true
+   }
+  },
+  "fullscreenDenied": "timeout 5000 ms",
+  "fullscreenGranted": "entered",
+  "fsState": {
+   "windowFullScreen": false,
+   "windowVisible": false,
+   "windowBounds": {
+    "x": 8,
+    "y": 324,
+    "width": 960,
+    "height": 600
+   },
+   "inPage": true
+  },
+  "fsExit": "exited",
+  "pointerLock": "rejected: WrongDocumentError: The root document of this element is not valid for pointer lock.",
+  "clipboardRead": "rejected: NotAllowedError: Failed to execute 'readText' on 'Clipboard': Document is not focused.",
+  "drop": {
+   "syntheticDropFiles": 1
+  },
+  "events": [
+   "enter-html-full-screen",
+   "leave-html-full-screen"
+  ],
+  "permissions": [
+   {
+    "kind": "check",
+    "permission": "automatic-fullscreen",
+    "origin": ""
+   },
+   {
+    "kind": "request",
+    "permission": "fullscreen",
+    "origin": "ext-app://a/index.html?kind=probe",
+    "frame": "sub",
+    "granted": true
+   },
+   {
+    "kind": "request",
+    "permission": "fullscreen",
+    "origin": "ext-app://a/index.html?kind=probe",
+    "frame": "sub",
+    "granted": false
+   }
+  ]
+ },
+ {
+  "suite": "caps",
+  "shape": "iframe",
+  "row": "caps.iframe.origin",
+  "load1": 7,
+  "hostCrossOriginIsolated": false,
+  "caps": {
+   "crossOriginIsolated": false,
+   "fullscreenEnabled": true,
+   "idb": {
+    "ok": true,
+    "prior": null
+   },
+   "localStorage": true,
+   "offscreenWorkerBlob": {
+    "sab": false,
+    "webgl2": true
+   },
+   "offscreenWorkerUrl": {
+    "sab": false,
+    "webgl2": true
+   },
+   "opfs": {
+    "ok": true,
+    "prior": null
+   },
+   "origin": "ext-app://a",
+   "quotaGB": 122.6,
+   "sabDefined": false,
+   "secure": true,
+   "wasm": true,
+   "wasmSharedMemory": true,
+   "webgl2": true,
+   "webgpu": {
+    "adapter": "apple metal-3",
+    "canvasContext": true,
+    "drew": true
+   }
+  },
+  "fullscreenDenied": "timeout 5000 ms",
+  "fullscreenGranted": "entered",
+  "fsState": {
+   "windowFullScreen": false,
+   "windowVisible": false,
+   "windowBounds": {
+    "x": 8,
+    "y": 324,
+    "width": 960,
+    "height": 600
+   },
+   "inPage": true
+  },
+  "fsExit": "exited",
+  "pointerLock": "rejected: WrongDocumentError: The root document of this element is not valid for pointer lock.",
+  "clipboardRead": "rejected: NotAllowedError: Failed to execute 'readText' on 'Clipboard': Document is not focused.",
+  "drop": {
+   "syntheticDropFiles": 1
+  },
+  "events": [
+   "enter-html-full-screen",
+   "leave-html-full-screen"
+  ],
+  "permissions": [
+   {
+    "kind": "check",
+    "permission": "automatic-fullscreen",
+    "origin": "ext-app://a/"
+   },
+   {
+    "kind": "request",
+    "permission": "fullscreen",
+    "origin": "ext-app://a/index.html?kind=probe",
+    "frame": "sub",
+    "granted": true
+   },
+   {
+    "kind": "request",
+    "permission": "fullscreen",
+    "origin": "ext-app://a/index.html?kind=probe",
+    "frame": "sub",
+    "granted": false
+   }
+  ]
+ },
+ {
+  "suite": "caps",
+  "shape": "iframe",
+  "row": "caps.iframe.opaque+coi app only",
+  "load1": 7.1,
+  "hostCrossOriginIsolated": false,
+  "caps": {
+   "crossOriginIsolated": false,
+   "fullscreenEnabled": true,
+   "idb": "throw: SecurityError: Failed to execute 'open' on 'IDBFactory': access to the Indexed Database API is denied in this context.",
+   "localStorage": "throw: SecurityError",
+   "offscreenWorkerBlob": {
+    "sab": false,
+    "webgl2": true
+   },
+   "offscreenWorkerUrl": "worker throw: SecurityError: Failed to construct 'Worker': Script at 'ext-app://a/worker.js?coi=1' cannot be accessed from origin 'null'.",
+   "opfs": "throw: SecurityError: Storage directory access is denied because the context is sandboxed and lacks the 'allow-same-origin' flag.",
+   "origin": "null",
+   "quotaGB": "throw: TypeError",
+   "sabDefined": false,
+   "secure": true,
+   "wasm": true,
+   "wasmSharedMemory": true,
+   "webgl2": true,
+   "webgpu": {
+    "adapter": "apple metal-3",
+    "canvasContext": true,
+    "drew": true
+   }
+  }
+ },
+ {
+  "suite": "caps",
+  "shape": "iframe",
+  "row": "caps.iframe.origin+coi app only",
+  "load1": 7.1,
+  "hostCrossOriginIsolated": false,
+  "caps": {
+   "crossOriginIsolated": false,
+   "fullscreenEnabled": true,
+   "idb": {
+    "ok": true,
+    "prior": "a"
+   },
+   "localStorage": true,
+   "offscreenWorkerBlob": {
+    "sab": false,
+    "webgl2": true
+   },
+   "offscreenWorkerUrl": {
+    "sab": false,
+    "webgl2": true
+   },
+   "opfs": {
+    "ok": true,
+    "prior": "a"
+   },
+   "origin": "ext-app://a",
+   "quotaGB": 122.6,
+   "sabDefined": false,
+   "secure": true,
+   "wasm": true,
+   "wasmSharedMemory": true,
+   "webgl2": true,
+   "webgpu": {
+    "adapter": "apple metal-3",
+    "canvasContext": true,
+    "drew": true
+   }
+  }
+ },
+ {
+  "suite": "caps",
+  "shape": "iframe",
+  "row": "caps.iframe.opaque+coi host+app",
+  "load1": 7.1,
+  "hostCrossOriginIsolated": true,
+  "caps": {
+   "crossOriginIsolated": true,
+   "fullscreenEnabled": true,
+   "idb": "throw: SecurityError: Failed to execute 'open' on 'IDBFactory': access to the Indexed Database API is denied in this context.",
+   "localStorage": "throw: SecurityError",
+   "offscreenWorkerBlob": {
+    "sab": true,
+    "sabValue": 42,
+    "webgl2": true
+   },
+   "offscreenWorkerUrl": "worker throw: SecurityError: Failed to construct 'Worker': Script at 'ext-app://a/worker.js?coi=1' cannot be accessed from origin 'null'.",
+   "opfs": "throw: SecurityError: Storage directory access is denied because the context is sandboxed and lacks the 'allow-same-origin' flag.",
+   "origin": "null",
+   "quotaGB": "throw: TypeError",
+   "sabDefined": true,
+   "sabPostMessage": true,
+   "secure": true,
+   "wasm": true,
+   "wasmSharedMemory": true,
+   "webgl2": true,
+   "webgpu": {
+    "adapter": "apple metal-3",
+    "canvasContext": true,
+    "drew": true
+   }
+  }
+ },
+ {
+  "suite": "caps",
+  "shape": "iframe",
+  "row": "caps.iframe.origin+coi host+app",
+  "load1": 7.1,
+  "hostCrossOriginIsolated": true,
+  "caps": {
+   "crossOriginIsolated": true,
+   "fullscreenEnabled": true,
+   "idb": {
+    "ok": true,
+    "prior": null
+   },
+   "localStorage": true,
+   "offscreenWorkerBlob": {
+    "sab": true,
+    "sabValue": 42,
+    "webgl2": true
+   },
+   "offscreenWorkerUrl": {
+    "sab": true,
+    "sabValue": 42,
+    "webgl2": true
+   },
+   "opfs": {
+    "ok": true,
+    "prior": null
+   },
+   "origin": "ext-app://a",
+   "quotaGB": 122.6,
+   "sabDefined": true,
+   "sabPostMessage": true,
+   "secure": true,
+   "wasm": true,
+   "wasmSharedMemory": true,
+   "webgl2": true,
+   "webgpu": {
+    "adapter": "apple metal-3",
+    "canvasContext": true,
+    "drew": true
+   }
+  }
+ },
+ {
+  "suite": "caps",
+  "shape": "iframe",
+  "row": "caps.iframe.storage.origin",
+  "load1": 7.1,
+  "seq": [
+   {
+    "app": "a",
+    "idb": {
+     "ok": true,
+     "prior": "a"
+    },
+    "opfs": {
+     "ok": true,
+     "prior": "a"
+    },
+    "localStorage": true
+   },
+   {
+    "app": "b",
+    "idb": {
+     "ok": true,
+     "prior": null
+    },
+    "opfs": {
+     "ok": true,
+     "prior": null
+    },
+    "localStorage": true
+   },
+   {
+    "app": "a",
+    "idb": {
+     "ok": true,
+     "prior": "a"
+    },
+    "opfs": {
+     "ok": true,
+     "prior": "a"
+    },
+    "localStorage": true
+   }
+  ]
+ },
+ {
+  "suite": "caps",
+  "shape": "iframe",
+  "row": "caps.iframe.storage.opaque",
+  "load1": 7.1,
+  "seq": [
+   {
+    "app": "a",
+    "idb": "throw: SecurityError: Failed to execute 'open' on 'IDBFactory': access to the Indexed Database API is denied in this context.",
+    "opfs": "throw: SecurityError: Storage directory access is denied because the context is sandboxed and lacks the 'allow-same-origin' flag.",
+    "localStorage": "throw: SecurityError"
+   },
+   {
+    "app": "b",
+    "idb": "throw: SecurityError: Failed to execute 'open' on 'IDBFactory': access to the Indexed Database API is denied in this context.",
+    "opfs": "throw: SecurityError: Storage directory access is denied because the context is sandboxed and lacks the 'allow-same-origin' flag.",
+    "localStorage": "throw: SecurityError"
+   },
+   {
+    "app": "a",
+    "idb": "throw: SecurityError: Failed to execute 'open' on 'IDBFactory': access to the Indexed Database API is denied in this context.",
+    "opfs": "throw: SecurityError: Storage directory access is denied because the context is sandboxed and lacks the 'allow-same-origin' flag.",
+    "localStorage": "throw: SecurityError"
+   }
+  ]
+ },
+ {
+  "suite": "caps",
+  "shape": "iframe",
+  "row": "caps.iframe.focused.origin",
+  "load1": 7.1,
+  "focus": true,
+  "clipboardRead": "rejected: NotAllowedError: Failed to execute 'readText' on 'Clipboard': Read permission denied.",
+  "pointerLock": "rejected: WrongDocumentError: The root document of this element is not valid for pointer lock.",
+  "clipboardWrite": "not tried (the owner clipboard holds more than plain text)",
+  "permissions": [
+   {
+    "kind": "request",
+    "permission": "clipboard-read",
+    "origin": "ext-app://a/index.html?kind=probe",
+    "frame": "sub",
+    "granted": false
+   }
+  ]
+ },
+ {
+  "suite": "caps",
+  "shape": "iframe",
+  "row": "caps.iframe.focused.opaque",
+  "load1": 7.1,
+  "focus": true,
+  "clipboardRead": "rejected: NotAllowedError: Failed to execute 'readText' on 'Clipboard': Read permission denied.",
+  "pointerLock": "rejected: WrongDocumentError: The root document of this element is not valid for pointer lock.",
+  "clipboardWrite": "not tried (the owner clipboard holds more than plain text)",
+  "permissions": [
+   {
+    "kind": "request",
+    "permission": "clipboard-read",
+    "origin": "ext-app://a/index.html?kind=probe",
+    "frame": "sub",
+    "granted": false
+   }
+  ]
+ },
+ {
+  "suite": "caps",
+  "shape": "iframe",
+  "row": "caps.iframe.video.opaque",
+  "load1": 7.5,
+  "video": {
+   "advancedS": 1.5,
+   "decoded": 611,
+   "dropped": 0,
+   "duration": 60,
+   "error": null,
+   "metadataMs": 0,
+   "play": true,
+   "seek0.3": {
+    "at": 18.02,
+    "frame": 18.03,
+    "ms": 901,
+    "seeked": true
+   },
+   "seek0.75": {
+    "at": 45.03,
+    "frame": 45.03,
+    "ms": 509,
+    "seeked": true
+   },
+   "seek0.92": {
+    "at": 55.23,
+    "frame": 55.23,
+    "ms": 533,
+    "seeked": true
+   }
+  },
+  "ranges": {
+   "requests": 6,
+   "statuses": [
+    206
+   ],
+   "firstFew": [
+    "bytes=0- -> 206",
+    "bytes=3114860544- -> 206",
+    "bytes=720896- -> 206",
+    "bytes=2595717120- -> 206",
+    "bytes=519143424- -> 206",
+    "bytes=2076573696- -> 206"
+   ],
+   "maxStartGB": 2.9
+  }
+ },
+ {
+  "suite": "caps",
+  "shape": "iframe",
+  "row": "caps.iframe.video.origin",
+  "load1": 7.5,
+  "video": {
+   "advancedS": 1.51,
+   "decoded": 611,
+   "dropped": 0,
+   "duration": 60,
+   "error": null,
+   "metadataMs": 0,
+   "play": true,
+   "seek0.3": {
+    "at": 18.03,
+    "frame": 18.03,
+    "ms": 857,
+    "seeked": true
+   },
+   "seek0.75": {
+    "at": 45.03,
+    "frame": 45.03,
+    "ms": 466,
+    "seeked": true
+   },
+   "seek0.92": {
+    "at": 55.23,
+    "frame": 55.23,
+    "ms": 530,
+    "seeked": true
+   }
+  },
+  "ranges": {
+   "requests": 6,
+   "statuses": [
+    206
+   ],
+   "firstFew": [
+    "bytes=0- -> 206",
+    "bytes=3114860544- -> 206",
+    "bytes=327680- -> 206",
+    "bytes=2595717120- -> 206",
+    "bytes=519143424- -> 206",
+    "bytes=2076573696- -> 206"
+   ],
+   "maxStartGB": 2.9
+  }
+ },
+ {
+  "suite": "caps",
+  "shape": "wcv",
+  "row": "meta",
+  "load1": 7.5,
+  "electron": "45.4.1",
+  "chrome": "156.0.8078.100",
+  "features": null
+ },
+ {
+  "suite": "caps",
+  "shape": "wcv",
+  "row": "caps.wcv.plain",
+  "load1": 6.9,
+  "caps": {
+   "origin": "ext-app://a",
+   "secure": true,
+   "crossOriginIsolated": false,
+   "sabDefined": false,
+   "webgl2": true,
+   "webgpu": {
+    "drew": true,
+    "canvasContext": true,
+    "adapter": "apple metal-3"
+   },
+   "offscreenWorkerBlob": {
+    "sab": false,
+    "webgl2": true
+   },
+   "offscreenWorkerUrl": {
+    "sab": false,
+    "webgl2": true
+   },
+   "wasm": true,
+   "wasmSharedMemory": true,
+   "idb": {
+    "ok": true,
+    "prior": null
+   },
+   "opfs": {
+    "ok": true,
+    "prior": null
+   },
+   "localStorage": true,
+   "quotaGB": 122.6,
+   "fullscreenEnabled": true
+  },
+  "fullscreenDenied": "timeout 5000 ms",
+  "fullscreenGranted": "entered",
+  "fsState": {
+   "windowFullScreen": false,
+   "windowVisible": false,
+   "windowBounds": {
+    "x": 8,
+    "y": 324,
+    "width": 960,
+    "height": 600
+   },
+   "inPage": true
+  },
+  "fsExit": "exited",
+  "pointerLock": "rejected: WrongDocumentError: The root document of this element is not valid for pointer lock.",
+  "clipboardRead": "rejected: NotAllowedError: Failed to execute 'readText' on 'Clipboard': Document is not focused.",
+  "drop": {
+   "syntheticDropFiles": 1
+  },
+  "events": [
+   "enter-html-full-screen",
+   "leave-html-full-screen"
+  ],
+  "permissions": [
+   {
+    "kind": "check",
+    "permission": "automatic-fullscreen",
+    "origin": "ext-app://a/"
+   },
+   {
+    "kind": "request",
+    "permission": "fullscreen",
+    "origin": "ext-app://a/index.html?kind=probe",
+    "frame": "main",
+    "granted": true
+   },
+   {
+    "kind": "request",
+    "permission": "fullscreen",
+    "origin": "ext-app://a/index.html?kind=probe",
+    "frame": "main",
+    "granted": false
+   }
+  ]
+ },
+ {
+  "suite": "caps",
+  "shape": "wcv",
+  "row": "caps.wcv.coi",
+  "load1": 6.9,
+  "caps": {
+   "origin": "ext-app://a",
+   "secure": true,
+   "crossOriginIsolated": true,
+   "sabDefined": true,
+   "webgl2": true,
+   "webgpu": {
+    "drew": true,
+    "canvasContext": true,
+    "adapter": "apple metal-3"
+   },
+   "offscreenWorkerBlob": {
+    "sab": true,
+    "webgl2": true,
+    "sabValue": 42
+   },
+   "offscreenWorkerUrl": {
+    "sab": true,
+    "webgl2": true,
+    "sabValue": 42
+   },
+   "wasm": true,
+   "wasmSharedMemory": true,
+   "sabPostMessage": true,
+   "idb": {
+    "ok": true,
+    "prior": null
+   },
+   "opfs": {
+    "ok": true,
+    "prior": null
+   },
+   "localStorage": true,
+   "quotaGB": 122.6,
+   "fullscreenEnabled": true
+  }
+ },
+ {
+  "suite": "caps",
+  "shape": "wcv",
+  "row": "caps.wcv.storage",
+  "load1": 6.9,
+  "seq": [
+   {
+    "app": "a",
+    "idb": {
+     "ok": true,
+     "prior": null
+    },
+    "opfs": {
+     "ok": true,
+     "prior": null
+    }
+   },
+   {
+    "app": "b",
+    "idb": {
+     "ok": true,
+     "prior": null
+    },
+    "opfs": {
+     "ok": true,
+     "prior": null
+    }
+   },
+   {
+    "app": "a",
+    "idb": {
+     "ok": true,
+     "prior": "a"
+    },
+    "opfs": {
+     "ok": true,
+     "prior": "a"
+    }
+   }
+  ]
+ },
+ {
+  "suite": "caps",
+  "shape": "wcv",
+  "row": "caps.wcv.focused",
+  "load1": 6.9,
+  "focus": true,
+  "clipboardRead": "rejected: NotAllowedError: Failed to execute 'readText' on 'Clipboard': Read permission denied.",
+  "pointerLock": "rejected: WrongDocumentError: The root document of this element is not valid for pointer lock.",
+  "clipboardWrite": "not tried (the owner clipboard holds more than plain text)",
+  "permissions": [
+   {
+    "kind": "request",
+    "permission": "clipboard-read",
+    "origin": "ext-app://a/index.html?kind=probe",
+    "frame": "main",
+    "granted": false
+   }
+  ]
+ },
+ {
+  "suite": "caps",
+  "shape": "wcv",
+  "row": "caps.wcv.video",
+  "load1": 6.9,
+  "video": {
+   "duration": 60,
+   "metadataMs": 0,
+   "play": true,
+   "advancedS": 1.5,
+   "seek0.92": {
+    "seeked": true,
+    "ms": 425,
+    "at": 55.23,
+    "frame": 55.23
+   },
+   "seek0.3": {
+    "seeked": true,
+    "ms": 583,
+    "at": 18.04,
+    "frame": 18.03
+   },
+   "seek0.75": {
+    "seeked": true,
+    "ms": 359,
+    "at": 45.03,
+    "frame": 45.03
+   },
+   "error": null,
+   "dropped": 0,
+   "decoded": 611
+  },
+  "ranges": {
+   "requests": 6,
+   "statuses": [
+    206
+   ],
+   "firstFew": [
+    "bytes=0- -> 206",
+    "bytes=3114860544- -> 206",
+    "bytes=1048576- -> 206",
+    "bytes=2595717120- -> 206",
+    "bytes=519143424- -> 206",
+    "bytes=2076573696- -> 206"
+   ],
+   "maxStartGB": 2.9
+  }
+ }
+]

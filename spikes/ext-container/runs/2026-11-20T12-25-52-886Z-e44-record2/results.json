@@ -1,0 +1,1421 @@
+[
+ {
+  "suite": "cost",
+  "shape": "wcv",
+  "row": "meta",
+  "load1": 5.9,
+  "electron": "44.4.5",
+  "chrome": "152.0.7977.130",
+  "features": null
+ },
+ {
+  "suite": "cost",
+  "shape": "wcv",
+  "row": "cost.wcv.memory.trivial",
+  "load1": 5.9,
+  "steps": [
+   {
+    "apps": 1,
+    "totalFootprintMB": 33.6,
+    "rendererFootprintMB": 19.2,
+    "gpuFootprintMB": 9.3,
+    "totalWorkingSetMB": 101.3,
+    "firstPaintMs": 103
+   },
+   {
+    "apps": 2,
+    "totalFootprintMB": 55.3,
+    "rendererFootprintMB": 38.9,
+    "gpuFootprintMB": 9.3,
+    "totalWorkingSetMB": 197.1,
+    "firstPaintMs": 96
+   },
+   {
+    "apps": 3,
+    "totalFootprintMB": 78.8,
+    "rendererFootprintMB": 58.7,
+    "gpuFootprintMB": 10.9,
+    "totalWorkingSetMB": 294.3,
+    "firstPaintMs": 105
+   }
+  ],
+  "perAppFootprintMB": 26.3,
+  "firstAppFootprintMB": 33.6,
+  "marginalFootprintMB": 22.6,
+  "baseTotalFootprintMB": 108.5,
+  "procs": [
+   "Browser:49.4",
+   "GPU:51.8",
+   "Utility:8",
+   "Tab:22.4",
+   "Tab:18.8",
+   "Tab:18.6",
+   "Tab:18.4"
+  ]
+ },
+ {
+  "suite": "cost",
+  "shape": "wcv",
+  "row": "cost.wcv.memory.three",
+  "load1": 7.4,
+  "steps": [
+   {
+    "apps": 1,
+    "totalFootprintMB": 353.2,
+    "rendererFootprintMB": 49.6,
+    "gpuFootprintMB": 297.5,
+    "totalWorkingSetMB": 107.5,
+    "firstPaintMs": 126
+   },
+   {
+    "apps": 2,
+    "totalFootprintMB": 451.2,
+    "rendererFootprintMB": 101.1,
+    "gpuFootprintMB": 336.3,
+    "totalWorkingSetMB": 253.5,
+    "firstPaintMs": 91
+   },
+   {
+    "apps": 3,
+    "totalFootprintMB": 533.1,
+    "rendererFootprintMB": 151.1,
+    "gpuFootprintMB": 379.2,
+    "totalWorkingSetMB": 395.5,
+    "firstPaintMs": 109
+   }
+  ],
+  "perAppFootprintMB": 177.7,
+  "firstAppFootprintMB": 353.2,
+  "marginalFootprintMB": 90,
+  "baseTotalFootprintMB": 124.4,
+  "procs": [
+   "Browser:51.3",
+   "GPU:422.8",
+   "Utility:8.5",
+   "Tab:27.1",
+   "Tab:50.4",
+   "Tab:49.1",
+   "Tab:48.5"
+  ]
+ },
+ {
+  "suite": "cost",
+  "shape": "wcv",
+  "row": "cost.wcv.memory.video-360p",
+  "load1": 6.5,
+  "steps": [
+   {
+    "apps": 1,
+    "totalFootprintMB": 33.9,
+    "rendererFootprintMB": 24.4,
+    "gpuFootprintMB": 4,
+    "totalWorkingSetMB": 115.4,
+    "firstPaintMs": 111
+   },
+   {
+    "apps": 2,
+    "totalFootprintMB": 71.9,
+    "rendererFootprintMB": 56.6,
+    "gpuFootprintMB": 5.9,
+    "totalWorkingSetMB": 239.1,
+    "firstPaintMs": 90
+   },
+   {
+    "apps": 3,
+    "totalFootprintMB": 104.2,
+    "rendererFootprintMB": 73.9,
+    "gpuFootprintMB": 8.7,
+    "totalWorkingSetMB": 359.2,
+    "firstPaintMs": 95
+   }
+  ],
+  "perAppFootprintMB": 34.7,
+  "firstAppFootprintMB": 33.9,
+  "marginalFootprintMB": 35.2,
+  "baseTotalFootprintMB": 144.8,
+  "procs": [
+   "Browser:71.4",
+   "GPU:65.8",
+   "Utility:9.2",
+   "Tab:19",
+   "Tab:28.3",
+   "Tab:28.2",
+   "Tab:28"
+  ]
+ },
+ {
+  "suite": "cost",
+  "shape": "wcv",
+  "row": "cost.wcv.memory.video-415Mbps",
+  "load1": 7.1,
+  "steps": [
+   {
+    "apps": 1,
+    "totalFootprintMB": 370.8,
+    "rendererFootprintMB": 324.2,
+    "gpuFootprintMB": 19.3,
+    "totalWorkingSetMB": 465.5,
+    "firstPaintMs": 101
+   },
+   {
+    "apps": 2,
+    "totalFootprintMB": 746.2,
+    "rendererFootprintMB": 695.5,
+    "gpuFootprintMB": 33.8,
+    "totalWorkingSetMB": 934.3,
+    "firstPaintMs": 91
+   },
+   {
+    "apps": 3,
+    "totalFootprintMB": 1142.1,
+    "rendererFootprintMB": 1069.8,
+    "gpuFootprintMB": 53.2,
+    "totalWorkingSetMB": 1380.6,
+    "firstPaintMs": 124
+   }
+  ],
+  "perAppFootprintMB": 380.7,
+  "firstAppFootprintMB": 370.8,
+  "marginalFootprintMB": 385.6,
+  "baseTotalFootprintMB": 134.1,
+  "procs": [
+   "Browser:69.5",
+   "GPU:109.8",
+   "Utility:9.6",
+   "Tab:20",
+   "Tab:371.5",
+   "Tab:371.4",
+   "Tab:323.7"
+  ]
+ },
+ {
+  "suite": "cost",
+  "shape": "wcv",
+  "row": "cost.wcv.firstPaint",
+  "load1": 5.3,
+  "coldMs": [
+   101,
+   86,
+   91,
+   83
+  ],
+  "prewarmedRevealMs": [
+   8,
+   6,
+   9,
+   6
+  ],
+  "parkedRevealMs": [
+   5,
+   2,
+   7,
+   5
+  ],
+  "cold": {
+   "n": 4,
+   "p50": 91,
+   "p95": 101,
+   "max": 101,
+   "mean": 90.25
+  },
+  "prewarmed": {
+   "n": 4,
+   "p50": 8,
+   "p95": 9,
+   "max": 9,
+   "mean": 7.25
+  },
+  "parked": {
+   "n": 4,
+   "p50": 5,
+   "p95": 7,
+   "max": 7,
+   "mean": 4.75
+  }
+ },
+ {
+  "suite": "cost",
+  "shape": "wcv",
+  "row": "cost.wcv.hidden.visible",
+  "load1": 5.3,
+  "rafPerS": 120,
+  "timer10msPerS": 99.9,
+  "appCpuPct": 13,
+  "gpuCpuPct": 17.7,
+  "vis": "visible"
+ },
+ {
+  "suite": "cost",
+  "shape": "wcv",
+  "row": "cost.wcv.hidden.setVisible(false)",
+  "load1": 5.3,
+  "rafPerS": 0,
+  "timer10msPerS": 1,
+  "appCpuPct": 0,
+  "gpuCpuPct": 9.5,
+  "vis": "hidden"
+ },
+ {
+  "suite": "cost",
+  "shape": "wcv",
+  "row": "cost.wcv.hidden.removed",
+  "load1": 5.3,
+  "rafPerS": 0,
+  "timer10msPerS": 1,
+  "appCpuPct": 0,
+  "gpuCpuPct": 10.1,
+  "vis": "hidden"
+ },
+ {
+  "suite": "cost",
+  "shape": "wcv",
+  "row": "cost.wcv.hidden.covered",
+  "load1": 6.2,
+  "rafPerS": 120.2,
+  "timer10msPerS": 99.8,
+  "appCpuPct": 12.6,
+  "gpuCpuPct": 18.9,
+  "vis": "visible"
+ },
+ {
+  "suite": "cost",
+  "shape": "wcv",
+  "row": "cost.wcv.hidden.offscreen",
+  "load1": 6,
+  "rafPerS": 0,
+  "timer10msPerS": 1,
+  "appCpuPct": 0,
+  "gpuCpuPct": 9.4,
+  "vis": "hidden"
+ },
+ {
+  "suite": "cost",
+  "shape": "wcv",
+  "row": "cost.wcv.unloadRestore",
+  "load1": 5.8,
+  "freedFootprintMB": 293.8,
+  "restoreToFirstPaintMs": 86,
+  "restoreToSceneReadyMs": 158,
+  "unloadCallMs": 36
+ },
+ {
+  "suite": "bridge",
+  "row": "meta",
+  "load1": 6.2,
+  "electron": "44.4.5",
+  "chrome": "152.0.7977.130",
+  "features": null
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.opaque.clone.1024",
+  "load1": 6.2,
+  "rtt": {
+   "n": 50,
+   "p50": 0.1,
+   "p95": 0.3,
+   "max": 2,
+   "mean": 0.18
+  },
+  "mbps": 20.5
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.opaque.clone.1048576",
+  "load1": 6.2,
+  "rtt": {
+   "n": 20,
+   "p50": 5.8,
+   "p95": 8.7,
+   "max": 8.7,
+   "mean": 6.01
+  },
+  "mbps": 361.6
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.opaque.clone.104857600",
+  "load1": 6.2,
+  "rtt": {
+   "n": 4,
+   "p50": 522.9,
+   "p95": 595.3,
+   "max": 595.3,
+   "mean": 459.1
+  },
+  "mbps": 401.1
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.opaque.transfer.1024",
+  "load1": 6.2,
+  "rtt": {
+   "n": 50,
+   "p50": 0.1,
+   "p95": 0.3,
+   "max": 1.7,
+   "mean": 0.18
+  },
+  "mbps": 20.5
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.opaque.transfer.1048576",
+  "load1": 6.2,
+  "rtt": {
+   "n": 20,
+   "p50": 0.7,
+   "p95": 1.1,
+   "max": 1.1,
+   "mean": 0.75
+  },
+  "mbps": 2995.9
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.opaque.transfer.104857600",
+  "load1": 6.2,
+  "rtt": {
+   "n": 4,
+   "p50": 68.9,
+   "p95": 71.2,
+   "max": 71.2,
+   "mean": 68.52
+  },
+  "mbps": 3043.8
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.opaque.port-clone.1024",
+  "load1": 6.2,
+  "rtt": {
+   "n": 50,
+   "p50": 0.1,
+   "p95": 0.2,
+   "max": 7.5,
+   "mean": 0.22
+  },
+  "mbps": 20.5
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.opaque.port-clone.1048576",
+  "load1": 6.2,
+  "rtt": {
+   "n": 20,
+   "p50": 1.1,
+   "p95": 1.4,
+   "max": 1.4,
+   "mean": 1.14
+  },
+  "mbps": 1906.5
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.opaque.port-clone.104857600",
+  "load1": 6.2,
+  "rtt": {
+   "n": 4,
+   "p50": 125.7,
+   "p95": 126.2,
+   "max": 126.2,
+   "mean": 120.2
+  },
+  "mbps": 1668.4
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.opaque.port-transfer.1024",
+  "load1": 6.2,
+  "rtt": {
+   "n": 50,
+   "p50": 0.1,
+   "p95": 0.2,
+   "max": 0.2,
+   "mean": 0.06
+  },
+  "mbps": 20.5
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.opaque.port-transfer.1048576",
+  "load1": 6.2,
+  "rtt": {
+   "n": 20,
+   "p50": 0.6,
+   "p95": 0.8,
+   "max": 0.8,
+   "mean": 0.6
+  },
+  "mbps": 3495.3
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.opaque.port-transfer.104857600",
+  "load1": 6.2,
+  "rtt": {
+   "n": 4,
+   "p50": 64.9,
+   "p95": 67.6,
+   "max": 67.6,
+   "mean": 64.33
+  },
+  "mbps": 3231.4
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.opaque.fetch.1024",
+  "load1": 6.2,
+  "mbps": 3.4,
+  "ms": {
+   "max": 2.4,
+   "mean": 0.38,
+   "n": 50,
+   "p50": 0.3,
+   "p95": 0.6
+  }
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.opaque.fetch.1048576",
+  "load1": 6.2,
+  "mbps": 806.6,
+  "ms": {
+   "max": 1.8,
+   "mean": 1.38,
+   "n": 20,
+   "p50": 1.3,
+   "p95": 1.8
+  }
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.opaque.fetch.104857600",
+  "load1": 6.2,
+  "mbps": 927.9,
+  "ms": {
+   "max": 122.9,
+   "mean": 111.48,
+   "n": 4,
+   "p50": 113,
+   "p95": 122.9
+  }
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.origin.clone.1024",
+  "load1": 6.2,
+  "rtt": {
+   "n": 50,
+   "p50": 0.1,
+   "p95": 0.2,
+   "max": 5.3,
+   "mean": 0.23
+  },
+  "mbps": 20.5
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.origin.clone.1048576",
+  "load1": 6.2,
+  "rtt": {
+   "n": 20,
+   "p50": 4.6,
+   "p95": 5.5,
+   "max": 5.5,
+   "mean": 4.62
+  },
+  "mbps": 455.9
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.origin.clone.104857600",
+  "load1": 6.4,
+  "rtt": {
+   "n": 4,
+   "p50": 440.3,
+   "p95": 441.6,
+   "max": 441.6,
+   "mean": 422
+  },
+  "mbps": 476.3
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.origin.transfer.1024",
+  "load1": 6.4,
+  "rtt": {
+   "n": 50,
+   "p50": 0.2,
+   "p95": 0.3,
+   "max": 0.5,
+   "mean": 0.18
+  },
+  "mbps": 10.2
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.origin.transfer.1048576",
+  "load1": 6.4,
+  "rtt": {
+   "n": 20,
+   "p50": 0.8,
+   "p95": 1.1,
+   "max": 1.1,
+   "mean": 0.78
+  },
+  "mbps": 2621.4
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.origin.transfer.104857600",
+  "load1": 6.4,
+  "rtt": {
+   "n": 4,
+   "p50": 71.9,
+   "p95": 72.8,
+   "max": 72.8,
+   "mean": 71.67
+  },
+  "mbps": 2916.8
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.origin.port-clone.1024",
+  "load1": 6.4,
+  "rtt": {
+   "n": 50,
+   "p50": 0.1,
+   "p95": 0.3,
+   "max": 6.6,
+   "mean": 0.21
+  },
+  "mbps": 20.5
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.origin.port-clone.1048576",
+  "load1": 6.4,
+  "rtt": {
+   "n": 20,
+   "p50": 1.2,
+   "p95": 1.4,
+   "max": 1.4,
+   "mean": 1.2
+  },
+  "mbps": 1747.6
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.origin.port-clone.104857600",
+  "load1": 6.4,
+  "rtt": {
+   "n": 4,
+   "p50": 123.6,
+   "p95": 132.6,
+   "max": 132.6,
+   "mean": 124.4
+  },
+  "mbps": 1696.7
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.origin.port-transfer.1024",
+  "load1": 6.4,
+  "rtt": {
+   "n": 50,
+   "p50": 0.1,
+   "p95": 0.2,
+   "max": 4.6,
+   "mean": 0.18
+  },
+  "mbps": 20.5
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.origin.port-transfer.1048576",
+  "load1": 6.4,
+  "rtt": {
+   "n": 20,
+   "p50": 0.6,
+   "p95": 0.8,
+   "max": 0.8,
+   "mean": 0.58
+  },
+  "mbps": 3495.3
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.origin.port-transfer.104857600",
+  "load1": 6.4,
+  "rtt": {
+   "n": 4,
+   "p50": 63.8,
+   "p95": 66.5,
+   "max": 66.5,
+   "mean": 63.58
+  },
+  "mbps": 3287.1
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.origin.fetch.1024",
+  "load1": 6.4,
+  "mbps": 5.1,
+  "ms": {
+   "max": 0.8,
+   "mean": 0.25,
+   "n": 50,
+   "p50": 0.2,
+   "p95": 0.4
+  }
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.origin.fetch.1048576",
+  "load1": 6.4,
+  "mbps": 616.8,
+  "ms": {
+   "max": 2,
+   "mean": 1.63,
+   "n": 20,
+   "p50": 1.7,
+   "p95": 2
+  }
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.iframe.origin.fetch.104857600",
+  "load1": 6.4,
+  "mbps": 865.9,
+  "ms": {
+   "max": 128.8,
+   "mean": 118.98,
+   "n": 4,
+   "p50": 121.1,
+   "p95": 128.8
+  }
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.wcv.port-clone.1024",
+  "load1": 6.4,
+  "rtt": {
+   "n": 50,
+   "p50": 0.1,
+   "p95": 3.9,
+   "max": 16.8,
+   "mean": 0.71
+  },
+  "mbps": 20.5
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.wcv.port-clone.1048576",
+  "load1": 6.4,
+  "rtt": {
+   "n": 20,
+   "p50": 2.3,
+   "p95": 6.9,
+   "max": 6.9,
+   "mean": 2.72
+  },
+  "mbps": 911.8
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.wcv.port-clone.104857600",
+  "load1": 6.4,
+  "rtt": {
+   "n": 4,
+   "p50": 294.9,
+   "p95": 310.7,
+   "max": 310.7,
+   "mean": 286.75
+  },
+  "mbps": 711.1
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.wcv.port-transfer.1024",
+  "load1": 6.4,
+  "rtt": {
+   "n": 50,
+   "p50": 0.1,
+   "p95": 4.6,
+   "max": 6.9,
+   "mean": 0.46
+  },
+  "mbps": 20.5
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.wcv.port-transfer.1048576",
+  "load1": 6.4,
+  "rtt": {
+   "n": 20,
+   "p50": 1.7,
+   "p95": 5,
+   "max": 5,
+   "mean": 2.26
+  },
+  "mbps": 1233.6
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.wcv.port-transfer.104857600",
+  "load1": 6.4,
+  "rtt": {
+   "n": 4,
+   "p50": 162.1,
+   "p95": 166.9,
+   "max": 166.9,
+   "mean": 151.72
+  },
+  "mbps": 1293.7
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.wcv.fetch.1024",
+  "load1": 6.4,
+  "ms": {
+   "n": 50,
+   "p50": 0.5,
+   "p95": 2.1,
+   "max": 4.5,
+   "mean": 0.68
+  },
+  "mbps": 2
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.wcv.fetch.1048576",
+  "load1": 6.4,
+  "ms": {
+   "n": 20,
+   "p50": 3.4,
+   "p95": 14.5,
+   "max": 14.5,
+   "mean": 4.17
+  },
+  "mbps": 308.4
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.wcv.fetch.104857600",
+  "load1": 6.2,
+  "ms": {
+   "n": 4,
+   "p50": 355.8,
+   "p95": 430.3,
+   "max": 430.3,
+   "mean": 343.1
+  },
+  "mbps": 294.7
+ },
+ {
+  "suite": "bridge",
+  "row": "bridge.latency",
+  "load1": 6.2,
+  "iframe.opaque.window": {
+   "rtt": {
+    "n": 300,
+    "p50": 0.1,
+    "p95": 0.3,
+    "max": 0.4,
+    "mean": 0.15
+   }
+  },
+  "iframe.opaque.port": {
+   "rtt": {
+    "n": 300,
+    "p50": 0.1,
+    "p95": 0.2,
+    "max": 0.2,
+    "mean": 0.06
+   }
+  },
+  "iframe.origin.window": {
+   "rtt": {
+    "n": 300,
+    "p50": 0.1,
+    "p95": 0.3,
+    "max": 0.4,
+    "mean": 0.15
+   }
+  },
+  "iframe.origin.port": {
+   "rtt": {
+    "n": 300,
+    "p50": 0.1,
+    "p95": 0.1,
+    "max": 0.2,
+    "mean": 0.06
+   }
+  },
+  "wcv.port": {
+   "rtt": {
+    "n": 300,
+    "p50": 0.1,
+    "p95": 0.7,
+    "max": 13.6,
+    "mean": 0.27
+   }
+  }
+ },
+ {
+  "suite": "keys",
+  "row": "meta",
+  "load1": 6.2,
+  "electron": "44.4.5",
+  "chrome": "152.0.7977.130",
+  "features": null
+ },
+ {
+  "suite": "keys",
+  "row": "keys.iframe.noinject.noprevent",
+  "load1": 6.2,
+  "frameFocus": true,
+  "hostProcess": 72984,
+  "frameProcess": 72988,
+  "mainBeforeInputOnHost": [],
+  "appPageGot": [
+   "k",
+   "1",
+   "x"
+  ],
+  "appInputValue": "x",
+  "injectedGuardGot": null,
+  "hostPageGot": [],
+  "hostGotReservedByBridge": []
+ },
+ {
+  "suite": "keys",
+  "row": "keys.iframe.noinject.prevent",
+  "load1": 6.2,
+  "frameFocus": true,
+  "hostProcess": 72984,
+  "frameProcess": 72988,
+  "mainBeforeInputOnHost": [],
+  "appPageGot": [
+   "k",
+   "1",
+   "x"
+  ],
+  "appInputValue": "x",
+  "injectedGuardGot": null,
+  "hostPageGot": [],
+  "hostGotReservedByBridge": []
+ },
+ {
+  "suite": "keys",
+  "row": "keys.iframe.inject.noprevent",
+  "load1": 6.2,
+  "frameFocus": true,
+  "hostProcess": 72984,
+  "frameProcess": 72988,
+  "mainBeforeInputOnHost": [],
+  "appPageGot": [
+   "x"
+  ],
+  "appInputValue": "x",
+  "injectedGuardGot": [
+   "k",
+   "1"
+  ],
+  "hostPageGot": [],
+  "hostGotReservedByBridge": [
+   "k",
+   "1"
+  ]
+ },
+ {
+  "suite": "keys",
+  "row": "keys.iframe.inject.prevent",
+  "load1": 6.2,
+  "frameFocus": true,
+  "hostProcess": 72984,
+  "frameProcess": 72988,
+  "mainBeforeInputOnHost": [],
+  "appPageGot": [
+   "x"
+  ],
+  "appInputValue": "x",
+  "injectedGuardGot": [
+   "k",
+   "1"
+  ],
+  "hostPageGot": [],
+  "hostGotReservedByBridge": [
+   "k",
+   "1"
+  ]
+ },
+ {
+  "suite": "keys",
+  "row": "keys.wcv.noinject.noprevent",
+  "load1": 6.2,
+  "appFocus": true,
+  "mainBeforeInputOnHost": [],
+  "mainBeforeInputOnApp": [],
+  "appPageGot": [
+   "k",
+   "1",
+   "x"
+  ],
+  "appInputValue": "x",
+  "injectedGuardGot": null
+ },
+ {
+  "suite": "keys",
+  "row": "keys.wcv.noinject.preventOnApp",
+  "load1": 6.2,
+  "appFocus": true,
+  "mainBeforeInputOnHost": [],
+  "mainBeforeInputOnApp": [],
+  "appPageGot": [
+   "k",
+   "1",
+   "x"
+  ],
+  "appInputValue": "x",
+  "injectedGuardGot": null
+ },
+ {
+  "suite": "keys",
+  "row": "keys.wcv.inject.noprevent",
+  "load1": 6.2,
+  "appFocus": true,
+  "mainBeforeInputOnHost": [],
+  "mainBeforeInputOnApp": [],
+  "appPageGot": [
+   "x"
+  ],
+  "appInputValue": "x",
+  "injectedGuardGot": [
+   "k",
+   "1"
+  ]
+ },
+ {
+  "suite": "keys",
+  "row": "keys.wcv.inject.preventOnApp",
+  "load1": 6.2,
+  "appFocus": true,
+  "mainBeforeInputOnHost": [],
+  "mainBeforeInputOnApp": [],
+  "appPageGot": [
+   "x"
+  ],
+  "appInputValue": "x",
+  "injectedGuardGot": [
+   "k",
+   "1"
+  ]
+ },
+ {
+  "suite": "gpu",
+  "shape": "iframe",
+  "row": "meta",
+  "load1": 6.2,
+  "electron": "44.4.5",
+  "chrome": "152.0.7977.130",
+  "features": null
+ },
+ {
+  "suite": "gpu",
+  "shape": "iframe",
+  "row": "gpu.iframe.baseline",
+  "load1": 6.4,
+  "raf": {
+   "n": 480,
+   "p50": 8.3,
+   "p95": 10.2,
+   "max": 10.4,
+   "mean": 8.33
+  },
+  "fps": 120.3,
+  "lag": {
+   "n": 399,
+   "p50": 0.1,
+   "p95": 1.1,
+   "max": 1.9,
+   "mean": 0.35
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 40,
+   "p50": 0.26,
+   "p95": 0.68,
+   "max": 0.71,
+   "mean": 0.29
+  }
+ },
+ {
+  "suite": "gpu",
+  "shape": "iframe",
+  "row": "gpu.iframe.webgl-raf",
+  "load1": 5.9,
+  "raf": {
+   "n": 247,
+   "p50": 16.1,
+   "p95": 23.8,
+   "max": 25.5,
+   "mean": 16.21
+  },
+  "fps": 62,
+  "lag": {
+   "n": 400,
+   "p50": 0,
+   "p95": 1.9,
+   "max": 2.7,
+   "mean": 0.43
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 40,
+   "p50": 0.25,
+   "p95": 0.32,
+   "max": 0.32,
+   "mean": 0.25
+  },
+  "appBurnPerS": 56,
+  "gpu": {
+   "pid": 73572,
+   "type": "GPU",
+   "name": "GPU",
+   "workingSetMB": 90.6,
+   "footprintMB": 98.3,
+   "cpu": 0
+  }
+ },
+ {
+  "suite": "gpu",
+  "shape": "iframe",
+  "row": "gpu.iframe.webgl-tight",
+  "load1": 5.7,
+  "raf": {
+   "n": 5,
+   "p50": 700.8,
+   "p95": 2154.8,
+   "max": 2154.8,
+   "mean": 1180.08
+  },
+  "fps": 1.5,
+  "lag": {
+   "n": 600,
+   "p50": 0,
+   "p95": 1.9,
+   "max": 2.2,
+   "mean": 0.33
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 59,
+   "p50": 0.27,
+   "p95": 0.33,
+   "max": 0.38,
+   "mean": 0.27
+  },
+  "appBurnPerS": 268.4,
+  "gpu": {
+   "pid": 73572,
+   "type": "GPU",
+   "name": "GPU",
+   "workingSetMB": 106.5,
+   "footprintMB": 249.4,
+   "cpu": 0.5
+  }
+ },
+ {
+  "suite": "gpu",
+  "shape": "iframe",
+  "row": "gpu.iframe.webgpu-tight",
+  "load1": 5,
+  "raf": {
+   "n": 480,
+   "p50": 8.2,
+   "p95": 10.2,
+   "max": 10.4,
+   "mean": 8.34
+  },
+  "fps": 120.3,
+  "lag": {
+   "n": 400,
+   "p50": 0,
+   "p95": 1.4,
+   "max": 1.8,
+   "mean": 0.31
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 40,
+   "p50": 0.25,
+   "p95": 0.3,
+   "max": 0.31,
+   "mean": 0.25
+  },
+  "appBurnPerS": 86.2,
+  "gpu": {
+   "pid": 73572,
+   "type": "GPU",
+   "name": "GPU",
+   "workingSetMB": 118.3,
+   "footprintMB": 76.2,
+   "cpu": 0.8
+  }
+ },
+ {
+  "suite": "gpu",
+  "shape": "wcv",
+  "row": "meta",
+  "load1": 4.9,
+  "electron": "44.4.5",
+  "chrome": "152.0.7977.130",
+  "features": null
+ },
+ {
+  "suite": "gpu",
+  "shape": "wcv",
+  "row": "gpu.wcv.baseline",
+  "load1": 4.9,
+  "raf": {
+   "n": 481,
+   "p50": 8.3,
+   "p95": 10,
+   "max": 10.4,
+   "mean": 8.33
+  },
+  "fps": 120.5,
+  "lag": {
+   "n": 400,
+   "p50": 0,
+   "p95": 1.1,
+   "max": 1.9,
+   "mean": 0.3
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 40,
+   "p50": 0.25,
+   "p95": 0.61,
+   "max": 0.94,
+   "mean": 0.29
+  }
+ },
+ {
+  "suite": "gpu",
+  "shape": "wcv",
+  "row": "gpu.wcv.webgl-raf",
+  "load1": 4.9,
+  "raf": {
+   "n": 247,
+   "p50": 16.6,
+   "p95": 22.5,
+   "max": 25.7,
+   "mean": 16.18
+  },
+  "fps": 62,
+  "lag": {
+   "n": 400,
+   "p50": 0,
+   "p95": 1.9,
+   "max": 2.7,
+   "mean": 0.45
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 40,
+   "p50": 0.26,
+   "p95": 0.35,
+   "max": 0.36,
+   "mean": 0.26
+  },
+  "appBurnPerS": 56,
+  "gpu": {
+   "pid": 78015,
+   "type": "GPU",
+   "name": "GPU",
+   "workingSetMB": 90.4,
+   "footprintMB": 102.4,
+   "cpu": 0
+  }
+ },
+ {
+  "suite": "gpu",
+  "shape": "wcv",
+  "row": "gpu.wcv.webgl-tight",
+  "load1": 4.9,
+  "raf": {
+   "n": 4,
+   "p50": 1565.4,
+   "p95": 1641,
+   "max": 1641,
+   "mean": 966.32
+  },
+  "fps": 1.3,
+  "lag": {
+   "n": 416,
+   "p50": 0,
+   "p95": 1.8,
+   "max": 2.1,
+   "mean": 0.34
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 41,
+   "p50": 0.26,
+   "p95": 0.3,
+   "max": 0.33,
+   "mean": 0.27
+  },
+  "appBurnPerS": 186.4,
+  "gpu": {
+   "pid": 78015,
+   "type": "GPU",
+   "name": "GPU",
+   "workingSetMB": 105.9,
+   "footprintMB": 251.1,
+   "cpu": 0.6
+  }
+ },
+ {
+  "suite": "gpu",
+  "shape": "wcv",
+  "row": "gpu.wcv.webgpu-tight",
+  "load1": 4.6,
+  "raf": {
+   "n": 480,
+   "p50": 8.3,
+   "p95": 9.9,
+   "max": 10.5,
+   "mean": 8.33
+  },
+  "fps": 120.3,
+  "lag": {
+   "n": 400,
+   "p50": 0.1,
+   "p95": 1.2,
+   "max": 1.9,
+   "mean": 0.32
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 40,
+   "p50": 0.24,
+   "p95": 0.33,
+   "max": 0.33,
+   "mean": 0.25
+  },
+  "appBurnPerS": 88.2,
+  "gpu": {
+   "pid": 78015,
+   "type": "GPU",
+   "name": "GPU",
+   "workingSetMB": 118.1,
+   "footprintMB": 76.2,
+   "cpu": 0.9
+  }
+ },
+ {
+  "suite": "sameproc",
+  "row": "meta",
+  "load1": 4.6,
+  "electron": "44.4.5",
+  "chrome": "152.0.7977.130",
+  "features": null
+ },
+ {
+  "suite": "sameproc",
+  "row": "sameproc.same-origin frame",
+  "load1": 5.1,
+  "sameProcess": true,
+  "hostPid": 82188,
+  "framePid": 82188,
+  "raf": {
+   "n": 242,
+   "p50": 8.3,
+   "p95": 10.2,
+   "max": 1991.9,
+   "mean": 16.53
+  },
+  "fps": 60.8,
+  "lag": {
+   "n": 201,
+   "p50": 0,
+   "p95": 1,
+   "max": 1990.7,
+   "mean": 10.15
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 20,
+   "p50": 0.27,
+   "p95": 1992.56,
+   "max": 1992.56,
+   "mean": 99.92
+  }
+ },
+ {
+  "suite": "sameproc",
+  "row": "sameproc.same-site, sandbox allow-scripts (opaque)",
+  "load1": 5.4,
+  "sameProcess": false,
+  "hostPid": 82188,
+  "framePid": 82853,
+  "raf": {
+   "n": 476,
+   "p50": 8.3,
+   "p95": 10,
+   "max": 41.9,
+   "mean": 8.4
+  },
+  "fps": 119.3,
+  "lag": {
+   "n": 399,
+   "p50": 0,
+   "p95": 1.2,
+   "max": 3,
+   "mean": 0.33
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 40,
+   "p50": 0.25,
+   "p95": 0.35,
+   "max": 0.42,
+   "mean": 0.26
+  }
+ },
+ {
+  "suite": "sameproc",
+  "row": "sameproc.own app origin",
+  "load1": 6.1,
+  "sameProcess": false,
+  "hostPid": 82188,
+  "framePid": 83380,
+  "raf": {
+   "n": 475,
+   "p50": 8.3,
+   "p95": 10.1,
+   "max": 41.7,
+   "mean": 8.42
+  },
+  "fps": 119,
+  "lag": {
+   "n": 400,
+   "p50": 0,
+   "p95": 1.2,
+   "max": 2.1,
+   "mean": 0.34
+  },
+  "vis": "visible",
+  "mainToHostRtt": {
+   "n": 40,
+   "p50": 0.28,
+   "p95": 0.33,
+   "max": 0.48,
+   "mean": 0.28
+  }
+ }
+]
