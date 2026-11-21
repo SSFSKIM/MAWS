@@ -5,8 +5,9 @@
 // and `[PDF #n]` before the text, as they ride before it. Pure.
 import { asTyped } from '@shared/engine/grant';
 import type { ContentBlock } from '@shared/graph/events';
-import { PASTED_BLOCK, pastedPlaceholder } from '@shared/composer/pasted-content';
+import { pastedPlaceholder, replacePasted } from '@shared/composer/pasted-content';
 import { countLines } from '@shared/composer/pasted-framing';
+import { formTextInPlace } from '@shared/engine/form-in-place'; // ticket 733a
 import type { Prefill } from '../../stores/composer';
 import { atomId, attachmentsOf, type Attachment, type ComposerDoc } from '../editor/doc';
 import { base64Bytes } from '../editor/attachments';
@@ -19,7 +20,7 @@ const base64Of = (block: Base64Block) => (block.source?.type === 'base64' && typ
 // row), and the bodies in placeholder order.
 function extractPasted(text: string): { text: string; bodies: string[] } {
   const bodies: string[] = [];
-  const replaced = text.replace(new RegExp(PASTED_BLOCK.source, 'g'), (match: string, _id: string, body: string) => {
+  const replaced = replacePasted(text, ({ match, body }) => {
     bodies.push(asTyped(body)); // UX wave U1c: as pasted
     const before = match.startsWith('\n') ? '\n' : '';
     const after = match.endsWith('\n') ? '\n' : '';
@@ -42,11 +43,13 @@ function partsOf(content: string | readonly ContentBlock[]) {
 }
 
 // The row's text (UX wave U4a: two lines in the stack, opened in place to the whole): attachments named, pasted blocks as
-// placeholders, line breaks kept, a run of blank lines as one.
+// placeholders, line breaks kept, a run of blank lines as one. Ticket 733a (Design 4): one of MAWS's forms has its
+// segments in place, as the transcript draws it.
 export function entryDisplay(content: string | readonly ContentBlock[]): string {
   const { text, images, documents } = partsOf(content);
   const named = [...images.map((_, i) => `[Image #${i + 1}]`), ...documents.map((_, i) => `[PDF #${i + 1}]`)];
-  return [...named, extractPasted(text).text]
+  const form = formTextInPlace(text);
+  return [...named, form === null ? extractPasted(text).text : typedFromRowText(form)]
     .join(' ')
     .replace(/[ \t]*\n\s*/g, '\n')
     .trim();

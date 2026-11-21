@@ -14,8 +14,10 @@ import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import type { ListModelsResponse } from '@shared/wire/control';
 import type { DictationSink } from '../composer/editor/controller'; // E9
 import type { AttachedBlock } from '../composer/editor/pasted-block'; // UX wave U6b-5a
+import { oneLine } from '../composer/editor/mention-text'; // board ticket 739
 import type { Anchor } from '@shared/anchor/anchor'; // E11
 import type { AnchorFrame } from '../transcript/model/rows'; // E11
+import type { StoredForm } from '../composer/composed-prefill'; // ticket 733a
 
 export interface Prefill {
   text: string; // the row's text with `[Pasted text #n +L lines]` placeholders in place
@@ -39,6 +41,7 @@ export interface InlineEdit {
   bodies: NonNullable<Prefill['bodies']>;
   images: NonNullable<Prefill['images']>;
   framing?: { anchor: Anchor } & AnchorFrame; // E11 (scale-review C scalpel-2#1): an anchored bubble's framing, which the resend restores around the edited comment
+  form: StoredForm; // ticket 733a (Design 5): the stored row's form, read by its own reader when the edit began; null, a person's message
 }
 
 // P3-G: `signal` cancels an attachment still pending (§D4.2: Escape discards everything).
@@ -356,9 +359,10 @@ export function setResubmit(appSessionId: AppSessionId, next: ResubmitState | (P
 
 // C11's ask: text at the caret of the session's mounted composer, the document kept. Unfocused (a dialog widget holds the
 // keyboard), at the caret the editor left when it lost focus; at the end when it has had none since its document was set.
+// Board ticket 739: what a widget inserts is a name (a skill's, an agent's), one line by its nature (`oneLine`).
 export function insertComposerText(appSessionId: AppSessionId, text: string): void {
   const target = useComposerStore.getState().focusTargets.get(appSessionId);
-  if (target) target.insertText(text);
+  if (target) target.insertText(oneLine(text));
   else console.warn(`[composer] insertComposerText: no composer is mounted for ${appSessionId}`);
 }
 

@@ -23,12 +23,18 @@ import { JOURNAL_MAX_BYTES, JournalWriter } from './journal'; // P5 O16 M2
 import { mapFileOf } from './holder/checkpoint'; // P5 O16 M2
 import { LATE_TABLE_MS } from './rpc'; // P5 O16 M2 fix wave 2
 import type { SessionJournal } from './session'; // P5 O16 M2
+import { planPrompt } from '@shared/engine/host-prompts'; // ticket 733a
 // C7 start
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadJournal, TEST_FIXTURE_DIR } from '../../test/support/fixtures';
 import type { Catalog } from './session';
 // C7 end
+
+// Ticket 733a: the plan after a clear goes as its writer writes it, in one segment under a random id (the clear's
+// sequence holds no session id); these cases read every segment's id as one fixed id
+const oneId = (content: unknown) => (typeof content === 'string' ? content.replace(/(<\/?pasted_content id=")[0-9a-f]{4}"/g, '$1a1b2"') : content);
+const implementing = (plan: string) => planPrompt(plan, 'a1b2');
 
 const prelude = loadEngineJournal('replay-handshake');
 const responseOf = (seq: number) => (prelude.find((r) => r.seq === seq)!.frame as { response: { response: Record<string, unknown> } }).response.response;
@@ -50,6 +56,7 @@ const defaultResponder = (overrides: Responder = {}): Responder => ({
   initialize: () => ({ response: INIT_RESPONSE }),
   get_status: () => ({ response: ROUTED_STATUS }),
   get_context_usage: () => ({ error: 'Context sampling is not available in this scripted scenario' }),
+  mcp_status: () => ({ response: { mcpServers: [] } }), // ticket 619: asked once the session is ready
   apply_flag_settings: () => ({}),
   set_max_thinking_tokens: () => ({}),
   set_permission_mode: (r) => ({ response: { mode: r.mode } }),
@@ -109,7 +116,7 @@ describe('EngineSession: the handshake, journal-before-normalise and the gateway
     const { session, transport, journal, events } = setup({ spec: { trust: { accepted: true, directory: '/tmp/maws-session' } } });
     expect(session.status()).toMatchObject({ process: 'starting', cwd: '/tmp/maws-session', pendingPlan: null }); // from the reservation onward
     await session.start();
-    expect(shape(journal)).toEqual(['meta:spawn', 'out:control_request/initialize', 'in:control_response', 'meta:initialize', 'out:control_request/set_max_thinking_tokens', 'out:control_request/get_status', 'in:control_response', 'in:control_response', 'meta:status_check', 'meta:queue' /* P2-C: the queue's recovered row */, 'out:control_request/get_context_usage', 'in:control_response']); // the ready read for `ctx` (debt wave 3)
+    expect(shape(journal)).toEqual(['meta:spawn', 'out:control_request/initialize', 'in:control_response', 'meta:initialize', 'out:control_request/set_max_thinking_tokens', 'out:control_request/get_status', 'in:control_response', 'in:control_response', 'meta:status_check', 'meta:queue' /* P2-C: the queue's recovered row */, 'out:control_request/get_context_usage', 'out:control_request/mcp_status', 'in:control_response', 'in:control_response']); // the ready read for `ctx` (debt wave 3), and for the servers (ticket 619)
     const thinking = loadJournal('pass1', 'p4/p4-tool-summaries-thinking-edits').find((row) => row.direction === 'out' && (row.frame as { request?: { subtype?: string } }).request?.subtype === 'set_max_thinking_tokens')!;
     expect(transport.requestsOf('set_max_thinking_tokens')[0]!.request).toEqual((thinking.frame as { request: unknown }).request);
     expect(transport.requestsOf('initialize')[0]!.request).toEqual({
@@ -263,7 +270,7 @@ describe('EngineSession: the handshake, journal-before-normalise and the gateway
   it('a resume journals reconnect rows, re-applies the grant snapshot before ready, and reports the grants', async () => {
     const { session, journal, transport, events } = setup({ spec: { resume: { sessionId: '44444444-4444-4444-8444-444444444444' as LaunchSpec['sessionId'] & string, fork: false }, sessionId: null }, session: { grants: { allow: ['Bash(touch granted.txt)'] } } });
     await session.start();
-    expect(shape(journal)).toEqual(['meta:reconnect', 'meta:spawn', 'out:control_request/initialize', 'in:control_response', 'meta:initialize', 'meta:reconnect', 'out:control_request/set_max_thinking_tokens', 'out:control_request/get_status', 'in:control_response', 'in:control_response', 'meta:status_check', 'out:control_request/apply_flag_settings', 'in:control_response', 'meta:queue' /* P2-C: the queue's recovered row */, 'out:control_request/get_context_usage', 'in:control_response']); // then the ready read
+    expect(shape(journal)).toEqual(['meta:reconnect', 'meta:spawn', 'out:control_request/initialize', 'in:control_response', 'meta:initialize', 'meta:reconnect', 'out:control_request/set_max_thinking_tokens', 'out:control_request/get_status', 'in:control_response', 'in:control_response', 'meta:status_check', 'out:control_request/apply_flag_settings', 'in:control_response', 'meta:queue' /* P2-C: the queue's recovered row */, 'out:control_request/get_context_usage', 'out:control_request/mcp_status', 'in:control_response', 'in:control_response']); // then the ready reads (ticket 619: the servers)
     expect(transport.requestsOf('apply_flag_settings')[0]!.request).toEqual({ subtype: 'apply_flag_settings', settings: { permissions: { allow: ['Bash(touch granted.txt)'] } } });
     expect(events.map((e) => e.kind === 'session.reconnect' && e.phase)).toEqual(['attempting', 'reconnected']);
     // P5 O2 M2: a resume's crons are unknown until its first Stop (--resume resurrects a session-only cron), which is
@@ -1005,10 +1012,10 @@ describe('plan outcomes map to the wire', () => {
     transport.push({ type: 'result', subtype: 'success', session_id: 's', is_error: false, duration_ms: 1, num_turns: 0, total_cost_usd: 0, usage: {}, permission_denials: [], terminal_reason: 'completed', user_message_uuids: [clearUuid] });
     await flush();
     const implement = transport.writes.filter((w) => w.type === 'user').at(-1) as { message: { content: string }; origin: unknown };
-    expect(implement.message.content).toBe('Implement this plan:\n\n# Plan\n1. do it');
+    expect(oneId(implement.message.content)).toBe(implementing('# Plan\n1. do it'));
     expect(implement.origin).toEqual({ kind: 'human' });
     const userRows = journal.rows.filter((r) => r.direction === 'out' && (r.frame as { type: string }).type === 'user').map((r) => (r.frame as { message: { content: string } }).message.content);
-    expect(userRows).toEqual(['plan it', '/clear', 'Implement this plan:\n\n# Plan\n1. do it']);
+    expect(userRows.map(oneId)).toEqual(['plan it', '/clear', implementing('# Plan\n1. do it')]);
   });
 
   it('clear_and_implement is staged before the deny is written: a result that arrives while the write is in flight still runs the sequence', async () => {
@@ -1845,7 +1852,18 @@ describe('F2 session lifecycle regressions', () => {
     await t.session.answer('p-f2' as RequestId, { kind: 'plan', outcome: 'clear_and_implement', feedback: null });
     return t;
   }
-  const prompts = (t: ScriptedTransport) => t.writes.filter((w) => w.type === 'user').map((w) => w.message.content);
+  const prompts = (t: ScriptedTransport) => t.writes.filter((w) => w.type === 'user').map((w) => oneId(w.message.content));
+
+  it('ticket 790: a Stop with nothing waiting leaves the queue unpaused, with the hold and without it', async () => {
+    const t = setup({ responder: defaultResponder({ interrupt: () => ({ response: { still_queued: [], cancelled: [] } }) }) });
+    await t.session.start();
+    await t.session.interrupt({ cancelEngineQueued: false, holdEngineQueued: true });
+    expect(t.session.queue.state).toMatchObject({ paused: false, pauseReason: null });
+    await t.session.interrupt({ cancelEngineQueued: false });
+    expect(t.session.queue.isPaused).toBe(false);
+    t.transport.exit(0);
+    await t.session.exited;
+  });
 
   it('Stop holds a staged clear continuation through the interrupted result until Resume', async () => {
     const { session, transport } = await staged();
@@ -1860,7 +1878,7 @@ describe('F2 session lifecycle regressions', () => {
     const clear = transport.writes.find((w) => w.type === 'user' && w.message.content === '/clear')!;
     transport.push({ ...result, user_message_uuids: ['uuid' in clear ? clear.uuid : ''] });
     await flush();
-    expect(prompts(transport)).toEqual(['plan it', '/clear', 'Implement this plan:\n\nBuild it']);
+    expect(prompts(transport)).toEqual(['plan it', '/clear', implementing('Build it')]);
     transport.exit(0);
     await session.exited;
   });
@@ -1917,7 +1935,7 @@ describe('F2 session lifecycle regressions', () => {
     let finishWrite!: () => void;
     const held = new Promise<void>((resolve) => { finishWrite = resolve; });
     const { session, transport, journal } = await staged({}, { transport: {
-      holdWrite: (frame) => frame.type === 'user' && frame.message.content === 'Implement this plan:\n\nBuild it' ? held : null,
+      holdWrite: (frame) => frame.type === 'user' && oneId(frame.message.content) === implementing('Build it') ? held : null,
     } });
     await session.send('ordinary prompt');
     const planPrompt = transport.writes.find((w) => w.type === 'user')!;
@@ -1933,11 +1951,11 @@ describe('F2 session lifecycle regressions', () => {
     expect(session.queue.state.entries).toMatchObject([{ content: 'ordinary prompt', state: 'queued' }]);
     finishWrite();
     await flush();
-    expect(prompts(transport)).toEqual(['plan it', '/clear', 'Implement this plan:\n\nBuild it']);
-    const implementation = journal.rows.find((r) => r.direction === 'out' && (r.frame as { message?: { content?: string } }).message?.content === 'Implement this plan:\n\nBuild it')!;
+    expect(prompts(transport)).toEqual(['plan it', '/clear', implementing('Build it')]);
+    const implementation = journal.rows.find((r) => r.direction === 'out' && oneId((r.frame as { message?: { content?: string } }).message?.content) === implementing('Build it'))!;
     transport.push({ ...result, user_message_uuids: [(implementation.frame as { uuid: string }).uuid] });
     await flush();
-    expect(prompts(transport)).toEqual(['plan it', '/clear', 'Implement this plan:\n\nBuild it', 'ordinary prompt']);
+    expect(prompts(transport)).toEqual(['plan it', '/clear', implementing('Build it'), 'ordinary prompt']);
     transport.exit(0);
     await session.exited;
   });
@@ -1946,7 +1964,7 @@ describe('F2 session lifecycle regressions', () => {
     let failWrite!: (error: Error) => void;
     const held = new Promise<void>((_resolve, reject) => { failWrite = reject; });
     const { session, transport } = await staged({}, { transport: {
-      holdWrite: (frame) => frame.type === 'user' && frame.message.content === 'Implement this plan:\n\nBuild it' ? held : null,
+      holdWrite: (frame) => frame.type === 'user' && oneId(frame.message.content) === implementing('Build it') ? held : null,
     } });
     await session.send('ordinary prompt');
     const planPrompt = transport.writes.find((w) => w.type === 'user')!;
@@ -1974,7 +1992,7 @@ describe('F2 session lifecycle regressions', () => {
     const write = transport.write.bind(transport);
     transport.write = async (frame) => {
       await write(frame); // the engine received the prompt before the pipe's completion callback
-      if (frame.type === 'user' && frame.message.content === 'Implement this plan:\n\nBuild it') await held;
+      if (frame.type === 'user' && oneId(frame.message.content) === implementing('Build it')) await held;
     };
     const planPrompt = transport.writes.find((w) => w.type === 'user')!;
     transport.push({ ...result, user_message_uuids: ['uuid' in planPrompt ? planPrompt.uuid : ''] });
@@ -1985,7 +2003,7 @@ describe('F2 session lifecycle regressions', () => {
     transport.push({ type: 'command_lifecycle', command_uuid: 'uuid' in clear ? clear.uuid : '', state: 'completed', uuid: 'clear-done', session_id: 's' });
     await flush();
     await session.queue.setPaused(false);
-    const implementation = transport.writes.find((w) => w.type === 'user' && w.message.content === 'Implement this plan:\n\nBuild it')!;
+    const implementation = transport.writes.find((w) => w.type === 'user' && oneId(w.message.content) === implementing('Build it'))!;
     const uuid = 'uuid' in implementation ? implementation.uuid : '';
     transport.push({ type: 'command_lifecycle', command_uuid: uuid, state: 'started', uuid: 'impl-started', session_id: 's' });
     transport.push({ ...result, user_message_uuids: [uuid] });
@@ -1995,7 +2013,7 @@ describe('F2 session lifecycle regressions', () => {
     await flush();
     finishWrite();
     await flush();
-    const throughImplementation = ['plan it', '/clear', 'Implement this plan:\n\nBuild it'];
+    const throughImplementation = ['plan it', '/clear', implementing('Build it')];
     if (gate !== 'idle') {
       expect(prompts(transport)).toEqual(throughImplementation);
       if (gate === 'paused') await session.queue.setPaused(false);
@@ -2041,7 +2059,7 @@ describe('F2 session lifecycle regressions', () => {
     expect(prompts(transport)).toEqual(['plan it', '/clear']);
     await session.queue.setPaused(false);
     await flush();
-    expect(prompts(transport)).toEqual(['plan it', '/clear', 'Implement this plan:\n\nBuild it']);
+    expect(prompts(transport)).toEqual(['plan it', '/clear', implementing('Build it')]);
     transport.exit(0);
     await session.exited;
   });
@@ -2090,7 +2108,7 @@ describe('F2 session lifecycle regressions', () => {
     await flush();
     expect(prompts(transport)).toEqual(['plan it', '/clear']);
     await session.queue.setPaused(false);
-    expect(prompts(transport)).toEqual(['plan it', '/clear', 'Implement this plan:\n\nBuild it']);
+    expect(prompts(transport)).toEqual(['plan it', '/clear', implementing('Build it')]);
     transport.exit(0);
     await session.exited;
   });

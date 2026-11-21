@@ -5,6 +5,7 @@
 // process; the sequence asks it through `ClearAndImplementHost`.
 import { randomUUID } from 'node:crypto';
 import { planPrompt } from '@shared/engine/host-prompts'; // UX wave U6e: the prompt's one copy
+import { pastedTagId } from '@shared/composer/pasted-framing'; // ticket 733a
 import type { PermissionMode } from '@shared/graph/enums';
 import type { MessageUuid } from '@shared/graph/ids';
 import type { UserInputFrame } from '@shared/wire/frames';
@@ -27,6 +28,7 @@ export interface ClearAndImplementHost {
   notice(key: string, text: string): void;
   touch(): void;
   released(): void; // reconsider the queue after the sequence gives up its hold
+  dropped(): void; // ticket 790: the sequence gave up its hold without releasing the queue (it failed)
   log(message: string): void;
 }
 
@@ -113,7 +115,9 @@ export class ClearAndImplementSequence {
       // Keep the queue held until the out row registers the prompt with the normalizer. A further resume or
       // queue save must not write a second implementation while this write is in flight.
       clear.phase = 'writing_implementation';
-      void this.writeUser(planPrompt(clear.plan))
+      // ticket 733a (Design 3, "The tag id"): the sequence holds no id of the conversation the clear began, so the plan's
+      // segment takes a random one
+      void this.writeUser(planPrompt(clear.plan, pastedTagId(null)))
         .catch((error: unknown) => this.host.log(`plan prompt not written: ${messageOf(error)}`))
         .finally(() => {
           if (this.clear === clear) {
@@ -130,13 +134,17 @@ export class ClearAndImplementSequence {
     this.clear = null;
     this.pending = clear.plan;
     this.host.notice('plan:clear_failed', `Context clear ${reason}; implementation was not started. The plan is kept for retry.`);
+    this.host.dropped();
     this.host.touch();
   }
 
   private async runClear(clear: ClearAndImplement): Promise<void> {
     const client = this.host.client();
     if (!(await clear.delivered) || !client || !this.host.isReady()) {
-      if (this.clear === clear) this.clear = null;
+      if (this.clear === clear) {
+        this.clear = null;
+        this.host.dropped();
+      }
       return;
     }
     if (this.clear !== clear) return;
@@ -147,6 +155,7 @@ export class ClearAndImplementSequence {
       this.clear = null;
       this.pending = clear.plan;
       this.host.notice('plan:mode_restore_failed', `The mode before plan mode could not be restored: ${messageOf(error)}`);
+      this.host.dropped();
       this.host.touch();
       return;
     }

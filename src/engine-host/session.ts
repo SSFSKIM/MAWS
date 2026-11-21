@@ -23,7 +23,7 @@ import type { RelayHealth } from '@shared/engine/relay-health';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import { legacyRouteOf, type ObservedRoute } from '@shared/engine/route'; // P5 O7 M9
 import type { SurfaceAnswer } from '@shared/engine/surface'; // R2
-import { HookCallbackRequestSchema, type GetStatusResponse, type InterruptResponse, type ReloadPluginsResponse } from '@shared/wire/control';
+import { HookCallbackRequestSchema, type GetStatusResponse, type InterruptResponse, type McpStatusResponse, type ReloadPluginsResponse } from '@shared/wire/control';
 import type { ControlRequestFrame } from '@shared/wire/frames';
 import type { JournalDirection, JournalRow } from '@shared/wire/journal';
 import { BashMode } from './bash-mode';
@@ -53,7 +53,7 @@ import { hardReasons } from './budget';
 import { ControlClient, ControlError, ControlTimeout } from './rpc';
 import { ClearAndImplementSequence } from './session-clear';
 import { LADDER_MS, TerminationLadder, type ExitReason, type ExitSummary, type StopResult } from './session-ladder';
-import { isPermissionMode, SessionStatusTracker, type Catalog, type TrackedStatus } from './session-status';
+import { isPermissionMode, SessionStatusTracker, type Catalog, type McpAsk, type TrackedStatus } from './session-status';
 import { SESSION_START_HOOK_MS, sessionStartHookMs } from './session-start-hooks';
 import { MemorySessionStateStore } from './store/memory-session-state-store';
 import { SessionSurface } from './surface'; // R2
@@ -467,6 +467,9 @@ export class EngineSession {
       released: () => {
         void this.queue.onSequenceEnded().catch((error: unknown) => this.log(`queue release after sequence failed: ${messageOf(error)}`));
       },
+      dropped: () => {
+        void this.queue.onSequenceDropped().catch((error: unknown) => this.log(`queue settle after a dropped sequence failed: ${messageOf(error)}`)); // ticket 790
+      },
       log: this.log,
     });
     const writeFrame = (frame: Parameters<OutboundWriter['write']>[0], writeOpts?: WriteOptions) => (this.writer ? this.writer.write(frame, writeOpts) : Promise.reject(new Error('no engine process')));
@@ -484,6 +487,8 @@ export class EngineSession {
       sendNow: async (messageUuid) => (await interrupt(this.readyClient(), { send_now: true, message_uuid: messageUuid })).send_now, // UX wave U4a (decision 3)
       unsettled: opts.unsettledPrompts, // P2-C
       onPauseChange: (paused) => this.clearAndImplement.setPaused(paused),
+      holdsSequence: () => this.clearAndImplement.holding, // ticket 790
+      mainTurnOpen: () => this.processState !== 'exited' && this.normalizer.state.currentTurn !== null, // ticket 790: the turn a Stop interrupts
       onChange: (queue) => {
         this.emit('queue', queue);
         this.touch();
@@ -555,9 +560,7 @@ export class EngineSession {
     };
     let response: InterruptResponse;
     try {
-      await this.queue.pause('interrupt');
-      if (opts.holdEngineQueued) await this.queue.holdAll();
-      response = await interrupt(client, { reason: 'user-cancel', cancel_queued: opts.cancelEngineQueued });
+      response = await this.queue.stop({ hold: opts.holdEngineQueued === true }, () => interrupt(client, { reason: 'user-cancel', cancel_queued: opts.cancelEngineQueued })); // ticket 790
     } catch (error) {
       if (!(error instanceof ControlTimeout)) settleOwed();
       else if (owed && generation === this.owedInterrupt.generation) this.owedInterrupt.lateRequestId = error.requestId;
@@ -814,8 +817,10 @@ export class EngineSession {
   stdioServers(): Promise<StdioServers | null> {
     const client = this.client;
     if (client === null || this.processState !== 'ready') return Promise.resolve(null);
+    const asked = this.mcpRead === null ? this.mcpAsked() : null; // ticket 619: its answer is the status's servers too
     this.mcpRead ??= mcpStatus(client, {}).then(
       (answer) => {
+        if (asked !== null) this.noteMcpStatus(answer, asked);
         const stdio = answer.mcpServers.filter((server) => (stdioConfigOf(server)?.type ?? (server as { transport?: unknown }).transport) === 'stdio');
         const commands = stdio.flatMap((server) => {
           const config = stdioConfigOf(server);
@@ -917,6 +922,16 @@ export class EngineSession {
   noteCwd(cwd: string): void {
     this.tracker.engineCwd = cwd;
     this.touch();
+  }
+
+  // Ticket 619: an mcp_status answer (this session's own read and a page's alike) is its servers now, published when they
+  // changed, unless a newer report came since it was asked (`mcpAsked()` then).
+  mcpAsked(): McpAsk {
+    return this.tracker.askMcp();
+  }
+
+  noteMcpStatus(answer: McpStatusResponse, asked: McpAsk): void {
+    if (this.tracker.applyMcpStatus(answer, asked)) this.touch();
   }
 
   // E8 (D-13): a successful reload_plugins answer, published as the status and the catalogue an init frame would publish.
@@ -1235,6 +1250,7 @@ export class EngineSession {
     if (this.frozen) return; // P5 O16 M3b fix wave 1: never ready, nothing held dispatched, once frozen
     this.setProcess('ready');
     void this.sampleContext(); // `ctx` from the start, a resume's whole context included, not only after the first turn
+    if (!adopted) void this.readMcpServers(); // ticket 619: the servers before the first turn's system/init (not at an adopted ready: a tracker row)
     if (adopted) {
       // fix wave 1: the gate opens; what it held is dispatched in order, as if it had arrived now
       const held = this.handshakeHeld ?? [];
@@ -1421,7 +1437,7 @@ export class EngineSession {
   private async adopt(adopted: AdoptedLaunch): Promise<void> {
     const transport = this.transport!;
     // fix wave 1: partial reader state is never trusted; a fold or a queue restore that fails is a failed adoption
-    let evidence: { written: ReadonlySet<string>; unended: MessageUuid[]; ended: ReadonlySet<string> };
+    let evidence: { written: ReadonlySet<string>; unended: MessageUuid[]; ended: ReadonlySet<string>; interrupted: boolean };
     try {
       evidence = this.fold();
     } catch (error) {
@@ -1450,7 +1466,7 @@ export class EngineSession {
   // side-question log, the observed facts and the engine session ids. The outstanding set becomes the barrier. Answers
   // the queue's evidence: the user frames written, the steers no row ended, and the submissions a main-lane turn end
   // names (fix wave 1). A gap an earlier adoption journaled leaves the work unknown until a later Stop (fix wave 1).
-  private fold(): { written: ReadonlySet<string>; unended: MessageUuid[]; ended: ReadonlySet<string> } {
+  private fold(): { written: ReadonlySet<string>; unended: MessageUuid[]; ended: ReadonlySet<string>; interrupted: boolean } {
     const outstanding = new OutstandingSet();
     const unsettled = new UnsettledFold();
     const written = new Set<string>();
@@ -1492,7 +1508,10 @@ export class EngineSession {
       this.tracker.restoring = false;
     }
     this.outstanding = outstanding;
-    return { written, unended: unsettled.unsettled(), ended };
+    // ticket 790: a plain interrupt was written while the turn still open ran (the normaliser's stop asked, cleared at a
+    // main-lane end), so the old manager's Stop reached that turn
+    const interrupted = this.normalizer.state.currentTurn !== null && this.normalizer.state.sendNow.stopAsked;
+    return { written, unended: unsettled.unsettled(), ended, interrupted };
   }
 
   // fix wave 1: an adoption that failed before its first write: logged with its cause, never served, and its session host
@@ -2088,6 +2107,20 @@ export class EngineSession {
   // The status line's `ctx` once ready and after every turn (debt wave 3): the engine's context read, whose answer the normaliser turns
   // into `context.sample` from its journal row; a failed read samples nothing and the last sample stands. E11: a read a
   // replay never recorded is logged by nothing but its journal row.
+  // Ticket 619: the servers once the session is ready, before any system/init (which the engine sends with the first
+  // turn): mcp_status asked once at ready. A server still pending then is said by the next init frame, reload or read
+  // (a page's, the dialog's), which the status keeps too.
+  private async readMcpServers(): Promise<void> {
+    const client = this.client;
+    if (client === null) return;
+    const asked = this.mcpAsked();
+    try {
+      this.noteMcpStatus(await mcpStatus(client, {}), asked);
+    } catch (error) {
+      if (!(error instanceof ControlError && error.code === 'replay_unrecorded')) this.log(`mcp_status for the session's servers failed: ${messageOf(error)}`);
+    }
+  }
+
   private async sampleContext(): Promise<void> {
     const client = this.client;
     if (!client) return;

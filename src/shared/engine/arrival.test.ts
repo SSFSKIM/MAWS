@@ -179,11 +179,11 @@ describe('the reader, over sminos’s deliveries (u3-sminos)', () => {
       264: ['own chat: UXW owner busy: also say THREE.'],
       387: ['peer by inbox, mid-turn: session:7ef6ac00 › UXW peer busy: also say FOUR.'],
     });
-    expect(readArrivals(frameOf('u3-sminos-r1-maws', 54))).toEqual([{ class: 'own', via: 'chat', words: 'UXW owner idle: reply with only the word ONE.', frame: '[sminos message from human id=328cfd59]' }]);
+    expect(readArrivals(frameOf('u3-sminos-r1-maws', 54))).toEqual([{ class: 'own', via: 'chat', words: 'UXW owner idle: reply with only the word ONE.', frame: '[sminos message from human id=328cfd59]', note: null }]);
     expect(readArrivals(frameOf('u3-sminos-r1-maws', 100))).toEqual([
       {
         class: 'peer', via: 'inbox', sender: { name: 'session:7ef6ac00', address: '', session: null, owners: null },
-        body: 'UXW peer idle: reply with only the word TWO.', frame: '[sminos message from session:7ef6ac00 id=8f775ba5]', midTurn: false, lineage: 'peer', replyTo: null,
+        body: 'UXW peer idle: reply with only the word TWO.', frame: '[sminos message from session:7ef6ac00 id=8f775ba5]', midTurn: false, lineage: 'peer', replyTo: null, note: null,
       },
     ]);
   });
@@ -205,7 +205,7 @@ describe('the reader, over sminos’s deliveries (u3-sminos)', () => {
       84: ['own steer: UXW steer busy: also say FIVE.'], // 85, its mirror line: none
       112: ['answer by sminos to toolu_01LHmQnUatVVN4dGUBrrJefV: Your questions have been answered: "Which fruit do you prefer?"="Mango". You can now continue with these answers in mind.'],
     });
-    expect(readArrivals(rowOf('u3-sminos-r1-terminal', 84))).toEqual([{ class: 'own', via: 'steer', words: 'UXW steer busy: also say FIVE.', frame: '[sminos steer from human]' }]);
+    expect(readArrivals(rowOf('u3-sminos-r1-terminal', 84))).toEqual([{ class: 'own', via: 'steer', words: 'UXW steer busy: also say FIVE.', frame: '[sminos steer from human]', note: null }]);
     expect(readArrivals(rowOf('u3-sminos-r1-terminal', 112))).toEqual([
       { class: 'answer', tool: 'sminos', call: 'toolu_01LHmQnUatVVN4dGUBrrJefV', summary: 'Your questions have been answered: "Which fruit do you prefer?"="Mango". You can now continue with these answers in mind.', answers: null, dismissed: false },
     ]);
@@ -232,7 +232,7 @@ const inbox = (body: string, origin: Record<string, unknown> = { kind: 'peer', f
 describe('the reader, on deliveries written by hand', () => {
   it('a peer’s row the bridge submitted, and one it appended with its mirror line after it: the peer’s, named by the frame, with no address to reply to', () => {
     expect(readArrivals(submitted(`${PEER_FRAME}\nCould you rerun the lint?`))).toEqual([
-      { class: 'peer', via: 'bridge', sender: { name: 'session:5b2c9e10', address: '', session: null, owners: null }, body: 'Could you rerun the lint?', frame: PEER_FRAME, midTurn: false, lineage: 'peer', replyTo: null },
+      { class: 'peer', via: 'bridge', sender: { name: 'session:5b2c9e10', address: '', session: null, owners: null }, body: 'Could you rerun the lint?', frame: PEER_FRAME, midTurn: false, lineage: 'peer', replyTo: null, note: null },
     ]);
     const text = `${CHAT_FRAME}\nThe fixtures are ready.`;
     const { arrivals, open } = readNext(appended(text), nothingOpen);
@@ -241,13 +241,13 @@ describe('the reader, on deliveries written by hand', () => {
   });
 
   it('the owner’s steer by `sminos steer`’s inbox fallback is the owner’s (X-032); the frame line decides when the origin names no one', () => {
-    expect(readArrivals(inbox('[sminos steer from human]\nStop after the tests.'))).toEqual([{ class: 'own', via: 'steer', words: 'Stop after the tests.', frame: '[sminos steer from human]' }]);
+    expect(readArrivals(inbox('[sminos steer from human]\nStop after the tests.'))).toEqual([{ class: 'own', via: 'steer', words: 'Stop after the tests.', frame: '[sminos steer from human]', note: null }]);
     expect(readArrivals(inbox('[sminos message from human id=0f0e0d0c]\nAlso run the linter.', { kind: 'peer', from: 'unknown' })).map(said)).toEqual(['own chat: Also run the linter.']);
   });
 
   it('the owner’s words that alone read as the engine’s interrupt marker keep their frame line', () => {
     expect(readArrivals(inbox('[sminos message from human id=0f0e0d0c]\n[Request interrupted by user]'))).toEqual([
-      { class: 'own', via: 'chat', words: '[sminos message from human id=0f0e0d0c]\n[Request interrupted by user]', frame: '[sminos message from human id=0f0e0d0c]' },
+      { class: 'own', via: 'chat', words: '[sminos message from human id=0f0e0d0c]\n[Request interrupted by user]', frame: '[sminos message from human id=0f0e0d0c]', note: null },
     ]);
   });
 
@@ -268,10 +268,10 @@ describe('the reader, on deliveries written by hand', () => {
 
   it('a background session’s prompt that opens with a whole frame line is that delivery: a peer’s with `via: prompt`, or the owner’s own', () => {
     expect(readArrivals(seatPrompt(`${OWNED}\nThe migration is merged.\n${REPLY}`))).toEqual([
-      { class: 'peer', via: 'prompt', sender: { name: 'river', address: '', session: null, owners: ['m-4821'] }, body: 'The migration is merged.', frame: OWNED, midTurn: false, lineage: 'peer', replyTo: null },
+      { class: 'peer', via: 'prompt', sender: { name: 'river', address: '', session: null, owners: ['m-4821'] }, body: 'The migration is merged.', frame: OWNED, midTurn: false, lineage: 'peer', replyTo: null, note: null },
     ]);
     expect(readArrivals(seatPrompt('[sminos message from session:9d0e1f2a id=4c5d6e7f]\nPlease review the plan.')).map(said)).toEqual(['peer by prompt: session:9d0e1f2a › Please review the plan.']);
-    expect(readArrivals(seatPrompt('[sminos message from human id=1a2b3c4d]\nKeep going with the tests.'))).toEqual([{ class: 'own', via: 'chat', words: 'Keep going with the tests.', frame: '[sminos message from human id=1a2b3c4d]' }]);
+    expect(readArrivals(seatPrompt('[sminos message from human id=1a2b3c4d]\nKeep going with the tests.'))).toEqual([{ class: 'own', via: 'chat', words: 'Keep going with the tests.', frame: '[sminos message from human id=1a2b3c4d]', note: null }]);
     expect(readArrivals(seatPrompt(`${OWNED}\nThe migration is merged.`, { promptSource: 'queued' })).map(said)).toEqual(['peer by prompt: river › The migration is merged.']);
   });
 
@@ -282,6 +282,54 @@ describe('the reader, on deliveries written by hand', () => {
     expect(readArrivals({ type: 'user', uuid: 'u-typed', origin: { kind: 'human' }, promptSource: 'typed', message: { role: 'user', content: `${PEER_FRAME}\nquoting what they sent me` } })).toEqual([]);
     expect(readArrivals(seatPrompt(`${OWNED} is the line to look for`))).toEqual([]); // no whole frame line with words after it
     expect(readArrivals({ type: 'user', uuid: 'u-typed', origin: { kind: 'human' }, message: { role: 'user', content: '<task-notification>\n<summary>typed</summary>\n</task-notification>' } })).toEqual([]);
+  });
+});
+
+// sminos's wake release (T2): the first text sminos pushes to a session it woke ends with a line of its own, after one
+// blank line and before the inbox's reply line. Every route that reads a framed delivery carries it apart from the words.
+describe('the reader, on sminos’s note after a delivery’s words', () => {
+  const NOTE = '[sminos] A note from sminos on this machine, not from the sender above: it woke this session to deliver the message.';
+  const NOTE_TEXT = NOTE.slice('[sminos] '.length);
+  const REPLY = '[To reply, run in Bash: /opt/tools/sminos say "@demo/5b2c9e10 <your reply>"]';
+  const OWN_FRAME = '[sminos message from human id=0f0e0d0c]';
+  const WORDS = 'Could you rerun the lint?\n\nThen push.';
+  const envelope = (body: string) => `<cross-session-message from-name="session:5b2c9e10">\n${body}\n</cross-session-message>`;
+  const queued = (prompt: string) => ({ type: 'attachment', uuid: 'u-q', attachment: { type: 'queued_command', prompt, source_uuid: 'u-q0', commandMode: 'prompt', origin: { kind: 'peer', from: 'unknown' } } });
+  const seat = (content: string) => ({ type: 'user', uuid: 'u-seat', origin: { kind: 'human' }, promptSource: 'typed', sessionKind: 'bg', turnOrigin: 'human', message: { role: 'user', content } });
+  const peerOf = (arrivals: Arrival[]) => arrivals.map((arrival) => (arrival.class === 'peer' ? { via: arrival.via, body: arrival.body, frame: arrival.frame, note: arrival.note } : arrival));
+
+  it('a peer’s delivery on every route: the words without the note, the note carried', () => {
+    const framed = `${PEER_FRAME}\n${WORDS}\n\n${NOTE}`;
+    const read = (via: string) => [{ via, body: WORDS, frame: PEER_FRAME, note: NOTE_TEXT }];
+    expect(peerOf(readArrivals(submitted(framed))), 'bridge, submitted').toEqual(read('bridge'));
+    expect(peerOf(readArrivals(appended(framed))), 'bridge, appended').toEqual(read('bridge'));
+    expect(peerOf(readArrivals(inbox(`${framed}\n${REPLY}`, { kind: 'peer', from: 'unknown' }))), 'inbox, idle').toEqual(read('inbox'));
+    expect(peerOf(readArrivals(queued(envelope(`${framed}\n${REPLY}`)))), 'inbox, queued').toEqual(read('inbox'));
+    expect(peerOf(readArrivals(queued(`${framed}\n${REPLY}`))), 'inbox, queued raw by an engine through 2.1.289').toEqual(read('inbox'));
+    expect(peerOf(readArrivals(seat(framed))), 'a background session’s first prompt').toEqual(read('prompt'));
+  });
+
+  it('the owner’s own send loses it, in the arrival’s words and in the rewind’s text', () => {
+    const framed = `${OWN_FRAME}\n${WORDS}\n\n${NOTE}`;
+    const own = [{ class: 'own', via: 'chat', words: WORDS, frame: OWN_FRAME, note: NOTE_TEXT }];
+    expect(readArrivals(submitted(framed))).toEqual(own);
+    expect(readArrivals(appended(framed))).toEqual(own);
+    expect(readArrivals(inbox(`${framed}\n${REPLY}`))).toEqual(own);
+    expect(readArrivals(queued(envelope(`${framed}\n${REPLY}`)))).toEqual(own);
+    expect(readArrivals(seat(framed))).toEqual(own);
+    expect(ownWordsOf(framed)).toBe(WORDS);
+  });
+
+  it('a delivery with no note, or whose last line is the sender’s, carries none and keeps its words', () => {
+    for (const words of [WORDS, `${WORDS}\n\n ${NOTE}`, `${WORDS}\n${NOTE}`, `${WORDS}\n\n${NOTE}\n\nThanks.`]) {
+      expect(peerOf(readArrivals(submitted(`${PEER_FRAME}\n${words}`))), words).toEqual([{ via: 'bridge', body: words, frame: PEER_FRAME, note: null }]);
+      expect(ownWordsOf(`${OWN_FRAME}\n${words}`), words).toBe(words);
+    }
+  });
+
+  it('two frames in one push: the note at its end cut, the second frame still among the first one’s words', () => {
+    const second = '[sminos message from session:5b2c9e10 id=cc33dd44]\nAnd the docs.';
+    expect(peerOf(readArrivals(inbox(`${PEER_FRAME}\n${WORDS}\n\n${second}\n\n${NOTE}\n${REPLY}`, { kind: 'peer', from: 'unknown' })))).toEqual([{ via: 'inbox', body: `${WORDS}\n\n${second}`, frame: PEER_FRAME, note: NOTE_TEXT }]);
   });
 });
 
@@ -648,15 +696,20 @@ describe('the grant a sminos bridge carried to a terminal session (U1c, M4; prob
 
   it('a grant behind a sminos frame line is the delivery it was: the person’s own words, or a peer’s, never an approval', () => {
     const own = '[sminos message from human id=0f0e0d0c]';
-    expect(readArrivals(submitted(`${own}\n${GRANT}`))).toEqual([{ class: 'own', via: 'chat', words: GRANT, frame: own }]);
+    expect(readArrivals(submitted(`${own}\n${GRANT}`))).toEqual([{ class: 'own', via: 'chat', words: GRANT, frame: own, note: null }]);
     expect(readArrivals(submitted(`${PEER_FRAME}\n${GRANT}`)).map((arrival) => arrival.class)).toEqual(['peer']);
-    expect(readArrivals(appended(`${own}\n${GRANT}`))).toEqual([{ class: 'own', via: 'chat', words: GRANT, frame: own }]);
+    expect(readArrivals(appended(`${own}\n${GRANT}`))).toEqual([{ class: 'own', via: 'chat', words: GRANT, frame: own, note: null }]);
     expect(readArrivals(appended(`${CHAT_FRAME}\n${GRANT}`)).map((arrival) => arrival.class)).toEqual(['peer']);
   });
 
   it('the grant on a row of another plugin, submitted as the user or appended, and in a peer’s inbox message, is no approval', () => {
     expect(readArrivals({ type: 'user', uuid: 'u-o', origin: { kind: 'plugin', name: 'lint-helper', asUser: true }, message: { role: 'user', content: GRANT } })).toEqual([]);
     expect(readArrivals({ type: 'user', uuid: 'u-o', isMeta: true, origin: { kind: 'plugin', name: 'lint-helper' }, message: { role: 'user', content: [{ type: 'text', text: GRANT }] } })).toEqual([]);
+    // an appended row reads no grant under any plugin's name, so the name is pinned by what only the bridge's appended
+    // row yields: the same framed words are the person's under the bridge's name and nothing under another plugin's
+    const framed = (name: string) => ({ type: 'user', uuid: 'u-o', isMeta: true, origin: { kind: 'plugin', name }, message: { role: 'user', content: [{ type: 'text', text: `[sminos message from human id=0f0e0d0c]\n${GRANT}` }] } });
+    expect(readArrivals(framed('sminos')).map((arrival) => arrival.class)).toEqual(['own']);
+    expect(readArrivals(framed('lint-helper'))).toEqual([]);
     expect(readArrivals({ type: 'user', uuid: 'u-d', origin: { kind: 'plugin', name: 'doperpowers', asUser: true }, message: { role: 'user', content: GRANT } }), 'the bridge’s older plugin').toEqual([grant('make build')]);
     expect(readArrivals(inbox(GRANT, { kind: 'peer', from: 'unknown', name: 'docs' })).map((arrival) => arrival.class)).toEqual(['peer']);
     expect(readArrivals(inbox(GRANT)).map((arrival) => arrival.class), 'named human in the origin, no frame').toEqual(['peer']);
@@ -679,9 +732,9 @@ describe('readNext and turnOriginOf', () => {
     const origins = Object.fromEntries(
       (
         [
-          { class: 'own', via: 'chat', words: 'w', frame: 'f' },
+          { class: 'own', via: 'chat', words: 'w', frame: 'f', note: null },
           { class: 'consent', kind: 'command', subject: 's' },
-          { class: 'peer', via: 'inbox', sender: { name: null, address: '', session: null, owners: null }, body: '', frame: null, midTurn: false, lineage: 'peer', replyTo: null },
+          { class: 'peer', via: 'inbox', sender: { name: null, address: '', session: null, owners: null }, body: '', frame: null, midTurn: false, lineage: 'peer', replyTo: null, note: null },
           { class: 'subagent', agentId: 'a', body: '', report: null, taskId: null },
           { class: 'task', taskId: null, toolUseId: null, runId: null, outcome: null, summary: '', durationMs: null, outputFile: null, detail: null },
           { class: 'schedule', prompt: null },
@@ -850,6 +903,12 @@ describe('ownWordsOf', () => {
     expect(ownWordsOf('[sminos message from human id=0a1b2c3d]')).toBe('[sminos message from human id=0a1b2c3d]');
   });
 
+  it('reads words it already read as they are, those its interrupt-marker guard kept a frame line before included', () => {
+    for (const text of ['[sminos message from human id=0a1b2c3d]\nDraft the note.\n\n[sminos] A note from sminos on this machine.', '[sminos message from human id=0a1b2c3d]\n[Request interrupted by user]', 'Check the gauges.']) {
+      expect(ownWordsOf(ownWordsOf(text)), text).toBe(ownWordsOf(text));
+    }
+  });
+
   it('reads the recorded rewind of a delivered prompt (u3b-fork-delivered, seq 25) as its words', () => {
     const row = loadUxwaveJournal('u3b-fork-delivered').find((entry) => entry.seq === 25)!;
     const prefill = (row.frame as { response: { response: { prefillText: string } } }).response.response.prefillText;
@@ -871,6 +930,9 @@ describe('the grants in a person’s message (rule R)', () => {
     readArrivals({ type: 'attachment', uuid: 'u-2', attachment: { type: 'queued_command', prompt: content, source_uuid: 'u-1', commandMode: 'prompt', origin: { kind: 'human' } } }).filter((arrival) => arrival.class === 'consent'),
   ];
 
+  // An input of text blocks reaches rule R on the person's row alone: a queued prompt of text blocks is read for the
+  // sentence whole (`attachmentRow`, §C, 7), so its route reads none whatever rule R does. There `personsGrants` and the
+  // row's route carry the claim, and 'a queued prompt of blocks is read only when…' pins the whole reading.
   for (const [name, content] of forgedInputs(GRANT)) {
     it(`no grant: ${name}`, () => {
       expect(textOf(content).split('\n'), 'the sentence stands on a line of its own').toContain(GRANT);
@@ -1069,7 +1131,8 @@ describe('the grants in a person’s message (rule R)', () => {
 });
 
 // The architect's ruling of 2026-11-16 (the Decision Log): the reader's work on one text is bounded. A slice is checked
-// whole only at a line that ends in a fence, at most MAX_ENVELOPE_CHECKS times a text, and the lines inside pasted
+// whole only at a result block's close (board ticket 734: a json fence line and the first close after it), at most
+// MAX_ENVELOPE_CHECKS times a text, and the lines inside pasted
 // segments are marked in one walk over the lines and the segments together. Pinned by the counts the reading reports.
 describe('the answer envelopes inside a joined text: the work one text costs is bounded', () => {
   const LAYOUT = { id: 'q1', question: 'Which layout should the page use?', header: 'Layout', modality: 'choice' as const, options: [{ label: 'Grid' }, { label: 'List' }] };
@@ -1093,11 +1156,36 @@ describe('the answer envelopes inside a joined text: the work one text costs is 
     expect(readAnswerEnvelopesWithCost(text).cost.checks).toBe(64);
   });
 
-  it('one opening line and 20,000 fence lines: exactly 64 checks, the text whole', () => {
-    const text = [askSteerOpening('ask-1'), ...Array.from({ length: 20_000 }, () => '```')].join('\n');
+  it('one opening line and 20,000 fence lines: no check, since no result block opens; a json fence line above them: one check; the text whole', () => {
+    const fences = Array.from({ length: 20_000 }, () => '```');
+    for (const [lines, checks] of [[[askSteerOpening('ask-1'), ...fences], 0], [[askSteerOpening('ask-1'), '```json', ...fences], 1]] as const) {
+      const text = lines.join('\n');
+      const reading = readAnswerEnvelopesWithCost(text);
+      expect(reading.cost.checks).toBe(checks);
+      expect({ envelopes: reading.envelopes, rest: reading.rest }).toEqual({ envelopes: [], rest: text });
+    }
+  });
+
+  it('65 json blocks after an opening line, none a result: 64 checks, the text whole', () => {
+    const text = [askSteerOpening('ask-1'), ...Array.from({ length: 65 }, () => ['```json', '{}', '```']).flat()].join('\n');
     const reading = readAnswerEnvelopesWithCost(text);
     expect(reading.cost.checks).toBe(64);
     expect({ envelopes: reading.envelopes, rest: reading.rest }).toEqual({ envelopes: [], rest: text });
+  });
+
+  // Board ticket 734: an earlier build wrote the question's words into its envelope, so a question holding code holds
+  // lines that end in a fence; read one check a result block, such envelopes joined are every one read, at any size
+  it('three earlier builds’ envelopes joined, their questions holding 80 fence lines each: one check each, every one read, an answer each on the reload', () => {
+    const code = Array.from({ length: 40 }, (_, k) => `\`\`\`\nconst step${k} = ${k};\n\`\`\``).join('\n');
+    const question = { id: 'q1', question: `Which of these steps should run first?\n${code}`, modality: 'choice' as const, options: [{ label: 'The first' }, { label: 'The last' }] };
+    const joined = [1, 2, 3].map((n) => earlierAskSteerText(`ask-${n}`, [question], [{ id: 'q1', question: question.question, status: 'answered', value: ['The first'] }]));
+    expect(joined[0]!.split('\n').filter((line) => line.endsWith('```')).length).toBeGreaterThan(MAX_ENVELOPE_CHECKS);
+    const text = joined.join('\n');
+    const reading = readAnswerEnvelopesWithCost(text);
+    expect(reading.cost.checks).toBe(3);
+    expect({ envelopes: reading.envelopes, rest: reading.rest }).toEqual({ envelopes: joined.map((member) => parseAskSteer(member)!), rest: '' });
+    const arrivals = readArrivals({ type: 'user', uuid: 'u-j', origin: { kind: 'human' }, message: { role: 'user', content: text } });
+    expect(arrivals.map((arrival) => (arrival.class === 'answer' ? arrival.call : arrival.class))).toEqual(['ask-1', 'ask-2', 'ask-3']);
   });
 
   it('2,000 pasted segments, each holding an envelope, then a real one: one walk of at most lines plus segments steps', () => {

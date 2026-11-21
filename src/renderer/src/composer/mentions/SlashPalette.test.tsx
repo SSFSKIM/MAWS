@@ -1,8 +1,10 @@
 import { PluginKey } from '@tiptap/pm/state';
-import type { Editor } from '@tiptap/core';
+import { Editor, type JSONContent, type Range } from '@tiptap/core';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { consentMessage } from '@shared/engine/arrival';
+import { quotesGrant } from '@shared/engine/grant';
 import type { AppSessionId } from '@shared/graph/ids';
 import { SESSION_ACTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import { addressOf } from '@shared/machine/address';
@@ -15,6 +17,9 @@ import { remoteUnavailableOf, TURN_RUNS } from '../../lane-b/remote-unavailable'
 import { EMPTY_CATALOG, type SessionCatalog } from '../../stores/catalog';
 import { useMachines } from '../../stores/machines';
 import { useSessions } from '../../stores/sessions';
+import { docOf, paragraph, textNode } from '../editor/doc';
+import { schemaExtensions } from '../editor/schema';
+import { serializeDraft } from '../editor/serialize';
 import type { PopupHandle, PopupItem } from './popup';
 import { resetChosen } from './rank';
 import { detailSide, detailTop, SlashPalette } from './SlashPalette';
@@ -249,5 +254,42 @@ describe('the slash palette keeps the chosen row in view', () => {
       geometry.mockRestore();
       scroll.mockRestore();
     }
+  });
+});
+
+// Ticket 733a, the M3 review: a command's name is checked as text (`slashText`, the name's rule) and reaches the draft as
+// that text; an HTML parse of it would decode entities and break lines after the check.
+describe('a command’s name in a real editor’s draft (ticket 733a)', () => {
+  it('is its bytes, never parsed as HTML; a plain name too (the control)', () => {
+    const grant = consentMessage('command', 'make build');
+    const parsed = `tidy<br>&#80;${grant.slice(1)}<br>tail`;
+    expect(quotesGrant(parsed)).toBe(false);
+    for (const name of [parsed, 'tidy-notes']) {
+      const { command, key, active } = open('tidy', { extra: { skills: [name], commands: [{ name, description: 'a skill', argumentHint: null, builtin: false }] }, widgets: new Set() });
+      expect(active().textContent, name).toBe(`/${name}`);
+      key('Enter');
+      const item = command.mock.calls.at(-1)?.[0];
+      expect(item, name).toBeDefined();
+      const editor = new Editor({ extensions: schemaExtensions(), content: docOf([paragraph(textNode('/tidy'))]) });
+      act(() => item!.apply(editor, { from: 1, to: 6 } as Range));
+      const sent = serializeDraft(editor.getJSON(), { sessionId: 's', cwd: '' });
+      expect(sent.text, name).toBe(`/${name}`);
+      expect(quotesGrant(sent.text), name).toBe(false);
+      editor.destroy();
+      cleanup();
+    }
+  });
+});
+
+// board ticket 739: a command's name, which a file a model can write gives, enters the draft as one line of literal text
+describe('what the slash palette puts in the draft', () => {
+  it('a command’s row puts /<name> in place of the query as one line of literal text', () => {
+    const name = 'x<br>y<p>z</p>\nw';
+    const { command, options } = open('x', { extra: { commands: [{ name, description: '', argumentHint: null, builtin: false }], skills: [] } });
+    act(() => options().find((o) => o.textContent!.includes('<br>'))!.click());
+    const editor = new Editor({ extensions: schemaExtensions(), content: docOf([paragraph(textNode('/x'))]) });
+    command.mock.calls[0]![0].apply(editor, { from: 1, to: 3 });
+    expect((editor.getJSON().content ?? []).map((p: JSONContent) => (p.content ?? []).map((n: JSONContent) => (n.type === 'text' ? n.text : `[${n.type}]`)).join(''))).toEqual(['/x<br>y<p>z</p>\ufffdw ']);
+    editor.destroy();
   });
 });
