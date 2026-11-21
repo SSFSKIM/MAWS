@@ -8,9 +8,10 @@
 2. **`WIRE_MINOR` is taken at landing, never reserved.** A landing reads `src/shared/ipc/wire.ts` on its merge with master, takes master's minor plus one, regenerates `wire-manifest.json`, and keeps the change additive (OX1). A landing that does not change the wire takes none.
 3. **Every namespace added declares its grade** in `src/shared/ipc/grades` (OX9), and everything newly sent to a client is behind a capability (OX1).
 4. **One landing at a time on master**, through the session that keeps master. The later lander merges master first and reconciles a shared file; the earlier one never does (UC-8).
-5. **A tool added to the `maws` server, or a text of one changed, takes a dated line in the charter's X9 record** in the same pull request (UC-15), and `src/shared/maws/tools.test.ts` pins the list by name and order.
-6. **The client module's contract is version 0.** A change to a function's name or meaning is a line in "Changes to version 0" below, naming the apps and templates to regenerate.
-7. **New measured groups** enter `MEASURED_E2E` in `.github/workflows/gate.yml` at their landing and run behind the settle guard.
+5. **A call of `mcp_set_servers` names the whole dynamic set it means to keep**, `maws` and every other server; the engine replaces the set with what it is given.
+6. **A tool added to the `maws` server, or a text of one changed, takes a dated line in the charter's X9 record** in the same pull request (UC-15), and `src/shared/maws/tools.test.ts` pins the list by name and order.
+7. **The client module's contract is version 0.** A change to a function's name or meaning is a line in "Changes to version 0" below, naming the apps and templates to regenerate.
+8. **New measured groups** enter `MEASURED_E2E` in `.github/workflows/gate.yml` at their landing and run behind the settle guard.
 
 ## Names, owners and consumers
 
@@ -29,16 +30,19 @@ Names in this table are fixed. Where a cell says "the owner's", the child names 
 | `maws-app` | the privileged scheme an app's origin is on | A2 | A9, A11, A14 |
 | `machine.ext` | `mawsd` welcome capability: this daemon has a registry and serves apps | A1 | main's composition; A2 |
 | `artifacts.app-kind` | client capability: this client may be sent `app` rows | A3 | `mawsd`'s listings |
-| `app` | the stored kind; its type in the columns `app_id` and `app_kind`; store schema version 5 | A3 | A8, A10, A12 |
+| `app` | the stored kind; its type in the columns `app_id` and `app_kind`; store schema version 5. It lands second: A3's first landing makes every reader drop a kind it does not know | A3 | A8, A10, A12 |
+| the check of a write against a kind's schemas, at the machine where it is committed | one function (AX7) | A3 | A4 (the door's publish), A8 (a page's write) |
 | a listing mode on `artifact_read`; a schema check on `artifact_publish`; a type on `artifact_create`; any registered kind on `artifact_describe_type` | changes to tools of the `maws` server | A3 | A4 (the same implementation), A12, A14 |
 | `MAWS_SESSION_TOKEN` | the variable MAWS sets in the engine's environment at launch | A4 | A12's server, A14's templates |
+| "a view's call is in flight for this session" | a signal from the host to the door, which refuses that session's writes meanwhile (AX9, AX11) | A6 raises it; A4 obeys it | — |
 | `maws artifact list`, `read`, `publish`, `screenshot` | verbs of the `maws` command | A4 | A12, A14 |
 | `CLAUDE_CODE_MCP_APPS_HOST=1` | the engine's own switch, set on the launches MAWS owns | A6 | — |
-| `app_read_context` | tool of the `maws` server | A6 | — |
+| `app_read_context` | tool of the `maws` server: a view's context and the person's selection in it | A6 | A5 (the selection) |
+| the source of an app's own server, for the direct route | read from the registry's entry, never guessed from a name | A6 (the entry: A1) | A13 |
 | `app_list_tools`, `app_call_tool` | tools of the `maws` server, for a connector's view | A7 | — |
 | `app_<slug>_<tool>` | the name of a tool a manifest declares; the registry gives each app a slug unique on its machine | A7 (the slug: A1) | A12, A14 |
 | `app_logs`, `app_screenshot`, `app_check`; `artifact_screenshot` for an `app` document | tools of the `maws` server | A14 | A4 (its `screenshot` verb) |
-| `window.maws`, with `maws.version` and one property for each group: `maws.app` (the standard's client), `maws.header`, `maws.viewState`, `maws.thread`, `maws.refresh`, `maws.documents`, `maws.anchors`, `maws.files` | the client module's object in a page | A2 for the object, `maws.app`, `maws.header` and `maws.viewState`; each other group its owner in AX4 | every app |
+| `window.maws`, with `maws.version` and one property for each group: `maws.app` (the standard's client), `maws.header`, `maws.viewState`, `maws.thread` (the selection), `maws.refresh`, `maws.documents`, `maws.anchors`, `maws.files` | the client module's object in a page | A2 for the object, `maws.app`, `maws.header` and `maws.viewState`; each other group its owner in AX4. The host halves of the standard's calls from a view (a call to its server, a staged message, a context update) are A6's | every app |
 | the functions of each group | the client module's contract, version 0 | the group's owner (AX4) | every app; A14's guide |
 | `window.mawsConnectors` | kept as a shim over the bridge | A11 | HTML artifacts that exist |
 | `lastToHuman` (`text`, `at`) | a field of the session digest | A5 | the bubble |
@@ -48,7 +52,7 @@ Names in this table are fixed. Where a cell says "the owner's", the child names 
 
 | Files | Children, in landing order | Note |
 |---|---|---|
-| `src/shared/maws/tools.ts`, `src/shared/maws/tools.test.ts`, `src/engine-host/tool-server/tools.ts` and `server.ts` | A3, A6, A7, A14 | rule 5; A7 makes the server's list able to change, and the pinned list stays MAWS's own |
+| `src/shared/maws/tools.ts`, `src/shared/maws/tools.test.ts`, `src/engine-host/tool-server/tools.ts` and `server.ts` | A3, A6, A7, A14 | rule 6; A7 makes the server's list able to change, and the pinned list stays MAWS's own |
 | the artifact tools' implementation under `src/engine-host/tool-server/` | A4 (the extraction both entries share), then A3 | A3's additions then reach the door with no further work |
 | `src/render/scheme.ts`, `src/services/artifacts/scheme/` | A2, then A9, then A11 | A11 removes the `html` kind's own bridge script last |
 | the client module's source (A2 names the directory) | A2, then each group's owner | a group lives in files of its own |
@@ -58,6 +62,9 @@ Names in this table are fixed. Where a cell says "the owner's", the child names 
 | `src/shared/artifacts/entity.ts`, `src/engine-host/documents/migrations.ts` | A3 alone | |
 | `src/services/sessions/digest.ts`, `src/shared/ipc/schema/session.ts` | A5 alone | |
 | `src/engine-host/launch.ts` (`buildEnvironment`) | A4 and A6, one variable each | |
+| the composer, for a staged message | A6 alone, after the UX wave's U4b is on master | |
+| `src/engine-host/library/reads.ts`, `src/shared/ipc/schema/library.ts` | A3 alone (its first landing) | |
+| `src/engine-host/connectors/provenance.ts` | A6 alone | |
 | `src/shared/ipc/names.ts`, `src/shared/ipc/grades`, `wire-manifest.json`, `src/shared/host/socket-protocol.ts` | every child that adds a namespace or a capability | rules 2 to 4 |
 | `src/renderer/src/library/` (`LibraryHeader.tsx`, `MakeSomethingNew.tsx`) | A10 alone | |
 
