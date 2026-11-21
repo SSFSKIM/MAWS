@@ -68,11 +68,11 @@ export const serverLog=file=>existsSync(file)?readFileSync(file,'utf8').split('\
 
 // One MAWS launch with the probe server at user scope. `appsHost`: CLAUDE_CODE_MCP_APPS_HOST=1; `stub`: the scripted
 // API (an array of turns) or null for the relay; `sdk`: {name: MutableSdkServer} the host serves (declared at initialize).
-export async function probeLaunch(name,{question,script=null,appsHost=false,sdk={},vars={},hooks,spendCap='0.01',settings={}},body){
+export async function probeLaunch(name,{question,script=null,appsHost=false,sdk={},vars={},hooks,spendCap='0.01',settings={},extra=()=>({})},body){
  const run=scratchRun('eaw-'+name,{settings});
  const logFile=join(run.root,'probe-server.log');
  const globalPath=join(run.home,'.claude.json');
- const g=JSON.parse(readFileSync(globalPath,'utf8'));g.mcpServers={probe:stdioServer(logFile)};writeFileSync(globalPath,JSON.stringify(g)+'\n');
+ const g=JSON.parse(readFileSync(globalPath,'utf8'));g.mcpServers={probe:stdioServer(logFile),...extra(run)};writeFileSync(globalPath,JSON.stringify(g)+'\n');
  const stub=script?await startStubApi({script,record}):null;
  const loadBefore=load();
  let p;

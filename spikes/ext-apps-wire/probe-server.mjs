@@ -11,6 +11,8 @@ import { appendFileSync } from 'node:fs';
 
 const log = process.argv[2];
 const note = (row) => { if (log) appendFileSync(log, JSON.stringify({ at: Date.now(), ...row }) + '\n'); };
+// e-env.mjs: what of the engine's environment a stdio server is started with (names only, and the two probe values)
+note({ event: 'env', MAWS_SESSION_TOKEN: process.env.MAWS_SESSION_TOKEN ?? null, DOOR_FROM_CONFIG: process.env.DOOR_FROM_CONFIG ?? null, names: Object.keys(process.env).filter((k) => /^(MAWS|CLAUDE|ANTHROPIC|ENABLE_)/.test(k)).sort(), count: Object.keys(process.env).length });
 const VIEW = '<!doctype html><html><body><div id="probe-view">PROBE_VIEW_HTML</div><script>/* bridge would go here */</script></body></html>';
 // short runs of word characters: the probe harness's redaction regex is quadratic on one long run
 const big = (n) => `<!doctype html><html><body>${'<i>0123456789</i>\n'.repeat(Math.ceil(n / 18))}</body></html>`;

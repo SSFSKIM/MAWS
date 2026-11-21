@@ -170,3 +170,15 @@ The host sends the notification as `control_request {subtype:"mcp_message", serv
 - HTTP servers. The `X-MCP-Features: mcp_apps_disable_form_deferral` header is set under `CLAUDE_CODE_MCP_APPS_NO_TOOL_ROUTE` (`cli:275240`), not probed.
 - Whether a real model, as opposed to the scripted one, finds a late tool through ToolSearch unprompted.
 - The model's own `ReadMcpResourceTool` on `ui://` URIs. The code leaves MCP Apps resources out of the model's resource list but lets it read them by URI (`cli:489884`).
+
+## Follow-up, 2026-11-21: the engine's environment as a stdio server sees it (the Apps design's U13)
+
+Question: does a stdio MCP server the engine starts see a variable MAWS sets in the engine's environment, and does `${VAR}` in a server's configured `env` expand from it? Asked because the design gives an app's own MCP server a door into MAWS's store, and the door needs to know which session the server is working for.
+
+Yes to both (`e-env.mjs`, fixture `fixtures/e-env.jsonl`, engine 2.1.329, no model turn, nothing spent):
+
+- A server configured with no `env` was started with `MAWS_SESSION_TOKEN` as the launch set it, among 33 variables: the engine passes its own environment to a stdio server.
+- A server configured with `env: {"DOOR_FROM_CONFIG": "${MAWS_SESSION_TOKEN}"}` saw both, the configured one expanded to the launch's value.
+- Both also saw `CLAUDE_CODE_SESSION_ID`, the engine's own session id, and the messaging socket and token the engine sets for its children.
+
+Not verified: a server over HTTP (it is not started by the engine, so it inherits nothing), and a plugin-scope server (the probe's is user-scope).
