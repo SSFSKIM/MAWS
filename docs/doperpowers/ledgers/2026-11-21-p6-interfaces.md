@@ -37,7 +37,7 @@ Names in this table are fixed. Where a cell says "the owner's", the child names 
 | `maws artifact list`, `read`, `publish`, `screenshot` | verbs of the `maws` command | A4 | A12, A14 |
 | `CLAUDE_CODE_MCP_APPS_HOST=1` | the engine's own switch, set on the launches MAWS owns | A6 | — |
 | `app_read_context` | tool of the `maws` server: a view's context and the person's selection in it | A6 | A5 (the selection) |
-| the source and the approval of an app's own server, for the instance MAWS starts for a page's calls | the source from the registry's entry, with `${CLAUDE_PLUGIN_ROOT}` the one expansion resolved; a project's server also the engine's approval record; neither guessed from a name | A6 (the entry: A1) | A13 |
+| the source and the approval of a stdio server, for the instance MAWS starts for a page's calls (a page's call never reaches a process that holds a session's token) | the source from the registry's entry, with `${CLAUDE_PLUGIN_ROOT}` the one expansion resolved; a project's server also the engine's approval record; neither guessed from a name | A6 (the entry: A1) | A13 |
 | "made through the door" | a mark on a write's attribution; its stored form is settled with A3 before the migration | A4 | A8 (history) |
 | a staged message | an attachment in the composer, read by the model through `app_read_context`, never text of the person's message | A6 | — |
 | `app_list_tools`, `app_call_tool` | tools of the `maws` server, for a connector's view | A7 | — |
