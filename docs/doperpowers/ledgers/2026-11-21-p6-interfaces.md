@@ -34,11 +34,12 @@ Names in this table are fixed. Where a cell says "the owner's", the child names 
 | the check of a write against a kind's schemas, at the machine where it is committed | one function (AX7) | A3 | A4 (the door's publish), A8 (a page's write) |
 | a listing mode on `artifact_read`; a schema check on `artifact_publish`; a type on `artifact_create`; any registered kind on `artifact_describe_type` | changes to tools of the `maws` server | A3 | A4 (the same implementation), A12, A14 |
 | `MAWS_SESSION_TOKEN` | the variable MAWS sets in the engine's environment at launch | A4 | A12's server, A14's templates |
-| "a view's call is in flight for this session" | a signal from the host to the door, which refuses that session's writes meanwhile (AX9, AX11) | A6 raises it; A4 obeys it | — |
 | `maws artifact list`, `read`, `publish`, `screenshot` | verbs of the `maws` command | A4 | A12, A14 |
 | `CLAUDE_CODE_MCP_APPS_HOST=1` | the engine's own switch, set on the launches MAWS owns | A6 | — |
 | `app_read_context` | tool of the `maws` server: a view's context and the person's selection in it | A6 | A5 (the selection) |
-| the source of an app's own server, for the direct route | read from the registry's entry, never guessed from a name | A6 (the entry: A1) | A13 |
+| the source and the approval of an app's own server, for the instance MAWS starts for a page's calls | the source from the registry's entry, with `${CLAUDE_PLUGIN_ROOT}` the one expansion resolved; a project's server also the engine's approval record; neither guessed from a name | A6 (the entry: A1) | A13 |
+| "made through the door" | a mark on a write's attribution; its stored form is settled with A3 before the migration | A4 | A8 (history) |
+| a staged message | an attachment in the composer, read by the model through `app_read_context`, never text of the person's message | A6 | — |
 | `app_list_tools`, `app_call_tool` | tools of the `maws` server, for a connector's view | A7 | — |
 | `app_<slug>_<tool>` | the name of a tool a manifest declares; the registry gives each app a slug unique on its machine | A7 (the slug: A1) | A12, A14 |
 | `app_logs`, `app_screenshot`, `app_check`; `artifact_screenshot` for an `app` document | tools of the `maws` server | A14 | A4 (its `screenshot` verb) |
@@ -52,11 +53,11 @@ Names in this table are fixed. Where a cell says "the owner's", the child names 
 
 | Files | Children, in landing order | Note |
 |---|---|---|
-| `src/shared/maws/tools.ts`, `src/shared/maws/tools.test.ts`, `src/engine-host/tool-server/tools.ts` and `server.ts` | A3, A6, A7, A14 | rule 6; A7 makes the server's list able to change, and the pinned list stays MAWS's own |
+| `src/shared/maws/tools.ts`, `src/shared/maws/tools.test.ts`, `src/engine-host/tool-server/tools.ts` and `server.ts` | A3, A6, A7 and A14, as they arrive (rule 4); none waits for A3's migration | rule 6; A7 makes the server's list able to change, and the pinned list stays MAWS's own |
 | the artifact tools' implementation under `src/engine-host/tool-server/` | A4 (the extraction both entries share), then A3 | A3's additions then reach the door with no further work |
-| `src/render/scheme.ts`, `src/services/artifacts/scheme/` | A2, then A9, then A11 | A11 removes the `html` kind's own bridge script last |
+| `src/render/scheme.ts`, `src/services/artifacts/scheme/` | A2 first; A9 and A11 as they arrive | A11 removes the `html` kind's own bridge script |
 | the client module's source (A2 names the directory) | A2, then each group's owner | a group lives in files of its own |
-| `src/renderer/src/artifacts/registry.ts` | A8, then A11 | |
+| `src/renderer/src/artifacts/registry.ts` | A8 and A11, as they arrive | |
 | `src/renderer/src/shell/floating.ts`, `FloatingCard.tsx`, `FloatingPill.tsx` | A5 alone, after the UX wave's U10b is on master | |
 | `src/renderer/src/transcript/view/cells/McpDetail.tsx` and the transcript's model | A6 alone, under UC-3 | |
 | `src/shared/artifacts/entity.ts`, `src/engine-host/documents/migrations.ts` | A3 alone | |
