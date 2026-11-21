@@ -686,7 +686,7 @@ The contract is version 0 until A15 freezes it. Until then an app is regenerated
 
 **AX15 · Shared files, and the order they land in.** Binds all; UC-8's rule holds. The interface ledger lists each file two children change and who lands first: the tool server's tool list and texts (A3, A6, A7, A14); the artifact tools' implementation (A4's extraction first, then A3); the scheme handler (A2, then A9); the client module's build (A2, then each group's owner); the editor registry (A8, A11); the float (A5, after the UX wave's U10b); the transcript's model (A6, under UC-3).
 
-**The interface ledger.** `docs/doperpowers/ledgers/2026-11-21-p6-interfaces.md`, opened by this document's writer after the owner's gate and before the first executor starts. It holds every name this phase adds (the manifest's fields, the entry type, the namespaces and their grades, the capability names, the token's variable, the door's verbs, the tools' names, the client module's functions by group, the digest's field), each with its owner and its consumers, and AX15's files. It is kept current as children land and reconciled against master by A15.
+**The interface ledger.** `docs/doperpowers/ledgers/2026-11-21-p6-interfaces.md`, drafted by this document's writer on 2026-11-21 and binding from the first dispatch. It holds every name this phase adds (the manifest's fields, the entry type, the namespaces and their grades, the capability names, the token's variable, the door's verbs, the tools' names, the client module's functions by group, the digest's field), each with its owner and its consumers, and AX15's files. It is kept current as children land and reconciled against master by A15.
 
 **Building and landing.** UC-10 as it stands at each child's dispatch binds every child, with `apps/<child id>` as the branch. Each child's execution document gets an adversarial review before its executor starts, and each branch gets `doperpowers:review-code` before it lands. Delicate by this document, so reviewed by the panel: A2 (a privileged scheme, a sandbox and a policy for code nobody vetted), A3's migration, A4 (a token that grants writes), A6's gate on a view's calls, A9 (a session's files served to a third-party page) and A11 (untrusted content moved to a new host). Nothing lands on master and no build of this phase reaches the owner's machines without the owner's word.
 
@@ -694,7 +694,7 @@ The contract is version 0 until A15 freezes it. Until then an app is regenerated
 
 | child | blocked by | starts |
 |---|---|---|
-| the interface ledger | the owner's gate | first, by this document's writer |
+| the interface ledger | — | drafted; binds from the first dispatch |
 | A1 | — | at the gate |
 | A2 | items 1 to 12: —; item 13: A1 | at the gate |
 | A3 | items 1 to 3 and 7 to 9: —; items 4 and 5: A1; the tools' implementation after A4's extraction | at the gate |
@@ -746,11 +746,11 @@ The contract is version 0 until A15 freezes it. Until then an app is regenerated
 
 ## Tracking map
 
-Nothing is dispatched and nothing is on the board: registering the children as tickets waits for the owner's approval of this cut, and the interface ledger is opened at that approval. This map and the children's Status lines are the phase's progress record.
+Nothing is dispatched and nothing is on the board: registering the children as tickets waits for the owner's approval of this cut. This map and the children's Status lines are the phase's progress record.
 
 | child | board | execution document | ledger or findings | status |
 |---|---|---|---|---|
-| the interface ledger | — | `docs/doperpowers/ledgers/2026-11-21-p6-interfaces.md` (not yet opened) | — | waits for the owner's gate |
+| the interface ledger | — | `docs/doperpowers/ledgers/2026-11-21-p6-interfaces.md` | — | drafted 2026-11-21; binds from the first dispatch |
 | A1 | — | — | — | not dispatched; dispatchable at the gate |
 | A2 | — | — | `spikes/ext-container/findings.md` (U2, met) | not dispatched; dispatchable at the gate |
 | A3 | — | — | — | not dispatched; dispatchable at the gate |
