@@ -339,7 +339,7 @@ describe('ownerChannelLaunch over a scratch config home', () => {
     const resumed = await ownerChannelLaunch(sheet, resumeSpec({ mawsTools: engineSet }), { kind: 'resume', transcriptOf: record });
     expect(resumed.spec).toMatchObject({ appendSystemPrompt: TO_HUMAN_SUPPLEMENT_SHEET, systemPromptSnapshot: 'off' });
     expect(resumed.record).toMatchObject({ recorded: 'supplement:4', appended: true, snapshotOff: true });
-    transcript(configHome, TO_HUMAN_SUPPLEMENT_SHEET);
+    recordSnapshot(configHome, TO_HUMAN_SUPPLEMENT_SHEET); // that launch rendered anew: the engine appends its snapshot
     expect((await ownerChannelLaunch(sheet, resumeSpec({ mawsTools: engineSet }), { kind: 'resume', transcriptOf: record })).record).toMatchObject({ recorded: 'supplement:5', snapshotOff: false });
     // MAWS's ask: supplement 3, the host not asked
     asked.length = 0;
