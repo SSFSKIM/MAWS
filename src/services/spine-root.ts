@@ -62,7 +62,6 @@ import { sminosHome } from './lane-a/discovery';
 import { createLaneADriver, registerLaneA, type LaneAView } from './lane-a/driver';
 import { createSheetService, registerSheet, type SheetService } from './sheet/service'; // the question sheet's C3 M2
 import { feedSheetItems } from './sheet/attention'; // the question sheet's C3 M4
-import { sheetHolds } from '@shared/sheet/read'; // the question sheet's C5
 import { startLibrary } from './library';
 import { registerLibraryReads } from './library/files';
 import { registerMachineOps } from './machine-ops';
@@ -321,7 +320,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   // service, beside lane A and under its condition: it follows every record under the same sminos home, joins each to the
   // index's session by its engine id, and appends through `sminos sheet put`, found only once there is a record to answer.
   // The question sheet's C5 (§R, F4, F5): the facts a launch reads of the sheet, from the same home promise the service
-  // is given (a rejection, the test runner's refusal of the real home among them, names none) and from its reader.
+  // is given (a rejection, the test runner's refusal of the real home among them, names none) and from its reads.
   let sheet: SheetService | undefined;
   let sheetLaunches: SessionServiceDeps['sheet'];
   if (attention) {
@@ -351,7 +350,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       service.stop();
     }]);
     sheet = service;
-    sheetLaunches = { home: () => home.catch(() => null), holds: async (engineSessionId) => sheetHolds(await service.read(engineSessionId)) };
+    sheetLaunches = { home: () => home.catch(() => null), read: (engineSessionId) => service.readStatus(engineSessionId) };
   }
 
   // C5: the read side (launch mode, read model, the stub source in launch mode scenario). A relative scenario path is

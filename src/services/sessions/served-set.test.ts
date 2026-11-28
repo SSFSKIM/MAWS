@@ -5,25 +5,29 @@ import { describe, expect, it } from 'vitest';
 import type { SessionId } from '@shared/graph/ids';
 import { ENGINE_QUESTION_SHEET_CAPABILITY, PEER_CAPABILITIES } from '@shared/host/socket-protocol';
 import { FULL_MAWS_TOOL_SET, type MawsToolSet } from '@shared/maws/tool-set';
+import type { SheetModel, SheetRecordRead } from '@shared/sheet/model';
 import { sheetHomeFor, sheetOverride } from './served-set';
 import type { Setup } from './setup-steps';
 
 const ENGINE_ID = 'e0000000-0000-4000-8000-0000000000c5' as SessionId;
 const PARTIAL: MawsToolSet = { artifacts: false, documents: false, dashboards: false, auxiliary: true, question: 'maws' };
 
-// a Setup's three parts the override reads: the host's list, the sheet's facts (a record that holds or not, or a read that
-// fails) and the log; each holds call is counted
-function setup(opts: { holds?: boolean | Error; lists?: readonly string[]; sheet?: false } = {}) {
+// a Setup's three parts the override reads: the host's list, the sheet's facts (a read of the record, as the service
+// answers it, or a read that fails) and the log; each read is counted
+const EMPTY: SheetModel = { v: 1, session: ENGINE_ID, seq: 3, open: [], hidden: [], sent: [], pending: [], closed: {} };
+const HOLDING = { ...EMPTY, pending: [{ id: 'q1', key: 'k-answer-1' }] } as unknown as SheetModel;
+function setup(opts: { holds?: boolean | SheetRecordRead | Error; lists?: readonly string[]; sheet?: false } = {}) {
   const asked: SessionId[] = [];
   const logs: string[] = [];
   const s: Pick<Setup, 'hostLists' | 'sheet' | 'log'> = {
     hostLists: async (capability) => (opts.lists ?? PEER_CAPABILITIES.engineHost).includes(capability),
     sheet: opts.sheet === false ? null : {
       home: async () => '/tmp/maws-served-set-sminos',
-      holds: async (id) => {
+      read: async (id) => {
         asked.push(id);
         if (opts.holds instanceof Error) throw opts.holds;
-        return opts.holds ?? false;
+        if (typeof opts.holds === 'object') return opts.holds;
+        return { status: 'ok', model: opts.holds === true ? HOLDING : EMPTY };
       },
     },
     log: (line) => void logs.push(line),
@@ -44,12 +48,26 @@ describe('sheetOverride (F5)', () => {
   });
 
   it('a record with nothing in it, or none at all, leaves the stored tool, and says nothing', async () => {
-    const { s, logs } = setup({ holds: false });
-    expect(await sheetOverride(s, FULL_MAWS_TOOL_SET, ENGINE_ID)).toBe(FULL_MAWS_TOOL_SET);
-    expect(logs).toEqual([]);
+    for (const holds of [false, { status: 'none' } as const]) {
+      const { s, logs } = setup({ holds });
+      expect(await sheetOverride(s, FULL_MAWS_TOOL_SET, ENGINE_ID)).toBe(FULL_MAWS_TOOL_SET);
+      expect(logs).toEqual([]);
+    }
   });
 
-  it('a record that cannot be read leaves the stored tool, logged', async () => {
+  it('a record read as busy leaves the stored tool, logged, whatever the last verified model held', async () => {
+    const { s, logs } = setup({ holds: { status: 'busy' } });
+    expect(await sheetOverride(s, FULL_MAWS_TOOL_SET, ENGINE_ID)).toBe(FULL_MAWS_TOOL_SET);
+    expect(logs).toEqual([expect.stringContaining('busy')]);
+  });
+
+  it('a record this build cannot read leaves the stored tool, logged with why', async () => {
+    const { s, logs } = setup({ holds: { status: 'unreadable', why: 'The record’s state is of a version this build does not read.' } });
+    expect(await sheetOverride(s, FULL_MAWS_TOOL_SET, ENGINE_ID)).toBe(FULL_MAWS_TOOL_SET);
+    expect(logs).toEqual([expect.stringContaining('a version this build does not read')]);
+  });
+
+  it('a read that fails leaves the stored tool, logged', async () => {
     const { s, logs } = setup({ holds: new Error('unreadable') });
     expect(await sheetOverride(s, FULL_MAWS_TOOL_SET, ENGINE_ID)).toBe(FULL_MAWS_TOOL_SET);
     expect(logs).toEqual([expect.stringContaining('could not be read')]);
@@ -74,12 +92,28 @@ describe('sheetOverride (F5)', () => {
 });
 
 describe('sheetHomeFor (F4)', () => {
-  it('names the sheet’s home for the engine’s question tool alone, and none where there is no home or no sheet service', async () => {
+  const ENGINE = { ...FULL_MAWS_TOOL_SET, question: 'engine' } as const;
+  const lists = (capabilities: readonly string[], asked: string[] = []) => async (capability: string) => (asked.push(capability), capabilities.includes(capability));
+
+  it('names the sheet’s home for the engine’s question tool on a host that lists engine.questionSheet, and none where there is no home or no sheet service', async () => {
     const { s } = setup();
-    expect(await sheetHomeFor(s, { ...FULL_MAWS_TOOL_SET, question: 'engine' })).toBe('/tmp/maws-served-set-sminos');
-    expect(await sheetHomeFor(s, FULL_MAWS_TOOL_SET)).toBeNull();
-    expect(await sheetHomeFor({ sheet: null }, { ...FULL_MAWS_TOOL_SET, question: 'engine' })).toBeNull();
-    const refused = { sheet: { home: () => Promise.reject(new Error('the real home under a test runner')), holds: async () => false } };
-    expect(await sheetHomeFor(refused, { ...FULL_MAWS_TOOL_SET, question: 'engine' })).toBeNull();
+    expect(await sheetHomeFor(s, ENGINE)).toBe('/tmp/maws-served-set-sminos');
+    expect(await sheetHomeFor({ ...s, sheet: null }, ENGINE)).toBeNull();
+    const refused = { ...s, sheet: { home: () => Promise.reject(new Error('the real home under a test runner')), read: async () => ({ status: 'none' }) as const } };
+    expect(await sheetHomeFor(refused, ENGINE)).toBeNull();
+  });
+
+  it('names none on a host without engine.questionSheet, the home there and the launch Default (F3, F40: as today)', async () => {
+    const { s } = setup();
+    const older = { ...s, hostLists: lists(PEER_CAPABILITIES.engineHost.filter((c) => c !== ENGINE_QUESTION_SHEET_CAPABILITY)) };
+    expect(await older.sheet!.home()).toBe('/tmp/maws-served-set-sminos');
+    expect(await sheetHomeFor(older, ENGINE)).toBeNull();
+  });
+
+  it('asks the host nothing for a launch of MAWS’s ask', async () => {
+    const { s } = setup();
+    const asked: string[] = [];
+    expect(await sheetHomeFor({ ...s, hostLists: lists(PEER_CAPABILITIES.engineHost, asked) }, FULL_MAWS_TOOL_SET)).toBeNull();
+    expect(asked).toEqual([]);
   });
 });

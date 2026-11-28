@@ -13,7 +13,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { DoorState } from '@shared/ipc/schema/sheet';
 import type { ServiceHandler } from '@shared/spine/bus';
 import type { EventPayload } from '@shared/ipc/schema';
-import { SheetBodyRequestSchema, SheetLineSchema, isSheetSession, type SheetBody, type SheetBodyRequest, type SheetImageType, type SheetLine, type SheetModel, type SheetPutResult, type SheetSummary } from '@shared/sheet/model';
+import { SheetBodyRequestSchema, SheetLineSchema, isSheetSession, type SheetBody, type SheetBodyRequest, type SheetImageType, type SheetLine, type SheetModel, type SheetPutResult, type SheetRecordRead, type SheetSummary } from '@shared/sheet/model';
 import { lineError, summaryOf } from '@shared/sheet/read';
 import { SEND_MAX_LINES } from '@shared/sheet/words';
 import { watchTree, type WatchTreeHandle } from '@shared/fs/watch-tree';
@@ -47,6 +47,7 @@ export type SheetListener = (summary: SheetSummary | null, session: string, was:
 export interface SheetService {
   list(): Promise<SheetSummary[]>;
   read(session: string): Promise<SheetModel | null>;
+  readStatus(session: string): Promise<SheetRecordRead>; // a read as `read` makes it, with what it found (the question sheet's C5, F5)
   put(session: string, lines: SheetLine[]): Promise<SheetPutResult>;
   body(session: string, of: SheetBodyRequest): Promise<SheetBody>;
   upload(session: string, image: { mediaType: SheetImageType; data: string }): Promise<{ ok: true; path: string } | { ok: false; why: string }>;
@@ -67,6 +68,8 @@ interface Entry {
 }
 
 const NO_FACTS: Facts = { appSessionId: null, title: null, live: null };
+const NO_RECORD: SheetRecordRead = { status: 'none' };
+const BUSY: SheetRecordRead = { status: 'busy' };
 const sameFacts = (a: Facts, b: Facts): boolean => a.appSessionId === b.appSessionId && a.title === b.title && a.live === b.live;
 const refused = (message: string): SheetPutResult => ({ ok: false, why: 'refused', message });
 const NO_SHEET: SheetPutResult = { ok: false, why: 'no-sheet', message: 'This session has no question sheet on this Mac.' };
@@ -81,6 +84,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
   const entries = new Map<string, Entry>();
   const listeners = new Set<SheetListener>();
   const reading = new Map<string, { again: boolean; done: Promise<void> }>();
+  const found = new Map<string, SheetRecordRead>(); // what each record's latest read found: `readStatus`'s answer
   const debounces = new Map<string, NodeJS.Timeout>();
   const proofs: ProofCache = new Set();
   let home: string | null = null;
@@ -119,6 +123,8 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
     const result = await readRecord(home!, session, io).catch(() => ({ unreadable: UNREADABLE.record }));
     if (stopped) return;
     const was = entries.get(session) ?? null;
+    if (result === null) found.delete(session);
+    else found.set(session, 'busy' in result ? BUSY : 'model' in result ? { status: 'ok', model: result.model } : { status: 'unreadable', why: result.unreadable });
     if (result === null) {
       if (was === null) return;
       entries.delete(session);
@@ -314,6 +320,14 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
       // state as it stands until the probe ends.
       if (model !== null && answerable(model) && !(doorState.known && doorState.available)) void locate().catch(() => {});
       return model;
+    },
+
+    async readStatus(session) {
+      if (!isSheetSession(session)) return NO_RECORD;
+      await ready;
+      if (home === null) return NO_RECORD;
+      await refresh(session);
+      return found.get(session) ?? NO_RECORD;
     },
 
     async put(session, lines) {

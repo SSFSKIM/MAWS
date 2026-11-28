@@ -23,6 +23,7 @@ import { ENGINE_MAWS_TOOLS_CAPABILITY, ENGINE_QUESTION_SHEET_CAPABILITY, ENGINE_
 import { C10_SETTING_DEFAULTS, type C10Settings } from './launch-mapping'; // P5 O7 M9; board ticket 421: the defaults
 import { FULL_MAWS_TOOL_SET, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
 import type { SessionRecord } from '@shared/graph/session'; // board ticket 421
+import type { SheetModel } from '@shared/sheet/model'; // the question sheet's C5
 import { MAWS_TOOLS_UNSUPPORTED } from './served-set'; // board ticket 421
 import { machineRouteRefusal, ROUTE_RELAY_UNSUPPORTED, ROUTE_UNSUPPORTED } from './machine-route'; // P5 O7 M9
 
@@ -1334,7 +1335,10 @@ describe('the question sheet’s C5: a launch with the sheet', () => {
   beforeEach(async () => {
     holding.clear();
     asked.length = 0;
-    h = await new SessionHarness({ sheet: { home: async () => SHEET_HOME, holds: async (id) => (asked.push(id), holding.has(id)) } }).start();
+    // a record that holds a sheet: one pending answer; any other, none
+    const pending = (session: string) => ({ v: 1, session, seq: 2, open: [], hidden: [], sent: [], pending: [{ id: 'q1', key: 'k-answer-1' }], closed: {} }) as unknown as SheetModel;
+    const read = async (id: string) => (asked.push(id), holding.has(id) ? { status: 'ok' as const, model: pending(id) } : { status: 'none' as const });
+    h = await new SessionHarness({ sheet: { home: async () => SHEET_HOME, read } }).start();
     h.trustDirectory(h.work);
   });
   afterEach(() => h.dispose());
@@ -1405,6 +1409,15 @@ describe('the question sheet’s C5: a launch with the sheet', () => {
     const maws = await create();
     expect(await start(maws)).toMatchObject({ phase: 'ready' });
     expect(homeOf(launchesOf(maws)[0]!)).toBeUndefined();
+  });
+
+  it('a new Default session on a host without engine.questionSheet names no home: it launches as today (F3, F40)', async () => {
+    h.host.capabilities = PEER_CAPABILITIES.engineHost.filter((c) => c !== ENGINE_QUESTION_SHEET_CAPABILITY);
+    const engine = (await h.service.create({ projectId: null, location: { kind: 'directory', path: h.work } })).appSessionId;
+    await h.service.patch(engine, { mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' } });
+    expect(await start(engine)).toMatchObject({ phase: 'ready' });
+    expect(launchesOf(engine)[0]!.mawsTools).toEqual({ ...FULL_MAWS_TOOL_SET, question: 'engine' });
+    expect(homeOf(launchesOf(engine)[0]!)).toBeUndefined();
   });
 });
 

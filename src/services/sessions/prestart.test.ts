@@ -156,7 +156,7 @@ describe('session.intent.prestart: the spec Send builds, nothing written', () =>
   // level): a Default chat's prestart names the sheet's home as Send does, so Send adopts the engine the prestart started,
   // whose MAWS_QUESTION_SHEET the host set from the id it minted
   it('a Default chat: the prestart’s spec names the sheet’s home, Send’s is the same but for the pin, and Send adopts it', async () => {
-    await harness({ sheet: { home: async () => '/tmp/maws-prestart-sminos', holds: async () => false } });
+    await harness({ sheet: { home: async () => '/tmp/maws-prestart-sminos', read: async () => ({ status: 'none' }) } });
     const id = await create();
     await h.service.patch(id, { mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' } });
     expect(await ask(id)).toMatchObject({ status: 'started' });

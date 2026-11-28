@@ -47,7 +47,7 @@ export interface HarnessOptions {
   // ticket 851, M3: the spine root's owner of its prestarts (absent: none); the link is the fake host's and the cua
   // socket's lookup `browserBackend` unless given
   prestart?: Pick<NonNullable<SessionServiceDeps['prestart']>, 'owner'> & Partial<NonNullable<SessionServiceDeps['prestart']>>;
-  sheet?: SessionServiceDeps['sheet']; // the question sheet's C5: the sheet's home and whether a record holds anything (absent: no sheet service)
+  sheet?: SessionServiceDeps['sheet']; // the question sheet's C5: the sheet's home and a read of a record with what it found (absent: no sheet service)
 }
 
 export class SessionHarness {

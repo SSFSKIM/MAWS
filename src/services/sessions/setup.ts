@@ -170,7 +170,7 @@ export async function runIntentSetup(s: Setup, appSessionId: AppSessionId, attem
     const served = await servedSet(s, wantedSet(s, run.intent));
     if ('refused' in served) throw new SetupFailure('launching', served.refused);
     const mawsTools = served.set;
-    const sminosHome = await sheetHomeFor(s, mawsTools); // the question sheet's C5 (F4): named for the engine's question tool alone
+    const sminosHome = await sheetHomeFor(s, mawsTools); // the question sheet's C5 (F4): named for the engine's question tool on a host that makes a sheet launch of it
     // worktree
     const location = run.intent.location!; // the start guards refused an intent with no location (New chat, 2026-10-01)
     let worktree: SessionRecord['worktree'] = null;
@@ -289,8 +289,8 @@ export async function runIntentSetup(s: Setup, appSessionId: AppSessionId, attem
 // The spec an intent's launch is decided from, before the owner channel's decision and the host's route (ticket 851, D5:
 // the prestart builds it here too, so both send the same). `browserBackend` is the session's cua socket: the launch's
 // own lookup, which sets the socket up; the prestart's names the same path and sets up nothing (M3's review, finding 1).
-// The question sheet's C5 (F4): `sminosHome`, the sheet's home for a set whose question tool is the engine's (sheetHomeFor),
-// the same at the prestart and at Send.
+// The question sheet's C5 (F4): `sminosHome`, the sheet's home for a set whose question tool is the engine's on a host that
+// lists engine.questionSheet (sheetHomeFor), the same at the prestart and at Send.
 export function intentSpecOf(s: Setup, intent: SetupIntent, attempt: IntentAttempt, ctx: { cwd: string; mode: NonNullable<SetupIntent['permissionMode']>; attestation: ReturnType<typeof trustMapping>['attestation']; replay: string | null; browserBackend: string | null; mawsTools: WantedSet['set']; sminosHome: string | null }) {
   const { appSessionId } = intent;
   return intentLaunchSpec(
