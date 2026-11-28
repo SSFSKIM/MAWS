@@ -35,7 +35,7 @@
 // and a held entry older than storage's is dropped; a held Send stands only over its own stored press. The person's Unpair forgets every hold (`forgetUnkept`).
 import type { SheetLine } from '@shared/sheet/model';
 import type { QuestionDraft } from '@shared/sheet/words';
-import { EMPTY_MEMORY, type SentAct, type SheetMemory } from '../../../src/renderer/src/sheet';
+import { dropAttempt, EMPTY_MEMORY, type SentAct, type SheetMemory } from '../../../src/renderer/src/sheet';
 import { CREDENTIAL_KEY, STORAGE_PREFIX } from './credential';
 
 type Kind = 'draft' | 'seen' | 'header' | 'act' | 'send';
@@ -251,6 +251,7 @@ function writeDiff(session: string, before: SheetMemory, after: SheetMemory, now
   const sent = changesSend ? writeSend(session, before, after, now, storage) : null;
   if (changesSend && sent === null) {
     refusedPress(storage).add(session); // a press the store will not keep: no part of it is written, and none owned
+    if (after.sending?.state === 'sending' && after.sending.attempt !== before.sending?.attempt) dropAttempt(after.sending.attempt); // nor is its call kept waiting
     return { wrote: false, conflict, refused: true };
   }
   if (sent !== null && after.sending?.state === 'sending' && after.sending.attempt !== before.sending?.attempt) refusedPress(storage).delete(session);

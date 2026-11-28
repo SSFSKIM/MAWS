@@ -4,7 +4,10 @@
 // the two attributes `[data-sheet-scroll]` and `[data-sheet-foot]`, app.css). The memory is the session's stored one
 // (T19), every change an update bound to the session. What stands in Send's place is availability.ts's. The outline
 // stands beside the column on a wide window and is a drawer over the whole sheet under the bar on a narrow one, the sheet
-// under it inert while it is open; a line chosen focuses its card, and Escape gives focus back to the outline's button. A
+// under it inert while it is open; a line chosen focuses its card, and Escape gives focus back to the outline's button.
+// The line chosen is held here, above the panel, so it stays the outline's one lit row while the panel is closed and
+// reopened and while the person presses and types in the card, until they scroll the column themselves: a wheel, a
+// touch that moves, a press on the scroller itself (its scrollbar), or a scrolling key outside a field or control. A
 // `null` model (no record, or a path that names none) is the page's own empty state; until a read is applied nothing is
 // drawn. A draft too long for the browser's storage, held in this tab alone, is said once, at the sheet's head where its
 // notes stand, and there too a press the storage had no room to keep, which was therefore not sent.
@@ -22,8 +25,13 @@ import { pathOf, type Place } from '../route';
 import type { StoreState } from '../store';
 import { against, useSessionMemory } from './useMemory';
 
+// The keys that scroll a column, and where they do something else (a caret, a choice, a press)
+const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
+const FIELDS = 'input, textarea, select, button, [contenteditable], [role="radio"], [role="checkbox"], [role="option"]';
+
 export interface SheetViewProps {
   shown: NonNullable<StoreState['shown']>;
+  live: boolean | null; // whether a process holds the session, from its summary; null where the page does not know (X5's `live`)
   door: DoorState | null;
   connection: Connection;
   host: SheetHost;
@@ -56,7 +64,7 @@ export function SheetView({ shown, navigate, ...rest }: SheetViewProps) {
   return <Sheet key={shown.model.session} model={shown.model} fresh={shown.fresh} settled={shown.settled} baseline={shown.baseline ?? null} {...rest} />;
 }
 
-function Sheet({ model, fresh, settled, baseline, door, connection, host, outline, adopted }: Omit<SheetViewProps, 'shown' | 'navigate'> & { model: SheetModel; fresh: boolean; settled: boolean; baseline: StoredBaseline | null }) {
+function Sheet({ model, fresh, settled, baseline, live, door, connection, host, outline, adopted }: Omit<SheetViewProps, 'shown' | 'navigate'> & { model: SheetModel; fresh: boolean; settled: boolean; baseline: StoredBaseline | null }) {
   const { memory: stored, elsewhereSince, unkept, noRoom, update } = useSessionMemory(model.session);
   // What the tab shows is its own reconcile of the stored memory against its model, so SessionSheet's finds nothing to
   // do and every change it asks for is the person's or a Send's, applied to that view and written as what it changes;
@@ -82,10 +90,29 @@ function Sheet({ model, fresh, settled, baseline, door, connection, host, outlin
 
   const holder = useRef<HTMLDivElement>(null);
   const [focus, setFocus] = useState<{ id: string; request: number } | null>(null);
+  const [chosen, setChosen] = useState<string | null>(null);
   const choose = (id: string) => {
+    setChosen(id);
     setFocus((was) => ({ id, request: (was?.request ?? 0) + 1 }));
     outline.close();
   };
+  useEffect(() => {
+    const scroller = holder.current?.querySelector<HTMLElement>('[data-sheet-scroll]');
+    if (!scroller || chosen === null) return;
+    const release = () => setChosen(null);
+    const pressed = (event: PointerEvent) => event.target === scroller && release();
+    const keyed = (event: KeyboardEvent) => SCROLL_KEYS.has(event.key) && !(event.target as Element).closest(FIELDS) && release();
+    scroller.addEventListener('wheel', release, { passive: true });
+    scroller.addEventListener('touchmove', release, { passive: true });
+    scroller.addEventListener('pointerdown', pressed);
+    scroller.addEventListener('keydown', keyed);
+    return () => {
+      scroller.removeEventListener('wheel', release);
+      scroller.removeEventListener('touchmove', release);
+      scroller.removeEventListener('pointerdown', pressed);
+      scroller.removeEventListener('keydown', keyed);
+    };
+  }, [chosen]);
   const drawer = !outline.wide && outline.open;
   useEffect(() => {
     if (!drawer) return;
@@ -99,7 +126,7 @@ function Sheet({ model, fresh, settled, baseline, door, connection, host, outlin
     return () => removeEventListener('keydown', escape);
   }, [drawer, outline]);
 
-  const panel = (inDrawer: boolean) => <SheetOutline model={model} memory={memory} sheet={holder} onChoose={choose} drawer={inDrawer} />;
+  const panel = (inDrawer: boolean) => <SheetOutline model={model} memory={memory} sheet={holder} chosen={chosen} onChoose={choose} drawer={inDrawer} />;
   return (
     <div data-sheet-page="" className="relative flex min-h-0 flex-1">
       {outline.wide && outline.open && panel(false)}
@@ -111,7 +138,7 @@ function Sheet({ model, fresh, settled, baseline, door, connection, host, outlin
             </p>
           </div>
         )}
-        <SessionSheet model={model} memory={memory} onMemory={onMemory} host={host} focus={focus} unavailable={text} />
+        <SessionSheet model={model} memory={memory} onMemory={onMemory} host={host} focus={focus} unavailable={text} live={live} />
       </div>
       {drawer && (
         <>
