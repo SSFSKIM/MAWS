@@ -46,7 +46,7 @@ import type { SheetAccess } from './sheets';
 import { SHEET_PAGE_TIMING, type SheetPageTiming } from './timing';
 
 export { SHEET_HOST, SHEET_PORT, SHEET_PAGE_TIMING, type SheetPageTiming };
-export const SHEET_PAGE_DEFAULT_ON = false; // true from M5, on the owner's answer (T2)
+export const SHEET_PAGE_DEFAULT_ON = true; // since M5's live run passed, on the owner's answer (T2): the default daemon serves the page
 export const CONNECTIONS_MAX = 128;
 export const STOP_MS = 500;
 const PORT_ZERO_TRIES = 3; // with port 0, a pair tried again when the second address's port is taken

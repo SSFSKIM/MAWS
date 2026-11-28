@@ -9,7 +9,7 @@ import { createConnection, createServer, type AddressInfo, type Server } from 'n
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createSheetPage, listenExclusive, SHEET_PORT, STOP_MS, type SheetPage, type SheetPageOptions } from './serve';
+import { createSheetPage, listenExclusive, SHEET_PAGE_DEFAULT_ON, SHEET_PORT, STOP_MS, type SheetPage, type SheetPageOptions } from './serve';
 import { registrationName } from './registration';
 import { NO_SHEETS, type SheetAccess } from './sheets';
 import { HOST, JSON_BODY, ORIGIN, jsonOf, request } from '../../../test/support/sheet-page-client';
@@ -103,17 +103,25 @@ describe('never in the way: the decision (T2, T5, T6)', () => {
     expect(askedForHttp()).toBe(0);
   });
 
-  it('serves nothing in the default daemon while SHEET_PAGE_DEFAULT_ON is false, and nothing under MAWS_SHEET_PAGE=0 in any', async () => {
-    const shell = vi.fn(async () => ({}));
-    const byDefault = page({ env: {}, defaultProfile: true, shell });
+  it('serves the default daemon’s page with no switch (SHEET_PAGE_DEFAULT_ON), on the login shell’s port, and nothing under MAWS_SHEET_PAGE=0 in its environment or its login shell', async () => {
+    expect(SHEET_PAGE_DEFAULT_ON).toBe(true);
+    const shell = vi.fn(async () => ({ MAWS_SHEET_PORT: '0' })); // never the real port
+    const byDefault = page({ env: { SMINOS_HOME: join(scratch, 'no-home') }, defaultProfile: true, shell });
     byDefault.start();
-    expect(await settled(byDefault)).toBe('off');
+    expect(await settled(byDefault)).toBe('listening');
+    expect(shell).toHaveBeenCalledOnce(); // only a daemon going to serve reads the login shell
+    expect(portOf(byDefault)).not.toBe(SHEET_PORT);
+    const offInShell = page({ env: {}, defaultProfile: true, shell: async () => ({ MAWS_SHEET_PAGE: '0' }) });
+    offInShell.start();
+    expect(await settled(offInShell)).toBe('off');
+    expect(offInShell.status().detail).toBe('turned off by MAWS_SHEET_PAGE=0 in the login shell');
+    const before = askedForHttp();
     const turnedOff = page({ env: { MAWS_SHEET_PAGE: '0' }, defaultProfile: true, shell });
     turnedOff.start();
     expect(await settled(turnedOff)).toBe('off');
     expect(turnedOff.status().detail).toBe('turned off by MAWS_SHEET_PAGE=0');
-    expect(shell).not.toHaveBeenCalled();
-    expect(askedForHttp()).toBe(0);
+    expect(shell).toHaveBeenCalledOnce(); // the daemon's own 0 decides before any shell
+    expect(askedForHttp()).toBe(before);
   });
 
   it('serves nothing from a build with no bundle, still asking for no node:http', async () => {
