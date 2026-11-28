@@ -46,6 +46,8 @@ const service = (): SheetService => ({
   upload: async () => (steps.push('upload'), { ok: false, why: 'stand-in' }),
   onChange: () => () => {},
   door: () => DOOR,
+  verified: () => null, // the page reads a model through `read`, never the last verified one
+  ready: Promise.resolve(), // the stand-in has no first scan to wait for
   stop: () => {},
 });
 const sheets: SheetAccess = {
