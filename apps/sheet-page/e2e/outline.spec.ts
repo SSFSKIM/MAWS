@@ -80,7 +80,8 @@ test('the outline lists the questions, follows a draft, leads to a card and mark
   await expect(seventh).toBeFocused();
   await expect(seventh).toBeInViewport();
   await expect(lines(page).nth(0)).not.toHaveAttribute('aria-current', 'true');
-  await page.locator('[data-sheet-scroll]').evaluate((element) => element.scrollTo({ top: 0 }));
+  await page.locator('[data-sheet-scroll]').hover();
+  await page.mouse.wheel(0, -100_000); // the person scrolls back to the top
   await expect(lines(page).nth(0)).toHaveAttribute('aria-current', 'true');
 
   // remembered: after a reload, and on another sheet
@@ -132,6 +133,7 @@ test('a card the outline leads to shows the focus outline; a pointer pressed ins
 
   // a pointer inside another card, on its words and on no control of their own: that card takes focus and shows no outline
   await page.locator('[data-sheet-question="q7"]').getByText('Which way should part 7 go?').click();
+  await expect(page.locator('[data-sheet-question="q7"]')).toBeFocused();
   await expect.poll(() => ringOf(page, 'q7')).toEqual({ marked: false, style: 'none', width: expect.any(String) });
   await expect.poll(() => ringOf(page, 'q6')).toMatchObject({ marked: false });
 
@@ -141,4 +143,33 @@ test('a card the outline leads to shows the focus outline; a pointer pressed ins
   await lines(page).nth(2).click();
   await expect(page.locator('[data-sheet-question="q3"]')).toBeFocused();
   await expect.poll(() => ringOf(page, 'q3')).toEqual({ marked: true, style: 'solid', width: '2px' });
+});
+
+// One row reads as chosen: the line chosen is current at once, and the scroll its choice causes leaves it so, even for a
+// last card that cannot reach the column's top; the person's own scroll makes the row follow the card nearest the top.
+const currentLines = (page: Page) => page.locator('[data-outline-line][aria-current="true"]').evaluateAll((all) => all.map((element) => element.getAttribute('data-outline-line')));
+
+test('a line chosen is the current one at once, through the scroll its choice causes; the person’s scroll moves it on', async ({ page, mawsd }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await eight(page, mawsd);
+  await toggle(page, 'Show questions');
+  await lines(page).nth(5).click();
+  expect(await currentLines(page)).toEqual(['q6']); // at once, in the same frame as the choice
+  await page.waitForTimeout(600); // the choice's own scroll has been heard
+  expect(await currentLines(page)).toEqual(['q6']);
+  await expect(page.locator('[data-sheet-question="q6"]')).toBeFocused();
+
+  // the last card cannot reach the column's top, and still reads as chosen
+  await lines(page).nth(7).click();
+  expect(await currentLines(page)).toEqual(['q8']);
+  await page.waitForTimeout(600);
+  expect(await currentLines(page)).toEqual(['q8']);
+
+  // the person scrolls: the row follows the card nearest the top
+  await page.locator('[data-sheet-scroll]').hover();
+  await page.mouse.wheel(0, -100_000);
+  await expect.poll(() => currentLines(page)).toEqual(['q1']);
+  await page.mouse.wheel(0, 900);
+  await expect.poll(() => currentLines(page)).not.toEqual(['q1']);
+  expect(await currentLines(page)).toHaveLength(1);
 });
