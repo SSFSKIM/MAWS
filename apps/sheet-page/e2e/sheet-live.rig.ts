@@ -392,6 +392,7 @@ test('the page live: a terminal session asks on its sheet and is answered on the
       await overview.close();
       await page.reload();
       await expect(page.getByRole('banner').getByText('stopped', { exact: true })).toBeVisible({ timeout: 30_000 });
+      await mark(page); // the tab from here on is this load: steps 11 and 12 read that it was not reloaded again
       late = state().questions.map((q) => q.id).find((id) => id !== referencing() && (question(id).options?.length ?? 0) > 0) ?? state().questions[0]!.id;
       const send = async (text: string) => {
         await card(page, late).getByLabel(SHEET_WORDS.answerName(late)).fill(text);
