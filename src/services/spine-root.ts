@@ -62,6 +62,7 @@ import { sminosHome } from './lane-a/discovery';
 import { createLaneADriver, registerLaneA, type LaneAView } from './lane-a/driver';
 import { createSheetService, registerSheet, type SheetService } from './sheet/service'; // the question sheet's C3 M2
 import { feedSheetItems } from './sheet/attention'; // the question sheet's C3 M4
+import { sheetHolds } from '@shared/sheet/read'; // the question sheet's C5
 import { startLibrary } from './library';
 import { registerLibraryReads } from './library/files';
 import { registerMachineOps } from './machine-ops';
@@ -80,7 +81,7 @@ import { splitSettingsFiles } from './settings/split';
 import { readUserEngineDefaults } from './settings/user-engine-defaults';
 import { sideThreadEvents, startSideThreads } from './side/side-threads';
 import { startSessions, type HeldReplay } from './sessions';
-import { transcriptPathOf } from './sessions/context';
+import { transcriptPathOf, type SessionServiceDeps } from './sessions/context'; // the question sheet's C5: SessionServiceDeps
 import { trashFor } from './sessions/e2e-trash';
 import { InactiveArchive, scheduleInactiveArchive } from './sessions/inactive-archive';
 import { BootstrapNotes, FileIntentStore } from './sessions/intents';
@@ -319,10 +320,14 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   // The question sheet's C3 M2 (docs/doperpowers/plans/2026-11-23-question-sheet-c3-maws-app.md §C, S3): the sheet's
   // service, beside lane A and under its condition: it follows every record under the same sminos home, joins each to the
   // index's session by its engine id, and appends through `sminos sheet put`, found only once there is a record to answer.
+  // The question sheet's C5 (§R, F4, F5): the facts a launch reads of the sheet, from the same home promise the service
+  // is given (a rejection, the test runner's refusal of the real home among them, names none) and from its reader.
   let sheet: SheetService | undefined;
+  let sheetLaunches: SessionServiceDeps['sheet'];
   if (attention) {
+    const home = engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv));
     const service = createSheetService({
-      home: engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv)),
+      home,
       shell: engineEnv,
       env: deps.env,
       configHome: engineEnv.then((env) => claudeConfigDir(env, env.HOME || deps.home)),
@@ -346,6 +351,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       service.stop();
     }]);
     sheet = service;
+    sheetLaunches = { home: () => home.catch(() => null), holds: async (engineSessionId) => sheetHolds(await service.read(engineSessionId)) };
   }
 
   // C5: the read side (launch mode, read model, the stub source in launch mode scenario). A relative scenario path is
@@ -476,6 +482,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       launchGate: () => engineConfigure!.launchGate(), // C12: a launch waits for the host to hold the binary settings name
       browserBackend: deps.browserSocket, // E13
       ownerChannel: ownerChannel.launches, // P2-C
+      ...(sheetLaunches ? { sheet: sheetLaunches } : {}), // the question sheet's C5: a launch's sheet facts
       acquisitions: sessions.model, // P2-A (X16): the digest's availability follows each acquisition
       systemRoot: data.systemRoot, // P5 O7 M9: the machine route's managed settings (the tests' seam)
       ...(deps.aboveCeiling === undefined ? {} : { aboveCeiling: deps.aboveCeiling }), // the UX wave (U9, M2)

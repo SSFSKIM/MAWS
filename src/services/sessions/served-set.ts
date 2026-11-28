@@ -5,7 +5,8 @@
 // record then holds none, and says so), while a session that already has a set of its own (a resume's record, a fork's
 // source) is refused: the engine holds a conversation to the tools it was first sent, so it never runs under another list.
 // Such a host exists only across an update or after a downgrade.
-import { ENGINE_MAWS_TOOLS_CAPABILITY } from '@shared/host/socket-protocol';
+import type { SessionId } from '@shared/graph/ids';
+import { ENGINE_MAWS_TOOLS_CAPABILITY, ENGINE_QUESTION_SHEET_CAPABILITY } from '@shared/host/socket-protocol';
 import { FULL_MAWS_TOOL_SET, isFullSet, type MawsToolSet } from '@shared/maws/tool-set';
 import type { Setup } from './setup-steps';
 
@@ -18,4 +19,33 @@ export type WantedSet = { kind: 'new' | 'kept'; set: MawsToolSet };
 export async function servedSet(s: Pick<Setup, 'hostLists'>, wanted: WantedSet): Promise<{ set: MawsToolSet } | { refused: string }> {
   if (isFullSet(wanted.set) || (await s.hostLists(ENGINE_MAWS_TOOLS_CAPABILITY))) return { set: wanted.set };
   return wanted.kind === 'new' ? { set: FULL_MAWS_TOOL_SET } : { refused: MAWS_TOOLS_UNSUPPORTED };
+}
+
+// The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F5, §R): a resume of a
+// session whose record already holds a sheet (an open or hidden question, a pending outcome, a queued line) is launched
+// with the sheet for that launch, on a host that makes it a sheet launch, whatever its stored question tool: the set
+// served is the record's with `question: 'engine'`. Nothing is written back (D1 stores a set once; the stored `maws`
+// goes on meaning `ask` for every launch that finds no sheet). Asked once per attempt, before `servedSet`, by a resume
+// alone: a new session and a fork have no sheet. A record this build cannot read, or none, leaves the set as given.
+export async function sheetOverride(s: Pick<Setup, 'hostLists' | 'sheet' | 'log'>, set: MawsToolSet, engineSessionId: SessionId | null): Promise<MawsToolSet> {
+  if (set.question !== 'maws' || engineSessionId === null || s.sheet === null) return set;
+  if (!(await s.hostLists(ENGINE_QUESTION_SHEET_CAPABILITY))) return set;
+  let holds: boolean;
+  try {
+    holds = await s.sheet.holds(engineSessionId);
+  } catch (error) {
+    s.log(`the sheet of ${engineSessionId} could not be read; the session keeps its stored question tool: ${error instanceof Error ? error.message : String(error)}`);
+    return set;
+  }
+  if (!holds) return set;
+  s.log(`the sheet of ${engineSessionId} holds questions or answers: launched with the sheet, its stored question tool (maws) kept`);
+  return { ...set, question: 'engine' };
+}
+
+// The question sheet's C5 (F4): the sminos home a launch of `set` names, only where its question tool is the engine's:
+// the home the sheet's reader was created with, or null where there is none (no sheet service, or a home that could
+// not be resolved: then the launch is no sheet launch).
+export async function sheetHomeFor(s: Pick<Setup, 'sheet'>, set: MawsToolSet): Promise<string | null> {
+  if (set.question !== 'engine' || s.sheet === null) return null;
+  return s.sheet.home().catch(() => null);
 }

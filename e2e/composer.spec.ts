@@ -741,7 +741,7 @@ test('an unstarted chat chooses its tools in the "+" menu by keyboard alone; a s
     await expect.poll(focusedRow, { message: `ArrowDown lands on ${row}` }).toBe(row);
   }
   await expect(engine).toBeFocused();
-  await expect(engine).toHaveAccessibleDescription("Claude Code's own question");
+  await expect(engine).toHaveAccessibleDescription("The question sheet, or Claude Code's own");
   await page.keyboard.press('Enter');
   await expect.poll(async () => (await cards(page, 'patches')).filter((x) => 'mawsTools' in x.patch).at(-1)).toEqual({ appSessionId: id, patch: { mawsTools: { ...off, question: 'engine' } } });
   await expect(engine).toHaveAttribute('aria-checked', 'true');

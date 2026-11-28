@@ -4,11 +4,12 @@ import { LaunchSpecSchema } from '@shared/engine/launch-spec';
 import type { SetupIntent } from '@shared/sessions/intent';
 import type { TrustState } from '@shared/sessions/trust';
 import { record } from '../../../test/support/builders';
-import { bootstrapSpec, C10_SETTING_DEFAULTS, intentLaunchSpec, readSettings, resumeLaunchSpec, toLaunchSpec, trustMapping, type C10Settings, seedPermissionMode } from './launch-mapping';
+import { bootstrapSpec, C10_SETTING_DEFAULTS, intentLaunchSpec, readSettings, resumeLaunchSpec, SMINOS_HOME_ENV, toLaunchSpec, trustMapping, type C10Settings, seedPermissionMode } from './launch-mapping'; // the question sheet's C5: SMINOS_HOME_ENV
 import { withOwnerChannel } from './launch-mapping'; // P2-C
-import { CONTRACT_HEADER, NATIVE_TO_HUMAN_ENV, TO_HUMAN_MIRROR_VERSION, TO_HUMAN_SUPPLEMENT } from '@shared/owner/contract'; // P2-C; P2-C2: the supplement; U2b: the mirror's number by name
+import { CONTRACT_HEADER, NATIVE_TO_HUMAN_ENV, TO_HUMAN_MIRROR_VERSION, TO_HUMAN_SUPPLEMENT, TO_HUMAN_SUPPLEMENT_SHEET } from '@shared/owner/contract'; // P2-C; P2-C2: the supplement; U2b: the mirror's number by name
 import { FOLD_SUMMARIES_ENV } from '@shared/owner/folds'; // U2b: the summaries' value
 import { buildLaunch } from '../../engine-host/launch'; // P4-R8: the launch line a spec becomes
+import { sameLaunchSpec } from '../../engine-host/prestart'; // the question sheet's C5: the prestart's comparison
 import type { AppMcpServer } from '@shared/engine/app-mcp-servers'; // P4-R8
 import { userScopeProfile, type LaunchProfile } from '@shared/engine/launch-profile'; // P4-A2
 import { FULL_MAWS_TOOL_SET, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
@@ -154,6 +155,55 @@ describe('launch mapping', () => {
     // the owner channel's merge keeps it
     const decided = withOwnerChannel(created, { advertisement: 8, append: null, snapshotOff: false, summariesOff: false });
     expect(decided.mawsTools).toEqual(partial);
+  });
+
+  // The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F2, F4, §R): a launch whose
+  // set's question tool is the engine's names the sminos home in the settings' env, beside the cua socket; no other does.
+  // The prestart's spec (no pin) and Send's are equal under the prestart's comparison, and the engine host makes the
+  // spec a sheet launch by the same key the builders write.
+  describe('the sminos home of a sheet launch (the question sheet’s C5)', () => {
+    const SHEET_HOME = '/tmp/maws-launch-mapping-sminos';
+    const DEFAULT: MawsToolSet = { ...FULL_MAWS_TOOL_SET, question: 'engine' };
+    const ctx = { cwd: REPO, trust: null, replay: null, browserBackend: '/tmp/cua.sock' };
+
+    it('is written for the engine’s question tool alone, beside the cua socket, for a new session, a fork and a resume', () => {
+      expect(SMINOS_HOME_ENV).toBe('SMINOS_HOME');
+      const fork = intent({ kind: 'fork', source: { appSessionId: BOOT, engineSessionId: SOURCE_ENGINE, rewindTo: null } });
+      const resumed = record(APP, { ...UNTITLED, engineSessionId: SOURCE_ENGINE });
+      for (const spec of [intentLaunchSpec(intent(), { ...ctx, mawsTools: DEFAULT, sminosHome: SHEET_HOME }), intentLaunchSpec(fork, { ...ctx, mawsTools: DEFAULT, sminosHome: SHEET_HOME }), resumeLaunchSpec(resumed, {}, { ...ctx, mawsTools: DEFAULT, sminosHome: SHEET_HOME })]) {
+        expect(LaunchSpecSchema.parse(spec)).toEqual(spec);
+        expect(spec.extraSettings).toEqual({ env: { CUA_BROWSER_BACKENDS: '/tmp/cua.sock', SMINOS_HOME: SHEET_HOME } });
+      }
+      // MAWS's ask (the full set, or a set of its own) names none, whatever the caller passes; nor a home that is null
+      for (const mawsTools of [undefined, FULL_MAWS_TOOL_SET, { ...DEFAULT, question: 'maws' as const }]) {
+        expect(intentLaunchSpec(intent(), { ...ctx, ...(mawsTools && { mawsTools }), sminosHome: SHEET_HOME }).extraSettings).toEqual({ env: { CUA_BROWSER_BACKENDS: '/tmp/cua.sock' } });
+        expect(resumeLaunchSpec(resumed, {}, { ...ctx, ...(mawsTools && { mawsTools }), sminosHome: SHEET_HOME }).extraSettings).toEqual({ env: { CUA_BROWSER_BACKENDS: '/tmp/cua.sock' } });
+      }
+      expect(intentLaunchSpec(intent(), { ...ctx, browserBackend: null, mawsTools: DEFAULT, sminosHome: null }).extraSettings).toBeNull();
+      // the owner channel's merge keeps it beside its own variable
+      const decided = withOwnerChannel(intentLaunchSpec(intent(), { ...ctx, mawsTools: DEFAULT, sminosHome: SHEET_HOME }), { advertisement: 8, append: 'supplement-sheet', snapshotOff: false, summariesOff: false });
+      expect(decided.extraSettings).toEqual({ env: { CUA_BROWSER_BACKENDS: '/tmp/cua.sock', SMINOS_HOME: SHEET_HOME, [NATIVE_TO_HUMAN_ENV]: '8' } });
+      expect(decided.appendSystemPrompt).toBe(TO_HUMAN_SUPPLEMENT_SHEET);
+    });
+
+    it('a Default intent’s prestart spec equals its Send’s under the prestart’s comparison; a MAWS intent’s differs from a Default one’s', () => {
+      const prestart = intentLaunchSpec(intent({ progress: { ...intent().progress, engineSessionId: null } }), { ...ctx, mawsTools: DEFAULT, sminosHome: SHEET_HOME });
+      const send = intentLaunchSpec(intent(), { ...ctx, mawsTools: DEFAULT, sminosHome: SHEET_HOME });
+      expect(prestart.sessionId).toBeNull();
+      expect(send.sessionId).toBe(PIN);
+      expect(sameLaunchSpec(prestart, send)).toBe(true);
+      const maws = intentLaunchSpec(intent(), { ...ctx, sminosHome: SHEET_HOME });
+      expect(sameLaunchSpec(maws, send)).toBe(false);
+    });
+
+    it('the engine host makes the builders’ spec a sheet launch: MAWS_QUESTION_SHEET names the id it resolved, the prestart’s minted one included', () => {
+      const opts = { relayUrl: 'http://127.0.0.1:9', bin: '/x/claude', engineVersion: 'x', spawnerPid: 1 };
+      const prestarted = buildLaunch(intentLaunchSpec(intent({ progress: { ...intent().progress, engineSessionId: null } }), { ...ctx, mawsTools: DEFAULT, sminosHome: SHEET_HOME }), { PATH: '/usr/bin' }, opts);
+      expect(prestarted.env.MAWS_QUESTION_SHEET).toBe(`2:${prestarted.sessionId}`);
+      const resumed = buildLaunch(resumeLaunchSpec(record(APP, { ...UNTITLED, engineSessionId: SOURCE_ENGINE }), {}, { ...ctx, mawsTools: DEFAULT, sminosHome: SHEET_HOME }), { PATH: '/usr/bin' }, opts);
+      expect(resumed.env.MAWS_QUESTION_SHEET).toBe(`2:${SOURCE_ENGINE}`);
+      expect(buildLaunch(intentLaunchSpec(intent(), { ...ctx, sminosHome: SHEET_HOME }), { PATH: '/usr/bin' }, opts).env).not.toHaveProperty('MAWS_QUESTION_SHEET');
+    });
   });
 
   // P5 O12 M11 (Interfaces §H): a launch names the spawner of its own session, the intent's at the start and the record's

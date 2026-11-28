@@ -52,6 +52,10 @@ export interface Setup {
   // and the tests' seam for the managed settings' root (machine-route.ts)
   hostLists(capability: string): Promise<boolean>;
   systemRoot?: string;
+  // The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F4, F5, §R): the sheet's
+  // facts a launch is made from: the sminos home its reader reads (null when none could be resolved), and whether the
+  // record of an engine session holds anything (`sheetHolds`); null: no sheet service this run
+  sheet: { home(): Promise<string | null>; holds(engineSessionId: SessionId): Promise<boolean> } | null;
 }
 
 // ---- failures ------------------------------------------------------------------------------------------------------

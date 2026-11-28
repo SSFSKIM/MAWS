@@ -112,7 +112,7 @@ export const MAWS_TOOLS = {
   },
   needsArtifacts: 'Needs Artifacts',
   question: 'Question tool',
-  questionNotes: { default: { note: "Default is Claude Code's own and waits for your answer. With MAWS's the session can go on working while you answer. A session keeps its own." } },
+  questionNotes: { default: { note: "Default is the question sheet where sminos is installed: the session goes on working while you answer. Without it, Claude Code's own, which waits. A session keeps its own." } },
   questionTools: { engine: 'Default', maws: 'MAWS' },
   questionWords: ['ask', 'AskUserQuestion'], // search keywords
   dropped: 'This machine’s mawsd predates the choice of MAWS’s tools; its sessions get every tool until it runs this build.',

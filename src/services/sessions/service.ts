@@ -224,6 +224,7 @@ export class SessionService {
       rewinds: this.rewinds, // P5 O3-D M4
       spawnerProofs: this.spawnerProofs, // P5 O12 M11
       hostLists: (capability) => this.hostLists(capability), // P5 O7 M9
+      sheet: this.deps.sheet ?? null, // the question sheet's C5
       systemRoot: this.deps.systemRoot, // P5 O7 M9
     };
     await this.work.track(this.deps.intents.load());

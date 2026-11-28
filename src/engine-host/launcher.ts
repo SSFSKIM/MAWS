@@ -318,7 +318,10 @@ export function createAdopter(deps: LauncherDeps, adoptMs = ADOPT_MS): (entry: R
       deps.store.loadInfrastructure(appSessionId).catch(() => null), // O16 D69
     ]);
     left();
-    const built = buildLaunch(spec, captured, { relayUrl: RELAY_URL, bin: spawned.bin, engineVersion: spawned.engineVersion, spawnerPid: entry.pid, holder: { gateSocket: hosting.gateSocket } });
+    // the question sheet's C5 (§R): rebuilt under the id the launch ran under, the spawn row's (a prestart's spec pins none,
+    // and its engine keeps the id it minted), so a sheet launch's MAWS_QUESTION_SHEET names that session
+    const pinned = spec.resume === null || spec.resume.fork;
+    const built = buildLaunch(pinned ? { ...spec, sessionId: spawned.sessionId as SessionId } : spec, captured, { relayUrl: RELAY_URL, bin: spawned.bin, engineVersion: spawned.engineVersion, spawnerPid: entry.pid, holder: { gateSocket: hosting.gateSocket } });
     const keys = new Set(spawned.envKeys);
     const plan: LaunchPlan = {
       ...built, bin: spawned.bin, args: spawned.args, cwd: spawned.cwd, launchId, sessionId: spawned.sessionId as SessionId, gateway: spawned.gateway, engineVersion: spawned.engineVersion,

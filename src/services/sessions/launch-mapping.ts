@@ -12,7 +12,7 @@ import type { SetupIntent, TrustDecision } from '@shared/sessions/intent';
 import type { TrustState } from '@shared/sessions/trust';
 import { appMcpConfig, type AppMcpServer } from '@shared/engine/app-mcp-servers'; // P4-R8
 import { profileSettings, userScopeProfile, type LaunchProfile } from '@shared/engine/launch-profile'; // P4-A2
-import { NATIVE_TO_HUMAN_ENV, TO_HUMAN_SUPPLEMENT, TO_HUMAN_SUPPLEMENT_ENGINE } from '@shared/owner/contract'; // P2-C (2026-10-09); board ticket 421: supplement 4
+import { NATIVE_TO_HUMAN_ENV, TO_HUMAN_SUPPLEMENT, TO_HUMAN_SUPPLEMENT_ENGINE, TO_HUMAN_SUPPLEMENT_SHEET } from '@shared/owner/contract'; // P2-C (2026-10-09); board ticket 421: supplement 4; the question sheet's C5: supplement 5
 import type { Advertisement } from '@shared/owner/draws'; // UX wave U2b
 import { FULL_MAWS_TOOL_SET, isFullSet, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
 import { FOLD_SUMMARIES_ENV, FOLD_SUMMARIES_OFF } from '@shared/owner/folds'; // UX wave U2b
@@ -84,7 +84,15 @@ export interface LaunchInput {
   // Board ticket 421 (Interfaces §E, D8): the set this attempt serves, resolved once before the launch (served-set.ts);
   // absent, the full set. The spec carries it only when it is not the full set (D3)
   mawsTools?: MawsToolSet;
+  // The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F4, §R): the sminos home
+  // MAWS's reader reads; written (as SMINOS_HOME in the settings' env) only where the set's question tool is `engine`
+  sminosHome?: string;
 }
+
+// The question sheet's C5 (F4): the settings' env key under which a launch whose question tool is the engine's names the
+// sminos home, so that its sminos writes the record where MAWS's reader reads it. The engine host reads the same key to
+// make the launch a sheet launch (src/engine-host/launch.ts).
+export const SMINOS_HOME_ENV = 'SMINOS_HOME';
 
 export function toLaunchSpec(input: LaunchInput, settings: C10Settings = readSettings()): LaunchSpec {
   return {
@@ -124,8 +132,10 @@ function spawnerOf(appSessionId: AppSessionId, launchedBy: LaunchedBy | undefine
 // label (UX wave U12a). The engine's environment is an allowlist (engine-host/launch.ts): `--settings` env is the one way
 // to add a variable. The label is therefore kept where the launch's settings are: the session's state file and the
 // journal's `spawn` row, which records the engine's argument list.
+// The question sheet's C5 (F4): the sminos home, for a launch whose question tool is the engine's.
 function extraSettingsOf(input: LaunchInput, settings: C10Settings): Record<string, unknown> | null {
-  const env = { ...(input.browserBackend ? { CUA_BROWSER_BACKENDS: input.browserBackend } : {}), ...(input.cursorLabel ? { CUA_CURSOR_LABEL: input.cursorLabel } : {}) };
+  const sheetHome = input.mawsTools?.question === 'engine' && input.sminosHome ? { [SMINOS_HOME_ENV]: input.sminosHome } : {};
+  const env = { ...(input.browserBackend ? { CUA_BROWSER_BACKENDS: input.browserBackend } : {}), ...(input.cursorLabel ? { CUA_CURSOR_LABEL: input.cursorLabel } : {}), ...sheetHome };
   const merged = { ...profileSettings(settings.engine.launchProfile), ...(Object.keys(env).length > 0 ? { env } : {}) };
   return Object.keys(merged).length > 0 ? merged : null;
 }
@@ -149,9 +159,10 @@ function cursorLabelOf(title: SessionRecord['title']): string | null {
 // (docs/doperpowers/plans/2026-11-15-ux-wave-U2b-to-human-view.md, §A and §M): the variable carries the decided
 // advertisement, 9 where the mod draws the view and 8 where MAWS does, and TO_HUMAN_FOLD_SUMMARIES=off joins it in every
 // launch decided while the summaries' switch is off, whatever the lane; a caller's value of either name is replaced.
-// Board ticket 421 (Interfaces §F): `supplement-engine`, supplement 4, for a session asking with the engine's question tool
-export type AppendedText = 'supplement' | 'supplement-engine';
-const APPENDED: Record<AppendedText, string> = { supplement: TO_HUMAN_SUPPLEMENT, 'supplement-engine': TO_HUMAN_SUPPLEMENT_ENGINE };
+// Board ticket 421 (Interfaces §F): `supplement-engine`, supplement 4, for a session asking with the engine's question tool.
+// The question sheet's C5 (F6): `supplement-sheet`, supplement 5, for such a session on a host that makes it a sheet launch
+export type AppendedText = 'supplement' | 'supplement-engine' | 'supplement-sheet';
+const APPENDED: Record<AppendedText, string> = { supplement: TO_HUMAN_SUPPLEMENT, 'supplement-engine': TO_HUMAN_SUPPLEMENT_ENGINE, 'supplement-sheet': TO_HUMAN_SUPPLEMENT_SHEET };
 
 export interface OwnerChannelFlags {
   advertisement: Advertisement; // MAWS_NATIVE_TO_HUMAN's value; null: none (the lane off)
@@ -199,7 +210,9 @@ export function trustMapping(
 // P5 O12 M11: `ctx.proofFile`, where the spine writes the session's proof; the spec names its spawner only with it.
 // Board ticket 421: `ctx.mawsTools`, the set the attempt serves (the intent's, a fork's source's, or the full set on an
 // older host: served-set.ts), never read from the intent here, so the record, the supplement and the line share it.
-export function intentLaunchSpec(intent: SetupIntent, ctx: { cwd: string; trust: Attestation | null; replay: string | null; browserBackend?: string | null; proofFile?: string | null; mawsTools?: MawsToolSet }, settings: C10Settings = readSettings()): LaunchSpec {
+// The question sheet's C5 (F4): `ctx.sminosHome`, the home MAWS's reader reads, named only where the set's question tool is
+// `engine`; the prestart and Send pass the same, so their specs are equal under the prestart's comparison.
+export function intentLaunchSpec(intent: SetupIntent, ctx: { cwd: string; trust: Attestation | null; replay: string | null; browserBackend?: string | null; proofFile?: string | null; mawsTools?: MawsToolSet; sminosHome?: string | null }, settings: C10Settings = readSettings()): LaunchSpec {
   const fork = intent.kind === 'fork' ? intent.source : null;
   return toLaunchSpec(
     {
@@ -219,6 +232,7 @@ export function intentLaunchSpec(intent: SetupIntent, ctx: { cwd: string; trust:
       browserBackend: ctx.browserBackend ?? null,
       launchedBy: spawnerOf(intent.appSessionId, intent.launchedBy, ctx.proofFile), // P5 O12 M11: a fork's intent carries none
       ...(ctx.mawsTools !== undefined && { mawsTools: ctx.mawsTools }), // board ticket 421
+      ...(ctx.sminosHome ? { sminosHome: ctx.sminosHome } : {}), // the question sheet's C5 (F4)
     },
     settings,
   );
@@ -242,8 +256,10 @@ export function resumeRouteOf(record: Pick<SessionRecord, 'gateway'>, options: P
 // never verified (every discovered session) takes D-19's default rather than reading null as a routing fact. `model`
 // and `effort` are C11's route-switch overrides for this launch; C3 re-applies the session's own grants by app id.
 // P5 O12 M11: the record's spawner, as at its start, with `ctx.proofFile`. Board ticket 421: `ctx.mawsTools`, the set
-// the attempt serves, which is the record's own (D1; served-set.ts refuses rather than serve another).
-export function resumeLaunchSpec(record: SessionRecord, options: ResumeOptions, ctx: { trust: Attestation | null; replay: string | null; browserBackend?: string | null; proofFile?: string | null; mawsTools?: MawsToolSet }, settings: C10Settings = readSettings()): LaunchSpec {
+// the attempt serves, which is the record's own (D1; served-set.ts refuses rather than serve another), or the record's
+// with the engine's question tool where it holds a sheet (the question sheet's C5, F5; served-set.ts's `sheetOverride`).
+// The question sheet's C5 (F4): `ctx.sminosHome`, as at an intent's launch.
+export function resumeLaunchSpec(record: SessionRecord, options: ResumeOptions, ctx: { trust: Attestation | null; replay: string | null; browserBackend?: string | null; proofFile?: string | null; mawsTools?: MawsToolSet; sminosHome?: string | null }, settings: C10Settings = readSettings()): LaunchSpec {
   const route = resumeRouteOf(record, options, settings); // P5 O7 M9
   const recordEffort = EffortSchema.safeParse(record.effort);
   return toLaunchSpec(
@@ -264,6 +280,7 @@ export function resumeLaunchSpec(record: SessionRecord, options: ResumeOptions, 
       cursorLabel: cursorLabelOf(record.title), // UX wave U12a
       launchedBy: spawnerOf(record.appId, record.launchedBy, ctx.proofFile),
       ...(ctx.mawsTools !== undefined && { mawsTools: ctx.mawsTools }), // board ticket 421
+      ...(ctx.sminosHome ? { sminosHome: ctx.sminosHome } : {}), // the question sheet's C5 (F4)
     },
     settings,
   );

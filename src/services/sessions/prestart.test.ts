@@ -12,6 +12,7 @@ import type { LaunchSpec } from '@shared/engine/launch-spec';
 import type { SetupIntent } from '@shared/sessions/intent';
 import { ENGINE_PRESTART_CAPABILITY, ENGINE_ROUTE_MACHINE_CAPABILITY, PEER_CAPABILITIES } from '@shared/host/socket-protocol';
 import { NATIVE_TO_HUMAN_ENV } from '@shared/owner/contract';
+import { FULL_MAWS_TOOL_SET } from '@shared/maws/tool-set'; // the question sheet's C5
 import { SessionHarness, type HarnessOptions } from '../../../test/support/session-harness';
 import { DOWN_RELAY, OK_RELAY } from '../../../test/support/session-host';
 import { installToHumanPlugin } from '../../../test/support/to-human-plugin';
@@ -149,6 +150,22 @@ describe('session.intent.prestart: the spec Send builds, nothing written', () =>
     expect(launchCalls()[0]!.adopt!.key).not.toBe(second!.key);
     expect(h.host.adoptions).toEqual([]);
     expect(h.host.starts).toBe(3);
+  });
+
+  // The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F2, F4; A.p at the unit
+  // level): a Default chat's prestart names the sheet's home as Send does, so Send adopts the engine the prestart started,
+  // whose MAWS_QUESTION_SHEET the host set from the id it minted
+  it('a Default chat: the prestart’s spec names the sheet’s home, Send’s is the same but for the pin, and Send adopts it', async () => {
+    await harness({ sheet: { home: async () => '/tmp/maws-prestart-sminos', holds: async () => false } });
+    const id = await create();
+    await h.service.patch(id, { mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' } });
+    expect(await ask(id)).toMatchObject({ status: 'started' });
+    const prestarted = prestartCalls().at(-1)!;
+    expect(prestarted.spec).toMatchObject({ mawsTools: { question: 'engine' }, extraSettings: { env: { SMINOS_HOME: '/tmp/maws-prestart-sminos' } } });
+    await h.service.startSession(id, { message: MESSAGE, options: {} });
+    expect(await h.settled(id)).toMatchObject({ phase: 'ready' });
+    expect(butPin(launchCalls()[0]!.spec)).toEqual(butPin(prestarted.spec));
+    expect(h.host.adoptions).toHaveLength(1);
   });
 
   it('a Send with no prestart asked sends no adopt, as today', async () => {

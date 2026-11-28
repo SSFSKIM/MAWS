@@ -7,7 +7,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as z from 'zod';
 import { describe, expect, it } from 'vitest';
-import { ATTACHMENT_CAPABILITY, BROWSER_ENGINE_CAPABILITY, ClientHelloV2Schema, CONNECTORS_CAPABILITY, CONNECTORS_CLIENT_CAPABILITY, ENGINE_MAWS_TOOLS_CAPABILITY, ENGINE_PRESTART_CAPABILITY, ENGINE_PROVISIONAL_WINDOW_CAPABILITY, ENGINE_ROUTE_MACHINE_CAPABILITY, FOLLOW_OWNERS_CAPABILITY, HOLDER_CAPABILITY, HOST_BROWSER_WORK_CAPABILITY, HOST_RENDER_CAPABILITY, MACHINE_ARTIFACTS_CAPABILITY, MACHINE_DELIVERY_CAPABILITY, MACHINE_PROJECT_ACTS_CAPABILITY, MACHINE_RENDER_CAPABILITY, MACHINE_SPINE_CAPABILITY, PEER_CAPABILITIES, PTY_FRAMES_CAPABILITY, RENDER_CLIENT_CAPABILITY, ServerWelcomeV2Schema, SOCKET_PROTOCOL } from '../host/socket-protocol';
+import { ATTACHMENT_CAPABILITY, BROWSER_ENGINE_CAPABILITY, ClientHelloV2Schema, CONNECTORS_CAPABILITY, CONNECTORS_CLIENT_CAPABILITY, ENGINE_MAWS_TOOLS_CAPABILITY, ENGINE_PRESTART_CAPABILITY, ENGINE_PROVISIONAL_WINDOW_CAPABILITY, ENGINE_QUESTION_SHEET_CAPABILITY, ENGINE_ROUTE_MACHINE_CAPABILITY, FOLLOW_OWNERS_CAPABILITY, HOLDER_CAPABILITY, HOST_BROWSER_WORK_CAPABILITY, HOST_RENDER_CAPABILITY, MACHINE_ARTIFACTS_CAPABILITY, MACHINE_DELIVERY_CAPABILITY, MACHINE_PROJECT_ACTS_CAPABILITY, MACHINE_RENDER_CAPABILITY, MACHINE_SPINE_CAPABILITY, PEER_CAPABILITIES, PTY_FRAMES_CAPABILITY, RENDER_CLIENT_CAPABILITY, ServerWelcomeV2Schema, SOCKET_PROTOCOL } from '../host/socket-protocol';
 import { HostRequestSchema, HostRequestV2Schema } from './host-protocol';
 import { REGISTRY, type WireRegistry } from './registry';
 import { classifyWireChange, WIRE_CAPABILITIES, WIRE_MAJOR, WIRE_MINOR, wireManifestOf, type WireManifest } from './wire';
@@ -218,6 +218,7 @@ describe('the machine host on the wire (P5 O3-D M1)', () => {
     expect(ENGINE_ROUTE_MACHINE_CAPABILITY).toBe('engine.route-machine'); // P5 O7 M9: in the union; the engine host lists it with the machine launch
     expect(ENGINE_MAWS_TOOLS_CAPABILITY).toBe('engine.mawsTools'); // board ticket 421: in the union; the engine host lists it with the set it serves
     expect(ENGINE_PRESTART_CAPABILITY).toBe('engine.prestart'); // ticket 851, M2: the engine host lists it with the prestarts it serves
+    expect(ENGINE_QUESTION_SHEET_CAPABILITY).toBe('engine.questionSheet'); // the question sheet's C5, M3: the engine host lists it with the sheet launch it makes
     expect(MACHINE_PROJECT_ACTS_CAPABILITY).toBe('machine.project-acts'); // the project registry's M12: the app's hello lists it, and mawsd asks only such an app
     expect(manifest.capabilities).toEqual(expect.arrayContaining(['host.attachment', 'host.render', 'machine.artifacts', 'machine.render', 'machine.spine', 'render.client', 'socket.ptyFrames']));
     expect([...WIRE_CAPABILITIES].sort()).toEqual(manifest.capabilities);
@@ -245,7 +246,7 @@ describe('the connectors’ capabilities on the wire (P5 O4 M2)', () => {
 
   it('names both, and lists them in the manifest’s union', () => {
     expect([CONNECTORS_CAPABILITY, CONNECTORS_CLIENT_CAPABILITY]).toEqual(['host.connectors', 'machine.connectors']);
-    expect(manifest.capabilities).toEqual(['browser.engine' /* P5 O17 M4 */, 'engine.mawsTools' /* board ticket 421 */, 'engine.prestart' /* ticket 851 */, 'engine.provisionalWindow' /* tail-first */, 'engine.route-machine' /* P5 O7 M9 */, 'host.attachment', 'host.browserWork' /* P5 O17 M3 */, 'host.connectors', 'host.followOwners' /* P5 O7 M8 */, 'host.holder' /* P5 O16 M3b */, 'host.render', 'machine.artifacts', 'machine.connectors', 'machine.delivery' /* P5 O7 M5c */, 'machine.project-acts' /* the project registry's M12 */, 'machine.render', 'machine.spine', 'render.client', 'socket.ptyFrames']);
+    expect(manifest.capabilities).toEqual(['browser.engine' /* P5 O17 M4 */, 'engine.mawsTools' /* board ticket 421 */, 'engine.prestart' /* ticket 851 */, 'engine.provisionalWindow' /* tail-first */, 'engine.questionSheet' /* the question sheet's C5 */, 'engine.route-machine' /* P5 O7 M9 */, 'host.attachment', 'host.browserWork' /* P5 O17 M3 */, 'host.connectors', 'host.followOwners' /* P5 O7 M8 */, 'host.holder' /* P5 O16 M3b */, 'host.render', 'machine.artifacts', 'machine.connectors', 'machine.delivery' /* P5 O7 M5c */, 'machine.project-acts' /* the project registry's M12 */, 'machine.render', 'machine.spine', 'render.client', 'socket.ptyFrames']);
   });
 
   // P5 O16 M3b: the engine host's welcome and both its clients' hellos list host.holder too (the handover, and the
