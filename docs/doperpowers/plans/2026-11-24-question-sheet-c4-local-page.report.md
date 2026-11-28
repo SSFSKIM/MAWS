@@ -98,12 +98,13 @@ C4a landed as #886 (master `6762ba838`); M5 was built on it and run live on a Ma
 |---|---|---|---|
 | the `attempts.ts` residue, the live rig, the default on | a77a2540d..35e09e2ca | task review: the rig's isolation and step 8's WebSocket proof fixed | all twelve steps live (run 2); the whole gate set on 925965f91 (run 46171998779) |
 | C3's second landing merged (365d58d24), the page passes `live`, the focus outline checked | 99dccc76b..5f7522807 | re-review: the rig's file boundary fixed | all twelve steps live on the merge (run 3); static, unit, probes, `e2e:sheet-page` (run 46175596572) |
-| the outline's chosen line its one current row; the rig writes only under a temporary directory | 417c6fa72..845dfa616 | re-review | **the run of record, run 4 on 916e1ca84: all twelve steps**; static, unit, probes, `e2e:sheet-page` (run 46177060955) |
+| the outline's chosen line its one current row; the rig writes only under `/tmp` | 417c6fa72..85591d0b0 | re-review | run 4 on 916e1ca84: all twelve steps; static, unit, probes, `e2e:sheet-page` (run 46178063518 on 85591d0b0) |
+| the branch review of #894: the chosen row kept until the person scrolls; the rig's scratch, step 5's order, required pictures; one row logged | a33ced820..6c9a79bd7 | the composite's writer's high review | **the run of record, run 5 on 44d631523: all twelve steps**; static, unit, probes, `e2e:sheet-page` (run 46180724330 on 6c9a79bd7) |
 
 The live runs:
 - Run 1 stopped at step 12 on the rig's own marker; it was not a fault of the page.
 - No fault of the page was found live. The one product change the run led to came from its pictures: after a choice the outline lit two rows, now one.
-- The four runs together spent about US$0.03, on Haiku.
+- The five runs together spent about US$0.04, on Haiku.
 - No step had to be retried for the build Mac's unreliable file events.
 
 Each acceptance clause has its step:
