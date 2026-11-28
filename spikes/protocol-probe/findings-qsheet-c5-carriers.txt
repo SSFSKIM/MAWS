@@ -241,6 +241,9 @@ pull request merges, doperpowers question-sheet-c5 27986ac25, engine 2.1.331, fr
 DP=27986ac25`); W7's two variants are repeats of W7 on the same heads (below). The first sitting's P9 (p9-string,
 p9-block) was recorded at 34e1942ca, before the ring was marked, and is kept as it was. An earlier run of the cells at
 7040fbae5 found the same, its W7 in the shape with num_turns 0.
+On M1's merged head, doperpowers 6e9e67a64 (sminos 1.64.0, M1 merged with main), engine 2.1.331, the whole set ran
+once more (2026-11-28; not committed, the recordings stay 27986ac25's): every cell passed as recorded here, W7 in the
+shape with num_turns 0.
 
 How it runs. scenarios/pass3/qsheet-c5-m1.mjs, through qsheet-c5.mjs with QC5_CELLS=m1 (QC5_ONLY=<cells> for some).
 M1's sminos as it is, no patch, under MAWS's launch line as src/engine-host/launch.ts builds it: the fixed flags,
