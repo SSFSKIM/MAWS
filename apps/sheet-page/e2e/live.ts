@@ -102,7 +102,8 @@ export function writeScratch(cfg: LiveConfig): Scratch {
   writeFileSync(join(config, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [s.work]: { hasTrustDialogAccepted: true } } }));
   // the sheet's tool and the reads and listings a "keep working" turn makes run without a prompt
   writeFileSync(join(config, 'settings.json'), JSON.stringify({ permissions: { allow: [SHEET_TOOL, 'Bash(ls:*)', 'Read', 'Glob', 'Grep', 'LS'] } }));
-  execFileSync('git', ['-c', 'init.defaultBranch=main', 'init', '-q', s.work]);
+  // git with the scratch HOME and no system or global configuration: nothing of the account's configuration runs
+  execFileSync('git', ['-c', 'init.defaultBranch=main', 'init', '-q', s.work], { env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } });
   const env: Record<string, string> = {
     ...Object.fromEntries(BASE_KEYS.flatMap((key) => (process.env[key] ? [[key, process.env[key]!]] : []))),
     ...cfg.gateway,
@@ -230,19 +231,28 @@ export class Daemon {
 /** The terminal sessions of this run, in a tmux server of its own, each started from the env file alone (`env -i`). */
 export class Terminals {
   private readonly tmux: string[];
+  // tmux and the server it starts run with the scratch HOME and /bin/sh as their shell: the server's default shell is
+  // what runs a pane's command string, so no startup file of the account's shell runs before the pane's own `env -i`
+  private readonly env: Record<string, string>;
   private readonly engines = new Map<number, string>();
   constructor(
     private readonly cfg: LiveConfig,
     private readonly s: Scratch,
   ) {
     this.tmux = ['-L', `qs4-${process.pid}`, '-f', '/dev/null'];
+    this.env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: s.home, SHELL: '/bin/sh', TERM: 'xterm-256color', LANG: process.env.LANG ?? 'en_US.UTF-8', ...(process.env.TMUX_TMPDIR && { TMUX_TMPDIR: process.env.TMUX_TMPDIR }) };
+  }
+
+  private tmuxSync(args: string[]): string {
+    return execFileSync('tmux', [...this.tmux, ...args], { env: this.env, encoding: 'utf8' });
   }
 
   /** A pane running `claude` in the project with the checkout's plugin; its session id once its bridge answers. */
   async open(name: string, args: string[] = []): Promise<{ sid: string; pid: number }> {
     const known = new Set(presences(this.s).map((p) => p.pid));
     const inner = `set -e; . ${quote(this.s.envFile)}; cd ${quote(this.s.work)}; exec ${quote(this.cfg.claude)} --plugin-dir ${quote(this.s.plugin)} --model ${quote(this.cfg.model)} --permission-mode default ${args.map(quote).join(' ')}`;
-    execFileSync('tmux', [...this.tmux, 'new-session', '-d', '-s', name, '-x', '200', '-y', '50', `env -i /bin/bash --noprofile --norc -c ${quote(inner)}`]);
+    // the pane's command as an argv, which tmux runs without a shell; the server's own default shell is /bin/sh besides
+    this.tmuxSync(['new-session', '-d', '-s', name, '-x', '200', '-y', '50', '/usr/bin/env', '-i', '/bin/bash', '--noprofile', '--norc', '-c', inner]);
     const { pid, sid } = await until(`${name}'s session`, 120_000, () => presences(this.s).find((p) => !known.has(p.pid)) ?? null, () => this.pane(name));
     const identity = processIdentity(pid);
     if (identity !== null) this.engines.set(pid, identity);
@@ -252,21 +262,21 @@ export class Terminals {
 
   /** Text typed into the pane and sent, as a person types a prompt. */
   async say(name: string, text: string): Promise<void> {
-    execFileSync('tmux', [...this.tmux, 'send-keys', '-t', name, '-l', text]);
+    this.tmuxSync(['send-keys', '-t', name, '-l', text]);
     await new Promise((wake) => setTimeout(wake, 600));
-    execFileSync('tmux', [...this.tmux, 'send-keys', '-t', name, 'Enter']);
+    this.tmuxSync(['send-keys', '-t', name, 'Enter']);
   }
 
   pane(name: string): string {
-    return spawnSync('tmux', [...this.tmux, 'capture-pane', '-p', '-J', '-t', name], { encoding: 'utf8' }).stdout ?? '';
+    return spawnSync('tmux', [...this.tmux, 'capture-pane', '-p', '-J', '-t', name], { env: this.env, encoding: 'utf8' }).stdout ?? '';
   }
 
   close(name: string): void {
-    spawnSync('tmux', [...this.tmux, 'kill-session', '-t', name]);
+    spawnSync('tmux', [...this.tmux, 'kill-session', '-t', name], { env: this.env });
   }
 
   async closeAll(): Promise<void> {
-    spawnSync('tmux', [...this.tmux, 'kill-server']);
+    spawnSync('tmux', [...this.tmux, 'kill-server'], { env: this.env });
     const running = () => {
       for (const [pid, identity] of this.engines) if (processIdentity(pid) !== identity) this.engines.delete(pid);
       return this.engines.size;

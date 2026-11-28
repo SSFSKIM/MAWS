@@ -20,13 +20,14 @@ import { appendFileSync, mkdirSync, rmSync, writeFileSync, existsSync } from 'no
 import { execFile, spawn } from 'node:child_process';
 import { loadavg } from 'node:os';
 import { join } from 'node:path';
-import { expect, test, type BrowserContext, type CDPSession, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { SHEET_WORDS } from '../../../src/renderer/src/sheet/copy';
 import { PAIRING } from '../src/copy';
 import {
   BARRIER, Daemon, envelopes, hasRecord, idle, inboxBytes, inboxLines, liveConfig, messagesAfter, NO_SURFACE, presences, README, recordState, removeScratch, ROOT, sheetCalls, sminos, surfaces,
   Terminals, transcriptRows, until, uploadsOf, usageOf, writeScratch, type LiveConfig, type Scratch,
 } from './live';
+import { observe } from './observe';
 
 const TURN_MS = 300_000; // one model turn under a loaded machine
 // What the agent is told once, so its reply to a delivery can be matched (C2's live check's preface)
@@ -190,6 +191,13 @@ test('the page live: a terminal session asks on its sheet and is answered on the
       await expect(overview.getByRole('list', { name: SHEET_WORDS.overview.running }).locator(`[data-sheet-session="${sid}"]`), 'the overview lists the session, running').toBeVisible({ timeout: 30_000 });
       await picture(overview, '4c-overview');
       await overview.close();
+      // the card the page opens at, through the outline, shows the focus outline (C3b's, X5 as built)
+      await page.getByRole('banner').getByRole('button', { name: 'Show questions' }).click();
+      await page.locator('[data-outline-line="q6"]').click();
+      await expect(card(page, 'q6')).toBeFocused();
+      await expect(card(page, 'q6')).toHaveAttribute('data-focus-ring', '');
+      await picture(page, '4d-focus-outline');
+      await page.getByRole('banner').getByRole('button', { name: 'Hide questions' }).click();
       await mark(page);
       return { cards: await cards(page).evaluateAll((all) => all.map((element) => element.getAttribute('data-sheet-question'))), referencing: ref, browsers: (await daemon.cli('sheet', 'browsers')).out };
     });
@@ -217,6 +225,8 @@ test('the page live: a terminal session asks on its sheet and is answered on the
       const keys = lines.map((l) => String(l.key));
       const carrying = envelopes(rows()).filter((e) => e.blocks.some((b) => b.keys.some((k) => keys.includes(k))));
       expect(carrying, 'one envelope carries the Send').toHaveLength(1);
+      const delivered = carrying[0]!.blocks.flatMap((b) => b.answered).find((a) => a.id === pick);
+      expect(delivered, 'the pick reached the agent: the delivery names the second option, with the comment').toMatchObject({ picks: [2], text: TYPED.comment });
       const quoting = messagesAfter(rows(), carrying[0]!.index).filter((m) => [...typed.values()].every((text) => m.includes(text)));
       expect(quoting.length, 'the agent quotes the three together, the comment with them').toBeGreaterThanOrEqual(1);
       await expect(cards(page), 'five cards remain').toHaveCount(5, { timeout: 30_000 });
@@ -271,62 +281,7 @@ test('the page live: a terminal session asks on its sheet and is answered on the
     });
 
     // ---- 8. the strangers, while the daemon is known to answer (A.e) ------------------------------------------------
-    await step(8, 'strangers', async () => {
-      const curl = (...args: string[]) => new Promise<string>((done) => execFile('curl', ['-s', '-i', '--max-time', '10', ...args], (_, out) => done(out.split('\r\n')[0] ?? '')));
-      const P = ['--resolve', `sheet.localhost:${config.port}:127.0.0.1`];
-      const O = ['-H', `Origin: ${origin}`];
-      const code = async () => (await daemon.cli('sheet', 'pair')).out.split('\n')[0]!;
-      const live = await code();
-      const pairOut = await new Promise<string>((done) => execFile('curl', ['-s', ...P, '-X', 'POST', ...O, '-H', 'Content-Type: application/json', '-d', JSON.stringify({ code: live }), `${origin}/api/pair`], (_, out) => done(out)));
-      const { credential } = JSON.parse(pairOut) as { credential: string };
-      const A = ['-H', `Authorization: Bearer ${credential}`];
-      const lines: Record<string, string> = {};
-      lines.answers = await curl(...P, ...A, `${origin}/api/sheets/${sid}`);
-      expect(lines.answers, 'the daemon answers: what follows is refusal').toMatch(/^HTTP\/1\.1 200/);
-      lines.hostAddress = await curl('-H', `Host: 127.0.0.1:${config.port}`, `http://127.0.0.1:${config.port}/`);
-      lines.hostRebound = await curl('-H', `Host: rebound.example:${config.port}`, `http://127.0.0.1:${config.port}/`);
-      lines.unpairNoCredential = await curl(...P, '-X', 'POST', ...O, `${origin}/api/unpair`);
-      lines.pairForeignOrigin = await curl(...P, '-X', 'POST', '-H', 'Origin: http://localhost:5173', '-H', 'Content-Type: application/json', '-d', JSON.stringify({ code: await code() }), `${origin}/api/pair`);
-      lines.readNoCredential = await curl(...P, `${origin}/api/sheets/${sid}`);
-      lines.putForeignOrigin = await curl(...P, ...A, '-H', 'Origin: http://localhost:5173', '-X', 'POST', '-d', '{"lines":[]}', `${origin}/api/sheets/${sid}/put`);
-      expect(lines).toMatchObject({
-        hostAddress: 'HTTP/1.1 421 Misdirected Request',
-        hostRebound: 'HTTP/1.1 421 Misdirected Request',
-        unpairNoCredential: 'HTTP/1.1 401 Unauthorized',
-        pairForeignOrigin: 'HTTP/1.1 403 Forbidden',
-        readNoCredential: 'HTTP/1.1 401 Unauthorized',
-        putForeignOrigin: 'HTTP/1.1 403 Forbidden',
-      });
-      // the second origin, as the plan's command, its address opened in the paired browser
-      const inbox = inboxBytes(scratch, sid);
-      const uploads = uploadsOf(scratch, sid);
-      const command = spawn(process.execPath, [join(ROOT, 'apps/sheet-page/e2e/second-origin.mjs'), origin], { stdio: ['ignore', 'pipe', 'inherit'] });
-      own('the second origin', () => command.kill('SIGTERM'));
-      let printed = '';
-      command.stdout.on('data', (chunk: Buffer) => void (printed += chunk.toString()));
-      const address = await until('the second origin’s address', 10_000, () => printed.split('\n')[0]?.startsWith('http://sheet.localhost:') && printed.includes('\n') && printed.split('\n')[0]);
-      const at = await person.newPage();
-      const atSaid: string[] = [];
-      at.on('console', (message) => void atSaid.push(message.text()));
-      const seen = await wire(at, origin);
-      // with the session named, the stranger also tries the session's data (second-origin.mjs's `session` parameter)
-      await at.goto(`${address}&session=${encodeURIComponent(sid)}`);
-      await expect(at.locator('body[data-done="1"]')).toBeAttached({ timeout: 30_000 });
-      const tries = await at.locator('[data-try]').allInnerTexts();
-      expect(tries.filter((line) => !line.startsWith('frame:') && !line.includes('refused')), 'every line refused but the frame’s').toEqual([]);
-      const sheet = `/api/sheets/${sid}`;
-      await expect.poll(() => seen.filter((e) => e.path === '/api/pair' || e.path === '/api/unpair' || e.path.startsWith(sheet)).map((e) => `${e.method} ${e.path.replace(sid, '<s>')} ${e.status}`).sort(), { timeout: 15_000 }).toEqual(
-        ['GET /api/sheets/<s> 401', 'OPTIONS /api/sheets/<s> 405', 'POST /api/pair 403', 'POST /api/sheets/<s>/put 403', 'POST /api/sheets/<s>/uploads 403', 'POST /api/unpair 403'].sort(),
-      );
-      expect(atSaid.some((text) => /frame-ancestors 'none'/.test(text)), 'the frame refused, in the console').toBe(true);
-      await at.waitForTimeout(500);
-      await picture(at, '8-strangers');
-      await at.close();
-      command.kill('SIGTERM');
-      expect(inboxBytes(scratch, sid), 'the inbox as it was').toBe(inbox);
-      expect(uploadsOf(scratch, sid), 'uploads as they were').toEqual(uploads);
-      return { lines, tries, wire: seen };
-    });
+    await step(8, 'strangers', () => strangers({ daemon, scratch, sid, origin, port: config.port, person, own, picture }));
 
     // ---- 9. behind the barrier: a stale answer gets its draft back; a page Send and the command, one applied (A.i) --
     const barrier = join(scratch.root, 'barrier');
@@ -356,6 +311,7 @@ test('the page live: a terminal session asks on its sheet and is answered on the
       await picture(page, '9a-held');
       writeFileSync(barrier, '');
       await expect(card(page, staled).getByText(SHEET_WORDS.stale), 'the card says the question changed').toBeVisible({ timeout: 30_000 });
+      await expect(card(page, staled).getByText('Which days should the summer timetable cover?'), 'the card shows the question as rewritten').toBeVisible();
       await expect(card(page, staled).getByLabel(SHEET_WORDS.answerName(staled)), 'the draft is back').toHaveValue(TYPED.stale);
       await card(page, staled).scrollIntoViewIfNeeded();
       await picture(page, '9b-stale');
@@ -374,6 +330,7 @@ test('the page live: a terminal session asks on its sheet and is answered on the
       await until(`${raced} closed by the command`, 30_000, () => state().closed[raced]?.key === cliKey, () => JSON.stringify(state().closed[raced]));
       const note = page.locator('[data-sheet-session]').getByText(SHEET_WORDS.notes.answered(raced));
       await expect(note, 'the page reads that it was already answered').toBeVisible({ timeout: 30_000 });
+      await note.scrollIntoViewIfNeeded();
       await picture(page, '9c-already-answered');
       await idle(scratch, sid);
       keepPane('9-barrier');
@@ -390,21 +347,21 @@ test('the page live: a terminal session asks on its sheet and is answered on the
       await expect(overview.getByRole('list', { name: SHEET_WORDS.overview.stopped }).locator(`[data-sheet-session="${sid}"]`), 'listed apart, as stopped').toBeVisible({ timeout: 60_000 });
       await picture(overview, '10a-overview-stopped');
       await overview.close();
-      await page.reload();
+      await page.reload(); // deliberate: the bar's "stopped" is read from a fresh snapshot of the index
       await expect(page.getByRole('banner').getByText('stopped', { exact: true })).toBeVisible({ timeout: 30_000 });
       await mark(page); // the tab from here on is this load: steps 11 and 12 read that it was not reloaded again
       late = state().questions.map((q) => q.id).find((id) => id !== referencing() && (question(id).options?.length ?? 0) > 0) ?? state().questions[0]!.id;
       const send = async (text: string) => {
         await card(page, late).getByLabel(SHEET_WORDS.answerName(late)).fill(text);
         await foot(page).getByRole('button', { name: /^Send/ }).click();
-        await expect(card(page, late).getByText(SHEET_WORDS.queued), 'queued').toBeVisible({ timeout: 30_000 });
+        await expect(card(page, late).getByText(SHEET_WORDS.queuedStopped), 'queued, the session stopped').toBeVisible({ timeout: 30_000 });
       };
       const before = inboxLines(scratch, sid).length;
       await send(TYPED.queued);
       await card(page, late).scrollIntoViewIfNeeded();
       await picture(page, '10b-queued');
       await card(page, late).getByRole('button', { name: SHEET_WORDS.takeBack, exact: true }).click();
-      await expect(card(page, late).getByText(SHEET_WORDS.queued)).toHaveCount(0, { timeout: 30_000 });
+      await expect(card(page, late).getByText(SHEET_WORDS.queuedStopped)).toHaveCount(0, { timeout: 30_000 });
       await send(TYPED.again);
       const lines = inboxLines(scratch, sid).slice(before);
       expect(lines.map((l) => l.kind), 'answer, retract, answer').toEqual(['answer', 'retract', 'answer']);
@@ -508,32 +465,62 @@ test('the page live: a terminal session asks on its sheet and is answered on the
   if (failure !== null) throw failure;
 });
 
-// Every request a page made to the daemon's origin, with the status the network answered it (strangers.spec.ts's `wire`):
-// a cross-origin `no-cors` answer under CORP reaches neither the page nor Playwright's response event.
-async function wire(page: Page, origin: string): Promise<{ method: string; path: string; status: number }[]> {
-  const cdp: CDPSession = await page.context().newCDPSession(page);
-  const sent = new Map<string, { method: string; path: string }>();
-  const statuses = new Map<string, number>();
-  const seen: { method: string; path: string; status: number }[] = [];
-  const joined = new Set<string>();
-  const join = (id: string) => {
-    const req = sent.get(id);
-    const status = statuses.get(id);
-    if (req === undefined || status === undefined || joined.has(id)) return;
-    joined.add(id);
-    seen.push({ ...req, status });
-  };
-  cdp.on('Network.requestWillBeSent', (event: { requestId: string; request: { method: string; url: string } }) => {
-    const url = new URL(event.request.url);
-    if (url.origin !== origin) return;
-    sent.set(event.requestId, { method: event.request.method, path: url.pathname });
-    join(event.requestId);
+// Step 8, the strangers, while the daemon is known to answer (A.e): a credential paired by curl reads the session with
+// 200; M1's and M3's refusing requests, sent as curl sends them; then the second origin's page, as the plan's command
+// serves it, opened in the paired browser and judged from outside it (observe.ts): the status of each try on the wire,
+// the browser's own word that the live connection's handshake was answered 403 with no frame sent, its word that the
+// frame was refused, and the record's files after it. curl runs with -q and the scratch HOME: no curlrc of the account.
+async function strangers({ daemon, scratch, sid, origin, port, person, own, picture }: { daemon: Daemon; scratch: Scratch; sid: string; origin: string; port: number; person: BrowserContext; own(what: string, run: () => unknown): void; picture(page: Page, name: string): Promise<void> }): Promise<Record<string, unknown>> {
+  const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: scratch.home };
+  const curl = (args: string[], full = false) => new Promise<string>((done) => execFile('curl', ['-q', '-s', ...(full ? [] : ['-i']), '--max-time', '10', ...args], { env }, (_, out) => done(full ? out : (out.split('\r\n')[0] ?? ''))));
+  const P = ['--resolve', `sheet.localhost:${port}:127.0.0.1`];
+  const O = ['-H', `Origin: ${origin}`];
+  const code = async () => (await daemon.cli('sheet', 'pair')).out.split('\n')[0]!;
+  const { credential } = JSON.parse(await curl([...P, '-X', 'POST', ...O, '-H', 'Content-Type: application/json', '-d', JSON.stringify({ code: await code() }), `${origin}/api/pair`], true)) as { credential: string };
+  const A = ['-H', `Authorization: Bearer ${credential}`];
+  const lines: Record<string, string> = {};
+  lines.answers = await curl([...P, ...A, `${origin}/api/sheets/${sid}`]);
+  expect(lines.answers, 'the daemon answers: what follows is refusal').toMatch(/^HTTP\/1\.1 200/);
+  lines.hostAddress = await curl(['-H', `Host: 127.0.0.1:${port}`, `http://127.0.0.1:${port}/`]);
+  lines.hostRebound = await curl(['-H', `Host: rebound.example:${port}`, `http://127.0.0.1:${port}/`]);
+  lines.unpairNoCredential = await curl([...P, '-X', 'POST', ...O, `${origin}/api/unpair`]);
+  lines.pairForeignOrigin = await curl([...P, '-X', 'POST', '-H', 'Origin: http://localhost:5173', '-H', 'Content-Type: application/json', '-d', JSON.stringify({ code: await code() }), `${origin}/api/pair`]);
+  lines.readNoCredential = await curl([...P, `${origin}/api/sheets/${sid}`]);
+  lines.putForeignOrigin = await curl([...P, ...A, '-H', 'Origin: http://localhost:5173', '-X', 'POST', '-d', '{"lines":[]}', `${origin}/api/sheets/${sid}/put`]);
+  expect(lines).toMatchObject({
+    hostAddress: 'HTTP/1.1 421 Misdirected Request',
+    hostRebound: 'HTTP/1.1 421 Misdirected Request',
+    unpairNoCredential: 'HTTP/1.1 401 Unauthorized',
+    pairForeignOrigin: 'HTTP/1.1 403 Forbidden',
+    readNoCredential: 'HTTP/1.1 401 Unauthorized',
+    putForeignOrigin: 'HTTP/1.1 403 Forbidden',
   });
-  cdp.on('Network.responseReceivedExtraInfo', (event: { requestId: string; statusCode: number }) => {
-    statuses.set(event.requestId, event.statusCode);
-    join(event.requestId);
-  });
-  await cdp.send('Network.enable');
-  return seen;
+  const inbox = inboxBytes(scratch, sid);
+  const uploads = uploadsOf(scratch, sid);
+  const command = spawn(process.execPath, [join(ROOT, 'apps/sheet-page/e2e/second-origin.mjs'), origin], { stdio: ['ignore', 'pipe', 'inherit'] });
+  own('the second origin', () => command.kill('SIGTERM'));
+  let printed = '';
+  command.stdout.on('data', (chunk: Buffer) => void (printed += chunk.toString()));
+  const address = await until('the second origin’s address', 10_000, () => printed.split('\n')[0]?.startsWith('http://sheet.localhost:') && printed.includes('\n') && printed.split('\n')[0]);
+  const at = await person.newPage();
+  const observed = await observe(at, origin);
+  // with the session named, the stranger also tries the session's data (second-origin.mjs's `session` parameter)
+  await at.goto(`${address}&session=${encodeURIComponent(sid)}`);
+  await expect(at.locator('body[data-done="1"]')).toBeAttached({ timeout: 30_000 });
+  const tries = await at.locator('[data-try]').allInnerTexts();
+  expect(tries.filter((line) => !line.startsWith('frame:') && !line.includes('refused')), 'every line refused but the frame’s').toEqual([]);
+  const sheet = `/api/sheets/${sid}`;
+  await expect.poll(() => observed.wire.filter((e) => e.path === '/api/pair' || e.path === '/api/unpair' || e.path.startsWith(sheet)).map((e) => `${e.method} ${e.path.replace(sid, '<s>')} ${e.status}`).sort(), { timeout: 15_000 }).toEqual(
+    ['GET /api/sheets/<s> 401', 'OPTIONS /api/sheets/<s> 405', 'POST /api/pair 403', 'POST /api/sheets/<s>/put 403', 'POST /api/sheets/<s>/uploads 403', 'POST /api/unpair 403'].sort(),
+  );
+  expect(observed.liveRefused(), `the live connection's handshake answered 403, by the browser's own word:\n${observed.said.join('\n')}`).toBe(true);
+  expect(observed.frames, 'no frame sent on it').toEqual([]);
+  expect(observed.frameRefused(), 'the frame refused, by the browser’s own word').toBe(true);
+  await at.waitForTimeout(500);
+  await picture(at, '8-strangers');
+  await at.close();
+  command.kill('SIGTERM');
+  expect(inboxBytes(scratch, sid), 'the inbox as it was').toBe(inbox);
+  expect(uploadsOf(scratch, sid), 'uploads as they were').toEqual(uploads);
+  return { lines, tries, wire: observed.wire, said: observed.said.filter((text) => /\/live|frame-ancestors/.test(text)) };
 }
-
