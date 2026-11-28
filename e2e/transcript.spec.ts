@@ -91,6 +91,27 @@ const distanceFromEnd = (page: Page) =>
     const scroller = document.querySelector<HTMLElement>('[data-transcript-scroller]')!;
     return scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
   });
+// The same distance as the next frame paints it, the largest over `frames` consecutive frames. A batch commits its text
+// in the player's tick, and the list follows that growth in its resize observers at the next frame, before paint; a
+// read between the two sees the batch's growth not yet followed, a state no frame shows (hosted Macs read 144 to 176 px
+// there). Each read here is made in a resize observer created after the list's, so it follows theirs and the follow they
+// run; so a frame that paints the end off by more than the bound is caught, and a read between a batch's commit and the
+// next frame is not taken.
+const paintedDistanceFromEnd = (page: Page, frames = 30) =>
+  page.evaluate(async (count) => {
+    const scroller = document.querySelector<HTMLElement>('[data-transcript-scroller]')!;
+    const painted = () =>
+      new Promise<number>((resolve) => {
+        const observer = new ResizeObserver(() => {
+          observer.disconnect();
+          resolve(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop);
+        });
+        observer.observe(scroller);
+      });
+    let largest = Number.NEGATIVE_INFINITY;
+    for (let frame = 0; frame < count; frame++) largest = Math.max(largest, await painted());
+    return largest;
+  }, frames);
 // A list row by its X3 id.
 const rowSelector = (rowId: string) => `[data-row-id="${rowId}"]`;
 
@@ -255,7 +276,7 @@ test('anchoring: 500 turns stream while old work is expanded', async ({ harness 
   await expect.poll(() => distanceFromEnd(page), { message: 'Jump to latest lands within 80 px of the end' }).toBeLessThanOrEqual(80);
   const pinned = await metrics(page);
   await expect.poll(async () => (await metrics(page)).batches, { message: 'more batches arrive' }).toBeGreaterThan(pinned.batches + 30);
-  expect(await distanceFromEnd(page), 'the end stays pinned as batches arrive').toBeLessThanOrEqual(80);
+  expect(await paintedDistanceFromEnd(page), 'the end stays pinned as batches arrive').toBeLessThanOrEqual(80);
   expect((await metrics(page)).following, 'follow mode resumed').toBe(true);
 
   // Reported, not asserted (knowledge for the spike's verdict): frames while the stream renders in view, and over the
@@ -267,7 +288,7 @@ test('anchoring: 500 turns stream while old work is expanded', async ({ harness 
   const run = end.frameIntervals.filter((interval) => (sincePlay += interval) > WARMUP_MS);
   const context = {
     inViewP95: round(p95(inView)), inViewMax: round(Math.max(...inView)), runP95: round(p95(run)), runMax: round(Math.max(...run)),
-    longTasks: end.longTasks.map((task) => round(task.duration)), stillPinned: (await distanceFromEnd(page)) <= 80,
+    longTasks: end.longTasks.map((task) => round(task.duration)), stillPinned: (await paintedDistanceFromEnd(page)) <= 80,
   };
   console.log(`anchoring context: ${JSON.stringify(context)}`);
   test.info().annotations.push({ type: 'anchoring context', description: JSON.stringify(context) });
@@ -502,7 +523,7 @@ test('follow mode breaks on scroll-up and Jump to latest restores it', async ({ 
   await expect(jump).toHaveCount(0);
   const batches = (await metrics(page)).batches;
   await expect.poll(async () => (await metrics(page)).batches).toBeGreaterThan(batches + 30);
-  expect(await distanceFromEnd(page), 'the end stays pinned as batches arrive').toBeLessThanOrEqual(80);
+  expect(await paintedDistanceFromEnd(page), 'the end stays pinned as batches arrive').toBeLessThanOrEqual(80);
   expect(harness.consoleErrors()).toEqual([]);
 });
 
@@ -1013,6 +1034,42 @@ test('an answered question reads as one compact receipt that stays in view when 
   const box = (await widget.boundingBox())!;
   expect(box.width, 'a compact widget, 480 px at most').toBeLessThanOrEqual(480);
   expect(box.height, 'two lines').toBeLessThan(72);
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+// ---- The question sheet's C3 M5: a sheet call's row (§I; the look's frame 3) ----
+// `sheet/main-plugin-prompt` is a synthetic session (test/fixtures/sheet/transcripts/): a call that put four questions
+// on the sheet, one that revised q7 and one that withdrew q10, then the pin's envelope delivered by the plugin's prompt
+// while the session was idle. The harness holds no sheet record, so each line is what the transcript alone shows.
+test('a sheet call’s row: its head line, its lines and receipts in columns 19 px in, in view with its turn folded, no bubble for the envelope', async ({ harness }) => {
+  const { page } = harness;
+  await harnessReady(page);
+  await blockHumanInput(page);
+  await loadAll(page, 'sheet/main-plugin-prompt');
+  const rows = page.locator('[data-kind="sheet"]');
+  await expect(rows).toHaveCount(3);
+  const heads = rows.locator('.transcript-run-line');
+  expect(await heads.allTextContents()).toEqual(['Asked 4 questions', 'Revised q7', 'Withdrew q10']);
+  const linesOf = (row: number) =>
+    rows.nth(row).locator('[data-sheet-line]').evaluateAll((lines) => lines.map((line) => Array.from(line.children, (cell) => cell.textContent).filter((text) => text !== '').join(' | ')));
+  expect(await linesOf(0)).toEqual(['q7 | Auth method | Revised below', 'q8 | Empty state | → Nothing waiting for you.', 'q9 | Export | → Dismissed', 'q10 | Button | → Withdrawn']);
+  expect(await linesOf(1)).toEqual(['q7 | Auth method | → OAuth, Passkeys']);
+  await expect(rows.nth(2).locator('button.transcript-run-line'), 'a call that only withdrew is its head alone').toHaveCount(0);
+  await expect(rows.getByRole('button', { name: /^Open/ }), 'no record, no Open').toHaveCount(0);
+  await expect(page.locator('[data-kind="user"]').filter({ hasText: '[sheet v1]' }), 'the envelope is no one’s bubble').toHaveCount(0);
+  // the lines hang 19 px in from the head's text, ids and headers each in one column
+  const label = (await rows.nth(0).locator('.transcript-run-label').boundingBox())!;
+  const ids = await rows.nth(0).locator('.transcript-sheet-id').evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect().left));
+  const headers = await rows.nth(0).locator('.transcript-sheet-header').evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect().left));
+  expect(Math.abs(ids[0]! - label.x - 19), `the lines 19 px in: ${ids[0]} against ${label.x}`).toBeLessThanOrEqual(1);
+  expect(new Set(ids).size, 'the ids in one column').toBe(1);
+  expect(new Set(headers).size, 'the headers in one column').toBe(1);
+  // the head's chevron folds the lines, which stand open at rest
+  await heads.nth(0).click();
+  await expect(heads.nth(0)).toHaveAttribute('aria-expanded', 'false');
+  await expect(rows.nth(0).locator('[data-sheet-line]')).toHaveCount(0);
+  await heads.nth(0).click();
+  await expect(rows.nth(0).locator('[data-sheet-line]')).toHaveCount(4);
   expect(harness.consoleErrors()).toEqual([]);
 });
 
@@ -3319,6 +3376,13 @@ test('zoom: at 110 % and 80 % a streaming transcript keeps following while a key
     const field = s.panel.locator('[data-files-filter]');
     await expect(field).toBeVisible();
     for (const f of FACTORS) {
+      // The last factor's last key retired before the window zooms: the list reads movement as the reader's for
+      // `INPUT_SCROLL_SETTLE_MS` (250 ms, Transcript.tsx) after a page key, and a step out can clamp the offset onto a
+      // rounded end, so a step inside that window is the row's condition met by the zoom rather than by this scene's own
+      // clamp (a loaded guest's renderer runs that timer late). A renderer timer of that length set after the key runs
+      // after the list's, and the follow is checked there, so a release made by the settle itself reads apart from the zoom's.
+      await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 250)));
+      await following(`at ${f}, before the window zooms, the last key's settle passed and the reader follows`);
       await zoomTo(s.maws.app, page, f);
       const before = (await heights()).sizer;
       await send();
