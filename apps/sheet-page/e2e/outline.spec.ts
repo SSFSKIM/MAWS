@@ -6,7 +6,7 @@
 // Escape closes. It has no control but its lines.
 import type { Page } from '@playwright/test';
 import { BAR, expect, test } from './fixtures';
-import { question, questionRecord } from './records';
+import { question, questionRecord, stateOf, writeState } from './records';
 
 const S = '5eed0000-0000-4000-8000-0000000000b8';
 const T = '5eed0000-0000-4000-8000-0000000000b9';
@@ -172,4 +172,58 @@ test('a line chosen is the current one at once, through the scroll its choice ca
   await page.mouse.wheel(0, 900);
   await expect.poll(() => currentLines(page)).not.toEqual(['q1']);
   expect(await currentLines(page)).toHaveLength(1);
+});
+
+// The chosen row is the page's, not the panel's: it stays the one lit row while the panel is closed and reopened, and
+// while the person presses and types in the card they chose it for, until they scroll the column themselves.
+test('the chosen row outlasts the panel closed and reopened, at 480 px and wide; a scroll while it is closed moves it on', async ({ page, mawsd }) => {
+  await page.setViewportSize({ width: 480, height: 800 });
+  await eight(page, mawsd);
+  await toggle(page, 'Show questions');
+  await lines(page).nth(7).click(); // the last card, which cannot reach the column's top
+  await expect(outline(page)).toHaveCount(0);
+  await page.waitForTimeout(600); // the choice's own scroll has been heard
+  await toggle(page, 'Show questions');
+  await expect.poll(() => currentLines(page)).toEqual(['q8']);
+  await page.keyboard.press('Escape');
+  await expect(outline(page)).toHaveCount(0);
+
+  // the person scrolls the column with the drawer closed: reopened, the row follows the card nearest the top
+  await page.locator('[data-sheet-scroll]').hover();
+  await page.mouse.wheel(0, -100_000);
+  await expect.poll(() => page.locator('[data-sheet-scroll]').evaluate((element) => element.scrollTop)).toBe(0);
+  await toggle(page, 'Show questions');
+  await expect.poll(() => currentLines(page)).toEqual(['q1']);
+
+  // wide: hidden and shown again, the chosen row is still the one lit
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await toggle(page, 'Show questions');
+  await lines(page).nth(7).click();
+  await page.waitForTimeout(600);
+  await toggle(page, 'Hide questions');
+  await expect(outline(page)).toHaveCount(0);
+  await toggle(page, 'Show questions');
+  await expect.poll(() => currentLines(page)).toEqual(['q8']);
+});
+
+test('the chosen row stays while the person presses and types in its card and the model is read again', async ({ page, mawsd }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await eight(page, mawsd);
+  await toggle(page, 'Show questions');
+  await lines(page).nth(7).click();
+  await page.waitForTimeout(600);
+  const field = page.locator('[data-sheet-question="q8"]').getByLabel('Your answer to q8');
+  await field.click();
+  await page.keyboard.type('Way 8a, on Fridays');
+  await expect(field).toHaveValue('Way 8a, on Fridays');
+  expect(await currentLines(page)).toEqual(['q8']);
+
+  // the model is read again (q1 rewritten), and the page lays the column out again at another height
+  const state = stateOf(mawsd.home, S);
+  writeState(mawsd.home, S, { ...state, questions: state.questions.map((each) => (each.id === 'q1' ? { ...each, revision: 2, question: 'Which way should part 1 go, now?' } : each)) });
+  await expect(page.locator('[data-sheet-question="q1"]')).toContainText('Which way should part 1 go, now?');
+  await page.setViewportSize({ width: 1280, height: 760 });
+  await page.waitForTimeout(300);
+  expect(await currentLines(page)).toEqual(['q8']);
+  await expect(field).toHaveValue('Way 8a, on Fridays');
 });
