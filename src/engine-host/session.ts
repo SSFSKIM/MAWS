@@ -569,7 +569,7 @@ export class EngineSession {
   // F31, M2's P8: `mcp_status` names a server `sminos` of source `plugin` whose tools include AskUserQuestion where the
   // plugin took the sheet; system/init's list of tools is evidence of nothing (P7)
   private static showsSheetTool(answer: McpStatusResponse): boolean {
-    return answer.mcpServers.some((server) => server.name === 'sminos' && server.source === 'plugin' && Array.isArray((server as { tools?: unknown }).tools) && ((server as { tools: unknown[] }).tools).some((tool) => typeof tool === 'object' && tool !== null && (tool as { name?: unknown }).name === 'AskUserQuestion'));
+    return answer.mcpServers.some((server) => server.name === 'sminos' && server.source === 'plugin' && Array.isArray(server.tools) && (server.tools as unknown[]).some((tool) => typeof tool === 'object' && tool !== null && (tool as { name?: unknown }).name === 'AskUserQuestion'));
   }
 
   // ---------------------------------------------------------------------------------------------------------------------
