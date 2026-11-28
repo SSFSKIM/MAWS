@@ -48,6 +48,14 @@ export function launchHeld(attempt: string): void {
     });
 }
 
+/**
+ * A prepared attempt whose press the memory's keeper refused (a host whose storage would not keep the Send): no memory
+ * will hold it, so its call is never made, and it is not kept waiting with the lines it captured.
+ */
+export function dropAttempt(attempt: string): void {
+  waiting.delete(attempt);
+}
+
 /** Whether this window will still answer an attempt: its call waits to be made, or is in the air. */
 export const isKnown = (attempt: string): boolean => waiting.has(attempt) || flying.has(attempt);
 
