@@ -64,7 +64,7 @@ Its consequence, stated once: a caller holds on a session's sheet exactly what i
 | `sheet.put` | act, with the step-up `sminos.answer` has today | `converse` on the session: a line is an answer, a dismissal or a retraction, and nothing in a line raises it |
 | `sheet.list` | call | cut per session to those the caller may view |
 | the `sheet` feed | subscription | cut per session, as the `attention` feed is |
-| `sheet.upload` | – | not offered in this unit (put to the owner, 2026-11-28; written as recommended until answered). If the owner asks for it: C6.1 owns its row, target, admission and the bound on its encoded size, C6.2 the app's `saveImage` and its proof. |
+| `sheet.upload` | – | not offered in this unit (the owner's ruling of 2026-11-28, "Not in this round"); registered as a later ticket. |
 
 A capability, `rl2.sheet`, is listed by an endpoint that offers these and by a device that reads them. A device asks nothing of the sheet from an endpoint that did not list it, and the endpoint sends a device that did not list it no sheet feed message and nothing changed in a message it already receives. The app lists it from C6.2 on, with its reader of what a listing device is sent; until then only the endpoint lists it.
 
@@ -110,11 +110,11 @@ The check is made before the door is called, not under the door's lock, and that
 
 A native device's put is not bound this way: its code is the app's, and the door's own checks hold for it as for a local surface.
 
-**The gesture.** One Send is one act and one gesture, however many answers it carries. A lone Dismiss or Take back is its own act and its own gesture (put to the owner, 2026-11-28; written as recommended until answered). Under the other answer the phone holds a Dismiss or Take back and its Send counts and sends what is held, also when no answer is drafted, so a sheet with only a held dismissal can still be sent; the endpoint's rule that every act of the class carries an assertion does not change under either.
+**The gesture.** One Send is one act and one gesture, however many answers it carries. A lone Dismiss or Take back is its own act and its own gesture, at once (the owner's ruling of 2026-11-28, "Ask at once"); the owner sees it on the built screens before it ships.
 
 **The count.** The endpoint's notifier tells the hub one number per listed session. A session's open sheet questions are added to that number as a contribution of their own: the number told is the sum of what each source holds for the session, a source that restates its set changes its own contribution only, and what each contributed is kept across a restart, whichever source reports first after it. A MAWS-run session's sheet is joined to its listing through the resolver, since its listing is under its app session id. The count is visible on the hub to every member of the org, as today's is; the sheet adds to the number and adds no field, so what a member who does not own a listed session can learn is what they can learn today, that something waits there.
 
-**The push.** The hub pushes to a session's owners when its sheet gains a question the endpoint had not counted, once for all the questions one observation adds, for both kinds of session. It follows question ids and not the number, so a question answered while another arrives still pushes. Questions found waiting when the endpoint starts are counted and do not push (put to the owner, 2026-11-28; written as recommended until answered; under the other answer nothing pushes and the count alone moves). The hub learns no question text from this unit. (A question's text already reaches the hub in the project log, the parent's §11; a reference's body does not.)
+**The push.** The hub pushes to a session's owners when its sheet gains a question the endpoint had not counted, once for all the questions one observation adds, for both kinds of session. It follows question ids and not the number, so a question answered while another arrives still pushes. Questions found waiting when the endpoint starts are counted and do not push (the owner's ruling of 2026-11-28, "Push once per ask"). The hub learns no question text from this unit. (A question's text already reaches the hub in the project log, the parent's §11; a reference's body does not.)
 
 **Versions.** The phone's part is gated apart from the native one: an endpoint lists a second capability, `rl2.sheet-cards`, only from the build that serves the phone's sheet part and its rows, so a phone page can tell an endpoint that has section 3 alone from one it can use. The notifier counts sheet questions only from that same build. A sheet count reaches the hub only from a session that took the sheet, which is opt-in until the parent's C7, and desk-web's drawing is deployed before any machine's build counts; a phone page still running older code shows such a session's row with no card until it reloads, which is said in the tracker and not built around.
 
@@ -140,7 +140,7 @@ This is the unit's one change that alters what a session takes, so it lands last
 
 - **Today's `ask` on the phone.** It is retired when sessions change to the sheet (the parent's C7); the phone gets the sheet only.
 - **The local page for a session on another machine** (the parent's §10).
-- **A pasted image from another Mac's MAWS app** (the owner's question) **and from the phone** (the parent's §8.4).
+- **A pasted image from another Mac's MAWS app** (the owner's ruling: not in this round) **and from the phone** (the parent's §8.4).
 - **Who answered, by member.**
 - **A body in parts.** One over the bound is not shown remotely.
 
@@ -162,7 +162,7 @@ This is the unit's one change that alters what a session takes, so it lands last
 - **Contracts:** owner of Y1 and Y2.
 - **Design inheritance:** sections 1 to 4, binding where marked. Advisory: the feed as a machine feed of its own and not a part of `attention`; the list cut modelled on the cut `channel.history` uses for both kinds of session (`src/endpoint/calls.ts`, `channel-view.ts`); where the class is handed to the machine side. The parent's C5 is building beside this child in `src/services/sheet/` (a new `owed.ts`) and `src/engine-host/`; this child's changes to the service are its remote handlers.
 - **Required:** required.
-- **Status:** not-dispatched; its execution document is written (branch `question-sheet-c6-1`, `docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md`) at `e6144b5e4`, after its buildability review and one re-check (twelve findings, then eight, all taken; the binding is read synchronously from the index, which removed the residual the first repair had stated). It is dispatched on the owner's approval of the cut.
+- **Status:** in-flight (ticket 899). Its execution document (branch `question-sheet-c6-1`, `docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md`, at `e6144b5e4`) had its buildability review and one re-check (twelve findings, then eight, all taken; the binding is read synchronously from the index, which removed the residual the first repair had stated), and was dispatched on the owner's approval of the cut (2026-11-28).
 
 ### C6.2: The MAWS app, for a session on another machine — plan
 
@@ -182,15 +182,14 @@ This is the unit's one change that alters what a session takes, so it lands last
   - another member's session is refused; the view by name, its lookups, `sheet.list`, `sheet.upload` and the feeds are refused to the class; a body is refused for an upload, for an answer's text file and for a closed question's reference; a long answer accepted from another surface is absent from the phone's part beyond its receipt; a sheet of two pages arrives whole on the subscription; the fate of a Send whose acknowledgement was lost is read by the act's query after a reload;
   - a valid assertion does not carry a line that does not match: an answer or a dismissal for a question rewritten since, or replaced under the same id, is refused; a retraction of a key the record does not hold is refused; one bad line refuses a batch; a line whose key the record knows is answered with its fate;
   - a Send resent after a reload carries the same keys; a second member in the same browser is shown none of the first's drafts or Sends;
-  - the count is the sum of a session's sources: a permission waiting beside sheet questions is neither hidden nor cleared by the other, in either order after a restart; a question added while another is answered pushes once, or under the owner's other answer moves the count with no push, today's permission pushes unchanged; a restart restates the count without a push;
+  - the count is the sum of a session's sources: a permission waiting beside sheet questions is neither hidden nor cleared by the other, in either order after a restart; a question added while another is answered pushes once, today's permission pushes unchanged; a restart restates the count without a push;
   - the member who does not own a session receives no frame from this unit beyond the count they receive today;
   - a reference's body carries a marker that is absent from what the hub stores and logs, and is not requested until the reference is opened;
   - with the setting off, also for a session that already has a sheet, and with an older phone page, an older endpoint and an endpoint that has C6.1 alone: today's question and permission cards draw, answer and notify as before; the older page shows the stated limit and a reload shows the sheet;
-  - under the owner's other answer on the gesture: a sheet with only a held dismissal is sent by one asserted Send.
   Live on a Mac with the hub and a driven browser, for a terminal session and a MAWS-run session, the answer's time over the relay measured against the phone's timeouts; and the built screens on a real phone put to the owner, with the gesture per act.
 - **Edges:** blocked-by: C6.1; its live check for a MAWS-run session also the parent's C5. blocks: C6.4.
 - **Contracts:** consumer of Y1 and Y2; owner of Y3 and Y4.
-- **Design inheritance:** section 6, binding. The owner's two pending answers (the push, the gesture for a lone Dismiss) bind when given; the section says what each answer builds.
+- **Design inheritance:** section 6, binding, the owner's two rulings in it (the push once per ask; a gesture at once for a lone Dismiss or Take back) included.
 - **Required:** required.
 - **Status:** not-dispatched (blocked-by C6.1).
 
@@ -244,14 +243,16 @@ Two vertical children, the phone first and then the app on another machine, each
 
 ## Tracking Map
 
-Approved cut: pending the owner's answer to the division (asked 2026-11-28).
+Approved cut: commit `6adb5c54f` (this document after its reviews and C6.1's), by the owner on 2026-11-28, "Approve and start", with three rulings the same day: the phone pushes once per ask; a pasted image for a session on another Mac is not in this round; a lone Dismiss or Take back on the phone asks for its gesture at once.
 
 | child | artifact | status |
 |---|---|---|
-| C6.1 the endpoint carries the sheet | execution document `docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md` (branch `question-sheet-c6-1`) | not-dispatched; the document reviewed and ready, waiting on the cut's approval |
-| C6.2 the MAWS app, another machine | – | not-dispatched |
-| C6.3 the phone | – | not-dispatched |
-| C6.4 reach and SSH | – | not-dispatched |
+| C6.1 the endpoint carries the sheet (#899) | execution document `docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md` (branch `question-sheet-c6-1`) | in-flight: the document reviewed twice (twelve findings, then eight, all taken); dispatched 2026-11-28 |
+| C6.2 the MAWS app, another machine (#900) | – | not-dispatched (blocked-by C6.1) |
+| C6.3 the phone (#901) | – | not-dispatched (blocked-by C6.1) |
+| C6.4 reach and SSH (#902) | – | not-dispatched (deliberately late) |
+
+Tickets are on MAWS's board, children of #871. Deferred: a pasted image for a session on another Mac (#903).
 
 ## Outcomes & Retrospective
 
