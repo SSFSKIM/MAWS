@@ -11,3 +11,4 @@ export { SheetMarkdown, sheetLinkAction, type SheetLinkAction, type SheetMarkdow
 export type { SheetHost } from './host';
 export { EMPTY_MEMORY, reconcile, type SentAct, type SheetMemory } from './memory';
 export { SHEET_WORDS } from './copy';
+export { dropAttempt } from './attempts';
