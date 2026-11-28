@@ -516,10 +516,12 @@ async function iconTipReadsName(page: Page): Promise<void> {
   const name = (await icon.getAttribute('aria-label'))!;
   await icon.hover();
   await expect(page.getByRole('tooltip'), 'an icon’s tip is its title').toHaveText(name);
-  // the pointer leaves for the main area (the window's corner is the title bar's drag region, where the page hears no
-  // move, so the tip, which stays while the pointer may be crossing into it, would not hear it leave)
+  // the pointer leaves for the main area along a path, as a hand moves it. Radix keeps a tip open while the pointer may be
+  // crossing into it, and closes it on the first pointermove outside that path's area, a document listener it adds only
+  // after the trigger's pointerleave has rendered: a one-step jump's single move has passed by then, so the tip would
+  // wait for the next move (the window's corner was worse: the title bar's drag region, where the page hears no move)
   const away = await box(main(page));
-  await page.mouse.move(away.x + away.width / 2, away.y + away.height / 2);
+  await page.mouse.move(away.x + away.width / 2, away.y + away.height / 2, { steps: 12 });
   await expect(page.getByRole('tooltip').filter({ hasText: name }), 'the icon’s tip closed').toHaveCount(0);
 }
 
