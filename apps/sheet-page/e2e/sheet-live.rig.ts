@@ -6,7 +6,7 @@
 // under the load rule, with tmux and the model gateway's variables in its environment:
 //
 //   pnpm install && pnpm build
-//   SHEET_LIVE_DOPERPOWERS=<a doperpowers checkout at C2's merge> SHEET_LIVE_OUT=<a new directory outside the repository> \
+//   SHEET_LIVE_DOPERPOWERS=<a doperpowers checkout at C2's merge> SHEET_LIVE_OUT=<a new directory under /tmp> \
 //   [SHEET_LIVE_CLAUDE=<the terminal's claude>] [SHEET_LIVE_MODEL=haiku] [SHEET_LIVE_PORT=47591] [SHEET_LIVE_UNTIL=<n>] \
 //   [SHEET_LIVE_BUDGET=1.00] ANTHROPIC_BASE_URL=… ANTHROPIC_AUTH_TOKEN=… \
 //     pnpm --filter sheet-page exec playwright test --config live.config.ts
@@ -196,6 +196,8 @@ test('the page live: a terminal session asks on its sheet and is answered on the
       await page.locator('[data-outline-line="q6"]').click();
       await expect(card(page, 'q6')).toBeFocused();
       await expect(card(page, 'q6')).toHaveAttribute('data-focus-ring', '');
+      expect(await page.locator('[data-outline-line][aria-current="true"]').evaluateAll((all) => all.map((e) => e.getAttribute('data-outline-line'))), 'one row reads as chosen').toEqual(['q6']);
+      await page.mouse.move(900, 22); // the pointer off the panel, onto the bar's empty middle: the picture shows what the choice left
       await picture(page, '4d-focus-outline');
       await page.getByRole('banner').getByRole('button', { name: 'Hide questions' }).click();
       await mark(page);

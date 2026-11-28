@@ -8,6 +8,7 @@
 import { execFile, execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { request } from 'node:http';
+import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve, sep } from 'node:path';
 
 export const ROOT = resolve(import.meta.dirname, '../../..');
@@ -44,17 +45,25 @@ export function liveConfig(env: NodeJS.ProcessEnv = process.env): LiveConfig {
   const port = Number(env.SHEET_LIVE_PORT ?? 47591);
   if (!Number.isInteger(port) || port < 1024 || port > 65535 || port === 47590) throw new Error('SHEET_LIVE_PORT names a port of its own: 1024 to 65535, not 47590');
   const gateway = Object.fromEntries(GATEWAY_KEYS.flatMap((key) => (env[key] ? [[key, env[key]!]] : [])));
-  return { doperpowers, out: freshOutside(need('SHEET_LIVE_OUT'), ROOT), claude, model: env.SHEET_LIVE_MODEL ?? 'haiku', port, until: Number(env.SHEET_LIVE_UNTIL ?? 99), gateway };
+  return { doperpowers, out: freshUnderTemp(need('SHEET_LIVE_OUT')), claude, model: env.SHEET_LIVE_MODEL ?? 'haiku', port, until: Number(env.SHEET_LIVE_UNTIL ?? 99), gateway };
 }
 
-/** An absolute path that does not exist yet and lies outside the checkout: one run's evidence each, never in the tree. */
-function freshOutside(out: string, checkout: string): string {
+// The machine's temporary directories, resolved: the only places the run writes (its scratch, its evidence, Playwright's
+// own output). Never a directory under a home, and never the checkout.
+export const TEMP_ROOTS = [...new Set(['/tmp', tmpdir()].map((dir) => realpathSync(dir)))];
+const underTemp = (real: string) => TEMP_ROOTS.some((root) => real.startsWith(root + sep));
+
+/** A path that does not exist yet and, resolved, lies under a temporary directory: one run's evidence each. */
+export function freshUnderTemp(out: string): string {
   const path = resolve(out);
   if (existsSync(path)) throw new Error(`SHEET_LIVE_OUT must name a directory that does not exist yet (${path} does)`);
   const real = (p: string): string => (existsSync(p) ? realpathSync(p) : join(real(dirname(p)), p.slice(dirname(p).length + 1)));
-  if ((real(path) + sep).startsWith(realpathSync(checkout) + sep)) throw new Error('SHEET_LIVE_OUT must lie outside the checkout');
+  if (!underTemp(real(path))) throw new Error(`SHEET_LIVE_OUT must lie under a temporary directory (${TEMP_ROOTS.join(' or ')}); copy the pictures off afterwards`);
   return path;
 }
+
+/** Playwright's own output for the run, which it clears before the test body: a directory made here, fresh. */
+export const runnerOutput = (): string => mkdtempSync(join(TEMP_ROOTS[0]!, 'qs4-runner.'));
 
 function onPath(name: string, path: string): string | null {
   for (const dir of path.split(delimiter)) if (dir && existsSync(join(dir, name))) return join(dir, name);
@@ -240,7 +249,9 @@ export class Terminals {
     private readonly s: Scratch,
   ) {
     this.tmux = ['-L', `qs4-${process.pid}`, '-f', '/dev/null'];
-    this.env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: s.home, SHELL: '/bin/sh', TERM: 'xterm-256color', LANG: process.env.LANG ?? 'en_US.UTF-8', ...(process.env.TMUX_TMPDIR && { TMUX_TMPDIR: process.env.TMUX_TMPDIR }) };
+    const sockets = join(s.root, 'tmux'); // the server's socket under the run's scratch, never the account's
+    mkdirSync(sockets, { mode: 0o700, recursive: true });
+    this.env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: s.home, SHELL: '/bin/sh', TERM: 'xterm-256color', LANG: process.env.LANG ?? 'en_US.UTF-8', TMUX_TMPDIR: sockets };
   }
 
   private tmuxSync(args: string[]): string {
