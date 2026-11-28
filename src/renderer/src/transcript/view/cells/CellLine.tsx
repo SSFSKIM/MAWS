@@ -2,7 +2,7 @@
 // whose state lives in the store, and its detail when open. The status shows as a mark drawn by CSS from
 // `data-status`, so the line's text is the label alone. A standalone denied cell is itself focusable (tabindex -1,
 // scroll-margin) so the divider's count can land on it.
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, useContext, useRef, type ReactNode } from 'react';
 import { selectWaitingByCall, useAttention } from '../../../stores/attention'; // UX wave U1b
 import { useTranscriptStore } from '../../../stores/transcript';
 import { DisclosureBody } from '../../../ui/disclosure';
@@ -13,6 +13,7 @@ import { blockedStates, hiddenTurnsOf, isBlockedCell, lineNamesWhole, readsAppro
 import { shortCommand } from '../../model/short-command';
 import type { Cell, TurnId } from '../../model/rows';
 import { useRowSession, useTranscriptContext } from '../context';
+import { useFoldOnClick } from '../fold-on-click';
 import { Chevron, CodeText, LineCounts } from '../rows/parts';
 import { CellDetailView } from './CellDetail';
 
@@ -119,8 +120,12 @@ export function CellLine({ cell: model, turnId, focusable = false, standalone = 
   // a lone line counts only a finished edit, as a run's line counts its finished edits (U2a §B; board ticket 852)
   const paths = cell.paths.length > 0 ? cell.paths.join('\n') : null;
   const counts = !waiting && cell.detail.kind === 'edit' && !asLabelled(cell) && (!standalone || cell.status === 'done') ? EDIT_COUNTS.exec(cell.label) : null;
+  const toggle = onToggle ?? (() => useTranscriptStore.getState().toggleCell(storeKey, cell.id));
+  const head = useRef<HTMLButtonElement>(null);
+  const foldOnClick = useFoldOnClick(cell.expanded, toggle, head); // the owner's ruling (obs4): an open call folds at a click on its blank space
   return (
     <div
+      {...foldOnClick}
       className="transcript-cell"
       data-cell-id={cell.id}
       data-status={cell.status}
@@ -134,7 +139,7 @@ export function CellLine({ cell: model, turnId, focusable = false, standalone = 
     >
       {/* ticket 815: the paths the line acts on are its tip, which the keyboard reaches, one to a line */}
       <Tip content={paths && <span className="whitespace-pre-line">{paths}</span>} description={paths}>
-        <button type="button" className="transcript-cell-line" aria-expanded={cell.expanded} onClick={onToggle ?? (() => useTranscriptStore.getState().toggleCell(storeKey, cell.id))}>
+        <button ref={head} type="button" className="transcript-cell-line" aria-expanded={cell.expanded} onClick={toggle}>
           <span className="transcript-cell-label">
             {waiting ? <CodeText text={waitingLabel(cell)} /> : label !== undefined ? <CodeText text={label} /> : <CellLabel cell={cell} />}
             {cell.error !== undefined && <>{' '}<span className="transcript-cell-reason">{cell.error}</span></>}

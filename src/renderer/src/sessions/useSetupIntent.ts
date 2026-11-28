@@ -3,19 +3,25 @@
 // through C7's `registerSetupIntentHook` at module load, so this module's `SetupIntentHook` extends C7's landed type:
 // the intent is C10's whole `SetupIntent` (C7 reads a subset) and `patch` takes C10's patch (C7 writes a subset).
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { HOME_CHECKOUT } from '@shared/ipc/schema/session';
+import type { UserEngineDefaults } from '@shared/ipc/schema/settings';
 import type { PermissionMode } from '@shared/graph/enums';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { ModelCatalogue, ModelCatalogueEntry } from '@shared/sessions/models';
-import { autoModeNote, BUILTIN_MODELS } from '@shared/sessions/models';
+import { autoModeNote } from '@shared/sessions/models';
 import type { FirstMessage, Location, SetupIntent, SetupIntentPatch } from '@shared/sessions/intent';
 import type { SetupEvent } from '@shared/sessions/setup';
 import { defaultBranchName, type WorktreeInfo } from '@shared/sessions/worktree';
 import type { ModelInfo, SetupIntentHook as ComposerSetupIntentHook, SetupProject } from '../composer/setup-intent';
 import { ipc } from '../ipc/client';
+import { useCommand } from '../ipc/query';
 import { useSessions } from '../stores/sessions';
 import { useSettings } from '../stores/settings'; // W3
 import { patchIntent, startIntent, type HookResult } from './setup-actions';
+import { useSpawnTarget, type SpawnTarget } from './remote-spawn';
 import { useSetup } from './store';
+import { LAUNCH_MODELS_WORDS } from './copy';
+import type { IpcError } from '@shared/ipc/errors';
 import { machineOf } from '@shared/machine/address';
 import { readRoute, type Route } from '@shared/engine/route'; // P5 O7 M9
 import type { MachineRef } from '@shared/machine/ref';
@@ -27,6 +33,10 @@ export type { ModelInfo };
 export interface SetupIntentOptions {
   models: ModelInfo[];
   autoModeNote: string | null;
+  modelsLoading: boolean; // the observation set 4: no catalogue answered for the launch yet
+  modelsUnavailable: string | null; // why another machine's list can't be read, in words; null otherwise
+  refreshModels(): void; // read the catalogue again (the model menu, as it opens)
+  defaults: UserEngineDefaults | null; // the user's settings on the machine the launch starts on; null while unknown
 }
 
 export interface SetupIntentHook extends ComposerSetupIntentHook {
@@ -143,12 +153,14 @@ export function modelsOf(catalogue: ModelCatalogue): ModelInfo[] {
   });
 }
 
-// The note beside the mode and model chips for the model the launch would use (`default` when the intent leaves it
-// to the engine).
-export function noteFor(catalogue: ModelCatalogue, intent: Pick<SetupIntent, 'model' | 'permissionMode'>, fallback: PermissionMode = 'acceptEdits'): string | null {
-  const value = intent.model ?? 'default';
+// The note beside the mode and model chips for the model the launch would use: the intent's, else (the UX wave, obs 4)
+// the one the user's settings on its machine name, else `default`; none while that is unknown (`defaults` null: not read
+// yet, or another machine's). `fallback`: the mode MAWS sets when auto is refused, or another machine's, unknown here.
+export function noteFor(catalogue: ModelCatalogue, intent: Pick<SetupIntent, 'model' | 'permissionMode'>, defaults: UserEngineDefaults | null, fallback: PermissionMode | { machine: string } = 'acceptEdits'): string | null {
+  const value = intent.model ?? (defaults === null ? null : (defaults.model ?? 'default'));
+  if (value === null) return null;
   const listed = catalogue.models.find((m) => m.value === value);
-  const entry: ModelCatalogueEntry | null = listed ? autoVerdictOf(catalogue, listed) : intent.model === null ? null : { value: intent.model, displayName: intent.model };
+  const entry: ModelCatalogueEntry | null = listed ? autoVerdictOf(catalogue, listed) : value === 'default' ? null : { value, displayName: value };
   return autoModeNote(entry, intent.permissionMode, fallback); // W3: the mode MAWS sets when auto is refused
 }
 
@@ -177,7 +189,7 @@ interface RepositoryFacts {
   trustError: string | null; // a failed trust check disables Send with the error
 }
 
-const BUILTIN_FALLBACK: ModelCatalogue = { models: [...BUILTIN_MODELS], source: 'builtin', at: null };
+const NO_CATALOGUE: ModelCatalogue = { models: [], source: 'builtin', at: null };
 
 // P5 O6 M4: an intent is read on its session's machine, the one its address names (this machine's until O7's picker).
 async function readRepository(machine: MachineRef, directory: string): Promise<RepositoryFacts> {
@@ -189,47 +201,74 @@ async function readRepository(machine: MachineRef, directory: string): Promise<R
   return { directory, repoRoot, worktrees: listed.ok ? listed.value.worktrees : [], trustError: null };
 }
 
-// The catalogue at every mount and on every route change: the host answers the tab's route's catalogue from its cache
-// in memory, which a launch or a refresh updates (the relay's `claude/*` aliases arrive with the first routed launch),
-// so each new tab sees what the host knows now for the route it would launch on, not the most recently updated route's.
-// A failed read shows the built-in list the host itself answers before any launch. The directory it names is the one
-// the launch would read settings from, which may set a model environment of its own (debt wave 5).
-// P5 O7 M9: the machine's own route is asked by `route` (with the legacy field the intent holds beside it), whose
-// catalogue the host answers from what the machine resolves to; Gateway and Direct by the legacy field alone, as before.
-async function readCatalogue(machine: MachineRef, route: Route, gateway: SetupIntent['gateway'], cwd: string | null): Promise<ModelCatalogue> {
-  const asked = route === 'machine' ? { refresh: false, gateway, route } : { refresh: false, gateway: route };
-  const result = await ipc.invoke('engine.models', cwd === null ? asked : { ...asked, cwd }, { machine });
-  if (result.ok) return result.value;
-  console.warn('[sessions] engine.models unavailable', result.error);
-  return BUILTIN_FALLBACK;
+// What a launch's model list answers to: the machine it starts on (the machine menu's spawn target, else the intent's
+// own), the route and the legacy field beside it, and the directory whose settings it reads, which may set a model
+// environment of its own (debt wave 5): on another machine its checkout there (none for its home or while no place
+// there is chosen). The UX wave (obs 4): a spawn on another machine names no route and starts on that machine's default,
+// so its read names none either (`route` null) and that machine answers for its default (its endpoint's `engine.models`).
+interface LaunchContext {
+  machine: MachineRef;
+  route: Route | null;
+  gateway: SetupIntent['gateway'];
+  cwd: string | null;
+  elsewhere: string | null; // the other machine's name, for a spawn there
 }
 
+function launchContextOf(appSessionId: AppSessionId, intent: SetupIntent, target: SpawnTarget | null): LaunchContext {
+  if (target !== null) return { machine: target.machine, route: null, gateway: intent.gateway, cwd: target.checkout === HOME_CHECKOUT ? null : target.checkout, elsewhere: target.name };
+  return { machine: machineOf(appSessionId), route: readRoute(intent), gateway: intent.gateway, cwd: intent.location ? settingsDirectoryOf(intent.location) : null, elsewhere: null };
+}
+
+// P5 O7 M9: the machine's own route is asked by `route` (with the legacy field the intent holds beside it), whose
+// catalogue the host answers from what the machine resolves to; Gateway and Direct by the legacy field alone, as before.
+function catalogueAsk({ route, gateway, cwd }: LaunchContext) {
+  const asked = route === null ? { refresh: false } : route === 'machine' ? { refresh: false, gateway, route } : { refresh: false, gateway: route };
+  return cwd === null ? asked : { ...asked, cwd };
+}
+
+// Why another machine's list can't be read: its MAWS predates the read (its endpoint has no row for it), else any other
+// failure (the machine offline, its engine host away).
+function unavailableWords(machine: string, error: IpcError): string {
+  const refusal = (error.issues as { refusal?: unknown } | undefined)?.refusal;
+  return refusal === 'not-offered' ? LAUNCH_MODELS_WORDS.olderMachine(machine) : LAUNCH_MODELS_WORDS.unreadable(machine);
+}
+
+// The catalogue: the host answers the launch's catalogue from its cache, which every launch's initialize, every
+// list_models and (the owner's observation set 4) the prestart engine's initialize update, falling back to what a session
+// on the machine last listed, so each new tab sees what a running session would list for the route it would launch on.
+// One cached read per launch context (the whole request is its key), shared by every caller of the hook (the composer's
+// chips and auto-mode note, the model menu): read at every mount, on every change of context and each time the menu
+// opens (`refreshModels`), and one refresh updates them all. Until the context's own read answers nothing is listed (the
+// menu says it is reading), never another context's list nor one built into the app; a failed read keeps what was read
+// for the context, else lists nothing (another machine's says why, `modelsUnavailable`).
+// The user's own settings (`settings.userEngineDefaults`, which name the model a session on its default starts on) are
+// read on this machine alone: no other machine offers the read, so another machine's are unknown, never this one's.
 function useSetupOptions(
   appSessionId: AppSessionId,
   intent: SetupIntent | null,
+  target: SpawnTarget | null,
 ): { options: SetupIntentOptions; facts: RepositoryFacts | null; trustError: string | null; recheck(): Promise<string | null> } {
   const location = intent?.location ?? null; // New chat: none until a project is chosen, and nothing to read
   const base = location ? baseDirectoryOf(location) : null;
   const [facts, setFacts] = useState<RepositoryFacts | null>(null);
-  const [read, setRead] = useState<{ route: Route; catalogue: ModelCatalogue } | null>(null); // P5 O7 M9: the route it answers
   const fallback = useSettings((s) => s.state?.settings.permissions.autoFallback) ?? 'acceptEdits'; // W3
   const machine = machineOf(appSessionId);
 
   // Only an unstarted session reads it: C7 calls this hook from every composer, and a started session's has no intent.
-  // P5 O7 M9: the route the launch would take (`route` before the legacy field), each one's catalogue its own: until the
-  // new route's answers, the built-in list stands rather than another route's (a gateway alias the machine can't reach)
-  const gateway = intent?.gateway ?? null;
-  const route = intent === null ? null : readRoute(intent);
-  const settingsDirectory = location ? settingsDirectoryOf(location) : null;
-  useEffect(() => {
-    if (route === null || gateway === null) return;
-    let live = true;
-    void readCatalogue(machine, route, gateway, settingsDirectory).then((catalogue) => live && setRead({ route, catalogue }));
-    return () => {
-      live = false;
-    };
-  }, [machine, route, gateway, settingsDirectory]);
-  const catalogue = read !== null && read.route === route ? read.catalogue : BUILTIN_FALLBACK;
+  const context = intent === null ? null : launchContextOf(appSessionId, intent, target);
+  const read = useCommand('engine.models', context === null ? { refresh: false } : catalogueAsk(context), { enabled: context !== null }, { machine: context?.machine ?? machine });
+  const { refetch } = read;
+  const reads = context !== null;
+  // a read already on its way (the menu's own mount asked) is the one waited for
+  const refreshModels = useCallback(() => {
+    if (reads) void refetch({ cancelRefetch: false });
+  }, [reads, refetch]);
+  const catalogue = read.data ?? (read.isError ? NO_CATALOGUE : null);
+  const elsewhere = context?.elsewhere ?? null; // a spawn on another machine: its fallback mode is that machine's
+  const unavailable = read.data === undefined && read.error !== null && context?.elsewhere != null ? unavailableWords(context.elsewhere, read.error.error) : null;
+  const here = context !== null && context.machine === ipc.localMachine;
+  const defaultsRead = useCommand('settings.userEngineDefaults', undefined, { enabled: here, staleTime: 30_000 });
+  const defaults = here ? (defaultsRead.data ?? null) : null;
 
   // The repository is read again only when the base directory moves to another repository or out of one; a move
   // between two locations of one repository keeps what was read.
@@ -244,9 +283,10 @@ function useSetupOptions(
   }, [machine, base, known]);
 
   const options = useMemo((): SetupIntentOptions => {
-    if (intent === null) return { models: [], autoModeNote: null };
-    return { models: modelsOf(catalogue), autoModeNote: noteFor(catalogue, intent, fallback) };
-  }, [intent, catalogue, fallback]);
+    if (intent === null) return { models: [], autoModeNote: null, modelsLoading: false, modelsUnavailable: null, refreshModels, defaults: null };
+    if (catalogue === null) return { models: [], autoModeNote: null, modelsLoading: true, modelsUnavailable: null, refreshModels, defaults };
+    return { models: modelsOf(catalogue), autoModeNote: noteFor(catalogue, intent, defaults, elsewhere === null ? fallback : { machine: elsewhere }), modelsLoading: false, modelsUnavailable: unavailable, refreshModels, defaults };
+  }, [intent, catalogue, fallback, elsewhere, refreshModels, defaults, unavailable]);
   // A failed trust check is read again at Send (the directory may be readable now): the refusal stands only while the
   // check still fails.
   const recheck = useCallback(async () => {
@@ -280,7 +320,9 @@ export function useSetupIntent(appSessionId: AppSessionId): SetupIntentHook | nu
   const started = useSessions((s) => s.records.has(appSessionId) && s.engine.has(appSessionId));
   const event = useSetup((s) => s.phases.get(appSessionId));
   const project = useSessions((s) => (intent?.projectId ? (s.projects.get(intent.projectId) ?? null) : null));
-  const { options, facts, trustError, recheck } = useSetupOptions(appSessionId, intent);
+  // P5 O7 M4: the machine the tab's machine menu chose, where Send spawns it (null: the intent's own)
+  const target = useSpawnTarget(appSessionId, project?.org?.key ?? null);
+  const { options, facts, trustError, recheck } = useSetupOptions(appSessionId, intent, target);
   return useMemo(() => {
     if (intent === null || started) return null;
     const shown = projectFacts(intent, project, facts);
