@@ -8,7 +8,6 @@
 import { execFile, execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { request } from 'node:http';
-import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve, sep } from 'node:path';
 
 export const ROOT = resolve(import.meta.dirname, '../../..');
@@ -30,7 +29,7 @@ export interface LiveConfig {
 
 // C2's live check's GATEWAY_KEYS and BASE_KEYS (live-bridge-check.py): what of the caller's environment the terminal gets
 const GATEWAY_KEYS = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY'] as const;
-const BASE_KEYS = ['PATH', 'LANG', 'USER', 'LOGNAME', 'TMPDIR'] as const;
+const BASE_KEYS = ['PATH', 'LANG', 'USER', 'LOGNAME'] as const; // not TMPDIR: the run's children get a scratch one
 
 export function liveConfig(env: NodeJS.ProcessEnv = process.env): LiveConfig {
   const need = (name: string) => {
@@ -48,10 +47,11 @@ export function liveConfig(env: NodeJS.ProcessEnv = process.env): LiveConfig {
   return { doperpowers, out: freshUnderTemp(need('SHEET_LIVE_OUT')), claude, model: env.SHEET_LIVE_MODEL ?? 'haiku', port, until: Number(env.SHEET_LIVE_UNTIL ?? 99), gateway };
 }
 
-// The machine's temporary directories, resolved: the only places the run writes (its scratch, its evidence, Playwright's
-// own output). Never a directory under a home, and never the checkout.
-export const TEMP_ROOTS = [...new Set(['/tmp', tmpdir()].map((dir) => realpathSync(dir)))];
-const underTemp = (real: string) => TEMP_ROOTS.some((root) => real.startsWith(root + sep));
+// /tmp, resolved: the only place the run writes (its scratch, its evidence, Playwright's own output). Not the
+// environment's temporary directory, which TMPDIR can point anywhere, a home included; and never the checkout.
+export const TEMP_ROOTS = [realpathSync('/tmp')];
+const CHECKOUT = realpathSync(ROOT);
+const underTemp = (real: string) => TEMP_ROOTS.some((root) => real.startsWith(root + sep)) && !(real === CHECKOUT || real.startsWith(CHECKOUT + sep));
 
 /** A path that does not exist yet and, resolved, lies under a temporary directory: one run's evidence each. */
 export function freshUnderTemp(out: string): string {
@@ -106,6 +106,8 @@ export function writeScratch(cfg: LiveConfig): Scratch {
   mkdirSync(s.sminosHome, { mode: 0o700 });
   mkdirSync(s.work);
   mkdirSync(s.profile);
+  const tmp = join(root, 'tmp'); // the children's TMPDIR, under the run's scratch
+  mkdirSync(tmp);
   writeFileSync(join(s.work, 'README.md'), README);
   writeFileSync(join(s.work, 'routes.csv'), 'route,from,to\nR1,North Quay,Isle Pier\nR2,Isle Pier,South Mole\n');
   writeFileSync(join(config, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [s.work]: { hasTrustDialogAccepted: true } } }));
@@ -116,6 +118,7 @@ export function writeScratch(cfg: LiveConfig): Scratch {
   const env: Record<string, string> = {
     ...Object.fromEntries(BASE_KEYS.flatMap((key) => (process.env[key] ? [[key, process.env[key]!]] : []))),
     ...cfg.gateway,
+    TMPDIR: tmp,
     PATH: [dirname(cfg.claude), process.env.PATH ?? '/usr/bin:/bin'].join(delimiter),
     SHELL: '/bin/bash',
     TERM: 'xterm-256color',
