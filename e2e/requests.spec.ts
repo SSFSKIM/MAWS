@@ -1270,7 +1270,11 @@ async function sheetScene(engineSessionId: string, side: 'before' | 'after') {
   mkdirSync(project, { recursive: true });
   const row = { parentUuid: null, isSidechain: false, type: 'user', message: { role: 'user', content: 'a session with a sheet' }, uuid: randomUUID(), timestamp: '2026-11-28T10:00:00.000Z', cwd: repo, sessionId: engineSessionId, version: '2.1.283' };
   writeFileSync(join(project, `${engineSessionId}.jsonl`), `${JSON.stringify(row)}\n`);
-  const shell = await launchMaws({ env: { MAWS_HARNESS: '0', MAWS_ENGINE_REPLAY: '1', CLAUDE_CONFIG_DIR: config, MAWS_SMINOS_CLI: FAKE_SMINOS } });
+  // The stand-in under this runner's own node: its `#!/usr/bin/env node` takes the node of the login shell's PATH, and on
+  // the mini's guest copy the door's probe read that as a sminos without the sheet's verbs (run 46193366266).
+  const door = join(root, 'sminos');
+  writeFileSync(door, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE_SMINOS)} "$@"\n`, { mode: 0o755 });
+  const shell = await launchMaws({ env: { MAWS_HARNESS: '0', MAWS_ENGINE_REPLAY: '1', CLAUDE_CONFIG_DIR: config, MAWS_SMINOS_CLI: door } });
   const home = shell.sminosHome;
   seedRecord(home, SHEET_FIXTURE, side, engineSessionId);
   if (side === 'before') stageOutcome(home, SHEET_FIXTURE, [SHEET_KEY], engineSessionId);
