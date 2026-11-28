@@ -26,7 +26,7 @@ How to see each of these is Concrete Steps. What closes the child is its accepta
 - [x] (2026-11-28) Landing C4a (M1 to M4), merged as #886 (master 6762ba838): everything a gate on GitHub Actions can prove; the page served only under its switch.
 - [x] (2026-11-27) The built look: the owner saw the seven pictures of the built page and answered "It stands (Recommended)"; the page becomes the default with the second landing, after the live check.
 - [x] (2026-11-28) M5 — Live on a Mac with a real terminal session, the built look, the default turned on. Built in a77a2540d..6c9a79bd7, with master and C3's second landing merged at 365d58d24 (the page passes C3b's `live`; the focus outline checked, and the outline's chosen line made its one current row; the `attempts.ts` residue fixed). The live run of record on 44d631523 passed all twelve steps (four runs before it: the first stopped on the rig's own marker, the second passed before the merge, the third on the merge before the outline's fix, the fourth before the branch review's wave); `SHEET_PAGE_DEFAULT_ON` true in 925965f91 after the live pass. Task review after three rounds (the rig's isolation from the real home and its file boundary, step 8's WebSocket proof). Gates green: the whole set on 925965f91 (run 46171998779), static, unit, probes and `e2e:sheet-page` on 6c9a79bd7 (run 46180724330). The composite's writer's branch review of #894 (high): five findings fixed (the outline's chosen row kept by the page until the person scrolls the column; the rig's scratch, step 5's order and its required pictures), one logged.
-- [ ] Landing C4b (M5).
+- [x] (2026-11-28) Landing C4b (M5), merged as #894 (master f456677b2): the page live on a Mac, and served by the default daemon.
 
 ## Words this document adds
 
