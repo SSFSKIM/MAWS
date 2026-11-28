@@ -138,4 +138,7 @@ export const BY_EFFECT: Readonly<Record<string, EffectRule | typeof NO_RULE>> = 
   'sheet.body': NO_RULE,
   'sheet.put': NO_RULE,
   'sheet.upload': NO_RULE,
+  // The question sheet's C6.1 M1: the view and its lookups, as the sheet's other reads, until M2 writes their rules
+  'sheet.view': NO_RULE,
+  'sheet.lookup': NO_RULE,
 };

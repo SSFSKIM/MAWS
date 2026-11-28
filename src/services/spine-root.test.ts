@@ -291,6 +291,32 @@ describe('the spine and the checkouts composed under plain Node', () => {
     expect(await spine.sheet?.read(session)).toMatchObject({ session, open: [expect.objectContaining({ id: 'q1' })] });
   });
 
+  // The question sheet's C6.1 (§P3): the index's bindings, read synchronously, are the root's and what `sheet.session`
+  // answers: a discovered session's app session with no spawner, a remote spawn's with its member, none for an id no
+  // record names
+  it('exposes the index’s bindings of engine sessions, and answers sheet.session from the same object', async () => {
+    const [discovered, spawned, unknown] = ['5eed0000-0000-4000-8000-0000000000d1', '5eed0000-0000-4000-8000-0000000000d2', '5eed0000-0000-4000-8000-0000000000d3'];
+    const seeded = new Index(join(profile, 'index.sqlite'));
+    const found = seeded.sessions.upsertFromSummary(summary({ sessionId: discovered as SessionId })).record.appId;
+    const launched = seeded.sessions.createForLaunch({
+      directory: dir.path, additionalDirectories: [], worktree: null, model: { requested: null, resolved: null }, effort: null, permissionMode: { requested: 'default', effective: 'default', refusal: null },
+      launchedBy: { member: 'member-spawner', device: 'device-1', opId: 'op-spawn-00000001', action: null },
+    });
+    if (!launched.ok) throw new Error('not created');
+    seeded.sessions.bindEngineId(launched.record.appId, spawned as SessionId);
+    seeded.close();
+    const bus = fakeBus();
+    const { spine } = compose(await openSpineData(profile, { build: BUILD }), new FakeSpineHost(), bus);
+    expect(spine.sheetBindings?.ready()).toBe(true);
+    expect(spine.sheetBindings?.of(discovered)).toEqual({ appSessionId: found, launchedBy: null });
+    expect(spine.sheetBindings?.of(spawned)).toEqual({ appSessionId: launched.record.appId, launchedBy: 'member-spawner' });
+    expect(spine.sheetBindings?.of(unknown)).toBeNull();
+    expect(await bus.invoke('sheet.session', { session: discovered })).toEqual({ ok: true, value: { placement: { appSessionId: found } } });
+    expect(await bus.invoke('sheet.session', { session: spawned })).toEqual({ ok: true, value: { placement: { appSessionId: launched.record.appId, launchedBy: { member: 'member-spawner' } } } });
+    expect(await bus.invoke('sheet.session', { session: unknown })).toEqual({ ok: true, value: { placement: null } });
+    expect(await bus.invoke('sheet.session', {})).toEqual({ ok: true, value: { placement: null } });
+  });
+
   // The question sheet's C3 M4 (§H): each open question is an item of the session's list, a terminal's; and no item of
   // the sheet changes the session's digest (the owner's ruling: calm state only). Its review: the digest is a running
   // terminal's, through its bridge, before the question and after it.

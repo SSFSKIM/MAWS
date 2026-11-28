@@ -9,6 +9,7 @@
 // `machine.opQuery`, the services' operation ledger (O3X7), which the endpoint reaches as `host.op` reaches lane B's.
 import * as z from 'zod';
 import { MachineRefSchema } from '../../machine/ref';
+import { SheetSessionIdSchema } from '../../sheet/model';
 import { TrustStateSchema } from '../../sessions/trust';
 import { JsonValueSchema, SetupOpenedSchema, type CommandSpec } from './common';
 import { HostOpOutputSchema, HostOpQueryOutputSchema, OpBindingShape, OpIdSchema, OpTargetSchema } from './host';
@@ -31,7 +32,14 @@ export type MachineIdentity = z.infer<typeof MachineIdentitySchema>;
 // `input` and `action` may hold bytes in json-bytes' tagged form, which the ledger decodes for the run and keeps as sent.
 // `ClaimedOpInputSchema` is that shape before M5a, which `pty.op` keeps (its ledger names its own target).
 export const ClaimedOpInputSchema = z.strictObject({ opId: OpIdSchema, opCreated: z.string(), claim: z.strictObject(OpBindingShape), name: z.string().min(1), input: JsonValueSchema, action: JsonValueSchema.optional() });
-export const MachineOpInputSchema = ClaimedOpInputSchema.extend({ claim: z.strictObject({ ...OpBindingShape, target: OpTargetSchema.optional() /* P5 O7 M5a */ }) });
+// The question sheet's C6.1 (docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md §P2, N8, N9): the claim's
+// `clientClass`, the asking channel's device class as its handshake verified it (handed to the handler, never kept), and
+// `sheet`, the engine session a sheet act was resolved to (kept as the operation's target, `sheet:<id>`). Optional
+// fields, so `OpTargetSchema`, which the engine host shares, is unchanged.
+export const ClaimClientClassSchema = z.enum(['native-mac', 'web-cards']);
+export const MachineOpInputSchema = ClaimedOpInputSchema.extend({
+  claim: z.strictObject({ ...OpBindingShape, target: OpTargetSchema.optional() /* P5 O7 M5a */, clientClass: ClaimClientClassSchema.optional(), sheet: SheetSessionIdSchema.optional() /* C6.1 */ }),
+});
 
 // P5 O7 M9 (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, "Remote setup", §U): the folders under the machine's
 // home, a page at a time, names only, for "+ Session" on a machine with no checkout of the project. `path` is absolute or

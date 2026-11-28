@@ -415,6 +415,9 @@ describe('the sheet, refused to every remote caller until C6', () => {
     'sheet.body': { session: SHEET_SESSION, of: { ref: 'a'.repeat(64) } },
     'sheet.put': { session: SHEET_SESSION, lines: [{ v: 1, key: 'page-00000001', kind: 'dismiss', id: 'q1', by: 'page' }] },
     'sheet.upload': { session: SHEET_SESSION, mediaType: 'image/png', data: 'iVBORw0KGgo=' },
+    // the question sheet's C6.1 M1: the view and its lookups join them until M2 offers them
+    'sheet.view': { session: SHEET_SESSION },
+    'sheet.lookup': { session: SHEET_SESSION, keys: ['page-00000001'] },
   };
   const offered = (kind: 'call' | 'act'): Offers => ({
     ...OFFERS,
