@@ -162,7 +162,7 @@ function writeWhole(path: string, text: string): void {
   }
 }
 
-type Kind = 'queue' | 'grants' | 'spec' | 'keep' | 'owed' | 'lineage' | 'cron' | 'observer' | 'infrastructure';
+type Kind = 'queue' | 'grants' | 'spec' | 'keep' | 'owed' | 'lineage' | 'cron' | 'observer' | 'infrastructure' | 'hold';
 
 // The session's store while it is staged: every save of the id is held (the last of each kind, in the order each kind
 // was first saved) and read back by the loads; `commit` writes them, in that order, to the store beneath. A save after
@@ -219,6 +219,7 @@ export class StagingStore implements SessionStateStore {
       case 'cron': return this.store.saveCronRecord(id, value as CronRecord);
       case 'observer': return this.store.saveObserverSeen(id, value as string);
       case 'infrastructure': return this.store.saveInfrastructure(id, value as InfrastructureRecord);
+      case 'hold': return this.store.saveSheetHold(id, value as string[]); // the question sheet's C5, M4
     }
   }
 
@@ -268,6 +269,8 @@ export class StagingStore implements SessionStateStore {
   saveInfrastructure(id: AppSessionId, record: InfrastructureRecord): Promise<void> { return this.save('infrastructure', id, record); }
   loadOwedInterrupt(id: AppSessionId): Promise<boolean> { return this.load('owed', () => this.store.loadOwedInterrupt(id)); }
   saveOwedInterrupt(id: AppSessionId, owed: boolean): Promise<void> { return this.save('owed', id, owed); }
+  loadSheetHold(id: AppSessionId): Promise<string[]> { return this.load('hold', () => this.store.loadSheetHold(id)); } // the question sheet's C5, M4
+  saveSheetHold(id: AppSessionId, keys: string[]): Promise<void> { return this.save('hold', id, keys); }
 }
 
 // D4: the spec Send gives equals the prestart's but for `sessionId`, the pin each side's guards minted. Compared as

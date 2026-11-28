@@ -24,7 +24,7 @@ import { ENDPOINT_CAPABILITIES } from '../../src/endpoint/capabilities';
 import { OFFERS } from '../../src/endpoint/offers';
 import type { MainContext } from '../../src/main/ipc/router';
 import { routeLaneA, type RemoteLaneA } from '../../src/main/lane-a/remote';
-import { createRemoteLaneB } from '../../src/main/lane-b/remote';
+import { createRemoteLaneB, ENGINE_HOST_ACTS } from '../../src/main/lane-b/remote';
 import { onLink } from '../../src/main/machines/link-surface';
 import { ANSWERED_IN_MAIN } from '../../src/main/machines/remote/answered-in-main';
 import type { RemoteLink } from '../../src/main/machines/remote/link';
@@ -137,5 +137,15 @@ describe('REMOTE_UNAVAILABLE', () => {
   it('declares the machine-wide `mods.list`, which names no one session (a PR tracker line)', () => {
     expect(bySession('mods.list')).toBe(false);
     expect(REMOTE_UNAVAILABLE['mods.list']).toBeDefined();
+  });
+});
+
+// The question sheet's C5, M4 (§V): the table of what a sheet owes is the spine's to tell its own engine host; another
+// machine's window neither asks it nor is offered it, though its rows name sessions
+describe('engine.sheetOwed', () => {
+  it('crosses no link: main-only, neither offered nor one of lane B’s acts', () => {
+    expect(onLink('engine.sheetOwed')).toBe(false);
+    expect(offered('engine.sheetOwed')).toBe(false);
+    expect(ENGINE_HOST_ACTS.has('engine.sheetOwed')).toBe(false);
   });
 });

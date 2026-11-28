@@ -62,6 +62,7 @@ import { sminosHome } from './lane-a/discovery';
 import { createLaneADriver, registerLaneA, type LaneAView } from './lane-a/driver';
 import { createSheetService, registerSheet, type SheetService } from './sheet/service'; // the question sheet's C3 M2
 import { feedSheetItems } from './sheet/attention'; // the question sheet's C3 M4
+import { startSheetTeller } from './sheet/owed'; // the question sheet's C5 M4
 import { startLibrary } from './library';
 import { registerLibraryReads } from './library/files';
 import { registerMachineOps } from './machine-ops';
@@ -136,7 +137,9 @@ export async function openSpineData(profile: string, { build, lock: given, syste
 
 // P5 O3-D M2: `replay`, a host adapter that replays what it held while the spine loaded (mawsd's; sessions/index.ts).
 // P5: `need`, a command waits on the engine host (mawsd wakes a parked one for it; main's host is never parked).
-export type SpineHosts = Pick<HostSupervisor, 'dispatch' | 'onEvent' | 'onState' | 'onStreaming' | 'streaming' | 'snapshot' | 'setResync'> & { replay?: HeldReplay; need?(): void; handoverState?: HostSupervisor['handoverState'] /* O16 panel 1 */; peer?: HostSupervisor['peer'] /* P5 O7 M9: the engine host's welcome, for its capabilities */ };
+// The question sheet's C5 (M4, F38): `want`, the sheet's statement of need (mawsd's: the load becomes wanted, and a parked
+// host is woken; resolves once a welcome is current); absent (a stand-in root's hosts), it resolves at once.
+export type SpineHosts = Pick<HostSupervisor, 'dispatch' | 'onEvent' | 'onState' | 'onStreaming' | 'streaming' | 'snapshot' | 'setResync'> & { replay?: HeldReplay; need?(): void; want?(reason: 'sheet'): Promise<void>; handoverState?: HostSupervisor['handoverState'] /* O16 panel 1 */; peer?: HostSupervisor['peer'] /* P5 O7 M9: the engine host's welcome, for its capabilities */ };
 
 export interface SpineDeps {
   profile: string; // <userData>, the daemon's profile (O3 §1)
@@ -499,6 +502,44 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     registerSetupTrust(bus.register, service, setupGuard); // P5 O7 M9: a remote setup's trust read, guarded
     sessionService = service;
     settling.push(service.work);
+    // The question sheet's C5 (M4, §W): the teller, where the sheet service and the session service both are. It tells
+    // the engine host what each session's sheet shows owed, and starts a session with no process that MAWS ran last; it
+    // reads the link's welcome and never dispatches to learn it, and wakes a parked host only through `want`.
+    if (sheet !== undefined && index.unavailable === null) {
+      const teller = startSheetTeller({
+        sheet,
+        host: {
+          welcomed: () => {
+            const peer = hosts.snapshot('engine-host').state === 'ready' ? (hosts.peer?.('engine-host') ?? null) : null;
+            return peer === null ? null : { lists: (capability) => peer.capabilities.includes(capability) };
+          },
+          dispatch: hosts.dispatch,
+          onLink: (listener) => {
+            const offStreaming = hosts.onStreaming('engine-host', listener);
+            const offState = hosts.onState('engine-host', (state) => (state.state === 'ready' ? undefined : listener()));
+            return () => {
+              offStreaming();
+              offState();
+            };
+          },
+          want: (reason) => hosts.want?.(reason) ?? Promise.resolve(),
+        },
+        sessions: {
+          record: (appSessionId) => index.sessions.get(appSessionId),
+          onChange: (listener) => index.sessions.onChange((record) => listener(record.appId)),
+          transcriptOf: async (appSessionId) => {
+            const record = index.sessions.get(appSessionId);
+            if (record === null) return null;
+            const known = index.sessions.summaryOf(appSessionId)?.transcriptPath;
+            if (known) return known;
+            return record.engineSessionId === null ? null : transcriptPathOf(await engineEnv, record.directory, record.engineSessionId);
+          },
+          acquire: (appSessionId, reason, options) => service.acquire(appSessionId, reason, options),
+        },
+        log: (line) => console.warn(line),
+      });
+      parts.splice(parts.findIndex(([name]) => name === 'index'), 0, ['sheet teller', () => teller.stop()]); // stopped before the index it reads closes
+    }
     // The sweep keeps the machine's interest union (D11): on the embedded shape main's interest report's set
     const inactiveArchive = new InactiveArchive({
       index, git: createGitRunner(), status: (id) => sessions.model.engineStatus(id),

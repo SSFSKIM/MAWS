@@ -40,6 +40,7 @@ import { setBinaryConfig } from './launch';
 import { memoryAppend, MemoryAppendBudgetSpent } from './memory-append';
 import { OperationTable } from './operations';
 import { ProcessTable } from './process-table';
+import { SheetOwed } from './sheet-ring'; // the question sheet's C5, M4
 import { QueueEntryError } from './queue';
 import { cachedRelay as cachedRelayHealth, checkRelay as checkRelayHealth, RELAY_HEALTH_TIMEOUT_MS } from './relay-health';
 import { rewind, rewindFiles } from './rewind';
@@ -165,6 +166,8 @@ export const HOST_DEADLINE_SHAPES: Record<HostHostCommand, DeadlineShape> = { 'h
 // P2-A (2026-10-09; X17): the observed-facts read, bounded: a file read, or a journal recovery under its 5 s reading
 // budget (observed-facts.ts), inside the bridge's 10 s
 export const P2A_DEADLINE_SHAPES: Record<'engine.observedFacts', DeadlineShape> = { 'engine.observedFacts': 'bounded' };
+// The question sheet's C5, M4: the table of what is owed, answered from memory (and the state files not read yet)
+export const SHEET_DEADLINE_SHAPES: Record<'engine.sheetOwed', DeadlineShape> = { 'engine.sheetOwed': 'immediate' };
 
 // The longest wait before a live launch spawns: its three checks run in parallel, each under its own bound (W13: the
 // binary probe's covers a PATH lookup that waits for the capture before `--version`).
@@ -179,6 +182,7 @@ export interface EngineIpcDeps {
   cwd?: string; // resolves relative replay paths and the prelude; default process.cwd()
   store?: SessionStateStore; // default FileSessionStateStore(userData), the P0 store
   table?: ProcessTable;
+  sheetOwed?: SheetOwed; // the question sheet's C5, M4: default, one over `store` (tests share one between two hosts)
   ringSize?: number;
   batchMs?: number;
   appVersion?: string;
@@ -268,6 +272,9 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   const log = deps.log ?? ((message: string) => console.warn(`[engine-host] ${message}`));
   const table = deps.table ?? new ProcessTable({ gate: deps.gate }); // O16 M5: the gate
   const store = deps.store ?? new FileSessionStateStore(deps.userData);
+  // the question sheet's C5, M4 (§V): the table of what each session's sheet shows owed, and the Stops' holds, one for
+  // the engine host beside the process table; each launch's and adoption's ringer reads it
+  const sheetOwed = deps.sheetOwed ?? new SheetOwed({ store, log: (line) => log(line) });
   const streams = new Map<AppSessionId, SessionStream>();
   const specs = new Map<AppSessionId, LaunchSpec>();
   const operations = new OperationTable((event) => {
@@ -392,6 +399,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     cwd: deps.cwd ?? process.cwd(),
     table,
     store,
+    sheet: sheetOwed, // the question sheet's C5, M4
     binaryProbe,
     checkRelay: relayCheck,
     cachedRelay: relayCached, // ticket 851: a hidden launch's relay read
@@ -508,6 +516,10 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   on('session.prestart.withdraw', async ({ appSessionId, generation, request }) => prestarts.withdraw(appSessionId as AppSessionId, { generation, request }));
   on('session.prestart.release', async ({ owner }) => prestarts.release(owner));
   on('engine.prestarts', async () => ({ hidden: prestarts.hidden() }));
+  // The question sheet's C5, M4 (§V): the spine's teller tells the whole table, replacing the last; answered once every
+  // named session's hold is in memory, with the sessions whose owed keys are all held. Immediate: memory, and at most a
+  // read of each state file not read yet.
+  on('engine.sheetOwed', async ({ sessions }) => sheetOwed.tell(sessions.map((row) => ({ ...row, appSessionId: row.appSessionId as AppSessionId }))));
   on('engine.relayHealth.cached', async () => relayCached()); // the xhigh panel (scalpel-3, finding 5): never a probe
   handle('session.status', async ({ appSessionId }) => (await adopted(appSessionId), sessionOf(appSessionId).status()));
   // UX wave, ticket 777: the stream is one launch's, and the session's history from before it is in the transcript. An

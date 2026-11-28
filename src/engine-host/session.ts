@@ -37,7 +37,7 @@ import type { BrowserEntry, LaunchKind } from './work-state'; // P5 O2 M2; P5 O1
 import { DurableCronSource, type ReadTextFile } from './durable-crons'; // P5 O2 M2
 import { REAP_TERM_MS, type ReapView } from './holder/reap'; // O16 M5
 import { expectedArgv, type Binding, type StdioServers } from './holder/descendants'; // O16 M5, D52; D69
-import { RELAY_URL, spawnMeta, type LaunchPlan } from './launch';
+import { QUESTION_SHEET_ENV, RELAY_URL, spawnMeta, type LaunchPlan } from './launch'; // the question sheet's C5, M4: QUESTION_SHEET_ENV
 import { FULL_MAWS_TOOL_SET } from '@shared/maws/tool-set'; // board ticket 421
 import { HostMap } from './holder/checkpoint'; // P5 O16 M2
 import { numbersReadBack, type JournalPosition } from './journal'; // P5 O15 M2b (§L; Decision Log 30)
@@ -80,6 +80,8 @@ import type { ConnectorLocalKey } from './connectors/local-key'; // P3-HD
 import { CHECKPOINT_ROWS, isRequested, type Checkpoint } from './session-stream'; // P5 O16 M3c fix wave 1; P5 O15 M2b (§L): the checkpoints
 import type { Stage, StagedJournal, StagingStore } from './prestart'; // ticket 851, M2
 import type { Promotion } from './transport'; // ticket 851, M2
+import { realClock, SheetRingFold, SheetRinger, type RingerClock, type SheetOwed } from './sheet-ring'; // the question sheet's C5, M4
+import { personContent, SHEET_RING, SHEET_RING_DROP } from '@shared/maws/sheet-ring'; // the question sheet's C5, M4
 
 export { HostHookRegistry } from './host-hooks';
 export type { Catalog } from './session-status';
@@ -174,6 +176,11 @@ export interface EngineSessionOptions {
   // stage. While hidden the surface is not attached (its requests are refused here, nothing reaches a window) and the
   // observed facts are held.
   prestart?: { stage: Stage; journal: StagedJournal; store: StagingStore };
+  // The question sheet's C5, M4 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, §V): the engine host's
+  // table of what each session's sheet shows owed and the Stops' holds, which this launch's ringer reads and which its
+  // Stops and its person's messages change; absent, the session never rings. `ringerClock`, the ringer's clock (tests).
+  sheet?: SheetOwed;
+  ringerClock?: RingerClock;
 }
 
 // P5 O16 M3a fix wave 1 (D58): how long an adopted engine's re-initialize is waited for before the wait is logged and
@@ -223,6 +230,7 @@ export interface AdoptedLaunch {
   owedInterrupt: boolean;
   observerSeen: boolean;
   infrastructure?: readonly Binding[]; // O16 D69: what the previous manager's descendant veto bound for this launch
+  envKeys?: readonly string[]; // the question sheet's C5, M4: the spawn row's environment names (F31: a sheet launch's)
 }
 
 // C12: the budget and the sum a release was made at (X6 `exit.release`, X1 `process.exited.budget`)
@@ -366,6 +374,13 @@ export class EngineSession {
   readonly adoption: Promise<void>;
   private settleAdoption: (error: AdoptionFailed | null) => void = () => {};
   // P5 O16 M3 end
+  // The question sheet's C5, M4 (§V): this process's ringer (null without the host's table), and row 2's evidence: the
+  // launch's environment named MAWS_QUESTION_SHEET (its spawn row's, an adoption's from the row it adopted), and the
+  // newest `mcp_status` answer showed sminos's tool (null: no answer yet), with whether a read of it is in flight
+  private readonly ringer: SheetRinger | null;
+  private readonly launchedWithSheet: boolean;
+  private sheetToolShown: boolean | null = null;
+  private mcpReading = false;
 
   constructor(private readonly opts: EngineSessionOptions) {
     this.spec = opts.spec;
@@ -509,6 +524,11 @@ export class EngineSession {
       onPauseChange: (paused) => this.clearAndImplement.setPaused(paused),
       holdsSequence: () => this.clearAndImplement.holding, // ticket 790
       mainTurnOpen: () => this.processState !== 'exited' && this.normalizer.state.currentTurn !== null, // ticket 790: the turn a Stop interrupts
+      // the question sheet's C5, M4 (§V): the ring's uuid before its write; a person's words written end the Stop's hold;
+      // a frame the engine ended without a turn, settled by the queue, is a moment the ringer considers again
+      registered: (messageUuid) => this.ringer?.registered(messageUuid),
+      personWrote: () => this.opts.sheet?.personWrote(this.spec.appSessionId),
+      settled: () => this.considerRing(),
       onChange: (queue) => {
         this.emit('queue', queue);
         this.touch();
@@ -522,6 +542,34 @@ export class EngineSession {
       canWrite: () => this.processState === 'ready',
       log: this.log,
     });
+    // The question sheet's C5, M4 (§V): one ringer for this process, attached to the host's table before it may ring
+    this.launchedWithSheet = opts.adopted ? (opts.adopted.envKeys ?? []).includes(QUESTION_SHEET_ENV) : QUESTION_SHEET_ENV in opts.plan.env;
+    const sheet = opts.sheet;
+    this.ringer = sheet === undefined ? null : new SheetRinger({
+      of: () => sheet.of(this.spec.appSessionId),
+      sheetLaunch: () => (!this.launchedWithSheet ? 'no' : this.sheetToolShown === null ? 'unknown' : this.sheetToolShown ? 'yes' : 'no'),
+      askEvidence: () => void this.readMcpServers(),
+      ready: () => this.processState === 'ready' && !this.hidden && !this.frozen,
+      busy: () => this.queue.busy,
+      stopOwns: () => this.queue.stopOwns(),
+      write: async () => {
+        await this.queue.steer(SHEET_RING, { priority: 'next', host: true, preface: (messageUuid) => [{ event: 'sheet_ring', messageUuid }] });
+      },
+      clock: opts.ringerClock ?? realClock,
+      log: this.log,
+    });
+    if (sheet !== undefined && this.ringer !== null) void sheet.attach(this.spec.appSessionId, this.ringer).catch((error: unknown) => this.log(`the sheet's ringer was not attached: ${messageOf(error)}`));
+  }
+
+  // The question sheet's C5, M4 (§V): a moment the tables of "When MAWS rings" name; the ringer reads its predicate
+  private considerRing(): void {
+    this.ringer?.consider();
+  }
+
+  // F31, M2's P8: `mcp_status` names a server `sminos` of source `plugin` whose tools include AskUserQuestion where the
+  // plugin took the sheet; system/init's list of tools is evidence of nothing (P7)
+  private static showsSheetTool(answer: McpStatusResponse): boolean {
+    return answer.mcpServers.some((server) => server.name === 'sminos' && server.source === 'plugin' && Array.isArray((server as { tools?: unknown }).tools) && ((server as { tools: unknown[] }).tools).some((tool) => typeof tool === 'object' && tool !== null && (tool as { name?: unknown }).name === 'AskUserQuestion'));
   }
 
   // ---------------------------------------------------------------------------------------------------------------------
@@ -548,10 +596,14 @@ export class EngineSession {
   }
 
   // C12: a steer is use, and the prompt it writes is busy until the engine starts it
+  // The question sheet's C5, M4 (§V): the person's own words, so the ring's mark is taken out of a text that holds the
+  // ring's text, and once written they end the sheet's Stop's hold
   async steer(content: SendContent, opts: { priority?: SteerPriority } = {}): Promise<{ messageUuid: MessageUuid }> {
     this.markUsed();
     try {
-      return await this.queue.steer(content, opts);
+      const steered = await this.queue.steer(personContent(content), opts);
+      this.opts.sheet?.personWrote(this.spec.appSessionId);
+      return steered;
     } finally {
       this.touch();
     }
@@ -562,8 +614,20 @@ export class EngineSession {
   // W1: `holdEngineQueued` is the plain stop's: between the pause and the interrupt, every waiting `next` steer is held
   // in the app queue (MessageQueue.holdAll), so nothing runs after the stop; without it (Esc, Send now) the engine
   // starts a waiting steer as its own turn once the running one ends.
+  // The question sheet's C5, M4 (§V): the Stop is accepted here, once the process is ready and before anything is saved,
+  // paused, withdrawn or written: the sheet's hold takes what is owed now, in this synchronous stretch. The ringer
+  // considers again once the Stop's withdrawal is over, whether the interrupt was answered or failed.
   async interrupt(opts: { cancelEngineQueued: boolean; holdEngineQueued?: boolean }): Promise<{ stillQueued: string[]; cancelled: string[] }> {
     const client = this.readyClient();
+    this.opts.sheet?.stopAccepted(this.spec.appSessionId);
+    try {
+      return await this.interruptAccepted(client, opts);
+    } finally {
+      this.considerRing();
+    }
+  }
+
+  private async interruptAccepted(client: ControlClient, opts: { cancelEngineQueued: boolean; holdEngineQueued?: boolean }): Promise<{ stillQueued: string[]; cancelled: string[] }> {
     this.markUsed(); // C12
     // P5 O16 M2 (D12): under a session host the interrupt is owed from before its write until its answer (or a failed
     // write), so an adopter after a crash in between sends it first. The mark is on disk before anything moves, or the
@@ -952,6 +1016,8 @@ export class EngineSession {
 
   noteMcpStatus(answer: McpStatusResponse, asked: McpAsk): void {
     if (this.tracker.applyMcpStatus(answer, asked)) this.touch();
+    this.sheetToolShown = EngineSession.showsSheetTool(answer); // the question sheet's C5, M4: row 2's evidence
+    this.considerRing();
   }
 
   // E8 (D-13): a successful reload_plugins answer, published as the status and the catalogue an init frame would publish.
@@ -1080,6 +1146,7 @@ export class EngineSession {
     if (row.seq % (this.opts.checkpointRows ?? CHECKPOINT_ROWS) === 0) this.checkpoint(row.seq); // P5 O15 M2b (§L): before any row the warnings add
     this.durableCrons.note(this.normalizer.state.sessionId); // P5 O2 M2: every id the process carries joins the lineage
     for (const w of this.pendingWarnings.splice(0)) this.record('meta', { event: w.event, rowSeq: w.seq, detail: w.detail }); // journaled and normalised like any row; they yield no events
+    if (direction === 'in') this.noteRingDrop(frame); // the question sheet's C5, M4: before its events are reacted to
     if (events.length > 0) {
       this.lastEventSeq = row.seq;
       this.emit('events', events);
@@ -1090,6 +1157,19 @@ export class EngineSession {
       if (compat !== null) this.notice(ENGINE_COMPAT_NOTICE_KEY, compat);
     }
     return row;
+  }
+
+  // The question sheet's C5, M4 (§V): the tool's drop of the ring, the warning whose `prompt_submit_outcome` is
+  // `dropped_by_hook` with the tool's own reason, read while a ring is started and not ended. The tool gives that reason
+  // to a ring and nothing else, so no order of frames is matched and no result is waited for (W5, W12).
+  private noteRingDrop(frame: unknown): void {
+    const f = frame as Frame & { prompt_submit_outcome?: { kind?: unknown; reason?: unknown } };
+    if (this.ringer === null || f?.type !== 'system' || f.subtype !== 'informational') return;
+    if (f.prompt_submit_outcome?.kind !== 'dropped_by_hook' || f.prompt_submit_outcome.reason !== SHEET_RING_DROP) return;
+    const ring = this.ringer.startedRing;
+    if (ring === null) return;
+    this.ringer.dropped();
+    this.queue.ringSettled(ring);
   }
 
   // P5 O15 M2b (§L): the stream's checkpoint at a boundary row, in the turn that normalised it: the live normaliser's
@@ -1530,6 +1610,7 @@ export class EngineSession {
     this.journalClosed = true;
     this.hostMap?.close();
     this.tracker.dispose();
+    this.endRinger(); // the question sheet's C5, M4: the successor's ringer follows the ring from its journal
     this.transport?.detach?.({ ack: true });
     await this.journal.close().catch((error: unknown) => this.log(`journal not closed: ${messageOf(error)}`));
     this.log(`detached (${reason}): its session host and engine run on for the successor`);
@@ -1544,13 +1625,14 @@ export class EngineSession {
   private async adopt(adopted: AdoptedLaunch): Promise<void> {
     const transport = this.transport!;
     // fix wave 1: partial reader state is never trusted; a fold or a queue restore that fails is a failed adoption
-    let evidence: { written: ReadonlySet<string>; unended: MessageUuid[]; ended: ReadonlySet<string>; interrupted: boolean };
+    let evidence: { written: ReadonlySet<string>; unended: MessageUuid[]; ended: ReadonlySet<string>; interrupted: boolean; hostSteers: MessageUuid[] };
     try {
       evidence = this.fold();
     } catch (error) {
       this.abandonAdoption(`the journal could not be folded: ${messageOf(error)}`);
       return;
     }
+    for (const ring of evidence.hostSteers) this.ringer?.restore(ring); // the question sheet's C5, M4: the unstarted ring is this ringer's
     try {
       await this.queue.adopt(evidence);
       this.queueAdopted = true;
@@ -1577,11 +1659,12 @@ export class EngineSession {
   // side-question log, the observed facts and the engine session ids. The outstanding set becomes the barrier. Answers
   // the queue's evidence: the user frames written, the steers no row ended, and the submissions a main-lane turn end
   // names (fix wave 1). A gap an earlier adoption journaled leaves the work unknown until a later Stop (fix wave 1).
-  private fold(): { written: ReadonlySet<string>; unended: MessageUuid[]; ended: ReadonlySet<string>; interrupted: boolean } {
+  private fold(): { written: ReadonlySet<string>; unended: MessageUuid[]; ended: ReadonlySet<string>; interrupted: boolean; hostSteers: MessageUuid[] } {
     const outstanding = new OutstandingSet();
     const unsettled = new UnsettledFold();
     const written = new Set<string>();
     const ended = new Set<string>();
+    const rings = new SheetRingFold(); // the question sheet's C5, M4
     this.folding = true;
     this.tracker.restoring = true;
     try {
@@ -1589,6 +1672,7 @@ export class EngineSession {
       for (const row of launchRows(dirname(this.journal.path), this.plan.launchId)) {
         outstanding.observe(row);
         unsettled.push(row);
+        rings.push(row);
         this.observed?.row(row);
         this.noteMessage(row);
         const events = this.normalizer.push(row);
@@ -1622,7 +1706,7 @@ export class EngineSession {
     // ticket 790: a plain interrupt was written while the turn still open ran (the normaliser's stop asked, cleared at a
     // main-lane end), so the old manager's Stop reached that turn
     const interrupted = this.normalizer.state.currentTurn !== null && this.normalizer.state.sendNow.stopAsked;
-    return { written, unended: unsettled.unsettled(), ended, interrupted };
+    return { written, unended: unsettled.unsettled(), ended, interrupted, hostSteers: rings.unstarted(ended) };
   }
 
   // fix wave 1: an adoption that failed before its first write: logged with its cause, never served, and its session host
@@ -1742,6 +1826,7 @@ export class EngineSession {
     }
     if (this.frozen) return;
     await this.queue.onSequenceEnded().catch((error: unknown) => this.log(`queue release after adoption failed: ${messageOf(error)}`));
+    this.considerRing(); // the question sheet's C5, M4: the queue the adoption deferred has had its turn ends
   }
 
   // The last conversation message the journal holds (an engine `user` or `assistant` frame of the main lane, or a `user`
@@ -2161,16 +2246,23 @@ export class EngineSession {
       } else if (event.kind === 'turn.ended' && !event.isEchoReceipt) {
         this.tracker.turnEnded(); // P5 O2 M2: the work state's turn edge
         this.lastUsedAt = new Date().toISOString(); // C12: a turn's end is use, on the host's clock like every other (the status goes out with the frame's touch)
+        // The question sheet's C5, M4 (§V): an end aborted that no Stop of the host's accounts for (read before the queue
+        // is given the event) and no message preempted takes the hold, as a Stop does; then the ring's end, if it is the
+        // ring's turn; the ringer considers again once the queue has had the end
+        const aborted = event.terminalReason === 'aborted_streaming' || event.terminalReason === 'aborted_tools';
+        if (aborted && event.endedForMessage !== true && !this.queue.stopOwns()) this.opts.sheet?.stopAccepted(this.spec.appSessionId);
+        this.ringer?.turnEnded(event.userMessageUuids, event.numTurns, aborted);
         // the queue first: while a host sequence (clear and implement) still holds the session, it releases nothing
         // P5 O16 M3: an adopted process's turn ends before its re-initialize wait for it (nothing can be written yet)
         if (this.releaseDeferred) this.deferredTurnEnds.push(event);
-        else this.queue.onTurnEnded(event).catch((error: unknown) => this.log(`queue release failed: ${messageOf(error)}`));
+        else void this.queue.onTurnEnded(event).catch((error: unknown) => this.log(`queue release failed: ${messageOf(error)}`)).then(() => this.considerRing());
         if ((event.origin === 'human' || event.origin === null) && this.processState === 'ready') void this.verifyGateway();
         if (this.processState === 'ready') void this.sampleContext();
         this.clearAndImplement.turnEnded(!event.isError && event.result === 'success');
         this.maws.turnEnded(); // P3-A (M6): the turn's artifact edits become `turn` versions
       } else if (event.kind === 'command.lifecycle') {
         this.queue.onLifecycle(event);
+        this.ringer?.lifecycle(event.commandUuid, event.state); // the question sheet's C5, M4: the ring's start and its ends
         this.clearAndImplement.commandLifecycle(event.commandUuid, event.state);
       }
     }
@@ -2229,14 +2321,18 @@ export class EngineSession {
   // Ticket 619: the servers once the session is ready, before any system/init (which the engine sends with the first
   // turn): mcp_status asked once at ready. A server still pending then is said by the next init frame, reload or read
   // (a page's, the dialog's), which the status keeps too.
+  // The question sheet's C5, M4: also the ringer's ask for row 2's evidence, while none is in (one read at a time).
   private async readMcpServers(): Promise<void> {
     const client = this.client;
-    if (client === null) return;
+    if (client === null || this.processState !== 'ready' || this.mcpReading) return;
     const asked = this.mcpAsked();
+    this.mcpReading = true;
     try {
       this.noteMcpStatus(await mcpStatus(client, {}), asked);
     } catch (error) {
       if (!(error instanceof ControlError && error.code === 'replay_unrecorded')) this.log(`mcp_status for the session's servers failed: ${messageOf(error)}`);
+    } finally {
+      this.mcpReading = false;
     }
   }
 
@@ -2404,7 +2500,17 @@ export class EngineSession {
   private setProcess(state: ProcessState): void {
     if (this.processState === state || this.processState === 'exited') return;
     this.processState = state;
+    if (state === 'exited') this.endRinger(); // the question sheet's C5, M4: the ringer ends with the process
     this.touch();
+    if (state === 'ready') this.considerRing(); // the question sheet's C5, M4: the process became ready
+  }
+
+  // The question sheet's C5, M4: the process exited or was let go for a successor: nothing more is written, and the
+  // host's table tells this ringer nothing more
+  private endRinger(): void {
+    if (this.ringer === null) return;
+    this.ringer.end();
+    this.opts.sheet?.detach(this.spec.appSessionId, this.ringer);
   }
 
   // C7 start: the catalogue's publication (C7 execution document, Interfaces "Catalogue protocol"): after the tracker took

@@ -44,6 +44,7 @@ import type { ArtifactStore } from './documents/store'; // P3-A (M6)
 import type { DatasetRefreshRequests } from './connectors/dataset-requests'; // E3
 import { captureLocalKey, type ConnectorLocalKey } from './connectors/local-key'; // P3-HD
 import { StagedJournal, StagingStore, type Stage } from './prestart'; // ticket 851, M2
+import type { SheetOwed } from './sheet-ring'; // the question sheet's C5, M4
 
 export const REPLAY_PRELUDE = 'test/fixtures/engine/replay-handshake.jsonl'; // relative to the launcher's cwd
 
@@ -57,6 +58,9 @@ export interface LauncherDeps {
   cwd: string; // resolves a relative replay path and the prelude
   table: ProcessTable;
   store: SessionStateStore;
+  // The question sheet's C5, M4 (§V): the engine host's one table of what each session's sheet shows owed, made with the
+  // process table and handed to each launch's and adoption's session, whose ringer attaches to it before it may ring
+  sheet?: SheetOwed;
   binaryProbe: () => Promise<BinaryCheck>;
   tellMod?: () => string | null; // the direct tell: the built-in mod's folder for a live launch (default: beside this build, when there)
   checkRelay: (force: boolean) => Promise<RelayHealth>;
@@ -237,6 +241,7 @@ export function createLauncher(deps: LauncherDeps): Launcher {
           connectorLocalKey, // P3-HD
           // P5 O16 M2: the session host, named in the spawn row and the status; released if the session ends unspawned
           ...(hosted && { holder: { pid: hosted.pid, holderId: hosted.holderId, binary: hosted.binary }, unspawned: () => hosted.abandon() }),
+          sheet: deps.sheet, // the question sheet's C5, M4
         });
         deps.wire(session, plan, spec, undefined, staged?.stage);
         return session;
@@ -351,7 +356,8 @@ export function createAdopter(deps: LauncherDeps, adoptMs = ADOPT_MS): (entry: R
         unsettledPrompts: () => unsettledPrompts(dir, launchId),
         observedFacts: deps.observedFacts, artifacts: deps.artifacts, datasetRefresh: deps.datasetRefresh,
         holder: { pid: entry.pid, holderId: launchId, binary: entry.binary },
-        adopted: { fence, frontier: checkpoint.frontier, owedInterrupt, observerSeen: observerLaunch === launchId, infrastructure: restoredBindings(infrastructure, launchId) },
+        adopted: { fence, frontier: checkpoint.frontier, owedInterrupt, observerSeen: observerLaunch === launchId, infrastructure: restoredBindings(infrastructure, launchId), envKeys: spawned.envKeys /* the question sheet's C5, M4 (F31) */ },
+        sheet: deps.sheet, // the question sheet's C5, M4: the adopter's ringer reads the hold an earlier host or launch left
       });
       deps.wire(session, plan, spec, journal.lastSeq); // P5 O16 M3c: the launch's events before the adoption, from its journal
       return session;

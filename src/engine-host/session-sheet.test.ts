@@ -1,0 +1,326 @@
+// The question sheet's ring in a session (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, §V): the
+// ringer's evidence of a sheet launch (F31, M2's P8), the two places a Stop's hold is taken and the one where it ends,
+// a person's text through the session's steer (C2), F22's pin, and W7's three recordings replayed as the engine's rows for
+// a ring the session wrote (D1). A scripted transport stands in for the engine, answering control requests as it did.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import type { AppSessionId } from '@shared/graph/ids';
+import { LaunchSpecSchema, type LaunchSpec } from '@shared/engine/launch-spec';
+import { FULL_MAWS_TOOL_SET } from '@shared/maws/tool-set';
+import { SHEET_MARK, SHEET_RING, SHEET_SENTENCE } from '@shared/maws/sheet-ring';
+import type { StdinFrame, UserInputFrame } from '@shared/wire/frames';
+import { parseJournalRow, type JournalRow } from '@shared/wire/journal';
+import { ENGINE_BIN, ENGINE_VERSION } from '../../test/support/engine-pin';
+import { FIXTURE_DIR, loadEngineJournal } from '../../test/support/fixtures';
+import { MemoryJournal, scriptedTransport, type ScriptedTransport } from './conformance/scripted-transport';
+import { buildLaunch, RELAY_URL } from './launch';
+import { EngineSession, SESSION_START_HOOK_MS } from './session';
+import { SheetOwed, type RingerClock } from './sheet-ring';
+import { MemorySessionStateStore } from './store/memory-session-state-store';
+
+const ID = 'app-sheet' as AppSessionId;
+const ENGINE_SESSION = '55555555-5555-4555-8555-555555555555';
+const prelude = loadEngineJournal('replay-handshake');
+const responseOf = (seq: number) => (prelude.find((r) => r.seq === seq)!.frame as { response: { response: Record<string, unknown> } }).response.response;
+const SHOWN = { mcpServers: [{ name: 'sminos', status: 'connected', source: 'plugin', tools: [{ name: 'AskUserQuestion', annotations: {} }] }] }; // M2's P8
+const NOT_SHOWN = { mcpServers: [] };
+
+function sheetSpec(home: string | null = '/tmp/maws-c5-sheet-home'): LaunchSpec {
+  return LaunchSpecSchema.parse({
+    appSessionId: ID, cwd: '/tmp/maws-session', additionalDirectories: [], model: 'sonnet', effort: null, permissionMode: null, gateway: 'gateway', subagentModel: null,
+    resume: null, sessionId: ENGINE_SESSION, trust: null, mcpConfig: null, extraSettings: home === null ? null : { env: { SMINOS_HOME: home } }, maxBudgetUsd: null, inheritGrantsFrom: null, replay: null,
+    mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' },
+  });
+}
+
+// A clock the ringer's timers wait on until the test moves it
+class Clock implements RingerClock {
+  t = 1_000_000;
+  private timers: { at: number; run: () => void; live: boolean }[] = [];
+  now(): number {
+    return this.t;
+  }
+  after(ms: number, run: () => void): () => void {
+    const timer = { at: this.t + ms, run, live: true };
+    this.timers.push(timer);
+    return () => void (timer.live = false);
+  }
+  advance(ms: number): void {
+    const end = this.t + ms;
+    for (;;) {
+      const next = this.timers.filter((timer) => timer.live && timer.at <= end).sort((a, b) => a.at - b.at)[0];
+      if (!next) break;
+      this.t = next.at;
+      next.live = false;
+      next.run();
+    }
+    this.t = end;
+  }
+}
+
+// An answer per control request: its response, or an error; null leaves the request for the test to answer
+type Answers = Record<string, (request: Record<string, unknown>) => { response?: unknown; error?: string } | null>;
+function setup(opts: { spec?: LaunchSpec; mcp?: unknown; answers?: Answers } = {}) {
+  const launchSpec = opts.spec ?? sheetSpec();
+  const plan = buildLaunch(launchSpec, { PATH: '/usr/bin', HOME: '/Users/x' }, { relayUrl: RELAY_URL, bin: ENGINE_BIN, engineVersion: ENGINE_VERSION, spawnerPid: 4242 });
+  const answers: Answers = {
+    initialize: () => ({ response: responseOf(3) }),
+    get_status: () => ({ response: responseOf(5) }),
+    get_context_usage: () => ({ error: 'Context sampling is not available in this scripted scenario' }),
+    mcp_status: () => ({ response: opts.mcp ?? SHOWN }),
+    apply_flag_settings: () => ({}),
+    set_max_thinking_tokens: () => ({}),
+    cancel_async_message: () => ({ response: { cancelled: true } }),
+    interrupt: () => ({ response: { still_queued: [] } }),
+    ...opts.answers,
+  };
+  const onWrite = (frame: StdinFrame, t: ScriptedTransport) => {
+    if (frame.type !== 'control_request') return;
+    const answer = answers[frame.request.subtype]?.(frame.request);
+    if (!answer) return;
+    queueMicrotask(() => t.push({ type: 'control_response', response: answer.error === undefined ? { subtype: 'success', request_id: frame.request_id, ...(answer.response === undefined ? {} : { response: answer.response }) } : { subtype: 'error', request_id: frame.request_id, error: answer.error } }));
+  };
+  const transport = scriptedTransport({ onWrite });
+  const journal = new MemoryJournal();
+  const logs: string[] = [];
+  const store = new MemorySessionStateStore();
+  const sheet = new SheetOwed({ store, log: (line) => logs.push(line) });
+  const stops: AppSessionId[] = []; // every Stop the session accepted, in order
+  const accept = sheet.stopAccepted.bind(sheet);
+  sheet.stopAccepted = (id) => {
+    stops.push(id);
+    accept(id);
+  };
+  const clock = new Clock();
+  const session = new EngineSession({ spec: launchSpec, plan, spawn: () => transport, journal, store, log: (m) => logs.push(m), sessionStartHookMs: () => Promise.resolve(SESSION_START_HOOK_MS), sheet, ringerClock: clock });
+  return { session, transport, journal, logs, sheet, store, stops, clock, plan };
+}
+
+const flush = () => new Promise((r) => setImmediate(r));
+const usersOf = (t: ScriptedTransport) => t.writes.filter((frame): frame is UserInputFrame => frame.type === 'user');
+const ringsOf = (t: ScriptedTransport) => usersOf(t).filter((frame) => frame.message.content === SHEET_RING);
+const tell = (sheet: SheetOwed, main: string[], rest: string[] = []) => sheet.tell([{ appSessionId: ID, main, rest }]);
+const sid = { session_id: ENGINE_SESSION };
+const lifecycle = (uuid: string, state: string) => ({ type: 'command_lifecycle', command_uuid: uuid, state, uuid: `lc-${uuid}-${state}`, ...sid });
+const result = (uuids: string[], over: Record<string, unknown> = {}) => ({
+  type: 'result', subtype: 'success', is_error: false, duration_ms: 10, duration_api_ms: 0, num_turns: 1, result: 'ok', stop_reason: 'end_turn', total_cost_usd: 0,
+  usage: { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }, modelUsage: {}, permission_denials: [], terminal_reason: 'completed',
+  origin: { kind: 'human' }, user_message_uuids: uuids, uuid: `r-${uuids.join('-')}`, ...sid, ...over,
+});
+const aborted = { subtype: 'error_during_execution', is_error: true, terminal_reason: 'aborted_streaming', errors: [] };
+
+// A person's turn that runs: the message sent, the engine's `started` for it
+async function personTurn(t: ReturnType<typeof setup>, text = 'go on'): Promise<string> {
+  await t.session.send(text);
+  await flush();
+  const uuid = usersOf(t.transport).at(-1)!.uuid!;
+  t.transport.push(lifecycle(uuid, 'queued'));
+  t.transport.push(lifecycle(uuid, 'started'));
+  await flush();
+  return uuid;
+}
+
+describe('the ringer’s evidence of a sheet launch (F31, P8)', () => {
+  it('rings a ready, idle sheet launch whose mcp_status shows sminos’s tool: the sheet_ring row, then the constant frame', async () => {
+    const t = setup();
+    await tell(t.sheet, ['k-main-0001']);
+    await t.session.start();
+    await flush();
+    const rings = ringsOf(t.transport);
+    expect(rings).toHaveLength(1);
+    expect(rings[0]).toMatchObject({ type: 'user', message: { role: 'user', content: SHEET_RING }, priority: 'next', parent_tool_use_id: null });
+    const at = t.journal.rows.findIndex((row) => row.direction === 'out' && (row.frame as { uuid?: unknown }).uuid === rings[0]!.uuid);
+    expect(t.journal.rows[at - 1]!.frame).toEqual({ event: 'sheet_ring', messageUuid: rings[0]!.uuid });
+    expect(t.session.queue.state.steers).toBeUndefined(); // in no published state
+  });
+
+  it('A8: never rings a process whose mcp_status shows no tool of sminos’s, nor a launch without MAWS_QUESTION_SHEET', async () => {
+    const none = setup({ mcp: NOT_SHOWN });
+    await tell(none.sheet, ['k-main-0001']);
+    await none.session.start();
+    await flush();
+    none.clock.advance(60 * 60_000);
+    await flush();
+    expect(ringsOf(none.transport)).toEqual([]);
+
+    const homeless = setup({ spec: sheetSpec(null) }); // the spine names no home: the host sets no variable
+    expect(homeless.plan.env).not.toHaveProperty('MAWS_QUESTION_SHEET');
+    await tell(homeless.sheet, ['k-main-0001']);
+    await homeless.session.start();
+    await flush();
+    homeless.clock.advance(60 * 60_000);
+    await flush();
+    expect(ringsOf(homeless.transport)).toEqual([]);
+    expect(homeless.transport.requestsOf('mcp_status')).toHaveLength(1); // the ready read alone: the ringer asks nothing of it
+  });
+
+  it('asks mcp_status again on row 7’s schedule while no answer is in, and rings once one shows the tool', async () => {
+    let answer: unknown = null;
+    const t = setup({ answers: { mcp_status: () => ({ response: answer ?? { notAList: true } }) } }); // an answer that does not parse is no evidence
+    await tell(t.sheet, ['k-main-0001']);
+    await t.session.start();
+    await flush();
+    expect(ringsOf(t.transport)).toEqual([]);
+    answer = SHOWN;
+    t.clock.advance(2_000);
+    await flush();
+    await flush();
+    expect(t.transport.requestsOf('mcp_status').length).toBeGreaterThanOrEqual(2);
+    expect(ringsOf(t.transport)).toHaveLength(1);
+  });
+});
+
+describe('the Stop’s hold in a session', () => {
+  it('is taken where the Stop is accepted, in the call, before anything is saved or written; the withdrawal cancels the unstarted ring', async () => {
+    const t = setup();
+    await tell(t.sheet, ['k-main-0001'], ['k-rest-0001']);
+    await t.session.start();
+    await flush();
+    const [ring] = ringsOf(t.transport);
+    const stopping = t.session.interrupt({ cancelEngineQueued: false, holdEngineQueued: true });
+    expect([...t.sheet.of(ID).hold].sort()).toEqual(['k-main-0001', 'k-rest-0001']); // in the call's synchronous stretch
+    expect(t.transport.requestsOf('interrupt')).toEqual([]); // before the interrupt is written
+    await stopping;
+    t.transport.push(lifecycle(ring!.uuid!, 'cancelled')); // the engine's word for the withdrawn frame
+    await flush();
+    expect(t.transport.requestsOf('cancel_async_message').map((r) => r.request.message_uuid)).toEqual([ring!.uuid]);
+    expect(t.journal.rows.some((row) => row.direction === 'meta' && (row.frame as Record<string, unknown>).action === 'cancel' && (row.frame as Record<string, unknown>).messageUuid === ring!.uuid)).toBe(true);
+    t.clock.advance(60 * 60_000);
+    await flush();
+    expect(ringsOf(t.transport)).toHaveLength(1); // no ring while the table is unchanged
+    expect(await t.store.loadSheetHold(ID)).toEqual(['k-main-0001', 'k-rest-0001']);
+  });
+
+  it('takes nothing for a Stop refused because the process is not ready', async () => {
+    const t = setup();
+    await tell(t.sheet, ['k-main-0001']);
+    await expect(t.session.interrupt({ cancelEngineQueued: false, holdEngineQueued: true })).rejects.toThrow('not ready');
+    expect(t.sheet.of(ID).hold.size).toBe(0);
+  });
+
+  it('B1c: Stop on a running turn; the interrupt is answered; an answer is told; the turn then ends aborted: one hold, and the answer rings', async () => {
+    const t = setup();
+    await t.session.start();
+    await flush();
+    const turn = await personTurn(t);
+    await t.session.interrupt({ cancelEngineQueued: false, holdEngineQueued: true }); // answered; the turn still runs
+    expect(t.session.queue.stopOwns()).toBe(true);
+    await tell(t.sheet, ['k-new-00001']);
+    await flush();
+    expect(ringsOf(t.transport)).toEqual([]); // the Stop owns the session until its turn ends
+    t.clock.advance(1_000);
+    t.transport.push(result([turn], aborted));
+    await flush();
+    await flush();
+    expect(t.stops).toHaveLength(1);
+    expect(t.sheet.of(ID).hold.size).toBe(0); // nothing was owed at the Stop
+    expect(ringsOf(t.transport)).toHaveLength(1);
+  });
+
+  it('an aborted end that no Stop accounts for takes the hold, and a person’s message written ends it', async () => {
+    const t = setup();
+    await t.session.start();
+    await flush();
+    const turn = await personTurn(t);
+    await tell(t.sheet, ['k-main-0001']);
+    t.transport.push(result([turn], aborted));
+    await flush();
+    await flush();
+    expect([...t.sheet.of(ID).hold]).toEqual(['k-main-0001']);
+    expect(ringsOf(t.transport)).toEqual([]);
+    await t.session.send('and now?');
+    expect(t.sheet.of(ID).hold.size).toBe(0);
+  });
+
+  it('a turn that ends completed takes nothing', async () => {
+    const t = setup();
+    await t.session.start();
+    await flush();
+    const turn = await personTurn(t);
+    await tell(t.sheet, ['k-main-0001']);
+    t.transport.push(result([turn]));
+    await flush();
+    await flush();
+    expect(t.stops).toEqual([]);
+    expect(ringsOf(t.transport)).toHaveLength(1);
+  });
+});
+
+describe('a person’s steer (C2), and F22', () => {
+  it('C2: the session’s steer takes the mark out of a text that holds the ring’s text, and ends the hold once written', async () => {
+    const t = setup();
+    await t.session.start();
+    await flush();
+    await personTurn(t);
+    await tell(t.sheet, ['k-main-0001']);
+    t.sheet.stopAccepted(ID);
+    await t.session.steer(`${SHEET_SENTENCE}${SHEET_MARK}`, { priority: 'next' });
+    expect(usersOf(t.transport).at(-1)!.message.content).toBe(SHEET_SENTENCE);
+    expect(t.sheet.of(ID).hold.size).toBe(0);
+  });
+
+  it('F22: an answer owed and a ring unstarted put nothing in what a process exit would lose', async () => {
+    const t = setup();
+    await tell(t.sheet, ['k-main-0001'], ['k-rest-0001']);
+    await t.session.start();
+    await flush();
+    expect(ringsOf(t.transport)).toHaveLength(1);
+    const status = t.session.status();
+    expect(status.pendingRequests).toBe(0);
+    expect(status.keepAlive).not.toContain('pending_request');
+  });
+});
+
+// W7 (M2): a ring, a Stop as soon as the engine started it, the engine's frames for it in the order each recording holds.
+// Each recording's rows from the ring's `out` row to its `cancelled` are played as the engine's, the recorded ring's uuid
+// mapped to the one this session wrote; the recorded interrupt is this session's Stop, answered where the recording has it.
+const recording = (name: string): JournalRow[] =>
+  readFileSync(join(FIXTURE_DIR, 'qsheet', `${name}.jsonl`), 'utf8').split('\n').filter((line) => line.length > 0).map((line) => parseJournalRow(JSON.parse(line)));
+
+describe('D1: W7’s three recordings, a Stop right after the ring’s start', () => {
+  it.each(['qsheet-c5-m1-w7-zero', 'qsheet-c5-m1-w7', 'qsheet-c5-m1-w7-landed'])('%s: one hold, the ring ended stopped, no bare run, the queue as after any Stop', async (name) => {
+    const t = setup({ answers: { interrupt: () => null } }); // the recording answers the interrupt
+    await tell(t.sheet, ['k-main-0001']);
+    await t.session.start();
+    await flush();
+    const [ring] = ringsOf(t.transport);
+    expect(ring).toBeDefined();
+    const rows = recording(name);
+    const at = rows.findIndex((row) => row.direction === 'out' && (row.frame as { message?: { content?: unknown } }).message?.content === SHEET_RING);
+    const recorded = (rows[at]!.frame as { uuid: string }).uuid;
+    const engineSession = rows.map((row) => (row.frame as { session_id?: unknown }).session_id).find((id): id is string => typeof id === 'string')!;
+    let interruptId: string | null = null; // the recorded interrupt's request id
+    let stopping: Promise<unknown> | null = null;
+    for (const row of rows.slice(at + 1)) {
+      const frame = row.frame as Record<string, unknown>;
+      if (row.direction === 'out' && frame.type === 'control_request' && (frame.request as { subtype?: unknown }).subtype === 'interrupt') {
+        interruptId = frame.request_id as string;
+        stopping = t.session.interrupt({ cancelEngineQueued: false, holdEngineQueued: true });
+        await flush();
+        continue;
+      }
+      if (row.direction !== 'in') continue;
+      let text = JSON.stringify(frame).replaceAll(recorded, ring!.uuid!).replaceAll(engineSession, ENGINE_SESSION);
+      if (frame.type === 'control_response') {
+        if (interruptId === null || !text.includes(interruptId)) continue; // only the interrupt's answer is this session's
+        text = text.replaceAll(interruptId, t.transport.requestsOf('interrupt').at(-1)!.request_id);
+      }
+      t.transport.push(JSON.parse(text));
+      await flush();
+      if (frame.type === 'command_lifecycle' && frame.command_uuid === recorded && frame.state === 'cancelled') break;
+    }
+    await stopping;
+    await flush();
+    expect(t.stops).toHaveLength(1);
+    expect([...t.sheet.of(ID).hold]).toEqual(['k-main-0001']);
+    expect(t.logs.filter((line) => line.startsWith('sheet ring: ended'))).toEqual(['sheet ring: ended stopped']);
+    expect(t.transport.requestsOf('cancel_async_message')).toEqual([]); // the ring had started: nothing to withdraw
+    expect(t.session.queue.stopOwns()).toBe(false);
+    expect(t.session.queue.state).toMatchObject({ entries: [], paused: false });
+    t.clock.advance(60 * 60_000);
+    await flush();
+    expect(ringsOf(t.transport)).toHaveLength(1); // the hold has the answer
+    expect(t.logs.some((line) => line.includes('rung no more'))).toBe(false);
+  });
+});

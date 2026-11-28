@@ -3,8 +3,8 @@
 // `{ version: 1, queue, grants, launchSpec, keep?, engineSessionIds?, owedInterrupt?, observerSeenLaunch?, infrastructure? }` (P5 O2 M2:
 // `keep`, the owner's Keep running mark, and `engineSessionIds`, the ids the session has had; P5 O16 M2: `owedInterrupt`,
 // an interrupt written and not yet answered; O16 M5: `observerSeenLaunch`, the launch whose process an observer bridge was
-// seen on; O16 D69: `infrastructure`, the processes the descendant veto bound for a launch; each absent when never set; an
-// older build's reader strips them),
+// seen on; O16 D69: `infrastructure`, the processes the descendant veto bound for a launch; the question sheet's C5:
+// `sheetHold`, the Stop's hold; each absent when never set; an older build's reader strips them),
 // written to a temp file and renamed so a crash leaves the old file or the new one, never half of either. The session's
 // cron record (P5 O2 M2, P5 Decision Log 49) is its own file beside it, `<appSessionId>.cron.json`, written the same way.
 // Operations on one session run strictly in the order they were issued (one chain per session, loads included), so a
@@ -38,7 +38,7 @@ const StoredQueueStateSchema = QueueStateSchema.extend({
 // strict IPC/write schemas.
 // O16 (D69): a field this build cannot read is dropped (`catch`), never a reason to move the whole file aside
 const InfrastructureSchema = z.object({ launch: z.string(), processes: z.array(z.object({ pid: z.number().int(), start: z.string(), kind: z.string() }).strip()) }).strip();
-const StateFileSchema = z.object({ version: z.literal(1), queue: StoredQueueStateSchema, grants: GrantSnapshotSchema.strip(), launchSpec: StoredLaunchSpecSchema.nullable() /* C10 */, keep: z.boolean().optional() /* P5 O2 M2 */, engineSessionIds: z.array(z.string()).optional() /* P5 O2 M2 */, owedInterrupt: z.boolean().optional() /* P5 O16 M2 */, observerSeenLaunch: z.string().optional() /* O16 M5 */, infrastructure: InfrastructureSchema.optional().catch(undefined) /* O16 D69 */ });
+const StateFileSchema = z.object({ version: z.literal(1), queue: StoredQueueStateSchema, grants: GrantSnapshotSchema.strip(), launchSpec: StoredLaunchSpecSchema.nullable() /* C10 */, keep: z.boolean().optional() /* P5 O2 M2 */, engineSessionIds: z.array(z.string()).optional() /* P5 O2 M2 */, owedInterrupt: z.boolean().optional() /* P5 O16 M2 */, observerSeenLaunch: z.string().optional() /* O16 M5 */, infrastructure: InfrastructureSchema.optional().catch(undefined) /* O16 D69 */, sheetHold: z.array(z.string()).optional().catch(undefined) /* the question sheet's C5, M4: as infrastructure, a hold this build cannot read is dropped */ });
 type StateFile = z.infer<typeof StateFileSchema>;
 
 const empty = (): StateFile => ({ version: 1, queue: { entries: [], paused: false }, grants: { allow: [] }, launchSpec: null });
@@ -147,6 +147,20 @@ export class FileSessionStateStore implements SessionStateStore {
 
   saveOwedInterrupt(id: AppSessionId, owed: boolean): Promise<void> {
     return this.update(id, (file) => ({ ...file, owedInterrupt: owed }));
+  }
+
+  // The question sheet's C5, M4: the Stop's hold, in the state file beside the owed interrupt; an empty hold is the field
+  // removed, so a hold that ended leaves the file as a build before it wrote it
+  loadSheetHold(id: AppSessionId): Promise<string[]> {
+    return this.run(id, async () => [...((await this.read(id)).sheetHold ?? [])]);
+  }
+
+  saveSheetHold(id: AppSessionId, keys: string[]): Promise<void> {
+    return this.update(id, (file) => {
+      const next: StateFile = { ...file, sheetHold: [...keys] };
+      if (keys.length === 0) delete next.sheetHold;
+      return next;
+    });
   }
 
   // P5 O2 M2 (P5 Decision Log 46): the engine session ids the session has had, which its durable crons are matched against.
