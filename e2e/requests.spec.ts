@@ -1325,9 +1325,13 @@ async function landAndSettle(scene: Awaited<ReturnType<typeof sheetScene>>, key:
 
 // The person answers q1 in the side sheet, opened from the session's Needs you row (a row of sheet questions alone opens
 // the sheet at its oldest); the stand-in door appends the line and applies the fixture's outcome, so the answer is
-// pending for the main conversation. Answers the key the line took.
+// pending for the main conversation. The door is located first (its probe runs the stand-in through the login shell, at
+// most 10 s, and a probe that timed out leaves the sheet drawing "unavailable" in place of Send until a later read
+// locates it again). Answers the key the line took.
 async function answerInSheet(scene: Awaited<ReturnType<typeof sheetScene>>): Promise<string> {
   const { page, appId, pending } = scene;
+  const door = async () => value(await invoke(page, 'sheet.read', { session: SHEET_RING_SESSION })).door;
+  await expect.poll(door, { timeout: 60_000, message: 'the door located' }).toEqual({ known: true, available: true });
   const items = async () => value(await invoke(page, 'attention.list', undefined)).filter((item) => item.id.startsWith(`sheet:${SHEET_RING_SESSION}:`)).map((item) => String(item.request.requestId));
   await expect.poll(items, { timeout: 15_000 }).toEqual(['q1']);
   await sidebarOf(page).locator(`[data-needs-you="${await addressed(page, appId)}"]`).click();
@@ -1335,6 +1339,7 @@ async function answerInSheet(scene: Awaited<ReturnType<typeof sheetScene>>): Pro
   const card = sheet.locator('[data-sheet-question="q1"]');
   await expect(card, 'the sheet at its question').toBeFocused({ timeout: 10_000 });
   await card.getByRole('radio', { name: 'Yes', exact: true }).click();
+  await expect(card.getByRole('radio', { name: 'Yes', exact: true }), 'the pick taken').toBeChecked();
   await sheet.getByRole('button', { name: SHEET_WORDS.send(1), exact: true }).click();
   let key = '';
   await expect
@@ -1347,7 +1352,7 @@ async function answerInSheet(scene: Awaited<ReturnType<typeof sheetScene>>): Pro
 }
 
 test('the question sheet’s ring: an answer sent in the side sheet of an idle MAWS-run session is one sheet_ring row and one frame of the constant text (W1)', async () => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
   const scene = await sheetScene(SHEET_RING_SESSION, 'before');
   try {
     const { page, appId, root, launch, status, journal } = scene;
@@ -1368,7 +1373,7 @@ test('the question sheet’s ring: an answer sent in the side sheet of an idle M
 });
 
 test('the question sheet’s ring: an answer sent while the recording’s turn runs rings nothing until the turn’s end (W1)', async () => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
   const scene = await sheetScene(SHEET_RING_SESSION, 'before');
   try {
     const { page, appId, root, launch, status, journal, release } = scene;
