@@ -245,11 +245,14 @@ describe('a sheet question in Waiting for you', () => {
     expect(lines[0]!.textContent).not.toContain('from ');
     expect(lines[1]!.textContent).toContain('from reviewer');
     expect(lines[1]!.textContent).toContain('waiting ');
-    // "from <agent>" is whole or not at all: never cut, and always in the line's name and title
+    // "from <agent>" is whole or not at all: never cut, and always in the line's name and its tip (board ticket 815: a tip
+    // keyboard focus opens, where the line wrapped the asker out of sight; no system title)
     const from = lines[1]!.querySelector<HTMLElement>('[data-waiting-from]')!;
     expect([from.textContent, from.className.includes('truncate'), from.className.includes('whitespace-nowrap')]).toEqual(['from reviewer', false, true]);
-    expect(lines[1]!.title).toBe('Sentence of q7? from reviewer');
+    expect(lines[1]!.hasAttribute('title')).toBe(false);
     expect(within(card()!).getByRole('button', { name: /Sentence of q7\? from reviewer/ })).toBe(lines[1]);
+    act(() => lines[1]!.focus());
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Sentence of q7? from reviewer');
   });
 
   it('opens the session’s sheet at its question when chosen, and nothing in the transcript', async () => {
@@ -666,6 +669,6 @@ describe('the jump button', () => {
     fireEvent.wheel(scroller(), { deltaY: -100 });
     see(() => false);
     await waitFor(() => expect(jump()?.getAttribute('aria-label')).toBe('Jump to latest'));
-    expect(jump()!.dataset.state).toBeUndefined();
+    expect(jump()!.dataset.state).not.toBe('input'); // the plain arrow: its state its tip's (board ticket 815: a named glyph)
   });
 });
