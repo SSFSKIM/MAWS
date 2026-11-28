@@ -90,6 +90,38 @@ After rounds 5 and 6, master `556aacb78` (the composite spec only) was merged in
 
 Pull request #886 is open (Part of #869).
 
+## Landing C4b (M5)
+
+C4a landed as #886 (master `6762ba838`); M5 was built on it and run live on a Mac with a real terminal session (Haiku), the real `sminos` and a driven Chromium, from scratch homes and a private `mawsd` on a port of its own.
+
+| what | commits | review | evidence |
+|---|---|---|---|
+| the `attempts.ts` residue, the live rig, the default on | a77a2540d..35e09e2ca | task review: the rig's isolation and step 8's WebSocket proof fixed | all twelve steps live (run 2); the whole gate set on 925965f91 (run 46171998779) |
+| C3's second landing merged (365d58d24), the page passes `live`, the focus outline checked | 99dccc76b..5f7522807 | re-review: the rig's file boundary fixed | all twelve steps live on the merge (run 3); static, unit, probes, `e2e:sheet-page` (run 46175596572) |
+| the outline's chosen line its one current row; the rig writes only under a temporary directory | 417c6fa72..845dfa616 | re-review | **the run of record, run 4 on 916e1ca84: all twelve steps**; static, unit, probes, `e2e:sheet-page` (run 46177060955) |
+
+The live runs:
+- Run 1 stopped at step 12 on the rig's own marker; it was not a fault of the page.
+- No fault of the page was found live. The one product change the run led to came from its pictures: after a choice the outline lit two rows, now one.
+- The four runs together spent about US$0.03, on Haiku.
+- No step had to be retried for the build Mac's unreliable file events.
+
+Each acceptance clause has its step:
+- A.a: step 4.
+- A.b: steps 4 and 10.
+- A.c: step 5.
+- A.d: steps 3 to 7, 9 and 10.
+- A.e: step 8, after a 200 from the same daemon, with the foreign WebSocket's 403 handshake read from the browser.
+- A.f: steps 2 and 12.
+- A.g: step 12.
+- A.h: step 3.
+- A.i: step 9.
+
+Not run:
+- Safari and Firefox. They are a stated limit in the tracker, among the ten rows M5 adds; the row on a program holding the port cites board ticket 887.
+
+The page opens at a card only through its outline panel. No address fragment acts (T20).
+
 ## Confusions
 
 None of substance. One thing confused the executors briefly: the document's `CREDENTIAL_KEY` line is shown as a redaction placeholder in tool output, while the file itself holds the intended key.
