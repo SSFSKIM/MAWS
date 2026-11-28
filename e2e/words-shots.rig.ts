@@ -8196,7 +8196,7 @@ test('the word cut’s M5: the library’s Spaces, opened artifacts, the documen
 // (the resume chooser's preview); and an empty presentation published through the presentations seam (launch 4's way).
 // ======================================================================================================================
 const T815_LAUNCH = [
-  't815-cards-chord', 't815-boundary-ids', 't815-location-chip', 't815-peer-line', 't815-files-row', 't815-browser-tab', 't815-back-greyed', 't815-resume-worktree',
+  't815-cards-chord', 't815-location-chip', 't815-peer-line', 't815-files-row', 't815-browser-tab', 't815-back-greyed', 't815-resume-worktree',
   't815-present-greyed', 't815-cards-greyed', 't815-reveal-elsewhere', 't815-request-failure',
 ];
 const T815_DISK = [
@@ -8298,13 +8298,8 @@ test('board 815: tooltips the keyboard reaches', async () => {
       await focused(cardsGlyph());
     }, { check: tipOpen(page, cardsGlyph, 'Session cards', 'Session cards', formatChord(ACTIONS['panel.toggle'].chord!)) });
 
-    // A boundary's words, a new Tab stop: the identifier the compaction continues from is their tip (rows/Boundary.tsx)
-    const boundaryWords = () => pane(page).locator('.transcript-boundary[data-boundary-kind="compaction"] .transcript-boundary-words');
-    await shot(page, meta('t815-boundary-ids', 'A compaction’s line, its words holding the keyboard', 'The compacted session; Tab to the words of its compaction line', 'The line’s words focused (a Tab stop now), the message id the compaction continues from its tooltip', ['transcript/view/rows', 'ui']), async () => {
-      await opened('compact');
-      await seek(page, boundaryWords());
-      await focused(boundaryWords());
-    }, { check: tipOpen(page, boundaryWords, 'the compaction’s words') });
+    // No scene for a compaction line's identifiers: the owner's ruling of 2026-11-28 (board ticket 815) leaves its words
+    // plain, with no tip and no Tab stop, as on master's line at rest.
 
     // The message box's location chip: its folder and branch the tip (composer/frame/LocationChip.tsx, named
     // `Location <path>`, as m2-location-popover finds it)
@@ -8315,18 +8310,20 @@ test('board 815: tooltips the keyboard reaches', async () => {
     }, { check: tipOpen(page, locationChip, 'the location chip') });
 
     // Another session's message: its address, owners and summary merged into the line's one tip (rows/AgentMessage.tsx,
-    // the line's `data-address`)
+    // the line's `data-address`), where the tip has a fact beyond the address. This fixture's sender has none (no owners,
+    // no summary): by the owner's ruling of 2026-11-28 its line, focused, opens no tip
     const peer = () => pane(page).locator('.transcript-peer[data-peer][data-address]');
     const peerLine = () => peer().locator('button.transcript-line-words');
-    await shot(page, meta('t815-peer-line', 'A message from another session, its line holding the keyboard', 'The session that listed its peers, every turn and run opened; Tab to the other session’s message', 'The message’s line focused, the sender’s address (and owners and summary where the frame has them) its tooltip', ['transcript/view/rows', 'ui']), async () => {
+    await shot(page, meta('t815-peer-line', 'A message from another session, its line holding the keyboard', 'The session that listed its peers, every turn and run opened; Tab to the other session’s message', 'The message’s line focused and no tooltip: the sender’s bare address is none (the owner’s ruling of 2026-11-28); owners and a summary, where a frame has them, would be its tip with the address', ['transcript/view/rows', 'ui']), async () => {
       await opened('listing');
       await unfoldAll(page);
       await seek(page, peerLine());
       await focused(peerLine());
     }, {
       check: async () => {
-        const address = (await peer().first().getAttribute('data-address')) ?? '';
-        await tipOpen(page, peerLine, 'the message’s line', address)();
+        await expect(peerLine().first(), 'the message’s line holds the keyboard').toBeFocused({ timeout: 3_000 });
+        await expect(peer().first(), 'a bare address to tell').toHaveAttribute('data-address', /.+/);
+        await expect(page.getByRole('tooltip'), 'no tip for an address alone').toHaveCount(0, { timeout: 3_000 });
       },
     });
 

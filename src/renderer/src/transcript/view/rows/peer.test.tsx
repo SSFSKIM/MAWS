@@ -61,12 +61,18 @@ beforeEach(() => useSessions.setState({ engine: new Map(), records: new Map(), d
 afterEach(cleanup);
 
 describe('a message from another session', () => {
-  it('leads with ← and reads @sender, the address as the line’s tip, and the preview, its accessible name keeping Message from; Reply opens the composer, which sends through replyToPeer', async () => {
+  it('leads with ← and reads @sender and the preview, its accessible name keeping Message from, its bare address no tip; Reply opens the composer, which sends through replyToPeer', async () => {
     live();
     const { source } = replies();
     const actions: TranscriptActions = { ...spyActions(), peerReplies: source };
     const { container } = renderRow(inbound(), { storeKey: A, actions });
-    expect(accessibleDescription(screen.getByText('@repo-b').closest('button')!)).toBe(B); // ticket 815: the line's tip, which the keyboard reaches
+    // the owner's ruling on board ticket 815 (2026-11-28): a tip that would hold only the address is none, and nothing
+    // stands under the line for it; the line stays the one control, Reply after it
+    const line = screen.getByText('@repo-b').closest('button')!;
+    expect([accessibleDescription(line), line.getAttribute('aria-describedby')]).toEqual(['', null]);
+    act(() => line.focus());
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    expect(container.querySelector('[data-touch-fact]')).toBeNull();
     expect(container.querySelector<HTMLElement>('.transcript-peer')?.dataset.address).toBe(B); // what the agents probe reads
     expect(screen.getByText('hello from B')).toBeTruthy();
     // the word cut (T73, ruled): the direction is the arrow, the old words the line's accessible lead
@@ -358,10 +364,15 @@ describe('the owners of a message from another session', () => {
     const { container } = renderRow(labelled('ana@example.com, sam@example.com'), { storeKey: A });
     const under = () => [...container.querySelector('.transcript-peer')!.children].find((element) => element.hasAttribute('data-touch-fact'));
     expect([under()?.textContent, under()?.getAttribute('aria-hidden')]).toEqual([`${B}\nyou <sam@example.com>, Ana <ana@example.com>`, 'true']);
+    // with every owner a fact beyond the address, the tip leads with the address (the owner's ruling of 2026-11-28)
+    act(() => container.querySelector<HTMLElement>('.transcript-line-words')!.focus());
+    expect(screen.getByRole('tooltip').textContent).toBe(`${B}you <sam@example.com>, Ana <ana@example.com>`);
     cleanup();
+    // an owner the label already names whole: the address alone, so no tip and nothing under the line
     const { container: unknown } = renderRow(labelled('zed@example.com'), { storeKey: A });
     expect(unknown.querySelector('[data-owners]')?.textContent).toBe('zed@example.com');
-    expect([...unknown.querySelector('.transcript-peer')!.children].find((element) => element.hasAttribute('data-touch-fact'))?.textContent).toBe(B);
+    expect(unknown.querySelector('[data-touch-fact]')).toBeNull();
+    expect(unknown.querySelector('.transcript-line-words')!.getAttribute('aria-describedby')).toBeNull();
   });
 });
 

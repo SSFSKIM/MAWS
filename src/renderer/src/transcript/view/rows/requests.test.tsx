@@ -264,7 +264,7 @@ describe('request slot', () => {
 
 describe('boundary row', () => {
   // The word cut (T50): the branch line reads its fact; its second sentence waits on the line, which takes the keyboard
-  it('a conversation fork draws its fact, its sentence on pointing or focus, identifiers only in technical detail', async () => {
+  it('a conversation fork draws its fact, its sentence on pointing or focus, and its identifiers nowhere', async () => {
     const b = builder();
     b.turn('u1');
     b.text('m1', 0, 'Previous path');
@@ -278,10 +278,10 @@ describe('boundary row', () => {
     expect(accessibleText(element)).toBe('Continued from an earlier point');
     const owner = screen.getByText('Continued from an earlier point');
     expect(owner.tabIndex).toBe(0);
-    // ticket 815: the identifiers wait on the same words, after the sentence, and no system tooltip is left on the line
-    expect(document.getElementById(owner.getAttribute('aria-describedby')!)?.textContent).toBe(`${sentence} · transcript_branch · m1-u0`);
+    // the owner's ruling on board ticket 815 (2026-11-28): the identifiers are told nowhere, the tip is the sentence alone
+    expect(document.getElementById(owner.getAttribute('aria-describedby')!)?.textContent).toBe(sentence);
     act(() => owner.focus());
-    expect(screen.getByRole('tooltip').textContent).toBe(`${sentence}transcript_branch · m1-u0`);
+    expect(screen.getByRole('tooltip').textContent).toBe(sentence);
     expect(element.querySelector('[title]')).toBeNull();
     expect(element.getAttribute('title')).toBeNull();
     expect(accessibleText(element)).not.toMatch(/transcript_branch|m1-u0|Another process|Response retracted/);
@@ -312,6 +312,13 @@ describe('boundary row', () => {
     const view = renderRow(boundaries[0], { storeKey: store.key });
     expect(accessibleText(view.container.querySelector('[data-boundary-kind="retraction"]')!)).toBe('Response retracted · refusal · switched to claude-sonnet-5');
     expect(view.container.querySelector('button')).toBeNull();
+    // the owner's ruling on board ticket 815 (2026-11-28): a line with only identifiers to tell is plain words, with no
+    // tooltip, no Tab stop and no system title
+    view.unmount();
+    const compaction = renderRow(boundaries[1], { storeKey: store.key }).container.querySelector<HTMLElement>('[data-boundary-kind="compaction"]')!;
+    expect(boundaries[1]!.detail, 'the row has identifiers to tell').toBeTruthy();
+    expect([compaction.querySelector('[tabindex]'), compaction.querySelector('[title]'), compaction.getAttribute('title'), compaction.querySelector('[aria-describedby]')]).toEqual([null, null, null, null]);
+    expect(accessibleText(compaction)).not.toContain(boundaries[1]!.detail!);
   });
 
   it('a retraction naming a message removes its text row and leaves the boundary in its place in event order', async () => {

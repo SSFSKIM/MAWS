@@ -5,7 +5,8 @@
 // and hides it again: a narrower column cuts any line, and no word of a message may be out of reach (the architect's
 // ruling of 2026-11-13). A peer's name is followed by the owners its sminos frame names, by the sidebar's rule (P5 O15
 // M2b, §J: a display of the frame, not a verification). Ticket 815: the peer's address, every owner with its email and
-// the send's own summary are the line's tip, which the keyboard reaches (the words sit inside the line's one control).
+// the send's own summary are the line's tip, which the keyboard reaches (the words sit inside the line's one control),
+// where the tip has a fact beyond the address (the owner's ruling of 2026-11-28: an address alone is no tip).
 // Where nothing points (the touch rule) the address stands under the line, with every owner and its email where that
 // list says more than the drawn label, and a summary that is not the message itself stands over the opened message. A message
 // from another session that can be answered offers Reply at the line's end, on hover or focus (always where nothing
@@ -38,10 +39,15 @@ export function AgentMessageRow({ row }: { row: AgentMessageData }) {
   const arrow = messageArrow(row);
   const owners = useSenderOwners(peer?.sender?.owners ?? null); // P5 O15 M2b
   const address = peer === null ? null : partyOf(peer).address;
-  const facts = peer === null ? [] : [address, owners?.every, peer.summary].filter((part): part is string => typeof part === 'string' && part !== '');
-  const fact = facts.length === 0 ? null : { content: facts.map((part, index) => <span key={index} className="block">{part}</span>), description: facts.join(' · ') };
-  const atRest = [address, owners !== null && owners.every !== owners.label ? owners.every : null].filter((part) => part !== null).join('\n'); // the touch rule
   const summary = peer !== null && peer.summary !== null && peer.summary.trim() !== wholeOf(row).trim() ? peer.summary : null;
+  const everyOwner = owners !== null && owners.every !== owners.label ? owners.every : null; // more than the drawn label
+  // The owner's ruling on board ticket 815 (2026-11-28): a bare address tells the person nothing, so a line whose tip would
+  // hold only its address has no tip, and nothing stands under it where nothing points; with a fact beyond it (every
+  // owner where the label says less, a summary that is not the message) the address leads them, as built.
+  const told = peer !== null && (everyOwner !== null || summary !== null);
+  const facts = !told ? [] : [address, owners?.every, peer.summary].filter((part): part is string => typeof part === 'string' && part !== '');
+  const fact = facts.length === 0 ? null : { content: facts.map((part, index) => <span key={index} className="block">{part}</span>), description: facts.join(' · ') };
+  const atRest = !told ? '' : [address, everyOwner].filter((part) => part !== null).join('\n'); // the touch rule
   return (
     <div
       className="transcript-peer"
