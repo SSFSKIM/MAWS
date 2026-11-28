@@ -61,6 +61,7 @@ import { laneAAttention } from './lane-a/attention';
 import { sminosHome } from './lane-a/discovery';
 import { createLaneADriver, registerLaneA, type LaneAView } from './lane-a/driver';
 import { createSheetService, registerSheet, type SheetService } from './sheet/service'; // the question sheet's C3 M2
+import { feedSheetItems } from './sheet/attention'; // the question sheet's C3 M4
 import { startLibrary } from './library';
 import { registerLibraryReads } from './library/files';
 import { registerMachineOps } from './machine-ops';
@@ -182,8 +183,9 @@ export interface SpineRoot {
   busy(): boolean;
   stop(): void;
   // P5 O3-D M6 (fix round 1; mawsd's discovery wake): whether the index holds the engine host's latest scan, its
-  // discoveries applied (IndexSessionSource.discoveryApplied), and each time it comes to. Optional for a stand-in root.
-  discovery?: { applied(): boolean; onApplied(listener: () => void): () => void };
+  // discoveries applied (IndexSessionSource.discoveryApplied), and each time it comes to; and, later in the same pass, the
+  // registry's holders folded (C4 M3, T29), which only that wake awaits. Optional for a stand-in root.
+  discovery?: { generation(): number; applied(): boolean; onApplied(listener: () => void): () => void; onHoldersFolded(listener: (ok: boolean) => void): () => void };
   // P5 O8 M7b (docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, Interfaces §O): the project channel's journal, to
   // which the endpoint's seam hands lane A's host messages (`EndpointServices.channel`); absent in a run refused the spine.
   channel?: ChannelRecorder;
@@ -333,7 +335,17 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       emit: (name, payload) => void bus.emit(name, payload),
     });
     registerSheet(service, bus.register);
-    parts.push(['sheet', () => service.stop()]);
+    // M4 (§H): each open question of a record the index's session holds is an item of that session's list, none while
+    // the session is archived; nothing else of the session moves (its digest counts the lane A list's stopping requests
+    // alone)
+    const offSheetItems = feedSheetItems(service, (appSessionId, items, silent) => attention.setSheetItems(appSessionId, items, silent), {
+      archived: (appSessionId) => index.unavailable === null && index.sessions.get(appSessionId)?.archived === true,
+      onChange: (listener) => (index.unavailable === null ? index.sessions.onChange((record) => listener(record.appId)) : () => {}),
+    });
+    parts.push(['sheet', () => {
+      offSheetItems();
+      service.stop();
+    }]);
     sheet = service;
   }
 
@@ -698,7 +710,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     settled: () => root.settled(),
     busy: () => root.busy(),
     stop: () => stopParts('spine', parts),
-    discovery: { applied: () => indexSource.discoveryApplied(), onApplied: (listener) => indexSource.onDiscoveryApplied(listener) },
+    discovery: { generation: () => indexSource.discoveryGeneration(), applied: () => indexSource.discoveryApplied(), onApplied: (listener) => indexSource.onDiscoveryApplied(listener), onHoldersFolded: (listener) => indexSource.onHoldersFolded(listener) },
     ...(channel === undefined ? {} : { channel }), // P5 O8 M7b
     projects: () => index.projectsSource(), // the project registry: asked by mawsd alone
     ...(sheet === undefined ? {} : { sheet }), // the question sheet's C3 M2
