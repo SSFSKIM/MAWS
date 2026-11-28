@@ -902,6 +902,9 @@ test('an open call folds at a click on its blank space, a drag folds nothing, an
   await page.mouse.up();
   await expect(callLine).toHaveAttribute('aria-expanded', 'true');
   expect(await page.evaluate(() => document.getSelection()?.isCollapsed), 'the drag selected text').toBe(false);
+  // a click while that selection stands is one that ends a selection, which folds nothing by design; the reader's next
+  // plain click comes with nothing selected
+  await page.evaluate(() => document.getSelection()?.removeAllRanges());
   // a click beside the short output's first line, inside its box: blank space of the call, not of the run
   await page.mouse.click(box.x + box.width - 12, text.y);
   await expect(callLine).toHaveAttribute('aria-expanded', 'false');
