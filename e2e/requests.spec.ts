@@ -16,14 +16,19 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, test as base, type Locator, type Page } from '@playwright/test';
+import type { LaunchSpec } from '@shared/engine/launch-spec';
 import type { SessionEvent } from '@shared/graph/events';
 import type { CardsHarnessApi, HarnessPane } from '../src/renderer/src/harness/composer/api';
 import { addressed } from './support/address';
-import { invoke, launchReady, queueInterruptJournal, value } from './support/c7-replay';
+import { invoke, launchReady, queueInterruptJournal, SHEET_DROP_SESSION, SHEET_RING_SESSION, sheetDropJournal, sheetRingJournal, value } from './support/c7-replay';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { ALLOW_LASTING_KEY, ALLOW_ONCE_KEY, answerByKey, armEarlyPress, DENY_KEY, earlyPress, END_ROW, pastGrace, rowOf, watchPrompts } from './support/request-keys';
 import { sidebarOf, sidebarRow } from './support/sidebar';
 import { sessionCards } from './support/shell';
+import { delivered, FAKE_SMINOS, rewriteState, seedRecord, stageOutcome } from '../test/support/sheet-records'; // the question sheet's C5, M4
+import { SHEET_WORDS } from '../src/renderer/src/sheet/copy'; // the question sheet's C5, M4
+import { SHEET_RING } from '../src/shared/maws/sheet-ring'; // the question sheet's C5, M4
+import { FULL_MAWS_TOOL_SET } from '../src/shared/maws/tool-set'; // the question sheet's C5, M4
 
 // A packaged app is built without the harness (`pnpm build:app`), whatever `out/` holds now.
 const HARNESS_BUILT = !process.env.MAWS_E2E_EXECUTABLE && existsSync(join(REPO_ROOT, 'out/renderer/harness.html'));
@@ -1236,6 +1241,199 @@ test('the column’s card lists what waits, oldest first; a line opens its reque
     await expect.poll(async () => (await resolved(page, id, 'question.answered')).length).toBe(1);
     await expect(card, 'with nothing waiting the card is absent').toHaveCount(0);
     expect(shell.consoleErrors()).toEqual([]);
+  } finally {
+    await scene.dispose();
+  }
+});
+
+// ---- The question sheet's C5, M4: the ring (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md) ----------
+
+// A MAWS-run session with a sheet, in the shell over C3's replay of the wire sitting's recordings (derived in
+// e2e/support/c7-replay.ts, where the evidence of sminos's tool and the holds are said): the session's record is a
+// scratch transcript under the launch's CLAUDE_CONFIG_DIR, under the recording's engine session id, which the sheet's
+// record is seeded under too (a fixture of the pinned set, `two-surfaces`: one open question, `q1`, for the main
+// conversation), with the stand-in door (test/support/fake-sminos-cli.mjs) named in the launch's environment. The replay
+// launches under the record's app id and that engine id as a sheet launch: the engine's question tool and the sminos
+// home in the settings' env, so the host's launch names MAWS_QUESTION_SHEET (§R). The ring is the host's own steer: a
+// `sheet_ring` meta row naming its uuid, then its `out` row of SHEET_RING (§V). What the tool does to the record (an
+// answer applied, then delivered) is the stand-in's staged outcome and the test's rewrite of the record.
+const SHEET_FIXTURE = 'two-surfaces';
+const SHEET_KEY = 'page-0401a001'; // the fixture's answer to q1, whose place the person's line takes
+type JournalRowOf = { direction: string; frame: Record<string, unknown> };
+
+async function sheetScene(engineSessionId: string, side: 'before' | 'after') {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-c7-sheet-')));
+  const repo = join(root, 'repo');
+  const config = join(root, 'claude-config');
+  mkdirSync(repo);
+  const project = join(config, 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'));
+  mkdirSync(project, { recursive: true });
+  const row = { parentUuid: null, isSidechain: false, type: 'user', message: { role: 'user', content: 'a session with a sheet' }, uuid: randomUUID(), timestamp: '2026-11-28T10:00:00.000Z', cwd: repo, sessionId: engineSessionId, version: '2.1.283' };
+  writeFileSync(join(project, `${engineSessionId}.jsonl`), `${JSON.stringify(row)}\n`);
+  const shell = await launchMaws({ env: { MAWS_HARNESS: '0', MAWS_ENGINE_REPLAY: '1', CLAUDE_CONFIG_DIR: config, MAWS_SMINOS_CLI: FAKE_SMINOS } });
+  const home = shell.sminosHome;
+  seedRecord(home, SHEET_FIXTURE, side, engineSessionId);
+  if (side === 'before') stageOutcome(home, SHEET_FIXTURE, [SHEET_KEY], engineSessionId);
+  const { page } = shell;
+  let appId = '';
+  await expect
+    .poll(async () => {
+      appId = value(await invoke(page, 'session.list', {})).sessions.find((s) => s.engineSessionId === engineSessionId)?.appId ?? '';
+      return appId;
+    })
+    .not.toBe('');
+  const launch = (fixture: string) =>
+    launchReady(page, appId, fixture, { cwd: repo, sessionId: engineSessionId as LaunchSpec['sessionId'], mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' }, extraSettings: { env: { SMINOS_HOME: home } } });
+  const status = async () => value(await invoke(page, 'session.status', { appSessionId: appId }));
+  const journal = async (): Promise<JournalRowOf[]> =>
+    readFileSync((await status()).journalPath, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as JournalRowOf);
+  const pending = async () => value(await invoke(page, 'sheet.read', { session: engineSessionId })).model?.pending.map((outcome) => outcome.key) ?? null;
+  const release = async () => value(await invoke(page, 'session.getSandboxDialog', { appSessionId: appId })); // a hold's read
+  const dispose = async () => {
+    await shell.cleanup();
+    rmSync(root, { recursive: true, force: true });
+  };
+  return { shell, page, home, appId, root, launch, status, journal, pending, release, dispose };
+}
+
+const ringRows = (rows: JournalRowOf[]) => rows.filter((r) => r.direction === 'meta' && r.frame.event === 'sheet_ring');
+// every frame written to the engine that carries the ring's sentence, whatever followed it
+const ringOuts = (rows: JournalRowOf[]) =>
+  rows.filter((r) => r.direction === 'out' && r.frame.type === 'user' && JSON.stringify((r.frame.message as { content: unknown }).content).includes('The human answered questions on your sheet.'));
+const mismatches = (rows: JournalRowOf[]) => rows.filter((r) => r.direction === 'meta' && r.frame.event === 'replay_mismatch');
+
+// The ring's turn (held after its start): the answer lands, as the tool lands it when the prompt hook fills the ring;
+// the record shows it delivered and the main conversation owes nothing, so the ringer's next table is empty before the
+// turn ends; then the turn runs to its end, past the ringer's first wait (RING_STILL_MS[0], 2 s), and one ring stands.
+async function landAndSettle(scene: Awaited<ReturnType<typeof sheetScene>>, key: string): Promise<void> {
+  const { page, home, release, journal, status, pending } = scene;
+  rewriteState(home, SHEET_RING_SESSION, delivered(key, '2026-11-28T10:05:00.000Z'));
+  await expect.poll(pending, { timeout: 15_000, message: 'the record read: delivered' }).toEqual([]);
+  await release();
+  await expect.poll(async () => (await journal()).filter((r) => r.direction === 'in' && r.frame.type === 'result').length, { timeout: 15_000, message: 'the ring’s turn ended' }).toBe(2);
+  await expect.poll(async () => (await status()).turn).toBeNull();
+  await page.waitForTimeout(3_000); // past the wait after a first ring, so a second would have been written
+  const rows = await journal();
+  expect(mismatches(rows), 'the replay followed every write').toEqual([]);
+  const rings = ringRows(rows);
+  expect(rings, 'one ring').toHaveLength(1);
+  const outs = ringOuts(rows);
+  expect(outs.map((r) => (r.frame.message as { content: unknown }).content), 'one frame of the constant text').toEqual([SHEET_RING]);
+  expect(outs[0]!.frame.uuid, 'the ring the row names').toBe(rings[0]!.frame.messageUuid);
+  expect(rows.indexOf(outs[0]!), 'the row before its frame').toBeGreaterThan(rows.indexOf(rings[0]!));
+}
+
+// The person answers q1 in the side sheet, opened from the session's Needs you row (a row of sheet questions alone opens
+// the sheet at its oldest); the stand-in door appends the line and applies the fixture's outcome, so the answer is
+// pending for the main conversation. Answers the key the line took.
+async function answerInSheet(scene: Awaited<ReturnType<typeof sheetScene>>): Promise<string> {
+  const { page, appId, pending } = scene;
+  const items = async () => value(await invoke(page, 'attention.list', undefined)).filter((item) => item.id.startsWith(`sheet:${SHEET_RING_SESSION}:`)).map((item) => String(item.request.requestId));
+  await expect.poll(items, { timeout: 15_000 }).toEqual(['q1']);
+  await sidebarOf(page).locator(`[data-needs-you="${await addressed(page, appId)}"]`).click();
+  const sheet = page.locator('[data-sheet-tool]');
+  const card = sheet.locator('[data-sheet-question="q1"]');
+  await expect(card, 'the sheet at its question').toBeFocused({ timeout: 10_000 });
+  await card.getByRole('radio', { name: 'Yes', exact: true }).click();
+  await sheet.getByRole('button', { name: SHEET_WORDS.send(1), exact: true }).click();
+  let key = '';
+  await expect
+    .poll(async () => {
+      key = (await pending())?.[0] ?? '';
+      return key;
+    }, { timeout: 15_000, message: 'the answer pending for the main conversation' })
+    .not.toBe('');
+  return key;
+}
+
+test('the question sheet’s ring: an answer sent in the side sheet of an idle MAWS-run session is one sheet_ring row and one frame of the constant text (W1)', async () => {
+  test.setTimeout(120_000);
+  const scene = await sheetScene(SHEET_RING_SESSION, 'before');
+  try {
+    const { page, appId, root, launch, status, journal } = scene;
+    const fixture = sheetRingJournal(root, 'c7-sheet-idle', { holdTurn: false });
+    await launch(fixture);
+    await sendFirstPrompt(page, appId, fixture);
+    await expect.poll(async () => (await journal()).some((r) => r.direction === 'in' && r.frame.type === 'command_lifecycle' && r.frame.state === 'completed'), { timeout: 15_000, message: 'the first turn completed' }).toBe(true);
+    await expect.poll(async () => (await status()).turn).toBeNull();
+    expect(ringRows(await journal()), 'nothing owed yet: no ring').toEqual([]);
+
+    const key = await answerInSheet(scene);
+    await expect.poll(async () => ringRows(await journal()).length, { timeout: 15_000, message: 'the ring' }).toBe(1);
+    await landAndSettle(scene, key);
+    expect(scene.shell.consoleErrors()).toEqual([]);
+  } finally {
+    await scene.dispose();
+  }
+});
+
+test('the question sheet’s ring: an answer sent while the recording’s turn runs rings nothing until the turn’s end (W1)', async () => {
+  test.setTimeout(120_000);
+  const scene = await sheetScene(SHEET_RING_SESSION, 'before');
+  try {
+    const { page, appId, root, launch, status, journal, release } = scene;
+    const fixture = sheetRingJournal(root, 'c7-sheet-running', { holdTurn: true });
+    await launch(fixture);
+    await sendFirstPrompt(page, appId, fixture);
+    await expect.poll(async () => (await status()).turn, { message: 'the turn runs, held' }).not.toBeNull();
+
+    const key = await answerInSheet(scene);
+    await page.waitForTimeout(3_000); // past the ringer's first recheck (RECHECK_MS.first, 2 s) while the turn runs
+    expect(ringRows(await journal()), 'no ring while the turn runs').toEqual([]);
+    expect((await status()).turn, 'still running').not.toBeNull();
+
+    await release();
+    await expect.poll(async () => ringRows(await journal()).length, { timeout: 15_000, message: 'the ring, at the turn’s end' }).toBe(1);
+    const rows = await journal();
+    const firstEnd = rows.findIndex((r) => r.direction === 'in' && r.frame.type === 'result');
+    expect(firstEnd, 'the turn ended').toBeGreaterThan(-1);
+    expect(rows.indexOf(ringRows(rows)[0]!), 'written after the turn’s result').toBeGreaterThan(firstEnd);
+    await landAndSettle(scene, key);
+    expect(scene.shell.consoleErrors()).toEqual([]);
+  } finally {
+    await scene.dispose();
+  }
+});
+
+// Regression rows A10 and D3 (W12): a ring the tool drops with a person's message waiting behind it. The record owes the
+// main conversation an answer from the start (the fixture's `after`), so the session rings once ready; the replay holds
+// with the ring unstarted, the person's message is sent and waits in MAWS's queue; the answer leaves the record (by a
+// tool result, as in the regression table's stale case), so the hook drops the ring. The message is written once, after
+// the ring's `completed` (D3: not at the warning, not at the zero-turn result), with nothing more done by anyone.
+test('the question sheet’s ring: a person’s message sent while a ring is unstarted goes out once after the tool drops it, with no further gesture (W12; A10, D3)', async () => {
+  test.setTimeout(120_000);
+  const scene = await sheetScene(SHEET_DROP_SESSION, 'after');
+  try {
+    const { page, appId, home, root, launch, status, journal, pending, release } = scene;
+    const { path: fixture, message } = sheetDropJournal(root, 'c7-sheet-drop');
+    await launch(fixture);
+    await expect.poll(async () => ringRows(await journal()).length, { timeout: 15_000, message: 'the ring, the session idle' }).toBe(1);
+    const ring = String(ringRows(await journal())[0]!.frame.messageUuid);
+    const lifecycleOf = (rows: JournalRowOf[], state: string) => rows.findIndex((r) => r.direction === 'in' && r.frame.type === 'command_lifecycle' && r.frame.command_uuid === ring && r.frame.state === state);
+    expect(lifecycleOf(await journal(), 'started'), 'the ring is unstarted').toBe(-1);
+
+    const sent = value(await invoke(page, 'session.send', { appSessionId: appId, content: message }));
+    expect(sent.disposition, 'the message waits behind the ring').toBe('queued');
+    rewriteState(home, SHEET_DROP_SESSION, delivered(SHEET_KEY, '2026-11-28T10:05:00.000Z'));
+    await expect.poll(pending, { timeout: 15_000, message: 'the answer left the record' }).toEqual([]);
+    await release();
+
+    const isMessage = (r: JournalRowOf) => r.direction === 'out' && r.frame.type === 'user' && (r.frame.message as { content: unknown }).content === message;
+    await expect.poll(async () => (await journal()).filter(isMessage).length, { timeout: 15_000, message: 'the message went out' }).toBe(1);
+    await expect.poll(async () => (await status()).turn, { timeout: 15_000, message: 'its turn ended' }).toBeNull();
+    await page.waitForTimeout(3_000); // past the wait after the dropped ring, so a second ring would have been written
+    const rows = await journal();
+    expect(mismatches(rows), 'the replay followed every write').toEqual([]);
+    expect(rows.filter(isMessage), 'once').toHaveLength(1);
+    const written = rows.findIndex(isMessage);
+    const drop = rows.findIndex((r) => r.direction === 'in' && (r.frame.prompt_submit_outcome as { kind?: string } | undefined)?.kind === 'dropped_by_hook');
+    expect(drop, 'the tool dropped the ring').toBeGreaterThan(-1);
+    expect(lifecycleOf(rows, 'completed'), 'the ring completed').toBeGreaterThan(drop);
+    expect(written, 'written after the ring’s completed (D3)').toBeGreaterThan(lifecycleOf(rows, 'completed'));
+    expect(ringRows(rows), 'no second ring').toHaveLength(1);
+    expect(ringOuts(rows).map((r) => (r.frame.message as { content: unknown }).content)).toEqual([SHEET_RING]);
+    expect(value(await invoke(page, 'session.queue.list', { appSessionId: appId })).entries, 'nothing waits').toEqual([]);
+    expect(scene.shell.consoleErrors()).toEqual([]);
   } finally {
     await scene.dispose();
   }

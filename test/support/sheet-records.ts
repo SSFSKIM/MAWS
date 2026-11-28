@@ -35,12 +35,17 @@ export function seedRecord(home: string, name: string, side: 'before' | 'after' 
   return session;
 }
 
-/** A fixture's `after` staged for the stand-in door: its `state.json`, and its own keys in inbox order (`keys.json`). */
-export function stageOutcome(home: string, name: string, keys: readonly string[]): void {
-  const session = fixtureSession(name);
-  const next = join(home, 'sheet', `${session}.next`);
+/**
+ * A fixture's `after` staged for the stand-in door: its `state.json`, and its own keys in inbox order (`keys.json`).
+ * `as` stages it for a record `seedRecord` seeded as another session's (its `state.json`'s `session` that one's).
+ */
+export function stageOutcome(home: string, name: string, keys: readonly string[], as?: string): void {
+  const fixture = fixtureSession(name);
+  const next = join(home, 'sheet', `${as ?? fixture}.next`);
   mkdirSync(next, { recursive: true });
-  copyFileSync(join(SHEET_FIXTURES, name, 'after', 'sheet', session, 'state.json'), join(next, 'state.json'));
+  const after = join(SHEET_FIXTURES, name, 'after', 'sheet', fixture, 'state.json');
+  if (as === undefined) copyFileSync(after, join(next, 'state.json'));
+  else writeFileSync(join(next, 'state.json'), JSON.stringify({ ...(readJson(after) as Record<string, unknown>), session: as }));
   writeFileSync(join(next, 'keys.json'), JSON.stringify(keys));
 }
 
@@ -95,6 +100,16 @@ export const closedAnswered = (id: string, picks: string[], key: string, at: str
   const { options } = take(state, id);
   const places = picks.map((pick) => options.findIndex((option) => option.label === pick) + 1);
   return closing(state, id, { how: 'answered', at, key, places, receipt: picks.join(', ') });
+};
+
+/**
+ * A pending outcome delivered by the tool (the question sheet's C5: its envelope landed in the main conversation): out
+ * of `pending`, its question's `closed` entry stamped `deliveredAt`, as the pinned set's `delivered-mixed` shows.
+ */
+export const delivered = (key: string, at: string) => (state: StoredState): StoredState => {
+  const pending = state.pending as { key: string; id: string }[];
+  const { id } = pending.find((outcome) => outcome.key === key)!;
+  return { ...state, pending: pending.filter((outcome) => outcome.key !== key), closed: { ...state.closed, [id]: { ...(state.closed[id] as Record<string, unknown>), deliveredAt: at } } };
 };
 
 /** An open question dismissed by the person and delivered: into `closed` as `dismissed`. */

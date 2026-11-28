@@ -371,3 +371,57 @@ export function joinedAnswerRecorded(): { first: string; prompt: string; answers
   const answered = rows.find((r) => r.direction === 'meta' && r.frame.event === 'maws_ask_answered')!.frame as { answers: unknown[] };
   return { first: content(18), prompt: content(159), answers: answered.answers };
 }
+
+// The question sheet's C5, M4 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, M4 "Proves", e2e:c7):
+// the wire sitting's recordings of the real engine and sminos, derived, never edited. Each takes, at the session's ready
+// (before its first `user` row), `qsheet-c5-m1-p8`'s `mcp_status` exchange (seq 11 and 12), row 2's evidence that the
+// process shows sminos's tool (server `sminos`, source `plugin`, `AskUserQuestion` among its tools); none of the W
+// recordings asked it. A hold is a `get_sandbox_dialog` (`reads.jsonl` seq 74 and 75): the engine waits there until the
+// test asks one (`session.getSandboxDialog`), a read neither the session nor the shell asks of itself, so no read of the
+// host's own can release it early. The replay matches a `user` write by its type and maps the recorded uuid to the one
+// the host minted, so the ring the host writes under its own uuid follows the recorded ring's rows.
+const QSHEET = 'spikes/protocol-probe/fixtures/qsheet';
+const sheetEvidence = (): Row[] => rowsOf(`${QSHEET}/qsheet-c5-m1-p8.jsonl`).filter((row) => row.seq === 11 || row.seq === 12);
+const sheetHold = (n: number): Row[] => {
+  const reads = rowsOf('spikes/protocol-probe/fixtures/reads.jsonl');
+  const requestId = `7a000000-0000-4000-8000-${String(n).padStart(12, '0')}`; // the transport maps it to the host's
+  const request = reads.find((r) => r.seq === 74)!;
+  const answer = reads.find((r) => r.seq === 75)!;
+  return [
+    { ...request, frame: { ...request.frame, request_id: requestId } },
+    { ...answer, frame: { ...answer.frame, response: { ...(answer.frame.response as Record<string, unknown>), request_id: requestId } } },
+  ];
+};
+// The recording's rows with `insert`'s rows after the row of each named seq, renumbered in order.
+function derived(path: string, insert: Map<number, Row[]>, keep: (row: Row) => boolean = () => true): Row[] {
+  const rows = rowsOf(path).filter(keep).flatMap((row) => [row, ...(insert.get(row.seq) ?? [])]);
+  return rows.map((row, i) => ({ ...row, seq: i + 1 }));
+}
+
+// W1 (`qsheet-c5-m1-w1`): the session's first prompt (seq 12) and its turn, the answer given while it ran (the meta rows
+// 39 to 41) and, once the turn has completed (42), the ring (46), filled, whose turn ran the model once (63) and
+// completed (64). The evidence goes before the first prompt, after the handshake's last row (10). `holdTurn`: the first
+// prompt's turn holds after its start and status (17), so an answer can be sent while it runs. The ring's turn always
+// holds after its start (49), so the test lands the answer in the record, as the tool did at that point, before the turn
+// ends and the ringer reads the record's next table.
+export const SHEET_RING_SESSION = 'd1a2047b-6e58-4177-9c66-8b1ba64ef301'; // W1's engine session
+export function sheetRingJournal(dir: string, name: string, opts: { holdTurn: boolean }): string {
+  const insert = new Map<number, Row[]>([[10, sheetEvidence()], [49, sheetHold(2)]]);
+  if (opts.holdTurn) insert.set(17, sheetHold(1));
+  return writeJournal(dir, `${name}-sheet-ring`, derived(`${QSHEET}/qsheet-c5-m1-w1.jsonl`, insert));
+}
+
+// W12 (`qsheet-c5-m1-w12`): a ring (seq 12) the tool drops with a person's message behind it. The probe wrote the
+// message (14) before the engine started the ring and the engine queued it (18); MAWS holds a message sent while a ring
+// is unstarted in its own queue and writes it once the ring is settled. So the message and the engine's `queued` for it
+// move after the ring's `completed` (22), where the engine started it next (23), and the replay holds after the ring's
+// write, so the message is sent while the ring is unstarted. The probe's own meta rows of its writes (11, 13) go.
+export const SHEET_DROP_SESSION = '87fbf8c5-5eb5-4015-9eeb-af03af524b40'; // W12's engine session
+export function sheetDropJournal(dir: string, name: string): { path: string; message: string } {
+  const recorded = rowsOf(`${QSHEET}/qsheet-c5-m1-w12.jsonl`);
+  const moved = recorded.filter((row) => row.seq === 14 || row.seq === 18);
+  const insert = new Map<number, Row[]>([[10, sheetEvidence()], [12, sheetHold(1)], [22, moved]]);
+  const rows = derived(`${QSHEET}/qsheet-c5-m1-w12.jsonl`, insert, (row) => ![11, 13, 14, 18].includes(row.seq));
+  const message = (moved[0]!.frame.message as { content: string }).content;
+  return { path: writeJournal(dir, `${name}-sheet-drop`, rows), message };
+}
