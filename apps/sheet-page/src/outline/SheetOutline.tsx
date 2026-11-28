@@ -3,7 +3,9 @@
 // takes the model and the memory `SessionSheet` takes and draws lines alone (lines.ts). It finds the sheet's scroller by
 // `[data-sheet-scroll]` and a card by `[data-sheet-question]`, and marks as current the line of the card nearest the
 // column's top as the column scrolls; choosing a line is `onChoose`, which the page hands to `SessionSheet`'s `focus`,
-// which brings the card into view and puts the keyboard on it.
+// which brings the card into view and puts the keyboard on it. One row reads as chosen: while the page's `chosen` names
+// an open question, its line is the current one, whatever the column's scroll; the page keeps it (SheetView.tsx), so it
+// outlasts the panel closed and reopened, until the person scrolls the column themselves.
 import { useEffect, useState, type RefObject } from 'react';
 import type { SheetModel } from '@shared/sheet/model';
 import { SHEET_WORDS, type SheetMemory } from '../../../../src/renderer/src/sheet';
@@ -14,6 +16,7 @@ export interface SheetOutlineProps {
   model: SheetModel;
   memory: SheetMemory;
   sheet: RefObject<HTMLElement | null>; // what holds the session's sheet
+  chosen: string | null; // the line last chosen, until the person scrolls the column (the page's)
   onChoose(id: string): void;
   drawer?: boolean;
 }
@@ -53,16 +56,16 @@ function Line({ line, current, onChoose }: { line: OutlineLine; current: boolean
   );
 }
 
-export function SheetOutline({ model, memory, sheet, onChoose, drawer = false }: SheetOutlineProps) {
+export function SheetOutline({ model, memory, sheet, chosen, onChoose, drawer = false }: SheetOutlineProps) {
   const lines = outlineLines(model, memory);
-  const [current, setCurrent] = useState<string | null>(null);
+  const [nearest, setNearest] = useState<string | null>(null);
   useEffect(() => {
     const scroller = sheet.current?.querySelector<HTMLElement>('[data-sheet-scroll]');
     if (!scroller) return;
     let frame = 0;
     const mark = () => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => setCurrent(currentOf(scroller)));
+      frame = requestAnimationFrame(() => setNearest(currentOf(scroller)));
     };
     mark();
     scroller.addEventListener('scroll', mark, { passive: true });
@@ -73,6 +76,7 @@ export function SheetOutline({ model, memory, sheet, onChoose, drawer = false }:
       removeEventListener('resize', mark);
     };
   }, [sheet, model]);
+  const current = chosen !== null && model.open.some((question) => question.id === chosen) ? chosen : nearest;
   return (
     <nav
       aria-label={OUTLINE.name}

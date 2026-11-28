@@ -1,5 +1,5 @@
 // What the page draws in its frame once paired (§P): the overview at `/`, a session's sheet at `/s/<session>`. It
-// reads the store, says the session's title and whether it is stopped to the bar, writes the browser tab's title (F8),
+// reads the store, says the session's title and whether it is stopped to the bar and to the sheet (C3b's `live`), writes the browser tab's title (F8),
 // and sweeps the memory's old entries once when it first loads (T19).
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { Api } from '../api';
@@ -41,5 +41,5 @@ export default function Workspace({ place, store, api, connection, outline, navi
 
   if (place.at === 'overview') return <Overview sessions={state.sessions} open={(next) => navigate({ at: 'sheet', session: next })} />;
   if (state.shown === null || state.shown.session !== place.session) return null;
-  return <SheetView shown={state.shown} door={state.door} connection={connection} host={host} outline={outline} navigate={navigate} adopted={store.adopted} />;
+  return <SheetView shown={state.shown} live={summary?.live ?? null} door={state.door} connection={connection} host={host} outline={outline} navigate={navigate} adopted={store.adopted} />;
 }
