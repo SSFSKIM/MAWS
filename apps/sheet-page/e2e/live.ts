@@ -99,6 +99,15 @@ export const README = ['# Harbour timetable', '', 'Imports the ferry timetable a
 export function writeScratch(cfg: LiveConfig): Scratch {
   // short, under /tmp, as C2's (a bridge's socket path under the sminos home must fit 103 bytes), by its real path
   const root = realpathSync(mkdtempSync('/tmp/qs4.'));
+  try {
+    return scratchIn(root, cfg);
+  } catch (error) {
+    rmSync(root, { recursive: true, force: true }); // what it wrote, the gateway's environment included, goes with it
+    throw error;
+  }
+}
+
+function scratchIn(root: string, cfg: LiveConfig): Scratch {
   const home = join(root, 'home');
   const config = join(home, '.claude');
   const s: Scratch = { root, home, config, sminosHome: join(root, 's'), work: join(root, 'work'), profile: join(root, 'p'), envFile: join(root, 'env'), sminos: join(cfg.doperpowers, 'sminos/bin/sminos'), plugin: join(cfg.doperpowers, 'sminos') };

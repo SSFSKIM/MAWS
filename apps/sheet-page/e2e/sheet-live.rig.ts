@@ -87,7 +87,8 @@ test('the page live: a terminal session asks on its sheet and is answered on the
     let sid = '';
     const spend = () => spendOf(scratch);
     const log = (step: string, evidence: Record<string, unknown>) => appendFileSync(join(config.out, 'steps.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), step, load: loadavg().map((n) => n.toFixed(2)), spend: spend().usd, ...evidence })}\n`);
-    const picture = (page: Page, name: string) => page.screenshot({ path: join(config.out, `${name}.png`), animations: 'disabled', caret: 'hide' }).then(() => undefined, (error: unknown) => console.error(`[sheet-live] picture ${name}`, error));
+    // a step's picture is what the owner looks at: a step without it fails
+    const picture = async (page: Page, name: string) => void (await page.screenshot({ path: join(config.out, `${name}.png`), animations: 'disabled', caret: 'hide' }));
     const keepPane = (name: string) => writeFileSync(join(config.out, `${name}-pane.txt`), terminals.pane(pane));
     let shown: Page | null = null; // the person's tab, pictured on a failure
     const step = async (n: number, name: string, body: () => Promise<Record<string, unknown>>, { model = false } = {}) => {
@@ -102,13 +103,9 @@ test('the page live: a terminal session asks on its sheet and is answered on the
         log(label, { ok: true, ...(await test.step(label, body)) });
       } catch (error) {
         log(label, { ok: false, error: String(error).slice(0, 4_000) });
-        if (shown) await picture(shown, `${label}-FAILED`);
-        try {
-          keepPane(`${label}-FAILED`);
-          writeFileSync(join(config.out, `${label}-FAILED-mawsd.log`), daemon.log().slice(-20_000));
-        } catch {
-          // evidence never stands in the way of the verdict
-        }
+        // the evidence of a step already failed is each taken as it can be: none stands in the way of the verdict
+        const page = shown;
+        for (const keep of [() => page && picture(page, `${label}-FAILED`), () => keepPane(`${label}-FAILED`), () => writeFileSync(join(config.out, `${label}-FAILED-mawsd.log`), daemon.log().slice(-20_000))]) await Promise.resolve().then(keep).catch(() => undefined);
         throw error;
       }
       return true;
@@ -209,7 +206,9 @@ test('the page live: a terminal session asks on its sheet and is answered on the
     await step(5, 'one-send', async () => {
       const pick = threeWay()!;
       const others = ids.filter((id) => id !== pick && id !== referencing()).slice(0, 2);
-      answered = [pick, ...others];
+      // in the sheet's order, the order a Send writes its lines in, wherever the model put the three-option question
+      const order = await cards(page).evaluateAll((all) => all.map((element) => element.getAttribute('data-sheet-question')!));
+      answered = order.filter((id) => id === pick || others.includes(id));
       const typed = new Map([[pick, TYPED.comment], [others[0]!, TYPED.second], [others[1]!, TYPED.third]]);
       await card(page, pick).getByRole('radio', { name: pickName(question(pick), 1), exact: true }).click();
       for (const [id, text] of typed) await card(page, id).getByLabel(SHEET_WORDS.answerName(id)).fill(text);
@@ -221,7 +220,7 @@ test('the page live: a terminal session asks on its sheet and is answered on the
       });
       expect(lines.map((l) => [l.kind, l.id, l.by]), 'three page lines').toEqual(answered.map((id) => ['answer', id, 'page']));
       expect(new Set(lines.map((l) => l.batch)).size, 'one batch: one call of the door').toBe(1);
-      expect(lines[0], 'the pick and its comment in one line').toMatchObject({ picks: [pickName(question(pick), 1)], text: TYPED.comment });
+      expect(lines.find((l) => l.id === pick), 'the pick and its comment in one line').toMatchObject({ picks: [pickName(question(pick), 1)], text: TYPED.comment });
       await until('the three delivered', TURN_MS, () => answered.every((id) => state().closed[id]?.deliveredAt !== undefined), () => terminals.pane(pane));
       await idle(scratch, sid);
       const keys = lines.map((l) => String(l.key));
