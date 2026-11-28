@@ -40,7 +40,7 @@ describe('a press with no room in storage', () => {
     const host = fixtureHost();
     const outline = { wide: false, open: false, toggle: () => {}, close: () => {} };
     await act(async () =>
-      void render(<SheetView shown={{ session: S, model, fresh: true, settled: false, baseline: null }} door={null} connection="connected" host={host} outline={outline} navigate={() => {}} adopted={() => {}} />),
+      void render(<SheetView shown={{ session: S, model, fresh: true, settled: false, baseline: null }} live={null} door={null} connection="connected" host={host} outline={outline} navigate={() => {}} adopted={() => {}} />),
     );
     expect(screen.queryByText(SEND.noRoom)).toBeNull();
 

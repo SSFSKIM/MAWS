@@ -142,6 +142,23 @@ test('on a stopped session an answer reads queued, and Take back sends a retract
   }
 });
 
+test('on a running session a queued answer says it is not yet picked up, never that the session is stopped (C3b’s live)', async ({ page }) => {
+  const RUNNING = '5eed0000-0000-4000-8000-0000000000c7';
+  const mawsd = await startMawsd({ sessions: [{ session: RUNNING, title: 'Harbour fares', held: true }] });
+  try {
+    questionRecord(mawsd.home, RUNNING, [question(1)]);
+    await openSheet(page, mawsd, RUNNING);
+    await expect(page.getByRole('banner').getByText('Harbour fares')).toBeVisible({ timeout: 30_000 }); // the index holds it
+    await expect(page.getByRole('banner').getByText('stopped', { exact: true })).toHaveCount(0);
+    await card(page, 'q1').getByRole('radio', { name: 'Way 1a' }).click();
+    await foot(page).getByRole('button', { name: 'Send 1 answer' }).click();
+    await expect(card(page, 'q1').getByText('Queued. The session has not picked it up yet.')).toBeVisible({ timeout: 20_000 });
+    await expect(card(page, 'q1').getByText('Queued. The session is stopped and gets this when it resumes.')).toHaveCount(0);
+  } finally {
+    await mawsd.dispose();
+  }
+});
+
 test('of two paired browsers whose Sends for one question are held at the barrier, one reads accepted and the other that it was already answered (A.i)', async ({ browser }) => {
   const mawsd = await startMawsd({ barrier: true });
   const one = await browser.newContext();
