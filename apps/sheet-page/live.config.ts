@@ -9,7 +9,7 @@ export default defineConfig({
   retries: 0,
   timeout: 60 * 60_000,
   reporter: [['line']],
-  outputDir: process.env.SHEET_LIVE_OUT ? `${process.env.SHEET_LIVE_OUT}/test-results` : 'test-results',
+  outputDir: process.env.SHEET_LIVE_OUT ? `${process.env.SHEET_LIVE_OUT}-results` : 'test-results',
   use: { headless: true, trace: 'off' },
   projects: [{ name: 'chromium', use: { browserName: 'chromium', ...(process.env.SHEET_E2E_CHANNEL && { channel: process.env.SHEET_E2E_CHANNEL }) } }],
 });
