@@ -38,11 +38,11 @@ export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve
 // What the stand-in engine host serves: every command it is sent, read as received (z.unknown), so a test sees the
 // relay's inputs exactly; one event, `probe.event`, whose payload is anything (keys no registry names included).
 const ANY = { input: z.unknown(), output: z.unknown(), owner: 'engine-host' as const };
-export const ENGINE_COMMANDS = ['engine.ping', 'host.interest', 'host.stopAll', 'host.configure', 'host.exitWhenIdle', 'host.supervisorStatus', 'host.attachment' /* P5 O3-D M3 */, 'host.handover' /* P5 O16 M3b */, 'probe.newer', 'host.op', 'session.rewind' /* P5 O3-D M5a (D47): what reaches the host raw */, 'artifacts.content' /* P5 O5 M2: the artifact endpoint's lookup */, 'maws.artifact.captured', 'maws.artifact.exported' /* P5 O5 M4: the render seam's answers */, 'artifacts.get' /* P5 O5 M4: a render host's snapshot read */, 'maws.pane.answer', 'maws.artifact.datasetRefreshed', 'artifacts.datasetRefreshRequest' /* P5 O16 M3b fix wave 2: the completions a drain waits for */, 'host.browserWork' /* P5 O17 M3: mawsd's browser-work snapshot */, 'engine.models' /* P5 O7 M9: the older host's legacy key */] as const;
+export const ENGINE_COMMANDS = ['engine.ping', 'host.interest', 'host.stopAll', 'host.configure', 'host.exitWhenIdle', 'host.supervisorStatus', 'host.attachment' /* P5 O3-D M3 */, 'host.handover' /* P5 O16 M3b */, 'probe.newer', 'host.op', 'session.rewind' /* P5 O3-D M5a (D47): what reaches the host raw */, 'artifacts.content' /* P5 O5 M2: the artifact endpoint's lookup */, 'maws.artifact.captured', 'maws.artifact.exported' /* P5 O5 M4: the render seam's answers */, 'artifacts.get' /* P5 O5 M4: a render host's snapshot read */, 'maws.pane.answer', 'maws.artifact.datasetRefreshed', 'artifacts.datasetRefreshRequest' /* P5 O16 M3b fix wave 2: the completions a drain waits for */, 'host.browserWork' /* P5 O17 M3: mawsd's browser-work snapshot */, 'engine.models' /* P5 O7 M9: the older host's legacy key */, 'engine.sheetOwed' /* the question sheet's C5, M4: the teller's table */] as const;
 const ENGINE_REGISTRY = {
   commands: Object.fromEntries(ENGINE_COMMANDS.map((name) => [name, ANY])),
-  events: { 'probe.event': z.unknown(), 'maws.artifact.capture': z.unknown(), 'maws.artifact.export': z.unknown() /* P5 O5 M4: the bridges' requests */, 'session.status': z.unknown() /* P5 O5 M5: the cua socket's peer check reads it raw */, 'maws.pane.show': z.unknown() /* P5 O16 M3b fix wave 2 */, 'host.supervisorStatus': z.unknown() /* M3c fix wave 3: handOver's */, 'host.browserIdle': z.unknown() /* P5 O17 M5: the idle release's ask */, 'engine.prestart': z.unknown() /* ticket 851: a prestart's word, the endpoint's */ },
-  hostEvents: ['probe.event', 'maws.artifact.capture', 'maws.artifact.export', 'session.status', 'maws.pane.show', 'host.supervisorStatus', 'host.browserIdle', 'engine.prestart'],
+  events: { 'probe.event': z.unknown(), 'maws.artifact.capture': z.unknown(), 'maws.artifact.export': z.unknown() /* P5 O5 M4: the bridges' requests */, 'session.status': z.unknown() /* P5 O5 M5: the cua socket's peer check reads it raw */, 'maws.pane.show': z.unknown() /* P5 O16 M3b fix wave 2 */, 'host.supervisorStatus': z.unknown() /* M3c fix wave 3: handOver's */, 'host.browserIdle': z.unknown() /* P5 O17 M5: the idle release's ask */, 'engine.prestart': z.unknown() /* ticket 851: a prestart's word, the endpoint's */, 'session.eventBatch': z.unknown() /* the question sheet's C5, M4: a session's events, which load a cold spine */ },
+  hostEvents: ['probe.event', 'maws.artifact.capture', 'maws.artifact.export', 'session.status', 'maws.pane.show', 'host.supervisorStatus', 'host.browserIdle', 'engine.prestart', 'session.eventBatch'],
   ptyHostEvents: [],
   machineEvents: [],
   mainOnly: new Set<string>(),
@@ -80,7 +80,7 @@ export class StandIn {
     readonly kind: 'engine-host' | 'pty-host',
     answers: Record<string, (input: unknown) => unknown> = {},
   ) {
-    this.answers = kind === 'pty-host' ? { 'pty.list': () => ({ ptys: [] }), ...answers } : answers;
+    this.answers = kind === 'pty-host' ? { 'pty.list': () => ({ ptys: [] }), ...answers } : { 'engine.sheetOwed': () => ({ held: [] }), ...answers }; // the table taken, nothing held
   }
 
   private readonly answers: Record<string, (input: unknown) => unknown>;
