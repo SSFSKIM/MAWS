@@ -65,7 +65,8 @@ describe('cutPages', () => {
   });
 
   it('fills each page greedily to the bound, never splits an item, and keeps the order', () => {
-    const items = viewItems(STOPPED);
+    const big = (id: string): SheetViewItem => ({ part: 'open', question: question(id, { question: 'w'.repeat(6000) }) });
+    const items = [big('q11'), ...viewItems(STOPPED), big('q12'), big('q13'), ...viewItems(STOPPED).slice(0, 3)];
     const bound = Math.max(...items.map(encoded)) + 4096 + 2; // every item fits a page alone
     const pages = cutPages(items, bound);
     expect(pages.length).toBeGreaterThan(1);

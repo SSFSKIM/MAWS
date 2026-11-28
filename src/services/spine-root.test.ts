@@ -311,10 +311,10 @@ describe('the spine and the checkouts composed under plain Node', () => {
     expect(spine.sheetBindings?.of(discovered)).toEqual({ appSessionId: found, launchedBy: null });
     expect(spine.sheetBindings?.of(spawned)).toEqual({ appSessionId: launched.record.appId, launchedBy: 'member-spawner' });
     expect(spine.sheetBindings?.of(unknown)).toBeNull();
-    expect(await bus.invoke('sheet.session', { session: discovered })).toEqual({ ok: true, value: { placement: { appSessionId: found } } });
-    expect(await bus.invoke('sheet.session', { session: spawned })).toEqual({ ok: true, value: { placement: { appSessionId: launched.record.appId, launchedBy: { member: 'member-spawner' } } } });
-    expect(await bus.invoke('sheet.session', { session: unknown })).toEqual({ ok: true, value: { placement: null } });
-    expect(await bus.invoke('sheet.session', {})).toEqual({ ok: true, value: { placement: null } });
+    expect(await bus.main('sheet.session', { session: discovered })).toEqual({ ok: true, value: { placement: { appSessionId: found } } });
+    expect(await bus.main('sheet.session', { session: spawned })).toEqual({ ok: true, value: { placement: { appSessionId: launched.record.appId, launchedBy: { member: 'member-spawner' } } } });
+    expect(await bus.main('sheet.session', { session: unknown })).toEqual({ ok: true, value: { placement: null } });
+    expect(await bus.main('sheet.session', {})).toEqual({ ok: true, value: { placement: null } });
   });
 
   // The question sheet's C3 M4 (§H): each open question is an item of the session's list, a terminal's; and no item of
