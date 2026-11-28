@@ -24,6 +24,7 @@ import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {homedir,hostname} from 'node:os';
 import {fileURLToPath} from 'node:url';
+import {SHEET_MARK,SHEET_RING,SHEET_RING_DROP,SHEET_SENTENCE} from '../../../../src/shared/maws/sheet-ring.ts';
 
 const env0={...process.env};
 const BIN=realpathSync(env0.QC5_ENGINE);
@@ -35,13 +36,14 @@ const HOME_VIA=env0.QC5_HOME_VIA||'settings';
 if(!['settings','env'].includes(HOME_VIA))throw new Error('QC5_HOME_VIA=settings|env');
 const versionOf=dir=>JSON.parse(readFileSync(join(dir,'.claude-plugin/plugin.json'),'utf8')).version;
 const DIR='fixtures/qsheet/';
-// The ring is the sentence and its mark, U+2060 (F33, as ruled after the first sitting's S9): MAWS's SHEET_RING and
-// sminos's RING, written as an escape. SENTENCE alone is a person's words in any form. The first sitting's p9-string and
-// p9-block (M1 at 34e1942ca) wrote the plain sentence as the ring; their frames are kept below (QC5_ONLY=p9-first).
-const SENTENCE='The human answered questions on your sheet.';
-const MARK='\u2060';
-const RING=SENTENCE+MARK;
-const RING_DROP='nothing is ready on the sheet';           // MAWS's SHEET_RING_DROP, sminos's RING_DROP
+// The ring is the sentence and its mark, U+2060 (F33, as ruled after the first sitting's S9): MAWS's SHEET_RING, which
+// sminos holds as RING (imported since M4; written here as an escape before). SENTENCE alone is a person's words in any
+// form. The first sitting's p9-string and p9-block (M1 at 34e1942ca) wrote the plain sentence as the ring; their frames
+// are kept below (QC5_ONLY=p9-first).
+const SENTENCE=SHEET_SENTENCE;
+const MARK=SHEET_MARK;
+const RING=SHEET_RING;
+const RING_DROP=SHEET_RING_DROP;                           // sminos's RING_DROP
 const OWN_HOME=homedir();
 const HOST=hostname().split('.')[0]; // sminos names its log files after the machine: scrubbed from each recording at its end
 
