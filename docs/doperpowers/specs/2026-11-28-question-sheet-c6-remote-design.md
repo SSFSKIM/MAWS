@@ -45,11 +45,11 @@ The endpoint authorizes by a session's record among its members, so a terminal s
 
 ### 2. Which session, and who may
 
-**One resolver [binding: every remote path uses it, so no two can disagree about whose sheet a session id names].** A sheet is named by the engine's session id, for both kinds of session. Neither existing target rule fits: the `session` rule places every id as a terminal session, and a MAWS-run session is listed under its app session id, which can have named more than one engine session (a `/clear`). The sheet's resolver takes an engine session id to exactly one session record, the one that names that engine session now, and ranks the caller on that record by the same lookup the session's own commands use: its kind, its durable hand-off, and the spawner's standing before hand-off. It never ranks a caller by another engine session's placement; a session id that resolves to no record, or to more than one, is refused. The direct calls, the act, each row of a list, each attention item and each feed message go through it.
+**One resolver [binding: every remote path uses it, so no two can disagree about whose sheet a session id names].** A sheet is named by the engine's session id, for both kinds of session. Neither existing target rule fits: the `session` rule places every id as a terminal session, and a MAWS-run session is listed under its app session id, which can have named more than one engine session (a `/clear`). The sheet's resolver takes an engine session id to exactly one session record, the one that names that engine session now, and ranks the caller on that record by the same lookup the session's own commands use: its kind, its durable hand-off, and the spawner's standing before hand-off. A session id is a terminal session's where sminos holds a terminal session's record of it; otherwise the index says which app session's record names it now, and one that no record names is refused. It never ranks a caller by another engine session's placement: after a `/clear` the old engine session is ranked on its own record alone, once the index holds its transcript as one, and never through the app session that moved on. The direct calls, the act, each row of a list, each attention item and each feed message go through it.
 
 Its consequence, stated once: a caller holds on a session's sheet exactly what it holds on the session. A result that depends on the sheet is published only if the caller's standing still holds when the result is ready, and a caller that loses its standing is told the session is gone from its view and nothing more.
 
-**The act keeps its session.** A sheet act is stored in the machine's ledger with its session as its target, so a later query of it is authorized against the session as it stands then, not against the machine. The endpoint hands the machine side the requester's device class beside the act, outside anything the caller wrote.
+**The act keeps its session.** A sheet act is stored in the machine's ledger with its session as its target, so a later query of it is authorized against the session as it stands then, not against the machine. A query of an act on an engine session that no record names any more is refused, and a surface then shows that Send as not confirmed. The endpoint hands the machine side the requester's device class beside the act, outside anything the caller wrote.
 
 **`by` is the endpoint's to say [binding: a caller cannot choose who it claims to be].** The machine side stamps every remote line from that class: `desk` for the phone's class, `maws` for a native device. A `by` in a caller's line is overwritten. The record does not name the member (Deferred).
 
@@ -59,18 +59,18 @@ Its consequence, stated once: a caller holds on a session's sheet exactly what i
 
 | name | kind | holds |
 |---|---|---|
-| the sheet's remote view (section 4) | call | `view` on the session |
+| `sheet.view` and `sheet.lookup` (section 4) | call | `view` on the session |
 | `sheet.body` | call | `view` on the session |
 | `sheet.put` | act, with the step-up `sminos.answer` has today | `converse` on the session: a line is an answer, a dismissal or a retraction, and nothing in a line raises it |
 | `sheet.list` | call | cut per session to those the caller may view |
 | the `sheet` feed | subscription | cut per session, as the `attention` feed is |
 | `sheet.upload` | – | not offered in this unit (put to the owner, 2026-11-28; written as recommended until answered). If the owner asks for it: C6.1 owns its row, target, admission and the bound on its encoded size, C6.2 the app's `saveImage` and its proof. |
 
-A capability, `rl2.sheet`, is listed by an endpoint that offers these and by a device that reads them. A device asks nothing of the sheet from an endpoint that did not list it, and the endpoint sends a device that did not list it no sheet feed message and no new field in a message it already receives.
+A capability, `rl2.sheet`, is listed by an endpoint that offers these and by a device that reads them. A device asks nothing of the sheet from an endpoint that did not list it, and the endpoint sends a device that did not list it no sheet feed message and nothing changed in a message it already receives. The app lists it from C6.2 on, with its reader of what a listing device is sent; until then only the endpoint lists it.
 
-**Live updates.** A machine feed named `sheet` carries what `sheet.changed` carries locally (a session and its summary, or null), cut per session by the resolver. A device reads a view only for a session it shows, as a local window does.
+**Live updates.** A machine feed named `sheet` carries what `sheet.changed` carries locally (a session and its summary, or null), cut per session by the resolver. A device reads a view only for a session it shows, as a local window does. A remote list and the feed's snapshot hold only sheets with something on them, since a record outlives its questions and the whole list grows with a machine's age; a sheet that drains is still told as a change.
 
-**Attention.** The `attention` feed places a sheet item by the resolver, so a terminal session's items reach another machine's app (first proven by a test that fails on master). Silence is carried in the feed's snapshot as well as in its changes, for a device that listed `rl2.sheet`: a device that subscribes after the daemon's first scan, or after the app's own quiet period at start, still learns which waiting questions were there all along and raises no notice for them (the residue C3 left for this unit).
+**Attention.** For a device that listed `rl2.sheet`, the `attention` feed and the attention list place a sheet item by the resolver, so a terminal session's items reach another machine's app from C6.2 on (first proven by a test that fails on master); a device that did not list it is sent the feed as today, so today's app is shown no row it cannot open. Silence is carried in the feed's snapshot as well as in its changes, for a device that listed the capability: a device that subscribes after the daemon's first scan, or after the app's own quiet period at start, still learns which waiting questions were there all along and raises no notice for them (the residue C3 left for this unit).
 
 ### 4. The remote view, and size
 
@@ -78,13 +78,13 @@ The sealed channel's 4 MiB bounds every message, and a model grows with a sessio
 
 - the outcomes pending delivery, the questions hidden by a queued dismissal, the queued lines, and the open questions in the sheet's order with what is queued on each;
 - as one sequence of items cut into pages by their encoded size, every collection in it and no item split. An item that alone is too large for a page (a question imported from an old call has no size bound) is sent as a stub with its id and header, and its card says it is too large to show on this device; the items after it are still sent. A real sheet fits one page; the rule exists so that no content of a record can make its sheet unreadable.
-- each page names the model's sequence number it was cut from. A surface treats the pages as a sheet only when it holds all of one sequence number, and until then keeps what it has: the components drop a draft whose question is absent from the model, so a part of a view must never be handed to them as the whole.
+- each page names the cut it belongs to, a digest of the whole view, and how many pages that cut has (the model's sequence number does not move when a line is queued or a reference changes, so it cannot name a cut). A surface treats the pages as a sheet only when it holds every page of one cut, and until then keeps what it has: the components drop a draft whose question is absent from the model, so a part of a view must never be handed to them as the whole.
 
 What is closed is answered by lookup: the fate of the keys the caller names (a surface asks for the keys of its own Sends), and, for a native device, the closing of the question ids it names (the transcript's rows ask for theirs). Each lookup takes a bounded number of names.
 
 A body is fetched whole or not at all: one over the bound, as it would be encoded, answers as too large, and the card draws "Too large to show on this device." in the reference's place, its path and line range still shown. The shared reference viewer draws that case; the local page never meets it.
 
-Whether the view is a new command or a form of `sheet.read`'s input is C6.1's to fix (Y1). The local windows and the local page keep reading the model.
+The view is a command of its own, `sheet.view`, and its lookups another, `sheet.lookup` (fixed by C6.1): `sheet.read` keeps one meaning, the whole model, and is offered to no remote caller. The local windows and the local page keep reading the model.
 
 ### 5. The MAWS app, for a session on another machine
 
@@ -151,7 +151,7 @@ This is the unit's one change that alters what a session takes, so it lands last
 - **Purpose:** A device that may view or converse with a session on another machine can read its sheet's view, fetch a body, append lines and follow changes, under the endpoint's grades, for both kinds of session; and what both surfaces share exists once.
 - **Acceptance:** In the endpoint's suites, with test devices over the sealed channel, for a terminal session and for a MAWS-run session:
   - a caller holding `view` reads the view, its lookups and a body and is refused a put; one holding `converse` puts lines; one holding `list` or nothing is refused each, and `sheet.list` and the feed show it no such session;
-  - the resolver: an engine session id an app session named before a `/clear` is refused; the spawner is admitted before hand-off and not after; a caller that loses its standing while a body or a feed message is on its way is not sent it;
+  - the resolver: an engine session id an app session named before a `/clear` is never ranked through that app session (it is refused while no record names it, and ranked on its own record once the index holds its transcript as one); the spawner is admitted before hand-off and not after; a caller that loses its standing while a body or a feed message is on its way is not sent it;
   - an act replayed under its operation id is answered from the ledger, and the same lines under a new operation id are applied once; a query of a sheet act after the caller lost the session is refused;
   - a line arrives stamped by the requester's class whatever it claimed;
   - a view of a record whose closed history alone exceeds the bound still lists a small open question, which is then answered; so does one whose pending outcomes alone exceed a page, and one with an oversized item ahead of the small question, which arrives as a stub; a surface handed one page of two keeps its drafts; a body over the bound answers as too large and the reference viewer draws it;
@@ -162,7 +162,7 @@ This is the unit's one change that alters what a session takes, so it lands last
 - **Contracts:** owner of Y1 and Y2.
 - **Design inheritance:** sections 1 to 4, binding where marked. Advisory: the feed as a machine feed of its own and not a part of `attention`; the list cut modelled on the cut `channel.history` uses for both kinds of session (`src/endpoint/calls.ts`, `channel-view.ts`); where the class is handed to the machine side. The parent's C5 is building beside this child in `src/services/sheet/` (a new `owed.ts`) and `src/engine-host/`; this child's changes to the service are its remote handlers.
 - **Required:** required.
-- **Status:** not-dispatched (dispatchable now, on the owner's approval of the cut).
+- **Status:** not-dispatched; its execution document is written (branch `question-sheet-c6-1`, `docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md`) and in its buildability review. It is dispatched on the owner's approval of the cut.
 
 ### C6.2: The MAWS app, for a session on another machine — plan
 
@@ -170,7 +170,7 @@ This is the unit's one change that alters what a session takes, so it lands last
 - **Acceptance:** Acceptance 2 and 4 in the remote e2e group, for both kinds of session: the side sheet opens for a remote session and shows its questions; an answer sent reaches the record; a Send resent after a dropped link is applied once; a transcript row reads a closed question's answer through the lookup; a remote machine without `rl2.sheet` shows today's behaviour; a remote daemon's restart raises no notice for questions already waiting, also when the app has been running for longer than its quiet period. Live on the owner's two Macs at recomposition.
 - **Edges:** blocked-by: C6.1; its check of a MAWS-run session's delivery also the parent's C5. blocks: the parent's C7.
 - **Contracts:** consumer of Y1 and Y2.
-- **Design inheritance:** section 5. Advisory: the adapter beside the existing lane adapters in `src/main/`; the store keyed by machine.
+- **Design inheritance:** section 5. This child adds `rl2.sheet` to the app's capabilities together with its reader of the attention feed's snapshot and changes in the shapes C6.1 fixed; until it lands the app lists none of it. Advisory: the adapter beside the existing lane adapters in `src/main/`; the store keyed by machine.
 - **Required:** required.
 - **Status:** not-dispatched (blocked-by C6.1).
 
@@ -206,8 +206,8 @@ This is the unit's one change that alters what a session takes, so it lands last
 
 ## Cross-Child Contracts
 
-- **Y1 · The endpoint's sheet surface.** The resolver (section 2); the act's stored target and the class handed to the machine side; the `by` stamp; section 3's names, kinds and grades; the capability `rl2.sheet`; the `sheet` feed's name and message; the remote view, its pages, its stub and its lookups (section 4). *Owner:* C6.1, which fixes the exact shapes in its execution document and its fixtures. *Binds:* C6.2, C6.3. C6.3 adds the phone's class and its capability; it changes no grade and not the resolver.
-- **Y2 · The too-large body.** The body result's too-large answer and the reference viewer's drawn state for it, in `src/shared/sheet/` and `src/renderer/src/sheet/`. *Owner:* C6.1. *Consumers:* C6.2, C6.3.
+- **Y1 · The endpoint's sheet surface.** The resolver (section 2); the act's stored target and the class handed to the machine side; the `by` stamp; section 3's names, kinds and grades, `sheet.view` and `sheet.lookup` among them; the capability `rl2.sheet`; the `sheet` feed's name and message; the attention feed's bodies for a device that listed the capability; the view's pages, cut, stub and lookups (section 4); and the two reads the endpoint makes of the spine for them (`sheet.session`, `attention.snapshot`). *Owner:* C6.1, which fixes the exact shapes in its execution document and its fixtures. *Binds:* C6.2, C6.3. C6.3 adds the phone's class and its capability; it changes no grade and not the resolver.
+- **Y2 · The too-large body and the too-large question.** The body result's too-large answer and the reference viewer's drawn state for it, and a stub's drawn card, in `src/shared/sheet/` and `src/renderer/src/sheet/`. *Owner:* C6.1. *Consumers:* C6.2, C6.3.
 - **Y3 · The sheet count and the push.** A session's sheet contribution to the number the notifier tells the hub, its join to a listing, what is kept across a restart, and when a push is sent (section 6). *Owner:* C6.3. No other child reads it.
 - **Y4 · The phone's binding.** What a phone's put says beside its lines, the digest's definition (one function in `src/shared/sheet/`, used by desk-web and by the machine side), and the machine side's check (section 6). *Owner:* C6.3. It rests on Y1's class hand-off.
 - **The parent's X4 and X6, revised by this unit:** a surface's `reach` is its own; `mawsd`'s page registers `local`, and a machine whose endpoint carries sheets to the phone writes a second registration with `reach: remote`, in a file version a version-1 reader skips, with the phone web app's address for the machine and the projects it relays; under SSH the start choice takes the sheet only for a session of one of those projects that is not private, or one that already has a sheet.
@@ -232,7 +232,7 @@ Two vertical children, the phone first and then the app on another machine, each
 
 - **A widened class is a widened attack surface.** The phone's class gains a view part, one call and one act. Each is admitted only for an owned session; the read is the actionable view and never the history; the write is bound to the record; and the high-rung review reads those rows with the native ones.
 - **A count is the only thing a non-owner sees.** It is today's disclosure and stays the only one; C6.3's acceptance reads the frames a non-owner receives.
-- **Two builds beside each other in the sheet service.** C6.1 and the parent's C5 both touch `src/services/sheet/`; whichever lands second merges master first.
+- **Two builds beside each other in the sheet service.** C6.1 and the parent's C5 share `src/services/sheet/service.ts` (the registration of its handlers), `spine-root.ts`, `src/shared/sheet/model.ts`, the wire's manifest and its pinned files; C6.1's own code is in files of its own (`src/services/sheet/remote.ts`, `src/shared/sheet/view.ts`). Whichever lands second merges master first.
 - **A real phone is the owner's.** No gate can press Face ID. The suites use a virtual authenticator; the built screens and the gesture's feel are the owner's look before C6.3 ships.
 - **The SSH rule reaches into sminos.** It is the unit's one change in the other repository and its last; if the start choice cannot learn a session's project and privacy in time, the session keeps today's tool, which is the safe side.
 
@@ -248,7 +248,7 @@ Approved cut: pending the owner's answer to the division (asked 2026-11-28).
 
 | child | artifact | status |
 |---|---|---|
-| C6.1 the endpoint carries the sheet | – | not-dispatched |
+| C6.1 the endpoint carries the sheet | execution document `docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md` (branch `question-sheet-c6-1`) | not-dispatched; the document in review |
 | C6.2 the MAWS app, another machine | – | not-dispatched |
 | C6.3 the phone | – | not-dispatched |
 | C6.4 reach and SSH | – | not-dispatched |
