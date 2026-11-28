@@ -115,3 +115,30 @@ test('below 1120 px the outline is a drawer over the sheet that a choice, Escape
   await page.setViewportSize({ width: 1280, height: 800 });
   await expect(outline(page)).toHaveCount(0); // what is remembered for wide windows did not change
 });
+
+// The card the page opens at shows where the keyboard is (C3b's focus outline, X5 as built): a card the outline leads
+// to draws the app's outline, a pointer pressed inside a card draws none.
+const ringOf = (page: Page, id: string) =>
+  page.locator(`[data-sheet-question="${id}"]`).evaluate((element) => ({ marked: element.hasAttribute('data-focus-ring'), style: getComputedStyle(element).outlineStyle, width: getComputedStyle(element).outlineWidth }));
+
+test('a card the outline leads to shows the focus outline; a pointer pressed inside a card shows none', async ({ page, mawsd }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await eight(page, mawsd);
+  await toggle(page, 'Show questions');
+  await lines(page).nth(5).click();
+  const sixth = page.locator('[data-sheet-question="q6"]');
+  await expect(sixth).toBeFocused();
+  await expect.poll(() => ringOf(page, 'q6')).toEqual({ marked: true, style: 'solid', width: '2px' });
+
+  // a pointer inside another card, on its words and on no control of their own: that card takes focus and shows no outline
+  await page.locator('[data-sheet-question="q7"]').getByText('Which way should part 7 go?').click();
+  await expect.poll(() => ringOf(page, 'q7')).toEqual({ marked: false, style: 'none', width: expect.any(String) });
+  await expect.poll(() => ringOf(page, 'q6')).toMatchObject({ marked: false });
+
+  // and the narrow drawer's choice shows it too
+  await page.setViewportSize({ width: 480, height: 800 });
+  await toggle(page, 'Show questions');
+  await lines(page).nth(2).click();
+  await expect(page.locator('[data-sheet-question="q3"]')).toBeFocused();
+  await expect.poll(() => ringOf(page, 'q3')).toEqual({ marked: true, style: 'solid', width: '2px' });
+});
