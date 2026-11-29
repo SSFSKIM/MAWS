@@ -63,6 +63,7 @@ type Row = { appSessionId: AppSessionId; main: string[]; rest: string[] };
 // A start's state for one session, between passes: backing off (a retry armed, or the three spent and waiting for the
 // session's next change), or refused for a message the person left waiting (until the session's next change)
 type Backoff = { attempts: number; due: boolean; cancel: (() => void) | null };
+type Told = { held: ReadonlySet<AppSessionId>; unknown: ReadonlySet<AppSessionId> }; // the host's reply to a table
 
 const realClock: SheetTellerClock = {
   now: () => Date.now(),
@@ -99,7 +100,7 @@ export function startSheetTeller(deps: SheetOwedDeps): SheetTeller {
   const built = new Map<string, Row>(); // by record (the sheet's session): the row last built from a readable model
   let table: Row[] = [];
   let acknowledged: string | null = null; // the table the host took under the current welcome (compared only)
-  let lastHeld = new Set<AppSessionId>();
+  let lastTold: Told = { held: new Set(), unknown: new Set() };
   let tellAttempts = 0;
   let tellRetry: (() => void) | null = null;
   const tried = new Set<string>(); // `${appSessionId}\n${key}`: the keys a start was spent for, for the run of the spine
@@ -202,13 +203,13 @@ export function startSheetTeller(deps: SheetOwedDeps): SheetTeller {
   }
 
   // 2. Telling it: to a host that is welcomed and lists the capability, when no table was acknowledged under this
-  // welcome or this one differs (or `force`, a start's step d). Answers the reply's `held`, or null when nothing was told
-  // or the host did not take it (then tried again after TELL_RETRY_MS while the link stays ready).
-  async function tell(force: boolean): Promise<Set<AppSessionId> | null> {
+  // welcome or this one differs (or `force`, a start's step d). Answers the reply's `held` and `unknown`, or null when
+  // nothing was told or the host did not take it (then tried again after TELL_RETRY_MS while the link stays ready).
+  async function tell(force: boolean): Promise<Told | null> {
     const welcome = deps.host.welcomed();
     if (welcome === null || !welcome.lists(ENGINE_QUESTION_SHEET_CAPABILITY)) return null;
     const json = canonical(table);
-    if (!force && acknowledged === json) return lastHeld;
+    if (!force && acknowledged === json) return lastTold;
     let result: CommandResult<CommandName>;
     try {
       result = await deps.host.dispatch('engine-host', 'engine.sheetOwed', { sessions: table });
@@ -221,8 +222,9 @@ export function startSheetTeller(deps: SheetOwedDeps): SheetTeller {
       tellAttempts = 0;
       tellRetry?.();
       tellRetry = null;
-      lastHeld = new Set((result.value as CommandOutput<'engine.sheetOwed'>).held);
-      return lastHeld;
+      const reply = result.value as CommandOutput<'engine.sheetOwed'>;
+      lastTold = { held: new Set(reply.held), unknown: new Set(reply.unknown ?? []) };
+      return lastTold;
     }
     log(`the table was not taken: ${result.error.message}`);
     if (tellRetry === null) {
@@ -321,10 +323,13 @@ export function startSheetTeller(deps: SheetOwedDeps): SheetTeller {
     if (fresh === undefined || now.records.get(id)!.holder.kind !== 'none') return; // owes nothing now, or is not ours to start
     row = fresh;
     if ([...row.main, ...row.rest].every((key) => tried.has(spentKey(id, key)))) return;
-    const held = await tell(true);
+    const told = await tell(true);
     if (stopped) return;
-    if (held === null) return retryLater(row, 'the table could not be told');
-    if (held.has(id)) {
+    if (told === null) return retryLater(row, 'the table could not be told');
+    // the branch review's narrow confirmation (item 3): a hold the host could not read may hold none of it; nothing is
+    // spent, and the start is tried again on the retry schedule
+    if (told.unknown.has(id)) return retryLater(row, "its Stop's hold could not be read");
+    if (told.held.has(id)) {
       spend(row);
       log(`${id}: every answer it owes is in a Stop's hold; not started`);
       return;

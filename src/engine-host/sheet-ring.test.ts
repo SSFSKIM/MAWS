@@ -100,9 +100,9 @@ describe('SheetOwed, the table and the holds', () => {
     const r = rig();
     await tell(r.owed, ['k-main-0001'], ['k-rest-0001']);
     r.owed.stopAccepted(S);
-    expect(await r.owed.tell([{ appSessionId: S, main: ['k-main-0001'], rest: ['k-rest-0001'] }, { appSessionId: OTHER, main: [], rest: [] }])).toEqual({ held: [S] });
-    expect(await tell(r.owed, ['k-main-0001'], ['k-rest-0001', 'k-rest-0002'])).toEqual({ held: [] }); // a key the Stop never saw
-    expect(await tell(r.owed, [], [])).toEqual({ held: [] }); // nothing owed is nothing held
+    expect(await r.owed.tell([{ appSessionId: S, main: ['k-main-0001'], rest: ['k-rest-0001'] }, { appSessionId: OTHER, main: [], rest: [] }])).toEqual({ held: [S], unknown: [] });
+    expect(await tell(r.owed, ['k-main-0001'], ['k-rest-0001', 'k-rest-0002'])).toEqual({ held: [], unknown: [] }); // a key the Stop never saw
+    expect(await tell(r.owed, [], [])).toEqual({ held: [], unknown: [] }); // nothing owed is nothing held
   });
 
   it('takes the hold where the Stop is accepted, in that call, and saves it; a person’s message empties it', async () => {
@@ -160,13 +160,13 @@ function failingReads(store: MemorySessionStateStore): { failing: boolean; reads
 }
 
 describe('SheetOwed, a hold whose read fails (the branch review, finding 4)', () => {
-  it('a hold that held the answer and could not be read: no ring, `held` for the session, and after a read succeeds still none', async () => {
+  it('a hold that held the answer and could not be read: no ring, `unknown` for the session, and after a read succeeds held and still none', async () => {
     const store = new MemorySessionStateStore();
     await store.saveSheetHold(S, ['k-main-0001']);
     const disk = failingReads(store);
     const r = rig({ store });
     await r.attach();
-    expect(await tell(r.owed, ['k-main-0001'])).toEqual({ held: [S] });
+    expect(await tell(r.owed, ['k-main-0001'])).toEqual({ held: [], unknown: [S] }); // the narrow confirmation, item 3: a retryable unknown, not held
     expect(r.writes).toEqual([]);
     r.clock.advance(RECHECK_MS.first);
     await flush();
@@ -178,6 +178,7 @@ describe('SheetOwed, a hold whose read fails (the branch review, finding 4)', ()
     await flush();
     expect(disk.reads).toBeGreaterThan(reads);
     expect([...r.owed.of(S).hold]).toEqual(['k-main-0001']);
+    expect(await tell(r.owed, ['k-main-0001'])).toEqual({ held: [S], unknown: [] }); // read now: held
     r.clock.advance(60 * 60_000);
     expect(r.writes).toEqual([]);
   });
@@ -206,7 +207,7 @@ describe('SheetOwed, a hold whose read fails (the branch review, finding 4)', ()
     const r = rig({ store });
     const telling = tell(r.owed, ['k-main-0001']); // the first read starts, and fails after the person's message
     r.owed.personWrote(S);
-    expect(await telling).toEqual({ held: [] });
+    expect(await telling).toEqual({ held: [], unknown: [] });
     await flush();
     disk.failing = false;
     expect(await store.loadSheetHold(S)).toEqual([]);
@@ -583,7 +584,7 @@ describe('the Stop’s hold, over the ringer', () => {
     await flush();
     // a second engine host over the same store: the teller's table, and the hold's answer for a session with no process
     const second = new SheetOwed({ store, log: () => {} });
-    expect(await tell(second, ['k-main-0001'], ['k-rest-0001'])).toEqual({ held: [S] });
+    expect(await tell(second, ['k-main-0001'], ['k-rest-0001'])).toEqual({ held: [S], unknown: [] });
     // and a launch under it attaches to the hold before it may ring
     const launch = rig({ owed: second, store });
     await launch.attach();

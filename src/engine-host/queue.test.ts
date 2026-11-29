@@ -2163,6 +2163,46 @@ describe('ringWaits, the ringer’s one question of the queue (question sheet C5
     t.h.turn = false;
     expect(t.queue.ringWaits()).toBe(false);
   });
+
+  // The narrow confirmation, item 1: the engine's `cancelled` for a steer being held ends its unstarted count before the
+  // cancel's reply (pass3/steer-next-cancelled), and the app entry comes only after that reply
+  it('holds while a person’s steer is being withdrawn into the app queue, between the engine’s cancelled and the entry', async () => {
+    const t = await harness();
+    t.h.turn = true;
+    const { messageUuid } = await t.queue.steer('then this', { priority: 'next', person: true });
+    let answer!: () => void;
+    t.h.cancelAnswer = new Promise<void>((resolve) => (answer = resolve));
+    const holding = t.queue.hold(messageUuid);
+    await flush();
+    t.queue.onLifecycle(lifecycle(messageUuid, 'cancelled'));
+    t.h.turn = false; // the running turn ended too; the steer is no longer among the unstarted prompts
+    expect(t.queue.busy).toBe(false);
+    expect(t.queue.state.entries).toEqual([]);
+    expect(t.queue.ringWaits()).toBe(true);
+    answer();
+    await holding;
+    expect(t.queue.ringWaits()).toBe(true); // the entry, released or queued, replaces the claim
+  });
+
+  // The narrow confirmation, item 2: a removal deletes the entry before its save, and puts it back if the save fails
+  it('holds while the removal of the only queued message is being saved', async () => {
+    const store = new MemorySessionStateStore();
+    const t = await harness({ store });
+    t.h.turn = true;
+    const { entry } = await t.queue.send('only one');
+    t.h.turn = false;
+    let fail!: (error: Error) => void;
+    const saving = new Promise<void>((_resolve, reject) => (fail = reject));
+    store.saveQueue = async () => saving;
+    const removing = t.queue.remove(entry.queueId);
+    await flush();
+    expect(t.queue.state.entries).toEqual([]);
+    expect(t.queue.ringWaits()).toBe(true); // the outcome is unknown: the entry may come back
+    fail(new Error('disk full'));
+    await expect(removing).rejects.toThrow('disk full');
+    expect(t.queue.state.entries.map((e) => e.content)).toEqual(['only one']);
+    expect(t.queue.ringWaits()).toBe(true);
+  });
 });
 
 describe('the host’s own steer, the sheet’s ring (question sheet C5)', () => {

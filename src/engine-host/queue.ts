@@ -139,10 +139,12 @@ export class MessageQueue {
   // the host's acceptance of a person's message until the engine has it as a turn and that turn has ended: the queue
   // not yet recovered or adopted (its entries are still the store's); any entry in the app queue, whatever its state (a
   // submission waits from `send` until its turn's end retires it, and its successor is an entry before its own write);
-  // any steer registered and not yet flushed (from `steer` until its out row); and `busy` (an open turn, which the
-  // normaliser holds from the out row of any written frame until its turn ends, and a submission's preparation)
+  // any steer registered and not yet flushed (from `steer` until its out row); a steer claimed for a withdrawal (a hold,
+  // a Stop's or a cancel), whose engine `cancelled` ends its unstarted count before the reply that makes it an entry; a
+  // removal not yet saved, which puts its entry back if the save fails; and `busy` (an open turn, which the normaliser
+  // holds from the out row of any written frame until its turn ends, and a submission's preparation)
   ringWaits(): boolean {
-    return !this.loaded || this.entries.length > 0 || this.unflushed.size > 0 || this.busy;
+    return !this.loaded || this.entries.length > 0 || this.unflushed.size > 0 || this.withdrawing.size > 0 || this.removing > 0 || this.busy;
   }
 
   // recover() ran: until then the persisted queue is the store's, never this object's (`session.queue.list`, M5)

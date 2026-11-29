@@ -1049,6 +1049,9 @@ export class EngineSession {
     this.sheetEvidenceFloor = this.mcpAsked().seq;
     this.sheetToolShown = null;
     void this.readMcpServers();
+    // the narrow confirmation (item 4): a final "no" stopped the ringer's timer; it considers again, so the unknown
+    // evidence is asked for on row 7's schedule should that read fail
+    this.considerRing();
   }
 
   // The process's control client (null before spawn), for the per-subtype calls later milestones build on (M4's
