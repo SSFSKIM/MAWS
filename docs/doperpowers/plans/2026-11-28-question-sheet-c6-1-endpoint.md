@@ -684,7 +684,15 @@ For M3's first test, before `attention-feed.ts` is edited: `pnpm vitest run test
 
 ## Outcomes & Retrospective
 
-Pending — written at finish.
+**M1 to M3 (2026-11-29, before the landing).** A device on another machine can now read a session's sheet as pages of a view, look up keys and closed questions, fetch a reference's body, list the sheets it views, put lines under an act, and follow the `sheet` feed and the attention feed's sheet items, for a terminal session and a MAWS-run session alike; the phone's class is offered none of it, and the app sends none of it until C6.2. Every acceptance clause but A17 is proven by a suite named in the milestones' Proves lists; A17 is M4's.
+
+What went as planned: the shapes, the wire (additions only, `WIRE_MINOR` 67, `RL2_PROTOCOL.minor` 19), the resolver as one target rule over one pure function, the act's claim fields, and the synchronous read of the binding in the step of every hand-over (N5), which held through every review.
+
+What the reviews found, and what it says about the design: almost every finding past M1 was one shape, the composite's §2 sentence that nothing below the floor may depend on a sheet the caller cannot view, broken on a path the document had not enumerated: a binding read that throws after readiness, a machine read that rejects, a list row whose read fails, a refusal the gate reaches past the floor, the time an unplaced id takes, a hidden item's place in a map's insertion order, a hidden sheet's change re-cutting a group the device holds. The document named four such places (N23); the build found about a dozen more. Each fix was local, but the class is open-ended, and C6.3 widens the same surface: its author should expect to walk every publication path, refusals and failures included, against that sentence rather than trust a list. Two rulings came out of it and are in the composite: in an output naming several sessions only readiness fails the whole answer, a row that cannot be judged is withheld; and an index outage touches sheet items alone.
+
+What the document got wrong about the codebase, fixed in place: no `SHEET_PUT_BUDGET_MS` was needed (nothing bounds a machine command by time); `isAction` drops an `action.session` without a `context`; four pins the Touches lists did not name meet every registry change; the order of sessions on the wire reaches main's notifier, so a remedy had to keep master's chronology (§P7). The spine stays loaded under an open channel, but nothing outside it watches the sheet's records, so a device with no open channel misses a terminal session's question until it reconnects: C6.3's, by the coordinator's ruling.
+
+Cost: three milestones, two fix rounds each for M2 and M3, a branch review of three reads; every gate on GitHub Actions, nothing run on the authoring machine.
 
 ## For the composite's writer
 
