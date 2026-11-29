@@ -28,6 +28,11 @@ export const NO_SESSION = '';
 export async function prepareSheetStanding(member: string, ctx: SheetStandingContext): Promise<SheetStanding> {
   const ranks = await ctx.ranks(member);
   await askSheetSession(undefined, ctx.dispatch);
+  return standingOver(ranks, ctx);
+}
+
+/** The step over ranks already read, capturing nothing else: each call reads the bindings, the kind and the rank as they are then. */
+export function standingOver(ranks: SessionRanks, ctx: Pick<SheetStandingContext, 'bindings' | 'records'>): SheetStanding {
   return (session, grade) => {
     if (!ranks.current()) return { is: 'moved' };
     // asked before any session is looked at, so alike for every session and for none

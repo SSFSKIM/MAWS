@@ -504,4 +504,167 @@ describe('the attention feed’s sheet items', () => {
     await settle();
     expect(s.delivered()).toContain(`sheet:${TERMINAL}:q1`);
   });
+
+  it('withholds a terminal session’s sheet item where the device did not list `rl2.sheet`, and reads `attention.list` alone', async () => {
+    const s = sheetScene();
+    s.terminal(TERMINAL, 'app-t');
+    s.state.views.add(`A:${TERMINAL}`);
+    s.machine.set('app-t', [sheetItem('app-t', TERMINAL)]);
+    s.open();
+    await settle();
+    expect(s.snaps()).toEqual([[]]);
+    s.change('app-t', [sheetItem('app-t', TERMINAL), sheetItem('app-t', TERMINAL, 'q2')]);
+    await settle();
+    expect(s.bodies()).toEqual([]);
+    expect(s.state.asked.filter((name) => name.startsWith('attention.'))).toEqual(['attention.list']);
+  });
+
+  it('admits a MAWS-run session’s sheet item on its own engine session, not on the one its app session runs now, for either kind of channel', async () => {
+    for (const listed of [false, true]) {
+      // app-r ran RUN and runs OTHER now; the index binds RUN to the record it discovered for the old transcript
+      const scene = (views: string) => {
+        const s = sheetScene({ listed });
+        s.sminos.set(`B:${RUN}`, { lane: 'B', session: RUN, owners: ['m-1'] });
+        s.sminos.set(`B:${OTHER}`, { lane: 'B', session: OTHER, owners: ['m-2'] });
+        s.records.set('app-r', { appId: 'app-r', engineSessionId: OTHER });
+        s.index.set(RUN, { appSessionId: 'app-old' });
+        s.state.views.add(views);
+        s.machine.set('app-r', [sheetItem('app-r', RUN)]);
+        return s;
+      };
+      const own = scene(`B:${RUN}`);
+      own.open();
+      await settle();
+      expect(own.delivered(), `listed: ${listed}`).toEqual([`sheet:${RUN}:q1`]);
+      // master's cut ranks it on app-r's placement, OTHER, whose member then gets an item of a session it cannot view
+      const moved = scene(`B:${OTHER}`);
+      moved.open();
+      await settle();
+      expect(moved.delivered(), `listed: ${listed}`).toEqual([]);
+    }
+  });
+
+  it('judges a waiting sheet item’s kind as it is taken: a MAWS-run item that turns out a terminal session’s is not sent where the device did not list `rl2.sheet`', async () => {
+    for (const listed of [false, true]) {
+      const s = sheetScene({ listed });
+      s.run(RUN, 'app-r');
+      s.state.views = new Set([`B:${RUN}`, `A:${RUN}`]); // the member views it under either kind
+      s.open(1); // the snapshot spends the credit
+      await settle();
+      s.change('app-r', [sheetItem('app-r', RUN)]);
+      await settle();
+      expect(s.bodies()).toEqual([]); // waiting for credit
+      s.sminos.set(`A:${RUN}`, { lane: 'A', session: RUN, owners: ['m-1'] }); // sminos's terminal record, no event said
+      s.credit(1 << 20);
+      await settle();
+      if (listed) expect(s.delivered(), 'listed').toEqual([`sheet:${RUN}:q1`]);
+      else {
+        expect(s.delivered(), 'not listed').toEqual([]);
+        expect(s.ended()).toEqual([{ t: 'ended', sub: 'att', reason: 'behind' }]);
+      }
+    }
+  });
+
+  it('sends no waiting sheet item whose binding moved with no event said, ending the stream `behind`; the feed opened again is cut afresh', async () => {
+    const s = sheetScene({ listed: true });
+    s.run(RUN, 'app-r');
+    s.state.views.add(`B:${RUN}`);
+    s.open(1);
+    await settle();
+    s.change('app-r', [sheetItem('app-r', RUN)]);
+    await settle();
+    s.index.delete(RUN); // the app session rebound: no record names RUN now
+    s.credit(1 << 20);
+    await settle();
+    expect(s.delivered()).toEqual([]);
+    expect(s.ended()).toEqual([{ t: 'ended', sub: 'att', reason: 'behind' }]);
+    s.open();
+    await settle();
+    expect(s.snaps().at(-1)).toEqual({ items: [], silent: [] });
+  });
+
+  it('takes back a waiting sheet item whose session the member stopped viewing, telling the device nothing of it', async () => {
+    const s = sheetScene({ listed: true });
+    s.run(RUN, 'app-r');
+    s.state.views.add(`B:${RUN}`);
+    s.open(1);
+    await settle();
+    s.change('app-r', [sheetItem('app-r', RUN)]);
+    await settle();
+    s.state.views.delete(`B:${RUN}`);
+    s.feeds.accessChanged();
+    s.credit(1 << 20);
+    await settle();
+    expect(s.delivered()).toEqual([]);
+    expect(s.ended()).toEqual([]);
+  });
+
+  // A14: a device that subscribes after the items were first told learns which of them were silent all along.
+  it('says which items are silent in the snapshot and in each change where both sides listed `rl2.sheet`, and in neither shape where they did not', async () => {
+    const listedScene = sheetScene({ listed: true });
+    const plain = sheetScene();
+    for (const s of [listedScene, plain]) {
+      s.run(RUN, 'app-r');
+      s.state.views.add(`B:${RUN}`);
+      s.machine.set('app-r', [sheetItem('app-r', RUN, 'q1'), sheetItem('app-r', RUN, 'q2')]);
+      s.silent.add(`sheet:${RUN}:q1`);
+      s.open();
+      await settle();
+      s.change('app-r', [sheetItem('app-r', RUN, 'q1'), sheetItem('app-r', RUN, 'q2'), sheetItem('app-r', RUN, 'q3')], [`sheet:${RUN}:q1`, `sheet:${RUN}:q3`]);
+      await settle();
+    }
+    expect(listedScene.snaps()).toEqual([{ items: [sheetItem('app-r', RUN, 'q1'), sheetItem('app-r', RUN, 'q2')], silent: [`sheet:${RUN}:q1`] }]);
+    expect(listedScene.bodies()).toEqual([{ appSessionId: 'app-r', items: [sheetItem('app-r', RUN, 'q1'), sheetItem('app-r', RUN, 'q2'), sheetItem('app-r', RUN, 'q3')], silent: [`sheet:${RUN}:q1`, `sheet:${RUN}:q3`] }]);
+    expect(listedScene.state.asked).toContain('attention.snapshot');
+    expect(plain.snaps()).toEqual([[sheetItem('app-r', RUN, 'q1'), sheetItem('app-r', RUN, 'q2')]]);
+    expect(plain.bodies()).toEqual([{ appSessionId: 'app-r', items: [sheetItem('app-r', RUN, 'q1'), sheetItem('app-r', RUN, 'q2'), sheetItem('app-r', RUN, 'q3')] }]);
+  });
+
+  it('withholds a sheet item it cannot judge while the bindings cannot be read, ends nothing, and sends it once they can (N23)', async () => {
+    const s = sheetScene({ listed: true });
+    s.terminal(TERMINAL, 'app-t');
+    s.state.views.add(`A:${TERMINAL}`);
+    s.machine.set('app-t', [sheetItem('app-t', TERMINAL)]);
+    s.state.ready = false;
+    s.open();
+    await settle();
+    expect(s.snaps()).toEqual([{ items: [], silent: [] }]);
+    expect(s.ended()).toEqual([]);
+    s.state.ready = true; // worked out again on the re-check backoff
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(s.bodies()).toEqual([{ appSessionId: 'app-t', items: [sheetItem('app-t', TERMINAL)], silent: [] }]);
+  });
+
+  it('ends `unavailable` when the bindings cannot be read for a sheet item the device holds', async () => {
+    const s = sheetScene({ listed: true });
+    s.terminal(TERMINAL, 'app-t');
+    s.state.views.add(`A:${TERMINAL}`);
+    s.machine.set('app-t', [sheetItem('app-t', TERMINAL)]);
+    s.open();
+    await settle();
+    expect(s.delivered()).toEqual([`sheet:${TERMINAL}:q1`]);
+    s.state.ready = false;
+    s.change('app-t', [sheetItem('app-t', TERMINAL), sheetItem('app-t', TERMINAL, 'q2')]);
+    await settle();
+    expect(s.bodies()).toEqual([]);
+    expect(s.ended()).toEqual([{ t: 'ended', sub: 'att', reason: 'unavailable' }]);
+  });
+
+  it('shows a member who views nothing the same messages, the bindings unreadable, whether the machine lists a sheet item they cannot view or none (N23)', async () => {
+    const sent: unknown[][] = [];
+    for (const withSheet of [true, false]) {
+      const s = sheetScene({ listed: true });
+      s.state.ready = false;
+      if (withSheet) {
+        s.run(RUN, 'app-r');
+        s.machine.set('app-r', [sheetItem('app-r', RUN)]);
+      }
+      s.open();
+      await settle();
+      if (withSheet) s.change('app-r', [sheetItem('app-r', RUN), sheetItem('app-r', RUN, 'q2')]);
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      sent.push(s.ch.sent.map((m) => ({ ...m, ...(m.t === 'subbed' || m.t === 'snap' ? { epoch: 'e' } : {}) })));
+    }
+    expect(sent[0]).toEqual(sent[1]);
+  });
 });

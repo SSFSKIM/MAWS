@@ -30,8 +30,8 @@ import { registerFilesHandlers } from '../../src/services/files/register';
 import { Index } from '../../src/services/index/index';
 import { registerIndexHandlers } from '../../src/services/index/register';
 import { summary } from '../support/index-fixture';
-import { iso } from './org-fixtures';
-import { evs, makeOrg, of, openRemote, snapshot, snapshots, startEndpoint, stopAll, until, waitFor, type Fixture, type Msg, type Org, type Remote } from './sub-harness';
+import { iso, newDevice } from './org-fixtures';
+import { evs, laneAMember, makeOrg, of, openRemote, sminos, snapshot, snapshots, startEndpoint, stopAll, until, waitFor, type Fixture, type Msg, type Org, type Remote } from './sub-harness';
 
 let org: Org;
 const started: Fixture[] = [];
@@ -1020,5 +1020,260 @@ describe('a checkout feed whose bounds couldn’t be read', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(sent).toEqual([]);
     feeds.stop();
+  });
+});
+
+// ---- The question sheet's C6.1 (docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md §P6, §P7) ------------
+// Over a real sealed channel, for a terminal session and a MAWS-run session: the machine's `sheet` feed tells a sheet to
+// a subscriber who views its session and to no other, and takes back what waits once the rights go; the `attention`
+// feed and `attention.list` admit each sheet item by the sheet's resolver, a terminal session's only where both sides
+// listed `rl2.sheet`. The index's bindings are one table, which the endpoint reads and the spine's `sheet.session` answers.
+
+const TERMINAL = '5eed0000-0000-4000-8000-0000000000a1';
+const RUN = '5eed0000-0000-4000-8000-0000000000b1';
+const MOVED = '5eed0000-0000-4000-8000-0000000000b2';
+const SHEET = ['rl2.sheet'];
+
+function sheetSummary(session: string, open = 1): Record<string, unknown> {
+  return { session, appSessionId: null, title: null, live: null, seq: 1, open, queued: 0, pending: 0, hidden: 0, oldestAskedAt: null, unreadable: false };
+}
+
+/** The sheet's "Question waiting" item of `session`'s `q`, listed under `appSessionId`. */
+function sheetAtt(appSessionId: string, session: string, q = 'q1'): Item {
+  return { id: `sheet:${session}:${q}`, appSessionId, sessionId: session, kind: 'async_input', request: { requestId: q, toolUseId: `call-${q}`, taskId: null, agentId: null }, summary: 'Which one?', createdAt: AT, state: 'pending', stateChangedAt: AT, expiresAt: null };
+}
+
+/**
+ * A machine with sheets: its index's bindings (engine session → app session), its `sheet.list` and `sheet.changed`, its
+ * attention items (`attention.list`, `attention.snapshot`, `attention.changed`); C holds a native device here too (c2).
+ */
+async function sheetMachine() {
+  const c2 = await newDevice('c2');
+  const index = { rows: new Map<string, { appSessionId: string }>(), ready: true };
+  const f = await startEndpoint(org, started, {
+    sheetBindings: { ready: () => index.ready, of: (session) => index.rows.get(session) ?? null },
+    amend: (s) => void s.members.find((m) => m.id === org.C)!.devices.push(c2.device),
+    limits: { perSource: { burst: 100, perMinute: 6_000 }, overall: { burst: 100, perMinute: 6_000 } },
+  });
+  const sheets = new Map<string, Record<string, unknown>>();
+  const items = new Map<string, Item[]>();
+  const silent = new Set<string>();
+  f.spine.handle('sheet.session', (input) => {
+    if (!index.ready) throw new Error('the index is unavailable');
+    const session = (input as { session?: string }).session;
+    return { placement: (session === undefined ? undefined : index.rows.get(session)) ?? null };
+  });
+  f.spine.handle('sheet.list', () => ({ sessions: [...sheets.values()], door: { known: false } }));
+  let held: Promise<void> | null = null;
+  // the answer is made when the read arrives, and reaches the endpoint once a hold (`holdList`) is let go
+  f.spine.handle('attention.list', async () => {
+    const answer = [...items.values()].flat();
+    await held;
+    return answer;
+  });
+  f.spine.handle('attention.snapshot', () => {
+    const all = [...items.values()].flat();
+    return { items: all, silent: all.map((item) => item.id as string).filter((id) => silent.has(id)) };
+  });
+  const s = await sminos(f, []);
+  const asked = (name: string) => f.host.calls.filter((c) => c.name === name).length;
+  return {
+    f,
+    c2,
+    index,
+    sheets,
+    items,
+    silent,
+    asked,
+    /** A terminal session: sminos's lane A record (the machine's owners', B holding `share`), and the index's discovered record. */
+    async terminal(session: string, appSessionId: string, share: 'view' | null) {
+      s.send({ t: 'member', ...laneAMember({ session, alias: session.slice(-4), ...(share === null ? {} : { shares: [{ member: org.B, grade: share }] }) }) });
+      await until(() => {
+        const record = f.endpoint.rl10.members.record({ lane: 'A', session });
+        return record !== null && (record.shares ?? []).length === (share === null ? 0 : 1);
+      }, 'sminos’s record of the terminal session');
+      f.spine.set(appSessionId, session, { appId: appSessionId });
+      index.rows.set(session, { appSessionId });
+    },
+    /** A MAWS-run session: its app session's record, sminos's lane B record (the machine's owners', B holding `share`), its binding. */
+    run(session: string, appSessionId: string, share: 'view' | null) {
+      f.spine.set(appSessionId, session, { appId: appSessionId });
+      f.records.set({ lane: 'B', session, owners: ['@machine'], ...(share === null ? {} : { shares: [{ member: org.B, grade: share }] }) }, appSessionId);
+      index.rows.set(session, { appSessionId });
+    },
+    announce(session: string, next: Record<string, unknown> | null) {
+      if (next === null) sheets.delete(session);
+      else sheets.set(session, next);
+      f.host.emitMachine('sheet.changed', { session, summary: next });
+    },
+    holdList(): () => void {
+      let release: () => void = () => {};
+      held = new Promise<void>((resolve) => (release = resolve));
+      return () => {
+        held = null;
+        release();
+      };
+    },
+    attention(appSessionId: string, list: Item[], quiet: string[] = []) {
+      if (list.length === 0) items.delete(appSessionId);
+      else items.set(appSessionId, list);
+      f.host.emitMachine('attention.changed', { appSessionId, items: list, silent: quiet });
+    },
+  };
+}
+
+async function sheetFeed(r: Remote, sub: string, credit = 4 * 1024 * 1024): Promise<Msg> {
+  const from = r.inbox.length;
+  await r.channel.send({ t: 'sub', sub, feed: 'sheet', cursor: null, credit } as never);
+  return waitFor(r, (m) => m.sub === sub && (m.t === 'subbed' || m.t === 'ended'), `the answer to sheet feed ${sub}`, from);
+}
+
+describe.each(['terminal', 'MAWS-run'] as const)('the machine’s sheet feed, for a %s session (the question sheet’s C6.1)', (kind) => {
+  const place = async (m: Awaited<ReturnType<typeof sheetMachine>>, share: 'view' | null) => {
+    const session = kind === 'terminal' ? TERMINAL : RUN;
+    if (kind === 'terminal') await m.terminal(session, 'app-s', share);
+    else m.run(session, 'app-s', share);
+    return session;
+  };
+
+  it('shows a subscriber who views the session its sheet and each change, and one who does not nothing (A3)', async () => {
+    const m = await sheetMachine();
+    const session = await place(m, 'view');
+    m.sheets.set(session, sheetSummary(session));
+    const [b, c] = [await openRemote(m.f, org.b1, org.B, { capabilities: SHEET }), await openRemote(m.f, m.c2, org.C, { capabilities: SHEET })];
+    for (const r of [b, c]) expect(await sheetFeed(r, 'sh')).toMatchObject({ t: 'subbed', mode: 'snapshot', seq: 0 });
+    expect((await snapshot(b, 'sh')).body).toEqual({ sessions: [sheetSummary(session)] });
+    expect((await snapshot(c, 'sh')).body).toEqual({ sessions: [] });
+    m.announce(session, sheetSummary(session, 2));
+    await until(() => evs(b, 'sh').length === 1, 'the change told to the viewer');
+    await settle();
+    expect(evs(b, 'sh').map((e) => e.body)).toEqual([{ session, summary: sheetSummary(session, 2) }]);
+    expect(evs(c, 'sh')).toEqual([]);
+    expect(JSON.stringify(c.inbox)).not.toContain(session);
+  });
+
+  it('takes back a change waiting for the device’s credit once the share goes, and tells the session gone (A6)', async () => {
+    const m = await sheetMachine();
+    const session = await place(m, 'view');
+    m.sheets.set(session, sheetSummary(session));
+    const b = await openRemote(m.f, org.b1, org.B, { capabilities: SHEET });
+    await sheetFeed(b, 'sh', 1); // the snapshot spends the credit
+    await snapshot(b, 'sh');
+    m.announce(session, sheetSummary(session, 7));
+    await settle();
+    expect(evs(b, 'sh')).toEqual([]);
+    await place(m, null); // the share removed: the endpoint hears the record's change
+    await settle();
+    await b.channel.send({ t: 'credit', sub: 'sh', bytes: 1 << 20 } as never);
+    await until(() => evs(b, 'sh').length === 1, 'the session told gone');
+    await settle();
+    expect(evs(b, 'sh').map((e) => e.body)).toEqual([{ session, summary: null }]);
+    expect(JSON.stringify(b.inbox)).not.toContain('"open":7');
+  });
+});
+
+describe('the machine’s sheet feed, admitted (the question sheet’s C6.1)', () => {
+  it('is refused to a web-cards device (`class`), and ended `not-offered` for a native device that did not list `rl2.sheet`, the machine asked nothing', async () => {
+    const m = await sheetMachine();
+    const phone = await openRemote(m.f, org.c1, org.C, { passkey: org.passkey, capabilities: SHEET });
+    expect(await sheetFeed(phone, 'sh')).toMatchObject({ t: 'ended', reason: 'class' });
+    const before = [m.asked('sheet.list'), m.asked('sheet.session')];
+    const older = await openRemote(m.f, org.b1, org.B);
+    expect(await sheetFeed(older, 'sh')).toMatchObject({ t: 'ended', reason: 'not-offered' });
+    await settle();
+    expect([m.asked('sheet.list'), m.asked('sheet.session')]).toEqual(before);
+  });
+});
+
+describe('the attention feed’s sheet items over a sealed channel (the question sheet’s C6.1)', () => {
+  it('sends a terminal session’s sheet item to a viewer where both sides listed `rl2.sheet`, and nothing else of its app session; a MAWS-run session’s on its own standing (A13)', async () => {
+    const m = await sheetMachine();
+    await m.terminal(TERMINAL, 'app-t', 'view');
+    m.run(RUN, 'app-r', 'view');
+    m.items.set('app-t', [sheetAtt('app-t', TERMINAL), att('app-t', 'perm')]);
+    m.items.set('app-r', [sheetAtt('app-r', RUN)]);
+    m.silent.add(`sheet:${RUN}:q1`);
+    const b = await openRemote(m.f, org.b1, org.B, { capabilities: SHEET });
+    const c = await openRemote(m.f, m.c2, org.C, { capabilities: SHEET });
+    await feed(b, 'att', null, 'attention');
+    await feed(c, 'att', null, 'attention');
+    expect((await snapshot(b, 'att')).body).toEqual({ items: [sheetAtt('app-t', TERMINAL), sheetAtt('app-r', RUN)], silent: [`sheet:${RUN}:q1`] });
+    expect((await snapshot(c, 'att')).body).toEqual({ items: [], silent: [] });
+    m.attention('app-t', [sheetAtt('app-t', TERMINAL), sheetAtt('app-t', TERMINAL, 'q2'), att('app-t', 'perm')], [`sheet:${TERMINAL}:q2`]);
+    await until(() => evs(b, 'att').length === 1, 'the terminal session’s change');
+    await settle();
+    expect(evs(b, 'att').map((e) => e.body)).toEqual([{ appSessionId: 'app-t', items: [sheetAtt('app-t', TERMINAL), sheetAtt('app-t', TERMINAL, 'q2')], silent: [`sheet:${TERMINAL}:q2`] }]);
+    expect(evs(c, 'att')).toEqual([]);
+    expect(m.asked('attention.list')).toBe(0);
+  });
+
+  it('sends a device that did not list `rl2.sheet` today’s shapes and no terminal session’s item, reading `attention.list` alone', async () => {
+    const m = await sheetMachine();
+    await m.terminal(TERMINAL, 'app-t', 'view');
+    m.run(RUN, 'app-r', 'view');
+    shared(m.f, 'app-1', 'view');
+    m.items.set('app-t', [sheetAtt('app-t', TERMINAL)]);
+    m.items.set('app-r', [sheetAtt('app-r', RUN)]);
+    m.items.set('app-1', [att('app-1', 'r1')]);
+    const b = await openRemote(m.f, org.b1, org.B);
+    const opened = await attentionFeed(b, 'att');
+    // what master sends this device in a scene where nothing rebinds: the array, then `{appSessionId, items}`
+    expect(opened.snap).toEqual([sheetAtt('app-r', RUN), att('app-1', 'r1')]);
+    m.attention('app-r', [sheetAtt('app-r', RUN), sheetAtt('app-r', RUN, 'q2')], [`sheet:${RUN}:q2`]);
+    m.attention('app-t', [sheetAtt('app-t', TERMINAL), sheetAtt('app-t', TERMINAL, 'q2')]);
+    m.attention('app-1', [att('app-1', 'r1'), att('app-1', 'r2')]);
+    await until(() => evs(b, 'att').length === 2, 'the changes');
+    await settle();
+    expect(evs(b, 'att').map((e) => e.body)).toEqual([
+      { appSessionId: 'app-r', items: [sheetAtt('app-r', RUN), sheetAtt('app-r', RUN, 'q2')] },
+      { appSessionId: 'app-1', items: [att('app-1', 'r1'), att('app-1', 'r2')] },
+    ]);
+    expect(m.asked('attention.snapshot')).toBe(0);
+    expect(JSON.stringify(b.inbox)).not.toContain(TERMINAL);
+  });
+
+  it('sends no MAWS-run sheet item whose app session was since bound to an engine session another member views, to that member (who master sends it to)', async () => {
+    const m = await sheetMachine();
+    m.run(RUN, 'app-r', null);
+    // app-r runs MOVED now, which B views; the index's record of the old transcript holds RUN
+    m.f.spine.set('app-r', MOVED, { appId: 'app-r' });
+    m.f.records.set({ lane: 'B', session: MOVED, owners: ['@machine'], shares: [{ member: org.B, grade: 'view' }] }, 'app-r');
+    m.index.rows.set(RUN, { appSessionId: 'app-old' });
+    m.items.set('app-r', [sheetAtt('app-r', RUN)]);
+    const b = await openRemote(m.f, org.b1, org.B);
+    expect((await attentionFeed(b, 'att')).snap).toEqual([]);
+    expect(await call(b, 'attention.list', null)).toMatchObject({ ok: true, output: [] });
+  });
+});
+
+describe('attention.list’s sheet items (the question sheet’s C6.1)', () => {
+  it('keeps a terminal session’s sheet item for a viewer where both sides listed `rl2.sheet`, and for nobody else', async () => {
+    const m = await sheetMachine();
+    await m.terminal(TERMINAL, 'app-t', 'view');
+    m.items.set('app-t', [sheetAtt('app-t', TERMINAL), att('app-t', 'perm')]);
+    // A owns the machine, so views the terminal session, from a device that did not list the name
+    const [b, c, older] = [await openRemote(m.f, org.b1, org.B, { capabilities: SHEET }), await openRemote(m.f, m.c2, org.C, { capabilities: SHEET }), await openRemote(m.f, org.a1, org.A)];
+    expect(await call(b, 'attention.list', null)).toMatchObject({ ok: true, output: [sheetAtt('app-t', TERMINAL)] });
+    expect(await call(c, 'attention.list', null)).toMatchObject({ ok: true, output: [] });
+    expect(await call(older, 'attention.list', null)).toMatchObject({ ok: true, output: [] });
+  });
+
+  it('keeps no sheet item whose app session rebinds between the machine’s answer and the placements on the new session’s standing', async () => {
+    const m = await sheetMachine();
+    m.run(RUN, 'app-r', 'view');
+    m.items.set('app-r', [sheetAtt('app-r', RUN)]);
+    const b = await openRemote(m.f, org.b1, org.B, { capabilities: SHEET });
+    expect(await call(b, 'attention.list', null)).toMatchObject({ ok: true, output: [sheetAtt('app-r', RUN)] });
+    // the machine's answer, made, is held; meanwhile app-r is bound to MOVED, which B views, and RUN to the old
+    // transcript's record, which B does not: the placements, read after, say MOVED
+    const release = m.holdList();
+    const answer = call(b, 'attention.list', null);
+    await until(() => m.f.host.calls.filter((c) => c.name === 'attention.list').length >= 2, 'the machine’s answer');
+    m.f.spine.set('app-r', MOVED, { appId: 'app-r' });
+    m.f.records.set({ lane: 'B', session: MOVED, owners: ['@machine'], shares: [{ member: org.B, grade: 'view' }] }, 'app-r');
+    m.f.records.set({ lane: 'B', session: RUN, owners: ['@machine'] }, 'app-old');
+    m.index.rows.set(RUN, { appSessionId: 'app-old' });
+    release();
+    expect(await answer).toMatchObject({ ok: true, output: [] });
   });
 });

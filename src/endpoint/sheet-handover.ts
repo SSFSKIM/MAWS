@@ -14,7 +14,7 @@
 // worked out again with the next output, at the next change of access, and on the subscriptions' re-check backoff
 // (`Deferral`).
 import { questionOfItem } from '@shared/attention/sheet-item';
-import { prepareSheetStanding, type SheetStanding, type SheetStandingContext, type SheetVerdict } from './sheet-standing';
+import { prepareSheetStanding, standingOver, type SheetStanding, type SheetStandingContext, type SheetVerdict } from './sheet-standing';
 import { RECHECK_RETRY_MS } from './subscriptions';
 import { SheetUnavailable } from './targets';
 import type { SessionRanks } from './authorize';
@@ -44,18 +44,19 @@ export function standsAtTake(step: () => SheetStanding | null, sessions: readonl
 }
 
 /**
- * The standing check over ranks the feed already read (one read, so the feed's own cut and the sheet's judge the same
- * ranks): `sheet.session` asked with no session, which loads a cold spine. A spine that cannot answer gives a step that
- * answers `unavailable` while those ranks stand (`moved` once they do not), so a feed whose outputs hold no sheet goes
- * on as before and what it holds of one is judged as an outage.
+ * The standing check over ranks a path already read for its own cut (one read, so the two judge the same ranks):
+ * `sheet.session` asked with no session (N4), which loads a cold spine. A spine that cannot answer it is logged and the
+ * step is made all the same, since it reads the bindings' readiness itself at every call: while they cannot be read it
+ * answers `unavailable`, and once they can it judges, so what an output holds of a sheet waits out an outage and the
+ * rest of it goes as before.
  */
 export async function prepareOver(ranks: SessionRanks, member: string, ctx: Omit<SheetStandingContext, 'ranks'>, log: (line: string) => void): Promise<SheetStanding> {
   try {
     return await prepareSheetStanding(member, { ...ctx, ranks: () => Promise.resolve(ranks) });
   } catch (error) {
     if (!(error instanceof SheetUnavailable)) throw error;
-    log(`endpoint: a feed's sheet standing could not be prepared: ${error.message}`);
-    return () => (ranks.current() ? { is: 'unavailable' } : { is: 'moved' });
+    log(`endpoint: a sheet standing check was prepared over a spine that could not answer: ${error.message}`);
+    return standingOver(ranks, ctx);
   }
 }
 

@@ -212,11 +212,22 @@ export class SheetFeeds {
     if (feed.standing !== null) void this.#prepare(feed);
   }
 
+  /**
+   * The queued output left: the device holds it. An announcement heard while it waited is not told again for itself: a
+   * session's latest summary goes once, however many came meanwhile (one that changed it still differs from what is held).
+   */
   #taken(feed: Feed): void {
     const pending = feed.pending!;
     feed.pending = null;
-    if (pending.kind === 'snapshot') for (const [session, summary] of pending.sessions) feed.given.set(session, summary);
-    else if (pending.summary === null) feed.given.delete(pending.session);
+    if (pending.kind === 'snapshot') {
+      for (const [session, summary] of pending.sessions) {
+        feed.given.set(session, summary);
+        feed.told.delete(session);
+      }
+      return;
+    }
+    feed.told.delete(pending.session);
+    if (pending.summary === null) feed.given.delete(pending.session);
     else feed.given.set(pending.session, pending.summary);
   }
 
