@@ -267,7 +267,7 @@ describe('a followed session backfills, then tails its transcript', () => {
     await fixture.dispose();
   });
 
-  const start = async (options: { reconcileMs?: number; unboundReadWaitMs?: number } = {}) => {
+  const start = async (options: { reconcileMs?: number } = {}) => {
     service = new FsService({
       paths: fixture.paths,
       emit: (name, payload) => {
@@ -282,7 +282,6 @@ describe('a followed session backfills, then tails its transcript', () => {
         return reader;
       },
       reconcileMs: options.reconcileMs,
-      unboundReadWaitMs: options.unboundReadWaitMs,
       log: (line) => void logged.push(line),
     });
     await service.start();
@@ -491,7 +490,6 @@ describe('a followed session backfills, then tails its transcript', () => {
   it('fs.unbind drops the pair and stops the session\'s followers; later events carry no app id, and an unknown id is a no-op', async () => {
     const path = await fixture.addTranscript(REWIND_DIR, REWIND, rewindLines);
     const fs = await start();
-    await fs.scan([]); // #913: main has scanned, so an id it unbinds is refused at once
     fs.bind([{ sessionId: REWIND, appSessionId: APP }]);
     await fs.eventsSnapshot(APP, null);
     expect(fs.state()).toMatchObject({ bound: 1, followed: [{ appSessionId: APP, agentId: null }] });
@@ -638,39 +636,8 @@ describe('a followed session backfills, then tails its transcript', () => {
     expect(delivered().length).toBeGreaterThan(5);
   });
 
-  // #913: a fresh host (a restart's, a handover's successor) learns its app ids from main's first fs.scan, which main sends
-  // after its resync; a read held across the restart reaches the host at its welcome, before it
-  it('answers a read asked before main\'s first fs.scan once that scan binds its id, and refuses an unbound id only past the wait', async () => {
-    const path = await fixture.addTranscript(REWIND_DIR, REWIND, rewindLines);
-    const fs = await start({ unboundReadWaitMs: 2_000 });
-    let settledAs: 'answered' | 'refused' | null = null;
-    const read = fs.eventsSnapshot(APP, null, { provisional: true });
-    void read.then(() => (settledAs = 'answered'), () => (settledAs = 'refused'));
-    const subagents = fs.subagents(APP);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(settledAs).toBeNull(); // not refused as an unknown session: it waits for main's scan
-    const { size, mtimeMs } = statSync(path);
-    await fs.scan([{ sessionId: REWIND, appSessionId: APP, size, mtimeMs }]);
-    const page = await read;
-    expect(page.events.length).toBeGreaterThan(5);
-    expect(page.events.some((event) => event.kind === 'user.message')).toBe(true);
-    await expect(subagents).resolves.toEqual({ agents: [] });
-    // once main has scanned, an id it did not bind is refused at once
-    const asked = Date.now();
-    await expect(fs.eventsSnapshot('app-unbound' as AppSessionId, null)).rejects.toThrow('unknown app session: app-unbound');
-    expect(Date.now() - asked).toBeLessThan(500);
-  });
-
-  it('refuses an unbound id once the wait for main\'s first fs.scan runs out (#913)', async () => {
-    const fs = await start({ unboundReadWaitMs: 300 });
-    const asked = Date.now();
-    await expect(fs.eventsSnapshot('app-unbound' as AppSessionId, null)).rejects.toThrow('unknown app session: app-unbound');
-    expect(Date.now() - asked).toBeGreaterThanOrEqual(290);
-  });
-
   it('refuses every fs.* command for an app session id main has not bound', async () => {
     const fs = await start();
-    await fs.scan([]); // main has scanned and bound nothing
     const unknown = 'app-unbound' as AppSessionId;
     const message = 'unknown app session: app-unbound';
     await expect(fs.eventsSnapshot(unknown, null)).rejects.toThrow(message);
