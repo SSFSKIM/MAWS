@@ -21,7 +21,7 @@ How to see each of these is Concrete Steps. What closes the child is its accepta
 - [x] (2026-11-29 05:20Z) M2 — The resolver, the standing check, the rows, the act and its query. Gates green (runs 46214379364; 46219536774 and 46223495430 on the review fixes); task review clean after two fix rounds.
 - [x] (2026-11-29 09:40Z) M3 — The `sheet` feed, the attention feed's cut and silence, the capability. Gates green (run 46230154651; 46234254994 and 46237307442 on the review fixes); task review clean after two fix rounds, one finding shipped with and logged in `docs/tech-debt-tracker.md` (the order of coalesced attention changes under backpressure).
 - [x] (2026-11-29 19:30Z) The branch review (high rung): eight findings, then five in its re-read, then one in a narrow confirmation, all fixed (f9979fd8b, f2916f4a2, 014fa54da; gates 46244375559, 46283012748, 46285733086). The order side channel, logged at M3, was fixed by the coordinator's ruling.
-- [ ] The landing (M1 to M3, one pull request).
+- [ ] The landing (M1 to M3, one pull request): #915 opened 2026-11-29 on `acdac8280`, with hosted class 1a green but for two unit reds on code the branch does not touch (named in its description); M4 follows in a pull request stacked on it.
 - [x] (2026-11-29 20:30Z) M4 — Live on a Mac, the acceptance as written, the record. Steps 1 to 10 (6a included) passed whole on a second Mac on `3d0eaaeee` (branch `question-sheet-c6-1-live`, cut at the landing's head `acdac8280`; static green, run 46293172347); no defect in shipped code; US$0.0125 of Haiku across four attempts. Notes: `spikes/question-sheet-c6-1-live/RUN.md`.
 
 ## Words this document adds
