@@ -482,11 +482,14 @@ describe('request card placements and delivery states', () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole('radio', { name: 'Other…' }));
     expect(screen.getByRole('button', { name: 'Next' }).getAttribute('aria-disabled')).toBe('true'); // blank is no answer
-    await user.type(screen.getByRole('textbox', { name: 'Other answer to Which color do you prefer?' }), 'Teal{Enter}');
+    const box = screen.getByRole('textbox', { name: 'Other answer to Which color do you prefer?' });
+    await user.type(box, 'Teal{Shift>}{Enter}{/Shift}green');
+    expect(screen.getByText('1 of 2')).toBeTruthy(); // Shift+Enter is a new line in the answer, not Next
+    await user.type(box, '{Enter}');
     expect(screen.getByText('2 of 2')).toBeTruthy();
     await user.click(screen.getByRole('checkbox', { name: 'Pear' }));
     await user.click(screen.getByRole('button', { name: 'Submit' }));
-    await waitFor(() => expect(answers()).toEqual([{ kind: 'question', answers: { 'Which color do you prefer?': 'Teal', 'Which fruits do you like?': 'Pear' } }]));
+    await waitFor(() => expect(answers()).toEqual([{ kind: 'question', answers: { 'Which color do you prefer?': 'Teal\ngreen', 'Which fruits do you like?': 'Pear' } }]));
   });
 
   it('Skip leaves a question out of the reply; skipping the last sends the rest, and skipping every one sends none', async () => {

@@ -121,11 +121,9 @@ const TABLE: Record<string, TableRow> = {
   [MAWS_TOOL_USE.artifact_resolve]: grouped('other'),
   [MAWS_TOOL_USE.artifact_dataset]: grouped('other'),
   [MAWS_TOOL_USE.artifact_search]: grouped('other'),
-  // E13 start: a cua_repl `js` call is a cell of its own, never folded into a group of MCP calls, so the browser
-  // activity under it is in view without opening a group (it folds with the turn's work, as every cell does)
-  [CUA_JS_TOOLS[0]]: standalone('mcp'),
-  [CUA_JS_TOOLS[1]]: standalone('mcp'),
-  // E13 end
+  // obs23 (the owner's ruling "js + failed join", 2026-11-29, superseding E13's cell of its own): a cua_repl `js` call is
+  // a step of its run, as every MCP call is; the browser activity under it is drawn under it once its run is opened, and
+  // after the run's line while it is closed (`withBrowserActivityRows`)
 };
 
 export const MCP_TOOL = /^mcp__([^_].*?)__(.+)$/;

@@ -15,7 +15,7 @@ import { drawsEngine, firstEngineRef, hasInk } from '../../engine-surface/tree';
 import type { AskedSite } from '@shared/engine/surface';
 import { liveBuffer, useTranscriptStore } from '../../stores/transcript';
 import { turnRows } from '../model/derive';
-import type { Row, RowId } from '../model/rows';
+import type { Cell, Row, RowId, TurnId } from '../model/rows';
 import { useDisclosure, useTranscriptContext } from '../view/context';
 import { arrivalInput, asksAsRun, assistantInput, callInput, commandInput, groupInput, noticeFollows, questionInput, sentInput, standaloneRunInput, thinkingInput, toolInputs, turnLineInput, userInput } from './adapters';
 import { useOwnerChannelSurface, useTranscriptSurface } from './context';
@@ -95,6 +95,20 @@ function useRowAsk(row: Row | undefined): Ask | null {
     case 'divider': return state.ui.noTurnFold === true ? of('TurnDuration', turnLineInput(row, turn, revealed)) : null;
     default: return null;
   }
+}
+
+/**
+ * obs23 (the medium review's finding 6): a call's browser activity inside its opened run, drawn exactly while the call's
+ * own `ToolUse` ask leaves anything in sight, by a probe of that ask (the one a run's member makes, so one ask is sent):
+ * a mod that hides the call hides its activity with it, as `SurfaceFollower` does for a call of its own.
+ */
+export function SurfaceCallFollower({ cell, turnId, children }: { cell: Cell; turnId: TurnId | null; children: ReactNode }) {
+  const { state, turn } = useTranscriptSurface({ turnId });
+  const input = state === undefined ? undefined : toolInputs(cell, turn, state.ui.revealed, state)[0];
+  const appSessionId = useOwnerChannelSurface();
+  const asked = appSessionId !== null && input !== undefined;
+  const answer = useSurfaceSite({ appSessionId, component: 'ToolUse', instanceId: input?.instanceId ?? cell.id, props: (input?.props ?? NO_PROPS) as Record<string, unknown>, enabled: asked });
+  return asked && drawsNothing(answer) ? null : children;
 }
 
 /** A row drawn while the row it follows is in sight, by a probe of that row's ask; drawn as it is where it follows none. */

@@ -25,6 +25,7 @@ import { Transcript } from '../Transcript';
 import { renderRow, rowOf, storeWith } from './test-support';
 
 const JS = 'mcp__plugin_cua_cua_repl__js';
+const PANE = 'mcp__maws__show_pane'; // obs23: a call that never joins a run, now that a js call does
 const IMAGE = [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }];
 
 // The renderer's own stylesheet, so a rule's computed value is the one the app draws. happy-dom drops a border shorthand
@@ -177,9 +178,9 @@ describe('each case of the table, as a line', () => {
   it('running: the running ring in the mark’s place on a line with no box', async () => {
     const b = builder('2026-11-20T10:00:00.000Z');
     b.turn('u1', 'Open the page');
-    b.toolUse('js', JS, { code: "await page.goto('http://127.0.0.1:17391/')" });
+    b.toolUse('pane', PANE, { pane: 'browser' });
     const store = await opened(b.events);
-    const view = renderRow(cellRow(store.rows(), 'js'), { storeKey: store.key });
+    const view = renderRow(cellRow(store.rows(), 'pane'), { storeKey: store.key });
     const cell = view.container.querySelector<HTMLElement>('[data-cell-id]')!;
     expect([cell.dataset.status, cell.hasAttribute('data-standalone')]).toEqual(['running', true]);
     expect(style.textContent).toMatch(/\.transcript-cell\[data-status="running"\] > \.transcript-cell-line::before,/); // the ring, on any call's line
@@ -341,7 +342,7 @@ describe('the fix wave', () => {
     const b = builder('2026-11-20T10:00:00.000Z');
     b.turn('u1', 'Build, then look');
     b.toolUse('mk', 'Bash', { command: 'make', description: 'Build the app' }, 'm1', 0);
-    b.toolUse('js', JS, { code: "await page.goto('http://127.0.0.1:17391/')" }, 'm1', 1);
+    b.toolUse('pane', PANE, { pane: 'browser' }, 'm1', 1);
     const store = await opened(b.events);
     const row = () => cellRow(store.rows(), 'mk');
     expect(row().status).toBe('running');
@@ -443,7 +444,7 @@ describe('the last fix round', () => {
     const b = builder('2026-11-20T10:00:00.000Z');
     b.turn('u1', 'Build, then look');
     b.toolUse('mk', 'Bash', { command: 'make' }, 'm1', 0);
-    b.toolUse('js', JS, { code: "await page.goto('http://127.0.0.1:17391/')" }, 'm1', 1);
+    b.toolUse('pane', PANE, { pane: 'browser' }, 'm1', 1);
     const store = await opened(b.events);
     const session = sessionOfStoreKey(store.key)!;
     const draw = () => renderRow(cellRow(store.rows(), 'mk'), { storeKey: store.key }).container.querySelector<HTMLElement>(`[data-cell-id="${cellId.tool(tool('mk'))}"]`)!;
@@ -466,7 +467,7 @@ describe('the last fix round', () => {
     const b = builder('2026-11-20T10:00:00.000Z');
     b.turn('u1', 'Fix the typo');
     b.toolUse('ed', 'Edit', { file_path: '/p/notes.md', old_string: 'teh', new_string: 'the' }, 'm1', 0);
-    b.toolUse('js', JS, { code: "await page.goto('http://127.0.0.1:17391/')" }, 'm1', 1);
+    b.toolUse('pane', PANE, { pane: 'browser' }, 'm1', 1);
     const store = await opened(b.events);
     const counts = () => renderRow(cellRow(store.rows(), 'ed'), { storeKey: store.key }).container.querySelector('[data-cell-id] .transcript-counts');
     expect(cellRow(store.rows(), 'ed').status).toBe('running');

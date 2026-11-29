@@ -1,7 +1,8 @@
 // E13 (the in-app browser spec of 2026-10-08, "Action rows"; acceptance 10): what an agent did in the in-app browser
 // through cua_repl, on screen. Each activity is a persistent row of its own kind: directly under its `js` call's cell
 // while the call runs, live as main reports it, and still in view at the call's place once the turn folds (M3 fix
-// wave); one with no call to stand under is a row at its time. A transcript that mounts lists what main kept, so a
+// wave); one with no call to stand under is a row at its time. obs23: a `js` call in a run has its activity after the
+// run's line while the run is closed, and under the call inside the run once it is opened. A transcript that mounts lists what main kept, so a
 // reload or a re-mount shows the rows again. Page text is plain.
 import type { AppSessionId } from '@shared/graph/ids';
 import type { BrowserActivity } from '@shared/browser/activity';
@@ -114,10 +115,18 @@ describe('the rows of a js call', () => {
     await waitFor(() => expect(activityRows(view.container)).toEqual(ACTION_ROWS.slice(0, 2)));
     ACTIONS.slice(2).forEach((activity, i) => send(ATTACHED, later(started, 30 + i * 10), activity));
     await waitFor(() => expect(activityRows(view.container)).toEqual(ACTION_ROWS));
+    // obs23: the js call is a step of its run with the Read; the run is closed, its activity follows its line
     const open = shape(view.container);
-    const cell = open.indexOf('cell:j1');
-    expect(cell).toBeGreaterThan(-1);
-    expect(open.slice(cell + 1, cell + 1 + ACTION_ROWS.length)).toEqual(ACTION_ROWS);
+    const run = open.indexOf('group');
+    expect(run).toBeGreaterThan(-1);
+    expect(open.slice(run + 1, run + 1 + ACTION_ROWS.length)).toEqual(ACTION_ROWS);
+    // opened, the run draws the activity under the call, and the list no longer does
+    act(() => (view.container.querySelector('[data-kind="group"] .transcript-run-line') as HTMLButtonElement).click());
+    await waitFor(() => expect(activityRows(view.container)).toEqual([]));
+    const body = view.container.querySelector('[data-kind="group"]')!;
+    const drawn = [...body.querySelectorAll('[data-cell-id], [data-browser-activity]')].map((node) => node.getAttribute('data-cell-id') ?? `act:${node.textContent}`);
+    expect(drawn).toEqual(['cell:r1', 'cell:j1', ...ACTION_ROWS]);
+    act(() => (view.container.querySelector('[data-kind="group"] .transcript-run-line') as HTMLButtonElement).click());
 
     // the call returns, the agent answers, the turn ends and folds under the following reader
     const from = b.events.length;

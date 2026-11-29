@@ -136,9 +136,9 @@ describe('mounted transcript surface integration', () => {
   });
 
   // UX wave U2b (M5's fix wave 1, §E): a closed call that the live derivation drew as a run asks its run's site; the
-  // ToolUse drawing beside a ToolResult is a call's that never joins a run (here a computer-use call, which stands alone)
+  // ToolUse drawing beside a ToolResult is a call's that never joins a run (here the pane-opening call, which stands alone)
   it.each([true, false])('asks ToolResult from original provenance and preserves the ToolUse drawing (rewrite=%s)', async (rewrite) => {
-    const b = builder(); b.turn('u'); b.toolUse('t', 'mcp__cua_repl__js', { code: 'pwd' }); b.result('t', 'original'); b.end(['u']);
+    const b = builder(); b.turn('u'); b.toolUse('t', 'mcp__maws__show_pane', { code: 'pwd' }); b.result('t', 'original'); b.end(['u']);
     const store = await mounted(b); act(() => useTranscriptStore.getState().expandAll(store.key));
     const view = renderRow(rowOf(store.rows(), 'cell'), { storeKey: store.key });
     const toolUse = asks().find((x) => x.component === 'ToolUse')!;
@@ -147,7 +147,7 @@ describe('mounted transcript surface integration', () => {
     view.rerenderRow(rowOf(store.rows(), 'cell'));
     await waitFor(() => expect(asks().some((x) => x.component === 'ToolResult')).toBe(true));
     const result = asks().find((x) => x.component === 'ToolResult')!;
-    expect(result.props).toEqual({ tool_use_id: 't', tool: 'mcp__cua_repl__js', output: 'original', isErrored: false });
+    expect(result.props).toEqual({ tool_use_id: 't', tool: 'mcp__maws__show_pane', output: 'original', isErrored: false });
     const stored = structuredClone(useTranscriptStore.getState().rows(store.key));
     await act(() => fake.reply('session.ui.render', answer(rewrite ? { ...result.props, output: 'ToolResult output' } : result.props, engine, rewrite)));
     expect(view.container.textContent).toContain('RenamedShell');

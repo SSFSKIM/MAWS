@@ -57,8 +57,13 @@ describe('classification table', () => {
     expect(presentationOf(`mcp__maws__${tool}`)).toBe('cell');
   });
 
-  it('an artifact screenshot, the pane-opening call and the computer-use call stay cells of their own', () => {
-    for (const name of ['mcp__maws__artifact_screenshot', 'mcp__maws__show_pane', 'mcp__plugin_cua_cua_repl__js', 'mcp__cua_repl__js']) expect(classifyTool(name, {}, base).groupable, name).toBe(false);
+  it('an artifact screenshot and the pane-opening call stay cells of their own', () => {
+    for (const name of ['mcp__maws__artifact_screenshot', 'mcp__maws__show_pane']) expect(classifyTool(name, {}, base).groupable, name).toBe(false);
+  });
+
+  // obs23 (the owner's ruling, 2026-11-29): a computer-use call joins its run, under either name
+  it('a computer-use call is an MCP step of its run', () => {
+    for (const name of ['mcp__plugin_cua_cua_repl__js', 'mcp__cua_repl__js']) expect([classifyTool(name, {}, base).groupable, classifyTool(name, {}, base).category], name).toEqual([true, 'mcp']);
   });
 
   // UX wave U3b, M5 (acceptance 12): the web plugin's fetch is in the web group, as WebFetch, never the MCP group
