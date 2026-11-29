@@ -1095,6 +1095,7 @@ export class FsService {
     const path = entry.agentId === null ? transcript : this.rebased(entry.location.path, entry.sessionId, transcript);
     if (entry.location.path === path) return false;
     entry.location.path = path;
+    if (path !== null) entry.polled = path; // the follow stat's, even if it goes before the next tick
     return true;
   }
 

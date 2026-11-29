@@ -66,7 +66,9 @@ interface Entry {
 // A watcher installed but not yet adopted: the service confirms the directory, then adopts it or closes it.
 export interface Installation {
   adopt(holder: Holder): boolean; // false when the watch failed a confirmation before it was adopted
-  listed(): Promise<void>; // the listing's baseline taken, once adopted: a write after it is one the listing can see
+  // once adopted, the listing's baseline taken (a write after it is one the listing can see): whether the watch still
+  // stands, since that listing invalidates a directory replaced meanwhile
+  listed(): Promise<boolean>;
   close(): void;
 }
 
@@ -95,11 +97,13 @@ export class WatchTable {
     return [...this.entries.keys()];
   }
 
-  // Joins an existing entry for `real`; the caller has confirmed its own open names the entry's identity.
-  join(real: string, holder: Holder): void {
+  // Joins an existing entry for `real`; the caller has confirmed its own open names the entry's identity. Answers, once
+  // the entry's listing baseline is taken, whether the watch still stands (Installation.listed).
+  join(real: string, holder: Holder): Promise<boolean> {
     const entry = this.entries.get(real);
     if (!entry) throw new Error(`no watch for ${real}`);
     this.hold(entry, holder);
+    return entry.baseline.then(() => !entry.closed);
   }
 
   // Installs a watcher on `real`, recording the identity the caller's descriptor confirmed. Events that arrive before
@@ -120,7 +124,7 @@ export class WatchTable {
         }
         return true;
       },
-      listed: () => entry.baseline,
+      listed: () => entry.baseline.then(() => !entry.closed),
       close: () => this.close(entry),
     };
   }
