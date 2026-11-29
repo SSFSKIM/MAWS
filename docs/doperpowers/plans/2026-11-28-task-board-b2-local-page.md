@@ -349,12 +349,14 @@ One switch serves the page and the app: the spine asks the same function for B3'
                           credential (T28); act sends lineText of each line, one a line, and the same line again is the same bytes; task(id) of an id
                           not whole t[1-9][0-9]* sends nothing and answers no such task; ACT_WAIT_MS lives here
       board/store.ts      createBoardStore(deps): BoardStore
-      board/host.ts       pageBoardHost({ api, current, wakesMaws, open? }): TaskBoardHost                     (§13; P21; `wakesMawsSessions` is the store's last
+      board/host.ts       pageBoardHost({ api, current, wakesMaws, pairing, open? }): TaskBoardHost                     (§13; P21; `wakesMawsSessions` is the store's last
                           snapshot read's `wakesMaws`, false where absent: P12). Made once, in App.tsx, so a remount of the frame forgets no key; it keeps
-                          each line by its key from the first permitted act and always resends the stored line
+                          each line by its key from the first permitted act until a verdict for that key or a call refused whole, and always resends
+                          the stored line; it clears them all when the store's `pairing()` has moved (a pairing changed, a proven revocation), never
+                          at an ordinary reconnect
       board/BoardView.tsx what the frame holds on the board: M3 mounts it and it draws nothing; M4 draws the look
-      views/Workspace.tsx the board place mounts BoardView; its `board` and `boardHost` props are optional, since the holder's live-state.test.tsx
-                          renders Workspace without them, and without them the place draws nothing
+      views/Workspace.tsx the board place mounts BoardView; its one prop `board?: { store, host }` is optional, since the holder's
+                          live-state.test.tsx renders Workspace without it, and without it the place draws nothing
 
     export const BOARD_EVERY_MS = 4_000                                                                        // P8
     export const ACT_WAIT_MS = 30_000                                                                          // an act with no answer by then is offered again
@@ -369,7 +371,7 @@ The board's store, in the terms of the sheet's:
 - **The connection's ends** are otherwise the sheet's: a revocation of a proven connection lets go of everything read under that pairing.
 - **An act** goes out only on a proven connection, and a new one only for a current task: `host.act` for a key this host has not sent before, on a task that is not current, makes no request and answers `{ ok: false, why: 'failed' }`. A line it has sent before is sent again as it is. `host.act` resolves with `BoardActResult` for the one line; a request not made, a network failure, a 5xx or `ACT_WAIT_MS` without an answer is `{ ok: false, why: 'failed' }`.
 - **The tab's title** on the board is K18's, from `boardCounts` of the snapshot ("Tasks" before a read).
-- **As built** (`board/store.ts`): methods `opened`, `board(stamp)`, `ended`, `resumed`, `reset`, `show({ task } | null)`, `showClosed`, `acted(task)`, `current`, `remember(update)`; state `on`, `board` (the last `BoardRead`, the service's failure included), `trouble` (`unavailable` or `failed` of the last snapshot read, the board kept), `closed`, `tasks` (the one-task reads by id), `memory` (the `BoardMemory`, held in the store for the page's life and cleared at `reset`; nothing of it is put in the browser's storage, P11); selectors `boardTaskOf(state, id)` (the read with the later `seq` among the snapshot, the task's own read and the closed list) and `wakesMawsOf(state)`. `paired`, every end, a return from `unavailable` and a reset each start a generation; `on` goes false at each `paired`, the data kept, and true at that connection's first `board` message, which the server sends at once after `paired`. At a new connection the read in flight is let go, its answer still applied only where nothing started after it has been; nothing is read while the connection is not open.
+- **As built** (`board/store.ts`): methods `opened`, `board(stamp)`, `ended`, `resumed`, `reset`, `show({ task } | null)`, `showClosed`, `acted(task)`, `current`, `remember(update)`, `pairing()` (a counter that moves at `reset`); deps include `watchVisibility` (the document's own by default); state `live` (the open connection's generation, or null), `marks` (each applied read's order and freshness), `on`, `board` (the last `BoardRead`, the service's failure included), `trouble` (`unavailable` or `failed` of the last snapshot read, the board kept), `closed`, `tasks` (the one-task reads by id), `memory` (the `BoardMemory`, held in the store for the page's life and cleared at `reset`; nothing of it is put in the browser's storage, P11); selectors `cardOf(state, id) → { task, seq, current } | null` and `wakesMawsOf(state)`. **What a card draws and whether it is current are one read**: `cardOf` picks the read with the later `seq` among the snapshot, the task's own read and the closed list, of two at one `seq` the later applied, and `current` is that read's own (started and applied in the open connection's generation; a task drawn from the closed list is never current); `store.current(id)` is `cardOf(…)?.current`. Every change of generation, `ended()` included, notifies subscribers, so the acts go even when the card's data does not change. **A hidden tab reads nothing** on any trigger (a `board` message, a resume, a place change, the interval), and reads once when shown again with the board on screen; a queued read asks again whether it may go before it starts, so a Closed read does not outlive its tab. `paired`, every end, a return from `unavailable` and a reset each start a generation; `on` goes false at each `paired`, the data kept, and true at that connection's first `board` message, which the server sends at once after `paired`. At a new connection the read in flight is let go, its answer still applied only where nothing started after it has been; nothing is read while the connection is not open.
 
 The board's code is in the page's own load, as the workspace is, and adds no lazy chunk; `src/shell.test.ts` goes on reading the built graph. The page stores nothing of the board (P11): `forgetEverything` and the memory's sweep have nothing of it to find.
 
@@ -379,7 +381,7 @@ The board's code is in the page's own load, as the workspace is, and adds no laz
     src/renderer/src/task-board/
       index.ts            what a consumer imports
       host.ts             TaskBoardHost
-      memory.ts           BoardMemory, EMPTY_BOARD_MEMORY, EMPTY_TASK_MEMORY, taskMemory, wakeChoice, press, answered, again, opened   (M3)
+      memory.ts           BoardMemory, EMPTY_BOARD_MEMORY, EMPTY_TASK_MEMORY, taskMemory, wakeChoice, press, answered, again, viewing, opened   (M3)
       test-support/pin.ts the pinned examples and fixtures as the components' tests, B3's and B4's read them                     (M3)
       TaskMarkdown.tsx    P14                                                                       (M4)
       TaskBoard.tsx       K1: the list and the chosen task's card, side by side or the list alone  (M4)
@@ -416,8 +418,10 @@ The board's code is in the page's own load, as the workspace is, and adds no laz
                                         verdict: as stale
     press on a task with an act pending answers that pending line unchanged (P21: a line pressed is offered again as it was)
     again(memory, task id)              → { memory, line } | null: the same line, the act marked 'sending', for a pending act that was not sent (P11)
-    opened(memory, task, seq, key)      → { memory, line | null }: the `seen` line for a task that reads `updated` and that this viewing has sent none for, or
-                                        sent one for at an earlier `seq`, else null (P13); the memory it answers is the surface's to keep once the door applied the line
+    viewing(memory, task)               → memory: a viewing of the task begins (the person chose its card: a row's press, or an address that opened it); writes nothing
+    opened(memory, task, seq, key)      → { memory, line | null }: the `seen` line, naming `seq`, for a task that reads `updated` and that this viewing has sent
+                                        none for, whatever `seq` the board has moved to since, else null (P13); the memory it answers is the surface's to keep once
+                                        the door applied the line
 
 **What opens a card for `seen` is the component's to say and the surface's to obey** (P13). `TaskBoard` calls `opened` from two places only: the press of a row, and the first pointer press or key press inside a card that was shown without one. It is never called from a prop, a mount or an effect, so a surface that mounts the board at an address writes nothing by doing so. A `seen` that fails leaves the memory as it was and goes at the next such act.
 
