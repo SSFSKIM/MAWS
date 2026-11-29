@@ -10,13 +10,13 @@ import type { SessionRanks } from '../../src/endpoint/authorize';
 import { AttentionFeeds } from '../../src/endpoint/attention-feed';
 import type { RemoteChannel } from '../../src/endpoint/channels';
 import { Interest } from '../../src/endpoint/interest';
-import { NO_RECORDS } from '../../src/endpoint/sources';
+import { NO_RECORDS, type SessionRecord, type SessionTarget } from '../../src/endpoint/sources';
 import { Subscriptions, type Plane } from '../../src/endpoint/subscriptions';
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 type Msg = EndpointMessage & Record<string, unknown>;
 
-function channel(): RemoteChannel & { sent: Msg[] } {
+function channel(capabilities: string[] = []): RemoteChannel & { sent: Msg[] } {
   const sent: Msg[] = [];
   return {
     key: 'direct:1',
@@ -25,6 +25,7 @@ function channel(): RemoteChannel & { sent: Msg[] } {
     member: 'm-1',
     device: 'd-1',
     clientClass: 'native-mac',
+    capabilities, // what the device listed in its h1, as a real channel holds it
     client: endableClientRef('d-1/ch-1'),
     closed: false,
     sent,
@@ -69,6 +70,8 @@ function scene(options: { backlogBytes?: number; getFails?: (id: string) => bool
         if (options.getFails?.(id) === true) return { t: 'res', id: '0', ok: false, error: { code: 'timeout', message: 'slow' } };
         return ok(record);
       }
+      // the question sheet's C6.1: the machine's index binds none of the sessions the sheet's standing check asks of
+      if (name === 'sheet.session') return ok({ placement: null });
       throw new Error(`unexpected ${owner} ${name}`);
     },
     ranks: async (): Promise<SessionRanks> => {
@@ -352,5 +355,153 @@ describe('the attention feed’s transitions', () => {
     s.open();
     await settle();
     expect(s.ch.sent).toEqual([{ t: 'ended', sub: 'att', reason: 'unavailable' }]);
+  });
+});
+
+// ---- The question sheet's C6.1 (docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md §P7) -----------------
+// Every sheet item is admitted by the resolver on its own engine session, for every device; where both sides listed
+// `rl2.sheet`, a terminal session's item is sent to a viewer, and the feed's bodies say which items are silent. The
+// member's ranks here are by lane, as sminos's records are: a terminal session is ranked on its lane A record only.
+
+const TERMINAL = '5eed0000-0000-4000-8000-00000000000a';
+const RUN = '5eed0000-0000-4000-8000-00000000000b';
+const OTHER = '5eed0000-0000-4000-8000-00000000000c';
+const AT = '2026-11-28T10:00:00.000Z';
+
+/** The sheet's "Question waiting" item of `session`'s question `q`, under the app session the index joins it to. */
+const sheetItem = (appSessionId: string, session: string, q = 'q1') => ({
+  id: `sheet:${session}:${q}`,
+  appSessionId,
+  sessionId: session,
+  kind: 'async_input',
+  request: { requestId: q, toolUseId: `call-${q}`, taskId: null, agentId: null },
+  summary: 'Which one?',
+  createdAt: AT,
+  state: 'pending',
+  stateChangedAt: AT,
+  expiresAt: null,
+});
+
+/**
+ * The machine (`attention.list`, `attention.snapshot`, `session.get`, `sheet.session`), the index's bindings, sminos's
+ * records, and the member's ranks by lane (`<lane>:<engine session>` it views); one attention feed on a channel stand-in
+ * that listed `rl2.sheet` or did not.
+ */
+function sheetScene(options: { listed?: boolean } = {}) {
+  const listed = options.listed ?? false;
+  const machine = new Map<string, unknown[]>();
+  const silent = new Set<string>();
+  const records = new Map<string, { appId: string; engineSessionId: string | null }>();
+  const index = new Map<string, { appSessionId: string }>();
+  const sminos = new Map<string, SessionRecord>();
+  const state = { head: 1, views: new Set<string>(), ready: true, asked: [] as string[] };
+  const ok = (value: unknown): HostResponse => ({ t: 'res', id: '0', ok: true, value });
+  const feeds = new AttentionFeeds({
+    dispatch: async (owner, name, input) => {
+      state.asked.push(name);
+      if (name === 'attention.list') return ok([...machine.values()].flat());
+      if (name === 'attention.snapshot') {
+        const items = [...machine.values()].flat() as Array<{ id: string }>;
+        return ok({ items, silent: items.map((item) => item.id).filter((id) => silent.has(id)) });
+      }
+      if (name === 'session.get') return ok(records.get((input as { appSessionId: string }).appSessionId) ?? null);
+      if (name === 'sheet.session') {
+        if (!state.ready) return { t: 'res', id: '0', ok: false, error: { code: 'internal', message: 'the index is unavailable' } };
+        const session = (input as { session?: string }).session;
+        const row = session === undefined ? undefined : index.get(session);
+        return ok({ placement: row ?? null });
+      }
+      throw new Error(`unexpected ${owner} ${name}`);
+    },
+    ranks: async (): Promise<SessionRanks> => {
+      const head = state.head;
+      const current = () => state.head === head;
+      return {
+        current,
+        holds: (placement) => current() && placement !== null && state.views.has(`${placement.target.lane}:${placement.target.session}`),
+        ownsMachine: () => false,
+        holdsRight: () => false,
+      };
+    },
+    sheetListed: () => listed,
+    bindings: { ready: () => state.ready, of: (session: string) => index.get(session) ?? null },
+    records: { record: (target: SessionTarget) => sminos.get(`${target.lane}:${target.session}`) ?? null },
+    recheckRetryMs: [20, 20],
+    log: () => {},
+  } as ConstructorParameters<typeof AttentionFeeds>[0]);
+  const plane: Plane = { open: (s) => feeds.open(s), close: (s) => feeds.close(s), stop: () => feeds.stop(), accessChanged: () => feeds.accessChanged() };
+  const subs = new Subscriptions({
+    authorize: () => Promise.resolve({ ok: true }) as never,
+    planes: { A: plane, B: plane, feeds: plane },
+    interest: new Interest({ interest: () => null, log: () => {} }),
+    records: NO_RECORDS,
+    now: () => Date.now(),
+    log: () => {},
+  });
+  const ch = channel(listed ? ['rl2.sheet'] : []);
+  /** Every item id the device was sent, in a snapshot (either shape) or a change. */
+  const delivered = (): string[] => {
+    const ids: string[] = [];
+    for (const m of ch.sent) {
+      if (m.t === 'snap') {
+        const body = JSON.parse(m.body as string) as unknown[] | { items: unknown[] };
+        ids.push(...(Array.isArray(body) ? body : body.items).map((item) => (item as { id: string }).id));
+      }
+      if (m.t === 'ev') ids.push(...((m.body as { items: unknown[] }).items ?? []).map((item) => (item as { id: string }).id));
+    }
+    return ids;
+  };
+  return {
+    machine,
+    silent,
+    records,
+    index,
+    sminos,
+    state,
+    feeds,
+    subs,
+    ch,
+    delivered,
+    /** A terminal session: sminos's lane A record of `session`, and the index's record `appSessionId` that names it. */
+    terminal(session: string, appSessionId: string, owners: string[] = ['m-1']) {
+      sminos.set(`A:${session}`, { lane: 'A', session, owners });
+      records.set(appSessionId, { appId: appSessionId, engineSessionId: session });
+      index.set(session, { appSessionId });
+    },
+    /** A MAWS-run session: sminos's lane B record of `session`, run by the app session `appSessionId`. */
+    run(session: string, appSessionId: string) {
+      sminos.set(`B:${session}`, { lane: 'B', session, owners: ['m-1'] });
+      records.set(appSessionId, { appId: appSessionId, engineSessionId: session });
+      index.set(session, { appSessionId });
+    },
+    change(id: string, items: unknown[], quiet: string[] = []) {
+      if (items.length === 0) machine.delete(id);
+      else machine.set(id, items);
+      feeds.event('machine', { name: 'attention.changed', payload: { appSessionId: id, items, silent: quiet } });
+    },
+    open(credit = 1 << 22) {
+      const m: MachineFeedSubMessage = { t: 'sub', sub: 'att', feed: 'attention', cursor: null, credit };
+      subs.receive(ch, m, (c, message) => subs.start(c, message, {}));
+    },
+    credit(bytes: number) {
+      subs.credit(ch, { t: 'credit', sub: 'att', bytes });
+    },
+    snaps: () => ch.sent.filter((m) => m.t === 'snap').map((m) => JSON.parse(m.body as string) as unknown),
+    bodies: () => ch.sent.filter((m) => m.t === 'ev').map((m) => m.body),
+    ended: () => ch.sent.filter((m) => m.t === 'ended') as ChannelMessage[],
+  };
+}
+
+describe('the attention feed’s sheet items', () => {
+  // A13's first test, written against master: its cut ranks the item on its app session as a MAWS-run one, so nobody
+  // views a terminal session's item.
+  it('sends a terminal session’s sheet item to a member who views the session, on a channel where both sides listed `rl2.sheet`', async () => {
+    const s = sheetScene({ listed: true });
+    s.terminal(TERMINAL, 'app-t');
+    s.state.views.add(`A:${TERMINAL}`);
+    s.machine.set('app-t', [sheetItem('app-t', TERMINAL)]);
+    s.open();
+    await settle();
+    expect(s.delivered()).toContain(`sheet:${TERMINAL}:q1`);
   });
 });

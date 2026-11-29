@@ -55,10 +55,12 @@ export type SessionFeed = 'checkout' | 'browser.inventory';
  * The feeds that name no session: the machine's own (M6's `attention`, M5a's `artifacts`). P5 O8 M7b (behind
  * `rl2.channel`): `channel`, a project's to-human entries on the machine, which names its `project` (sminos's project id)
  * and is the only feed that does. A device sends it only to an endpoint that listed the capability: an older one reads
- * it `malformed` and closes.
+ * it `malformed` and closes. The question sheet's C6.1 (behind `rl2.sheet`): `sheet`, the machine's question sheets the
+ * member views and each change of them, which names none; a device sends it only to an endpoint that listed the
+ * capability, since an older one reads it `malformed` and closes.
  */
-export type MachineFeed = 'attention' | 'artifacts' | 'channel';
-const MACHINE_FEEDS: readonly string[] = ['attention', 'artifacts', 'channel'] satisfies readonly MachineFeed[];
+export type MachineFeed = 'attention' | 'artifacts' | 'channel' | 'sheet';
+const MACHINE_FEEDS: readonly string[] = ['attention', 'artifacts', 'channel', 'sheet'] satisfies readonly MachineFeed[];
 const SESSION_FEEDS: readonly string[] = ['checkout', 'browser.inventory'] satisfies readonly SessionFeed[];
 const FEEDS: readonly string[] = [...SESSION_FEEDS, ...MACHINE_FEEDS];
 /** Whether `feed` is one of the machine's own feeds, which name no session. */

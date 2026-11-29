@@ -112,6 +112,7 @@ import { listingWithdrawn, type Member, type RecordSays } from './rl10/members';
 import { dispatchAs, type EndpointServices } from './services';
 import type { RecordSource, SessionTarget } from './sources';
 import { namedSessions, projectSessions, SESSION_NAMING, type SessionSafe } from './session-safe';
+import { prepareOver, sheetSessionOf, VIEWED, VIEWED_RUN } from './sheet-handover';
 import { judgedOnce, NO_SESSION, prepareSheetStanding, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import { namesSession, type SessionSubscription, type Subscription } from './subscriptions';
 import { placeRecorded, recordedPlacement, SheetUnavailable, type Placement, type RecordPlacement, type SheetBindingSource } from './targets';
@@ -161,6 +162,8 @@ export type CallsContext = {
   grants?(member: string): Promise<() => Result>;
   /** The question sheet's C6.1: the index's bindings as read in a hand-over's step (the sheet's standing check). */
   sheetBindings: SheetBindingSource;
+  /** The question sheet's C6.1 (§P7): both sides listed `rl2.sheet` on the channel (`Endpoint.sheetListed`); absent, never. */
+  sheetListed?(channel: RemoteChannel): boolean;
   log(line: string): void;
 };
 
@@ -376,7 +379,7 @@ export class Calls {
     if (m.name === 'sheet.list' && row?.target === 'each-session') run = this.#sheetList(dispatch, channel.member, m);
     else if (row?.target === 'sheet') run = this.#sheet(dispatch, channel, m);
     else if (row?.target === 'each-session' && m.name === 'channel.history') run = this.#channelHistory(dispatch, channel.member, m);
-    else if (row?.target === 'each-session') run = this.#eachSession(dispatch, channel.member, m);
+    else if (row?.target === 'each-session') run = this.#eachSession(dispatch, channel, m);
     else if (m.name === 'connectors.open' && row?.executor === 'machine') run = this.#open(dispatch, channel, m, by());
     else if (m.name === 'connectors.close' && row?.executor === 'machine') run = this.#close(dispatch, channel, m);
     else if (m.name === 'delivery.receipts' && row?.executor === 'machine') run = this.#receipts(dispatch, channel, m);
@@ -656,7 +659,8 @@ export class Calls {
    * registry's grade on. Every read is made first (the answer, each session's placement by its record, the member's
    * ranks); what it resolves to is the cut, which `execute` takes in the same synchronous step as it sends the answer.
    */
-  async #eachSession(dispatch: EndpointServices['dispatch'], member: string, m: CallMessage): Promise<Result | (() => Result)> {
+  async #eachSession(dispatch: EndpointServices['dispatch'], channel: RemoteChannel, m: CallMessage): Promise<Result | (() => Result)> {
+    const member = channel.member;
     const filter = Object.hasOwn(EACH_SESSION, m.name) ? EACH_SESSION[m.name] : undefined;
     const grade = filter?.grade ?? gradeOf(m.name);
     if (filter === undefined || typeof grade !== 'string' || !isSessionRank(grade)) return { ok: false, code: 'unavailable' };
@@ -696,11 +700,19 @@ export class Calls {
       this.ctx.log(`endpoint: a \`${m.name}\` answer could not be cut: ${(error as Error).message}`);
       return done({ ok: false, code: 'unavailable' });
     }
+    // the question sheet's C6.1 (§P7): `attention.list`'s sheet items by the sheet's standing check, prepared over these
+    // ranks whatever the answer holds (N4)
+    const sheetStep = m.name === 'attention.list' ? await prepareOver(ranks, member, { dispatch, bindings: this.ctx.sheetBindings, records: this.ctx.records }, (line) => this.ctx.log(line)) : null;
+    const admits = this.ctx.sheetListed?.(channel) === true ? VIEWED : VIEWED_RUN;
     return () => {
       this.#heard.delete(heard);
       if (!ranks.current()) return { ok: false, code: 'unavailable' };
       const seen = (id: string): Placement[] => [...(listed.has(id) ? [listed.get(id)!] : []), placed.get(id) ?? null, ...(heard.get(id) ?? [])];
-      return { ok: true, output: filter.keep(output, (id) => id !== null && seen(id).every((placement) => ranks.holds(placement, grade)), ranks.ownsMachine(), asked) };
+      const kept = (id: string | null) => id !== null && seen(id).every((placement) => ranks.holds(placement, grade));
+      // a sheet item goes where the check admits it on its own engine session in this step (one the check cannot judge,
+      // the bindings unreadable, is withheld: N23), any other item by its app session's placements
+      if (sheetStep !== null) return { ok: true, output: Array.isArray(output) ? output.filter((item) => (sheetSessionOf(item) === null ? kept(sessionOf(item)) : admits(sheetStep(sheetSessionOf(item)!, 'view')))) : [] };
+      return { ok: true, output: filter.keep(output, kept, ranks.ownsMachine(), asked) };
     };
   }
 

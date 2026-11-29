@@ -688,6 +688,8 @@ export type StartOptions = {
   offers?: Offers;
   /** Ticket 851 (M4's review, finding 8): the index the project registry reads (`EndpointOptions.projectsSource`); none, no record is signed. */
   projectsSource?: EndpointOptions['projectsSource'];
+  /** The question sheet's C6.1: the index's bindings the endpoint reads (`EndpointOptions.sheetBindings`); none, never ready. */
+  sheetBindings?: EndpointOptions['sheetBindings'];
 };
 
 export async function startEndpoint(org: Org, started: Fixture[], options: StartOptions = {}): Promise<Fixture> {
@@ -744,6 +746,7 @@ export async function startEndpoint(org: Org, started: Fixture[], options: Start
     subscriptions: options.subscriptions,
     ...(options.acquireWithinMs === undefined ? {} : { acquireWithinMs: options.acquireWithinMs }),
     ...(options.projectsSource === undefined ? {} : { projectsSource: options.projectsSource }),
+    ...(options.sheetBindings === undefined ? {} : { sheetBindings: options.sheetBindings }),
   });
   records.bindLaneA(endpoint.rl10.members);
   await endpoint.start(services);

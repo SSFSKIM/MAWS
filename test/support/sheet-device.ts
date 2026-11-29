@@ -1,24 +1,33 @@
 // The suites' and the live rig's client of a machine's question sheet over a test device's sealed channel (the question
 // sheet's C6.1, docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md §P8): the view read page by page and held
 // as a surface holds it (`takePage`), a lookup, a body, the list, a put as an act (sealed new, resealed under its
-// operation id, or sent again as the same bytes), and a query of its operation. It counts what it sent, so a suite can
-// say a device asked nothing. M3 adds its capability gate: it sends only where the endpoint's `h2` lists `rl2.sheet`.
+// operation id, or sent again as the same bytes), a query of its operation, and the machine's `sheet` feed. It counts
+// what it sent, so a suite can say a device asked nothing. Its capability gate (M3) is the app's: a sheet call, a sheet
+// act and the `sheet` feed's `sub` are sent only where the endpoint's `h2` listed `rl2.sheet` (`sheetOffered`, which
+// C6.2's adapter asks), and answered `not-offered` here otherwise, with nothing sent; `regardless` sends them all the
+// same, for the cases that show what the endpoint answers.
 import type { Action, Channel, ChannelMessage } from 'org-protocol';
 import type { TestDevice } from '../../apps/org-protocol/test-support/test-device.ts';
 import type { SheetLine } from '@shared/sheet/model';
 import { takePage, type HeldPages, type SheetViewPage, type SheetViewWhole } from '@shared/sheet/view';
+import { sheetOffered } from '../../src/main/machines/remote/capabilities';
 
 export type SheetCallAnswer = { ok: true; output: unknown } | { ok: false; code: string };
 export type SheetAck = { state: 'accepted' } | { state: 'refused'; reason: string };
 export type SheetQueried = { state: string; reason?: string; outcome?: unknown };
+/** The `sheet` feed's answer to a `sub`: its `subbed`, or the `ended` that refused it. */
+export type SheetSubbed = { t: 'subbed'; epoch: string; seq: number } | { t: 'ended'; reason: string };
+type FeedMessage = ChannelMessage & { sub?: string; page?: number; last?: boolean; body?: unknown; reason?: string };
 
 const WAIT_MS = 20_000;
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export class SheetDevice {
   readonly inbox: ChannelMessage[] = [];
-  /** What this client sent: calls, acts and queries. */
-  readonly sent = { calls: 0, acts: 0, queries: 0 };
+  /** What this client sent: calls, acts, queries and `sheet` subs. */
+  readonly sent = { calls: 0, acts: 0, queries: 0, subs: 0 };
+  /** Send the sheet's requests whatever the endpoint listed (a case that shows what the endpoint answers). */
+  regardless = false;
 
   constructor(
     readonly device: TestDevice,
@@ -38,8 +47,14 @@ export class SheetDevice {
     throw new Error(`no answer within ${ms} ms`);
   }
 
-  /** A call of the sheet, answered by its result: the output, or the refusal's code. */
+  /** Whether the endpoint's `h2` listed `rl2.sheet` (or the client was told to send regardless). */
+  get offered(): boolean {
+    return this.regardless || sheetOffered(this.channel.peer.capabilities);
+  }
+
+  /** A call of the sheet, answered by its result: the output, or the refusal's code (`not-offered` here, unsent, where the endpoint did not list the sheet). */
   async call(name: string, input: unknown): Promise<SheetCallAnswer> {
+    if (!this.offered) return { ok: false, code: 'not-offered' };
     const id = crypto.randomUUID();
     const from = this.inbox.length;
     this.sent.calls += 1;
@@ -87,8 +102,9 @@ export class SheetDevice {
     return this.device.action({ machine: this.machine, action: 'sheet.put', args: { session, lines }, ...fields });
   }
 
-  /** Sends `action` as an act: its `ack`, and (accepted) a promise of its `done`'s outcome. */
+  /** Sends `action` as an act: its `ack`, and (accepted) a promise of its `done`'s outcome; `not-offered` here, unsent, where the endpoint did not list the sheet. */
   async act(action: Action): Promise<{ ack: SheetAck; done: Promise<unknown> | null }> {
+    if (!this.offered) return { ack: { state: 'refused', reason: 'not-offered' }, done: null };
     const from = this.inbox.length;
     this.sent.acts += 1;
     await this.channel.send({ t: 'act', action });
@@ -113,5 +129,49 @@ export class SheetDevice {
     await this.channel.send({ t: 'query', opId: action.opId, opCreated: action.opCreated, executor: 'machine' } as ChannelMessage);
     const m = await this.next<SheetQueried>(from, (x) => x.t === 'queried' && (x as { opId?: string }).opId === action.opId);
     return { state: m.state, ...(m.reason === undefined ? {} : { reason: m.reason }), ...(m.outcome === undefined ? {} : { outcome: m.outcome }) };
+  }
+
+  /** The machine's `sheet` feed subscribed as `sub` with `credit`: its `subbed`, or its refusal (`not-offered` here, unsent, where the endpoint did not list the sheet). */
+  async subscribe(sub = 'sheet', credit = 4 * 1024 * 1024): Promise<SheetSubbed> {
+    if (!this.offered) return { t: 'ended', reason: 'not-offered' };
+    const from = this.inbox.length;
+    this.sent.subs += 1;
+    await this.channel.send({ t: 'sub', sub, feed: 'sheet', cursor: null, credit } as ChannelMessage);
+    const m = await this.next<FeedMessage & { epoch?: string; seq?: number }>(from, (x) => (x.t === 'subbed' || x.t === 'ended') && (x as FeedMessage).sub === sub);
+    return m.t === 'subbed' ? { t: 'subbed', epoch: m.epoch!, seq: m.seq! } : { t: 'ended', reason: m.reason ?? '' };
+  }
+
+  /** More credit on the feed `sub`. */
+  async credit(sub: string, bytes: number): Promise<void> {
+    await this.channel.send({ t: 'credit', sub, bytes } as ChannelMessage);
+  }
+
+  /** The feed's messages so far, from `from`. */
+  feed(sub = 'sheet', from = 0): FeedMessage[] {
+    return (this.inbox.slice(from) as FeedMessage[]).filter((m) => m.sub === sub);
+  }
+
+  /** Every whole snapshot of the feed so far, its pages joined and read: `{sessions}`. */
+  snapshots(sub = 'sheet'): Array<{ sessions: Array<Record<string, unknown>> }> {
+    const out: Array<{ sessions: Array<Record<string, unknown>> }> = [];
+    let text = '';
+    for (const m of this.feed(sub).filter((x) => x.t === 'snap')) {
+      if (m.page === 0) text = '';
+      text += m.body as string;
+      if (m.last === true) out.push(JSON.parse(text) as { sessions: Array<Record<string, unknown>> });
+    }
+    return out;
+  }
+
+  /** The feed's changes so far: `{session, summary}`. */
+  changes(sub = 'sheet'): Array<{ session: string; summary: Record<string, unknown> | null }> {
+    return this.feed(sub)
+      .filter((m) => m.t === 'ev')
+      .map((m) => m.body as { session: string; summary: Record<string, unknown> | null });
+  }
+
+  /** The reason the feed ended, or null while it goes on. */
+  ended(sub = 'sheet'): string | null {
+    return this.feed(sub).find((m) => m.t === 'ended')?.reason ?? null;
   }
 }

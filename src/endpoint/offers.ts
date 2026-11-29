@@ -88,6 +88,8 @@ const eachSession: OfferRow = { kind: 'call', executor: 'machine', target: 'each
 const sheet = (kind: 'call' | 'act'): OfferRow => ({ kind, executor: 'machine', target: 'sheet' });
 /** N21: the sheet's names this build offers and its own app does not send yet. C6.2 removes each as its adapter takes it. */
 export const SHEET_ENDPOINT_ONLY: readonly string[] = ['sheet.view', 'sheet.lookup', 'sheet.body', 'sheet.put', 'sheet.list'];
+/** The rows `rl2.sheet` lists (§P8): what an endpoint whose capability is withheld does not offer (`withoutSheet`). */
+export const SHEET_ROWS: readonly string[] = ['sheet.view', 'sheet.lookup', 'sheet.body', 'sheet.put', 'sheet.list'];
 /**
  * P5 O7 M5a: an artifact's read or write, by the `artifact` rule (targets.ts): the engine host's store, or the machine's
  * services (`artifacts.export`, the connectors' grants, the library's reads of a stored file).
@@ -552,6 +554,16 @@ export const OFFERS: Offers = {
   },
   subscriptions: ['A', 'B'],
   // P5 O7 M5a: the machine's `artifacts` feed (artifacts-feed.ts). P5 O17 M9a: a session's `browser.inventory`. P5 O8 M7b:
-  // a project's `channel` (channel-feed.ts).
-  feeds: ['checkout', 'attention', 'artifacts', 'browser.inventory', 'channel'],
+  // a project's `channel` (channel-feed.ts). The question sheet's C6.1: the machine's `sheet` (sheet-feed.ts), served only
+  // on a channel where both sides listed `rl2.sheet`.
+  feeds: ['checkout', 'attention', 'artifacts', 'browser.inventory', 'channel', 'sheet'],
 };
+
+/**
+ * The question sheet's C6.1 (N20): `offers` as an endpoint whose `rl2.sheet` is withheld builds on it, without the five
+ * sheet rows and without the `sheet` feed, so each is `not-offered` there as on a build that has none of it.
+ */
+export function withoutSheet(offers: Offers): Offers {
+  const commands = Object.fromEntries(Object.entries(offers.commands).filter(([name]) => !SHEET_ROWS.includes(name)));
+  return { ...offers, commands, feeds: offers.feeds.filter((feed) => feed !== 'sheet') };
+}
