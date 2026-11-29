@@ -195,7 +195,11 @@ type RingEnd = 'dropped' | 'gone' | 'stopped' | 'ran';
 
 /** One process's ringer: the predicate, the ring not yet ended, the two budgets and the deadline. */
 export class SheetRinger {
-  private ring: { uuid: MessageUuid | null; started: boolean; completed: boolean } | null = null;
+  // `changes` and `progress` as they stood when the ring was written (M4 fix wave 1): its end charges `ran`, and a failed
+  // write takes `still` back, only if the table has not moved since
+  private ring: { uuid: MessageUuid | null; started: boolean; completed: boolean; changes: number; progress: number } | null = null;
+  private changes = 0; // tables that changed `main` (a key lost or gained)
+  private progress = 0; // tables in which `main` lost a key
   private still = 0; // rings written since `main` last lost or gained a key
   private deadline = 0; // no ring before this time
   private ran = false; // the last ring's turn ran the model, and no key has left `main` since
@@ -223,6 +227,7 @@ export class SheetRinger {
     const evidence = this.deps.sheetLaunch();
     if (evidence === 'no') return this.stop(); // 2: never for this process
     if (evidence === 'unknown') {
+      if (this.timerKind === 'recheck') return; // asked on row 7's schedule, never ahead of its wait (M4 fix wave 1)
       this.deps.askEvidence();
       return this.recheck();
     }
@@ -243,13 +248,13 @@ export class SheetRinger {
     this.stop(); // 8: the write; `still` and `ring` before it
     this.recheckMs = RECHECK_MS.first;
     this.still += 1;
-    const ring = { uuid: null as MessageUuid | null, started: false, completed: false };
+    const ring = { uuid: null as MessageUuid | null, started: false, completed: false, changes: this.changes, progress: this.progress };
     this.ring = ring;
     this.deps.log(`sheet ring: written (${main.size} owed to the main conversation, ring ${this.still} since it changed)`);
     this.deps.write().catch((error: unknown) => {
       if (this.ring !== ring) return; // its end was read before the write's promise settled
       this.ring = null;
-      this.still -= 1;
+      if (ring.changes === this.changes) this.still -= 1; // a table since has already set `still` afresh
       this.deps.log(`sheet ring: not written: ${messageOf(error)}`);
       this.recheck();
     });
@@ -258,9 +263,11 @@ export class SheetRinger {
   /** From the table's arrival, before its `consider()`: `main` lost a key, gained one, or both. */
   mainChanged(lost: boolean, gained: boolean): void {
     if (!lost && !gained) return;
+    this.changes += 1;
     this.still = 0;
     this.deadline = this.deps.clock.now();
     if (lost) {
+      this.progress += 1;
       this.bare = 0;
       this.ran = false;
       this.exhausted = false;
@@ -295,7 +302,7 @@ export class SheetRinger {
 
   /** An adopter's: the unstarted ring its journal names, the host's own kind, whose end this ringer follows. */
   restore(messageUuid: MessageUuid): void {
-    this.ring = { uuid: messageUuid, started: false, completed: false };
+    this.ring = { uuid: messageUuid, started: false, completed: false, changes: this.changes, progress: this.progress };
     this.still = Math.max(this.still, 1);
   }
 
@@ -310,13 +317,18 @@ export class SheetRinger {
     return this.ring !== null && this.ring.started ? this.ring.uuid : null;
   }
 
+  // The ring's end is applied here and nothing is written: the caller has the queue consider its head first (a person's
+  // message waiting goes before another ring), then considers the ringer (M4 fix wave 1). A wait that follows is the
+  // ringer's own timer's. A ring that ran charges `ran` only if `main` lost no key since it was written: a key that left
+  // is what the ring landed.
   private ended(end: RingEnd): void {
+    const ring = this.ring!;
     this.ring = null;
-    if (end === 'ran') this.ran = true;
+    if (end === 'ran' && ring.progress === this.progress) this.ran = true;
     const now = this.deps.clock.now();
     this.deadline = this.still >= 1 && this.still <= RING_STILL_MS.length ? now + RING_STILL_MS[this.still - 1] : now;
     this.deps.log(`sheet ring: ended ${end}`);
-    this.consider();
+    if (this.deadline > now && !this.over && this.ready) this.arm('deadline', this.deadline - now);
   }
 
   // Row 7's timer: one at a time, 2 s, doubling to a minute while the row keeps failing

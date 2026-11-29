@@ -46,7 +46,7 @@ export type ExitKind = 'quit' | 'stop' | 'archive' | 'crash' | 'unknown' | 'budg
 export interface MessageQueueDeps {
   appSessionId: AppSessionId;
   store: SessionStateStore;
-  write: (frame: UserInputFrame, opts?: { preface?: Record<string, unknown>[] }) => Promise<void>; // the process's OutboundWriter: resolves at the flushed out row, rejects after a write_failed row; `preface` rows are journaled just before the out row, only with a successful write
+  write: (frame: UserInputFrame, opts?: { preface?: Record<string, unknown>[]; flushed?: () => void }) => Promise<void>; // the process's OutboundWriter: resolves at the flushed out row, rejects after a write_failed row; `preface` rows are journaled just before the out row, only with a successful write; `flushed` runs at the out row, before the engine's rows the writer drains
   meta: (frame: Record<string, unknown>) => void; // journals a meta row (queue, notice) through the session's record path
   turnOpen: () => boolean; // the normaliser holds a main-lane turn open
   canWrite: () => boolean; // the process is ready
@@ -71,7 +71,8 @@ export interface MessageQueueDeps {
   mainTurnOpen?: () => boolean;
   // The question sheet's C5, M4 (§V): `registered`, a host steer's uuid, told inside `steer` before its frame is written
   // (the writer drains the engine's rows for it before the write resolves); `personWrote`, a person's own words written
-  // to the engine (a submission, a promotion), which ends the sheet's Stop's hold; `settled`, the queue has settled a
+  // to the engine (a submission, a promotion, a person's steer), which ends the sheet's Stop's hold: run at the flush, so
+  // a hold an aborted end takes among the rows the writer drains next is not cleared by this write (M4 fix wave 1); `settled`, the queue has settled a
   // frame the engine ended without a turn (a submission dropped before start, a host steer's end) and considered its head
   registered?: (messageUuid: MessageUuid) => void;
   personWrote?: () => void;
@@ -417,7 +418,9 @@ export class MessageQueue {
   // given as a function, it is made from the steer's uuid (the sheet's ring's `sheet_ring` row).
   // The question sheet's C5, M4 (§V): `host`, the host's own steer (the ring): refused while a Stop is in progress, its
   // uuid told to `registered` before the write, kept in no published state and forgotten at its last lifecycle.
-  async steer(content: SendContent, opts: { priority?: SteerPriority; preface?: Record<string, unknown>[] | ((messageUuid: MessageUuid) => Record<string, unknown>[]); host?: true } = {}): Promise<{ messageUuid: MessageUuid }> {
+  // The question sheet's C5, M4: `person`, the person's own words (the session's steer command), whose flush ends the
+  // sheet's hold; `ask`'s steer and the host's own are not.
+  async steer(content: SendContent, opts: { priority?: SteerPriority; preface?: Record<string, unknown>[] | ((messageUuid: MessageUuid) => Record<string, unknown>[]); host?: true; person?: true } = {}): Promise<{ messageUuid: MessageUuid }> {
     this.checkContent(content);
     if (!this.deps.canWrite()) throw new QueueEntryError('the session is not ready');
     if (opts.host && this.stopping > 0) throw new QueueEntryError('a Stop is in progress');
@@ -431,7 +434,7 @@ export class MessageQueue {
     this.unended.add(uuid); // P2-C: before the write, whose settle may drain its lifecycle
     const preface = typeof opts.preface === 'function' ? opts.preface(uuid) : opts.preface;
     try {
-      await this.deps.write({ type: 'user', uuid, message: { role: 'user', content }, parent_tool_use_id: null, origin: { kind: 'human' }, priority: opts.priority ?? 'now' }, preface ? { preface } : undefined);
+      await this.deps.write({ type: 'user', uuid, message: { role: 'user', content }, parent_tool_use_id: null, origin: { kind: 'human' }, priority: opts.priority ?? 'now' }, { ...(preface && { preface }), ...(opts.person && { flushed: () => this.deps.personWrote?.() }) });
     } catch (error) {
       this.unended.delete(uuid); // P2-C: never written
       this.hostSteers.delete(uuid);
@@ -652,7 +655,7 @@ export class MessageQueue {
     this.transition('promote', { queueId, messageUuid: uuid }); // P2-C: before the write, whose settle may drain U's start
     this.unended.add(uuid); // P2-C: whatever its priority, until a lifecycle or a row ends it
     try {
-      await this.deps.write({ type: 'user', uuid, message: { role: 'user', content: personContent(entry.content) }, parent_tool_use_id: null, origin: { kind: 'human' }, priority: opts.priority ?? 'now' });
+      await this.deps.write({ type: 'user', uuid, message: { role: 'user', content: personContent(entry.content) }, parent_tool_use_id: null, origin: { kind: 'human' }, priority: opts.priority ?? 'now' }, { flushed: () => this.deps.personWrote?.() });
     } catch (error) {
       this.unended.delete(uuid); // P2-C: the revert states it
       if (next) this.steers = this.steers.filter((s) => s.messageUuid !== uuid); // taken back, published with the revert
@@ -663,7 +666,6 @@ export class MessageQueue {
       throw error;
     }
     // flushed: the steer is the engine's now and the entry leaves the app queue
-    this.deps.personWrote?.(); // the question sheet's C5, M4: a person's words reached the engine
     this.entries = this.entries.filter((e) => e !== entry);
     this.endEmptyInterruptPause(); // ticket 790: the last held row sent now
     await this.persist().catch((e: unknown) => this.log(`promoted entry's removal not saved (a restart recovers it as uncertain): ${messageOf(e)}`));
@@ -912,7 +914,7 @@ export class MessageQueue {
     }
     this.journal({ event: 'queue', action: 'release', trigger, queueId: entry.queueId, messageUuid: uuid });
     try {
-      await this.deps.write({ type: 'user', uuid, message: { role: 'user', content: personContent(content) }, parent_tool_use_id: null, origin: { kind: 'human' } });
+      await this.deps.write({ type: 'user', uuid, message: { role: 'user', content: personContent(content) }, parent_tool_use_id: null, origin: { kind: 'human' } }, { flushed: () => this.deps.personWrote?.() });
     } catch (error) {
       if (current()) {
         this.log(`submission ${entry.queueId} not written: ${error instanceof Error ? error.message : String(error)}`);
@@ -925,7 +927,6 @@ export class MessageQueue {
       }
       return false;
     }
-    this.deps.personWrote?.(); // the question sheet's C5, M4: a person's words reached the engine
     if (current()) this.startAck(entry, uuid);
     return true;
   }

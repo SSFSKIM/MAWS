@@ -61,7 +61,9 @@ class Clock implements RingerClock {
 
 // An answer per control request: its response, or an error; null leaves the request for the test to answer
 type Answers = Record<string, (request: Record<string, unknown>) => { response?: unknown; error?: string } | null>;
-function setup(opts: { spec?: LaunchSpec; mcp?: unknown; answers?: Answers } = {}) {
+// `hosted`: a process under a session host, whose Stop saves the owed interrupt before anything else; `owedSave`, a wait
+// before that save lands (M4 fix wave 1)
+function setup(opts: { spec?: LaunchSpec; mcp?: unknown; answers?: Answers; hosted?: boolean; owedSave?: () => Promise<void> } = {}) {
   const launchSpec = opts.spec ?? sheetSpec();
   const plan = buildLaunch(launchSpec, { PATH: '/usr/bin', HOME: '/Users/x' }, { relayUrl: RELAY_URL, bin: ENGINE_BIN, engineVersion: ENGINE_VERSION, spawnerPid: 4242 });
   const answers: Answers = {
@@ -81,10 +83,18 @@ function setup(opts: { spec?: LaunchSpec; mcp?: unknown; answers?: Answers } = {
     if (!answer) return;
     queueMicrotask(() => t.push({ type: 'control_response', response: answer.error === undefined ? { subtype: 'success', request_id: frame.request_id, ...(answer.response === undefined ? {} : { response: answer.response }) } : { subtype: 'error', request_id: frame.request_id, error: answer.error } }));
   };
-  const transport = scriptedTransport({ onWrite });
+  const transport = scriptedTransport({ onWrite, ...(opts.hosted && { holder: { pid: 77, holderId: 'L-host', fence: 1 } }) });
   const journal = new MemoryJournal();
   const logs: string[] = [];
   const store = new MemorySessionStateStore();
+  const owedSave = opts.owedSave;
+  if (owedSave) {
+    const save = store.saveOwedInterrupt.bind(store);
+    store.saveOwedInterrupt = async (id, owed) => {
+      if (owed) await owedSave();
+      await save(id, owed);
+    };
+  }
   const sheet = new SheetOwed({ store, log: (line) => logs.push(line) });
   const stops: AppSessionId[] = []; // every Stop the session accepted, in order
   const accept = sheet.stopAccepted.bind(sheet);
@@ -244,6 +254,65 @@ describe('the Stop’s hold in a session', () => {
     await flush();
     expect(t.stops).toEqual([]);
     expect(ringsOf(t.transport)).toHaveLength(1);
+  });
+});
+
+describe('the task review’s fix wave 1, in a session', () => {
+  it('a Stop owns the session from its acceptance: while the owed interrupt’s save is still open, a table told rings nothing (finding 1)', async () => {
+    let land!: () => void;
+    const saved = new Promise<void>((resolve) => (land = resolve));
+    const t = setup({ hosted: true, owedSave: () => saved });
+    await t.session.start();
+    await flush();
+    const stopping = t.session.interrupt({ cancelEngineQueued: false, holdEngineQueued: true });
+    await flush();
+    await tell(t.sheet, ['k-main-0001']);
+    await flush();
+    t.clock.advance(60_000);
+    await flush();
+    expect(ringsOf(t.transport)).toEqual([]);
+    expect(t.transport.requestsOf('interrupt')).toEqual([]); // still in the save, before the queue's own count
+    land();
+    await stopping;
+    await flush();
+    expect(ringsOf(t.transport)).toHaveLength(1); // told after the Stop: not held, and it rings once the Stop is over
+  });
+
+  it('an aborted end read while the owed interrupt’s save is open takes no second hold (finding 1)', async () => {
+    let land!: () => void;
+    const saved = new Promise<void>((resolve) => (land = resolve));
+    const t = setup({ hosted: true, owedSave: () => saved });
+    await t.session.start();
+    await flush();
+    const turn = await personTurn(t);
+    await tell(t.sheet, ['k-main-0001']);
+    const stopping = t.session.interrupt({ cancelEngineQueued: false, holdEngineQueued: true });
+    await flush();
+    await tell(t.sheet, ['k-main-0001', 'k-main-0002']); // told after the Stop was accepted
+    t.transport.push(result([turn], aborted));
+    await flush();
+    await flush();
+    expect(t.stops).toEqual([ID]);
+    expect([...t.sheet.of(ID).hold]).toEqual(['k-main-0001']);
+    land();
+    await stopping;
+  });
+
+  it('a key leaves during a filled ring while a person’s message waits: the message goes out first, once (finding 3)', async () => {
+    const t = setup();
+    await tell(t.sheet, ['k-main-0001']);
+    await t.session.start();
+    await flush();
+    const [ring] = ringsOf(t.transport);
+    t.transport.push(lifecycle(ring!.uuid!, 'queued'));
+    t.transport.push(lifecycle(ring!.uuid!, 'started'));
+    await flush();
+    await t.session.send('the waiting message');
+    expect(usersOf(t.transport).map((frame) => frame.message.content)).toEqual([SHEET_RING]); // held behind the ring's turn
+    await tell(t.sheet, ['k-main-0002']); // the ring landed the first; a second came: `still` 0, `deadline` now
+    t.transport.push(result([ring!.uuid!]));
+    for (let i = 0; i < 5; i++) await flush();
+    expect(usersOf(t.transport).map((frame) => frame.message.content)).toEqual([SHEET_RING, 'the waiting message']);
   });
 });
 

@@ -46,6 +46,7 @@ async function harness(opts: { store?: MemorySessionStateStore; failWrite?: (fra
       if (opts.holdWrites) await new Promise<void>((r) => held.push(r));
       if (opts.failWrite?.(frame)) throw new Error('EPIPE');
       writes.push(frame);
+      writeOpts?.flushed?.(); // the out row; the rows the writer then drains are `onWrite`'s
       if (frame.shouldQuery !== false) h.turn = true;
       h.onWrite?.(frame);
     },
@@ -2294,5 +2295,22 @@ describe('a person’s text is never the ring (question sheet C5, C2)', () => {
     const t = await harness({ failWrite: () => true, sheet: { personWrote: () => void (wrote += 1) } });
     await t.queue.send('lost');
     expect(wrote).toBe(0);
+  });
+
+  // M4 fix wave 1: the writer drains the engine's rows after the out row and before the write resolves; an aborted end
+  // read there takes a hold, which this write must not clear, so the hold ends at the flush, before that drain
+  it('ends the hold at the flush, before the rows the writer drains: a release, a promotion, a person’s steer', async () => {
+    const order: string[] = [];
+    const t = await harness({ sheet: { personWrote: () => void order.push('hold ended') } });
+    t.h.onWrite = (frame) => void order.push(`drained after ${String(frame.message.content)}`);
+    t.h.turn = true;
+    await t.queue.send('two');
+    await t.queue.send('three');
+    t.h.turn = false;
+    await t.queue.onTurnEnded(turnEnded());
+    await t.queue.promote(t.queue.state.entries.find((entry) => entry.state === 'queued')!.queueId);
+    await t.queue.steer('four', { priority: 'next', person: true });
+    await t.queue.steer('an ask’s answer', { priority: 'next' });
+    expect(order).toEqual(['hold ended', 'drained after two', 'hold ended', 'drained after three', 'hold ended', 'drained after four', 'drained after an ask’s answer']);
   });
 });

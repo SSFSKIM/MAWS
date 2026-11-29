@@ -381,6 +381,9 @@ export class EngineSession {
   private readonly launchedWithSheet: boolean;
   private sheetToolShown: boolean | null = null;
   private mcpReading = false;
+  // M4 fix wave 1: Stops accepted whose `interrupt()` has not returned. A Stop owns the session from its acceptance, before
+  // the owed interrupt's save and the queue's own count; the queue's `stopOwns()` carries it on to the interrupted turn's end
+  private stopsAccepted = 0;
 
   constructor(private readonly opts: EngineSessionOptions) {
     this.spec = opts.spec;
@@ -551,7 +554,7 @@ export class EngineSession {
       askEvidence: () => void this.readMcpServers(),
       ready: () => this.processState === 'ready' && !this.hidden && !this.frozen,
       busy: () => this.queue.busy,
-      stopOwns: () => this.queue.stopOwns(),
+      stopOwns: () => this.stopOwns(),
       write: async () => {
         await this.queue.steer(SHEET_RING, { priority: 'next', host: true, preface: (messageUuid) => [{ event: 'sheet_ring', messageUuid }] });
       },
@@ -559,6 +562,12 @@ export class EngineSession {
       log: this.log,
     });
     if (sheet !== undefined && this.ringer !== null) void sheet.attach(this.spec.appSessionId, this.ringer).catch((error: unknown) => this.log(`the sheet's ringer was not attached: ${messageOf(error)}`));
+  }
+
+  // The question sheet's C5, M4 (§V): a Stop owns the session from its acceptance in `interrupt()` until the turn it
+  // interrupted ends (the queue's part, from its own count on)
+  private stopOwns(): boolean {
+    return this.stopsAccepted > 0 || this.queue.stopOwns();
   }
 
   // The question sheet's C5, M4 (§V): a moment the tables of "When MAWS rings" name; the ringer reads its predicate
@@ -601,9 +610,7 @@ export class EngineSession {
   async steer(content: SendContent, opts: { priority?: SteerPriority } = {}): Promise<{ messageUuid: MessageUuid }> {
     this.markUsed();
     try {
-      const steered = await this.queue.steer(personContent(content), opts);
-      this.opts.sheet?.personWrote(this.spec.appSessionId);
-      return steered;
+      return await this.queue.steer(personContent(content), { ...opts, person: true });
     } finally {
       this.touch();
     }
@@ -620,9 +627,11 @@ export class EngineSession {
   async interrupt(opts: { cancelEngineQueued: boolean; holdEngineQueued?: boolean }): Promise<{ stillQueued: string[]; cancelled: string[] }> {
     const client = this.readyClient();
     this.opts.sheet?.stopAccepted(this.spec.appSessionId);
+    this.stopsAccepted += 1;
     try {
       return await this.interruptAccepted(client, opts);
     } finally {
+      this.stopsAccepted -= 1;
       this.considerRing();
     }
   }
@@ -2250,7 +2259,7 @@ export class EngineSession {
         // is given the event) and no message preempted takes the hold, as a Stop does; then the ring's end, if it is the
         // ring's turn; the ringer considers again once the queue has had the end
         const aborted = event.terminalReason === 'aborted_streaming' || event.terminalReason === 'aborted_tools';
-        if (aborted && event.endedForMessage !== true && !this.queue.stopOwns()) this.opts.sheet?.stopAccepted(this.spec.appSessionId);
+        if (aborted && event.endedForMessage !== true && !this.stopOwns()) this.opts.sheet?.stopAccepted(this.spec.appSessionId);
         this.ringer?.turnEnded(event.userMessageUuids, event.numTurns, aborted);
         // the queue first: while a host sequence (clear and implement) still holds the session, it releases nothing
         // P5 O16 M3: an adopted process's turn ends before its re-initialize wait for it (nothing can be written yet)

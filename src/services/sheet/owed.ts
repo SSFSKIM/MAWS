@@ -259,7 +259,8 @@ export function startSheetTeller(deps: SheetOwedDeps): SheetTeller {
   }
 
   // The start, for one session with no process (§W). Nothing of the host is touched before step c.
-  async function start(row: Row, record: SessionRecord): Promise<void> {
+  async function start(captured: Row, record: SessionRecord): Promise<void> {
+    let row = captured;
     const id = row.appSessionId;
     // a. every key spent, or this session's start is waiting (a retry armed, its retries run out, or a message waiting)
     if ([...row.main, ...row.rest].every((key) => tried.has(spentKey(id, key)))) return;
@@ -287,7 +288,15 @@ export function startSheetTeller(deps: SheetOwedDeps): SheetTeller {
       log(`the engine host does not list ${ENGINE_QUESTION_SHEET_CAPABILITY}; nothing is launched for the sheet, and it is not woken for it again`);
       return;
     }
-    // d. the table as it is now, and `held` from that reply alone
+    // d. the table as it is now, rebuilt after the waits above (M4 fix wave 1: an answer retracted while `want`, the
+    // transcript's read or a telling ran owes nothing), and `held` from the reply to that table alone
+    const now = await buildTable();
+    if (stopped) return;
+    table = now.rows;
+    const fresh = now.rows.find((candidate) => candidate.appSessionId === id);
+    if (fresh === undefined || now.records.get(id)!.holder.kind !== 'none') return; // owes nothing now, or is not ours to start
+    row = fresh;
+    if ([...row.main, ...row.rest].every((key) => tried.has(spentKey(id, key)))) return;
     const held = await tell(true);
     if (stopped) return;
     if (held === null) return retryLater(row, 'the table could not be told');

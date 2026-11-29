@@ -334,6 +334,27 @@ describe('the start', () => {
     teller.stop();
   });
 
+  it('A.d: the only answer is retracted while `want` waits: the table told is the one after the retract, and nothing is acquired (fix wave 1, finding 5)', async () => {
+    const t = harness();
+    t.sheet(S1, A, model(S1, [], [{ key: 'k-queued-0001', kind: 'answer' }]));
+    let wake!: () => void;
+    const woken = new Promise<void>((resolve) => (wake = resolve));
+    const want = t.deps.host.want;
+    t.deps.host.want = async (reason) => {
+      await woken;
+      return want(reason);
+    };
+    const teller = startSheetTeller(t.deps);
+    for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    t.models.set(S1, model(S1, [], [{ key: 'k-queued-0001', kind: 'answer', cancelled: true }, { key: 'k-retract-001', kind: 'retract', target: 'k-queued-0001' }]));
+    t.changeRecord(S1);
+    wake();
+    await settle(teller);
+    expect(t.acquired).toEqual([]);
+    expect(t.host.table).toEqual([]);
+    teller.stop();
+  });
+
   it('A6: a pending answer whose recipient is a subagent, in a session with no process: started', async () => {
     const t = harness();
     t.sheet(S1, A, model(S1, [answer('k-agent-0001', { agentId: 'agent-1' })]));
