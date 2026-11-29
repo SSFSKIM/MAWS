@@ -26,6 +26,16 @@ export const RECHECK_MS = { first: 2_000, cap: 60_000 } as const;
 export const SHEET_OWED_MAX = 10_000;
 
 /**
+ * Whether an outcome the engine gives a prompt is the tool's drop of a ring (§Y): kind `dropped_by_hook` and the tool's
+ * own reason, as the wire's `prompt_submit_outcome` and the transcript's `promptSubmitEnding.ending` both name it. Any
+ * other outcome, a hook's drop of a person's prompt among them, is not.
+ */
+export function isRingDrop(outcome: unknown): boolean {
+  const read = typeof outcome === 'object' && outcome !== null ? (outcome as { kind?: unknown; reason?: unknown }) : null;
+  return read?.kind === 'dropped_by_hook' && read.reason === SHEET_RING_DROP;
+}
+
+/**
  * A person's text as MAWS writes it (§V, "A person's frame is never a ring"): a text that holds the ring's own text (the
  * sentence with the mark right after it) has every mark taken out; any other text is returned as it is. One text at a
  * time, nothing joined or trimmed: the engine trims each block and joins blocks with a line break before the tool reads

@@ -59,7 +59,7 @@
 //        one before O16 (MAWS_E2E_HOST_WITHOUT_HOLDER, detached.ts).
 // The question sheet's C5, M4 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md): the ring on the stub
 // engine, whose recording withholds the ring's `started` (the comment at the cases says how):
-//   (q)  a Stop that finds the ring unstarted withdraws it, puts nothing of it in the queue and holds nothing of it
+//   (q)  a Stop that finds the ring unstarted withdraws it, draws no row of it (M5), puts nothing of it in the queue and holds nothing of it
 //        but the hold; no ring follows while the table is unchanged, nor after a handover while the hold stands;
 //   (q′) after a handover with the ring unstarted, the adopter writes no second ring beside it, and a Stop withdraws it.
 import { addressed } from './support/address';
@@ -1833,9 +1833,10 @@ test('(q) the question sheet’s C5, M4 (A2, B7a): a Stop that finds the ring un
     const table: OwedTable = [{ appSessionId: `a-sheet-stop-${Date.now()}` as AppSessionId, main: ['k-main-0001'], rest: ['k-rest-0001'] }];
     const { id, ring } = await ringing(s, page, table);
     await stopWithdraws(s, page, id, ring);
-    // nothing of it published: no queue entry, no steer in the published queue state. Its transcript row is M5's (§Y:
-    // the ring's `user.message` moves from the write to the engine's echo, which this recording never plays); until
-    // then the live normaliser emits one at the write, so that clause is not asserted here
+    // nothing of it published: no transcript row (M5, §Y: a ring is drawn at the engine's echo, which this recording never
+    // plays), no queue entry, no steer in the published queue state
+    const messages = (await eventsOf(page, id)).filter((e): e is Extract<SessionEvent, { kind: 'user.message' }> => e.kind === 'user.message');
+    expect(messages.filter((e) => e.messageUuid === ring || JSON.stringify(e.content).includes(SHEET_RING)), 'no transcript row of the ring').toEqual([]);
     const queue = value(await invoke(page, 'session.queue.list', { appSessionId: id }));
     expect(queue.entries, 'no queue entry').toEqual([]);
     expect(queue.steers ?? [], 'no steer in the published queue state').toEqual([]);

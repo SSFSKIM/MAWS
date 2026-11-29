@@ -685,6 +685,13 @@ export class MessageQueue {
     // or a drop with or without a `started` before it), and the head is considered as after a submission dropped before
     // start, under the ordinary gates; no notice is posted for it
     if ((event.state === 'completed' || DROPPED_BEFORE_START.has(event.state)) && this.hostSteers.delete(event.commandUuid)) {
+      // M5 (§Y): a ring ended with no echo publishes no turn's end; with no main turn open, the run a Stop interrupted is
+      // over, as at a turn's end (onTurnEnded)
+      if (this.stoppedTurn && !(this.deps.mainTurnOpen ?? this.deps.turnOpen)()) {
+        this.stoppedTurn = false;
+        void this.settleEmptyPause().then(() => this.releaseThenSettled());
+        return;
+      }
       this.releaseThenSettled();
       return;
     }

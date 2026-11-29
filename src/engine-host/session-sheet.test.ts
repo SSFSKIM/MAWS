@@ -310,6 +310,7 @@ describe('the task review’s fix wave 1, in a session', () => {
     await t.session.send('the waiting message');
     expect(usersOf(t.transport).map((frame) => frame.message.content)).toEqual([SHEET_RING]); // held behind the ring's turn
     await tell(t.sheet, ['k-main-0002']); // the ring landed the first; a second came: `still` 0, `deadline` now
+    t.transport.push({ type: 'user', uuid: ring!.uuid!, isReplay: true, message: { role: 'user', content: SHEET_RING }, parent_tool_use_id: null, ...sid }); // the engine's echo: the tool filled it (W1)
     t.transport.push(result([ring!.uuid!]));
     for (let i = 0; i < 5; i++) await flush();
     expect(usersOf(t.transport).map((frame) => frame.message.content)).toEqual([SHEET_RING, 'the waiting message']);

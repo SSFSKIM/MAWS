@@ -526,7 +526,9 @@ export class EngineSession {
       unsettled: opts.unsettledPrompts, // P2-C
       onPauseChange: (paused) => this.clearAndImplement.setPaused(paused),
       holdsSequence: () => this.clearAndImplement.holding, // ticket 790
-      mainTurnOpen: () => this.processState !== 'exited' && this.normalizer.state.currentTurn !== null, // ticket 790: the turn a Stop interrupts
+      // ticket 790: the turn a Stop interrupts; the question sheet's C5, M5 (§Y): or the run of a ring the engine started
+      // whose turn opens only at its echo
+      mainTurnOpen: () => this.processState !== 'exited' && (this.normalizer.state.currentTurn !== null || this.normalizer.state.sheet.open?.started === true),
       // the question sheet's C5, M4 (§V): the ring's uuid before its write; a person's words written end the Stop's hold;
       // a frame the engine ended without a turn, settled by the queue, is a moment the ringer considers again
       registered: (messageUuid) => this.ringer?.registered(messageUuid),
