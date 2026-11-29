@@ -1,0 +1,182 @@
+// The Task Board's model (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §7): what the reader prints
+// (`sminos task list --json`, `show --json`, `waiting --json`), the door's lines and verdicts (`sminos task act`), and
+// the three answers the board's service gives a surface. Field for field as the pinned set's schemas state them
+// (test/fixtures/task-board/set/schema), each pattern matched against the whole string and each length counted in code
+// points, as the set's README says.
+//
+// What MAWS reads is parsed openly: a field the model does not know, on a task, a target, an outcome or a verdict, is
+// dropped and never an error, since a newer sminos adds fields; a field it knows must be of its type. `project_name`
+// (the set's version 3) is optional and nullable on a task and on its target, so one build reads a sminos of either
+// side of it. What MAWS sends is exact: a line is the pin's closed shape, and its strings are well formed.
+import * as z from 'zod';
+import { codePoints, hasLoneSurrogate } from '@shared/sheet/text';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const TASK_ID = /^t[1-9][0-9]*$/;
+const OUTCOME_KEY = /^t[1-9][0-9]*\.[1-9][0-9]*$/;
+const TIME = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$/;
+const DATE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+const TAG = /^[a-z0-9-]{1,32}$/;
+const AGENT_ID = /^[A-Za-z0-9_.@-]{1,128}$/;
+const AGENT_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
+
+/** A task's id as the door and the readers take it: `t` and a positive integer with no leading zero and no cap. */
+export const isTaskId = (value: string): boolean => TASK_ID.test(value);
+
+const Uuid = z.string().regex(UUID);
+const TaskId = z.string().regex(TASK_ID);
+const OutcomeKey = z.string().regex(OUTCOME_KEY);
+const Time = z.string().regex(TIME);
+const Int0 = z.number().int().min(0);
+const Int1 = z.number().int().min(1);
+const text = (min: number, max: number) => z.string().refine((value) => codePoints(value) >= min && codePoints(value) <= max, `${min} to ${max} characters`);
+const nullable = <T extends z.ZodType>(schema: T) => z.union([schema, z.null()]);
+const TaskState = z.enum(['open', 'done', 'declined', 'withdrawn']);
+
+const AgentSchema = z.object({ id: z.string().regex(AGENT_ID), name: nullable(z.string().regex(AGENT_NAME)) });
+const AskerSchema = z.object({ thread: nullable(Uuid), session: Uuid, alias: nullable(z.string()), agent: nullable(AgentSchema) });
+const CommentSchema = z.object({
+  n: Int1,
+  seq: Int1,
+  by: z.union([z.literal('human'), z.object({ session: Uuid, alias: nullable(z.string()), agent: nullable(AgentSchema) })]),
+  at: Time,
+  text: text(1, 10_000),
+  outcome: nullable(OutcomeKey),
+});
+const ClosedSchema = z.object({ how: z.enum(['done', 'declined', 'withdrawn']), seq: Int1, at: Time, text: text(0, 10_000) });
+
+/** What was sent for an outcome and what sminos answered then: a report of the sending, never of a reading. */
+export const BoardSendSchema = nullable(
+  z.discriminatedUnion('state', [
+    z.object({ state: z.literal('due'), since: Time }),
+    z.object({ state: z.literal('sent'), how: z.enum(['tell', 'notice']), at: Time, session: Uuid, agent: nullable(z.string()), liveOnly: z.boolean(), project: nullable(z.string()), answer: z.string() }),
+    z.object({ state: z.literal('none'), at: Time, why: z.enum(['not-addressable', 'no-writer', 'log-refused']) }),
+  ]),
+);
+export type BoardSend = z.infer<typeof BoardSendSchema>;
+
+const OutcomeSchema = z.object({
+  key: OutcomeKey,
+  seq: Int1,
+  kind: z.enum(['done', 'declined', 'comment']),
+  at: Time,
+  revision: Int1,
+  text: text(0, 10_000),
+  wake: z.boolean(),
+  shown: nullable(z.object({ at: Time, session: Uuid })),
+  send: BoardSendSchema,
+  endedLine: nullable(Time),
+});
+export type BoardOutcome = z.infer<typeof OutcomeSchema>;
+
+/** The session a task's outcomes go to now, as the reader computed it at its read. */
+export const BoardTargetSchema = z.object({
+  session: Uuid,
+  thread: nullable(Uuid),
+  project: nullable(z.string()),
+  project_name: nullable(z.string()).optional(),
+  state: z.enum(['running', 'stopped', 'ended', 'gone', 'unknown']),
+  runner: z.enum(['terminal', 'maws']),
+  wake: nullable(z.enum(['woken', 'held'])),
+  why: z.string(),
+  via: z.enum(['self', 'cleared']),
+});
+export type BoardTarget = z.infer<typeof BoardTargetSchema>;
+
+/** A task as stored (B1's §1), with the reader's `target` and `updated` beside it. */
+export const BoardTaskSchema = z.object({
+  id: TaskId,
+  revision: Int1,
+  state: TaskState,
+  class: z.enum(['blocking', 'needed', 'optional']),
+  title: text(1, 200),
+  body: text(0, 20_000),
+  due: nullable(z.string().regex(DATE)),
+  tags: z.array(z.string().regex(TAG)).max(8),
+  project: nullable(z.string()),
+  project_name: nullable(z.string()).optional(),
+  askers: z.array(AskerSchema).min(1),
+  born: Int1,
+  createdAt: Time,
+  agentSeq: Int1,
+  seenSeq: Int0,
+  comments: z.array(CommentSchema),
+  closed: nullable(ClosedSchema),
+  acts: Int0,
+  outcomes: z.array(OutcomeSchema),
+  target: BoardTargetSchema,
+  updated: z.boolean(),
+});
+export type BoardTask = z.infer<typeof BoardTaskSchema>;
+
+/** `sminos task list --json`, and `list --closed --json`. */
+export const BoardSnapshotSchema = z.object({ v: z.literal(1), seq: Int0, tasks: z.array(BoardTaskSchema) });
+export type BoardSnapshot = z.infer<typeof BoardSnapshotSchema>;
+
+/** `sminos task show <id> --json`. */
+export const BoardShownSchema = z.object({ v: z.literal(1), seq: Int0, task: BoardTaskSchema });
+export type BoardShown = z.infer<typeof BoardShownSchema>;
+
+/** `sminos task waiting --json`: every outcome no start has shown. B3 reads it; nothing of B2 does. */
+export const BoardWaitingSchema = z.object({
+  v: z.literal(1),
+  seq: Int0,
+  waiting: z.array(z.object({ key: OutcomeKey, task: TaskId, state: TaskState, kind: z.enum(['done', 'declined', 'comment']), seq: Int1, at: Time, wake: z.boolean(), send: BoardSendSchema, target: BoardTargetSchema })),
+});
+export type BoardWaiting = z.infer<typeof BoardWaitingSchema>;
+
+// A line's text: well formed (no lone surrogate, which the door refuses and JSON.stringify would write back as an
+// escape) and at most the pin's length, in code points.
+const actText = (min: number) => text(min, 10_000).refine((value) => !hasLoneSurrogate(value), 'a lone surrogate');
+const Wake = nullable(z.boolean());
+const head = { v: z.literal(1), key: Uuid, task: TaskId };
+
+/**
+ * One line of the door a surface may send: the pin's act-line, closed, with its `shown` member left out, since a
+ * `shown` says a deliverer told a session of an outcome and a surface that draws the board is no deliverer (P10).
+ */
+export const BoardActLineSchema = z.discriminatedUnion('act', [
+  z.strictObject({ ...head, act: z.literal('done'), revision: Int1, text: actText(0), wake: Wake }),
+  z.strictObject({ ...head, act: z.literal('decline'), revision: Int1, text: actText(1), wake: Wake }),
+  z.strictObject({ ...head, act: z.literal('comment'), text: actText(1), wake: Wake }),
+  z.strictObject({ ...head, act: z.literal('seen'), seq: Int0 }),
+]);
+export type BoardActLine = z.infer<typeof BoardActLineSchema>;
+
+const where = { task: TaskId, revision: Int1, state: TaskState };
+/** One verdict the door prints: what the door decided, which does not change. */
+export const BoardVerdictSchema = z.union([
+  z.object({ v: z.literal(1), key: Uuid, act: z.enum(['done', 'decline', 'comment']), verdict: z.literal('applied'), ...where, outcome: OutcomeKey, told: z.enum(['now', 'wake', 'next-start', 'ended', 'maws']) }),
+  z.object({ v: z.literal(1), key: Uuid, act: z.literal('seen'), verdict: z.literal('applied'), ...where }),
+  z.object({ v: z.literal(1), key: Uuid, act: z.literal('shown'), verdict: z.literal('applied'), ...where, keys: z.array(OutcomeKey) }),
+  z.object({ v: z.literal(1), key: Uuid, act: z.enum(['done', 'decline']), verdict: z.literal('stale'), ...where }),
+  z.object({ v: z.literal(1), key: Uuid, act: z.enum(['done', 'decline', 'comment']), verdict: z.literal('closed'), ...where }),
+  z.object({ v: z.literal(1), key: Uuid, act: z.enum(['done', 'decline', 'comment', 'seen', 'shown']), verdict: z.literal('unknown'), task: TaskId }),
+  z.object({ v: z.literal(1), key: Uuid, act: z.enum(['done', 'decline', 'comment', 'seen', 'shown']), verdict: z.literal('refused'), reason: z.enum(['key-reused']) }),
+]);
+export type BoardVerdict = z.infer<typeof BoardVerdictSchema>;
+
+/** Why the board could not be read: no sminos, one that cannot run, one older than the board, a store or an answer that cannot be read, or no answer. */
+export const BoardUnreadableSchema = z.enum(['not-installed', 'not-runnable', 'old-sminos', 'unreadable', 'failed']);
+export type BoardUnreadable = z.infer<typeof BoardUnreadableSchema>;
+
+// `detail` and `message` are one sentence a card can show, and hold no path.
+const cannot = { ok: z.literal(false), why: BoardUnreadableSchema, detail: z.string() };
+
+/**
+ * The board, or why it cannot be read. `wakesMaws`: MAWS on this machine starts a MAWS-run session an act asked to
+ * wake (P12); absent in everything B2 builds, and read as no. B3's service fills it.
+ */
+export const BoardReadSchema = z.union([z.object({ ok: z.literal(true), board: BoardSnapshotSchema, wakesMaws: z.boolean().optional() }), z.object(cannot)]);
+export type BoardRead = z.infer<typeof BoardReadSchema>;
+
+/** One task, none (the store holds no such task), or why it cannot be read. */
+export const TaskReadSchema = z.union([z.object({ ok: z.literal(true), seq: Int0, task: BoardTaskSchema }), z.object({ ok: z.literal(true), task: z.null() }), z.object(cannot)]);
+export type TaskRead = z.infer<typeof TaskReadSchema>;
+
+/** What became of a call of the door: a verdict for each line in the lines' order, or why none was given. */
+export const BoardActResultSchema = z.union([
+  z.object({ ok: z.literal(true), verdicts: z.array(BoardVerdictSchema) }),
+  z.object({ ok: z.literal(false), why: z.enum(['refused', 'busy', 'failed', 'not-installed', 'not-runnable', 'old-sminos']), message: z.string() }),
+]);
+export type BoardActResult = z.infer<typeof BoardActResultSchema>;

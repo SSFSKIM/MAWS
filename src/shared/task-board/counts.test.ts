@@ -1,0 +1,23 @@
+// What the board counts (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §7): the open tasks and the
+// blocking ones among them; a closed task counts in neither.
+import { describe, expect, it } from 'vitest';
+import { TASK_MARK, boardCounts } from './counts';
+
+describe('boardCounts', () => {
+  it('counts the open tasks and the blocking ones among them, and no closed one', () => {
+    const tasks = [
+      { state: 'open', class: 'blocking' },
+      { state: 'open', class: 'needed' },
+      { state: 'open', class: 'blocking' },
+      { state: 'done', class: 'blocking' },
+      { state: 'declined', class: 'needed' },
+      { state: 'withdrawn', class: 'blocking' },
+    ] as const;
+    expect(boardCounts(tasks)).toEqual({ open: 3, blocking: 2 });
+    expect(boardCounts([])).toEqual({ open: 0, blocking: 0 });
+  });
+
+  it('names the task mark as one character, U+25A1', () => {
+    expect([...TASK_MARK].map((point) => point.codePointAt(0))).toEqual([0x25a1]);
+  });
+});
