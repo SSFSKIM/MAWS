@@ -7,7 +7,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { lineText, readLine } from './lines';
-import { BoardActLineSchema, BoardShownSchema, BoardSnapshotSchema, BoardVerdictSchema, BoardWaitingSchema } from './model';
+import { BoardActLineSchema, BoardShownSchema, BoardSnapshotSchema, BoardTaskSchema, BoardVerdictSchema, BoardWaitingSchema } from './model';
 
 const PIN = join(__dirname, '../../../test/fixtures/task-board');
 const SET = join(PIN, 'set');
@@ -84,6 +84,20 @@ describe('the pin’s examples under the model', () => {
       ['t1', 'web-console', 'web-console'],
       ['t2', null, 'web-console'],
     ]);
+  });
+
+  it('reads the example store’s tasks and outcomes under the model’s fields, every value of `send` among them, and its kept verdicts', () => {
+    // The store is what the readers print a task from, less the reader's own fields; MAWS reads no store itself.
+    const StoredTask = BoardTaskSchema.omit({ target: true, updated: true, project_name: true });
+    const state = readJson('examples/state.json') as { tasks: Record<string, unknown>; applied: Record<string, { verdict: unknown }> };
+    const sends = new Set<string | null>();
+    for (const [id, stored] of Object.entries(state.tasks)) {
+      const task = StoredTask.safeParse(stored);
+      expect(task.error, id).toBeUndefined();
+      for (const outcome of task.data?.outcomes ?? []) sends.add(outcome.send?.state ?? null);
+    }
+    expect([...sends].sort()).toEqual(['due', 'none', 'sent', null].sort());
+    for (const [key, kept] of Object.entries(state.applied)) expect(BoardVerdictSchema.safeParse(kept.verdict).error, key).toBeUndefined();
   });
 
   it('reads every verdict of the examples', () => {

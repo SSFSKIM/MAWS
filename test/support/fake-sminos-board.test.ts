@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { BoardShownSchema, BoardSnapshotSchema, BoardVerdictSchema, BoardWaitingSchema } from '@shared/task-board/model';
+import { boardStamp } from '../../src/services/task-board/stamp';
 import { FAKE_SMINOS_BOARD, boardStep, doorSteps, heardCalls, seedStore, stageStep, storeOf } from './task-board-records';
 
 const scratch: string[] = [];
@@ -74,7 +75,7 @@ describe('the board’s stand-in, its door', { timeout: 30_000 }, () => {
     }
   });
 
-  it('binds a step’s key to the key it is handed, and holds every later step to that binding: an act, then the same line again', () => {
+  it('binds a step’s key to the key it is handed, and holds every later step to that binding: an act, then the same line again', async () => {
     const home = tempDir();
     seedStore(home, 'done-current');
     stageStep(home, 'done-current');
@@ -86,12 +87,32 @@ describe('the board’s stand-in, its door', { timeout: 30_000 }, () => {
     expect(first).toMatchObject({ code: 0, stdout: boardStep('done-current').stdout.replace(fixtureKey, KEY) });
     const applied = store(home);
     expect(applied).toBe(storeOf('done-current', 'after')!.replaceAll(fixtureKey, KEY));
-    // The same line again answers the first verdict over a store it does not change
+    // The same line again answers the first verdict over a store it does not write: its stamp does not move
+    const stamp = await boardStamp(home);
     expect(act(home, `${line}\n`)).toMatchObject({ code: 0, stdout: first.stdout });
     expect(store(home)).toBe(applied);
+    expect(await boardStamp(home)).toBe(stamp);
     // Under another key it is not the step's line
     expect(act(home, `${line.replace(KEY, OTHER)}\n`)).toMatchObject({ code: 1, stdout: '' });
     expect(store(home)).toBe(applied);
+  });
+
+  it('holds a step that repeats an earlier step’s line to the very text that one was handed, its wake with it', async () => {
+    const home = tempDir();
+    seedStore(home, 'done-current');
+    stageStep(home, 'done-current');
+    stageStep(home, 'same-line-twice');
+    const line = lineOf('done-current').replace('"wake":null', '"wake":true');
+    expect(act(home, `${line}\n`)).toMatchObject({ code: 0 });
+    const applied = store(home);
+    const stamp = await boardStamp(home);
+    for (const other of [line.replace('"wake":true', '"wake":false'), lineOf('done-current')]) {
+      expect(act(home, `${other}\n`), other).toMatchObject({ code: 1, stdout: '' }); // the same key, another wake: not the line sent
+      expect([store(home), await boardStamp(home)]).toEqual([applied, stamp]);
+      expect(existsSync(join(home, 'tasks.next', '2', 'case.json'))).toBe(true);
+    }
+    expect(act(home, `${line}\n`)).toMatchObject({ code: 0, stdout: boardStep('done-current').stdout });
+    expect([store(home), await boardStamp(home)]).toEqual([applied, stamp]);
   });
 
   it('takes a wake the step has as null as true or false, and writes it on the staged outcome, deciding nothing of the telling', () => {

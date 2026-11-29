@@ -118,9 +118,13 @@ describe('the board’s service', { timeout: 30_000 }, () => {
     const applied = readFileSync(join(home, 'tasks', 'state.json'), 'utf8');
     expect(await board.act([line])).toEqual(first);
     expect(readFileSync(join(home, 'tasks', 'state.json'), 'utf8')).toBe(applied);
+    // A compact, well-formed line whose members stand in another order than lineText's reaches the door as it was given
+    const reordered = `{"key":"0b0a0d00-0000-4000-8000-000000000009","v":1,"task":"t2","act":"seen","seq":0}`;
+    expect(await board.act([reordered])).toMatchObject({ ok: true, verdicts: [{ act: 'seen', verdict: 'applied', task: 't2' }] });
     expect(heardCalls(heard).filter((call) => call.argv.join(' ') === 'task act')).toEqual([
       { argv: ['task', 'act'], stdin: `${line}\n` },
       { argv: ['task', 'act'], stdin: `${line}\n` },
+      { argv: ['task', 'act'], stdin: `${reordered}\n` },
     ]);
   });
 
@@ -149,6 +153,8 @@ describe('the board’s service', { timeout: 30_000 }, () => {
       [seen.replace('"act":"seen"', '"act": "seen"')], // white space outside a string
       [`${seen}\n${seen}`], // one line a line
       [seen, '{"v":1}'], // one good line does not carry a bad one
+      [`{"v":1,"key":"${KEY}","act":"seen","task":"t1","seq":1,"x":${'['.repeat(100_000)}${']'.repeat(100_000)}}`], // deep enough to overflow a recursive walk
+      [`${'['.repeat(100_000)}${']'.repeat(100_000)}`],
       [],
       Array.from({ length: 51 }, () => seen),
     ];
@@ -265,6 +271,35 @@ describe('the board’s service reads one list at a time (P9)', { timeout: 30_00
     } finally {
       process.off('unhandledRejection', record);
     }
+  });
+
+  it('bounds the whole call: an input that stalls past the bound answers failed, and the command never runs once it comes', async () => {
+    const log = join(tempDir(), 'ran');
+    const cli = shellStandIn(`echo "$@" >> "${log}"; echo '${EMPTY_BOARD}'`);
+    let give: (shell: Record<string, string>) => void = () => {};
+    const shell = new Promise<Record<string, string>>((resolve) => (give = resolve));
+    const board = createTaskBoardService({ home: Promise.resolve(tempDir()), shell, env: {}, configHome: Promise.resolve(tempDir()), timing: { readMs: 300, actMs: 300 }, locate: { underTest: true } });
+    const started = Date.now();
+    const acted = await board.act([`{"v":1,"key":"${KEY}","act":"seen","task":"t1","seq":1}`]);
+    expect(acted).toMatchObject({ ok: false, why: 'failed' });
+    expect(await board.board()).toMatchObject({ ok: false, why: 'failed' });
+    expect(Date.now() - started).toBeLessThan(2_000);
+    give({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: cli }); // the input comes after both bounds
+    await sleep(500);
+    expect(existsSync(log)).toBe(false);
+  });
+
+  it('bounds the whole call: a probe that stalls past the bound answers failed, and the door never runs after it', async () => {
+    const log = join(tempDir(), 'ran');
+    const cli = join(tempDir(), 'sminos');
+    writeFileSync(cli, `#!/bin/sh\necho "$1" >> "${log}"\nif [ "$1" = sheet ]; then sleep 2; exit 3; fi\necho '${EMPTY_BOARD}'\n`);
+    chmodSync(cli, 0o755);
+    const { board } = service(cli, { timing: { actMs: 400 } });
+    const started = Date.now();
+    expect(await board.act([`{"v":1,"key":"${KEY}","act":"seen","task":"t1","seq":1}`])).toMatchObject({ ok: false, why: 'failed' });
+    expect(Date.now() - started).toBeLessThan(1_800); // well before the probe would have answered
+    await sleep(2_500);
+    expect(readFileSync(log, 'utf8')).toBe('sheet\n'); // the probe, and no `task act`
   });
 
   it('answers nothing from a stopped service, and runs nothing for it', async () => {

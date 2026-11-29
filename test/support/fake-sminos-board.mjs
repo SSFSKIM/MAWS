@@ -20,10 +20,14 @@
 // lines it is handed must be the step's own `stdin` lines with nothing changed but two things: the `key`, which the
 // first staged step that names a key binds to the key received (`tasks.next/bindings.json`), every later step meeting
 // it again under the same binding; and a `wake` the step has as null, which may come as `true` or `false` and is then
-// written on the staged outcome, as the set's README reads it ("the line's when it is not null"). A call that does not
-// meet its step prints nothing, exits 1 and changes nothing, so a test cannot pass on a line the pin did not describe.
-// One that meets it prints the step's `stdout` and replaces the store with the step's `after` (each of the step's keys
-// replaced by its binding), and the step's staging is removed. With nothing staged, a `seen` is applied as the
+// written on the staged outcome, as the set's README reads it ("the line's when it is not null"). A later step whose
+// line is an earlier step's line again (`same-line-twice` after `done-current`) must be handed the very text that one
+// was, wake and all, since the door answers a line sent again only when it is the same line. A call that does not meet
+// its step prints nothing, exits 1 and changes nothing, so a test cannot pass on a line the pin did not describe. One
+// that meets it prints the step's `stdout` and puts the step's `after` in place of the store (each of the step's keys
+// replaced by its binding), and the step's staging is removed; where that `after` is the store as it stands, the store
+// is not written at all, as the door writes nothing for a line it answers from its kept verdict, so its stamp stays.
+// With nothing staged, a `seen` is applied as the
 // README reads it (`seenSeq` raised to the line's `seq`, never lowered and never past the store's; the verdict kept by
 // its key), and any other line exits 1.
 //
@@ -164,16 +168,19 @@ function replay(dir) {
   const step = readJson(join(dir, 'case.json'));
   const expected = (step.stdin ?? '').split('\n').filter((line) => line !== '');
   const bindingsPath = join(next, 'bindings.json');
-  const bindings = existsSync(bindingsPath) ? readJson(bindingsPath) : {};
+  const bound = existsSync(bindingsPath) ? readJson(bindingsPath) : {};
+  const bindings = bound.keys ?? {}; // each step key → the key received for it
+  const sent = bound.lines ?? {}; // each step line's text → the text received for it
   if (texts.length !== expected.length) die(1, `stand-in board: ${texts.length} lines where ${step.name} has ${expected.length}`);
   const wakes = []; // [the line's key as received, its wake] for each line that carries a wake the step has as null
   for (const [i, text] of texts.entries()) {
     const want = JSON.parse(expected[i]);
     const got = parse(text);
     if (got === null || typeof got !== 'object' || typeof got.key !== 'string') die(1, `stand-in board: line ${i + 1} is not ${step.name}'s`);
-    const bound = bindings[want.key];
+    if (sent[expected[i]] !== undefined && sent[expected[i]] !== text) die(1, `stand-in board: line ${i + 1} is ${step.name}'s line again, sent otherwise than it was`);
+    const boundKey = bindings[want.key];
     const taken = Object.entries(bindings).some(([from, to]) => to === got.key && from !== want.key);
-    if ((bound !== undefined && bound !== got.key) || taken) die(1, `stand-in board: line ${i + 1}'s key is not the one ${step.name}'s key is bound to`);
+    if ((boundKey !== undefined && boundKey !== got.key) || taken) die(1, `stand-in board: line ${i + 1}'s key is not the one ${step.name}'s key is bound to`);
     const rewritten = { ...want, key: got.key };
     if ('wake' in want && want.wake === null && typeof got.wake === 'boolean') {
       rewritten.wake = got.wake;
@@ -181,6 +188,7 @@ function replay(dir) {
     }
     if (JSON.stringify(rewritten) !== text) die(1, `stand-in board: line ${i + 1} differs from ${step.name}'s in more than its key and its wake`);
     bindings[want.key] = got.key;
+    sent[expected[i]] = text;
   }
   const swap = (text) => Object.entries(bindings).reduce((out, [from, to]) => out.replaceAll(from, to), text);
   const stdout = swap(step.stdout);
@@ -195,8 +203,8 @@ function replay(dir) {
     }
     after = documentText(store);
   }
-  writeFileSync(bindingsPath, JSON.stringify(bindings));
-  replaceStore(after);
+  writeFileSync(bindingsPath, JSON.stringify({ keys: bindings, lines: sent }));
+  if (!existsSync(storePath) || readFileSync(storePath, 'utf8') !== after) replaceStore(after);
   rmSync(dir, { recursive: true });
   process.stdout.write(stdout);
   process.exit(0);

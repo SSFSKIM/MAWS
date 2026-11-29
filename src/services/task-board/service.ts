@@ -91,6 +91,17 @@ function coalesced<T>(run: () => Promise<T>): () => Promise<T> {
   };
 }
 
+const LATE = Symbol('late');
+
+/** `promise`, or LATE once `deadline` passes first; it rejects as `promise` does. */
+function within<T>(promise: Promise<T>, deadline: number): Promise<T | typeof LATE> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<typeof LATE>((resolve) => {
+    timer = setTimeout(() => resolve(LATE), Math.max(0, deadline - Date.now()));
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
 const parsedJson = (text: string): unknown => {
   try {
     return JSON.parse(text) as unknown;
@@ -108,22 +119,27 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
   // board asked for then answers that it cannot be read.
   for (const input of [deps.home, deps.shell, deps.configHome]) input.catch(() => {});
 
-  // The command found and run within one bound, `ms` for both. A command that could not be started empties the proof
-  // cache (a plugin update removes the old version's directory) and is found once more before it is `not-runnable`.
+  // The command found and run within one bound, `ms` for the whole call: the waits on the inputs and on the locator
+  // are raced against it, and the deadline is read again before the command starts, so a call whose time ran out never
+  // reaches the command afterwards, whatever an input or a probe still pending does later. A command that could not be
+  // started empties the proof cache (a plugin update removes the old version's directory) and is found once more
+  // before it is `not-runnable`.
   async function run(args: readonly string[], input: string, ms: number): Promise<Extract<BoardRun, { started: true }> | Cannot> {
     const deadline = Date.now() + ms;
+    const late: Cannot = { ok: false, why: 'failed', detail: DETAIL.noAnswer };
     for (let attempt = 1; ; attempt += 1) {
-      const left = deadline - Date.now();
-      if (left <= 0) return { ok: false, why: 'failed', detail: DETAIL.noAnswer };
-      const inputs = await Promise.all([deps.shell, deps.configHome, deps.home]).catch(() => null);
+      const inputs = await within(Promise.all([deps.shell, deps.configHome, deps.home]), deadline).catch(() => null);
       if (inputs === null) return { ok: false, why: 'failed', detail: DETAIL.noHome };
+      if (inputs === LATE) return late;
       const [shell, configHome, home] = inputs;
-      const located = await locateSminos({ env: deps.env, shell: boardEnvironment(shell), configHome, home, proofs, probeMs: Math.min(SHEET_TIMING.probeMs, left), ...deps.locate }).catch(() => null);
+      const left = deadline - Date.now();
+      if (left <= 0) return late;
+      const located = await within(locateSminos({ env: deps.env, shell: boardEnvironment(shell), configHome, home, proofs, probeMs: Math.min(SHEET_TIMING.probeMs, left), ...deps.locate }), deadline).catch(() => null);
+      if (located === LATE || Date.now() >= deadline) return late;
       if (located === null) return { ok: false, why: 'failed', detail: DETAIL.failed };
       if (!located.ok) return cannotOf(located);
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) return { ok: false, why: 'failed', detail: DETAIL.noAnswer };
-      const ran = await runBoard(located.cli, args, input, remaining);
+      if (stopped) return { ok: false, why: 'failed', detail: DETAIL.stopped };
+      const ran = await runBoard(located.cli, args, input, deadline - Date.now());
       if (ran.started) return ran;
       proofs.clear();
       if (attempt === 2) return { ok: false, why: 'not-runnable', detail: DETAIL.notStarted };

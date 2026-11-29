@@ -50,14 +50,15 @@ function wellFormed(value: unknown): boolean {
  * `seen` of the pin's closed shape.
  */
 export function readLine(text: string): BoardActLine | null {
-  if (hasLoneSurrogate(text)) return null;
-  let parsed: unknown;
+  // It never throws: the flat shape is checked before anything walks or writes the parse again, so a deeply nested
+  // value is refused by the schema and never reaches a recursion; and the whole check is caught besides.
   try {
-    parsed = JSON.parse(text);
+    if (hasLoneSurrogate(text)) return null;
+    const parsed: unknown = JSON.parse(text);
+    const line = BoardActLineSchema.safeParse(parsed);
+    if (!line.success || JSON.stringify(parsed) !== text || !wellFormed(parsed)) return null;
+    return line.data;
   } catch {
     return null;
   }
-  if (JSON.stringify(parsed) !== text || !wellFormed(parsed)) return null;
-  const line = BoardActLineSchema.safeParse(parsed);
-  return line.success ? line.data : null;
 }

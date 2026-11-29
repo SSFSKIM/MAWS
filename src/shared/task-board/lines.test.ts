@@ -56,6 +56,13 @@ describe('readLine', () => {
     expect(readLine('[]')).toBeNull();
   });
 
+  it('never throws: a value nested deeper than any recursion is refused', () => {
+    const deep = `${'['.repeat(100_000)}${']'.repeat(100_000)}`;
+    expect(readLine(deep)).toBeNull();
+    expect(readLine(done.replace('"wake":null', `"wake":null,"x":${deep}`))).toBeNull();
+    expect(readLine(`{"x":${'{"x":'.repeat(50_000)}1${'}'.repeat(50_000)}}`)).toBeNull();
+  });
+
   it('names the door’s bound', () => {
     expect(BOARD_ACT_MAX).toBe(50);
   });
