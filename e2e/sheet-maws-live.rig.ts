@@ -401,6 +401,7 @@ async function startSession(w: World, name: string, folder: number, prompt: stri
 async function show(w: World, sess: Session): Promise<void> {
   await (await sidebarRow(w.page, { appSessionId: sess.appId })).click();
   await expect(composer(w.page)).toBeVisible({ timeout: 15_000 });
+  await composer(w.page).hover(); // off the sidebar, whose project rows open a hover card over the pane
 }
 
 /** A message the person types in the session's composer and sends. */
