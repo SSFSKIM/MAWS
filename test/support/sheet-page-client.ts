@@ -170,3 +170,17 @@ export async function pairedTab(port: number, browser: { id: string; credential:
   expect(await tab.next(1)).toEqual({ t: 'paired' });
   return tab;
 }
+
+// --- the Task Board's routes (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §9) ---------------------------
+
+export const bearer = (credential: string): [string, string] => ['Authorization', `Bearer ${credential}`];
+
+// The board's three reads, as the page makes them: no Origin (a same-origin GET carries none)
+export const BOARD_READS = ['/api/tasks', '/api/tasks/closed', '/api/tasks/t1'] as const;
+export const boardRead = (port: number, target: string, headers: Headers): Promise<Answer> => request(port, 'GET', target, [HOST(port), ...headers]);
+
+// An act: its body the door's lines as the page writes them, one a line, sent as the bytes given
+export const boardAct = (port: number, body: string | Buffer, headers: Headers): Promise<Answer> => request(port, 'POST', '/api/tasks/act', [HOST(port), ...headers, ['Content-Type', 'text/plain; charset=utf-8']], body);
+
+// The frames of `kind` a tab was sent
+export const framesOf = (tab: Tab, kind: string) => tab.frames.filter((frame) => frame.t === kind);
