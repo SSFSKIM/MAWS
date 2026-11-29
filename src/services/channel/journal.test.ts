@@ -582,14 +582,38 @@ describe('the project channel journal', () => {
       ]);
     });
 
+    // Review finding 4: an outcome goes to the project its question was first recorded under, whatever project the
+    // session's checkout joins by then; a question asked after the move is the new project's.
+    it('records an outcome on its question’s own project after the session moved to another, and a later question on the new one', async () => {
+      const { appSessionId, engineSessionId: e, derive } = h.pendingSession();
+      derive('proj-1');
+      const asked = iso(NOW - 60_000);
+      h.batch(appSessionId, [sheetCall(e, asked, 'toolu_sheet1', [sheetEntry('Which backend?')]), sheetResult(e, asked, 'toolu_sheet1', 'Added q1.')]);
+      await settled();
+      derive('proj-2');
+      h.batch(appSessionId, [sheetCall(e, asked, 'toolu_sheet2', [sheetEntry('Which name?')]), sheetResult(e, asked, 'toolu_sheet2', 'Added q2.')]);
+      await settled();
+      h.sheetChanged(e, appSessionId, sheetModel(e, { closed: { q1: closed('answered', iso(NOW - 30_000), 'SQLite'), q2: closed('withdrawn', iso(NOW - 20_000)) } }));
+      await settled();
+      const of = (project: string) => h.history({ project }).entries.map(({ kind, text, src }) => [kind, text, src]);
+      expect(of('proj-1')).toEqual([
+        ['answered', 'SQLite', sheetSrc('proj-1', e, 'q1', 'answered')],
+        ['question', 'Which backend?', sheetSrc('proj-1', e, 'q1', 'question')],
+      ]);
+      expect(of('proj-2')).toEqual([
+        ['answered', 'Withdrawn', sheetSrc('proj-2', e, 'q2', 'answered')],
+        ['question', 'Which name?', sheetSrc('proj-2', e, 'q2', 'question')],
+      ]);
+      expect(h.logs).toEqual([]);
+    });
+
     it('holds a sheet question until its project’s org id is derived, then records it and looks for its outcome', async () => {
       const { appSessionId, engineSessionId: e, derive } = h.pendingSession();
       const asked = iso(NOW - 60_000);
       h.models.set(e, sheetModel(e, { pending: [pendingDismissal('q1', iso(NOW - 10_000))], closed: { q1: closed('dismissed', iso(NOW - 10_000)) } }));
       h.batch(appSessionId, [sheetCall(e, asked, 'toolu_sheet', [sheetEntry('Which backend?')]), sheetResult(e, asked, 'toolu_sheet', 'Added q1.')]);
-      h.sheetChanged(e, appSessionId, h.models.get(e)!); // the project not derived: nothing is read
+      h.sheetChanged(e, appSessionId, h.models.get(e)!); // the question held: the record shows no outcome of a question recorded
       await settled();
-      expect(h.sheetReads()).toBe(0);
       expect(h.rows()).toBe(0);
       derive('proj-9');
       await settled();

@@ -157,7 +157,11 @@ function bothLanes(f: Fixture, engine: SessionId) {
       sheetListeners.forEach((listener) => listener(summarised, engine, null));
     },
     holder: (holder: { kind: 'self' } | { kind: 'terminal'; pid: number }) => index.sessions.applyEngineStatus(appSessionId, { holder }).holder.kind,
-    entries: () => index.channel.history({ project: PROJECT, limit: 50 }, Date.now()).entries,
+    // the session's checkout now joins another org project (its sminos id moved)
+    move: (project: string) => index.projects.setOrg(record.projectId as ProjectId, { key: `smns:${project}` as OrgKey, name: 'moved', source: 'smns', smnsId: project }),
+    // the record as it stands, no change announced (a read finds it)
+    keep: (model: SheetModel) => void models.set(engine, model),
+    entries: (project = PROJECT) => index.channel.history({ project, limit: 50 }, Date.now()).entries,
   };
 }
 
@@ -236,13 +240,20 @@ describe('lane A’s host messages, handed to the journal', () => {
 describe('a sheet question and its outcome, told by both lanes', () => {
   const ENGINE = '33333333-3333-4333-8333-333333333333' as SessionId;
   const QUESTION = 'Which backend should the board use?';
+  const MOVED = 'proj-moved';
+  // the record once the person answered q1
+  const ANSWERED = {
+    v: 1, session: ENGINE, seq: 4, open: [], hidden: [], sent: [],
+    pending: [{ key: 'k1', id: 'q1', revision: 1, by: 'maws', at: at(3), acceptedAt: at(3), recipient: 'main', taken: false, acrossStop: false, question: { multiSelect: false, askedAt: at(1), asker: 'main', question: QUESTION, options: ['Postgres', 'SQLite'] }, kind: 'answer', images: [], picks: ['SQLite'], text: '', places: [2] }],
+    closed: { q1: { at: at(3), revision: 1, asker: 'main', how: 'answered', receipt: 'SQLite', places: [2] } },
+  } as unknown as SheetModel;
   type Lanes = ReturnType<typeof bothLanes>;
   type Step = (lanes: Lanes, s: Awaited<ReturnType<typeof sminos>>) => Promise<void> | void;
   let seq = 0;
   /** Lane A's host message, waited for until the endpoint has handed it to the journal (kept or refused). */
-  const fromSminos = (lanes: Lanes, s: Awaited<ReturnType<typeof sminos>>, event: Record<string, unknown>) => {
+  const fromSminos = (lanes: Lanes, s: Awaited<ReturnType<typeof sminos>>, event: Record<string, unknown>, project = PROJECT) => {
     const handed = lanes.handed.length;
-    s.send(host(ENGINE, ++seq, event));
+    s.send(host(ENGINE, ++seq, event, project));
     return until(() => lanes.handed.length > handed, 'lane A’s entry handed to the journal').then(() => {});
   };
   const steps: Record<string, Step> = {
@@ -256,16 +267,17 @@ describe('a sheet question and its outcome, told by both lanes', () => {
     },
     // the person answered: the record's change
     'B outcome': async (lanes) => {
-      lanes.sheetChanged({
-        v: 1, session: ENGINE, seq: 4, open: [], hidden: [], sent: [],
-        pending: [{ key: 'k1', id: 'q1', revision: 1, by: 'maws', at: at(3), acceptedAt: at(3), recipient: 'main', taken: false, acrossStop: false, question: { multiSelect: false, askedAt: at(1), asker: 'main', question: QUESTION, options: ['Postgres', 'SQLite'] }, kind: 'answer', images: [], picks: ['SQLite'], text: '', places: [2] }],
-        closed: { q1: { at: at(3), revision: 1, asker: 'main', how: 'answered', receipt: 'SQLite', places: [2] } },
-      } as unknown as SheetModel);
+      lanes.sheetChanged(ANSWERED);
       await settled();
     },
     // what sminos's projection writes to the project log, as its daemon's uplink brings it
     'A question': (lanes, s) => fromSminos(lanes, s, { kind: 'question', to: 'host', text: [QUESTION], choices: ['Postgres', 'SQLite'], src: `sheet:${ENGINE}:q1`, ts: at(1) }),
     'A outcome': (lanes, s) => fromSminos(lanes, s, { kind: 'answered', text: `"${QUESTION}" → SQLite.`, src: `sheet:${ENGINE}:q1`, ts: at(3) }),
+    // the same, as sminos would name another project for them (its projection placed the question after a move)
+    'A question, naming the new project': (lanes, s) => fromSminos(lanes, s, { kind: 'question', to: 'host', text: [QUESTION], choices: ['Postgres', 'SQLite'], src: `sheet:${ENGINE}:q1`, ts: at(1) }, MOVED),
+    'A outcome, naming the new project': (lanes, s) => fromSminos(lanes, s, { kind: 'answered', text: `"${QUESTION}" → SQLite.`, src: `sheet:${ENGINE}:q1`, ts: at(3) }, MOVED),
+    'the session moves to another project': (lanes) => void lanes.move(MOVED),
+    'the record closes q1, with no change announced': (lanes) => lanes.keep(ANSWERED),
     'a terminal holds it': (lanes) => void expect(lanes.holder({ kind: 'terminal', pid: 4242 })).toBe('terminal'),
     'MAWS holds it': (lanes) => void expect(lanes.holder({ kind: 'self' })).toBe('self'),
   };
@@ -275,6 +287,45 @@ describe('a sheet question and its outcome, told by both lanes', () => {
     { name: 'lane B’s question first, a terminal taking the session before lane A’s arrive, lane A’s outcome first', steps: ['MAWS holds it', 'B question', 'a terminal holds it', 'A question', 'A outcome', 'B outcome'], kept: ['B', 'A'] },
     { name: 'lane A’s question first while a terminal holds it, MAWS taking it before lane B’s arrive, lane B’s outcome first', steps: ['a terminal holds it', 'A question', 'MAWS holds it', 'B question', 'B outcome', 'A outcome'], kept: ['A', 'B'] },
   ];
+  // Review finding 4: a question and its outcome stay on the project the question was first recorded under, across a
+  // move of the session's checkout to another project, whichever lane tells each.
+  const moves: { name: string; steps: string[]; kept: [question: 'A' | 'B', outcome: 'A' | 'B'] }[] = [
+    { name: 'a move between the question and its outcome', steps: ['B question', 'the session moves to another project', 'B outcome', 'A question', 'A outcome'], kept: ['B', 'B'] },
+    { name: 'a move between the two lanes’ questions, lane A’s first', steps: ['A question', 'the session moves to another project', 'B question', 'B outcome', 'A outcome'], kept: ['A', 'B'] },
+    { name: 'a move between the two lanes’ questions, lane B’s first, sminos naming the new project', steps: ['B question', 'the session moves to another project', 'A question, naming the new project', 'A outcome, naming the new project', 'B outcome'], kept: ['B', 'A'] },
+  ];
+  for (const order of moves) {
+    it(`is two entries on the question’s own project, ${order.name}`, async () => {
+      const f = await startEndpoint(org, started);
+      const lanes = bothLanes(f, ENGINE);
+      const s = await sminos(f);
+      for (const step of order.steps) await steps[step]!(lanes, s);
+      expect(lanes.entries().map(({ kind, lane, src }) => [kind, lane, src])).toEqual([
+        ['answered', order.kept[1], sheetSrc(PROJECT, ENGINE, 'q1', 'answered')],
+        ['question', order.kept[0], sheetSrc(PROJECT, ENGINE, 'q1', 'question')],
+      ]);
+      expect(lanes.entries(MOVED)).toEqual([]);
+      expect(lanes.lines).toEqual([]);
+    });
+  }
+
+  // Review finding 5: the outcome is looked for right after a question's entry is recorded by either lane, so one already
+  // in the record when lane A's question arrives is recorded with no later change of the record and no outcome of lane A's.
+  it('records the outcome the record already shows once lane A records the question, once', async () => {
+    const f = await startEndpoint(org, started);
+    const lanes = bothLanes(f, ENGINE);
+    const s = await sminos(f);
+    for (const step of ['the record closes q1, with no change announced', 'A question']) await steps[step]!(lanes, s);
+    await until(() => lanes.entries().length === 2, 'the outcome lane B read from the record');
+    await steps['A question']!(lanes, s); // sminos's resend
+    await settled();
+    expect(lanes.entries().map(({ kind, lane, text, src }) => [kind, lane, text, src])).toEqual([
+      ['answered', 'B', 'SQLite', sheetSrc(PROJECT, ENGINE, 'q1', 'answered')],
+      ['question', 'A', QUESTION, sheetSrc(PROJECT, ENGINE, 'q1', 'question')],
+    ]);
+    expect(lanes.lines).toEqual([]);
+  });
+
   for (const order of orders) {
     it(`is two entries, ${order.name}`, async () => {
       const f = await startEndpoint(org, started);

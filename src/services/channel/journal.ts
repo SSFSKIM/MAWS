@@ -98,6 +98,20 @@ export class ChannelJournal {
     return this.db.get('SELECT 1 AS held FROM channel_entries WHERE src = ?', src) !== null;
   }
 
+  /**
+   * The project a sheet question is recorded under (`sheetSrc`'s `<project>/sheet/<engine session>/<id>`, by either
+   * lane), the first when it is under more than one; null when none holds it. A question and its outcome stay on it
+   * whatever project the session joins later (the question sheet's composite, §11).
+   */
+  sheetQuestionProject(engineSessionId: string, id: string): string | null {
+    const suffix = `/${['sheet', engineSessionId, id].map(encodeURIComponent).join('/')}`;
+    const row = this.db.get<{ project: string }>(
+      "SELECT project FROM channel_entries WHERE kind = 'question' AND length(src) > ? AND substr(src, length(src) - ? + 1) = ? AND instr(substr(src, 1, length(src) - ?), '/') = 0 ORDER BY id LIMIT 1",
+      suffix.length, suffix.length, suffix, suffix.length,
+    );
+    return row?.project ?? null;
+  }
+
   /** A project's entries, newest first (one time ordered by arrival), `limit` of them from before the entry `before` names. */
   history({ project, before, limit }: { project: string; before?: string; limit: number }, now: number): { entries: HostEntry[]; more: boolean } {
     const cutoff = now - CHANNEL_BOUNDS.maxAgeMs;

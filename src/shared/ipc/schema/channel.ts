@@ -35,6 +35,18 @@ export type HostEntry = z.infer<typeof HostEntrySchema>;
 export const sheetSrc = (project: string, engineSessionId: string, id: string, kind: 'question' | 'answered'): string =>
   [project, 'sheet', engineSessionId, id, ...(kind === 'answered' ? ['answered'] : [])].map(encodeURIComponent).join('/');
 
+/** The parts of a `sheetSrc`, decoded; null for any other src. */
+export function sheetOfSrc(src: string): { project: string; engineSessionId: string; id: string; kind: 'question' | 'answered' } | null {
+  const parts = src.split('/');
+  if (parts[1] !== 'sheet' || !(parts.length === 4 || (parts.length === 5 && parts[4] === 'answered'))) return null;
+  try {
+    const [project, , engineSessionId, id] = parts.map(decodeURIComponent);
+    return { project: project!, engineSessionId: engineSessionId!, id: id!, kind: parts.length === 4 ? 'question' : 'answered' };
+  } catch {
+    return null; // not of the encoding sheetSrc writes
+  }
+}
+
 // What a source hands the journal: everything but the journal's own id.
 export const NewHostEntrySchema = HostEntrySchema.omit({ id: true });
 export type NewHostEntry = z.infer<typeof NewHostEntrySchema>;
