@@ -2,7 +2,8 @@
 // blocked that nobody has approved stays in view in the newest turn that ended. While the turn's fold is closed it is
 // drawn under the turn's line with its control; opened, the fold draws it at its place and only there; it returns into
 // the fold once a grant for it is in the record (read or waiting), or once a newer turn has ended. The same from the
-// wire and from the file (probe E's recording, u1c-e-1). The to-human view draws it under its stretch's record line.
+// wire and from the file (probe E's recording, u1c-e-1; probe B's u1c-b-1). The to-human view's drawing of it is tested
+// beside the mirror (owner/view/out-of-fold.test.ts).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { consentMessage } from '@shared/engine/arrival';
@@ -12,9 +13,8 @@ import { describe, expect, it } from 'vitest';
 import { ChainFollower } from '../../../../engine-host/fs/chain-follower';
 import { FIXTURE_DIR, loadUxwaveJournal } from '../../../../../test/support/fixtures';
 import { MemoryFileReader } from '../../../../../test/support/memory-reader';
-import { mirrorRows, stretchHolding, stretchesOf } from '../../owner/view/mirror';
 import { journalToEvents } from '../dev/journal';
-import { rowsOf } from './derive';
+import { restingRows, rowsOf } from './derive';
 import { applyEvents, createState, type TranscriptState } from './reduce';
 import type { Row } from './rows';
 import { builder, uuid, type Builder } from './test-events';
@@ -139,33 +139,84 @@ describe('probe E’s recording, from the wire and from the file (u1c-e-1)', () 
   });
 });
 
-describe('the to-human view (the mirror)', () => {
-  const report = (state: TranscriptState) => rowsOf(withUi(state, { noTurnFold: true }));
-  const drawn = (rows: Row[], open: Set<string> = new Set()) => shape(mirrorRows(rows, { openStretches: open }));
+// The medium review of d99055aae..961b6f263, its findings 1, 2, 3 and 5.
+describe('the review’s cases', () => {
+  const SESSION = '0f0e0d0c-0000-4000-8000-00000000c0de' as SessionId;
+  const fromFile = async (name: string): Promise<SessionEvent[]> => {
+    const events: SessionEvent[] = [];
+    const follower = new ChainFollower(new MemoryFileReader(readFileSync(join(FIXTURE_DIR, 'uxwave', `${name}.transcript.jsonl`))), SESSION, null, (e) => e.t === 'events' && events.push(...e.events), { holders: () => 0 });
+    await follower.start();
+    follower.stop();
+    return events;
+  };
+  const cells = (rows: readonly Row[]) => shape(rows).filter((row) => row.startsWith('cell'));
 
-  it('draws the blocked row under its stretch’s record line while the stretch is closed; opened, at its place once', () => {
-    const b = builder();
-    blockedTurn(b, 'u1');
-    const rows = report(stateOf(b.events));
-    expect(shape(rows)).toEqual(['user', 'cell t1-ok', 'cell t1 (place)', 'assistant_text', 'divider']);
-    expect(drawn(rows)).toEqual(['user', 'record_fold', 'cell t1 (place)']); // the answer is no message: it is the record's
-    const [stretch] = stretchesOf(rows);
-    expect(drawn(rows, new Set([stretch.key]))).toEqual(['user', 'cell t1-ok', 'cell t1 (place)', 'assistant_text', 'record_fold', 'divider']);
+  // (1) A grant the engine read at a step of the same turn stands after its call there: it is matched with the call at
+  // its place, so the folded turn draws nothing under its line (u1c-b-1: the grant steered in, the retry ran)
+  it('a grant read in the blocked call’s own turn approves it: folded, nothing stands under the line (u1c-b-1, wire and file)', async () => {
+    for (const [route, events] of Object.entries({ live: journalToEvents(loadUxwaveJournal('u1c-b-1')), file: await fromFile('u1c-b-1') })) {
+      const rows = rowsOf(stateOf(events));
+      expect(rows.filter((row) => row.kind === 'cell' && row.outOfFold !== undefined), route).toEqual([]);
+    }
   });
 
-  it('a jump to it opens no stretch: it is in sight under the record line', () => {
+  it('a grant steered into the same turn after the block: nothing stands under the line', () => {
     const b = builder();
-    blockedTurn(b, 'u1');
-    const rows = report(stateOf(b.events));
-    expect(stretchHolding(rows, 'cell:t1' as never)).toBeNull();
-    expect(stretchHolding(rows, 'cell:t1-ok' as never)).not.toBeNull();
+    b.turn('u1');
+    b.toolUse('t1', 'Bash', { command: COMMAND });
+    b.result('t1', engineText('Fetches from the internet'), { isError: true, denial: 'automode-blocked' });
+    b.emit('user.message', { messageUuid: uuid('g1'), content: consentMessage('command', COMMAND), isReplay: false, isSynthetic: false, origin: 'human', bash: null, arrival: [{ class: 'consent', kind: 'command', subject: COMMAND }] });
+    b.emit('command.lifecycle', { commandUuid: uuid('g1'), state: 'started' });
+    b.toolUse('t2', 'Bash', { command: COMMAND });
+    b.result('t2', 'ok');
+    b.text('m1', 0, 'Fetched.');
+    b.end(['u1', 'g1']);
+    expect(cells(rowsOf(stateOf(b.events)))).toEqual([]);
   });
 
-  it('once its grant is read the row is a member of its record like any other call', () => {
+  // (2) A grant withdrawn before the engine started it closes its turn with no work: that turn never ended
+  it('a dropped grant’s turn is no newer turn that ended: the block stands while it waits, and after it is withdrawn', () => {
     const b = builder();
     blockedTurn(b, 'u1');
-    grant(b, 'g1');
-    const rows = report(stateOf(b.events));
-    expect(drawn(rows).filter((row) => row.startsWith('cell'))).toEqual([]);
+    grant(b, 'g1', COMMAND, false);
+    expect(cells(rowsOf(stateOf(b.events))), 'waiting').toEqual([]);
+    b.emit('command.lifecycle', { commandUuid: uuid('g1'), state: 'cancelled' });
+    expect(cells(rowsOf(stateOf(b.events))), 'withdrawn').toEqual(['cell t1 (line)']);
+  });
+
+  // (3) A host that knows the newest turn ended before its record does (a terminal session's bridge): the drawing closes
+  // it (`restingRows`), and its block is the one that stands, the older turn's folded
+  it('a turn drawn closed by the host’s word is the newest that ended', () => {
+    const b = builder();
+    blockedTurn(b, 'u1', 't1');
+    b.turn('u2');
+    b.toolUse('t2', 'Bash', { command: 'curl -s https://example.org' });
+    b.result('t2', engineText('Fetches from the internet'), { isError: true, denial: 'automode-blocked' });
+    b.text('m-u2', 0, 'Blocked again.');
+    const state = stateOf(b.events);
+    const stored = rowsOf(state);
+    expect(cells(stored), 'the store: the turn runs').toEqual(['cell t1 (line)', 'cell t2']);
+    expect(cells(restingRows(state, stored)), 'drawn at rest').toEqual(['cell t2 (place)']);
+  });
+
+  // (5) A replayed call an earlier, opened turn already draws (the same row id) leaves the newest turn's other blocks
+  // their place under its line, and is not drawn twice
+  it('the newest turn’s blocks are placed call by call: a row id an earlier turn draws is not added again, the others are', () => {
+    const b = builder();
+    b.turn('u1');
+    b.toolUse('t1', 'Bash', { command: COMMAND });
+    b.result('t1', engineText('Fetches from the internet'), { isError: true, denial: 'automode-blocked' });
+    b.end(['u1']);
+    b.turn('u2');
+    b.toolUse('t1', 'Bash', { command: COMMAND }); // the same call, replayed
+    b.result('t1', engineText('Fetches from the internet'), { isError: true, denial: 'automode-blocked' });
+    b.toolUse('t2', 'Bash', { command: 'curl -s https://example.org' });
+    b.result('t2', engineText('Fetches from the internet'), { isError: true, denial: 'automode-blocked' });
+    b.text('m-u2', 0, 'Both blocked.');
+    b.end(['u2']);
+    const state = stateOf(b.events);
+    const opened = withUi(state, { expandedTurns: new Set([state.order[0]]) });
+    const rows = rowsOf(opened);
+    expect(shape(rows)).toEqual(['user', 'cell t1', 'divider', 'user', 'assistant_text', 'divider', 'cell t2 (line)']);
   });
 });

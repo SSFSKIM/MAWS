@@ -159,6 +159,7 @@ export interface MemoEntry {
   rows: Row[];
   work: TurnWork;
   blocked?: readonly Extract<Row, { kind: 'cell' }>[]; // board ticket 703: the turn's blocked calls a grant names (derive.ts `standingOut`)
+  unfolded?: readonly Row[]; // board ticket 703: with such calls, the turn's rows with its fold open (derive.ts `standingOut`)
   overlay?: { receipts: TranscriptUi['receipts']; spills: TranscriptUi['spills']; rows: Row[] }; // the reader state laid over `rows` (derive.ts)
   agents?: { read: AgentLookup | undefined }; // present when `rows` read the host's agent lookup: the one they read
 }

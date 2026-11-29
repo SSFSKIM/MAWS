@@ -79,7 +79,7 @@ export function rowsOf(state: TranscriptState): Row[] {
   const previous = flatMemo.get(state.memo);
   if (previous && previous.keys.length === keys.length && previous.keys.every((key, i) => key === keys[i])) return previous.rows;
   const times = new Map<RowId, Row>();
-  const rows = standingOut(state, flatten(state, previous?.times ?? new Map(), times));
+  const rows = standingOut(state, flatten(state, previous?.times ?? new Map(), times), newestOf(state));
   flatMemo.set(state.memo, { keys, rows, times });
   return rows;
 }
@@ -91,35 +91,59 @@ export function rowsOf(state: TranscriptState): Row[] {
 // (`outOfFold: 'line'`); while the fold is open it is at its place, marked `place` for the to-human view, which draws
 // it under its stretch's record line while that is closed (mirror.ts). It returns to the fold once a grant for it is
 // in the record, or once a newer turn has ended. A turn of a child's transcript holds none (its calls draw no control).
-const newestEnded = (state: TranscriptState): TurnState | undefined => {
+// The newest turn that ended, as a view draws it: its own rows, its blocked calls, and its rows with the fold open.
+interface Newest { id: TurnId; own: readonly Row[]; blocked: readonly RowOf<'cell'>[]; unfolded: readonly Row[] }
+// A turn that ended: a prompt the engine never started, dropped (its turn closed with no work), is none.
+const ended = (turn: TurnState) => turn.state === 'closed' && turn.accepted;
+function newestOf(state: TranscriptState): Newest | undefined {
   for (let i = state.order.length - 1; i >= 0; i -= 1) {
     const turn = state.turns.get(state.order[i])!;
-    if (turn.state === 'closed') return turn;
+    if (!ended(turn)) continue;
+    const memo = state.memo.get(turn.id);
+    return memo === undefined ? undefined : { id: turn.id, own: memo.rows, blocked: memo.blocked ?? NO_BLOCKED, unfolded: memo.unfolded ?? NO_ROWS };
   }
   return undefined;
-};
+}
 const NO_BLOCKED: readonly RowOf<'cell'>[] = [];
-function standingOut(state: TranscriptState, rows: Row[]): Row[] {
-  const turn = newestEnded(state);
-  const blocked = turn === undefined ? NO_BLOCKED : (state.memo.get(turn.id)?.blocked ?? NO_BLOCKED);
-  if (blocked.length === 0) return rows;
-  const ids = new Set<RowId>(blocked.map((row) => row.id));
-  const atPlace = rows.some((row) => ids.has(row.id));
-  let candidates: Row[];
-  if (atPlace) candidates = rows.map((row) => (row.kind === 'cell' && ids.has(row.id) ? { ...row, outOfFold: 'place' as const } : row));
-  else {
-    let end = -1;
-    rows.forEach((row, i) => {
-      if (row.turnId === turn!.id) end = i;
-    });
-    if (end < 0) return rows; // a turn the list does not show (flatten's rule for a repeated copy)
-    candidates = [...rows.slice(0, end + 1), ...blocked.map((row) => ({ ...row, outOfFold: 'line' as const })), ...rows.slice(end + 1)];
-  }
-  const states = blockedStates(candidates, hiddenTurnsOf(state));
-  const stands = (row: Row) => states.get(row.id as Cell['id'])?.grant === 'none';
-  if (atPlace) return candidates.map((row, i) => (row.kind === 'cell' && row.outOfFold !== undefined && !stands(row) ? rows[i] : row));
-  const kept = candidates.filter((row) => !(row.kind === 'cell' && row.outOfFold === 'line') || stands(row));
-  return kept.length === rows.length ? rows : kept;
+const NO_ROWS: readonly Row[] = [];
+function standingOut(state: TranscriptState, rows: Row[], newest: Newest | undefined): Row[] {
+  if (newest === undefined || newest.blocked.length === 0) return rows;
+  const { id: turn, own, blocked, unfolded } = newest;
+  let first = -1;
+  let last = -1;
+  rows.forEach((row, i) => {
+    if (row.turnId !== turn || row.kind === 'time') return;
+    if (first < 0) first = i;
+    last = i;
+  });
+  if (first < 0) return rows; // a turn the list does not show (flatten's rule for a repeated copy)
+  // The grants are matched with every call at its own place: the turn's rows with its fold open, in its rows' place (a
+  // grant the engine read at a step of the same turn stands after its call there, never before it)
+  const elsewhere = new Set([...rows.slice(0, first), ...rows.slice(last + 1)].map((row) => row.id));
+  const matched = [...rows.slice(0, first), ...unfolded.filter((row) => !elsewhere.has(row.id)), ...rows.slice(last + 1)];
+  const states = blockedStates(matched, hiddenTurnsOf(state));
+  const standing = blocked.filter((cell) => states.get(cell.id)?.grant === 'none');
+  if (standing.length === 0) return rows;
+  // Placed call by call against its own turn's rows: at its place where the turn draws it, under the line where the
+  // fold holds it, and never where the list already draws its row id (an earlier copy of a replayed call)
+  const drawn = new Set(own.map((row) => row.id));
+  const atPlace = new Set<RowId>(standing.filter((cell) => drawn.has(cell.id)).map((cell) => cell.id));
+  const shown = new Set(rows.map((row) => row.id));
+  const under = standing.filter((cell) => !drawn.has(cell.id) && !shown.has(cell.id)).map((cell) => ({ ...cell, outOfFold: 'line' as const }));
+  if (atPlace.size === 0 && under.length === 0) return rows;
+  const out = rows.map((row) => (row.kind === 'cell' && row.turnId === turn && atPlace.has(row.id) ? { ...row, outOfFold: 'place' as const } : row));
+  return under.length === 0 ? out : [...out.slice(0, last + 1), ...under, ...out.slice(last + 1)];
+}
+// The rows without what `standingOut` did: a row under its turn's line taken away, one at its place unmarked.
+function withoutStanding(rows: Row[]): Row[] {
+  if (!rows.some((row) => row.kind === 'cell' && row.outOfFold !== undefined)) return rows;
+  return rows.flatMap((row) => {
+    if (row.kind !== 'cell' || row.outOfFold === undefined) return [row];
+    if (row.outOfFold === 'line') return [];
+    const rest: RowOf<'cell'> = { ...row };
+    delete rest.outOfFold;
+    return [rest];
+  });
 }
 
 // `before` holds the previous flatten's time separators: an unchanged one is reused, so a re-flatten keeps the
@@ -283,21 +307,34 @@ export function withPlacedRows(rows: Row[], placed: readonly Row[]): Row[] {
 // turn never ended), the state untouched. For a host that knows the session runs no turn though no row ended one: the
 // store keeps the turn open, so the drawing follows the host's word both ways. The turn's work area stays as the reader
 // has it, which is what the store's toggle reads; a row an earlier turn shows is not drawn twice (flatten's rule).
+// Board ticket 703: a turn drawn closed here is a turn that ended, for the blocked calls that stay in view (`standingOut`,
+// done again over the drawing: the store's rows chose the newest turn by its own, still open, state).
 export function restingRows(state: TranscriptState, rows: Row[]): Row[] {
   let out = rows;
+  const resting = new Map<TurnId, Newest>();
   for (const id of state.order) {
     const turn = state.turns.get(id)!;
     if (turn.state !== 'open' || !turn.accepted) continue;
+    if (resting.size === 0) out = withoutStanding(out);
     const first = out.findIndex((row) => row.turnId === id && row.kind !== 'time');
     if (first < 0) continue;
     let end = first + 1;
     while (end < out.length && out[end].turnId === id) end += 1;
     const ui = state.ui.expandedTurns.has(id) || state.ui.collapsedTurns.has(id) ? state.ui : { ...state.ui, expandedTurns: new Set([...state.ui.expandedTurns, id]) };
     const shown = new Set(out.slice(0, first).map((row) => row.id));
-    const closed = deriveTurn(closedByUnseenExit(turn, turn.events.at(-1)?.at ?? turn.startedAt), { ...state, ui }).rows;
-    out = [...out.slice(0, first), ...overlay(state.ui, closed).filter((row) => !shown.has(row.id)), ...out.slice(end)];
+    const derived = deriveTurn(closedByUnseenExit(turn, turn.events.at(-1)?.at ?? turn.startedAt), { ...state, ui });
+    const closed = overlay(state.ui, derived.rows);
+    resting.set(id, { id, own: closed, blocked: derived.blocked, unfolded: derived.unfolded });
+    out = [...out.slice(0, first), ...closed.filter((row) => !shown.has(row.id)), ...out.slice(end)];
   }
-  return out;
+  if (resting.size === 0) return out;
+  let newest: Newest | undefined;
+  for (let i = state.order.length - 1; i >= 0 && newest === undefined; i -= 1) {
+    const id = state.order[i];
+    if (resting.has(id)) newest = resting.get(id);
+    else if (ended(state.turns.get(id)!)) newest = newestOf({ ...state, order: state.order.slice(0, i + 1) });
+  }
+  return standingOut(state, out, newest);
 }
 
 export function turnSummary(turn: TurnState): TurnSummary {
@@ -346,7 +383,7 @@ function rowsOfTurn(state: TranscriptState, turn: TurnState): Row[] {
   const stamp = state.ui.stamps.get(turn.id) ?? 0;
   if (!memo || memo.version !== turn.version || memo.uiVersion !== state.ui.global || memo.uiStamp !== stamp || (memo.agents !== undefined && memo.agents.read !== state.agents)) {
     const derived = deriveTurn(turn, state);
-    memo = { version: turn.version, uiVersion: state.ui.global, uiStamp: stamp, rows: derived.rows, work: derived.work, blocked: derived.blocked, ...(derived.readAgents && { agents: { read: state.agents } }) };
+    memo = { version: turn.version, uiVersion: state.ui.global, uiStamp: stamp, rows: derived.rows, work: derived.work, blocked: derived.blocked, unfolded: derived.unfolded, ...(derived.readAgents && { agents: { read: state.agents } }) };
     state.memo.set(turn.id, memo);
   }
   const { receipts, spills } = state.ui;
@@ -443,6 +480,7 @@ interface TurnDerivation {
   work: TurnWork; // what the turn did, disclosed or not
   readAgents: boolean; // the rows read the host's agent lookup (L197): they re-derive when it changes
   blocked: readonly RowOf<'cell'>[]; // board ticket 703: a closed turn's calls auto mode blocked that a grant names, as its work draws them
+  unfolded: readonly Row[]; // board ticket 703: where it has such calls, its rows with its fold open (`rows` when it is)
 }
 
 // How many per-turn derivations ran (instrumentation: the memo tests pin that readers of the memo derive nothing).
@@ -1159,13 +1197,15 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
       ...captionFields(caption(parts, true)), parts: parts.map((part) => part.text), counts: finishedLines(cells),
     };
   }
+  const workAt = rows.length; // board ticket 703: where the work starts, for `unfolded`
   rows.push(...(expanded ? allRows : allRows.filter((row) => staysInView(row) || answerAlone))); // with no divider there is no work: every row is persistent
   if (line !== null) rows.push(line);
   markLoneOutputs(rows, user !== null && turnCommandLine(turn) !== null ? user : null);
   // board ticket 703: the calls of a closed turn of the session's own loop that auto mode blocked and a grant names, which
   // stay in view under the line of the newest turn that ended (`standingOut`)
   const blocked = turn.state === 'closed' && turn.agentId === null ? allRows.filter((row): row is RowOf<'cell'> => row.kind === 'cell' && isBlockedCell(row)) : NO_BLOCKED;
-  return { rows, summary, cells, work: workOf(turn, tools, cells, subagents, state?.cwd ?? null), readAgents, blocked };
+  const unfolded = blocked.length === 0 ? NO_ROWS : expanded ? rows : [...rows.slice(0, workAt), ...allRows, ...(line === null ? [] : [line])];
+  return { rows, summary, cells, work: workOf(turn, tools, cells, subagents, state?.cwd ?? null), readAgents, blocked, unfolded };
 }
 
 // What the turn did whatever was disclosed, one entry per tool use from the turn's tool records (so the calls a merged

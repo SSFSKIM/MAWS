@@ -271,6 +271,34 @@ describe('attached activity rows', () => {
     expect(withBrowserActivityRows(rows, attachment).find((row) => row.kind === 'group')).toBe(drawn); // kept by reference while nothing changed
   });
 
+  // the medium review's finding 4: a replay can draw one call id in two runs of two turns; its activity has one holder,
+  // the run of the turn its call anchors in, opened or closed
+  it('of a call two runs hold (a replay) are drawn once, by the run of the call’s own turn', () => {
+    const b = builder('2026-10-08T10:00:00.000Z');
+    b.turn('u1');
+    b.toolUse('r1', 'Read', { file_path: '/tmp/a' });
+    b.result('r1', 'a');
+    b.toolUse('j1', 'mcp__plugin_cua_cua_repl__js', { code: '1' });
+    const started = Date.parse(b.events.at(-1)!.at);
+    b.tick(2_000);
+    b.result('j1', 'ok');
+    b.text('m1', 0, 'Done.');
+    b.end(['u1']);
+    const state = withAllExpanded(applyEvents(createState(null, null), b.events));
+    const nav = activity(0, { at: new Date(started + 500).toISOString() });
+    const attachment = attachmentOf(state, APP, [nav]);
+    const rows = rowsOf(state);
+    const at = rows.findIndex((row) => row.kind === 'group');
+    const run = rows[at] as Extract<Row, { kind: 'group' }>;
+    const copy = { ...run, id: 'group:replayed' as RowId, turnId: 'turn:replayed' as never }; // an earlier turn's copy of the run
+    const both = (expanded: boolean) => [...rows.slice(0, at), { ...copy, expanded }, { ...run, expanded }, ...rows.slice(at + 1)];
+    const opened = withBrowserActivityRows(both(true), attachment);
+    expect(opened.filter((row) => row.kind === 'group').map((row) => [row.id, row.kind === 'group' ? [...(row.activity?.keys() ?? [])] : []])).toEqual([['group:replayed', []], [run.id, ['j1']]]);
+    expect(opened.some((row) => row.kind === 'browser_activity')).toBe(false);
+    const closed = withBrowserActivityRows(both(false), attachment);
+    expect(closed.map((row) => (row.kind === 'browser_activity' ? 'act' : row.id)).slice(at, at + 3)).toEqual(['group:replayed', run.id, 'act']);
+  });
+
   it('show nothing for a turn the list does not show (a rewound branch not revealed)', () => {
     const { state, nav } = closedJsTurn();
     const others = rowsOf(state).filter((row) => row.turnId !== state.order[0]);

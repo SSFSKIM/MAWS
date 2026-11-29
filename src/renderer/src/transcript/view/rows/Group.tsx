@@ -28,7 +28,10 @@ type DrawCell = (cell: Cell) => ReactNode;
 
 const NO_CALLS: ReadonlyMap<ToolUseId, AttentionItem> = new Map();
 
-export function GroupRow({ row, renderCell }: { row: GroupRowData; renderCell?: (cell: Cell) => ReactNode }) {
+// `followCell`: what draws a call's browser activity in the opened run, given the call (a surface's: drawn exactly while
+// the call's own drawing shows anything, as a follower under a call of its own is)
+type FollowCell = (cell: Cell, children: ReactNode) => ReactNode;
+export function GroupRow({ row, renderCell, followCell }: { row: GroupRowData; renderCell?: (cell: Cell) => ReactNode; followCell?: FollowCell }) {
   const { storeKey, variant, idPrefix } = useTranscriptContext();
   // decision 16: the waiting calls of the row's own session (a subagent's transcript reads its parent's list, which
   // keys the subagent's requests by its calls); a transcript with no session reads none
@@ -67,7 +70,7 @@ export function GroupRow({ row, renderCell }: { row: GroupRowData; renderCell?: 
         </button>
         {/* board ticket 852: a run's blocks of calls hang 19 px in from its line's text, as everything opened under a line does */}
         <DisclosureBody open={row.expanded} id={bodyId} className="transcript-run-body" closed={live?.kind === 'thought' && <Thought segment={live} row={row} />}>
-          <RunBody row={row} draw={draw} />
+          <RunBody row={row} draw={draw} follow={followCell} />
         </DisclosureBody>
       </div>
     </FilePathsContext>
@@ -82,10 +85,15 @@ function LineLabel({ line, row }: { line: RunLine; row: GroupRowData }) {
 
 // The opened run, computed only while its body is mounted. obs23: a computer-use call's browser activity is drawn under
 // it, as under a call of its own (the view places it on the row: `withBrowserActivityRows`).
-function RunBody({ row, draw }: { row: GroupRowData; draw: DrawCell }) {
-  const activityOf = (cell: Cell) => (cell.toolUseId === null ? undefined : row.activity?.get(cell.toolUseId));
+function RunBody({ row, draw, follow }: { row: GroupRowData; draw: DrawCell; follow?: FollowCell }) {
+  const activityOf = (cell: Cell) => {
+    const rows = cell.toolUseId === null ? undefined : row.activity?.get(cell.toolUseId);
+    if (rows === undefined || rows.length === 0) return null;
+    const drawn = rows.map((activity) => <BrowserActivityRow key={activity.id} row={activity} />);
+    return follow ? follow(cell, drawn) : drawn;
+  };
   return <>{runSegments(row.cells, row.state === 'active').map((segment) => segment.kind === 'calls'
-    ? <div key={`calls:${segment.cells[0].id}`} className="transcript-tool-block" data-group-cells="">{segment.cells.map((cell) => <Fragment key={cell.id}>{draw(cell)}{activityOf(cell)?.map((activity) => <BrowserActivityRow key={activity.id} row={activity} />)}</Fragment>)}</div>
+    ? <div key={`calls:${segment.cells[0].id}`} className="transcript-tool-block" data-group-cells="">{segment.cells.map((cell) => <Fragment key={cell.id}>{draw(cell)}{activityOf(cell)}</Fragment>)}</div>
     : <Thought key={segment.id} segment={segment} row={row} />)}</>;
 }
 

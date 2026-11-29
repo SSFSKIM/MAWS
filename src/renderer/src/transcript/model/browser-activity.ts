@@ -174,8 +174,7 @@ type RunRow = Extract<Row, { kind: 'group' }>;
 // An opened run with the activity of its calls under them: one object per run row and set of lists, so the list's row
 // slot keeps it by reference while neither changes.
 const runs = new WeakMap<RunRow, { lists: readonly (readonly BrowserActivityEntry[])[]; row: RunRow }>();
-function withRunActivity(run: RunRow, attachment: BrowserActivityAttachment): RunRow {
-  const held = run.cells.flatMap((cell) => (cell.toolUseId !== null && attachment.byCall.has(cell.toolUseId) ? [cell.toolUseId] : []));
+function withRunActivity(run: RunRow, attachment: BrowserActivityAttachment, held: readonly ToolUseId[]): RunRow {
   const lists = held.map((id) => attachment.byCall.get(id)!);
   const kept = runs.get(run);
   if (kept && kept.lists.length === lists.length && kept.lists.every((list, i) => list === lists[i])) return kept.row;
@@ -202,17 +201,20 @@ export function withBrowserActivityRows(input: Row[], attachment: BrowserActivit
   const cells = new Map<ToolUseId, number>();
   const inRun = new Set<ToolUseId>();
   const turnPlace = new Map<ToolUseId, number>();
+  // a call's one holder: the first row of the call's own turn that draws it (a replay can draw one call id in two
+  // turns' runs), so its activity is placed once, open or closed
+  const held = (id: ToolUseId | null, row: Row): id is ToolUseId => id !== null && byCall.has(id) && calls.get(id)!.turnId === row.turnId && !cells.has(id) && !inRun.has(id);
   list.forEach((row, i) => {
-    if (row.kind === 'cell' && row.toolUseId !== null && byCall.has(row.toolUseId)) cells.set(row.toolUseId, i);
-    else if (row.kind === 'group' && row.cells.some((cell) => cell.toolUseId !== null && byCall.has(cell.toolUseId))) {
-      for (const cell of row.cells) {
-        if (cell.toolUseId === null || !byCall.has(cell.toolUseId)) continue;
-        if (row.expanded && row.turnId !== null) inRun.add(cell.toolUseId);
-        else cells.set(cell.toolUseId, i);
+    if (row.kind === 'cell' && held(row.toolUseId, row)) cells.set(row.toolUseId, i);
+    else if (row.kind === 'group') {
+      const own = row.cells.flatMap((cell) => (held(cell.toolUseId, row) ? [cell.toolUseId] : []));
+      for (const id of own) {
+        if (row.expanded && row.turnId !== null) inRun.add(id);
+        else cells.set(id, i);
       }
-      if (row.expanded && row.turnId !== null) {
+      if (own.length > 0 && row.expanded && row.turnId !== null) {
         if (list === input) list = [...input];
-        list[i] = withRunActivity(row, attachment);
+        list[i] = withRunActivity(row, attachment, own);
       }
     }
     if (row.turnId === null || (row.kind === 'cell' && row.outOfFold === 'line')) return; // board ticket 703: under the turn's line, not at its place
