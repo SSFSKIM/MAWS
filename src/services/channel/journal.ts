@@ -4,7 +4,7 @@
 // and the journal keeps the newest CHANNEL_BOUNDS.perProject of each project and nothing older than
 // CHANNEL_BOUNDS.maxAgeMs: pruned at each record and at start, and never read past the age bound in between. An entry's
 // words are kept to a size the desk hub carries as one event, cut with a visible marker past it (`boundedEntry`).
-import type { HostEntry, NewHostEntry } from '@shared/ipc/schema/channel';
+import { sheetOfSrc, type HostEntry, type NewHostEntry } from '@shared/ipc/schema/channel';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import type { Db } from '../index/db';
 
@@ -70,7 +70,19 @@ const entryOf = (row: EntryRow): HostEntry => ({
 
 const NEWEST_FIRST = 'ORDER BY at DESC, id DESC';
 
+// The question sheet's C5, M5's fix wave 2: where a sheet question stands in the journal (the project of its first
+// question row, by either lane; null while only an outcome is held) and the projects that hold its outcome.
+interface SheetPlace {
+  project: string | null;
+  answered: Set<string>;
+}
+const sheetKey = (engineSessionId: string, id: string) => `${engineSessionId}\n${id}`;
+
 export class ChannelJournal {
+  // The sheet entries' places (`sheetSrc`'s srcs), loaded by one read when first asked and kept with each row recorded;
+  // dropped when a prune deletes a row, and loaded again at the next ask. No sheet lookup scans the table otherwise.
+  private sheets: Map<string, SheetPlace> | null = null;
+
   constructor(private readonly db: Db) {}
 
   /**
@@ -81,7 +93,7 @@ export class ChannelJournal {
   record(said: NewHostEntry, now: number): HostEntry | null {
     const entry = boundedEntry(said);
     const at = Date.parse(entry.at);
-    return this.db.transaction(() => {
+    const stored = this.db.transaction(() => {
       const added = this.db.run(
         'INSERT INTO channel_entries (project, app_session_id, engine_session_id, lane, kind, text, choices, at, src) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(src) DO NOTHING',
         entry.project, entry.appSessionId, entry.engineSessionId, entry.lane, entry.kind, entry.text, entry.choices === undefined ? null : JSON.stringify(entry.choices), at, entry.src,
@@ -91,6 +103,8 @@ export class ChannelJournal {
       const row = this.db.get<EntryRow>('SELECT * FROM channel_entries WHERE src = ?', entry.src);
       return row === null ? null : entryOf(row);
     });
+    if (stored !== null && this.sheets !== null) noteSheet(this.sheets, stored.src, stored.kind, stored.project); // once committed
+    return stored;
   }
 
   // Whether an entry of this `src` is held (lane B answers only a question it recorded).
@@ -99,17 +113,27 @@ export class ChannelJournal {
   }
 
   /**
-   * The project a sheet question is recorded under (`sheetSrc`'s `<project>/sheet/<engine session>/<id>`, by either
-   * lane), the first when it is under more than one; null when none holds it. A question and its outcome stay on it
-   * whatever project the session joins later (the question sheet's composite, §11).
+   * Where a sheet question is recorded (`sheetSrc`'s `<project>/sheet/<engine session>/<id>`, by either lane): the project
+   * of its first question row, and whether its outcome is recorded there; null when no question row holds it. A question
+   * and its outcome stay on that project whatever project the session joins later (the question sheet's composite, §11).
    */
+  sheetPlace(engineSessionId: string, id: string): { project: string; answered: boolean } | null {
+    const place = this.sheetPlaces().get(sheetKey(engineSessionId, id));
+    if (place === undefined || place.project === null) return null;
+    return { project: place.project, answered: place.answered.has(place.project) };
+  }
+
+  /** The project a sheet question is recorded under (`sheetPlace`), null when none holds it. */
   sheetQuestionProject(engineSessionId: string, id: string): string | null {
-    const suffix = `/${['sheet', engineSessionId, id].map(encodeURIComponent).join('/')}`;
-    const row = this.db.get<{ project: string }>(
-      "SELECT project FROM channel_entries WHERE kind = 'question' AND length(src) > ? AND substr(src, length(src) - ? + 1) = ? AND instr(substr(src, 1, length(src) - ?), '/') = 0 ORDER BY id LIMIT 1",
-      suffix.length, suffix.length, suffix, suffix.length,
-    );
-    return row?.project ?? null;
+    return this.sheetPlace(engineSessionId, id)?.project ?? null;
+  }
+
+  private sheetPlaces(): Map<string, SheetPlace> {
+    if (this.sheets !== null) return this.sheets;
+    const sheets = new Map<string, SheetPlace>();
+    for (const row of this.db.all<Pick<EntryRow, 'project' | 'kind' | 'src'>>("SELECT project, kind, src FROM channel_entries WHERE kind IN ('question', 'answered') AND instr(src, '/sheet/') > 0 ORDER BY id")) noteSheet(sheets, row.src, row.kind, row.project);
+    this.sheets = sheets;
+    return sheets;
   }
 
   /** A project's entries, newest first (one time ordered by arrival), `limit` of them from before the entry `before` names. */
@@ -139,11 +163,24 @@ export class ChannelJournal {
 
   // Every entry past the age bound; and, given a project, its entries past the newest CHANNEL_BOUNDS.perProject.
   prune(now: number, project?: string): void {
-    this.db.run('DELETE FROM channel_entries WHERE at < ?', now - CHANNEL_BOUNDS.maxAgeMs);
-    if (project === undefined) return;
-    this.db.run(
-      `DELETE FROM channel_entries WHERE id IN (SELECT id FROM channel_entries WHERE project = ? ${NEWEST_FIRST} LIMIT -1 OFFSET ?)`,
-      project, CHANNEL_BOUNDS.perProject,
-    );
+    let deleted = this.db.run('DELETE FROM channel_entries WHERE at < ?', now - CHANNEL_BOUNDS.maxAgeMs);
+    if (project !== undefined) {
+      deleted += this.db.run(
+        `DELETE FROM channel_entries WHERE id IN (SELECT id FROM channel_entries WHERE project = ? ${NEWEST_FIRST} LIMIT -1 OFFSET ?)`,
+        project, CHANNEL_BOUNDS.perProject,
+      );
+    }
+    if (deleted > 0) this.sheets = null; // a sheet row may have gone: loaded again when next asked
   }
+}
+
+// A sheet row recorded: its question's first project, or its outcome's project.
+function noteSheet(sheets: Map<string, SheetPlace>, src: string, kind: string, project: string): void {
+  const sheet = sheetOfSrc(src);
+  if (sheet === null || sheet.kind !== kind) return;
+  const key = sheetKey(sheet.engineSessionId, sheet.id);
+  const place = sheets.get(key) ?? { project: null, answered: new Set<string>() };
+  sheets.set(key, place);
+  if (kind === 'question') place.project ??= project;
+  else place.answered.add(project);
 }

@@ -345,6 +345,28 @@ describe('a ring’s end with no echo, in the host (M5 fix wave 1)', () => {
     expect(ringsOf(t.transport)).toHaveLength(2);
   });
 
+  // M5's fix wave 2 (re-review finding a): M4's finding 3 for a ring that ends with no echo, its result and its
+  // `completed` in two deliveries
+  it('a ring dropped while a person’s message waits and a new answer came: the message goes out first, once, then no second ring', async () => {
+    const t = setup();
+    await tell(t.sheet, ['k-main-0001']);
+    await t.session.start();
+    await flush();
+    const [ring] = ringsOf(t.transport);
+    t.transport.push(lifecycle(ring!.uuid!, 'queued'));
+    t.transport.push(lifecycle(ring!.uuid!, 'started'));
+    await flush();
+    await t.session.send('the waiting message');
+    await tell(t.sheet, ['k-main-0001', 'k-main-0002']); // the owed set changed during the ring: `still` 0, `deadline` now
+    t.transport.push(warning('the review gate held it'));
+    t.transport.push(result([ring!.uuid!], { num_turns: 0 }));
+    for (let i = 0; i < 5; i++) await flush();
+    expect(usersOf(t.transport).map((frame) => frame.message.content)).toEqual([SHEET_RING]); // the ring still holds the session
+    t.transport.push(lifecycle(ring!.uuid!, 'completed'));
+    for (let i = 0; i < 5; i++) await flush();
+    expect(usersOf(t.transport).map((frame) => frame.message.content)).toEqual([SHEET_RING, 'the waiting message']);
+  });
+
   it('an aborted ring result that no Stop of the host’s accounts for takes the hold', async () => {
     const t = setup();
     await tell(t.sheet, ['k-main-0001']);

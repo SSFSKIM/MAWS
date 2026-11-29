@@ -86,7 +86,7 @@ export function startChannel(deps: ChannelDeps): ProjectChannel {
     } catch (error) {
       log(`the journal could not be pruned at start: ${messageOf(error)}`);
     }
-    const source = new LaneBSource({ place, record, recorded: (src) => journal.has(src), questionProject: (session, id) => journal.sheetQuestionProject(session, id), log, ...(deps.sheet === undefined ? {} : { sheet: deps.sheet }) });
+    const source = new LaneBSource({ place, record, recorded: (src) => journal.has(src), sheetPlace: (session, id) => journal.sheetPlace(session, id), log, ...(deps.sheet === undefined ? {} : { sheet: deps.sheet }) });
     laneB = source;
     const guarded = (what: string, read: () => void) => {
       try {

@@ -2258,12 +2258,13 @@ export class EngineSession {
 
   // The question sheet's C5, M5's fix wave 1 (§Y): a ring's end that published no turn, read by the host as react reads a
   // main-lane `turn.ended`, for what is its own: an aborted end no Stop of the host's accounts for takes the hold; the
-  // ringer's end; the queue's count and a Stop's phase, its head left to the ring's last lifecycle; then the ringer.
+  // ringer's end; the queue's count and a Stop's phase. Its head, then the ringer, are considered at the ring's last
+  // lifecycle (the queue's settling), while the ring keeps the session busy until then (M5's fix wave 2).
   private quietTurnEnded(end: QuietTurnEnd): void {
     const aborted = end.terminalReason === 'aborted_streaming' || end.terminalReason === 'aborted_tools';
     if (aborted && !end.endedForMessage && !this.stopOwns()) this.opts.sheet?.stopAccepted(this.spec.appSessionId);
     this.ringer?.turnEnded(end.userMessageUuids, end.numTurns, aborted);
-    void this.queue.onQuietTurnEnded().catch((error: unknown) => this.log(`queue's turn end not saved: ${messageOf(error)}`)).then(() => this.considerRing());
+    void this.queue.onQuietTurnEnded().catch((error: unknown) => this.log(`queue's turn end not saved: ${messageOf(error)}`));
   }
 
   private react(events: SessionEvent[]): void {

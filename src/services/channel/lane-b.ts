@@ -29,7 +29,7 @@
 //   by either lane, looked for at each change of the record and by one read right after a question's entry is recorded
 //   (`questionRecorded`, which the journal's boundary calls for either lane's). Both are keyed by the sheet's own identity
 //   (`sheetSrc`), the one lane A's entry of the same question or outcome takes from sminos's `sheet:<session>:<id>`
-//   (src/endpoint/rl10/link.ts), on the project the question was first recorded under (`questionProject`; the journal's
+//   (src/endpoint/rl10/link.ts), on the project the question was first recorded under (`sheetPlace`; the journal's
 //   boundary moves either lane's entry there, ./register.ts), so the first arrival of each is the one kept.
 // Only what a MAWS process said is read (an event with its journal row, `seq`): history read back from disk is no entry
 // (M7b, "Back-fill": none), and nor is a transcript followed while a terminal or a job holds the session, whose words are
@@ -88,7 +88,7 @@ export interface LaneBDeps {
   place(appSessionId: AppSessionId): LaneBPlace | 'pending' | null;
   record(entry: NewHostEntry): void;
   recorded(src: string): boolean;
-  questionProject(engineSessionId: string, id: string): string | null; // the project a sheet question is recorded under, by either lane
+  sheetPlace(engineSessionId: string, id: string): { project: string; answered: boolean } | null; // where a sheet question is recorded, by either lane, and whether its outcome is
   log(line: string): void;
   // the question sheet's service: a record's model, read on demand, and each change of a record (§Z)
   sheet?: { read(session: string): Promise<SheetModel | null>; onChange(listener: SheetListener): () => void };
@@ -300,13 +300,11 @@ export class LaneBSource {
   private outcomes(appSessionId: AppSessionId, session: string, model: SheetModel): void {
     const ids = new Set([...model.pending.map((outcome) => outcome.id), ...Object.keys(model.closed)]);
     for (const id of ids) {
-      const project = this.deps.questionProject(session, id);
-      if (project === null) continue; // no lane recorded its question
-      const src = sheetSrc(project, session, id, 'answered');
-      if (this.deps.recorded(src)) continue;
+      const place = this.deps.sheetPlace(session, id);
+      if (place === null || place.answered) continue; // no lane recorded its question, or its outcome is recorded
       const said = sheetOutcomeOf(model, id);
       if (said === null) continue;
-      this.deps.record({ project, appSessionId, engineSessionId: session as SessionId, lane: 'B', kind: 'answered', ...said, src });
+      this.deps.record({ project: place.project, appSessionId, engineSessionId: session as SessionId, lane: 'B', kind: 'answered', ...said, src: sheetSrc(place.project, session, id, 'answered') });
     }
   }
 

@@ -607,6 +607,33 @@ describe('the project channel journal', () => {
       expect(h.logs).toEqual([]);
     });
 
+    // M5's fix wave 2 (re-review finding c): a record change reads no row of the journal for the outcomes already
+    // recorded, and the question's project is never found by a scan
+    it('a record change whose outcomes are all recorded reads nothing of the journal', async () => {
+      const { appSessionId, engineSessionId: e } = h.session('proj-1');
+      const asked = iso(NOW - 60_000);
+      const ids = ['q1', 'q2', 'q3', 'q4', 'q5'];
+      h.batch(appSessionId, [sheetCall(e, asked, 'toolu_sheet', ids.map((id) => sheetEntry(`Which ${id}?`))), sheetResult(e, asked, 'toolu_sheet', 'Added q1, q2, q3, q4, q5.')]);
+      await settled();
+      const model = sheetModel(e, { closed: Object.fromEntries(ids.map((id) => [id, closed('withdrawn', iso(NOW - 20_000))])) });
+      h.sheetChanged(e, appSessionId, model);
+      await settled();
+      expect(h.history({ project: 'proj-1' }).entries.filter((entry) => entry.kind === 'answered')).toHaveLength(5);
+      const db = (h.index.channel as unknown as { db: { get: (...a: unknown[]) => unknown; all: (...a: unknown[]) => unknown } }).db;
+      const read: string[] = [];
+      const { get, all } = db;
+      db.get = (...a: unknown[]) => (read.push(String(a[0])), get.apply(db, a));
+      db.all = (...a: unknown[]) => (read.push(String(a[0])), all.apply(db, a));
+      try {
+        h.sheetChanged(e, appSessionId, model);
+        await settled();
+      } finally {
+        db.get = get;
+        db.all = all;
+      }
+      expect(read.filter((sql) => sql.includes('channel_entries'))).toEqual([]);
+    });
+
     it('holds a sheet question until its project’s org id is derived, then records it and looks for its outcome', async () => {
       const { appSessionId, engineSessionId: e, derive } = h.pendingSession();
       const asked = iso(NOW - 60_000);

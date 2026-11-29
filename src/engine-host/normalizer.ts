@@ -633,10 +633,11 @@ export class Normalizer {
   }
 
   // A ring that waited alone ended with no echo: what it held is dropped, and it waits for nothing more. One the engine
-  // had started may still be named by a result, which then ends no turn.
+  // had started may still be named by a result, which then ends no turn. Its uuid stays among the unstarted prompts until
+  // its last lifecycle (M5's fix wave 2), so the queue reads the session busy until then and considers its head there,
+  // before the ringer (M4's finding 3)
   private ringEnded(open: OpenRing): void {
     this.state.sheet.open = null;
-    this.state.unstartedPrompts.delete(open.uuid);
     this.state.pendingHumanUuids.delete(open.uuid);
     if (open.started) this.state.sheet.quiet.add(open.uuid);
   }
@@ -681,7 +682,8 @@ export class Normalizer {
     const origin = (f.origin as { kind?: unknown } | undefined)?.kind;
     // The question sheet's C5, M5 (§Y): the end of a ring that waited alone and was never echoed (the tool dropped it, or
     // a Stop came at its start) ends no turn, since none was published: it closes here, so the session reads idle at its
-    // `completed`, where the queue considers its head. The host reads it as a turn's end all the same (`QuietTurnEnd`)
+    // `completed`, where the queue considers its head (its uuid stays unstarted until then, ringEnded). The host reads it as a
+    // turn's end all the same (`QuietTurnEnd`)
     const { open: ring, quiet } = this.state.sheet;
     const ringsEnd = attribution.parentToolUseId === null && this.state.currentTurn === null && named.length > 0 && named.every((u) => quiet.has(u as MessageUuid) || (ring?.started === true && u === ring.uuid));
     if (ringsEnd) {
