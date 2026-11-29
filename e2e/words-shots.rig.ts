@@ -48,6 +48,17 @@
 //
 //   WORDS_OUT=$HOME/maws-words/qs WORDS_ONLY='qs-*' pnpm shots:words
 //
+// Board ticket 815 (the system tooltips moved onto Tip) added launch 18 and the `t815-` scenes: what keyboard focus now
+// opens (a glyph's word and chord, a greyed glyph's reason, a row's or a line's facts) and a change drawn at rest. A
+// system tooltip never shows in a capture, so these have no before. One launch alone:
+//
+//   WORDS_OUT=$HOME/maws-words/t815 pnpm shots:words -g "board 815"
+//
+// The owner's observation 3 (item 12: a computer-use call and a failed call joining their run) added launch o23 and the
+// `o23-` scenes, from an invented transcript. One launch alone, from either build, master's for the before pictures:
+//
+//   WORDS_OUT=$HOME/maws-words/o23-after pnpm shots:words -g "owner obs 23"
+//
 // The `m1-` to `m5-` scenes are each their milestone's, so their "before" is this rig run against master's build: in a
 // clean checkout of master, `git checkout <this branch> -- e2e/words-shots.rig.ts e2e/support`, then the command above.
 // Every launch's state is set from this file and e2e/support (fixtures, seams master's main already has). Each m1 to m5
@@ -78,6 +89,7 @@ import { benchDeckFiles } from '../src/artifacts/slides/fixtures/bench';
 import { isolatedGitEnv } from '../test/support/git-env';
 import { installToHumanPlugin } from '../test/support/to-human-plugin'; // board ticket 850's launch
 import type { BrowserActivity } from '../src/shared/browser/activity'; // board ticket 852's launch
+import { consentMessage } from '../src/shared/engine/arrival'; // board ticket 703's launch
 import { ownerShapedState, writePluginCliStub, type StubState } from '../test/support/plugin-cli-stub';
 import { addressed } from './support/address';
 import { invoke, launchReady, recordedBlockJournal, steerStopJournal, turnsJournal, value } from './support/c7-replay';
@@ -113,7 +125,7 @@ test.skip(!OUT, 'WORDS_OUT names the folder the captures go to');
 // box's; 'm3' one its M3 added for the panels beside the conversation; 'm4' one its M4 added for the window, the typed
 // dialogs and Customize; 'm5' one its M5 added for the library, an opened artifact and the editors. A folder is under
 // src/renderer/src, or from the repository's root when it starts with src/.
-type Meta = { id: string; title: string; how: string; state: string; folders: string[]; hover?: boolean; round?: 2 | 'm0' | 'm1' | 'm2' | 'm3' | 'm4' | 'm5' | 'rv' | 'tc' | 'qs' };
+type Meta = { id: string; title: string; how: string; state: string; folders: string[]; hover?: boolean; round?: 2 | 'm0' | 'm1' | 'm2' | 'm3' | 'm4' | 'm5' | 'rv' | 'tc' | 'qs' | 'o23' };
 const META: Meta[] = [];
 const results: { id: string; ok: boolean; error?: string; notes?: string[] }[] = [];
 const wanted = (id: string) => !ONLY || ONLY.has(id) || [...ONLY].some((o) => o.endsWith('*') && id.startsWith(o.slice(0, -1)));
@@ -483,15 +495,44 @@ async function focusTip(page: Page, owner: Locator, rest: Locator, cutOf: () => 
   if (!cutOf()) return rest.first().scrollIntoViewIfNeeded({ timeout: 10_000 });
   await owner.first().scrollIntoViewIfNeeded({ timeout: 10_000 });
   await page.waitForTimeout(400);
-  await owner.first().focus();
+  await keyFocus(owner.first());
 }
-// The check that `trigger`'s own tooltip is open: the element the tip wraps (the focused word or control, or the label
-// around a box) reads open to Radix, and a tooltip is drawn (one shows at a time). On master's, `rest` in view.
+// Focus as the keyboard gives it: a tip opens on keyboard focus alone (ui/tip.tsx, board ticket 815: the focused element
+// matches :focus-visible and the last input was no pointer's press), so a scene that focuses an owner in code says the
+// keyboard was the last input first. Shift binds nothing, and Chromium counts its press as keyboard input for
+// :focus-visible (Control, Alt and Meta it does not).
+async function keyFocus(owner: Locator): Promise<void> {
+  await owner.page().keyboard.press('Shift');
+  await owner.focus();
+}
+// The check that `trigger`'s own tooltip is open: one tooltip drawn (one shows at a time), and it is the trigger's
+// (`tipOf`). The tooltip itself is read, not the owner's `data-state`, which a component owner (a Radix radio item or
+// trigger) keeps as its own (board ticket 815). On master's, `rest` in view.
 const tipShown = (page: Page, trigger: Locator, what: string, rest: Locator, cutOf: () => boolean = cutBuild) => async () => {
   if (!cutOf()) return inView(rest, `master’s words for the tooltip of ${what}`);
-  await expect(trigger.first(), `the tooltip of ${what}`).toHaveAttribute('data-state', /^(delayed|instant)-open$/, { timeout: 3_000 });
-  await expect(page.getByRole('tooltip').first(), `the tooltip of ${what}`).toBeVisible({ timeout: 3_000 });
+  await expect(page.getByRole('tooltip'), `one tooltip drawn, ${what}’s`).toHaveCount(1, { timeout: 3_000 });
+  await expect(page.getByRole('tooltip'), `the tooltip of ${what}`).toBeVisible({ timeout: 3_000 });
+  await expect.poll(() => tipOf(trigger.first()), { message: `the tooltip drawn is ${what}’s`, timeout: 3_000 }).toBe(true);
 };
+// Whether the tooltip drawn is `owner`'s: Radix names it in the owner's aria-describedby (a tip with no description of
+// its own), or it holds each part of one of the owner's descriptions (a fact, a reason, a shortcut: ui/tip.tsx and
+// glyph.tsx describe the owner by the tip's words; a row note's may stand beside it), or it holds the owner's name (a
+// named glyph's word), or Radix marks the owner as its open tooltip's trigger. That mark is on a plain element owner
+// only (ui/tip.tsx keeps a component owner's own `data-state`), and it is what names a tip whose words are in none of
+// the owner's: a side tab's glyph (panel/TabStrip.tsx), its tip the verb "Pin", its name "Pin Files", no description.
+const tipOf = (owner: Locator) =>
+  owner.evaluate((element) => {
+    const tip = element.ownerDocument.querySelector('[role="tooltip"]');
+    if (tip === null) return false;
+    if (['delayed-open', 'instant-open'].includes(element.getAttribute('data-state') ?? '')) return true;
+    const ids = (element.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean);
+    if (tip.id !== '' && ids.includes(tip.id)) return true;
+    const words = tip.textContent ?? '';
+    const described = ids.map((id) => (element.ownerDocument.getElementById(id)?.textContent ?? '').trim()).filter((text) => text !== '');
+    if (described.some((text) => text.split(' · ').every((part) => words.includes(part.trim())))) return true;
+    const name = (element.getAttribute('aria-label') ?? element.textContent ?? '').trim();
+    return name !== '' && words.includes(name);
+  });
 // The check that the row `scope` names has its own note open; on master's, the row's line at rest (a declared row's
 // `data-settings-note`, else the row, whose plain note master draws in it) in view.
 const noteShown = (scope: Locator, what: string) => async () => {
@@ -1851,7 +1892,7 @@ async function m4Scenario(app: ElectronApplication, page: Page, SID: Record<'run
   });
   await shot(page, meta('m4-customize-plugin-row-focus', 'G216, G218', 'Customize, a plugin row holding the keyboard (Acceptance 1)', 'Customize, Show: Plugins (user configuration); keyboard focus on Designer’s row', 'Designer’s row with the keyboard inside it: on M4 its note open in the row, “Design work · updated …”; master: its description and date at rest', ['customize', 'widgets/plugins', 'ui']), async () => {
     await toDesigner();
-    await designer().locator('[data-row-open]').first().focus();
+    await keyFocus(designer().locator('[data-row-open]').first());
     await page.waitForTimeout(400);
   }, {
     check: async () => {
@@ -1894,7 +1935,7 @@ async function m4Scenario(app: ElectronApplication, page: Page, SID: Record<'run
     await letGo(page);
     await installed().scrollIntoViewIfNeeded({ timeout: 20_000 });
     await page.waitForTimeout(400);
-    if (m4Cut()) await installed().focus();
+    if (m4Cut()) await keyFocus(installed());
   }, {
     check: async () => {
       await inView(installed(), 'the installed card’s mark');
@@ -1992,7 +2033,7 @@ async function m4Scenario(app: ElectronApplication, page: Page, SID: Record<'run
     await page.mouse.move(W - 2, H - 2);
     running = await sidebarRow(page, { appSessionId: SID.running });
     await running.scrollIntoViewIfNeeded({ timeout: 10_000 });
-    await running.focus();
+    await keyFocus(running);
     await page.keyboard.press('ArrowUp');
     await page.keyboard.press('ArrowDown');
     await expect(card(), 'the row’s hover card').toBeVisible({ timeout: 5_000 });
@@ -2065,7 +2106,7 @@ async function settingsM1(app: ElectronApplication, page: Page) {
   await shot(page, m1({ id: 'm1-settings-sessions-focus', title: 'Settings, Sessions, keyboard focus in its first row', how: 'Settings, Sessions; Tab from the section’s heading', state: 'The first row of the section holding the keyboard, its note open at once', folders: ['settings-tab', 'ui'] }), async () => {
     await settingsAt(app, page, 'sessions');
     await letGo(page);
-    await page.locator('#settings-sessions').focus();
+    await keyFocus(page.locator('#settings-sessions'));
     await page.keyboard.press('Tab');
   }, { check: checks(focusIn(firstSessions, 'the first Sessions row'), noteShown(firstSessions, 'the first Sessions row')) });
   // the longest note, the Binary row’s, opened by pointing: it floats over the rows that follow (G125, G127, G128)
@@ -2209,7 +2250,7 @@ async function settingsM1(app: ElectronApplication, page: Page) {
     const signIn = CUT_ORG.signInOpen === undefined ? null : section('org').getByRole('button', { name: CUT_ORG.signInOpen, exact: true });
     await expect(signIn === null ? code : signIn.or(code).first()).toBeVisible({ timeout: 10_000 });
     if (signIn !== null && (await signIn.count())) await signIn.click();
-    else await code.focus();
+    else await keyFocus(code);
   }, { check: checks(() => expect(code, 'the pairing-code field').toBeFocused({ timeout: 3_000 }), noteShown(section('org').getByRole('group', { name: ORG.code, exact: true }), 'the pairing-code row')) });
 }
 
@@ -2250,7 +2291,7 @@ async function m2Scenario(app: ElectronApplication, page: Page, SID: Record<'run
     await letGo(page);
     await mic().scrollIntoViewIfNeeded();
     await page.waitForTimeout(400);
-    await mic().focus();
+    await keyFocus(mic());
   }, { check: checks(focusIn(mic(), 'the microphone'), tipShown(page, mic(), 'the microphone', mic(), m2Cut)) });
   await letGo(page);
 
@@ -2604,7 +2645,7 @@ test('replay: transcripts, the right column, the Artifacts library and an editor
       await callOpen();
       await copyCommand().scrollIntoViewIfNeeded();
       await page.waitForTimeout(400);
-      await copyCommand().focus();
+      await keyFocus(copyCommand());
     }, { check: checks(focusIn(copyCommand(), 'Copy command'), drawn(copyCommand(), 'Copy command drawn'), tipShown(page, copyCommand(), 'Copy command', copyCommand(), m2Cut)) });
     await letGo(page);
     // its name on both builds (transcript/model/copy.ts DETAIL.copyOutput): M2's glyph over the output, master's worded footer button
@@ -2614,7 +2655,7 @@ test('replay: transcripts, the right column, the Artifacts library and an editor
       if (!m2Cut()) return void (await call().locator('.transcript-shell-footer').scrollIntoViewIfNeeded());
       await copyOutput().scrollIntoViewIfNeeded();
       await page.waitForTimeout(400);
-      await copyOutput().focus();
+      await keyFocus(copyOutput());
     }, {
       check: async () => {
         if (!m2Cut()) return inView(call().locator('.transcript-shell-footer').getByRole('button', { name: 'Copy output', exact: true }), 'master’s worded Copy output in the footer');
@@ -2654,7 +2695,7 @@ test('replay: transcripts, the right column, the Artifacts library and an editor
     await shot(page, m0({ id: 'm0-scm-commit-review', title: 'A commit opened from Source control', how: 'Source control, focus a commit and press Enter', state: 'Review on the Commit scope: the scratch repository’s unpushed commit', folders: ['tools/scm', 'tools/code/review', 'panel'] }), async () => {
       await openSession(page, ids.agents!);
       await sideSurface(app, page, 'source-control');
-      await surface(page, 'source-control').locator('button[data-scm-commit]').first().focus();
+      await keyFocus(surface(page, 'source-control').locator('button[data-scm-commit]').first());
       await page.keyboard.press('Enter');
       await expect(page.locator('[data-surface="review"] [data-chip="commit"][aria-pressed="true"]').first()).toBeVisible({ timeout: 10_000 });
     });
@@ -3478,7 +3519,7 @@ test('round 2: running agents and shells, the queue, a blocked command, Source c
       await unfoldSections(page, 'subagents');
       await expect(waitingRow(), 'the waiting agent’s row').toBeAttached({ timeout: 10_000 });
       await letGo(page);
-      if (m3Cut()) await waitingOpen().focus();
+      if (m3Cut()) await keyFocus(waitingOpen());
       else await waitingRow().scrollIntoViewIfNeeded();
     }, { check: tip3(page, waitingOpen(), 'the waiting agent’s row', waitingRow().locator('[data-part="state"]')) });
     await letGo(page);
@@ -4179,12 +4220,12 @@ test('states: Settings › Org with no delegation, the code destination set', as
       // cut's, the chevron is pressed by the keyboard from folded, and opening it hands the keyboard to the first field
       if (!cutBuild()) {
         await project().scrollIntoViewIfNeeded();
-        return project().focus();
+        return keyFocus(project());
       }
       const open = delegations().getByRole('button', { name: ORG.destination, exact: true });
       if ((await open.getAttribute('aria-expanded')) === 'true') await open.click(); // a retry finds it open
       await expect(open).toHaveAttribute('aria-expanded', 'false');
-      await open.focus();
+      await keyFocus(open);
       await page.keyboard.press('Enter');
       await expect(open).toHaveAttribute('aria-expanded', 'true');
     }, { check: checks(() => expect(project(), 'the project field').toBeFocused({ timeout: 3_000 }), saved, noteShown(destinationRow(), 'the Code destination row')) });
@@ -4665,7 +4706,7 @@ test('the word cut’s M3: Review, Source control, Files, the browser and its im
       await sideSurface(app, page, 'source-control');
       const commit = scm().locator('button[data-scm-commit]').filter({ hasText: subject }).first();
       await commit.scrollIntoViewIfNeeded({ timeout: 10_000 });
-      await commit.focus();
+      await keyFocus(commit);
       await page.keyboard.press('Enter');
       await expect(review().locator('[data-chip="commit"][aria-pressed="true"]').first(), 'the Commit scope').toBeVisible({ timeout: 10_000 });
       await page.waitForTimeout(800);
@@ -4674,7 +4715,7 @@ test('the word cut’s M3: Review, Source control, Files, the browser and its im
       await openCommit('Merge the side note');
       if (m3Cut()) {
         await letGo(page);
-        await commitChip().focus();
+        await keyFocus(commitChip());
       }
     }, { check: tip3(page, commitChip(), 'the commit’s chip', review().locator('[data-review-footer]')) });
     await letGo(page);
@@ -4750,7 +4791,7 @@ test('the word cut’s M3: Review, Source control, Files, the browser and its im
     await shot(page, meta('m3-file-unsaved', 'T338', 'A file with unsaved edits, Save holding the keyboard', 'The panels session, Files, src/notes.md in its Source view; type at its end, then Tab to Save', 'Save focused; on M3 its chord the tooltip (master: a system title, not drawn)'), async () => {
       await editedNotes();
       await letGo(page);
-      await save().focus();
+      await keyFocus(save());
     }, { check: tip3(page, save(), 'Save', save()) });
     await letGo(page);
     await shot(page, meta('m3-file-disk-changed', 'T341', 'Unsaved edits whose file changed on disk', 'The same file, its copy on disk rewritten', 'The bar’s notice that the disk changed, with Reload, Keep mine and Compare'), diskChanged, {
@@ -4818,7 +4859,7 @@ test('the word cut’s M3: Review, Source control, Files, the browser and its im
       await opened('quiet');
       await sideSurface(app, page, 'files');
       await letGo(page);
-      await pinGlyph().focus();
+      await keyFocus(pinGlyph());
     }, { check: tip3(page, pinGlyph(), 'the pin glyph', pinGlyph()) });
     await letGo(page);
 
@@ -4859,7 +4900,7 @@ test('the word cut’s M3: Review, Source control, Files, the browser and its im
       }
       await expect(back(), 'Back').toBeVisible({ timeout: 15_000 });
       await letGo(page);
-      if (m3Cut()) await back().focus();
+      if (m3Cut()) await keyFocus(back());
     }, { check: tip3(page, back(), 'Back', back()) });
     await letGo(page);
     await shot(page, meta('m3-questions-empty', 'T292', 'Questions with no open ask', 'The panels session, View › More surfaces › Questions', 'The panel’s empty state'), async () => {
@@ -5000,7 +5041,7 @@ test('the word cut’s M3: Review, Source control, Files, the browser and its im
       }
       await expect(zoomed(), 'the zoom’s place').toBeVisible({ timeout: 5_000 });
       await letGo(page);
-      if (m3Cut()) await zoomChip().focus();
+      if (m3Cut()) await keyFocus(zoomChip());
     }, { check: checks(tip3(page, zoomChip(), 'the zoom chip', zoomed()), () => expect(zoomed(), 'the level').toContainText('125%', { timeout: 3_000 })), after: async () => void (tabId && (await invoke(page, 'browser.tabs.zoom', { tabId: tabId as never, action: 'reset' }))) });
     await letGo(page);
     const viewportChip = () => browser().locator('[data-browser-viewport-chip]').first();
@@ -5009,7 +5050,7 @@ test('the word cut’s M3: Review, Source control, Files, the browser and its im
       value(await invoke(page, 'browser.tabs.setViewport', { tabId: tabId as never, viewport: { width: 390, height: 844 } }));
       await expect(viewportChip(), 'the viewport chip').toBeVisible({ timeout: 5_000 });
       await letGo(page);
-      await viewportChip().focus();
+      await keyFocus(viewportChip());
     }, { check: tip3(page, viewportChip(), 'the viewport chip', viewportChip()), after: async () => void (tabId && (await invoke(page, 'browser.tabs.setViewport', { tabId: tabId as never, viewport: null }))) });
     await letGo(page);
     const notice = (kind: string) => browser().locator(`[data-browser-notice="${kind}"]`).first();
@@ -5042,7 +5083,7 @@ test('the word cut’s M3: Review, Source control, Files, the browser and its im
       await expect(loadedValue().first(), 'a loaded page’s value').toBeVisible({ timeout: 15_000 });
       await loadedValue().first().scrollIntoViewIfNeeded();
       await letGo(page);
-      if (m3Cut()) await loadedValue().first().focus();
+      if (m3Cut()) await keyFocus(loadedValue().first());
     }, {
       check: async () => {
         await inView(browserRow(), 'the Browser tabs row');
@@ -5624,7 +5665,7 @@ test('the word cut’s M4: the mods’ rows, Customize’s plugin and skill rows
     });
     await shot(page, m4Meta('m4-customize-plugin-no-description', 'P683, G216, G218', 'Customize, a plugin with no description, holding the keyboard', 'Customize, Show: Plugins (user configuration); keyboard focus on Bare’s row', 'Bare’s row (its manifest has no description) with the keyboard inside it: on M4 its note open, its skills counted, “1 skill · updated …”; master: “by Words Rig · 1 skill” at rest', ['customize', 'widgets/plugins', 'ui']), async () => {
       await toPlugin('bare');
-      await plugin('bare').locator('[data-row-open]').first().focus();
+      await keyFocus(plugin('bare').locator('[data-row-open]').first());
       await page.waitForTimeout(400);
     }, {
       check: async () => {
@@ -7207,7 +7248,6 @@ test('the word cut’s M5: the library’s Spaces, opened artifacts, the documen
       }
       const held = owner().first();
       await expect(held, `${what} holds the keyboard`).toBeFocused({ timeout: 3_000 });
-      await expect(held, `${what}’s own tooltip open`).toHaveAttribute('data-state', /^(delayed|instant)-open$/, { timeout: 3_000 });
       const tip = page.getByRole('tooltip');
       await expect(tip, 'one tooltip drawn').toHaveCount(1, { timeout: 3_000 });
       await expect(tip, `${what}’s tooltip`).toBeVisible();
@@ -7242,7 +7282,7 @@ test('the word cut’s M5: the library’s Spaces, opened artifacts, the documen
       await tab(key).locator('[data-slide-thumb] .deck-thumb-button').first().click();
       const selected = tab(key).locator('[data-overlay] [data-selected]');
       for (let level = 0; level < 4 && (await selected.count()) > 0; level++) {
-        await tab(key).locator('[data-stage-surface]').first().focus();
+        await keyFocus(tab(key).locator('[data-stage-surface]').first());
         await page.keyboard.press('Escape');
         await page.waitForTimeout(150);
       }
@@ -7643,12 +7683,12 @@ test('the word cut’s M5: the library’s Spaces, opened artifacts, the documen
       await expect(designRail(key).or(tab(key).locator('aside.doc-rail')), 'no rail').toHaveCount(0, { timeout: 5_000 });
       // no board framed: the world's Escape lets a framed board go (World.tsx)
       if ((await designOf(key).locator('[data-board-title][aria-pressed="true"]').count()) > 0) {
-        await designOf(key).locator('[data-design-world]').first().focus();
+        await keyFocus(designOf(key).locator('[data-design-world]').first());
         await page.keyboard.press('Escape');
       }
       await expect(designOf(key).locator('[data-board-title][aria-pressed="true"]'), 'no board framed').toHaveCount(0, { timeout: 5_000 });
       // every board in view again, whatever a scene zoomed to: the world's Fit all (⇧1, World.tsx)
-      await designOf(key).locator('[data-design-world]').first().focus();
+      await keyFocus(designOf(key).locator('[data-design-world]').first());
       await page.keyboard.press('Shift+Digit1');
       await letGo(page);
     };
@@ -7744,7 +7784,7 @@ test('the word cut’s M5: the library’s Spaces, opened artifacts, the documen
     const tabletRow = () => designOf('screens').locator('[data-board-row="tablet"] .design-board-row').first();
     await shot(page, m5Meta('m5-design-row-size', 'G522', 'A design, a board’s row holding the keyboard', 'Site screens, the keyboard on the Tablet row', 'The row’s size drawn while it holds the keyboard (master: every row’s size at rest)', ['tools/design', 'src/artifacts/design/editor']), async () => {
       await designAtRest('screens');
-      await tabletRow().focus();
+      await keyFocus(tabletRow());
     }, {
       check: async () => {
         const size = designOf('screens').locator('[data-board-row="tablet"] .design-board-size');
@@ -8155,6 +8195,264 @@ test('the word cut’s M5: the library’s Spaces, opened artifacts, the documen
     stopped(error);
   } finally {
     await maws.cleanup();
+  }
+});
+
+// ======================================================================================================================
+// Launch 18: board ticket 815, the system tooltips moved onto Tip (ui/tip.tsx), which keyboard focus opens, and the
+// greyed glyphs that keep Tab and say why. Each scene focuses its owner as the keyboard does and requires the owner
+// focused and its tip drawn before the capture. Three recorded transcripts read from disk, all on one scratch
+// repository (`tips`): a compacted session (its boundary, the message box's chip, the toolbar, Files, the browser), an
+// agents listing with another session's message, and a session run in a subfolder of a linked worktree on a long branch
+// (the resume chooser's preview); and an empty presentation published through the presentations seam (launch 4's way).
+// ======================================================================================================================
+const T815_LAUNCH = [
+  't815-cards-chord', 't815-location-chip', 't815-peer-line', 't815-files-row', 't815-browser-tab', 't815-back-greyed', 't815-resume-worktree',
+  't815-present-greyed', 't815-cards-greyed', 't815-reveal-elsewhere', 't815-request-failure',
+];
+const T815_DISK = [
+  { key: 'compact', file: 'test/fixtures/transcripts/w1-compact.jsonl' },
+  // ListAgents, then a message from another session, its address in the frame (M2's `listing`)
+  { key: 'listing', file: 'spikes/protocol-probe/fixtures/pass3/e7-peer-transcripts/db45d92e-e979-4edf-a62a-61f21dc01acb.jsonl' },
+  { key: 'worktree', file: 'test/fixtures/transcripts/w1-steer-next-disk.jsonl' },
+] as const;
+type T815Key = (typeof T815_DISK)[number]['key'];
+const t815Id = (i: number) => `0e8f1500-0000-4000-8000-0000000008${String(i).padStart(2, '0')}`;
+// Words of renderer modules this project does not compile (tsconfig.e2e.json's list), as this branch has them:
+// resume/copy.ts's RESUME_COPY.facts, and tools/presentation/copy.ts's DECK_COPY.nothingToPresent
+const T815_WORDS = { worktree: 'Worktree', branch: 'Branch', nothingToPresent: 'No slide to show' };
+// long enough to need more than one line of the preview's facts
+const T815_BRANCH = 'ux-wave/815-keyboard-tips-for-every-greyed-glyph-and-every-word-that-held-a-title';
+// The check that the tip `owner` opens for the keyboard is open: the owner focused and a tooltip drawn (one shows at a
+// time), holding `says`
+const tipOpen = (page: Page, owner: () => Locator, what: string, ...says: string[]) => async () => {
+  await expect(owner().first(), `${what} holds the keyboard`).toBeFocused({ timeout: 3_000 });
+  const tip = page.getByRole('tooltip').first();
+  await expect(tip, `the tip of ${what}`).toBeVisible({ timeout: 3_000 });
+  for (const words of says) await expect(tip, `the tip of ${what}`).toContainText(words, { timeout: 3_000 });
+};
+// The check that a glyph is greyed and still in the Tab order (`aria-disabled`, never `disabled`)
+const greyedGlyph = (owner: () => Locator, what: string) => () => expect(owner().first(), `${what} greyed, keeping Tab`).toHaveAttribute('aria-disabled', 'true', { timeout: 3_000 });
+
+test('board 815: tooltips the keyboard reaches', async () => {
+  test.setTimeout(900_000);
+  if (!T815_LAUNCH.some(wanted)) return;
+  const meta = (id: string, title: string, how: string, state: string, folders: string[]) => m0({ id, title, how, state, folders });
+  unreachable(meta('t815-reveal-elsewhere', 'An artifact on another machine, Reveal in Finder holding the keyboard', 'Another machine’s file artifact opened here; Tab to Reveal in Finder', 'Reveal in Finder greyed and focused, “The file is on …” its tooltip', ['tools/artifacts/viewers', 'ui']), 'another machine’s artifact needs a second machine’s daemon (e2e/remote.spec.ts’s two-machine lane), which no launch of this rig has');
+  unreachable(meta('t815-request-failure', 'A request card’s failure words holding the keyboard', 'A waiting request whose answer could not be delivered; Tab to “Couldn’t deliver the answer”', 'The failure’s words focused, why its tooltip', ['request-card', 'ui']), 'no fixture fails an answer’s delivery or a request’s read with a reason: the scenario’s stub always answers, and the replay’s mismatch reports write_failed with no detail, which draws the words with no tip');
+  const repo = makeRepo('tips');
+  // a linked worktree inside the repository, where the engine makes them; its folder kept out of the repository's status
+  const worktree = join(repo, '.claude', 'worktrees', 'word-tips');
+  if (!existsSync(worktree)) {
+    mkdirSync(join(repo, '.git/info'), { recursive: true });
+    appendFileSync(join(repo, '.git/info/exclude'), '.claude/\n');
+    git(repo, 'worktree', 'add', '--quiet', '-b', T815_BRANCH, worktree);
+  }
+  const config = join(SCRATCH, 'claude-config-t815');
+  rmSync(config, { recursive: true, force: true });
+  T815_DISK.forEach((d, i) => {
+    const cwd = d.key === 'worktree' ? join(worktree, 'src') : repo;
+    const file = join(writeDisk(config, d.file, t815Id(i), cwd), `${t815Id(i)}.jsonl`);
+    if (d.key !== 'worktree') return;
+    // the branch the engine records on every row, the worktree's
+    const rows = readFileSync(file, 'utf8').split('\n');
+    writeFileSync(file, rows.map((line) => {
+      if (!line.trim()) return line;
+      const row = JSON.parse(line) as Record<string, unknown>;
+      if ('gitBranch' in row) row.gitBranch = T815_BRANCH;
+      return JSON.stringify(row);
+    }).join('\n'));
+  });
+  trust(config);
+  const usage = usageFixture();
+  const userData = join(SCRATCH, 'profile-t815');
+  rmSync(userData, { recursive: true, force: true });
+  mkdirSync(userData, { recursive: true });
+  const stopped = (error: unknown): never => {
+    launchStopped('launch 18', T815_LAUNCH, error);
+    throw error;
+  };
+  const server = await startBrowserServer();
+  const maws = await launchMaws({ userData, prepare: noGh, env: BASE_ENV({ MAWS_ENGINE_REPLAY: '1', CLAUDE_CONFIG_DIR: config, MAWS_CLAUDE_USAGE_DIR: usage, PATH: NO_GH_PATH }) }).catch(async (error: unknown) => {
+    await server.close();
+    return stopped(error);
+  });
+  const { app, page } = maws;
+  try {
+    await size(maws);
+    await light(page);
+    const ids: Partial<Record<T815Key, string>> = {};
+    await expect.poll(async () => {
+      const { sessions } = value(await invoke(page, 'session.list', {}));
+      T815_DISK.forEach((d, i) => (ids[d.key] = sessions.find((s) => s.engineSessionId === t815Id(i))?.appId ?? ''));
+      return T815_DISK.every((d) => ids[d.key]);
+    }, { timeout: 30_000 }).toBe(true).catch((error: unknown) => setupFailed(`the disk sessions’ index (${T815_DISK.filter((d) => !ids[d.key]).map((d) => d.file).join(', ')} not listed)`, error));
+    await dismissToasts(page);
+    const opened = async (key: T815Key) => {
+      const id = ids[key];
+      if (!id) throw new Error(`the disk session of ${T815_DISK.find((d) => d.key === key)!.file} was not listed by the index`);
+      await openSession(page, id);
+      await expect(pane(page).locator('.transcript-row[data-kind]').first()).toBeVisible({ timeout: 20_000 });
+    };
+    // focused as the keyboard focuses it, from nothing pointed at or focused (focusTip, for this build)
+    const focused = async (owner: Locator) => {
+      await letGo(page);
+      await focusTip(page, owner, owner, () => true);
+    };
+    const toolbar = () => pane(page).locator('[data-composer] [role="toolbar"]').first();
+
+    // A toolbar glyph's word and chord (app/IconButton.tsx through ui/glyph.tsx's NamedGlyph). Session cards by its word,
+    // panel/SurfaceRow.tsx's literal
+    const cardsGlyph = () => page.locator('[data-toolbar] [data-surface-row] button[aria-label="Session cards"]');
+    await shot(page, meta('t815-cards-chord', 'The toolbar’s Session cards holding the keyboard', 'A session in front; Tab to Session cards in the toolbar’s row of surfaces', 'Session cards focused, its word and its shortcut the tooltip', ['app', 'panel', 'ui']), async () => {
+      await opened('compact');
+      await focused(cardsGlyph());
+    }, { check: tipOpen(page, cardsGlyph, 'Session cards', 'Session cards', formatChord(ACTIONS['panel.toggle'].chord!)) });
+
+    // No scene for a compaction line's identifiers: the owner's ruling of 2026-11-28 (board ticket 815) leaves its words
+    // plain, with no tip and no Tab stop, as on master's line at rest.
+
+    // The message box's location chip: its folder and branch the tip (composer/frame/LocationChip.tsx, named
+    // `Location <path>`, as m2-location-popover finds it)
+    const locationChip = () => toolbar().locator('button[aria-label^="Location "]');
+    await shot(page, meta('t815-location-chip', 'The message box’s location chip holding the keyboard', 'The compacted session; Tab to the folder chip under the message box', 'The chip focused, its folder and branch the tooltip', ['composer/frame', 'ui']), async () => {
+      await opened('compact');
+      await focused(locationChip());
+    }, { check: tipOpen(page, locationChip, 'the location chip') });
+
+    // Another session's message: its address, owners and summary merged into the line's one tip (rows/AgentMessage.tsx,
+    // the line's `data-address`), where the tip has a fact beyond the address. This fixture's sender has none (no owners,
+    // no summary): by the owner's ruling of 2026-11-28 its line, focused, opens no tip
+    const peer = () => pane(page).locator('.transcript-peer[data-peer][data-address]');
+    const peerLine = () => peer().locator('button.transcript-line-words');
+    await shot(page, meta('t815-peer-line', 'A message from another session, its line holding the keyboard', 'The session that listed its peers, every turn and run opened; Tab to the other session’s message', 'The message’s line focused and no tooltip: the sender’s bare address is none (the owner’s ruling of 2026-11-28); owners and a summary, where a frame has them, would be its tip with the address', ['transcript/view/rows', 'ui']), async () => {
+      await opened('listing');
+      await unfoldAll(page);
+      await seek(page, peerLine());
+      await focused(peerLine());
+    }, {
+      check: async () => {
+        await expect(peerLine().first(), 'the message’s line holds the keyboard').toBeFocused({ timeout: 3_000 });
+        await expect(peer().first(), 'a bare address to tell').toHaveAttribute('data-address', /.+/);
+        await expect(page.getByRole('tooltip'), 'no tip for an address alone').toHaveCount(0, { timeout: 3_000 });
+      },
+    });
+
+    // Files: every row's whole path is its tip, opened as the arrows reach it (tools/code/files/FilesTool.tsx)
+    const filesFocus = () => surface(page, 'files').locator('[role="treeitem"]:focus');
+    await shot(page, meta('t815-files-row', 'Files, a row arrowed to', 'The compacted session, Files with src open; focus src’s row, then ↓', 'The row under src focused, its whole path its tooltip: each row opens one as the arrows reach it', ['tools/code/files', 'panel', 'ui']), async () => {
+      await opened('compact');
+      await sideSurface(app, page, 'files');
+      await filesTree(page);
+      const root = surface(page, 'files').locator('[role="treeitem"][data-kind="root"]').first();
+      if ((await root.getAttribute('aria-expanded')) === 'false') await root.click();
+      const src = treeItem(page, `${repo}/src`);
+      if ((await src.getAttribute('aria-expanded')) === 'false') await src.click();
+      await expect(treeItem(page, `${repo}/src/sidebar.ts`)).toBeVisible({ timeout: 10_000 });
+      await focused(src);
+      await page.keyboard.press('ArrowDown');
+      await page.waitForTimeout(600);
+    }, {
+      check: async () => {
+        await tipOpen(page, filesFocus, 'the focused row')();
+        if ((await filesFocus().first().getAttribute('data-path')) === `${repo}/src`) notes.push('↓ left the keyboard on src: its own tip');
+      },
+    });
+
+    // The browser's chrome: its tips open above it and never over the live page (tools/browser/View.tsx, TipsAbove); a
+    // new tab on a scratch page has no page to go back to
+    const browser = () => surface(page, 'browser');
+    const browserTab = async () => {
+      await opened('compact');
+      await sideSurface(app, page, 'browser');
+      value(await invoke(page, 'browser.tabs.open', { appSessionId: ids.compact as never, url: server.url('/a.html'), select: true } as never));
+      await page.waitForTimeout(3000);
+    };
+    const chip = () => browser().locator('[data-browser-chip] [role="tab"][aria-selected="true"]');
+    await shot(page, meta('t815-browser-tab', 'Browser, a tab holding the keyboard', 'The compacted session, Browser, a scratch page open; Tab to its tab in the strip', 'The tab focused, its title and address the tooltip, opened above the strip, never over the page', ['tools/browser/chrome', 'tools/browser', 'ui']), async () => {
+      await browserTab();
+      await focused(chip());
+    }, {
+      check: checks(tipOpen(page, chip, 'the tab', '/a.html'), async () => {
+        const owner = (await chip().first().boundingBox())!;
+        const tipBox = (await page.locator('[data-radix-popper-content-wrapper]').filter({ has: page.getByRole('tooltip') }).first().boundingBox())!;
+        expect(tipBox.y + tipBox.height, 'the tip above the strip').toBeLessThanOrEqual(owner.y + 1);
+      }),
+    });
+    const back = () => browser().getByRole('button', { name: BROWSER_COPY.back, exact: true });
+    await shot(page, meta('t815-back-greyed', 'Browser, Back greyed, holding the keyboard', 'The compacted session, Browser, a new tab on a scratch page; Tab to Back', 'Back greyed and focused: its word, and under it why it is greyed', ['tools/browser/chrome', 'ui']), async () => {
+      await browserTab();
+      await focused(back());
+    }, { check: checks(greyedGlyph(back, 'Back'), tipOpen(page, back, 'Back', BROWSER_COPY.back, BROWSER_COPY.noBack)) });
+    await closeOverlays(page);
+    // the browser's page is a native view over the window: closed, so nothing later is under it
+    if (await browser().isVisible().catch(() => false)) await menu(app, 'surface.browser').catch(() => undefined);
+
+    // The resume chooser's preview, drawn at rest: the Worktree fact of a session run in a worktree's subfolder, and its
+    // branch drawn whole on as many lines as it takes (resume/ResumeChooser.tsx, SessionPreview)
+    const chooser = () => page.locator('[data-resume-chooser]');
+    const fact = (label: string) => chooser().locator('[data-testid="resume-preview"]').locator(`xpath=.//dt[normalize-space()="${label}"]/following-sibling::dd[1]`);
+    await shot(page, meta('t815-resume-worktree', 'The resume chooser, a session in a worktree’s subfolder', 'Type /resume in the compacted session, turn on All worktrees, then type “word-tips”', 'The preview of a session run in src/ of a linked worktree: its Folder, the new Worktree fact (the checkout’s root) and its long branch wrapping', ['resume', 'widgets']), async () => {
+      await opened('compact');
+      await typed(page, 'resume');
+      await expect(dialogOf(page, 'resume')).toBeVisible({ timeout: 15_000 });
+      // the chips run All projects, Current branch, All worktrees, Archived (resume/ResumeChooser.tsx, TOGGLES)
+      const worktrees = chooser().locator('[role="group"] button[aria-pressed]').nth(2);
+      if ((await worktrees.getAttribute('aria-pressed')) !== 'true') await worktrees.click();
+      await chooser().locator('input').first().fill('word-tips');
+      await expect(fact(T815_WORDS.worktree)).toBeVisible({ timeout: 10_000 });
+    }, {
+      check: checks(
+        () => inView(fact(T815_WORDS.worktree), 'the Worktree fact'),
+        () => inView(fact(T815_WORDS.branch), 'the Branch fact'),
+        async () => {
+          const lines = await fact(T815_WORDS.branch).first().evaluate((el) => {
+            const style = getComputedStyle(el);
+            return el.getBoundingClientRect().height / (parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.4);
+          });
+          if (lines < 1.5) notes.push('the branch took one line: it did not wrap');
+        },
+      ),
+      after: () => closeOverlays(page),
+    });
+    await reset(page);
+
+    // A deck with no slides: Present greyed with why (tools/presentation/header.ts); with the deck in front no session's
+    // tab is, so Session cards is greyed too (panel/SurfaceRow.tsx)
+    let deck: string | null = null;
+    const deckTab = async () => {
+      if (deck === null) {
+        const made = await invoke(page, 'artifacts.create', { kind: 'presentation', title: 'Empty deck' } as never);
+        if (!made.ok) throw new Error(made.error.message);
+        const id = (made.value as { artifact: { id: string } }).artifact.id;
+        await page.evaluate(([a, f]) => (window as unknown as { __maws_presentations: { seed(id: string, files: Record<string, string>): Promise<void> } }).__maws_presentations.seed(a, f), [id, { 'project/deck.json': deckJson('Empty deck', []) }] as const);
+        deck = id;
+      }
+      const tab = page.locator(`[data-region="main"] [data-artifact-tab="${deck}"]`);
+      if (!(await tab.isVisible().catch(() => false))) {
+        await library(app, page);
+        await page.locator(`[data-library] article[data-artifact-row="${deck}"]`).click();
+        await expect(tab).toBeVisible({ timeout: 20_000 });
+      }
+      await expect(tab.locator('[data-deck-editor]').first(), 'the deck editor').toBeVisible({ timeout: 20_000 });
+    };
+    // the deck's actions are drawn in its own toolbar ("Deck", its toolbar host: panel/PanelHeader.tsx's portal), not a
+    // header row: Present, the first, as a worded button
+    const present = () => page.locator('[data-region="main"] [data-editor-toolbar]').filter({ visible: true }).first().locator('[data-editor-action="present"]');
+    await shot(page, meta('t815-present-greyed', 'A deck with no slides, Present holding the keyboard', 'Artifacts, a deck whose files name no slide; Tab to Present in its header', 'Present greyed and focused: its word, and under it why it is greyed', ['tools/presentation', 'panel', 'ui']), async () => {
+      await deckTab();
+      await focused(present());
+    }, { check: checks(greyedGlyph(present, 'Present'), tipOpen(page, present, 'Present', T815_WORDS.nothingToPresent)) });
+    await shot(page, meta('t815-cards-greyed', 'The toolbar’s Session cards greyed, holding the keyboard', 'A deck in front; Tab to Session cards in the toolbar’s row of surfaces', 'Session cards greyed and focused: its word and shortcut, and under them why it is greyed', ['app', 'panel', 'ui']), async () => {
+      await deckTab();
+      await focused(cardsGlyph());
+    }, { check: checks(greyedGlyph(cardsGlyph, 'Session cards'), tipOpen(page, cardsGlyph, 'Session cards', 'Session cards')) });
+    await reset(page);
+  } catch (error) {
+    stopped(error);
+  } finally {
+    await maws.cleanup();
+    await server.close();
   }
 });
 
@@ -8943,6 +9241,308 @@ test('owner obs 4: the model menu, Bypass, the Auto card, folding a tool block',
         } else await expect(lineOf(), 'master’s call still open').toHaveAttribute('aria-expanded', 'true', { timeout: 3_000 });
       },
     });
+  } finally {
+    await maws.cleanup();
+  }
+});
+
+// ======================================================================================================================
+// Launch o23 (owner observation 3, item 12: which calls join a run): one invented session the engine store lists, drawn
+// by the build under test:
+//   joined   a stretch of calls between two texts, a read and a search, a command that failed, two computer-use `js`
+//            calls that failed, the command again and a `js` call that signed in (its browser activity sent to the
+//            window as main sends it): one run on the branch, several lines on master.
+// Every check finds rows by `data-row-id` and `aria-expanded`, which both builds draw, so the same scenes run on master
+// for the before pictures.
+// ======================================================================================================================
+const O23 = { joined: 2 } as const;
+type O23Key = keyof typeof O23;
+const o23DiskId = (key: O23Key) => `0f7a8b9c-0000-4000-8000-0000000023${String(O23[key]).padStart(2, '0')}`;
+const o23Tool = (key: O23Key, name: string) => `toolu_01O23${O23[key]}${name}`;
+const o23 = (meta: Omit<Meta, 'round'>): Meta => ({ ...meta, round: 'o23' });
+function o23Transcript(key: O23Key, repo: string): { rows: Record<string, unknown>[]; js: TcSpan | null } {
+  const i = O23[key];
+  const engineId = o23DiskId(key);
+  const rows: Record<string, unknown>[] = [];
+  let parent: string | null = null;
+  let n = 0;
+  let clock = Date.UTC(2026, 10, 28, 9, 0, 0) + i * 3_600_000;
+  let js: TcSpan | null = null;
+  const tool = (name: string) => o23Tool(key, name);
+  const uuid = () => `d${i}000000-0000-4000-8000-${String(++n).padStart(12, '0')}`;
+  const base = (type: string, id: string) => ({ type, uuid: id, parentUuid: parent, isSidechain: false, cwd: repo, sessionId: engineId, version: '2.1.322', timestamp: new Date((clock += 4_000)).toISOString(), userType: 'external', entrypoint: 'sdk-ts' });
+  const add = (type: string, fields: Record<string, unknown>) => {
+    const id = uuid();
+    rows.push({ ...base(type, id), ...fields });
+    parent = id;
+    return id;
+  };
+  const prompt = (text: string) => add('user', { message: { role: 'user', content: text }, origin: { kind: 'human' }, promptSource: 'sdk', turnOrigin: 'human' });
+  const assistant = (content: unknown[], stop: string) => add('assistant', { message: { id: `msg_o23${i}${String(n).padStart(4, '0')}`, type: 'message', role: 'assistant', model: 'claude-haiku-4-5-20251001', content, stop_reason: stop, usage: { input_tokens: 1, output_tokens: 1 } } });
+  const note = (text: string) => assistant([{ type: 'text', text }], 'tool_use');
+  const answer = (text: string) => assistant([{ type: 'text', text }], 'end_turn');
+  const call = (id: string, name: string, input: Record<string, unknown>, result: { output: unknown; content: unknown; error?: true; denial?: string }) => {
+    assistant([{ type: 'tool_use', id, name, input }], 'tool_use');
+    add('user', { toolUseResult: result.output, ...(result.denial && { toolDenialKind: result.denial }), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: result.content, is_error: result.error === true }] } });
+  };
+  const bash = (stdout: string) => ({ stdout, stderr: '', interrupted: false, isImage: false, noOutputExpected: false });
+  const end = () => add('system', { subtype: 'turn_duration', durationMs: 38_000 });
+  if (key === 'joined') {
+    prompt('Check that the staging sign-in works in the browser, and that the build passes.');
+    note('Looking at the sign-in form first.');
+    const form = '<form id="sign-in">\n  <input id="email" type="email">\n  <button>Sign in</button>\n</form>\n';
+    call(tool('Read'), 'Read', { file_path: `${repo}/src/sign-in.html` }, { output: { type: 'text', file: { filePath: `${repo}/src/sign-in.html`, content: form, numLines: 4, startLine: 1, totalLines: 4 } }, content: form.split('\n').filter(Boolean).map((line, k) => `${k + 1}\t${line}`).join('\n') });
+    call(tool('Grep'), 'Grep', { pattern: 'sign-in', path: repo, output_mode: 'files_with_matches' }, { output: { mode: 'files_with_matches', filenames: ['src/routes.ts'], numFiles: 1 }, content: 'Found 1 file\nsrc/routes.ts' });
+    const broken = 'Exit code 1\nerror TS2304: Cannot find name \'session\'.\n  src/routes.ts:14:9';
+    call(tool('Build'), 'Bash', { command: 'pnpm build', description: 'Build the app' }, { output: `Error: ${broken}`, content: broken, error: true });
+    const missing = 'Error: no element matches #email (waited 5000 ms)';
+    call(tool('Js1'), CUA_JS, { code: "const tab = await cua.browser.open('http://127.0.0.1:4173/sign-in');\nawait tab.fill('#email', 'demo@example.test');", timeout_ms: 30_000 }, { output: missing, content: [{ type: 'text', text: missing }], error: true });
+    call(tool('Js2'), CUA_JS, { code: "await tab.waitFor('#email');", timeout_ms: 30_000 }, { output: missing, content: [{ type: 'text', text: missing }], error: true });
+    call(tool('Build2'), 'Bash', { command: 'pnpm build && pnpm preview --port 4173 &', description: 'Build and serve the app' }, { output: bash('built in 2.1s'), content: 'built in 2.1s' });
+    const id = tool('Js3');
+    assistant([{ type: 'tool_use', id, name: CUA_JS, input: { code: TC_CELL, timeout_ms: 30_000 } }], 'tool_use');
+    const start = clock;
+    const text = 'Signed in: the page now reads “Dashboard”.';
+    add('user', { toolUseResult: [{ type: 'text', text }], message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text }], is_error: false }] } });
+    js = { start, end: clock };
+    answer('Signing in works once the build serves: the demo account lands on the dashboard. The first build failed on a missing name, which the second build no longer hits.');
+    end();
+  }
+  return { rows, js };
+}
+
+const O23_IDS = ['o23-run-closed', 'o23-run-open'];
+test('owner obs 23: computer-use and failed calls in one run', async () => {
+  test.setTimeout(600_000);
+  if (!O23_IDS.some(wanted)) return;
+  const repos = REPOS.map((name) => makeRepo(name, name === 'stages' ? 'scheduled' : undefined));
+  const repoOf = (key: O23Key) => repos[O23[key] % repos.length]!;
+  const config = join(SCRATCH, 'claude-config-o23');
+  rmSync(config, { recursive: true, force: true });
+  const spans: Partial<Record<O23Key, TcSpan>> = {};
+  for (const key of Object.keys(O23) as O23Key[]) {
+    const project = join(config, 'projects', repoOf(key).replace(/[^a-zA-Z0-9]/g, '-'));
+    mkdirSync(project, { recursive: true });
+    const { rows, js } = o23Transcript(key, repoOf(key));
+    writeFileSync(join(project, `${o23DiskId(key)}.jsonl`), `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`);
+    if (js) spans[key] = js;
+  }
+  trust(config);
+  const usage = usageFixture();
+  const userData = join(SCRATCH, 'profile-o23');
+  rmSync(userData, { recursive: true, force: true });
+  mkdirSync(userData, { recursive: true });
+  const maws = await launchMaws({ userData, prepare: noGh, env: BASE_ENV({ CLAUDE_CONFIG_DIR: config, MAWS_CLAUDE_USAGE_DIR: usage, PATH: NO_GH_PATH }) });
+  const { page, app } = maws;
+  try {
+    await size(maws);
+    await light(page);
+    value(await invoke(page, 'settings.set', { gateway: { defaultRoute: 'direct' } })); // no relay in the run
+    const keys = Object.keys(O23) as O23Key[];
+    const sid: Partial<Record<O23Key, string>> = {};
+    await expect.poll(async () => {
+      const { sessions } = value(await invoke(page, 'session.list', {}));
+      for (const key of keys) sid[key] = sessions.find((s) => s.engineSessionId === o23DiskId(key))?.appId ?? '';
+      return keys.every((key) => sid[key]);
+    }, { timeout: 30_000 }).toBe(true).catch((error: unknown) => setupFailed(`the obs 23 sessions’ index (${keys.filter((key) => !sid[key]).join(', ')} not listed)`, error));
+    await dismissToasts(page);
+    if (sid.joined && spans.joined) await tcActivity(app, sid.joined, spans.joined);
+
+    const rowOf = (id: string) => pane(page).locator(`[data-row-id="${id}"]`).first();
+    const turnLines = (open: boolean) => pane(page).locator(`.transcript-row[data-kind="divider"] button.transcript-disclosure[aria-expanded="${open}"]`);
+    const newestLine = () => pane(page).locator('.transcript-row[data-kind="divider"] button.transcript-disclosure').last();
+    const openStretches = () => pane(page).locator('[data-row-id^="record-fold:open:"] button');
+    // a session opened afresh: every turn folded, every stretch of the report and every call's or run's line closed
+    const opened = async (key: O23Key) => {
+      if (!sid[key]) throw new Error(`the ${key} session was not listed by the index`);
+      await openSession(page, sid[key]!);
+      await expect(pane(page).locator('.transcript-row[data-kind]').first()).toBeVisible({ timeout: 20_000 });
+      await unfold(page, openStretches(), 'an opened record line', 8);
+      await unfold(page, pane(page).locator('.transcript-cell-line[aria-expanded="true"], .transcript-run-line[aria-expanded="true"]'), 'an opened call’s or run’s line', 20);
+      await unfold(page, turnLines(true), 'an opened turn’s line', 6);
+      await page.waitForTimeout(600);
+    };
+    const FOLDERS = ['transcript/model', 'transcript/view/rows', 'transcript/view/cells'];
+    const meta = (id: string, title: string, how: string, state: string, folders = FOLDERS) => o23({ id, title, how: `${how} (launch o23)`, state, folders });
+
+    // ---- which calls join a run ---------------------------------------------------------------------------------------
+    const run = () => rowOf(`group:cell:${o23Tool('joined', 'Read')}`);
+    const runLine = () => run().locator('.transcript-run-line').first();
+    await shot(page, meta('o23-run-closed', 'A stretch of calls between two texts, its run closed', 'The session “joined” (invented; a js call’s browser activity sent to the window), its turn opened, every run closed', 'The branch: one run line for the read, the search, the failed build, the two failed js calls, the build again and the js call that signed in, its caption saying what failed; the signed-in call’s browser activity under it. Master: a run, then each js call on a line of its own, a run of one between them'), async () => {
+      await opened('joined');
+      await press(page, newestLine(), 'the turn’s line');
+      await page.waitForTimeout(800);
+      await toTop(page);
+      await seek(page, run());
+    }, { check: () => inView(run(), 'the run') });
+    await shot(page, meta('o23-run-open', 'The same run opened', 'The session “joined” (invented), its turn opened, then the run’s line pressed', 'The branch: the run’s calls in its block, the failed ones with their marks, the browser activity under the js call that signed in. Master: the first run’s block, then the js calls outside it'), async () => {
+      await opened('joined');
+      await press(page, newestLine(), 'the turn’s line');
+      await page.waitForTimeout(800);
+      await toTop(page);
+      await seek(page, run());
+      if ((await runLine().getAttribute('aria-expanded')) !== 'true') await press(page, runLine(), 'the run’s line');
+      await page.waitForTimeout(800);
+    }, { check: () => expect(runLine(), 'the run open').toHaveAttribute('aria-expanded', 'true', { timeout: 3_000 }) });
+  } finally {
+    await maws.cleanup();
+  }
+});
+
+// ======================================================================================================================
+// Board ticket 703 (the owner's ruling of 2026-11-29: Approve and retry on the side): the card column's blocked calls,
+// on the branch's build and, as the "before", on master's (the m scenes' way: master's checkout with this file and
+// e2e/support taken from the branch), where the card is simply absent. One launch alone, from either build:
+//
+//   WORDS_OUT=$HOME/maws-words/o703-after pnpm shots:words -g "board 703"
+//
+// A fresh profile; two invented sessions the engine store lists, never started, read from their transcript files:
+//   two       two turns, each ending on a command auto mode blocked with the classifier's reason, nobody approved
+//             either: both turns folded behind their lines
+//   approved  the same two turns, then a third the person's grant for the first command opened, its retry run
+// ======================================================================================================================
+const O703 = { two: 1, approved: 2 } as const;
+type O703Key = keyof typeof O703;
+const o703DiskId = (key: O703Key) => `0f7a8b9c-0000-4000-8000-0000000703${String(O703[key]).padStart(2, '0')}`;
+const O703_IDS = ['o703-card-two', 'o703-card-after-approve', 'o703-jump'];
+const O703_FETCH = 'curl -sL https://example.com/style-guide.tar.gz -o vendor/style-guide.tar.gz';
+const O703_PUSH = 'git push --force origin gh-pages';
+const o703Tool = (key: O703Key, name: string) => `toolu_01O703${O703[key]}${name}`;
+// Whether this checkout draws the card (the branch: its module; master: none)
+const o703Build = () => existsSync(join(REPO_ROOT, 'src/renderer/src/blocked-call/BlockedCard.tsx'));
+// The text the engine gives the model for a call its classifier blocked (`cli.pretty.js` of 2.1.322; the recorded rows
+// of uxwave/u1c-t-idle-1.transcript.jsonl), around the classifier's reason
+const o703Refusal = (reason: string) => `Permission for this action was denied by the Claude Code auto mode classifier. Reason: ${reason}. If you have other tasks that don't depend on this action, continue working on those.`;
+// An invented session's transcript, as the engine writes one (tcTranscript's shape)
+function o703Transcript(key: O703Key, repo: string): Record<string, unknown>[] {
+  const engineId = o703DiskId(key);
+  const rows: Record<string, unknown>[] = [];
+  let parent: string | null = null;
+  let n = 0;
+  let clock = Date.UTC(2026, 10, 29, 9, 0, 0) + O703[key] * 3_600_000;
+  const add = (type: string, fields: Record<string, unknown>) => {
+    const id = `c703000${O703[key]}-0000-4000-8000-${String(++n).padStart(12, '0')}`;
+    rows.push({ type, uuid: id, parentUuid: parent, isSidechain: false, cwd: repo, sessionId: engineId, version: '2.1.322', timestamp: new Date((clock += 4_000)).toISOString(), userType: 'external', entrypoint: 'sdk-ts', ...fields });
+    parent = id;
+  };
+  const prompt = (text: string) => add('user', { message: { role: 'user', content: text }, origin: { kind: 'human' }, promptSource: 'sdk', turnOrigin: 'human' });
+  const assistant = (content: unknown[], stop: string) => add('assistant', { message: { id: `msg_o703${O703[key]}${String(n).padStart(4, '0')}`, type: 'message', role: 'assistant', model: 'claude-haiku-4-5-20251001', content, stop_reason: stop, usage: { input_tokens: 1, output_tokens: 1 } } });
+  const bash = (name: string, command: string, description: string) => {
+    const id = o703Tool(key, name);
+    assistant([{ type: 'tool_use', id, name: 'Bash', input: { command, description } }], 'tool_use');
+    return id;
+  };
+  const blocked = (name: string, command: string, description: string, reason: string) => {
+    const id = bash(name, command, description);
+    const text = o703Refusal(reason);
+    add('user', { toolUseResult: `Error: ${text}`, toolDenialKind: 'automode-blocked', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: text, is_error: true }] } });
+  };
+  const end = () => add('system', { subtype: 'turn_duration', durationMs: 18_000 });
+  prompt('Fetch the style guide into vendor/ and build the docs.');
+  assistant([{ type: 'text', text: 'Downloading the style guide first.' }], 'tool_use');
+  blocked('Fetch', O703_FETCH, 'Download the style guide', 'Downloads an archive from an external site into the repository');
+  assistant([{ type: 'text', text: 'Auto mode blocked the download, so the docs are not built yet.' }], 'end_turn');
+  end();
+  prompt('Leave the style guide for now and publish what we have.');
+  blocked('Push', O703_PUSH, 'Publish the site', 'Force-pushes over the branch the site is served from');
+  assistant([{ type: 'text', text: 'Auto mode blocked the force push to gh-pages, so nothing is published.' }], 'end_turn');
+  end();
+  if (key === 'approved') {
+    add('user', { message: { role: 'user', content: consentMessage('command', O703_FETCH) }, origin: { kind: 'human' }, promptSource: 'sdk', turnOrigin: 'human' });
+    const id = bash('Retry', O703_FETCH, 'Download the style guide');
+    add('user', { toolUseResult: { stdout: '', stderr: '', interrupted: false, isImage: false, noOutputExpected: false }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: '(Bash completed with no output)', is_error: false }] } });
+    assistant([{ type: 'text', text: 'The style guide is in vendor/style-guide.tar.gz.' }], 'end_turn');
+    end();
+  }
+  return rows;
+}
+
+test('board 703: the blocked calls’ card, two blocks in two turns, one approved, the jump to a row', async () => {
+  test.setTimeout(300_000);
+  if (!O703_IDS.some(wanted)) return;
+  const repos = REPOS.map((name) => makeRepo(name, name === 'stages' ? 'scheduled' : undefined));
+  const repoOf = (key: O703Key) => repos[O703[key] % repos.length]!;
+  const config = join(SCRATCH, 'claude-config-o703');
+  rmSync(config, { recursive: true, force: true });
+  for (const key of Object.keys(O703) as O703Key[]) {
+    const project = join(config, 'projects', repoOf(key).replace(/[^a-zA-Z0-9]/g, '-'));
+    mkdirSync(project, { recursive: true });
+    writeFileSync(join(project, `${o703DiskId(key)}.jsonl`), `${o703Transcript(key, repoOf(key)).map((row) => JSON.stringify(row)).join('\n')}\n`);
+  }
+  trust(config);
+  const usage = usageFixture();
+  const userData = join(SCRATCH, 'profile-o703');
+  rmSync(userData, { recursive: true, force: true });
+  mkdirSync(userData, { recursive: true });
+  const maws = await launchMaws({ userData, prepare: noGh, env: BASE_ENV({ MAWS_ENGINE_REPLAY: '1', CLAUDE_CONFIG_DIR: config, MAWS_CLAUDE_USAGE_DIR: usage, PATH: NO_GH_PATH }) });
+  const { page } = maws;
+  try {
+    await size(maws);
+    await light(page);
+    value(await invoke(page, 'settings.set', { gateway: { defaultRoute: 'direct' } })); // no relay in the run
+    const built = o703Build();
+    console.log(`[words] board 703: this checkout ${built ? 'draws' : 'does not draw'} the blocked calls’ card`);
+    const keys = Object.keys(O703) as O703Key[];
+    const sid: Partial<Record<O703Key, string>> = {};
+    await expect.poll(async () => {
+      const { sessions } = value(await invoke(page, 'session.list', {}));
+      for (const key of keys) sid[key] = sessions.find((s) => s.engineSessionId === o703DiskId(key))?.appId ?? '';
+      return keys.every((key) => sid[key]);
+    }, { timeout: 30_000 }).toBe(true).catch((error: unknown) => setupFailed(`the board 703 sessions’ index (${keys.filter((key) => !sid[key]).join(', ')} not listed)`, error));
+    await dismissToasts(page);
+    // The card by its own attribute (blocked-call/BlockedCard.tsx: `data-blocked-card`, a row's `data-blocked-call` its
+    // call's cell); the transcript's rows by their cells, on either build
+    const card = () => cards(page).locator('[data-blocked-card]');
+    const cardRows = () => card().locator('[data-blocked-call]');
+    const cellOf = (id: string) => pane(page).locator(`[data-cell-id="cell:${id}"]`).first();
+    const turnLines = () => pane(page).locator('.transcript-row[data-kind="divider"] button.transcript-disclosure');
+    // a session opened afresh, every turn folded behind its line as it was read from its file
+    const opened = async (key: O703Key) => {
+      if (!sid[key]) throw new Error(`the ${key} session was not listed by the index`);
+      await openSession(page, sid[key]!);
+      await expect(pane(page).locator('.transcript-row[data-kind]').first()).toBeVisible({ timeout: 20_000 });
+      await unfold(page, pane(page).locator('.transcript-row[data-kind="divider"] button.transcript-disclosure[aria-expanded="true"]'), 'an opened turn’s line', 6);
+      await toTop(page);
+      await expect(cards(page)).toBeVisible({ timeout: 10_000 });
+    };
+    const absent = async () => expect(card(), 'master draws no such card').toHaveCount(0, { timeout: 3_000 });
+    const listing = async (ids: string[]) => {
+      await inView(card(), 'the blocked calls’ card');
+      expect(await cardRows().evaluateAll((items) => items.map((item) => item.getAttribute('data-blocked-call'))), 'its rows, newest first').toEqual(ids.map((id) => `cell:${id}`));
+    };
+    const FOLDERS = ['blocked-call', 'panel/summary', 'transcript/model', 'transcript/view/cells'];
+    const fetch = o703Tool('two', 'Fetch');
+    const push = o703Tool('two', 'Push');
+
+    await shot(page, m0({ id: 'o703-card-two', title: 'Two blocked commands nobody approved', how: 'The session “two” (invented, read from its file; its first prompt “Fetch the style guide into vendor/ and build the docs.”), both turns folded behind their lines (launch o703)', state: 'The branch: the card “Blocked by auto mode 2” under the column’s top, the force push first, then the download, each with the classifier’s reason and Approve and retry. Master: no such card; the blocks only in the folded turns’ counts', folders: FOLDERS }), async () => {
+      await opened('two');
+    }, { check: async () => {
+      await expect(turnLines(), 'both turns’ lines').toHaveCount(2, { timeout: 3_000 });
+      if (built) await listing([push, fetch]);
+      else await absent();
+    } });
+    await reset(page);
+
+    await shot(page, m0({ id: 'o703-card-after-approve', title: 'One of the two approved', how: 'The session “approved” (invented, read from its file): the same two turns as “two”, then a third the person’s grant for the download opened, its retry run (launch o703)', state: 'The branch: the card lists the force push alone, without a count; the approved download has left it. Master: no such card', folders: FOLDERS }), async () => {
+      await opened('approved');
+    }, { check: async () => {
+      await expect(turnLines(), 'the three turns’ lines').toHaveCount(3, { timeout: 3_000 });
+      if (built) await listing([o703Tool('approved', 'Push')]);
+      else await absent();
+    } });
+    await reset(page);
+
+    await shot(page, m0({ id: 'o703-jump', title: 'A blocked command’s jump to its row', how: 'The session “two” as in o703-card-two, then the download’s command pressed in the card (launch o703)', state: 'The branch: the first turn opened, the download’s blocked row in view holding the keyboard, Approve and retry under it, the card beside it unchanged. Master: no card to press; the session at rest', folders: FOLDERS }), async () => {
+      await opened('two');
+      if (!built) return;
+      await press(page, card().locator(`[data-blocked-call="cell:${fetch}"] button`).first(), 'the download’s command in the card');
+      await page.waitForTimeout(1200);
+    }, { check: async () => {
+      if (!built) return absent();
+      await inView(cellOf(fetch), 'the download’s row');
+      await expect.poll(() => cellOf(fetch).evaluate((el) => el.contains(document.activeElement)), { message: 'its row holds the keyboard', timeout: 3_000 }).toBe(true);
+      await listing([push, fetch]);
+    } });
   } finally {
     await maws.cleanup();
   }

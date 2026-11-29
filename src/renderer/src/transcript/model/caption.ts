@@ -31,11 +31,14 @@ export interface CaptionStep {
 // `count` is what the part counts (Desktop's): its keys for a part of a kind, its verbs for the one-file part, its calls
 // for a part of no kind; the cap's `+N` sums it over the parts left out. `connectors`: the skills and connectors its
 // steps used, once each in order, which a capped caption names when it leaves the part out; `connected`: every one of
-// its steps used one, so a part left out whose connectors are all named there is not counted as well.
+// its steps used one, so a part left out whose connectors are all named there is not counted as well. `failed` and
+// `stopped` are what its own mark counts (obs23: a capped caption that leaves the part out carries them).
 export interface CaptionPart {
   text: string;
   calls: number;
   count: number;
+  failed: number;
+  stopped: number;
   changed: boolean;
   agent: boolean;
   connectors: string[];
@@ -258,11 +261,13 @@ export function captionParts(steps: readonly CaptionStep[]): CaptionPart[] {
       continue;
     }
     const outcomes = [...part.keys.values()];
-    parts.push({ text: KIND_WORDS[kind](part.keys.size) + marks(countOf(outcomes, 'failed'), countOf(outcomes, 'stopped')), calls: part.calls, count: part.keys.size, changed: CHANGED.has(kind), agent: kind === 'agent', ...connectorsOf(part.steps) });
+    const failed = countOf(outcomes, 'failed');
+    const stopped = countOf(outcomes, 'stopped');
+    parts.push({ text: KIND_WORDS[kind](part.keys.size) + marks(failed, stopped), calls: part.calls, count: part.keys.size, failed, stopped, changed: CHANGED.has(kind), agent: kind === 'agent', ...connectorsOf(part.steps) });
   }
   for (const [words, part] of unkinded) {
     const text = (part.calls > 1 ? `${words} ${part.calls} times` : words) + marks(part.failed, part.stopped);
-    parts.push({ text, calls: part.calls, count: part.calls, changed: false, agent: false, ...connectorsOf(part.steps) });
+    parts.push({ text, calls: part.calls, count: part.calls, failed: part.failed, stopped: part.stopped, changed: false, agent: false, ...connectorsOf(part.steps) });
   }
   return parts;
 }
@@ -281,8 +286,10 @@ function oneFilePart(steps: readonly CaptionStep[], path: string): Omit<CaptionP
     verbs.set(verb, settle(verbs.get(verb), step.outcome));
   }
   const outcomes = [...verbs.values()];
-  const text = `${conjunction([...verbs.keys()])} ${baseName(path)}${marks(countOf(outcomes, 'failed'), countOf(outcomes, 'stopped'))}`;
-  return { text, calls: steps.length, count: verbs.size, changed: [...verbs.keys()].some((verb) => verb !== 'read'), agent: false };
+  const failed = countOf(outcomes, 'failed');
+  const stopped = countOf(outcomes, 'stopped');
+  const text = `${conjunction([...verbs.keys()])} ${baseName(path)}${marks(failed, stopped)}`;
+  return { text, calls: steps.length, count: verbs.size, failed, stopped, changed: [...verbs.keys()].some((verb) => verb !== 'read'), agent: false };
 }
 
 // The turn's order (O-15): the parts that changed files first, then agents, then the rest, each in its run order.
@@ -293,19 +300,24 @@ export function turnOrder(parts: readonly CaptionPart[]): CaptionPart[] {
 // The parts joined by `, `, the first letter raised (Desktop's `oe` and its joiner); capped, from four parts on, at the
 // first two, then each skill and connector the left-out parts used, once each and not one a kept part used, then
 // `+N`, N the sum of the counts of the left-out parts not wholly named so (the architect's ruling of 2026-11-13; the
-// word cut, T2), with no count when nothing else is left out. '' for no part.
+// word cut, T2), with no count when nothing else is left out; then, where a left-out part failed or stopped, their
+// marks summed, as a part's own mark reads (obs23: a run that holds a failure says so on its line). '' for no part.
 export function caption(parts: readonly CaptionPart[], cap: boolean): Caption {
   if (!(cap && parts.length >= CAP_FROM)) return { text: raiseFirst(parts.map((part) => part.text).join(', ')), fold: 0 };
   const kept = parts.slice(0, CAP_KEPT);
   const keptConnectors = new Set(kept.flatMap((part) => part.connectors));
   const named: string[] = [];
   let fold = 0;
+  let failed = 0;
+  let stopped = 0;
   for (const part of parts.slice(CAP_KEPT)) {
     const fresh = part.connectors.filter((connector) => !keptConnectors.has(connector));
     for (const connector of fresh) if (!named.includes(connector)) named.push(connector);
     if (!part.connected || fresh.length < part.connectors.length) fold += part.count;
+    failed += part.failed;
+    stopped += part.stopped;
   }
-  return { text: raiseFirst([...kept.map((part) => part.text), ...named.map(connectorWords), ...(fold > 0 ? [FOLD.count(fold)] : [])].join(', ')), fold };
+  return { text: raiseFirst([...kept.map((part) => part.text), ...named.map(connectorWords), ...(fold > 0 ? [FOLD.count(fold)] : [])].join(', ')) + marks(failed, stopped), fold };
 }
 
 export const captionText = (parts: readonly CaptionPart[], cap: boolean): string => caption(parts, cap).text;

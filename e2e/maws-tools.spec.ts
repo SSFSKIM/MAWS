@@ -697,7 +697,10 @@ test('an ask without blocking is refused with the sentence, and asked again with
     expect(resultText(refused!)).toBe(TOOL_ERRORS.askBlockingRequired);
     let acknowledged: McpResult | null = null;
     await expect.poll(() => (acknowledged = mcpResultOf(s.journal(id), again.requestId)) !== null, { timeout: 20_000 }).toBe(true);
-    const opened = ofKind(await s.events(id), 'maws.ask.opened');
+    // the host emits each ask's event at its call, before it answers, but the window has it only after the host's 16 ms
+    // batch and the hops to the window, while the answer's row is on disk at once: read until both have arrived
+    let opened: ReturnType<typeof ofKind<'maws.ask.opened'>> = [];
+    await expect.poll(async () => (opened = ofKind(await s.events(id), 'maws.ask.opened')).length, { timeout: 20_000 }).toBe(2);
     expect(opened.map((event) => [event.requestId, event.blocking])).toEqual([[bare.requestId, true], [again.requestId, false]]); // the first read as a record without it is
     expect(JSON.parse(resultText(acknowledged!))).toEqual({ status: 'asked', askId: opened[1]!.askId });
 

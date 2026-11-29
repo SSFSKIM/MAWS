@@ -218,7 +218,9 @@ export async function waitingLines(page: Page): Promise<void> {
   await expect(lines).toHaveCount(3, { timeout: 15_000 });
   await expect(lines.nth(1), 'the subagent’s question').toContainText('Ship the migration today?');
   await expect(lines.nth(1)).toContainText(SHEET_WORDS.from('reviewer'));
-  await expect(lines.nth(1), 'the line names its asker whole').toHaveAttribute('title', new RegExp(`${SHEET_WORDS.from('reviewer')}$`));
+  // board ticket 815: the whole line is its accessible name and its tip (no system title)
+  await expect(lines.nth(1), 'the line names its asker whole').toHaveAccessibleName(new RegExp(`${SHEET_WORDS.from('reviewer')}`));
+  await expect(lines.nth(1)).not.toHaveAttribute('title');
   // "from <agent>" is shown whole or not at all: in the line's first row beside the question, or wrapped below it where the row clips it
   const from = await lines.nth(1).locator('[data-waiting-from]').evaluate((asker) => {
     const row = asker.parentElement!.getBoundingClientRect();

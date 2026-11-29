@@ -27,6 +27,7 @@ import { MARKUP_COPY, resetMarkup, useMarkup } from '../markup/session'; // P3-G
 import { resetMarkupSurfaces, useRegionMarkupSurface } from '../markup/surface'; // P3-G (M4)
 import { EditorHostScopeContext } from '../panel/editor-host'; // P3-G (M4)
 import { RegionControls, StripControls } from '../panel/PanelHeader';
+import { accessibleDescription } from '../test-support/accessible-text';
 import { CommentCardHost } from '../side/card/CardHost'; // P3-G (M4)
 import { fail, installFakeMain, ok } from '../test-support/code'; // P3-G (M4)
 import { itemFor, permission } from '../request-card/test-requests'; // UX wave U1b
@@ -149,7 +150,7 @@ describe('the floating card in the Shell', () => {
     expect(composers()).toEqual([A]);
     expect(within(bar()!).getByTestId('composer')).toBeTruthy();
     const open = within(bar()!).getByRole('button', { name: 'Open conversation' });
-    expect(open.title).toBe('Alpha session');
+    expect(accessibleDescription(open), 'the title its tip and description (ticket 815)').toBe('Alpha session');
     expect(open.querySelector('[data-session-mark]')).toBeNull();
     act(() => useSessions.setState({ records: new Map([[A, { ...record(A), title: { text: 'Alpha session', source: 'user' }, unread: true }]]) }));
     expect(open.querySelector('[data-session-mark]')?.getAttribute('data-session-mark')).toBe('unread');
@@ -258,15 +259,14 @@ describe('the floating card in the Shell', () => {
 
   // The owner's case (P3 sitting, 09:58Z): an artifact tab in front. Float is disabled and says why; ⌥⌘B (the menu
   // action) floats nothing and says why in a toast; main and its tab strip stay on screen.
-  it('with an artifact tab in front, the header’s Float is disabled with its reason and ⌥⌘B leaves main and its tab strip shown', async () => {
+  it('with an artifact tab in front, the header’s Float is greyed with its reason and ⌥⌘B leaves main and its tab strip shown', async () => {
     installFakeMain(() => fail('not answered here'));
     const artifact = { id: tabId({ kind: 'artifact', artifactId: 'deck-1', machine: TEST_MACHINE }), kind: 'artifact', artifactId: 'deck-1', machine: TEST_MACHINE, pinned: false } as const;
     useLayout.setState({ main: { ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [artifact], activeTabId: artifact.id }] } });
     render(<Shell />);
     const header = region('panel').querySelector<HTMLElement>('[data-editor-header]')!;
-    const float = within(header).getByRole('button', { name: FLOAT_COPY.noSession }) as HTMLButtonElement;
-    expect(float.disabled).toBe(true);
-    expect(within(header).queryByRole('button', { name: 'Float conversation over surface' })).toBeNull();
+    const float = within(header).getByRole('button', { name: 'Float conversation over surface', description: new RegExp(`^${FLOAT_COPY.noSession}`) }) as HTMLButtonElement;
+    expect([float.disabled, float.getAttribute('aria-disabled')]).toEqual([false, 'true']);
     act(() => runAction('panel.float'));
     await act(async () => {});
     expect(useLayout.getState().regions.panel.floating).toBe(false);

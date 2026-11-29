@@ -362,7 +362,7 @@ test.describe('the #panel harness: Review and its hand-offs', () => {
       expect(narrow.controls.right, 'the controls inside the toolbar').toBeLessThanOrEqual(narrow.bar.right + 0.5);
       const menuOpen = await expectViewMenuPlaced(review);
       await expect(menuOpen.locator('[data-review-view-item="split"]')).toHaveAttribute('aria-disabled', 'true');
-      await expect(menuOpen.locator('[data-review-view-item="split"]')).toHaveAttribute('title', 'Split needs a wider column');
+      await expect(menuOpen.locator('[data-review-view-item="split"]')).toHaveAccessibleDescription('Split needs a wider column'); // board ticket 815
       await expect(menuOpen.locator('[data-review-view-item="unified"]')).toHaveAttribute('aria-checked', 'true');
       await h.page.keyboard.press('Escape');
       await expect(menuOpen).toHaveCount(0);
@@ -1607,7 +1607,7 @@ test.describe('the product over a session discovered from its transcript', () =>
       await card();
       await expect(folderRow(), 'the folder row names the worktree').toHaveText(worktree, { timeout: 20_000 });
       await expect(movedFrom()).toHaveText(moved);
-      await expect(movedFrom()).toHaveAttribute('title', repo.root);
+      await expect(movedFrom(), 'the launch folder whole, its tooltip and description').toHaveAccessibleDescription(repo.root);
       await expect(branchRow('worktree-w1'), 'the branch git reports at the worktree').toBeVisible({ timeout: 20_000 });
       let body = await review();
       await expect(reviewRow(body, 'worktree-note.txt'), 'Review lists the worktree’s change').toBeVisible({ timeout: 20_000 });
@@ -1739,7 +1739,7 @@ test.describe('UX wave U6b-1: a file opens beside the chat', () => {
       const appId = await indexedSession(page, sid);
       await (await sidebarRow(page, { appSessionId: appId })).click();
       const main = page.locator('[data-region="main"]');
-      const link = (name: string) => main.locator(`[data-chip="path"][title="${repo.path(name)}"]`);
+      const link = (name: string) => main.locator(`[data-chip="path"][data-path="${repo.path(name)}"]`);
       await expect(link('alpha.txt')).toBeVisible({ timeout: 20_000 });
       const sessionTab = `session:${await addressed(page, appId)}`;
       await expect(activeMainTab(page)).toHaveAttribute('data-tab-id', sessionTab);
@@ -1848,7 +1848,7 @@ test.describe('UX wave U6b-4b: the notice of a file that cannot be read', () => 
       const { page } = maws;
       const appId = await indexedSession(page, sid);
       await (await sidebarRow(page, { appSessionId: appId })).click();
-      const link = page.locator(`[data-region="main"] [data-chip="path"][title="${missing}"]`);
+      const link = page.locator(`[data-region="main"] [data-chip="path"][data-path="${missing}"]`);
       await expect(link).toBeVisible({ timeout: 20_000 });
       await link.click();
       const notice = sideColumn(page).locator(`[data-file-viewer][data-path="${missing}"] [data-refusal]`);

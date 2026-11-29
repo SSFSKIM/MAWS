@@ -53,16 +53,17 @@ function OptionText({ n, label, description }: { n: number; label: string; descr
   );
 }
 
-// Enter in the box is the step's Enter (C5's dispatcher refuses text entry, so it never reaches the card's binding).
+// Enter in the box is the step's Enter (C5's dispatcher refuses text entry, so it never reaches the card's binding);
+// Shift+Enter is a new line. A long answer wraps and the field grows with it, up to six lines, then scrolls.
 function OtherInput({ question, value, onChange, onEnter, disabled }: { question: string; value: string; onChange(value: string): void; onEnter(): void; disabled: boolean }) {
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
     onEnter();
   };
   return (
-    <input
-      type="text"
+    <textarea
+      rows={1}
       aria-label={`Other answer to ${question}`}
       placeholder="Type your own answer"
       value={value}
@@ -70,7 +71,7 @@ function OtherInput({ question, value, onChange, onEnter, disabled }: { question
       autoFocus={!disabled}
       onChange={(event) => onChange(event.target.value)}
       onKeyDown={onKeyDown}
-      className="w-full rounded-sm border border-border-strong bg-bg px-2 py-1 text-ui text-fg outline-accent focus-visible:outline-2"
+      className="max-h-[calc(6lh+0.5rem)] w-full resize-none rounded-sm border border-border-strong bg-bg px-2 py-1 text-ui text-fg outline-accent field-sizing-content focus-visible:outline-2"
     />
   );
 }
@@ -185,8 +186,11 @@ function Position({ step, count }: { step: number; count: number }) {
   );
 }
 
+// Why Next and Submit are greyed before an answer
+const CHOOSE_FIRST = 'Choose an option or skip this question';
+
 export interface QuestionHostProps {
-  dismiss?: { disabled: boolean; title: string | undefined; run(): void }; // the Dismiss button in the form's foot; no key
+  dismiss?: { disabled: boolean; reason: string | null; run(): void }; // the Dismiss button in the form's foot; no key
   doubleClick?: boolean; // a double-click on a single-choice option picks it and goes on
   header?: { from: string | null; note: string | null }; // U1b: the form in a transcript draws its two-line header (`FormHeader`)
 }
@@ -297,14 +301,15 @@ export function QuestionBody({ item, request, placement, busy, submit, bindKeys,
       <Step key={question.question} question={question} draft={draft} disabled={busy} onPick={onPick} onChoose={doubleClick ? onChoose : undefined} onToggle={onToggle} onOther={onOther} onEnter={forward} />
       <Controls>
         {dismiss && (
-          <CardButton disabled={busy || dismiss.disabled} title={dismiss.title} onClick={dismiss.run} className="mr-auto">
+          <CardButton disabled={busy} unavailable={dismiss.reason} onClick={dismiss.run} className="mr-auto">
             Dismiss
           </CardButton>
         )}
-        <CardButton disabled={busy || skipGate.disabled} title={skipGate.title} onClick={skipStep}>
+        <CardButton disabled={busy} unavailable={skipGate.reason} onClick={skipStep}>
           Skip
         </CardButton>
-        <CardButton tone="primary" disabled={busy || !answered || forwardGate.disabled} title={!answered ? 'Choose an option or skip this question' : forwardGate.title} onClick={forward}>
+        {/* board ticket 815: greyed, Next and Submit keep the keyboard, their reason their tip */}
+        <CardButton tone="primary" disabled={busy} unavailable={!answered ? CHOOSE_FIRST : forwardGate.reason} onClick={forward}>
           {last ? 'Submit' : 'Next'}
         </CardButton>
       </Controls>
