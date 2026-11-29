@@ -18,7 +18,13 @@
 // dir or common dir outside it: the object stores alone). A tree that runs out of inotify's watches or instances puts
 // its root in `polling`: its watches closed, `git status` read every POLL_MS (twice that after a timeout) until the
 // root is unwatched. An event with no filename (the tree's reconcile, a poll) also re-reads the cached facts of the
-// files beneath untracked directories, the one recovery for a content write whose event was lost.
+// files beneath untracked directories, which no porcelain line shows a content write to.
+// #908: the watch is the fast path; under it a root no pass has read for RECHECK_MS is read again, as an event with no
+// filename would have it read (FSEvents drops some events outright, and no stat cheaper than `git status` sees a write
+// anywhere in a worktree). One timer for the watcher while it holds a root, every RECHECK_TICK_MS: the roots due are read
+// one at a time (none in flight, none with a pass pending, none polling or backed off after a timeout), and the next tick
+// waits at least RECHECK_SHARE times as long as that sweep took, so these reads take at most about a thirtieth of the time however
+// many roots are held. A lost event costs RECHECK_MS and a tick or so; a root that events keep fresh is not re-read.
 // What git ignores is read when the root's tree first asks and rebuilt when its inputs change (the final review's
 // finding 3): a `.gitignore` anywhere in the tree, the common dir's `info/exclude` and the git dir's HEAD rebuild it at
 // once, then ask the tree for one pass, which watches every directory the new rules admit; a rebuild is one in flight
@@ -34,7 +40,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isExhaustion, recursiveWatch } from '@shared/fs/watch-tree';
 import type { GitChangeReason, GitChanged, GitStatus } from '@shared/ipc/schema/git';
 import { ReleaseFences } from '../release-fences';
-import { GitTimeoutError } from './runner';
+import { GIT_TIMEOUT_MS, GitTimeoutError } from './runner';
 
 export type WatchFn = (
   path: string,
@@ -69,6 +75,9 @@ export const INNER_CAP = 2_000; // files beneath untracked directories whose fac
 const MAX_WAIT_MS = 1000; // the longest a debounce window runs from its first event
 const BACKOFF_MS = 5000; // after a status timeout, until a status succeeds
 export const POLL_MS = 5_000; // a polling root's status period, doubled after a timeout until a status succeeds
+export const RECHECK_MS = 5_000; // a root no pass has read for this long is read again
+export const RECHECK_TICK_MS = 1_000; // how often the roots due are looked for
+const RECHECK_SHARE = 30; // after a sweep, the next waits at least this many times as long as it took
 // When several kinds of path changed in one window, the event names the weightiest; HEAD moving outranks them all.
 const WEIGHT: Record<Exclude<GitChangeReason, 'initial'>, number> = { worktree: 0, index: 1, refs: 2, head: 3 };
 
@@ -232,6 +241,7 @@ interface Root {
   rescan: boolean; // the pending pass re-reads every cached fact beneath untracked directories
   tree: { reconcileNow?(): void } | null; // the root's own watch, asked for a pass once its rules are rebuilt
   ignores: Ignores;
+  readAt: number; // when the last pass (or the watch's own status) began reading
 }
 
 type Prune = (dir: string) => Promise<boolean>;
@@ -253,6 +263,8 @@ export class GitWatcher {
   private readonly statFile: (path: string) => Promise<FileFacts | null>;
   private readonly linkedWorktrees: (commonDir: string) => Promise<string[]>;
   private readonly isRepository: (directory: string) => Promise<boolean>;
+  private recheck: NodeJS.Timeout | null = null; // while some root is held and no sweep runs
+  private sweeping = false;
 
   constructor(private readonly deps: GitWatcherDeps) {
     this.watchFn = deps.watch ?? recursiveWatch();
@@ -360,6 +372,7 @@ export class GitWatcher {
       rescan: false,
       tree: null,
       ignores: { snapshot: null, building: null, again: false, stale: false, pass: false },
+      readAt: Date.now(),
     };
     const inside = relative(root.root, status.gitDir);
     const gitDirRel = inside !== '' && !inside.startsWith('..') && !isAbsolute(inside) ? inside.split(sep).join('/') : null;
@@ -432,6 +445,7 @@ export class GitWatcher {
     }
     this.roots.set(root.root, root);
     this.deps.log?.(`[git] watching ${root.root}`);
+    this.armRecheck(RECHECK_TICK_MS);
     // FSEvents starts its stream asynchronously, and the status above was read before the watch opened: one pass after
     // the debounce closes both gaps (the store watcher's settle rescan, M2, for the same reason).
     this.schedule(root);
@@ -533,6 +547,10 @@ export class GitWatcher {
     if (root.pollTimer) clearTimeout(root.pollTimer);
     for (const handle of root.handles) handle.close();
     this.roots.delete(root.root);
+    if (this.roots.size === 0 && this.recheck !== null) {
+      clearTimeout(this.recheck);
+      this.recheck = null;
+    }
     for (const directories of this.owners.values()) {
       for (const [directory, entry] of directories) if (entry.root === root.root) directories.delete(directory);
     }
@@ -596,6 +614,33 @@ export class GitWatcher {
     );
   }
 
+  private armRecheck(wait: number): void {
+    if (this.recheck !== null || this.sweeping || this.roots.size === 0) return;
+    this.recheck = setTimeout(() => void this.sweep(), wait);
+    this.recheck.unref?.();
+  }
+
+  // One tick: each root due read in turn, as a rescan; the next tick timed from the sweep's end. A pass is waited for at
+  // most GIT_TIMEOUT_MS (its file stats have no timeout of their own), so one stalled root holds up none of the others.
+  private async sweep(): Promise<void> {
+    this.recheck = null;
+    this.sweeping = true;
+    const started = Date.now();
+    try {
+      for (const root of [...this.roots.values()]) {
+        const due = !root.closed && root.state === 'events' && !root.inFlight && root.timer === null && !root.backoff && Date.now() - root.readAt >= RECHECK_MS;
+        if (!due) continue;
+        root.rescan = true;
+        let bound: NodeJS.Timeout | undefined;
+        await Promise.race([this.refresh(root), new Promise<void>((resolve) => (bound = setTimeout(resolve, GIT_TIMEOUT_MS)))]);
+        clearTimeout(bound);
+      }
+    } finally {
+      this.sweeping = false;
+    }
+    this.armRecheck(Math.max(RECHECK_TICK_MS, RECHECK_SHARE * (Date.now() - started)));
+  }
+
   private refresh(root: Root): Promise<void> {
     const pass = this.read(root);
     root.active = pass;
@@ -607,6 +652,7 @@ export class GitWatcher {
 
   private async read(root: Root): Promise<void> {
     root.inFlight = true;
+    root.readAt = Date.now();
     const retrying = root.retry;
     root.retry = false;
     const reasons = root.pending;
@@ -625,6 +671,10 @@ export class GitWatcher {
       if (root.closed || (projection === root.last.projection && !overflow)) return;
       const previous = root.last.status;
       const headMoved = status.head !== previous.head || status.branch !== previous.branch;
+      // A pass no ref event started (a re-check) that finds the refs' facts moved says so, since the ref event's own pass
+      // will then find nothing new and the branch reads listen for `refs`.
+      const refsMoved = status.upstream !== previous.upstream || status.remoteUrl !== previous.remoteUrl || status.ahead !== previous.ahead || status.behind !== previous.behind;
+      if (refsMoved) reasons.add('refs');
       root.last = { status, projection };
       this.deps.emit({ repoRoot: root.root, status, reason: headMoved ? 'head' : weightiest(reasons) });
     } catch (error) {
