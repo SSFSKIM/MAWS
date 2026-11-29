@@ -19,7 +19,7 @@ How to see each of these is Concrete Steps. What closes the child is its accepta
 - [x] (2026-11-28) The re-check of that repair: eight findings, all taken (the composite at `1808077d4`). It is the document's last review: the milestones' task reviews and the branch review check it from here.
 - [x] (2026-11-29 00:55Z) M1 — The shapes, the wire and the service's remote side. Gates green (runs 46203428304, 46206812237 on the review fixes); task review clean after one fix round.
 - [x] (2026-11-29 05:20Z) M2 — The resolver, the standing check, the rows, the act and its query. Gates green (runs 46214379364; 46219536774 and 46223495430 on the review fixes); task review clean after two fix rounds.
-- [ ] M3 — The `sheet` feed, the attention feed's cut and silence, the capability.
+- [x] (2026-11-29 09:40Z) M3 — The `sheet` feed, the attention feed's cut and silence, the capability. Gates green (run 46230154651; 46234254994 and 46237307442 on the review fixes); task review clean after two fix rounds, one finding shipped with and logged in `docs/tech-debt-tracker.md` (the order of coalesced attention changes under backpressure).
 - [ ] The branch review (high rung) and the landing (M1 to M3, one pull request).
 - [ ] M4 — Live on a Mac, the acceptance as written, the record.
 
@@ -589,6 +589,14 @@ Four milestones. M1 changes nothing a remote caller can reach. M2 opens the rows
 **Nothing in use changes, shown by:** every existing case of `attention-feed.test.ts`, `feeds.test.ts` and `each-session.test.ts` passing unedited, on doubles that gained only the two things named under Touches; `e2e:remote` green (the app against this endpoint: its Needs you, its notifications and its answers over a machine link); `e2e:desk-web` green (the phone's page built over the changed org-protocol).
 
 **Gate.** Class 1a, `e2e:remote`, `e2e:lane-a`, `e2e:desk-web`.
+
+**As built** (what C6.2, C6.3 and M4's rig meet):
+
+- Where `sheetOffered` holds: the attention feed's snapshot is `{ items, silent }` and each change `{ appSessionId, items, silent }` (`silent`: of the items given, those the machine holds silent); the `sheet` feed's snapshot is `{ sessions: [{ session, summary }] }` and each change `{ session, summary | null }`. Elsewhere the attention bodies are today's. A stream ended `behind` means "open again"; the `sheet` feed answered `not-offered` means the endpoint withholds the sheet. `SHEET_ROWS` (`offers.ts`) is the five rows the table drops while `rl2.sheet` is withheld, a list apart from `SHEET_ENDPOINT_ONLY`, which C6.2 empties while the other stays. `RL2_PROTOCOL.minor` is 19.
+- A change is due only when what the device would get differs, as JSON, from what it holds (the silent ids included where both listed), so a freshly parsed unchanged copy and a hidden sheet's change send nothing. A change taken back before it left gives its `seq` back. An app session whose items are all sheet items is never placed.
+- Both feeds have one retry entry point on the subscriptions' re-check backoff (`Deferral`): it prepares a missing check, asks `sheet.session {}` while the bindings cannot be read (a load trigger), and otherwise works out what is due again; a stale ask, left from ranks read before, settles the feed but never replaces the current check. A spine that cannot answer `sheet.session` at all (the sub-harness's machine) gets a check built over the ranks, which reads readiness at every call and so recovers. The attention feed builds its check over the ranks it cuts with; `attention.list` answers a ranks move as today, `unavailable`.
+- `test/support/sheet-device.ts`: `SheetDevice(device, channel, machineRef)`; `offered` reads the endpoint's `h2` (`sheetOffered`), and `regardless = true` sends past it; `call`, `put`, `subscribe(sub = 'sheet', credit)`, `credit`, `feed(sub)` with its `snapshots`, `changes` and `ended`; `sent` counts what left. Queries are not gated (they are not sheet requests). The sub-harness takes an optional `sheetBindings`.
+- The sealed-channel A6 cases by a share stay green with the take predicate broken, since a share change reaches the queued output through the subscriptions' access re-check first: the take predicate's proof is the stand-in cases that move a binding with no event.
 
 **As built: the spine under a subscription** (facts C6.3's author reads here; the coordinator's ruling of 2026-11-29 puts a device with no open channel in C6.3, with the count and the push, Y3):
 
