@@ -223,7 +223,7 @@ export function startSheetTeller(deps: SheetOwedDeps): SheetTeller {
       tellRetry?.();
       tellRetry = null;
       const reply = result.value as CommandOutput<'engine.sheetOwed'>;
-      lastTold = { held: new Set(reply.held), unknown: new Set(reply.unknown) };
+      lastTold = { held: new Set(reply.held), unknown: new Set(reply.unknown ?? []) };
       return lastTold;
     }
     log(`the table was not taken: ${result.error.message}`);

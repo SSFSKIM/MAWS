@@ -130,12 +130,13 @@ const prestartCommands = {
 // nothing. `main`: the keys of the answers pending for the main conversation, which a ring is for; `rest`: the other
 // answers a start would hand it. `held`: each named session whose keys, both lists together, are not empty and are all
 // in its Stop's hold; `unknown`: each named session with keys whose hold could not be read (it may or may not hold them, so
-// the teller spends nothing and tries again; never in `held`). It asks nothing about a ring and starts nothing. Internal: the spine's, never a window's.
+// the teller spends nothing and tries again; never in `held`; absent from a host of before minor 68, which answered
+// such a session held). It asks nothing about a ring and starts nothing. Internal: the spine's, never a window's.
 const SheetKeySchema = z.string().min(1).max(128);
 export const SheetOwedSessionSchema = z.strictObject({ appSessionId: AppSessionIdSchema, main: z.array(SheetKeySchema).max(SHEET_OWED_MAX), rest: z.array(SheetKeySchema).max(SHEET_OWED_MAX) });
 export type SheetOwedSession = z.infer<typeof SheetOwedSessionSchema>;
 const sheetCommands = {
-  'engine.sheetOwed': { input: z.strictObject({ sessions: z.array(SheetOwedSessionSchema).max(SHEET_OWED_MAX) }), output: z.strictObject({ held: z.array(AppSessionIdSchema), unknown: z.array(AppSessionIdSchema) }), owner: 'engine-host' },
+  'engine.sheetOwed': { input: z.strictObject({ sessions: z.array(SheetOwedSessionSchema).max(SHEET_OWED_MAX) }), output: z.strictObject({ held: z.array(AppSessionIdSchema), unknown: z.array(AppSessionIdSchema).optional() }), owner: 'engine-host' },
 } as const;
 
 export const commands = {
