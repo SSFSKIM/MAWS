@@ -303,16 +303,21 @@ describe('a hand-over judged as it is made (A5)', () => {
     expect(w.asked).not.toContain('machine machine.op');
   });
 
-  it('refuses a put sealed with a context, or naming another session than its args', async () => {
+  it('refuses a put sealed with a context, naming another session than its args, or carrying a request digest', async () => {
     const w = await sheetWorld();
     const { A, a1 } = w.org;
     const S = session(0x305);
     seed(w, S);
     w.records.set({ lane: 'A', session: S, owners: [A] });
     const a = await w.open(a1, A);
+    // an action's `session` comes with its `context` or the wire refuses it (isAction): both are the rule's `malformed`
+    const other = session(0x306);
     expect((await a.act(a.putAction(S, [answer('desk-00000040')], { session: S, context: { lane: 'A', session: S, launch: 'L1' } }))).ack).toEqual({ state: 'refused', reason: 'malformed' });
-    expect((await a.act(a.putAction(S, [answer('desk-00000041')], { session: session(0x306) }))).ack).toEqual({ state: 'refused', reason: 'malformed' });
-    expect((await a.act(a.putAction(S, [answer('desk-00000042')], { session: S }))).ack).toEqual({ state: 'accepted' });
+    expect((await a.act(a.putAction(S, [answer('desk-00000041')], { session: other, context: { lane: 'A', session: other, launch: 'L1' } }))).ack).toEqual({ state: 'refused', reason: 'malformed' });
+    const requestDigest = { session: S, request: 'r1', tool: 'AskUserQuestion', input_sha256: '0'.repeat(64) };
+    expect((await a.act(a.putAction(S, [answer('desk-00000042')], { requestDigest }))).ack).toEqual({ state: 'refused', reason: 'malformed' });
+    expect(w.asked).not.toContain('machine machine.op');
+    expect((await a.act(a.putAction(S, [answer('desk-00000043')]))).ack).toEqual({ state: 'accepted' });
   });
 });
 

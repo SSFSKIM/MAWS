@@ -83,7 +83,7 @@ export class SheetDevice {
   }
 
   /** A put's action, sealed new (its session in `args` alone, no context, as the `sheet` rule takes it). */
-  putAction(session: string, lines: readonly SheetLine[], fields: Partial<Pick<Action, 'opId' | 'opCreated' | 'session' | 'context'>> = {}): Action {
+  putAction(session: string, lines: readonly SheetLine[], fields: Partial<Pick<Action, 'opId' | 'opCreated' | 'session' | 'context' | 'requestDigest'>> = {}): Action {
     return this.device.action({ machine: this.machine, action: 'sheet.put', args: { session, lines }, ...fields });
   }
 

@@ -104,7 +104,7 @@ describe('the sheet’s names, the endpoint’s alone until C6.2 (N21)', () => {
       // a link whose peer listed `rl2.sheet`, and one whose peer did not: dispatchOverLink reads no listing either way
       const link = { name: 'other', capabilities: listed, call: async (name: string) => (calls.push(name), { ok: true as const, output: null }) };
       for (const name of SHEET_ENDPOINT_ONLY) {
-        expect(laneB.handles(name), name).toBe(false);
+        expect(laneB.handles(name as CommandName), name).toBe(false);
         const answer = await dispatchOverLink(link, name as CommandName, { session: '5eed0000-0000-4000-8000-000000000004' });
         expect(answer.ok, `${name} (${listed.join(',') || 'none listed'})`).toBe(false);
       }
