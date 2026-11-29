@@ -409,7 +409,7 @@ test('a session opens in place of Settings or Diagnostics; a pin keeps its tab; 
     await page.getByRole('menuitem', { name: 'Pin tab' }).click();
     const pin = tabNamed(FIX).getByRole('img', { name: 'Pinned' });
     await expect(pin).toBeVisible();
-    await expect(pin).toHaveAttribute('title', 'Pinned: stays open when you open another session');
+    await expect(tabNamed(FIX), 'the pin’s meaning is the tab’s tip and description (ticket 815)').toHaveAccessibleDescription('Pinned: stays open when you open another session');
     await (await sidebarRow(page, CHARTER_ROW)).click();
     await expect.poll(labels, { message: 'the pinned tab stayed, the session opened after it' }).toEqual(expect.arrayContaining([FIX, CHARTER_ROW]));
     await expect.poll(() => selectedTab(page, strip)).toBe(CHARTER_ROW);
@@ -423,11 +423,12 @@ test('a session opens in place of Settings or Diagnostics; a pin keeps its tab; 
 // none in front (an artifact, Diagnostics) Float is disabled and says why, the menu action floats nothing, and a float that
 // meets such a tab docks: main and its tab strip never vanish behind a panel with no card. UX wave U7b (O-40): Settings is
 // a dialog, no tab, so Diagnostics stands for the tab of no session, and Settings over the floating card leaves it floating.
-test('Float with no session in front: disabled with its reason, the action floats nothing, Settings over the card leaves it, and Diagnostics docks it', async () => {
+test('Float with no session in front: greyed with its reason, the action floats nothing, Settings over the card leaves it, and Diagnostics docks it', async () => {
   const maws = await launchMaws({ env: SHELL_ENV });
   try {
     const { app, page } = maws;
     const NO_SESSION = 'Select a session’s tab to float it';
+    const floatButton = page.locator('[data-region="panel"]').getByRole('button', { name: 'Float conversation over surface', exact: true });
     const main = page.locator('[data-region="main"]');
     const panel = page.locator('[data-region="panel"]');
     const strip = page.getByRole('tablist', { name: 'Open tabs' });
@@ -463,7 +464,8 @@ test('Float with no session in front: disabled with its reason, the action float
     await menu(app, 'diagnostics.open');
     await expect.poll(() => tabLabels(page, 'Open tabs')).toEqual([NORTH, 'Diagnostics']);
 
-    await expect(panel.getByRole('button', { name: NO_SESSION })).toBeDisabled();
+    await expect(floatButton).toHaveAttribute('aria-disabled', 'true'); // greyed, keeping Tab (ticket 815)
+    await expect(floatButton).toHaveAccessibleDescription(new RegExp(`^${NO_SESSION}`));
     await menu(app, 'panel.float');
     await expect(page.getByText(NO_SESSION, { exact: true })).toBeVisible(); // the toast says why
     await mainShown('the action floats nothing with Diagnostics in front');
@@ -484,7 +486,8 @@ test('Float with no session in front: disabled with its reason, the action float
     await menu(app, 'diagnostics.open'); // Diagnostics comes in front of the floating card
     await expect(card).toHaveCount(0);
     await mainShown('a float that meets Diagnostics docks');
-    await expect(panel.getByRole('button', { name: NO_SESSION })).toBeDisabled();
+    await expect(floatButton).toHaveAttribute('aria-disabled', 'true'); // greyed, keeping Tab (ticket 815)
+    await expect(floatButton).toHaveAccessibleDescription(new RegExp(`^${NO_SESSION}`));
     expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
   } finally {
     await maws.cleanup();
@@ -837,7 +840,7 @@ test('a page beside the sidebar', async () => {
     const ring = (await usageRing(page).boundingBox())!;
     expect(ring.x + ring.width, 'the ring at the title bar’s end').toBeGreaterThan(width - 48);
     await expect(mainTabs(page), 'no strip').toHaveCSS('visibility', 'hidden');
-    await expect(pageTitle(page).getByRole('button', { name: 'Back', exact: true })).toHaveAttribute('title', 'Back · Esc');
+    await expect(pageTitle(page).getByRole('button', { name: 'Back', exact: true })).toHaveAccessibleDescription('Esc'); // its tip reads `Back · Esc` (ticket 815)
     await expect(page.getByRole('navigation', { name: 'App destinations' }).getByRole('button', { name: 'Customize', exact: true })).toHaveAttribute('aria-current', 'page');
     // what the page hides stays mounted, invisible and inert
     await expect(behind).toHaveJSProperty('inert', true);

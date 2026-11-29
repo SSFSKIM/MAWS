@@ -888,7 +888,7 @@ test.describe('sessions', () => {
     await expect(editor(page)).toHaveText('hello');
     const control = page.locator('[data-region="main"] [data-submit-state]');
     await expect(control).toBeDisabled();
-    await expect(control).toHaveAttribute('title', 'Choose a project first');
+    await expect(control).toHaveAccessibleDescription('Choose a project first');
     await page.screenshot({ path: test.info().outputPath('new-chat-choose-a-project.png') });
 
     // the chip's menu: search, the projects most recently active first, New project, No project (C70)
@@ -1318,7 +1318,7 @@ test.describe('sessions', () => {
 
       await (await sidebarRow(page, { appSessionId: s! })).click();
       const main = page.locator('[data-region="main"]');
-      const chip = (name: string) => main.locator(`[data-chip="path"][title="${file(name)}"]`);
+      const chip = (name: string) => main.locator(`[data-chip="path"][data-path="${file(name)}"]`);
       await expect(chip('notes.txt')).toBeVisible({ timeout: 20_000 });
       await expect(chip('unnamed.txt'), 'a path in prose is no chip').toHaveCount(0);
       const sessionTabId = await activeMainTab(page).getAttribute('data-tab-id');
@@ -1340,12 +1340,13 @@ test.describe('sessions', () => {
       const content = notes.locator('.cm-content');
       await expect(content).toHaveText(NOTES, { timeout: 20_000 });
       await asItWas();
-      await expect(sideTab(side, 'notes.txt'), 'the file’s tab has its full path as its tooltip').toHaveAttribute('title', file('notes.txt'));
+      await expect(sideTab(side, 'notes.txt'), 'the file’s tab has its full path as its tooltip and description').toHaveAccessibleDescription(file('notes.txt'));
       await expect(notes.locator('[data-read-only]'), 'no label on a file that can be saved').toHaveCount(0);
       const lead = notes.locator('[data-path-lead]');
       await expect(lead).toHaveAttribute('data-outside', 'writable');
-      await expect(lead).toHaveAttribute('title', `Save writes to ${file('notes.txt')}`);
-      await expect(lead).toHaveAttribute('aria-description', `Save writes to ${file('notes.txt')}`);
+      await expect(lead).toHaveAccessibleDescription(`Save writes to ${file('notes.txt')}`);
+      await expect(lead, 'the path takes Tab for its tip, with no system tooltip (board ticket 815)').toHaveAttribute('tabindex', '0');
+      await expect(lead).not.toHaveAttribute('title');
       await expect(notes).toHaveAttribute('data-editable', 'true');
       await expect(content).not.toHaveAttribute('title');
       await expect(notes).toHaveAttribute('data-dirty', 'false');
@@ -1431,7 +1432,7 @@ test.describe('sessions', () => {
 
       // L4 (R2): a relative link opens the file of that name in the session's working folder
       const guidePath = join(repo.root, 'docs', 'guide.md');
-      const guide = main.locator('[data-chip="path"][title="docs/guide.md"]');
+      const guide = main.locator('[data-chip="path"][data-path="docs/guide.md"]');
       await expect(guide, 'the relative link drawn as a path link').toBeVisible();
       await guide.click();
       await expect(side.locator(`[data-file-viewer][data-path="${guidePath}"]`), 'opened at the working folder’s path').toBeVisible({ timeout: 20_000 });
@@ -1440,7 +1441,7 @@ test.describe('sessions', () => {
       // L5, L7: a relative link to an outside file the transcript never writes whole opens its tab at the path it names,
       // whose notice says why in the window, in three sentences, with the path and Copy path (the service's words no longer
       // under it since the word cut, N11); no line begins with "Refused"; nothing of the file is read
-      const toSecretChip = main.locator(`[data-chip="path"][title="${toSecret}"]`);
+      const toSecretChip = main.locator(`[data-chip="path"][data-path="${toSecret}"]`);
       await expect(toSecretChip).toBeVisible();
       await toSecretChip.click();
       const secret = side.locator(`[data-file-viewer][data-path="${file('secret.md')}"]`);
@@ -1526,7 +1527,7 @@ test.describe('sessions', () => {
       type Links = { version: number; sessions: Record<string, { real: string; from: { file: string } | { agent: string; engineSessionId?: string }; why?: string }[]> };
       const linksHeld = () => (existsSync(linksFile) ? (JSON.parse(readFileSync(linksFile, 'utf8')) as Links) : null);
       const viewerOf = (path: string, scope: Locator = sideColumn(page)) => scope.locator(`[data-file-viewer][data-path="${path}"]`);
-      const linkIn = (viewer: Locator, title: string) => viewer.locator(`[data-markdown-view] [data-chip="path"][title="${title}"]`);
+      const linkIn = (viewer: Locator, title: string) => viewer.locator(`[data-markdown-view] [data-chip="path"][data-path="${title}"]`);
 
       await test.step('K1: the guide opened from Files’ tree; its link opens the outside file beside the chat, editable, and Save writes it', async () => {
         await openSurface(page, 'Files');
@@ -1544,7 +1545,7 @@ test.describe('sessions', () => {
         await expect(content, 'the outside file, read').toHaveText(NOTES, { timeout: 20_000 });
         await expect(notes).toHaveAttribute('data-editable', 'true');
         await expect(notes.locator('[data-read-only]'), 'no "Read-only" label').toHaveCount(0);
-        await expect(notes.locator('[data-path-lead]')).toHaveAttribute('title', `Save writes to ${file('notes.txt')}`);
+        await expect(notes.locator('[data-path-lead]')).toHaveAccessibleDescription(`Save writes to ${file('notes.txt')}`);
         await content.click();
         await page.keyboard.press('Meta+a');
         await page.keyboard.type('Notes edited through the guide’s link.');
@@ -1590,8 +1591,8 @@ test.describe('sessions', () => {
         await m2.app.evaluate((_electron, p) => void (process.env.MAWS_E2E_PICK_PATHS = p), file('index.md'));
         await appMenu(m2, 'file.open');
         const index = side2().locator(`[data-file-viewer][data-path="${file('index.md')}"]`);
-        await expect(index.locator('[data-markdown-view] [data-chip="path"][title="next.md"]'), 'the chosen index drawn as Markdown').toBeVisible({ timeout: 20_000 });
-        await index.locator('[data-markdown-view] [data-chip="path"][title="next.md"]').click();
+        await expect(index.locator('[data-markdown-view] [data-chip="path"][data-path="next.md"]'), 'the chosen index drawn as Markdown').toBeVisible({ timeout: 20_000 });
+        await index.locator('[data-markdown-view] [data-chip="path"][data-path="next.md"]').click();
         const next = side2().locator(`[data-file-viewer][data-path="${file('next.md')}"]`);
         await expect(next.locator('[data-markdown-view]'), 'the file beside the index, read').toContainText(NEXT, { timeout: 20_000 });
         await expect(next.locator('[data-read-only]'), 'with no "Read-only" label').toHaveCount(0);
@@ -1661,7 +1662,7 @@ test.describe('sessions', () => {
       await expect(agentRow, 'the agent’s row in the session’s transcript').toBeVisible({ timeout: 15_000 });
       await agentRow.locator('button.transcript-subagent-line').click();
       const drillIn = surface(page, 'subagents').locator('[data-view="agent"]');
-      const link = drillIn.locator(`[data-chip="path"][title="${byAgent}"]`);
+      const link = drillIn.locator(`[data-chip="path"][data-path="${byAgent}"]`);
       await expect(link, 'the drill-in draws the child’s answer with its link').toBeVisible({ timeout: 20_000 });
 
       // the click: the file opens beside the chat, editable, and saves
@@ -1917,9 +1918,9 @@ test.describe('sessions', () => {
         await appMenu(maws, 'file.open');
         await expect(content).toHaveText(TODO.trimEnd(), { timeout: 20_000 });
         expect(await tabIdsOf(page), 'beside the chat: the main strip as it was').toEqual(strip);
-        await expect(sideTab(sideColumn(page), 'todo.txt')).toHaveAttribute('title', chosen);
+        await expect(sideTab(sideColumn(page), 'todo.txt')).toHaveAccessibleDescription(chosen);
         await expect(sideColumn(page).locator('[data-side-strip] [data-tab-id][data-preview="true"]'), 'a kept tab, not the preview').toHaveCount(0);
-        await expect(todo.locator('[data-path-lead]')).toHaveAttribute('title', `Save writes to ${chosen}`);
+        await expect(todo.locator('[data-path-lead]')).toHaveAccessibleDescription(`Save writes to ${chosen}`);
         await expect(todo).toHaveAttribute('data-editable', 'true');
         await expect(todo.locator('[data-read-only]')).toHaveCount(0);
         await content.click();
@@ -1981,7 +1982,7 @@ test.describe('sessions', () => {
         await sideTab(side2(), 'todo.txt').click();
         await expect(content2).toHaveText('Ship the editor first, then Open File.', { timeout: 20_000 });
         await expect(todo2).toHaveAttribute('data-editable', 'true');
-        await expect(todo2.locator('[data-path-lead]')).toHaveAttribute('title', `Save writes to ${chosen}`);
+        await expect(todo2.locator('[data-path-lead]')).toHaveAccessibleDescription(`Save writes to ${chosen}`);
         await content2.click();
         await p2.keyboard.press('Meta+End');
         await p2.keyboard.type(' Kept across a relaunch.');
@@ -2032,8 +2033,8 @@ test.describe('sessions', () => {
         await expect(content2).toHaveText('Ship the editor first, then Open File. Kept across a relaunch.');
         await sideColumnAt(p2, 320);
         const lead = todo2.locator('[data-path-lead]');
-        await expect(lead).toHaveAttribute('aria-description', `Save writes to ${chosen}`);
-        await expect(lead).toHaveAttribute('title', `Save writes to ${chosen}`);
+        await expect(lead, 'the path takes Tab for its tip (board ticket 815)').toHaveAttribute('tabindex', '0');
+        await expect(lead).toHaveAccessibleDescription(`Save writes to ${chosen}`);
         const drawn = await lead.evaluate((el) => {
           const [folder, , name] = Array.from(el.children) as HTMLElement[];
           const rect = (node: Element) => node.getBoundingClientRect();

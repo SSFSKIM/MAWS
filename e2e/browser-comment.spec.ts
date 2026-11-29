@@ -354,7 +354,7 @@ test('1. the Comment toggle arms the page: the hover outline names the button, a
     await expect(card).toHaveAttribute('data-anchor-kind', 'browser-element');
     await expect(card).toHaveAttribute('data-anchor-locator', '#increment');
     await expect(card).toHaveAttribute('data-placement', 'strip');
-    await expect(card.getByRole('heading', { name: INCREMENT_LABEL }), 'the locator in the heading’s title').toHaveAttribute('title', `${INCREMENT_LABEL}\n#increment`);
+    await expect(card.getByRole('heading', { name: INCREMENT_LABEL }), 'the locator, the heading’s tip and description (board ticket 815)').toHaveAccessibleDescription('#increment');
     await expect(card.getByRole('textbox', { name: 'Comment' })).toBeFocused();
     const chip = card.locator('[data-comment-screenshot]');
     const [w, h] = await thumbnailSize(card);
@@ -994,8 +994,8 @@ test('2d. a pass on a page (A4): Escape keeps the text in the card; a second pic
         await expect(bubble).toHaveCount(1);
         const chips = bubble.locator('[data-chip="anchor"][data-anchor-kind="browser-element"]');
         await expect(chips).toHaveText([INCREMENT_LABEL, second.label]);
-        await expect(chips.nth(0)).toHaveAttribute('title', '#increment');
-        await expect(chips.nth(1)).toHaveAttribute('title', second.locator);
+        await expect(chips.nth(0)).toHaveAccessibleDescription('#increment'); // board ticket 815: the locator is the chip's tip
+        await expect(chips.nth(1)).toHaveAccessibleDescription(second.locator);
         await expect(bubble.locator('img.transcript-attachment-image'), 'each comment’s picture').toHaveCount(2);
         const drawn = await bubble.innerText();
         const order = [INCREMENT_LABEL, PASS_FIRST, second.label, PASS_SECOND].map((part) => drawn.indexOf(part));
@@ -1444,7 +1444,7 @@ test('9. disk-form parity: a browser comment read from the engine’s JSONL draw
     await expect(bubble).toBeVisible({ timeout: 20_000 });
     const chip = bubble.locator('[data-chip="anchor"][data-anchor-kind="browser-element"]');
     await expect(chip).toHaveText(INCREMENT_LABEL);
-    await expect(chip).toHaveAttribute('title', '#increment');
+    await expect(chip).toHaveAccessibleDescription('#increment'); // board ticket 815: the locator is the chip's tip
     await expect(bubble.locator('img.transcript-attachment-image')).toBeVisible();
     await expect(main.getByText('Comment on "button', { exact: false }), 'the lead line is not drawn').toHaveCount(0);
 
@@ -1487,9 +1487,11 @@ test('10. the control gate: under the agent the toggle is disabled and an arm is
     within('disarm heard after', heardAt - at, 200, 'the window heard the disarm within 200 ms');
     await expect(commentNodes(t.page)).toHaveCount(0);
 
-    // the toggle: disabled, its label the reason; main refuses an arm
-    const agentToggle = t.panel.getByRole('button', { name: 'Comment is unavailable while the agent is browsing' });
-    await expect(agentToggle).toBeDisabled();
+    // the toggle: greyed, its reason its description (ticket 815); main refuses an arm
+    const agentToggle = t.panel.locator('[data-browser-comment]');
+    await expect(agentToggle).toHaveAccessibleName('Comment');
+    await expect(agentToggle).toHaveAttribute('aria-disabled', 'true');
+    await expect(agentToggle).toHaveAccessibleDescription('Unavailable while the agent is browsing');
     expect(value(await invoke(s.page, 'browser.comment.set', { tabId: t.tabId, on: true }))).toEqual({ on: false, reason: 'agent' });
 
     // a report for the arm the agent ended: dropped and counted, nothing opens

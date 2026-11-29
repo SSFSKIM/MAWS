@@ -1,7 +1,7 @@
 // E4d (Task 3.1): the chrome's Comment toggle (E4d execution document, Design §2), registered into E4a's extras slot so
 // it sits in the navigation row before the overflow menu in both surfaces. Pressed while main has the tab armed (the
-// comment-mode store); a click asks main to arm or disarm; disabled, with the reason as its label (IconButton's label is
-// its tooltip too), while the agent holds the page or there is no page to pick on.
+// comment-mode store); a click asks main to arm or disarm; greyed (`aria-disabled`, still in the Tab order, its press
+// swallowed), its reason the tooltip and the description, while the agent holds the page or there is no page to pick on.
 //
 // While armed, a plain Escape whose target is inside this chrome leaves the mode. The listener runs in the capture phase
 // on `window`, ahead of the chrome's own handlers: the address field and the find bar take their Escape with
@@ -15,7 +15,7 @@ import { COMMENT_COPY } from './copy';
 import { CommentIcon } from './icons';
 import { setCommentMode, useCommentMode } from './store';
 
-// Why the tab cannot be commented on now, as the toggle's label says it, or null.
+// Why the tab cannot be commented on now, as the greyed toggle's tooltip and description say it, or null.
 export function commentUnavailable(tab: BrowserTab): string | null {
   if (tab.control === 'agent') return COMMENT_COPY.toggleAgent;
   if (tab.suspended || tab.url === '' || tab.loadError !== null || tab.crashed !== null || tab.failed !== null) return COMMENT_COPY.toggleNoPage;
@@ -45,9 +45,9 @@ export function CommentToggle({ tab }: ChromeExtraProps) {
   return (
     <IconButton
       ref={button}
-      label={unavailable ?? COMMENT_COPY.toggle}
+      label={COMMENT_COPY.toggle}
+      unavailable={unavailable}
       pressed={armed}
-      disabled={unavailable !== null}
       data-browser-comment=""
       onClick={() => void setCommentMode(tabId, !armed)}
     >

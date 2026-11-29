@@ -8,7 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { accessibleText } from '../test-support/accessible-text';
 import { fakeTimeouts, realTimeouts } from '../test-support/fake-timeouts';
 import { POINTING_DELAY_MS } from './pointing';
-import { Tip, tipBoundaryOf, UnavailableButton } from './tip';
+import { Popover, RadioGroup } from 'radix-ui';
+import { focusedTipShowing, Tip, tipBoundaryOf, TipsAbove, UnavailableButton } from './tip';
 
 const FACT = 'MAWS falls back to a dock bounce and a toast';
 
@@ -390,3 +391,150 @@ describe('a tip boundary', () => {
     alone.remove();
   });
 });
+
+// The xhigh panel (scalpel-2#1): Radix's Tooltip puts its own `data-state` on its trigger, which an owner that is
+// itself a Radix control (a radio item, a popover's or a menu's trigger) would draw over its own state with.
+describe('a tip over a Radix control', () => {
+  it('keeps a radio item’s checked state and a popover trigger’s open state, through pointing and focus', async () => {
+    render(
+      <>
+        <RadioGroup.Root aria-label="Tool" defaultValue="pen">
+          <Tip content="Pen">
+            <RadioGroup.Item value="pen" aria-label="Pen" />
+          </Tip>
+          <Tip content="Box">
+            <RadioGroup.Item value="box" aria-label="Box" />
+          </Tip>
+        </RadioGroup.Root>
+        <Popover.Root defaultOpen>
+          <Tip content="Where it runs">
+            <Popover.Trigger>Location</Popover.Trigger>
+          </Tip>
+          <Popover.Portal>
+            <Popover.Content>Folders</Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
+      </>,
+    );
+    const states = () => [screen.getByRole('radio', { name: 'Pen' }), screen.getByRole('radio', { name: 'Box' }), screen.getByRole('button', { name: 'Location' })].map((element) => element.getAttribute('data-state'));
+    expect(states()).toEqual(['checked', 'unchecked', 'open']);
+    await user().hover(screen.getByRole('radio', { name: 'Pen' }));
+    wait(POINTING_DELAY_MS);
+    expect(tooltip()).toBe('Pen');
+    expect(states()).toEqual(['checked', 'unchecked', 'open']);
+    act(() => screen.getByRole('button', { name: 'Location' }).focus());
+    expect(tooltip()).toBe('Where it runs');
+    expect(states()).toEqual(['checked', 'unchecked', 'open']);
+  });
+
+  it('still marks a plain owner with the tip’s state, as before', () => {
+    render(
+      <Tip content={FACT}>
+        <button type="button">Blocked</button>
+      </Tip>,
+    );
+    expect(screen.getByRole('button', { name: 'Blocked' }).getAttribute('data-state')).toBe('closed');
+  });
+});
+
+// The medium review of fix wave 1: a tip over what lies below it must not cover it (the browser chrome over its live
+// page, a native view the renderer cannot draw over: covering the page for a passive tip would take its focus).
+describe('tips held above', () => {
+  it('open above their owner inside TipsAbove, whatever side the owner names, and on the named side outside it', async () => {
+    render(
+      <>
+        <TipsAbove>
+          <Tip content="Inside" side="bottom">
+            <button type="button">In</button>
+          </Tip>
+        </TipsAbove>
+        <Tip content="Outside" side="bottom">
+          <button type="button">Out</button>
+        </Tip>
+      </>,
+    );
+    const sideOf = () => screen.getByRole('tooltip').closest('[data-side]')?.getAttribute('data-side');
+    act(() => screen.getByRole('button', { name: 'In' }).focus());
+    expect([tooltip(), sideOf()]).toEqual(['Inside', 'top']);
+    act(() => screen.getByRole('button', { name: 'Out' }).focus());
+    expect([tooltip(), sideOf()]).toEqual(['Outside', 'bottom']);
+  });
+});
+
+// The coordinator's call on board ticket 815's last round: a tip opens on keyboard focus, not on focus the person did
+// not move with the keyboard (a menu handing focus back to its trigger after a pointer pick, a dialog's autofocus after
+// a click): the focused element must match :focus-visible, Chromium's own judgment. happy-dom matches it on any focus,
+// so the pointer's case stubs the selector.
+const focusVisibleIs = (visible: boolean) => {
+  const matches = Element.prototype.matches;
+  vi.spyOn(Element.prototype, 'matches').mockImplementation(function (this: Element, selector: string) {
+    return selector === ':focus-visible' ? visible : matches.call(this, selector);
+  });
+};
+describe('a tip on focus the keyboard did not move', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('opens nothing on focus that is not :focus-visible (a pointer pick handing the trigger focus back), and Escape there is not the tip’s; pointing keeps its delay', async () => {
+    render(
+      <Tip content="More actions">
+        <button type="button">More</button>
+      </Tip>,
+    );
+    const more = screen.getByRole('button', { name: 'More' });
+    focusVisibleIs(false);
+    act(() => more.focus());
+    expect(tooltip()).toBeNull();
+    keyAt(more, 'Escape');
+    expect(focusedTipShowing()).toBe(false);
+    await user().hover(more);
+    wait(POINTING_DELAY_MS);
+    expect(tooltip()).toBe('More actions');
+  });
+
+  it('opens at once on keyboard focus, and Escape there is the tip’s', async () => {
+    const u = user();
+    render(
+      <>
+        <button type="button">Elsewhere</button>
+        <Tip content="More actions">
+          <button type="button">More</button>
+        </Tip>
+      </>,
+    );
+    await u.tab();
+    await u.tab();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More' }));
+    expect(tooltip()).toBe('More actions');
+    expect(focusedTipShowing()).toBe(true);
+    await u.keyboard('{Escape}');
+    expect(tooltip()).toBeNull();
+  });
+
+  it('opens on a focus restored in code where it is :focus-visible (an Escape that hands the opener its focus back), with no key before it', async () => {
+    render(
+      <Tip content="Mark up">
+        <button type="button">Pen</button>
+      </Tip>,
+    );
+    focusVisibleIs(true);
+    act(() => screen.getByRole('button', { name: 'Pen' }).focus());
+    expect(tooltip()).toBe('Mark up');
+    expect(focusedTipShowing()).toBe(true);
+  });
+
+  it('opens on focus where reading :focus-visible throws', () => {
+    render(
+      <Tip content="More actions">
+        <button type="button">More</button>
+      </Tip>,
+    );
+    const matches = Element.prototype.matches;
+    vi.spyOn(Element.prototype, 'matches').mockImplementation(function (this: Element, selector: string) {
+      if (selector === ':focus-visible') throw new SyntaxError('unsupported');
+      return matches.call(this, selector);
+    });
+    act(() => screen.getByRole('button', { name: 'More' }).focus());
+    expect(tooltip()).toBe('More actions');
+  });
+});
+const keyAt = (target: Element, key: string) => fireEvent.keyDown(target, { key });

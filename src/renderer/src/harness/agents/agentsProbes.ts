@@ -59,9 +59,13 @@ function selectedTab(): { id: string; toolId: string } | null {
 }
 const bodyOf = (toolId: string) => region()?.querySelector<HTMLElement>(`[data-surface="${CSS.escape(toolId)}"] [role="tabpanel"]`) ?? null;
 
+// A greyed button: disabled, or `aria-disabled`, which keeps Tab for its reason's tip and swallows its press (board ticket 815)
+const unavailable = (button: HTMLButtonElement) => button.disabled || button.getAttribute('aria-disabled') === 'true';
+const enabled = (button: HTMLButtonElement | null) => button !== null && !unavailable(button);
+
 function click(el: Element | null | undefined, what: string): void {
   if (!(el instanceof HTMLElement)) throw new Error(`agents: no ${what}`);
-  if (el instanceof HTMLButtonElement && el.disabled) throw new Error(`agents: ${what} is disabled`);
+  if (el instanceof HTMLButtonElement && unavailable(el)) throw new Error(`agents: ${what} is disabled`);
   el.click();
 }
 // by its text, or by its accessible name where the word cut made its word a glyph (Open creating turn, T222)
@@ -103,8 +107,8 @@ function subagents(): SubagentsView | null {
       requestCards: agent.querySelectorAll('[data-request-card]').length,
       relay: {
         label: text(agent.querySelector('[data-key-sink="composer"] label')),
-        disabled: box?.disabled ? box.placeholder : null,
-        tooltip: box?.title || null,
+        disabled: box?.disabled || box?.readOnly ? box.placeholder : null, // greyed: disabled, or read-only keeping Tab for its tip (board ticket 815)
+        tooltip: box ? describedBy(box) : null, // its tip, its description at all times (board ticket 815)
         pending: agent.querySelector('[data-part="relay-line"]') ? text(agent.querySelector('[data-part="relay-line"]')) : null,
       },
     };
@@ -168,7 +172,7 @@ function background(): BackgroundView | null {
     shells: [...body.querySelectorAll<HTMLElement>('[data-shell]')].map((row) => ({
       taskId: row.dataset.shell!,
       line: text(row.querySelector('[data-part="line"]')),
-      output: buttonNamed(row, BACKGROUND_COPY.output)?.disabled === false ? 'enabled' : 'disabled',
+      output: enabled(buttonNamed(row, BACKGROUND_COPY.output)) ? 'enabled' : 'disabled',
       stopping: stoppingIn(row),
       error: errorOf(row),
     })),
@@ -276,7 +280,7 @@ function peerRowOf(el: HTMLElement): PeerRowView | null {
       direction: message.dataset.peer as 'inbound' | 'outbound',
       who: text(who),
       owners: owners ? text(owners) : null,
-      address: who?.getAttribute('title') ?? null,
+      address: message.dataset.address ?? null, // board ticket 815: the address is the line's tip, no longer a title
       preview: text(message.querySelector('[data-part="preview"]')), // UX wave U3: the preview on the message line
       result: state?.dataset.result ?? null,
       resultText: error ? text(error) : (state?.getAttribute('title') ?? null),

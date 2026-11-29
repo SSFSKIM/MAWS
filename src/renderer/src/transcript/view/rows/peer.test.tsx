@@ -18,6 +18,7 @@ import type { Row } from '../../model/rows';
 import { builder, task, tool, uuid } from '../../model/test-events';
 import { Disclosures, type PeerReply, type PeerReplies, type TranscriptActions } from '../context';
 import { renderRow, spyActions } from './test-support';
+import { accessibleDescription } from '../../../test-support/accessible-text'; // ticket 815
 
 const A = at('A' as AppSessionId); // the page's; main (the fake bridge) is asked and answers with bareOf(A)
 const B = 'uds:/tmp/cc-socks/1.sock';
@@ -60,12 +61,19 @@ beforeEach(() => useSessions.setState({ engine: new Map(), records: new Map(), d
 afterEach(cleanup);
 
 describe('a message from another session', () => {
-  it('leads with ← and reads @sender, the address as its tooltip, and the preview, its accessible name keeping Message from; Reply opens the composer, which sends through replyToPeer', async () => {
+  it('leads with ← and reads @sender and the preview, its accessible name keeping Message from, its bare address no tip; Reply opens the composer, which sends through replyToPeer', async () => {
     live();
     const { source } = replies();
     const actions: TranscriptActions = { ...spyActions(), peerReplies: source };
     const { container } = renderRow(inbound(), { storeKey: A, actions });
-    expect(screen.getByText('@repo-b').getAttribute('title')).toBe(B);
+    // the owner's ruling on board ticket 815 (2026-11-28): a tip that would hold only the address is none, and nothing
+    // stands under the line for it; the line stays the one control, Reply after it
+    const line = screen.getByText('@repo-b').closest('button')!;
+    expect([accessibleDescription(line), line.getAttribute('aria-describedby')]).toEqual(['', null]);
+    act(() => line.focus());
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    expect(container.querySelector('[data-touch-fact]')).toBeNull();
+    expect(container.querySelector<HTMLElement>('.transcript-peer')?.dataset.address).toBe(B); // what the agents probe reads
     expect(screen.getByText('hello from B')).toBeTruthy();
     // the word cut (T73, ruled): the direction is the arrow, the old words the line's accessible lead
     expect(container.querySelector('.transcript-line-mark')?.textContent).toBe('←');
@@ -340,14 +348,31 @@ describe('the owners of a message from another session', () => {
     const { container } = renderRow(labelled('ana@example.com, sam@example.com'), { storeKey: A });
     expect(owners()?.textContent).toBe('you, Ana');
     expect(container.querySelector('.transcript-line-text')?.textContent).toBe('@repo-b (you, Ana): hello from B'); // after the name, in parentheses
-    expect(owners()?.getAttribute('title')).toBe('you <sam@example.com>, Ana <ana@example.com>');
+    expect(accessibleDescription(owners()!.closest('button')!)).toBe(`${B} · you <sam@example.com>, Ana <ana@example.com>`); // ticket 815: after the address, in the line's tip
     cleanup();
     renderRow(labelled('ana@example.com'), { storeKey: A });
     expect(owners()?.textContent).toBe('Ana');
     cleanup();
     renderRow(labelled('zed@example.com, mem-ana'), { storeKey: A });
     expect(owners()?.textContent).toBe('zed@example.com, Ana');
-    expect(owners()?.getAttribute('title')).toBe('zed@example.com, Ana <ana@example.com>');
+    expect(accessibleDescription(owners()!.closest('button')!)).toBe(`${B} · zed@example.com, Ana <ana@example.com>`);
+  });
+
+  // Ticket 815's touch rule: where nothing points, the owners with their emails stand under the line after the address,
+  // as the tip lists them; owners whose list adds nothing to the drawn label leave the address alone there
+  it('stands every owner with its email under the line, after the address, where the list says more than the label', () => {
+    const { container } = renderRow(labelled('ana@example.com, sam@example.com'), { storeKey: A });
+    const under = () => [...container.querySelector('.transcript-peer')!.children].find((element) => element.hasAttribute('data-touch-fact'));
+    expect([under()?.textContent, under()?.getAttribute('aria-hidden')]).toEqual([`${B}\nyou <sam@example.com>, Ana <ana@example.com>`, 'true']);
+    // with every owner a fact beyond the address, the tip leads with the address (the owner's ruling of 2026-11-28)
+    act(() => container.querySelector<HTMLElement>('.transcript-line-words')!.focus());
+    expect(screen.getByRole('tooltip').textContent).toBe(`${B}you <sam@example.com>, Ana <ana@example.com>`);
+    cleanup();
+    // an owner the label already names whole: the address alone, so no tip and nothing under the line
+    const { container: unknown } = renderRow(labelled('zed@example.com'), { storeKey: A });
+    expect(unknown.querySelector('[data-owners]')?.textContent).toBe('zed@example.com');
+    expect(unknown.querySelector('[data-touch-fact]')).toBeNull();
+    expect(unknown.querySelector('.transcript-line-words')!.getAttribute('aria-describedby')).toBeNull();
   });
 });
 
@@ -370,6 +395,26 @@ describe('a message sent to another session, and a subagent’s report', () => {
     renderRow(rows[1]!, { storeKey: A });
     expect(screen.getByText('Sending')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Reply' })).toBeNull();
+  });
+
+  // Ticket 815's touch rule: a send's own summary, which the line's tip shows, stands over the opened message where
+  // nothing points, unless it is the message itself
+  it('stands a send’s summary over its opened message where nothing points, unless the summary is the message', () => {
+    const rows = derived((b) => {
+      b.turn('u1');
+      b.toolUse('s1', 'SendMessage', { to: B, message: 'reply\nmore', summary: 'Answer B' });
+      b.toolUse('s2', 'SendMessage', { to: B, message: 'same words', summary: 'same words' });
+    }).filter((row): row is Message => row.kind === 'agent_message');
+    const { container } = renderRow(rows[0]!, { storeKey: A });
+    expect(container.querySelector('.transcript-peer-body')).toBeNull(); // closed: under the line, the address alone
+    fireEvent.click(screen.getByRole('button', { name: /^Sent to/ }));
+    const body = container.querySelector('.transcript-peer-body')!;
+    const summary = body.previousElementSibling!;
+    expect([summary.textContent, summary.getAttribute('data-touch-fact'), summary.getAttribute('aria-hidden')]).toEqual(['Answer B', 'block', 'true']);
+    cleanup();
+    const { container: same } = renderRow(rows[1]!, { storeKey: A });
+    fireEvent.click(screen.getByRole('button', { name: /^Sent to/ }));
+    expect(same.querySelector('.transcript-peer-body')?.previousElementSibling).toBeNull();
   });
 
   it('reads a hand-back as Report from its agent and the report’s first line; the line opens the whole report', () => {
