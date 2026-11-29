@@ -941,6 +941,11 @@ State, like Progress. Three lists: the sentences of the composite, as it stands 
 - Today's `ask` has the same two-lane duplication the sheet no longer has (two questions and two answers in the channel, lane B's and lane A's), unchanged by this child.
 - One `src` for a sheet pair keeps the first producer's row, and history and the feed rank its visibility by that row's lane, so a reader who does not hold the session can see a sheet pair differently by arrival order (logged). The proposal: the composite says a sheet pair's visibility follows the pair, not its first carrier.
 
+Three from M6's live run (2026-11-29), the first two for the composite at C5's landing (accepted by its writer):
+- P8's answer needs a timing qualifier. `mcp_status` names sminos's tool only once the plugin's tool server has registered, and that comes after `initialize` resolves. A host that reads it at ready must treat a "no" as provisional until an init frame or a reload has reported the servers (M4's fix `fbe7c1d96`; §V's row 2 as built).
+- F39's "no unread mark" was not true by construction. The engine files its warning for a dropped ring as a transcript record, and that record advanced the index's last-record time. The index now passes over that one record (M5's fix `5b1e1b423`).
+- With C4's page off (`MAWS_SHEET_PAGE=0`, which is not the default), a sheet call in a MAWS-run session is told "No surface can show these questions right now", though §7 makes MAWS itself the surface there. sminos's step appends the sentence whenever no registration is alive, and the app registers none. The composite's writer gives it to the flip (C7) as a requirement. C5 changes nothing for it (logged in `docs/tech-debt-tracker.md`).
+
 Otherwise none at this pin; the composite holds every earlier entry of this document, the cut of F36, the hold's place on disk, P8's answer and the mark on the ring, what the wire sitting recorded of a dropped ring, and §5.2's two sentences on a stopped turn, which F34's time rule keeps true.
 
 **For the owner, through you.** One line of copy, when convenient: the transcript's line for a delivery on the live route, "Answers from your sheet" (F39). It holds no milestone.
