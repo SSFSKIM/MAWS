@@ -29,12 +29,13 @@
 // A stop removes the file if it still names this process.
 //
 // The Task Board (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §10, §11; the holder's H1): a page given
-// the board's access asks the board's switch once, when its listeners are bound and before it serves on them, so the
-// handler never answers a request or a connection while the switch is undecided; the handler reads it, and the sminos
-// home, through accessors that answer false and null until the state is `listening`. While the board is on, its own
-// registration (board-registration.ts) is written at each heartbeat after the sheet's, and removed at a stop after the
-// sheet's, each in a try of its own with a log line of its own, so nothing the board's file does can skip, delay or
-// change the sheet's.
+// the board's access asks the board's switch once it listens, after the sheet's first registration, so nothing of the
+// sheet's waits on it. The handler reads the switch, and the sminos home, through accessors: false and null until the
+// state is `listening`, and the switch null while it is being asked, which the board's routes answer as off and the
+// live connection holds a paired tab for. While the board is on, its own registration (board-registration.ts) is
+// written at each heartbeat after the sheet's, and removed at a stop after the sheet's and inside the stop's bound,
+// each in a try of its own with a log line of its own, so nothing the board's file does can skip, delay or change the
+// sheet's.
 //
 // Never in the way (T6): `start()` returns at once and nothing in it can stop or delay the daemon; each failure is a
 // state and a log line. `stop()` ends the listeners and every connection within half a second.
@@ -149,7 +150,7 @@ export function createSheetPage(options: SheetPageOptions): SheetPage {
   let home: string | null | undefined; // the sminos home: undefined until it is looked for, null when there is none to write in
   let registered = false; // the last tick wrote the registration
   let written: string | null = null; // the last tick's outcome, logged when it changes
-  let board: boolean | undefined; // the Task Board's switch, asked once the listeners are bound (§11)
+  let board: boolean | undefined; // the Task Board's switch, asked once the page listens (§11); undefined until then
   let boardWritten: string | null = null; // the last tick's outcome for the board's registration, logged when it changes
   let started = false;
   let stopping: Promise<void> | null = null;
@@ -260,7 +261,6 @@ export function createSheetPage(options: SheetPageOptions): SheetPage {
     retryTimer = null;
     let outcome: 'bound' | 'again' | string = 'again';
     for (let tries = 0; outcome === 'again' && tries < PORT_ZERO_TRIES; tries++) outcome = await bindPair();
-    if (outcome === 'bound' && options.board) board ??= await boardOn(options.env, shell); // decided before anything is served on the pair
     if (stopping) return void (await Promise.all([...made].map(close)));
     if (outcome === 'bound') {
       committed = true;
@@ -314,6 +314,12 @@ export function createSheetPage(options: SheetPageOptions): SheetPage {
     if (stopping) return;
     heartbeat(); // the first tick after the listeners are up
     ticking();
+    // The Task Board's switch, once, after the sheet's first write, so the sheet waits on nothing of the board's (§11).
+    // A connection paired meanwhile hears of it when it decides (board-live.ts).
+    if (!options.board || board !== undefined) return;
+    board = await boardOn(options.env, shell);
+    log(`the task board: ${board ? 'on' : 'off'}`);
+    if (!stopping) boardBeat();
   }
 
   // The sheet's registration first, as it stands; the board's after it (§10)
@@ -360,7 +366,7 @@ export function createSheetPage(options: SheetPageOptions): SheetPage {
           file: join(options.dir, 'sheet-page.json'),
           sheets: options.sheets,
           board: options.board ?? NO_BOARD,
-          boardOn: () => state === 'listening' && board === true, // read at each use: a command can load the chunk before the bind (§11)
+          boardOn: () => (state !== 'listening' ? false : (board ?? (options.board ? null : false))), // read at each use; null while it is being asked (§11)
           home: () => (state === 'listening' ? (home ?? null) : null),
           discovery: options.discovery,
           onEvent: options.onEvent,
@@ -480,17 +486,24 @@ export function createSheetPage(options: SheetPageOptions): SheetPage {
             log(`the registration: not removed at the stop (${codeOf(error) ?? messageOf(error)})`);
           }
         }
-        // the board's after the sheet's, in its own try, inside the same bound (§10)
-        if (wasListening && home && board === true) {
-          try {
-            removeBoardRegistration(home, name, process.pid);
-          } catch (error) {
-            log(`the board’s registration: not removed at the stop (${codeOf(error) ?? messageOf(error)})`);
-          }
-        }
+        // the board's after the sheet's, in its own try, and inside the bound: run once the sheet's removal is done and
+        // the listeners' close asked (§10)
+        const boardHome = wasListening && board === true ? home : null;
+        const boardGone = boardHome
+          ? new Promise<void>((done) =>
+              setImmediate(() => {
+                try {
+                  removeBoardRegistration(boardHome, name, process.pid);
+                } catch (error) {
+                  log(`the board’s registration: not removed at the stop (${codeOf(error) ?? messageOf(error)})`);
+                }
+                done();
+              }),
+            )
+          : null;
         registered = false;
         handler?.close(); // the live connections told 1001
-        await Promise.race([Promise.all([...made].map(close)), bound]);
+        await Promise.race([Promise.all([...[...made].map(close), boardGone]), bound]);
         for (const socket of sockets) socket.destroy(); // what is left: an upgraded socket, which its server no longer holds
       })();
       return stopping;

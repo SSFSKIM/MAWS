@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { surfaceSchemaErrors } from '../../../test/support/surface-schema';
 import { boardUrl } from './board';
 import { boardSurfacesDir, removeBoardRegistration, writeBoardRegistration } from './board-registration';
+import { CONFINED_FILE_MAX } from './confined-file';
 import type { Registration } from './registration';
 
 let scratch: string;
@@ -39,6 +40,9 @@ describe('the file', () => {
     const missing: Partial<Registration> = registration();
     delete missing.pid;
     expect(surfaceSchemaErrors(missing)).toEqual(['pid is missing']);
+    // own properties only: an inherited field is no field, and a name an object inherits is no rule
+    expect(surfaceSchemaErrors(Object.create(registration()) as unknown)).toEqual(['v is missing', 'name is missing', 'pid is missing', 'url is missing', 'reach is missing', 'heartbeatAt is missing']);
+    expect(surfaceSchemaErrors({ ...registration(), constructor: 1 })).toEqual(['constructor is not a property']);
   });
 
   it('makes tasks/ and tasks/surfaces/ at 0700 when absent and writes the file at 0600, leaving no temporary file', () => {
@@ -90,6 +94,16 @@ describe('the removal', () => {
     expect(removeBoardRegistration(home, 'mawsd-0123456789ab', process.pid)).toBe('removed');
     expect(existsSync(fileOf())).toBe(false);
     expect(removeBoardRegistration(home, 'mawsd-0123456789ab', process.pid)).toBe('left'); // already gone
+  });
+
+  it('leaves, unread, a file at its name larger than a registration can be, though it names this process', () => {
+    mkdirSync(boardSurfacesDir(home), { recursive: true });
+    const large = JSON.stringify({ ...registration(), pad: 'x'.repeat(CONFINED_FILE_MAX) });
+    writeFileSync(fileOf(), large);
+    expect(removeBoardRegistration(home, 'mawsd-0123456789ab', process.pid)).toBe('left');
+    expect(readFileSync(fileOf(), 'utf8')).toBe(large);
+    writeFileSync(fileOf(), JSON.stringify({ ...registration(), pad: 'x'.repeat(CONFINED_FILE_MAX - 300) })); // within the bound: ours
+    expect(removeBoardRegistration(home, 'mawsd-0123456789ab', process.pid)).toBe('removed');
   });
 
   it('leaves a link, a FIFO and a directory at the file’s name, and makes nothing in a home without tasks/', () => {

@@ -74,6 +74,7 @@ function options(env: Record<string, string> = {}, extra: Partial<DaemonOptions>
 async function served(env: Record<string, string> = {}, extra: Partial<DaemonOptions> = {}, at = scene): Promise<{ daemon: RunningDaemon; port: number }> {
   const daemon = await at.start(options(env, extra, at));
   await until(() => daemon.sheetPage.status().state === 'listening', 5_000, 'the sheet page listening');
+  await until(() => at.logs.some((line) => line.includes('[sheet page] the task board: ')), 5_000, 'the board’s switch decided'); // asked once the page listens (§11)
   return { daemon, port: Number(new URL(daemon.sheetPage.status().url!).port) };
 }
 

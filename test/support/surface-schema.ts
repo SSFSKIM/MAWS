@@ -18,9 +18,9 @@ export function surfaceSchemaErrors(value: unknown): string[] {
   if (schema.type !== 'object' || typeof value !== 'object' || value === null || Array.isArray(value)) return ['not an object'];
   const record = value as Record<string, unknown>;
   const errors: string[] = [];
-  for (const name of schema.required) if (!(name in record)) errors.push(`${name} is missing`);
+  for (const name of schema.required) if (!Object.hasOwn(record, name)) errors.push(`${name} is missing`);
   for (const [name, field] of Object.entries(record)) {
-    const rule = schema.properties[name];
+    const rule = Object.hasOwn(schema.properties, name) ? schema.properties[name] : undefined; // own properties only: `constructor` is no field
     if (rule === undefined) {
       if (schema.additionalProperties === false) errors.push(`${name} is not a property`);
       continue;

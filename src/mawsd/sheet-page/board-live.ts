@@ -4,7 +4,9 @@
 // joins once its `paired` has been written, leaves where it ends, and everything stops at the handler's close.
 //
 // A connection that joins while the board is on is sent the stamp at once (so a tab learns the board is on from its
-// first `board` message), and again whenever the stamp moves while it is joined. The stamp is `boardStamp`'s, a `stat`
+// first `board` message), and again whenever the stamp moves while it is joined. One that joins while the switch is
+// still being asked (`boardOn()` null) is held: it is sent its first message at the first tick after the switch
+// decides on, and is let go, with nothing sent, if it decides off. The stamp is `boardStamp`'s, a `stat`
 // of the store's file every BOARD_STAMP_MS, never a read and never a watch: a lost file event would stall a watch. The
 // poll runs only while a joined connection is open, reads the switch and the sminos home through the handler's
 // accessors at each tick, and with no home stats nothing. One poll is out at a time, so a stamp read before another is
@@ -17,7 +19,7 @@ export const BOARD_STAMP_MS = 500;
 export type BoardMessage = { t: 'board'; stamp: string };
 
 export interface BoardLiveDeps {
-  boardOn(): boolean;
+  boardOn(): boolean | null; // null: the switch is still being asked
   home(): string | null;
   stampMs?: number; // a test's
   stamp?(home: string): Promise<string>; // a test's; else boardStamp. Never rejects, as boardStamp does not
@@ -49,16 +51,24 @@ export function createBoardLive(deps: BoardLiveDeps): BoardLive {
     }
   };
 
+  const letGo = () => {
+    joined.clear();
+    running();
+  };
+
   async function poll(): Promise<void> {
     if (polling) return void (again = true);
     polling = true;
     try {
       do {
         again = false;
-        if (closed || joined.size === 0 || !deps.boardOn()) return;
+        if (closed || joined.size === 0) return;
+        const on = deps.boardOn();
+        if (on === false) return void letGo(); // decided off (or the page stopped listening): nothing joined is told anything
+        if (on === null) return; // still being asked: looked at again at the next tick
         const home = deps.home();
         const stamp = home === null ? NO_STORE : await stampOf(home);
-        if (closed || !deps.boardOn()) return;
+        if (closed || deps.boardOn() !== true) return;
         for (const member of joined.values()) {
           if (member.told === stamp) continue;
           member.told = stamp;
@@ -72,7 +82,7 @@ export function createBoardLive(deps: BoardLiveDeps): BoardLive {
 
   return {
     join(connection, send) {
-      if (closed || !deps.boardOn()) return; // off: no message, no poll
+      if (closed || deps.boardOn() === false) return; // off: no message, no poll
       joined.set(connection, { send, told: null });
       running();
       void poll(); // its first `board` message, from a stamp read after it joined
@@ -83,8 +93,7 @@ export function createBoardLive(deps: BoardLiveDeps): BoardLive {
     },
     close() {
       closed = true;
-      joined.clear();
-      running();
+      letGo();
     },
   };
 }

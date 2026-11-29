@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { BOARD_STAMP_MS, createBoardLive, type BoardLive, type BoardMessage } from './board-live';
 
 const STAMP_MS = 20;
-let on: boolean;
+let on: boolean | null;
 let home: string | null;
 let stamps: string[]; // the homes each stat was asked for, in order
 let stamp: string;
@@ -81,6 +81,31 @@ describe('the poll', () => {
     await pause(STAMP_MS * 4);
     expect(stamps[0]).toBe('/the/home');
     expect(one.sent).toEqual([{ t: 'board', stamp: '-' }, { t: 'board', stamp: 'a' }]);
+  });
+
+  it('holds a connection that joins while the switch is being asked, and sends it its first message once it decides on', async () => {
+    on = null;
+    const one = member();
+    live.join(one.key, one.send);
+    await pause(STAMP_MS * 4);
+    expect(stamps).toEqual([]);
+    expect(one.sent).toEqual([]);
+    on = true;
+    await pause(STAMP_MS * 4);
+    expect(one.sent).toEqual([{ t: 'board', stamp: 'a' }]);
+  });
+
+  it('lets a held connection go with nothing sent when the switch decides off, and stats nothing', async () => {
+    on = null;
+    const one = member();
+    live.join(one.key, one.send);
+    await pause(STAMP_MS * 2);
+    on = false;
+    await pause(STAMP_MS * 3);
+    on = true; // never in a real run, which decides once: shown only so the let-go is seen
+    await pause(STAMP_MS * 4);
+    expect(stamps).toEqual([]);
+    expect(one.sent).toEqual([]);
   });
 
   it('runs nothing after close, and joins nothing', async () => {

@@ -12,7 +12,7 @@ import { WebSocket } from 'ws';
 import type { TaskBoardService } from '../../services/task-board/service';
 import { TASK_BOARD_DEFAULT_ON } from '../../services/task-board/on';
 import type { BoardActResult, BoardRead, TaskRead } from '@shared/task-board/model';
-import { BOARD_READS, HOST, JSON_BODY, ORIGIN, bearer, boardAct, boardRead, framesOf, jsonOf, macOf, nonce, pairedTab, request, type Tab } from '../../../test/support/sheet-page-client';
+import { BOARD_READS, HOST, JSON_BODY, ORIGIN, bearer, boardAct, boardRead, exchangeBytes, framesOf, jsonOf, macOf, nonce, pairedTab, parse, request, standing, type Answer, type Tab } from '../../../test/support/sheet-page-client';
 import type { BoardAccess } from './board-access';
 import { ACT_BODY_MAX } from './board-routes';
 import { registrationName } from './registration';
@@ -71,7 +71,10 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+const pageLogs = new WeakMap<SheetPage, string[]>();
+
 function page(over: Partial<SheetPageOptions> = {}, env: Record<string, string> = {}): SheetPage {
+  const own: string[] = [];
   const made = createSheetPage({
     kind: 'private',
     profileDir: scratch,
@@ -89,10 +92,11 @@ function page(over: Partial<SheetPageOptions> = {}, env: Record<string, string> 
       holds.push(hold);
       return () => void (hold.released = true);
     },
-    log: (line) => void logs.push(line),
+    log: (line) => void (logs.push(line), own.push(line)),
     timing: { heartbeatMs },
     ...over,
   });
+  pageLogs.set(made, own);
   pages.push(made);
   made.start();
   return made;
@@ -110,8 +114,10 @@ const settled = async (made: SheetPage) => {
   await until(() => made.status().detail !== null, 'a decision');
   return made.status().state;
 };
-async function listening(made: SheetPage): Promise<number> {
+// Listening, and by default the board's switch decided (it is asked once the page listens, §11)
+async function listening(made: SheetPage, decided = true): Promise<number> {
   await until(() => made.status().state === 'listening', 'listening');
+  if (decided) await until(() => pageLogs.get(made)!.some((line) => line.startsWith('the task board: ')), 'the switch decided');
   return Number(new URL(made.status().url!).port);
 }
 async function paired(made: SheetPage, port: number): Promise<{ id: string; credential: string }> {
@@ -157,9 +163,43 @@ describe('the switch (P3, §11)', () => {
   it('is not asked by a page given no board, which captures no shell for it and serves no board', async () => {
     const shell = vi.fn(async () => ({ MAWS_TASK_BOARD: '1' }));
     const made = page({ board: undefined, shell }, { MAWS_TASK_BOARD: '' });
-    const port = await listening(made);
+    const port = await listening(made, false);
     await pause(heartbeatMs * 3);
     expect(shell).not.toHaveBeenCalled();
+    expect((await request(port, 'GET', '/tasks', [HOST(port)])).status).toBe(404);
+    expect(existsSync(join(home, 'tasks'))).toBe(false);
+  });
+});
+
+describe('the switch asked once the page listens (§11)', () => {
+  // A login shell that answers only when told: the sheet's environment names the page, its port and its home, so the
+  // sheet needs no capture, and the board's switch alone waits on this one
+  async function waiting(decides: '1' | '0') {
+    let answer!: (login: Record<string, string>) => void;
+    const login = new Promise<Record<string, string>>((done) => (answer = done));
+    const made = page({ shell: () => login }, { MAWS_TASK_BOARD: '' });
+    const port = await listening(made, false);
+    await until(() => existsSync(sheetFile()), 'the sheet’s registration'); // the sheet waits on nothing of the board's
+    expect((await request(port, 'GET', '/tasks', [HOST(port)])).status).toBe(404); // undecided reads as off
+    const opened = await tab(port, await paired(made, port)); // paired while the switch is being asked
+    await pause(800);
+    expect(framesOf(opened, 'board')).toEqual([]);
+    answer({ MAWS_TASK_BOARD: decides });
+    return { made, port, opened };
+  }
+
+  it('does not hold the sheet’s bind, and tells a tab paired meanwhile once it decides on', async () => {
+    const { port, opened } = await waiting('1');
+    await until(() => framesOf(opened, 'board').length === 1, 'the board message once the switch is on', 2_000);
+    expect((await request(port, 'GET', '/tasks', [HOST(port)])).status).toBe(200);
+    await until(() => existsSync(boardFile()), 'the board’s registration');
+  });
+
+  it('tells a tab paired meanwhile nothing when it decides off, and writes no registration', async () => {
+    const { made, port, opened } = await waiting('0');
+    await until(() => pageLogs.get(made)!.includes('the task board: off'), 'the switch decided off');
+    await pause(1_200);
+    expect(framesOf(opened, 'board')).toEqual([]);
     expect((await request(port, 'GET', '/tasks', [HOST(port)])).status).toBe(404);
     expect(existsSync(join(home, 'tasks'))).toBe(false);
   });
@@ -219,16 +259,14 @@ describe('the board’s routes, on (§9)', () => {
     calls = [];
     expect((await boardAct(port, '', [ORIGIN(port), bearer(browser.credential)])).status).toBe(400);
     for (const bytes of [Buffer.from([0x7b, 0xff, 0x7d]), Buffer.from([0xed, 0xa0, 0x80]) /* a surrogate's bytes */, Buffer.from([0xe2, 0x82])]) expect((await boardAct(port, bytes, [ORIGIN(port), bearer(browser.credential)])).status).toBe(400);
-    const head = ['POST /api/tasks/act HTTP/1.1', `Host: sheet.localhost:${port}`, `Origin: http://sheet.localhost:${port}`, `Authorization: Bearer ${browser.credential}`, `Content-Length: ${ACT_BODY_MAX + 1}`, 'Connection: close'];
-    const declared = await new Promise<string>((done) => {
-      const socket = createConnection({ host: '127.0.0.1', port });
-      const chunks: Buffer[] = [];
-      socket.on('data', (chunk) => void chunks.push(chunk));
-      socket.on('error', () => {});
-      socket.on('close', () => done(Buffer.concat(chunks).toString('latin1')));
-      socket.write(`${head.join('\r\n')}\r\n\r\nxx`);
-    });
-    expect(declared.split(' ', 2)[1]).toBe('413'); // the status; its phrase is Node's
+    // a body past the bound, its length declared and the whole of it sent
+    expect((await boardAct(port, Buffer.alloc(ACT_BODY_MAX + 1, 0x61), [ORIGIN(port), bearer(browser.credential)])).status).toBe(413);
+    // and one streamed past it with no declared length, refused as it arrives
+    const chunk = Buffer.alloc(64 * 1024, 0x61);
+    const chunks = Array.from({ length: ACT_BODY_MAX / chunk.length + 2 }, () => Buffer.concat([Buffer.from(`${chunk.length.toString(16)}\r\n`), chunk, Buffer.from('\r\n')]));
+    const head = ['POST /api/tasks/act HTTP/1.1', `Host: sheet.localhost:${port}`, `Origin: http://sheet.localhost:${port}`, `Authorization: Bearer ${browser.credential}`, 'Transfer-Encoding: chunked', 'Connection: close'].join('\r\n');
+    const streamed = await exchangeBytes(port, Buffer.concat([Buffer.from(`${head}\r\n\r\n`), ...chunks, Buffer.from('0\r\n\r\n')]));
+    expect(streamed.status).toBe(413);
     expect(ACT_BODY_MAX).toBe(4 * 1024 * 1024);
     expect(calls).toEqual([]);
     expect(unreleased()).toBe(0);
@@ -269,13 +307,17 @@ describe('the board’s routes, on (§9)', () => {
     socket.on('data', (chunk) => void chunks.push(chunk));
     socket.on('error', () => {});
     await new Promise<void>((done) => socket.once('connect', () => done()));
-    const closed = new Promise<string>((done) => socket.once('close', () => done(Buffer.concat(chunks).toString('latin1'))));
+    const began = Date.now();
+    const closed = new Promise<Answer>((done) => socket.once('close', () => done(parse(Buffer.concat(chunks), Date.now() - began))));
     socket.write(`${['POST /api/tasks/act HTTP/1.1', `Host: sheet.localhost:${port}`, `Origin: http://sheet.localhost:${port}`, `Authorization: Bearer ${browser.credential}`, `Content-Length: ${Buffer.byteLength(body)}`, 'Connection: close'].join('\r\n')}\r\n\r\n`);
     socket.write(body.slice(0, 10));
     await until(() => holds.length === 1, 'the act admitted');
     expect(await made.unpair(browser.id)).toMatchObject({ removed: 1, saved: true });
     socket.write(body.slice(10));
-    expect((await closed).split('\r\n', 1)[0]).toBe('HTTP/1.1 401 Unauthorized');
+    const answer = await closed;
+    expect(answer.status).toBe(401);
+    standing(answer, port);
+    expect(answer.headers['content-type']).toEqual(['text/plain; charset=utf-8']);
     expect(calls).not.toContain('act');
     expect(unreleased()).toBe(0);
   });
