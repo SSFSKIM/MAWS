@@ -1,10 +1,21 @@
+import { EventEmitter } from 'node:events';
 import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UsageSnapshotSchema, type UsageSnapshot } from '@shared/usage/types';
 import { TEST_FIXTURE_DIR } from '../../../test/support/fixtures';
-import { ClaudeUsageReader, claudeUsageDir } from './claude-usage-reader';
+import { ClaudeUsageReader, claudeUsageDir, type ClaudeUsageReaderOptions } from './claude-usage-reader';
+
+// While `deaf.on`, a directory watch opens and never reports anything, as one whose every FSEvent is lost; else it is
+// the real one.
+const deaf = vi.hoisted(() => ({ on: false }));
+vi.mock('node:fs', async (original) => {
+  const actual = await original<typeof import('node:fs')>();
+  const watch = ((...args: Parameters<typeof actual.watch>) =>
+    deaf.on ? Object.assign(new EventEmitter(), { close: () => {} }) : actual.watch(...args)) as typeof actual.watch;
+  return { ...actual, watch };
+});
 
 // The redacted copy of the owner's ClaudeUsage directory (test/support/redact-claude-usage.ts), read in place: the reader
 // only reads. Suites that change files work on a copy in a temporary directory.
@@ -20,12 +31,13 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.useRealTimers();
+  deaf.on = false;
   for (const reader of readers.splice(0)) reader.stop();
   rmSync(scratch, { recursive: true, force: true });
 });
 
-function reader(dir: string, emitted: UsageSnapshot[] = []) {
-  const r = new ClaudeUsageReader({ dir, emit: (snapshot) => emitted.push(UsageSnapshotSchema.parse(snapshot)), log: () => {} });
+function reader(dir: string, emitted: UsageSnapshot[] = [], options: Partial<ClaudeUsageReaderOptions> = {}) {
+  const r = new ClaudeUsageReader({ dir, emit: (snapshot) => emitted.push(UsageSnapshotSchema.parse(snapshot)), log: () => {}, ...options });
   readers.push(r);
   return r;
 }
@@ -147,7 +159,7 @@ describe('claude-usage reader parses the fixture directory', () => {
   it('emits settings.usageChanged once, 500 ms after a history rewrite (within the second), with pinsFor for the last ids asked; an identical rewrite emits nothing', async () => {
     const dir = copy();
     const emitted: UsageSnapshot[] = [];
-    const r = reader(dir, emitted);
+    const r = reader(dir, emitted, { statMs: 60_000 }); // the stat tick out of the way: this pins the watch's debounce
     r.start();
     await r.snapshot([PINNED_TO_DRAIN]);
     await wait(100); // the watchers are armed
@@ -186,6 +198,25 @@ describe('claude-usage reader parses the fixture directory', () => {
     await vi.advanceTimersByTimeAsync(500);
     await r.refresh(); // shares the debounced read in flight, so both have compared once this settles
     expect(emitted).toHaveLength(1);
+  });
+});
+
+describe('the claude-usage reader with every watch event lost', () => {
+  it('re-reads a rewritten accounts.json and an appended history within its stat period', async () => {
+    deaf.on = true;
+    const dir = copy();
+    const emitted: UsageSnapshot[] = [];
+    const r = reader(dir, emitted, { statMs: 50 });
+    r.start();
+    await r.snapshot([]);
+    await wait(150);
+    expect(emitted).toEqual([]); // nothing changed, nothing told
+    const accounts = JSON.parse(readFileSync(join(dir, 'accounts.json'), 'utf8')) as { uuid: string; displayName: string }[];
+    accounts.find((a) => a.uuid === DRAIN)!.displayName = 'Renamed account';
+    writeFileSync(join(dir, 'accounts.json'), JSON.stringify(accounts));
+    await expect.poll(() => emitted.at(-1)?.accounts.find((a) => a.uuid === DRAIN)?.displayName, { timeout: 1_000, interval: 10 }).toBe('Renamed account');
+    appendFileSync(join(dir, 'history', `${DRAIN}.jsonl`), `${JSON.stringify({ limitKey: 'session', percent: 61, recordedAt: '2026-09-29T07:41:00Z', resetsAt: '2026-09-29T11:20:00Z' })}\n`);
+    await expect.poll(() => emitted.at(-1)?.accounts.find((a) => a.uuid === DRAIN)?.windows.fiveHour?.percent, { timeout: 1_000, interval: 10 }).toBe(61);
   });
 });
 
