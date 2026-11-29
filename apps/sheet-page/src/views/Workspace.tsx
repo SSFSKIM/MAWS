@@ -6,7 +6,7 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { boardCounts } from '@shared/task-board/counts';
 import type { Api } from '../api';
 import type { TaskBoardHost } from '../../../../src/renderer/src/task-board';
-import { BoardView } from '../board/BoardView';
+import { BoardView, chosenOf } from '../board/BoardView';
 import type { BoardStore } from '../board/store';
 import { pageSheetHost } from '../host';
 import type { Connection } from '../live';
@@ -29,7 +29,7 @@ export interface WorkspaceProps {
   connection: Connection;
   outline: Outline;
   navigate(place: Place): void;
-  setBar(bar: { title: string | null; stopped: boolean }): void;
+  setBar(bar: { title: string | null; stopped: boolean; tasks: boolean }): void; // the title: the session's, or on the board the chosen task's (K18); tasks: the board is on
 }
 
 export default function Workspace({ place, store, board, api, connection, outline, navigate, setBar }: WorkspaceProps) {
@@ -41,15 +41,17 @@ export default function Workspace({ place, store, board, api, connection, outlin
 
   const session = place.at === 'sheet' ? place.session : null;
   const summary = session === null ? undefined : state.sessions?.find((entry) => entry.session === session);
-  const title = summary ? titleNameOf(summary) : null;
+  const chosen = place.at === 'board' && place.task !== null && boardState !== null ? chosenOf(boardState, place.task) : null;
+  const title = summary ? titleNameOf(summary) : chosen !== null && chosen !== 'none' ? chosen.task.title : null;
   const stopped = summary?.live === false;
-  useEffect(() => setBar({ title, stopped }), [setBar, title, stopped]);
+  const tasks = boardState?.on === true;
+  useEffect(() => setBar({ title, stopped, tasks }), [setBar, title, stopped, tasks]);
   const tab = titleOf(place, state.sessions, boardState?.board?.ok ? boardCounts(boardState.board.board.tasks).blocking : null);
   useEffect(() => {
     document.title = tab;
   }, [tab]);
 
-  if (place.at === 'board') return board ? <BoardView board={board.store} task={place.task} host={board.host} /> : null;
+  if (place.at === 'board') return board ? <BoardView board={board.store} task={place.task} host={board.host} navigate={navigate} /> : null;
   if (place.at === 'overview') return <Overview sessions={state.sessions} open={(next) => navigate({ at: 'sheet', session: next })} />;
   if (state.shown === null || state.shown.session !== place.session) return null;
   return <SheetView shown={state.shown} live={summary?.live ?? null} door={state.door} connection={connection} host={host} outline={outline} navigate={navigate} adopted={store.adopted} />;

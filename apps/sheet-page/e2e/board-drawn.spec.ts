@@ -1,0 +1,499 @@
+// The Task Board drawn on the page (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md M4's Proves; B.a to
+// B.i, K1 to K18, P13, P21), in a browser against a real daemon of the rig over the board's stand-in (e2e/board.ts).
+// The stand-in replays the pin's own door steps and decides nothing, so a press's line is judged by what the stand-in
+// was handed and by the store it left. A card touched while its task reads Updated sends a `seen` (P13): where a test
+// presses an Updated task's card it sends that `seen` first, with nothing staged, before it stages the step it judges.
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Page, Route } from '@playwright/test';
+import { storeOf } from '../../../test/support/task-board-records';
+import { BAR } from './fixtures';
+import { ASKER, expect, test } from './board';
+import type { Mawsd } from './rig';
+
+const THREAD = '7d000000-0000-4000-8000-0000000000b9'; // a thread for the asker, so a stopped one can be woken
+const RUNNING = { state: 'running', project_name: 'quayside' };
+const STOPPED = { state: 'stopped', wake: 'woken', thread: THREAD, project: 'harbour', project_name: 'quayside' };
+
+const row = (page: Page, id: string) => page.locator(`[data-task-row="${id}"]`);
+const card = (page: Page, id: string) => page.locator(`[data-task-card="${id}"]`);
+const field = (page: Page, id: string) => page.getByLabel(`Your note on ${id}`);
+const press = (page: Page, id: string, name: string) => card(page, id).getByRole('button', { name, exact: true });
+const lines = (call: { stdin: string }) => call.stdin.split('\n').filter((line) => line !== '');
+const lineOf = (call: { stdin: string }) => JSON.parse(lines(call)[0]!) as Record<string, unknown>;
+const storeTask = (mawsd: Mawsd, id: string) => (JSON.parse(mawsd.board.store()!) as { tasks: Record<string, { seenSeq: number; state: string }> }).tasks[id]!;
+
+async function open(page: Page, mawsd: Mawsd, path = '/tasks'): Promise<void> {
+  await page.goto(`${mawsd.url}${path}`);
+  await mawsd.pair(page);
+  await expect(page.locator('[data-task-list]')).toBeVisible({ timeout: 20_000 });
+}
+
+/** The `seen` an Updated task's row sends when pressed, applied with nothing staged; then the task no longer reads Updated. */
+async function seeFirst(page: Page, mawsd: Mawsd, id: string): Promise<void> {
+  const before = mawsd.board.acts().length;
+  await row(page, id).click();
+  await expect.poll(() => mawsd.board.acts().length).toBe(before + 1);
+  await expect(row(page, id)).not.toContainText('Updated', { timeout: 5_000 });
+}
+
+/** Holds the page's board reads on the wire until `release`, so a card stays as it was drawn while the store moves. */
+async function holdReads(page: Page): Promise<{ release(): Promise<void> }> {
+  const held: Route[] = [];
+  let holding = true;
+  const reads = (url: URL) => url.pathname === '/api/tasks' || /^\/api\/tasks\/t[0-9]+$/.test(url.pathname);
+  await page.route(reads, (route) => (holding && route.request().method() === 'GET' ? void held.push(route) : route.continue()));
+  return {
+    async release() {
+      holding = false;
+      for (const route of held.splice(0)) await route.continue();
+      await page.unroute(reads);
+    },
+  };
+}
+
+/** A store of the pin's `done-current` before its step, changed by `change`, put in place as the door replaces it. */
+function seedChanged(mawsd: Mawsd, change: (tasks: Record<string, Record<string, unknown>>) => void): void {
+  const store = JSON.parse(storeOf('done-current', 'before')!) as { tasks: Record<string, Record<string, unknown>> };
+  change(store.tasks);
+  mkdirSync(join(mawsd.home, 'tasks'), { recursive: true });
+  const path = join(mawsd.home, 'tasks', 'state.json');
+  writeFileSync(`${path}.next`, JSON.stringify(store, null, 1));
+  renameSync(`${path}.next`, path);
+}
+
+test.describe('the list and the card (B.a, K1, K18)', () => {
+  test.use({ boardOptions: { store: 'done-current', side: 'before', targets: { [ASKER]: RUNNING } } });
+
+  test('each heading’s rows are the snapshot’s in the board’s order, each with what the command prints for it', async ({ page, board }) => {
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board);
+    await expect(page.locator('[data-task-group="blocking"] [data-task-row]')).toHaveCount(1);
+    await expect(page.locator('[data-task-group="needed"] [data-task-row]')).toHaveCount(1);
+    await expect(row(page, 't1')).toContainText('Log in to the cloud console');
+    await expect(row(page, 't1')).toContainText('Updated');
+    await expect(row(page, 't1').locator('[data-task-who]')).toHaveText('quayside · session 5eed0000 · running');
+    await expect(row(page, 't2').locator('[data-task-who]')).toHaveText('quayside · session 5eed0000 · running');
+    await expect(row(page, 't2').locator('[data-task-due]')).toHaveText(/^due Jan 5/);
+    await expect(row(page, 't2')).not.toContainText('Updated');
+    await expect(page).toHaveTitle('(1) Tasks'); // K18: the open blocking tasks
+    await expect(page.getByRole(BAR)).toContainText('Tasks');
+    await expect(page.getByRole(BAR)).toContainText('This Mac');
+    await expect(page.getByRole(BAR).getByRole('link', { name: 'Sheet' })).toBeVisible();
+
+    // a sminos that prints no project's name: the row draws no project, never the id
+    board.board.targets({ [ASKER]: { state: 'running' } });
+    await expect(row(page, 't1').locator('[data-task-who]')).toHaveText('session 5eed0000 · running', { timeout: 6_000 });
+
+    // at 1280 px the list stands beside the chosen task's card, the address naming it
+    await row(page, 't2').click();
+    await expect(page).toHaveURL(/\/tasks\/t2$/);
+    await expect(card(page, 't2')).toBeVisible();
+    await expect(row(page, 't1')).toBeVisible();
+  });
+
+  test('at 480 px the list stands alone, a row opens the task at its own address, and the bar leads back', async ({ page, board }) => {
+    await page.setViewportSize({ width: 480, height: 860 });
+    await open(page, board);
+    await expect(row(page, 't2')).toBeVisible();
+    await row(page, 't2').click();
+    await expect(page).toHaveURL(/\/tasks\/t2$/);
+    await expect(card(page, 't2')).toBeVisible();
+    await expect(row(page, 't1')).toHaveCount(0);
+    const back = page.getByRole(BAR).getByRole('link', { name: 'All tasks' });
+    await expect(back).toBeVisible();
+    await expect(page.getByRole(BAR)).toContainText('Rotate the signing key');
+    await back.click();
+    await expect(page).toHaveURL(/\/tasks$/);
+    await expect(row(page, 't1')).toBeVisible();
+  });
+
+  test('the sheet’s overview links to the board while it is on, and the board back to the overview (K18)', async ({ page, board }) => {
+    await page.goto(`${board.url}/`);
+    await board.pair(page);
+    const tasks = page.getByRole(BAR).getByRole('link', { name: 'Tasks' });
+    await expect(tasks).toBeVisible({ timeout: 10_000 });
+    await tasks.click();
+    await expect(page).toHaveURL(/\/tasks$/);
+    await expect(row(page, 't1')).toBeVisible({ timeout: 10_000 });
+    await page.getByRole(BAR).getByRole('link', { name: 'Sheet' }).click();
+    await expect(page).toHaveURL(new RegExp(`^${board.url}/$`));
+  });
+});
+
+test.describe('the board follows the store (B.b, B.g)', () => {
+  test.use({ boardOptions: { store: 'assign-a-second', side: 'before', targets: { [ASKER]: RUNNING } } });
+
+  test('a task added by a replace of the store is drawn within two seconds, with no reload', async ({ page, board }) => {
+    await open(page, board);
+    await expect(row(page, 't1')).toBeVisible();
+    await page.evaluate(() => void ((globalThis as { __same?: boolean }).__same = true));
+    board.board.replace('assign-a-second', 'after');
+    await expect(row(page, 't2')).toBeVisible({ timeout: 2_000 });
+    expect(await page.evaluate(() => (globalThis as { __same?: boolean }).__same)).toBe(true);
+  });
+
+  test('the row and the open card read stopped within five seconds of the asker stopping, the store not written', async ({ page, board }) => {
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    await expect(card(page, 't1').locator('[data-task-sentence]')).toHaveText('session 5eed0000 is running and hears of a Done or a comment at once.');
+    const bytes = board.board.store();
+    board.board.targets({ [ASKER]: STOPPED });
+    await expect(row(page, 't1').locator('[data-task-who]')).toHaveText('quayside · session 5eed0000 · stopped', { timeout: 5_000 });
+    await expect(card(page, 't1').getByRole('checkbox', { name: 'Wake session 5eed0000' })).toBeChecked({ timeout: 5_000 });
+    await expect(card(page, 't1').locator('[data-task-sentence]')).toHaveText('session 5eed0000 is stopped. It is started in the background to read what you did.');
+    expect(board.board.store()).toBe(bytes);
+    expect(board.board.acts()).toEqual([]);
+  });
+});
+
+test.describe('the acts', () => {
+  test.use({ boardOptions: { store: 'done-current', side: 'before', targets: { [ASKER]: RUNNING } } });
+
+  test('Done with a typed note, for a running asker, hands the door exactly one line, and the card then draws it with what was sent (B.c)', async ({ page, board }) => {
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board);
+    await seeFirst(page, board, 't1');
+    board.board.stage('done-current');
+    await expect(card(page, 't1').getByRole('checkbox')).toHaveCount(0);
+    await field(page, 't1').fill('logged in with account B');
+    await press(page, 't1', 'Done').click();
+    await expect.poll(() => board.board.acts().length).toBe(2);
+    const done = board.board.acts()[1]!;
+    expect(lines(done)).toHaveLength(1);
+    const line = lineOf(done);
+    expect(line).toEqual({ v: 1, key: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/), act: 'done', task: 't1', revision: 2, text: 'logged in with account B', wake: null });
+    expect(line.key).not.toBe(lineOf(board.board.acts()[0]!).key);
+    await expect(card(page, 't1').locator('[data-task-closing="done"]')).toContainText('Done by you', { timeout: 10_000 });
+    await expect(card(page, 't1').locator('[data-task-closing="done"] [data-task-sent]')).toHaveText('session 5eed0000 reads it at its next start');
+    expect(storeTask(board, 't1').state).toBe('done');
+  });
+
+  test('Decline waits for text and Comment is inactive until there is some; a comment leaves the task open, drawn in its history', async ({ page, board }) => {
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board);
+    await seeFirst(page, board, 't1');
+    await expect(press(page, 't1', 'Decline')).toBeDisabled();
+    await expect(press(page, 't1', 'Comment')).toBeDisabled();
+    await expect(press(page, 't1', 'Done')).toBeEnabled();
+    board.board.stage('comment-by-the-human');
+    await field(page, 't1').fill('which account?');
+    await expect(press(page, 't1', 'Decline')).toBeEnabled();
+    await press(page, 't1', 'Comment').click();
+    await expect(card(page, 't1').locator('[data-task-event="person"]')).toContainText('which account?', { timeout: 10_000 });
+    await expect(card(page, 't1').locator('[data-task-event="person"]')).toContainText('commented');
+    await expect(field(page, 't1')).toHaveValue('');
+    await expect(press(page, 't1', 'Done')).toBeVisible();
+    expect(storeTask(board, 't1').state).toBe('open');
+  });
+
+  test('on the pin’s `done-stale` step the card draws the refusal above the task’s new text, the note still in the field (B.f)', async ({ page, board }) => {
+    board.board.replace('revise', 'before'); // t1 at its first revision, read by the card
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    await expect(card(page, 't1')).toContainText('Log in to the console');
+    await expect(press(page, 't1', 'Done')).toBeEnabled();
+    const reads = await holdReads(page);
+    board.board.replace('done-stale', 'before'); // revised meanwhile: the card still shows the first revision
+    board.board.stage('done-stale');
+    await field(page, 't1').fill('logged in with account B');
+    await press(page, 't1', 'Done').click();
+    await expect(card(page, 't1').locator('[data-task-stale]')).toHaveText('The task changed before your Done arrived, so nothing was applied. Your note is kept. Read it again, then choose Done.', { timeout: 10_000 });
+    expect(lineOf(board.board.acts().at(-1)!)).toMatchObject({ act: 'done', revision: 1 });
+    await reads.release();
+    await expect(card(page, 't1')).toContainText('Log in to the cloud console', { timeout: 10_000 });
+    await expect(card(page, 't1').locator('[data-task-stale]')).toBeVisible();
+    await expect(field(page, 't1')).toHaveValue('logged in with account B');
+    expect(storeTask(board, 't1').state).toBe('open');
+  });
+
+  test('an act the door failed is offered again, and the second call is handed the first’s line byte for byte (B.i)', async ({ page, board }) => {
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t2');
+    board.board.stage('decline');
+    board.board.fail(1);
+    await field(page, 't2').fill('the key is not mine to rotate');
+    await press(page, 't2', 'Decline').click();
+    await expect(card(page, 't2').locator('[data-task-not-sent]')).toContainText('Not sent.', { timeout: 10_000 });
+    await press(page, 't2', 'Send again').click();
+    await expect.poll(() => board.board.acts().length).toBe(2);
+    const [first, second] = board.board.acts();
+    expect(second!.stdin).toBe(first!.stdin);
+    expect(lineOf(second!)).toMatchObject({ act: 'decline', task: 't2', revision: 1, text: 'the key is not mine to rotate', wake: null });
+    await expect(card(page, 't2').locator('[data-task-closing="declined"]')).toBeVisible({ timeout: 10_000 });
+  });
+
+  test('a task closed elsewhere while its card is open is drawn from the store, and an act on it leaves a note at the list’s head (K15)', async ({ page, board }) => {
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board);
+    await seeFirst(page, board, 't1');
+    const reads = await holdReads(page);
+    board.board.replace('act-on-a-closed-task', 'before'); // t1 done on another surface
+    board.board.stage('act-on-a-closed-task');
+    await field(page, 't1').fill('logged in with account B');
+    await press(page, 't1', 'Done').click();
+    await expect(page.locator('[data-task-second="t1"]')).toHaveText('t1 was already completed', { timeout: 10_000 });
+    await reads.release();
+    await expect(card(page, 't1').locator('[data-task-closing="done"]')).toBeVisible({ timeout: 10_000 });
+    await expect(row(page, 't1')).toHaveCount(0);
+    await page.locator('[data-task-second="t1"]').getByRole('button', { name: 'Close' }).click();
+    await expect(page.locator('[data-task-second]')).toHaveCount(0);
+  });
+
+  test('the Closed tab lists the closed tasks, and their cards offer no act (K6, K14)', async ({ page, board }) => {
+    board.board.replace('done-current', 'after'); // t1 done
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board);
+    await page.getByRole('tab', { name: 'Closed' }).click();
+    await expect(row(page, 't1')).toBeVisible({ timeout: 10_000 });
+    await expect(row(page, 't1').locator('[data-task-who]')).toHaveText('Done by you · quayside · session 5eed0000');
+    await expect(page.getByText('A closed task is kept for 30 days.')).toBeVisible();
+    await row(page, 't1').click();
+    await expect(card(page, 't1')).toContainText('The asker can reopen it. It is kept for 30 days.');
+    await expect(card(page, 't1').getByRole('button', { name: 'Done', exact: true })).toHaveCount(0);
+    await expect(card(page, 't1').locator('textarea')).toHaveCount(0);
+  });
+
+  test('a tag chosen on a card filters the list, and its chip removes the filter (K17)', async ({ page, board }) => {
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t2');
+    await card(page, 't2').getByRole('button', { name: 'keys' }).click();
+    await expect(page.locator('[data-task-row]')).toHaveCount(1);
+    await expect(page.locator('[data-task-filter="keys"]')).toBeVisible();
+    await page.getByRole('button', { name: 'Show every task, not only keys' }).click();
+    await expect(page.locator('[data-task-row]')).toHaveCount(2);
+  });
+});
+
+test.describe('the wake (B.h; P12)', () => {
+  test.use({ boardOptions: { store: 'done-current', side: 'before', targets: { [ASKER]: STOPPED } } });
+
+  test('for a stopped asker the box is drawn, ticked on a blocking task and clear on a needed one, and each act carries it as it stands', async ({ page, board }) => {
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board);
+    await seeFirst(page, board, 't1');
+    const box = card(page, 't1').getByRole('checkbox', { name: 'Wake session 5eed0000' });
+    await expect(box).toBeChecked();
+
+    // a comment with the box as it stands: ticked
+    board.board.stage('comment-by-the-human');
+    await field(page, 't1').fill('which account?');
+    await press(page, 't1', 'Comment').click();
+    await expect.poll(() => board.board.acts().length).toBe(2);
+    expect(lineOf(board.board.acts()[1]!)).toMatchObject({ act: 'comment', wake: true });
+    await expect(field(page, 't1')).toHaveValue('', { timeout: 10_000 });
+
+    // a Done with the box cleared on the blocking task: false
+    board.board.stage('done-current');
+    await box.click();
+    await expect(box).not.toBeChecked();
+    await expect(card(page, 't1').locator('[data-task-sentence]')).toHaveText('session 5eed0000 is stopped. It reads what you did when it next resumes.');
+    await field(page, 't1').fill('logged in with account B');
+    await press(page, 't1', 'Done').click();
+    await expect.poll(() => board.board.acts().length).toBe(3);
+    expect(lineOf(board.board.acts()[2]!)).toMatchObject({ act: 'done', wake: false });
+
+    // a decline on the needed task, its box clear by default and ticked by the person: true
+    await row(page, 't2').click();
+    const needed = card(page, 't2').getByRole('checkbox', { name: 'Wake session 5eed0000' });
+    await expect(needed).not.toBeChecked();
+    await needed.click();
+    board.board.stage('decline');
+    await field(page, 't2').fill('the key is not mine to rotate');
+    await press(page, 't2', 'Decline').click();
+    await expect.poll(() => board.board.acts().length).toBe(4);
+    expect(lineOf(board.board.acts()[3]!)).toMatchObject({ act: 'decline', task: 't2', wake: true });
+  });
+
+  for (const [what, target, sentence] of [
+    ['a running asker', RUNNING, 'session 5eed0000 is running and hears of a Done or a comment at once.'],
+    ['a held wake', { ...STOPPED, wake: 'held', why: 'its permission mode asks for approval' }, 'session 5eed0000 is stopped, and this Mac holds its wake: its permission mode asks for approval. It reads what you did when it is next resumed.'],
+    ['an ended asker', { state: 'ended', project_name: 'quayside' }, 'The conversation that asked has ended, so nobody is told. The task is still yours to close; one line goes to quayside’s log.'],
+  ] as const) {
+    test(`for ${what} there is no box, the card says so, and the line carries null`, async ({ page, board }) => {
+      board.board.targets({ [ASKER]: target });
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t2');
+      await expect(card(page, 't2').locator('[data-task-sentence]')).toHaveText(sentence);
+      await expect(card(page, 't2').getByRole('checkbox')).toHaveCount(0);
+      const sent = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/tasks/act');
+      await press(page, 't2', 'Done').click();
+      expect(JSON.parse((await sent).postData()!.trim())).toMatchObject({ act: 'done', task: 't2', wake: null });
+    });
+  }
+
+  test('a MAWS-run asker that is not running: the sentence and no box, and a Done stored with no wake; with the read saying MAWS wakes, the box, ticked', async ({ page, board }) => {
+    board.board.targets({ [ASKER]: { state: 'gone', runner: 'maws', project_name: 'quayside' } });
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board);
+    await seeFirst(page, board, 't1');
+
+    // the board's read saying MAWS wakes such a session (B3's, nothing of this page's): the same card draws the box
+    const wakes = (url: URL) => url.pathname === '/api/tasks';
+    await page.route(wakes, async (route) => {
+      const response = await route.fetch();
+      const read = (await response.json()) as Record<string, unknown>;
+      await route.fulfill({ response, json: read.ok === true ? { ...read, wakesMaws: true } : read });
+    });
+    await page.reload();
+    const box = card(page, 't1').getByRole('checkbox', { name: 'Wake session 5eed0000' });
+    await row(page, 't1').click();
+    await expect(box).toBeChecked({ timeout: 10_000 });
+    const asked = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/tasks/act');
+    await press(page, 't1', 'Done').click();
+    expect(JSON.parse((await asked).postData()!.trim())).toMatchObject({ act: 'done', wake: true });
+    await page.unroute(wakes);
+
+    // as the page's own read says: no box, and the line carries false
+    await page.reload();
+    await row(page, 't1').click();
+    await expect(card(page, 't1').locator('[data-task-sentence]')).toHaveText('MAWS runs session 5eed0000, and it is not running. It reads what you did when it is next opened.', { timeout: 10_000 });
+    await expect(card(page, 't1').getByRole('checkbox')).toHaveCount(0);
+    board.board.stage('done-current');
+    await field(page, 't1').fill('logged in with account B');
+    const before = board.board.acts().length;
+    await press(page, 't1', 'Done').click();
+    await expect.poll(() => board.board.acts().length).toBe(before + 1);
+    expect(lineOf(board.board.acts().at(-1)!)).toMatchObject({ act: 'done', wake: false });
+    await expect.poll(() => storeTask(board, 't1').state).toBe('done');
+    const waiting = board.board.waiting() as { waiting: { task: string; kind: string; wake: boolean }[] };
+    expect(waiting.waiting.filter((entry) => entry.task === 't1')).toEqual([expect.objectContaining({ kind: 'done', wake: false })]);
+  });
+
+  test('a card older than its connection offers no act until its first read on the new one has landed (P21)', async ({ page, board }) => {
+    test.setTimeout(90_000);
+    board.board.targets({ [ASKER]: RUNNING });
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board);
+    await seeFirst(page, board, 't1');
+    await expect(card(page, 't1').locator('[data-task-sentence]')).toHaveText('session 5eed0000 is running and hears of a Done or a comment at once.');
+    await field(page, 't1').fill('logged in with account B');
+
+    const reads = await holdReads(page);
+    board.board.targets({ [ASKER]: STOPPED }); // the asker stops while the tab is away
+    board.board.stage('done-current');
+    const before = board.board.acts().length;
+    const acts: string[] = [];
+    page.on('request', (request) => void (new URL(request.url()).pathname === '/api/tasks/act' && acts.push(request.method())));
+    await board.restart();
+    await expect(press(page, 't1', 'Done')).toBeDisabled({ timeout: 20_000 });
+    await expect(card(page, 't1').locator('[data-task-not-current]')).toBeVisible();
+    await page.waitForTimeout(3_000); // the new connection paired, its first read held
+    await expect(press(page, 't1', 'Done')).toBeDisabled();
+    await press(page, 't1', 'Done').click({ force: true });
+    expect(acts).toEqual([]);
+
+    await reads.release();
+    await expect(card(page, 't1').getByRole('checkbox', { name: 'Wake session 5eed0000' })).toBeChecked({ timeout: 10_000 });
+    await expect(press(page, 't1', 'Done')).toBeEnabled();
+    await press(page, 't1', 'Done').click();
+    await expect.poll(() => board.board.acts().length).toBe(before + 1);
+    expect(lineOf(board.board.acts().at(-1)!)).toMatchObject({ act: 'done', wake: true });
+  });
+});
+
+test.describe('seen, by navigation and by interaction, against the store (P13)', () => {
+  test.use({ boardOptions: { store: 'reopen', side: 'after', targets: { [ASKER]: RUNNING } } });
+
+  test('an address draws the card Updated and writes nothing; a press inside it sends one seen naming the snapshot’s seq', async ({ page, board }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    await expect(card(page, 't1').locator('.transcript-badge')).toHaveText('Updated');
+    await expect(card(page, 't1').locator('[data-task-new]')).toHaveText('new');
+    const bytes = board.board.store();
+    await page.waitForTimeout(10_000);
+    expect(board.board.acts()).toEqual([]);
+    expect(board.board.store()).toBe(bytes);
+    await card(page, 't1').locator('[data-task-markdown]').click();
+    await expect.poll(() => board.board.acts().length).toBe(1);
+    expect(lineOf(board.board.acts()[0]!)).toMatchObject({ act: 'seen', task: 't1', seq: 5 });
+    await expect.poll(() => storeTask(board, 't1').seenSeq).toBe(5);
+    await expect(card(page, 't1').locator('.transcript-badge')).toHaveText('Updated'); // for this viewing (K11)
+  });
+
+  test('from the list: a press of an Updated row sends one seen, of a row that is not Updated none, and a second press none', async ({ page, board }) => {
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board);
+    await row(page, 't2').click();
+    await page.waitForTimeout(1_500);
+    expect(board.board.acts()).toEqual([]);
+    await row(page, 't1').click();
+    await expect.poll(() => board.board.acts().length).toBe(1);
+    await row(page, 't1').click();
+    await page.waitForTimeout(1_500);
+    expect(board.board.acts()).toHaveLength(1);
+  });
+});
+
+test.describe('a board that is empty, cannot be read, or is away (K16)', () => {
+  test.use({ boardOptions: { targets: { [ASKER]: RUNNING } } });
+
+  test('nothing open draws its two lines', async ({ page, board }) => {
+    await open(page, board);
+    await expect(page.getByText('No open tasks on this Mac')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('A session’s tasks for you appear here when it assigns one.')).toBeVisible();
+    await expect(page).toHaveTitle('Tasks');
+  });
+
+  test('a store that cannot be read says so', async ({ page, board }) => {
+    seedChanged(board, () => {});
+    writeFileSync(join(board.home, 'tasks', 'state.json'), '{ not a store');
+    await open(page, board);
+    await expect(page.locator('[data-task-list-note="unreadable"]')).toContainText('The task board on this Mac could not be read.', { timeout: 10_000 });
+  });
+
+  for (const [why, words] of [
+    ['not-installed', 'sminos was not found on this Mac, so its tasks cannot be shown.'],
+    ['not-runnable', 'sminos could not be started on this Mac, so its tasks cannot be shown.'],
+    ['old-sminos', 'The sminos on this Mac is older than the task board. Update it to see tasks here.'],
+    ['failed', 'sminos did not answer. Trying again.'],
+  ] as const) {
+    test(`a board read as ${why} draws its words`, async ({ page, board }) => {
+      await page.route((url) => url.pathname === '/api/tasks', (route) => route.fulfill({ json: { ok: false, why, detail: 'The board could not be read.' } }));
+      await open(page, board);
+      await expect(page.locator(`[data-task-list-note="${why}"]`)).toContainText(words, { timeout: 10_000 });
+    });
+  }
+
+  test('a board whose services are away says so, and returns by itself', async ({ page, board }) => {
+    seedChanged(board, () => {});
+    await open(page, board);
+    await expect(row(page, 't1')).toBeVisible({ timeout: 10_000 });
+    const away = (url: URL) => url.pathname === '/api/tasks';
+    await page.route(away, (route) => route.fulfill({ status: 503, json: { why: 'spine-unavailable' } }));
+    await expect(page.locator('[data-task-trouble="unavailable"]')).toBeVisible({ timeout: 10_000 });
+    await expect(row(page, 't1')).toBeVisible(); // the board as it was stays
+    await page.unroute(away);
+    await expect(page.locator('[data-task-trouble]')).toHaveCount(0, { timeout: 10_000 });
+  });
+
+  test('an address naming a task the store does not hold says so', async ({ page, board }) => {
+    seedChanged(board, () => {});
+    await open(page, board, '/tasks/t99');
+    await expect(page.getByText('This task is not on this Mac’s board.')).toBeVisible({ timeout: 10_000 });
+  });
+
+  test('a body’s links: a web link with its host beside it, every other link refused, raw HTML as text, no remote image', async ({ page, board }) => {
+    seedChanged(board, (tasks) => {
+      tasks.t1!.body = 'Open [the console](https://console.harbour-office.example/login). [mail](mailto:someone@example.com) [script](javascript:alert(1)) [file](docs/notes.md) <b>bold</b> ![shot](https://images.example.com/x.png)';
+    });
+    const remote: string[] = [];
+    page.on('request', (request) => void (new URL(request.url()).hostname.endsWith('example.com') && remote.push(request.url())));
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    const body = card(page, 't1').locator('[data-task-markdown]');
+    await expect(body.getByRole('link', { name: 'the console' })).toHaveAttribute('href', 'https://console.harbour-office.example/login');
+    await expect(body.locator('[data-link-host]')).toHaveText('(console.harbour-office.example)');
+    for (const name of ['mail', 'file']) {
+      const link = body.locator('[data-link-refused]', { hasText: name });
+      await expect(link).toHaveCount(1);
+      expect(await link.getAttribute('href')).toBeNull();
+    }
+    await expect(body.getByText('script')).toBeVisible(); // a `javascript:` link is not even a link: the transcript's gate leaves its words
+    expect(await body.locator('[href]').evaluateAll((all) => all.map((element) => element.getAttribute('href')))).toEqual(['https://console.harbour-office.example/login']);
+    await expect(body.locator('b')).toHaveCount(0);
+    await expect(body).toContainText('<b>bold</b>');
+    expect(remote).toEqual([]);
+  });
+});

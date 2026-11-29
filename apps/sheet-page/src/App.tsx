@@ -98,7 +98,7 @@ export function App() {
   const [screen, setScreen] = useState<Screen>(() => (pairing === null ? 'pairing' : 'waiting'));
   const [unpaired, setUnpaired] = useState<Unpaired | null>(null);
   const [connection, setConnection] = useState<{ state: Connection; since: number }>(() => ({ state: 'connecting', since: Date.now() }));
-  const [bar, setBar] = useState<{ title: string | null; stopped: boolean }>({ title: null, stopped: false });
+  const [bar, setBar] = useState<{ title: string | null; stopped: boolean; tasks: boolean }>({ title: null, stopped: false, tasks: false });
   const awake = useAwake();
   const outline = useOutline();
   const band = useBand(connection);
@@ -210,8 +210,9 @@ export function App() {
   return (
     <Frame
       place={place}
-      title={onSheet ? bar.title : null}
+      title={onSheet || place.at === 'board' ? bar.title : null}
       stopped={onSheet && bar.stopped}
+      tasks={bar.tasks}
       outline={{ open: outline.open, toggle: outline.toggle }}
       band={band}
       navigate={navigate}

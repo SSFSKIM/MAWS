@@ -8,8 +8,9 @@
 //
 // The readers. A task is printed as stored, with `updated` (its `agentSeq` above its `seenSeq`) and its `target`: what
 // the file FAKE_SMINOS_TARGETS names gives for its asker's session (`{ "<session>": { "state", "runner", "wake", "why",
-// "via", "project", "project_name" } }`, each optional), else `gone` in a terminal, so a test moves an asker's state
-// without writing the store. A `project_name` given there is printed on the task and on its target; none is printed
+// "via", "thread", "project", "project_name" } }`, each optional), else `gone` in a terminal, so a test moves an asker's
+// state without writing the store. A `thread` given there stands for the thread sminos's records give the session (the
+// pin's door steps all assign from a session with none), so a card can offer a stopped asker's wake. A `project_name` given there is printed on the task and on its target; none is printed
 // where none is given, as a sminos before the set's version 3 prints none. `list --json` gives the open tasks by their
 // ids' numbers, `list --closed --json` the closed ones (all of them: the stand-in keeps no clock), `waiting --json` the
 // outcomes no start has shown, by `seq`, each with its task's target. No store is `{"v":1,"seq":0,"tasks":[]}`; a store
@@ -100,7 +101,7 @@ const targets = () => (env.FAKE_SMINOS_TARGETS && existsSync(env.FAKE_SMINOS_TAR
 function targetOf(task, given) {
   const asker = task.askers[0];
   const set = given[asker.session] ?? {};
-  const target = { session: asker.session, thread: asker.thread, project: 'project' in set ? set.project : task.project, state: set.state ?? 'gone', runner: set.runner ?? 'terminal', wake: set.wake ?? null, why: set.why ?? '', via: set.via ?? 'self' };
+  const target = { session: asker.session, thread: 'thread' in set ? set.thread : asker.thread, project: 'project' in set ? set.project : task.project, state: set.state ?? 'gone', runner: set.runner ?? 'terminal', wake: set.wake ?? null, why: set.why ?? '', via: set.via ?? 'self' };
   return 'project_name' in set ? { ...target, project_name: set.project_name } : target;
 }
 function readerTask(task, given) {

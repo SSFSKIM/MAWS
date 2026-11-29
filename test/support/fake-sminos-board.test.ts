@@ -225,6 +225,18 @@ describe('the board’s stand-in, its readers', { timeout: 30_000 }, () => {
     ]);
   });
 
+  it('gives an asker the thread FAKE_SMINOS_TARGETS names, where the store’s asker has none', () => {
+    const home = tempDir();
+    seedStore(home, 'done-current');
+    const file = join(tempDir(), 'targets.json');
+    writeFileSync(file, JSON.stringify({ '5eed0000-0000-4000-8000-0000000000a1': { state: 'stopped', wake: 'woken', thread: '7d000000-0000-4000-8000-0000000000b9', project: 'harbour' } }));
+    const board = BoardSnapshotSchema.parse(json(standIn(home, ['task', 'list', '--json'], '', { FAKE_SMINOS_TARGETS: file }).stdout));
+    expect(board.tasks.map((task) => [task.id, task.target.thread, task.target.project, task.askers[0]!.thread])).toEqual([
+      ['t1', '7d000000-0000-4000-8000-0000000000b9', 'harbour', null],
+      ['t2', '7d000000-0000-4000-8000-0000000000b9', 'harbour', null],
+    ]);
+  });
+
   it('answers every store of the pin’s door steps in the model’s shapes', () => {
     for (const name of doorSteps()) {
       for (const side of ['before', 'after'] as const) {
