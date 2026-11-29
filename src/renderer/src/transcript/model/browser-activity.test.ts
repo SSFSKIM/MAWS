@@ -131,13 +131,14 @@ describe('the js calls and turns of a transcript', () => {
 });
 
 describe('the classification of a cua_repl js call', () => {
-  it('is a standalone MCP cell under both of its names, never folded into a group; the browser tools keep their row', () => {
+  // obs23 (the owner's ruling "js + failed join", 2026-11-29, superseding E13's cell of its own)
+  it('is an MCP step of its run under both of its names; the browser tools keep their row', () => {
     expect(CUA_JS_TOOLS).toEqual(['mcp__plugin_cua_cua_repl__js', 'mcp__cua_repl__js']);
     for (const name of CUA_JS_TOOLS) {
       expect(isCuaJsTool(name)).toBe(true);
       expect(presentationOf(name)).toBe('cell');
       const c = classifyTool(name, {}, { denial: null, turn: { closed: false, stopped: false }, continued: false, humanDecision: false, safeguard: 'not_evaluated', imageResult: false, isError: false });
-      expect(c.groupable).toBe(false);
+      expect(c.groupable).toBe(true);
       expect(c.category).toBe('mcp');
     }
     expect(isCuaJsTool('mcp__plugin_cua_cua_repl__js_reset')).toBe(false);
@@ -145,7 +146,7 @@ describe('the classification of a cua_repl js call', () => {
     expect(presentationOf('mcp__maws__browser_act')).toBe('browser_action');
   });
 
-  it('stands between MCP calls as a cell row of its own', () => {
+  it('joins the MCP calls around it in one run', () => {
     const b = builder();
     b.turn('u1');
     for (const id of ['m1', 'm2']) {
@@ -161,7 +162,7 @@ describe('the classification of a cua_repl js call', () => {
     b.end(['u1']);
     const rows = rowsOf(withAllExpanded(applyEvents(createState(null, null), b.events)));
     const work = rows.filter((row) => row.kind === 'group' || row.kind === 'cell').map((row) => (row.kind === 'cell' ? `cell:${row.toolUseId}` : 'group'));
-    expect(work).toEqual(['group', 'cell:j1', 'group']);
+    expect(work).toEqual(['group']);
   });
 });
 
@@ -236,6 +237,38 @@ describe('attached activity rows', () => {
       expect(isPersistentRow(row)).toBe(true); // so the view's work area (view/motion.ts `inWorkArea`) leaves it in view
       expect(row.turnId).not.toBeNull(); // the turn's own row, in its place
     }
+  });
+
+  // obs23: a js call in a run. Its activity follows the run's line while the run is closed, and is drawn under the call
+  // inside the run once it is opened (the run's row carries it), never in both places
+  it('of a js call in a run follow the run’s line while it is closed, and are the opened run’s, under the call', () => {
+    const b = builder('2026-10-08T10:00:00.000Z');
+    b.turn('u1');
+    b.text('m0', 0, 'Opening the page.');
+    b.toolUse('r1', 'Read', { file_path: '/tmp/a' });
+    b.result('r1', 'a');
+    b.toolUse('j1', 'mcp__plugin_cua_cua_repl__js', { code: '1' });
+    const started = Date.parse(b.events.at(-1)!.at);
+    b.tick(2_000);
+    b.result('j1', 'ok');
+    b.toolUse('r2', 'Read', { file_path: '/tmp/b' });
+    b.result('r2', 'b');
+    b.text('m1', 0, 'Done.');
+    b.end(['u1']);
+    const state = withAllExpanded(applyEvents(createState(null, null), b.events));
+    const nav = activity(0, { at: new Date(started + 500).toISOString(), activity: { kind: 'navigated', url: 'https://example.com/', title: '' } });
+    const shot = activity(0, { at: new Date(started + 900).toISOString() });
+    const rows = rowsOf(state);
+    const run = rows.find((row): row is Extract<Row, { kind: 'group' }> => row.kind === 'group')!;
+    const closed = rows.map((row) => (row === run ? { ...run, expanded: false } : row));
+    const attachment = attachmentOf(state, APP, [nav, shot]);
+    expect(shape(withBrowserActivityRows(closed, attachment))).toEqual(['time', 'user', 'text:commentary', 'group', 'act:j1', 'act:j1', 'text:answer', 'divider']);
+    const opened = withBrowserActivityRows(rows, attachment);
+    expect(shape(opened)).toEqual(['time', 'user', 'text:commentary', 'group', 'text:answer', 'divider']);
+    const drawn = opened.find((row): row is Extract<Row, { kind: 'group' }> => row.kind === 'group')!;
+    expect([...drawn.activity!.keys()]).toEqual(['j1']);
+    expect(drawn.activity!.get(tool('j1'))!.map((row) => row.id)).toEqual([browserActivityRow(nav).id, browserActivityRow(shot).id]);
+    expect(withBrowserActivityRows(rows, attachment).find((row) => row.kind === 'group')).toBe(drawn); // kept by reference while nothing changed
   });
 
   it('show nothing for a turn the list does not show (a rewound branch not revealed)', () => {

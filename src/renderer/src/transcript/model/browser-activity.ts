@@ -12,6 +12,9 @@
 // Every activity is a persistent row of its own kind (M3 fix wave), as the old browser action rows were: an attached one
 // sits directly under its call's cell while the turn's work shows, and at the call's place among the turn's persistent
 // rows once it folds (the cell folds with the work and keeps counting in the divider); a standalone one at its time.
+// obs23 (the owner's ruling "js + failed join", 2026-11-29): a `js` call is a step of its run, so its activity is
+// drawn under it inside the run once the run is opened (`activity` on the run's row), and after the run's line while it
+// is closed: in view either way, and never twice.
 import type { BrowserAgentActivity } from '@shared/browser/activity';
 import type { AppSessionId, ToolUseId } from '@shared/graph/ids';
 import { isCuaJsTool } from './classify';
@@ -167,25 +170,56 @@ const timeOf = (row: Row) => {
   return t;
 };
 
+type RunRow = Extract<Row, { kind: 'group' }>;
+// An opened run with the activity of its calls under them: one object per run row and set of lists, so the list's row
+// slot keeps it by reference while neither changes.
+const runs = new WeakMap<RunRow, { lists: readonly (readonly BrowserActivityEntry[])[]; row: RunRow }>();
+function withRunActivity(run: RunRow, attachment: BrowserActivityAttachment): RunRow {
+  const held = run.cells.flatMap((cell) => (cell.toolUseId !== null && attachment.byCall.has(cell.toolUseId) ? [cell.toolUseId] : []));
+  const lists = held.map((id) => attachment.byCall.get(id)!);
+  const kept = runs.get(run);
+  if (kept && kept.lists.length === lists.length && kept.lists.every((list, i) => list === lists[i])) return kept.row;
+  const turnId = run.turnId!;
+  const row: RunRow = { ...run, activity: new Map(held.map((id, i) => [id, lists[i].map((entry) => browserActivityRow(entry, { toolUseId: id, turnId }))])) };
+  runs.set(run, { lists, row });
+  return row;
+}
+
 // The flat list with the activity rows placed (rows are in reading order; a receipt or a loose row may carry an earlier
 // time than the row above it, so a place is "after the last row at or before", never a sort):
-// - a call's rows, in order, directly after its cell when the list shows it (the turn's work is open); else after the
+// - a call's rows, in order, directly after its cell when the list shows it (the turn's work is open); under the call
+//   inside its run when the run is opened, and directly after the run's line when it is closed (obs23); else after the
 //   last row of its turn at or before the call's start, which is the call's place among the turn's persistent rows
 //   (a folded turn); a turn the list does not show at all (a rewound branch not revealed) shows none of them;
 // - a standalone row after the last row at or before its own time.
-export function withBrowserActivityRows(list: Row[], attachment: BrowserActivityAttachment): Row[] {
+export function withBrowserActivityRows(input: Row[], attachment: BrowserActivityAttachment): Row[] {
   const { byCall, calls, standalone } = attachment;
-  if (byCall.size === 0 && standalone.length === 0) return list;
+  if (byCall.size === 0 && standalone.length === 0) return input;
+  let list = input;
   const placed: { at: number; key: number; rows: Row[] }[] = []; // `at`: the index of the row they go before
-  // a call's cell, else the last row of its turn at or before its start
+  // a call's cell or its closed run's line, else the last row of its turn at or before its start; an opened run draws
+  // its calls' rows itself
   const cells = new Map<ToolUseId, number>();
+  const inRun = new Set<ToolUseId>();
   const turnPlace = new Map<ToolUseId, number>();
   list.forEach((row, i) => {
     if (row.kind === 'cell' && row.toolUseId !== null && byCall.has(row.toolUseId)) cells.set(row.toolUseId, i);
+    else if (row.kind === 'group' && row.cells.some((cell) => cell.toolUseId !== null && byCall.has(cell.toolUseId))) {
+      for (const cell of row.cells) {
+        if (cell.toolUseId === null || !byCall.has(cell.toolUseId)) continue;
+        if (row.expanded && row.turnId !== null) inRun.add(cell.toolUseId);
+        else cells.set(cell.toolUseId, i);
+      }
+      if (row.expanded && row.turnId !== null) {
+        if (list === input) list = [...input];
+        list[i] = withRunActivity(row, attachment);
+      }
+    }
     if (row.turnId === null) return;
     for (const [id, anchor] of calls) if (anchor.turnId === row.turnId && timeOf(row) <= anchor.startedAt) turnPlace.set(id, i);
   });
   for (const [id, entries] of byCall) {
+    if (inRun.has(id)) continue;
     const anchor = calls.get(id)!;
     const after = cells.get(id) ?? turnPlace.get(id);
     if (after === undefined) continue;

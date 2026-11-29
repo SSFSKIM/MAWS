@@ -19,6 +19,7 @@ import { callsOfTurn } from '../../surface/adapters';
 import { CellLabel, CellLine, FilePathsContext } from '../cells/CellLine';
 import { rowElementId, useRowSession, useTranscriptContext } from '../context';
 import { useFoldOnClick } from '../fold-on-click';
+import { BrowserActivityRow } from './BrowserActivity';
 import { Chevron, CodeText, LineCounts } from './parts';
 import { ThoughtLine } from './Thinking';
 
@@ -79,10 +80,12 @@ function LineLabel({ line, row }: { line: RunLine; row: GroupRowData }) {
   return <>{row.summary}</>;
 }
 
-// The opened run, computed only while its body is mounted.
+// The opened run, computed only while its body is mounted. obs23: a computer-use call's browser activity is drawn under
+// it, as under a call of its own (the view places it on the row: `withBrowserActivityRows`).
 function RunBody({ row, draw }: { row: GroupRowData; draw: DrawCell }) {
+  const activityOf = (cell: Cell) => (cell.toolUseId === null ? undefined : row.activity?.get(cell.toolUseId));
   return <>{runSegments(row.cells, row.state === 'active').map((segment) => segment.kind === 'calls'
-    ? <div key={`calls:${segment.cells[0].id}`} className="transcript-tool-block" data-group-cells="">{segment.cells.map((cell) => <Fragment key={cell.id}>{draw(cell)}</Fragment>)}</div>
+    ? <div key={`calls:${segment.cells[0].id}`} className="transcript-tool-block" data-group-cells="">{segment.cells.map((cell) => <Fragment key={cell.id}>{draw(cell)}{activityOf(cell)?.map((activity) => <BrowserActivityRow key={activity.id} row={activity} />)}</Fragment>)}</div>
     : <Thought key={segment.id} segment={segment} row={row} />)}</>;
 }
 
