@@ -43,14 +43,18 @@
 // read) ends the feed `unavailable` if the device holds it, and is otherwise withheld and worked out again later (N23).
 // So that nothing a device sees depends on what it may not view: a session's change is about that session alone (it is
 // worked out, and a queued output checked again only where it names it), while a change of access, a new head, a hint
-// that a binding moved and the snapshot's read work out every session; and the sessions are cut and queued in the order
-// of their ids, never in the order the machine first heard of them, which a hidden item can move.
+// that a binding moved and the snapshot's read work out every session. A change confined to sheets the device was not
+// given (its list alike with their items left out) is about none of what it holds: its session is worked out, but one
+// the check cannot judge now ends nothing and republishes nothing, and is worked out again on the backoff, as is a
+// session with such an item withheld. The snapshot's sessions, and which of several due changes goes first, are in
+// attention's order (sheet-handover.ts' `firstAsked`: the earliest item the device is sent, ties by the session's id),
+// never the order the machine first heard of each, which a hidden item can set.
 import { randomBytes } from 'node:crypto';
 import { BACKLOG_BYTES } from '@shared/host/stream-catchup';
 import type { SessionRanks } from './authorize';
 import type { RemoteChannel } from './channels';
 import { dispatchAs, type EndpointServices } from './services';
-import { Deferral, prepareOver, sheetSessionOf, standsAtTake, VIEWED, VIEWED_RUN, type Admits } from './sheet-handover';
+import { Deferral, firstAsked, inAskedOrder, prepareOver, sheetSessionOf, standsAtTake, VIEWED, VIEWED_RUN, type Admits } from './sheet-handover';
 import { prepareSheetStanding, type SheetStanding } from './sheet-standing';
 import { NO_RECORDS, type RecordSource } from './sources';
 import type { Subscription } from './subscriptions';
@@ -128,8 +132,14 @@ type Feed = {
   preparingFor: number | null;
   /** What the device was given of each session as it went on the wire (its items and, where listed, their silent ids). */
   givenWire: Map<string, string>;
-  /** The sessions whose items or placement changed since they were last worked out (and those with an item withheld). */
+  /** The sessions whose items or placement changed since they were last worked out. */
   told: Set<string>;
+  /**
+   * The sessions to work out again for sheets the device was not given alone: a change confined to them, or an item of
+   * one withheld (the bindings unreadable). While the check cannot judge such a session it ends nothing and is
+   * republished nothing (N23); a session also told is worked out as told.
+   */
+  unheld: Set<string>;
   /** A signal of `ALL` since every session was last worked out: until then, every session is, not only those told. */
   full: boolean;
 };
@@ -157,7 +167,7 @@ export class AttentionFeeds {
 
   open(sub: Subscription): void {
     const listed = this.#ctx.sheetListed?.(sub.channel) === true;
-    const feed: Feed = { sub, listed, seq: 0, subbed: false, snapshotted: false, items: null, early: new Map(), placed: new Map(), placing: new Map(), given: new Map(), pending: null, ranks: null, standing: null, rankReads: 0, silent: new Map(), earlySilent: new Map(), deferral: new Deferral(() => this.#retry(feed), this.#ctx.recheckRetryMs), preparingFor: null, givenWire: new Map(), told: new Set(), full: true };
+    const feed: Feed = { sub, listed, seq: 0, subbed: false, snapshotted: false, items: null, early: new Map(), placed: new Map(), placing: new Map(), given: new Map(), pending: null, ranks: null, standing: null, rankReads: 0, silent: new Map(), earlySilent: new Map(), deferral: new Deferral(() => this.#retry(feed), this.#ctx.recheckRetryMs), preparingFor: null, givenWire: new Map(), told: new Set(), unheld: new Set(), full: true };
     this.#feeds.set(sub, feed);
     // The device took some of the stream, or credit came: the queued output may be taken, and the next one due.
     sub.onRoom = () => this.#settle(feed, null);
@@ -190,6 +200,7 @@ export class AttentionFeeds {
       const items: Items = payload.items;
       const silent = silentOf(payload.silent);
       for (const feed of this.#feeds.values()) {
+        const confined = feed.items !== null && this.#confined(feed, [feed.items.get(id) ?? [], feed.silent.get(id) ?? new Set<string>()], [items, silent]);
         if (feed.items === null) {
           feed.early.set(id, items);
           feed.earlySilent.set(id, silent);
@@ -202,8 +213,14 @@ export class AttentionFeeds {
         }
         // A session nobody could rank is placed again at its next change (its record may name its engine session now).
         if (feed.placed.get(id)?.includes(null) === true) feed.placed.delete(id);
-        feed.told.add(id);
-        this.#settle(feed, id);
+        if (confined) {
+          // about nothing the device holds or is about to: what is queued waits as it was
+          feed.unheld.add(id);
+          this.#settle(feed, null);
+        } else {
+          feed.told.add(id);
+          this.#settle(feed, id);
+        }
       }
     } else if (name === 'session.changed' && isObject(payload.record) && isId(payload.record.appId)) {
       const id = payload.record.appId;
@@ -218,6 +235,30 @@ export class AttentionFeeds {
     } else if (name === 'session.removed') {
       for (const feed of this.#feeds.values()) if (this.#judgesSheets(feed)) this.#settle(feed, ALL);
     }
+  }
+
+  /**
+   * Whether a change of one session's items (`[items, silent ids]`, before and after) is confined to sheets the device
+   * was not given: alike once every sheet item of a sheet it holds nothing of, and nothing queued names, is left out.
+   * Before the snapshot is queued, never (the snapshot works out every session).
+   */
+  #confined(feed: Feed, before: [Items, ReadonlySet<string>], after: [Items, ReadonlySet<string>]): boolean {
+    if (!feed.snapshotted) return false;
+    const pending = feed.pending;
+    const queued: Items[] = pending === null ? [] : pending.kind === 'snapshot' ? [...pending.sessions.values()] : pending.items === null ? [] : [pending.items];
+    const held = new Set<string>();
+    for (const list of [...feed.given.values(), ...queued]) {
+      for (const item of list) {
+        const session = sheetSessionOf(item);
+        if (session !== null) held.add(session);
+      }
+    }
+    const kept = (item: unknown) => {
+      const session = sheetSessionOf(item);
+      return session === null || held.has(session);
+    };
+    const shown = ([items, quiet]: [Items, ReadonlySet<string>]) => JSON.stringify(items.filter(kept).map((item) => [item, quiet.has(idOf(item) ?? '')]));
+    return shown(before) === shown(after);
   }
 
   /** The question sheet's C6.1: what is queued, or what the machine lists, holds a sheet item: a hint is worth a look now. */
@@ -472,21 +513,24 @@ export class AttentionFeeds {
     const items = feed.items!;
     if (!feed.snapshotted) {
       if ([...items.keys()].some((id) => this.#unplaced(feed, id))) return false;
-      const sessions = new Map<string, Items>();
+      const cuts: Array<{ id: string; key: string; due: Items }> = [];
       const deferred: string[] = [];
-      // in the order of the sessions' ids: the machine's own order is the order it first heard of each, which an item
-      // the member cannot view can set
-      for (const id of [...items.keys()].sort()) {
+      for (const id of items.keys()) {
         const cut = this.#cut(feed, id, items.get(id)!);
         if (cut.moved) return this.#rankAgain(feed);
         if (cut.deferred) deferred.push(id);
-        if (cut.due !== null) sessions.set(id, cut.due);
+        if (cut.due !== null) cuts.push({ id, key: firstAsked(cut.due), due: cut.due });
       }
+      // in attention's order, never the machine's (the order it first heard of each, which an item the member cannot
+      // view can set)
+      const sessions = new Map(cuts.sort(inAskedOrder).map(({ id, due }): [string, Items] => [id, due]));
       const at = { epoch: this.#epoch, seq: 0 };
       if (!feed.subbed) sub.subbed('snapshot', at);
       feed.subbed = true;
       feed.snapshotted = true;
-      feed.told = new Set(deferred); // what changed so far is in it, but for what it withheld
+      // what changed so far is in it, but for the sheet items it withheld, worked out again on the backoff
+      feed.told = new Set();
+      feed.unheld = new Set(deferred);
       feed.full = false;
       feed.pending = { kind: 'snapshot', sessions, wire: new Map([...sessions].map(([id, list]) => [id, this.#wire(feed, id, list)])) };
       const flat = [...sessions.values()].flat();
@@ -497,26 +541,42 @@ export class AttentionFeeds {
       return true;
     }
     let deferred = false;
-    // every session after a signal of `ALL`, else those told; in the order of their ids, never the maps' (an item the
-    // member cannot view can set where a session's key stands in them: an order side channel under backpressure)
-    const candidates = feed.full ? new Set([...items.keys(), ...feed.given.keys(), ...feed.told]) : new Set(feed.told);
+    // every session after a signal of `ALL`, else those told or unheld, each worked out before any goes; the first in
+    // attention's order goes, never the first in the maps' (an item the member cannot view can set where a session's key
+    // stands in them: an order side channel under backpressure)
+    const candidates = feed.full ? new Set([...items.keys(), ...feed.given.keys(), ...feed.told, ...feed.unheld]) : new Set([...feed.told, ...feed.unheld]);
+    let next: { id: string; key: string; due: Items | null; wire: string | null; deferred: boolean } | null = null;
     for (const id of [...candidates].sort()) {
       if (this.#unplaced(feed, id)) continue; // its placement is read: settled again when it lands
       const cut = this.#cut(feed, id, items.get(id) ?? []);
       if (cut.moved) return this.#rankAgain(feed);
+      // worked out for sheets the device was not given alone, and the check cannot judge it now: nothing ends and
+      // nothing is republished; it stays unheld, worked out again on the backoff (N23)
+      if (!feed.full && !feed.told.has(id) && (cut.heldUnjudged || cut.deferred)) {
+        deferred = true;
+        continue;
+      }
       if (cut.heldUnjudged) {
         this.#ctx.log("endpoint: an attention feed ended: the index's bindings could not be read for a sheet item it holds");
         sub.end('unavailable');
         return false;
       }
       deferred ||= cut.deferred;
-      // a session with an item withheld stays told, worked out again on the backoff
-      if (!cut.deferred) feed.told.delete(id);
       const due = cut.due;
       // compared as it goes on the wire, so a fresh copy of what the device holds (a change of an item it is not given
       // re-emits the whole session's list) tells nothing (N23)
       const wire = due === null ? null : this.#wire(feed, id, due);
-      if (wire === (feed.givenWire.get(id) ?? null)) continue;
+      if (wire === (feed.givenWire.get(id) ?? null)) {
+        this.#workedOut(feed, id, cut.deferred);
+        continue;
+      }
+      // due: it stays told (or unheld) until it goes. An emptied session stands where what the device holds of it does
+      const key = firstAsked(due ?? feed.given.get(id) ?? []);
+      if (next === null || inAskedOrder({ key, id }, next) < 0) next = { id, key, due, wire, deferred: cut.deferred };
+    }
+    if (next !== null) {
+      const { id, due, wire } = next;
+      this.#workedOut(feed, id, next.deferred);
       feed.pending = { kind: 'change', appSessionId: id, items: due, wire };
       const body = feed.listed ? { appSessionId: id, items: due ?? [], silent: this.#silentOf(feed, id, due ?? []) } : { appSessionId: id, items: due ?? [] };
       sub.ev({ epoch: this.#epoch, seq: ++feed.seq }, body, this.#predicate(feed, due ?? []));
@@ -526,6 +586,13 @@ export class AttentionFeeds {
     if (deferred) feed.deferral.defer();
     else feed.deferral.clear();
     return false;
+  }
+
+  /** A session worked out: no longer told; unheld while a sheet item of it is withheld (`deferred`), worked out again then. */
+  #workedOut(feed: Feed, id: string, deferred: boolean): void {
+    feed.told.delete(id);
+    if (deferred) feed.unheld.add(id);
+    else feed.unheld.delete(id);
   }
 
   /** The sheet's step answered `moved` (its ranks no longer current): they are read again, and nothing is queued meanwhile. */

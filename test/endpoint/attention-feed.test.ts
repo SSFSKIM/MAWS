@@ -386,6 +386,8 @@ const sheetItem = (appSessionId: string, session: string, q = 'q1') => ({
 const permItem = (appSessionId: string, id = 'perm-1') => ({ id, appSessionId, kind: 'permission', summary: 'Allow Bash?', createdAt: AT, state: 'pending', stateChangedAt: AT, expiresAt: null });
 /** The same value freshly parsed, as each event of the machine's carries it. */
 const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+/** The same item, asked at `createdAt`. */
+const at = <T extends object>(item: T, createdAt: string): T => ({ ...item, createdAt });
 
 /**
  * The machine (`attention.list`, `attention.snapshot`, `session.get`, `sheet.session`), the index's bindings, sminos's
@@ -827,7 +829,8 @@ describe('what an attention device sees depends on nothing it cannot view (the q
     expect(seen[0]).toEqual(seen[1]);
   });
 
-  it('orders the opening snapshot, and the changes a device out of credit is sent, by app session, alike whether an item it cannot view made a session known first', async () => {
+  it('orders the opening snapshot, and the changes a device out of credit is sent, by the earliest item it is sent of each session, alike whether an item it cannot view is earlier still or made a session known first', async () => {
+    const [T0, T1, T2, T3, T4] = ['2026-11-28T09:00:00.000Z', '2026-11-28T09:01:00.000Z', '2026-11-28T09:02:00.000Z', '2026-11-28T09:03:00.000Z', '2026-11-28T09:04:00.000Z'];
     const seen: Array<{ snap: unknown; order: unknown[] }> = [];
     for (const hidden of [true, false]) {
       const s = sheetScene({ listed: true });
@@ -835,25 +838,109 @@ describe('what an attention device sees depends on nothing it cannot view (the q
         s.records.set(id, { appId: id, engineSessionId: engine });
         s.state.views.add(`B:${engine}`);
       }
-      s.run(RUN, 'app-r'); // a MAWS-run session the member does not view, whose sheet item app-q's list carries
+      s.run(RUN, 'app-r'); // a MAWS-run session the member does not view, whose sheet item app-p's list carries
       s.state.views.delete(`B:${RUN}`);
-      // with the hidden item, the machine heard of app-q first (its list's order is the order it first heard of each)
-      if (hidden) s.machine.set('app-q', [sheetItem('app-q', RUN)]);
-      s.machine.set('app-p', [permItem('app-p')]);
-      s.machine.set('app-q', hidden ? [permItem('app-q'), sheetItem('app-q', RUN)] : [permItem('app-q')]);
+      const secret = at(sheetItem('app-p', RUN), T0); // earlier than anything the device is sent
+      // the machine lists its sessions in the order it first heard of each: with the hidden item, app-p first
+      if (hidden) s.machine.set('app-p', [secret]);
+      s.machine.set('app-q', [at(permItem('app-q'), T2)]);
+      s.machine.set('app-p', hidden ? [at(permItem('app-p'), T3), secret] : [at(permItem('app-p'), T3)]);
       s.open(1); // the snapshot spends the credit
       await settle();
-      s.change('app-x', [permItem('app-x')]); // waiting for credit
+      s.change('app-x', [at(permItem('app-x'), T1)]); // waiting for credit
       await settle();
-      s.change('app-q', [permItem('app-q'), permItem('app-q', 'perm-2'), ...(hidden ? [sheetItem('app-q', RUN)] : [])]);
-      s.change('app-p', [permItem('app-p'), permItem('app-p', 'perm-2')]);
+      s.change('app-p', [at(permItem('app-p'), T3), at(permItem('app-p', 'perm-2'), T4), ...(hidden ? [secret] : [])]);
+      s.change('app-q', [at(permItem('app-q'), T2), at(permItem('app-q', 'perm-2'), T4)]);
       await settle();
       s.credit(1 << 20);
       await settle();
       seen.push({ snap: s.snaps(), order: s.bodies().map((body) => (body as { appSessionId: string }).appSessionId) });
       expect(s.delivered()).not.toContain(`sheet:${RUN}:q1`);
     }
-    expect(seen[1]).toEqual({ snap: [{ items: [permItem('app-p'), permItem('app-q')], silent: [] }], order: ['app-x', 'app-p', 'app-q'] });
+    expect(seen[1]).toEqual({ snap: [{ items: [at(permItem('app-q'), T2), at(permItem('app-p'), T3)], silent: [] }], order: ['app-x', 'app-q', 'app-p'] });
     expect(seen[0]).toEqual(seen[1]);
+  });
+
+  it('orders them as the machine lists them where no item is hidden and its sessions were first heard of in the order of their items (master’s order)', async () => {
+    const [T1, T2, T3, T5] = ['2026-11-28T09:01:00.000Z', '2026-11-28T09:02:00.000Z', '2026-11-28T09:03:00.000Z', '2026-11-28T09:05:00.000Z'];
+    const s = sheetScene({ listed: false });
+    const sessions = [['app-z', P, T1], ['app-m', Q, T2], ['app-a', X, T3]] as const; // the machine's order, not the ids'
+    for (const [id, engine, created] of sessions) {
+      s.records.set(id, { appId: id, engineSessionId: engine });
+      s.state.views.add(`B:${engine}`);
+      s.machine.set(id, [at(permItem(id), created)]);
+    }
+    s.open(0); // the snapshot waits for credit, and the changes heard meanwhile compete once it is taken
+    await settle();
+    for (const [id, , created] of [...sessions].reverse()) s.change(id, [at(permItem(id), created), at(permItem(id, 'perm-2'), T5)]);
+    await settle();
+    s.credit(1 << 20);
+    await settle();
+    expect(s.snaps()).toEqual([sessions.map(([id, , created]) => at(permItem(id), created))]);
+    expect(s.bodies().map((body) => (body as { appSessionId: string }).appSessionId)).toEqual(['app-z', 'app-m', 'app-a']);
+  });
+});
+
+describe('what an attention device sees depends on no sheet it was not given (the question sheet’s C6.1, the branch review’s second round)', () => {
+  it('keeps a feed that holds a sheet item as it was, the bindings unreadable, whether or not an item of a sheet it cannot view in the same app session changes; a change of access still ends it (N23)', async () => {
+    const seen: unknown[][] = [];
+    for (const changed of [true, false]) {
+      const s = sheetScene({ listed: true });
+      s.terminal(TERMINAL, 'app-x');
+      s.state.views.add(`A:${TERMINAL}`);
+      s.run(RUN, 'app-x'); // a MAWS-run session the member does not view, its sheet listed under the same app session
+      s.machine.set('app-x', [sheetItem('app-x', TERMINAL), sheetItem('app-x', RUN)]);
+      s.open();
+      await settle();
+      expect(s.delivered()).toEqual([`sheet:${TERMINAL}:q1`]);
+      s.state.ready = false; // the bindings cannot be read; the device holds app-x's terminal item, which nothing changes
+      if (changed) s.change('app-x', [fresh(sheetItem('app-x', TERMINAL)), sheetItem('app-x', RUN), sheetItem('app-x', RUN, 'q2')], [`sheet:${RUN}:q2`]);
+      await new Promise((resolve) => setTimeout(resolve, 60)); // past the backoff's retries
+      seen.push(s.seen());
+      expect(s.ended(), String(changed)).toEqual([]);
+      s.feeds.accessChanged();
+      await settle();
+      expect(s.ended(), String(changed)).toEqual([{ t: 'ended', sub: 'att', reason: 'unavailable' }]);
+    }
+    expect(seen[0]).toEqual(seen[1]);
+  });
+
+  it('sends a new question of a sheet the member views, heard in an app session it holds an item of while the bindings cannot be read, once they can, ending nothing', async () => {
+    const s = sheetScene({ listed: true });
+    s.terminal(TERMINAL, 'app-x');
+    s.state.views.add(`A:${TERMINAL}`);
+    s.run(RUN, 'app-x');
+    s.state.views.add(`B:${RUN}`); // viewed, with nothing on its sheet yet
+    s.machine.set('app-x', [sheetItem('app-x', TERMINAL)]);
+    s.open();
+    await settle();
+    s.state.ready = false;
+    s.change('app-x', [sheetItem('app-x', TERMINAL), sheetItem('app-x', RUN)]);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(s.bodies()).toEqual([]);
+    expect(s.ended()).toEqual([]);
+    s.state.ready = true; // worked out again on the backoff
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(s.bodies()).toEqual([{ appSessionId: 'app-x', items: [sheetItem('app-x', TERMINAL), sheetItem('app-x', RUN)], silent: [] }]);
+    expect(s.ended()).toEqual([]);
+  });
+
+  it('sends an item left out of the snapshot as the member’s to view once a share made while the bindings cannot be read can be judged, with no other event', async () => {
+    const s = sheetScene({ listed: true });
+    s.terminal(TERMINAL, 'app-t');
+    s.machine.set('app-t', [sheetItem('app-t', TERMINAL)]); // not the member's to view: left out of the snapshot
+    s.open();
+    await settle();
+    expect(s.snaps()).toEqual([{ items: [], silent: [] }]);
+    s.state.ready = false;
+    s.state.views.add(`A:${TERMINAL}`); // shared during the outage
+    s.feeds.accessChanged();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(s.bodies()).toEqual([]);
+    expect(s.ended()).toEqual([]);
+    s.state.ready = true; // nothing is said; the backoff works it out again
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(s.bodies()).toEqual([{ appSessionId: 'app-t', items: [sheetItem('app-t', TERMINAL)], silent: [] }]);
+    expect(s.ended()).toEqual([]);
   });
 });

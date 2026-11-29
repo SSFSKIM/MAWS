@@ -27,6 +27,23 @@ export function sheetSessionOf(item: unknown): string | null {
   return id === null ? null : (questionOfItem(id)?.session ?? null);
 }
 
+/**
+ * Where an app session stands in an attention answer (the snapshot, `attention.list`, and which of several due changes
+ * goes first): the earliest `createdAt` among the items of it the caller is sent ('' where none carries one), ties by
+ * the app session's id. Never the machine's own order, the order it first heard of each session, which an item the
+ * caller cannot view can set; and never an item the caller is not sent (the branch review's second round, N23).
+ */
+export function firstAsked(items: readonly unknown[]): string {
+  let first: string | null = null;
+  for (const item of items) {
+    const at = typeof item === 'object' && item !== null ? (item as { createdAt?: unknown }).createdAt : undefined;
+    if (typeof at === 'string' && (first === null || at < first)) first = at;
+  }
+  return first ?? '';
+}
+/** Two app sessions in that order: `key` as `firstAsked` gives it, then `id`. */
+export const inAskedOrder = (a: { key: string; id: string }, b: { key: string; id: string }): number => (a.key < b.key ? -1 : a.key > b.key ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
 /** Whether a verdict lets a message of the sheet go: `view` held, and (a path that admits one kind) the kind it admits. */
 export type Admits = (verdict: SheetVerdict) => boolean;
 /** Any session the member views. */

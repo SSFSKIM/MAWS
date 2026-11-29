@@ -244,7 +244,11 @@ export class SheetFeeds {
           if (pending.kind === 'change' && scope === pending.session) {
             const refreshed = this.#refresh(feed, feed.standing, pending);
             if (refreshed === 'moved') return this.#again(feed);
-            if (refreshed === 'replaced' && sub.backlog === 0) continue; // taken at once: the next is due
+            if (refreshed === 'replaced') {
+              // the latest may be larger than what it replaced: held to the bound as any output queued
+              if (sub.backlog > (this.#ctx.backlogBytes ?? BACKLOG_BYTES)) return void sub.end('behind');
+              if (sub.backlog === 0) continue; // taken at once: the next is due
+            }
             if (refreshed !== 'withdrawn') return;
           } else return void sub.unhold();
         } else if (!this.#takeBack(feed)) return;
@@ -265,20 +269,17 @@ export class SheetFeeds {
   }
 
   /**
-   * The queued output left: the device holds it. An announcement heard while it waited is not told again for itself: a
-   * session's latest summary goes once, however many came meanwhile (one that changed it still differs from what is held).
+   * The queued output left: the device holds it. What stays told is what was announced after the output was worked out
+   * (its construction cleared what it took in, and a replacement what it replaced): it is worked out next, against what
+   * the device now holds, so an announcement heard while the output waited for credit is never lost (A3).
    */
   #taken(feed: Feed): void {
     const pending = feed.pending!;
     feed.pending = null;
     if (pending.kind === 'snapshot') {
-      for (const [session, summary] of pending.sessions) {
-        feed.given.set(session, summary);
-        feed.told.delete(session);
-      }
+      for (const [session, summary] of pending.sessions) feed.given.set(session, summary);
       return;
     }
-    feed.told.delete(pending.session);
     if (pending.summary === null) feed.given.delete(pending.session);
     else feed.given.set(pending.session, pending.summary);
   }

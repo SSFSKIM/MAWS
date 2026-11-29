@@ -112,7 +112,7 @@ import { listingWithdrawn, type Member, type RecordSays } from './rl10/members';
 import { dispatchAs, type EndpointServices } from './services';
 import type { RecordSource, SessionTarget } from './sources';
 import { namedSessions, projectSessions, SESSION_NAMING, type SessionSafe } from './session-safe';
-import { prepareOver, sheetSessionOf, VIEWED, VIEWED_RUN } from './sheet-handover';
+import { firstAsked, inAskedOrder, prepareOver, sheetSessionOf, VIEWED, VIEWED_RUN } from './sheet-handover';
 import { judgedOnce, NO_SESSION, prepareSheetStanding, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import { namesSession, type SessionSubscription, type Subscription } from './subscriptions';
 import { placeRecorded, recordedPlacement, SheetUnavailable, type Placement, type RecordPlacement, type SheetBindingSource } from './targets';
@@ -242,8 +242,20 @@ function pythonNumber(v: number): string {
 class DecisionMoved extends Error {}
 
 const sessionOf = (v: unknown): string | null => (isObject(v) && isText(v.appSessionId, 512) ? v.appSessionId : null);
-/** Items in the order of their app sessions' ids, each session's in the order given (a stable sort). */
-const bySession = (items: unknown[]): unknown[] => items.map((item, at) => ({ item, at, id: sessionOf(item) ?? '' })).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : a.at - b.at)).map(({ item }) => item);
+/**
+ * Items by their app sessions in attention's order (sheet-handover.ts' `firstAsked`: the earliest of the items given,
+ * ties by the session's id), each session's in the order given (a stable sort).
+ */
+function bySession(items: unknown[]): unknown[] {
+  const groups = new Map<string, unknown[]>();
+  for (const item of items) {
+    const id = sessionOf(item) ?? '';
+    const group = groups.get(id);
+    if (group === undefined) groups.set(id, [item]);
+    else group.push(item);
+  }
+  return [...groups].map(([id, group]) => ({ id, key: firstAsked(group), group })).sort(inAskedOrder).flatMap(({ group }) => group);
+}
 
 /**
  * P5 O7 M6: each `each-session` row's answer, by the sessions it names: `attention.list`'s items, `session.search`'s
@@ -733,9 +745,8 @@ export class Calls {
       const seen = (id: string): Placement[] => [...(listed.has(id) ? [listed.get(id)!] : []), placed.get(id) ?? null, ...(heard.get(id) ?? [])];
       const kept = (id: string | null) => id !== null && seen(id).every((placement) => ranks.holds(placement, grade));
       // a sheet item goes where the check admits it on its own engine session in this step (one the check cannot judge,
-      // the bindings unreadable, is withheld: N23), any other item by its app session's placements; the sessions in the
-      // order of their ids, each one's items in the machine's order (the machine's order of sessions is the order it
-      // first heard of each, which an item the caller cannot view can set: attention-feed.ts' order)
+      // the bindings unreadable, is withheld: N23), any other item by its app session's placements; the sessions by the
+      // earliest item of each kept, ties by their ids, each one's items in the machine's order (`bySession`)
       if (sheetStep !== null) return { ok: true, output: Array.isArray(output) ? bySession(output.filter((item) => (sheetSessionOf(item) === null ? kept(sessionOf(item)) : admits(sheetStep(sheetSessionOf(item)!, 'view'))))) : [] };
       return { ok: true, output: filter.keep(output, kept, ranks.ownsMachine(), asked) };
     };

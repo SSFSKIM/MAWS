@@ -583,3 +583,40 @@ describe('what another sheet’s announcement can move (the question sheet’s C
     expect(orders[0]).toEqual(orders[1]);
   });
 });
+
+describe('what the sheet feed keeps and bounds while an output waits (the question sheet’s C6.1, the branch review’s second round)', () => {
+  it('tells an announcement heard while its snapshot waits for credit, once the snapshot is taken: a new summary, and a record gone (A3)', async () => {
+    for (const next of [summary(S1, { open: 2 }), null]) {
+      const s = scene();
+      s.run(S1);
+      s.machine.set(S1, summary(S1));
+      s.state.views.add(`B:${S1}`);
+      s.open(0); // the snapshot waits for credit
+      await settle();
+      expect(s.snaps()).toEqual([]);
+      s.announce(S1, next); // after the snapshot was worked out, before it leaves
+      await settle();
+      s.credit(1 << 20);
+      await settle();
+      expect(s.snaps(), String(next)).toEqual([{ sessions: [summary(S1)] }]);
+      expect(s.bodies(), String(next)).toEqual([{ session: S1, summary: next }]);
+      expect(s.seqs()).toEqual([1]);
+    }
+  });
+
+  it('ends `behind` when a change waiting for credit is replaced by a latest summary past the backlog bound', async () => {
+    const s = scene({ backlogBytes: 2_000 });
+    s.run(S1);
+    s.machine.set(S1, summary(S1));
+    s.state.views.add(`B:${S1}`);
+    s.open(1); // the snapshot spends the credit
+    await settle();
+    s.announce(S1, summary(S1, { open: 2 })); // waiting for credit, well inside the bound
+    await settle();
+    expect(s.ended()).toEqual([]);
+    s.announce(S1, summary(S1, { open: 3 }, { title: 't'.repeat(4_000) })); // replaces it, past the bound
+    await settle();
+    expect(s.ended()).toEqual([{ t: 'ended', sub: 'sheet', reason: 'behind' }]);
+    expect(s.bodies()).toEqual([]);
+  });
+});
