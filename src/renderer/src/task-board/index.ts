@@ -6,7 +6,7 @@
 export type { TaskBoardHost } from './host';
 export { again, answered, EMPTY_BOARD_MEMORY, EMPTY_TASK_MEMORY, opened, press, taskMemory, viewing, wakeChoice, type BoardMemory, type TaskMemory } from './memory';
 export { TaskBoard, BOARD_WIDE_PX, type TaskBoardProps } from './TaskBoard';
-export { TaskList, type BoardTab, type TaskListProps } from './TaskList';
+export { TaskList, type BoardTab, type BoardUnreadableRead, type TaskListProps } from './TaskList';
 export { TaskCard, NOTE_MAX, type TaskAct, type TaskCardProps } from './TaskCard';
 export { TaskMarkdown, type TaskMarkdownProps } from './TaskMarkdown';
 export { BOARD_WORDS } from './copy';

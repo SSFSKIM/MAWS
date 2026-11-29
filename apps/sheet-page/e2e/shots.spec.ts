@@ -85,7 +85,9 @@ test('the board’s screens, pictured', async ({ page }) => {
     mawsd.board.targets({ [asker]: { state: 'stopped', wake: 'woken', thread: '7d000000-0000-4000-8000-0000000000b9', project: 'harbour', project_name: 'quayside' } });
     await expect(page.locator('[data-task-card="t1"]').getByRole('checkbox')).toBeVisible({ timeout: 10_000 });
     await shot(page, 'board-1280-wake');
+    mawsd.board.replace('done-current', 'after'); // t1 done: a closed row to picture
     await page.getByRole('tab', { name: 'Closed' }).click();
+    await expect(page.locator('[data-task-row="t1"]')).toBeVisible({ timeout: 10_000 });
     await shot(page, 'board-1280-closed');
     await page.setViewportSize({ width: 480, height: 860 });
     await page.goto(`${mawsd.url}/tasks`);

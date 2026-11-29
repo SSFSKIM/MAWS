@@ -85,6 +85,7 @@ export const BOARD_WORDS = {
   acted: { done: 'marked it done', declined: 'declined it', comment: 'commented' },
   sentTo: (who: string) => `Sent to ${who}`, // K13
   woken: (asker: string) => `${asker} was woken for it`, // K13
+  owed: (who: string) => `A notice to ${who}, not delivered yet`, // own: sminos appended it, and its delivery has not answered
   nextStart: (asker: string) => `${asker} reads it at its next start`, // K13
   sending: (asker: string) => `Being sent to ${asker}`, // own: the sending still due
   nothingSent: (asker: string) => `Nothing could be sent; ${asker} reads it at its next start`, // own

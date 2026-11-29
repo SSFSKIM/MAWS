@@ -8,7 +8,7 @@
 import { createContext, useContext, type ComponentProps, type ReactNode } from 'react';
 import { linkHost } from '@shared/task-board/link';
 import { sheetLinkAction } from '../sheet';
-import { NO_ACTIONS, TranscriptActionsProvider, type TranscriptActions } from '../transcript/view/context';
+import { OwnTranscriptActionsProvider } from '../transcript/view/context';
 import { Markdown } from '../transcript/view/markdown/Markdown';
 import type { TaskBoardHost } from './host';
 
@@ -44,20 +44,6 @@ function TaskLink({ href, children }: ComponentProps<'a'>): ReactNode {
   );
 }
 
-// Every action a part of the transcript's Markdown could reach, none of the app's: links are the board's own above
-const NO_APP_ACTIONS: TranscriptActions = {
-  ...NO_ACTIONS,
-  openArtifactTab: undefined,
-  showOpenArtifactTab: undefined,
-  openCommit: undefined,
-  undeleteArtifact: undefined,
-  userRowMark: undefined,
-  droppedRowMark: undefined,
-  outputAction: undefined,
-  renderBlockedCall: undefined,
-  forkFrom: undefined,
-};
-
 export interface TaskMarkdownProps {
   markdown: string;
   host: Pick<TaskBoardHost, 'openLink'>;
@@ -67,9 +53,9 @@ export function TaskMarkdown({ markdown, host }: TaskMarkdownProps) {
   return (
     <div className="min-w-0" data-task-markdown="">
       <HostContext.Provider value={host}>
-        <TranscriptActionsProvider actions={NO_APP_ACTIONS}>
+        <OwnTranscriptActionsProvider>
           <Markdown markdown={markdown} live={false} link={TaskLink} />
-        </TranscriptActionsProvider>
+        </OwnTranscriptActionsProvider>
       </HostContext.Provider>
     </div>
   );

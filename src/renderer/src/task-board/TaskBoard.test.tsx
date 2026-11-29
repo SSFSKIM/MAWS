@@ -108,6 +108,16 @@ describe('the layout (K1)', () => {
     expect(row('t7').getAttribute('aria-current')).toBe('true');
   });
 
+  it('below it, an address whose task cannot be read says why in the card’s place', () => {
+    const { rerender } = render(<Surface host={recordingHost()} board={{ ok: false, why: 'not-installed', detail: '' }} chosen="t7" />);
+    expect(screen.getByText('sminos was not found on this Mac, so its tasks cannot be shown.')).toBeTruthy();
+    rerender(<Surface host={recordingHost()} board={null} trouble="unavailable" chosen="t7" />);
+    expect(screen.getByText('MAWS’s session services are not available right now. Trying again.')).toBeTruthy();
+    rerender(<Surface host={recordingHost()} board={snapshot(TASKS)} card={() => ({ ok: false, why: 'unreadable', detail: 'The board is too large to read.' })} chosen="t99" />);
+    expect(screen.getByText('The task board on this Mac could not be read.')).toBeTruthy();
+    expect(screen.getByText('The board is too large to read.')).toBeTruthy();
+  });
+
   it('below it, stands the list alone, and a chosen task’s card in its place', () => {
     render(<Surface host={recordingHost()} board={snapshot(TASKS)} />);
     expect(document.querySelector('[data-task-board]')!.getAttribute('data-task-board')).toBe('narrow');
@@ -159,6 +169,61 @@ describe('seen, by a deliberate act and never by an address (P13)', () => {
     fireEvent.pointerDown(cardOf('t9'));
     await settle();
     expect(host.lines.map((line) => line.act)).toEqual(['seen', 'seen']);
+  });
+
+  it('names the read the card draws, which may be newer than the list’s row', async () => {
+    wide();
+    const host = recordingHost();
+    const shown = TASKS.find((task) => task.id === 't9')!;
+    render(<Surface host={host} board={snapshot(TASKS, 7)} card={(id) => (id === 't9' ? { task: { ...shown, title: 'Pay the proof invoice, as read again' }, seq: 11 } : null)} />);
+    fireEvent.click(row('t9'));
+    await settle();
+    expect(cardOf('t9').textContent).toContain('as read again');
+    expect(host.lines).toEqual([{ v: 1, key: '00000000-0000-4000-8000-000000000001', act: 'seen', task: 't9', seq: 11 }]);
+  });
+
+  it('an answer that arrives after its viewing ended is kept by none: a new viewing sends its own', async () => {
+    wide();
+    const held: ((result: BoardActResult) => void)[] = [];
+    const sent: BoardActLine[] = [];
+    const host = recordingHost({
+      act: (line) => {
+        sent.push(line);
+        return line.act === 'seen' && held.length === 0 ? new Promise((resolve) => held.push(resolve)) : Promise.resolve({ ok: true, verdicts: [applied(line)] });
+      },
+    });
+    render(<Surface host={host} board={snapshot(TASKS, 7)} />);
+    fireEvent.click(row('t9'));
+    fireEvent.click(row('t7'));
+    fireEvent.click(row('t9')); // a new viewing of t9, while the first viewing's seen is out
+    await act(async () => held[0]!({ ok: true, verdicts: [applied(sent[0]!)] }));
+    fireEvent.pointerDown(cardOf('t9'));
+    await settle();
+    expect(sent.map((line) => [line.act, line.task])).toEqual([
+      ['seen', 't9'],
+      ['seen', 't9'],
+    ]);
+  });
+
+  it('an answer that arrives after the board left the screen (a connection’s end, a pairing’s change) is kept by none', async () => {
+    wide();
+    const held: ((result: BoardActResult) => void)[] = [];
+    const sent: BoardActLine[] = [];
+    const host = recordingHost({
+      act: (line) => {
+        sent.push(line);
+        return held.length === 0 ? new Promise((resolve) => held.push(resolve)) : Promise.resolve({ ok: true, verdicts: [applied(line)] });
+      },
+    });
+    let memory = EMPTY_BOARD_MEMORY;
+    const card = (id: string) => ({ task: TASKS.find((task) => task.id === id)!, seq: 7 });
+    const board = (shown: boolean) => (shown ? <TaskBoard board={snapshot(TASKS, 7)} closed={null} card={card} chosen="t9" onChoose={() => {}} host={host} memory={memory} onMemory={(update) => void (memory = update(memory))} /> : null);
+    const { rerender } = render(board(true));
+    fireEvent.pointerDown(cardOf('t9'));
+    rerender(board(false));
+    expect(sent.map((line) => line.act)).toEqual(['seen']);
+    await act(async () => held[0]!({ ok: true, verdicts: [applied(sent[0]!)] }));
+    expect(memory.tasks.t9?.seen ?? null).toBeNull();
   });
 });
 
@@ -280,6 +345,27 @@ describe('the acts (K8 to K12; P11, P12, P21)', () => {
     expect(host.lines[1]).toEqual(host.lines[0]); // the same line, its key with it
   });
 
+  it('an act whose answer was lost keeps its Send again when the card reads closed, and offers no new act', async () => {
+    wide();
+    const host = recordingHost();
+    host.answer(() => ({ ok: false, why: 'failed', message: 'MAWS did not answer.' })); // the door applied it; the answer was lost
+    const t7 = TASKS.find((task) => task.id === 't7')!;
+    const { rerender } = render(<Surface host={host} board={snapshot(TASKS)} chosen="t7" />);
+    await settle();
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await settle();
+    const closed = { ...t7, state: 'done' as const, updated: false, closed: { how: 'done' as const, seq: 4, at: '2026-11-27T16:40:00.000Z', text: '' } };
+    rerender(<Surface host={host} board={snapshot([closed])} chosen="t7" />);
+    expect(cardOf('t7').querySelector('[data-task-closing="done"]')).not.toBeNull();
+    expect(within(cardOf('t7')).queryByRole('button', { name: 'Done' })).toBeNull();
+    expect(cardOf('t7').querySelector('textarea')).toBeNull();
+    fireEvent.click(within(cardOf('t7')).getByRole('button', { name: 'Send again' }));
+    await settle();
+    expect(host.lines).toHaveLength(2);
+    expect(host.lines[1]).toEqual(host.lines[0]);
+    expect(within(cardOf('t7')).queryByRole('button', { name: 'Send again' })).toBeNull();
+  });
+
   it('a stale verdict: the note above the task’s text, and the typed note kept (K12)', async () => {
     const host = recordingHost();
     host.answer((line) => ({ ok: true, verdicts: [{ v: 1, key: line.key, act: 'done', verdict: 'stale', task: 't7', revision: 3, state: 'open' }] }));
@@ -365,12 +451,26 @@ describe('the card (K7, K11, K13, K14) and the tags (K17)', () => {
     const shown: boolean[] = [];
     const closed = (id: string, seq: number, how: 'done' | 'declined' | 'withdrawn') => pinTask({ id, state: how, updated: false, closed: { how, seq, at: '2026-11-27T16:40:00.000Z', text: '' } });
     render(<Surface host={recordingHost()} board={snapshot(TASKS)} closed={snapshot([closed('t2', 5, 'done'), closed('t6', 8, 'declined'), closed('t5', 6, 'withdrawn')], 8)} onClosedShown={(value) => shown.push(value)} />);
-    fireEvent.click(screen.getByRole('tab', { name: 'Closed' }));
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Closed' }));
     expect(shown.at(-1)).toBe(true);
     expect([...document.querySelectorAll('[data-task-row]')].map((entry) => entry.getAttribute('data-task-row'))).toEqual(['t6', 't5', 't2']);
     expect(document.querySelector('[data-task-row="t6"] [data-task-who]')!.textContent).toMatch(/^Declined by you · web-console · session 5eed0000$/);
     expect(screen.getByText('A closed task is kept for 30 days.')).toBeTruthy();
   });
+});
+
+it('the tabs are tabs: arrow keys move between them, and the list is the panel each names', async () => {
+  render(<Surface host={recordingHost()} board={snapshot(TASKS)} closed={snapshot([], 3)} />);
+  const open = screen.getByRole('tab', { name: /Open/ });
+  expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(open.id);
+  act(() => open.focus());
+  fireEvent.keyDown(open, { key: 'ArrowRight' });
+  await act(() => new Promise((wake) => setTimeout(wake, 0))); // the roving focus moves on the next task
+  const closed = screen.getByRole('tab', { name: 'Closed' });
+  expect(document.activeElement).toBe(closed);
+  expect(closed.getAttribute('aria-selected')).toBe('true');
+  expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(closed.id);
+  expect(screen.getByText('No task was closed here in the last 30 days.')).toBeTruthy();
 });
 
 it('the pin’s own list draws as the command orders it', () => {

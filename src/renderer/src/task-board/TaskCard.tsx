@@ -3,7 +3,8 @@
 // asked, the subagent, the project and the tags as chips; a stale refusal's note (K12); the body as Markdown with each
 // web link's host beside it; the history, each of the person's acts with one faint line on what was sent (K13); then,
 // on an open task, the one field, what the card says of the asker with the wake's box where there is a choice, and the
-// three acts. A closed task's card is read-only: what became of it, by whom and when, and how long it is kept (K14).
+// three acts. A closed task's card is read-only: what became of it, by whom and when, and how long it is kept (K14), and an
+// act of the person's that was not sent, which may be the act that closed it, offered again under its key.
 //
 // The card draws what the door answered and never a verdict of its own. Its three acts cannot be pressed while the
 // task is not current (P21: not yet read on the connection a line would go out on) or while a line is out; a line that
@@ -15,7 +16,7 @@ import { BOARD_WORDS as W } from './copy';
 import type { TaskBoardHost } from './host';
 import { type TaskMemory, wakeChoice } from './memory';
 import { TaskMarkdown } from './TaskMarkdown';
-import { askerName, askerSentence, closingOf, dueOf, historyOf, projectOf, sentLine, subagentOf, toldOf, whenOf } from './words';
+import { askerName, askerSentence, closingOf, dueOf, historyOf, projectOf, sentLine, subagentOf, whenOf } from './words';
 
 export type TaskAct = 'done' | 'decline' | 'comment';
 export const NOTE_MAX = 10_000; // the door's bound on a line's text, in code points
@@ -100,10 +101,9 @@ function Who({ task, onTag }: { task: BoardTask; onTag(tag: string): void }) {
   );
 }
 
-function History({ task, memory, since, now }: { task: BoardTask; memory: TaskMemory; since: number; now: number }) {
+function History({ task, since, now }: { task: BoardTask; since: number; now: number }) {
   const entries = historyOf(task, since);
   if (entries.length === 0) return null;
-  const told = toldOf(memory.verdict);
   return (
     <ol className="m-0 flex list-none flex-col gap-3 border-t border-border p-0 pt-3" aria-label={W.history}>
       {entries.map((entry) => (
@@ -125,7 +125,7 @@ function History({ task, memory, since, now }: { task: BoardTask; memory: TaskMe
           {entry.text !== '' && <p className="m-0 whitespace-pre-wrap text-fg [overflow-wrap:anywhere]">{entry.text}</p>}
           {entry.kind === 'person' && entry.outcome !== null && (
             <p data-task-sent="" className="m-0 text-ui-sm text-fg-faint">
-              {sentLine(task, entry.outcome, told)}
+              {sentLine(task, entry.outcome)}
             </p>
           )}
         </li>
@@ -134,7 +134,7 @@ function History({ task, memory, since, now }: { task: BoardTask; memory: TaskMe
   );
 }
 
-function Closing({ task, memory, now }: { task: BoardTask; memory: TaskMemory; now: number }) {
+function Closing({ task, now }: { task: BoardTask; now: number }) {
   const closing = closingOf(task);
   if (closing === null) return null;
   return (
@@ -147,12 +147,27 @@ function Closing({ task, memory, now }: { task: BoardTask; memory: TaskMemory; n
         {closing.text !== '' && <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{closing.text}</p>}
         {closing.outcome !== null && (
           <p data-task-sent="" className="m-0 text-ui-sm text-fg-faint">
-            {sentLine(task, closing.outcome, toldOf(memory.verdict))}
+            {sentLine(task, closing.outcome)}
           </p>
         )}
       </div>
       <p className="m-0 text-ui-sm text-fg-muted">{closing.how === 'done' ? W.keptDone : W.kept}</p>
     </>
+  );
+}
+
+// An act not sent, offered again as it was under its own key: on an open card in the acts' place, and on a card that
+// reads closed, where the act may have been the one that closed it and its answer was lost
+function NotSent({ why, onAgain }: { why: string | null; onAgain(): void }) {
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-2" data-task-not-sent="">
+      <p className="m-0 mr-auto text-ui-sm text-fg-muted">
+        {W.notSent} {why ?? ''}
+      </p>
+      <button type="button" onClick={onAgain} className={PRIMARY}>
+        {W.sendAgain}
+      </button>
+    </div>
   );
 }
 
@@ -213,14 +228,7 @@ function Acts({ task, memory, host, current, cannot, trouble, onNote, onWake, on
         )}
       </div>
       {pending?.state === 'not-sent' ? (
-        <div className="flex flex-wrap items-center justify-end gap-2" data-task-not-sent="">
-          <p className="m-0 mr-auto text-ui-sm text-fg-muted">
-            {W.notSent} {cannot ?? trouble ?? ''}
-          </p>
-          <button type="button" onClick={onAgain} className={PRIMARY}>
-            {W.sendAgain}
-          </button>
-        </div>
+        <NotSent why={cannot ?? trouble} onAgain={onAgain} />
       ) : cannot !== null ? (
         <p data-task-cannot="" className="m-0 text-ui-sm text-fg-muted">
           {cannot}
@@ -266,8 +274,15 @@ export function TaskCard(props: TaskCardProps) {
         </p>
       )}
       {task.body !== '' && <TaskMarkdown markdown={task.body} host={host} />}
-      <History task={task} memory={memory} since={since} now={now} />
-      {task.state === 'open' ? <Acts {...props} /> : <Closing task={task} memory={memory} now={now} />}
+      <History task={task} since={since} now={now} />
+      {task.state === 'open' ? (
+        <Acts {...props} />
+      ) : (
+        <>
+          <Closing task={task} now={now} />
+          {memory.pending?.state === 'not-sent' && <NotSent why={props.cannot ?? props.trouble} onAgain={props.onAgain} />}
+        </>
+      )}
     </article>
   );
 }

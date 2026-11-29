@@ -25,6 +25,7 @@ import WebSocket, { WebSocketServer } from 'ws';
 // the page's origin and Host come from the server's own module (it imports nothing), so a change there reaches this suite
 import { pageOrigin, SHEET_HOST } from '../../../src/mawsd/sheet-page/headers';
 import { slugOf } from '../../../src/engine-host/fs/paths';
+import { procStartOf, readLock } from '../../../src/engine-host/supervisor-files';
 import { FAKE_SMINOS, seedRecord } from '../../../test/support/sheet-records';
 import { FAKE_SMINOS_BOARD, heardCalls, seedStore, stageStep, storeOf } from '../../../test/support/task-board-records';
 import { closeAll, listenLoopback } from './second-origin.mjs';
@@ -69,8 +70,8 @@ export interface Mawsd {
   browsers(): Promise<{ id: string; label: string }[]>; // `mawsd sheet browsers --json`
   connections(): Promise<number>; // the live connections paired on the connection, as `mawsd status --json` counts them
   proofFor(id: string): Promise<string>; // a proof the daemon makes now, for that browser and a nonce of the rig's (the impostor's `replay`)
-  stop(): Promise<void>;
-  kill(): void;
+  stop(): Promise<void>; // the daemon, and the engine host it started (endHost)
+  kill(): void; // SIGKILL, as a death; its engine host is sent its stop, which the next stop() waits out
   restart(): Promise<void>; // the same scratch home and profile, and the port it had: the page's origin does not move
   dispose(): Promise<void>; // stopped, and its scratch removed
 }
@@ -181,14 +182,53 @@ export async function startMawsd(options: { records?: string[]; sessions?: Seede
   }
 
   async function stop(): Promise<void> {
-    const running = child;
-    child = null;
-    if (running === null || running.exitCode !== null || running.signalCode !== null) return;
-    const exited = new Promise<void>((done) => running.once('exit', () => done()));
-    running.kill('SIGTERM');
-    const late = setTimeout(() => running.kill('SIGKILL'), 10_000);
-    await exited;
-    clearTimeout(late);
+    try {
+      const running = child;
+      child = null;
+      if (running === null || running.exitCode !== null || running.signalCode !== null) return;
+      const exited = new Promise<void>((done) => running.once('exit', () => done()));
+      running.kill('SIGTERM');
+      const late = setTimeout(() => running.kill('SIGKILL'), 10_000);
+      await exited;
+      clearTimeout(late);
+    } finally {
+      await endHost();
+    }
+  }
+
+  // The daemon's detached engine host outlives its stop by design (sessions survive a daemon's restart), about 100 MB
+  // a case on the Linux pool left running. It is the one this daemon started, found by its record of it, the lock under
+  // this scratch profile, and signalled only while the lock's pid is still that process: its start time the lock's and
+  // its arguments naming this profile's directory, never a process's name (the Mac lanes run other daemons beside this
+  // one, and a pid can be recycled). A host already gone, or no lock, is nothing to do.
+  const hostDir = join(dirs.profile, 'supervisor');
+  const hostOf = (): number | null => {
+    const lock = readLock(hostDir);
+    if (lock === null || lock.procStart === '' || procStartOf(lock.pid) !== lock.procStart) return null;
+    try {
+      const args = execFileSync('/bin/ps', ['-ww', '-o', 'args=', '-p', String(lock.pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      return args.endsWith(` --detached ${hostDir}`) ? lock.pid : null;
+    } catch {
+      return null; // gone meanwhile
+    }
+  };
+  const signalHost = (name: NodeJS.Signals): boolean => {
+    const pid = hostOf();
+    if (pid === null) return false;
+    try {
+      process.kill(pid, name);
+    } catch {
+      return false; // gone meanwhile
+    }
+    return true;
+  };
+  async function endHost(): Promise<void> {
+    if (!signalHost('SIGTERM')) return;
+    try {
+      await until(() => hostOf() === null, 5_000, 'the engine host to end');
+    } catch {
+      signalHost('SIGKILL');
+    }
   }
 
   const endHolders = () => {
@@ -242,15 +282,19 @@ export async function startMawsd(options: { records?: string[]; sessions?: Seede
     kill() {
       child?.kill('SIGKILL');
       child = null;
+      signalHost('SIGTERM'); // as far as a synchronous kill goes: the wait is the next stop()'s
     },
     async restart() {
       await stop();
       await start();
     },
     async dispose() {
-      await stop();
-      endHolders();
-      rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      try {
+        await stop();
+      } finally {
+        endHolders();
+        rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      }
     },
   };
 }

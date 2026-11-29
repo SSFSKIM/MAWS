@@ -2,10 +2,10 @@
 // 2026-11-28-task-board-b2-local-page.md, "The look", K4 to K14): who asked and in what state, what the card says of
 // the asker above its buttons, the history, what became of a closed task, the line under each of the person's acts on
 // what was sent, and the days and times. Each says only what the reader said: what was sent is a report of the sending,
-// never of a reading (D9), and a session is woken only where the door said it was (`told`). Dates and times are written
+// never of a reading (D9), and a session is woken only where sminos answered that it was. Dates and times are written
 // by the one display locale's module (src/shared/app/date-format.ts).
 import { formatClock, formatDayTime, formatShortDate } from '@shared/app/date-format';
-import type { BoardOutcome, BoardTarget, BoardTask, BoardVerdict } from '@shared/task-board/model';
+import type { BoardOutcome, BoardTarget, BoardTask } from '@shared/task-board/model';
 import { BOARD_WORDS as W } from './copy';
 
 /** Who asked (K5): the asker's alias as it was when it assigned, or "session" and the first eight of its id. */
@@ -48,15 +48,13 @@ export function askerSentence(task: BoardTask, box: boolean | null): string {
   }
 }
 
-/** How the door told an act's asker, where this surface holds its verdict: the outcome's key and the verdict's `told`. */
-export type Told = { outcome: string; told: string } | null;
-export const toldOf = (verdict: BoardVerdict | null): Told => (verdict !== null && 'told' in verdict && 'outcome' in verdict ? { outcome: verdict.outcome, told: verdict.told } : null);
-
 /**
- * The one faint line under a person's act on what was sent (K13), from the outcome's `send` as `show --json` gives it.
- * "Woken" is said only where the door's own verdict said it woke the asker; a notice otherwise reads as sent.
+ * The one faint line under a person's act on what was sent (K13), from the outcome's `send` as `show --json` gives it:
+ * a report of the stored sending, to the session it went to (the asker, or the successor a /clear moved it to). "Woken"
+ * is said only where sminos answered the notice's delivery `woken`; the door's `told` is its decision before the
+ * sending and proves no wake, and `owed` is a notice appended that its delivery has not answered yet (D9).
  */
-export function sentLine(task: BoardTask, outcome: BoardOutcome, told: Told = null): string {
+export function sentLine(task: BoardTask, outcome: BoardOutcome): string {
   const asker = askerName(task);
   const { send } = outcome;
   if (send === null) {
@@ -67,7 +65,10 @@ export function sentLine(task: BoardTask, outcome: BoardOutcome, told: Told = nu
   if (send.state === 'due') return W.sending(asker);
   if (send.state === 'none') return W.nothingSent(asker);
   if (send.how === 'tell') return W.sentTo(send.agent ?? W.subagent);
-  return told?.outcome === outcome.key && told.told === 'wake' ? W.woken(asker) : W.sentTo(asker);
+  const recipient = send.session === task.askers[0]!.session ? asker : W.session(send.session);
+  if (send.answer === 'woken') return W.woken(recipient);
+  if (send.answer === 'owed') return W.owed(recipient);
+  return W.sentTo(recipient);
 }
 
 /** One entry of a card's history (K7): an agent's comment, or one of the person's acts with its outcome. */

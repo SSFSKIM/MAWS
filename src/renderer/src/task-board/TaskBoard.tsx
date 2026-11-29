@@ -16,7 +16,7 @@ import { BOARD_WORDS as W } from './copy';
 import type { TaskBoardHost } from './host';
 import { again, answered, opened, press, taskMemory, viewing, wakeChoice, type BoardMemory } from './memory';
 import { NOTE_MAX, TaskCard, type TaskAct } from './TaskCard';
-import { TaskList, type BoardTab } from './TaskList';
+import { ReadNote, TaskList, type BoardTab, type BoardUnreadableRead } from './TaskList';
 import { cutTo } from './words';
 
 export const BOARD_WIDE_PX = 900; // K1: the board's own width at which the card stands beside the list
@@ -25,7 +25,9 @@ export interface TaskBoardProps {
   board: BoardRead | null; // the open tasks as last read, or why they could not be; null before the first read
   trouble?: 'unavailable' | 'failed' | null; // the last read was not had; the board as it was stays
   closed: BoardRead | null; // the closed tasks, once their tab has shown
-  card(task: string): { task: BoardTask; seq: number } | 'none' | null; // the task as the surface last read it; 'none': the store holds no such task; null: not read yet
+  // the task as the surface last read it; 'none': the store holds no such task; a read's failure: why it could not be
+  // read; null: not read yet
+  card(task: string): { task: BoardTask; seq: number } | 'none' | BoardUnreadableRead | null;
   chosen: string | null; // the chosen task (null: the list)
   onChoose(task: string | null): void;
   hrefOf?: (task: string) => string; // a row is an anchor where the surface has addresses
@@ -98,8 +100,18 @@ export function TaskBoard(props: TaskBoardProps) {
   }, [tab]);
   useEffect(() => () => closedShown.current?.(false), []);
 
+  // Each viewing's number, moved on when one begins and when the board unmounts (a surface's connection ending takes
+  // the board off screen, a pairing's change with it): a `seen` answered after its viewing ended is kept by none
+  const viewings = useRef(0);
+  useEffect(
+    () => () => {
+      viewings.current += 1;
+    },
+    [],
+  );
   const begin = (task: string) => {
     viewed.current = task;
+    viewings.current += 1;
     onMemory((current) => viewing(current, task));
   };
 
@@ -109,23 +121,27 @@ export function TaskBoard(props: TaskBoardProps) {
     else if (chosen !== viewed.current) begin(chosen);
   });
 
-  // The `seen` for a task the person opened by an act of their own; kept in the memory once the door applied it
-  function see(task: BoardTask, seq: number, from: BoardMemory): void {
-    if (seeing.current.has(task.id)) return;
+  // The `seen` for a task the person opened by an act of their own, naming the read the card draws (`card`, which may
+  // be newer than the list's row); kept in the memory once the door applied it, and only by the viewing it went for
+  function see(id: string, from: BoardMemory): void {
+    const drawn = card(id);
+    if (drawn === null || drawn === 'none' || !('task' in drawn) || seeing.current.has(id)) return;
+    const { task, seq } = drawn;
     const key = host.newKey();
     const { line } = opened(from, task, seq, key);
     if (line === null) return;
-    seeing.current.add(task.id);
-    setSeenFrom((current) => ({ ...current, [task.id]: task.seenSeq }));
+    const during = viewings.current;
+    seeing.current.add(id);
+    setSeenFrom((current) => ({ ...current, [id]: task.seenSeq }));
     void host.act(line).then((result) => {
-      seeing.current.delete(task.id);
-      if (!appliedFor(result, key)) return;
+      seeing.current.delete(id);
+      if (viewings.current !== during || !appliedFor(result, key)) return;
       onMemory((current) => opened(current, task, seq, key).memory);
-      onActed?.(task.id);
+      onActed?.(id);
     });
   }
 
-  function chooseRow(task: BoardTask, seq: number): void {
+  function chooseRow(task: BoardTask): void {
     let from = memory;
     if (task.id !== chosen) {
       begin(task.id);
@@ -133,7 +149,7 @@ export function TaskBoard(props: TaskBoardProps) {
       setPicked({ tab, chosen: task.id }); // a row chosen under a tab keeps that tab
     }
     onChoose(task.id);
-    see(task, seq, from);
+    see(task.id, from);
   }
 
   async function send(line: BoardActLine): Promise<void> {
@@ -163,15 +179,21 @@ export function TaskBoard(props: TaskBoardProps) {
   const cardView = () => {
     if (chosen === null) return null;
     if (chosenCard === 'none') return <p className="m-0 p-6 text-center text-fg-muted">{W.noTask}</p>;
-    if (chosenCard === null) return null;
-    const { task, seq } = chosenCard;
+    if (chosenCard !== null && !('task' in chosenCard)) return <ReadNote read={chosenCard} />;
+    if (chosenCard === null) {
+      // not read yet: where the list is not beside it, why the board could not be read stands in the card's place
+      if (wide) return null;
+      if (board !== null && !board.ok) return <ReadNote read={board} />;
+      return board === null && trouble !== null ? <ReadNote trouble={trouble} /> : null;
+    }
+    const { task } = chosenCard;
     const kept = taskMemory(memory, task.id);
     const failed = troubles[task.id];
     return (
       <div
         className="min-w-0"
-        onPointerDownCapture={() => see(task, seq, memory)}
-        onKeyDownCapture={() => see(task, seq, memory)}
+        onPointerDownCapture={() => see(task.id, memory)}
+        onKeyDownCapture={() => see(task.id, memory)}
       >
         <TaskCard
           task={task}

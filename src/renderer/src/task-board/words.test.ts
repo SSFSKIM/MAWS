@@ -61,10 +61,18 @@ describe('what was sent, under a person’s act (K13)', () => {
   const task = pinTask({ askers: [{ ...pinTask().askers[0]!, alias: 'importer' }] });
   const sent = { state: 'sent' as const, at: '2026-11-27T16:15:01.000Z', session: AGENT.session, agent: null, project: null, answer: 'sent' };
 
-  it('reads the outcome’s `send`, and says "woken" only where the door’s verdict said so', () => {
+  it('reads the outcome’s `send`, and says "woken" only where sminos answered the notice’s delivery so', () => {
     expect(sentLine(task, outcome({ send: { ...sent, how: 'notice', liveOnly: true } }))).toBe('Sent to importer');
     expect(sentLine(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false } }))).toBe('Sent to importer');
-    expect(sentLine(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false } }), { outcome: 't1.1', told: 'wake' })).toBe('importer was woken for it');
+    expect(sentLine(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false, answer: 'woken' } }))).toBe('importer was woken for it');
+    expect(sentLine(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false, answer: 'woken?' } }))).toBe('Sent to importer');
+    expect(sentLine(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false, answer: 'owed' } }))).toBe('A notice to importer, not delivered yet');
+  });
+
+  it('names the session the notice went to: the successor a /clear moved the task to, not the asker', () => {
+    const successor = '7c1e0000-0000-4000-8000-0000000000c3';
+    expect(sentLine(task, outcome({ send: { ...sent, how: 'notice', liveOnly: true, session: successor } }))).toBe('Sent to session 7c1e0000');
+    expect(sentLine(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false, session: successor, answer: 'woken' } }))).toBe('session 7c1e0000 was woken for it');
     expect(sentLine(task, outcome({ send: { ...sent, how: 'tell', liveOnly: true, agent: 'reviewer' } }))).toBe('Sent to reviewer');
     expect(sentLine(task, outcome({ send: { state: 'due', since: '2026-11-27T16:15:00.000Z' } }))).toBe('Being sent to importer');
     expect(sentLine(task, outcome({ send: { state: 'none', at: '2026-11-27T16:15:00.000Z', why: 'no-writer' } }))).toBe('Nothing could be sent; importer reads it at its next start');

@@ -4,6 +4,7 @@
 // was handed and by the store it left. A card touched while its task reads Updated sends a `seen` (P13): where a test
 // presses an Updated task's card it sends that `seen` first, with nothing staged, before it stages the step it judges.
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import { join } from 'node:path';
 import type { Page, Route } from '@playwright/test';
 import { storeOf } from '../../../test/support/task-board-records';
@@ -38,18 +39,51 @@ async function seeFirst(page: Page, mawsd: Mawsd, id: string): Promise<void> {
 }
 
 /** Holds the page's board reads on the wire until `release`, so a card stays as it was drawn while the store moves. */
-async function holdReads(page: Page): Promise<{ release(): Promise<void> }> {
+async function holdReads(page: Page): Promise<{ held(): number; release(): Promise<void> }> {
   const held: Route[] = [];
   let holding = true;
+  let count = 0;
   const reads = (url: URL) => url.pathname === '/api/tasks' || /^\/api\/tasks\/t[0-9]+$/.test(url.pathname);
-  await page.route(reads, (route) => (holding && route.request().method() === 'GET' ? void held.push(route) : route.continue()));
+  await page.route(reads, (route) => {
+    if (!holding || route.request().method() !== 'GET') return route.continue();
+    held.push(route);
+    count += 1;
+  });
   return {
+    held: () => count, // every read held so far
     async release() {
       holding = false;
       for (const route of held.splice(0)) await route.continue();
       await page.unroute(reads);
     },
   };
+}
+
+/**
+ * The page's next act reaches the daemon and the door, which applies it, and its answer is lost on the way back: the
+ * request is made again from here to the daemon, as the browser sent it, and the browser's own is then failed.
+ */
+async function loseNextAnswer(page: Page, mawsd: Mawsd): Promise<void> {
+  const acts = (url: URL) => url.pathname === '/api/tasks/act';
+  await page.route(
+    acts,
+    async (route) => {
+      const sent = route.request();
+      // as the browser sent them, with the Host it gave (sheet.localhost resolves in the browser alone)
+      const headers = Object.fromEntries(Object.entries(await sent.allHeaders()).filter(([name]) => !name.startsWith(':')));
+      headers.host = new URL(sent.url()).host;
+      await new Promise<void>((done, failed) => {
+        const passed = httpRequest({ host: '127.0.0.1', port: mawsd.port, path: '/api/tasks/act', method: 'POST', headers }, (response) => {
+          response.resume();
+          response.once('end', done);
+        });
+        passed.once('error', failed);
+        passed.end(sent.postDataBuffer() ?? undefined);
+      });
+      await route.abort('failed');
+    },
+    { times: 1 },
+  );
 }
 
 /** A store of the pin's `done-current` before its step, changed by `change`, put in place as the door replaces it. */
@@ -139,8 +173,10 @@ test.describe('the board follows the store (B.b, B.g)', () => {
     await expect(card(page, 't1').locator('[data-task-sentence]')).toHaveText('session 5eed0000 is running and hears of a Done or a comment at once.');
     const bytes = board.board.store();
     board.board.targets({ [ASKER]: STOPPED });
-    await expect(row(page, 't1').locator('[data-task-who]')).toHaveText('quayside · session 5eed0000 · stopped', { timeout: 5_000 });
-    await expect(card(page, 't1').getByRole('checkbox', { name: 'Wake session 5eed0000' })).toBeChecked({ timeout: 5_000 });
+    const by = Date.now() + 5_000; // one deadline for the row and the card
+    const left = () => Math.max(1, by - Date.now());
+    await expect(row(page, 't1').locator('[data-task-who]')).toHaveText('quayside · session 5eed0000 · stopped', { timeout: left() });
+    await expect(card(page, 't1').getByRole('checkbox', { name: 'Wake session 5eed0000' })).toBeChecked({ timeout: left() });
     await expect(card(page, 't1').locator('[data-task-sentence]')).toHaveText('session 5eed0000 is stopped. It is started in the background to read what you did.');
     expect(board.board.store()).toBe(bytes);
     expect(board.board.acts()).toEqual([]);
@@ -221,6 +257,29 @@ test.describe('the acts', () => {
     expect(second!.stdin).toBe(first!.stdin);
     expect(lineOf(second!)).toMatchObject({ act: 'decline', task: 't2', revision: 1, text: 'the key is not mine to rotate', wake: null });
     await expect(card(page, 't2').locator('[data-task-closing="declined"]')).toBeVisible({ timeout: 10_000 });
+  });
+
+  test('a Done the door applied whose answer was lost: the card reads closed and still offers Send again, which hands the door the same line', async ({ page, board }) => {
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board);
+    await seeFirst(page, board, 't1');
+    board.board.stage('done-current');
+    await loseNextAnswer(page, board);
+    await field(page, 't1').fill('logged in with account B');
+    await press(page, 't1', 'Done').click();
+    await expect(card(page, 't1').locator('[data-task-not-sent]')).toContainText('Not sent.', { timeout: 10_000 });
+    expect(storeTask(board, 't1').state).toBe('done'); // the door applied it
+    await expect(card(page, 't1').locator('[data-task-closing="done"]')).toBeVisible({ timeout: 10_000 });
+    await expect(card(page, 't1').locator('[data-task-not-sent]')).toBeVisible();
+    await expect(card(page, 't1').locator('textarea')).toHaveCount(0);
+    for (const name of ['Decline', 'Comment', 'Done']) await expect(press(page, 't1', name)).toHaveCount(0);
+    board.board.stage('same-line-twice');
+    await press(page, 't1', 'Send again').click();
+    await expect.poll(() => board.board.acts().length).toBe(3);
+    const [, first, second] = board.board.acts();
+    expect(second!.stdin).toBe(first!.stdin);
+    await expect(card(page, 't1').locator('[data-task-not-sent]')).toHaveCount(0, { timeout: 10_000 });
+    await expect(card(page, 't1').locator('[data-task-closing="done"]')).toBeVisible();
   });
 
   test('a task closed elsewhere while its card is open is drawn from the store, and an act on it leaves a note at the list’s head (K15)', async ({ page, board }) => {
@@ -373,10 +432,11 @@ test.describe('the wake (B.h; P12)', () => {
     const acts: string[] = [];
     page.on('request', (request) => void (new URL(request.url()).pathname === '/api/tasks/act' && acts.push(request.method())));
     await board.restart();
-    await expect(press(page, 't1', 'Done')).toBeDisabled({ timeout: 20_000 });
-    await expect(card(page, 't1').locator('[data-task-not-current]')).toBeVisible();
-    await page.waitForTimeout(3_000); // the new connection paired, its first read held
-    await expect(press(page, 't1', 'Done')).toBeDisabled();
+    const heldBefore = reads.held();
+    await expect.poll(() => reads.held(), { timeout: 20_000 }).toBeGreaterThan(heldBefore); // the new connection paired, its first read held
+    await expect(card(page, 't1').locator('[data-task-not-current]')).toBeVisible({ timeout: 10_000 });
+    await expect(field(page, 't1')).toHaveValue('logged in with account B');
+    for (const name of ['Decline', 'Comment', 'Done']) await expect(press(page, 't1', name)).toBeDisabled();
     await press(page, 't1', 'Done').click({ force: true });
     expect(acts).toEqual([]);
 
@@ -469,6 +529,21 @@ test.describe('a board that is empty, cannot be read, or is away (K16)', () => {
     seedChanged(board, () => {});
     await open(page, board, '/tasks/t99');
     await expect(page.getByText('This task is not on this Mac’s board.')).toBeVisible({ timeout: 10_000 });
+  });
+
+  test('at 480 px an address whose board or task cannot be read says why in the card’s place', async ({ page, board }) => {
+    seedChanged(board, () => {});
+    await page.setViewportSize({ width: 480, height: 860 });
+    const unreadable = (url: URL) => url.pathname === '/api/tasks';
+    await page.route(unreadable, (route) => route.fulfill({ json: { ok: false, why: 'not-installed', detail: '' } }));
+    await page.goto(`${board.url}/tasks/t1`);
+    await board.pair(page);
+    await expect(page.locator('[data-task-list-note="not-installed"]')).toContainText('sminos was not found on this Mac, so its tasks cannot be shown.', { timeout: 20_000 });
+    await page.unroute(unreadable);
+    await page.route((url) => url.pathname === '/api/tasks/t9', (route) => route.fulfill({ json: { ok: false, why: 'failed', detail: 'sminos gave no answer in time.' } }));
+    await page.goto(`${board.url}/tasks/t9`);
+    await expect(page.locator('[data-task-list-note="failed"]')).toContainText('sminos did not answer. Trying again.', { timeout: 20_000 });
+    await expect(page.locator('[data-task-list-note="failed"]')).toContainText('sminos gave no answer in time.');
   });
 
   test('a body’s links: a web link with its host beside it, every other link refused, raw HTML as text, no remote image', async ({ page, board }) => {

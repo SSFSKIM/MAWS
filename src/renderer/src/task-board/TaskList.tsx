@@ -4,6 +4,7 @@
 // closed ones newest first. A row is two lines: the id, the title and "Updated"; then the project's name, the asker,
 // the subagent that asked, the asker's state in one word, and the due date at the line's end. A row is an anchor where
 // the surface has addresses; a plain click chooses it through `onRow`, any other click is the browser's.
+import { Tabs } from 'radix-ui';
 import type { MouseEvent, ReactNode } from 'react';
 import { boardCounts, TASK_MARK } from '@shared/task-board/counts';
 import type { BoardRead, BoardTask } from '@shared/task-board/model';
@@ -24,7 +25,7 @@ export interface TaskListProps {
   tag: string | null; // the tag the list is filtered to
   onTag(tag: string | null): void;
   chosen: string | null;
-  onRow(task: BoardTask, seq: number): void; // a row chosen by the person
+  onRow(task: BoardTask): void; // a row chosen by the person
   hrefOf?: (task: string) => string;
   second: BoardMemory['second']; // K15's notes
   onCloseNote(task: string): void;
@@ -33,6 +34,7 @@ export interface TaskListProps {
 
 const ROW = 'flex w-full min-w-0 flex-col rounded-sm px-2 py-[7px] text-left leading-[18px] text-fg no-underline outline-accent hover:bg-bg-hover focus-visible:outline-2 aria-[current=true]:bg-bg-active';
 const TAB = 'flex h-7 items-center gap-1.5 rounded-sm px-2 text-ui text-fg-muted outline-accent hover:text-fg focus-visible:outline-2 aria-selected:bg-bg-active aria-selected:text-fg';
+const PANEL = 'flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3 outline-accent focus-visible:outline-2';
 const HEADING = 'm-0 flex h-[22px] items-center gap-1.5 px-2 text-ui-sm font-semibold tracking-[0.08em] text-fg-muted uppercase';
 const CLOSE = 'inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2';
 
@@ -47,7 +49,7 @@ export function CloseIcon() {
   );
 }
 
-function Row({ task, seq, chosen, onRow, hrefOf, children }: { task: BoardTask; seq: number; chosen: boolean; onRow: TaskListProps['onRow']; hrefOf?: (task: string) => string; children: ReactNode }) {
+function Row({ task, chosen, onRow, hrefOf, children }: { task: BoardTask; chosen: boolean; onRow: TaskListProps['onRow']; hrefOf?: (task: string) => string; children: ReactNode }) {
   const inner = (
     <>
       <span className="flex min-w-0 items-baseline gap-1.5">
@@ -61,7 +63,7 @@ function Row({ task, seq, chosen, onRow, hrefOf, children }: { task: BoardTask; 
   const choose = (event: MouseEvent) => {
     if (!plainClick(event)) return;
     event.preventDefault();
-    onRow(task, seq);
+    onRow(task);
   };
   return (
     <li className="min-w-0" data-task-row={task.id}>
@@ -70,7 +72,7 @@ function Row({ task, seq, chosen, onRow, hrefOf, children }: { task: BoardTask; 
           {inner}
         </a>
       ) : (
-        <button type="button" aria-current={chosen ? 'true' : undefined} onClick={() => onRow(task, seq)} className={ROW}>
+        <button type="button" aria-current={chosen ? 'true' : undefined} onClick={() => onRow(task)} className={ROW}>
           {inner}
         </button>
       )}
@@ -118,7 +120,13 @@ function InPlace({ first, second, note }: { first: string; second?: string | nul
   );
 }
 
-function Unreadable({ read }: { read: Extract<BoardRead, { ok: false }> }) {
+/** Why a read of the board or of one task could not be had, as sminos's side answered it. */
+export type BoardUnreadableRead = Extract<BoardRead, { ok: false }>;
+
+/** Why the board could not be read, in the list's place or a card's: sminos's answer, or the page's services' trouble. */
+export function ReadNote(props: { read: BoardUnreadableRead } | { trouble: 'unavailable' | 'failed' }) {
+  if ('trouble' in props) return <InPlace note={props.trouble} first={props.trouble === 'unavailable' ? W.servicesDown : W.noAnswer} />;
+  const { read } = props;
   return <InPlace note={read.why} first={W.unreadable[read.why]} second={read.why === 'unreadable' || read.why === 'failed' ? read.detail : null} />;
 }
 
@@ -128,8 +136,8 @@ export function TaskList(props: TaskListProps) {
   const shown = (tasks: BoardTask[]) => (tag === null ? tasks : tasks.filter((task) => task.tags.includes(tag)));
 
   const openList = () => {
-    if (board === null) return trouble === null ? null : <InPlace note={trouble} first={trouble === 'unavailable' ? W.servicesDown : W.noAnswer} />;
-    if (!board.ok) return <Unreadable read={board} />;
+    if (board === null) return trouble === null ? null : <ReadNote trouble={trouble} />;
+    if (!board.ok) return <ReadNote read={board} />;
     if (open.length === 0) return <InPlace note="empty" first={W.empty} second={W.emptyNote} />;
     const ordered = boardOrder(shown(open));
     if (ordered.length === 0) return <InPlace note="no-tag" first={W.noTag(tag ?? '')} />;
@@ -147,7 +155,7 @@ export function TaskList(props: TaskListProps) {
         </h3>
         <ul aria-label={W.classes[group.name]} className="m-0 flex list-none flex-col gap-px p-0">
           {group.rows.map((task) => (
-            <Row key={task.id} task={task} seq={board.board.seq} chosen={chosen === task.id} onRow={onRow} hrefOf={hrefOf}>
+            <Row key={task.id} task={task} chosen={chosen === task.id} onRow={onRow} hrefOf={hrefOf}>
               <OpenSecond task={task} now={now} />
             </Row>
           ))}
@@ -158,7 +166,7 @@ export function TaskList(props: TaskListProps) {
 
   const closedList = () => {
     if (closed === null) return null;
-    if (!closed.ok) return <Unreadable read={closed} />;
+    if (!closed.ok) return <ReadNote read={closed} />;
     const rows = closedOrder(shown(closed.board.tasks.filter((task) => task.state !== 'open')));
     return (
       <>
@@ -167,7 +175,7 @@ export function TaskList(props: TaskListProps) {
         ) : (
           <ul aria-label={W.closed} className="m-0 flex list-none flex-col gap-px p-0">
             {rows.map((task) => (
-              <Row key={task.id} task={task} seq={closed.board.seq} chosen={chosen === task.id} onRow={onRow} hrefOf={hrefOf}>
+              <Row key={task.id} task={task} chosen={chosen === task.id} onRow={onRow} hrefOf={hrefOf}>
                 <ClosedSecond task={task} now={now} />
               </Row>
             ))}
@@ -179,17 +187,17 @@ export function TaskList(props: TaskListProps) {
   };
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col text-ui text-fg" data-task-list="">
+    <Tabs.Root value={tab} onValueChange={(next) => onTab(next as BoardTab)} className="flex min-h-0 min-w-0 flex-1 flex-col text-ui text-fg" data-task-list="">
       <div className="flex h-10 flex-none items-center gap-0.5 px-2">
-        <div role="tablist" aria-label={W.tabs} className="flex items-center gap-0.5">
-          <button type="button" role="tab" aria-selected={tab === 'open'} onClick={() => onTab('open')} className={TAB}>
+        <Tabs.List aria-label={W.tabs} className="flex items-center gap-0.5">
+          <Tabs.Trigger value="open" className={TAB}>
             {W.open}
             {board?.ok && <span className="text-fg-muted tabular-nums">{boardCounts(board.board.tasks).open}</span>}
-          </button>
-          <button type="button" role="tab" aria-selected={tab === 'closed'} onClick={() => onTab('closed')} className={TAB}>
+          </Tabs.Trigger>
+          <Tabs.Trigger value="closed" className={TAB}>
             {W.closed}
-          </button>
-        </div>
+          </Tabs.Trigger>
+        </Tabs.List>
         {tag !== null && (
           <span data-task-filter={tag} className="ml-auto flex h-6 items-center gap-1.5 rounded-sm border border-border pr-1 pl-2 text-ui-sm text-fg-muted">
             {tag}
@@ -216,9 +224,12 @@ export function TaskList(props: TaskListProps) {
           ))}
         </div>
       )}
-      <div role="tabpanel" className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3">
-        {tab === 'open' ? openList() : closedList()}
-      </div>
-    </div>
+      <Tabs.Content value="open" className={PANEL}>
+        {openList()}
+      </Tabs.Content>
+      <Tabs.Content value="closed" className={PANEL}>
+        {closedList()}
+      </Tabs.Content>
+    </Tabs.Root>
   );
 }
