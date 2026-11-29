@@ -517,11 +517,14 @@ const tipShown = (page: Page, trigger: Locator, what: string, rest: Locator, cut
 // Whether the tooltip drawn is `owner`'s: Radix names it in the owner's aria-describedby (a tip with no description of
 // its own), or it holds each part of one of the owner's descriptions (a fact, a reason, a shortcut: ui/tip.tsx and
 // glyph.tsx describe the owner by the tip's words; a row note's may stand beside it), or it holds the owner's name (a
-// named glyph's word).
+// named glyph's word), or Radix marks the owner as its open tooltip's trigger. That mark is on a plain element owner
+// only (ui/tip.tsx keeps a component owner's own `data-state`), and it is what names a tip whose words are in none of
+// the owner's: a side tab's glyph (panel/TabStrip.tsx), its tip the verb "Pin", its name "Pin Files", no description.
 const tipOf = (owner: Locator) =>
   owner.evaluate((element) => {
     const tip = element.ownerDocument.querySelector('[role="tooltip"]');
     if (tip === null) return false;
+    if (['delayed-open', 'instant-open'].includes(element.getAttribute('data-state') ?? '')) return true;
     const ids = (element.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean);
     if (tip.id !== '' && ids.includes(tip.id)) return true;
     const words = tip.textContent ?? '';
