@@ -537,7 +537,7 @@ export function writeMawsScratch(cfg: MawsLiveConfig): MawsScratch {
     gates: join(root, 'gates'),
     projects: Array.from({ length: MAWS_PROJECTS }, (_, n) => join(root, `p${String(n + 1).padStart(2, '0')}`)),
   };
-  for (const dir of [s.config, s.userData, dirname(s.engine), s.debug, s.gates, ...s.projects]) mkdirSync(dir, { recursive: true });
+  for (const dir of [s.config, s.userData, dirname(s.engine), dirname(s.plugins.main), s.debug, s.gates, ...s.projects]) mkdirSync(dir, { recursive: true });
   mkdirSync(s.sminosHome, { mode: 0o700 });
   refuseOutsideTmp({ root, home: s.home, config: s.config, sminosHome: s.sminosHome, userData: s.userData, ...Object.fromEntries(s.projects.map((p, n) => [`project ${n + 1}`, p])) });
   // the plugins as copies under the root: every path an engine is given but its own binary is the run's
@@ -588,11 +588,12 @@ exec "$engine" --plugin-dir "$(cat ${q(s.pluginFile)})" --debug-file ${q(s.debug
   writeFileSync(s.engine, script, { mode: 0o755 });
 }
 
-/** The mod's lines about rings in the engines' debug files of a session (engine id), oldest first by file. */
-export function ringLines(s: MawsScratch, engineSessionId: string): string[] {
+/** The mod's lines about rings in the engines' debug files of a session (its engine ids), oldest first by file. */
+export function ringLines(s: MawsScratch, engineSessionIds: string | readonly string[]): string[] {
   if (!existsSync(s.debug)) return [];
+  const ids = typeof engineSessionIds === 'string' ? [engineSessionIds] : engineSessionIds; // a /clear keeps the process: its file is the first id's
   return readdirSync(s.debug)
-    .filter((name) => name.startsWith(`${engineSessionId}-`))
+    .filter((name) => ids.some((id) => name.startsWith(`${id}-`)))
     .sort((a, b) => statSync(join(s.debug, a)).mtimeMs - statSync(join(s.debug, b)).mtimeMs)
     .flatMap((name) => readFileSync(join(s.debug, name), 'utf8').split('\n').filter((line) => line.includes('sheet: a ring is')))
     .map((line) => line.replace(/^.*?(sheet: a ring is)/, '$1'));
@@ -605,16 +606,17 @@ export type JournalRow = { seq?: number; direction: string; at?: string; frame: 
 export function mawsJournal(userData: string, appSessionId: string): JournalRow[] {
   const dir = join(userData, 'engine-host', 'journal', appSessionId);
   if (!existsSync(dir)) return [];
-  return readdirSync(dir)
+  // one file per launch, named by its launch id (no order): the launches in the order their first rows were written
+  const files = readdirSync(dir)
     .filter((file) => file.endsWith('.jsonl'))
-    .sort()
-    .flatMap((file) => readFileSync(join(dir, file), 'utf8').split('\n').flatMap((line) => {
+    .map((file) => readFileSync(join(dir, file), 'utf8').split('\n').flatMap((line) => {
       try {
         return line.trim() === '' ? [] : [JSON.parse(line) as JournalRow];
       } catch {
         return []; // a line still being written
       }
     }));
+  return files.filter((rows) => rows.length > 0).sort((a, b) => Date.parse(a[0]!.at ?? '') - Date.parse(b[0]!.at ?? '')).flat();
 }
 export const metaRows = (rows: JournalRow[], event: string) => rows.filter((r) => r.direction === 'meta' && r.frame.event === event);
 export const spawnRows = (rows: JournalRow[]) => metaRows(rows, 'spawn').map((r) => r.frame as { launchId?: string; args?: string[]; envKeys?: string[]; mawsTools?: unknown; pid?: number });

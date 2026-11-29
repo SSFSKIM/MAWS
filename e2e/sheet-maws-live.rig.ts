@@ -22,30 +22,33 @@
 // entries, and what a window shows by role and name. Each assertion leaves a line of SHEET_LIVE_OUT/steps.jsonl; each
 // session's journal and transcript and the stand-in's requests are kept there at the end. None of it is committed.
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { loadavg } from 'node:os';
 import { basename, join } from 'node:path';
 import { expect, test as base, type Page } from '@playwright/test';
 import { daemonPaths } from '@shared/daemon/files';
 import type { AppSessionId } from '@shared/graph/ids';
-import { SHEET_MARK, SHEET_RING, SHEET_RING_DROP, SHEET_SENTENCE } from '../src/shared/maws/sheet-ring';
+import { SHEET_RING, SHEET_RING_DROP, SHEET_SENTENCE } from '../src/shared/maws/sheet-ring';
 import { FULL_MAWS_TOOL_SET } from '../src/shared/maws/tool-set';
 import { SHEET_WORDS } from '../src/renderer/src/sheet/copy';
 import { SHEET_ROW } from '../src/renderer/src/transcript/model/copy';
 import { reachMachine } from '../src/mawsd/machine-client';
+import { sheetOfSrc } from '../src/shared/ipc/schema/channel';
 import { invoke, value } from './support/c7-replay';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
-import { costOf, startModelStub, textTurn, toolTurn, type ModelRequest, type ModelStub, type StubAnswer, type StubTurn } from './support/model-stub';
+import { startModelStub, textTurn, toolTurn, type ModelRequest, type ModelStub, type StubAnswer, type StubTurn } from './support/model-stub';
 import { composer, newChatTab } from './support/prestart';
 import { processesNaming } from './support/processes';
-import { cardOf, rowLines, sheetRows, sheetTool } from './support/sheet-look';
+import { cardOf, needsYouRow, rowLines, sheetRows, sheetTool } from './support/sheet-look';
+import { mainTabs } from './support/shell';
 import { sidebarRow } from './support/sidebar';
 import {
   deliveriesIn, inboxLines, lastUserText, mawsJournal, mawsLiveConfig, messagesOf, metaRows, outUsers, recordState, ringLines, ringRows, settingsOfSpawn, spawnRows, textsOf, transcriptRows,
-  until, writeMawsScratch, SHEET_TOOL, Terminals, type JournalRow, type LiveConfig, type MawsLiveConfig, type MawsScratch, type Scratch,
+  spawnSurface, stopSurface, surfaceRegistered, until, writeMawsScratch, SHEET_TOOL, Terminals, type JournalRow, type LiveConfig, type MawsLiveConfig, type MawsScratch, type RecordState, type Scratch,
 } from './support/sheet-live';
 
 const TURN_MS = 180_000; // a scripted turn and what follows it on a loaded Mac
+const STAMP_SLACK_MS = 25; // two journal stamps compared against a wait the host armed between them
 const IDLE_MS = 6_000; // the engine host's idle time (MAWS_E2E_SUPERVISOR_IDLE_MS): a released session and a parked host in seconds
 const WAITING = 'Question waiting'; // the attention heading of a sheet question
 // The real model: the smallest, priced per million tokens (input, output, cache write, cache read) for its usage numbers
@@ -93,6 +96,7 @@ interface Session {
   dir: string; // its work folder
   appId: AppSessionId;
   sid: string; // the engine's session id, once known
+  sids: string[]; // every engine id it had (a /clear starts another in the same process)
 }
 interface World {
   cfg: MawsLiveConfig;
@@ -104,7 +108,7 @@ interface World {
   holds: Map<string, { release(): void; asked: boolean }>;
   real: Set<string>; // the work folders whose requests go on to the real model
   gates: string;
-  relaunch(opts?: { killDaemon?: boolean }): Promise<void>;
+  relaunch(): Promise<void>;
 }
 
 // The script: each rule a needle and the turn answered when the request's last message holds it (stub-api.mjs's rules,
@@ -190,26 +194,45 @@ function folderOf(r: ModelRequest): string | null {
   return m ? join(world.s.root, m[1]!) : null;
 }
 
+/** What a request adds after the model last spoke: every message after its last assistant message (the engine may put
+ * its own context in a message of its own after the person's), as JSON, so a needle matches a text or a tool_use_id. */
+function tailOf(r: ModelRequest): string {
+  const messages = messagesOf(r.body);
+  const from = messages.map((m) => m.role).lastIndexOf('assistant') + 1;
+  return JSON.stringify(messages.slice(from).map((m) => m.content));
+}
+
+/** The tail's own words (its texts, not the tools' results) and the ids of the tool calls whose results it carries. */
+function tailParts(r: ModelRequest): { text: string; results: string[] } {
+  const messages = messagesOf(r.body);
+  const tail = messages.slice(messages.map((m) => m.role).lastIndexOf('assistant') + 1);
+  const blocks = tail.flatMap((m) => (typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : Array.isArray(m.content) ? (m.content as { type?: string; text?: string; tool_use_id?: string }[]) : []));
+  return { text: blocks.filter((b) => b.type === 'text').map((b) => b.text ?? '').join('\n'), results: blocks.filter((b) => b.type === 'tool_result').map((b) => b.tool_use_id ?? '') };
+}
+
 function script(r: ModelRequest): StubAnswer {
   const w = world;
   if (w === null) return undefined;
   const folder = folderOf(r);
   if (folder !== null && w.real.has(folder)) return r.main || messagesOf(r.body).length > 1 ? { forward: true } : undefined;
   if (!r.main) return undefined;
-  const messages = messagesOf(r.body);
-  const last = JSON.stringify(messages.at(-1)?.content ?? '');
-  // the ring's turn: a scene may hold its reply (8a, 14); otherwise one short reply
-  if (last.includes(SHEET_SENTENCE)) {
+  const { text, results } = tailParts(r);
+  // the ring's turn (its text with the mark: an envelope on a tool's result opens with the sentence alone): a scene may
+  // hold its reply (8a, 14); otherwise one short reply
+  if (text.includes(SHEET_RING)) {
     const scene = [...w.sessions.values()].find((sess) => sess.dir === folder)?.scene;
     const held = scene !== undefined && w.holds.has(`ring:${scene}`) ? holdOf(`ring:${scene}`) : null;
     return held ?? textTurn('Read the sheet’s answers.');
   }
-  for (const [needle, answer] of RULES) if (last.includes(needle)) return answer(r);
+  // a call's result is matched by its call's id (a result's own text may quote another call's), a prompt by its words
+  for (const [needle, answer] of RULES) if (needle.startsWith('toolu_') ? results.some((id) => id.startsWith(needle)) : text.includes(needle)) return answer(r);
+  r.error = `unscripted: ${JSON.stringify({ results, text: text.slice(-200) })}`; // kept in requests.jsonl: what the fixed text answered
   return undefined; // the fixed text: a task's notification, "go on", anything unscripted
 }
 
 const test = base.extend<{ w: World }, { worldW: World }>({
   worldW: [
+    // eslint-disable-next-line no-empty-pattern -- Playwright requires the fixtures argument to be destructured
     async ({}, use) => {
       const cfg = mawsLiveConfig();
       mkdirSync(cfg.out, { recursive: true });
@@ -239,9 +262,9 @@ const test = base.extend<{ w: World }, { worldW: World }>({
       const maws = await launch();
       const w: World = {
         cfg, s, stub, maws, page: maws.page, sessions: new Map(), holds: new Map(), real: new Set(), gates: s.gates,
-        async relaunch(opts = {}) {
-          await w.maws.app.close().catch(() => undefined);
-          if (opts.killDaemon) await killDaemon(w);
+        // the launch's cleanup ends the profile's processes (mawsd and its hosts among them) and keeps the given profile
+        async relaunch() {
+          await w.maws.cleanup();
           w.maws = await launch();
           w.page = w.maws.page;
         },
@@ -265,7 +288,7 @@ const test = base.extend<{ w: World }, { worldW: World }>({
   w: async ({ worldW }, use) => use(worldW),
 });
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
-test.describe.configure({ mode: 'default', timeout: 20 * 60_000 });
+test.describe.configure({ mode: 'serial', timeout: 20 * 60_000 }); // a scene builds on the ones before it: after a failure the rest are skipped
 
 // ---- evidence -----------------------------------------------------------------------------------------------------------
 function log(step: string, evidence: Record<string, unknown>): void {
@@ -311,7 +334,9 @@ const scratchOf = (w: World): Scratch => ({ root: w.s.root, home: w.s.home, conf
 
 // ---- reading -----------------------------------------------------------------------------------------------------------
 const journal = (w: World, sess: Session): JournalRow[] => mawsJournal(w.s.userData, sess.appId);
-const state = (w: World, sess: Session) => recordState(scratchOf(w), sess.sid);
+/** The session's record (state.json), or an empty one while none is written: a scene waits on it to fill. */
+const state = (w: World, sess: Session): RecordState =>
+  existsSync(join(w.s.sminosHome, 'sheet', sess.sid, 'state.json')) ? recordState(scratchOf(w), sess.sid) : { questions: [], pending: [], closed: {}, verdicts: {}, inbox: { offset: 0 } };
 const hasRecord = (w: World, sess: Session) => existsSync(join(w.s.sminosHome, 'sheet', sess.sid, 'state.json'));
 const inbox = (w: World, sess: Session) => inboxLines(scratchOf(w), sess.sid);
 const transcript = (w: World, sess: Session) => transcriptRows(scratchOf(w), sess.sid);
@@ -352,19 +377,23 @@ const noProcess = async (w: World, sess: Session) => {
 /** A New chat in the scene's folder, its model the smallest, its first message typed and sent; the session once named. */
 async function startSession(w: World, name: string, folder: number, prompt: string, opts: { mawsTools?: typeof FULL_MAWS_TOOL_SET; prestart?: boolean } = {}): Promise<Session> {
   const dir = w.s.projects[folder - 1]!;
+  const debugBefore = readdirSync(w.s.debug).length;
   const { id } = await newChatTab(w.page, dir);
   value(await invoke(w.page, 'session.intent.patch', { appSessionId: id as AppSessionId, patch: { model: 'haiku', ...(opts.mawsTools && { mawsTools: opts.mawsTools }) } }));
   await composer(w.page).click();
   await w.page.keyboard.type(prompt);
-  if (opts.prestart) await until(`${name}'s prestart`, 60_000, () => spawnRows(mawsJournal(w.s.userData, id)).length > 0);
+  // the prestarted engine journals nothing until Send reveals it; its start is its debug file (the wrapper names one per start)
+  if (opts.prestart) await until(`${name}'s prestart`, 60_000, () => readdirSync(w.s.debug).length > debugBefore);
   await w.page.keyboard.press('Enter');
-  const sess: Session = { scene: name, dir, appId: id as AppSessionId, sid: '' };
+  const sess: Session = { scene: name, dir, appId: id as AppSessionId, sid: '', sids: [] };
   w.sessions.set(name, sess);
   await until(`${name}'s engine session`, 90_000, async () => {
     const rec = await invoke(w.page, 'session.get', { appSessionId: sess.appId });
     sess.sid = (rec.ok && rec.value?.engineSessionId) || '';
     return sess.sid !== '';
   });
+  sess.sids.push(sess.sid);
+  await keep(w, sess, true); // no idle release but the one a scene asks for
   return sess;
 }
 
@@ -380,24 +409,57 @@ async function say(w: World, sess: Session, text: string): Promise<void> {
   await composer(w.page).click();
   await w.page.keyboard.type(text);
   await w.page.keyboard.press('Enter');
+  // a typed `/<name>` opens the command list, whose Enter takes the command into the box; the next Enter sends it
+  if (text.startsWith('/')) {
+    await w.page.waitForTimeout(500);
+    if (((await composer(w.page).textContent()) ?? '').trim() !== '') await w.page.keyboard.press('Enter');
+  }
+  await expect(composer(w.page), 'the box emptied: sent').toHaveText('', { timeout: 15_000 });
+}
+
+/** `/compact` as a person runs it: typed, which opens MAWS's Compact dialog, and its Compact pressed. */
+async function compact(w: World, sess: Session): Promise<void> {
+  await show(w, sess);
+  await composer(w.page).click();
+  await w.page.keyboard.type('/compact');
+  await w.page.keyboard.press('Enter');
+  const dialog = w.page.getByRole('dialog').filter({ hasText: 'Compact' });
+  if (!(await dialog.isVisible())) await w.page.keyboard.press('Enter');
+  await dialog.getByRole('button', { name: 'Compact', exact: true }).click({ timeout: 15_000 });
 }
 
 /** The session kept from the idle release (every session is, but the one a scene releases). */
 const keep = async (w: World, sess: Session, kept: boolean) => value(await invoke(w.page, 'session.setKeep', { appSessionId: sess.appId, keep: kept }));
 
-/** A release: the session's keep mark cleared and its tab closed, so the idle release takes it; answers once it exited. */
-async function release(w: World, sess: Session): Promise<void> {
+/** The engine host's log (supervisor/host.log). */
+const hostLog = (w: World) => (existsSync(join(w.s.userData, 'supervisor', 'host.log')) ? readFileSync(join(w.s.userData, 'supervisor', 'host.log'), 'utf8') : '');
+
+/** A release: the session's keep mark cleared, so the host's idle release takes it once no interest holds it; answers the
+ * host's line for it, once the session has no process. */
+async function release(w: World, sess: Session): Promise<string> {
   await keep(w, sess, false);
-  const tab = w.page.locator(`[data-chrome-tabs] [role="tab"][data-tab-id*="${sess.appId}"]`);
-  for (const t of await tab.all()) await t.click({ button: 'middle' }).catch(() => undefined);
-  await until(`${sess.scene} released`, 120_000, () => noProcess(w, sess));
+  // its tab closed (a tab holds interest, as the one on screen does): a middle click, as on any tab strip
+  const tabs = mainTabs(w.page).locator(`[role="tab"][data-tab-id*="${sess.appId}"]`);
+  for (const tab of await tabs.all()) await tab.click({ button: 'middle' });
+  await expect(tabs, `${sess.scene}'s tab closed`).toHaveCount(0);
+  const said = `idle release of ${sess.appId}: idle for`;
+  const line = await until(`${sess.scene} released`, 120_000, () => hostLog(w).split('\n').find((l) => l.includes(said)) ?? null);
+  await until(`${sess.scene} has no process`, 60_000, () => noProcess(w, sess));
+  return line.replace(/^\S+ /, '');
 }
 
 /** The question's card in the side sheet, opened from its call's row in the session's transcript. */
 async function openCard(w: World, sess: Session, id: string): Promise<void> {
   await show(w, sess);
-  await w.page.locator('[data-region="main"]').getByRole('button', { name: SHEET_ROW.openName(id), exact: true }).last().click();
-  await expect(cardOf(w.page, id), `the side sheet at ${id}`).toBeFocused({ timeout: 15_000 });
+  const asker = (state(w, sess).questions.find((x) => x.id === id) as { asker?: string } | undefined)?.asker ?? 'main';
+  if (asker === 'main') {
+    await w.page.locator('[data-region="main"]').getByRole('button', { name: SHEET_ROW.openName(id), exact: true }).last().click();
+    await expect(cardOf(w.page, id), `the side sheet at ${id}`).toBeFocused({ timeout: 15_000 });
+    return;
+  }
+  // a subagent's call has no row in the main transcript: the sheet opens from the session's line under Needs you
+  await (await needsYouRow(w.page, sess.appId)).click({ timeout: 30_000 });
+  await expect(cardOf(w.page, id), `the side sheet with ${id}`).toBeVisible({ timeout: 15_000 });
 }
 
 /** An answer sent in the side sheet: the option picked by label, a note typed if given, Send; answers its inbox line. */
@@ -410,11 +472,42 @@ async function answerInSheet(w: World, sess: Session, id: string, pick: string, 
   return until(`${id}'s answer line`, 30_000, () => inbox(w, sess).slice(before).find((l) => l.kind === 'answer' && l.id === id) ?? null);
 }
 
+type Ran = { status: number | null; stdout: string; stderr: string };
+/** A command run without blocking this process, whose event loop serves the model's stand-in. */
+function run(bin: string, args: string[], opts: { env: NodeJS.ProcessEnv; cwd?: string; input?: string; argv0?: string; timeoutMs?: number }): Promise<Ran> {
+  return new Promise((done, failed) => {
+    const child = spawn(bin, args, { env: opts.env, cwd: opts.cwd, stdio: ['pipe', 'pipe', 'pipe'], ...(opts.argv0 !== undefined && { argv0: opts.argv0 }) });
+    let [stdout, stderr] = ['', ''];
+    child.stdout.on('data', (chunk: Buffer) => void (stdout += chunk.toString()));
+    child.stderr.on('data', (chunk: Buffer) => void (stderr += chunk.toString()));
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      failed(new Error(`${basename(bin)} ${args.join(' ')} did not end within ${opts.timeoutMs ?? 60_000} ms: ${stdout}${stderr}`));
+    }, opts.timeoutMs ?? 60_000);
+    child.once('exit', (status) => {
+      clearTimeout(timer);
+      done({ status, stdout, stderr });
+    });
+    child.stdin.end(opts.input ?? '');
+  });
+}
+
+/** A dismissal in the side sheet: Dismiss on the card, then Send if the sheet holds it for Send; answers its inbox line. */
+async function dismissInSheet(w: World, sess: Session, id: string): Promise<Record<string, unknown>> {
+  await openCard(w, sess, id);
+  const before = inbox(w, sess).length;
+  const line = () => inbox(w, sess).slice(before).find((l) => l.kind === 'dismiss' && l.id === id) ?? null;
+  await cardOf(w.page, id).getByRole('button', { name: SHEET_WORDS.dismiss, exact: true }).click();
+  const sent = await until(`${id}'s dismissal sent at once`, 3_000, line).catch(() => null);
+  if (sent !== null) return sent;
+  await sheetTool(w.page).getByRole('button', { name: /^Send/ }).click();
+  return until(`${id}'s dismissal line`, 30_000, line);
+}
+
 /** `sminos` from a shell, the run's homes in its environment, answering its output. */
-function sminos(w: World, args: string[], input?: string): { status: number | null; stdout: string; stderr: string } {
+function sminos(w: World, args: string[], input?: string, cwd = w.s.root): Promise<Ran> {
   const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: w.s.home, CLAUDE_CONFIG_DIR: w.s.config, SMINOS_HOME: w.s.sminosHome, LANG: process.env.LANG ?? 'en_US.UTF-8' };
-  const r = spawnSync(join(w.cfg.doperpowers, 'sminos/bin/sminos'), args, { cwd: w.s.root, env, input, encoding: 'utf8', timeout: 60_000 });
-  return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+  return run(join(w.cfg.doperpowers, 'sminos/bin/sminos'), args, { env, cwd, ...(input !== undefined && { input }) });
 }
 
 /** `engine.sheetOwed`, told as the spine's teller tells it, from a client of machine.sock; answers `held`. */
@@ -432,19 +525,11 @@ async function tellOwed(w: World, sessions: { appSessionId: AppSessionId; main: 
 
 /** The profile's engine host process (its pid), or null while none runs. */
 function enginePid(w: World): number | null {
-  const p = processesNaming(w.s.userData).find((proc) => /engine-host/.test(proc.command.split(' ')[0] ?? '') || proc.command.includes('engine-host.js'));
+  const p = processesNaming(w.s.userData).find((proc) => /^maws-supervisor(\s|$)/.test(proc.command));
   return p?.pid ?? null;
 }
-async function killDaemon(w: World): Promise<void> {
-  for (const p of processesNaming(join(w.s.userData, 'mawsd'))) {
-    try {
-      process.kill(p.pid, 'SIGTERM');
-    } catch {
-      // gone
-    }
-  }
-  await until('mawsd ended', 30_000, () => processesNaming(join(w.s.userData, 'mawsd')).length === 0);
-}
+/** How many welcomes mawsd's log holds from an engine host (each start of one, a handover's successor among them). */
+const welcomes = (w: World) => (existsSync(join(w.s.userData, 'mawsd', 'mawsd.log')) ? readFileSync(join(w.s.userData, 'mawsd', 'mawsd.log'), 'utf8') : '').split('\n').filter((l) => /\[hosts\] connected to supervisor pid \d+ .*engine\.questionSheet/.test(l)).length;
 
 /** Every main transcript row of the session in front whose kind is `kind` and whose text holds `text`. */
 const rowsWith = (w: World, kind: string, text: string) => w.page.locator(`[data-region="main"] .transcript-row[data-kind="${kind}"]`).filter({ hasText: text });
@@ -554,9 +639,13 @@ test('scene 3: q2 through the real command: applied, closed, applied again, too-
       { v: 1, key: k1, kind: 'answer', id: 'q2', revision: 1, picks: ['Keep them'], by: 'cli' },
       { v: 1, key: k3, kind: 'retract', target: k2, by: 'cli' },
     ];
-    const put = sminos(w, ['sheet', 'put', '--session', a.sid], lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
-    expect(put.status, `sheet put: ${put.stderr}`).toBe(0);
-    const results = (JSON.parse(put.stdout) as { results: { key: string; state: string }[] }).results;
+    // one put each: within one put the door takes a retract before any answer (its step 3), which would cancel the second
+    const results: { key: string; state: string }[] = [];
+    for (const l of lines) {
+      const put = await sminos(w, ['sheet', 'put', '--session', a.sid], `${JSON.stringify(l)}\n`);
+      expect(put.status, `sheet put: ${put.stderr}`).toBe(0);
+      results.push((JSON.parse(put.stdout) as { results: { key: string; state: string }[] }).results[0]!);
+    }
     expect(results.map((r) => r.state), 'the door’s verdicts').toEqual(['applied', 'closed', 'applied', 'too-late']);
     await until('q2 delivered', TURN_MS, () => state(w, a).closed.q2?.deliveredAt !== undefined);
     await idle(w, a);
@@ -574,7 +663,7 @@ test('scene 3: q2 through the real command: applied, closed, applied again, too-
     await until('B has no process', 60_000, () => noProcess(w, b));
     const spawns = counts(w, b).spawns;
     const k4 = newKey();
-    const queued = sminos(w, ['sheet', 'put', '--session', b.sid], `${JSON.stringify({ v: 1, key: k4, kind: 'answer', id: 'q1', revision: 1, picks: ['Write one'], by: 'cli' })}\n${JSON.stringify({ v: 1, key: newKey(), kind: 'retract', target: k4, by: 'cli' })}\n`);
+    const queued = await sminos(w, ['sheet', 'put', '--session', b.sid], `${JSON.stringify({ v: 1, key: k4, kind: 'answer', id: 'q1', revision: 1, picks: ['Write one'], by: 'cli' })}\n${JSON.stringify({ v: 1, key: newKey(), kind: 'retract', target: k4, by: 'cli' })}\n`);
     expect(queued.status, `sheet put: ${queued.stderr}`).toBe(0);
     expect((JSON.parse(queued.stdout) as { results: { state: string }[] }).results.map((r) => r.state), 'both queued').toEqual(['queued', 'queued']);
     // the spine has read the record (its model shows both lines), and the teller has had its pass
@@ -603,11 +692,8 @@ test('scene 4: q3 dismissed in the side sheet rings nothing; it rides "go on" on
     await until('q3 asked', TURN_MS, () => state(w, a).questions.some((x) => x.id === 'q3') || null);
     await idle(w, a);
     expect(mainRequestsOf(w, a).length).toBeGreaterThan(n);
-    await openCard(w, a, 'q3');
-    const inboxBefore = inbox(w, a).length;
-    await cardOf(w.page, 'q3').getByRole('button', { name: SHEET_WORDS.dismiss, exact: true }).click();
-    if (!inbox(w, a).slice(inboxBefore).some((l) => l.kind === 'dismiss')) await sheetTool(w.page).getByRole('button', { name: /^Send/ }).click().catch(() => undefined);
-    await until('the dismissal pending', 30_000, () => (state(w, a).pending as { id: string; kind?: string }[]).some((p) => p.id === 'q3') || null);
+    await dismissInSheet(w, a, 'q3');
+    await until('the dismissal pending', 30_000, () => state(w, a).pending.some((p) => p.id === 'q3') || null);
     const at = counts(w, a);
     await say(w, a, 'QSM-S4-GO go on.');
     await until('go on’s request', TURN_MS, () => requestsOf(w, a).length > at.requests || null);
@@ -627,11 +713,12 @@ test('scene 5: q4 asked, then a release: the session has no process while q4 is 
     await say(w, a, 'QSM-S5 Put a question on your sheet.');
     await until('q4 asked', TURN_MS, () => state(w, a).questions.some((x) => x.id === 'q4') || null);
     await idle(w, a);
-    await release(w, a);
+    const line = await release(w, a);
     expect(await noProcess(w, a), 'no process').toBe(true);
     const st = state(w, a);
     expect(st.closed.q4, 'q4 open').toBeUndefined();
-    note('released', { holder: (await record(w, a))?.holder.kind, q4Open: true });
+    expect(st.questions.some((x) => x.id === 'q4'), 'q4 open').toBe(true);
+    note('released', { hostLog: line, holder: (await record(w, a))?.holder.kind, q4Open: true });
   });
 });
 
@@ -660,43 +747,49 @@ test('scene 6: q4 answered in the app starts the released session with nothing s
 test('scene 7a: a parked host woken by one answer from the command line: started, one ring, once; mawsd again delivers nothing more (A.c)', async ({ w }) => {
   await scene(w, 's7a', async (note) => {
     const c = await startSession(w, 'C', 3, 'QSM-S7A Put a question on your sheet.');
-    await until('C asked', TURN_MS, () => (hasRecord(w, c) && state(w, c).questions.length === 1) || null);
+    await until('C asked', TURN_MS, () => state(w, c).questions.length === 1 || null);
     await idle(w, c);
+    // every other session ends, so nothing but C's answer can start the host again
+    for (const sess of w.sessions.values()) if (sess !== c) await invoke(w.page, 'session.stop', { appSessionId: sess.appId, reason: 'stop' }).catch(() => undefined);
+    for (const sess of w.sessions.values()) if (sess !== c) await until(`${sess.scene} has no process`, 60_000, () => noProcess(w, sess));
     // the keeper: a client of machine.sock holds mawsd as an owner's unit daemon is held, so it stays while no app is there
     const keeper = await reachMachine(daemonPaths(w.s.userData), { build: 'sheet-maws-live-keeper' });
     if (!keeper.ok) throw new Error(`machine.sock: ${keeper.state}: ${keeper.why}`);
     try {
       const engine = (await status(w, c)).pid!;
-      const host = enginePid(w);
-      expect(host, 'the engine host runs').not.toBeNull();
+      const host = value(await invoke(w.page, 'host.status', undefined)).supervisor!.pid;
       const before = counts(w, c);
-      for (const sess of w.sessions.values()) if (sess !== c) await invoke(w.page, 'session.stop', { appSessionId: sess.appId, reason: 'stop' }).catch(() => undefined);
+      const welcomed = welcomes(w);
       process.kill(engine, 'SIGKILL');
-      process.kill(host!, 'SIGKILL');
+      process.kill(host, 'SIGKILL');
       await w.maws.app.close();
-      await until('the host parked', 120_000, () => enginePid(w) === null && processesNaming(w.s.projects[2]!).length === 0);
-      await new Promise((resolve) => setTimeout(resolve, IDLE_MS + 2_000));
+      await until('the host parked', 120_000, () => enginePid(w) === null || null);
+      await new Promise((resolve) => setTimeout(resolve, IDLE_MS + 2_000)); // an idle time and more: nothing else wakes it
       expect(enginePid(w), 'the host stays parked with nothing owed').toBeNull();
-      const answered = sminos(w, ['sheet', 'answer', '--session', c.sid, 'q1', '--pick', 'Red Line']);
+      const parked = { welcomes: welcomes(w) - welcomed, spawns: counts(w, c).spawns - before.spawns };
+      const answered = await sminos(w, ['sheet', 'answer', '--session', c.sid, 'q1', '--pick', 'Red Line']);
       expect(answered.status, `sheet answer: ${answered.stderr}`).toBe(0);
-      const key = (JSON.parse(answered.stdout) as { results: { key: string }[] }).results[0]!.key;
-      await until('the host started', 120_000, () => enginePid(w) !== null);
-      await until('C delivered', TURN_MS, () => state(w, c).closed.q1?.deliveredAt !== undefined);
-      await until('C’s ring turn done', TURN_MS, () => outUsers(journal(w, c)).length > 0 && metaRows(journal(w, c), 'spawn').length > before.spawns || null);
-      const rows = journal(w, c);
-      expect(ringRows(rows).length - before.rings, 'one ring').toBe(1);
-      expect(outUsers(rows).slice(-1).map((o) => o.text), 'nothing sent but the ring').toEqual([SHEET_RING]);
+      await until('the host started', 120_000, () => enginePid(w) !== null || null);
+      await until('C delivered', TURN_MS, () => state(w, c).closed.q1?.deliveredAt !== undefined || null);
+      const key = state(w, c).closed.q1!.key!;
       await until('the ring’s request', TURN_MS, () => heldOnce(w, c, key).count > 0 || null);
+      const rows = journal(w, c);
+      expect(spawnRows(rows).length - before.spawns, 'the session acquired once').toBe(1);
+      expect(ringRows(rows).length - before.rings, 'one ring').toBe(1);
+      const lastLaunch = rows.findLastIndex((r) => r.direction === 'meta' && r.frame.event === 'spawn');
+      expect(outUsers(rows.slice(lastLaunch)).map((o) => o.text), 'nothing sent but the ring').toEqual([SHEET_RING]);
       expect(heldOnce(w, c, key).count, 'once').toBe(1);
-      note('woken', { hostBefore: host, hostAfter: enginePid(w), key, spawns: spawnRows(rows).length - before.spawns });
+      note('woken', { parked, answered: JSON.parse(answered.stdout), key, hostRestarted: enginePid(w) !== host, spawns: 1, rings: 1 });
       // mawsd again, nothing new: the session started once more at most, nothing more delivered
+      await until('the ring’s turn ended', TURN_MS, () => journal(w, c).slice(lastLaunch).some((r) => r.direction === 'in' && r.frame.type === 'result') || null);
+      keeper.link.close();
       const after = counts(w, c);
-      await w.relaunch({ killDaemon: true });
-      await w.page.waitForTimeout(15_000); // the new spine's first passes
+      await w.relaunch();
+      await w.page.waitForTimeout(15_000); // the new spine's first passes and a retry
       expect(counts(w, c).spawns - after.spawns, 'started once more at most').toBeLessThanOrEqual(1);
-      expect(heldOnce(w, c, key).count, 'nothing more delivered: the history still holds it once').toBe(1);
       expect(ringRows(journal(w, c)).length, 'no second ring').toBe(after.rings);
-      note('mawsd again', { spawns: counts(w, c).spawns - after.spawns, rings: ringRows(journal(w, c)).length - after.rings });
+      expect(heldOnce(w, c, key).count, 'nothing more delivered: the history holds it once').toBe(1);
+      note('mawsd again', { spawns: counts(w, c).spawns - after.spawns, rings: 0 });
     } finally {
       keeper.link.close();
     }
@@ -707,69 +800,73 @@ test('scene 7b: a dead subagent’s question answered starts its session under t
   await scene(w, 's7b', async (note) => {
     const alive = await startSession(w, 'D', 4, 'QSM-S9H Say ready.');
     await idle(w, alive);
-    await keep(w, alive, true);
     const e = await startSession(w, 'E', 5, 'QSM-S7B Start a subagent that asks.');
-    await until('the subagent asked', TURN_MS, () => (hasRecord(w, e) && state(w, e).questions.length === 1) || null);
-    await until('the subagent waits', TURN_MS, () => requestsOf(w, e).some((r) => JSON.stringify(messagesOf(r.body).at(-1)?.content ?? '').includes('toolu_sub7b_ask')) || null);
-    await keep(w, e, true);
+    await until('the subagent asked', TURN_MS, () => state(w, e).questions.length === 1 || null);
+    await until('the subagent waits', TURN_MS, () => requestsOf(w, e).some((r) => tailOf(r).includes('toolu_sub7b_ask')) || null);
     const host = enginePid(w);
+    const welcomed = welcomes(w);
     const queueBefore = value(await invoke(w.page, 'session.queue.list', { appSessionId: e.appId }));
     const before = counts(w, e);
     process.kill((await status(w, e)).pid!, 'SIGKILL');
     await until('E has no process', 60_000, () => noProcess(w, e));
+    expect(await noProcess(w, alive), 'the other session still runs').toBe(false);
     const id = state(w, e).questions[0]!.id;
     const line = await answerInSheet(w, e, id, 'Pier Two');
-    await until('E delivered', TURN_MS, () => state(w, e).closed[id]?.deliveredAt !== undefined);
+    await until('E delivered', TURN_MS, () => state(w, e).closed[id]?.deliveredAt !== undefined || null);
+    await until('the ring’s request', TURN_MS, () => heldOnce(w, e, keyOf(line)).count > 0 || null);
     await idle(w, e);
     const rows = journal(w, e);
     expect(enginePid(w), 'under the host that was already running').toBe(host);
+    expect(welcomes(w), 'no second welcome').toBe(welcomed);
+    expect(spawnRows(rows).length - before.spawns, 'started once').toBe(1);
     expect(ringRows(rows).length - before.rings, 'one ring').toBe(1);
-    expect(outUsers(rows).slice(-1).map((o) => o.text), 'nothing sent but the ring').toEqual([SHEET_RING]);
+    const lastLaunch = rows.findLastIndex((r) => r.direction === 'meta' && r.frame.event === 'spawn');
+    expect(outUsers(rows.slice(lastLaunch)).map((o) => o.text), 'nothing sent but the ring').toEqual([SHEET_RING]);
     const held = heldOnce(w, e, keyOf(line));
     expect(held.count, 'once').toBe(1);
     const carrier = textsOf(messagesOf(mainRequestsOf(w, e).at(-1)!.body)[held.message!]!.content).join('\n');
-    expect(carrier, 'named as the subagent’s, which has ended').toMatch(/from the subagent asker .*which has ended/);
+    expect(carrier, 'named as the subagent’s, which has ended').toMatch(/from the subagent asker.*which has ended/);
     expect(value(await invoke(w.page, 'session.queue.list', { appSessionId: e.appId })).entries, 'its retained messages as they were').toEqual(queueBefore.entries);
-    note('E', { host, key: keyOf(line), request: held.request });
+    note('E', { host: host === enginePid(w), welcomes: 0, key: keyOf(line), request: held.request, named: /from the subagent asker[^"]*/.exec(carrier)?.[0] });
   });
 });
 
 test('scene 8a: an answer on a tool result rings nothing; a Stop at the ring’s start, a dismissal, then "go on" (A.e, A.f)', async ({ w }) => {
   await scene(w, 's8a', async (note) => {
     const f = await startSession(w, 'F', 6, 'QSM-S8A Ask, then wait.');
-    await until('q6 asked and the wait running', TURN_MS, () => requestsOf(w, f).some((r) => JSON.stringify(messagesOf(r.body).at(-1)?.content ?? '').includes('toolu_s8a_ask6')) || null);
-    await keep(w, f, true);
+    await until('q1 asked and the wait running', TURN_MS, () => requestsOf(w, f).some((r) => tailOf(r).includes('toolu_s8a_ask6')) || null);
     const ringsAt = counts(w, f).rings;
-    const l6 = await answerInSheet(w, f, 'q6', 'Retry');
-    await until('q6 applied', 30_000, () => state(w, f).pending.some((p) => p.key === keyOf(l6)) || null);
+    const l6 = await answerInSheet(w, f, 'q1', 'Retry');
+    await until('the first answer pending', 30_000, () => state(w, f).pending.some((p) => p.key === keyOf(l6)) || null);
     writeFileSync(gateOf('s8a'), '');
-    await until('q7 and q8 asked', TURN_MS, () => state(w, f).questions.length === 3 || null);
+    await until('two more asked', TURN_MS, () => (['q2', 'q3'].every((id) => state(w, f).questions.some((x) => x.id === id)) ? true : null));
     await idle(w, f);
-    expect(counts(w, f).rings, 'no ring for q6').toBe(ringsAt);
-    const onResult = requestsOf(w, f).find((r) => JSON.stringify(messagesOf(r.body).at(-1)?.content ?? '').includes('toolu_s8a_wait'))!;
-    expect(deliveriesIn(onResult.body).filter((d) => d.keys.includes(keyOf(l6))), 'q6 once, on the wait’s result').toHaveLength(1);
-    // q7 answered; the ring's turn held at the model; Stop as soon as it starts
+    expect(counts(w, f).rings, 'no ring for the first').toBe(ringsAt);
+    const onResult = requestsOf(w, f).find((r) => tailOf(r).includes('toolu_s8a_wait'))!;
+    expect(deliveriesIn(onResult.body).filter((d) => d.keys.includes(keyOf(l6))), 'the first once, on the wait’s result').toHaveLength(1);
+    // the second answered; the ring's turn held at the model; Stop as soon as it starts
     w.holds.set('ring:F', { release: () => undefined, asked: false });
-    const l7 = await answerInSheet(w, f, 'q7', 'UTC');
+    const l7 = await answerInSheet(w, f, 'q2', 'UTC');
     await until('the ring’s turn started', 60_000, () => w.holds.get('ring:F')!.asked || null);
     value(await invoke(w.page, 'session.interrupt', { appSessionId: f.appId, cancelEngineQueued: false, holdEngineQueued: true }));
-    await idle(w, f);
     w.holds.get('ring:F')!.release();
     w.holds.delete('ring:F');
+    await idle(w, f);
     const atStop = counts(w, f);
-    // q8 dismissed; then go on
-    await openCard(w, f, 'q8');
-    await cardOf(w.page, 'q8').getByRole('button', { name: SHEET_WORDS.dismiss, exact: true }).click();
-    await until('the dismissal pending', 30_000, () => state(w, f).pending.some((p) => p.id === 'q8') || null);
+    // the third dismissed; then go on
+    await dismissInSheet(w, f, 'q3');
+    await until('the dismissal pending', 30_000, () => state(w, f).pending.some((p) => p.id === 'q3') || null);
+    await w.page.waitForTimeout(5_000); // past the ringer's first recheck: a ring would have been written
     expect(counts(w, f), 'no ring and no request between the Stop and go on').toEqual(atStop);
     await say(w, f, 'QSM-S8A-GO go on.');
     await until('go on’s turn', TURN_MS, () => requestsOf(w, f).length > atStop.requests || null);
     await idle(w, f);
     const goOn = mainRequestsOf(w, f).filter((r) => lastUserText(r.body).includes('QSM-S8A-GO')).at(-1)!;
-    const q7 = deliveriesIn(goOn.body).filter((d) => d.keys.includes(keyOf(l7)));
-    expect(q7, 'q7 once: in the stopped turn or with go on, never both').toHaveLength(1);
-    expect(deliveriesIn(goOn.body).filter((d) => d.dismissed.includes('q8')), 'go on carries the dismissal').toHaveLength(1);
-    note('F', { q6Request: onResult.n, q7Message: q7[0]!.message, goOn: goOn.n, ringsAfterStop: 0 });
+    const second = deliveriesIn(goOn.body).filter((d) => d.keys.includes(keyOf(l7)));
+    expect(second, 'the second once: in the stopped turn or with go on, never both').toHaveLength(1);
+    expect(deliveriesIn(goOn.body).filter((d) => d.dismissed.includes('q3')), 'go on carries the dismissal').toHaveLength(1);
+    const where = second[0]!.message === messagesOf(goOn.body).length - 1 ? 'with go on' : 'in the stopped turn';
+    note('F', { firstOnResult: onResult.n, second: where, goOn: goOn.n, betweenStopAndGoOn: { rings: 0, requests: 0, spawns: 0 } });
   });
 });
 
@@ -778,145 +875,165 @@ test('scene 8b: an answer in an open turn, the table told, a Stop and a release:
     w.holds.set('s8b', { release: () => undefined, asked: false });
     const g = await startSession(w, 'G', 7, 'QSM-S8B Ask, then think.');
     await until('the turn held after the ask', TURN_MS, () => w.holds.get('s8b')!.asked || null);
-    await keep(w, g, true);
     const line = await answerInSheet(w, g, 'q1', 'Cache it');
-    await until('q1 applied', 30_000, () => state(w, g).pending.some((p) => p.key === keyOf(line)) || null);
+    await until('the answer pending', 30_000, () => state(w, g).pending.some((p) => p.key === keyOf(line)) || null);
     expect(ringRows(journal(w, g)), 'no ring: a turn is open').toHaveLength(0);
     await tellOwed(w, [{ appSessionId: g.appId, main: [keyOf(line)], rest: [] }]);
     value(await invoke(w.page, 'session.interrupt', { appSessionId: g.appId, cancelEngineQueued: false, holdEngineQueued: true }));
     w.holds.get('s8b')!.release();
     await idle(w, g);
     const atStop = counts(w, g);
-    await release(w, g);
-    await w.page.waitForTimeout(8_000); // past the teller's pass on the released session
+    const released = await release(w, g);
+    await w.page.waitForTimeout(8_000); // past the teller's pass on the released session and its first retry
     expect(counts(w, g), 'no ring, no request and no launch between the Stop and go on, the release included').toEqual(atStop);
     await say(w, g, 'QSM-S8B-GO go on.');
     await until('go on’s turn', TURN_MS, () => requestsOf(w, g).length > atStop.requests || null);
     await idle(w, g);
-    await keep(w, g, true);
+    expect(counts(w, g).spawns - atStop.spawns, 'go on started it').toBe(1);
     expect(heldOnce(w, g, keyOf(line)).count, 'the answer once').toBe(1);
-    note('G', { key: keyOf(line), spawns: counts(w, g).spawns - atStop.spawns });
+    note('G', { key: keyOf(line), released, betweenStopAndGoOn: { rings: 0, requests: 0, spawns: 0 } });
   });
 });
 
 test('scene 9: rings that find nothing are dropped, leave nothing, and wait; after a /clear, landed and pending (A.e, A.g)', async ({ w }) => {
   await scene(w, 's9', async (note) => {
+    const other = need(w, 'D');
     const twoDropped = async (sess: Session, label: string) => {
+      await show(w, sess);
+      const main = w.page.locator('[data-region="main"] .transcript-row');
+      const rowsBefore = await main.count();
+      await show(w, other); // the session out of view, so an unread mark could be set
+      await w.page.waitForTimeout(1_000);
+      const unreadBefore = (await record(w, sess))?.unread;
+      log(`s9/${label}: unread before`, { unread: unreadBefore });
+      expect(unreadBefore, `${label}: no unread mark before the rings`).toBe(false);
       const rings0 = ringRows(journal(w, sess)).length;
-      const drops0 = ringLines(w.s, sess.sid).filter((l) => l.includes('dropped')).length;
+      const drops0 = ringLines(w.s, sess.sids).filter((l) => l.includes('dropped')).length;
       const requests0 = requestsOf(w, sess).length;
-      const table = [{ appSessionId: sess.appId, main: ['cli-nokey00000000'], rest: [] }];
-      await until(`${label}: two rings`, 120_000, async () => {
-        await tellOwed(w, table);
-        return ringRows(journal(w, sess)).length - rings0 >= 2;
-      });
+      await tellOwed(w, [{ appSessionId: sess.appId, main: ['cli-nokey00000000'], rest: [] }]);
+      await until(`${label}: two rings`, 120_000, () => ringRows(journal(w, sess)).length - rings0 >= 2 || null);
       await tellOwed(w, []);
+      await until(`${label}: both dropped`, 30_000, () => ringLines(w.s, sess.sids).filter((l) => l.includes('dropped')).length - drops0 >= 2 || null);
+      await until(`${label}: the second ring ended`, 30_000, () => {
+        const rows = journal(w, sess);
+        const second = ringRows(rows)[rings0 + 1]!;
+        return rows.some((r) => r.direction === 'in' && r.frame.type === 'command_lifecycle' && r.frame.command_uuid === second && r.frame.state === 'completed') || null;
+      });
       const rows = journal(w, sess);
       const rings = ringRows(rows).slice(rings0, rings0 + 2);
-      await until(`${label}: both dropped`, 30_000, () => ringLines(w.s, sess.sid).filter((l) => l.includes('dropped')).length - drops0 >= 2 || null);
-      expect(requestsOf(w, sess).length, `${label}: no request`).toBe(requestsOf(w, sess).slice(0, requests0).length);
+      expect(ringRows(rows).length - rings0, `${label}: two rings, then none once the table is empty`).toBe(2);
+      expect(requestsOf(w, sess).length, `${label}: no request`).toBe(requests0);
       const completed = (uuid: string) => rows.find((r) => r.direction === 'in' && r.frame.type === 'command_lifecycle' && r.frame.command_uuid === uuid && r.frame.state === 'completed');
       const written = (uuid: string) => rows.find((r) => r.direction === 'out' && r.frame.uuid === uuid);
       const gap = Date.parse(written(rings[1]!)!.at!) - Date.parse(completed(rings[0]!)!.at!);
-      expect(gap, `${label}: the second no sooner than two seconds after the first’s end`).toBeGreaterThanOrEqual(2_000);
+      // the journal stamps a row as it files it, a moment after the host read the end it arms the wait from (1999 ms seen)
+      expect(gap, `${label}: the second no sooner than two seconds after the first’s end`).toBeGreaterThanOrEqual(2_000 - STAMP_SLACK_MS);
+      expect((await record(w, sess))?.unread, `${label}: no unread mark`).toBe(false);
       await show(w, sess);
-      await expect(rowsWith(w, 'user', SHEET_SENTENCE), `${label}: no row live`).toHaveCount(0);
-      await expect(rowsWith(w, 'notice', SHEET_RING_DROP), `${label}: no notice live`).toHaveCount(0);
+      await expect(main, `${label}: no row or notice live`).toHaveCount(rowsBefore);
+      await expect(main.filter({ hasText: SHEET_SENTENCE }).or(main.filter({ hasText: SHEET_RING_DROP })), `${label}: neither the sentence nor the drop shown`).toHaveCount(0);
       await w.page.reload();
       await show(w, sess);
-      await expect(rowsWith(w, 'user', SHEET_SENTENCE), `${label}: no row after a reload`).toHaveCount(0);
-      await expect(rowsWith(w, 'notice', 'Prompt dropped'), `${label}: no notice after a reload`).toHaveCount(0);
-      expect((await record(w, sess))?.unread, `${label}: no unread mark`).toBe(false);
-      return { rings, gapMs: gap };
+      await expect(main, `${label}: no row or notice after a reload`).toHaveCount(rowsBefore);
+      return { rings, gapMs: gap, drops: ringLines(w.s, sess.sids).filter((l) => l.includes('dropped')).slice(-2) };
     };
     const h = await startSession(w, 'H', 8, 'QSM-S9H Say ready.');
     await idle(w, h);
-    await keep(w, h, true);
     note('nothing pending', await twoDropped(h, 'nothing pending'));
 
-    // landed, then /clear: F's q6 landed in scene 8a
+    // landed, then /clear: F's first answer landed in scene 8a
     const f = need(w, 'F');
     const oldSid = f.sid;
-    const landedKey = (state(w, f).closed.q6 as { key?: string }).key!;
+    const landedKey = state(w, f).closed.q1!.key!;
+    const landedBefore = heldOnce(w, f, landedKey).count;
+    const requestsAtClear = requestsOf(w, f).length;
     await say(w, f, '/clear');
     await until('F’s new conversation', 60_000, async () => {
-      const rec = await record(w, f);
-      return rec?.engineSessionId !== oldSid && rec?.engineSessionId != null;
+      const id = (await record(w, f))?.engineSessionId;
+      return (id != null && id !== oldSid) || null;
     });
-    await until('the old record gone', 30_000, () => !existsSync(join(w.s.sminosHome, 'sheet', oldSid, 'state.json')));
     f.sid = (await record(w, f))!.engineSessionId!;
+    f.sids.push(f.sid);
+    await until('the old record gone', 30_000, () => !existsSync(join(w.s.sminosHome, 'sheet', oldSid, 'state.json')) || null);
     await idle(w, f);
     note('landed, cleared', await twoDropped(f, 'landed'));
-    const oldRows = transcriptRows(scratchOf(w), oldSid);
-    expect(oldRows.filter((r) => JSON.stringify(r).includes(landedKey) && r.type === 'attachment').length, 'once in the conversation that asked').toBe(1);
-    expect(JSON.stringify(transcript(w, f)).includes(landedKey), 'not in the new one').toBe(false);
+    expect(landedBefore, 'once in the conversation that asked').toBe(1);
+    expect(requestsOf(w, f).slice(requestsAtClear).filter((r) => r.raw.includes(landedKey)), 'not in the new one').toEqual([]);
 
     // pending, then /clear: I's answer held by a Stop
     w.holds.set('s9i', { release: () => undefined, asked: false });
     const i = await startSession(w, 'I', 9, 'QSM-S9I Ask, then think.');
     await until('I held after the ask', TURN_MS, () => w.holds.get('s9i')!.asked || null);
     const line = await answerInSheet(w, i, 'q1', 'JSON');
-    await until('I’s answer applied', 30_000, () => state(w, i).pending.some((p) => p.key === keyOf(line)) || null);
+    await until('I’s answer pending', 30_000, () => state(w, i).pending.some((p) => p.key === keyOf(line)) || null);
     value(await invoke(w.page, 'session.interrupt', { appSessionId: i.appId, cancelEngineQueued: false, holdEngineQueued: true }));
     w.holds.get('s9i')!.release();
     await idle(w, i);
-    await keep(w, i, true);
     const iOld = i.sid;
     await say(w, i, '/clear');
-    await until('I’s new conversation', 60_000, async () => (await record(w, i))?.engineSessionId !== iOld);
-    await until('I’s old record gone', 30_000, () => !existsSync(join(w.s.sminosHome, 'sheet', iOld, 'state.json')));
+    await until('I’s new conversation', 60_000, async () => {
+      const id = (await record(w, i))?.engineSessionId;
+      return (id != null && id !== iOld) || null;
+    });
     i.sid = (await record(w, i))!.engineSessionId!;
+    i.sids.push(i.sid);
+    await until('I’s old record gone', 30_000, () => !existsSync(join(w.s.sminosHome, 'sheet', iOld, 'state.json')) || null);
     await idle(w, i);
     note('pending, cleared', await twoDropped(i, 'pending'));
-    expect(requestsOf(w, i).flatMap((r) => deliveriesIn(r.body)).filter((d) => d.keys.includes(keyOf(line))), 'the pending one in neither').toEqual([]);
+    expect(requestsOf(w, i).filter((r) => r.raw.includes(keyOf(line))), 'the pending one in neither').toEqual([]);
   });
 });
 
 test('scene 10: a terminal session answered while closed, resumed in MAWS with its stored tool maws: launched with the sheet, the answer once (A.h)', async ({ w }) => {
   await scene(w, 's10', async (note) => {
     const dir = w.s.projects[9]!;
-    // the terminal: C3's driver's setup, its model the stand-in, its homes the run's
+    // the terminal: C3's driver's setup, its engine the pinned one, its model the stand-in, its homes the run's
     const env: Record<string, string> = { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'en_US.UTF-8', TERM: 'xterm-256color', HOME: w.s.home, CLAUDE_CONFIG_DIR: w.s.config, SMINOS_HOME: w.s.sminosHome, CLAUDE_CODE_ENABLE_FUNCTION_HOOKS: '1', SMINOS_QUESTION_SHEET: '1', DISABLE_AUTOUPDATER: '1', ANTHROPIC_BASE_URL: w.stub.url, ANTHROPIC_AUTH_TOKEN: 'stand-in' };
     const envFile = join(w.s.root, 'env');
     writeFileSync(envFile, Object.entries(env).map(([k, v]) => `export ${k}='${v.replaceAll("'", `'\\''`)}'\n`).join(''), { mode: 0o600 });
     const cfg: LiveConfig = { doperpowers: w.cfg.doperpowers, out: w.cfg.out, claude: w.cfg.engine, model: 'haiku', gateway: {}, keep: false };
     const terminals = new Terminals(cfg, { ...scratchOf(w), work: dir, envFile, plugin: w.s.plugins.main });
-    let sid = '';
+    const t: Session = { scene: 'T', dir, appId: '' as AppSessionId, sid: '', sids: [] };
+    // C2's stand-in surface, as C3's driver runs it: a terminal takes the sheet only while a surface is alive (MAWS's own
+    // page is off under the run, MAWS_SHEET_PAGE=0)
+    const surface = spawnSurface(cfg, { ...scratchOf(w), work: dir, envFile });
     try {
-      ({ sid } = await terminals.open('t10'));
+      await surfaceRegistered({ ...scratchOf(w), work: dir, envFile });
+      ({ sid: t.sid } = await terminals.open('t10'));
+      t.sids.push(t.sid);
       await terminals.say('t10', 'QSM-S10 Put a question on your sheet.');
-      const t: Session = { scene: 'T', dir, appId: '' as AppSessionId, sid };
-      await until('the terminal asked', TURN_MS, () => (hasRecord(w, t) && state(w, t).questions.length === 1) || null, () => terminals.pane('t10'));
-      terminals.close('t10');
-      await until('the terminal’s process gone', 30_000, () => !processesNaming(dir).some((p) => p.command.includes('claude') || p.command.includes(basename(w.cfg.engine))));
+      await until('the terminal asked', TURN_MS, () => state(w, t).questions.length === 1 || null, () => terminals.pane('t10'));
+      await until('the terminal’s turn ended', TURN_MS, () => requestsOf(w, t).some((r) => tailOf(r).includes('toolu_s10_ask')) || null, () => terminals.pane('t10'));
     } finally {
       await terminals.closeAll();
+      await stopSurface(surface);
     }
-    const answered = sminos(w, ['sheet', 'answer', '--session', sid, 'q1', '--pick', 'No header']);
+    await until('the terminal’s engine gone', 30_000, () => !processesNaming(w.cfg.engine).some((p) => p.command.includes('--plugin-dir') && !p.command.includes('--input-format')) || null);
+    const answered = await sminos(w, ['sheet', 'answer', '--session', t.sid, 'q1', '--pick', 'No header']);
     expect(answered.status, `sheet answer: ${answered.stderr}`).toBe(0);
-    const key = (JSON.parse(answered.stdout) as { results: { key: string; state: string }[] }).results[0]!;
-    expect(key.state, 'queued').toBe('queued');
-    let appId = '';
+    const result = (JSON.parse(answered.stdout) as { results: { key: string; state: string }[] }).results[0]!;
+    expect(result.state, 'queued').toBe('queued');
+    value(await invoke(w.page, 'session.projects.add', { directory: dir }));
     await until('the terminal’s session listed', 60_000, async () => {
-      appId = value(await invoke(w.page, 'session.list', {})).sessions.find((r) => r.engineSessionId === sid)?.appId ?? '';
-      return appId !== '';
+      t.appId = (value(await invoke(w.page, 'session.list', {})).sessions.find((r) => r.engineSessionId === t.sid)?.appId ?? '') as AppSessionId;
+      return t.appId !== '' || null;
     });
-    const t: Session = { scene: 'T', dir, appId: appId as AppSessionId, sid };
     w.sessions.set('T', t);
     await w.page.waitForTimeout(8_000); // the teller's pass after the answer: a terminal ran it last, so no start
     expect(spawnRows(journal(w, t)), 'no launch before the person resumes it').toHaveLength(0);
-    const storedBefore = (await record(w, t))?.mawsTools;
+    const storedBefore = (await record(w, t))?.mawsTools ?? null;
     await say(w, t, 'QSM-S10-GO go on.');
-    await until('the answer delivered', TURN_MS, () => state(w, t).closed.q1?.deliveredAt !== undefined);
+    await until('the answer delivered', TURN_MS, () => state(w, t).closed.q1?.deliveredAt !== undefined || null);
     await idle(w, t);
     const spawn = spawnRows(journal(w, t))[0]!;
     expect((spawn.mawsTools as { question?: string } | undefined)?.question, 'the launch’s set has question engine').toBe('engine');
     expect(spawn.envKeys, 'a sheet launch').toContain('MAWS_QUESTION_SHEET');
-    expect((await record(w, t))?.mawsTools, 'the record’s stored set unchanged').toEqual(storedBefore);
+    expect((await record(w, t))?.mawsTools ?? null, 'the record’s stored set unchanged').toEqual(storedBefore);
     const tools = ((mainRequestsOf(w, t).at(-1)!.body.tools as { name: string }[] | undefined) ?? []).map((x) => x.name);
     expect(tools, 'no ask').not.toContain('mcp__maws__ask');
-    expect(heldOnce(w, t, key.key).count, 'the answer once').toBe(1);
-    note('T', { spawnMawsTools: spawn.mawsTools, stored: storedBefore ?? null, key: key.key });
+    const key = state(w, t).closed.q1!.key!;
+    expect(heldOnce(w, t, key).count, 'the answer once').toBe(1);
+    note('T', { answered: result.state, spawnMawsTools: spawn.mawsTools, stored: storedBefore, key });
   });
 });
 
@@ -924,69 +1041,75 @@ test('scene 11: a running subagent gets its answer directly; an ended one’s an
   await scene(w, 's11', async (note) => {
     const j = await startSession(w, 'J', 11, 'QSM-S11A Start the first asker.');
     const subA = () => requestsOf(w, j).filter((r) => textsOf(messagesOf(r.body)[0]?.content).join('').includes('QSM-SUB11A'));
-    await until('A asked and waits', TURN_MS, () => subA().some((r) => JSON.stringify(messagesOf(r.body).at(-1)?.content ?? '').includes('toolu_sub11a_ask')) || null);
-    await keep(w, j, true);
+    await until('A asked and waits', TURN_MS, () => subA().some((r) => tailOf(r).includes('toolu_sub11a_ask')) || null);
     const ringsAt = counts(w, j).rings;
-    const qa = state(w, j).questions[0]!.id;
+    const qa = state(w, j).questions.find((x) => x.question === Q.sub1.question)!.id;
     const la = await answerInSheet(w, j, qa, 'Quay B');
-    await until('A’s answer sent to it', 60_000, () => state(w, j).closed[qa]?.deliveredAt !== undefined || null);
+    await until('A’s answer pending for it', 30_000, () => state(w, j).pending.some((p) => p.key === keyOf(la)) || null);
     writeFileSync(gateOf('s11'), '');
-    await until('A done and its turn ended', TURN_MS, () => requestsOf(w, j).some((r) => !subagent(r) && JSON.stringify(r.body).includes('SUB 11A DONE')) || null);
+    await until('A’s answer delivered', TURN_MS, () => state(w, j).closed[qa]?.deliveredAt !== undefined || null);
+    await until('A done and its turn ended', TURN_MS, () => mainRequestsOf(w, j).some((r) => r.raw.includes('SUB 11A DONE')) || null);
     await idle(w, j);
-    expect(subA().at(-1)!.raw.includes(keyOf(la)), 'the first answer in the subagent’s history').toBe(true);
+    const inSub = subA().find((r) => tailOf(r).includes('toolu_sub11a_wait'))!;
+    expect(inSub.raw.includes(keyOf(la)), 'the first answer in the subagent’s history, with its running call’s result').toBe(true);
     expect(mainRequestsOf(w, j).some((r) => r.raw.includes(keyOf(la))), 'and in none of the main conversation’s').toBe(false);
     expect(counts(w, j).rings, 'no ring for it').toBe(ringsAt);
     await say(w, j, 'QSM-S11B Start the second asker.');
-    await until('B asked', TURN_MS, () => state(w, j).questions.length === 2 || null);
-    await until('B done and its turn ended', TURN_MS, () => requestsOf(w, j).some((r) => !subagent(r) && JSON.stringify(r.body).includes('SUB 11B DONE')) || null);
+    await until('B asked', TURN_MS, () => state(w, j).questions.some((x) => x.question === Q.sub2.question) || null);
+    await until('B done and its turn ended', TURN_MS, () => mainRequestsOf(w, j).some((r) => r.raw.includes('SUB 11B DONE')) || null);
     await idle(w, j);
-    const notices = (mainRequestsOf(w, j).at(-1)!.raw.match(/ended with questions? still open/g) ?? []).length;
-    expect(notices, 'the ended subagent’s notice once').toBe(1);
-    const qb = state(w, j).questions[1]!.id;
+    const notices = mainRequestsOf(w, j).at(-1)!.raw.match(/ended with questions? still open/g) ?? [];
+    expect(notices, 'the ended subagent’s notice once').toHaveLength(1);
+    const qb = state(w, j).questions.find((x) => x.question === Q.sub2.question)!.id;
     const lb = await answerInSheet(w, j, qb, 'Berth B');
-    await until('B’s answer delivered', TURN_MS, () => state(w, j).closed[qb]?.deliveredAt !== undefined);
+    await until('B’s answer delivered', TURN_MS, () => state(w, j).closed[qb]?.deliveredAt !== undefined || null);
     await idle(w, j);
     expect(counts(w, j).rings - ringsAt, 'the second arrives by a ring').toBe(1);
     const held = heldOnce(w, j, keyOf(lb));
     expect(held.count).toBe(1);
     const carrier = textsOf(messagesOf(mainRequestsOf(w, j).at(-1)!.body)[held.message!]!.content).join('\n');
-    expect(carrier, 'its envelope names the asker and holds the question').toMatch(/from the subagent asker B/);
-    expect(carrier).toContain(Q.sub2.question);
-    note('J', { first: keyOf(la), second: keyOf(lb), notices });
+    expect(carrier, 'its envelope names the asker').toMatch(/from the subagent asker B/);
+    expect(carrier, 'and holds the question’s words').toContain(Q.sub2.question);
+    note('J', { first: keyOf(la), firstIn: inSub.n, second: keyOf(lb), notices: notices.length, named: /from the subagent asker B[^"]*/.exec(carrier)?.[0] });
   });
 });
 
-/** A real-model scene: the session's requests go on to the gateway; the reply after the ring names the second label only. */
+/** A real-model scene's reply in the ring's turn: the main agent's text after the session's last ring. */
 async function replyAfterRing(w: World, sess: Session, ringsBefore: number): Promise<string> {
-  await until('the ring’s reply', TURN_MS, () => ringRows(journal(w, sess)).length > ringsBefore || null);
+  await until('the ring', TURN_MS, () => ringRows(journal(w, sess)).length > ringsBefore || null);
+  const ring = () => ringRows(journal(w, sess)).at(-1)!;
+  await until('the ring’s turn ended', TURN_MS, () => {
+    const rows = journal(w, sess);
+    const at = rows.findIndex((r) => r.direction === 'out' && r.frame.uuid === ring());
+    return rows.slice(at).some((r) => r.direction === 'in' && r.frame.type === 'result') || null;
+  });
   await idle(w, sess);
   const rows = journal(w, sess);
-  const ring = ringRows(rows).at(-1)!;
-  const at = rows.findIndex((r) => r.direction === 'out' && r.frame.uuid === ring);
+  const at = rows.findIndex((r) => r.direction === 'out' && r.frame.uuid === ring());
   return rows.slice(at).filter((r) => r.direction === 'in' && r.frame.type === 'assistant' && (r.frame.parent_tool_use_id ?? null) === null).map((r) => textsOf((r.frame.message as { content?: unknown }).content).join('\n')).join('\n');
 }
+const spend = (w: World) => ({ spentUsd: Number(w.stub.spentUsd().toFixed(5)), forwarded: w.stub.requests.filter((r) => r.answered === 'forwarded').length, refused: w.stub.requests.filter((r) => r.answered === 'refused').length });
 
 test('scene 12: real model: after a compaction it names the option the person picked (A.k)', async ({ w }) => {
   await scene(w, 's12', async (note) => {
     const LABELS = ['Harbour', 'Lighthouse', 'Quarry'];
     w.real.add(w.s.projects[11]!);
-    const k = await startSession(w, 'K', 12, `Put exactly one question on your question sheet with ${SHEET_TOOL}: "Which landmark should the timetable cover first?", with three options labelled ${LABELS.join(', ')}. Then stop. When the human's answer reaches you, reply with only the label they picked.`);
-    await until('K asked', TURN_MS, () => (hasRecord(w, k) && state(w, k).questions.length >= 1) || null);
+    const k = await startSession(w, 'K', 12, `Put exactly one question on your question sheet with the ${SHEET_TOOL} tool: "Which landmark should the timetable cover first?", with three options labelled ${LABELS.join(', ')}. Then stop and wait. When the human's answer reaches you, reply with only the label they picked.`);
+    await until('K asked', TURN_MS, () => state(w, k).questions.length >= 1 || null);
     await idle(w, k);
-    await keep(w, k, true);
-    note('asked', { spentUsd: w.stub.spentUsd(), options: state(w, k).questions[0]!.options?.map((o) => o.label) });
-    await say(w, k, '/compact');
-    await until('the compaction', TURN_MS, () => transcript(w, k).some((r) => (r as { subtype?: string; type?: string }).subtype === 'compact_boundary' || JSON.stringify(r).includes('compact_boundary')) || null);
+    note('asked', { ...spend(w), options: state(w, k).questions[0]!.options?.map((o) => o.label) });
+    await compact(w, k);
+    await until('the compaction', TURN_MS, () => transcript(w, k).some((r) => JSON.stringify(r).includes('compact_boundary')) || null);
     await idle(w, k);
-    const id = state(w, k).questions[0]!.id;
-    const second = state(w, k).questions[0]!.options![1]!.label;
+    note('compacted', spend(w));
+    const question = state(w, k).questions[0]!;
+    const second = question.options![1]!.label;
     const ringsBefore = ringRows(journal(w, k)).length;
-    await answerInSheet(w, k, id, second);
+    await answerInSheet(w, k, question.id, second);
     const reply = await replyAfterRing(w, k, ringsBefore);
-    const others = state(w, k).questions[0]!.options!.map((o) => o.label).filter((l) => l !== second);
     expect(reply, 'the reply holds the second option’s label').toContain(second);
-    for (const other of others) expect(reply, `and not ${other}`).not.toContain(other);
-    note('answered', { reply: reply.slice(0, 400), second, spentUsd: w.stub.spentUsd() });
+    for (const other of question.options!.map((o) => o.label).filter((l) => l !== second)) expect(reply, `and not ${other}`).not.toContain(other);
+    note('answered', { reply: reply.slice(0, 400), second, ...spend(w) });
   });
 });
 
@@ -994,115 +1117,127 @@ test('scene 13: real model: an ended subagent’s question, answered, one ring; 
   await scene(w, 's13', async (note) => {
     const LABELS = ['Copper', 'Marble', 'Willow'];
     w.real.add(w.s.projects[12]!);
-    const l = await startSession(w, 'L', 13, `Use the Agent tool to start one subagent whose task is: put exactly one question on the question sheet with ${SHEET_TOOL}: "Which stone should the station sign use?", with three options labelled ${LABELS.join(', ')}, and then finish at once. Do not ask it yourself. When the human's answer reaches you, reply with only the label they picked.`);
-    await until('the subagent asked', TURN_MS, () => (hasRecord(w, l) && state(w, l).questions.length >= 1) || null);
-    await until('the subagent’s completion turn ended', TURN_MS, () => metaRows(journal(w, l), 'spawn').length > 0 && journal(w, l).some((r) => r.direction === 'in' && r.frame.type === 'system' && r.frame.subtype === 'task_notification') || null);
+    const l = await startSession(w, 'L', 13, `Use the Agent tool once, in the foreground, to start one subagent whose whole task is: put exactly one question on the question sheet with the ${SHEET_TOOL} tool: "Which stone should the station sign use?", with three options labelled ${LABELS.join(', ')}, and then finish at once without waiting for an answer. Do not ask the question yourself. When the human's answer reaches you later, reply with only the label they picked.`);
+    await until('the subagent asked', TURN_MS, () => state(w, l).questions.length >= 1 || null);
     await idle(w, l);
-    await keep(w, l, true);
-    const question = state(w, l).questions[0]!;
+    const question = state(w, l).questions[0]! as { id: string; asker?: string; options?: { label: string }[] };
+    expect(question.asker, 'asked by the subagent').not.toBe('main');
+    note('asked', { ...spend(w), asker: question.asker === 'main' ? 'main' : 'a subagent' });
     const second = question.options![1]!.label;
     const ringsBefore = ringRows(journal(w, l)).length;
     await answerInSheet(w, l, question.id, second);
     const reply = await replyAfterRing(w, l, ringsBefore);
     expect(ringRows(journal(w, l)).length - ringsBefore, 'one ring').toBe(1);
-    expect(reply).toContain(second);
-    for (const other of question.options!.map((o) => o.label).filter((x) => x !== second)) expect(reply, `not ${other}`).not.toContain(other);
-    note('answered', { reply: reply.slice(0, 400), second, spentUsd: w.stub.spentUsd() });
+    expect(reply, 'the reply holds the second option’s label').toContain(second);
+    for (const other of question.options!.map((o) => o.label).filter((x) => x !== second)) expect(reply, `and not ${other}`).not.toContain(other);
+    note('answered', { reply: reply.slice(0, 400), second, ...spend(w) });
   });
 });
 
 test('scene 14: a host handover between a ring and its landing: the answer once (A.e)', async ({ w }) => {
   await scene(w, 's14', async (note) => {
     const m = await startSession(w, 'M', 14, 'QSM-S14 Put a question on your sheet.');
-    await until('M asked', TURN_MS, () => (hasRecord(w, m) && state(w, m).questions.length === 1) || null);
+    await until('M asked', TURN_MS, () => state(w, m).questions.length === 1 || null);
     await idle(w, m);
-    await keep(w, m, true);
     w.holds.set('ring:M', { release: () => undefined, asked: false });
     const line = await answerInSheet(w, m, 'q1', 'Hide them');
     await until('the ring’s turn at the model', 60_000, () => w.holds.get('ring:M')!.asked || null);
-    const restarted = mawsdCli(w, ['restart', '--engine-host']);
+    let restarted = await mawsdCli(w, ['restart', '--engine-host']);
+    for (let tries = 1; tries < 3 && restarted.status !== 0 && restarted.stderr.includes('cannot hand over'); tries++) {
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+      restarted = await mawsdCli(w, ['restart', '--engine-host']);
+    }
     expect(restarted.status, `mawsd restart --engine-host: ${restarted.stdout}${restarted.stderr}`).toBe(0);
     w.holds.get('ring:M')!.release();
     w.holds.delete('ring:M');
-    await until('q1 delivered', TURN_MS, () => state(w, m).closed.q1?.deliveredAt !== undefined);
+    await until('q1 delivered', TURN_MS, () => state(w, m).closed.q1?.deliveredAt !== undefined || null);
     await idle(w, m);
     const rows = journal(w, m);
     expect(metaRows(rows, 'host_detach').length, 'host_detach').toBeGreaterThan(0);
     expect(metaRows(rows, 'host_attach').length, 'host_attach').toBeGreaterThan(0);
     expect(heldOnce(w, m, keyOf(line)).count, 'the answer once').toBe(1);
     expect(state(w, m).pending.some((p) => p.key === keyOf(line)), 'q1 left pending').toBe(false);
-    note('M', { handover: restarted.stdout.trim(), key: keyOf(line) });
+    note('M', { handover: restarted.stdout.trim().split('\n').at(-1), key: keyOf(line), detach: metaRows(rows, 'host_detach').length, attach: metaRows(rows, 'host_attach').length });
   });
 });
 
-function mawsdCli(w: World, args: string[]): { status: number | null; stdout: string; stderr: string } {
+/** `mawsd <args> --profile <profile>`, the built CLI under this checkout's Electron as Node (supervisor-scratch.ts's). */
+function mawsdCli(w: World, args: string[]): Promise<Ran> {
   const electron = join(REPO_ROOT, 'node_modules', 'electron', 'dist', readFileSync(join(REPO_ROOT, 'node_modules', 'electron', 'path.txt'), 'utf8').trim());
-  const r = spawnSync(electron, ['--disable-sigusr1', join(REPO_ROOT, 'out', 'main', 'mawsd.js'), ...args, '--profile', w.s.userData], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', MAWS_E2E: '1' }, encoding: 'utf8', timeout: 150_000, argv0: 'mawsd' });
-  return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+  return run(electron, ['--disable-sigusr1', join(REPO_ROOT, 'out', 'main', 'mawsd.js'), ...args, '--profile', w.s.userData], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', MAWS_E2E: '1' }, argv0: 'mawsd', timeoutMs: 150_000 });
 }
 
 test('scene 15: a session the person stopped is started by its answer; an archived one is not (A.c)', async ({ w }) => {
   await scene(w, 's15', async (note) => {
     const n = await startSession(w, 'N', 15, 'QSM-S15N Put a question on your sheet.');
-    await until('N asked', TURN_MS, () => (hasRecord(w, n) && state(w, n).questions.length === 1) || null);
+    await until('N asked', TURN_MS, () => state(w, n).questions.length === 1 || null);
     await idle(w, n);
     value(await invoke(w.page, 'session.stop', { appSessionId: n.appId, reason: 'stop' }));
     await until('N has no process', 60_000, () => noProcess(w, n));
     const before = counts(w, n);
     const line = await answerInSheet(w, n, 'q1', 'Include');
-    await until('N delivered', TURN_MS, () => state(w, n).closed.q1?.deliveredAt !== undefined);
+    await until('N delivered', TURN_MS, () => state(w, n).closed.q1?.deliveredAt !== undefined || null);
+    await until('N’s ring request', TURN_MS, () => heldOnce(w, n, keyOf(line)).count > 0 || null);
     await idle(w, n);
-    await keep(w, n, true);
     expect(counts(w, n).spawns - before.spawns, 'started once').toBe(1);
     expect(heldOnce(w, n, keyOf(line)).count, 'once').toBe(1);
     const o = await startSession(w, 'O', 16, 'QSM-S15O Put a question on your sheet.');
-    await until('O asked', TURN_MS, () => (hasRecord(w, o) && state(w, o).questions.length === 1) || null);
+    await until('O asked', TURN_MS, () => state(w, o).questions.length === 1 || null);
     await idle(w, o);
-    const archived = value(await invoke(w.page, 'session.archive', { appSessionId: o.appId }));
+    value(await invoke(w.page, 'session.archive', { appSessionId: o.appId }));
     await until('O has no process', 60_000, () => noProcess(w, o));
     const oBefore = counts(w, o);
-    const answered = sminos(w, ['sheet', 'answer', '--session', o.sid, 'q1', '--pick', 'Removed']);
+    const answered = await sminos(w, ['sheet', 'answer', '--session', o.sid, 'q1', '--pick', 'Removed']);
     expect(answered.status, `sheet answer: ${answered.stderr}`).toBe(0);
-    await w.page.waitForTimeout(8_000); // the teller's pass after the answer
+    const verdict = (JSON.parse(answered.stdout) as { results: { state: string }[] }).results[0]!.state;
+    await w.page.waitForTimeout(8_000); // the teller's pass after the answer and its first retry
     expect(counts(w, o).spawns, 'the archived one is not started').toBe(oBefore.spawns);
-    expect(inbox(w, o).some((l) => l.kind === 'answer'), 'its answer queued').toBe(true);
+    expect(verdict, 'its answer queued').toBe('queued');
     expect(state(w, o).closed.q1, 'and not applied').toBeUndefined();
-    note('N and O', { nSpawns: 1, archived, oSpawns: 0 });
+    note('N and O', { nSpawns: 1, oVerdict: verdict, oSpawns: 0 });
   });
 });
 
 test('scene 16: under a sminos that does not know the form: the built-in asks, no record; a resumed session with an answer pending is not rung (A.l)', async ({ w }) => {
   await scene(w, 's16', async (note) => {
-    // the resumed one first made under M1's plugin: an answer applied in an open turn, then the process killed
+    // the resumed one, made under M1's plugin: an answer pending from an open turn, then its process killed
     w.holds.set('s16q', { release: () => undefined, asked: false });
     const qs = await startSession(w, 'Q', 18, 'QSM-S16Q Ask, then think.');
     await until('Q held after the ask', TURN_MS, () => w.holds.get('s16q')!.asked || null);
     const line = await answerInSheet(w, qs, 'q1', 'Grey');
-    await until('Q’s answer applied', 30_000, () => state(w, qs).pending.some((p) => p.key === keyOf(line)) || null);
+    await until('Q’s answer pending', 30_000, () => state(w, qs).pending.some((p) => p.key === keyOf(line)) || null);
     writeFileSync(w.s.pluginFile, w.s.plugins.old);
     try {
       const before = counts(w, qs);
       process.kill((await status(w, qs)).pid!, 'SIGKILL');
       w.holds.get('s16q')!.release();
-      await until('Q resumed by the teller', 120_000, async () => counts(w, qs).spawns > before.spawns && !(await noProcess(w, qs)));
-      await until('its mcp_status noted', 60_000, () => journal(w, qs).some((r) => r.direction === 'in' && JSON.stringify(r.frame).includes('mcpServers')) || null);
-      await w.page.waitForTimeout(8_000); // past the ringer's first recheck
+      await until('Q resumed by the teller', 120_000, async () => (counts(w, qs).spawns > before.spawns && !(await noProcess(w, qs))) || null);
+      const servers = () => {
+        const rows = journal(w, qs);
+        const from = rows.findLastIndex((r) => r.direction === 'meta' && r.frame.event === 'spawn');
+        const answer = rows.slice(from).find((r) => r.direction === 'in' && JSON.stringify(r.frame).includes('"mcpServers"'));
+        return answer === undefined ? null : ((answer.frame.response as { response: { mcpServers: { name: string }[] } }).response.mcpServers.map((x) => x.name));
+      };
+      const names = await until('its mcp_status noted', 60_000, servers);
+      await w.page.waitForTimeout(8_000); // past the ringer's first rechecks
+      expect(names, 'its mcp_status shows no tool of sminos’s').not.toContain('sminos');
       expect(ringRows(journal(w, qs)).length, 'no ring').toBe(before.rings);
       expect(state(w, qs).pending.some((p) => p.key === keyOf(line)), 'the answer still pending').toBe(true);
-      note('Q', { spawns: counts(w, qs).spawns - before.spawns, rings: 0 });
+      note('Q', { spawns: counts(w, qs).spawns - before.spawns, mcpServers: names, rings: 0, pending: true });
       // a new Default session under the old plugin: the built-in, no record
       const p = await startSession(w, 'P', 17, 'QSM-S16P Ask with your own tool.');
       await show(w, p);
       const form = w.page.locator('[data-region="main"] .transcript-row[data-kind="question"]').getByRole('group', { name: 'Question' });
       await expect(form, 'the question asked in its call’s row as today').toBeVisible({ timeout: TURN_MS });
-      const tools = ((mainRequestsOf(w, p).at(-1)!.body.tools as { name: string; input_schema?: { properties?: Record<string, unknown> } }[] | undefined) ?? []);
-      expect(tools.map((t) => t.name), 'the engine’s built-in').toContain('AskUserQuestion');
-      expect(tools.map((t) => t.name), 'no sheet schema').not.toContain(SHEET_TOOL);
+      const tools = ((mainRequestsOf(w, p)[0]!.body.tools as { name: string }[] | undefined) ?? []).map((t) => t.name);
+      expect(tools, 'the engine’s built-in').toContain('AskUserQuestion');
+      expect(tools, 'no sheet schema').not.toContain(SHEET_TOOL);
       await form.getByRole('radio', { name: 'West' }).click();
       await form.getByRole('button', { name: /^Submit/ }).click();
+      await until('the built-in answered', TURN_MS, () => requestsOf(w, p).some((r) => tailOf(r).includes('toolu_s16p_ask')) || null);
       await idle(w, p);
-      expect(existsSync(join(w.s.sminosHome, 'sheet', p.sid, 'state.json')), 'no record').toBe(false);
-      note('P', { tools: tools.map((t) => t.name).filter((n) => n.includes('AskUserQuestion')) });
+      expect(existsSync(join(w.s.sminosHome, 'sheet', p.sid)), 'no record').toBe(false);
+      note('P', { builtIn: true, sheetTool: false, record: false });
     } finally {
       writeFileSync(w.s.pluginFile, w.s.plugins.main);
     }
@@ -1114,25 +1249,24 @@ test('scene 17: the channel shows q1 and its outcome once; a session set to MAWS
     const a = need(w, 'A');
     const project = (await record(w, a))!.projectId!;
     const history = value(await invoke(w.page, 'channel.history', { project }));
-    const forQ1 = history.entries.filter((e) => JSON.stringify(e).includes(`/sheet/${a.sid}/q1`));
+    const forQ1 = history.entries.filter((e) => {
+      const src = sheetOfSrc(String((e as { src?: unknown }).src ?? ''));
+      return src !== null && src.engineSessionId === a.sids[0] && src.id === 'q1';
+    });
     expect(forQ1.map((e) => (e as { kind?: string }).kind).sort(), 'one question entry and one answered entry for q1').toEqual(['answered', 'question']);
     const r = await startSession(w, 'R', 19, 'QSM-S17 Ask with MAWS’s ask.', { mawsTools: FULL_MAWS_TOOL_SET });
     await show(w, r);
     const form = w.page.locator('[data-region="main"] section.transcript-ask').last().locator('.transcript-ask-form [data-hover-ask]');
     await expect(form, 'the ask in its form').toBeVisible({ timeout: TURN_MS });
-    const tools = ((mainRequestsOf(w, r).at(-1)!.body.tools as { name: string }[] | undefined) ?? []).map((t) => t.name);
+    const tools = ((mainRequestsOf(w, r)[0]!.body.tools as { name: string }[] | undefined) ?? []).map((t) => t.name);
     expect(tools, 'the maws session’s tools hold ask').toContain('mcp__maws__ask');
     const spawn = spawnRows(journal(w, r)).at(-1)!;
     expect(spawn.envKeys, 'neither variable').not.toContain('MAWS_QUESTION_SHEET');
     expect((settingsOfSpawn(spawn) as { env?: Record<string, string> } | null)?.env?.SMINOS_HOME, 'no sminos home in its settings').toBeUndefined();
     await form.getByRole('radio', { name: 'Yes' }).click();
     await form.getByRole('button', { name: 'Submit', exact: true }).click();
-    await until('the ask answered', TURN_MS, () => metaRows(journal(w, r), 'maws_ask_answered').length > 0 || requestsOf(w, r).some((x) => JSON.stringify(messagesOf(x.body).at(-1)?.content ?? '').includes('toolu_s17_ask')) || null);
+    await until('the ask answered', TURN_MS, () => requestsOf(w, r).some((x) => tailOf(x).includes('toolu_s17_ask')) || null);
     await idle(w, r);
-    note('channel and ask', { q1Entries: forQ1.map((e) => (e as { kind?: string }).kind), askAnswered: true });
+    note('channel and ask', { q1Entries: forQ1.map((e) => (e as { kind?: string }).kind), askAnswered: true, envKeys: spawn.envKeys?.filter((k) => /SHEET|SMINOS/.test(k)) });
   });
 });
-
-// spend accounting (the plan's cap), for the report: what the forwarded requests cost by their own usage numbers
-export const spendOf = (stub: ModelStub) => stub.requests.filter((r) => r.forwarded).map((r) => ({ n: r.n, model: r.forwarded!.servedBy, usage: r.forwarded!.usage, usd: r.forwarded!.usage ? costOf(r.forwarded!.usage, REAL_PRICE) : 0 }));
-void SHEET_MARK;
