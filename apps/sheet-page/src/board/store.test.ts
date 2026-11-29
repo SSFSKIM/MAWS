@@ -12,7 +12,7 @@ type Held<T> = { done(answer: T): void };
 let reads: { board: Held<BoardAnswer>[]; closed: Held<BoardAnswer>[]; task: (Held<TaskAnswer> & { id: string })[] };
 let visible: boolean;
 
-const hold = <T,>(into: Held<T>[], extra: object = {}) => new Promise<T>((done) => void into.push({ done, ...extra }));
+const hold = <T,>(into: Held<T>[]) => new Promise<T>((done) => void into.push({ done }));
 const api = {
   board: () => hold(reads.board),
   closed: () => hold(reads.closed),
