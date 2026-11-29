@@ -5,6 +5,10 @@
 // again before forwarding every batch: `stat(real)` must still name the object whose `(dev, ino)` the install
 // recorded. On a mismatch the batch is dropped unforwarded, the watcher closed, the entry removed, and each holder
 // session told once with `invalidated`, so it re-lists and re-watches through the boundary.
+// The watch is the fast path; under it every watched directory is listed every LIST_MS, each entry lstat'ed, and an
+// entry added, removed or changed since the batches last saw it goes into a batch as its event would have: an event
+// FSEvents delayed or dropped (an overloaded fseventsd loses some outright) costs one period. A directory that can no
+// longer be listed goes in as an event naming nothing, whose batch's confirmation invalidates it when it is gone.
 import fs, { type FSWatcher } from 'node:fs';
 import { basename, join, sep } from 'node:path';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -35,7 +39,12 @@ export interface WatchTableOptions {
 // event so a writer that never pauses cannot hold a batch off.
 const DEBOUNCE_MS = 250;
 const MAX_WAIT_MS = 1000;
-const CREATED_WITHIN_MS = 2000; // a name whose birth time is this recent is reported `created`
+// The listing's period: a readdir and an lstat per entry of each directory some window holds (a tree's expanded folders
+// and an open file's), and nothing while none is held.
+export const LIST_MS = 2000;
+// A name whose birth time is this recent is reported `created`: long enough that one the listing finds a period late,
+// its batch gathered, still is.
+const CREATED_WITHIN_MS = LIST_MS + MAX_WAIT_MS;
 
 interface Entry {
   real: string;
@@ -46,6 +55,8 @@ interface Entry {
   timer: NodeJS.Timeout | null;
   windowStart: number | null;
   closed: boolean;
+  listed: Map<string, string> | null; // each entry's stamp (stampOf) as a batch or the listing last saw it; null: unlistable
+  relisting: Set<string> | null; // while a listing runs, the names a batch classified meanwhile, whose stamps are newer
 }
 
 // A watcher installed but not yet adopted: the service confirms the directory, then adopts it or closes it.
@@ -58,6 +69,7 @@ const holderKey = ({ owner, appSessionId, path }: Holder) => `${owner}\u0000${ap
 
 export class WatchTable {
   private readonly entries = new Map<string, Entry>();
+  private lister: NodeJS.Timeout | null = null; // while some entry is held
   private readonly debounceMs: number;
   private readonly maxWaitMs: number;
   private readonly createdWithinMs: number;
@@ -87,7 +99,7 @@ export class WatchTable {
   // Installs a watcher on `real`, recording the identity the caller's descriptor confirmed. Events that arrive before
   // adoption are batched like any other; a batch with no holder forwards nothing.
   install(real: string, identity: Identity): Installation {
-    const entry: Entry = { real, identity, watcher: undefined as unknown as FSWatcher, holders: new Map(), pending: new Set(), timer: null, windowStart: null, closed: false };
+    const entry: Entry = { real, identity, watcher: undefined as unknown as FSWatcher, holders: new Map(), pending: new Set(), timer: null, windowStart: null, closed: false, listed: null, relisting: null };
     entry.watcher = fs.watch(real, { persistent: false }, (_event, filename) => this.onEvent(entry, filename));
     entry.watcher.on('error', () => this.invalidate(entry)); // the directory went away under the watcher, or its stream failed
     return {
@@ -95,6 +107,13 @@ export class WatchTable {
         if (entry.closed) return false; // a batch confirmation or a watcher error invalidated it while the caller confirmed
         this.entries.set(real, entry);
         this.hold(entry, holder);
+        void this.relist(entry); // the baseline
+        if (this.lister === null) {
+          this.lister = setInterval(() => {
+            for (const held of this.entries.values()) void this.relist(held);
+          }, LIST_MS);
+          this.lister.unref();
+        }
         return true;
       },
       close: () => this.close(entry),
@@ -152,6 +171,34 @@ export class WatchTable {
     entry.timer = setTimeout(() => void this.fire(entry), wait);
   }
 
+  // One LIST_MS period of one directory (one at a time): each entry whose stamp differs from what the batches and the
+  // last listing saw goes into a batch. A name a batch classified while the listing ran keeps the batch's stamp. The
+  // first listing, or the first once the directory is listable again, is the baseline and names nothing.
+  private async relist(entry: Entry): Promise<void> {
+    if (entry.relisting !== null || entry.closed) return;
+    const touched = (entry.relisting = new Set());
+    try {
+      const listed = await listingOf(entry.real);
+      if (entry.closed) return;
+      const before = entry.listed;
+      if (listed === null) {
+        entry.listed = null;
+        if (before !== null) this.onEvent(entry, null);
+        return;
+      }
+      entry.listed = listed;
+      if (before === null) return;
+      for (const name of touched) {
+        const kept = before.get(name);
+        if (kept === undefined) listed.delete(name);
+        else listed.set(name, kept);
+      }
+      for (const name of new Set([...before.keys(), ...listed.keys()])) if (!touched.has(name) && before.get(name) !== listed.get(name)) this.onEvent(entry, name);
+    } finally {
+      entry.relisting = null;
+    }
+  }
+
   private async fire(entry: Entry): Promise<void> {
     entry.timer = null;
     entry.windowStart = null;
@@ -168,7 +215,7 @@ export class WatchTable {
       this.invalidate(entry);
       return;
     }
-    const changes = (await Promise.all(names.map((name) => this.classify(entry.real, name)))).flat();
+    const changes = (await Promise.all(names.map((name) => this.classify(entry, name)))).flat();
     if (entry.closed) return;
     for (const change of changes) for (const appSessionId of sessionsOf(entry)) this.options.emit({ appSessionId, ...change });
   }
@@ -177,10 +224,17 @@ export class WatchTable {
   // absent, that child removed. FSEvents names an event on the watched directory itself by the directory's own basename
   // (measured: a watch installed just after a write replays `change <basename>`), so an absent child bearing that name
   // may be either; both are reported, the child removed and the directory changed, so neither reading is lost.
-  private async classify(real: string, name: string): Promise<Omit<FilesChanged, 'appSessionId'>[]> {
+  // What it lstat'ed is what the listing compares that name against from now on.
+  private async classify(entry: Entry, name: string): Promise<Omit<FilesChanged, 'appSessionId'>[]> {
+    const real = entry.real;
     if (name === '') return [{ path: real, kind: 'changed' }];
     const path = join(real, name);
     const stat = await fs.promises.lstat(path).catch(() => null);
+    entry.relisting?.add(name);
+    if (entry.listed !== null) {
+      if (stat) entry.listed.set(name, stampOf(stat));
+      else entry.listed.delete(name);
+    }
     if (stat) return [{ path, kind: stat.birthtimeMs >= Date.now() - this.createdWithinMs ? 'created' : 'changed' }];
     return name === basename(real) ? [{ path, kind: 'removed' }, { path: real, kind: 'changed' }] : [{ path, kind: 'removed' }];
   }
@@ -199,7 +253,30 @@ export class WatchTable {
     entry.timer = null;
     entry.watcher.close();
     if (this.entries.get(entry.real) === entry) this.entries.delete(entry.real);
+    if (this.entries.size === 0 && this.lister !== null) {
+      clearInterval(this.lister);
+      this.lister = null;
+    }
   }
+}
+
+// An entry as its inode, size, mtime and ctime: a write in place (ctime too, which no writer can set back), a
+// replacement under the same name and a removal each change it.
+function stampOf(stat: fs.Stats): string {
+  return `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+}
+
+// A directory's entries by name, each stamped (one unlinked since the readdir is left out); null when it cannot be
+// listed.
+async function listingOf(real: string): Promise<Map<string, string> | null> {
+  let names: string[];
+  try {
+    names = await fs.promises.readdir(real);
+  } catch {
+    return null;
+  }
+  const stamps = await Promise.all(names.map((name) => fs.promises.lstat(join(real, name)).then(stampOf, () => null)));
+  return new Map(names.flatMap((name, i) => (stamps[i] === null ? [] : [[name, stamps[i]] as [string, string]])));
 }
 
 // Events go once per holder session, however many windows or paths hold the watch for it.

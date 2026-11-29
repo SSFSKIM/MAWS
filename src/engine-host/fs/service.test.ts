@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { chmod, mkdir, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSessionId, SessionId } from '@shared/graph/ids';
+import type { AgentId, AppSessionId, SessionId } from '@shared/graph/ids';
 import type { EventName, EventPayload } from '@shared/ipc/schema';
 import { validateEventPayload } from '@shared/ipc/validate';
 import { StoreFixture } from '../../../test/support/store-fixture';
@@ -663,6 +663,52 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
     await fixture.addRegistryRecord(process.pid, { sessionId: S1, kind: 'interactive', cwd: '/work/a' });
     await expect.poll(() => events('fs.holderChanged').length, { timeout: 1_000, interval: 10 }).toBe(1);
     expect(events('fs.holderChanged')[0]).toMatchObject({ sessionId: S1, appSessionId: A1, holder: { kind: 'terminal', pid: process.pid } });
+  });
+
+  // #891: a followed file's lost FSEvent costs one follow-stat period, not the 30 s reconcile's.
+  describe('a followed file whose events never come', () => {
+    const deafService = async () => {
+      service = new FsService({ paths: fixture.paths, emit: (name, payload) => {
+        const checked = validateEventPayload(name, payload);
+        if (!checked.ok) throw new Error(`invalid ${name}: ${JSON.stringify(checked.issues)}`);
+        emitted.push({ name, payload } as Emitted);
+        return true;
+      }, watch: deafWatch, followStatMs: 100 });
+      await service.start();
+      service.bind([{ sessionId: S1, appSessionId: A1 }]);
+      return service;
+    };
+    const said = (agentId: string | null) => events('session.eventBatch').filter((b) => b.appSessionId === A1).flatMap((b) => b.events)
+      .flatMap((e) => (e.kind === 'user.message' && e.agentId === agentId && typeof e.content === 'string' ? [e.content] : []));
+
+    it('a session\'s transcript, appended to or replaced under its name, is read within the period, and its summary follows', async () => {
+      const path = await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'first')]);
+      const fs = await deafService();
+      await fs.eventsSnapshot(A1, null);
+      await settled();
+      expect(said(null)).toEqual(['first']);
+      await fixture.appendLines(path, [user('u2', 'u1', '/work/a', 'second')]);
+      await expect.poll(() => said(null), { timeout: 1_000, interval: 10 }).toEqual(['first', 'second']);
+      await expect.poll(() => events('fs.sessionChanged').at(-1)?.summary.size, { timeout: 1_000, interval: 10 }).toBe((await stat(path)).size);
+      // the engine's rewrite shape: a new inode under the same name, holding another chain
+      await fixture.rewriteFile(path, [user('r1', null, '/work/a', 'rewritten')]);
+      await expect.poll(() => said(null), { timeout: 1_000, interval: 10 }).toContain('rewritten');
+    });
+
+    it('an agent\'s transcript, appended to, is read within the period', async () => {
+      await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'first')]);
+      const child = (uuid: string, parentUuid: string | null, content: string) =>
+        JSON.stringify({ type: 'user', uuid, parentUuid, isSidechain: true, agentId: 'c1', cwd: '/work/a', message: { role: 'user', content } });
+      const agentPath = await fixture.addSidecar(S1, 'subagents/agent-c1.jsonl', `${child('c1', null, 'child first')}\n`);
+      await fixture.addSidecar(S1, 'subagents/agent-c1.meta.json', { agentType: 'general-purpose', description: 'c1', toolUseId: 'toolu_c1', spawnDepth: 1 });
+      const fs = await deafService();
+      const page = await fs.agentEvents(A1, 'c1' as AgentId);
+      expect(page.events.some((e) => e.kind === 'user.message' && e.content === 'child first')).toBe(true);
+      await settled();
+      expect(said('c1')).not.toContain('child second');
+      await fixture.appendLines(agentPath, [child('c2', 'c1', 'child second')]);
+      await expect.poll(() => said('c1'), { timeout: 1_000, interval: 10 }).toContain('child second');
+    });
   });
 
   it('a registry record written in two steps (sessionId arriving 60 ms later) emits exactly one fs.holderChanged', async () => {

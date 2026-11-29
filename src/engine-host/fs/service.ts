@@ -9,7 +9,7 @@
 // the `process.exited` the terminal's transcript never holds.
 // Read-only: it never writes under the config home.
 import { createHash } from 'node:crypto';
-import { open } from 'node:fs/promises';
+import { open, stat } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import type { SessionEvent } from '@shared/graph/events';
@@ -43,7 +43,7 @@ import type { StorePaths } from './paths';
 import { SubagentReader, subagentLookup } from './subagents';
 import { readTail, type TailRead } from './tail-first';
 import { sanitizeListId, TaskReader } from './tasks';
-import { StoreWatcher, type StoreChange, type WatchFn } from './watcher';
+import { classifyStoreEvent, StoreWatcher, type StoreChange, type WatchFn } from './watcher';
 import { progressKey, WorkflowReader, workflowProgressEvent, workflowProgressId } from './workflows';
 
 export const PROGRESS_EVERY = 100;
@@ -51,8 +51,12 @@ export const PROGRESS_EVERY = 100;
 // unchanged store costs main one readdir pass; a host that hears nothing from main (driven alone: tests, diagnostics)
 // summarises on its own after this long (M4 fix wave).
 export const START_SCAN_FALLBACK_MS = 3_000;
-// The floor under coalesced or dropped FSEvents for followed files (residue *Watcher mechanism*): each is stat'ed.
+// The floor under coalesced or dropped FSEvents for followed files (residue *Watcher mechanism*): each is poked.
 export const RECONCILE_MS = 30_000;
+// The floor under a followed file's lost or late FSEvent (an overloaded fseventsd drops some outright): each file a
+// follow reads is stat'ed this often, and one that changed since the last look is handled as its event would have
+// been. A stat per followed file, and no tick while nothing is followed; the unfollowed tree is not looked at.
+export const FOLLOW_STAT_MS = 2_000;
 // W7: the most a contest's check reads of what was appended since it last looked; the rest is skipped, not misread.
 export const CONTEST_READ_BYTES = 16 * 1024 * 1024;
 // The task lists a rescan of tasks/ announces again: the most recently read, so the set is bounded over the host's
@@ -86,6 +90,7 @@ export interface FsServiceOptions {
   holders?: HolderDeps;
   openReader?: (locate: () => string | null) => FileReader; // tests record the reads; production is FsFileReader
   reconcileMs?: number;
+  followStatMs?: number; // FOLLOW_STAT_MS
   startScanFallbackMs?: number;
   window?: WindowBudget; // tests' smaller pages
   tailRungs?: readonly number[]; // tests' smaller tail-first rungs (TAIL_RUNGS)
@@ -201,6 +206,10 @@ export class FsService {
   private readonly openReader: (locate: () => string | null) => FileReader;
   private readonly reconcileMs: number;
   private reconcile: ReturnType<typeof setInterval> | null = null;
+  private readonly followStatMs: number;
+  private followStat: ReturnType<typeof setInterval> | null = null; // armed while something is followed
+  private followStatting = false;
+  private readonly statted = new Map<string, string>(); // each followed file as the follow stat last saw it (stampOf)
   private readonly window: WindowBudget | undefined;
   private readonly tailRungs: readonly number[] | undefined;
   private readonly releaseMs: number;
@@ -239,6 +248,7 @@ export class FsService {
     this.hooks = options.hooks;
     this.openReader = options.openReader ?? ((locate) => new FsFileReader(locate));
     this.reconcileMs = options.reconcileMs ?? RECONCILE_MS;
+    this.followStatMs = options.followStatMs ?? FOLLOW_STAT_MS;
     this.window = options.window;
     this.tailRungs = options.tailRungs;
     this.releaseMs = options.releaseMs ?? FOLLOW_RELEASE_MS;
@@ -291,6 +301,7 @@ export class FsService {
     this.watcher.stop();
     this.holders.stop();
     if (this.reconcile) clearInterval(this.reconcile);
+    if (this.followStat) clearInterval(this.followStat);
     this.offInterest?.();
     for (const [key, entry] of [...this.follows]) this.drop(key, entry);
     for (const sync of this.agentSyncs.values()) if (sync.timer) clearTimeout(sync.timer);
@@ -697,7 +708,10 @@ export class FsService {
     // own start holds the key now and stores its follower.
     const started: Promise<FollowEntry> = create().then((entry) => {
       if (this.stopped || this.starting.get(key) !== started || entry.sessionId !== this.bindings.sessionIdOf(appSessionId)) entry.follow.stop();
-      else this.follows.set(key, entry);
+      else {
+        this.follows.set(key, entry);
+        this.armFollowStat();
+      }
       return entry;
     });
     this.starting.set(key, started);
@@ -899,7 +913,46 @@ export class FsService {
     return entry.workflowWork;
   }
 
-  // Pokes the followers `which` picks (its side effects, a new location, apply now), each once its session's agent
+  private armFollowStat(): void {
+    if (this.followStat !== null || this.stopped) return;
+    this.followStat = setInterval(() => void this.statFollows(), this.followStatMs);
+    this.followStat.unref();
+  }
+
+  // One FOLLOW_STAT_MS period: every file a follow reads is stat'ed, and one whose stamp differs from the last look, or
+  // that is looked at for the first time (a write between the follow's first read and now), is handled as the
+  // watcher's event for it: a session's transcript re-summarised and its follows poked, an agent's read into the
+  // listing and its follow poked. The stamp is taken before that handling reads, so a write made during it differs at
+  // the next tick. A file being written whose events do arrive is handled once more per period: a re-summary (its head
+  // and tail) and a poke that finds nothing new to read.
+  private async statFollows(): Promise<void> {
+    if (this.follows.size === 0) {
+      if (this.followStat) clearInterval(this.followStat);
+      this.followStat = null;
+      this.statted.clear();
+      return;
+    }
+    if (this.followStatting) return;
+    this.followStatting = true;
+    try {
+      const paths = new Set<string>();
+      for (const entry of this.follows.values()) if (entry.location.path !== null) paths.add(entry.location.path);
+      for (const path of this.statted.keys()) if (!paths.has(path)) this.statted.delete(path);
+      await Promise.all(
+        [...paths].map(async (path) => {
+          const stamp = await stampOf(path);
+          if (this.stopped || this.statted.get(path) === stamp) return;
+          this.statted.set(path, stamp);
+          const change = classifyStoreEvent(this.paths, 'projects', relative(this.paths.projects, path));
+          if (change !== null) this.onChange(change);
+        }),
+      );
+    } finally {
+      this.followStatting = false;
+    }
+  }
+
+
   // listing has caught up (agentsCaughtUp), at once when nothing waits. The follower reads what the transcript holds
   // when it is poked, which may be past what was written when the poke was asked for, so what was reported while it
   // waited is waited for too: once more, not for as long as writes keep coming.
@@ -1286,6 +1339,18 @@ export class FsService {
   }
 
   private send: HostEmit = (name, payload) => !this.stopped && this.emit(name, payload);
+}
+
+// A file as its inode, size, mtime and ctime: an append, a rewrite in place (ctime too, which no writer can set back)
+// and a replacement under the same name (another inode) each change it. A file that is not there is `missing`; one
+// that cannot be stat'ed, its errno.
+async function stampOf(path: string): Promise<string> {
+  try {
+    const { ino, size, mtimeMs, ctimeMs } = await stat(path);
+    return `${ino}:${size}:${mtimeMs}:${ctimeMs}`;
+  } catch (error) {
+    return isMissing(error) ? 'missing' : `error:${(error as NodeJS.ErrnoException).code ?? String(error)}`;
+  }
 }
 
 // The whole lines appended to `path` since `offset` (at most CONTEST_READ_BYTES of them), parsed where they parse, and

@@ -9,7 +9,7 @@
 // Under a test runner (vitest, or an e2e launch) a home under the real `~/.claude` is refused, so no test's MAWS ever
 // reaches the owner's sminos (acceptance 10): the real home is the account's, read from the user database, which a
 // scratch `HOME` does not move.
-import { existsSync, statSync, watch, type FSWatcher } from 'node:fs';
+import { existsSync, readdirSync, statSync, watch, type FSWatcher } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { join, relative, isAbsolute } from 'node:path';
 
@@ -47,11 +47,16 @@ export interface BridgeDirWatch {
 }
 
 // Calls `onChange` with the name of each entry that changes in `<home>/bridge` (null when the platform names none, or
-// when the directory itself appears). While the directory does not exist it is looked for every `pollMs`.
+// when the directory itself appears). While the directory does not exist it is looked for every `pollMs`. While it is
+// watched it is also listed every `pollMs`, each entry stat'ed, and each entry added, removed or replaced since the last
+// listing is named as its event would have: the watch is the fast path, and an event FSEvents delayed or dropped (an
+// overloaded fseventsd loses some outright) costs one period, for a readdir and a stat per entry.
 export function watchBridgeDir(home: string, onChange: (name: string | null) => void, { pollMs = 2000 }: { pollMs?: number } = {}): BridgeDirWatch {
   const dir = join(home, 'bridge');
   let watcher: FSWatcher | null = null;
   let timer: NodeJS.Timeout | null = null;
+  let lister: NodeJS.Timeout | null = null; // the listing under the watch, while armed
+  let listed: Map<string, string> | null = null; // each entry's inode, mtime and ctime at the last listing; null: unlistable
   let closed = false;
 
   const isDir = () => {
@@ -60,6 +65,38 @@ export function watchBridgeDir(home: string, onChange: (name: string | null) => 
     } catch {
       return false;
     }
+  };
+  const listing = (): Map<string, string> | null => {
+    try {
+      const entries = new Map<string, string>();
+      for (const name of readdirSync(dir)) {
+        try {
+          const { ino, mtimeMs, ctimeMs } = statSync(join(dir, name));
+          entries.set(name, `${ino}:${mtimeMs}:${ctimeMs}`);
+        } catch {
+          // unlinked since the readdir: absent, as the next listing will say
+        }
+      }
+      return entries;
+    } catch {
+      return null;
+    }
+  };
+  const relist = () => {
+    if (closed) return;
+    const before = listed;
+    listed = listing();
+    if (listed === null || before === null) {
+      if (listed !== null) onChange(null); // listable again: whatever is in it now
+      return;
+    }
+    for (const name of new Set([...before.keys(), ...listed.keys()])) if (before.get(name) !== listed.get(name)) onChange(name);
+  };
+  const disarm = () => {
+    watcher?.close();
+    watcher = null;
+    if (lister) clearInterval(lister);
+    lister = null;
   };
   const poll = () => {
     if (closed) return;
@@ -74,17 +111,20 @@ export function watchBridgeDir(home: string, onChange: (name: string | null) => 
     timer.unref();
   };
   const arm = () => {
+    listed = listing(); // before the watch opens, so what changes after it differs at the first relist
     try {
       watcher = watch(dir, { persistent: false }, (_event, name) => onChange(typeof name === 'string' ? name : null));
       watcher.on('error', () => {
-        watcher?.close();
-        watcher = null;
+        disarm();
         poll();
       });
     } catch {
-      watcher = null;
+      disarm();
       poll();
+      return;
     }
+    lister = setInterval(relist, pollMs);
+    lister.unref();
   };
 
   if (existsSync(dir)) arm();
@@ -92,7 +132,7 @@ export function watchBridgeDir(home: string, onChange: (name: string | null) => 
   return {
     close() {
       closed = true;
-      watcher?.close();
+      disarm();
       if (timer) clearTimeout(timer);
     },
   };

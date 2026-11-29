@@ -1,6 +1,7 @@
 // `files.watch` through the service (C8c execution document, Interfaces "The open-first boundary", `watch`): one
 // fs.watch per confirmed directory whatever the holders, events once per holder session, a 250 ms trailing debounce,
 // and a batch forwarded only after its directory is confirmed again.
+import { EventEmitter } from 'node:events';
 import fs, { appendFileSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -223,5 +224,23 @@ describe('files watch', { timeout: 20_000 }, () => {
     await files.watch(A, dir, 'p1');
     expect(watchers).toHaveLength(2);
     expect(files.watching()).toEqual([dir]);
+  });
+
+  // #891: with every event lost (a deaf watch), the listing under the watch still reports each change within its period.
+  it('with every event lost, reports a file created, written and removed, and invalidates a removed directory, by listing', async () => {
+    vi.spyOn(fs, 'watch').mockImplementation((() => Object.assign(new EventEmitter(), { close: () => {} })) as unknown as typeof fs.watch);
+    await files.watch(A, dir, 'p1');
+    await settle(100); // the baseline listing
+    const paths = () => emitted.map((e) => `${e.kind} ${e.path}`);
+    writeFileSync(join(dir, 'fresh.txt'), 'fresh');
+    await vi.waitFor(() => expect(paths()).toEqual([`created ${join(dir, 'fresh.txt')}`]), { timeout: 6000 });
+    appendFileSync(join(dir, 'old.txt'), ' more');
+    await vi.waitFor(() => expect(paths()).toContain(`changed ${join(dir, 'old.txt')}`), { timeout: 6000 });
+    unlinkSync(join(dir, 'fresh.txt'));
+    await vi.waitFor(() => expect(paths()).toContain(`removed ${join(dir, 'fresh.txt')}`), { timeout: 6000 });
+    expect(paths()).toHaveLength(3); // each change once, however many periods passed
+    rmSync(dir, { recursive: true });
+    await vi.waitFor(() => expect(emitted).toContainEqual({ appSessionId: A, path: dir, kind: 'invalidated' }), { timeout: 6000 });
+    expect(files.watching()).toEqual([]);
   });
 });
