@@ -5,6 +5,7 @@
 // rebound to loopback gets the Host refusal and no shell.
 import type { Page } from '@playwright/test';
 import { BAR, expect, storedKeys, test } from './fixtures';
+import { boardRead, test as boardTest } from './board';
 import { observe } from './observe';
 import { inboxBytes, REFERENCES, seedRecord, uploadsOf } from './records';
 import { secondOrigin, type Mawsd } from './rig';
@@ -94,6 +95,38 @@ for (const name of STRANGERS) {
       // and the record is what it was
       expect(inboxBytes(mawsd.home, REFERENCES)).toBe(inbox);
       expect(uploadsOf(mawsd.home, REFERENCES)).toEqual(uploads);
+    } finally {
+      await stranger.close();
+    }
+  });
+}
+
+for (const name of STRANGERS) {
+  boardTest(`a stranger under ${name === 'sameName' ? 'the page’s own name on another port' : 'localhost'}, at the Task Board’s data, is refused on the wire and changes nothing of the store (B.d)`, async ({ page, context, board }) => {
+    const stranger = await secondOrigin();
+    try {
+      await page.goto(`${board.url}/tasks`);
+      const read = boardRead(page);
+      await board.pair(page);
+      await read; // the daemon answers the paired tab: a refusal below is the daemon's, not a daemon gone
+      const bytes = board.board.store();
+      const at = await context.newPage();
+      const { wire: seen, sent } = await observe(at, board.url);
+      await at.goto(stranger.pageFor(stranger[name], board.url, undefined, undefined, { tries: true }));
+      await expect(at.locator('body[data-done="1"]')).toBeAttached({ timeout: 20_000 });
+      const of = (method: string, path: string) => () => seen.filter((entry) => entry.method === method && entry.path === path);
+      // the three reads with no credential: 401; one with a credential it made up never gets past its preflight, which
+      // mawsd answers 405 (the browser names both reads of /api/tasks; only the first reached mawsd)
+      await expect.poll(of('GET', '/api/tasks')).toEqual([{ method: 'GET', path: '/api/tasks', status: 401 }]);
+      await expect.poll(of('GET', '/api/tasks/closed')).toEqual([{ method: 'GET', path: '/api/tasks/closed', status: 401 }]);
+      await expect.poll(of('GET', '/api/tasks/t1')).toEqual([{ method: 'GET', path: '/api/tasks/t1', status: 401 }]);
+      await expect.poll(of('OPTIONS', '/api/tasks')).toEqual([{ method: 'OPTIONS', path: '/api/tasks', status: 405 }]);
+      expect(sent().filter((entry) => entry.path === '/api/tasks' && entry.method === 'GET')).toHaveLength(2);
+      // an act: 403, its Origin is not the page's
+      await expect.poll(of('POST', '/api/tasks/act')).toEqual([{ method: 'POST', path: '/api/tasks/act', status: 403 }]);
+      // and the store is what it was, the door never run
+      expect(board.board.store()).toBe(bytes);
+      expect(board.board.acts()).toEqual([]);
     } finally {
       await stranger.close();
     }

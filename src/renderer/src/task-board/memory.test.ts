@@ -1,0 +1,194 @@
+// What a surface holds of the board between renders (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §13;
+// P11, P12, P13; K9, K12, K15): the line a press makes, what each answer of the door leaves of it, the same line again,
+// and when a `seen` goes. Over the pin's own list and lines, so a line here is one the door reads.
+import { describe, expect, it } from 'vitest';
+import { readLine } from '@shared/task-board/lines';
+import type { BoardActResult, BoardTask, BoardVerdict } from '@shared/task-board/model';
+import { again, answered, EMPTY_BOARD_MEMORY, opened, press, taskMemory, wakeChoice, type BoardMemory } from './memory';
+import { pinTask } from './test-support/pin';
+
+const KEY = '5eed0000-0000-4000-8000-00000000c001';
+const NEXT = '5eed0000-0000-4000-8000-00000000c002';
+const THREAD = '7d000000-0000-4000-8000-0000000000b1';
+const PROJECT = '1c0de000-0000-5000-8000-0000000000aa';
+
+const withNote = (note: string, task = 't1'): BoardMemory => ({ ...EMPTY_BOARD_MEMORY, tasks: { [task]: { ...taskMemory(EMPTY_BOARD_MEMORY, task), note } } });
+const verdicts = (...list: BoardVerdict[]): BoardActResult => ({ ok: true, verdicts: list });
+const applied = (key: string): BoardVerdict => ({ v: 1, key, act: 'done', verdict: 'applied', task: 't1', revision: 2, state: 'done', outcome: 't1.1', told: 'next-start' });
+const stale = (key: string): BoardVerdict => ({ v: 1, key, act: 'done', verdict: 'stale', task: 't1', revision: 3, state: 'open' });
+const closed = (key: string, state: 'done' | 'declined' | 'withdrawn'): BoardVerdict => ({ v: 1, key, act: 'done', verdict: 'closed', task: 't1', revision: 2, state });
+
+// a stopped asker this Mac would wake: a thread to wake, a project to send in, and sminos's own `woken`
+const stopped = (changes: Partial<BoardTask> = {}) => pinTask({ ...changes, target: { state: 'stopped', thread: THREAD, project: PROJECT, wake: 'woken', why: '' } });
+const mawsGone = (changes: Partial<BoardTask> = {}) => pinTask({ ...changes, target: { state: 'gone', runner: 'maws' } });
+
+describe('wakeChoice (P12)', () => {
+  it('draws the box for a stopped asker this Mac would wake: ticked on a blocking task, clear on any other, and the line carries the box', () => {
+    expect(wakeChoice(stopped(), undefined, false)).toEqual({ box: true, wake: true });
+    expect(wakeChoice(stopped({ class: 'needed' }), undefined, false)).toEqual({ box: false, wake: false });
+    expect(wakeChoice(stopped({ class: 'optional' }), undefined, false)).toEqual({ box: false, wake: false });
+  });
+
+  it('carries the box as the person left it, whatever the task’s class says', () => {
+    const cleared = { ...taskMemory(EMPTY_BOARD_MEMORY, 't1'), wake: false };
+    const ticked = { ...taskMemory(EMPTY_BOARD_MEMORY, 't1'), wake: true };
+    expect(wakeChoice(stopped(), cleared, false)).toEqual({ box: false, wake: false });
+    expect(wakeChoice(stopped({ class: 'needed' }), ticked, false)).toEqual({ box: true, wake: true });
+  });
+
+  it('draws no box and carries null where there is nothing to choose: running, held, ended, unknown, threadless, gone in a terminal', () => {
+    const none = { box: null, wake: null };
+    for (const target of [
+      { state: 'running' as const },
+      { state: 'stopped' as const, thread: THREAD, project: PROJECT, wake: 'held' as const, why: 'mode' },
+      { state: 'ended' as const, thread: THREAD },
+      { state: 'unknown' as const },
+      { state: 'stopped' as const, thread: null, project: PROJECT, wake: 'woken' as const },
+      { state: 'gone' as const, runner: 'terminal' as const },
+      { state: 'running' as const, runner: 'maws' as const },
+    ]) {
+      expect(wakeChoice(pinTask({ target }), undefined, true), JSON.stringify(target)).toEqual(none);
+      expect(wakeChoice(pinTask({ class: 'needed', target }), undefined, true), JSON.stringify(target)).toEqual(none);
+    }
+  });
+
+  it('draws no box for a stopped asker in no project, whom a wake would not reach (the door tells it at its next start)', () => {
+    expect(wakeChoice(pinTask({ target: { state: 'stopped', thread: THREAD, project: null, wake: 'woken' } }), undefined, false)).toEqual({ box: null, wake: null });
+  });
+
+  it('draws the box for a MAWS-run asker that is gone only where the host says MAWS wakes, and otherwise carries false, never null', () => {
+    expect(wakeChoice(mawsGone(), undefined, true)).toEqual({ box: true, wake: true });
+    expect(wakeChoice(mawsGone({ class: 'needed' }), undefined, true)).toEqual({ box: false, wake: false });
+    expect(wakeChoice(mawsGone(), undefined, false)).toEqual({ box: null, wake: false });
+    expect(wakeChoice(mawsGone({ class: 'needed' }), undefined, false)).toEqual({ box: null, wake: false });
+    // a box the person ticked before MAWS stopped waking is not drawn, and asks for nothing
+    expect(wakeChoice(mawsGone(), { ...taskMemory(EMPTY_BOARD_MEMORY, 't1'), wake: true }, false)).toEqual({ box: null, wake: false });
+  });
+});
+
+describe('press (P11, P12)', () => {
+  it('builds a done and a decline at the revision of the task it was given, with the note and the wake it was given', () => {
+    const task = pinTask({ revision: 7 });
+    const done = press(withNote('logged in with account B'), task, 'done', KEY, true);
+    expect(done.line).toEqual({ v: 1, key: KEY, act: 'done', task: 't1', revision: 7, text: 'logged in with account B', wake: true });
+    const decline = press(withNote('not mine'), task, 'decline', KEY, false);
+    expect(decline.line).toEqual({ v: 1, key: KEY, act: 'decline', task: 't1', revision: 7, text: 'not mine', wake: false });
+    const comment = press(withNote('which account?'), task, 'comment', KEY, null);
+    expect(comment.line).toEqual({ v: 1, key: KEY, act: 'comment', task: 't1', text: 'which account?', wake: null });
+  });
+
+  it('makes a line the door reads, and keeps it pending under its key', () => {
+    const { memory, line } = press(withNote('logged in with account B'), pinTask(), 'done', KEY, null);
+    expect(readLine(JSON.stringify(line))).toEqual(line);
+    expect(taskMemory(memory, 't1')).toEqual({ note: 'logged in with account B', wake: null, pending: { key: KEY, line, state: 'sending' }, verdict: null, seen: null });
+  });
+
+  it('a Done with no note says nothing: its text is empty', () => {
+    expect(press(EMPTY_BOARD_MEMORY, pinTask(), 'done', KEY, null).line).toMatchObject({ act: 'done', text: '' });
+  });
+
+  it('offers the pending line again as it was pressed, whatever the card has become, rather than a second line', () => {
+    const first = press(withNote('logged in'), pinTask(), 'done', KEY, true);
+    const changed = { ...first.memory, tasks: { t1: { ...taskMemory(first.memory, 't1'), note: 'something else' } } };
+    const second = press(changed, pinTask({ revision: 9 }), 'decline', NEXT, false);
+    expect(second.line).toBe(first.line);
+    expect(taskMemory(second.memory, 't1').pending?.key).toBe(KEY);
+  });
+
+  it('a press after a verdict is a new act under the new key', () => {
+    const first = press(withNote('logged in'), pinTask(), 'done', KEY, null);
+    const after = answered(first.memory, KEY, verdicts(stale(KEY)));
+    const second = press(after, pinTask({ revision: 3 }), 'done', NEXT, null);
+    expect(second.line).toMatchObject({ key: NEXT, revision: 3, text: 'logged in' });
+    expect(taskMemory(second.memory, 't1').verdict).toBeNull();
+  });
+});
+
+describe('answered (K12, K15)', () => {
+  const pressed = () => press(withNote('logged in'), pinTask(), 'done', KEY, null);
+
+  it('applied: the note and the pending act go, the verdict stays to be read', () => {
+    const memory = answered(pressed().memory, KEY, verdicts(applied(KEY)));
+    expect(taskMemory(memory, 't1')).toMatchObject({ note: '', pending: null, verdict: applied(KEY) });
+    expect(memory.second).toEqual([]);
+  });
+
+  it('stale: the pending act goes, the note and the verdict stay (K12)', () => {
+    const memory = answered(pressed().memory, KEY, verdicts(stale(KEY)));
+    expect(taskMemory(memory, 't1')).toMatchObject({ note: 'logged in', pending: null, verdict: stale(KEY) });
+    expect(memory.second).toEqual([]);
+  });
+
+  it('closed: the same, and the note at the list’s head says what the task had become (K15), once a task', () => {
+    for (const state of ['done', 'declined', 'withdrawn'] as const) {
+      const memory = answered(pressed().memory, KEY, verdicts(closed(KEY, state)));
+      expect(taskMemory(memory, 't1')).toMatchObject({ note: 'logged in', pending: null, verdict: closed(KEY, state) });
+      expect(memory.second).toEqual([{ task: 't1', state }]);
+    }
+    const once = answered(pressed().memory, KEY, verdicts(closed(KEY, 'done')));
+    const twice = answered(press(once, pinTask(), 'done', NEXT, null).memory, NEXT, verdicts(closed(NEXT, 'done')));
+    expect(twice.second).toEqual([{ task: 't1', state: 'done' }]);
+  });
+
+  it('busy and failed: the act is offered again under the same key, and the note stays', () => {
+    for (const why of ['busy', 'failed', 'not-installed', 'not-runnable', 'old-sminos'] as const) {
+      const { memory, line } = pressed();
+      const after = answered(memory, KEY, { ok: false, why, message: 'no' });
+      expect(taskMemory(after, 't1')).toMatchObject({ note: 'logged in', pending: { key: KEY, line, state: 'not-sent' }, verdict: null });
+    }
+  });
+
+  it('a result that carries no verdict for the key is not an answer: the act is offered again', () => {
+    const { memory, line } = pressed();
+    expect(taskMemory(answered(memory, KEY, verdicts()), 't1').pending).toEqual({ key: KEY, line, state: 'not-sent' });
+  });
+
+  it('refused: the door will never take that line, so it goes, and the note stays for a new press', () => {
+    const after = answered(pressed().memory, KEY, { ok: false, why: 'refused', message: 'no' });
+    expect(taskMemory(after, 't1')).toMatchObject({ note: 'logged in', pending: null, verdict: null });
+  });
+
+  it('an answer for a key nothing is pending under changes nothing', () => {
+    const { memory } = pressed();
+    expect(answered(memory, NEXT, verdicts(applied(NEXT)))).toBe(memory);
+  });
+});
+
+describe('again (P11)', () => {
+  it('returns the same line with the same key for an act that was not sent, and marks it sending', () => {
+    const { memory, line } = press(withNote('logged in'), pinTask(), 'comment', KEY, true);
+    const failed = answered(memory, KEY, { ok: false, why: 'failed', message: 'no' });
+    const offered = again(failed, 't1')!;
+    expect(offered.line).toBe(line);
+    expect(JSON.stringify(offered.line)).toBe(JSON.stringify(line));
+    expect(taskMemory(offered.memory, 't1').pending).toEqual({ key: KEY, line, state: 'sending' });
+  });
+
+  it('offers nothing where nothing waits, or where the act is still being sent', () => {
+    expect(again(EMPTY_BOARD_MEMORY, 't1')).toBeNull();
+    expect(again(press(withNote('x'), pinTask(), 'comment', KEY, null).memory, 't1')).toBeNull();
+  });
+});
+
+describe('opened (P13)', () => {
+  it('answers one `seen` for an Updated task, naming the snapshot’s seq, and none a second time in a viewing', () => {
+    const task = pinTask({ updated: true });
+    const first = opened(EMPTY_BOARD_MEMORY, task, 4, KEY);
+    expect(first.line).toEqual({ v: 1, key: KEY, act: 'seen', task: 't1', seq: 4 });
+    expect(readLine(JSON.stringify(first.line))).toEqual(first.line);
+    expect(taskMemory(first.memory, 't1').seen).toBe(4);
+    const second = opened(first.memory, task, 4, NEXT);
+    expect(second.line).toBeNull();
+    expect(second.memory).toBe(first.memory);
+  });
+
+  it('answers none for a task that does not read Updated', () => {
+    const result = opened(EMPTY_BOARD_MEMORY, pinTask({ updated: false }), 4, KEY);
+    expect(result).toEqual({ memory: EMPTY_BOARD_MEMORY, line: null });
+  });
+
+  it('answers one again once the task reads Updated at a later snapshot than the one seen', () => {
+    const first = opened(EMPTY_BOARD_MEMORY, pinTask({ updated: true }), 4, KEY);
+    expect(opened(first.memory, pinTask({ updated: true }), 6, NEXT).line).toEqual({ v: 1, key: NEXT, act: 'seen', task: 't1', seq: 6 });
+  });
+});

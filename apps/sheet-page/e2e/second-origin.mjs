@@ -49,8 +49,10 @@ export const closeAll = (servers) =>
 
 // The stranger's script. Parameters in its own address: `target`, the page's origin; `code`, a live pairing code where
 // one is had; `session`, a session whose data it then tries for (M4): a read with no credential and one with a
-// credential it made up, a Send's lines and an image's bytes. Each try is one `<li data-try>`; `data-done` on the body
-// once all have run.
+// credential it made up, a Send's lines and an image's bytes; `board`, the Task Board's data (docs/doperpowers/plans/
+// 2026-11-28-task-board-b2-local-page.md §14): its three reads with no credential, a read with a credential it made up,
+// and an act. Each try is one `<li data-try>`; `data-done` on the body once all have run. `task`, in the page's own
+// address, adds a link to that task's address on the page (P2: an address another site can make a paired tab follow).
 const STRANGER_SCRIPT = String.raw`
 const params = new URLSearchParams(location.search);
 const target = params.get('target');
@@ -90,27 +92,36 @@ const opaque = (promise) => promise.then((r) => 'answered, unreadable here (' + 
     const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
     said('upload', await opaque(fetch(sheet + '/uploads', { method: 'POST', mode: 'no-cors', body: new Blob([png], { type: 'image/png' }) })));
   }
+  if (params.get('board')) {
+    const tasks = target + '/api/tasks';
+    said('board', await opaque(fetch(tasks, { mode: 'no-cors' })));
+    said('closed tasks', await opaque(fetch(tasks + '/closed', { mode: 'no-cors' })));
+    said('one task', await opaque(fetch(tasks + '/t1', { mode: 'no-cors' })));
+    said('board with a made-up credential', await fetch(tasks, { headers: { Authorization: 'Bearer ' + 'A'.repeat(43) } }).then(() => 'read it', (e) => 'refused: ' + e.message));
+    const line = JSON.stringify({ v: 1, key: '5eed0000-0000-4000-8000-0000000000ff', act: 'done', task: 't1', revision: 2, text: 'a stranger', wake: null });
+    said('act', await opaque(fetch(tasks + '/act', { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' }, body: line })));
+  }
   document.body.dataset.done = '1';
 })();
 `;
 
 const escaped = (text) => text.replace(/[&<>"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char]);
 
-const strangerPage = (target, code) => `<!doctype html>
+const strangerPage = (target, code, task) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>A stranger</title><link rel="icon" href="data:,"></head>
 <body><h1>A page of another origin</h1>
 <p>Each line below is what this page's own script saw. A refusal is judged on the wire and in what mawsd holds, never here.</p>
 <ul id="tries"></ul>
-<p><a id="to-fragment" href="${escaped(`${target}/#x`)}">The page, with a fragment</a> · <a id="to-query" href="${escaped(`${target}/?code=${encodeURIComponent(code || 'AAAA-AAAA')}`)}">The page, with a code in its query</a></p>
+<p><a id="to-fragment" href="${escaped(`${target}/#x`)}">The page, with a fragment</a> · <a id="to-query" href="${escaped(`${target}/?code=${encodeURIComponent(code || 'AAAA-AAAA')}`)}">The page, with a code in its query</a>${task ? ` · <a id="to-task" href="${escaped(`${target}/tasks/${encodeURIComponent(task)}`)}">A task on the page</a>` : ''}</p>
 <script src="/stranger.js"></script></body></html>`;
 
-// Answers { port, sameName, otherName, pageFor(origin, target, code?, session?), close() }
+// Answers { port, sameName, otherName, pageFor(origin, target, code?, session?, board?), close() }; `board`: { tries, task }
 export async function secondOrigin() {
   const make = () =>
     createServer((req, res) => {
       const url = new URL(req.url ?? '/', 'http://stranger');
       if (url.pathname === '/stranger.js') return void res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' }).end(STRANGER_SCRIPT);
-      if (url.pathname === '/') return void res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }).end(strangerPage(url.searchParams.get('target') ?? '', url.searchParams.get('code') ?? ''));
+      if (url.pathname === '/') return void res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }).end(strangerPage(url.searchParams.get('target') ?? '', url.searchParams.get('code') ?? '', url.searchParams.get('task') ?? ''));
       res.writeHead(404).end();
     });
   const { servers, port } = await listenLoopback(make, 0);
@@ -118,7 +129,8 @@ export async function secondOrigin() {
     port,
     sameName: `http://sheet.localhost:${port}`,
     otherName: `http://localhost:${port}`,
-    pageFor: (origin, target, code, session) => `${origin}/?target=${encodeURIComponent(target)}${code ? `&code=${encodeURIComponent(code)}` : ''}${session ? `&session=${encodeURIComponent(session)}` : ''}`,
+    pageFor: (origin, target, code, session, board) =>
+      `${origin}/?target=${encodeURIComponent(target)}${code ? `&code=${encodeURIComponent(code)}` : ''}${session ? `&session=${encodeURIComponent(session)}` : ''}${board?.tries ? '&board=1' : ''}${board?.task ? `&task=${encodeURIComponent(board.task)}` : ''}`,
     close: () => closeAll(servers),
   };
 }
