@@ -9,16 +9,17 @@
 // MAWS. The two directories are made at mode 0700 when absent, and one that is a link or not a directory is refused, as
 // C3's Confinement refuses one. The file is written by replace (the shared writer: a temporary file created
 // exclusively, following no link, at mode 0600, then renamed over it), so a reader in a loop never sees a part of it. A
-// removal makes nothing and removes the file only while it is a regular file, no larger than a registration can be,
-// that still names the given pid.
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, statSync, unlinkSync } from 'node:fs';
+// removal makes nothing and removes the file only while it is a regular file that still names the given pid, and, where
+// the caller bounds it, no larger than that bound.
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { atomicWriteFileSync } from '@shared/fs/atomic-write';
 
 export type ConfinedWrite = 'written' | 'no-home' | 'refused';
 export type ConfinedDirs = readonly [parent: string, child: string]; // under the home: `sheet`/`surfaces`, `tasks`/`surfaces`
 
-// A registration is a few hundred bytes; a file past this at its name is not one this daemon wrote, and is left unread
+// A registration is a few hundred bytes; the board's removal leaves a file past this at its name unread, as not one this
+// daemon wrote. The sheet's reads its file whole, as it always has.
 export const CONFINED_FILE_MAX = 4 * 1024;
 
 const codeOf = (error: unknown): string | undefined => (error as NodeJS.ErrnoException | null)?.code;
@@ -46,6 +47,18 @@ function confined(dir: string): boolean {
   return kind === 'directory';
 }
 
+// At most `max` bytes of the open file, as text; null when it holds more
+function boundedText(fd: number, max: number): string | null {
+  const bytes = Buffer.alloc(max + 1);
+  let size = 0;
+  while (size <= max) {
+    const read = readSync(fd, bytes, size, bytes.length - size, null);
+    if (read === 0) break;
+    size += read;
+  }
+  return size > max ? null : bytes.toString('utf8', 0, size);
+}
+
 const homeExists = (home: string): boolean => {
   try {
     return statSync(home).isDirectory();
@@ -63,12 +76,12 @@ export function writeConfined(home: string, [parent, child]: ConfinedDirs, file:
 }
 
 /**
- * Removes `<home>/<parent>/<child>/<file>` only while it is a regular file, at most CONFINED_FILE_MAX bytes, whose JSON
- * names `pid`: another process's file, a link, a FIFO (opened without blocking), a directory or a larger file at its
- * name is left as it stands. 'left' for each of those and for a file already gone; it throws only for what the caller
- * should log (a home whose permissions changed meanwhile).
+ * Removes `<home>/<parent>/<child>/<file>` only while it is a regular file whose JSON names `pid`: another process's
+ * file, a link, a FIFO (opened without blocking), a directory, a file that cannot be read, or one past `maxBytes` where
+ * the caller gives a bound, is left as it stands. 'left' for each of those and for a file already gone; it throws only
+ * for what the caller should log (a home whose permissions changed meanwhile).
  */
-export function removeConfined(home: string, [parent, child]: ConfinedDirs, file: string, pid: number): 'removed' | 'left' {
+export function removeConfined(home: string, [parent, child]: ConfinedDirs, file: string, pid: number, { maxBytes }: { maxBytes?: number } = {}): 'removed' | 'left' {
   if (!homeExists(home) || kindOf(join(home, parent)) !== 'directory' || kindOf(join(home, parent, child)) !== 'directory') return 'left'; // the write's confinement, making nothing
   const path = join(home, parent, child, file);
   let fd: number;
@@ -81,18 +94,12 @@ export function removeConfined(home: string, [parent, child]: ConfinedDirs, file
   let named: unknown;
   try {
     if (!fstatSync(fd).isFile()) return 'left';
-    const bytes = Buffer.alloc(CONFINED_FILE_MAX + 1);
-    let size = 0;
-    while (size <= CONFINED_FILE_MAX) {
-      const read = readSync(fd, bytes, size, bytes.length - size, null);
-      if (read === 0) break;
-      size += read;
-    }
-    if (size > CONFINED_FILE_MAX) return 'left'; // larger than a registration: not ours
     try {
-      named = (JSON.parse(bytes.toString('utf8', 0, size)) as { pid?: unknown }).pid;
+      const text = maxBytes === undefined ? readFileSync(fd, 'utf8') : boundedText(fd, maxBytes);
+      if (text === null) return 'left'; // larger than the caller's bound: not ours, left unread
+      named = (JSON.parse(text) as { pid?: unknown }).pid;
     } catch {
-      return 'left'; // not a registration: nothing of ours
+      return 'left'; // unreadable, or not a registration: nothing of ours
     }
   } finally {
     closeSync(fd);

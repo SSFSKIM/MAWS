@@ -195,6 +195,23 @@ describe('the switch asked once the page listens (§11)', () => {
     await until(() => existsSync(boardFile()), 'the board’s registration');
   });
 
+  it('answers the board before the sminos home is found, when the switch is in mawsd’s own environment', async () => {
+    let answer!: (login: Record<string, string>) => void;
+    const login = new Promise<Record<string, string>>((done) => (answer = done)); // the home's discovery, held
+    const made = page({ env: { MAWS_SHEET_PAGE: '1', MAWS_SHEET_PORT: '0', MAWS_TASK_BOARD: '1' }, shell: () => login });
+    const port = await listening(made); // decided with the shell unanswered
+    expect((await request(port, 'GET', '/tasks', [HOST(port)])).status).toBe(200);
+    const browser = await paired(made, port);
+    expect(jsonOf(await boardRead(port, '/api/tasks', [bearer(browser.credential)]))).toEqual(READ); // the service's answer, which no home of the page's changes
+    const opened = await tab(port, browser);
+    await until(() => framesOf(opened, 'board').length === 1, 'the board message');
+    expect(framesOf(opened, 'board')).toEqual([{ t: 'board', stamp: '-' }]); // no home yet: nothing stat'ed
+    expect(existsSync(join(home, 'sheet'))).toBe(false);
+    expect(existsSync(join(home, 'tasks'))).toBe(false);
+    answer({ SMINOS_HOME: home });
+    await until(() => existsSync(sheetFile()) && existsSync(boardFile()), 'both registrations once the home is found');
+  });
+
   it('tells a tab paired meanwhile nothing when it decides off, and writes no registration', async () => {
     const { made, port, opened } = await waiting('0');
     await until(() => pageLogs.get(made)!.includes('the task board: off'), 'the switch decided off');

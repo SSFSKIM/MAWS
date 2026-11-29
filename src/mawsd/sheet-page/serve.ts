@@ -29,8 +29,8 @@
 // A stop removes the file if it still names this process.
 //
 // The Task Board (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §10, §11; the holder's H1): a page given
-// the board's access asks the board's switch once it listens, after the sheet's first registration, so nothing of the
-// sheet's waits on it. The handler reads the switch, and the sminos home, through accessors: false and null until the
+// the board's access asks the board's switch once it listens, beside the sminos home's discovery, and nothing of the
+// sheet's waits on it; the board's registration follows the sheet's first write. The handler reads the switch, and the sminos home, through accessors: false and null until the
 // state is `listening`, and the switch null while it is being asked, which the board's routes answer as off and the
 // live connection holds a paired tab for. While the board is on, its own registration (board-registration.ts) is
 // written at each heartbeat after the sheet's, and removed at a stop after the sheet's and inside the stop's bound,
@@ -303,6 +303,7 @@ export function createSheetPage(options: SheetPageOptions): SheetPage {
   }
 
   async function register(): Promise<void> {
+    const deciding = askBoard(); // at once: the switch needs no home, and a switch in mawsd's own environment no capture
     if (home === undefined) {
       try {
         home = sminosHome(options.env, options.env.SMINOS_HOME ? null : await shell()); // the reader's rule
@@ -314,12 +315,16 @@ export function createSheetPage(options: SheetPageOptions): SheetPage {
     if (stopping) return;
     heartbeat(); // the first tick after the listeners are up
     ticking();
-    // The Task Board's switch, once, after the sheet's first write, so the sheet waits on nothing of the board's (§11).
-    // A connection paired meanwhile hears of it when it decides (board-live.ts).
+    await deciding;
+    if (!stopping) boardBeat(); // the board's first write, after the sheet's
+  }
+
+  // The Task Board's switch, once, from the page's reaching `listening`, beside the home's discovery and waited on by
+  // nothing of the sheet's (§11). A connection paired meanwhile hears of it when it decides (board-live.ts).
+  async function askBoard(): Promise<void> {
     if (!options.board || board !== undefined) return;
     board = await boardOn(options.env, shell);
     log(`the task board: ${board ? 'on' : 'off'}`);
-    if (!stopping) boardBeat();
   }
 
   // The sheet's registration first, as it stands; the board's after it (§10)

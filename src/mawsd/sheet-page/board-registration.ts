@@ -9,7 +9,7 @@
 // file is removed if it still names this process; after a death it stays, not alive to `board_of` by its pid and, past
 // 30 s, by its heartbeat.
 import { join } from 'node:path';
-import { removeConfined, writeConfined, type ConfinedWrite } from './confined-file';
+import { CONFINED_FILE_MAX, removeConfined, writeConfined, type ConfinedWrite } from './confined-file';
 import type { Registration } from './registration';
 
 const DIRS = ['tasks', 'surfaces'] as const;
@@ -21,7 +21,10 @@ export function writeBoardRegistration(home: string, registration: Registration)
   return writeConfined(home, DIRS, `${registration.name}.json`, `${JSON.stringify(registration)}\n`);
 }
 
-/** Removes the board's registration `name` only while it is a regular file that still names `pid` (confined-file.ts). */
+/**
+ * Removes the board's registration `name` only while it is a regular file of at most CONFINED_FILE_MAX bytes that still
+ * names `pid` (confined-file.ts): the bound keeps a stop from reading a large file at the name.
+ */
 export function removeBoardRegistration(home: string, name: string, pid: number): 'removed' | 'left' {
-  return removeConfined(home, DIRS, `${name}.json`, pid);
+  return removeConfined(home, DIRS, `${name}.json`, pid, { maxBytes: CONFINED_FILE_MAX });
 }
