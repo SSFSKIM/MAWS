@@ -9,7 +9,7 @@ import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_pr
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { request } from 'node:http';
 import { hostname, userInfo } from 'node:os';
-import { delimiter, dirname, join, resolve, sep } from 'node:path';
+import { basename, delimiter, dirname, join, resolve, sep } from 'node:path';
 import { remainingNames, scrubTranscript, type ScrubNames } from '../../test/support/transcript-scrub';
 import { REPO_ROOT } from './launch';
 
@@ -547,6 +547,9 @@ export function writeMawsScratch(cfg: MawsLiveConfig): MawsScratch {
   for (const [n, project] of s.projects.entries()) {
     writeFileSync(join(project, 'README.md'), `# Harbour timetable ${n + 1}\n\nImports the ferry timetable and prints the week’s sailings.\n`);
     execFileSync('git', ['-c', 'init.defaultBranch=main', 'init', '-q', project]);
+    // a sminos project, as C3's scratch has one: its .smns names the project both sminos's log and MAWS's org-project join
+    // (the channel's project) take, which an unenrolled machine's checkout has no other way to derive
+    execFileSync(join(cfg.doperpowers, 'sminos/bin/sminos'), ['project', 'init', '--name', basename(project)], { cwd: project, env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: s.home, CLAUDE_CONFIG_DIR: s.config, SMINOS_HOME: s.sminosHome, LANG: process.env.LANG ?? 'en_US.UTF-8' }, stdio: 'ignore', timeout: 60_000 });
   }
   const features = cfg.features === null ? {} : (JSON.parse(readFileSync(cfg.features, 'utf8')) as Record<string, unknown>);
   const trusted = { hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true };

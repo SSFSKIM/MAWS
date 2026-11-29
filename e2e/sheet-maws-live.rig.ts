@@ -1247,8 +1247,17 @@ test('scene 16: under a sminos that does not know the form: the built-in asks, n
 test('scene 17: the channel shows q1 and its outcome once; a session set to MAWS still asks with ask (A.m, A.n)', async ({ w }) => {
   await scene(w, 's17', async (note) => {
     const a = need(w, 'A');
-    const project = (await record(w, a))!.projectId!;
-    const history = value(await invoke(w.page, 'channel.history', { project }));
+    // the channel's project is sminos's id of the session's checkout, as MAWS's org-project join derives it
+    const projectId = (await record(w, a))!.projectId;
+    const project = value(await invoke(w.page, 'session.projects.list', undefined)).projects.find((p) => p.id === projectId)?.org?.smnsId;
+    if (!project) throw new Error('the session’s project has no sminos id: the channel records nothing for it');
+    // main's own command, not the window's: asked over machine.sock, as main asks it
+    const reached = await reachMachine(daemonPaths(w.s.userData), { build: 'sheet-maws-live' });
+    if (!reached.ok) throw new Error(`machine.sock: ${reached.state}: ${reached.why}`);
+    const answer = await reached.link.request('channel.history', { project }).finally(() => reached.link.close());
+    if (!answer.ok) throw new Error(`channel.history: ${answer.error.code}: ${answer.error.message}`);
+    const history = answer.value as { entries: { kind?: string; src?: string }[] };
+    log('s17/channel', { project, entries: history.entries.map((e) => ({ kind: e.kind, src: e.src })) });
     const forQ1 = history.entries.filter((e) => {
       const src = sheetOfSrc(String((e as { src?: unknown }).src ?? ''));
       return src !== null && src.engineSessionId === a.sids[0] && src.id === 'q1';
