@@ -1,7 +1,7 @@
 // The Task Board's fixtures for the browser suite (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §14,
 // M3's Proves): a daemon of the rig with the board's switch on and its stand-in, its store seeded from the pin's
 // `done-current` before its step (t1 blocking and Updated, t2 needed), each test's own unless the test names other
-// options; and what a spec reads of the board on the wire, since nothing of it is drawn before M4.
+// options, and the engine host it started ended with it; and what a spec reads of the board on the wire.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
