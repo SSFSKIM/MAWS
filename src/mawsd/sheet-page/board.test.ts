@@ -228,7 +228,7 @@ describe('the board’s routes, on (§9)', () => {
       socket.on('close', () => done(Buffer.concat(chunks).toString('latin1')));
       socket.write(`${head.join('\r\n')}\r\n\r\nxx`);
     });
-    expect(declared.split('\r\n', 1)[0]).toBe('HTTP/1.1 413 Content Too Large');
+    expect(declared.split(' ', 2)[1]).toBe('413'); // the status; its phrase is Node's
     expect(ACT_BODY_MAX).toBe(4 * 1024 * 1024);
     expect(calls).toEqual([]);
     expect(unreleased()).toBe(0);
