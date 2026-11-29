@@ -52,8 +52,9 @@ export const KNOWN_WAIT_MS = 150_000; // C10's launch watchdog: a launch that re
 const UNKNOWN_SESSION = 'unknown app session';
 // #913: a session whose record names its engine id is an existing transcript, not a launch still wiring up. The engine
 // host refuses it only while it has not been told the binding yet (a successor or a restarted host before main's first
-// fs.scan, which gives no sign of this session), so such a refusal is also asked again on this schedule, then on the
-// signs alone, all within KNOWN_WAIT_MS. A record with no engine id (a launch through "+") waits on the signs as before.
+// fs.scan, which gives no sign of this session and may come only after a resync of up to 30 s), so such a refusal is
+// also asked again on this schedule, its last step repeated until KNOWN_WAIT_MS, besides the signs. A record with no
+// engine id (a launch through "+") waits on the signs as before.
 export const KNOWN_REASK_MS = [1_000, 2_000, 4_000, 8_000] as const;
 const indexedTranscript = (appSessionId: AppSessionId) => (useSessions.getState().records.get(appSessionId)?.engineSessionId ?? null) !== null;
 const CHILD_BACKFILL_WAIT_MS = 30_000;
@@ -100,7 +101,7 @@ async function eventsOnceKnown(client: MawsBridge, appSessionId: AppSessionId, w
       if (reading && (ended?.aborted || Date.now() >= backfillDeadline)) return result;
       if (signalled) continue;
       const until = reading ? backfillDeadline : deadline;
-      const reask = !reading && indexedTranscript(appSessionId) ? KNOWN_REASK_MS[reasks] : undefined; // #913
+      const reask = !reading && indexedTranscript(appSessionId) ? KNOWN_REASK_MS[Math.min(reasks, KNOWN_REASK_MS.length - 1)] : undefined; // #913
       // true at a sign or a re-ask's time; false when the time is up or the subscription ended
       const woke = await new Promise<boolean>((resolve) => {
         const stop = (timedOut: boolean) => {

@@ -203,6 +203,7 @@ export class FsService {
   // #913: whether main's first fs.scan has arrived, and the app ids a refusal was logged for (once each)
   private mainScanned = false;
   private readonly refusedLogged = new Set<AppSessionId>();
+  private listedOnce = false; // #913: the host's first listing of the store has completed
   // The (size, mtime) main holds each transcript's summary for, from its fs.scan `known`: a refresh reads none of those
   // that still match.
   private readonly known = new Map<SessionId, { size: number; mtimeMs: number }>();
@@ -439,6 +440,7 @@ export class FsService {
     if (agentId !== null) return this.agentEvents(appSessionId, agentId, request);
     const replay = this.replays?.snapshot(appSessionId);
     if (replay) return replay;
+    this.locatedOrListed(appSessionId); // #913
     if (quiet || !takesProvisional(request) || !this.takesTail(appSessionId)) return snapshotOf(await this.historyFollow(appSessionId, quiet), request);
     const sessionId = this.sessionOf(appSessionId);
     let wanted = true; // the read still waits on the tail: one it has answered without is let go at its next rung
@@ -694,14 +696,29 @@ export class FsService {
   private sessionOf(appSessionId: AppSessionId): SessionId {
     const sessionId = this.bindings.sessionIdOf(appSessionId);
     if (sessionId === null) {
-      // #913: once per app id, so a refusal a reader may wait out (a successor asked before main's first scan) shows here
-      if (this.refusedLogged.size < 1_000 && !this.refusedLogged.has(appSessionId)) {
-        this.refusedLogged.add(appSessionId);
-        this.log(`[fs] refused ${appSessionId} as an unknown app session (${this.bindings.size} bound; main's first scan ${this.mainScanned ? 'arrived' : 'not yet arrived'})`);
-      }
+      this.logRefusal(appSessionId, `${this.bindings.size} bound; main's first scan ${this.mainScanned ? 'arrived' : 'not yet arrived'}`);
       throw new Error(`unknown app session: ${appSessionId}`);
     }
     return sessionId;
+  }
+
+  // #913: a session's own read on a fresh host, bound by main's scan before the host's first listing has located its
+  // transcript, would follow no file and answer a complete empty page its reader takes as final; it is refused as an
+  // unbound id is (the reader asks again), until that listing completes. A located transcript, or any once the store
+  // has been listed, reads as before (a transcript not written yet is followed until it appears).
+  private locatedOrListed(appSessionId: AppSessionId): void {
+    const sessionId = this.sessionOf(appSessionId);
+    if (this.listedOnce || this.listed.has(sessionId)) return;
+    this.logRefusal(appSessionId, 'bound, its transcript not located before the first listing completed');
+    throw new Error(`unknown app session: ${appSessionId} (its transcript is not located yet)`);
+  }
+
+  // #913: once per app id, so a refusal a reader may wait out (a fresh host asked before main's first scan or its first
+  // listing) shows in the host's log
+  private logRefusal(appSessionId: AppSessionId, why: string): void {
+    if (this.refusedLogged.size >= 1_000 || this.refusedLogged.has(appSessionId)) return;
+    this.refusedLogged.add(appSessionId);
+    this.log(`[fs] refused ${appSessionId} as an unknown app session (${why})`);
   }
 
   private sessionDir(sessionId: SessionId): string | null {
@@ -1156,6 +1173,7 @@ export class FsService {
     const looked = [...gone].filter((sessionId) => !stale(sessionId)).map((sessionId) => this.noteLeaving(sessionId));
     const visited: SessionId[] = [];
     for (const file of files) if (!stale(file.sessionId)) this.setListed(file);
+    this.listedOnce = true; // #913
 
     // Only list until main has spoken (or the fallback fired), and while main's fs.scan waits behind this pass: that
     // scan reads everything main does not hold itself, so a refresh ahead of it (at a cold start, the start-up pass)

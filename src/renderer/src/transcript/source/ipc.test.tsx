@@ -1098,23 +1098,47 @@ describe('ipcSource', () => {
         useTranscriptStore.getState().drop(id);
       });
 
-      it('past the schedule it waits on the signs alone, and still fails at the watchdog', async () => {
+      it('keeps asking every 8 s past the schedule: a refusal that clears only at about 40 s (a slow resync) loads then', async () => {
         vi.useFakeTimers();
         onTestFinished(() => void vi.useRealTimers());
         withRecord(APP, 'eng-existing');
         const fake = fakeClient();
         const hydrated = useTranscriptStore.getState().attach(APP, ipcSourceOver(fake.client, APP));
         await vi.advanceTimersByTimeAsync(0);
-        for (const [i, ms] of KNOWN_REASK_MS.entries()) {
-          fake.calls[i].answer(refused(APP));
-          await vi.advanceTimersByTimeAsync(ms);
+        const asked = Date.now();
+        // 1, 2, 4, 8 s, then every 8 s: the reads at 0, 1, 3, 7, 15, 23, 31, 39 s are refused, the one at 47 s answered
+        let refusals = 0;
+        while (Date.now() - asked < 40_000) {
+          expect(fake.calls).toHaveLength(refusals + 1);
+          fake.calls[refusals].answer(refused(APP));
+          refusals += 1;
+          await vi.advanceTimersByTimeAsync(KNOWN_REASK_MS[Math.min(refusals - 1, KNOWN_REASK_MS.length - 1)]);
         }
-        fake.calls[KNOWN_REASK_MS.length].answer(refused(APP));
-        await vi.advanceTimersByTimeAsync(60_000);
-        expect(fake.calls, 'the schedule and one read each').toHaveLength(KNOWN_REASK_MS.length + 1);
-        await vi.advanceTimersByTimeAsync(KNOWN_WAIT_MS);
+        expect(refusals).toBe(8);
+        expect(fake.calls).toHaveLength(9);
+        expect(Date.now() - asked).toBe(47_000);
+        fake.calls[8].answer(EMPTY);
+        await hydrated;
+        expect(useTranscriptStore.getState().entries[APP].phase).toBe('live');
+      });
+
+      it('still fails at the watchdog when every re-ask is refused', async () => {
+        vi.useFakeTimers();
+        onTestFinished(() => void vi.useRealTimers());
+        withRecord(APP, 'eng-existing');
+        const fake = fakeClient();
+        const hydrated = useTranscriptStore.getState().attach(APP, ipcSourceOver(fake.client, APP));
+        await vi.advanceTimersByTimeAsync(0);
+        const asked = Date.now();
+        let answered = 0;
+        while (useTranscriptStore.getState().entries[APP].phase === 'hydrating' && Date.now() - asked <= KNOWN_WAIT_MS) {
+          for (; answered < fake.calls.length; answered += 1) fake.calls[answered].answer(refused(APP));
+          await vi.advanceTimersByTimeAsync(1_000);
+        }
         await hydrated;
         expect(useTranscriptStore.getState().entries[APP]).toMatchObject({ phase: 'failed', error: `unknown app session: ${APP}` });
+        expect(Date.now() - asked).toBeGreaterThanOrEqual(KNOWN_WAIT_MS);
+        expect(Date.now() - asked).toBeLessThan(KNOWN_WAIT_MS + 2_000);
       });
 
       it('a launch through "+" (a record with no engine id yet) is not asked again on the schedule: it waits for a sign', async () => {
