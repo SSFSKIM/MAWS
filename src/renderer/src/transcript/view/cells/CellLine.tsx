@@ -9,7 +9,8 @@ import { DisclosureBody } from '../../../ui/disclosure';
 import { Tip } from '../../../ui/tip'; // ticket 815
 import { baseName, descriptionLabel, SHELL_CELL, waitingLabel } from '../../model/copy';
 import { blockedLabel, shellToolOf } from '../../model/cells';
-import { blockedStates, hiddenTurnsOf, isBlockedCell, lineNamesWhole, readsApproved, withoutRefusalText, type BlockedState } from '../../model/blocked'; // UX wave U1c
+import { isBlockedCell, lineNamesWhole, readsApproved, withoutRefusalText, type BlockedState } from '../../model/blocked'; // UX wave U1c
+import { blockedCallsOf } from '../../model/blocked-list'; // board ticket 703
 import { shortCommand } from '../../model/short-command';
 import type { Cell, TurnId } from '../../model/rows';
 import { useRowSession, useTranscriptContext } from '../context';
@@ -87,13 +88,11 @@ function useWaitsForApproval(cell: Cell): boolean {
 }
 
 // UX wave U1c (Design 3; Interfaces §D): what the rule says of a blocked call's row, read from the store's rows (before
-// any projection, so a fold changes nothing it answers); undefined at once for every other cell
+// any projection, so a fold changes nothing it answers); undefined at once for every other cell. Board ticket 703: read
+// through the one list the card column's blocked calls are read from, so the row and the card never disagree.
 function useBlockedState(storeKey: string, cell: Cell): BlockedState | undefined {
   const blocked = isBlockedCell(cell);
-  return useTranscriptStore((state) => {
-    const entry = blocked ? state.entries[storeKey] : undefined;
-    return entry === undefined ? undefined : blockedStates(entry.rows, hiddenTurnsOf(entry.state)).get(cell.id);
-  });
+  return useTranscriptStore((state) => (blocked ? blockedCallsOf(state.entries[storeKey]).states.get(cell.id) : undefined));
 }
 
 // Board ticket 852: what a standalone call's line shows under it at rest, indented, while the line is closed: an image

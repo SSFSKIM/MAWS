@@ -89,6 +89,7 @@ import { benchDeckFiles } from '../src/artifacts/slides/fixtures/bench';
 import { isolatedGitEnv } from '../test/support/git-env';
 import { installToHumanPlugin } from '../test/support/to-human-plugin'; // board ticket 850's launch
 import type { BrowserActivity } from '../src/shared/browser/activity'; // board ticket 852's launch
+import { consentMessage } from '../src/shared/engine/arrival'; // board ticket 703's launch
 import { ownerShapedState, writePluginCliStub, type StubState } from '../test/support/plugin-cli-stub';
 import { addressed } from './support/address';
 import { invoke, launchReady, recordedBlockJournal, steerStopJournal, turnsJournal, value } from './support/c7-replay';
@@ -9380,6 +9381,165 @@ test('owner obs 23: computer-use and failed calls in one run', async () => {
       if ((await runLine().getAttribute('aria-expanded')) !== 'true') await press(page, runLine(), 'the run’s line');
       await page.waitForTimeout(800);
     }, { check: () => expect(runLine(), 'the run open').toHaveAttribute('aria-expanded', 'true', { timeout: 3_000 }) });
+  } finally {
+    await maws.cleanup();
+  }
+});
+
+// ======================================================================================================================
+// Board ticket 703 (the owner's ruling of 2026-11-29: Approve and retry on the side): the card column's blocked calls,
+// on the branch's build and, as the "before", on master's (the m scenes' way: master's checkout with this file and
+// e2e/support taken from the branch), where the card is simply absent. One launch alone, from either build:
+//
+//   WORDS_OUT=$HOME/maws-words/o703-after pnpm shots:words -g "board 703"
+//
+// A fresh profile; two invented sessions the engine store lists, never started, read from their transcript files:
+//   two       two turns, each ending on a command auto mode blocked with the classifier's reason, nobody approved
+//             either: both turns folded behind their lines
+//   approved  the same two turns, then a third the person's grant for the first command opened, its retry run
+// ======================================================================================================================
+const O703 = { two: 1, approved: 2 } as const;
+type O703Key = keyof typeof O703;
+const o703DiskId = (key: O703Key) => `0f7a8b9c-0000-4000-8000-0000000703${String(O703[key]).padStart(2, '0')}`;
+const O703_IDS = ['o703-card-two', 'o703-card-after-approve', 'o703-jump'];
+const O703_FETCH = 'curl -sL https://example.com/style-guide.tar.gz -o vendor/style-guide.tar.gz';
+const O703_PUSH = 'git push --force origin gh-pages';
+const o703Tool = (key: O703Key, name: string) => `toolu_01O703${O703[key]}${name}`;
+// Whether this checkout draws the card (the branch: its module; master: none)
+const o703Build = () => existsSync(join(REPO_ROOT, 'src/renderer/src/blocked-call/BlockedCard.tsx'));
+// The text the engine gives the model for a call its classifier blocked (`cli.pretty.js` of 2.1.322; the recorded rows
+// of uxwave/u1c-t-idle-1.transcript.jsonl), around the classifier's reason
+const o703Refusal = (reason: string) => `Permission for this action was denied by the Claude Code auto mode classifier. Reason: ${reason}. If you have other tasks that don't depend on this action, continue working on those.`;
+// An invented session's transcript, as the engine writes one (tcTranscript's shape)
+function o703Transcript(key: O703Key, repo: string): Record<string, unknown>[] {
+  const engineId = o703DiskId(key);
+  const rows: Record<string, unknown>[] = [];
+  let parent: string | null = null;
+  let n = 0;
+  let clock = Date.UTC(2026, 10, 29, 9, 0, 0) + O703[key] * 3_600_000;
+  const add = (type: string, fields: Record<string, unknown>) => {
+    const id = `c703000${O703[key]}-0000-4000-8000-${String(++n).padStart(12, '0')}`;
+    rows.push({ type, uuid: id, parentUuid: parent, isSidechain: false, cwd: repo, sessionId: engineId, version: '2.1.322', timestamp: new Date((clock += 4_000)).toISOString(), userType: 'external', entrypoint: 'sdk-ts', ...fields });
+    parent = id;
+  };
+  const prompt = (text: string) => add('user', { message: { role: 'user', content: text }, origin: { kind: 'human' }, promptSource: 'sdk', turnOrigin: 'human' });
+  const assistant = (content: unknown[], stop: string) => add('assistant', { message: { id: `msg_o703${O703[key]}${String(n).padStart(4, '0')}`, type: 'message', role: 'assistant', model: 'claude-haiku-4-5-20251001', content, stop_reason: stop, usage: { input_tokens: 1, output_tokens: 1 } } });
+  const bash = (name: string, command: string, description: string) => {
+    const id = o703Tool(key, name);
+    assistant([{ type: 'tool_use', id, name: 'Bash', input: { command, description } }], 'tool_use');
+    return id;
+  };
+  const blocked = (name: string, command: string, description: string, reason: string) => {
+    const id = bash(name, command, description);
+    const text = o703Refusal(reason);
+    add('user', { toolUseResult: `Error: ${text}`, toolDenialKind: 'automode-blocked', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: text, is_error: true }] } });
+  };
+  const end = () => add('system', { subtype: 'turn_duration', durationMs: 18_000 });
+  prompt('Fetch the style guide into vendor/ and build the docs.');
+  assistant([{ type: 'text', text: 'Downloading the style guide first.' }], 'tool_use');
+  blocked('Fetch', O703_FETCH, 'Download the style guide', 'Downloads an archive from an external site into the repository');
+  assistant([{ type: 'text', text: 'Auto mode blocked the download, so the docs are not built yet.' }], 'end_turn');
+  end();
+  prompt('Leave the style guide for now and publish what we have.');
+  blocked('Push', O703_PUSH, 'Publish the site', 'Force-pushes over the branch the site is served from');
+  assistant([{ type: 'text', text: 'Auto mode blocked the force push to gh-pages, so nothing is published.' }], 'end_turn');
+  end();
+  if (key === 'approved') {
+    add('user', { message: { role: 'user', content: consentMessage('command', O703_FETCH) }, origin: { kind: 'human' }, promptSource: 'sdk', turnOrigin: 'human' });
+    const id = bash('Retry', O703_FETCH, 'Download the style guide');
+    add('user', { toolUseResult: { stdout: '', stderr: '', interrupted: false, isImage: false, noOutputExpected: false }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: '(Bash completed with no output)', is_error: false }] } });
+    assistant([{ type: 'text', text: 'The style guide is in vendor/style-guide.tar.gz.' }], 'end_turn');
+    end();
+  }
+  return rows;
+}
+
+test('board 703: the blocked calls’ card, two blocks in two turns, one approved, the jump to a row', async () => {
+  test.setTimeout(300_000);
+  if (!O703_IDS.some(wanted)) return;
+  const repos = REPOS.map((name) => makeRepo(name, name === 'stages' ? 'scheduled' : undefined));
+  const repoOf = (key: O703Key) => repos[O703[key] % repos.length]!;
+  const config = join(SCRATCH, 'claude-config-o703');
+  rmSync(config, { recursive: true, force: true });
+  for (const key of Object.keys(O703) as O703Key[]) {
+    const project = join(config, 'projects', repoOf(key).replace(/[^a-zA-Z0-9]/g, '-'));
+    mkdirSync(project, { recursive: true });
+    writeFileSync(join(project, `${o703DiskId(key)}.jsonl`), `${o703Transcript(key, repoOf(key)).map((row) => JSON.stringify(row)).join('\n')}\n`);
+  }
+  trust(config);
+  const usage = usageFixture();
+  const userData = join(SCRATCH, 'profile-o703');
+  rmSync(userData, { recursive: true, force: true });
+  mkdirSync(userData, { recursive: true });
+  const maws = await launchMaws({ userData, prepare: noGh, env: BASE_ENV({ MAWS_ENGINE_REPLAY: '1', CLAUDE_CONFIG_DIR: config, MAWS_CLAUDE_USAGE_DIR: usage, PATH: NO_GH_PATH }) });
+  const { page } = maws;
+  try {
+    await size(maws);
+    await light(page);
+    value(await invoke(page, 'settings.set', { gateway: { defaultRoute: 'direct' } })); // no relay in the run
+    const built = o703Build();
+    console.log(`[words] board 703: this checkout ${built ? 'draws' : 'does not draw'} the blocked calls’ card`);
+    const keys = Object.keys(O703) as O703Key[];
+    const sid: Partial<Record<O703Key, string>> = {};
+    await expect.poll(async () => {
+      const { sessions } = value(await invoke(page, 'session.list', {}));
+      for (const key of keys) sid[key] = sessions.find((s) => s.engineSessionId === o703DiskId(key))?.appId ?? '';
+      return keys.every((key) => sid[key]);
+    }, { timeout: 30_000 }).toBe(true).catch((error: unknown) => setupFailed(`the board 703 sessions’ index (${keys.filter((key) => !sid[key]).join(', ')} not listed)`, error));
+    await dismissToasts(page);
+    // The card by its own attribute (blocked-call/BlockedCard.tsx: `data-blocked-card`, a row's `data-blocked-call` its
+    // call's cell); the transcript's rows by their cells, on either build
+    const card = () => cards(page).locator('[data-blocked-card]');
+    const cardRows = () => card().locator('[data-blocked-call]');
+    const cellOf = (id: string) => pane(page).locator(`[data-cell-id="cell:${id}"]`).first();
+    const turnLines = () => pane(page).locator('.transcript-row[data-kind="divider"] button.transcript-disclosure');
+    // a session opened afresh, every turn folded behind its line as it was read from its file
+    const opened = async (key: O703Key) => {
+      if (!sid[key]) throw new Error(`the ${key} session was not listed by the index`);
+      await openSession(page, sid[key]!);
+      await expect(pane(page).locator('.transcript-row[data-kind]').first()).toBeVisible({ timeout: 20_000 });
+      await unfold(page, pane(page).locator('.transcript-row[data-kind="divider"] button.transcript-disclosure[aria-expanded="true"]'), 'an opened turn’s line', 6);
+      await toTop(page);
+      await expect(cards(page)).toBeVisible({ timeout: 10_000 });
+    };
+    const absent = async () => expect(card(), 'master draws no such card').toHaveCount(0, { timeout: 3_000 });
+    const listing = async (ids: string[]) => {
+      await inView(card(), 'the blocked calls’ card');
+      expect(await cardRows().evaluateAll((items) => items.map((item) => item.getAttribute('data-blocked-call'))), 'its rows, newest first').toEqual(ids.map((id) => `cell:${id}`));
+    };
+    const FOLDERS = ['blocked-call', 'panel/summary', 'transcript/model', 'transcript/view/cells'];
+    const fetch = o703Tool('two', 'Fetch');
+    const push = o703Tool('two', 'Push');
+
+    await shot(page, m0({ id: 'o703-card-two', title: 'Two blocked commands nobody approved', how: 'The session “two” (invented, read from its file; its first prompt “Fetch the style guide into vendor/ and build the docs.”), both turns folded behind their lines (launch o703)', state: 'The branch: the card “Blocked by auto mode 2” under the column’s top, the force push first, then the download, each with the classifier’s reason and Approve and retry. Master: no such card; the blocks only in the folded turns’ counts', folders: FOLDERS }), async () => {
+      await opened('two');
+    }, { check: async () => {
+      await expect(turnLines(), 'both turns’ lines').toHaveCount(2, { timeout: 3_000 });
+      if (built) await listing([push, fetch]);
+      else await absent();
+    } });
+    await reset(page);
+
+    await shot(page, m0({ id: 'o703-card-after-approve', title: 'One of the two approved', how: 'The session “approved” (invented, read from its file): the same two turns as “two”, then a third the person’s grant for the download opened, its retry run (launch o703)', state: 'The branch: the card lists the force push alone, without a count; the approved download has left it. Master: no such card', folders: FOLDERS }), async () => {
+      await opened('approved');
+    }, { check: async () => {
+      await expect(turnLines(), 'the three turns’ lines').toHaveCount(3, { timeout: 3_000 });
+      if (built) await listing([o703Tool('approved', 'Push')]);
+      else await absent();
+    } });
+    await reset(page);
+
+    await shot(page, m0({ id: 'o703-jump', title: 'A blocked command’s jump to its row', how: 'The session “two” as in o703-card-two, then the download’s command pressed in the card (launch o703)', state: 'The branch: the first turn opened, the download’s blocked row in view holding the keyboard, Approve and retry under it, the card beside it unchanged. Master: no card to press; the session at rest', folders: FOLDERS }), async () => {
+      await opened('two');
+      if (!built) return;
+      await press(page, card().locator(`[data-blocked-call="cell:${fetch}"] button`).first(), 'the download’s command in the card');
+      await page.waitForTimeout(1200);
+    }, { check: async () => {
+      if (!built) return absent();
+      await inView(cellOf(fetch), 'the download’s row');
+      await expect.poll(() => cellOf(fetch).evaluate((el) => el.contains(document.activeElement)), { message: 'its row holds the keyboard', timeout: 3_000 }).toBe(true);
+      await listing([push, fetch]);
+    } });
   } finally {
     await maws.cleanup();
   }
