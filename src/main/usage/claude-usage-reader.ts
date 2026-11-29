@@ -68,7 +68,7 @@ export class ClaudeUsageReader {
   private watchers: FSWatcher[] = [];
   private debounce: ReturnType<typeof setTimeout> | null = null;
   private floor: ReturnType<typeof setInterval> | null = null;
-  private statTick: ReturnType<typeof setInterval> | null = null;
+  private statTick: ReturnType<typeof setInterval> | null = null; // null: not started, or stopped
   private stamped: string | null = null; // the files as the last read stat'ed them before reading (stampOf)
   private readonly log: (message: string) => void;
   private readonly now: () => number;
@@ -166,7 +166,7 @@ export class ClaudeUsageReader {
   private async statFiles(): Promise<void> {
     if (this.reading !== null || this.stamped === null) return;
     const stamp = await this.stampOf();
-    if (this.reading === null && stamp !== this.stamped) await this.refresh();
+    if (this.statTick !== null && this.reading === null && stamp !== this.stamped) await this.refresh(); // a stop meanwhile reads nothing
   }
 
   // The files a read reads, each as its name, inode, size, mtime and ctime: a write in place (ctime too, which no writer

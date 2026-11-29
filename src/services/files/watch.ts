@@ -7,8 +7,9 @@
 // session told once with `invalidated`, so it re-lists and re-watches through the boundary.
 // The watch is the fast path; under it every watched directory is listed every LIST_MS, each entry lstat'ed, and an
 // entry added, removed or changed since the batches last saw it goes into a batch as its event would have: an event
-// FSEvents delayed or dropped (an overloaded fseventsd loses some outright) costs one period. A directory that can no
-// longer be listed goes in as an event naming nothing, whose batch's confirmation invalidates it when it is gone.
+// FSEvents delayed or dropped (an overloaded fseventsd loses some outright) costs one period. A listing counts only when
+// `stat(real)` names the recorded identity both before and after its readdir; otherwise the watch is invalidated, as a
+// batch's confirmation would. A directory that can no longer be listed, or can again, goes in as an event naming nothing.
 import fs, { type FSWatcher } from 'node:fs';
 import { basename, join, sep } from 'node:path';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -42,6 +43,7 @@ const MAX_WAIT_MS = 1000;
 // The listing's period: a readdir and an lstat per entry of each directory some window holds (a tree's expanded folders
 // and an open file's), and nothing while none is held.
 export const LIST_MS = 2000;
+const LIST_CONCURRENCY = 64; // the lstats a listing has out at once (the explicit listing's own bound); directories go one at a time
 // A name whose birth time is this recent is reported `created`: long enough that one the listing finds a period late,
 // its batch gathered, still is.
 const CREATED_WITHIN_MS = LIST_MS + MAX_WAIT_MS;
@@ -55,13 +57,16 @@ interface Entry {
   timer: NodeJS.Timeout | null;
   windowStart: number | null;
   closed: boolean;
-  listed: Map<string, string> | null; // each entry's stamp (stampOf) as a batch or the listing last saw it; null: unlistable
+  listed: Map<string, string> | null; // each entry's stamp (stampOf) as a batch or the listing last saw it; null: none yet
+  unlistable: boolean; // the last listing failed
   relisting: Set<string> | null; // while a listing runs, the names a batch classified meanwhile, whose stamps are newer
+  baseline: Promise<void>; // the first listing, from adoption
 }
 
 // A watcher installed but not yet adopted: the service confirms the directory, then adopts it or closes it.
 export interface Installation {
   adopt(holder: Holder): boolean; // false when the watch failed a confirmation before it was adopted
+  listed(): Promise<void>; // the listing's baseline taken, once adopted: a write after it is one the listing can see
   close(): void;
 }
 
@@ -70,6 +75,7 @@ const holderKey = ({ owner, appSessionId, path }: Holder) => `${owner}\u0000${ap
 export class WatchTable {
   private readonly entries = new Map<string, Entry>();
   private lister: NodeJS.Timeout | null = null; // while some entry is held
+  private listing = false; // a period's listings under way
   private readonly debounceMs: number;
   private readonly maxWaitMs: number;
   private readonly createdWithinMs: number;
@@ -99,7 +105,7 @@ export class WatchTable {
   // Installs a watcher on `real`, recording the identity the caller's descriptor confirmed. Events that arrive before
   // adoption are batched like any other; a batch with no holder forwards nothing.
   install(real: string, identity: Identity): Installation {
-    const entry: Entry = { real, identity, watcher: undefined as unknown as FSWatcher, holders: new Map(), pending: new Set(), timer: null, windowStart: null, closed: false, listed: null, relisting: null };
+    const entry: Entry = { real, identity, watcher: undefined as unknown as FSWatcher, holders: new Map(), pending: new Set(), timer: null, windowStart: null, closed: false, listed: null, unlistable: false, relisting: null, baseline: Promise.resolve() };
     entry.watcher = fs.watch(real, { persistent: false }, (_event, filename) => this.onEvent(entry, filename));
     entry.watcher.on('error', () => this.invalidate(entry)); // the directory went away under the watcher, or its stream failed
     return {
@@ -107,15 +113,14 @@ export class WatchTable {
         if (entry.closed) return false; // a batch confirmation or a watcher error invalidated it while the caller confirmed
         this.entries.set(real, entry);
         this.hold(entry, holder);
-        void this.relist(entry); // the baseline
+        entry.baseline = this.relist(entry);
         if (this.lister === null) {
-          this.lister = setInterval(() => {
-            for (const held of this.entries.values()) void this.relist(held);
-          }, LIST_MS);
+          this.lister = setInterval(() => void this.relistAll(), LIST_MS);
           this.lister.unref();
         }
         return true;
       },
+      listed: () => entry.baseline,
       close: () => this.close(entry),
     };
   }
@@ -171,23 +176,40 @@ export class WatchTable {
     entry.timer = setTimeout(() => void this.fire(entry), wait);
   }
 
-  // One LIST_MS period of one directory (one at a time): each entry whose stamp differs from what the batches and the
-  // last listing saw goes into a batch. A name a batch classified while the listing ran keeps the batch's stamp. The
-  // first listing, or the first once the directory is listable again, is the baseline and names nothing.
+  // One LIST_MS period: the held directories listed one after another.
+  private async relistAll(): Promise<void> {
+    if (this.listing) return;
+    this.listing = true;
+    try {
+      for (const entry of [...this.entries.values()]) await this.relist(entry);
+    } finally {
+      this.listing = false;
+    }
+  }
+
+  // One directory's listing (one at a time): each entry whose stamp differs from what the batches and the last listing
+  // saw goes into a batch. A name a batch classified while the listing ran keeps the batch's stamp. The first listing is
+  // the baseline and names nothing; one that fails, or succeeds after one failed, is an event naming nothing.
   private async relist(entry: Entry): Promise<void> {
     if (entry.relisting !== null || entry.closed) return;
     const touched = (entry.relisting = new Set());
     try {
-      const listed = await listingOf(entry.real);
+      const listed = await listingOf(entry.real, entry.identity);
       if (entry.closed) return;
+      if (listed === 'moved') return this.invalidate(entry);
       const before = entry.listed;
+      const recovered = entry.unlistable;
+      entry.unlistable = listed === null;
       if (listed === null) {
         entry.listed = null;
-        if (before !== null) this.onEvent(entry, null);
+        if (!recovered && before !== null) this.onEvent(entry, null);
         return;
       }
       entry.listed = listed;
-      if (before === null) return;
+      if (before === null) {
+        if (recovered) this.onEvent(entry, null);
+        return;
+      }
       for (const name of touched) {
         const kept = before.get(name);
         if (kept === undefined) listed.delete(name);
@@ -267,16 +289,25 @@ function stampOf(stat: fs.Stats): string {
 }
 
 // A directory's entries by name, each stamped (one unlinked since the readdir is left out); null when it cannot be
-// listed.
-async function listingOf(real: string): Promise<Map<string, string> | null> {
+// listed; `moved` when `real` names another object than `identity` before or after the readdir, so the names are not
+// the watched directory's.
+async function listingOf(real: string, identity: Identity): Promise<Map<string, string> | null | 'moved'> {
+  const named = () => fs.promises.stat(real, { bigint: true }).then((stat) => sameIdentity(stat, identity), () => null);
   let names: string[];
   try {
+    if ((await named()) !== true) return 'moved';
     names = await fs.promises.readdir(real);
+    if ((await named()) !== true) return 'moved';
   } catch {
     return null;
   }
-  const stamps = await Promise.all(names.map((name) => fs.promises.lstat(join(real, name)).then(stampOf, () => null)));
-  return new Map(names.flatMap((name, i) => (stamps[i] === null ? [] : [[name, stamps[i]] as [string, string]])));
+  const listed = new Map<string, string>();
+  for (let at = 0; at < names.length; at += LIST_CONCURRENCY) {
+    const slice = names.slice(at, at + LIST_CONCURRENCY);
+    const stamps = await Promise.all(slice.map((name) => fs.promises.lstat(join(real, name)).then(stampOf, () => null)));
+    slice.forEach((name, i) => stamps[i] !== null && listed.set(name, stamps[i]));
+  }
+  return listed;
 }
 
 // Events go once per holder session, however many windows or paths hold the watch for it.

@@ -123,6 +123,7 @@ interface FollowEntry {
   sessionId: SessionId;
   agentId: AgentId | null;
   location: { path: string | null }; // where the transcript is, as last seen; null until the service has seen it
+  polled: string | null; // the path the follow stat looks at: the location, or the last one it had (a file gone may return)
   workflows: Map<string, string>; // per run: the progress key last delivered (session follows)
   workflowIds: Map<string, number>; // deliveries per workflow.progress id in this follow, for the occurrence suffix
   workflowWork: Promise<unknown>; // workflow deliveries run one at a time, in change order
@@ -762,7 +763,7 @@ export class FsService {
       isOwnRecord: (record) => this.holders.ownsTranscriptRecord(sessionId, record),
       emit: this.send,
     });
-    return { follow, sessionId, agentId: agent?.agentId ?? null, location, workflows: new Map(), workflowIds: new Map(), workflowWork: Promise.resolve(), usedAt: Date.now(), holds: new Map() };
+    return { follow, sessionId, agentId: agent?.agentId ?? null, location, polled: path, workflows: new Map(), workflowIds: new Map(), workflowWork: Promise.resolve(), usedAt: Date.now(), holds: new Map() };
   }
 
   // The session's agents from a walk that begins after this call (one asked for and not yet begun is shared).
@@ -922,7 +923,7 @@ export class FsService {
   // One FOLLOW_STAT_MS period: every file a follow reads is stat'ed, and one whose stamp differs from the last look, or
   // that is looked at for the first time (a write between the follow's first read and now), is handled as the
   // watcher's event for it: a session's transcript re-summarised and its follows poked, an agent's read into the
-  // listing and its follow poked. The stamp is taken before that handling reads, so a write made during it differs at
+  // listing and its follow poked. A follow whose file went keeps its last path looked at, so its return is seen too. The stamp is taken before that handling reads, so a write made during it differs at
   // the next tick. A file being written whose events do arrive is handled once more per period: a re-summary (its head
   // and tail) and a poke that finds nothing new to read.
   private async statFollows(): Promise<void> {
@@ -936,7 +937,10 @@ export class FsService {
     this.followStatting = true;
     try {
       const paths = new Set<string>();
-      for (const entry of this.follows.values()) if (entry.location.path !== null) paths.add(entry.location.path);
+      for (const entry of this.follows.values()) {
+        entry.polled = entry.location.path ?? entry.polled;
+        if (entry.polled !== null) paths.add(entry.polled);
+      }
       for (const path of this.statted.keys()) if (!paths.has(path)) this.statted.delete(path);
       await Promise.all(
         [...paths].map(async (path) => {

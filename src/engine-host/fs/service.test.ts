@@ -695,6 +695,17 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
       await expect.poll(() => said(null), { timeout: 1_000, interval: 10 }).toContain('rewritten');
     });
 
+    it('a session\'s transcript that goes and comes back under its name is read again within the period', async () => {
+      const path = await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'first')]);
+      const fs = await deafService();
+      await fs.eventsSnapshot(A1, null);
+      await settled();
+      await rm(path);
+      await new Promise((resolve) => setTimeout(resolve, 500)); // several periods: its going is noticed, and acted on
+      await writeFile(path, `${[user('u1', null, '/work/a', 'first'), user('u2', 'u1', '/work/a', 'back')].join('\n')}\n`);
+      await expect.poll(() => said(null), { timeout: 1_000, interval: 10 }).toContain('back');
+    });
+
     it('an agent\'s transcript, appended to, is read within the period', async () => {
       await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'first')]);
       const child = (uuid: string, parentUuid: string | null, content: string) =>

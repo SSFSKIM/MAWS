@@ -1072,6 +1072,7 @@ export function createFilesService({ records, hooks, emit = () => {}, port, env 
       }
       if (raced) watches.invalidateReal(real);
       if (!installation.adopt(holder)) throw new Refusal();
+      await installation.listed(); // #891: what the caller reads next is after the listing's baseline
     } finally {
       await handle.close();
     }

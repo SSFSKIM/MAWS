@@ -243,4 +243,14 @@ describe('files watch', { timeout: 20_000 }, () => {
     await vi.waitFor(() => expect(emitted).toContainEqual({ appSessionId: A, path: dir, kind: 'invalidated' }), { timeout: 6000 });
     expect(files.watching()).toEqual([]);
   });
+
+  it('with every event lost, invalidates a directory replaced by another that lists the same, by its identity', async () => {
+    vi.spyOn(fs, 'watch').mockImplementation((() => Object.assign(new EventEmitter(), { close: () => {} })) as unknown as typeof fs.watch);
+    const empty = join(root, 'empty');
+    mkdirSync(empty);
+    await files.watch(A, empty, 'p1');
+    renameSync(empty, join(root, 'gone'));
+    mkdirSync(empty); // empty too: only its identity tells it apart
+    await vi.waitFor(() => expect(emitted).toEqual([{ appSessionId: A, path: empty, kind: 'invalidated' }]), { timeout: 6000 });
+  });
 });
