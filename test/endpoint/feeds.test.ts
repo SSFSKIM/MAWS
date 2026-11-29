@@ -1197,7 +1197,8 @@ describe('the attention feed’s sheet items over a sealed channel (the question
     const c = await openRemote(m.f, m.c2, org.C, { capabilities: SHEET });
     await feed(b, 'att', null, 'attention');
     await feed(c, 'att', null, 'attention');
-    expect((await snapshot(b, 'att')).body).toEqual({ items: [sheetAtt('app-t', TERMINAL), sheetAtt('app-r', RUN)], silent: [`sheet:${RUN}:q1`] });
+    // the sessions in the order of their ids (the branch review: never the order the machine first heard of them)
+    expect((await snapshot(b, 'att')).body).toEqual({ items: [sheetAtt('app-r', RUN), sheetAtt('app-t', TERMINAL)], silent: [`sheet:${RUN}:q1`] });
     expect((await snapshot(c, 'att')).body).toEqual({ items: [], silent: [] });
     m.attention('app-t', [sheetAtt('app-t', TERMINAL), sheetAtt('app-t', TERMINAL, 'q2'), att('app-t', 'perm')], [`sheet:${TERMINAL}:q2`]);
     await until(() => evs(b, 'att').length === 1, 'the terminal session’s change');
@@ -1217,8 +1218,10 @@ describe('the attention feed’s sheet items over a sealed channel (the question
     m.items.set('app-1', [att('app-1', 'r1')]);
     const b = await openRemote(m.f, org.b1, org.B);
     const opened = await attentionFeed(b, 'att');
-    // what master sends this device in a scene where nothing rebinds: the array, then `{appSessionId, items}`
-    expect(opened.snap).toEqual([sheetAtt('app-r', RUN), att('app-1', 'r1')]);
+    // what master sends this device in a scene where nothing rebinds: the array, then `{appSessionId, items}`, but for
+    // the snapshot's sessions, in the order of their ids (the branch review: master's is the order the machine first
+    // heard of each, which an item the device cannot view can set)
+    expect(opened.snap).toEqual([att('app-1', 'r1'), sheetAtt('app-r', RUN)]);
     m.attention('app-r', [sheetAtt('app-r', RUN), sheetAtt('app-r', RUN, 'q2')], [`sheet:${RUN}:q2`]);
     m.attention('app-t', [sheetAtt('app-t', TERMINAL), sheetAtt('app-t', TERMINAL, 'q2')]);
     m.attention('app-1', [att('app-1', 'r1'), att('app-1', 'r2')]);
@@ -1276,6 +1279,25 @@ describe('attention.list’s sheet items (the question sheet’s C6.1)', () => {
     release();
     expect(await answer).toMatchObject({ ok: true, output: [] });
   });
+  it('answers its sessions in the order of their ids, alike whether an item the caller cannot view made one known to the machine first (N23)', async () => {
+    const answers: unknown[] = [];
+    for (const hidden of [true, false]) {
+      const m = await sheetMachine();
+      m.run(MOVED, 'app-p', 'view');
+      m.run('5eed0000-0000-4000-8000-0000000000b3', 'app-q', 'view'); // a second MAWS-run session B views
+      m.run(RUN, 'app-r', null); // one B does not view, whose sheet item app-q's list carries
+      // the machine lists its sessions in the order it first heard of each: with the hidden item, app-q first
+      if (hidden) m.items.set('app-q', [sheetAtt('app-q', RUN)]);
+      m.items.set('app-p', [att('app-p', 'perm')]);
+      m.items.set('app-q', hidden ? [att('app-q', 'perm'), sheetAtt('app-q', RUN)] : [att('app-q', 'perm')]);
+      const b = await openRemote(m.f, org.b1, org.B, { capabilities: SHEET });
+      const { ok, output } = (await call(b, 'attention.list', null)) as { ok?: unknown; output?: unknown };
+      answers.push({ ok, output });
+    }
+    expect(answers[1]).toEqual({ ok: true, output: [att('app-p', 'perm'), att('app-q', 'perm')] });
+    expect(answers[0]).toEqual(answers[1]);
+  });
+
   it('reads no placement for an app session that lists only sheet items, so a read of it that would fail fails nothing, alike with a sheet the caller cannot view and without (N23)', async () => {
     const answers: unknown[] = [];
     for (const withSheet of [true, false]) {

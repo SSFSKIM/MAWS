@@ -32,7 +32,6 @@
 // The reply is a publication of the sheet: once authorized, the standing check is prepared and the reply made in the step
 // it is sent, its state and outcome only while the asker views the session then, else `refused {reason: 'grade'}`.
 import { OP_HORIZON_S, type DeviceClass, type QueriedMessage, type QueryMessage } from 'org-protocol';
-import type { ClientRef } from '@shared/ipc/client';
 import { ARTIFACT_TARGET, closedLedgerOf, outcomeOf, SHEET_TARGET } from './actions';
 import type { ArtifactTarget, AuthorizeRequest, Decision, QueryBinding, Who } from './authorize';
 import { writeOutcome } from './bytes';
@@ -74,7 +73,7 @@ export type QueriesContext = {
  * An executor's answer, as read here: its state, the op's outcome, and the binding it stored (absent: none). `sheet`: the
  * engine session a sheet act's stored target names.
  */
-type Answer = { state: string; outcome?: unknown; binding: { member: string; target: SessionTarget | null; launchedBy?: Spawner; artifact?: ArtifactTarget; sheet?: string; name: string } | null | 'unplaceable' };
+type Answer = { state: string; outcome?: unknown; binding: { member: string; target: SessionTarget | null; launchedBy?: Spawner; artifact?: ArtifactTarget; sheet?: string; name: string } | null | 'unplaceable' | 'class' };
 /** A reply, or (a sheet act's) the step that makes it as it is sent, which may hand back a later step. */
 type Reply = QueriedMessage | (() => QueriedMessage | Promise<Reply>);
 
@@ -114,14 +113,15 @@ export class Queries {
     // host's, `pty.opQuery`) since 1.3, behind `rl2.executor.pty-host`
     const { executor } = m;
     const answer =
-      executor === 'engine-host' ? await this.#ledger('engine-host', 'host.opQuery', opId, opCreated, channel.client)
-      : executor === 'machine' ? await this.#ledger('machine', 'machine.opQuery', opId, opCreated, channel.client)
-      : executor === 'pty-host' ? await this.#ledger('pty-host', 'pty.opQuery', opId, opCreated, channel.client)
+      executor === 'engine-host' ? await this.#ledger('engine-host', 'host.opQuery', opId, opCreated, who)
+      : executor === 'machine' ? await this.#ledger('machine', 'machine.opQuery', opId, opCreated, who)
+      : executor === 'pty-host' ? await this.#ledger('pty-host', 'pty.opQuery', opId, opCreated, who)
       : executor === 'endpoint' ? this.#own(opId, opCreated)
       : await this.#sminos(opId, opCreated, who.clientClass);
     if (SILENT.has(answer.state)) return queried({ state: answer.state as QueriedMessage['state'] });
     if (!REVEALING.has(answer.state)) return queried({ state: 'unavailable' });
     if (answer.binding === 'unplaceable') return queried({ state: 'unavailable' });
+    if (answer.binding === 'class') return queried({ state: 'refused', reason: 'class' });
     if (answer.binding === null) return queried({ state: 'refused', reason: 'grade' });
     const { member, target, launchedBy, artifact } = answer.binding;
     // P5 O12 M11: the placement's spawner; P5 O7 M5a: the artifact, placed by authorization
@@ -190,8 +190,8 @@ export class Queries {
    * The engine host's ledger (lane B), the services' (`machine.opQuery`, P5 O3-D M4) or the pty host's (`pty.opQuery`, P5
    * O7 M3), looked up and tombstoned in one turn. Its target is an appSessionId, or none (the machine; always a pty op's).
    */
-  async #ledger(owner: 'engine-host' | 'machine' | 'pty-host', name: 'host.opQuery' | 'machine.opQuery' | 'pty.opQuery', opId: string, opCreated: string, client: ClientRef | undefined): Promise<Answer> {
-    const dispatch = dispatchAs(this.ctx.dispatch, client);
+  async #ledger(owner: 'engine-host' | 'machine' | 'pty-host', name: 'host.opQuery' | 'machine.opQuery' | 'pty.opQuery', opId: string, opCreated: string, asker: Who): Promise<Answer> {
+    const dispatch = dispatchAs(this.ctx.dispatch, asker.client);
     const response = await dispatch(owner, name, { opId, opCreated, tombstoneIfAbsent: true });
     if (response.ok && owner === 'engine-host') this.ctx.engineHostLedger?.(closedLedgerOf(response.value));
     if (!response.ok || !isObject(response.value) || !isText(response.value.state)) return { state: 'unavailable', binding: null };
@@ -204,8 +204,12 @@ export class Queries {
     let launchedBy: Spawner | undefined; // P5 O12 M11
     const done = value.state === 'done' ? { outcome: outcomeOf(value.outcome) } : {};
     // The question sheet's C6.1: a sheet act's target, placed again by the sheet's resolver (an id no record names now
-    // places nowhere: no binding).
+    // places nowhere: no binding). Who may hear of it at all is judged first, from what the ledger stored and the asker's
+    // own class, as authorization's `#query` would judge it: another member's op is `grade` and a web-cards asker's
+    // `class` whatever the session's binding now is, so neither answer, nor its time, depends on the index.
     if (owner === 'machine' && isText(value.target) && value.target.startsWith(SHEET_TARGET)) {
+      if (value.member !== asker.member) return { state: value.state as string, binding: null };
+      if (asker.clientClass === 'web-cards') return { state: value.state as string, binding: 'class' };
       const sheet = value.target.slice(SHEET_TARGET.length);
       const records = this.ctx.records;
       if (records === undefined) return { state: value.state as string, binding: 'unplaceable' };

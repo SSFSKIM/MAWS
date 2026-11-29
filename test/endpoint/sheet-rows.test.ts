@@ -611,3 +611,96 @@ describe('the view (A10, A12, N23)', () => {
     }
   });
 });
+
+describe('what a caller below the floor can tell, at each hand-over (the branch review)', () => {
+  it('refuses the phone’s query of its member’s sheet put `class` whatever the session’s binding is now, asking the index nothing for it (§P5)', async () => {
+    const w = await sheetWorld();
+    const { B, b1, bw } = w.org;
+    const S = session(0x601);
+    seed(w, S);
+    w.index.bind(S, 'app-601');
+    w.records.set({ lane: 'B', session: S, owners: [B] });
+    const [mac, phone] = [await w.open(b1, B), await w.open(bw, B)];
+    const put = await mac.put(S, [answer('desk-00000080')]);
+    expect(put.outcome).toMatchObject({ state: 'done' });
+    const moves: Array<[string, () => void]> = [
+      ['bound', () => {}],
+      ['the index unable to answer', () => void (w.index.ready = false)],
+      ['bound to nothing', () => ((w.index.ready = true), void w.index.rows.delete(S))],
+    ];
+    for (const [what, move] of moves) {
+      move();
+      const from = w.asked.length;
+      expect(await phone.query(put.action), what).toEqual({ state: 'refused', reason: 'class' });
+      expect(w.asked.slice(from), what).toEqual(['machine machine.opQuery']);
+    }
+    expect(await mac.query(put.action)).toEqual({ state: 'refused', reason: 'grade' }); // the Mac's: no record names it now
+  });
+
+  it('refuses a put past the floor (`read-only`) as `grade` once the binding its decision read moved, its shares unchanged, as for no binding', async () => {
+    const w = await sheetWorld();
+    const { C, c1 } = w.org;
+    const [SP, NONE] = [session(0x602), session(0x6fe)];
+    seed(w, SP);
+    w.index.bind(SP, 'app-spawned', C);
+    expect((await w.endpoint.cli('policy', ['--read-only', 'on'])).code).toBe(0);
+    const c = await w.open(c1, C);
+    expect((await c.put(SP, [answer('desk-00000081')])).ack).toEqual({ state: 'refused', reason: 'read-only' });
+    expect((await c.put(NONE, [answer('desk-00000082')])).ack).toEqual({ state: 'refused', reason: 'grade' });
+    // the decision's `sheet.session` answered the binding; the app session rebinds before the refusal is sent
+    const decision = w.hold('sheet.session');
+    const moved = c.act(c.putAction(SP, [answer('desk-00000083')]));
+    await decision.reached;
+    w.index.rows.delete(SP);
+    decision.release();
+    expect((await moved).ack).toEqual({ state: 'refused', reason: 'grade' });
+    expect(w.asked).not.toContain('machine machine.op');
+  });
+
+  it('starts no read of a record for a caller below `view` by the time the read would go (the binding moved while the call was decided)', async () => {
+    const w = await sheetWorld();
+    const { C, c1 } = w.org;
+    const SP = session(0x603);
+    seed(w, SP, 'references');
+    const c = await w.open(c1, C);
+    const reads: Array<[string, () => Promise<unknown>]> = [
+      ['sheet.view', () => c.view(SP)],
+      ['sheet.lookup', () => c.lookup(SP, ['desk-00000086'], ['q1'])],
+      ['sheet.body', () => c.body(SP, { ref: README })],
+    ];
+    for (const [name, read] of reads) {
+      w.index.bind(SP, 'app-spawned', C);
+      const decision = w.hold('sheet.session');
+      const from = w.asked.length;
+      const asked = read();
+      await decision.reached;
+      w.index.rows.delete(SP);
+      decision.release();
+      expect(await asked, name).toEqual({ ok: false, code: 'grade' });
+      expect(w.asked.slice(from), name).not.toContain(`machine ${name}`);
+    }
+  });
+
+  it('holds a put whose dispatch rejected after the door ran to its completion’s check: the outcome unknown, and for the grade to a sender who lost `view`', async () => {
+    const w = await sheetWorld();
+    const { A, B, b1 } = w.org;
+    const S = session(0x604);
+    seed(w, S);
+    w.records.set({ lane: 'A', session: S, owners: [A], shares: [{ member: B, grade: 'converse' }] });
+    const b = await w.open(b1, B);
+    // a sender who still views the session is told the machine never answered
+    w.rejects.add('machine.op');
+    expect((await b.put(S, [answer('desk-00000084')])).outcome).toEqual({ state: 'unknown', reason: 'internal' });
+    // one who lost `view` while the door ran is told nothing of why
+    const held = w.hold('machine.op');
+    w.rejects.add('machine.op');
+    const { ack, done } = await b.act(b.putAction(S, [answer('desk-00000085')]));
+    expect(ack).toEqual({ state: 'accepted' });
+    await held.reached;
+    w.records.set({ lane: 'A', session: S, owners: [A], access: 'private' });
+    held.release();
+    expect(await done).toEqual({ state: 'unknown', reason: 'grade' });
+    await sleep(200);
+    expect(w.inbox(S).map((line) => line.key)).toEqual(['desk-00000084', 'desk-00000085']);
+  });
+});

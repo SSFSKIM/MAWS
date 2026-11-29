@@ -45,8 +45,8 @@ function spineOf(table: Map<string, SheetIndexed>, state: { ready: boolean; aske
   };
 }
 
-/** A real authorizer over a head in which A owns the machine and B and C are members. */
-async function authorizer(records: ReturnType<typeof recordsOf>, dispatch: AuthorizeContext['dispatch']): Promise<{ authorizer: Authorizer; setHead(head: OrgState): void; next(): Promise<OrgState> }> {
+/** A real authorizer over a head in which A owns the machine and B and C are members; `seen` counts reads of its certificates. */
+async function authorizer(records: ReturnType<typeof recordsOf>, dispatch: AuthorizeContext['dispatch'], seen?: { certificates: number }): Promise<{ authorizer: Authorizer; setHead(head: OrgState): void; next(): Promise<OrgState> }> {
   const ref = 'R'.repeat(22);
   const key = await generateSigningKey();
   const s1 = await genesis(ORG, A, a1, await generateSigningKey());
@@ -59,7 +59,14 @@ async function authorizer(records: ReturnType<typeof recordsOf>, dispatch: Autho
   let head = s2.state;
   const ctx: AuthorizeContext = {
     ref: () => ref,
-    org: () => ({ head, certificates: NO_CERTIFICATES, tooOld: false }),
+    org: () => ({
+      head,
+      get certificates() {
+        if (seen !== undefined) seen.certificates += 1;
+        return NO_CERTIFICATES;
+      },
+      tooOld: false,
+    }),
     rights: async (member) => (member === A ? ['spawn', 'shell', 'machine-admin'] : []),
     policy: () => ({ read_only: false, ceiling: 'settings' }),
     settingsMode: () => 'default',
@@ -168,6 +175,19 @@ describe('the `sheet` rule at a decision', () => {
     expect(await decide(C, 'sheet.view', session(0x205))).toMatchObject({ ok: true, target: { lane: 'B', session: session(0x205), appSessionId: 'app-spawned' } });
     expect(await decide(A, 'sheet.view', session(0x205))).toEqual({ ok: false, reason: 'grade' });
     expect(await decide(A, 'sheet.view', session(0x2fe))).toEqual({ ok: false, reason: 'grade' });
+  });
+
+  it('reads the floor’s inputs (the machine’s owners) for an id it places nowhere as for a private one, so a caller below the floor cannot time the two apart (N23)', async () => {
+    const PRIVATE = session(0x206);
+    const seen = { certificates: 0 };
+    const { authorizer: auth } = await authorizer(recordsOf([{ lane: 'A', session: PRIVATE, owners: [A], access: 'private' }]), spineOf(new Map(), { ready: true, asked: [] }), seen);
+    const reads: number[] = [];
+    for (const id of [PRIVATE, session(0x2fd)]) {
+      const before = seen.certificates;
+      expect(await auth.authorize({ kind: 'call', name: 'sheet.view', input: { session: id } }, { member: C, device: 'd1', clientClass: 'native-mac' }, Date.now()), id).toEqual({ ok: false, reason: 'grade' });
+      reads.push(seen.certificates - before);
+    }
+    expect(reads[1]).toBe(reads[0]);
   });
 });
 

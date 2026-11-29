@@ -510,3 +510,76 @@ describe('the sheet feed’s numbering and its retry (the question sheet’s C6.
     expect(s.ended()).toEqual([]);
   });
 });
+
+describe('what another sheet’s announcement can move (the question sheet’s C6.1, the branch review)', () => {
+  it('keeps a feed that holds a sheet as it was, the bindings unreadable, whether or not a sheet the member cannot view is announced; a change of access still ends it (N23)', async () => {
+    const seen: unknown[][] = [];
+    for (const announced of [true, false]) {
+      const s = scene();
+      s.run(S1);
+      s.run(S2, ['m-2']); // another member's private sheet
+      s.machine.set(S1, summary(S1));
+      s.machine.set(S2, summary(S2));
+      s.state.views.add(`B:${S1}`);
+      s.open();
+      await settle();
+      expect(s.snaps()).toEqual([{ sessions: [summary(S1)] }]);
+      s.state.ready = false; // the bindings cannot be read; the device holds S1, which nothing changes
+      if (announced) s.announce(S2, summary(S2, { open: 2 }));
+      await wait(60); // past the backoff's retries
+      seen.push(s.of().map((m) => ({ ...m, ...(m.t === 'subbed' || m.t === 'snap' ? { epoch: 'e' } : {}) })));
+      expect(s.ended(), String(announced)).toEqual([]);
+      // a change of access is no sheet's: it works out every session, and the one the device holds cannot be judged
+      s.feeds.accessChanged();
+      await settle();
+      expect(s.ended(), String(announced)).toEqual([{ t: 'ended', sub: 'sheet', reason: 'unavailable' }]);
+    }
+    expect(seen[0]).toEqual(seen[1]);
+  });
+
+  it('replaces a change still waiting for credit with the latest summary, under its `seq`: one, then two, then three tells three once (§P6)', async () => {
+    const s = scene();
+    s.run(S1);
+    s.machine.set(S1, summary(S1));
+    s.state.views.add(`B:${S1}`);
+    s.open(1); // the snapshot spends the credit
+    await settle();
+    s.announce(S1, summary(S1, { open: 2 }));
+    await settle();
+    s.announce(S1, summary(S1, { open: 3 }));
+    await settle();
+    s.credit(1 << 20);
+    await settle();
+    expect(s.bodies()).toEqual([{ session: S1, summary: summary(S1, { open: 3 }) }]);
+    expect(s.seqs()).toEqual([1]);
+    // and the next one is numbered after it
+    s.announce(S1, summary(S1, { open: 4 }));
+    await settle();
+    expect(s.seqs()).toEqual([1, 2]);
+  });
+
+  it('tells sessions out of credit in the order of their ids, whatever order the machine first heard of them in (N23)', async () => {
+    const orders: unknown[][] = [];
+    for (const hiddenFirst of [true, false]) {
+      const s = scene();
+      for (const session of [S1, S2, S3]) s.run(session);
+      // S3's record existed, another member's, before it was shared: the machine heard of it first
+      if (hiddenFirst) s.machine.set(S3, summary(S3));
+      s.machine.set(S1, summary(S1));
+      s.state.views = new Set([`B:${S1}`]);
+      s.open(1);
+      await settle();
+      s.announce(S1, summary(S1, { open: 2 })); // waiting for credit
+      await settle();
+      s.announce(S2, summary(S2));
+      s.announce(S3, summary(S3, { open: 2 }));
+      s.state.views = new Set([`B:${S1}`, `B:${S2}`, `B:${S3}`]);
+      s.feeds.accessChanged();
+      s.credit(1 << 20);
+      await settle();
+      orders.push(s.bodies().map((body) => (body as { session: string }).session));
+    }
+    expect(orders[1]).toEqual([S1, S2, S3]);
+    expect(orders[0]).toEqual(orders[1]);
+  });
+});

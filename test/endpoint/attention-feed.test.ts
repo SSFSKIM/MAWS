@@ -799,3 +799,61 @@ describe('the attention feed’s sheet items below the floor and on the backoff 
     expect(s.ended()).toEqual([]);
   });
 });
+
+describe('what an attention device sees depends on nothing it cannot view (the question sheet’s C6.1, the branch review)', () => {
+  const [P, Q, X] = ['5eed0000-0000-4000-8000-0000000000a1', '5eed0000-0000-4000-8000-0000000000a2', '5eed0000-0000-4000-8000-0000000000a3'];
+
+  it('keeps a feed that holds a sheet item as it was, the bindings unreadable, whether or not a session it cannot view changes; a change of access still ends it (N23)', async () => {
+    const seen: unknown[][] = [];
+    for (const changed of [true, false]) {
+      const s = sheetScene({ listed: true });
+      s.terminal(TERMINAL, 'app-t');
+      s.state.views.add(`A:${TERMINAL}`);
+      s.machine.set('app-t', [sheetItem('app-t', TERMINAL)]);
+      s.run(RUN, 'app-h');
+      s.machine.set('app-h', [sheetItem('app-h', RUN)]); // a MAWS-run session the member does not view
+      s.open();
+      await settle();
+      expect(s.delivered()).toEqual([`sheet:${TERMINAL}:q1`]);
+      s.state.ready = false; // the bindings cannot be read; the device holds app-t's item, which nothing changes
+      if (changed) s.change('app-h', [sheetItem('app-h', RUN), sheetItem('app-h', RUN, 'q2')]);
+      await new Promise((resolve) => setTimeout(resolve, 60)); // past the backoff's retries
+      seen.push(s.seen());
+      expect(s.ended(), String(changed)).toEqual([]);
+      s.feeds.accessChanged();
+      await settle();
+      expect(s.ended(), String(changed)).toEqual([{ t: 'ended', sub: 'att', reason: 'unavailable' }]);
+    }
+    expect(seen[0]).toEqual(seen[1]);
+  });
+
+  it('orders the opening snapshot, and the changes a device out of credit is sent, by app session, alike whether an item it cannot view made a session known first', async () => {
+    const seen: Array<{ snap: unknown; order: unknown[] }> = [];
+    for (const hidden of [true, false]) {
+      const s = sheetScene({ listed: true });
+      for (const [id, engine] of [['app-p', P], ['app-q', Q], ['app-x', X]] as const) {
+        s.records.set(id, { appId: id, engineSessionId: engine });
+        s.state.views.add(`B:${engine}`);
+      }
+      s.run(RUN, 'app-r'); // a MAWS-run session the member does not view, whose sheet item app-q's list carries
+      s.state.views.delete(`B:${RUN}`);
+      // with the hidden item, the machine heard of app-q first (its list's order is the order it first heard of each)
+      if (hidden) s.machine.set('app-q', [sheetItem('app-q', RUN)]);
+      s.machine.set('app-p', [permItem('app-p')]);
+      s.machine.set('app-q', hidden ? [permItem('app-q'), sheetItem('app-q', RUN)] : [permItem('app-q')]);
+      s.open(1); // the snapshot spends the credit
+      await settle();
+      s.change('app-x', [permItem('app-x')]); // waiting for credit
+      await settle();
+      s.change('app-q', [permItem('app-q'), permItem('app-q', 'perm-2'), ...(hidden ? [sheetItem('app-q', RUN)] : [])]);
+      s.change('app-p', [permItem('app-p'), permItem('app-p', 'perm-2')]);
+      await settle();
+      s.credit(1 << 20);
+      await settle();
+      seen.push({ snap: s.snaps(), order: s.bodies().map((body) => (body as { appSessionId: string }).appSessionId) });
+      expect(s.delivered()).not.toContain(`sheet:${RUN}:q1`);
+    }
+    expect(seen[1]).toEqual({ snap: [{ items: [permItem('app-p'), permItem('app-q')], silent: [] }], order: ['app-x', 'app-p', 'app-q'] });
+    expect(seen[0]).toEqual(seen[1]);
+  });
+});

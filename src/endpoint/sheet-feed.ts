@@ -18,7 +18,12 @@
 // How. As the attention feed: one output queued at a time and the next worked out once that one is taken; at every change
 // of access and at every hint that a binding moved (`session.changed`, `session.removed`) what is queued is checked again
 // now, and taken back when it no longer holds (an `ev` unqueued, its `seq` given to the next; a snapshot none of whose
-// pages left replaced; a part sent one ends the feed `behind`). Every message that names a sheet carries the standing check as its `stands`, asked at
+// pages left replaced; a part sent one ends the feed `behind`), and every session is worked out again. An announcement
+// is about its own session alone: it works out that session, and checks again only a queued output that names it, so
+// what any other subscriber sees (whether its feed ends, and how) never depends on a sheet it does not view (N23). A
+// change still waiting when its session is announced again is replaced by the latest, under its `seq`. The sessions are
+// worked out in the order of their ids, so the order of what a device out of credit is told is the visible sessions'
+// alone. Every message that names a sheet carries the standing check as its `stands`, asked at
 // the take (sheet-handover.ts): a binding that moved with no event said, or the bindings gone unreadable while it waited,
 // end the stream `behind`, and the device opens the feed again. The standing check is prepared at the opening, whatever
 // the machine lists (N4), and again whenever its step answers `moved` (the subscription held meanwhile).
@@ -33,7 +38,7 @@ import type { SessionRanks } from './authorize';
 import type { RemoteChannel } from './channels';
 import { dispatchAs, type EndpointServices } from './services';
 import { Deferral, standsAtTake, VIEWED } from './sheet-handover';
-import { NO_SESSION, prepareSheetStanding, type SheetStanding } from './sheet-standing';
+import { NO_SESSION, prepareSheetStanding, type SheetStanding, type SheetVerdict } from './sheet-standing';
 import type { RecordSource } from './sources';
 import type { Subscription } from './subscriptions';
 import type { SheetBindingSource } from './targets';
@@ -55,6 +60,14 @@ export type SheetFeedsContext = {
 };
 
 type Summary = Record<string, unknown> & { session: string };
+/**
+ * What a settling is about: `ALL`, a signal that does not come from any one sheet (a change of access, a hint that a
+ * binding moved, a check prepared again): what is queued is checked again and every session worked out; a session, an
+ * announcement of that sheet: what is queued is checked again only where it names it; null, the stream's own room or
+ * the retry: nothing new is known.
+ */
+const ALL = Symbol('all');
+type Scope = typeof ALL | string | null;
 type Pending = { kind: 'snapshot'; sessions: ReadonlyMap<string, Summary> } | { kind: 'change'; session: string; summary: Summary | null };
 
 type Feed = {
@@ -66,8 +79,10 @@ type Feed = {
   summaries: Map<string, Summary> | null;
   /** The announcements heard while `sheet.list` is out, the latest per session, laid over its answer. */
   early: Map<string, Summary | null>;
-  /** The sessions announced since they were last worked out. */
+  /** The sessions announced since they were last worked out (and those withheld, the bindings unreadable, to work out again). */
   told: Set<string>;
+  /** A signal of `ALL` since every session was last worked out: until then, every session is, not only those told. */
+  full: boolean;
   /** What the device was given of each session, as taken. */
   given: Map<string, Summary>;
   pending: Pending | null;
@@ -103,9 +118,9 @@ export class SheetFeeds {
 
   open(sub: Subscription): void {
     if (!this.#ctx.sheetListed(sub.channel)) return void sub.end('not-offered');
-    const feed: Feed = { sub, seq: 0, subbed: false, snapshotted: false, summaries: null, early: new Map(), told: new Set(), given: new Map(), pending: null, standing: null, preparations: 0, preparing: false, deferral: new Deferral(() => this.#retry(feed), this.#ctx.recheckRetryMs) };
+    const feed: Feed = { sub, seq: 0, subbed: false, snapshotted: false, summaries: null, early: new Map(), told: new Set(), full: true, given: new Map(), pending: null, standing: null, preparations: 0, preparing: false, deferral: new Deferral(() => this.#retry(feed), this.#ctx.recheckRetryMs) };
     this.#feeds.set(sub, feed);
-    sub.onRoom = () => this.#settle(feed);
+    sub.onRoom = () => this.#settle(feed, null);
     void this.#prepare(feed);
     void this.#readList(feed);
   }
@@ -122,7 +137,7 @@ export class SheetFeeds {
 
   /** A record changed, or a new head came: every feed's queued output checked again, and what is due worked out again. */
   accessChanged(): void {
-    for (const feed of this.#feeds.values()) this.#settle(feed);
+    for (const feed of this.#feeds.values()) this.#settle(feed, ALL);
   }
 
   /** A machine event: a sheet's announcement, or a hint that a binding moved (an index record's change or removal). */
@@ -138,10 +153,10 @@ export class SheetFeeds {
         else if (summary === null) feed.summaries.delete(session);
         else feed.summaries.set(session, summary);
         feed.told.add(session);
-        this.#settle(feed);
+        this.#settle(feed, session);
       }
     } else if (name === 'session.changed' || name === 'session.removed') {
-      for (const feed of this.#feeds.values()) this.#settle(feed);
+      for (const feed of this.#feeds.values()) this.#settle(feed, ALL);
     }
   }
 
@@ -160,7 +175,7 @@ export class SheetFeeds {
     } catch (error) {
       if (n !== feed.preparations || this.#feeds.get(feed.sub) !== feed) return;
       feed.preparing = false;
-      if (keep) return this.#settle(feed);
+      if (keep) return this.#settle(feed, null);
       // for the snapshot, and while the device holds a summary, the feed ends; else nothing is told, and it is tried again
       if (!feed.snapshotted || feed.given.size > 0 || feed.pending !== null) {
         this.#ctx.log(`endpoint: a sheet feed's standing could not be prepared: ${(error as Error).message}`);
@@ -171,7 +186,8 @@ export class SheetFeeds {
     if (n !== feed.preparations || this.#feeds.get(feed.sub) !== feed) return;
     feed.preparing = false;
     feed.standing = standing;
-    this.#settle(feed);
+    // a check prepared again for a new head is an access signal; the retry's, while the bindings could not be read, is not
+    this.#settle(feed, keep ? null : ALL);
   }
 
   /**
@@ -183,7 +199,7 @@ export class SheetFeeds {
     if (this.#feeds.get(feed.sub) !== feed || feed.preparing) return;
     if (feed.standing === null) return void this.#prepare(feed);
     if (!this.#ctx.bindings.ready()) return void this.#prepare(feed, true);
-    this.#settle(feed);
+    this.#settle(feed, null);
   }
 
   async #readList(feed: Feed): Promise<void> {
@@ -201,12 +217,16 @@ export class SheetFeeds {
     }
     feed.early.clear();
     feed.summaries = summaries;
-    this.#settle(feed);
+    this.#settle(feed, ALL);
   }
 
-  /** The feed against the standing now, in one synchronous step (attention-feed.ts' `#settle`, for sheets). */
-  #settle(feed: Feed): void {
+  /**
+   * The feed against the standing now, in one synchronous step (attention-feed.ts' `#settle`, for sheets), as far as
+   * `scope` says something may have moved: a queued output is checked again only for a signal about it.
+   */
+  #settle(feed: Feed, scope: Scope): void {
     const { sub } = feed;
+    if (scope === ALL) feed.full = true;
     for (;;) {
       if (sub.ended || feed.summaries === null) return;
       if (feed.pending !== null && sub.backlog === 0) this.#taken(feed);
@@ -215,10 +235,19 @@ export class SheetFeeds {
         return;
       }
       if (feed.pending !== null) {
-        const verdict = this.#stands(feed, feed.standing, feed.pending);
+        const pending = feed.pending;
+        // a signal of another sheet's says nothing of this output: it waits as it was, judged at its take
+        if (scope !== ALL && (scope === null || !this.#names(pending, scope))) return;
+        const verdict = this.#stands(feed, feed.standing, pending);
         if (verdict === 'moved') return this.#again(feed);
-        if (verdict === 'stands') return void sub.unhold();
-        if (!this.#takeBack(feed)) return;
+        if (verdict === 'stands') {
+          if (pending.kind === 'change' && scope === pending.session) {
+            const refreshed = this.#refresh(feed, feed.standing, pending);
+            if (refreshed === 'moved') return this.#again(feed);
+            if (refreshed === 'replaced' && sub.backlog === 0) continue; // taken at once: the next is due
+            if (refreshed !== 'withdrawn') return;
+          } else return void sub.unhold();
+        } else if (!this.#takeBack(feed)) return;
       }
       sub.unhold();
       const next = this.#queueNext(feed, feed.standing);
@@ -252,6 +281,37 @@ export class SheetFeeds {
     feed.told.delete(pending.session);
     if (pending.summary === null) feed.given.delete(pending.session);
     else feed.given.set(pending.session, pending.summary);
+  }
+
+  /** Whether a queued output names `session`. */
+  #names(pending: Pending, session: string): boolean {
+    return pending.kind === 'snapshot' ? pending.sessions.has(session) : pending.session === session;
+  }
+
+  /**
+   * A change still waiting when its session was announced again: what is due of the session now replaces it under its
+   * `seq` (§P6: its latest summary, once), stays where it is the same, and is withdrawn (its `seq` given back) where
+   * nothing is due now. Held to the same check as any change: a session the step cannot judge now is withdrawn and
+   * worked out again, or, held by the device, ends the feed.
+   */
+  #refresh(feed: Feed, step: SheetStanding, pending: Extract<Pending, { kind: 'change' }>): 'kept' | 'replaced' | 'withdrawn' | 'moved' | 'ended' {
+    const first = step(NO_SESSION, 'view');
+    if (first.is === 'moved') return 'moved';
+    const due = this.#due(feed, step, first, pending.session);
+    if (due.is === 'moved' || due.is === 'ended') return due.is;
+    const { sub } = feed;
+    if (due.is === 'due' && due.due !== undefined) {
+      feed.told.delete(pending.session);
+      if (due.due === pending.summary || (due.due !== null && pending.summary !== null && same(due.due, pending.summary))) return 'kept';
+      sub.clear();
+      feed.pending = { kind: 'change', session: pending.session, summary: due.due };
+      sub.ev({ epoch: this.#epoch, seq: feed.seq }, { session: pending.session, summary: due.due }, due.due === null ? undefined : standsAtTake(() => feed.standing, [pending.session], VIEWED));
+      return 'replaced';
+    }
+    // nothing is due of it now (or it cannot be judged): withdrawn as a change that no longer holds is
+    this.#takeBack(feed);
+    if (due.is === 'due') feed.told.delete(pending.session);
+    return 'withdrawn';
   }
 
   /** Whether the queued output still holds under the standing now. */
@@ -297,53 +357,79 @@ export class SheetFeeds {
     if (!feed.snapshotted) {
       if (first.is === 'unavailable') return this.#unavailable(feed, 'its snapshot');
       const sessions = new Map<string, Summary>();
-      let deferred = false;
-      for (const [session, summary] of summaries) {
+      const deferred: string[] = [];
+      for (const session of [...summaries.keys()].sort()) {
+        const summary = summaries.get(session)!;
         if (!something(summary)) continue;
         const verdict = step(session, 'view');
         if (verdict.is === 'moved') return 'moved';
         if (verdict.is === 'holds') sessions.set(session, summary);
         // a session whose own binding read failed is withheld, as one not viewed (only the readiness above may end the
         // snapshot, or a member who views nothing could tell a sheet from none), and worked out again as a change
-        else if (verdict.is === 'unavailable') deferred = true;
+        else if (verdict.is === 'unavailable') deferred.push(session);
       }
       const at = { epoch: this.#epoch, seq: 0 };
       if (!feed.subbed) sub.subbed('snapshot', at);
       feed.subbed = true;
       feed.snapshotted = true;
-      feed.told.clear(); // what was announced so far is in it
+      feed.told = new Set(deferred); // what was announced so far is in it, but for what it withheld
+      feed.full = false;
       feed.pending = { kind: 'snapshot', sessions };
       const names = [...sessions.keys()];
       sub.snap(at, { sessions: [...sessions.values()] }, SNAPSHOT, names.length === 0 ? undefined : standsAtTake(() => feed.standing, names, VIEWED));
-      if (deferred) feed.deferral.defer();
+      if (deferred.length > 0) feed.deferral.defer();
       return 'queued';
     }
     let deferred = false;
-    for (const session of new Set([...summaries.keys(), ...feed.given.keys()])) {
-      const latest = summaries.get(session) ?? null;
-      const held = feed.given.get(session) ?? null;
-      const verdict = first.is === 'unavailable' ? first : step(session, 'view');
-      if (verdict.is === 'moved') return 'moved';
-      if (verdict.is === 'unavailable') {
-        if (held !== null) return this.#unavailable(feed, 'a change of a sheet it holds');
-        // a session the device was given nothing of: nothing ends and nothing is sent; it stays told, worked out later
-        if (feed.told.has(session) || (latest !== null && something(latest))) deferred = true;
+    // every session after a signal of `ALL`, else those told; in the order of their ids, never the maps' (whose order a
+    // sheet the device does not view can move)
+    const candidates = feed.full ? new Set([...summaries.keys(), ...feed.given.keys(), ...feed.told]) : new Set(feed.told);
+    for (const session of [...candidates].sort()) {
+      const due = this.#due(feed, step, first, session);
+      if (due.is === 'moved') return 'moved';
+      if (due.is === 'ended') return 'ended';
+      if (due.is === 'deferred') {
+        deferred = true;
         continue;
       }
-      let due: Summary | null | undefined;
-      if (verdict.is !== 'holds' || latest === null) due = held === null ? undefined : null;
-      else if (held === null) due = something(latest) ? latest : undefined;
-      else if (!same(latest, held)) due = latest;
-      else due = feed.told.has(session) && answerable(latest) ? latest : undefined;
       feed.told.delete(session);
-      if (due === undefined) continue;
-      feed.pending = { kind: 'change', session, summary: due };
-      sub.ev({ epoch: this.#epoch, seq: ++feed.seq }, { session, summary: due }, due === null ? undefined : standsAtTake(() => feed.standing, [session], VIEWED));
+      if (due.due === undefined) continue;
+      feed.pending = { kind: 'change', session, summary: due.due };
+      sub.ev({ epoch: this.#epoch, seq: ++feed.seq }, { session, summary: due.due }, due.due === null ? undefined : standsAtTake(() => feed.standing, [session], VIEWED));
       return 'queued';
     }
+    feed.full = false;
     if (deferred) feed.deferral.defer();
     else feed.deferral.clear();
     return 'none';
+  }
+
+  /**
+   * What is due of one session now: its latest summary, null, or nothing (undefined); `deferred` where the step cannot
+   * judge it and the device was given nothing of it (it stays told, worked out again later); `ended` where the device
+   * holds it (the feed ended `unavailable`).
+   */
+  #due(feed: Feed, step: SheetStanding, first: SheetVerdict, session: string): { is: 'moved' } | { is: 'ended' } | { is: 'deferred' } | { is: 'due'; due: Summary | null | undefined } {
+    const latest = feed.summaries!.get(session) ?? null;
+    const held = feed.given.get(session) ?? null;
+    const verdict = first.is === 'unavailable' ? first : step(session, 'view');
+    if (verdict.is === 'moved') return { is: 'moved' };
+    if (verdict.is === 'unavailable') {
+      if (held !== null) {
+        this.#unavailable(feed, 'a change of a sheet it holds');
+        return { is: 'ended' };
+      }
+      // a session the device was given nothing of: nothing ends and nothing is sent; it stays told, worked out later
+      if (feed.told.has(session) || (latest !== null && something(latest))) {
+        feed.told.add(session);
+        return { is: 'deferred' };
+      }
+      return { is: 'due', due: undefined };
+    }
+    if (verdict.is !== 'holds' || latest === null) return { is: 'due', due: held === null ? undefined : null };
+    if (held === null) return { is: 'due', due: something(latest) ? latest : undefined };
+    if (!same(latest, held)) return { is: 'due', due: latest };
+    return { is: 'due', due: feed.told.has(session) && answerable(latest) ? latest : undefined };
   }
 
   #unavailable(feed: Feed, what: string): 'ended' {

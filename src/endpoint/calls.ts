@@ -242,6 +242,8 @@ function pythonNumber(v: number): string {
 class DecisionMoved extends Error {}
 
 const sessionOf = (v: unknown): string | null => (isObject(v) && isText(v.appSessionId, 512) ? v.appSessionId : null);
+/** Items in the order of their app sessions' ids, each session's in the order given (a stable sort). */
+const bySession = (items: unknown[]): unknown[] => items.map((item, at) => ({ item, at, id: sessionOf(item) ?? '' })).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : a.at - b.at)).map(({ item }) => item);
 
 /**
  * P5 O7 M6: each `each-session` row's answer, by the sessions it names: `attention.list`'s items, `session.search`'s
@@ -426,8 +428,10 @@ export class Calls {
   }
 
   /**
-   * The question sheet's C6.1 (§P5): a sheet's view, lookup or body, forwarded to the machine as any `machine` read, then
-   * the standing check prepared, and the answer made in the step it is sent: the machine's answer (a failure too, one
+   * The question sheet's C6.1 (§P5): a sheet's view, lookup or body. The standing check is prepared first and judged in
+   * the step the read goes to the machine, so a caller who is below `view` by then (the binding moved while the gate
+   * decided) starts no read of the record, and no read that would move the door (N23); then the read, forwarded as any
+   * `machine` read; then the answer made in the step it is sent, judged again: the machine's answer (a failure too, one
    * whose dispatch rejected among them) only while the caller holds `view` on the session then, else `grade`. A body over
    * the channel's bound is `too-large` as the remote result's own answer (N17, `execute`'s one bound), so the registry's
    * `sheet.body` never meets it.
@@ -435,24 +439,40 @@ export class Calls {
   async #sheet(dispatch: EndpointServices['dispatch'], channel: RemoteChannel, m: CallMessage): Promise<Result | Step> {
     const session = isObject(m.input) && typeof m.input.session === 'string' ? m.input.session : null;
     if (session === null) return { ok: false, code: 'malformed' };
-    // a machine that failed to answer is a failure as any other, told only to a caller who still views the session
-    const result = await this.#forward(dispatch, 'machine', m).catch((error: unknown) => this.#unanswered(m, error));
     const prepare = this.#standing(channel.member, dispatch);
     const unavailable = (): Result => ({ ok: false, code: 'unavailable' });
-    let standing: SheetStanding;
-    try {
-      standing = await prepare();
-    } catch (error) {
-      if (!(error instanceof SheetUnavailable)) throw error;
-      this.ctx.log(`endpoint: a \`${m.name}\` answer not sent: ${error.message}`);
-      return unavailable();
-    }
-    const judge = (step: SheetStanding): Result | null => {
+    const ready = async (): Promise<SheetStanding | null> => {
+      try {
+        return await prepare();
+      } catch (error) {
+        if (!(error instanceof SheetUnavailable)) throw error;
+        this.ctx.log(`endpoint: a \`${m.name}\` read not started: ${error.message}`);
+        return null;
+      }
+    };
+    const verdictOf = (step: SheetStanding): Result | null => {
       const verdict = step(session, 'view');
       if (verdict.is === 'moved') return null;
       if (verdict.is === 'unavailable') return unavailable();
       if (verdict.is === 'lost') return { ok: false, code: 'grade' };
-      return result;
+      return { ok: true, output: undefined };
+    };
+    // the admission, in the step the read is dispatched (rule 2: `moved` prepares again, once): a refusal here is the
+    // answer, and nothing is read
+    let standing = await ready();
+    if (standing === null) return unavailable();
+    let admission = verdictOf(standing);
+    if (admission === null) {
+      standing = await ready();
+      if (standing === null) return unavailable();
+      admission = verdictOf(standing) ?? unavailable();
+    }
+    if (!admission.ok) return admission;
+    // a machine that failed to answer is a failure as any other, told only to a caller who still views the session
+    const result = await this.#forward(dispatch, 'machine', m).catch((error: unknown) => this.#unanswered(m, error));
+    const judge = (step: SheetStanding): Result | null => {
+      const verdict = verdictOf(step);
+      return verdict === null || !verdict.ok ? verdict : result;
     };
     return judgedOnce(standing, prepare, judge, unavailable);
   }
@@ -713,8 +733,10 @@ export class Calls {
       const seen = (id: string): Placement[] => [...(listed.has(id) ? [listed.get(id)!] : []), placed.get(id) ?? null, ...(heard.get(id) ?? [])];
       const kept = (id: string | null) => id !== null && seen(id).every((placement) => ranks.holds(placement, grade));
       // a sheet item goes where the check admits it on its own engine session in this step (one the check cannot judge,
-      // the bindings unreadable, is withheld: N23), any other item by its app session's placements
-      if (sheetStep !== null) return { ok: true, output: Array.isArray(output) ? output.filter((item) => (sheetSessionOf(item) === null ? kept(sessionOf(item)) : admits(sheetStep(sheetSessionOf(item)!, 'view')))) : [] };
+      // the bindings unreadable, is withheld: N23), any other item by its app session's placements; the sessions in the
+      // order of their ids, each one's items in the machine's order (the machine's order of sessions is the order it
+      // first heard of each, which an item the caller cannot view can set: attention-feed.ts' order)
+      if (sheetStep !== null) return { ok: true, output: Array.isArray(output) ? bySession(output.filter((item) => (sheetSessionOf(item) === null ? kept(sessionOf(item)) : admits(sheetStep(sheetSessionOf(item)!, 'view'))))) : [] };
       return { ok: true, output: filter.keep(output, kept, ranks.ownsMachine(), asked) };
     };
   }

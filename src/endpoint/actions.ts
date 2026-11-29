@@ -80,7 +80,8 @@
 // asks). `stop()` takes no action more (`restart`) and waits up to STOP_WAIT_MS for those in flight.
 import { actionFingerprint, type ActMessage, type RefusalReason } from 'org-protocol';
 import { DRAIN_REPLIES } from '@shared/host/host-supervisor'; // UX wave U9: a completion's act reads no status
-import type { ArtifactTarget } from './authorize';
+import type { HostResponse } from '@shared/ipc/host-protocol';
+import type { ArtifactTarget, PastFloor } from './authorize';
 import { doneMessage } from './bytes';
 import type { RemoteChannel } from './channels';
 import type { EndpointActions } from './endpoint-actions';
@@ -232,6 +233,37 @@ export class Actions {
     if (this.#pending.delete(m)) this.ctx.leases?.sendRefused(channel, runIdOf(m.action.args)!);
   }
 
+  /**
+   * The question sheet's C6.1: a sheet act refused past the floor (`read-only`, and any later refusal), sent only while
+   * the sender still stands where the decision placed them: its standing check judged at the rank it had passed, in the
+   * step the refusal is sent. One who does not stand there now (the binding moved since the decision, or the shares) is
+   * refused `grade`, as one below the floor is, so a stale binding and no binding read alike; bindings that cannot be read
+   * are `unavailable`. `moved` prepares the check again, once.
+   */
+  refusedPastFloor(channel: RemoteChannel, m: ActMessage, reason: string, pastFloor: PastFloor): void {
+    const dispatch = dispatchAs(this.ctx.dispatch, channel.client);
+    const told = (standing: SheetStanding): string | null => {
+      const verdict = standing(pastFloor.session, pastFloor.grade);
+      return verdict.is === 'moved' ? null : verdict.is === 'holds' ? reason : verdict.is === 'lost' ? 'grade' : 'unavailable';
+    };
+    const send = (why: string) => void (channel.closed || this.refused(channel, m, why));
+    const run = (async () => {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        let standing: SheetStanding;
+        try {
+          standing = await this.#sheetStanding(channel.member, dispatch);
+        } catch (error) {
+          this.ctx.log(`endpoint: a sheet act's refusal on channel ${channel.key} judged unavailable: ${(error as Error).message}`);
+          return send('unavailable');
+        }
+        const why = told(standing);
+        if (why !== null) return send(why);
+      }
+      send('unavailable');
+    })();
+    this.#track(run);
+  }
+
   /** An authorized action, handed to its executing side (the gate's `act` executor). */
   execute(channel: RemoteChannel, m: ActMessage, decision: Granted): void {
     const progress = { accepted: false };
@@ -371,7 +403,13 @@ export class Actions {
         // the question sheet's C6.1 (N9): every machine act's claim says the asking device's class; `pty.op`'s takes none
         const claimed = row.executor === 'machine' ? { clientClass: channel.clientClass, ...(sheet === undefined ? {} : { sheet }) } : {};
         const op = { opId: action.opId, opCreated: action.opCreated, claim: { ...who, fingerprint, ...target, ...claimed }, name: action.action, input, ...kept };
-        const answer = row.executor === 'machine' ? await dispatch('machine', 'machine.op', op) : await dispatch('pty-host', 'pty.op', op);
+        // the question sheet's C6.1: a sheet act's dispatch that rejects is an outcome the machine never told (`unknown`),
+        // held to its completion's check like any other: the door may have run, and nothing is sent again
+        const unanswered = (error: unknown): HostResponse => {
+          this.ctx.log(`endpoint: a sheet act on channel ${channel.key} was not answered: ${(error as Error).message}`);
+          return { t: 'res', id: '0', ok: false, error: { code: 'internal', message: 'not answered' } };
+        };
+        const answer = row.executor === 'pty-host' ? await dispatch('pty-host', 'pty.op', op) : sheet === undefined ? await dispatch('machine', 'machine.op', op) : await dispatch('machine', 'machine.op', op).catch(unanswered);
         // A pty host older than `pty.op` (adopted by a newer mawsd) knows no ledger: nothing ran, ask again later.
         const outcome = answer.ok ? answered(answer.value) : row.executor === 'pty-host' && answer.error.code === 'unknown_command' ? { state: 'refused', reason: 'unavailable' } : { state: 'unknown', reason: answer.error.code };
         // the run ended when its op did (its send answered) or never ran; anything else may still be running
@@ -489,8 +527,8 @@ export class Actions {
       try {
         standing = await this.#sheetStanding(channel.member, dispatch);
       } catch (error) {
-        if (!(error instanceof SheetUnavailable)) throw error;
-        this.ctx.log(`endpoint: a sheet act's outcome on channel ${channel.key} not told: ${error.message}`);
+        // whatever failed, the standing cannot be judged: nothing of the sheet, nor of the failure, is told
+        this.ctx.log(`endpoint: a sheet act's outcome on channel ${channel.key} not told: ${(error as Error).message}`);
         return send(unknown('unavailable'));
       }
       const verdict = standing(session, 'view');

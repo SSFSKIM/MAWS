@@ -125,7 +125,13 @@ export type Who = { member: string; device: string; clientClass: DeviceClass; cl
 const ROW_FOLDER_ACTS: ReadonlySet<string> = new Set(['session.projects.link', 'session.projects.remove']);
 // `opened` (M9's review 1, Fix 1c): the asking member's opens for an act that reads in a folder it names by its row, not
 // by a directory the setup policy checks (`session.projects.link`, `remove`)
-export type Decision = { ok: true; target?: SessionTarget; artifact?: ArtifactTarget; setup?: SetupTarget; opened?: string[]; reader?: Reader; stands?: () => boolean } | { ok: false; reason: RefusalReason };
+export type Decision = { ok: true; target?: SessionTarget; artifact?: ArtifactTarget; setup?: SetupTarget; opened?: string[]; reader?: Reader; stands?: () => boolean } | { ok: false; reason: RefusalReason; pastFloor?: PastFloor };
+/**
+ * The question sheet's C6.1: a sheet row's refusal reached past the floor (the policy's `read-only`, and any later): the
+ * session and the rank the request had passed, on the placement the decision read. That placement can be stale by the
+ * time the refusal is sent (the binding moved), so its executor judges the standing again as it sends it (actions.ts).
+ */
+export type PastFloor = { session: string; grade: SessionRank };
 /** P5 O7 M9: a setup row's directory as the setup policy resolved and checked it, which its executor acts on (never the input's spelling). */
 // `opened`: the asking member's opens, which the machine's guard reads by (never another member's; M9's review)
 export type SetupTarget = { directory: string; opened: string[] };
@@ -444,7 +450,10 @@ export class Authorizer {
 
   async #command(request: AuthorizeRequest, who: Who, org: { head: OrgState; tooOld: boolean }, ref: string, reads: Reads): Promise<Standing> {
     const { kind, name, action } = request;
-    const no = (reason: RefusalReason) => decided(refuse(reason));
+    // the question sheet's C6.1: what a sheet row's request had passed, once past the floor, carried by every later refusal
+    let passed: PastFloor | null = null;
+    const past = (reason: RefusalReason): Decision => (passed === null || reason === 'grade' ? refuse(reason) : { ok: false, reason, pastFloor: passed });
+    const no = (reason: RefusalReason) => decided(past(reason));
     // 1. Offered, as this kind of request, and an action about this machine from this device.
     const row = Object.hasOwn(this.#offers.commands, name) ? this.#offers.commands[name] : undefined;
     if (row === undefined) return no('not-offered');
@@ -486,12 +495,17 @@ export class Authorizer {
     const shortCut = row.target === 'artifact' && (await reads.owners()).includes(who.member) ? artifactShortCut(name, input, action, reads.held()) : null;
     const resolved = shortCut ?? (await resolveTarget(row.target, input, action, placing, request.session, name));
     if (resolved.kind === 'refused') return no(resolved.reason);
+    // The question sheet's C6.1 (N23): an id the sheet's resolver places nowhere is refused only after the inputs the
+    // floor reads of a placed one (the machine's owners, which a certificate-enrolled machine authenticates), so a caller
+    // below the floor cannot tell by time a private sheet from no sheet.
+    if (resolved.kind === 'unknown' && row.target === 'sheet') await reads.owners();
     if (resolved.kind === 'unknown') return no('grade');
     const target = resolved.kind === 'session' ? resolved.target : undefined;
     const artifact = resolved.kind === 'artifact' ? resolved : undefined;
     const record = target === undefined ? null : reads.record(target, resolved.kind === 'session' ? resolved.launchedBy : undefined);
     const atFloor = await this.#stands(floor, target, record, who, reads, artifact);
     if (atFloor !== null) return no(atFloor);
+    if (row.target === 'sheet' && target !== undefined && floor !== null && isSessionRank(floor)) passed = { session: target.session, grade: floor };
     // UX wave U9 (M2): a fork's floor is a right on the machine, which ranks nothing of its source: `view` on that too
     if (FORKS.has(name) && !rankAtLeast(sessionRank(record, who.member, await reads.owners()), 'view')) return no('grade');
     // Placed on its recorded engine session, but not runnable against it now: said only to a caller who stands on it.
@@ -513,6 +527,7 @@ export class Authorizer {
       const atGrade = await this.#stands(grade, target, record, who, reads, artifact);
       if (atGrade !== null) return no(atGrade);
     }
+    if (passed !== null && grade !== null && isSessionRank(grade)) passed = { ...passed, grade };
 
     // 6. The machine's policy, on the effect. A spawn's args (any `spawn`-graded row on the machine) are read only for a
     // member who may spawn: the known checkouts are no one else's to probe. A registry command's args already hold to
@@ -555,10 +570,10 @@ export class Authorizer {
     if (webCards) {
       const passkey = device.passkey;
       if (passkey === undefined) return no('step-up');
-      return { decision: granted, presence: async () => ((await this.#assertions.check(action!, passkey)) ? granted : refuse('step-up')) };
+      return { decision: granted, presence: async () => ((await this.#assertions.check(action!, passkey)) ? granted : past('step-up')) };
     }
     if (!stepUpRequired({ name, grade, ownsSession: owns(record, who.member, owners), ownsMachine: owners.includes(who.member) })) return decided(granted);
-    return { decision: granted, presence: async () => ((await verifyDeviceStepUp(action!, device, org.head)) ? granted : refuse('step-up')) };
+    return { decision: granted, presence: async () => ((await verifyDeviceStepUp(action!, device, org.head)) ? granted : past('step-up')) };
   }
 
   /**
