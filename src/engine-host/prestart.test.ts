@@ -18,7 +18,7 @@ import type { BinaryCheck } from './binary-info';
 import { autoResponder, scriptedTransport, type Responder, type ScriptedTransport } from './conformance/scripted-transport';
 import { handshakeResponder, INIT_RESPONSE } from './conformance/session-harness';
 import { TESTED_ENGINE_VERSION } from './engine-compat';
-import { registerEngineIpc, type EngineIpcDeps } from './ipc';
+import { registerEngineIpc, type EngineIpc, type EngineIpcDeps } from './ipc';
 import { RELAY_URL } from './launch';
 import type { Promotion } from './transport';
 import { Normalizer } from './normalizer'; // M2's review, finding 11
@@ -37,10 +37,17 @@ const MODELS = [{ value: 'sonnet', displayName: 'Sonnet', description: 'invented
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let userData: string;
+const hosts: EngineIpc[] = []; // every engine host a case built, shut down before its userData goes
 beforeEach(() => {
   userData = mkdtempSync(join(tmpdir(), 'maws-prestart-'));
 });
-afterEach(() => rmSync(userData, { recursive: true, force: true, maxRetries: 10 }));
+// A case can end with rows live (a fresh launch, a hidden row ending) and their store writes in flight; one landing
+// after rmSync's sweep of a directory is never swept, and its rmdir fails ENOTEMPTY after the retries. The shutdown
+// stops every row, and a row's stop settles only once its exit's store writes have landed.
+afterEach(async () => {
+  await Promise.all(hosts.splice(0).map((ipc) => ipc.shutdown(100)));
+  rmSync(userData, { recursive: true, force: true });
+});
 
 function spec(appSessionId: string, overrides: Partial<LaunchSpec> = {}): LaunchSpec {
   return LaunchSpecSchema.parse({
@@ -131,6 +138,7 @@ function engineHost(opts: HostOpts = {}) {
     userData, replayEnabled: false, log: () => {}, spawn, captureEnv: async () => ({ PATH: '/usr/bin:/bin' }), checkRelay: async () => OK_RELAY,
     binaryProbe: opts.binaryProbe ?? (async () => OK_BINARY), ...opts.deps,
   });
+  hosts.push(ipc);
   const conn = client();
   const hiddenReserved: string[] = []; // every row reserved hidden, by id
   ipc.table.onReserved((session) => void (session.prestartHidden && hiddenReserved.push(session.status().appSessionId)));
