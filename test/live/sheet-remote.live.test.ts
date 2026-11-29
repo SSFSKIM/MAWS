@@ -11,10 +11,12 @@
 // miniflare-hub.ts, as src/mawsd/process-endpoint.test.ts runs the built mawsd against it). The org has one member, its
 // admin; the device is the admin's own device, a native-mac TestDevice that lists `rl2.sheet`, dialled directly. sminos's
 // record of the session is stated by the endpoint harness's fake on the daemon's RL10 socket: no sminos daemon runs in the
-// scratch. It spends model calls (a few short turns of a small model), so it runs by hand, on a Mac, under the load rule:
+// scratch. The doperpowers checkout must publish the pinned set (test/fixtures/sheet/PROVENANCE.md) and have the sheet's
+// surfaces: the pin's own merge commit has only `sheet put` and `sheet show`, so a later revision with the same set is
+// named. It spends model calls (a few short turns of a small model), so it runs by hand, on a Mac, under the load rule:
 //
 //   pnpm install && pnpm build
-//   SHEET_LIVE_DOPERPOWERS=<a doperpowers checkout at the set's pin> SHEET_LIVE_OUT=/tmp/<a new directory> \
+//   SHEET_LIVE_DOPERPOWERS=<a doperpowers checkout with `sminos sheet surfaces`> SHEET_LIVE_OUT=/tmp/<a new directory> \
 //   SHEET_LIVE_PORT=47592 [SHEET_LIVE_CLAUDE=<the terminal's claude>] [SHEET_LIVE_MODEL=haiku] [SHEET_LIVE_BUDGET=0.30] \
 //   ANTHROPIC_BASE_URL=… ANTHROPIC_AUTH_TOKEN=… TMPDIR=/tmp/<a directory> \
 //     MAWS_LIVE=1 pnpm vitest run --project live test/live/sheet-remote.live.test.ts
@@ -463,6 +465,8 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('the sheet over the endpoint, liv
           left = await until('no process naming the scratch', 20_000, () => (naming().length === 0 ? [] : null));
         } catch {
           left = naming();
+          // what each still runs, read before it is ended (a process ended first reads as its bare name)
+          const described = left.map((pid) => spawnSync('/bin/ps', ['-o', 'ppid=,command=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim().replaceAll(root, '<scratch>'));
           for (const pid of left) {
             try {
               process.kill(pid, 'SIGKILL');
@@ -470,7 +474,7 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('the sheet over the endpoint, liv
               // gone
             }
           }
-          failed.push(`step 10: ${left.length} process(es) still named the scratch after the teardown: ${left.map((pid) => spawnSync('/bin/ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim().replaceAll(root, '<scratch>')).join(' | ')}`);
+          failed.push(`step 10: ${left.length} process(es) still named the scratch after the teardown: ${described.join(' | ')}`);
         }
         appendFileSync(join(cfg.out, 'steps.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), step: '10-stopped', ok: left.length === 0, left: left.length })}\n`);
       }
