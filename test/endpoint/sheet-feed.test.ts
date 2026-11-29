@@ -70,13 +70,17 @@ function scene(options: { listed?: boolean; backlogBytes?: number } = {}) {
   const machine = new Map<string, ReturnType<typeof summary>>();
   const index = new Map<string, { appSessionId: string }>();
   const sminos = new Map<string, SessionRecord>();
-  const state = { head: 1, views: new Set<string>(), ready: true, listFails: false, asked: [] as string[] };
+  // `refused`: the spine cannot load (another holds its lock, or it yielded); `loadsOnAsk`: it can, and the next
+  // `sheet.session` loads it, the bindings ready from then (their own read loads nothing, as src/mawsd/sheet-seam.ts)
+  const state = { head: 1, views: new Set<string>(), ready: true, refused: false, loadsOnAsk: false, listFails: false, asked: [] as string[] };
   const ok = (value: unknown): HostResponse => ({ t: 'res', id: '0', ok: true, value });
   const feeds = new SheetFeeds({
     dispatch: async (owner, name, input) => {
       state.asked.push(name);
       if (name === 'sheet.list') return state.listFails ? { t: 'res', id: '0', ok: false, error: { code: 'host_unavailable', message: 'away' } } : ok({ sessions: [...machine.values()], door: { known: false } });
       if (name === 'sheet.session') {
+        if (state.refused) return { t: 'res', id: '0', ok: false, error: { code: 'host_unavailable', message: 'the spine is refused' } };
+        if (state.loadsOnAsk) state.ready = true;
         if (!state.ready) return { t: 'res', id: '0', ok: false, error: { code: 'internal', message: 'the index is unavailable' } };
         const session = (input as { session?: string }).session;
         return ok({ placement: (session === undefined ? undefined : index.get(session)) ?? null });
@@ -147,6 +151,7 @@ function scene(options: { listed?: boolean; backlogBytes?: number } = {}) {
       return out;
     },
     bodies: (sub = 'sheet') => ch.sent.filter((m) => m.sub === sub && m.t === 'ev').map((m) => m.body),
+    seqs: (sub = 'sheet') => ch.sent.filter((m) => m.sub === sub && m.t === 'ev').map((m) => m.seq),
     ended: (sub = 'sheet') => ch.sent.filter((m) => m.sub === sub && m.t === 'ended') as ChannelMessage[],
   };
 }
@@ -436,5 +441,72 @@ describe('the sheet feed below the floor (N23)', () => {
       expect(s.bodies()).toEqual([{ session: S1, summary: summary(S1, { open: 2 }) }]);
     }
     expect(sent[0]).toEqual(sent[1]);
+  });
+});
+
+describe('the sheet feed’s numbering and its retry (the question sheet’s C6.1)', () => {
+  it('gives a waiting change taken back before it left its `seq`: the next change the device sees is numbered as if it never was', async () => {
+    const seqs: unknown[][] = [];
+    for (const hidden of [true, false]) {
+      const s = scene();
+      s.run(S1);
+      s.run(S2);
+      s.machine.set(S1, summary(S1));
+      s.state.views = new Set([`B:${S1}`, `B:${S2}`]);
+      s.open(1);
+      await settle();
+      if (hidden) {
+        s.announce(S2, summary(S2)); // queued for credit, then no longer the member's to see
+        await settle();
+        s.state.views.delete(`B:${S2}`);
+        s.feeds.accessChanged();
+      }
+      s.credit(1 << 20);
+      await settle();
+      s.announce(S1, summary(S1, { open: 2 }));
+      await settle();
+      expect(JSON.stringify(s.ch.sent)).not.toContain(S2);
+      seqs.push(s.seqs());
+    }
+    expect(seqs[1]).toEqual([1]);
+    expect(seqs[0]).toEqual(seqs[1]);
+  });
+
+  it('keeps its retry through an outage that spans a new head, and tells the withheld sheet once the bindings can be read, with no new subscription', async () => {
+    const s = scene();
+    s.run(S1);
+    s.state.views.add(`B:${S1}`);
+    s.open();
+    await settle();
+    s.state.ready = false;
+    s.announce(S1, summary(S1)); // withheld, worked out again on the backoff
+    await settle();
+    s.state.head = 2; // a new head while it waits: the check is prepared again, and cannot be, the bindings unreadable
+    s.feeds.accessChanged();
+    await wait(30);
+    expect(s.bodies()).toEqual([]);
+    s.state.ready = true; // nothing is said: only the retry can find it
+    await wait(100);
+    expect(s.bodies()).toEqual([{ session: S1, summary: summary(S1) }]);
+    expect(s.ended()).toEqual([]);
+  });
+
+  it('asks `sheet.session` again on the backoff while the bindings cannot be read, so a spine that refused and then can load tells the withheld sheet with no other request', async () => {
+    const s = scene();
+    s.run(S1);
+    s.state.views.add(`B:${S1}`);
+    s.open();
+    await settle();
+    s.state.ready = false;
+    s.state.refused = true;
+    s.announce(S1, summary(S1));
+    await wait(30);
+    expect(s.bodies()).toEqual([]);
+    // the lock is free: a request would load the spine; nothing else is asked or said
+    s.state.refused = false;
+    s.state.loadsOnAsk = true;
+    await wait(100);
+    expect(s.bodies()).toEqual([{ session: S1, summary: summary(S1) }]);
+    expect(s.ended()).toEqual([]);
   });
 });

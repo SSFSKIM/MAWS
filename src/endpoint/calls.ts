@@ -692,7 +692,10 @@ export class Calls {
     const response = await dispatch('machine', m.name, input).catch((error: unknown) => ({ ok: false as const, error: { code: 'internal', message: (error as Error).message } }));
     if (!response.ok) return done(unavailable(response.error.code));
     const output = response.value ?? null;
-    const sessions = [...new Set(filter.sessions(output, asked))];
+    // the question sheet's C6.1 (N23): a sheet item is placed on its own engine session, so `attention.list`'s app
+    // sessions are read only for its other items, and a sheet the caller cannot view costs no read and fails none
+    const placing = m.name === 'attention.list' && Array.isArray(output) ? output.filter((item) => sheetSessionOf(item) === null) : output;
+    const sessions = [...new Set(filter.sessions(placing, asked))];
     let placed: Map<string, Placement>;
     try {
       placed = new Map(await Promise.all(sessions.map(async (id): Promise<[string, Placement]> => [id, await placeRecorded(id, dispatch)])));

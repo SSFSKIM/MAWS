@@ -382,6 +382,11 @@ const sheetItem = (appSessionId: string, session: string, q = 'q1') => ({
   expiresAt: null,
 });
 
+/** A permission item of the app session `appSessionId`: not a sheet's, placed on its app session. */
+const permItem = (appSessionId: string, id = 'perm-1') => ({ id, appSessionId, kind: 'permission', summary: 'Allow Bash?', createdAt: AT, state: 'pending', stateChangedAt: AT, expiresAt: null });
+/** The same value freshly parsed, as each event of the machine's carries it. */
+const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+
 /**
  * The machine (`attention.list`, `attention.snapshot`, `session.get`, `sheet.session`), the index's bindings, sminos's
  * records, and the member's ranks by lane (`<lane>:<engine session>` it views); one attention feed on a channel stand-in
@@ -394,7 +399,9 @@ function sheetScene(options: { listed?: boolean } = {}) {
   const records = new Map<string, { appId: string; engineSessionId: string | null }>();
   const index = new Map<string, { appSessionId: string }>();
   const sminos = new Map<string, SessionRecord>();
-  const state = { head: 1, views: new Set<string>(), ready: true, asked: [] as string[] };
+  // `refused`: the spine cannot load (another holds its lock, or it yielded); `loadsOnAsk`: it can, and the next
+  // `sheet.session` loads it, the bindings ready from then (their own read loads nothing, as src/mawsd/sheet-seam.ts)
+  const state = { head: 1, views: new Set<string>(), ready: true, refused: false, loadsOnAsk: false, getFails: new Set<string>(), asked: [] as string[] };
   const ok = (value: unknown): HostResponse => ({ t: 'res', id: '0', ok: true, value });
   const feeds = new AttentionFeeds({
     dispatch: async (owner, name, input) => {
@@ -404,8 +411,14 @@ function sheetScene(options: { listed?: boolean } = {}) {
         const items = [...machine.values()].flat() as Array<{ id: string }>;
         return ok({ items, silent: items.map((item) => item.id).filter((id) => silent.has(id)) });
       }
-      if (name === 'session.get') return ok(records.get((input as { appSessionId: string }).appSessionId) ?? null);
+      if (name === 'session.get') {
+        const id = (input as { appSessionId: string }).appSessionId;
+        if (state.getFails.has(id)) return { t: 'res', id: '0', ok: false, error: { code: 'host_unavailable', message: 'away' } };
+        return ok(records.get(id) ?? null);
+      }
       if (name === 'sheet.session') {
+        if (state.refused) return { t: 'res', id: '0', ok: false, error: { code: 'host_unavailable', message: 'the spine is refused' } };
+        if (state.loadsOnAsk) state.ready = true;
         if (!state.ready) return { t: 'res', id: '0', ok: false, error: { code: 'internal', message: 'the index is unavailable' } };
         const session = (input as { session?: string }).session;
         const row = session === undefined ? undefined : index.get(session);
@@ -488,6 +501,9 @@ function sheetScene(options: { listed?: boolean } = {}) {
     },
     snaps: () => ch.sent.filter((m) => m.t === 'snap').map((m) => JSON.parse(m.body as string) as unknown),
     bodies: () => ch.sent.filter((m) => m.t === 'ev').map((m) => m.body),
+    seqs: () => ch.sent.filter((m) => m.t === 'ev').map((m) => m.seq),
+    /** What the device was sent, the boot's epoch left out. */
+    seen: () => ch.sent.map((m) => ({ ...m, ...(m.t === 'subbed' || m.t === 'snap' || m.t === 'ev' ? { epoch: 'e' } : {}) })),
     ended: () => ch.sent.filter((m) => m.t === 'ended') as ChannelMessage[],
   };
 }
@@ -655,16 +671,98 @@ describe('the attention feed’s sheet items', () => {
     for (const withSheet of [true, false]) {
       const s = sheetScene({ listed: true });
       s.state.ready = false;
+      // an app session the member views, its permission given; with the sheet, one it cannot be shown sits beside it
+      s.records.set('app-p', { appId: 'app-p', engineSessionId: OTHER });
+      s.state.views.add(`B:${OTHER}`);
+      s.machine.set('app-p', withSheet ? [permItem('app-p'), sheetItem('app-p', RUN, 'q5')] : [permItem('app-p')]);
       if (withSheet) {
         s.run(RUN, 'app-r');
         s.machine.set('app-r', [sheetItem('app-r', RUN)]);
       }
       s.open();
       await settle();
-      if (withSheet) s.change('app-r', [sheetItem('app-r', RUN), sheetItem('app-r', RUN, 'q2')]);
+      if (withSheet) {
+        s.change('app-r', [sheetItem('app-r', RUN), sheetItem('app-r', RUN, 'q2')]);
+        // the machine re-emits the whole list: the permission a fresh copy, unchanged, beside the sheet's next question
+        s.change('app-p', [fresh(permItem('app-p')), sheetItem('app-p', RUN, 'q5'), sheetItem('app-p', RUN, 'q6')]);
+      }
       await new Promise((resolve) => setTimeout(resolve, 60));
       sent.push(s.ch.sent.map((m) => ({ ...m, ...(m.t === 'subbed' || m.t === 'snap' ? { epoch: 'e' } : {}) })));
     }
+    expect(sent[1]).toContainEqual(expect.objectContaining({ t: 'snap', body: JSON.stringify({ items: [permItem('app-p')], silent: [] }) }));
     expect(sent[0]).toEqual(sent[1]);
+  });
+});
+
+describe('the attention feed’s sheet items below the floor and on the backoff (the question sheet’s C6.1)', () => {
+  it('reads no placement for an app session that lists only sheet items: a read of it that would fail fails nothing, alike with a sheet the member cannot view and without (N23)', async () => {
+    const sent: unknown[][] = [];
+    for (const withSheet of [true, false]) {
+      const s = sheetScene({ listed: true });
+      s.state.getFails.add('app-h'); // the spine cannot answer for the sheet's app session
+      s.records.set('app-p', { appId: 'app-p', engineSessionId: OTHER });
+      s.state.views.add(`B:${OTHER}`);
+      s.machine.set('app-p', [permItem('app-p')]);
+      if (withSheet) {
+        s.run(RUN, 'app-h'); // a MAWS-run session the member does not view
+        s.machine.set('app-h', [sheetItem('app-h', RUN)]);
+      }
+      s.open();
+      await settle();
+      if (withSheet) s.change('app-h', [sheetItem('app-h', RUN), sheetItem('app-h', RUN, 'q2')]);
+      await settle();
+      sent.push(s.seen());
+      expect(s.state.asked.filter((name) => name === 'session.get')).toEqual(['session.get']);
+    }
+    expect(sent[1]).toContainEqual(expect.objectContaining({ t: 'snap', body: JSON.stringify({ items: [permItem('app-p')], silent: [] }) }));
+    expect(sent[0]).toEqual(sent[1]);
+  });
+
+  it('gives a waiting change taken back before it left its `seq`: the next change the device sees is numbered as if it never was', async () => {
+    const seqs: unknown[][] = [];
+    for (const hidden of [true, false]) {
+      const s = sheetScene({ listed: true });
+      s.run(RUN, 'app-r');
+      s.state.views.add(`B:${RUN}`);
+      s.records.set('app-p', { appId: 'app-p', engineSessionId: OTHER });
+      s.state.views.add(`B:${OTHER}`);
+      s.machine.set('app-p', [permItem('app-p')]);
+      s.open(1);
+      await settle();
+      if (hidden) {
+        s.change('app-r', [sheetItem('app-r', RUN)]); // queued for credit, then no longer the member's to see
+        await settle();
+        s.state.views.delete(`B:${RUN}`);
+        s.feeds.accessChanged();
+      }
+      s.credit(1 << 20);
+      await settle();
+      s.change('app-p', [permItem('app-p'), permItem('app-p', 'perm-2')]);
+      await settle();
+      expect(s.delivered()).not.toContain(`sheet:${RUN}:q1`);
+      seqs.push(s.seqs());
+    }
+    expect(seqs[1]).toEqual([1]);
+    expect(seqs[0]).toEqual(seqs[1]);
+  });
+
+  it('asks `sheet.session` again on the backoff while the bindings cannot be read, so a spine that refused and then can load sends the withheld item with no other request', async () => {
+    const s = sheetScene({ listed: true });
+    s.terminal(TERMINAL, 'app-t');
+    s.state.views.add(`A:${TERMINAL}`);
+    s.machine.set('app-t', [sheetItem('app-t', TERMINAL)]);
+    s.state.ready = false;
+    s.state.refused = true;
+    s.open();
+    await settle();
+    expect(s.snaps()).toEqual([{ items: [], silent: [] }]);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(s.bodies()).toEqual([]);
+    // the lock is free: a request would load the spine; nothing else is asked or said
+    s.state.refused = false;
+    s.state.loadsOnAsk = true;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(s.bodies()).toEqual([{ appSessionId: 'app-t', items: [sheetItem('app-t', TERMINAL)], silent: [] }]);
+    expect(s.ended()).toEqual([]);
   });
 });

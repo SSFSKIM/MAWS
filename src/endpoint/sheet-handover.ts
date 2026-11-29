@@ -12,7 +12,9 @@
 // An output that cannot be judged now because the bindings cannot be read, for a session the device was given nothing
 // of, ends nothing and sends nothing (N23: an outage shows a subscriber nothing about sheets it does not hold); it is
 // worked out again with the next output, at the next change of access, and on the subscriptions' re-check backoff
-// (`Deferral`).
+// (`Deferral`), through one entry point per feed. While the bindings cannot be read that entry point asks
+// `sheet.session` again, which is what loads a cold spine (the bindings' own read loads nothing: src/mawsd/sheet-seam.ts),
+// so an outage that a load ends (a refusal, a yield) is ended by the retry itself and not by some other request.
 import { questionOfItem } from '@shared/attention/sheet-item';
 import { prepareSheetStanding, standingOver, type SheetStanding, type SheetStandingContext, type SheetVerdict } from './sheet-standing';
 import { RECHECK_RETRY_MS } from './subscriptions';
@@ -60,24 +62,30 @@ export async function prepareOver(ranks: SessionRanks, member: string, ctx: Omit
   }
 }
 
-/** A feed's deferred work, worked out again on the subscriptions' re-check backoff, its last delay kept while it lasts. */
+/**
+ * A feed's deferred work: its one retry entry point (`run`, given once), called on the subscriptions' re-check backoff,
+ * its last delay kept while something stays deferred. One entry point, so a retry armed for one reason (a session to cut
+ * again) is never the reason another (a check to prepare again) is dropped: what to do is decided when it runs.
+ */
 export class Deferral {
+  readonly #run: () => void;
   readonly #delays: readonly number[];
   #timer: ReturnType<typeof setTimeout> | null = null;
   #attempt = 0;
 
-  constructor(delays: readonly number[] = RECHECK_RETRY_MS) {
+  constructor(run: () => void, delays: readonly number[] = RECHECK_RETRY_MS) {
+    this.#run = run;
     this.#delays = delays.length === 0 ? RECHECK_RETRY_MS : delays;
   }
 
-  /** Something is deferred: `run` once after the next delay (one timer at a time). */
-  defer(run: () => void): void {
+  /** Something is deferred: the entry point runs once after the next delay (one timer at a time). */
+  defer(): void {
     if (this.#timer !== null) return;
     const delay = this.#delays[Math.min(this.#attempt, this.#delays.length - 1)];
     this.#attempt += 1;
     this.#timer = setTimeout(() => {
       this.#timer = null;
-      run();
+      this.#run();
     }, delay);
     this.#timer.unref?.();
   }

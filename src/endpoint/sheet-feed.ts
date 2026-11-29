@@ -17,8 +17,8 @@
 //
 // How. As the attention feed: one output queued at a time and the next worked out once that one is taken; at every change
 // of access and at every hint that a binding moved (`session.changed`, `session.removed`) what is queued is checked again
-// now, and taken back when it no longer holds (an `ev` unqueued, a snapshot none of whose pages left replaced; a part
-// sent one ends the feed `behind`). Every message that names a sheet carries the standing check as its `stands`, asked at
+// now, and taken back when it no longer holds (an `ev` unqueued, its `seq` given to the next; a snapshot none of whose
+// pages left replaced; a part sent one ends the feed `behind`). Every message that names a sheet carries the standing check as its `stands`, asked at
 // the take (sheet-handover.ts): a binding that moved with no event said, or the bindings gone unreadable while it waited,
 // end the stream `behind`, and the device opens the feed again. The standing check is prepared at the opening, whatever
 // the machine lists (N4), and again whenever its step answers `moved` (the subscription held meanwhile).
@@ -75,6 +75,9 @@ type Feed = {
   standing: SheetStanding | null;
   /** Preparations begun: only the latest one's answer is taken. */
   preparations: number;
+  /** The latest preparation is out. */
+  preparing: boolean;
+  /** What is deferred, worked out again on the backoff through `#retry`. */
   deferral: Deferral;
 };
 
@@ -100,7 +103,7 @@ export class SheetFeeds {
 
   open(sub: Subscription): void {
     if (!this.#ctx.sheetListed(sub.channel)) return void sub.end('not-offered');
-    const feed: Feed = { sub, seq: 0, subbed: false, snapshotted: false, summaries: null, early: new Map(), told: new Set(), given: new Map(), pending: null, standing: null, preparations: 0, deferral: new Deferral(this.#ctx.recheckRetryMs) };
+    const feed: Feed = { sub, seq: 0, subbed: false, snapshotted: false, summaries: null, early: new Map(), told: new Set(), given: new Map(), pending: null, standing: null, preparations: 0, preparing: false, deferral: new Deferral(() => this.#retry(feed), this.#ctx.recheckRetryMs) };
     this.#feeds.set(sub, feed);
     sub.onRoom = () => this.#settle(feed);
     void this.#prepare(feed);
@@ -142,24 +145,44 @@ export class SheetFeeds {
     }
   }
 
-  /** The standing check, prepared (again): the ranks read, then `sheet.session` asked with no session (N4). */
-  async #prepare(feed: Feed): Promise<void> {
+  /**
+   * The standing check, prepared (again): the ranks read, then `sheet.session` asked with no session (N4). `keep`: the
+   * retry's, while the bindings cannot be read: the check in hand stays (it reads their readiness at every call) and the
+   * ask is what may load the spine; one that fails is worked out again as before.
+   */
+  async #prepare(feed: Feed, keep = false): Promise<void> {
     const n = ++feed.preparations;
-    feed.standing = null;
+    feed.preparing = true;
+    if (!keep) feed.standing = null;
     let standing: SheetStanding;
     try {
       standing = await prepareSheetStanding(feed.sub.who.member, { ranks: (member) => this.#ctx.ranks(member), dispatch: dispatchAs(this.#ctx.dispatch, feed.sub.channel.client), bindings: this.#ctx.bindings, records: this.#ctx.records });
     } catch (error) {
       if (n !== feed.preparations || this.#feeds.get(feed.sub) !== feed) return;
+      feed.preparing = false;
+      if (keep) return this.#settle(feed);
       // for the snapshot, and while the device holds a summary, the feed ends; else nothing is told, and it is tried again
       if (!feed.snapshotted || feed.given.size > 0 || feed.pending !== null) {
         this.#ctx.log(`endpoint: a sheet feed's standing could not be prepared: ${(error as Error).message}`);
         return void feed.sub.end('unavailable');
       }
-      return void feed.deferral.defer(() => this.#feeds.get(feed.sub) === feed && void this.#prepare(feed));
+      return feed.deferral.defer();
     }
     if (n !== feed.preparations || this.#feeds.get(feed.sub) !== feed) return;
+    feed.preparing = false;
     feed.standing = standing;
+    this.#settle(feed);
+  }
+
+  /**
+   * The one retry entry point (sheet-handover.ts' `Deferral`): a check that could not be prepared is prepared again; one
+   * in hand while the bindings cannot be read is prepared again keeping it (the ask loads a cold spine); else what is
+   * due is worked out again.
+   */
+  #retry(feed: Feed): void {
+    if (this.#feeds.get(feed.sub) !== feed || feed.preparing) return;
+    if (feed.standing === null) return void this.#prepare(feed);
+    if (!this.#ctx.bindings.ready()) return void this.#prepare(feed, true);
     this.#settle(feed);
   }
 
@@ -257,6 +280,7 @@ export class SheetFeeds {
       feed.snapshotted = false;
     } else {
       sub.clear();
+      feed.seq -= 1; // its frame never left: the next one takes its number, so the device sees no gap
       feed.told.add(pending.session); // worked out again as it was due
     }
     feed.pending = null;
@@ -291,7 +315,7 @@ export class SheetFeeds {
       feed.pending = { kind: 'snapshot', sessions };
       const names = [...sessions.keys()];
       sub.snap(at, { sessions: [...sessions.values()] }, SNAPSHOT, names.length === 0 ? undefined : standsAtTake(() => feed.standing, names, VIEWED));
-      if (deferred) feed.deferral.defer(() => this.#settle(feed));
+      if (deferred) feed.deferral.defer();
       return 'queued';
     }
     let deferred = false;
@@ -317,7 +341,7 @@ export class SheetFeeds {
       sub.ev({ epoch: this.#epoch, seq: ++feed.seq }, { session, summary: due }, due === null ? undefined : standsAtTake(() => feed.standing, [session], VIEWED));
       return 'queued';
     }
-    if (deferred) feed.deferral.defer(() => this.#settle(feed));
+    if (deferred) feed.deferral.defer();
     else feed.deferral.clear();
     return 'none';
   }

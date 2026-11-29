@@ -1276,4 +1276,27 @@ describe('attention.list’s sheet items (the question sheet’s C6.1)', () => {
     release();
     expect(await answer).toMatchObject({ ok: true, output: [] });
   });
+  it('reads no placement for an app session that lists only sheet items, so a read of it that would fail fails nothing, alike with a sheet the caller cannot view and without (N23)', async () => {
+    const answers: unknown[] = [];
+    for (const withSheet of [true, false]) {
+      const m = await sheetMachine();
+      m.run(MOVED, 'app-p', 'view');
+      m.items.set('app-p', [att('app-p', 'perm')]);
+      if (withSheet) {
+        m.run(RUN, 'app-h', null); // a MAWS-run session B does not view, its sheet listed under app-h
+        m.items.set('app-h', [sheetAtt('app-h', RUN)]);
+      }
+      // the spine cannot answer for app-h
+      m.f.spine.handle('session.get', (input) => {
+        const id = (input as { appSessionId: string }).appSessionId;
+        if (id === 'app-h') throw new Error('away');
+        return m.f.spine.records.get(id) ?? null;
+      });
+      const b = await openRemote(m.f, org.b1, org.B, { capabilities: SHEET });
+      const { ok, code, output } = (await call(b, 'attention.list', null)) as { ok?: unknown; code?: unknown; output?: unknown };
+      answers.push({ ok, code, output });
+    }
+    expect(answers[1]).toMatchObject({ ok: true, output: [att('app-p', 'perm')] });
+    expect(answers[0]).toEqual(answers[1]);
+  });
 });
