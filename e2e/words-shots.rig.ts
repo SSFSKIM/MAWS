@@ -54,6 +54,13 @@
 //
 //   WORDS_OUT=$HOME/maws-words/t815 pnpm shots:words -g "board 815"
 //
+// The owner's observations 2 and 3 (items 5 and 12: board ticket 703, a blocked call nobody approved under the newest
+// turn's line; a computer-use call and a failed call joining their run) added launch o23 and the `o23-` scenes, in the
+// transcript and in the to-human view, from invented transcripts. One launch alone, from either build, master's for the
+// before pictures:
+//
+//   WORDS_OUT=$HOME/maws-words/o23-after pnpm shots:words -g "owner obs 23"
+//
 // The `m1-` to `m5-` scenes are each their milestone's, so their "before" is this rig run against master's build: in a
 // clean checkout of master, `git checkout <this branch> -- e2e/words-shots.rig.ts e2e/support`, then the command above.
 // Every launch's state is set from this file and e2e/support (fixtures, seams master's main already has). Each m1 to m5
@@ -119,7 +126,7 @@ test.skip(!OUT, 'WORDS_OUT names the folder the captures go to');
 // box's; 'm3' one its M3 added for the panels beside the conversation; 'm4' one its M4 added for the window, the typed
 // dialogs and Customize; 'm5' one its M5 added for the library, an opened artifact and the editors. A folder is under
 // src/renderer/src, or from the repository's root when it starts with src/.
-type Meta = { id: string; title: string; how: string; state: string; folders: string[]; hover?: boolean; round?: 2 | 'm0' | 'm1' | 'm2' | 'm3' | 'm4' | 'm5' | 'rv' | 'tc' | 'qs' };
+type Meta = { id: string; title: string; how: string; state: string; folders: string[]; hover?: boolean; round?: 2 | 'm0' | 'm1' | 'm2' | 'm3' | 'm4' | 'm5' | 'rv' | 'tc' | 'qs' | 'o23' };
 const META: Meta[] = [];
 const results: { id: string; ok: boolean; error?: string; notes?: string[] }[] = [];
 const wanted = (id: string) => !ONLY || ONLY.has(id) || [...ONLY].some((o) => o.endsWith('*') && id.startsWith(o.slice(0, -1)));
@@ -9232,6 +9239,202 @@ test('owner obs 4: the model menu, Bypass, the Auto card, folding a tool block',
         } else await expect(lineOf(), 'master’s call still open').toHaveAttribute('aria-expanded', 'true', { timeout: 3_000 });
       },
     });
+  } finally {
+    await maws.cleanup();
+  }
+});
+
+// ======================================================================================================================
+// Launch o23 (owner observations 2 and 3, items 5 and 12: board ticket 703, and which calls join a run): three invented
+// sessions the engine store lists, drawn by the build under test. The scratch engine store holds the to-human plugin's
+// installation as launch 15's does, so the session whose turn holds `mcp__to-human__message` calls draws the to-human
+// view; the others draw the transcript. The sessions:
+//   blocked  two turns, each ending on a command the auto mode classifier blocked (its result row carries
+//            `toolDenialKind: "automode-blocked"`), the older one's turn ended before the newest's: on the branch the
+//            newest turn's blocked row stands under its line while the turn is folded, the older one's is folded;
+//   report   the newest turn's work between two of the agent's messages, a command blocked in it: the to-human view;
+//   joined   a stretch of calls between two texts, a read and a search, a command that failed, two computer-use `js`
+//            calls that failed, the command again and a `js` call that signed in (its browser activity sent to the
+//            window as main sends it): one run on the branch, several lines on master.
+// Every check finds rows by `data-row-id`, `data-cell-id` and `aria-expanded`, which both builds draw, so the same scenes
+// run on master for the before pictures.
+// ======================================================================================================================
+const O23 = { blocked: 0, report: 1, joined: 2 } as const;
+type O23Key = keyof typeof O23;
+const o23DiskId = (key: O23Key) => `0f7a8b9c-0000-4000-8000-0000000023${String(O23[key]).padStart(2, '0')}`;
+const o23Tool = (key: O23Key, name: string) => `toolu_01O23${O23[key]}${name}`;
+const o23 = (meta: Omit<Meta, 'round'>): Meta => ({ ...meta, round: 'o23' });
+const O23_BLOCKED = (reason: string) => `Permission for this action was denied by the Claude Code auto mode classifier. Reason: ${reason}. If you have other tasks that don't depend on this action, continue working on those.`;
+function o23Transcript(key: O23Key, repo: string): { rows: Record<string, unknown>[]; js: TcSpan | null } {
+  const i = O23[key];
+  const engineId = o23DiskId(key);
+  const rows: Record<string, unknown>[] = [];
+  let parent: string | null = null;
+  let n = 0;
+  let clock = Date.UTC(2026, 10, 28, 9, 0, 0) + i * 3_600_000;
+  let js: TcSpan | null = null;
+  const tool = (name: string) => o23Tool(key, name);
+  const uuid = () => `d${i}000000-0000-4000-8000-${String(++n).padStart(12, '0')}`;
+  const base = (type: string, id: string) => ({ type, uuid: id, parentUuid: parent, isSidechain: false, cwd: repo, sessionId: engineId, version: '2.1.322', timestamp: new Date((clock += 4_000)).toISOString(), userType: 'external', entrypoint: 'sdk-ts' });
+  const add = (type: string, fields: Record<string, unknown>) => {
+    const id = uuid();
+    rows.push({ ...base(type, id), ...fields });
+    parent = id;
+    return id;
+  };
+  const prompt = (text: string) => add('user', { message: { role: 'user', content: text }, origin: { kind: 'human' }, promptSource: 'sdk', turnOrigin: 'human' });
+  const assistant = (content: unknown[], stop: string) => add('assistant', { message: { id: `msg_o23${i}${String(n).padStart(4, '0')}`, type: 'message', role: 'assistant', model: 'claude-haiku-4-5-20251001', content, stop_reason: stop, usage: { input_tokens: 1, output_tokens: 1 } } });
+  const note = (text: string) => assistant([{ type: 'text', text }], 'tool_use');
+  const answer = (text: string) => assistant([{ type: 'text', text }], 'end_turn');
+  const call = (id: string, name: string, input: Record<string, unknown>, result: { output: unknown; content: unknown; error?: true; denial?: string }) => {
+    assistant([{ type: 'tool_use', id, name, input }], 'tool_use');
+    add('user', { toolUseResult: result.output, ...(result.denial && { toolDenialKind: result.denial }), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: result.content, is_error: result.error === true }] } });
+  };
+  const bash = (stdout: string) => ({ stdout, stderr: '', interrupted: false, isImage: false, noOutputExpected: false });
+  const end = () => add('system', { subtype: 'turn_duration', durationMs: 38_000 });
+  const message = (name: string, text: string, final: boolean) => call(tool(name), 'mcp__to-human__message', { text, final }, { output: 'sent', content: 'sent' });
+  const blockedCall = (name: string, command: string, description: string) => {
+    const text = O23_BLOCKED('Fetches from a host outside the allowed list');
+    call(tool(name), 'Bash', { command, description }, { output: `Error: ${text}`, content: text, error: true, denial: 'automode-blocked' });
+  };
+  const tests = () => call(tool('Test'), 'Bash', { command: 'pnpm test', description: 'Run the unit tests' }, { output: bash(' Test Files  8 passed (8)\n      Tests  42 passed (42)'), content: ' Test Files  8 passed (8)\n      Tests  42 passed (42)' });
+  if (key === 'blocked') {
+    prompt('Fetch the release notes page and summarise what changed.');
+    note('Fetching the release notes.');
+    blockedCall('Older', 'curl -s https://example.com/release-notes', 'Fetch the release notes');
+    answer('The fetch was blocked by auto mode. Shall I use the staging mirror instead?');
+    end();
+    prompt('Use the staging mirror, and run the tests first.');
+    note('Running the tests, then fetching from the mirror.');
+    tests();
+    blockedCall('Newest', 'curl -s https://staging.example.com/release-notes', 'Fetch the notes from the mirror');
+    answer('The tests pass, but the fetch from the staging mirror was blocked too. Want me to try another way?');
+    end();
+  } else if (key === 'report') {
+    prompt('Run the tests, fetch the release notes from the staging mirror and tell me what changed.');
+    message('Start', 'Running the tests, then fetching the notes.', false);
+    tests();
+    blockedCall('Newest', 'curl -s https://staging.example.com/release-notes', 'Fetch the notes from the mirror');
+    message('Done', 'The tests pass, but auto mode blocked the fetch from the staging mirror. Approve it and I will run it again.', true);
+    end();
+  } else if (key === 'joined') {
+    prompt('Check that the staging sign-in works in the browser, and that the build passes.');
+    note('Looking at the sign-in form first.');
+    const form = '<form id="sign-in">\n  <input id="email" type="email">\n  <button>Sign in</button>\n</form>\n';
+    call(tool('Read'), 'Read', { file_path: `${repo}/src/sign-in.html` }, { output: { type: 'text', file: { filePath: `${repo}/src/sign-in.html`, content: form, numLines: 4, startLine: 1, totalLines: 4 } }, content: form.split('\n').filter(Boolean).map((line, k) => `${k + 1}\t${line}`).join('\n') });
+    call(tool('Grep'), 'Grep', { pattern: 'sign-in', path: repo, output_mode: 'files_with_matches' }, { output: { mode: 'files_with_matches', filenames: ['src/routes.ts'], numFiles: 1 }, content: 'Found 1 file\nsrc/routes.ts' });
+    const broken = 'Exit code 1\nerror TS2304: Cannot find name \'session\'.\n  src/routes.ts:14:9';
+    call(tool('Build'), 'Bash', { command: 'pnpm build', description: 'Build the app' }, { output: `Error: ${broken}`, content: broken, error: true });
+    const missing = 'Error: no element matches #email (waited 5000 ms)';
+    call(tool('Js1'), CUA_JS, { code: "const tab = await cua.browser.open('http://127.0.0.1:4173/sign-in');\nawait tab.fill('#email', 'demo@example.test');", timeout_ms: 30_000 }, { output: missing, content: [{ type: 'text', text: missing }], error: true });
+    call(tool('Js2'), CUA_JS, { code: "await tab.waitFor('#email');", timeout_ms: 30_000 }, { output: missing, content: [{ type: 'text', text: missing }], error: true });
+    call(tool('Build2'), 'Bash', { command: 'pnpm build && pnpm preview --port 4173 &', description: 'Build and serve the app' }, { output: bash('built in 2.1s'), content: 'built in 2.1s' });
+    const id = tool('Js3');
+    assistant([{ type: 'tool_use', id, name: CUA_JS, input: { code: TC_CELL, timeout_ms: 30_000 } }], 'tool_use');
+    const start = clock;
+    const text = 'Signed in: the page now reads “Dashboard”.';
+    add('user', { toolUseResult: [{ type: 'text', text }], message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text }], is_error: false }] } });
+    js = { start, end: clock };
+    answer('Signing in works once the build serves: the demo account lands on the dashboard. The first build failed on a missing name, which the second build no longer hits.');
+    end();
+  }
+  return { rows, js };
+}
+
+const O23_IDS = ['o23-blocked-folded', 'o23-blocked-open', 'o23-rv-blocked', 'o23-run-closed', 'o23-run-open'];
+test('owner obs 23: a blocked call nobody approved under the newest turn’s line, and computer-use and failed calls in one run', async () => {
+  test.setTimeout(600_000);
+  if (!O23_IDS.some(wanted)) return;
+  const repos = REPOS.map((name) => makeRepo(name, name === 'stages' ? 'scheduled' : undefined));
+  const repoOf = (key: O23Key) => repos[O23[key] % repos.length]!;
+  const config = join(SCRATCH, 'claude-config-o23');
+  rmSync(config, { recursive: true, force: true });
+  const spans: Partial<Record<O23Key, TcSpan>> = {};
+  for (const key of Object.keys(O23) as O23Key[]) {
+    const project = join(config, 'projects', repoOf(key).replace(/[^a-zA-Z0-9]/g, '-'));
+    mkdirSync(project, { recursive: true });
+    const { rows, js } = o23Transcript(key, repoOf(key));
+    writeFileSync(join(project, `${o23DiskId(key)}.jsonl`), `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`);
+    if (js) spans[key] = js;
+  }
+  trust(config);
+  installToHumanPlugin(config, { declares: true, version: '0.9.0' });
+  const usage = usageFixture();
+  const userData = join(SCRATCH, 'profile-o23');
+  rmSync(userData, { recursive: true, force: true });
+  mkdirSync(userData, { recursive: true });
+  const maws = await launchMaws({ userData, prepare: noGh, env: BASE_ENV({ CLAUDE_CONFIG_DIR: config, MAWS_CLAUDE_USAGE_DIR: usage, PATH: NO_GH_PATH }) });
+  const { page, app } = maws;
+  try {
+    await size(maws);
+    await light(page);
+    value(await invoke(page, 'settings.set', { gateway: { defaultRoute: 'direct' } })); // no relay in the run
+    const keys = Object.keys(O23) as O23Key[];
+    const sid: Partial<Record<O23Key, string>> = {};
+    await expect.poll(async () => {
+      const { sessions } = value(await invoke(page, 'session.list', {}));
+      for (const key of keys) sid[key] = sessions.find((s) => s.engineSessionId === o23DiskId(key))?.appId ?? '';
+      return keys.every((key) => sid[key]);
+    }, { timeout: 30_000 }).toBe(true).catch((error: unknown) => setupFailed(`the obs 23 sessions’ index (${keys.filter((key) => !sid[key]).join(', ')} not listed)`, error));
+    await dismissToasts(page);
+    if (sid.joined && spans.joined) await tcActivity(app, sid.joined, spans.joined);
+
+    const cellOf = (id: string) => pane(page).locator(`[data-cell-id="cell:${id}"]`).first();
+    const rowOf = (id: string) => pane(page).locator(`[data-row-id="${id}"]`).first();
+    const turnLines = (open: boolean) => pane(page).locator(`.transcript-row[data-kind="divider"] button.transcript-disclosure[aria-expanded="${open}"]`);
+    const newestLine = () => pane(page).locator('.transcript-row[data-kind="divider"] button.transcript-disclosure').last();
+    const closedLines = () => pane(page).locator('[data-row-id^="record-fold:closed:"] button');
+    const openStretches = () => pane(page).locator('[data-row-id^="record-fold:open:"] button');
+    // a session opened afresh: every turn folded, every stretch of the report and every call's or run's line closed
+    const opened = async (key: O23Key) => {
+      if (!sid[key]) throw new Error(`the ${key} session was not listed by the index`);
+      await openSession(page, sid[key]!);
+      await expect(pane(page).locator('.transcript-row[data-kind]').first()).toBeVisible({ timeout: 20_000 });
+      await unfold(page, openStretches(), 'an opened record line', 8);
+      await unfold(page, pane(page).locator('.transcript-cell-line[aria-expanded="true"], .transcript-run-line[aria-expanded="true"]'), 'an opened call’s or run’s line', 20);
+      await unfold(page, turnLines(true), 'an opened turn’s line', 6);
+      await page.waitForTimeout(600);
+    };
+    const FOLDERS = ['transcript/model', 'transcript/view/rows', 'transcript/view/cells', 'blocked-call'];
+    const meta = (id: string, title: string, how: string, state: string, folders = FOLDERS) => o23({ id, title, how: `${how} (launch o23)`, state, folders });
+
+    // ---- board ticket 703 ----------------------------------------------------------------------------------------------
+    const newest = o23Tool('blocked', 'Newest');
+    await shot(page, meta('o23-blocked-folded', 'The newest turn ended on a blocked command, both turns folded', 'The session “blocked” (invented), opened; both turns folded, as a finished turn is', 'The branch: under the newest turn’s line, its blocked command “Auto mode blocked: …” with Approve and retry (greyed: the session is not running here); the older turn’s blocked command folded behind its line. Master: both turns folded to their lines, each counting “1 auto-denied”'), async () => {
+      await opened('blocked');
+      await toEnd(page);
+    }, { check: () => inView(newestLine(), 'the newest turn’s line') });
+    await shot(page, meta('o23-blocked-open', 'The newest turn opened', 'The session “blocked” (invented), opened, then the newest turn’s line pressed', 'The turn’s work open: the tests, then the blocked command at its place with its button, drawn once; nothing under the turn’s line'), async () => {
+      await opened('blocked');
+      await toEnd(page);
+      await press(page, newestLine(), 'the newest turn’s line');
+      await page.waitForTimeout(800);
+      await seek(page, cellOf(newest));
+    }, { check: checks(() => expect(newestLine(), 'the newest turn open').toHaveAttribute('aria-expanded', 'true', { timeout: 3_000 }), () => inView(cellOf(newest), 'the blocked command')) });
+    await shot(page, meta('o23-rv-blocked', 'The to-human view of a turn with a blocked command', 'The session “report” (invented: the agent’s messages around its work), opened', 'The branch: the person’s prompt, the agent’s first message, the record line, and under it the blocked command with Approve and retry, then the last message. Master: the blocked command inside the record line', ['owner/view', ...FOLDERS]), async () => {
+      await opened('report');
+      await toEnd(page);
+    }, { check: () => inView(closedLines(), 'a closed record line') });
+
+    // ---- which calls join a run ---------------------------------------------------------------------------------------
+    const run = () => rowOf(`group:cell:${o23Tool('joined', 'Read')}`);
+    const runLine = () => run().locator('.transcript-run-line').first();
+    await shot(page, meta('o23-run-closed', 'A stretch of calls between two texts, its run closed', 'The session “joined” (invented; a js call’s browser activity sent to the window), its turn opened, every run closed', 'The branch: one run line for the read, the search, the failed build, the two failed js calls, the build again and the js call that signed in, its caption saying what failed; the signed-in call’s browser activity under it. Master: a run, then each js call on a line of its own, a run of one between them'), async () => {
+      await opened('joined');
+      await press(page, newestLine(), 'the turn’s line');
+      await page.waitForTimeout(800);
+      await toTop(page);
+      await seek(page, run());
+    }, { check: () => inView(run(), 'the run') });
+    await shot(page, meta('o23-run-open', 'The same run opened', 'The session “joined” (invented), its turn opened, then the run’s line pressed', 'The branch: the run’s calls in its block, the failed ones with their marks, the browser activity under the js call that signed in. Master: the first run’s block, then the js calls outside it'), async () => {
+      await opened('joined');
+      await press(page, newestLine(), 'the turn’s line');
+      await page.waitForTimeout(800);
+      await toTop(page);
+      await seek(page, run());
+      if ((await runLine().getAttribute('aria-expanded')) !== 'true') await press(page, runLine(), 'the run’s line');
+      await page.waitForTimeout(800);
+    }, { check: () => expect(runLine(), 'the run open').toHaveAttribute('aria-expanded', 'true', { timeout: 3_000 }) });
   } finally {
     await maws.cleanup();
   }
