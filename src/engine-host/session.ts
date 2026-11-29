@@ -383,6 +383,9 @@ export class EngineSession {
   private readonly ringer: SheetRinger | null;
   private readonly launchedWithSheet: boolean;
   private sheetToolShown: boolean | null = null;
+  // The branch review, finding 2: a plugin reload makes the evidence unknown again; an `mcp_status` answer asked before
+  // the newest reload (its ask's token at or below this) is no evidence
+  private sheetEvidenceFloor = 0;
   private mcpReading = false;
   // M4 fix wave 1: Stops accepted whose `interrupt()` has not returned. A Stop owns the session from its acceptance, before
   // the owed interrupt's save and the queue's own count; the queue's `stopOwns()` carries it on to the interrupted turn's end
@@ -558,7 +561,7 @@ export class EngineSession {
       sheetLaunch: () => (!this.launchedWithSheet ? 'no' : this.sheetToolShown === null ? 'unknown' : this.sheetToolShown ? 'yes' : 'no'),
       askEvidence: () => void this.readMcpServers(),
       ready: () => this.processState === 'ready' && !this.hidden && !this.frozen,
-      busy: () => this.queue.busy,
+      busy: () => this.queue.ringWaits(), // the branch review, finding 1: the one question the ringer asks of the queue
       stopOwns: () => this.stopOwns(),
       write: async () => {
         await this.queue.steer(SHEET_RING, { priority: 'next', host: true, preface: (messageUuid) => [{ event: 'sheet_ring', messageUuid }] });
@@ -1032,7 +1035,7 @@ export class EngineSession {
     if (this.tracker.applyMcpStatus(answer, asked)) this.touch();
     // the question sheet's C5, M4: row 2's evidence; a "no" read before any init frame reported the servers is none yet
     const shown = EngineSession.showsSheetTool(answer);
-    this.sheetToolShown = shown || asked.reports > 0 ? shown : null;
+    if (asked.seq > this.sheetEvidenceFloor) this.sheetToolShown = shown || asked.reports > 0 ? shown : null;
     this.considerRing();
   }
 
@@ -1041,6 +1044,11 @@ export class EngineSession {
     this.tracker.applyReload(answer);
     this.publishCatalog();
     this.touch();
+    // the question sheet's C5 (the branch review, finding 2): the reload may have added or removed sminos's tool, so row
+    // 2's evidence is unknown until an `mcp_status` asked after it answers; it is asked now
+    this.sheetEvidenceFloor = this.mcpAsked().seq;
+    this.sheetToolShown = null;
+    void this.readMcpServers();
   }
 
   // The process's control client (null before spawn), for the per-subtype calls later milestones build on (M4's

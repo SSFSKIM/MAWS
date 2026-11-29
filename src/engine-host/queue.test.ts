@@ -2110,6 +2110,61 @@ describe('sendNow (UX wave U4a)', () => {
 
 // The question sheet's C5, M4 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, §V): the host's own
 // steer (the ring), the Stop's withdrawal of it, its settling, and a person's text, under the regression table's rows.
+// The question sheet's C5, the branch review's finding 1: the one question the ringer asks of the queue holds from the
+// host's acceptance of a person's message until that message is the engine's turn and the turn has ended
+describe('ringWaits, the ringer’s one question of the queue (question sheet C5, the branch review)', () => {
+  it('reads true before recovery, for a queued entry, and false only for an empty, idle, recovered queue', async () => {
+    const before = await harness({ recovered: false });
+    expect(before.queue.ringWaits()).toBe(true);
+    await before.queue.recover();
+    expect(before.queue.ringWaits()).toBe(false);
+    before.h.turn = true;
+    await before.queue.send('behind the turn');
+    before.h.turn = false;
+    expect(before.queue.busy).toBe(false);
+    expect(before.queue.ringWaits()).toBe(true); // a queued entry waits, the queue idle
+  });
+
+  it('holds while a turn’s end saves the queue before releasing the next entry: the ring never goes ahead of it', async () => {
+    const store = new MemorySessionStateStore();
+    const t = await harness({ store });
+    t.h.turn = true;
+    await t.queue.send('first'); // held behind the open turn
+    await t.queue.send('second');
+    t.h.turn = false;
+    await t.queue.onTurnEnded(turnEnded()); // `first` written
+    expect(t.writes.map((frame) => frame.message.content)).toEqual(['first']);
+    let land!: () => void;
+    const saved = new Promise<void>((resolve) => (land = resolve));
+    const save = store.saveQueue.bind(store);
+    store.saveQueue = async (id, state) => {
+      await saved;
+      await save(id, state);
+    };
+    t.h.turn = false; // `first`'s turn ends; its entry goes and the queue saves before releasing `second`
+    const ending = t.queue.onTurnEnded(turnEnded({ userMessageUuids: [t.writes[0]!.uuid as MessageUuid] }));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(t.queue.busy).toBe(false); // the window the review found: the turn closed, `second` still queued
+    expect(t.queue.ringWaits()).toBe(true);
+    land();
+    await ending;
+    expect(t.writes.map((frame) => frame.message.content)).toEqual(['first', 'second']);
+  });
+
+  it('holds from a person’s steer’s registration until its flush, before the normaliser has it', async () => {
+    const t = await harness({ holdWrites: true });
+    const steering = t.queue.steer('a steer', { priority: 'next', person: true });
+    expect(t.queue.busy).toBe(false); // the window the review found: registered, unflushed, no turn open
+    expect(t.queue.ringWaits()).toBe(true);
+    for (let i = 0; i < 10 && t.held.length === 0; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    expect(t.queue.ringWaits()).toBe(true);
+    t.held.shift()!();
+    await steering;
+    t.h.turn = false;
+    expect(t.queue.ringWaits()).toBe(false);
+  });
+});
+
 describe('the host’s own steer, the sheet’s ring (question sheet C5)', () => {
   const RING = 'The human answered questions on your sheet.\u2060';
   type Harness = Awaited<ReturnType<typeof harness>>;

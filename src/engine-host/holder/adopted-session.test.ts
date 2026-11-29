@@ -736,4 +736,38 @@ describe('an adopted sheet launch whose journal holds a started ring', () => {
     a.transport.exit(0);
     await a.session.exited;
   });
+
+  // The branch review, finding 3 (W7-zero's order): the old manager's Stop was written after the ring started and before
+  // its echo, so no turn was open; the interrupt is still the Stop's, and the adopter's aborted zero-turn result is its
+  // end, which takes no hold of what the adopter was told since
+  it('an adoption between a Stop on a started ring and its aborted result: the Stop owns the end, and no hold is taken', async () => {
+    const plan = planOf();
+    const ring = 'r-started-0002';
+    predecessor(plan, (w) => {
+      w.row('meta', { event: 'sheet_ring', messageUuid: ring });
+      w.row('out', { type: 'user', uuid: ring, message: { role: 'user', content: SHEET_RING }, parent_tool_use_id: null, origin: { kind: 'human' }, priority: 'next' });
+      w.row('in', { type: 'command_lifecycle', command_uuid: ring, state: 'queued', uuid: 'lc-q', session_id: 's' });
+      w.row('in', { type: 'command_lifecycle', command_uuid: ring, state: 'started', uuid: 'lc-s', session_id: 's' });
+      w.row('out', { type: 'control_request', request_id: 'old-int', request: { subtype: 'interrupt' } });
+      w.row('in', { type: 'control_response', response: { subtype: 'success', request_id: 'old-int', response: { still_queued: [] } } });
+    });
+    const store = new MemorySessionStateStore();
+    await store.saveQueue(spec.appSessionId, { paused: true, pauseReason: 'interrupt', entries: [] }); // the Stop's pause, saved while its run had not ended
+    const sheet = new SheetOwed({ store, log: () => {} });
+    const a = adopter(plan, { envKeys: [QUESTION_SHEET_ENV] }, store, { session: { sheet } });
+    await a.session.start();
+    a.caughtUp();
+    await until(() => a.session.lifecycle === 'ready', 'ready');
+    await sheet.tell([{ appSessionId: spec.appSessionId, main: ['k-main-0002'], rest: [] }]); // told after the Stop
+    const result = { type: 'result', subtype: 'error_during_execution', is_error: true, duration_ms: 1, duration_api_ms: 0, num_turns: 0, stop_reason: null, total_cost_usd: 0, usage: { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }, modelUsage: {}, permission_denials: [], terminal_reason: 'aborted_streaming', errors: [], origin: { kind: 'human' }, user_message_uuids: [ring], uuid: 'r-2', session_id: 's' };
+    a.transport.push(result, 1);
+    a.transport.push({ type: 'command_lifecycle', command_uuid: ring, state: 'completed', uuid: 'lc-c', session_id: 's' }, 2);
+    await until(() => a.transport.journaledSeqs.includes(2), 'the ring’s end journaled');
+    await sleep(10);
+    expect(a.logs.filter((line) => line.startsWith('sheet ring: ended'))).toEqual(['sheet ring: ended stopped']);
+    expect([...sheet.of(spec.appSessionId).hold]).toEqual([]);
+    expect(await store.loadSheetHold(spec.appSessionId)).toEqual([]);
+    a.transport.exit(0);
+    await a.session.exited;
+  });
 });

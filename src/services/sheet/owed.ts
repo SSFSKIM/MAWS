@@ -45,6 +45,9 @@ export interface SheetOwedDeps {
     onChange(listener: (appSessionId: AppSessionId) => void): () => void; // the index's own announcement: a holder, an archive
     transcriptOf(appSessionId: AppSessionId): Promise<string | null>; // the row's `transcript_path`, else where the engine writes it
     acquire(appSessionId: AppSessionId, reason: 'resume', options: { requireEmptyMessage: true }): Promise<AcquireOutcome>;
+    // the branch review, finding 5: a message retained for the session was let go with no change to its record (the
+    // session service's "Back to editing", a discard): a start refused for it may be tried again
+    onMessageCleared?(listener: (appSessionId: AppSessionId) => void): () => void;
   };
   lastWriter?: (transcript: string) => Promise<string | null>; // the tests' seam; defaults to lastEntrypoint
   clock?: SheetTellerClock; // the tests' clock: every retry
@@ -326,6 +329,10 @@ export function startSheetTeller(deps: SheetOwedDeps): SheetTeller {
       log(`${id}: every answer it owes is in a Stop's hold; not started`);
       return;
     }
+    // the branch review, finding 6: `want` and the telling can wait a minute, in which a terminal may have resumed the
+    // session, written and exited; the last writer is read again after them, before the last synchronous check
+    if ((await lastWriter(transcript)) !== OWN_ENTRYPOINT) return;
+    if (stopped) return;
     // e. the acquisition, which requires that no message wait. M4 fix wave 2: the row is derived again in the same
     // synchronous stretch as the acquisition; changed since the table whose `held` was read (an answer retracted while
     // the telling ran), nothing is acquired on that reply, and a pass from a fresh table takes it up
@@ -373,6 +380,7 @@ export function startSheetTeller(deps: SheetOwedDeps): SheetTeller {
   const offs = [
     deps.sheet.onChange((summary, _session, was) => changed(summary?.appSessionId ?? was?.appSessionId ?? null)),
     deps.sessions.onChange((appSessionId) => changed(appSessionId)),
+    deps.sessions.onMessageCleared?.((appSessionId) => changed(appSessionId)) ?? (() => {}),
     deps.host.onLink(() => {
       // a new welcome, or the link gone: no table is acknowledged under the next one
       acknowledged = null;
