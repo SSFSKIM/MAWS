@@ -431,8 +431,9 @@ test.describe('the wake (B.h; P12)', () => {
     const before = board.board.acts().length;
     const acts: string[] = [];
     page.on('request', (request) => void (new URL(request.url()).pathname === '/api/tasks/act' && acts.push(request.method())));
-    await board.restart();
+    await board.stop(); // the old connection ends here, and reads nothing more
     const heldBefore = reads.held();
+    await board.restart();
     await expect.poll(() => reads.held(), { timeout: 20_000 }).toBeGreaterThan(heldBefore); // the new connection paired, its first read held
     await expect(card(page, 't1').locator('[data-task-not-current]')).toBeVisible({ timeout: 10_000 });
     await expect(field(page, 't1')).toHaveValue('logged in with account B');
