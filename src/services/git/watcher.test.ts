@@ -430,7 +430,7 @@ describe('the repository watcher debounces, coalesces and backs off', () => {
     watcher.dispose();
   });
 
-  it('re-reads the roots due one at a time, and waits nine times as long as a sweep took before the next', async () => {
+  it('re-reads the roots due one at a time, and waits thirty times as long as a sweep took before the next', async () => {
     const fake = fakeWatch();
     const starts: [string, number][] = [];
     let slow = false;
@@ -447,13 +447,13 @@ describe('the repository watcher debounces, coalesces and backs off', () => {
     await vi.advanceTimersByTimeAsync(300);
     slow = true;
     const t0 = Date.now();
-    await vi.advanceTimersByTimeAsync(RECHECK_MS * 4);
+    await vi.advanceTimersByTimeAsync(RECHECK_MS * 8);
     const at = starts.map(([directory, time]) => [directory, time - t0]);
     expect(at.slice(0, 4)).toEqual([
       ['/one', at[0]![1]],
       ['/two', (at[0]![1] as number) + 500], // the second waits for the first
-      ['/one', (at[0]![1] as number) + 1000 + 9000], // the sweep took 1 s: the next tick 9 s after it ends
-      ['/two', (at[0]![1] as number) + 1000 + 9000 + 500],
+      ['/one', (at[0]![1] as number) + 1000 + 30000], // the sweep took 1 s: the next tick 30 s after it ends
+      ['/two', (at[0]![1] as number) + 1000 + 30000 + 500],
     ]);
     watcher.dispose();
   });

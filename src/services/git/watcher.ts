@@ -23,7 +23,7 @@
 // filename would have it read (FSEvents drops some events outright, and no stat cheaper than `git status` sees a write
 // anywhere in a worktree). One timer for the watcher while it holds a root, every RECHECK_TICK_MS: the roots due are read
 // one at a time (none in flight, none with a pass pending, none polling or backed off after a timeout), and the next tick
-// waits at least RECHECK_SHARE times as long as that sweep took, so these reads take at most a tenth of the time however
+// waits at least RECHECK_SHARE times as long as that sweep took, so these reads take at most about a thirtieth of the time however
 // many roots are held. A lost event costs RECHECK_MS and a tick or so; a root that events keep fresh is not re-read.
 // What git ignores is read when the root's tree first asks and rebuilt when its inputs change (the final review's
 // finding 3): a `.gitignore` anywhere in the tree, the common dir's `info/exclude` and the git dir's HEAD rebuild it at
@@ -77,7 +77,7 @@ const BACKOFF_MS = 5000; // after a status timeout, until a status succeeds
 export const POLL_MS = 5_000; // a polling root's status period, doubled after a timeout until a status succeeds
 export const RECHECK_MS = 5_000; // a root no pass has read for this long is read again
 export const RECHECK_TICK_MS = 1_000; // how often the roots due are looked for
-const RECHECK_SHARE = 9; // after a sweep, the next waits at least this many times as long as it took
+const RECHECK_SHARE = 30; // after a sweep, the next waits at least this many times as long as it took
 // When several kinds of path changed in one window, the event names the weightiest; HEAD moving outranks them all.
 const WEIGHT: Record<Exclude<GitChangeReason, 'initial'>, number> = { worktree: 0, index: 1, refs: 2, head: 3 };
 
