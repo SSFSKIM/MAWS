@@ -22,7 +22,7 @@ How to see each of these is Concrete Steps. What closes the child is its accepta
 - [x] (2026-11-29 09:40Z) M3 — The `sheet` feed, the attention feed's cut and silence, the capability. Gates green (run 46230154651; 46234254994 and 46237307442 on the review fixes); task review clean after two fix rounds, one finding shipped with and logged in `docs/tech-debt-tracker.md` (the order of coalesced attention changes under backpressure).
 - [x] (2026-11-29 19:30Z) The branch review (high rung): eight findings, then five in its re-read, then one in a narrow confirmation, all fixed (f9979fd8b, f2916f4a2, 014fa54da; gates 46244375559, 46283012748, 46285733086). The order side channel, logged at M3, was fixed by the coordinator's ruling.
 - [ ] The landing (M1 to M3, one pull request).
-- [ ] M4 — Live on a Mac, the acceptance as written, the record.
+- [x] (2026-11-29 20:30Z) M4 — Live on a Mac, the acceptance as written, the record. Steps 1 to 10 (6a included) passed whole on a second Mac on `3d0eaaeee` (branch `question-sheet-c6-1-live`, cut at the landing's head `acdac8280`; static green, run 46293172347); no defect in shipped code; US$0.0125 of Haiku across four attempts. Notes: `spikes/question-sheet-c6-1-live/RUN.md`.
 
 ## Words this document adds
 
@@ -652,7 +652,7 @@ For M3's first test, before `attention-feed.ts` is edited: `pnpm vitest run test
 
 **The landing.** One pull request for M1 to M3, reviewed at the high rung, with `--gates all` on its head.
 
-**M4.** On a Mac, under the load rule, with the tree built from the landing's head (`pnpm install && pnpm build`) and `<doperpowers>` a checkout whose sminos has the sheet (the set's pin in `test/fixtures/sheet/PROVENANCE.md` names the revision).
+**M4.** On a Mac, under the load rule, with the tree built from the landing's head (`pnpm install && pnpm build`) and `<doperpowers>` a checkout whose sminos has the sheet and `sminos sheet surfaces`: the set's pin in `test/fixtures/sheet/PROVENANCE.md` (`2594002a`) has no `surfaces`, so step 2 needs `f89c328d` (doperpowers pull request #642, the revision C4's live run used), which publishes the same `sminos/types/sheet` tree.
 
     SHEET_LIVE_DOPERPOWERS=<doperpowers> SHEET_LIVE_OUT=/tmp/<a new directory> SHEET_LIVE_PORT=47592 \
     [SHEET_LIVE_CLAUDE=<the terminal's claude>] [SHEET_LIVE_MODEL=haiku] [SHEET_LIVE_BUDGET=1.00] \
@@ -675,12 +675,16 @@ For M3's first test, before `attention-feed.ts` is edited: `pnpm vitest run test
 
 | step | size (bytes) | time (ms) | on which head |
 |---|---|---|---|
-| 4 · the view (median of three) | | | |
-| 5 · the body (median of three) | | | |
-| 6 · the put, to `ack` (one observation) | | | |
-| 6 · the put, to `done` (one observation) | | | |
-| 7 · the resend, to `ack` (one observation) | | | |
-| 7 · the resend, to `done` (one observation) | | | |
+| 4 · the view (median of three) | 1,924 | 1.6 | `3d0eaaeee` |
+| 5 · the body (median of three) | 230 | 1.0 | `3d0eaaeee` |
+| 6 · the put, to `ack` (one observation) | 62 | 23.3 | `3d0eaaeee` |
+| 6 · the put, to `done` (one observation) | 234 | 495.4 | `3d0eaaeee` |
+| 7 · the resend, to `ack` (one observation) | 62 | 9.5 | `3d0eaaeee` |
+| 7 · the resend, to `done` (one observation) | 234 | 530.2 | `3d0eaaeee` |
+
+A size is the UTF-8 length of the channel message as JSON before sealing; a time is from the device's send to the message's arrival. The view's size is the model's three questions' and varies by run. Step 7's `done` carried the entry `applied` with the first put's verdict time; `closed.q1` was unchanged, the transcript held one delivery, and the agent took no new turn. Step 6a: after 15 seconds with the channel open and nothing asked, the spine was loaded with the same `loadedAt` and no release logged, and the agent's fourth question was told on the feed with no request sent.
+
+**As run, how the rig differs from the Decisions above** (each a means, the scene unchanged): the org is the Miniflare hub in process with the admin's own root device, as `test/endpoint/process-endpoint.test.ts` makes it, since `startLocalOrg` is a Playwright module; the rig sends the machine's presence and no log-plane hello, which that hub refuses and nothing here reads; the device answers the endpoint's pings, which close a silent channel after about 15 seconds; the daemon's detached engine-host supervisor is ended by its lock after the daemon stops, as `process-endpoint.test.ts` ends it; and the budget is the rig's own guard (it stops before a model step past 85% of US$0.30), since the engine's `--max-budget-usd` holds only with `--print`. `tsconfig.node.json` includes `apps/sheet-page/e2e/live.ts`, and the endpoint import rule exempts the rig as it exempts `process-endpoint.test.ts`.
 
 ## Outcomes & Retrospective
 
@@ -693,6 +697,8 @@ What the reviews found, and what it says about the design: almost every finding 
 What the document got wrong about the codebase, fixed in place: no `SHEET_PUT_BUDGET_MS` was needed (nothing bounds a machine command by time); `isAction` drops an `action.session` without a `context`; four pins the Touches lists did not name meet every registry change; the order of sessions on the wire reaches main's notifier, so a remedy had to keep master's chronology (§P7). The spine stays loaded under an open channel, but nothing outside it watches the sheet's records, so a device with no open channel misses a terminal session's question until it reconnects: C6.3's, by the coordinator's ruling.
 
 Cost: three milestones, two fix rounds each for M2 and M3, a branch review of three reads; every gate on GitHub Actions, nothing run on the authoring machine.
+
+**M4 (2026-11-29).** A17 holds live: on a second Mac, a scratch native device read a real terminal session's sheet through a scratch endpoint (one page, 1,924 bytes, 1.6 ms), fetched a reference's body, sent an answer the agent received and quoted, and sent it again under a new operation id, which the door answered from its standing verdict without a second delivery; the spine stayed loaded under the open channel and a question put through the real door reached the feed unasked. No defect was found in shipped code; the four attempts' failures were the rig's own (the fixtures' pin of doperpowers predates `sminos sheet surfaces`; a device that does not answer pings is closed after about 15 seconds). That last fact holds for `test/support/sheet-device.ts` too: a suite that holds a channel idle longer is closed by the endpoint, which C6.2's and C6.3's suites should know.
 
 ## For the composite's writer
 
