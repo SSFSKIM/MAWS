@@ -897,9 +897,12 @@ It prints one line per cell, `ok` or what was observed, and writes `fixtures/qsh
 
     scripts/ci-gate.sh "$PWD" --gates static,unit,probes,e2e:tools,e2e:c7,e2e:settings,e2e:transcript,e2e:panel,e2e:to-human,e2e:lane-a,e2e:remote,e2e:supervisor-daemon,e2e:desk-web
 
-    cd ~/.local/share/question-sheet-c5/maws && pnpm install && scripts/e2e-build.sh plain
-    SHEET_LIVE_DOPERPOWERS=~/.local/share/question-sheet-c5/doperpowers SHEET_LIVE_OUT=~/.local/share/question-sheet-c5/out \
-      pnpm exec playwright test --config e2e/sheet-maws-live.config.ts
+    cd ~/.local/share/question-sheet-live/c5-m6/maws && pnpm install && scripts/e2e-build.sh plain
+    SHEET_LIVE_DOPERPOWERS=../dp-main SHEET_LIVE_DOPERPOWERS_OLD=../dp-old \
+    SHEET_LIVE_ENGINE=<the pinned engine's binary> SHEET_LIVE_FEATURES=<a feature-gate cache> \
+    SHEET_LIVE_OUT=../out-<stamp> pnpm exec playwright test --config e2e/sheet-maws-live.config.ts
+
+`dp-main` is doperpowers at the commit of `main` that holds M1, `dp-old` at `40b79a7d1` (scene 16's plugin, which the engine wrapper switches to). `SHEET_LIVE_GATEWAY` (the real model's Messages API, by default the relay on the Mac's loopback, `http://127.0.0.1:8641`), `SHEET_LIVE_CAP_USD` (at most and by default 0.5) and `SHEET_LIVE_KEEP=1` (the scratch root left in place) are optional. The scripted model is the stand-in of `e2e/support/model-stub.ts`, answering by a rule per scene and forwarding scenes 12 and 13 to the gateway under Haiku, each forwarded request priced from its own usage numbers and none sent once the spend is within US$0.05 of the cap.
 
 It ends `19 passed`, one test a scene, and leaves under `SHEET_LIVE_OUT` a line of `steps.jsonl` for each assertion, each record as it stood, and each session's journal and transcript. The scenes, in order; "the model" is the scripted one unless the scene says real, and "holds it once" is a count in the model's history:
 
