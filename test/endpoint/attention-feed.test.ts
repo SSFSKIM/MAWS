@@ -404,7 +404,7 @@ function sheetScene(options: { listed?: boolean } = {}) {
   // `refused`: the spine cannot load (another holds its lock, or it yielded); `loadsOnAsk`: it can, and the next
   // `sheet.session` loads it, the bindings ready from then (their own read loads nothing, as src/mawsd/sheet-seam.ts)
   // `heldAsk`: the next `sheet.session` waits for it (a request that waits on a load while newer ones are answered)
-  const state = { head: 1, views: new Set<string>(), ready: true, refused: false, loadsOnAsk: false, getFails: new Set<string>(), heldAsk: null as Promise<void> | null, asked: [] as string[] };
+  const state = { head: 1, views: new Set<string>(), ready: true, refused: false, loadsOnAsk: false, getFails: new Set<string>(), ofFails: new Set<string>(), heldAsk: null as Promise<void> | null, asked: [] as string[] };
   const ok = (value: unknown): HostResponse => ({ t: 'res', id: '0', ok: true, value });
   const feeds = new AttentionFeeds({
     dispatch: async (owner, name, input) => {
@@ -443,7 +443,14 @@ function sheetScene(options: { listed?: boolean } = {}) {
       };
     },
     sheetListed: () => listed,
-    bindings: { ready: () => state.ready, of: (session: string) => index.get(session) ?? null },
+    // `ofFails`: an engine session whose own binding read fails while the index is otherwise ready
+    bindings: {
+      ready: () => state.ready,
+      of: (session: string) => {
+        if (state.ofFails.has(session)) throw new Error('the binding could not be read');
+        return index.get(session) ?? null;
+      },
+    },
     records: { record: (target: SessionTarget) => sminos.get(`${target.lane}:${target.session}`) ?? null },
     recheckRetryMs: [20, 20],
     log: () => {},
@@ -942,5 +949,37 @@ describe('what an attention device sees depends on no sheet it was not given (th
     await new Promise((resolve) => setTimeout(resolve, 60));
     expect(s.bodies()).toEqual([{ appSessionId: 'app-t', items: [sheetItem('app-t', TERMINAL)], silent: [] }]);
     expect(s.ended()).toEqual([]);
+  });
+});
+
+describe('what an attention device is sent of a session beside a sheet it cannot judge (the question sheet’s C6.1, the branch review’s round 2b)', () => {
+  it('sends a first question of a sheet the member views at once, alike whether a sheet in the same app session whose own binding cannot be read sits beside it, and that sheet once it can be (N23)', async () => {
+    const sent: unknown[][] = [];
+    for (const withB of [true, false]) {
+      const s = sheetScene({ listed: true });
+      s.terminal(TERMINAL, 'app-x'); // A: the member views it, nothing on its sheet yet
+      s.state.views.add(`A:${TERMINAL}`);
+      if (withB) {
+        s.run(RUN, 'app-x'); // B: listed under the same app session; its own binding read fails, the index otherwise ready
+        s.state.views.add(`B:${RUN}`);
+        s.state.ofFails.add(RUN);
+        s.machine.set('app-x', [sheetItem('app-x', RUN)]);
+      }
+      s.open();
+      await settle();
+      expect(s.snaps(), String(withB)).toEqual([{ items: [], silent: [] }]);
+      s.change('app-x', [sheetItem('app-x', TERMINAL), ...(withB ? [sheetItem('app-x', RUN)] : [])]); // A's first question
+      await settle();
+      expect(s.bodies(), String(withB)).toEqual([{ appSessionId: 'app-x', items: [sheetItem('app-x', TERMINAL)], silent: [] }]);
+      sent.push(s.seen());
+      expect(s.ended(), String(withB)).toEqual([]);
+      if (withB) {
+        s.state.ofFails.delete(RUN); // B's binding can be read: the backoff works it out again, with no other event
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        expect(s.bodies().at(-1)).toEqual({ appSessionId: 'app-x', items: [sheetItem('app-x', TERMINAL), sheetItem('app-x', RUN)], silent: [] });
+        expect(s.ended()).toEqual([]);
+      }
+    }
+    expect(sent[0]).toEqual(sent[1]);
   });
 });

@@ -45,8 +45,8 @@
 // worked out, and a queued output checked again only where it names it), while a change of access, a new head, a hint
 // that a binding moved and the snapshot's read work out every session. A change confined to sheets the device was not
 // given (its list alike with their items left out) is about none of what it holds: its session is worked out, but one
-// the check cannot judge now ends nothing and republishes nothing, and is worked out again on the backoff, as is a
-// session with such an item withheld. The snapshot's sessions, and which of several due changes goes first, are in
+// with an item the device holds that the check cannot judge now ends nothing and republishes nothing, and is worked out
+// again on the backoff, as is a session with an item withheld (what was judged of it goes meanwhile). The snapshot's sessions, and which of several due changes goes first, are in
 // attention's order (sheet-handover.ts' `firstAsked`: the earliest item the device is sent, ties by the session's id),
 // never the order the machine first heard of each, which a hidden item can set.
 import { randomBytes } from 'node:crypto';
@@ -136,8 +136,8 @@ type Feed = {
   told: Set<string>;
   /**
    * The sessions to work out again for sheets the device was not given alone: a change confined to them, or an item of
-   * one withheld (the bindings unreadable). While the check cannot judge such a session it ends nothing and is
-   * republished nothing (N23); a session also told is worked out as told.
+   * one withheld (the bindings unreadable). While the check cannot judge an item of such a session that the device
+   * holds, it ends nothing and is republished nothing (N23); a session also told is worked out as told.
    */
   unheld: Set<string>;
   /** A signal of `ALL` since every session was last worked out: until then, every session is, not only those told. */
@@ -550,9 +550,11 @@ export class AttentionFeeds {
       if (this.#unplaced(feed, id)) continue; // its placement is read: settled again when it lands
       const cut = this.#cut(feed, id, items.get(id) ?? []);
       if (cut.moved) return this.#rankAgain(feed);
-      // worked out for sheets the device was not given alone, and the check cannot judge it now: nothing ends and
-      // nothing is republished; it stays unheld, worked out again on the backoff (N23)
-      if (!feed.full && !feed.told.has(id) && (cut.heldUnjudged || cut.deferred)) {
+      // worked out for sheets the device was not given alone, and an item it holds cannot be judged now: replacing the
+      // list is not safe, and nothing ends either; it stays unheld, worked out again on the backoff (N23). An item it
+      // was not given that cannot be judged (`deferred` alone) holds nothing back: what was judged goes, as for any
+      // session, and the session stays unheld for that item
+      if (!feed.full && !feed.told.has(id) && cut.heldUnjudged) {
         deferred = true;
         continue;
       }
