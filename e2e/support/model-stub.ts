@@ -11,8 +11,11 @@
 // blocks and tool calls), a promise of one (a reply the stand-in holds until the test lets it go), `{ forward }` (the
 // request goes on to a real Messages API, the gateway's, and its answer comes back as it streams), or nothing (the fixed
 // text). A forwarded request is sent under `forward.model` whatever the engine asked for, its usage numbers are read as
-// they stream and priced (`forward.price`), and once `forward.capUsd` would be passed no request goes on: the stand-in
-// answers an error instead, so a run cannot spend past its cap.
+// they stream and priced (`forward.price`). M6's fix wave 1: none can spend past `forward.capUsd`. Before a request goes
+// on, the most it can cost (`boundOf`) is reserved, and it goes on only if what was spent, what the requests in flight
+// reserved and its own bound stay within the cap; otherwise the stand-in answers an error. Its answer books its cost by
+// its usage numbers. An error answer books nothing (the API bills none). A success whose usage cannot be accounted (no
+// usage, a stream without its final count, an answer broken off) books its whole bound, and no request goes on after it.
 import { createServer, request as httpRequest, type IncomingHttpHeaders } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -39,6 +42,7 @@ export interface StubUsage {
   output_tokens: number;
   cache_creation_input_tokens: number;
   cache_read_input_tokens: number;
+  cache_creation?: { ephemeral_1h_input_tokens?: number }; // the part of the cache write kept an hour, at twice the input rate
 }
 
 export interface ModelRequest {
@@ -48,7 +52,7 @@ export interface ModelRequest {
   raw: string;
   main: boolean; // the engine's main loop (it sends the tool list), not a side request such as a title
   answered: 'fixed' | 'script' | 'forwarded' | 'refused';
-  forwarded?: { model: string; servedBy: string | null; status: number; usage: StubUsage | null; costUsd: number };
+  forwarded?: { model: string; servedBy: string | null; status: number; usage: StubUsage | null; boundUsd: number; costUsd: number };
   error?: string;
 }
 
@@ -57,14 +61,15 @@ export type StubAnswer = StubTurn | Promise<StubTurn> | { forward: true } | unde
 export interface ModelStubOptions {
   sideText?: string;
   script?: (request: ModelRequest) => StubAnswer;
-  forward?: { url: string; model: string; price: StubPrice; capUsd: number; marginUsd: number };
+  forward?: { url: string; model: string; price: StubPrice; capUsd: number };
 }
 
 export interface ModelStub {
   url: string; // http://127.0.0.1:<port>, the form MAWS_RELAY_URL admits
   requests: ModelRequest[];
   main(): ModelRequest[];
-  spentUsd(): number; // what the forwarded requests cost so far, by their own usage numbers
+  spentUsd(): number; // what the forwarded requests cost so far, by their own usage numbers (or their bound, unaccounted)
+  reservedUsd(): number; // the bounds of the forwarded requests still in flight
   close(): Promise<void>;
 }
 
@@ -93,13 +98,30 @@ function sse(id: string, model: unknown, turn: StubTurn): string {
 export function costOf(usage: StubUsage, price: StubPrice): number {
   const prompt = usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens;
   const long = prompt > 100_000 ? 5 : 1;
-  return (usage.input_tokens * price.input * long + usage.output_tokens * price.output * long + usage.cache_creation_input_tokens * price.cacheWrite * long + usage.cache_read_input_tokens * price.cacheRead * long) / 1_000_000;
+  const hour = Math.min(usage.cache_creation?.ephemeral_1h_input_tokens ?? 0, usage.cache_creation_input_tokens);
+  const write = (usage.cache_creation_input_tokens - hour) * price.cacheWrite + hour * price.input * 2;
+  return (usage.input_tokens * price.input + usage.output_tokens * price.output + write + usage.cache_read_input_tokens * price.cacheRead) * long / 1_000_000;
 }
 
-// The usage a streamed answer reports: message_start's, its output count replaced by message_delta's (cumulative)
+const FRAMING_TOKENS = 4_096; // what the API adds around a prompt (the tool-use system text, the turns' markers), at most
+
+/**
+ * The most a request can cost before it goes on: its prompt no more tokens than its body's bytes (a token is at least a
+ * byte) and the framing, each at the dearest prompt rate (an hour's cache write, twice the input rate), and its answer
+ * `max_tokens` at the output rate; past 100K the long-context rates, as `costOf` prices them.
+ */
+export function boundOf(body: string, maxTokens: number, price: StubPrice): number {
+  const prompt = Buffer.byteLength(body) + FRAMING_TOKENS;
+  const long = prompt > 100_000 ? 5 : 1;
+  return (prompt * Math.max(price.input * 2, price.cacheWrite, price.cacheRead) + maxTokens * price.output) * long / 1_000_000;
+}
+
+// The usage a streamed answer reports: message_start's, its output count replaced by message_delta's (cumulative); null
+// without a message_delta, whose count is the answer's final one
 function streamedUsage(text: string): { usage: StubUsage | null; model: string | null } {
   let usage: StubUsage | null = null;
   let model: string | null = null;
+  let final = false;
   for (const line of text.split('\n')) {
     if (!line.startsWith('data: ')) continue;
     try {
@@ -109,17 +131,20 @@ function streamedUsage(text: string): { usage: StubUsage | null; model: string |
         model = data.message.model ?? null;
       } else if (data.type === 'message_delta' && data.usage && usage) {
         usage = { ...usage, ...Object.fromEntries(Object.entries(data.usage).filter(([, v]) => typeof v === 'number')) } as StubUsage;
+        final = typeof data.usage.output_tokens === 'number';
       }
     } catch {
       // a line cut across chunks is read whole at the end
     }
   }
-  return { usage, model };
+  return { usage: final ? usage : null, model };
 }
 
 export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): Promise<ModelStub> {
   const requests: ModelRequest[] = [];
   let spent = 0;
+  const inFlight = new Map<number, number>(); // each forwarded request's bound, by its place, until its answer is booked
+  let halted: string | null = null; // why no request goes on any more
   const server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -159,7 +184,7 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
         record.error = String(error);
         answer = undefined;
       }
-      if (answer !== undefined && 'forward' in answer) return forward(record, req.headers, res, () => (spent));
+      if (answer !== undefined && 'forward' in answer) return forward(record, req.headers, res);
       if (answer === undefined) return reply(textTurn(main ? text : (opts.sideText ?? text)));
       record.answered = 'script';
       if ('then' in answer) {
@@ -173,8 +198,9 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
     });
   });
 
-  // A request sent on to the real Messages API under the forward's model; its answer streamed back as it arrives
-  function forward(record: ModelRequest, headers: IncomingHttpHeaders, res: import('node:http').ServerResponse, spentNow: () => number): void {
+  // A request sent on to the real Messages API under the forward's model, its bound reserved first; its answer streamed
+  // back as it arrives and booked once, when it ends or breaks off
+  function forward(record: ModelRequest, headers: IncomingHttpHeaders, res: import('node:http').ServerResponse): void {
     const f = opts.forward;
     const refuse = (message: string) => {
       record.answered = 'refused';
@@ -183,23 +209,42 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
       res.end(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message } }));
     };
     if (!f) return refuse('the model stub has no real model to forward to');
-    if (spentNow() + f.marginUsd > f.capUsd) return refuse(`the live run's cap of US$${f.capUsd} would be passed (spent ${spentNow().toFixed(4)})`);
+    if (halted !== null) return refuse(`no request goes on to the real model: ${halted}`);
+    const maxTokens = record.body.max_tokens;
+    if (typeof maxTokens !== 'number' || !Number.isInteger(maxTokens) || maxTokens <= 0) return refuse('the request names no max_tokens, so nothing bounds what it would cost');
     const body = JSON.stringify({ ...record.body, model: f.model });
+    const bound = boundOf(body, maxTokens, f.price);
+    const reserved = reservedUsd();
+    if (spent + reserved + bound > f.capUsd) return refuse(`the live run's cap of US$${f.capUsd} would be passed (spent ${spent.toFixed(4)}, in flight ${reserved.toFixed(4)}, this request at most ${bound.toFixed(4)})`);
+    inFlight.set(record.n, bound);
+    record.answered = 'forwarded';
+    record.forwarded = { model: f.model, servedBy: null, status: 0, usage: null, boundUsd: bound, costUsd: 0 };
+    // booked once: its cost, and why nothing goes on after it when its usage could not be accounted
+    const book = (cost: number, unaccounted: string | null) => {
+      if (!inFlight.delete(record.n)) return;
+      spent += cost;
+      record.forwarded!.costUsd = cost;
+      if (unaccounted !== null) {
+        halted = `request ${record.n}: ${unaccounted}; its bound of US$${bound.toFixed(4)} is booked`;
+        record.error = [record.error, halted].filter(Boolean).join('; ');
+      }
+    };
     const target = new URL('/v1/messages', f.url);
     const out: Record<string, string> = {};
     for (const [key, value] of Object.entries(headers)) if (typeof value === 'string' && !['host', 'content-length', 'connection', 'accept-encoding'].includes(key)) out[key] = value;
     out['content-length'] = String(Buffer.byteLength(body));
-    record.answered = 'forwarded';
-    record.forwarded = { model: f.model, servedBy: null, status: 0, usage: null, costUsd: 0 };
     const upstream = httpRequest(target, { method: 'POST', headers: out }, (answer) => {
-      record.forwarded!.status = answer.statusCode ?? 0;
+      const status = answer.statusCode ?? 0;
+      record.forwarded!.status = status;
       const kept: Buffer[] = [];
-      res.writeHead(answer.statusCode ?? 502, Object.fromEntries(Object.entries(answer.headers).filter(([key]) => !['content-length', 'transfer-encoding', 'connection'].includes(key))) as Record<string, string>);
+      let ended = false;
+      res.writeHead(status || 502, Object.fromEntries(Object.entries(answer.headers).filter(([key]) => !['content-length', 'transfer-encoding', 'connection'].includes(key))) as Record<string, string>);
       answer.on('data', (chunk: Buffer) => {
         kept.push(chunk);
-        res.write(chunk);
+        if (!res.destroyed) res.write(chunk);
       });
       answer.on('end', () => {
+        ended = true;
         res.end();
         const whole = Buffer.concat(kept).toString('utf8');
         let usage: StubUsage | null = null;
@@ -208,23 +253,40 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
         else {
           try {
             const parsed = JSON.parse(whole) as { usage?: StubUsage; model?: string };
-            usage = parsed.usage ?? null;
+            usage = typeof parsed.usage?.input_tokens === 'number' && typeof parsed.usage.output_tokens === 'number' ? parsed.usage : null;
             servedBy = parsed.model ?? null;
           } catch {
             // an error's body
           }
         }
-        record.forwarded = { ...record.forwarded!, servedBy, usage, costUsd: usage === null ? 0 : costOf(usage, f.price) };
-        spent += record.forwarded.costUsd;
-        if ((answer.statusCode ?? 0) >= 400) record.error = whole.slice(0, 2_000);
+        record.forwarded = { ...record.forwarded!, servedBy, usage };
+        if (status >= 400) {
+          record.error = whole.slice(0, 2_000);
+          return book(usage === null ? 0 : costOf(usage, f.price), null);
+        }
+        if (usage === null) return book(bound, `its answer (${status}) carried no usage that can be accounted`);
+        book(costOf(usage, f.price), null);
+      });
+      answer.on('close', () => {
+        if (!ended) book(bound, 'its answer broke off before its end');
+        if (!res.writableEnded) res.destroy();
       });
     });
-    upstream.on('error', (error) => {
+    upstream.on('error', (error: NodeJS.ErrnoException) => {
       record.error = String(error);
-      if (!res.headersSent) res.writeHead(502, { 'content-type': 'application/json' });
+      // a connection never made was never billed; anything later may have been
+      book(error.code === 'ECONNREFUSED' ? 0 : bound, error.code === 'ECONNREFUSED' ? null : `the real model's connection failed: ${error.message}`);
+      if (res.headersSent) return void res.destroy();
+      res.writeHead(502, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ type: 'error', error: { type: 'api_error', message: 'the real model could not be reached' } }));
     });
     upstream.end(body);
+  }
+
+  function reservedUsd(): number {
+    let sum = 0;
+    for (const bound of inFlight.values()) sum += bound;
+    return sum;
   }
 
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -234,6 +296,7 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
     requests,
     main: () => requests.filter((r) => r.main),
     spentUsd: () => spent,
+    reservedUsd,
     close: () =>
       new Promise((resolve) => {
         server.closeAllConnections();

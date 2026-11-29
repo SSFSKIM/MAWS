@@ -473,19 +473,21 @@ export function mawsLiveConfig(env: NodeJS.ProcessEnv = process.env): MawsLiveCo
     if (!value) throw new Error(`the MAWS-run live check needs ${name} (e2e/sheet-maws-live.rig.ts's header says what each variable names)`);
     return value;
   };
-  const doperpowers = need('SHEET_LIVE_DOPERPOWERS');
-  const doperpowersOld = need('SHEET_LIVE_DOPERPOWERS_OLD');
+  // every path the run hands on is absolute from here (Concrete Steps names the checkouts relative to the one run from,
+  // and the scratch runs a checkout's sminos with a /tmp project as its working directory)
+  const doperpowers = resolve(need('SHEET_LIVE_DOPERPOWERS'));
+  const doperpowersOld = resolve(need('SHEET_LIVE_DOPERPOWERS_OLD'));
   for (const [name, dir] of [['SHEET_LIVE_DOPERPOWERS', doperpowers], ['SHEET_LIVE_DOPERPOWERS_OLD', doperpowersOld]] as const) {
     for (const part of ['sminos/bin/sminos', 'sminos/.claude-plugin/plugin.json']) if (!existsSync(join(dir, part))) throw new Error(`${name} has no ${part}: not a doperpowers checkout`);
   }
-  const engine = need('SHEET_LIVE_ENGINE');
+  const engine = resolve(need('SHEET_LIVE_ENGINE'));
   if (!existsSync(engine)) throw new Error(`SHEET_LIVE_ENGINE names no file: ${engine}`);
   const cap = Number(env.SHEET_LIVE_CAP_USD ?? '0.5');
   if (!(cap > 0 && cap <= 0.5)) throw new Error(`SHEET_LIVE_CAP_USD is above 0 and at most 0.5, not ${env.SHEET_LIVE_CAP_USD}`);
   return {
     doperpowers, doperpowersOld, engine, capUsd: cap,
     out: freshOutside(need('SHEET_LIVE_OUT'), REPO_ROOT),
-    features: env.SHEET_LIVE_FEATURES ?? null,
+    features: env.SHEET_LIVE_FEATURES ? resolve(env.SHEET_LIVE_FEATURES) : null,
     gateway: env.SHEET_LIVE_GATEWAY ?? 'http://127.0.0.1:8641',
     keep: env.SHEET_LIVE_KEEP === '1',
   };

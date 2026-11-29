@@ -19,16 +19,24 @@
 // under one scratch root in /tmp (F41), refused otherwise; the engine reaches the checkout's sminos through a wrapper
 // written at run time (MAWS_E2E_ENGINE_BIN). The driver asserts from files and records only: the sheet's state.json and
 // inbox.jsonl, MAWS's journal, the engine's transcript, the stand-in's requests, the mod's debug lines, the channel's
-// entries, and what a window shows by role and name. Each assertion leaves a line of SHEET_LIVE_OUT/steps.jsonl; each
-// session's journal and transcript and the stand-in's requests are kept there at the end. None of it is committed.
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+// entries, and what a window shows by role and name. Each assertion leaves a line of SHEET_LIVE_OUT/steps.jsonl with what
+// it read, and a copy of every sheet record as it stood (snapshots/); at the end every session's journal, the engine's
+// transcripts whole (every conversation, a /clear's earlier ones and the subagents' among them), the mod's debug files and
+// every request the stand-in was sent, whole, are kept there. A run whose evidence cannot be written fails. None of it is
+// committed.
+//
+// Where a clause says something did not happen, the count is taken before the act that could cause it and compared at
+// the next event the driver can identify (a request, a lifecycle, a line of the ringer's or the teller's). Where the
+// system marks no such event (a teller's pass over a session that owes nothing, or one it leaves alone, writes no line),
+// the wait is the shortest one past a pass the driver saw, and the scene's comment says which.
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, watch, writeFileSync } from 'node:fs';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { loadavg } from 'node:os';
 import { basename, join } from 'node:path';
 import { expect, test as base, type Page } from '@playwright/test';
 import { daemonPaths } from '@shared/daemon/files';
 import type { AppSessionId } from '@shared/graph/ids';
-import { SHEET_RING, SHEET_RING_DROP, SHEET_SENTENCE } from '../src/shared/maws/sheet-ring';
+import { RECHECK_MS, RING_STILL_MS, SHEET_RING, SHEET_RING_DROP, SHEET_SENTENCE } from '../src/shared/maws/sheet-ring';
 import { FULL_MAWS_TOOL_SET } from '../src/shared/maws/tool-set';
 import { SHEET_WORDS } from '../src/renderer/src/sheet/copy';
 import { SHEET_ROW } from '../src/renderer/src/transcript/model/copy';
@@ -51,10 +59,15 @@ const TURN_MS = 180_000; // a scripted turn and what follows it on a loaded Mac
 const STAMP_SLACK_MS = 25; // two journal stamps compared against a wait the host armed between them
 const IDLE_MS = 6_000; // the engine host's idle time (MAWS_E2E_SUPERVISOR_IDLE_MS): a released session and a parked host in seconds
 const WAITING = 'Question waiting'; // the attention heading of a sheet question
+const PASS_SLACK_MS = 1_000; // past a pass's due time, for the pass itself on a loaded Mac
+// A start the teller attempted and could not tell apart is tried again after the first of its retries
+// (src/services/sheet/owed.ts's START_RETRIES_MS, 5 s, read here as a number: the module's imports reach past this
+// project's files): a wait past a teller's pass that wrote no line covers that retry
+const TELLER_QUIET_MS = 5_000 + PASS_SLACK_MS;
+const SEND_LINE = 'From the human, through the question tool, not from your coordinator'; // the tool's send to a running subagent opens with it (M2's W10)
 // The real model: the smallest, priced per million tokens (input, output, cache write, cache read) for its usage numbers
 const REAL_MODEL = 'claude-haiku-5-5';
 const REAL_PRICE = { input: 0.1, output: 0.5, cacheWrite: 0.125, cacheRead: 0.01 };
-const REAL_MARGIN_USD = 0.05; // no request goes on once the run's spend is within this of its cap
 const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
 type Entry = { question: string; header?: string; options: { label: string }[] };
@@ -79,6 +92,7 @@ const Q = {
   sub1: q('Which quay does the first subagent survey?', ['Quay A', 'Quay B']),
   sub2: q('Which berth does the second subagent survey?', ['Berth A', 'Berth B']),
   m: q('Should the timetable show platform numbers?', ['Show them', 'Hide them']),
+  m2: q('Should the timetable show the ferries’ names?', ['Names', 'No names']),
   n: q('Should the importer ignore holidays?', ['Ignore', 'Include']),
   o: q('Should cancelled sailings stay listed?', ['Listed', 'Removed']),
   old: q('Which harbour comes first?', ['East', 'West']),
@@ -168,9 +182,11 @@ const RULES: Rule[] = [
   ['toolu_sub11a_wait', () => textTurn('SUB 11A DONE')],
   ['QSM-SUB11B ', () => toolTurn('toolu_sub11b_ask', SHEET_TOOL, ask(Q.sub2))],
   ['toolu_sub11b_ask', () => textTurn('SUB 11B DONE')],
-  // 14: session M, the ring's reply held across the handover
+  // 14: session M, a first question rung as any, then a second whose ring waits in a held engine across the handover
   ['QSM-S14 ', () => toolTurn('toolu_s14_ask', SHEET_TOOL, ask(Q.m))],
   ['toolu_s14_ask', () => textTurn('Asked.')],
+  ['QSM-S14B ', () => toolTurn('toolu_s14b_ask', SHEET_TOOL, ask(Q.m2))],
+  ['toolu_s14b_ask', () => textTurn('Asked.')],
   // 15: sessions N and O
   ['QSM-S15N ', () => toolTurn('toolu_s15n_ask', SHEET_TOOL, ask(Q.n))],
   ['toolu_s15n_ask', () => textTurn('Asked.')],
@@ -237,7 +253,7 @@ const test = base.extend<{ w: World }, { worldW: World }>({
       const cfg = mawsLiveConfig();
       mkdirSync(cfg.out, { recursive: true });
       const s = writeMawsScratch(cfg);
-      const stub = await startModelStub('ok', { script, forward: { url: cfg.gateway, model: REAL_MODEL, price: REAL_PRICE, capUsd: cfg.capUsd, marginUsd: REAL_MARGIN_USD } });
+      const stub = await startModelStub('ok', { script, forward: { url: cfg.gateway, model: REAL_MODEL, price: REAL_PRICE, capUsd: cfg.capUsd } });
       const launch = () =>
         launchMaws({
           userData: s.userData,
@@ -271,17 +287,24 @@ const test = base.extend<{ w: World }, { worldW: World }>({
       };
       world = w;
       log('setup', { ok: true, admissionLoad: loadavg().map((n) => n.toFixed(2)), engine: versionOf(cfg.engine), sminos: pluginVersion(s.plugins.main), sminosOld: pluginVersion(s.plugins.old), root: '<scratch>' });
+      let unkept: unknown = null;
       try {
         await use(w);
       } finally {
-        keepEvidence(w);
+        // the evidence before anything ends; a run whose evidence cannot be written fails, after its cleanup
+        try {
+          keepEvidence(w);
+        } catch (error) {
+          unkept = error;
+        }
         for (const hold of w.holds.values()) hold.release();
         await w.maws.cleanup().catch((error: unknown) => console.error('[sheet-maws-live] the app’s cleanup', error));
         await stub.close();
-        log('teardown', { ok: true, spentUsd: stub.spentUsd(), forwarded: stub.requests.filter((r) => r.answered === 'forwarded').length });
+        log('teardown', { ok: unkept === null, spentUsd: stub.spentUsd(), reservedUsd: stub.reservedUsd(), forwarded: stub.requests.filter((r) => r.answered === 'forwarded').length, refused: stub.requests.filter((r) => r.answered === 'refused').length, ...(unkept !== null && { evidence: String(unkept) }) });
         world = null;
         if (!cfg.keep) execFileSync('/bin/rm', ['-rf', s.root]);
       }
+      if (unkept !== null) throw new Error(`the run’s evidence could not be kept: ${String(unkept)}`);
     },
     { scope: 'worker', timeout: 5 * 60_000 },
   ],
@@ -298,34 +321,46 @@ function log(step: string, evidence: Record<string, unknown>): void {
   appendFileSync(join(out, 'steps.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), step, ...evidence })}\n`);
 }
 
-/** One scene: its steps logged with what they read; a failure logged, with a picture of each window, and thrown. */
+let snapshots = 0;
+/** Every sheet record as it stands (state.json, inbox.jsonl), copied under SHEET_LIVE_OUT/snapshots: an assertion's boundary. */
+function snapshot(w: World, label: string): string {
+  const to = join(w.cfg.out, 'snapshots', `${String(++snapshots).padStart(3, '0')}-${label.replace(/[^\w.-]+/g, '_')}`);
+  mkdirSync(to, { recursive: true });
+  const sheets = join(w.s.sminosHome, 'sheet');
+  if (existsSync(sheets)) execFileSync('/bin/cp', ['-R', sheets, join(to, 'sheet')]);
+  return basename(to);
+}
+
+/** One scene: its steps logged with what they read, each with a snapshot of the records; a failure logged, with a picture
+ * of each window and a snapshot, and thrown. */
 async function scene(w: World, name: string, body: (note: (step: string, evidence?: Record<string, unknown>) => void) => Promise<void>): Promise<void> {
-  const note = (step: string, evidence: Record<string, unknown> = {}) => log(`${name}/${step}`, { ok: true, ...evidence });
+  const note = (step: string, evidence: Record<string, unknown> = {}) => log(`${name}/${step}`, { ok: true, snapshot: snapshot(w, `${name}-${step}`), ...evidence });
   try {
     await body(note);
     log(name, { ok: true, spentUsd: w.stub.spentUsd() });
   } catch (error) {
-    log(name, { ok: false, error: String(error).slice(0, 6_000) });
+    log(name, { ok: false, snapshot: snapshot(w, `${name}-FAILED`), error: String(error).slice(0, 6_000) });
     for (const [n, page] of w.maws.app.windows().entries()) await page.screenshot({ path: join(w.cfg.out, `${name}-FAILED-${n}.png`) }).catch(() => undefined);
     throw error;
   }
 }
 
+// The run's evidence, whole: each session's journal; the engine's transcripts as its configuration directory holds them
+// (every conversation of every session, a /clear's earlier ones and the subagents' among them) with which session each
+// id was; the mod's debug files; every request the stand-in was sent, its body whole. Any failure to write it is thrown.
 function keepEvidence(w: World): void {
-  try {
-    const dir = join(w.cfg.out, 'sessions');
-    mkdirSync(dir, { recursive: true });
-    for (const sess of w.sessions.values()) {
-      const journal = join(w.s.userData, 'engine-host', 'journal', sess.appId);
-      if (existsSync(journal)) for (const file of readdirSync(journal)) copyFileSync(join(journal, file), join(dir, `${sess.scene}-${file}`));
-      const rows = sess.sid === '' ? [] : transcriptRows(scratchOf(w), sess.sid);
-      writeFileSync(join(dir, `${sess.scene}-transcript.jsonl`), rows.map((row) => JSON.stringify(row)).join('\n'));
-    }
-    writeFileSync(join(w.cfg.out, 'requests.jsonl'), w.stub.requests.map((r) => JSON.stringify({ n: r.n, at: r.at, main: r.main, answered: r.answered, folder: folderOf(r) === null ? null : basename(folderOf(r)!), forwarded: r.forwarded, error: r.error, last: lastUserText(r.body).slice(-2_000) })).join('\n'));
-    if (existsSync(w.s.debug)) for (const file of readdirSync(w.s.debug)) copyFileSync(join(w.s.debug, file), join(dir, `debug-${file}`));
-  } catch (error) {
-    console.error('[sheet-maws-live] keeping the evidence', error);
+  const dir = join(w.cfg.out, 'sessions');
+  mkdirSync(dir, { recursive: true });
+  for (const sess of w.sessions.values()) {
+    const journal = join(w.s.userData, 'engine-host', 'journal', sess.appId);
+    if (existsSync(journal)) for (const file of readdirSync(journal)) copyFileSync(join(journal, file), join(dir, `${sess.scene}-${file}`));
   }
+  writeFileSync(join(dir, 'index.json'), JSON.stringify([...w.sessions.values()].map((sess) => ({ scene: sess.scene, folder: basename(sess.dir), appId: sess.appId, sids: sess.sids })), null, 1));
+  const projects = join(w.s.config, 'projects');
+  if (existsSync(projects)) execFileSync('/bin/cp', ['-R', projects, join(w.cfg.out, 'transcripts')]);
+  writeFileSync(join(w.cfg.out, 'requests.jsonl'), w.stub.requests.map((r) => JSON.stringify({ n: r.n, at: r.at, main: r.main, answered: r.answered, folder: folderOf(r) === null ? null : basename(folderOf(r)!), forwarded: r.forwarded, error: r.error, body: r.body })).join('\n'));
+  if (existsSync(w.s.debug)) for (const file of readdirSync(w.s.debug)) copyFileSync(join(w.s.debug, file), join(dir, `debug-${file}`));
+  for (const [name, path] of [['host.log', join(w.s.userData, 'supervisor', 'host.log')], ['mawsd.log', join(w.s.userData, 'mawsd', 'mawsd.log')]] as const) if (existsSync(path)) copyFileSync(path, join(w.cfg.out, name));
 }
 
 const versionOf = (bin: string) => spawnSync(bin, ['--version'], { encoding: 'utf8' }).stdout.trim();
@@ -434,6 +469,27 @@ const keep = async (w: World, sess: Session, kept: boolean) => value(await invok
 
 /** The engine host's log (supervisor/host.log). */
 const hostLog = (w: World) => (existsSync(join(w.s.userData, 'supervisor', 'host.log')) ? readFileSync(join(w.s.userData, 'supervisor', 'host.log'), 'utf8') : '');
+
+/** The lines of a log (each led by the time it was written) that hold `text`, written at `since` or later, oldest first. */
+function stampedLines(path: string, text: string, since: number): { at: number; line: string }[] {
+  if (!existsSync(path)) return [];
+  return readFileSync(path, 'utf8').split('\n').filter((line) => line.includes(text)).map((line) => ({ at: Date.parse(line.slice(0, line.indexOf(' '))), line: line.slice(line.indexOf(' ') + 1) })).filter((l) => l.at >= since);
+}
+/** The engine host's lines about a session (the host names each of a session's lines by its id): the ringer's among them. */
+const hostLines = (w: World, sess: Session, text: string, since = 0) => stampedLines(join(w.s.userData, 'supervisor', 'host.log'), `${sess.appId}: ${text}`, since);
+/** The spine teller's lines about a session, in mawsd's log (it writes one for each start it makes or holds back, none
+ * for a session that owes nothing or that it leaves alone). */
+const tellerLines = (w: World, sess: Session, since = 0) => stampedLines(join(w.s.userData, 'mawsd', 'mawsd.log'), `[sheet teller] ${sess.appId}: `, since);
+/** The journal's time of a row, as a number. */
+const atOf = (row: JournalRow | undefined) => (row?.at === undefined ? Number.NaN : Date.parse(row.at));
+
+/** What the index holds of a session's transcript (index.sqlite, read beside the spine): the size it read and the time of
+ * the last record it took for activity. */
+async function indexed(w: World, sess: Session): Promise<{ size: number; lastRecordAt: string | null; path: string | null } | null> {
+  const got = await run('/usr/bin/sqlite3', ['-readonly', '-json', join(w.s.userData, 'index.sqlite'), `SELECT transcript_size AS size, last_record_at AS lastRecordAt, transcript_path AS path FROM sessions WHERE app_id = '${sess.appId}'`], { env: { PATH: '/usr/bin:/bin' } });
+  if (got.status !== 0) throw new Error(`sqlite3: ${got.stderr}`);
+  return got.stdout.trim() === '' ? null : ((JSON.parse(got.stdout) as { size: number; lastRecordAt: string | null; path: string | null }[])[0] ?? null);
+}
 
 /** A release: the session's keep mark cleared, so the host's idle release takes it once no interest holds it; answers the
  * host's line for it, once the session has no process. */
@@ -576,14 +632,15 @@ test('scene 1: a new Default chat, prestarted, asks two questions on its sheet; 
     expect(spawn.envKeys, 'the spawn row names MAWS_QUESTION_SHEET').toContain('MAWS_QUESTION_SHEET');
     const settings = settingsOfSpawn(spawn) as { env?: Record<string, string> } | null;
     expect(settings?.env?.SMINOS_HOME, 'the settings name the scratch sminos home').toBe(w.s.sminosHome);
-    expect(metaRows(rows, 'prestart').some((r) => r.frame.phase === 'revealed'), 'Send took the prestarted engine').toBe(true);
+    const revealed = metaRows(rows, 'prestart').filter((r) => r.frame.phase === 'revealed');
+    expect(revealed.length, 'Send took the prestarted engine').toBeGreaterThan(0);
     expect(state(w, a).questions.map((x) => x.id), 'state.json under the scratch sminos home holds q1 and q2').toEqual(['q1', 'q2']);
     expect(await sideStrip(w.page), 'the side column as it was').toEqual(before);
     await expect(sheetTool(w.page), 'nothing opened by itself').toHaveCount(0);
     const row = sheetRows(w.page).last();
     await expect.poll(() => rowLines(row), { timeout: 15_000, message: 'one line per question, each with Open' }).toEqual([`q1 | Route | ${Q.route.question} | Open`, `q2 | Winter | ${Q.winter.question} | Open`]);
     await expect((await sidebarRow(w.page, { appSessionId: a.appId })).getByRole('img', { name: WAITING }), 'the session’s row reads Question waiting').toBeVisible({ timeout: 15_000 });
-    note('asserted', { envKeys: spawn.envKeys?.filter((k) => /SHEET|SMINOS/.test(k)), settingsHome: settings?.env?.SMINOS_HOME === w.s.sminosHome ? '<scratch>/s' : settings?.env?.SMINOS_HOME, adopted: true, questions: ['q1', 'q2'], lines: await rowLines(row) });
+    note('asserted', { envKeys: spawn.envKeys?.filter((k) => /SHEET|SMINOS/.test(k)), settingsHome: settings?.env?.SMINOS_HOME === w.s.sminosHome ? '<scratch>/s' : settings?.env?.SMINOS_HOME, prestartRevealed: revealed.map((r) => r.frame), questions: state(w, a).questions.map((x) => x.id), sideStrip: await sideStrip(w.page), lines: await rowLines(row) });
   });
 });
 
@@ -626,7 +683,7 @@ test('scene 2: q1 answered in the side sheet of the idle session: one ring carri
     expect(lastContent.some((b) => b.type === 'image'), 'the image with the second').toBe(true);
     await show(w, a);
     await expect(rowsWith(w, 'user', SHEET_SENTENCE), 'drawn as theirs').toHaveCount(2, { timeout: 15_000 });
-    note('the person’s sentence', { requests: [plain!.n, imaged!.n], sent: sent.disposition, drops: 0 });
+    note('the person’s sentence', { requests: [plain!.n, imaged!.n], sent: sent.disposition, dropsSince: ringLines(w.s, a.sid).filter((l) => l.includes('dropped')).length - drops, sentenceRows: await rowsWith(w, 'user', SHEET_SENTENCE).count() });
   });
 });
 
@@ -662,26 +719,37 @@ test('scene 3: q2 through the real command: applied, closed, applied again, too-
     await idle(w, b);
     value(await invoke(w.page, 'session.stop', { appSessionId: b.appId, reason: 'stop' }));
     await until('B has no process', 60_000, () => noProcess(w, b));
-    const spawns = counts(w, b).spawns;
+    const spawns = counts(w, b).spawns; // before the act that could start it
+    const putAt = Date.now();
     const k4 = newKey();
     const queued = await sminos(w, ['sheet', 'put', '--session', b.sid], `${JSON.stringify({ v: 1, key: k4, kind: 'answer', id: 'q1', revision: 1, picks: ['Write one'], by: 'cli' })}\n${JSON.stringify({ v: 1, key: newKey(), kind: 'retract', target: k4, by: 'cli' })}\n`);
     expect(queued.status, `sheet put: ${queued.stderr}`).toBe(0);
     expect((JSON.parse(queued.stdout) as { results: { state: string }[] }).results.map((r) => r.state), 'both queued').toEqual(['queued', 'queued']);
-    // the spine has read the record (its model shows both lines), and the teller has had its pass
+    // the spine has read the record (its model shows both lines): the change the teller's pass follows. B owes nothing
+    // (its answer's retract is queued with it), and the teller writes no line for a session that owes nothing, so no
+    // event marks that pass: the stated exception, the shortest wait past the read that covers the pass and a start's
+    // first retry
     await until('the spine read the queued lines', 30_000, async () => {
       const read = await invoke(w.page, 'sheet.read', { session: b.sid });
       return read.ok && (read.value.model?.sent ?? []).length >= 2;
     });
-    await w.page.waitForTimeout(8_000); // past the teller's pass and its first retry (5 s): a start would have been made
+    const readAt = Date.now();
+    await new Promise((resolve) => setTimeout(resolve, TELLER_QUIET_MS));
     expect(counts(w, b).spawns, 'not started').toBe(spawns);
+    expect(tellerLines(w, b, putAt).map((l) => l.line), 'the teller wrote nothing for B: no start made or held back').toEqual([]);
     expect(await noProcess(w, b), 'still no process').toBe(true);
-    // its next start: nothing delivered for that question
+    // its next start, the person's: the one launch since the put, after their message; nothing delivered for that question
     const n = requestsOf(w, b).length;
+    const sayAt = Date.now();
     await say(w, b, 'QSM-S3B-NEXT go on.');
     await until('B’s start answered', TURN_MS, () => mainRequestsOf(w, b).length > 0 && requestsOf(w, b).length > n || null);
     await idle(w, b);
-    expect(requestsOf(w, b).slice(n).flatMap((r) => deliveriesIn(r.body)).filter((d) => d.keys.includes(k4) || d.answered.some((x) => x.id === 'q1')), 'nothing delivered for that question').toEqual([]);
-    note('B', { spawnsBeforeStart: spawns, deliveredForQ1: 0 });
+    const launches = metaRows(journal(w, b), 'spawn').slice(spawns);
+    expect(launches.length, 'one launch since the put').toBe(1);
+    expect(atOf(launches[0]), 'and it is the person’s, after their message').toBeGreaterThanOrEqual(sayAt - STAMP_SLACK_MS);
+    const forQ1 = requestsOf(w, b).slice(n).flatMap((r) => deliveriesIn(r.body)).filter((d) => d.keys.includes(k4) || d.answered.some((x) => x.id === 'q1'));
+    expect(forQ1, 'nothing delivered for that question').toEqual([]);
+    note('B', { spawnsBeforePut: spawns, quietMsAfterRead: Date.now() - readAt, launchesSincePut: launches.length, launchAfterSayMs: atOf(launches[0]) - sayAt, deliveredForQ1: forQ1.length });
   });
 });
 
@@ -693,18 +761,23 @@ test('scene 4: q3 dismissed in the side sheet rings nothing; it rides "go on" on
     await until('q3 asked', TURN_MS, () => state(w, a).questions.some((x) => x.id === 'q3') || null);
     await idle(w, a);
     expect(mainRequestsOf(w, a).length).toBeGreaterThan(n);
+    const at = counts(w, a); // before the dismissal
+    const lastN = w.stub.requests.length;
     await dismissInSheet(w, a, 'q3');
     await until('the dismissal pending', 30_000, () => state(w, a).pending.some((p) => p.id === 'q3') || null);
-    const at = counts(w, a);
     await say(w, a, 'QSM-S4-GO go on.');
-    await until('go on’s request', TURN_MS, () => requestsOf(w, a).length > at.requests || null);
-    expect(counts(w, a).rings, 'no ring between the dismissal and go on').toBe(at.rings);
+    // the next event after the dismissal is go on's request: nothing the model was sent, and no ring, came before it
+    const goOn = await until('go on’s request', TURN_MS, () => mainRequestsOf(w, a).find((r) => r.n > lastN && lastUserText(r.body).includes('QSM-S4-GO')) ?? null);
+    const before = requestsOf(w, a).filter((r) => r.n > lastN && r.n < goOn.n && !r.raw.includes('QSM-S4-GO'));
+    const ringsAtGoOn = counts(w, a).rings - at.rings;
+    expect(before.map((r) => r.n), 'no request between the dismissal and go on').toEqual([]);
+    expect(ringsAtGoOn, 'no ring between the dismissal and go on').toBe(0);
     await idle(w, a);
-    const goOn = mainRequestsOf(w, a).filter((r) => lastUserText(r.body).includes('QSM-S4-GO')).at(-1)!;
+    expect(counts(w, a).rings, 'nor after it').toBe(at.rings);
     const dismissals = deliveriesIn(goOn.body).filter((d) => d.dismissed.includes('q3'));
     expect(dismissals, 'the dismissal once').toHaveLength(1);
     expect(dismissals[0]!.message, 'as context on that message').toBe(messagesOf(goOn.body).length - 1);
-    note('q3', { ringsBetween: 0, requestsBetween: 0, request: goOn.n });
+    note('q3', { ringsBetween: ringsAtGoOn, requestsBetween: before.map((r) => r.n), request: goOn.n, dismissalMessage: dismissals[0]!.message, messages: messagesOf(goOn.body).length });
   });
 });
 
@@ -719,7 +792,7 @@ test('scene 5: q4 asked, then a release: the session has no process while q4 is 
     const st = state(w, a);
     expect(st.closed.q4, 'q4 open').toBeUndefined();
     expect(st.questions.some((x) => x.id === 'q4'), 'q4 open').toBe(true);
-    note('released', { hostLog: line, holder: (await record(w, a))?.holder.kind, q4Open: true });
+    note('released', { hostLog: line, holder: (await record(w, a))?.holder.kind, q4Closed: st.closed.q4 ?? null, q4Asked: st.questions.some((x) => x.id === 'q4') });
   });
 });
 
@@ -760,17 +833,31 @@ test('scene 7a: a parked host woken by one answer from the command line: started
       const engine = (await status(w, c)).pid!;
       const host = value(await invoke(w.page, 'host.status', undefined)).supervisor!.pid;
       const before = counts(w, c);
-      const welcomed = welcomes(w);
+      const killedAt = Date.now();
       process.kill(engine, 'SIGKILL');
       process.kill(host, 'SIGKILL');
       await w.maws.app.close();
-      await until('the host parked', 120_000, () => enginePid(w) === null || null);
-      await new Promise((resolve) => setTimeout(resolve, IDLE_MS + 2_000)); // an idle time and more: nothing else wakes it
+      // mawsd starts a host killed under it again at once; parked is that host's own exit, asked by mawsd once no app
+      // and no interest is left (mawsd's line for it), not the moment between the kill and the restart
+      const mawsdLog = join(w.s.userData, 'mawsd', 'mawsd.log');
+      const asked = await until('mawsd asked the host to exit', 120_000, () => stampedLines(mawsdLog, 'to exit idle', killedAt)[0] ?? null);
+      const pid = /supervisor pid (\d+)/.exec(asked.line)?.[1] ?? '';
+      const exited = await until('the host parked', 60_000, () => stampedLines(mawsdLog, `supervisor pid ${pid} exited`, asked.at)[0] ?? null);
+      await until('no host process', 30_000, () => enginePid(w) === null || null);
+      // the host's leaving is a change the teller's pass follows; with nothing owed it writes no line, so no event marks
+      // that pass: the stated exception, the shortest wait past the parking that covers it and a start's first retry
+      const parkedAt = exited.at;
+      await new Promise((resolve) => setTimeout(resolve, TELLER_QUIET_MS));
       expect(enginePid(w), 'the host stays parked with nothing owed').toBeNull();
-      const parked = { welcomes: welcomes(w) - welcomed, spawns: counts(w, c).spawns - before.spawns };
+      const parked = { exit: exited.line, welcomes: stampedLines(mawsdLog, '[hosts] connected to supervisor pid', parkedAt).length, spawns: counts(w, c).spawns - before.spawns, quietMs: Date.now() - parkedAt };
+      expect(parked.welcomes, 'no host welcomed while parked').toBe(0);
+      const answeredAt = Date.now();
       const answered = await sminos(w, ['sheet', 'answer', '--session', c.sid, 'q1', '--pick', 'Red Line']);
       expect(answered.status, `sheet answer: ${answered.stderr}`).toBe(0);
       await until('the host started', 120_000, () => enginePid(w) !== null || null);
+      // the next event, the host's welcome: the first since the parking, after the answer
+      const welcome = await until('the host’s welcome', 120_000, () => stampedLines(join(w.s.userData, 'mawsd', 'mawsd.log'), '[hosts] connected to supervisor pid', parkedAt).find((l) => l.line.includes('engine.questionSheet')) ?? null);
+      expect(welcome.at, 'the host woke after the answer, not before').toBeGreaterThanOrEqual(answeredAt - STAMP_SLACK_MS);
       await until('C delivered', TURN_MS, () => state(w, c).closed.q1?.deliveredAt !== undefined || null);
       const key = state(w, c).closed.q1!.key!;
       await until('the ring’s request', TURN_MS, () => heldOnce(w, c, key).count > 0 || null);
@@ -780,17 +867,26 @@ test('scene 7a: a parked host woken by one answer from the command line: started
       const lastLaunch = rows.findLastIndex((r) => r.direction === 'meta' && r.frame.event === 'spawn');
       expect(outUsers(rows.slice(lastLaunch)).map((o) => o.text), 'nothing sent but the ring').toEqual([SHEET_RING]);
       expect(heldOnce(w, c, key).count, 'once').toBe(1);
-      note('woken', { parked, answered: JSON.parse(answered.stdout), key, hostRestarted: enginePid(w) !== host, spawns: 1, rings: 1 });
+      note('woken', { parked, answered: JSON.parse(answered.stdout), key, hostRestarted: enginePid(w) !== host, welcomeAfterAnswerMs: welcome.at - answeredAt, spawns: spawnRows(rows).length - before.spawns, rings: ringRows(rows).length - before.rings, held: heldOnce(w, c, key) });
       // mawsd again, nothing new: the session started once more at most, nothing more delivered
       await until('the ring’s turn ended', TURN_MS, () => journal(w, c).slice(lastLaunch).some((r) => r.direction === 'in' && r.frame.type === 'result') || null);
       keeper.link.close();
       const after = counts(w, c);
+      const relaunchedAt = Date.now();
       await w.relaunch();
-      await w.page.waitForTimeout(15_000); // the new spine's first passes and a retry
-      expect(counts(w, c).spawns - after.spawns, 'started once more at most').toBeLessThanOrEqual(1);
-      expect(ringRows(journal(w, c)).length, 'no second ring').toBe(after.rings);
-      expect(heldOnce(w, c, key).count, 'nothing more delivered: the history holds it once').toBe(1);
-      note('mawsd again', { spawns: counts(w, c).spawns - after.spawns, rings: 0 });
+      // the new spine's sheet read for C: its first pass has a model to read. C owes nothing, and the teller writes no
+      // line for it, so no event marks the pass: the stated exception, the shortest wait past the read that covers it and
+      // a start's first retry
+      await until('the new spine read C’s record', 60_000, async () => {
+        const read = await invoke(w.page, 'sheet.read', { session: c.sid });
+        return (read.ok && read.value.model !== null && read.value.model !== undefined) || null;
+      });
+      await new Promise((resolve) => setTimeout(resolve, TELLER_QUIET_MS));
+      const again = { spawns: counts(w, c).spawns - after.spawns, rings: ringRows(journal(w, c)).length - after.rings, held: heldOnce(w, c, key).count, teller: tellerLines(w, c, relaunchedAt).map((l) => l.line) };
+      expect(again.spawns, 'started once more at most').toBeLessThanOrEqual(1);
+      expect(again.rings, 'no second ring').toBe(0);
+      expect(again.held, 'nothing more delivered: the history holds it once').toBe(1);
+      note('mawsd again', again);
     } finally {
       keeper.link.close();
     }
@@ -828,7 +924,7 @@ test('scene 7b: a dead subagent’s question answered starts its session under t
     const carrier = textsOf(messagesOf(mainRequestsOf(w, e).at(-1)!.body)[held.message!]!.content).join('\n');
     expect(carrier, 'named as the subagent’s, which has ended').toMatch(/from the subagent asker.*which has ended/);
     expect(value(await invoke(w.page, 'session.queue.list', { appSessionId: e.appId })).entries, 'its retained messages as they were').toEqual(queueBefore.entries);
-    note('E', { host: host === enginePid(w), welcomes: 0, key: keyOf(line), request: held.request, named: /from the subagent asker[^"]*/.exec(carrier)?.[0] });
+    note('E', { host: host === enginePid(w), welcomes: welcomes(w) - welcomed, key: keyOf(line), request: held.request, named: /from the subagent asker[^"]*/.exec(carrier)?.[0] });
   });
 });
 
@@ -845,29 +941,40 @@ test('scene 8a: an answer on a tool result rings nothing; a Stop at the ring’s
     expect(counts(w, f).rings, 'no ring for the first').toBe(ringsAt);
     const onResult = requestsOf(w, f).find((r) => tailOf(r).includes('toolu_s8a_wait'))!;
     expect(deliveriesIn(onResult.body).filter((d) => d.keys.includes(keyOf(l6))), 'the first once, on the wait’s result').toHaveLength(1);
-    // the second answered; the ring's turn held at the model; Stop as soon as it starts
+    // the second answered; the ring's turn held at the model; Stop as soon as it starts. The count is taken there, before
+    // the Stop: the ring and its held request are in it
     w.holds.set('ring:F', { release: () => undefined, asked: false });
     const l7 = await answerInSheet(w, f, 'q2', 'UTC');
     await until('the ring’s turn started', 60_000, () => w.holds.get('ring:F')!.asked || null);
+    const atStop = counts(w, f);
+    const lastN = w.stub.requests.length;
+    const stopAt = Date.now();
     value(await invoke(w.page, 'session.interrupt', { appSessionId: f.appId, cancelEngineQueued: false, holdEngineQueued: true }));
     w.holds.get('ring:F')!.release();
     w.holds.delete('ring:F');
+    // the ring's end as the ringer read it, and its next pass: the deadline its end arms (the first of RING_STILL_MS),
+    // where the answer is all in the Stop's hold and nothing is written. That pass writes no line: the stated exception,
+    // the wait to its due time past the end's line
+    const ended = await until('the ringer read the Stop', 60_000, () => hostLines(w, f, 'sheet ring: ended', stopAt)[0] ?? null);
+    expect(ended.line, 'the ring ended by the Stop').toContain('sheet ring: ended stopped');
     await idle(w, f);
-    const atStop = counts(w, f);
-    // the third dismissed; then go on
+    // the third dismissed (a dismissal is in no table: nothing for the ringer to read); then go on
     await dismissInSheet(w, f, 'q3');
     await until('the dismissal pending', 30_000, () => state(w, f).pending.some((p) => p.id === 'q3') || null);
-    await w.page.waitForTimeout(5_000); // past the ringer's first recheck: a ring would have been written
-    expect(counts(w, f), 'no ring and no request between the Stop and go on').toEqual(atStop);
+    const due = ended.at + RING_STILL_MS[0] + PASS_SLACK_MS;
+    if (Date.now() < due) await new Promise((resolve) => setTimeout(resolve, due - Date.now()));
     await say(w, f, 'QSM-S8A-GO go on.');
-    await until('go on’s turn', TURN_MS, () => requestsOf(w, f).length > atStop.requests || null);
+    // the next event after the Stop is go on's request: nothing the model was sent, no ring and no launch came before it
+    const goOn = await until('go on’s request', TURN_MS, () => mainRequestsOf(w, f).find((r) => r.n > lastN && lastUserText(r.body).includes('QSM-S8A-GO')) ?? null);
+    const between = { requests: requestsOf(w, f).filter((r) => r.n > lastN && r.n < goOn.n && !r.raw.includes('QSM-S8A-GO')).map((r) => r.n), rings: counts(w, f).rings - atStop.rings, spawns: counts(w, f).spawns - atStop.spawns, ringerSinceEnd: hostLines(w, f, 'sheet ring: written', ended.at).map((l) => l.line) };
+    expect(between, 'no request, ring or launch between the Stop and go on').toEqual({ requests: [], rings: 0, spawns: 0, ringerSinceEnd: [] });
     await idle(w, f);
-    const goOn = mainRequestsOf(w, f).filter((r) => lastUserText(r.body).includes('QSM-S8A-GO')).at(-1)!;
+    expect(counts(w, f).rings, 'and no ring after go on').toBe(atStop.rings);
     const second = deliveriesIn(goOn.body).filter((d) => d.keys.includes(keyOf(l7)));
     expect(second, 'the second once: in the stopped turn or with go on, never both').toHaveLength(1);
     expect(deliveriesIn(goOn.body).filter((d) => d.dismissed.includes('q3')), 'go on carries the dismissal').toHaveLength(1);
     const where = second[0]!.message === messagesOf(goOn.body).length - 1 ? 'with go on' : 'in the stopped turn';
-    note('F', { firstOnResult: onResult.n, second: where, goOn: goOn.n, betweenStopAndGoOn: { rings: 0, requests: 0, spawns: 0 } });
+    note('F', { firstOnResult: onResult.n, second: where, goOn: goOn.n, ended: ended.line, waitedPastEndMs: Date.now() - ended.at, betweenStopAndGoOn: between });
   });
 });
 
@@ -880,19 +987,30 @@ test('scene 8b: an answer in an open turn, the table told, a Stop and a release:
     await until('the answer pending', 30_000, () => state(w, g).pending.some((p) => p.key === keyOf(line)) || null);
     expect(ringRows(journal(w, g)), 'no ring: a turn is open').toHaveLength(0);
     await tellOwed(w, [{ appSessionId: g.appId, main: [keyOf(line)], rest: [] }]);
+    // the count before the Stop: the held reply's request is in it
+    const atStop = counts(w, g);
+    const lastN = w.stub.requests.length;
+    const stopAt = Date.now();
     value(await invoke(w.page, 'session.interrupt', { appSessionId: g.appId, cancelEngineQueued: false, holdEngineQueued: true }));
     w.holds.get('s8b')!.release();
     await idle(w, g);
-    const atStop = counts(w, g);
     const released = await release(w, g);
-    await w.page.waitForTimeout(8_000); // past the teller's pass on the released session and its first retry
-    expect(counts(w, g), 'no ring, no request and no launch between the Stop and go on, the release included').toEqual(atStop);
+    // the teller's pass on the released session, which it does not start: every answer it owes is in the Stop's hold
+    const passed = await until('the teller’s pass on G', 120_000, () => tellerLines(w, g, stopAt)[0] ?? null);
+    expect(passed.line, 'the teller held back for the Stop’s hold').toContain('every answer it owes is in a Stop');
+    const sayAt = Date.now();
     await say(w, g, 'QSM-S8B-GO go on.');
-    await until('go on’s turn', TURN_MS, () => requestsOf(w, g).length > atStop.requests || null);
+    // the next event after the Stop is go on's request: nothing the model was sent and no ring before it, and the one
+    // launch since the Stop is go on's
+    const goOn = await until('go on’s request', TURN_MS, () => mainRequestsOf(w, g).find((r) => r.n > lastN && lastUserText(r.body).includes('QSM-S8B-GO')) ?? null);
+    const launches = metaRows(journal(w, g), 'spawn').slice(atStop.spawns);
+    const between = { requests: requestsOf(w, g).filter((r) => r.n > lastN && r.n < goOn.n && !r.raw.includes('QSM-S8B-GO')).map((r) => r.n), rings: counts(w, g).rings - atStop.rings, launchesBeforeSay: launches.filter((r) => atOf(r) < sayAt - STAMP_SLACK_MS).length };
+    expect(between, 'no request, ring or launch between the Stop and go on, the release included').toEqual({ requests: [], rings: 0, launchesBeforeSay: 0 });
     await idle(w, g);
-    expect(counts(w, g).spawns - atStop.spawns, 'go on started it').toBe(1);
+    expect(spawnRows(journal(w, g)).length - atStop.spawns, 'go on started it').toBe(1);
+    expect(counts(w, g).rings, 'no ring after it either').toBe(atStop.rings);
     expect(heldOnce(w, g, keyOf(line)).count, 'the answer once').toBe(1);
-    note('G', { key: keyOf(line), released, betweenStopAndGoOn: { rings: 0, requests: 0, spawns: 0 } });
+    note('G', { key: keyOf(line), released, teller: passed.line, goOn: goOn.n, betweenStopAndGoOn: between, held: heldOnce(w, g, keyOf(line)) });
   });
 });
 
@@ -904,10 +1022,10 @@ test('scene 9: rings that find nothing are dropped, leave nothing, and wait; aft
       const main = w.page.locator('[data-region="main"] .transcript-row');
       const rowsBefore = await main.count();
       await show(w, other); // the session out of view, so an unread mark could be set
-      await w.page.waitForTimeout(1_000);
-      const unreadBefore = (await record(w, sess))?.unread;
-      log(`s9/${label}: unread before`, { unread: unreadBefore });
-      expect(unreadBefore, `${label}: no unread mark before the rings`).toBe(false);
+      const unreadBefore = await until(`${label}: the session read`, 15_000, async () => ((await record(w, sess))?.unread === false ? { unread: false } : null)).catch(async () => ({ unread: (await record(w, sess))?.unread }));
+      const indexBefore = await indexed(w, sess);
+      log(`s9/${label}: unread before`, { ...unreadBefore, index: indexBefore });
+      expect(unreadBefore.unread, `${label}: no unread mark before the rings`).toBe(false);
       const rings0 = ringRows(journal(w, sess)).length;
       const drops0 = ringLines(w.s, sess.sids).filter((l) => l.includes('dropped')).length;
       const requests0 = requestsOf(w, sess).length;
@@ -929,14 +1047,25 @@ test('scene 9: rings that find nothing are dropped, leave nothing, and wait; aft
       const gap = Date.parse(written(rings[1]!)!.at!) - Date.parse(completed(rings[0]!)!.at!);
       // the journal stamps a row as it files it, a moment after the host read the end it arms the wait from (1999 ms seen)
       expect(gap, `${label}: the second no sooner than two seconds after the first’s end`).toBeGreaterThanOrEqual(2_000 - STAMP_SLACK_MS);
-      expect((await record(w, sess))?.unread, `${label}: no unread mark`).toBe(false);
+      // the index has read the transcript through the drops' records (its size as the file's now), the session still out
+      // of view: only then does its unread mark say what the drops did
+      const transcriptFile = indexBefore?.path ?? null;
+      if (transcriptFile === null) throw new Error(`${label}: the index names no transcript for the session`);
+      const ingested = await until(`${label}: the index read the drops`, 60_000, async () => {
+        const now = await indexed(w, sess);
+        return now !== null && now.size === statSync(transcriptFile).size && now.size > indexBefore!.size ? now : null;
+      });
+      const unreadAfter = (await record(w, sess))?.unread;
+      log(`s9/${label}: unread after the index read the drops`, { unread: unreadAfter, index: ingested, before: indexBefore });
+      expect(unreadAfter, `${label}: no unread mark`).toBe(false);
+      expect(ingested.lastRecordAt, `${label}: the drops are no activity: the last record’s time as before`).toBe(indexBefore!.lastRecordAt);
       await show(w, sess);
       await expect(main, `${label}: no row or notice live`).toHaveCount(rowsBefore);
       await expect(main.filter({ hasText: SHEET_SENTENCE }).or(main.filter({ hasText: SHEET_RING_DROP })), `${label}: neither the sentence nor the drop shown`).toHaveCount(0);
       await w.page.reload();
       await show(w, sess);
       await expect(main, `${label}: no row or notice after a reload`).toHaveCount(rowsBefore);
-      return { rings, gapMs: gap, drops: ringLines(w.s, sess.sids).filter((l) => l.includes('dropped')).slice(-2) };
+      return { rings, gapMs: gap, drops: ringLines(w.s, sess.sids).filter((l) => l.includes('dropped')).slice(-2), requests: requestsOf(w, sess).length - requests0, unread: unreadAfter, index: { before: indexBefore, after: ingested } };
     };
     const h = await startSession(w, 'H', 8, 'QSM-S9H Say ready.');
     await idle(w, h);
@@ -1020,12 +1149,21 @@ test('scene 10: a terminal session answered while closed, resumed in MAWS with i
       return t.appId !== '' || null;
     });
     w.sessions.set('T', t);
-    await w.page.waitForTimeout(8_000); // the teller's pass after the answer: a terminal ran it last, so no start
+    // its listing is a change the teller's pass follows (the answer is queued, so it owes one); a terminal ran it last,
+    // so the pass leaves it alone, and writes no line for that: the stated exception, the shortest wait past the
+    // listing that covers the pass and a start's first retry
+    const listedAt = Date.now();
+    await new Promise((resolve) => setTimeout(resolve, TELLER_QUIET_MS));
     expect(spawnRows(journal(w, t)), 'no launch before the person resumes it').toHaveLength(0);
+    expect(tellerLines(w, t).map((l) => l.line), 'the teller wrote nothing for it: no start made or held back').toEqual([]);
     const storedBefore = (await record(w, t))?.mawsTools ?? null;
+    const sayAt = Date.now();
     await say(w, t, 'QSM-S10-GO go on.');
     await until('the answer delivered', TURN_MS, () => state(w, t).closed.q1?.deliveredAt !== undefined || null);
     await idle(w, t);
+    const launches = metaRows(journal(w, t), 'spawn');
+    expect(launches.length, 'one launch, the person’s').toBe(1);
+    expect(atOf(launches[0]), 'after their message').toBeGreaterThanOrEqual(sayAt - STAMP_SLACK_MS);
     const spawn = spawnRows(journal(w, t))[0]!;
     expect((spawn.mawsTools as { question?: string } | undefined)?.question, 'the launch’s set has question engine').toBe('engine');
     expect(spawn.envKeys, 'a sheet launch').toContain('MAWS_QUESTION_SHEET');
@@ -1034,7 +1172,7 @@ test('scene 10: a terminal session answered while closed, resumed in MAWS with i
     expect(tools, 'no ask').not.toContain('mcp__maws__ask');
     const key = state(w, t).closed.q1!.key!;
     expect(heldOnce(w, t, key).count, 'the answer once').toBe(1);
-    note('T', { answered: result.state, spawnMawsTools: spawn.mawsTools, stored: storedBefore, key });
+    note('T', { answered: result.state, quietMsAfterListing: sayAt - listedAt, spawnAfterSayMs: atOf(launches[0]) - sayAt, spawnMawsTools: spawn.mawsTools, stored: storedBefore, tools: tools.filter((x) => /ask|sheet/i.test(x)), key, held: heldOnce(w, t, key) });
   });
 });
 
@@ -1051,17 +1189,35 @@ test('scene 11: a running subagent gets its answer directly; an ended one’s an
     await until('A’s answer delivered', TURN_MS, () => state(w, j).closed[qa]?.deliveredAt !== undefined || null);
     await until('A done and its turn ended', TURN_MS, () => mainRequestsOf(w, j).some((r) => r.raw.includes('SUB 11A DONE')) || null);
     await idle(w, j);
+    // the tool's send: a message of the subagent's history after its running call's result, opening with the send's line,
+    // whose envelope holds the first answer
     const inSub = subA().find((r) => tailOf(r).includes('toolu_sub11a_wait'))!;
-    expect(inSub.raw.includes(keyOf(la)), 'the first answer in the subagent’s history, with its running call’s result').toBe(true);
+    const subMessages = messagesOf(inSub.body);
+    const resultAt = subMessages.findIndex((m) => Array.isArray(m.content) && (m.content as { type?: string; tool_use_id?: string }[]).some((b) => b.type === 'tool_result' && b.tool_use_id === 'toolu_sub11a_wait'));
+    const sends = deliveriesIn(inSub.body).filter((d) => d.keys.includes(keyOf(la)));
+    expect(sends, 'the first answer once in the subagent’s history').toHaveLength(1);
+    const sendText = textsOf(subMessages[sends[0]!.message]!.content).join('\n');
+    expect(sends[0]!.message, 'after its running call’s result').toBeGreaterThan(resultAt);
+    expect(resultAt, 'which the history holds').toBeGreaterThanOrEqual(0);
+    // the engine puts the send in a message of its own, under its own line ("The coordinator sent a message while you
+    // were working:"); the tool's text in it opens with the send's line, the envelope after it
+    const sendLines = sendText.split('\n');
+    const opening = sendLines.findIndex((l) => l.startsWith(SEND_LINE));
+    const envelopeAt = sendLines.findIndex((l) => l.startsWith('<sheet-delivery>') && l.includes(keyOf(la)));
+    expect(opening >= 0 && opening < envelopeAt, `the tool’s send, its opening line before the envelope (lines ${opening}, ${envelopeAt})`).toBe(true);
+    expect(sends[0]!.answered.find((x) => x.id === qa)?.picks, 'A’s pick: Quay B, the second option (picks count from 1)').toEqual([2]);
+    expect(sendText, 'with A’s question’s words').toContain(Q.sub1.question);
     expect(mainRequestsOf(w, j).some((r) => r.raw.includes(keyOf(la))), 'and in none of the main conversation’s').toBe(false);
     expect(counts(w, j).rings, 'no ring for it').toBe(ringsAt);
     await say(w, j, 'QSM-S11B Start the second asker.');
     await until('B asked', TURN_MS, () => state(w, j).questions.some((x) => x.question === Q.sub2.question) || null);
     await until('B done and its turn ended', TURN_MS, () => mainRequestsOf(w, j).some((r) => r.raw.includes('SUB 11B DONE')) || null);
     await idle(w, j);
-    const notices = mainRequestsOf(w, j).at(-1)!.raw.match(/ended with questions? still open/g) ?? [];
-    expect(notices, 'the ended subagent’s notice once').toHaveLength(1);
     const qb = state(w, j).questions.find((x) => x.question === Q.sub2.question)!.id;
+    const notices = textsOf(messagesOf(mainRequestsOf(w, j).at(-1)!.body).flatMap((m) => (Array.isArray(m.content) ? m.content : [{ type: 'text', text: m.content }]))).flatMap((t) => t.split('\n')).filter((t) => /ended with questions? still open/.test(t));
+    expect(notices, 'the ended subagent’s notice once').toHaveLength(1);
+    expect(notices[0], 'naming asker B').toMatch(/subagent asker B\b/);
+    expect(notices[0], 'and B’s question').toMatch(new RegExp(`\\b${qb}\\b`));
     const lb = await answerInSheet(w, j, qb, 'Berth B');
     await until('B’s answer delivered', TURN_MS, () => state(w, j).closed[qb]?.deliveredAt !== undefined || null);
     await idle(w, j);
@@ -1071,7 +1227,7 @@ test('scene 11: a running subagent gets its answer directly; an ended one’s an
     const carrier = textsOf(messagesOf(mainRequestsOf(w, j).at(-1)!.body)[held.message!]!.content).join('\n');
     expect(carrier, 'its envelope names the asker').toMatch(/from the subagent asker B/);
     expect(carrier, 'and holds the question’s words').toContain(Q.sub2.question);
-    note('J', { first: keyOf(la), firstIn: inSub.n, second: keyOf(lb), notices: notices.length, named: /from the subagent asker B[^"]*/.exec(carrier)?.[0] });
+    note('J', { first: keyOf(la), firstIn: { request: inSub.n, message: sends[0]!.message, afterResult: resultAt, role: subMessages[sends[0]!.message]!.role, lines: sendLines.slice(0, envelopeAt + 1).map((l) => (l.startsWith('<sheet-delivery>') ? '<the envelope>' : l)) }, second: keyOf(lb), notice: notices[0], named: /from the subagent asker B[^"]*/.exec(carrier)?.[0], rings: counts(w, j).rings - ringsAt });
   });
 });
 
@@ -1098,7 +1254,8 @@ test('scene 12: real model: after a compaction it names the option the person pi
     const k = await startSession(w, 'K', 12, `Put exactly one question on your question sheet with the ${SHEET_TOOL} tool: "Which landmark should the timetable cover first?", with three options labelled ${LABELS.join(', ')}. Then stop and wait. When the human's answer reaches you, reply with only the label they picked.`);
     await until('K asked', TURN_MS, () => state(w, k).questions.length >= 1 || null);
     await idle(w, k);
-    note('asked', { ...spend(w), options: state(w, k).questions[0]!.options?.map((o) => o.label) });
+    expect(state(w, k).questions.map((x) => x.options?.map((o) => o.label)), 'one question, its options the three labels prescribed').toEqual([LABELS]);
+    note('asked', { ...spend(w), question: state(w, k).questions[0]!.question, options: state(w, k).questions[0]!.options?.map((o) => o.label) });
     await compact(w, k);
     await until('the compaction', TURN_MS, () => transcript(w, k).some((r) => JSON.stringify(r).includes('compact_boundary')) || null);
     await idle(w, k);
@@ -1121,17 +1278,25 @@ test('scene 13: real model: an ended subagent’s question, answered, one ring; 
     const l = await startSession(w, 'L', 13, `Use the Agent tool once, in the foreground, to start one subagent whose whole task is: put exactly one question on the question sheet with the ${SHEET_TOOL} tool: "Which stone should the station sign use?", with three options labelled ${LABELS.join(', ')}, and then finish at once without waiting for an answer. Do not ask the question yourself. When the human's answer reaches you later, reply with only the label they picked.`);
     await until('the subagent asked', TURN_MS, () => state(w, l).questions.length >= 1 || null);
     await idle(w, l);
-    const question = state(w, l).questions[0]! as { id: string; asker?: string; options?: { label: string }[] };
-    expect(question.asker, 'asked by the subagent').not.toBe('main');
-    note('asked', { ...spend(w), asker: question.asker === 'main' ? 'main' : 'a subagent' });
+    expect(state(w, l).questions.map((x) => x.options?.map((o) => o.label)), 'one question, its options the three labels prescribed').toEqual([LABELS]);
+    const question = state(w, l).questions[0]! as { id: string; asker?: unknown; options?: { label: string }[] };
+    const asker = question.asker as { agentId?: unknown; name?: unknown } | undefined;
+    expect(typeof asker === 'object' && asker !== null && typeof asker.agentId === 'string' && asker.agentId !== '', `asked by a subagent the record names (asker ${JSON.stringify(question.asker)})`).toBe(true);
+    const agentId = String(asker!.agentId);
+    note('asked', { ...spend(w), question: state(w, l).questions[0]!.question, options: question.options?.map((o) => o.label), askerName: asker!.name, askerHasId: true });
     const second = question.options![1]!.label;
     const ringsBefore = ringRows(journal(w, l)).length;
     await answerInSheet(w, l, question.id, second);
     const reply = await replyAfterRing(w, l, ringsBefore);
     expect(ringRows(journal(w, l)).length - ringsBefore, 'one ring').toBe(1);
+    // the ring's envelope names the asker by its id, as a subagent that has ended
+    const ringRequest = mainRequestsOf(w, l).filter((r) => ringMessage(r) >= 0).at(-1)!;
+    const ringText = textsOf(messagesOf(ringRequest.body)[ringMessage(ringRequest)]!.content).join('\n');
+    expect(ringText, 'the envelope names the subagent by its id').toContain(agentId);
+    expect(ringText, 'as one that has ended').toMatch(/which has ended/);
     expect(reply, 'the reply holds the second option’s label').toContain(second);
     for (const other of question.options!.map((o) => o.label).filter((x) => x !== second)) expect(reply, `and not ${other}`).not.toContain(other);
-    note('answered', { reply: reply.slice(0, 400), second, ...spend(w) });
+    note('answered', { reply: reply.slice(0, 400), second, named: /\(from the subagent [^)]*\)/.exec(ringText)?.[0]?.replace(agentId, '<agentId>'), ...spend(w) });
   });
 });
 
@@ -1140,25 +1305,88 @@ test('scene 14: a host handover between a ring and its landing: the answer once 
     const m = await startSession(w, 'M', 14, 'QSM-S14 Put a question on your sheet.');
     await until('M asked', TURN_MS, () => state(w, m).questions.length === 1 || null);
     await idle(w, m);
-    w.holds.set('ring:M', { release: () => undefined, asked: false });
-    const line = await answerInSheet(w, m, 'q1', 'Hide them');
-    await until('the ring’s turn at the model', 60_000, () => w.holds.get('ring:M')!.asked || null);
-    let restarted = await mawsdCli(w, ['restart', '--engine-host']);
-    for (let tries = 1; tries < 3 && restarted.status !== 0 && restarted.stderr.includes('cannot hand over'); tries++) {
-      await new Promise((resolve) => setTimeout(resolve, 2_000));
-      restarted = await mawsdCli(w, ['restart', '--engine-host']);
-    }
-    expect(restarted.status, `mawsd restart --engine-host: ${restarted.stdout}${restarted.stderr}`).toBe(0);
-    w.holds.get('ring:M')!.release();
-    w.holds.delete('ring:M');
+    // a first answer rung and landed as any: the ringer has read, from the engine's mcp_status, that the process shows the
+    // sheet's tool (a held engine answers no such read, and the ringer writes nothing while it does not know)
+    await answerInSheet(w, m, 'q1', 'Hide them');
     await until('q1 delivered', TURN_MS, () => state(w, m).closed.q1?.deliveredAt !== undefined || null);
     await idle(w, m);
-    const rows = journal(w, m);
-    expect(metaRows(rows, 'host_detach').length, 'host_detach').toBeGreaterThan(0);
-    expect(metaRows(rows, 'host_attach').length, 'host_attach').toBeGreaterThan(0);
-    expect(heldOnce(w, m, keyOf(line)).count, 'the answer once').toBe(1);
-    expect(state(w, m).pending.some((p) => p.key === keyOf(line)), 'q1 left pending').toBe(false);
-    note('M', { handover: restarted.stdout.trim().split('\n').at(-1), key: keyOf(line), detach: metaRows(rows, 'host_detach').length, attach: metaRows(rows, 'host_attach').length });
+    const ringsBefore = ringRows(journal(w, m)).length;
+    await say(w, m, 'QSM-S14B Put another question on your sheet.');
+    await until('M asked again', TURN_MS, () => state(w, m).questions.some((x) => x.id === 'q2') || null);
+    await idle(w, m);
+    // The boundary between the ring's write and its landing. The engine's own tool takes the answer from the inbox into
+    // `pending` (a held engine takes nothing, and nothing is rung), and the ring follows `pending` through the spine, the
+    // teller and the ringer; so the engine is held (SIGSTOP) the moment `pending` names q2, before that chain writes the
+    // ring. The ring then waits in its input unread while the host hands its sessions over; let go (SIGCONT), the engine
+    // reads it and the tool lands the answer. Asserted from the journal, the ringer's line and the record: written,
+    // detached, attached with the key pending, no lifecycle of the ring before the engine is let go, then landed.
+    const engine = (await status(w, m)).pid!;
+    let held = false;
+    let heldAt = 0;
+    const holdOnPending = () => {
+      if (held) return;
+      let pending: boolean;
+      try {
+        pending = state(w, m).pending.some((p) => p.id === 'q2');
+      } catch {
+        return; // state.json caught mid-write: the next change reads it whole
+      }
+      if (!pending) return;
+      process.kill(engine, 'SIGSTOP');
+      held = true;
+      heldAt = Date.now();
+    };
+    const watcher = watch(join(w.s.sminosHome, 'sheet', m.sid), holdOnPending);
+    const ticker = setInterval(holdOnPending, 5);
+    try {
+      const at = Date.now();
+      const line = await answerInSheet(w, m, 'q2', 'Names');
+      const key = keyOf(line);
+      await until('the engine held at q2’s pending', 60_000, () => held || null);
+      watcher.close();
+      clearInterval(ticker);
+      const written = await until('the ring written', 60_000, () => hostLines(w, m, 'sheet ring: written', at)[0] ?? null);
+      const ringUuid = await until('its journal rows', 30_000, () => (ringRows(journal(w, m)).length > ringsBefore ? ringRows(journal(w, m)).at(-1)! : null));
+      const out = journal(w, m).find((r) => r.direction === 'out' && r.frame.uuid === ringUuid);
+      const lifecycle = () => journal(w, m).filter((r) => r.direction === 'in' && r.frame.type === 'command_lifecycle' && r.frame.command_uuid === ringUuid);
+      expect(lifecycle().map((r) => r.frame.state), 'the held engine has not read the ring').toEqual([]);
+      expect(state(w, m).pending.some((p) => p.key === key), 'written with the answer still pending').toBe(true);
+      let restarted = await mawsdCli(w, ['restart', '--engine-host']);
+      for (let tries = 1; tries < 3 && restarted.status !== 0 && restarted.stderr.includes('cannot hand over'); tries++) {
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+        restarted = await mawsdCli(w, ['restart', '--engine-host']);
+      }
+      expect(restarted.status, `mawsd restart --engine-host: ${restarted.stdout}${restarted.stderr}`).toBe(0);
+      const attach = await until('the successor attached', 120_000, () => metaRows(journal(w, m), 'host_attach').find((r) => atOf(r) >= at) ?? null);
+      const detach = metaRows(journal(w, m), 'host_detach').find((r) => atOf(r) >= at);
+      const pendingAtAttach = state(w, m).pending.some((p) => p.key === key);
+      expect(detach, 'host_detach').toBeDefined();
+      expect(pendingAtAttach, 'attached with the answer still pending').toBe(true);
+      expect(state(w, m).closed.q2?.deliveredAt, 'nothing landed before the engine read the ring').toBeUndefined();
+      expect(lifecycle().map((r) => r.frame.state), 'nor has the engine read it yet').toEqual([]);
+      const lettingGo = Date.now();
+      process.kill(engine, 'SIGCONT');
+      held = false;
+      await until('q2 delivered', TURN_MS, () => state(w, m).closed.q2?.deliveredAt !== undefined || null);
+      await idle(w, m);
+      const landed = Date.parse(state(w, m).closed.q2!.deliveredAt!);
+      const firstLifecycle = atOf(lifecycle()[0]);
+      const order = { held: heldAt, written: written.at, out: atOf(out), detach: atOf(detach), attach: atOf(attach), lettingGo, firstLifecycle, landed };
+      expect(order.out <= order.detach && order.detach <= order.attach && order.attach <= order.lettingGo && order.lettingGo <= order.firstLifecycle && order.lettingGo <= order.landed + STAMP_SLACK_MS, `written, detached, attached, read, then landed: ${JSON.stringify(order)}`).toBe(true);
+      expect(engine, 'the same engine process throughout').toBe((await status(w, m)).pid);
+      expect(heldOnce(w, m, key).count, 'the answer once').toBe(1);
+      expect(state(w, m).pending.some((p) => p.key === key), 'q2 left pending').toBe(false);
+      // the held ring may land it, or find nothing ready when the engine reads it (the tool's own reading of the answer
+      // was held with the engine) and be dropped, the next ring landing it: either way the answer once, and every ring
+      // for it ended
+      const ends = hostLines(w, m, 'sheet ring: ended', at).map((l) => l.line.replace(/^.*sheet ring: /, ''));
+      expect(ends.length, 'every ring for it ended').toBe(ringRows(journal(w, m)).length - ringsBefore);
+      note('M', { handover: restarted.stdout.trim().split('\n').at(-1), key, ring: ringUuid, order: Object.fromEntries(Object.entries(order).map(([k, v]) => [k, new Date(v).toISOString()])), pendingAtAttach, ringsForIt: ringRows(journal(w, m)).length - ringsBefore, ends, held: heldOnce(w, m, key) });
+    } finally {
+      watcher.close();
+      clearInterval(ticker);
+      if (held) process.kill(engine, 'SIGCONT');
+    }
   });
 });
 
@@ -1188,14 +1416,24 @@ test('scene 15: a session the person stopped is started by its answer; an archiv
     value(await invoke(w.page, 'session.archive', { appSessionId: o.appId }));
     await until('O has no process', 60_000, () => noProcess(w, o));
     const oBefore = counts(w, o);
+    const answeredAt = Date.now();
     const answered = await sminos(w, ['sheet', 'answer', '--session', o.sid, 'q1', '--pick', 'Removed']);
     expect(answered.status, `sheet answer: ${answered.stderr}`).toBe(0);
     const verdict = (JSON.parse(answered.stdout) as { results: { state: string }[] }).results[0]!.state;
-    await w.page.waitForTimeout(8_000); // the teller's pass after the answer and its first retry
-    expect(counts(w, o).spawns, 'the archived one is not started').toBe(oBefore.spawns);
+    // the spine's read of the queued answer is the change the teller's pass follows; an archived session is in no table,
+    // and the teller writes no line for it: the stated exception, the shortest wait past the read that covers the pass
+    // and a start's first retry
+    await until('the spine read O’s queued answer', 30_000, async () => {
+      const read = await invoke(w.page, 'sheet.read', { session: o.sid });
+      return (read.ok && (read.value.model?.sent ?? []).length >= 1) || null;
+    });
+    await new Promise((resolve) => setTimeout(resolve, TELLER_QUIET_MS));
+    const oAfter = { spawns: counts(w, o).spawns - oBefore.spawns, teller: tellerLines(w, o, answeredAt).map((l) => l.line), closed: state(w, o).closed.q1 ?? null };
+    expect(oAfter.spawns, 'the archived one is not started').toBe(0);
+    expect(oAfter.teller, 'nor a start made or held back for it').toEqual([]);
     expect(verdict, 'its answer queued').toBe('queued');
-    expect(state(w, o).closed.q1, 'and not applied').toBeUndefined();
-    note('N and O', { nSpawns: 1, oVerdict: verdict, oSpawns: 0 });
+    expect(oAfter.closed, 'and not applied').toBeNull();
+    note('N and O', { nSpawns: counts(w, n).spawns - before.spawns, nHeld: heldOnce(w, n, keyOf(line)).count, oVerdict: verdict, o: oAfter });
   });
 });
 
@@ -1220,11 +1458,18 @@ test('scene 16: under a sminos that does not know the form: the built-in asks, n
         return answer === undefined ? null : ((answer.frame.response as { response: { mcpServers: { name: string }[] } }).response.mcpServers.map((x) => x.name));
       };
       const names = await until('its mcp_status noted', 60_000, servers);
-      await w.page.waitForTimeout(8_000); // past the ringer's first rechecks
+      // the evidence the ringer reads: an answer is owed, and the launch shows no sheet tool, so its pass stops at "never
+      // for this process" and writes no line. The stated exception: the shortest wait past the mcp_status's row that
+      // covers the pass it prompts and one recheck of the ringer's (RECHECK_MS's first)
+      const evidenceAt = atOf(journal(w, qs).findLast((r) => r.direction === 'in' && JSON.stringify(r.frame).includes('"mcpServers"')));
+      const due = evidenceAt + RECHECK_MS.first + PASS_SLACK_MS;
+      if (Date.now() < due) await new Promise((resolve) => setTimeout(resolve, due - Date.now()));
+      const after = { rings: ringRows(journal(w, qs)).length - before.rings, ringer: hostLines(w, qs, 'sheet ring:', evidenceAt).map((l) => l.line), pending: state(w, qs).pending.some((p) => p.key === keyOf(line)), started: tellerLines(w, qs).map((l) => l.line) };
       expect(names, 'its mcp_status shows no tool of sminos’s').not.toContain('sminos');
-      expect(ringRows(journal(w, qs)).length, 'no ring').toBe(before.rings);
-      expect(state(w, qs).pending.some((p) => p.key === keyOf(line)), 'the answer still pending').toBe(true);
-      note('Q', { spawns: counts(w, qs).spawns - before.spawns, mcpServers: names, rings: 0, pending: true });
+      expect(after.rings, 'no ring').toBe(0);
+      expect(after.ringer, 'the ringer wrote nothing for it').toEqual([]);
+      expect(after.pending, 'the answer still pending').toBe(true);
+      note('Q', { spawns: counts(w, qs).spawns - before.spawns, mcpServers: names, waitedPastEvidenceMs: Date.now() - evidenceAt, ...after });
       // a new Default session under the old plugin: the built-in, no record
       const p = await startSession(w, 'P', 17, 'QSM-S16P Ask with your own tool.');
       await show(w, p);
@@ -1238,7 +1483,7 @@ test('scene 16: under a sminos that does not know the form: the built-in asks, n
       await until('the built-in answered', TURN_MS, () => requestsOf(w, p).some((r) => tailOf(r).includes('toolu_s16p_ask')) || null);
       await idle(w, p);
       expect(existsSync(join(w.s.sminosHome, 'sheet', p.sid)), 'no record').toBe(false);
-      note('P', { builtIn: true, sheetTool: false, record: false });
+      note('P', { tools: tools.filter((t) => /Ask|sheet/i.test(t)), record: existsSync(join(w.s.sminosHome, 'sheet', p.sid)) });
     } finally {
       writeFileSync(w.s.pluginFile, w.s.plugins.main);
     }
@@ -1271,12 +1516,19 @@ test('scene 17: the channel shows q1 and its outcome once; a session set to MAWS
     const tools = ((mainRequestsOf(w, r)[0]!.body.tools as { name: string }[] | undefined) ?? []).map((t) => t.name);
     expect(tools, 'the maws session’s tools hold ask').toContain('mcp__maws__ask');
     const spawn = spawnRows(journal(w, r)).at(-1)!;
-    expect(spawn.envKeys, 'neither variable').not.toContain('MAWS_QUESTION_SHEET');
-    expect((settingsOfSpawn(spawn) as { env?: Record<string, string> } | null)?.env?.SMINOS_HOME, 'no sminos home in its settings').toBeUndefined();
+    const settingsEnv = (settingsOfSpawn(spawn) as { env?: Record<string, string> } | null)?.env ?? {};
+    for (const name of ['MAWS_QUESTION_SHEET', 'SMINOS_HOME']) {
+      expect(spawn.envKeys, `${name} not in its environment`).not.toContain(name);
+      expect(Object.keys(settingsEnv), `${name} not in its settings`).not.toContain(name);
+    }
     await form.getByRole('radio', { name: 'Yes' }).click();
     await form.getByRole('button', { name: 'Submit', exact: true }).click();
-    await until('the ask answered', TURN_MS, () => requestsOf(w, r).some((x) => tailOf(x).includes('toolu_s17_ask')) || null);
+    const answeredRequest = await until('the ask answered', TURN_MS, () => requestsOf(w, r).find((x) => tailOf(x).includes('toolu_s17_ask')) ?? null);
     await idle(w, r);
-    note('channel and ask', { q1Entries: forQ1.map((e) => (e as { kind?: string }).kind), askAnswered: true, envKeys: spawn.envKeys?.filter((k) => /SHEET|SMINOS/.test(k)) });
+    // the answer the person chose, in the tool's result the model was sent
+    const result = messagesOf(answeredRequest.body).flatMap((x) => (Array.isArray(x.content) ? (x.content as { type?: string; tool_use_id?: string; content?: unknown }[]) : [])).find((b) => b.type === 'tool_result' && b.tool_use_id === 'toolu_s17_ask');
+    const resultText = textsOf(result?.content).join('\n');
+    expect(resultText, 'the chosen answer reached the model').toMatch(/\bYes\b/);
+    note('channel and ask', { q1Entries: forQ1.map((e) => (e as { kind?: string }).kind), askResult: resultText.slice(0, 400), envKeys: spawn.envKeys?.filter((k) => /SHEET|SMINOS/.test(k)), settingsEnv: Object.keys(settingsEnv).filter((k) => /SHEET|SMINOS/.test(k)) });
   });
 });
