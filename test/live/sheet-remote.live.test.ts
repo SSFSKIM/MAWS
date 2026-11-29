@@ -368,7 +368,7 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('the sheet over the endpoint, liv
         const quoting = messagesAfter(rows(), carrying[0]!.index).filter((m) => m.includes(ANSWER));
         expect(quoting.length, 'the agent’s next message quotes the answer').toBeGreaterThanOrEqual(1);
         const looked = await d.lookup(sid, [firstKey], ['q1']);
-        expect(looked.ok).toBe(true);
+        if (!looked.ok) throw new Error(`the lookup was refused: ${looked.code}`);
         const lookup = looked.output as { sent: { key: string; state: string }[]; closed: Record<string, { how: string }> };
         expect(['accepted', 'delivered'], 'the key accepted or delivered').toContain(lookup.sent.find((e) => e.key === firstKey)?.state);
         expect(lookup.closed.q1?.how, 'the question closed answered').toBe('answered');
@@ -474,7 +474,7 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('the sheet over the endpoint, liv
       if (cfg && s) {
         const root = s.root;
         const naming = () => (spawnSync('pgrep', ['-f', root], { encoding: 'utf8' }).stdout ?? '').split('\n').filter(Boolean).map(Number).filter((pid) => pid !== process.pid);
-        let left: number[] = [];
+        let left: number[];
         try {
           left = await until('no process naming the scratch', 20_000, () => (naming().length === 0 ? [] : null));
         } catch {

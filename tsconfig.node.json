@@ -74,6 +74,7 @@
     "apps/desk-hub/src/push/web-push.ts",
     // P5 O10 end
     "test/**/*",
+    "apps/sheet-page/e2e/live.ts", // Question sheet C6.1 M4: C4's live support (the scratch, the daemon, the terminal), which test/live/sheet-remote.live.test.ts drives
     // C8a start: test/support/panel-child-fixture.ts measures its fixture through C6's pure model (createState,
     // applyEvents, rowsOf) and journalToEvents; the project is composite (tsconfig.base.json), which refuses a file the
     // include does not list

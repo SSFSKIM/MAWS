@@ -335,6 +335,12 @@ module.exports = defineConfig(
     ignores: ['test/endpoint/**'],
     rules: { 'no-restricted-imports': ['error', { patterns: ENDPOINT_PATTERNS }] },
   },
+  // Question sheet C6.1 M4: the live rig proves the built mawsd's endpoint with the endpoint's own harness (its hub,
+  // carriers, org fixtures and fake sminos), as process-endpoint.test.ts does, so it leaves out ENDPOINT_PATTERNS too.
+  {
+    files: ['test/live/sheet-remote.live.test.ts'],
+    rules: { 'no-restricted-imports': 'off' },
+  },
   // P5 O7 M1 (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, "Proves"): the app's RL2 link is proved against
   // the endpoint's own harness (test/endpoint/sub-harness.ts, its org fixtures) and pins its timing to the endpoint's
   // constants, so its suites reach inside the module as the module's own suites do. Only suites: the link's code doesn't.
