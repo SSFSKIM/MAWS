@@ -331,7 +331,8 @@ describe('a hand-over whose reads fail', () => {
     const a = await w.open(a1, A);
     w.index.endpointFails = true;
     expect(await a.view(S)).toEqual({ ok: false, code: 'unavailable' });
-    expect(await a.list()).toEqual({ ok: false, code: 'unavailable' });
+    // the list fails closed: the row whose binding cannot be read is withheld, as one not viewed
+    expect(await a.list()).toEqual({ ok: true, output: { sessions: [], door: { known: false } } });
     expect((await a.act(a.putAction(S, [answer('desk-00000060')]))).ack).toEqual({ state: 'refused', reason: 'unavailable' });
     w.index.endpointFails = false;
     w.door.hold();
@@ -345,6 +346,26 @@ describe('a hand-over whose reads fail', () => {
     w.index.endpointFails = false;
     expect(w.inbox(S).map((line) => line.key)).toEqual(['desk-00000061']);
     expect(await a.view(S)).toMatchObject({ ok: true });
+  });
+
+  it('answers a caller who views nothing alike from an empty machine and from one with a sheet they cannot view, a binding read failing (N23)', async () => {
+    const reply = async (seeded: boolean) => {
+      const w = await sheetWorld();
+      const { A, C, c1 } = w.org;
+      const S = session(0x383);
+      if (seeded) {
+        seed(w, S);
+        w.records.set({ lane: 'A', session: S, owners: [A], access: 'private' });
+      }
+      const c = await w.open(c1, C);
+      w.index.endpointFails = true;
+      const from = w.asked.length;
+      const answer = await c.list();
+      return { answer, asked: w.asked.slice(from) };
+    };
+    const empty = await reply(false);
+    expect(empty).toEqual({ answer: { ok: true, output: { sessions: [], door: { known: false } } }, asked: ['machine sheet.list', 'machine sheet.session'] });
+    expect(await reply(true)).toEqual(empty);
   });
 
   it('tells a read the machine never answered only to a caller who still views the session, and a list that failed in an index outage unavailable (N23)', async () => {

@@ -458,7 +458,7 @@ export class Calls {
    * The question sheet's C6.1 (§P5): the machine's sheets, cut per session as the answer goes. The summaries with
    * something on them are kept (N18); the standing check is prepared whatever was kept (N4); in the step the answer is
    * sent, bindings that cannot be read are `unavailable` whatever was kept, and each summary goes only where the caller
-   * views its session then. The door is always the neutral one: its state is the machine's, moved by anyone's read (N23).
+   * views its session then (one whose own binding read fails is withheld). The door is always the neutral one: its state is the machine's, moved by anyone's read (N23).
    */
   async #sheetList(dispatch: EndpointServices['dispatch'], member: string, m: CallMessage): Promise<Result | Step> {
     if (!holdsToSchema(m.name, m.input)) return { ok: false, code: 'malformed' };
@@ -495,7 +495,8 @@ export class Calls {
         if (typeof summary.session !== 'string') continue;
         const verdict = step(summary.session, 'view');
         if (verdict.is === 'moved') return null;
-        if (verdict.is === 'unavailable') return unavailable(); // a binding unread is no proof the caller views nothing
+        // a summary whose binding cannot be read is withheld, as one not viewed: only the source-wide readiness above may
+        // answer the whole list `unavailable`, or a caller who views nothing could tell a sheet from no sheet (N23)
         if (verdict.is === 'holds') sessions.push(summary);
       }
       return { ok: true, output: { sessions, door: NEUTRAL_DOOR } };
