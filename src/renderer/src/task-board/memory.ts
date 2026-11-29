@@ -7,8 +7,9 @@
 // the one field's note and the wake the card showed, under a key the host minted at the press, and is held pending
 // under that key until the door answers. No answer, `busy` or `failed`: the same line is offered again, the same bytes
 // under the same key, which the door makes the same act. A verdict ends it, and a new press is a new act under a new
-// key. A `seen` goes for a deliberate act of the person's on the card, never for an address (P13): what calls `opened`
-// is the component's to say.
+// key. A `seen` goes for a deliberate act of the person's on the card, never for an address (P13), and once a viewing:
+// a viewing begins when the person chooses the card (a row's press, or an address that opens it), which the component
+// says with `viewing`, and what calls `opened` is the component's to say too. Beginning a viewing writes nothing.
 import { commentLine, declineLine, doneLine, seenLine } from '@shared/task-board/lines';
 import type { BoardActLine, BoardActResult, BoardTask, BoardVerdict } from '@shared/task-board/model';
 
@@ -17,7 +18,7 @@ export interface TaskMemory {
   wake: boolean | null; // the box as the person left it, null while untouched
   pending: { key: string; line: BoardActLine; state: 'sending' | 'not-sent' } | null;
   verdict: BoardVerdict | null; // what the door answered the last act, to be read
-  seen: number | null; // the seq a `seen` was sent for in this viewing (P13)
+  seen: number | null; // the seq a `seen` was sent for in this viewing (P13), null while this viewing has sent none
 }
 
 export interface BoardMemory {
@@ -92,14 +93,17 @@ export function again(memory: BoardMemory, task: string): { memory: BoardMemory;
   return { memory: withTask(memory, task, { pending: { ...pending, state: 'sending' } }), line: pending.line };
 }
 
+/** A viewing of the task's card begins: the person chose it (a row's press, or an address that opens it). Writes nothing. */
+export const viewing = (memory: BoardMemory, task: string): BoardMemory => (taskMemory(memory, task).seen === null ? memory : withTask(memory, task, { seen: null }));
+
 /**
- * The `seen` for a card the person opened by an act of their own (P13): a line naming the snapshot's `seq` for a task
- * that reads Updated and that this viewing has sent none for at that `seq` or later, under the key the host minted,
- * else null. The memory it answers records the `seen`; a surface keeps it once the door applied the line, so a `seen`
- * that fails leaves the memory as it was and goes at the next such act.
+ * The `seen` for a card the person opened by an act of their own (P13): a line naming `seq`, the read the card was
+ * drawn from, for a task that reads Updated and whose viewing has sent none, under the key the host minted, else null.
+ * Once a viewing, whatever `seq` the board has moved to since. The memory it answers records the `seen`; a surface
+ * keeps it once the door applied the line, so a `seen` that fails leaves the memory as it was and goes at the next
+ * such act.
  */
 export function opened(memory: BoardMemory, task: BoardTask, seq: number, key: string): { memory: BoardMemory; line: BoardActLine | null } {
-  const { seen } = taskMemory(memory, task.id);
-  if (!task.updated || (seen !== null && seen >= seq)) return { memory, line: null };
+  if (!task.updated || taskMemory(memory, task.id).seen !== null) return { memory, line: null };
   return { memory: withTask(memory, task.id, { seen: seq }), line: seenLine({ key, task: task.id, seq }) };
 }

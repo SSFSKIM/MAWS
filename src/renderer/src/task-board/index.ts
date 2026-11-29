@@ -3,4 +3,4 @@
 // this directory. A consumer supplies a TaskBoardHost, the snapshot and the closed tasks, the chosen task and what a
 // choice does, and a place to keep the BoardMemory.
 export type { TaskBoardHost } from './host';
-export { again, answered, EMPTY_BOARD_MEMORY, EMPTY_TASK_MEMORY, opened, press, taskMemory, wakeChoice, type BoardMemory, type TaskMemory } from './memory';
+export { again, answered, EMPTY_BOARD_MEMORY, EMPTY_TASK_MEMORY, opened, press, taskMemory, viewing, wakeChoice, type BoardMemory, type TaskMemory } from './memory';

@@ -1,20 +1,23 @@
 // The board's store (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §12; P8, P17, P21), in the terms of
 // the sheet's (../store.ts). The tab is the reader's clock: it reads the snapshot when its place becomes the board, at
-// each `board` message while it is there, and every BOARD_EVERY_MS while it is there and the document is visible;
-// never on another place. The closed tasks are read while their tab shows, at its showing and at each `board` message.
-// One task is read for the task the path names when the snapshot shown does not hold it, and after an act on a task
-// was answered, so a card draws what the store has. Each of those reads keeps one in flight and one queued, and an
-// answer is applied only when no read started after it has been.
+// each `board` message while it is there, and every BOARD_EVERY_MS while it is there; never on another place. The
+// closed tasks are read while their tab shows, at its showing and at each `board` message. One task is read for the
+// task the path names when the snapshot shown does not hold it, and after an act on a task was answered, so a card
+// draws what the store has. Each of those reads keeps one in flight and one queued, an answer is applied only when no
+// read started after it has been, and whether a read may go is asked again when a queued one would start.
 //
-// `on` is false from a connection's `paired` until that connection sends a `board` message, and while it is false
-// nothing of the board is read. Nothing is read either while the connection is not open (from any end of it until its
-// next `paired`, or its return from `unavailable`), so no board request leaves a tab whose connection is not proven.
+// A hidden tab reads nothing on any trigger, and reads once when it is shown again with the board on screen. `on` is
+// false from a connection's `paired` until that connection sends a `board` message, and while it is false nothing of
+// the board is read. Nothing is read either while the connection is not open (from any end of it until its next
+// `paired`, or its return from `unavailable`), so no board request leaves a tab whose connection is not proven.
 //
-// Current (P21): each `paired`, each end of the connection and each return from `unavailable` starts a generation; a
-// task is current once a read that carries it (the snapshot, or its own), started in a generation while the connection
-// was open, has been applied in that same generation. So every end of the connection makes every task not current, the
-// board staying on screen, and a card older than its connection offers no new act. A pairing that ends or changes
-// (`reset`) lets go of everything read under it, the board's memory with it, and no read still out is applied.
+// Current (P21) belongs to the card drawn, not to the task's id: `cardOf` picks the one read a card draws a task from
+// (the later `seq`, and of two at one `seq` the later applied), and that same read says whether it is current: it was
+// started and applied in this generation while the connection was open. Each `paired`, each end of the connection,
+// each return from `unavailable` and each reset starts a generation, published to subscribers, so every end of the
+// connection makes every task not current at once, the board staying on screen, and a card older than its connection
+// offers no new act. A pairing that ends or changes (`reset`) lets go of everything read under it, the board's memory
+// with it, and no read still out is applied.
 //
 // The memory (R/task-board's BoardMemory) is kept here, outside the components, for the page's life: it is never
 // stored in the browser (P11).
@@ -24,6 +27,13 @@ import type { BoardAnswer, BoardApi, TaskAnswer } from '../api';
 
 export const BOARD_EVERY_MS = 4_000; // P8: within X3's five seconds seen on the page, a read's own time included
 
+// What the store knows of an applied read: when it was applied (an order that only grows), and the generation it was
+// started and applied in with the connection open, null where it was not
+export interface ReadMark {
+  at: number;
+  fresh: number | null;
+}
+
 export interface BoardState {
   on: boolean; // this connection said the board is on (its first `board` message)
   board: BoardRead | null; // the last snapshot read applied under this pairing, the service's own word where it could not read
@@ -31,6 +41,8 @@ export interface BoardState {
   closed: BoardRead | null; // the closed tasks, once their tab has shown
   tasks: Readonly<Record<string, TaskRead>>; // one task's reads, by the id asked
   memory: BoardMemory;
+  live: number | null; // the generation of the open connection, null while it is not open
+  marks: { board: ReadMark | null; closed: ReadMark | null; tasks: Readonly<Record<string, ReadMark>> };
 }
 
 export interface BoardStore {
@@ -41,28 +53,39 @@ export interface BoardStore {
   ended(): void; // any end of the connection: `unavailable`, a loss, a refusal, the tab let go
   resumed(): void; // the connection is back from `unavailable` with no new `paired`
   reset(): void; // the pairing ended or changed
+  pairing(): number; // moves at each reset: what is kept under one pairing is not another's
   show(place: { task: string | null } | null): void; // the board's place and the task it names, or another place
   showClosed(shown: boolean): void; // the Closed tab
   acted(task: string): void; // an act on the task was answered: its card draws the store's account of it
-  current(task: string): boolean; // P21
+  current(task: string): boolean; // P21: the read the task's card draws from is current
   remember(update: (memory: BoardMemory) => BoardMemory): void;
 }
 
 export interface BoardStoreDeps {
   api: Pick<BoardApi, 'board' | 'closed' | 'task'>;
   visible?(): boolean; // the document is visible; the browser's own by default
+  watchVisibility?(listener: () => void): () => void; // the document's visibility changed; the browser's own by default
 }
 
-/** The task a card draws: from whichever read carries it at the later `seq`, the snapshot, its own or the closed tasks'. */
-export function boardTaskOf(state: BoardState, id: string): BoardTask | null {
-  const reads: { seq: number; task: BoardTask | undefined }[] = [];
-  if (state.board?.ok) reads.push({ seq: state.board.board.seq, task: state.board.board.tasks.find((task) => task.id === id) });
+/**
+ * The task a card draws, from the one read it draws from: whichever read carries it at the later `seq` (the snapshot,
+ * its own or the closed tasks'), and of two at one `seq` the one applied later. `seq` is that read's, which a `seen`
+ * names; `current` is that same read's (P21): started and applied in the open connection's generation. A closed task
+ * drawn from the closed list is never current: it offers no act.
+ */
+export function cardOf(state: BoardState, id: string): { task: BoardTask; seq: number; current: boolean } | null {
+  const reads: { seq: number; task: BoardTask | undefined; mark: ReadMark | null; acts: boolean }[] = [];
+  if (state.board?.ok) reads.push({ seq: state.board.board.seq, task: state.board.board.tasks.find((task) => task.id === id), mark: state.marks.board, acts: true });
   const own = state.tasks[id];
-  if (own?.ok && own.task !== null) reads.push({ seq: own.seq, task: own.task });
-  if (state.closed?.ok) reads.push({ seq: state.closed.board.seq, task: state.closed.board.tasks.find((task) => task.id === id) });
-  let best: { seq: number; task: BoardTask } | null = null;
-  for (const { seq, task } of reads) if (task !== undefined && (best === null || seq > best.seq)) best = { seq, task };
-  return best?.task ?? null;
+  if (own?.ok && own.task !== null) reads.push({ seq: own.seq, task: own.task, mark: state.marks.tasks[id] ?? null, acts: true });
+  if (state.closed?.ok) reads.push({ seq: state.closed.board.seq, task: state.closed.board.tasks.find((task) => task.id === id), mark: state.marks.closed, acts: false });
+  let best: (typeof reads)[number] | null = null;
+  for (const read of reads) {
+    if (read.task === undefined) continue;
+    if (best === null || read.seq > best.seq || (read.seq === best.seq && (read.mark?.at ?? 0) > (best.mark?.at ?? 0))) best = read;
+  }
+  if (best === null) return null;
+  return { task: best.task!, seq: best.seq, current: best.acts && state.live !== null && best.mark?.fresh === state.live };
 }
 
 /** P12: MAWS on this machine starts a MAWS-run session an act asked to wake, as the last snapshot read said; false where absent. */
@@ -78,16 +101,21 @@ interface Serial {
 }
 const serial = (): Serial => ({ asked: 0, applied: 0, out: null, queued: false });
 
+const browserVisibility = (listener: () => void) => {
+  document.addEventListener('visibilitychange', listener);
+  return () => document.removeEventListener('visibilitychange', listener);
+};
+const NO_MARKS: BoardState['marks'] = { board: null, closed: null, tasks: {} };
+
 export function createBoardStore(deps: BoardStoreDeps): BoardStore {
   const visible = deps.visible ?? (() => document.visibilityState === 'visible');
   const listeners = new Set<() => void>();
-  let state: BoardState = { on: false, board: null, trouble: null, closed: null, tasks: {}, memory: EMPTY_BOARD_MEMORY };
+  let state: BoardState = { on: false, board: null, trouble: null, closed: null, tasks: {}, memory: EMPTY_BOARD_MEMORY, live: null, marks: NO_MARKS };
   let place: { task: string | null } | null = null;
   let closedShown = false;
-  let open = false; // the connection is paired, or back from `unavailable`, and has not ended since
   let generation = 0;
   let pairing = 0; // moved on by each reset: a read started under an earlier pairing is applied nowhere
-  const currentAt = new Map<string, number>(); // each task's generation of the last read applied that carried it
+  let order = 0; // each application's place in the order reads were applied
   const reads = { board: serial(), closed: serial(), tasks: new Map<string, Serial>() };
   let timer: ReturnType<typeof setInterval> | null = null;
 
@@ -95,25 +123,23 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
     state = { ...state, ...next };
     for (const listener of listeners) listener();
   };
-  const reading = () => open && state.on && place !== null;
+  // the board is read at all: the connection open, the board on, its place on screen
+  const onScreen = () => state.live !== null && state.on && place !== null;
+  const reading = () => onScreen() && visible();
 
-  // The interval runs while the board is read at all; each tick reads only while the document is visible
+  // The interval runs while the board is on screen; a tick reads only while the document is visible
   function tick(): void {
-    if (reading() && timer === null) {
-      timer = setInterval(() => {
-        if (visible()) readBoard();
-      }, BOARD_EVERY_MS);
-    } else if (!reading() && timer !== null) {
+    if (onScreen() && timer === null) timer = setInterval(() => readBoard(), BOARD_EVERY_MS);
+    else if (!onScreen() && timer !== null) {
       clearInterval(timer);
       timer = null;
     }
   }
 
-  // A read of one kind, run now or queued behind the one in flight. `apply` is handed the answer, whether the read was
-  // started in this generation while the connection was open (so what it carries is current), and whether a later one
-  // has been applied since.
-  function run<T>(reader: Serial, ask: () => Promise<T>, apply: (answer: T, fresh: boolean) => void): void {
-    if (!reading()) return;
+  // A read of one kind, run now or queued behind the one in flight; `may` is asked when it would start, a queued one
+  // included. `apply` is handed the answer and the mark of its application.
+  function run<T>(reader: Serial, may: () => boolean, ask: () => Promise<T>, apply: (answer: T, mark: ReadMark) => void): void {
+    if (!may()) return;
     if (reader.out !== null) return void (reader.queued = true);
     reader.asked += 1;
     const count = reader.asked;
@@ -123,47 +149,41 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
       if (at.pairing !== pairing) return;
       if (count > reader.applied) {
         reader.applied = count;
-        apply(answer, at.generation === generation && open);
+        order += 1;
+        apply(answer, { at: order, fresh: at.generation === generation && state.live === generation ? generation : null });
       }
       if (reader.out !== count) return; // let go of at a connection's start: a later read is the one in flight
       reader.out = null;
       if (reader.queued) {
         reader.queued = false;
-        run(reader, ask, apply);
+        run(reader, may, ask, apply);
       }
     });
   }
 
-  const carried = (tasks: readonly BoardTask[], fresh: boolean) => {
-    if (fresh) for (const task of tasks) currentAt.set(task.id, generation);
-  };
-
   function readBoard(): void {
-    run(reads.board, deps.api.board, (answer: BoardAnswer, fresh) => {
+    run(reads.board, reading, deps.api.board, (answer: BoardAnswer, mark) => {
       if (!answer.ok) {
         if (answer.why !== 'unproven') set({ trouble: answer.why });
         return;
       }
-      if (answer.read.ok) carried(answer.read.board.tasks, fresh);
-      set({ board: answer.read, trouble: null });
+      set({ board: answer.read, trouble: null, marks: { ...state.marks, board: mark } });
       readPlaced();
     });
   }
 
   function readClosed(): void {
-    if (!closedShown) return;
-    run(reads.closed, deps.api.closed, (answer: BoardAnswer) => {
-      if (answer.ok) set({ closed: answer.read });
+    run(reads.closed, () => closedShown && reading(), deps.api.closed, (answer: BoardAnswer, mark) => {
+      if (answer.ok) set({ closed: answer.read, marks: { ...state.marks, closed: mark } });
     });
   }
 
   function readTask(id: string): void {
     let reader = reads.tasks.get(id);
     if (reader === undefined) reads.tasks.set(id, (reader = serial()));
-    run(reader, () => deps.api.task(id), (answer: TaskAnswer, fresh) => {
+    run(reader, reading, () => deps.api.task(id), (answer: TaskAnswer, mark) => {
       if (!answer.ok) return;
-      if (answer.read.ok && answer.read.task !== null) carried([answer.read.task], fresh);
-      set({ tasks: { ...state.tasks, [id]: answer.read } });
+      set({ tasks: { ...state.tasks, [id]: answer.read }, marks: { ...state.marks, tasks: { ...state.marks.tasks, [id]: mark } } });
     });
   }
 
@@ -183,6 +203,13 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
     }
   };
 
+  // Shown again: one read of what is on screen, since a hidden tab let every trigger pass
+  (deps.watchVisibility ?? browserVisibility)(() => {
+    if (!visible()) return;
+    readBoard();
+    readClosed();
+  });
+
   return {
     state: () => state,
     subscribe(listener) {
@@ -191,9 +218,8 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
     },
     opened() {
       generation += 1;
-      open = true;
       freshReads();
-      set({ on: false });
+      set({ on: false, live: generation });
       tick();
     },
     board() {
@@ -204,14 +230,14 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
     },
     ended() {
       generation += 1;
-      open = false;
+      set({ live: null });
       tick();
     },
     resumed() {
-      if (open) return;
+      if (state.live !== null) return;
       generation += 1;
-      open = true;
       freshReads();
+      set({ live: generation });
       tick();
       readBoard();
       readClosed();
@@ -219,11 +245,11 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
     reset() {
       pairing += 1;
       generation += 1;
-      currentAt.clear();
       freshReads();
-      set({ on: false, board: null, trouble: null, closed: null, tasks: {}, memory: EMPTY_BOARD_MEMORY });
+      set({ on: false, board: null, trouble: null, closed: null, tasks: {}, memory: EMPTY_BOARD_MEMORY, live: state.live === null ? null : generation, marks: NO_MARKS });
       tick();
     },
+    pairing: () => pairing,
     show(next) {
       const before = place;
       place = next;
@@ -240,7 +266,7 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
     acted(task) {
       readTask(task);
     },
-    current: (task) => open && currentAt.get(task) === generation,
+    current: (task) => cardOf(state, task)?.current ?? false,
     remember(update) {
       set({ memory: update(state.memory) });
     },

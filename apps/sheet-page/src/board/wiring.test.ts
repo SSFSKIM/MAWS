@@ -74,7 +74,7 @@ function wired() {
   );
   let live: ReturnType<typeof connect> | null = null;
   const api = createApi({ proven: () => live?.proven() ?? null, fetch });
-  const board = createBoardStore({ api, visible: () => true });
+  const board = createBoardStore({ api, visible: () => true, watchVisibility: () => () => {} });
   live = connect({
     url: 'ws://sheet.localhost:47590/live',
     origin: ORIGIN,
@@ -82,7 +82,7 @@ function wired() {
     ...pageLive({ store: createStore({ read: () => new Promise(() => {}) }), board, chunks: { opened: () => {} }, paired: () => {}, state: () => {} }),
     open: () => (sockets.push(new Socket()), sockets.at(-1)!),
   });
-  const host = pageBoardHost({ api, current: board.current, wakesMaws: () => wakesMawsOf(board.state()) });
+  const host = pageBoardHost({ api, current: board.current, pairing: board.pairing, wakesMaws: () => wakesMawsOf(board.state()) });
   board.show({ task: 't1' });
   return { board, host };
 }
@@ -150,6 +150,42 @@ describe('the board’s live wiring (P21)', () => {
     await flush();
     expect(acts()).toHaveLength(3);
     expect(JSON.parse(acts()[2]!.body)).toEqual(press);
+  });
+
+  it('keeps a line only until the door gives its act a verdict: answered, the same key is a new line again', async () => {
+    const { host } = wired();
+    sockets[0]!.serve();
+    reads()[0]!.done(snapshot(pinTask()));
+    await flush();
+    const line = commentLine({ key: '5eed0000-0000-4000-8000-00000000c004', task: 't1', text: 'which account?', wake: null });
+    const first = host.act(line);
+    await flush();
+    acts()[0]!.done(json({ ok: true, verdicts: [{ v: 1, key: line.key, act: 'comment', verdict: 'applied', task: 't1', revision: 2, state: 'open', outcome: 't1.1', told: 'now' }] }));
+    await first;
+    sockets[0]!.end(1006); // the card is no longer current
+    vi.advanceTimersByTime(RETRY_MS[0]!);
+    sockets[1]!.serve(); // its first read held
+    expect(await host.act(line)).toMatchObject({ ok: false, why: 'failed' });
+    await flush();
+    expect(acts()).toHaveLength(1);
+  });
+
+  it('keeps no line across a revocation by the server it proved: under the pairing after it, a kept key is a new line', async () => {
+    const { host } = wired();
+    sockets[0]!.serve();
+    reads()[0]!.done(snapshot(pinTask()));
+    await flush();
+    const line = commentLine({ key: '5eed0000-0000-4000-8000-00000000c004', task: 't1', text: 'which account?', wake: null });
+    const out = host.act(line);
+    await flush();
+    sockets[0]!.end(4403); // unpaired by the real mawsd: the pairing's reads let go
+    acts()[0]!.fail(new TypeError('Failed to fetch'));
+    await out;
+    vi.advanceTimersByTime(RETRY_MS[0]!);
+    sockets[1]!.serve(); // paired again, its first read held
+    expect(await host.act(line)).toMatchObject({ ok: false, why: 'failed' });
+    await flush();
+    expect(acts()).toHaveLength(1);
   });
 
   it('lets go of the board when the server it proved unpairs the browser', async () => {

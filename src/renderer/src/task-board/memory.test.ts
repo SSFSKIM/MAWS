@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { readLine } from '@shared/task-board/lines';
 import type { BoardActResult, BoardTask, BoardVerdict } from '@shared/task-board/model';
-import { again, answered, EMPTY_BOARD_MEMORY, opened, press, taskMemory, wakeChoice, type BoardMemory } from './memory';
+import { again, answered, EMPTY_BOARD_MEMORY, opened, press, taskMemory, viewing, wakeChoice, type BoardMemory } from './memory';
 import { pinTask } from './test-support/pin';
 
 const KEY = '5eed0000-0000-4000-8000-00000000c001';
@@ -187,8 +187,18 @@ describe('opened (P13)', () => {
     expect(result).toEqual({ memory: EMPTY_BOARD_MEMORY, line: null });
   });
 
-  it('answers one again once the task reads Updated at a later snapshot than the one seen', () => {
+  it('answers none a second time in a viewing even when the snapshot’s seq has moved since (another task’s change moves it)', () => {
     const first = opened(EMPTY_BOARD_MEMORY, pinTask({ updated: true }), 4, KEY);
-    expect(opened(first.memory, pinTask({ updated: true }), 6, NEXT).line).toEqual({ v: 1, key: NEXT, act: 'seen', task: 't1', seq: 6 });
+    const later = opened(first.memory, pinTask({ updated: true }), 6, NEXT);
+    expect(later.line).toBeNull();
+    expect(later.memory).toBe(first.memory);
+  });
+
+  it('answers one again in the next viewing, which the person begins by choosing the card, and beginning it writes nothing', () => {
+    const first = opened(EMPTY_BOARD_MEMORY, pinTask({ updated: true }), 4, KEY);
+    const next = viewing(first.memory, 't1');
+    expect(taskMemory(next, 't1').seen).toBeNull();
+    expect(opened(next, pinTask({ updated: true }), 6, NEXT).line).toEqual({ v: 1, key: NEXT, act: 'seen', task: 't1', seq: 6 });
+    expect(viewing(EMPTY_BOARD_MEMORY, 't1')).toBe(EMPTY_BOARD_MEMORY);
   });
 });

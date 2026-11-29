@@ -57,7 +57,8 @@ const store = createStore({ read: api.read, onMemory, baseline: (session) => rea
 const board = createBoardStore({ api });
 // the board's host, one for the page's life, so a line it sent goes again as it was whatever the frame did meanwhile
 // (P11), and a new line only for a task read on the present connection (P21)
-const boardHost = pageBoardHost({ api, current: board.current, wakesMaws: () => wakesMawsOf(board.state()) });
+const boardHost = pageBoardHost({ api, current: board.current, pairing: board.pairing, wakesMaws: () => wakesMawsOf(board.state()) });
+const boarded = { store: board, host: boardHost };
 
 // Whether the tab may hold its connection: not once it has been hidden for five minutes
 function useAwake(): boolean {
@@ -216,7 +217,7 @@ export function App() {
       navigate={navigate}
       unpair={unpair}
     >
-      {screen === 'frame' && <Workspace place={place} store={store} board={board} boardHost={boardHost} api={api} connection={connection.state} outline={outline} navigate={navigate} setBar={setBar} />}
+      {screen === 'frame' && <Workspace place={place} store={store} board={boarded} api={api} connection={connection.state} outline={outline} navigate={navigate} setBar={setBar} />}
     </Frame>
   );
 }

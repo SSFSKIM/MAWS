@@ -6,11 +6,12 @@ import type { BoardRead } from '@shared/task-board/model';
 import { EMPTY_BOARD_MEMORY } from '../../../../src/renderer/src/task-board';
 import { PIN_LIST, pinTask } from '../../../../src/renderer/src/task-board/test-support/pin';
 import type { BoardAnswer, TaskAnswer } from '../api';
-import { BOARD_EVERY_MS, boardTaskOf, createBoardStore, wakesMawsOf, type BoardStore } from './store';
+import { BOARD_EVERY_MS, cardOf, createBoardStore, wakesMawsOf, type BoardState, type BoardStore } from './store';
 
 type Held<T> = { done(answer: T): void };
 let reads: { board: Held<BoardAnswer>[]; closed: Held<BoardAnswer>[]; task: (Held<TaskAnswer> & { id: string })[] };
 let visible: boolean;
+let shown: (() => void) | null; // the store's listener for the document's visibility
 
 const hold = <T,>(into: Held<T>[]) => new Promise<T>((done) => void into.push({ done }));
 const api = {
@@ -23,6 +24,7 @@ const oneTask = (seq: number, task = pinTask()): TaskAnswer => ({ ok: true, read
 const flush = async () => {
   for (let i = 0; i < 5; i++) await Promise.resolve();
 };
+const taskOf = (state: BoardState, id: string) => cardOf(state, id)?.task ?? null;
 const counts = () => ({ board: reads.board.length, closed: reads.closed.length, task: reads.task.length });
 
 let store: BoardStore;
@@ -38,7 +40,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   reads = { board: [], closed: [], task: [] };
   visible = true;
-  store = createBoardStore({ api, visible: () => visible });
+  shown = null;
+  store = createBoardStore({ api, visible: () => visible, watchVisibility: (listener) => ((shown = listener), () => void (shown = null)) });
 });
 afterEach(() => {
   store.show(null);
@@ -107,6 +110,31 @@ describe('when the snapshot is read (P8)', () => {
     expect(counts().board).toBe(3);
   });
 
+  it('reads nothing in a hidden tab on any trigger, a `board` message among them, and once when it is shown again with the board on screen', async () => {
+    onBoard();
+    store.showClosed(true);
+    reads.board[0]!.done(snapshot(3));
+    reads.closed[0]!.done(snapshot(3, []));
+    await flush();
+    visible = false;
+    shown!();
+    store.board('a');
+    store.resumed();
+    vi.advanceTimersByTime(3 * BOARD_EVERY_MS);
+    store.show(null);
+    store.show({ task: 't9' });
+    expect(counts()).toEqual({ board: 1, closed: 1, task: 0 });
+    visible = true;
+    shown!();
+    expect(counts()).toEqual({ board: 2, closed: 2, task: 0 });
+    store.show(null);
+    visible = false;
+    shown!();
+    visible = true;
+    shown!(); // shown again on another place: nothing of the board is on screen
+    expect(counts()).toEqual({ board: 2, closed: 2, task: 0 });
+  });
+
   it('keeps one read in flight and one queued: messages that come while one is out are answered by one read started after it', async () => {
     onBoard();
     store.board('a');
@@ -168,7 +196,7 @@ describe('when one task is read (§12)', () => {
     reads.task[0]!.done(oneTask(3, closed));
     await flush();
     expect(store.state().tasks.t9).toEqual({ ok: true, seq: 3, task: closed });
-    expect(boardTaskOf(store.state(), 't9')).toEqual(closed);
+    expect(taskOf(store.state(), 't9')).toEqual(closed);
     store.board('a');
     reads.board[1]!.done(snapshot(4));
     await flush();
@@ -195,7 +223,7 @@ describe('when one task is read (§12)', () => {
     const after = pinTask({ state: 'done', revision: 2 });
     reads.task[0]!.done(oneTask(5, after));
     await flush();
-    expect(boardTaskOf(store.state(), 't1')).toEqual(after); // newer than the snapshot's
+    expect(taskOf(store.state(), 't1')).toEqual(after); // newer than the snapshot's
   });
 
   it('draws a task from whichever read is the newer: an answer older than one already applied does not replace it', async () => {
@@ -205,8 +233,8 @@ describe('when one task is read (§12)', () => {
     store.acted('t1');
     reads.task[0]!.done(oneTask(2, pinTask({ title: 'an older read' })));
     await flush();
-    expect(boardTaskOf(store.state(), 't1')).toEqual(PIN_LIST.tasks[0]);
-    expect(boardTaskOf(store.state(), 't404')).toBeNull();
+    expect(taskOf(store.state(), 't1')).toEqual(PIN_LIST.tasks[0]);
+    expect(taskOf(store.state(), 't404')).toBeNull();
   });
 });
 
@@ -231,6 +259,16 @@ describe('the closed tasks (P17)', () => {
     await flush();
     store.board('c');
     expect(counts().closed).toBe(2);
+  });
+
+  it('does not start a queued read of them once their tab has gone', async () => {
+    onBoard();
+    store.showClosed(true);
+    store.board('a'); // queued behind the first
+    store.showClosed(false);
+    reads.closed[0]!.done(snapshot(3, []));
+    await flush();
+    expect(counts().closed).toBe(1);
   });
 });
 
@@ -280,6 +318,50 @@ describe('current (P21)', () => {
     reads.task[0]!.done(oneTask(3, pinTask({ id: 't9' })));
     await flush();
     expect(store.current('t9')).toBe(true);
+  });
+
+  it('belongs to the read the card is drawn from: a reconnect’s detail read at the cached snapshot’s seq is drawn, with its changed asker, and is the one current', async () => {
+    onBoard('t1');
+    reads.board[0]!.done(snapshot(3, [pinTask({ target: { state: 'running' } })]));
+    await flush();
+    store.ended();
+    store.opened();
+    store.board('-'); // the reconnect's first snapshot, held
+    expect(cardOf(store.state(), 't1')).toMatchObject({ seq: 3, current: false, task: { target: { state: 'running' } } });
+    store.acted('t1'); // a retry's answer came: the task read again, at the same seq, the asker stopped since
+    const stopped = pinTask({ target: { state: 'stopped', wake: 'woken' } });
+    reads.task[0]!.done(oneTask(3, stopped));
+    await flush();
+    expect(cardOf(store.state(), 't1')).toEqual({ task: stopped, seq: 3, current: true });
+    expect(store.current('t1')).toBe(true);
+    // the held snapshot lands, at the same seq, applied later: drawn from it now, and current with it
+    reads.board[1]!.done(snapshot(3, [stopped]));
+    await flush();
+    expect(cardOf(store.state(), 't1')).toEqual({ task: stopped, seq: 3, current: true });
+  });
+
+  it('does not count a read of the connection before as current when it is the one drawn', async () => {
+    onBoard('t1');
+    reads.board[0]!.done(snapshot(3));
+    await flush();
+    store.acted('t1'); // out when the connection ends
+    store.ended();
+    store.opened();
+    store.board('-');
+    reads.task[0]!.done(oneTask(4)); // the connection before's, at a later seq: drawn, and not current
+    await flush();
+    expect(cardOf(store.state(), 't1')).toMatchObject({ seq: 4, current: false });
+  });
+
+  it('tells its subscribers at an end of the connection, so a card sees its acts go even when its data does not change', async () => {
+    onBoard();
+    reads.board[0]!.done(snapshot(3));
+    await flush();
+    const heard = vi.fn();
+    store.subscribe(heard);
+    store.ended();
+    expect(heard).toHaveBeenCalled();
+    expect(store.current('t1')).toBe(false);
   });
 
   it('starts again when the connection comes back from `unavailable`', async () => {
