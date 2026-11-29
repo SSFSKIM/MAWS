@@ -334,7 +334,7 @@ describe('current (P21)', () => {
     await flush();
     expect(cardOf(store.state(), 't1')).toEqual({ task: stopped, seq: 3, current: true });
     expect(store.current('t1')).toBe(true);
-    // the held snapshot lands, at the same seq, applied later: drawn from it now, and current with it
+    // the held snapshot lands at the same seq, started before the task's read: the card stays the task's read, current
     reads.board[1]!.done(snapshot(3, [stopped]));
     await flush();
     expect(cardOf(store.state(), 't1')).toEqual({ task: stopped, seq: 3, current: true });
@@ -351,6 +351,23 @@ describe('current (P21)', () => {
     reads.task[0]!.done(oneTask(4)); // the connection before's, at a later seq: drawn, and not current
     await flush();
     expect(cardOf(store.state(), 't1')).toMatchObject({ seq: 4, current: false });
+  });
+
+  it('breaks a tie of seq by the read started later, never the answer that arrived later: a held read of the connection before does not take the card back', async () => {
+    onBoard('t1');
+    reads.board[0]!.done(snapshot(3, [pinTask({ target: { state: 'running' } })]));
+    await flush();
+    store.acted('t1'); // out when the connection ends, the asker still running
+    store.ended();
+    store.opened();
+    store.board('-');
+    const stopped = pinTask({ target: { state: 'stopped', wake: 'woken' } });
+    reads.board[1]!.done(snapshot(3, [stopped])); // the reconnect's snapshot, the asker stopped, the store unmoved
+    await flush();
+    expect(cardOf(store.state(), 't1')).toEqual({ task: stopped, seq: 3, current: true });
+    reads.task[0]!.done(oneTask(3, pinTask({ target: { state: 'running' } }))); // the held read of the connection before
+    await flush();
+    expect(cardOf(store.state(), 't1')).toEqual({ task: stopped, seq: 3, current: true });
   });
 
   it('tells its subscribers at an end of the connection, so a card sees its acts go even when its data does not change', async () => {

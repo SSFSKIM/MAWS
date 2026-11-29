@@ -12,7 +12,7 @@
 // `paired`, or its return from `unavailable`), so no board request leaves a tab whose connection is not proven.
 //
 // Current (P21) belongs to the card drawn, not to the task's id: `cardOf` picks the one read a card draws a task from
-// (the later `seq`, and of two at one `seq` the later applied), and that same read says whether it is current: it was
+// (the later `seq`, and of two at one `seq` the later started), and that same read says whether it is current: it was
 // started and applied in this generation while the connection was open. Each `paired`, each end of the connection,
 // each return from `unavailable` and each reset starts a generation, published to subscribers, so every end of the
 // connection makes every task not current at once, the board staying on screen, and a card older than its connection
@@ -27,7 +27,8 @@ import type { BoardAnswer, BoardApi, TaskAnswer } from '../api';
 
 export const BOARD_EVERY_MS = 4_000; // P8: within X3's five seconds seen on the page, a read's own time included
 
-// What the store knows of an applied read: when it was applied (an order that only grows), and the generation it was
+// What the store knows of an applied read: when it was started, in one order that only grows and that every kind of
+// read shares (never the order answers arrive in, which a held request can reverse), and the generation it was
 // started and applied in with the connection open, null where it was not
 export interface ReadMark {
   at: number;
@@ -69,7 +70,8 @@ export interface BoardStoreDeps {
 
 /**
  * The task a card draws, from the one read it draws from: whichever read carries it at the later `seq` (the snapshot,
- * its own or the closed tasks'), and of two at one `seq` the one applied later. `seq` is that read's, which a `seen`
+ * its own or the closed tasks'), and of two at one `seq` the one started later: a task's `seq` does not move when its
+ * asker stops, so equal `seq`s are the rule, and a read held from before must not win by arriving last. `seq` is that read's, which a `seen`
  * names; `current` is that same read's (P21): started and applied in the open connection's generation. A closed task
  * drawn from the closed list is never current: it offers no act.
  */
@@ -115,7 +117,7 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
   let closedShown = false;
   let generation = 0;
   let pairing = 0; // moved on by each reset: a read started under an earlier pairing is applied nowhere
-  let order = 0; // each application's place in the order reads were applied
+  let started = 0; // each read's place in the order reads were started, shared by every kind
   const reads = { board: serial(), closed: serial(), tasks: new Map<string, Serial>() };
   let timer: ReturnType<typeof setInterval> | null = null;
 
@@ -144,13 +146,13 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
     reader.asked += 1;
     const count = reader.asked;
     reader.out = count;
-    const at = { generation, pairing };
+    started += 1;
+    const at = { generation, pairing, started };
     void ask().then((answer) => {
       if (at.pairing !== pairing) return;
       if (count > reader.applied) {
         reader.applied = count;
-        order += 1;
-        apply(answer, { at: order, fresh: at.generation === generation && state.live === generation ? generation : null });
+        apply(answer, { at: at.started, fresh: at.generation === generation && state.live === generation ? generation : null });
       }
       if (reader.out !== count) return; // let go of at a connection's start: a later read is the one in flight
       reader.out = null;
