@@ -54,6 +54,7 @@ beforeEach(() => {
   scratch = mkdtempSync(join(tmpdir(), 'maws-board-page-'));
   home = join(scratch, 'sminos');
   mkdirSync(home);
+  mkdirSync(join(scratch, 'mawsd')); // the browsers' file's directory, which the daemon makes in a real run
   pages = [];
   tabs = [];
   logs = [];
