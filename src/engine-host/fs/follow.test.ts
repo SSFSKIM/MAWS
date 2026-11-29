@@ -645,6 +645,8 @@ describe('a followed session backfills, then tails its transcript', () => {
     await expect(fs.subagents(unknown)).rejects.toThrow(message);
     await expect(fs.agentEvents(unknown, 'a1' as AgentId)).rejects.toThrow(message);
     await expect(fs.workflows(unknown)).rejects.toThrow(message);
+    // #913: the refusal is logged once per app id
+    expect(logged.filter((line) => line.includes('refused app-unbound as an unknown app session'))).toEqual(["[fs] refused app-unbound as an unknown app session (0 bound; main's first scan not yet arrived)"]);
   });
 
   it('lists subagents as their sidecars appear, parses a meta written late, and follows an agent with its attribution', async () => {

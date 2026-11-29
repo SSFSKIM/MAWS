@@ -12,6 +12,7 @@ import { isAppSynthesised } from '@shared/sessions/app-events';
 import { ipc } from '../../ipc/client';
 import { useTranscriptStore } from '../../stores/transcript';
 import { useHosts } from '../../stores/hosts'; // the UX wave, U9 (O-11b)
+import { useSessions } from '../../stores/sessions'; // #913: whether the index holds the session's transcript
 import { turnId as turnIdOf } from '../model/keys';
 import { opensTurn } from '../model/head'; // UX wave U4a: promptOf, a joined message
 import type { TranscriptState } from '../model/reduce';
@@ -49,6 +50,12 @@ const ownOf = (agentId: AgentId) => (event: SessionEvent) => event.agentId === a
 // signs are listened for before the first read, so one that arrives while the refusal is on its way is not missed.
 export const KNOWN_WAIT_MS = 150_000; // C10's launch watchdog: a launch that reports nothing for this long has failed
 const UNKNOWN_SESSION = 'unknown app session';
+// #913: a session whose record names its engine id is an existing transcript, not a launch still wiring up. The engine
+// host refuses it only while it has not been told the binding yet (a successor or a restarted host before main's first
+// fs.scan, which gives no sign of this session), so such a refusal is also asked again on this schedule, then on the
+// signs alone, all within KNOWN_WAIT_MS. A record with no engine id (a launch through "+") waits on the signs as before.
+export const KNOWN_REASK_MS = [1_000, 2_000, 4_000, 8_000] as const;
+const indexedTranscript = (appSessionId: AppSessionId) => (useSessions.getState().records.get(appSessionId)?.engineSessionId ?? null) !== null;
 const CHILD_BACKFILL_WAIT_MS = 30_000;
 
 // What a snapshot's wait hears from its subscription: the batches it receives for the session (a sign, without a second
@@ -83,6 +90,7 @@ async function eventsOnceKnown(client: MawsBridge, appSessionId: AppSessionId, w
   const ended = watch?.ended.signal ?? null;
   const deadline = Date.now() + KNOWN_WAIT_MS;
   const backfillDeadline = Date.now() + BACKFILL_WAIT_MS;
+  let reasks = 0; // #913
   try {
     for (;;) {
       signalled = false;
@@ -91,19 +99,23 @@ async function eventsOnceKnown(client: MawsBridge, appSessionId: AppSessionId, w
       if (!reading && (result.ok || !result.error.message.startsWith(UNKNOWN_SESSION) || ended?.aborted)) return result;
       if (reading && (ended?.aborted || Date.now() >= backfillDeadline)) return result;
       if (signalled) continue;
-      // true at a sign; false when the time is up or the subscription ended
+      const until = reading ? backfillDeadline : deadline;
+      const reask = !reading && indexedTranscript(appSessionId) ? KNOWN_REASK_MS[reasks] : undefined; // #913
+      // true at a sign or a re-ask's time; false when the time is up or the subscription ended
       const woke = await new Promise<boolean>((resolve) => {
-        const stop = () => {
+        const stop = (timedOut: boolean) => {
           clearTimeout(timer);
-          ended?.removeEventListener('abort', stop);
-          resolve(signalled);
+          ended?.removeEventListener('abort', aborted);
+          resolve(signalled || (timedOut && reask !== undefined && !ended?.aborted && Date.now() < until));
         };
-        const timer = setTimeout(stop, (reading ? backfillDeadline : deadline) - Date.now());
-        wake = stop;
-        ended?.addEventListener('abort', stop);
+        const aborted = () => stop(false);
+        const timer = setTimeout(() => stop(true), Math.min(reask ?? Infinity, until - Date.now()));
+        wake = () => stop(false);
+        ended?.addEventListener('abort', aborted);
       });
       wake = null;
       if (!woke) return result;
+      if (!signalled) reasks += 1;
     }
   } finally {
     for (const off of offs) off();

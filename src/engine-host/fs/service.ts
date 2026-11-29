@@ -200,6 +200,9 @@ export class FsService {
   private commandsQueued = 0; // main's fs.scan passes enqueued and not yet begun
   private fallback: ReturnType<typeof setTimeout> | null = null;
   private readonly startScanFallbackMs: number;
+  // #913: whether main's first fs.scan has arrived, and the app ids a refusal was logged for (once each)
+  private mainScanned = false;
+  private readonly refusedLogged = new Set<AppSessionId>();
   // The (size, mtime) main holds each transcript's summary for, from its fs.scan `known`: a refresh reads none of those
   // that still match.
   private readonly known = new Map<SessionId, { size: number; mtimeMs: number }>();
@@ -336,6 +339,7 @@ export class FsService {
       this.bindings.bind(sessionId, appSessionId);
       this.known.set(sessionId, { size, mtimeMs });
     }
+    this.mainScanned = true; // #913
     this.commandsQueued += 1;
     return this.enqueueScan(new Map(known.map((entry) => [entry.sessionId, entry])), 'command');
   }
@@ -689,7 +693,14 @@ export class FsService {
 
   private sessionOf(appSessionId: AppSessionId): SessionId {
     const sessionId = this.bindings.sessionIdOf(appSessionId);
-    if (sessionId === null) throw new Error(`unknown app session: ${appSessionId}`);
+    if (sessionId === null) {
+      // #913: once per app id, so a refusal a reader may wait out (a successor asked before main's first scan) shows here
+      if (this.refusedLogged.size < 1_000 && !this.refusedLogged.has(appSessionId)) {
+        this.refusedLogged.add(appSessionId);
+        this.log(`[fs] refused ${appSessionId} as an unknown app session (${this.bindings.size} bound; main's first scan ${this.mainScanned ? 'arrived' : 'not yet arrived'})`);
+      }
+      throw new Error(`unknown app session: ${appSessionId}`);
+    }
     return sessionId;
   }
 
