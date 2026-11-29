@@ -24,7 +24,7 @@ import type { TranscriptSource } from './types';
 import { HISTORY_GAP, HISTORY_OMITTED, HISTORY_TOO_LARGE } from '../model/gap'; // P5 O7 M2; M4: HISTORY_OMITTED
 import { useMachines } from '../../stores/machines'; // P5 O7 M2
 import { useHosts } from '../../stores/hosts'; // the UX wave, U9 (O-11b)
-import { useSessions } from '../../stores/sessions'; // #913
+import { useSessions } from '../../stores/sessions'; // board 913
 import { humanTurn, record, status } from '../../../../../test/support/builders'; // P5 O7 M8
 import { remoteSessionState } from '../../lane-b/test-support/remote-session'; // P5 O15 M2b
 import { applyRemoteSession, resetRemoteLaneBStore } from '../../lane-b/remote-session'; // P5 O15 M2b
@@ -1063,7 +1063,7 @@ describe('ipcSource', () => {
       expect(useTranscriptStore.getState().entries[APP]).toMatchObject({ phase: 'failed', error: `unknown app session: ${APP}` });
     });
 
-    // #913: an engine host that has not been told the binding yet (a handover's successor, a restarted host, before main's
+    // board 913: an engine host that has not been told the binding yet (a handover's successor, a restarted host, before main's
     // first fs.scan) refuses an existing transcript too, and nothing about that session sends a sign
     describe('an existing transcript (its record names its engine id)', () => {
       const REMOTE = addressOf(OTHER_MACHINE, 'app-x' as AppSessionId);
