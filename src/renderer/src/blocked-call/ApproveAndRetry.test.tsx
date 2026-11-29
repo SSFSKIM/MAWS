@@ -38,6 +38,7 @@ import { useSessions } from '../stores/sessions';
 import { useTranscriptStore } from '../stores/transcript';
 import { journalToEvents } from '../transcript/dev/journal';
 import { BLOCKED } from '../transcript/model/copy';
+import { restingRows } from '../transcript/model/derive';
 import type { Cell, Row } from '../transcript/model/rows';
 import { builder, type Builder } from '../transcript/model/test-events';
 import type { TranscriptSource } from '../transcript/source/types';
@@ -309,6 +310,23 @@ describe('a blocked call nobody approved, under the newest turn’s line (board 
     grantMessage(grant, UUID, 'make build');
     await store.push(later(grant, 'grant'));
     expect(order(store).filter((kind) => kind.startsWith('cell'))).toEqual([]);
+  });
+
+  // The second review's finding 1: a terminal session whose bridge says the turn ended before the file does draws the
+  // turn closed (`restingRows`); the row that drawing puts under the line carries the state it resolved, so its button is
+  // there though the store's own rows (the turn open and folded by the reader) do not hold the call
+  it('a turn drawn closed by the host’s word: the row under its line has its button', async () => {
+    const store = await storeAt(at('703-resting'), blockedTurn(['make build'], { running: true }).events);
+    ready(store.key);
+    for (const row of store.rows()) if (row.kind === 'divider') act(() => useTranscriptStore.getState().toggleTurn(store.key, row.turnId!));
+    const id = 'cell:t1';
+    expect(store.rows().some((row) => row.id === id), 'the store’s rows: the open turn folded').toBe(false);
+    const drawnRows = restingRows(useTranscriptStore.getState().entries[store.key]!.state, store.rows());
+    const promoted = drawnRows.find((row) => row.id === id);
+    expect(promoted).toMatchObject({ outOfFold: 'line' });
+    const view = renderRow(promoted!, { storeKey: store.key, actions: registeredActions() });
+    const cell = view.container.querySelector<HTMLElement>(`[data-cell-id="${id}"]`)!;
+    expect(within(cell).queryByRole('button', { name: BLOCKED.approve })).not.toBeNull();
   });
 
   it('another machine’s session: the same row under the line, its button as the overlay says', async () => {

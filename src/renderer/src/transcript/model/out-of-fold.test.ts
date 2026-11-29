@@ -219,4 +219,16 @@ describe('the review’s cases', () => {
     const rows = rowsOf(opened);
     expect(shape(rows)).toEqual(['user', 'cell t1', 'divider', 'user', 'assistant_text', 'divider', 'cell t2 (line)']);
   });
+
+  // The second review's finding 2: a newer turn the host's word closes but the drawing shows nothing of (an engine turn
+  // with no work) retires no block: the older turn's block stays under its line
+  it('a turn drawn closed that draws nothing leaves the older turn’s block standing', () => {
+    const b = builder();
+    blockedTurn(b, 'u1');
+    b.emit('turn.started', { userMessageUuid: null, origin: 'engine' });
+    const state = stateOf(b.events);
+    const stored = rowsOf(state);
+    expect(cells(stored), 'the store').toEqual(['cell t1 (line)']);
+    expect(cells(restingRows(state, stored)), 'drawn at rest').toEqual(['cell t1 (line)']);
+  });
 });

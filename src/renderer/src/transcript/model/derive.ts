@@ -129,9 +129,12 @@ function standingOut(state: TranscriptState, rows: Row[], newest: Newest | undef
   const drawn = new Set(own.map((row) => row.id));
   const atPlace = new Set<RowId>(standing.filter((cell) => drawn.has(cell.id)).map((cell) => cell.id));
   const shown = new Set(rows.map((row) => row.id));
-  const under = standing.filter((cell) => !drawn.has(cell.id) && !shown.has(cell.id)).map((cell) => ({ ...cell, outOfFold: 'line' as const }));
+  // the state the match gave it, carried on the row: a view that draws a projection of the store's rows (`restingRows`)
+  // finds its row there, not in the store's own
+  const standingOf = (cell: RowOf<'cell'>) => ({ again: states.get(cell.id)!.again });
+  const under = standing.filter((cell) => !drawn.has(cell.id) && !shown.has(cell.id)).map((cell) => ({ ...cell, outOfFold: 'line' as const, standing: standingOf(cell) }));
   if (atPlace.size === 0 && under.length === 0) return rows;
-  const out = rows.map((row) => (row.kind === 'cell' && row.turnId === turn && atPlace.has(row.id) ? { ...row, outOfFold: 'place' as const } : row));
+  const out = rows.map((row) => (row.kind === 'cell' && row.turnId === turn && atPlace.has(row.id) ? { ...row, outOfFold: 'place' as const, standing: standingOf(row) } : row));
   return under.length === 0 ? out : [...out.slice(0, last + 1), ...under, ...out.slice(last + 1)];
 }
 // The rows without what `standingOut` did: a row under its turn's line taken away, one at its place unmarked.
@@ -142,6 +145,7 @@ function withoutStanding(rows: Row[]): Row[] {
     if (row.outOfFold === 'line') return [];
     const rest: RowOf<'cell'> = { ...row };
     delete rest.outOfFold;
+    delete rest.standing;
     return [rest];
   });
 }
@@ -315,7 +319,6 @@ export function restingRows(state: TranscriptState, rows: Row[]): Row[] {
   for (const id of state.order) {
     const turn = state.turns.get(id)!;
     if (turn.state !== 'open' || !turn.accepted) continue;
-    if (resting.size === 0) out = withoutStanding(out);
     const first = out.findIndex((row) => row.turnId === id && row.kind !== 'time');
     if (first < 0) continue;
     let end = first + 1;
@@ -324,17 +327,21 @@ export function restingRows(state: TranscriptState, rows: Row[]): Row[] {
     const shown = new Set(out.slice(0, first).map((row) => row.id));
     const derived = deriveTurn(closedByUnseenExit(turn, turn.events.at(-1)?.at ?? turn.startedAt), { ...state, ui });
     const closed = overlay(state.ui, derived.rows);
-    resting.set(id, { id, own: closed, blocked: derived.blocked, unfolded: derived.unfolded });
-    out = [...out.slice(0, first), ...closed.filter((row) => !shown.has(row.id)), ...out.slice(end)];
+    const drawn = closed.filter((row) => !shown.has(row.id));
+    // only a turn this drawing shows is one that ended here (one whose rows are all an earlier turn's, or an engine turn
+    // with no work, draws nothing and retires no block)
+    if (drawn.length > 0) resting.set(id, { id, own: closed, blocked: derived.blocked, unfolded: derived.unfolded });
+    out = [...out.slice(0, first), ...drawn, ...out.slice(end)];
   }
-  if (resting.size === 0) return out;
   let newest: Newest | undefined;
   for (let i = state.order.length - 1; i >= 0 && newest === undefined; i -= 1) {
     const id = state.order[i];
     if (resting.has(id)) newest = resting.get(id);
     else if (ended(state.turns.get(id)!)) newest = newestOf({ ...state, order: state.order.slice(0, i + 1) });
   }
-  return standingOut(state, out, newest);
+  // the store's rows chose the same turn: their promotion stands; a newer turn drawn closed retires it
+  if (newest === undefined || !resting.has(newest.id)) return out;
+  return standingOut(state, withoutStanding(out), newest);
 }
 
 export function turnSummary(turn: TurnState): TurnSummary {
