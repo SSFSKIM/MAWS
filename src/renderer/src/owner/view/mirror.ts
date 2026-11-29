@@ -16,10 +16,6 @@ import type { CellId, Row, RowId, TurnId } from '../../transcript/model/rows';
 
 export type ViewClass = 'stays' | 'folds' | 'mixed' | 'none';
 
-// Board ticket 703: a blocked call nobody approved in the newest turn that ended (derive.ts `standingOut`) is drawn
-// under its stretch's record line while the stretch is closed, at its place while it is open: in sight either way.
-const standsOut = (row: Row): boolean => row.kind === 'cell' && row.outOfFold === 'place';
-
 // The report is the view while the session's lane is on, unless the reader chose the transcript for the tab.
 export const reportViewOf = (ui: Pick<TranscriptUi, 'ownerLane' | 'view'> | undefined): boolean => ui?.ownerLane === true && ui.view !== 'transcript';
 
@@ -336,7 +332,7 @@ export const inStretch = (keys: ReadonlySet<string>, moving: ReadonlySet<string>
 export function movingKeysOfStretch(rows: readonly Row[], key: string, liveMarked?: string): string[] {
   for (const stretch of stretchesOf(rows, liveMarked)) {
     const names = (stretch.head === null ? stretch.rows : [stretch.head, ...stretch.rows]).flatMap(namesOf);
-    if (names.includes(key)) return stretch.rows.filter((row) => !standsOut(row)).flatMap(namesOf); // board ticket 703: in sight in both states
+    if (names.includes(key)) return stretch.rows.flatMap(namesOf);
   }
   return [];
 }
@@ -361,7 +357,7 @@ export const openKeysOf = (rows: readonly Row[], key: string, open: ReadonlySet<
  */
 export function stretchHolding(rows: readonly Row[], id: RowId | CellId, liveMarked?: string, open?: ReadonlySet<string>): string | null {
   const at = rows.findIndex((row) => row.id === id || (row.kind === 'group' && row.cells.some((cell) => cell.id === id)));
-  if (at < 0 || standsOut(rows[at])) return null;
+  if (at < 0) return null;
   const layout = layoutOf(rows, liveMarked, open);
   const span = layout.spans[layout.spanAt[at]];
   return span === undefined || span.head === at ? null : span.stretch.key;
@@ -385,9 +381,6 @@ const recordFold = (stretch: string, open: boolean, at: Row, label?: string): Ro
  * UX wave U2b (M7; §M; decision 28): `label`, where the mount hands one in, gives each closed stretch's line its words
  * (`last`: the stretch is the rows' last), written on the line as `label`; with none, or where it answers nothing, the
  * line reads `› working record`.
- *
- * Board ticket 703: a closed stretch's blocked call that stands out of the fold (`standsOut`) is drawn after its record
- * line (and after a turn's line drawn there), with its control; an open stretch draws it at its place.
  */
 export function mirrorRows(rows: readonly Row[], ui: Pick<TranscriptUi, 'openStretches'>, liveMarked?: string, label?: (stretch: Stretch, last: boolean) => string | undefined): Row[] {
   const { classes, spans, spanAt } = layoutOf(rows, liveMarked, ui.openStretches);
@@ -427,7 +420,7 @@ export function mirrorRows(rows: readonly Row[], ui: Pick<TranscriptUi, 'openStr
     }
     const open = opened(span);
     if (span.head === i) out.push(open || row.kind !== 'assistant_text' ? row : { ...row, reportOnly: true });
-    if (!open && span.first === i) out.push(recordFold(span.stretch.key, false, row, label?.(span.stretch, spanAt[i] === spans.length - 1)), ...(after.get(i) ?? []), ...span.members.map((m) => rows[m]).filter(standsOut));
+    if (!open && span.first === i) out.push(recordFold(span.stretch.key, false, row, label?.(span.stretch, spanAt[i] === spans.length - 1)), ...(after.get(i) ?? []));
     else if (open && span.head !== i) out.push(row);
     if (open && span.last === i) out.push(recordFold(span.stretch.key, true, row));
   });

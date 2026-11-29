@@ -2,7 +2,7 @@
 // whose state lives in the store, and its detail when open. The status shows as a mark drawn by CSS from
 // `data-status`, so the line's text is the label alone. A standalone denied cell is itself focusable (tabindex -1,
 // scroll-margin) so the divider's count can land on it.
-import { createContext, useContext, useMemo, useRef, type ReactNode } from 'react';
+import { createContext, useContext, useRef, type ReactNode } from 'react';
 import { selectWaitingByCall, useAttention } from '../../../stores/attention'; // UX wave U1b
 import { useTranscriptStore } from '../../../stores/transcript';
 import { DisclosureBody } from '../../../ui/disclosure';
@@ -87,20 +87,13 @@ function useWaitsForApproval(cell: Cell): boolean {
 }
 
 // UX wave U1c (Design 3; Interfaces §D): what the rule says of a blocked call's row, read from the store's rows (before
-// any projection, so a fold changes nothing it answers); undefined at once for every other cell. Board ticket 703: a row
-// that stands out of its fold carries the state its projection resolved (no grant), read where the store's own rows do
-// not hold the call (a projection of them, `restingRows`, draws a turn the store holds open and folded).
-function useBlockedState(storeKey: string, cell: Cell & { standing?: { again: boolean } }): BlockedState | undefined {
-  const standing = cell.standing;
+// any projection, so a fold changes nothing it answers); undefined at once for every other cell
+function useBlockedState(storeKey: string, cell: Cell): BlockedState | undefined {
   const blocked = isBlockedCell(cell);
-  const stored = useTranscriptStore((state) => {
+  return useTranscriptStore((state) => {
     const entry = blocked ? state.entries[storeKey] : undefined;
     return entry === undefined ? undefined : blockedStates(entry.rows, hiddenTurnsOf(entry.state)).get(cell.id);
   });
-  const call = isBlockedCell(cell) ? cell.blocked : undefined;
-  const again = standing?.again;
-  const carried = useMemo((): BlockedState | undefined => (again !== undefined && call !== undefined ? { call, again, grant: 'none' } : undefined), [again, call]);
-  return stored ?? carried;
 }
 
 // Board ticket 852: what a standalone call's line shows under it at rest, indented, while the line is closed: an image

@@ -217,7 +217,7 @@ export function withBrowserActivityRows(input: Row[], attachment: BrowserActivit
         list[i] = withRunActivity(row, attachment, own);
       }
     }
-    if (row.turnId === null || (row.kind === 'cell' && row.outOfFold === 'line')) return; // board ticket 703: under the turn's line, not at its place
+    if (row.turnId === null) return;
     for (const [id, anchor] of calls) if (anchor.turnId === row.turnId && timeOf(row) <= anchor.startedAt) turnPlace.set(id, i);
   });
   for (const [id, entries] of byCall) {

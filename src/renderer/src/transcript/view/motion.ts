@@ -12,9 +12,8 @@ import type { Row, TurnId } from '../model/rows';
 
 // A row the divider folds away: its turn's rows but the divider, the receipt, time separators and the rows that stay in
 // view when the turn folds (the divider's own aria-controls reads the same set off the list), an `Agent` call's while its
-// agents work among them. Board ticket 703: a blocked call standing out of the fold (derive.ts `standingOut`) is in
-// sight in both states, so it is no row the fold moves.
-export const inWorkArea = (row: Row) => row.turnId !== null && row.kind !== 'divider' && row.kind !== 'receipt' && row.kind !== 'time' && !staysInView(row) && !(row.kind === 'cell' && row.outOfFold !== undefined);
+// agents work among them.
+export const inWorkArea = (row: Row) => row.turnId !== null && row.kind !== 'divider' && row.kind !== 'receipt' && row.kind !== 'time' && !staysInView(row);
 
 // Board ticket 850: the other folds whose body is rows of the list, not one element: a stretch of the to-human view
 // (`owner/view/RecordFold.tsx`) and the branch a rewind's boundary hides (`rows/Boundary.tsx`). Each is a set of rows

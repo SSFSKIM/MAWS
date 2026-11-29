@@ -38,7 +38,6 @@ import { useSessions } from '../stores/sessions';
 import { useTranscriptStore } from '../stores/transcript';
 import { journalToEvents } from '../transcript/dev/journal';
 import { BLOCKED } from '../transcript/model/copy';
-import { restingRows } from '../transcript/model/derive';
 import type { Cell, Row } from '../transcript/model/rows';
 import { builder, type Builder } from '../transcript/model/test-events';
 import type { TranscriptSource } from '../transcript/source/types';
@@ -281,63 +280,6 @@ describe('the button beside its whole subject (Design 6; Acceptance 1, 13)', () 
       row.unmount();
     }
     expect(sent().map((send) => send.content)).toEqual(commands.map((command) => consentMessage('command', command)));
-  });
-});
-
-// Board ticket 703 (the owner's ruling of 2026-11-15): in the newest turn that ended, a blocked call nobody approved stays
-// in view under the turn's line, with its button, while the fold is closed; on a session of this machine and of another.
-describe('a blocked call nobody approved, under the newest turn’s line (board ticket 703)', () => {
-  async function folded(key: string, events: SessionEvent[]) {
-    const store = await storeAt(key, events); // which opens every turn: the reader closes them again
-    for (const row of store.rows()) if (row.kind === 'divider') act(() => useTranscriptStore.getState().toggleTurn(key, row.turnId!));
-    return store;
-  }
-  const order = (store: Store) => store.rows().filter((row) => row.kind !== 'time').map((row) => (row.kind === 'cell' ? `cell ${row.outOfFold ?? ''}` : row.kind));
-
-  it('this machine’s session: the row stands after the turn’s line with its button; pressed and read, it is folded again', async () => {
-    const store = await folded(at('703-local'), blockedTurn(['make build']).events);
-    ready(store.key);
-    expect(order(store)).toEqual(['user', 'divider', 'cell line']);
-    const [id] = blockedIds(store);
-    const row = drawn(store, id!);
-    expect(row.line()).toBe('Auto mode blocked: make build');
-    expect(row.shut()).toBe(false);
-    vi.useFakeTimers();
-    fireEvent.click(row.button()!);
-    await flush();
-    await answer('session.send', { disposition: 'sent', messageUuid: UUID, queueId: 'q-1' });
-    const grant = builder('2026-09-28T11:00:00.000Z');
-    grantMessage(grant, UUID, 'make build');
-    await store.push(later(grant, 'grant'));
-    expect(order(store).filter((kind) => kind.startsWith('cell'))).toEqual([]);
-  });
-
-  // The second review's finding 1: a terminal session whose bridge says the turn ended before the file does draws the
-  // turn closed (`restingRows`); the row that drawing puts under the line carries the state it resolved, so its button is
-  // there though the store's own rows (the turn open and folded by the reader) do not hold the call
-  it('a turn drawn closed by the host’s word: the row under its line has its button', async () => {
-    const store = await storeAt(at('703-resting'), blockedTurn(['make build'], { running: true }).events);
-    ready(store.key);
-    for (const row of store.rows()) if (row.kind === 'divider') act(() => useTranscriptStore.getState().toggleTurn(store.key, row.turnId!));
-    const id = 'cell:t1';
-    expect(store.rows().some((row) => row.id === id), 'the store’s rows: the open turn folded').toBe(false);
-    const drawnRows = restingRows(useTranscriptStore.getState().entries[store.key]!.state, store.rows());
-    const promoted = drawnRows.find((row) => row.id === id);
-    expect(promoted).toMatchObject({ outOfFold: 'line' });
-    const view = renderRow(promoted!, { storeKey: store.key, actions: registeredActions() });
-    const cell = view.container.querySelector<HTMLElement>(`[data-cell-id="${id}"]`)!;
-    expect(within(cell).queryByRole('button', { name: BLOCKED.approve })).not.toBeNull();
-  });
-
-  it('another machine’s session: the same row under the line, its button as the overlay says', async () => {
-    const remote = addressOf(OTHER_MACHINE, 'app-703' as AppSessionId);
-    useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'Studio', local: false, state: 'up', since: T0, generation: 0 }]);
-    useSessions.setState({ listed: new Map([[remote, { ...remoteRow(OTHER_MACHINE, 'app-703', { lane: 'B' }), appId: remote }]]), listedMachines: new Set([OTHER_MACHINE]), records: new Map([[remote, record(remote)]]) });
-    applyRemoteSession(remoteSessionState(remote, { controls: ALL_OPEN }));
-    const store = await folded(remote, blockedTurn(['make build']).events);
-    expect(order(store)).toEqual(['user', 'divider', 'cell line']);
-    const row = drawn(store, blockedIds(store)[0]!);
-    expect(row.button()).not.toBeNull();
   });
 });
 
