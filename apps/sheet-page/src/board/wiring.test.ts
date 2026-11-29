@@ -61,8 +61,10 @@ const json = (value: unknown) => new Response(JSON.stringify(value), { status: 2
 const snapshot = (task: BoardTask) => json({ ok: true, board: { v: 1, seq: 3, tasks: [task] } });
 const reads = () => out.filter((request) => request.url === '/api/tasks');
 const acts = () => out.filter((request) => request.url === '/api/tasks/act');
+// a Response's body is read over more than microtasks, so the answers are let through on the real event loop, which
+// these suites leave unfaked: only the timers the client and the store wait on are
 const flush = async () => {
-  for (let i = 0; i < 6; i++) await Promise.resolve();
+  for (let i = 0; i < 5; i++) await new Promise((done) => setImmediate(done));
 };
 
 function wired() {
@@ -86,7 +88,7 @@ function wired() {
 }
 
 beforeEach(() => {
-  vi.useFakeTimers();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
   sockets = [];
   out = [];
 });

@@ -327,7 +327,8 @@ describe('what the page’s host reads of it', () => {
     await flush();
     expect(wakesMawsOf(store.state())).toBe(true);
     store.board('b');
-    reads.board[2]!.done({ ok: true, read: { ok: false, why: 'failed', detail: 'MAWS could not read the board.' } satisfies { ok: true; read: BoardRead } });
+    const unreadable: BoardAnswer = { ok: true, read: { ok: false, why: 'failed', detail: 'MAWS could not read the board.' } };
+    reads.board[2]!.done(unreadable);
     await flush();
     expect(wakesMawsOf(store.state())).toBe(false);
   });

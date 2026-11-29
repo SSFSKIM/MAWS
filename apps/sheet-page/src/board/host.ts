@@ -9,7 +9,7 @@
 // in a new tab that has no opener.
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
 import type { TaskBoardHost } from '../../../../src/renderer/src/task-board';
-import type { Api } from '../api';
+import type { BoardApi } from '../api';
 import { BOARD } from '../copy';
 
 const HEX = '0123456789abcdef';
@@ -25,7 +25,7 @@ function newKey(): string {
 }
 
 export function pageBoardHost(deps: {
-  api: Pick<Api, 'act'>;
+  api: Pick<BoardApi, 'act'>;
   current(task: string): boolean; // the board's store's P21
   wakesMaws(): boolean; // the board's last snapshot read's word, false where absent (P12)
   open?: (url: string, target: string, features: string) => unknown;

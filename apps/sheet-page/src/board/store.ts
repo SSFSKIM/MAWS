@@ -20,7 +20,7 @@
 // stored in the browser (P11).
 import type { BoardRead, BoardTask, TaskRead } from '@shared/task-board/model';
 import { EMPTY_BOARD_MEMORY, type BoardMemory } from '../../../../src/renderer/src/task-board';
-import type { Api, BoardAnswer, TaskAnswer } from '../api';
+import type { BoardAnswer, BoardApi, TaskAnswer } from '../api';
 
 export const BOARD_EVERY_MS = 4_000; // P8: within X3's five seconds seen on the page, a read's own time included
 
@@ -49,7 +49,7 @@ export interface BoardStore {
 }
 
 export interface BoardStoreDeps {
-  api: Pick<Api, 'board' | 'closed' | 'task'>;
+  api: Pick<BoardApi, 'board' | 'closed' | 'task'>;
   visible?(): boolean; // the document is visible; the browser's own by default
 }
 

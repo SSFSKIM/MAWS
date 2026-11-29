@@ -36,6 +36,10 @@ export interface Api {
   put(session: string, lines: SheetLine[]): Promise<SheetPutResult>; // not made, a failure, a 5xx or no answer in time: `failed`
   body(session: string, of: SheetBodyRequest): Promise<SheetBody>; // rejects where it could not be asked or read
   upload(session: string, image: { mediaType: SheetImageType; bytes: Uint8Array }): Promise<UploadAnswer>;
+}
+
+// The Task Board's requests, made by the same createApi
+export interface BoardApi {
   board(): Promise<BoardAnswer>; // the open tasks
   closed(): Promise<BoardAnswer>; // the tasks closed within their 30 days
   task(id: string): Promise<TaskAnswer>; // one task; an id that is no task's id is no such task, and nothing is asked
@@ -63,7 +67,7 @@ export interface ApiDeps {
 
 const REFUSED_CODE = new Set(['expired', 'none']);
 
-export function createApi(deps: ApiDeps): Api {
+export function createApi(deps: ApiDeps): Api & BoardApi {
   const send = (url: string, init: RequestInit) => (deps.fetch ?? fetch)(url, { ...init, credentials: 'omit', cache: 'no-store' });
   const read = async (response: Response): Promise<Record<string, unknown>> => {
     try {
