@@ -328,13 +328,10 @@ test.describe('the wake (B.h; P12)', () => {
     await open(page, board);
     await seeFirst(page, board, 't1');
 
-    // the board's read saying MAWS wakes such a session (B3's, nothing of this page's): the same card draws the box
+    // the board's read saying MAWS wakes such a session (B3's, nothing of this page's): the same card draws the box. The
+    // read is the stand-in's own list as the service would pass it on, with the word added
     const wakes = (url: URL) => url.pathname === '/api/tasks';
-    await page.route(wakes, async (route) => {
-      const response = await route.fetch();
-      const read = (await response.json()) as Record<string, unknown>;
-      await route.fulfill({ response, json: read.ok === true ? { ...read, wakesMaws: true } : read });
-    });
+    await page.route(wakes, (route) => route.fulfill({ json: { ok: true, board: board.board.read('list'), wakesMaws: true } }));
     await page.reload();
     const box = card(page, 't1').getByRole('checkbox', { name: 'Wake session 5eed0000' });
     await row(page, 't1').click();
@@ -356,7 +353,7 @@ test.describe('the wake (B.h; P12)', () => {
     await expect.poll(() => board.board.acts().length).toBe(before + 1);
     expect(lineOf(board.board.acts().at(-1)!)).toMatchObject({ act: 'done', wake: false });
     await expect.poll(() => storeTask(board, 't1').state).toBe('done');
-    const waiting = board.board.waiting() as { waiting: { task: string; kind: string; wake: boolean }[] };
+    const waiting = board.board.read('waiting') as { waiting: { task: string; kind: string; wake: boolean }[] };
     expect(waiting.waiting.filter((entry) => entry.task === 't1')).toEqual([expect.objectContaining({ kind: 'done', wake: false })]);
   });
 

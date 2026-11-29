@@ -2,9 +2,12 @@
 // M3's Proves): a daemon of the rig with the board's switch on and its stand-in, its store seeded from the pin's
 // `done-current` before its step (t1 blocking and Updated, t2 needed), each test's own unless the test names other
 // options; and what a spec reads of the board on the wire, since nothing of it is drawn before M4.
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Page, Response } from '@playwright/test';
 import { test as base } from './fixtures';
-import { startMawsd, type BoardOptions, type Mawsd } from './rig';
+import { startMawsd, until, type BoardOptions, type Mawsd } from './rig';
 
 export { expect } from './fixtures';
 
@@ -18,9 +21,49 @@ export const test = base.extend<{ boardOptions: BoardOptions; board: Mawsd }>({
     const mawsd = await startMawsd({ board: boardOptions });
     await use(mawsd);
     await context.close();
+    const supervisor = supervisorOf(mawsd);
     await mawsd.dispose();
+    await endSupervisor(supervisor);
   },
 });
+
+// The daemon's detached engine host outlives its stop by design (sessions survive a daemon's restart), and the rig's
+// dispose leaves it, so each test would leave one on the runner (about 100 MB each, past the Linux pool's memory once
+// the suite has the board's specs). It is found by the scratch profile's lock, read before the scratch goes, and ended
+// only while that pid is still a `maws-supervisor`.
+function supervisorOf(mawsd: Mawsd): number | null {
+  try {
+    return (JSON.parse(readFileSync(join(mawsd.profile, 'supervisor', 'host.lock'), 'utf8')) as { pid: number }).pid;
+  } catch {
+    return null; // no engine host was started
+  }
+}
+
+const signal = (pid: number, name: NodeJS.Signals) => {
+  try {
+    process.kill(pid, name);
+  } catch {
+    // gone already
+  }
+};
+
+const alive = (pid: number): boolean => {
+  try {
+    return execFileSync('ps', ['-o', 'args=', '-p', String(pid)], { encoding: 'utf8' }).includes('maws-supervisor');
+  } catch {
+    return false; // ps exits 1 for a pid that is gone
+  }
+};
+
+async function endSupervisor(pid: number | null): Promise<void> {
+  if (pid === null || !alive(pid)) return;
+  signal(pid, 'SIGTERM');
+  try {
+    await until(() => !alive(pid), 5_000, 'the engine host to end');
+  } catch {
+    if (alive(pid)) signal(pid, 'SIGKILL');
+  }
+}
 
 /** A read of the board's snapshot the page made, answered 200, whose answer passes `check`. */
 export const boardRead = (page: Page, check: (read: { ok: boolean; board?: { seq: number; tasks: { id: string; target: { state: string } }[] } }) => boolean = () => true, timeout?: number): Promise<Response> =>
