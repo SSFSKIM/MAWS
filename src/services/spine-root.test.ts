@@ -325,7 +325,7 @@ describe('the spine and the checkouts composed under plain Node', () => {
   // board is asked for, and then reads the store under lane A's sminos home through the command MAWS finds
   it('composes the board’s service, which runs nothing until a board is asked for, then answers it from the sminos home', async () => {
     const heard = join(dir.path, 'heard.jsonl');
-    const engineEnv = Promise.resolve<Record<string, string>>({ HOME: join(dir.path, 'home'), CLAUDE_CONFIG_DIR: join(dir.path, 'claude'), FAKE_SMINOS_BOARD_HEARD: heard });
+    const engineEnv = Promise.resolve<Record<string, string>>({ HOME: join(dir.path, 'home'), CLAUDE_CONFIG_DIR: join(dir.path, 'claude'), PATH: process.env.PATH ?? '', FAKE_SMINOS_BOARD_HEARD: heard }); // PATH: the stand-in's `env node`
     seedStore(sminos, 'done-current', 'after');
     const { spine } = compose(await openSpineData(profile, { build: BUILD }), new FakeSpineHost(), fakeBus(), { engineEnv, env: { MAWS_SMINOS_CLI: FAKE_SMINOS_BOARD } });
     await engineEnv;

@@ -44,6 +44,7 @@ const DETAIL = {
   noAnswer: 'sminos did not answer in time.',
   failed: 'sminos could not read the board.',
   stopped: 'The board is not served now.',
+  noHome: 'MAWS could not find the sminos home or the login shell’s environment.',
 } as const;
 const MESSAGE = {
   none: 'An act carries at least one line.',
@@ -102,6 +103,10 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
   const timing: BoardTiming = { ...BOARD_TIMING, ...deps.timing };
   const proofs: ProofCache = new Set();
   let stopped = false;
+  // The inputs are promises the spine made (the sminos home's can reject, under a test runner, for a home under the
+  // real ~/.claude); one is awaited only when a board is asked for, so each is handled here, where it is made, and a
+  // board asked for then answers that it cannot be read.
+  for (const input of [deps.home, deps.shell, deps.configHome]) input.catch(() => {});
 
   // The command found and run within one bound, `ms` for both. A command that could not be started empties the proof
   // cache (a plugin update removes the old version's directory) and is found once more before it is `not-runnable`.
@@ -110,7 +115,11 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
     for (let attempt = 1; ; attempt += 1) {
       const left = deadline - Date.now();
       if (left <= 0) return { ok: false, why: 'failed', detail: DETAIL.noAnswer };
-      const located = await locateSminos({ env: deps.env, shell: boardEnvironment(await deps.shell), configHome: await deps.configHome, home: await deps.home, proofs, probeMs: Math.min(SHEET_TIMING.probeMs, left), ...deps.locate });
+      const inputs = await Promise.all([deps.shell, deps.configHome, deps.home]).catch(() => null);
+      if (inputs === null) return { ok: false, why: 'failed', detail: DETAIL.noHome };
+      const [shell, configHome, home] = inputs;
+      const located = await locateSminos({ env: deps.env, shell: boardEnvironment(shell), configHome, home, proofs, probeMs: Math.min(SHEET_TIMING.probeMs, left), ...deps.locate }).catch(() => null);
+      if (located === null) return { ok: false, why: 'failed', detail: DETAIL.failed };
       if (!located.ok) return cannotOf(located);
       const remaining = deadline - Date.now();
       if (remaining <= 0) return { ok: false, why: 'failed', detail: DETAIL.noAnswer };

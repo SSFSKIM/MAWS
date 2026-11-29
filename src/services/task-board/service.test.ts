@@ -247,6 +247,26 @@ describe('the board’s service reads one list at a time (P9)', { timeout: 30_00
     expect(await board.closed()).toMatchObject({ ok: true, board: { seq: 3 } });
   });
 
+  it('answers a home or a login shell that cannot be had as a board that cannot be read, and leaves no rejection unhandled', async () => {
+    const log = join(tempDir(), 'ran');
+    const cli = shellStandIn(`echo "$@" >> "${log}"; echo '${EMPTY_BOARD}'`);
+    const unhandled: unknown[] = [];
+    const record = (reason: unknown) => void unhandled.push(reason);
+    process.on('unhandledRejection', record);
+    try {
+      const noHome = createTaskBoardService({ home: Promise.reject(new Error('a home under the real ~/.claude')), shell: Promise.resolve({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: cli }), env: {}, configHome: Promise.resolve(tempDir()), locate: { underTest: true } });
+      const noShell = createTaskBoardService({ home: Promise.resolve(tempDir()), shell: Promise.reject(new Error('the capture failed')), env: { MAWS_SMINOS_CLI: cli }, configHome: Promise.resolve(tempDir()), locate: { underTest: true } });
+      await sleep(50); // a rejection nobody handles is reported by now
+      expect(unhandled).toEqual([]);
+      expect(await noHome.board()).toMatchObject({ ok: false, why: 'failed' });
+      expect(await noShell.task('t1')).toMatchObject({ ok: false, why: 'failed' });
+      expect(await noShell.act([`{"v":1,"key":"${KEY}","act":"seen","task":"t1","seq":1}`])).toMatchObject({ ok: false, why: 'failed' });
+      expect(existsSync(log)).toBe(false);
+    } finally {
+      process.off('unhandledRejection', record);
+    }
+  });
+
   it('answers nothing from a stopped service, and runs nothing for it', async () => {
     const log = join(tempDir(), 'ran');
     const { board } = service(shellStandIn(`echo "$@" >> "${log}"; echo '${EMPTY_BOARD}'`));
