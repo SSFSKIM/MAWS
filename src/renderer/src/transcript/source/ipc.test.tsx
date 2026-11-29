@@ -1141,6 +1141,53 @@ describe('ipcSource', () => {
         expect(Date.now() - asked).toBeLessThan(KNOWN_WAIT_MS + 2_000);
       });
 
+      it('a re-ask first answered after 60 s with an incomplete page still waits for the backfill (its clock starts there)', async () => {
+        vi.useFakeTimers();
+        onTestFinished(() => void vi.useRealTimers());
+        withRecord(APP, 'eng-existing');
+        const fake = fakeClient();
+        const hydrated = useTranscriptStore.getState().attach(APP, ipcSourceOver(fake.client, APP));
+        await vi.advanceTimersByTimeAsync(0);
+        const asked = Date.now();
+        let refusals = 0;
+        while (Date.now() - asked < 60_000) {
+          fake.calls[refusals].answer(refused(APP));
+          refusals += 1;
+          await vi.advanceTimersByTimeAsync(KNOWN_REASK_MS[Math.min(refusals - 1, KNOWN_REASK_MS.length - 1)]);
+        }
+        fake.calls[refusals].answer({ ok: true, value: { events: [], lastSeq: 0, complete: false } } as never); // the host still reads it
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(useTranscriptStore.getState().entries[APP].phase).toBe('hydrating');
+        fake.emit('fs.followState', { appSessionId: APP, agentId: null, state: 'following' } as never);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(fake.calls).toHaveLength(refusals + 2);
+        const events = builder();
+        events.turn('u1');
+        fake.calls[refusals + 1].answer({ ok: true, value: { events: events.events, lastSeq: events.events.length - 1, complete: true } } as never);
+        await hydrated;
+        expect(useTranscriptStore.getState().entries[APP].rows.some((row) => row.kind === 'user')).toBe(true);
+      });
+
+      it('a key let go while a re-ask is out, answered host_unavailable, waits for no ready', async () => {
+        vi.useFakeTimers();
+        onTestFinished(() => void vi.useRealTimers());
+        withRecord(APP, 'eng-existing');
+        const fake = fakeClient();
+        const store = useTranscriptStore.getState();
+        const hydrated = store.attach(APP, ipcSourceOver(fake.client, APP));
+        await vi.advanceTimersByTimeAsync(0);
+        fake.calls[0].answer(refused(APP));
+        await vi.advanceTimersByTimeAsync(KNOWN_REASK_MS[0]);
+        expect(fake.calls).toHaveLength(2);
+        store.detach(APP);
+        const subscribe = vi.spyOn(useHosts, 'subscribe');
+        onTestFinished(() => void subscribe.mockRestore());
+        fake.calls[1].answer({ ok: false, error: { code: 'host_unavailable', message: 'engine-host was recycled before answering session.events' } } as never);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(subscribe, 'no wait on the hosts store').not.toHaveBeenCalled();
+        await hydrated;
+      });
+
       it('a launch through "+" (a record with no engine id yet) is not asked again on the schedule: it waits for a sign', async () => {
         vi.useFakeTimers();
         onTestFinished(() => void vi.useRealTimers());

@@ -654,6 +654,14 @@ describe('a followed session backfills, then tails its transcript', () => {
     expect(page.events.some((event) => event.kind === 'user.message')).toBe(true);
   });
 
+  it('after a first listing that failed, a bound session reads as before: a bare binding answers an empty page (#913)', async () => {
+    service = new FsService({ paths: fixture.paths, emit: () => true, hooks: { at: (point) => (point === 'listing' ? Promise.reject(new Error('EIO')) : Promise.resolve()) }, log: (line) => void logged.push(line) });
+    await fixture.addTranscript('/work/unrelated', S1, ['{"a":1}']); // a project folder, so the listing visits one
+    await service.start().catch(() => undefined);
+    service.bind([{ sessionId: REWIND, appSessionId: APP }]);
+    await expect(service.eventsSnapshot(APP, null, { provisional: true })).resolves.toEqual({ events: [], complete: true });
+  });
+
   it('refuses every fs.* command for an app session id main has not bound', async () => {
     const fs = await start();
     const unknown = 'app-unbound' as AppSessionId;

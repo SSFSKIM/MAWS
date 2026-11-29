@@ -90,7 +90,7 @@ async function eventsOnceKnown(client: MawsBridge, appSessionId: AppSessionId, w
   if (watch) watch.batch = signal;
   const ended = watch?.ended.signal ?? null;
   const deadline = Date.now() + KNOWN_WAIT_MS;
-  const backfillDeadline = Date.now() + BACKFILL_WAIT_MS;
+  let backfillDeadline: number | null = null; // #913: from the first incomplete answer, so re-asks before it spend none of it
   let reasks = 0; // #913
   try {
     for (;;) {
@@ -98,9 +98,9 @@ async function eventsOnceKnown(client: MawsBridge, appSessionId: AppSessionId, w
       const result = await client.invoke('session.events', { appSessionId, afterSeq: null, limit: null, ...(provisional && { provisional: true as const }) });
       const reading = result.ok && backfilling(result.value);
       if (!reading && (result.ok || !result.error.message.startsWith(UNKNOWN_SESSION) || ended?.aborted)) return result;
-      if (reading && (ended?.aborted || Date.now() >= backfillDeadline)) return result;
+      const until = reading ? (backfillDeadline ??= Date.now() + BACKFILL_WAIT_MS) : deadline;
+      if (reading && (ended?.aborted || Date.now() >= until)) return result;
       if (signalled) continue;
-      const until = reading ? backfillDeadline : deadline;
       const reask = !reading && indexedTranscript(appSessionId) ? KNOWN_REASK_MS[Math.min(reasks, KNOWN_REASK_MS.length - 1)] : undefined; // #913
       // true at a sign or a re-ask's time; false when the time is up or the subscription ended
       const woke = await new Promise<boolean>((resolve) => {
@@ -192,8 +192,8 @@ async function eventsOnceHostIsBack(client: MawsBridge, appSessionId: AppSession
   const local = machineOf(appSessionId) === client.localMachine;
   const first = await eventsOnceKnown(client, appSessionId, watch, local);
   const away = (result: CommandResult<'session.events'>) => !result.ok && result.error.code === 'host_unavailable';
-  if (!local || !away(first)) return first;
   const ended = watch?.ended.signal ?? null;
+  if (!local || !away(first) || ended?.aborted) return first; // #913: a key let go meanwhile waits for no ready
   const ready = await readyAfter(from, HOST_RETURN_WAIT_MS, ended);
   if (ended?.aborted) return first;
   if (ready === null) {

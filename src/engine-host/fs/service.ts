@@ -297,7 +297,8 @@ export class FsService {
       void this.enqueueScan(null, 'refresh').catch(logScanFailure);
     }, this.startScanFallbackMs);
     this.registryRead = this.holders.start();
-    await Promise.all([this.registryRead, this.enqueueScan(null, 'refresh')]);
+    // #913: settled however the first listing ends, so a failed one leaves reads as they were before (locatedOrListed)
+    await Promise.all([this.registryRead, this.enqueueScan(null, 'refresh').finally(() => void (this.listedOnce = true))]);
   }
 
   stop(): void {
