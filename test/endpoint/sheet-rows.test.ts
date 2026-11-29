@@ -321,6 +321,60 @@ describe('a hand-over judged as it is made (A5)', () => {
   });
 });
 
+describe('a hand-over whose reads fail', () => {
+  it('answers unavailable when the index’s binding read fails after it said it was ready: a read, the list, an admission and a put’s completion', async () => {
+    const w = await sheetWorld();
+    const { A, a1 } = w.org;
+    const S = session(0x381);
+    seed(w, S);
+    w.records.set({ lane: 'A', session: S, owners: [A] });
+    const a = await w.open(a1, A);
+    w.index.endpointFails = true;
+    expect(await a.view(S)).toEqual({ ok: false, code: 'unavailable' });
+    expect(await a.list()).toEqual({ ok: false, code: 'unavailable' });
+    expect((await a.act(a.putAction(S, [answer('desk-00000060')]))).ack).toEqual({ state: 'refused', reason: 'unavailable' });
+    w.index.endpointFails = false;
+    w.door.hold();
+    const ops = w.asked.filter((asked) => asked === 'machine machine.op').length;
+    const { ack, done } = await a.act(a.putAction(S, [answer('desk-00000061')]));
+    expect(ack).toEqual({ state: 'accepted' });
+    await until(() => w.asked.filter((asked) => asked === 'machine machine.op').length > ops, 'the op handed on');
+    w.index.endpointFails = true; // the door answers into a read that fails
+    w.door.release();
+    expect(await done).toEqual({ state: 'unknown', reason: 'unavailable' });
+    w.index.endpointFails = false;
+    expect(w.inbox(S).map((line) => line.key)).toEqual(['desk-00000061']);
+    expect(await a.view(S)).toMatchObject({ ok: true });
+  });
+
+  it('tells a read the machine never answered only to a caller who still views the session, and a list that failed in an index outage unavailable (N23)', async () => {
+    const w = await sheetWorld();
+    const { A, B, b1 } = w.org;
+    const S = session(0x382);
+    seed(w, S);
+    w.records.set({ lane: 'A', session: S, owners: [A], shares: [{ member: B, grade: 'view' }] });
+    const b = await w.open(b1, B);
+    w.rejects.add('sheet.view');
+    expect(await b.view(S)).toEqual({ ok: false, code: 'unavailable' });
+    // the share removed while the read was on its way, and the read then rejected: what a caller below `view` is told
+    w.rejects.add('sheet.view');
+    const held = w.hold('sheet.view');
+    const asked = b.view(S);
+    await held.reached;
+    w.records.set({ lane: 'A', session: S, owners: [A], access: 'private' });
+    held.release();
+    expect(await asked).toEqual({ ok: false, code: 'grade' });
+    // the list: its machine's failure is told after the bindings' readiness, as its answer would be
+    w.rejects.add('sheet.list');
+    w.index.ready = false;
+    expect(await b.list()).toEqual({ ok: false, code: 'unavailable' });
+    w.index.ready = true;
+    w.rejects.add('sheet.list');
+    expect(await b.list()).toEqual({ ok: false, code: 'unavailable' });
+    expect(await b.list()).toEqual({ ok: true, output: { sessions: [], door: { known: false } } });
+  });
+});
+
 describe('a put sent again (A7)', () => {
   it('answers a reseal under its operation id from the ledger, refuses the same bytes twice, and runs the same lines under a new operation id again', async () => {
     const w = await sheetWorld();
@@ -488,8 +542,8 @@ describe('the view (A10, A12, N23)', () => {
   it('reads a record past the bound whole, page by page, and answers its small question (A10)', { timeout: 60_000 }, async () => {
     const w = await sheetWorld();
     const { A, a1 } = w.org;
-    const [CLOSED, PENDING, IMPORTED] = [session(0x704), session(0x705), session(0x706)];
-    for (const id of [CLOSED, PENDING, IMPORTED]) {
+    const [CLOSED, PENDING, IMPORTED, WIDE] = [session(0x704), session(0x705), session(0x706), session(0x707)];
+    for (const id of [CLOSED, PENDING, IMPORTED, WIDE]) {
       seed(w, id);
       w.records.set({ lane: 'A', session: id, owners: [A] });
     }
@@ -500,6 +554,10 @@ describe('the view (A10, A12, N23)', () => {
       const q1 = state.questions.find((q) => q.id === 'q1')!;
       return { ...state, nextId: 3, questions: [{ ...q1, id: 'q2', question: 'i'.repeat(600 * 1024), callId: 'toolu_01Imported', importedFrom: { callId: 'toolu_01Imported', index: 0 } }, q1] };
     });
+    // M1's pending outcome whose question has 4,000 options: a stub in its place, the cards after it whole
+    const options = Array.from({ length: 4000 }, (_, n) => `option ${n} ${'o'.repeat(190)}`);
+    const wide = outcome(1, { question: { askedAt: AT, asker: { agentId: 'agent-1', name: 'Reviewer' }, header: 'Wide', multiSelect: true, options, question: 'Pick?' }, picks: [options[0]!] });
+    rewriteState(w.home, WIDE, (state) => ({ ...state, pending: [wide, outcome(2)] }));
     const a = await w.open(a1, A);
     const parts = (items: { part: string; of?: string; id?: string; question?: { id: string }; outcome?: { id: string } }[]) =>
       items.map((item) => (item.part === 'stub' ? `stub:${item.of}:${item.id}` : item.part === 'open' ? `open:${item.question!.id}` : item.part === 'pending' ? `pending:${item.outcome!.id}` : item.part));
@@ -513,7 +571,14 @@ describe('the view (A10, A12, N23)', () => {
     expect(pending.parts).toEqual([...Array.from({ length: 40 }, (_, n) => `pending:q${100 + n}`), 'open:q1']);
     expect(pending.reads).toBeGreaterThan(1);
     expect((await read(IMPORTED)).parts).toEqual(['stub:open:q2', 'open:q1']);
-    for (const [n, id] of [CLOSED, PENDING, IMPORTED].entries()) {
+    const wideView = await a.whole(WIDE);
+    if (!wideView.ok) throw new Error(`${WIDE}: ${wideView.code}`);
+    expect(parts(wideView.whole.items as never)).toEqual(['stub:pending:q101', 'pending:q102', 'open:q1']);
+    expect(Buffer.byteLength(JSON.stringify(wideView.whole.items[0]))).toBeLessThan(4096);
+    expect(wideView.whole.items[0]).toMatchObject({ part: 'stub', of: 'pending', id: 'q101', header: 'Wide', multiSelect: true });
+    expect(wideView.whole.items[1]).toMatchObject({ part: 'pending', outcome: { id: 'q102', key: 'page-pend0002' } });
+    expect(wideView.whole.items[2]).toMatchObject({ part: 'open', question: { id: 'q1' } });
+    for (const [n, id] of [CLOSED, PENDING, IMPORTED, WIDE].entries()) {
       expect((await a.put(id, [answer(`desk-a10-0000${n}`)])).outcome, id).toMatchObject({ state: 'done', result: { ok: true, results: [{ key: `desk-a10-0000${n}`, state: 'queued' }] } });
     }
   });

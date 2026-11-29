@@ -15,13 +15,13 @@ import type { SessionRank } from '@shared/ipc/grades';
 import type { SessionRanks } from './authorize';
 import type { EndpointServices } from './services';
 import type { RecordSource } from './sources';
-import { askSheetSession, sheetPlacement, SheetUnavailable, type SheetBindingSource } from './targets';
+import { askSheetSession, sheetPlacement, SheetUnavailable, type SheetBindingSource, type SheetIndexed } from './targets';
 
 export type SheetVerdict = { is: 'holds'; lane: 'A' | 'B' } | { is: 'lost' } | { is: 'moved' } | { is: 'unavailable' };
 export type SheetStanding = (session: string, grade: SessionRank) => SheetVerdict;
 export type SheetStandingContext = { ranks(member: string): Promise<SessionRanks>; dispatch: EndpointServices['dispatch']; bindings: SheetBindingSource; records: Pick<RecordSource, 'record'> };
 
-/** The step asked with no session: what it answers before any session is looked at (`moved`, `unavailable`), else `lost`. */
+/** The step asked with no session: what it answers before any session is looked at (`moved`, `unavailable`), else `lost`; no binding is read. */
 export const NO_SESSION = '';
 
 /** Reads the member's ranks, then asks `sheet.session` with no session, which loads a cold spine and fails for an unavailable index. Throws SheetUnavailable. */
@@ -32,7 +32,15 @@ export async function prepareSheetStanding(member: string, ctx: SheetStandingCon
     if (!ranks.current()) return { is: 'moved' };
     // asked before any session is looked at, so alike for every session and for none
     if (!ctx.bindings.ready()) return { is: 'unavailable' };
-    const placement = sheetPlacement(session, ctx.bindings.of(session), ctx.records);
+    if (session === NO_SESSION) return { is: 'lost' };
+    // the binding is the index's synchronous read, which can fail after it said it was ready: nothing can be told then
+    let indexed: SheetIndexed;
+    try {
+      indexed = ctx.bindings.of(session);
+    } catch {
+      return { is: 'unavailable' };
+    }
+    const placement = sheetPlacement(session, indexed, ctx.records);
     return placement !== null && ranks.holds(placement, grade) ? { is: 'holds', lane: placement.target.lane } : { is: 'lost' };
   };
 }

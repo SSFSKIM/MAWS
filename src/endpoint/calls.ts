@@ -363,7 +363,8 @@ export class Calls {
       if (channel.closed) return;
       if (!result.ok) return void channel.send({ t: 'result', id: m.id, ok: false, error: { code: result.code, ...(result.message === undefined ? {} : { message: result.message }) } });
       const output = writeBytes(channel, result.output);
-      if (Buffer.byteLength(JSON.stringify(output ?? null)) > MESSAGE_MAX_BYTES - 1024) return void channel.send({ t: 'result', id: m.id, ok: false, error: { code: 'too-large' } });
+      // the question sheet's C6.1 (N17): a sheet's body past the bound is the remote result's own `too-large`
+      if (Buffer.byteLength(JSON.stringify(output ?? null)) > MESSAGE_MAX_BYTES - 1024) return void channel.send(m.name === 'sheet.body' && row?.target === 'sheet' ? { t: 'result', id: m.id, ok: true, output: { kind: 'too-large' } } : { t: 'result', id: m.id, ok: false, error: { code: 'too-large' } });
       channel.send({ t: 'result', id: m.id, ok: true, output });
     };
     const asReader = dispatchAs(this.ctx.dispatch, channel.client, decision.reader);
@@ -403,7 +404,12 @@ export class Calls {
     };
     // A step is taken in the step its answer is sent; one that hands back a later step is taken again when that is ready.
     const settle = (result: Result | Step): void => {
-      const made = typeof result === 'function' ? result() : result;
+      let made: Result | Promise<Step>;
+      try {
+        made = typeof result === 'function' ? result() : result;
+      } catch (error) {
+        return failed(error);
+      }
       if (made instanceof Promise) return void made.then(settle, failed);
       answer(made);
     };
@@ -418,14 +424,16 @@ export class Calls {
 
   /**
    * The question sheet's C6.1 (§P5): a sheet's view, lookup or body, forwarded to the machine as any `machine` read, then
-   * the standing check prepared, and the answer made in the step it is sent: the machine's answer (a failure too) only
-   * while the caller holds `view` on the session then, else `grade`. A body over the channel's bound is `too-large` as
-   * the remote result's own answer (N17), so the registry's `sheet.body` never meets it.
+   * the standing check prepared, and the answer made in the step it is sent: the machine's answer (a failure too, one
+   * whose dispatch rejected among them) only while the caller holds `view` on the session then, else `grade`. A body over
+   * the channel's bound is `too-large` as the remote result's own answer (N17, `execute`'s one bound), so the registry's
+   * `sheet.body` never meets it.
    */
   async #sheet(dispatch: EndpointServices['dispatch'], channel: RemoteChannel, m: CallMessage): Promise<Result | Step> {
     const session = isObject(m.input) && typeof m.input.session === 'string' ? m.input.session : null;
     if (session === null) return { ok: false, code: 'malformed' };
-    const result = await this.#forward(dispatch, 'machine', m);
+    // a machine that failed to answer is a failure as any other, told only to a caller who still views the session
+    const result = await this.#forward(dispatch, 'machine', m).catch((error: unknown) => this.#unanswered(m, error));
     const prepare = this.#standing(channel.member, dispatch);
     const unavailable = (): Result => ({ ok: false, code: 'unavailable' });
     let standing: SheetStanding;
@@ -441,7 +449,6 @@ export class Calls {
       if (verdict.is === 'moved') return null;
       if (verdict.is === 'unavailable') return unavailable();
       if (verdict.is === 'lost') return { ok: false, code: 'grade' };
-      if (m.name === 'sheet.body' && result.ok && Buffer.byteLength(JSON.stringify(writeBytes(channel, result.output) ?? null)) > MESSAGE_MAX_BYTES - 1024) return { ok: true, output: { kind: 'too-large' } };
       return result;
     };
     return judgedOnce(standing, prepare, judge, unavailable);
@@ -455,9 +462,16 @@ export class Calls {
    */
   async #sheetList(dispatch: EndpointServices['dispatch'], member: string, m: CallMessage): Promise<Result | Step> {
     if (!holdsToSchema(m.name, m.input)) return { ok: false, code: 'malformed' };
-    const response = await dispatch('machine', 'sheet.list', {}).catch((error: unknown) => ({ ok: false as const, error: { code: 'internal', message: (error as Error).message } }));
-    if (!response.ok) return { ok: false, code: response.error.code === 'host_unavailable' || response.error.code === 'timeout' ? 'unavailable' : response.error.code };
-    const listed = isObject(response.value) && Array.isArray(response.value.sessions) ? response.value.sessions.filter(isObject) : [];
+    // the machine's failure, told after the bindings' readiness as its list would be
+    let failure: Result | null = null;
+    let listed: Fields[] = [];
+    try {
+      const response = await dispatch('machine', 'sheet.list', {});
+      if (!response.ok) failure = { ok: false, code: response.error.code === 'host_unavailable' || response.error.code === 'timeout' ? 'unavailable' : response.error.code };
+      else listed = isObject(response.value) && Array.isArray(response.value.sessions) ? response.value.sessions.filter(isObject) : [];
+    } catch (error) {
+      failure = this.#unanswered(m, error);
+    }
     const something = (summary: Fields) => summary.unreadable === true || [summary.open, summary.queued, summary.pending, summary.hidden].some((count) => typeof count === 'number' && count > 0);
     const kept = listed.filter(something);
     const prepare = this.#standing(member, dispatch);
@@ -475,10 +489,25 @@ export class Calls {
       const first = step(NO_SESSION, 'view');
       if (first.is === 'moved') return null;
       if (first.is === 'unavailable') return unavailable();
-      const sessions = kept.filter((summary) => typeof summary.session === 'string' && step(summary.session, 'view').is === 'holds');
+      if (failure !== null) return failure;
+      const sessions: Fields[] = [];
+      for (const summary of kept) {
+        if (typeof summary.session !== 'string') continue;
+        const verdict = step(summary.session, 'view');
+        if (verdict.is === 'moved') return null;
+        if (verdict.is === 'unavailable') return unavailable(); // a binding unread is no proof the caller views nothing
+        if (verdict.is === 'holds') sessions.push(summary);
+      }
       return { ok: true, output: { sessions, door: NEUTRAL_DOOR } };
     };
     return judgedOnce(standing, prepare, judge, unavailable);
+  }
+
+  /** The question sheet's C6.1: a sheet read the machine never answered (its dispatch rejected), as the failure it is answered by. */
+  #unanswered(m: CallMessage, error: unknown): Result {
+    if (error instanceof DecisionMoved) throw error;
+    this.ctx.log(`endpoint: a \`${m.name}\` call failed: ${(error as Error).message}`);
+    return { ok: false, code: 'unavailable' };
   }
 
   /** P5 O7 M8: a remote unfollow an engine host without follow ownership would apply to every client's follow. */

@@ -64,6 +64,8 @@ export class IndexTable {
   ready = true;
   /** How many times the endpoint's own synchronous read (`of`) was made: the standing check's reads. */
   endpointReads = 0;
+  /** The endpoint's read fails (a SQLite error) while still `ready`, as the index's synchronous read can. */
+  endpointFails = false;
   bind(session: string, appSessionId: string, launchedBy?: string): void {
     this.rows.set(session, { appSessionId, ...(launchedBy === undefined ? {} : { launchedBy }) });
   }
@@ -80,6 +82,7 @@ export class IndexTable {
     ready: () => this.ready,
     of: (session): SheetIndexed => {
       this.endpointReads += 1;
+      if (this.endpointFails) throw new Error('SQLITE_IOERR: disk I/O error');
       const row = this.rows.get(session);
       return row === undefined ? null : { appSessionId: row.appSessionId, ...(row.launchedBy === undefined ? {} : { launchedBy: { member: row.launchedBy } }) };
     },
@@ -123,6 +126,8 @@ export type SheetWorld = {
   records: Records;
   /** Every request the endpoint made of the machine's services and hosts, `<owner> <name>`, in order. */
   asked: string[];
+  /** Names whose next request of the machine rejects (its dispatch failed, as a front that went away), after any hold. */
+  rejects: Set<string>;
   /** The `nth` request of `name` from now on is held once its answer is made (1: the next). */
   hold(name: string, nth?: number): Held;
   /** The stand-in door, held at its barrier until let go. */
@@ -178,6 +183,7 @@ export async function sheetWorld(options: { putMs?: number } = {}): Promise<Shee
   registerMachineOps(bus, OpLedger.open(opsDir, 'spine-ops.jsonl'));
 
   const asked: string[] = [];
+  const rejects = new Set<string>();
   const holds: Array<{ name: string; left: number; reached: () => void; gate: Promise<void> }> = [];
   const endpointRef = endableClientRef('endpoint');
   services.dispatch = async (owner, name, input, client): Promise<HostResponse> => {
@@ -192,6 +198,7 @@ export async function sheetWorld(options: { putMs?: number } = {}): Promise<Shee
       held.reached();
       await held.gate;
     }
+    if (rejects.delete(name)) throw new Error(`the services' front went away (${name})`);
     return answer;
   };
 
@@ -242,6 +249,7 @@ export async function sheetWorld(options: { putMs?: number } = {}): Promise<Shee
     index,
     records,
     asked,
+    rejects,
     hold(name, nth = 1) {
       let reached!: () => void;
       let release!: () => void;

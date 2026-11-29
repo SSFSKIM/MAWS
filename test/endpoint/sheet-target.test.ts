@@ -203,13 +203,35 @@ describe('the standing check', () => {
     expect(step(session(0x3ff), 'view')).toEqual({ is: 'lost' });
     rows.delete(S); // read afresh at each call: nothing captured from before
     expect(step(S, 'view')).toEqual({ is: 'lost' });
+    const unread = reads;
     expect(step(NO_SESSION, 'view')).toEqual({ is: 'lost' });
+    expect(reads).toBe(unread); // the readiness alone: no binding read for no session
     const before = reads;
     ready = false;
     expect([step(S, 'view'), step(NO_SESSION, 'view')]).toEqual([{ is: 'unavailable' }, { is: 'unavailable' }]);
     current = false;
     expect([step(S, 'view'), step(NO_SESSION, 'view')]).toEqual([{ is: 'moved' }, { is: 'moved' }]);
     expect(reads).toBe(before); // no binding read while it could not stand
+  });
+
+  it('answers unavailable when a binding read fails after the bindings said they were ready', async () => {
+    let fails = false;
+    const step = await prepareSheetStanding(B, {
+      ranks: async () => fixed(() => true, () => true),
+      dispatch: spineOf(new Map(), { ready: true, asked: [] }),
+      bindings: {
+        ready: () => true,
+        of: () => {
+          if (fails) throw new Error('SQLITE_IOERR: disk I/O error');
+          return { appSessionId: 'app-s' };
+        },
+      },
+      records: recordsOf([]),
+    });
+    expect(step(S, 'view')).toEqual({ is: 'holds', lane: 'B' });
+    fails = true;
+    expect(step(S, 'view')).toEqual({ is: 'unavailable' });
+    expect(step(NO_SESSION, 'view')).toEqual({ is: 'lost' }); // reads no binding, so meets no failure
   });
 
   it('prepares again once for a hand-over judged `moved`, and answers unavailable for a second', async () => {
