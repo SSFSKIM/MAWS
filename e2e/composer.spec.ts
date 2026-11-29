@@ -1289,11 +1289,16 @@ test('U1c S1: a blocked command reads its short label with the button under its 
   await blockedSession(page, id, recordedBlockJournal(scratch, id, 'u1-soft-seeded-1'), 'Run the marker command.');
   const transcript = transcriptOf(page, 0);
 
-  // the block's turn ends and folds; its line counts the block, and the count opens the row
+  // the block's turn ends and folds; its line counts the block, and (board ticket 703) the row nobody approved stands
+  // under that line, in view with its button, without the fold opened; the count leads to it there
   const count = transcript.getByRole('link', { name: '1 auto-denied' });
   await expect(count).toBeVisible();
-  await count.click();
   const row = cellIn(page, 'toolu_01JqskAh583hVgaieABZQ9yn');
+  await expect(row, 'in view while the turn is folded').toBeVisible();
+  await expect(transcript.locator('.transcript-divider .transcript-disclosure').last()).toHaveAttribute('aria-expanded', 'false');
+  expect((await row.boundingBox())!.y, 'under the turn’s line').toBeGreaterThan((await transcript.locator('[data-kind="divider"]').last().boundingBox())!.y);
+  await count.click();
+  await expect(row).toBeVisible();
   await expect(labelOf(row), 'the short label, no reason: the classifier gave only its stand-in').toHaveText(`Auto mode blocked: ${MARKER}`);
   await expect(row, 'the line names the command whole').toHaveAttribute('data-names-whole', '');
   await expect(row.locator('.transcript-blocked-subject'), 'so no subject block').toHaveCount(0);
@@ -1310,6 +1315,8 @@ test('U1c S1: a blocked command reads its short label with the button under its 
   await expect(transcript.locator('.transcript-consent')).toHaveText(`You approved ${MARKER}`);
   await expect((await inNewestTurn(page, 'toolu_01SuiSQhK6v2WVoFVJ5DMz9s')), 'the retry ran').toHaveAttribute('data-status', 'done');
   await toTop(page);
+  await expect(row, 'approved, the row is back inside its turn’s fold (board ticket 703)').toHaveCount(0);
+  await count.click();
   await expect(labelOf(row)).toHaveText(`Auto mode blocked: ${MARKER} · approved`);
   await expect(row.getByRole('button', { name: APPROVE }), 'an approved row offers no button').toHaveCount(0);
   await testInfo.attach('u1c-s1-approved', { body: await pane(page, 0).screenshot(), contentType: 'image/png' });
@@ -1341,6 +1348,7 @@ test('U1c S2: a retry blocked again reads "Auto mode blocked again", offers the 
   await expect(again.getByRole('status')).toHaveText('A rule always denies this command. Change the rule or the mode to run it.'); // the word cut (N100)
   await testInfo.attach('u1c-s2-blocked-again', { body: await pane(page, 0).screenshot(), contentType: 'image/png' });
   await toTop(page);
+  await counts.first().click(); // board ticket 703: approved, and its turn no longer the newest, the first row is folded again
   await expect(labelOf(first), 'the first row reads approved').toHaveText(`Auto mode blocked: ${MARKER} · approved`);
   expect(editor.consoleErrors()).toEqual([]);
 });

@@ -1563,11 +1563,14 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       bridge.emit({ type: 'delivered', key: body.key, outcome: 'entered', uuid });
       return { status: 200, body: { ok: true, result: { submitted: true } } };
     });
-  // The blocked row, its turn's count clicked (the ended turn folds its work).
+  // The blocked row, its turn's count clicked. Board ticket 703: an ended turn's blocked row nobody approved stands under
+  // its line while the fold is closed, and folds again once approved, so the fold is opened: the row stays in sight.
   async function openBlocked(page: Page, toolUseId: string): Promise<Locator> {
     const count = main(page).getByRole('link', { name: '1 auto-denied' });
     await expect(count).toBeVisible({ timeout: 15_000 });
     await count.click();
+    const line = main(page).locator('.transcript-divider .transcript-disclosure').last();
+    if ((await line.getAttribute('aria-expanded')) === 'false') await line.click();
     const row = main(page).locator(`[data-cell-id="cell:${toolUseId}"]`);
     await expect(labelOf(row)).toHaveText(`Auto mode blocked: ${BLOCKED_MARKER}`);
     return row;

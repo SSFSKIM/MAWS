@@ -158,6 +158,7 @@ export interface MemoEntry {
   uiStamp: number; // the turn's own ui stamp when derived
   rows: Row[];
   work: TurnWork;
+  blocked?: readonly Extract<Row, { kind: 'cell' }>[]; // board ticket 703: the turn's blocked calls a grant names (derive.ts `standingOut`)
   overlay?: { receipts: TranscriptUi['receipts']; spills: TranscriptUi['spills']; rows: Row[] }; // the reader state laid over `rows` (derive.ts)
   agents?: { read: AgentLookup | undefined }; // present when `rows` read the host's agent lookup: the one they read
 }

@@ -736,7 +736,9 @@ describe('the grant that is out, against what outlives a press (M3’s review, f
     ended.result('t-held', 'done', { structured: { stdout: 'done', stderr: '', interrupted: false, isImage: false, noOutputExpected: false } });
     ended.end(['u1']);
     history.push(later(ended.events, 'ended'));
-    expect(useTranscriptStore.getState().rows(id).some((row) => row.id === PRESSED), 'the turn closed: its work folded away').toBe(false);
+    // board ticket 703: the turn closed and folded its work; the pressed row, whose grant is not in the record yet, stands
+    // under the turn's line, and the count starts there
+    expect(useTranscriptStore.getState().rows(id).find((row) => row.id === PRESSED), 'the turn closed: the row stands under its line').toMatchObject({ outOfFold: 'line' });
     expect(useGrantsOut.getState().out.size, 'the approval before the pressed row is no answer to it').toBe(1);
     history.push(approvalOfThisPress());
     expect(useGrantsOut.getState().out.size).toBe(0);
@@ -745,9 +747,18 @@ describe('the grant that is out, against what outlives a press (M3’s review, f
   it('the expansion of the pressed call’s turn runs only while a grant is out: a store change with none out expands nothing; with one out, one turn per count', async () => {
     const id = at('expansions') as AppSessionId;
     ready(id);
-    const history = await paged(id);
+    // board ticket 703: a newer turn has ended, so the pressed row is folded with its turn's work
+    const b = builder('2026-09-28T10:00:00.000Z');
+    b.turn('u1');
+    b.toolUse('t1', 'Bash', { command: 'make build' });
+    b.result('t1', `${OPENING}Builds. If you have other tasks`, { isError: true, denial: 'automode-blocked' });
+    b.end(['u1']);
+    b.turn('u2');
+    b.text('m2', 0, 'Done.');
+    b.end(['u2']);
+    const history = await paged(id, later(b.events, 'newest'));
     vi.useFakeTimers();
-    expect(useTranscriptStore.getState().rows(id).some((row) => row.id === PRESSED), 'the turn is closed: its work is folded away').toBe(false);
+    expect(useTranscriptStore.getState().rows(id).some((row) => row.id === PRESSED), 'the turn is closed and a newer one ended: its work is folded away').toBe(false);
     const before = pressedTurnExpansions.count;
     act(() => useTranscriptStore.getState().setFollowing(id, false));
     act(() => useQueueStore.setState({ bySession: new Map() }));
