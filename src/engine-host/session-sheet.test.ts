@@ -224,6 +224,76 @@ describe('the ringer’s evidence before the plugin registered its tool (M6’s 
   });
 });
 
+// The branch review, finding 2: a plugin reload can add or remove sminos's tool, so the evidence read before it is none;
+// the session asks mcp_status again, and an answer asked before the reload never decides
+const reloadAnswer = (mcpServers: unknown[]) => ({ commands: [], agents: [], plugins: [], mcpServers, error_count: 0 });
+
+describe('the ringer’s evidence across a plugin reload (the branch review, finding 2)', () => {
+  it('a reload that removes sminos after an answer showed its tool: an owed answer then rings nothing', async () => {
+    let answer: unknown = SHOWN;
+    const t = setup({ answers: { mcp_status: () => ({ response: answer }) } });
+    await t.session.start();
+    await flush();
+    const asked = t.transport.requestsOf('mcp_status').length;
+    answer = NOT_SHOWN;
+    t.session.noteReload(reloadAnswer([]));
+    await flush();
+    expect(t.transport.requestsOf('mcp_status')).toHaveLength(asked + 1); // asked again at the reload
+    await tell(t.sheet, ['k-main-0001']);
+    await flush();
+    t.clock.advance(60 * 60_000);
+    await flush();
+    expect(ringsOf(t.transport)).toEqual([]);
+  });
+
+  it('a reload that adds sminos after a final answer showed none: the owed answer rings', async () => {
+    let answer: unknown = NOT_SHOWN;
+    const t = setup({ answers: { mcp_status: () => ({ response: answer }) } });
+    await t.session.start();
+    await flush();
+    await personTurn(t);
+    t.transport.push(initFrame([]));
+    t.transport.push(result([usersOf(t.transport).at(-1)!.uuid!]));
+    await flush();
+    await tell(t.sheet, ['k-main-0001']); // the ringer asks; the answer, read after a turn began, is final
+    await flush();
+    t.clock.advance(2_000);
+    await flush();
+    await flush();
+    expect(ringsOf(t.transport)).toEqual([]);
+    answer = SHOWN;
+    t.session.noteReload(reloadAnswer(SHOWN.mcpServers));
+    await flush();
+    await flush();
+    expect(ringsOf(t.transport)).toHaveLength(1);
+  });
+
+  it('an answer asked before the reload and read after it is no evidence', async () => {
+    let answer: unknown = NOT_SHOWN; // read before any turn: no evidence yet
+    let hold = false;
+    const t = setup({ answers: { mcp_status: () => (hold ? null : { response: answer }) } });
+    await t.session.start();
+    await flush();
+    hold = true;
+    await tell(t.sheet, ['k-main-0001']); // the ringer asks; the answer waits
+    await flush();
+    const asked = t.transport.requestsOf('mcp_status').length;
+    t.session.noteReload(reloadAnswer([])); // the reload removes sminos
+    await flush();
+    hold = false;
+    answer = NOT_SHOWN;
+    t.transport.answer('mcp_status', SHOWN); // the answer asked before the reload, showing the tool the reload removed
+    await flush();
+    await flush();
+    expect(ringsOf(t.transport)).toEqual([]);
+    t.clock.advance(60 * 60_000);
+    await flush();
+    await flush();
+    expect(t.transport.requestsOf('mcp_status').length).toBeGreaterThan(asked); // asked again, after the reload
+    expect(ringsOf(t.transport)).toEqual([]);
+  });
+});
+
 describe('the Stop’s hold in a session', () => {
   it('is taken where the Stop is accepted, in the call, before anything is saved or written; the withdrawal cancels the unstarted ring', async () => {
     const t = setup();

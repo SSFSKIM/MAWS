@@ -146,6 +146,75 @@ describe('SheetOwed, the table and the holds', () => {
   });
 });
 
+// The branch review, finding 4: a read of the hold that fails leaves it unknown, not empty; nothing rings for the session,
+// `tell` answers it held, and the read is tried again until one succeeds
+function failingReads(store: MemorySessionStateStore): { failing: boolean; reads: number } {
+  const reads = { failing: true, reads: 0 };
+  const load = store.loadSheetHold.bind(store);
+  store.loadSheetHold = async (id) => {
+    reads.reads += 1;
+    if (reads.failing) throw new Error('EIO: i/o error');
+    return load(id);
+  };
+  return reads;
+}
+
+describe('SheetOwed, a hold whose read fails (the branch review, finding 4)', () => {
+  it('a hold that held the answer and could not be read: no ring, `held` for the session, and after a read succeeds still none', async () => {
+    const store = new MemorySessionStateStore();
+    await store.saveSheetHold(S, ['k-main-0001']);
+    const disk = failingReads(store);
+    const r = rig({ store });
+    await r.attach();
+    expect(await tell(r.owed, ['k-main-0001'])).toEqual({ held: [S] });
+    expect(r.writes).toEqual([]);
+    r.clock.advance(RECHECK_MS.first);
+    await flush();
+    expect(r.writes).toEqual([]);
+    expect(r.lines.filter((line) => line.includes('could not be read') && line.includes('EIO'))).toHaveLength(1); // once per streak
+    const reads = disk.reads;
+    disk.failing = false;
+    r.clock.advance(RECHECK_MS.first * 2); // row 7's pass reads it again
+    await flush();
+    expect(disk.reads).toBeGreaterThan(reads);
+    expect([...r.owed.of(S).hold]).toEqual(['k-main-0001']);
+    r.clock.advance(60 * 60_000);
+    expect(r.writes).toEqual([]);
+  });
+
+  it('an empty hold that could not be read rings once a read succeeds, at row 7’s next pass', async () => {
+    const store = new MemorySessionStateStore();
+    const disk = failingReads(store);
+    const r = rig({ store });
+    await r.attach();
+    await tell(r.owed, ['k-main-0001']);
+    r.clock.advance(RECHECK_MS.first);
+    await flush();
+    expect(r.writes).toEqual([]);
+    disk.failing = false;
+    r.clock.advance(RECHECK_MS.first * 2); // the read succeeds
+    await flush();
+    r.clock.advance(RECHECK_MS.first * 4); // the hold is known and empty: it rings
+    await flush();
+    expect(r.writes).toEqual(['ring-1']);
+  });
+
+  it('a person’s message written while the hold is unknown empties it whatever the file held: known, saved, and it rings', async () => {
+    const store = new MemorySessionStateStore();
+    await store.saveSheetHold(S, ['k-main-0001']);
+    const disk = failingReads(store);
+    const r = rig({ store });
+    const telling = tell(r.owed, ['k-main-0001']); // the first read starts, and fails after the person's message
+    r.owed.personWrote(S);
+    expect(await telling).toEqual({ held: [] });
+    await flush();
+    disk.failing = false;
+    expect(await store.loadSheetHold(S)).toEqual([]);
+    await r.attach();
+    expect(r.writes).toEqual(['ring-1']);
+  });
+});
+
 describe('SheetRinger, the predicate', () => {
   it('writes one ring for an answer owed to an idle, ready sheet launch whose process shows the tool', async () => {
     const r = rig();

@@ -63,6 +63,7 @@ export class SheetOwed {
   private readonly loads = new Map<AppSessionId, Promise<void>>();
   private readonly early = new Map<AppSessionId, { ended: boolean; added: Set<string> }>(); // changes while a load runs
   private readonly ringers = new Map<AppSessionId, SheetRinger>();
+  private readonly unreadable = new Set<AppSessionId>(); // the branch review, finding 4: a read failed; unknown until one succeeds
 
   constructor(private readonly deps: { store: Pick<SessionStateStore, 'loadSheetHold' | 'saveSheetHold'>; log(line: string): void }) {}
 
@@ -85,15 +86,20 @@ export class SheetOwed {
     const held: AppSessionId[] = [];
     for (const [id, owed] of next) { // this table's word, whatever a later table replaced it with meanwhile
       const keys = [...owed.main, ...owed.rest];
-      const hold = this.holds.get(id) ?? NONE;
-      if (keys.length > 0 && keys.every((key) => hold.has(key))) held.push(id);
+      const hold = this.holds.get(id);
+      // the branch review, finding 4: a hold that could not be read may hold any of it, so the session is answered held
+      // (the teller starts nothing for it) until a read succeeds
+      if (keys.length > 0 && (hold === undefined || keys.every((key) => hold.has(key)))) held.push(id);
     }
     return { held };
   }
 
-  of(appSessionId: AppSessionId): { main: ReadonlySet<string>; rest: ReadonlySet<string>; hold: ReadonlySet<string> } {
+  /** `holdKnown`: the hold is in memory; false while its read has not succeeded, which a read of an unreadable one retries. */
+  of(appSessionId: AppSessionId): { main: ReadonlySet<string>; rest: ReadonlySet<string>; hold: ReadonlySet<string>; holdKnown: boolean } {
     const owed = this.table.get(appSessionId);
-    return { main: owed?.main ?? NONE, rest: owed?.rest ?? NONE, hold: this.holds.get(appSessionId) ?? NONE };
+    const hold = this.holds.get(appSessionId);
+    if (hold === undefined && this.unreadable.has(appSessionId)) void this.loaded(appSessionId);
+    return { main: owed?.main ?? NONE, rest: owed?.rest ?? NONE, hold: hold ?? NONE, holdKnown: hold !== undefined };
   }
 
   /** A launch's or an adoption's ringer; resolves once the session's hold is in memory, and the ringer may then ring. */
@@ -150,19 +156,29 @@ export class SheetOwed {
     let load = this.loads.get(appSessionId);
     if (load) return load;
     load = (async () => {
-      let stored: string[] = [];
+      // the branch review, finding 4: a read that fails (the store answers a missing file as an empty hold, and rejects
+      // only for an error) leaves the hold unknown, not empty: no ring and `held` for the session until a read succeeds;
+      // `of` and the next `tell`, `attach` or Stop read it again. A person's message written meanwhile empties it whatever
+      // the file held, so that hold is known.
+      let stored: string[] | null;
       try {
         stored = await this.deps.store.loadSheetHold(appSessionId);
       } catch (error) {
-        this.deps.log(`${appSessionId}: the sheet's hold could not be read; it is held as empty: ${messageOf(error)}`);
+        stored = null;
+        if (!this.unreadable.has(appSessionId)) this.deps.log(`${appSessionId}: the sheet's hold could not be read; nothing is rung for it until a read succeeds: ${messageOf(error)}`);
       }
+      this.loads.delete(appSessionId);
       const early = this.early.get(appSessionId);
+      if (stored === null && early?.ended !== true) {
+        this.unreadable.add(appSessionId);
+        return;
+      }
+      this.unreadable.delete(appSessionId);
       this.early.delete(appSessionId);
-      const hold = new Set(early?.ended ? [] : stored);
+      const hold = new Set(early?.ended ? [] : (stored ?? []));
       for (const key of early?.added ?? []) hold.add(key);
       this.holds.set(appSessionId, hold);
-      this.loads.delete(appSessionId);
-      if (early && (early.ended ? stored.length > 0 || hold.size > 0 : early.added.size > 0)) this.save(appSessionId, hold);
+      if (early && (early.ended ? stored === null || stored.length > 0 || hold.size > 0 : early.added.size > 0)) this.save(appSessionId, hold);
     })();
     this.loads.set(appSessionId, load);
     return load;
@@ -175,7 +191,7 @@ export class SheetOwed {
 
 /** What the ringer reads of its process and session; each is read at the instant `consider()` reads it. */
 export interface SheetRingerDeps {
-  of(): { main: ReadonlySet<string>; hold: ReadonlySet<string> };
+  of(): { main: ReadonlySet<string>; hold: ReadonlySet<string>; holdKnown: boolean };
   /**
    * Row 2: the launch is a sheet launch (its spawn row names MAWS_QUESTION_SHEET) and its process shows sminos's tool
    * (`mcp_status`, M2's P8). `unknown` while no answer of `mcp_status` is in: the ringer then asks for one (`askEvidence`)
@@ -184,7 +200,7 @@ export interface SheetRingerDeps {
   sheetLaunch(): 'yes' | 'no' | 'unknown';
   askEvidence(): void;
   ready(): boolean; // the process is ready and the queue may write
-  busy(): boolean; // a main turn is open, or a frame of anyone's is unstarted, or a submission's turn has not ended
+  busy(): boolean; // the queue's `ringWaits()` (the branch review, finding 1): a person's message accepted and not yet the engine's turn, or that turn open; a steer unflushed
   stopOwns(): boolean; // a Stop is in its withdrawal, or its interrupted turn has not ended
   write(): Promise<void>; // the ring, as the host's own steer; the queue calls `registered` inside it, before the frame
   clock: RingerClock;
@@ -222,7 +238,7 @@ export class SheetRinger {
   /** The predicate, rows 1 to 8 of "When MAWS rings", in order; it ends in the write or in nothing. */
   consider(): void {
     if (this.over || !this.ready) return;
-    const { main, hold } = this.deps.of();
+    const { main, hold, holdKnown } = this.deps.of();
     if (main.size === 0) return this.stop(); // 1: nothing owed to the main conversation (a dismissal is in no table)
     const evidence = this.deps.sheetLaunch();
     if (evidence === 'no') return this.stop(); // 2: never for this process
@@ -231,6 +247,7 @@ export class SheetRinger {
       this.deps.askEvidence();
       return this.recheck();
     }
+    if (!holdKnown) return this.recheck(); // the branch review, finding 4: the hold's read failed; each pass reads it again
     if ([...main].every((key) => hold.has(key))) return this.stop(); // 3: all of it is the Stop's hold
     if (this.still >= RING_STILL_MAX) return this.stop(); // 4: the last ring until `main` changes was written
     const now = this.deps.clock.now();

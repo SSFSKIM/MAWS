@@ -1482,6 +1482,30 @@ describe('a start that requires no message (P3-H, Decision Log 88)', () => {
     expect(h.host.calledWith('session.send')).toEqual([]);
   });
 
+  // The question sheet's C5 (the branch review, finding 5): the sheet's teller, refused while a message was retained, is
+  // told when it is let go with no change to the session's record, and starts the session for an answer owed then
+  it('tells its listeners when a retained message is let go: by release, by a discard, by a guard that hands it back', async () => {
+    const cleared: AppSessionId[] = [];
+    const off = h.service.onMessageCleared((id) => cleared.push(id));
+    const record = recordAt();
+    expect(await h.service.startSession(record.appId, { message: OK_MESSAGE, options: {} })).toMatchObject({ status: 'needs_trust' });
+    expect(cleared).toEqual([]);
+    expect(await h.service.release(record.appId)).toBeNull(); // Back to editing
+    expect(cleared).toEqual([record.appId]);
+    expect(await h.service.startSession(record.appId, { message: OK_MESSAGE, options: {} })).toMatchObject({ status: 'needs_trust' });
+    h.host.registryError = 'holder registry unreadable: EACCES';
+    await expect(h.service.startSession(record.appId, { message: null, options: { trust: 'accepted' } })).rejects.toThrow('EACCES'); // the guard hands it back
+    h.host.registryError = null;
+    expect(cleared).toEqual([record.appId, record.appId]);
+    const id = await create();
+    expect(await h.service.startSession(id, { message: OK_MESSAGE, options: {} })).toMatchObject({ status: 'needs_trust' });
+    expect(await h.service.discard(id)).toEqual({ leftover: null });
+    expect(cleared).toEqual([record.appId, record.appId, id]);
+    off();
+    expect(await h.service.release(record.appId)).toBeNull();
+    expect(cleared).toHaveLength(3);
+  });
+
   // Send to's acquisition for its own send (the human prompt path's fallback when the session went cold): the retained
   // message neither goes nor is dropped; the owner's own start sends it later
   it('refuses an acquisition for a send while a resume’s message is retained, keeping the message for the owner', async () => {

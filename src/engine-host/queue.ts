@@ -118,6 +118,7 @@ export class MessageQueue {
   // The question sheet's C5, M4 (§V): the host's own steers (the sheet's ring) written and not yet ended by their last
   // lifecycle: in no published state, never held or cancelled by the person's commands, withdrawn by every Stop
   private readonly hostSteers = new Set<MessageUuid>();
+  private readonly unflushed = new Set<MessageUuid>(); // the question sheet's C5 (branch review): steers registered, not yet flushed
   private readonly log: (message: string) => void;
 
   constructor(private readonly deps: MessageQueueDeps) {
@@ -132,6 +133,16 @@ export class MessageQueue {
   // A turn is open, or an entry is `submitting`, or a `released` entry's turn has not ended.
   get busy(): boolean {
     return this.deps.turnOpen() || this.preparing !== null || this.entries.some((e) => e.state !== 'queued');
+  }
+
+  // The question sheet's C5 (the branch review, finding 1): the one thing the sheet's ringer asks of the queue, true from
+  // the host's acceptance of a person's message until the engine has it as a turn and that turn has ended: the queue
+  // not yet recovered or adopted (its entries are still the store's); any entry in the app queue, whatever its state (a
+  // submission waits from `send` until its turn's end retires it, and its successor is an entry before its own write);
+  // any steer registered and not yet flushed (from `steer` until its out row); and `busy` (an open turn, which the
+  // normaliser holds from the out row of any written frame until its turn ends, and a submission's preparation)
+  ringWaits(): boolean {
+    return !this.loaded || this.entries.length > 0 || this.unflushed.size > 0 || this.busy;
   }
 
   // recover() ran: until then the persisted queue is the store's, never this object's (`session.queue.list`, M5)
@@ -432,10 +443,16 @@ export class MessageQueue {
       this.deps.registered?.(uuid);
     }
     this.unended.add(uuid); // P2-C: before the write, whose settle may drain its lifecycle
+    if (!opts.host) this.unflushed.add(uuid); // the branch review, finding 1: a ring waits until it is the engine's
     const preface = typeof opts.preface === 'function' ? opts.preface(uuid) : opts.preface;
+    const flushed = () => {
+      this.unflushed.delete(uuid);
+      if (opts.person) this.deps.personWrote?.();
+    };
     try {
-      await this.deps.write({ type: 'user', uuid, message: { role: 'user', content }, parent_tool_use_id: null, origin: { kind: 'human' }, priority: opts.priority ?? 'now' }, { ...(preface && { preface }), ...(opts.person && { flushed: () => this.deps.personWrote?.() }) });
+      await this.deps.write({ type: 'user', uuid, message: { role: 'user', content }, parent_tool_use_id: null, origin: { kind: 'human' }, priority: opts.priority ?? 'now' }, { ...(preface && { preface }), flushed });
     } catch (error) {
+      this.unflushed.delete(uuid);
       this.unended.delete(uuid); // P2-C: never written
       this.hostSteers.delete(uuid);
       if (next) {

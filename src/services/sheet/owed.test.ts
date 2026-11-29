@@ -125,6 +125,7 @@ function harness() {
   let sheetListener: SheetListener | null = null;
   const records = new Map<AppSessionId, SessionRecord>();
   const indexListeners = new Set<(appSessionId: AppSessionId) => void>();
+  const clearedListeners = new Set<(appSessionId: AppSessionId) => void>();
   const transcripts = new Map<AppSessionId, string>();
   const writers = new Map<string, string | null>();
   const outcomes: (AcquireOutcome | Error)[] = [];
@@ -143,6 +144,7 @@ function harness() {
     sessions: {
       record: (appSessionId) => records.get(appSessionId) ?? null,
       onChange: (listener) => (indexListeners.add(listener), () => void indexListeners.delete(listener)),
+      onMessageCleared: (listener) => (clearedListeners.add(listener), () => void clearedListeners.delete(listener)),
       transcriptOf: async (appSessionId) => transcripts.get(appSessionId) ?? null,
       acquire: async (appSessionId, reason, options) => {
         fake.host.calls.push('acquire');
@@ -177,6 +179,10 @@ function harness() {
     },
     changeIndex(appSessionId: AppSessionId) {
       for (const listener of [...indexListeners]) listener(appSessionId);
+    },
+    // the session service's notification that a message retained for the session was let go (the branch review, finding 5)
+    messageCleared(appSessionId: AppSessionId) {
+      for (const listener of [...clearedListeners]) listener(appSessionId);
     },
   };
 }
@@ -404,6 +410,41 @@ describe('the start', () => {
     teller.stop();
   });
 
+  // The branch review, finding 6: `want` and the forced telling can wait, in which a terminal may resume the session,
+  // write and exit; the last writer is read again after them, so no start follows a terminal's turn
+  it('a terminal writes the transcript while `want` waits: nothing is acquired', async () => {
+    const t = harness();
+    t.sheet(S1, A, model(S1, [answer('k-main-0001')]));
+    const want = t.deps.host.want;
+    t.deps.host.want = async (reason) => {
+      t.writers.set(`/tmp/maws-teller-projects/${A}.jsonl`, 'cli');
+      return want(reason);
+    };
+    const teller = startSheetTeller(t.deps);
+    await settle(teller);
+    expect(t.host.calls).toContain('want');
+    expect(t.acquired).toEqual([]);
+    teller.stop();
+  });
+
+  it('a terminal writes the transcript while the forced telling of step d is in flight: nothing is acquired', async () => {
+    const t = harness();
+    t.welcomeNow({ capabilities: [ENGINE_QUESTION_SHEET_CAPABILITY] });
+    t.sheet(S1, A, model(S1, [answer('k-main-0001')]));
+    const dispatch = t.deps.host.dispatch;
+    let tellings = 0;
+    t.deps.host.dispatch = async (owner, name, input) => {
+      tellings += 1;
+      if (tellings === 2) t.writers.set(`/tmp/maws-teller-projects/${A}.jsonl`, 'cli'); // the start's forced telling
+      return dispatch(owner, name, input);
+    };
+    const teller = startSheetTeller(t.deps);
+    await settle(teller);
+    expect(tellings).toBeGreaterThanOrEqual(2);
+    expect(t.acquired).toEqual([]);
+    teller.stop();
+  });
+
   it('A6: a pending answer whose recipient is a subagent, in a session with no process: started', async () => {
     const t = harness();
     t.sheet(S1, A, model(S1, [answer('k-agent-0001', { agentId: 'agent-1' })]));
@@ -426,7 +467,7 @@ describe('the start', () => {
     t.changeRecord(S2);
     await settle(teller);
     expect(t.acquired).toHaveLength(1);
-    t.changeIndex(A); // the person sent or discarded the message: the session's own change
+    t.messageCleared(A); // the person took the message back to editing or discarded it: the session service says so
     await settle(teller);
     expect(t.acquired).toHaveLength(2); // not spent: the same keys start it now
     teller.stop();

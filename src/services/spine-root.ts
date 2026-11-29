@@ -537,6 +537,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
             return record.engineSessionId === null ? null : transcriptPathOf(await engineEnv, record.directory, record.engineSessionId);
           },
           acquire: (appSessionId, reason, options) => service.acquire(appSessionId, reason, options),
+          onMessageCleared: (listener) => service.onMessageCleared(listener), // the branch review, finding 5
         },
         log: (line) => console.warn(line),
       });

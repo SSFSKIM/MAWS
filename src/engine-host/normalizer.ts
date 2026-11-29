@@ -830,7 +830,7 @@ export class Normalizer {
         return;
       case 'control_request':
         this.state.outbound.set(frame.request_id as RequestId, { subtype: frame.request.subtype, request: frame.request });
-        interruptWritten(this.state.sendNow, frame.request, this.state.currentTurn !== null); // UX wave U4a
+        interruptWritten(this.state.sendNow, frame.request, this.state.currentTurn !== null || this.state.sheet.open?.started === true); // UX wave U4a; the question sheet's C5 (branch review, finding 3): a ring the engine started is a run a Stop interrupts, though its turn opens only at its echo
         return;
       case 'control_response': {
         const requestId = frame.response.request_id as RequestId;
