@@ -28,6 +28,14 @@
 // environment and, unless that names SMINOS_HOME, the one capture of the login shell's, the rule C3's reader reads by.
 // A stop removes the file if it still names this process.
 //
+// The Task Board (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §10, §11; the holder's H1): a page given
+// the board's access asks the board's switch once, when its listeners are bound and before it serves on them, so the
+// handler never answers a request or a connection while the switch is undecided; the handler reads it, and the sminos
+// home, through accessors that answer false and null until the state is `listening`. While the board is on, its own
+// registration (board-registration.ts) is written at each heartbeat after the sheet's, and removed at a stop after the
+// sheet's, each in a try of its own with a log line of its own, so nothing the board's file does can skip, delay or
+// change the sheet's.
+//
 // Never in the way (T6): `start()` returns at once and nothing in it can stop or delay the daemon; each failure is a
 // state and a log line. `stop()` ends the listeners and every connection within half a second.
 import { existsSync } from 'node:fs';
@@ -37,7 +45,11 @@ import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 import type { DaemonSheetPage } from '@shared/ipc/schema/daemon';
 import { sminosHome } from '../../services/lane-a/discovery';
+import { boardOn } from '../../services/task-board/on';
 import type { SpineState } from '../spine-seam';
+import { boardUrl } from './board';
+import { NO_BOARD, type BoardAccess } from './board-access';
+import { removeBoardRegistration, writeBoardRegistration } from './board-registration';
 import type { SheetPageChunk, SheetPageHandler } from './handler';
 import { HEADERS_MAX, pageOrigin, refusal, refusalBytes, refusalHeaders, SHEET_HOST, SHEET_PORT, type Refusal } from './headers';
 import type { BrowserList, SheetPairAnswer } from './pairing';
@@ -63,6 +75,7 @@ export interface SheetPageOptions {
   shell(): Promise<Record<string, string>>; // one capture, made at the first need and kept
   bundleDir: string; // beside the build: join(dirname(<the entry's real path>), '..', 'sheet-page')
   sheets: SheetAccess; // §N: C3's service through the spine (sheets.ts)
+  board?: BoardAccess; // the Task Board's service through the spine (board-access.ts); a page given none serves no board and asks no switch
   discovery(): Promise<void>; // T29: the daemon's discovery wake, as for a session.list that is not the app's
   onEvent(listener: (owner: 'engine-host' | 'pty-host' | 'machine', message: { name: string; payload: unknown }) => void): () => void; // DaemonServices.onEvent
   hold(reason: string, standing?: boolean): () => void; // DaemonServices.hold (T15)
@@ -136,6 +149,8 @@ export function createSheetPage(options: SheetPageOptions): SheetPage {
   let home: string | null | undefined; // the sminos home: undefined until it is looked for, null when there is none to write in
   let registered = false; // the last tick wrote the registration
   let written: string | null = null; // the last tick's outcome, logged when it changes
+  let board: boolean | undefined; // the Task Board's switch, asked once the listeners are bound (§11)
+  let boardWritten: string | null = null; // the last tick's outcome for the board's registration, logged when it changes
   let started = false;
   let stopping: Promise<void> | null = null;
 
@@ -245,6 +260,7 @@ export function createSheetPage(options: SheetPageOptions): SheetPage {
     retryTimer = null;
     let outcome: 'bound' | 'again' | string = 'again';
     for (let tries = 0; outcome === 'again' && tries < PORT_ZERO_TRIES; tries++) outcome = await bindPair();
+    if (outcome === 'bound' && options.board) board ??= await boardOn(options.env, shell); // decided before anything is served on the pair
     if (stopping) return void (await Promise.all([...made].map(close)));
     if (outcome === 'bound') {
       committed = true;
@@ -300,7 +316,13 @@ export function createSheetPage(options: SheetPageOptions): SheetPage {
     ticking();
   }
 
+  // The sheet's registration first, as it stands; the board's after it (§10)
   function heartbeat(): void {
+    sheetBeat();
+    boardBeat();
+  }
+
+  function sheetBeat(): void {
     if (state !== 'listening' || !home) return void (registered = false);
     let outcome: string;
     try {
@@ -314,6 +336,19 @@ export function createSheetPage(options: SheetPageOptions): SheetPage {
     log(`the registration: ${outcome === 'written' ? `written as ${name}, every ${timing.heartbeatMs / 1000} s` : outcome === 'no-home' ? 'the sminos home does not exist, so nothing is written; looked for at each tick' : outcome === 'refused' ? 'refused: the home’s sheet/ or sheet/surfaces/ is a link or not a directory' : outcome}`);
   }
 
+  function boardBeat(): void {
+    if (state !== 'listening' || !home || board !== true) return;
+    let outcome: string;
+    try {
+      outcome = writeBoardRegistration(home, { v: 1, name, pid: process.pid, url: boardUrl(port), reach: 'local', heartbeatAt: new Date(now()).toISOString() });
+    } catch (error) {
+      outcome = `could not be written (${codeOf(error) ?? messageOf(error)})`;
+    }
+    if (outcome === boardWritten) return;
+    boardWritten = outcome;
+    log(`the board’s registration: ${outcome === 'written' ? `written as ${name}, every ${timing.heartbeatMs / 1000} s` : outcome === 'no-home' ? 'the sminos home does not exist, so nothing is written; looked for at each tick' : outcome === 'refused' ? 'refused: the home’s tasks/ or tasks/surfaces/ is a link or not a directory' : outcome}`);
+  }
+
   // --- the chunk ----------------------------------------------------------------------------------------------------
   function ensure(): Promise<SheetPageHandler> {
     if (handler) return Promise.resolve(handler);
@@ -324,6 +359,9 @@ export function createSheetPage(options: SheetPageOptions): SheetPage {
           bundleDir: options.bundleDir,
           file: join(options.dir, 'sheet-page.json'),
           sheets: options.sheets,
+          board: options.board ?? NO_BOARD,
+          boardOn: () => state === 'listening' && board === true, // read at each use: a command can load the chunk before the bind (§11)
+          home: () => (state === 'listening' ? (home ?? null) : null),
           discovery: options.discovery,
           onEvent: options.onEvent,
           hold: options.hold,
@@ -440,6 +478,14 @@ export function createSheetPage(options: SheetPageOptions): SheetPage {
             removeRegistration(home, name, process.pid);
           } catch (error) {
             log(`the registration: not removed at the stop (${codeOf(error) ?? messageOf(error)})`);
+          }
+        }
+        // the board's after the sheet's, in its own try, inside the same bound (§10)
+        if (wasListening && home && board === true) {
+          try {
+            removeBoardRegistration(home, name, process.pid);
+          } catch (error) {
+            log(`the board’s registration: not removed at the stop (${codeOf(error) ?? messageOf(error)})`);
           }
         }
         registered = false;
