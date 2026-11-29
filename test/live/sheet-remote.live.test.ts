@@ -47,6 +47,7 @@ import { dialDirect } from '../endpoint/carriers';
 import { ADMIN, ORG, startMiniflareHub } from '../endpoint/miniflare-hub';
 import { genesis, memberId, newDevice, successor } from '../endpoint/org-fixtures';
 import { FakeSminos } from '../endpoint/rl10/fake-sminos';
+import { readLock } from '../../src/engine-host/supervisor-files';
 import { SheetDevice } from '../support/sheet-device';
 import { helloFrame, projectFrames, restatedFrame } from '../support/sminos-frames';
 
@@ -218,6 +219,12 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('the sheet over the endpoint, liv
       let dev: SheetDevice | null = null;
       const sends: string[] = []; // every message the device sent, by its type, in order
       await step('1', 'enrolled', async () => {
+        // the engine host's supervisor the daemon spawns runs detached, as it does for an app (it outlives a daemon's
+        // restart); the run ends it after the daemon, by its lock, as src/mawsd/process-endpoint.test.ts does
+        own('the engine host’s supervisor', () => {
+          const pid = readLock(join(scratch.profile, 'supervisor'))?.pid;
+          if (pid !== undefined) process.kill(pid, 'SIGTERM');
+        });
         own('the daemon', () => daemon.stop());
         await daemon.start({ MAWS_ENDPOINT_DIRECT: '1', MAWS_ENDPOINT_PORT: String(port), NODE_OPTIONS: `--require ${preload}`, MAWS_SPINE_QUIET_MS: '5000', MAWS_MACHINE_NAME: MACHINE });
         const issued = (await (await hub.fetchAs(ADMIN, '/api/enrollments', { body: {} })).json()) as EnrollmentIssued;
@@ -253,7 +260,7 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('the sheet over the endpoint, liv
         own('the fake sminos', () => sm.close());
         sm.send(helloFrame(rl10.token, 'c61-live'));
         await sm.next((frame) => frame.t === 'welcome', 'the endpoint’s welcome', 15_000);
-        for (const frame of projectFrames(PROJECT, MACHINE, [scratch.work])) sm.send(frame);
+        sm.send(projectFrames(PROJECT, MACHINE, [scratch.work])[0]!); // the presence alone: the log plane's hello is the hub's, and no hub listing is read here
         sm.send(restatedFrame());
         // the device: the admin's own native device, listing `rl2.sheet`, dialled on the direct listener's loopback port
         const device = new TestDevice({ identity: { org: ORG, member: admin, device: a1.device.id, clientClass: a1.device.class, channelKey: a1.channel, build: 'c61-live', capabilities: ['rl2.sheet'] }, org: memoryOrgView({ chain: [...chain] }) });
@@ -261,6 +268,11 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('the sheet over the endpoint, liv
         own('the device’s channel', () => channel.close('done'));
         const send = channel.send.bind(channel);
         channel.send = (message: ChannelMessage) => (sends.push(message.t), send(message));
+        // a device answers the endpoint's pings, as the app's link does: a channel that lets two go unanswered is closed
+        channel.onMessage((message) => {
+          if (message.t === 'ping') void channel.send({ t: 'pong', at: (message as { at?: number }).at } as ChannelMessage).catch(() => undefined);
+        });
+        channel.onClose((reason) => log('channel-closed', { reason }));
         dev = new SheetDevice(device, channel, ref);
         expect(channel.peer.capabilities, 'the endpoint’s h2 lists rl2.sheet').toContain('rl2.sheet');
         return { endpoint, enrollment: status.endpoint?.detail?.enrollment, sheetPage: status.sheetPage, h2: channel.peer.capabilities };
@@ -372,7 +384,9 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('the sheet over the endpoint, liv
         const before = await spineOf();
         expect(before.state, 'the spine loaded before the wait').toBe('loaded');
         const releasedBefore = daemon.log().split('\n').filter((l) => l.includes('[spine] releas')).length;
-        const sentBefore = sends.length;
+        const requests = () => sends.filter((t) => t !== 'pong'); // what the device asked; its pongs answer the endpoint's pings
+        const sentBefore = requests().length;
+        const pongsBefore = sends.length - sentBefore;
         const changesBefore = d.changes('sheet').length;
         await new Promise((wake) => setTimeout(wake, 15_000));
         const after = await spineOf();
@@ -382,9 +396,9 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('the sheet over the endpoint, liv
         await terminals.say(pane, ASK_ONE);
         const call = await until('the one more question', TURN_MS, () => sheetCalls(rows()).slice(calls).find((c) => c.result !== null && (c.input.ask?.length ?? 0) === 1), () => terminals.pane(pane));
         const told = await until('the feed telling the open count moved', 60_000, () => d.changes('sheet').slice(changesBefore).find((c) => c.session === sid && c.summary !== null && c.summary.open === 3));
-        expect(sends.slice(sentBefore), 'no request sent by the device meanwhile').toEqual([]);
+        expect(requests().slice(sentBefore), 'no request sent by the device meanwhile').toEqual([]);
         await idle(scratch, sid);
-        return { before, after, result: call.result, told: { open: told.summary!.open, queued: told.summary!.queued }, sentMeanwhile: sends.length - sentBefore };
+        return { before, after, result: call.result, told: { open: told.summary!.open, queued: told.summary!.queued }, sentMeanwhile: requests().length - sentBefore, pongsMeanwhile: sends.length - requests().length - pongsBefore };
       }, { model: true });
 
       // ---- 7. the same lines under the same keys, a new operation id: done with the standing verdict, no second delivery
