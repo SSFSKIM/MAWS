@@ -1,0 +1,247 @@
+// The sheet's one resolver and its standing check (the question sheet's C6.1, docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md
+// §P4), on fakes: `sheetPlacement` row by row of §P4's table, who holds each placement through the real authorizer's ranks
+// (the spawner's bridge, the hand-off, a record's own owners), the `sheet` rule's refusals at a decision, and the
+// standing step's verdicts in the order it reads them (the ranks, the bindings' readiness, then the session), with §P4's
+// rule 2 (`moved` prepared again once). The channel's half is test/endpoint/sheet-rows.test.ts.
+import { generateSigningKey, NO_CERTIFICATES, type OrgState } from 'org-protocol';
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { HostResponse } from '@shared/ipc/host-protocol';
+import { Authorizer, type AuthorizeContext, type SessionRanks } from '../../src/endpoint/authorize';
+import { judgedOnce, NO_SESSION, prepareSheetStanding, type SheetStanding } from '../../src/endpoint/sheet-standing';
+import type { SessionRecord, SessionTarget } from '../../src/endpoint/sources';
+import { askSheetSession, resolveTarget, sheetPlacement, SheetUnavailable, type SheetIndexed } from '../../src/endpoint/targets';
+import { genesis, memberId, newDevice, successor, type TestDevice } from './org-fixtures';
+
+const ORG = 'org-sheet-target';
+const session = (n: number) => `5eed0000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
+const A = memberId(); // owns the machine
+const B = memberId();
+const C = memberId();
+let a1: TestDevice;
+beforeAll(async () => {
+  a1 = await newDevice('a1');
+});
+
+/** sminos's records, and the app sessions handed off, as the suite sets them. */
+function recordsOf(list: SessionRecord[], handed: string[] = []) {
+  const held = new Map(list.map((r) => [`${r.lane}:${r.session}`, r]));
+  return {
+    held,
+    record: (t: SessionTarget) => held.get(`${t.lane}:${t.session}`) ?? null,
+    onChange: () => () => {},
+    handedOff: (t: SessionTarget) => t.lane === 'B' && handed.includes(t.appSessionId),
+  };
+}
+
+/** The index's `sheet.session` over a table, as the spine answers it; `ready` false fails it; each ask is logged. */
+function spineOf(table: Map<string, SheetIndexed>, state: { ready: boolean; asked: string[] }): AuthorizeContext['dispatch'] {
+  return async (owner, name, input): Promise<HostResponse> => {
+    state.asked.push(`${owner} ${name}`);
+    if (owner !== 'machine' || name !== 'sheet.session') return { t: 'res', id: '0', ok: false, error: { code: 'unknown_command', message: name } };
+    if (!state.ready) return { t: 'res', id: '0', ok: false, error: { code: 'internal', message: 'The index is unavailable: no session is placed.' } };
+    const named = (input as { session?: string }).session;
+    const bound = named === undefined ? null : (table.get(named) ?? null);
+    return { t: 'res', id: '0', ok: true, value: { placement: bound } };
+  };
+}
+
+/** A real authorizer over a head in which A owns the machine and B and C are members. */
+async function authorizer(records: ReturnType<typeof recordsOf>, dispatch: AuthorizeContext['dispatch']): Promise<{ authorizer: Authorizer; setHead(head: OrgState): void; next(): Promise<OrgState> }> {
+  const ref = 'R'.repeat(22);
+  const key = await generateSigningKey();
+  const s1 = await genesis(ORG, A, a1, await generateSigningKey());
+  const s2 = await successor(s1, [a1], (s) => {
+    s.members.push({ id: B, email: 'b@example.com', role: 'member', devices: [] });
+    s.members.push({ id: C, email: 'c@example.com', role: 'member', devices: [] });
+    s.machines.push({ name: 'mini', ref, pub: key.pub, owners: [A] });
+    s.machineNames.push({ name: 'mini', ref });
+  });
+  let head = s2.state;
+  const ctx: AuthorizeContext = {
+    ref: () => ref,
+    org: () => ({ head, certificates: NO_CERTIFICATES, tooOld: false }),
+    rights: async (member) => (member === A ? ['spawn', 'shell', 'machine-admin'] : []),
+    policy: () => ({ read_only: false, ceiling: 'settings' }),
+    settingsMode: () => 'default',
+    records,
+    checkouts: { known: () => false },
+    dispatch,
+    log: () => {},
+    webauthn: { origin: () => null, counter: () => 0, setCounter: () => {} },
+  };
+  return { authorizer: new Authorizer(ctx), setHead: (next) => void (head = next), next: async () => (await successor(s2, [a1], () => {})).state };
+}
+
+describe('sheetPlacement, §P4’s table row by row', () => {
+  const [TERMINAL, UNRELAYED, RUN, SPAWNED, OLD, NOW, UNKNOWN] = [1, 2, 3, 4, 5, 6, 7].map((n) => session(0x100 + n));
+  const records = recordsOf(
+    [
+      { lane: 'A', session: TERMINAL, owners: [A], shares: [{ member: B, grade: 'view' }] },
+      { lane: 'B', session: RUN, owners: [B] },
+      { lane: 'B', session: OLD, owners: [C], access: 'private' },
+      { lane: 'B', session: NOW, owners: [B], access: 'private' },
+    ],
+    [],
+  );
+
+  it('places each id where the rule says, and nowhere for none', () => {
+    // a terminal session's, whatever the index says of it
+    expect(sheetPlacement(TERMINAL, null, records)).toEqual({ target: { lane: 'A', session: TERMINAL } });
+    expect(sheetPlacement(TERMINAL, { appSessionId: 'app-x' }, records)).toEqual({ target: { lane: 'A', session: TERMINAL } });
+    // a terminal session in a project the endpoint does not relay: its discovered record, no spawner, no record of sminos's
+    expect(sheetPlacement(UNRELAYED, { appSessionId: 'app-unrelayed' }, records)).toEqual({ target: { lane: 'B', session: UNRELAYED, appSessionId: 'app-unrelayed' } });
+    // a MAWS-run session's: the app session that runs it
+    expect(sheetPlacement(RUN, { appSessionId: 'app-run' }, records)).toEqual({ target: { lane: 'B', session: RUN, appSessionId: 'app-run' } });
+    // spawned from another machine, before sminos's record: with its spawner
+    expect(sheetPlacement(SPAWNED, { appSessionId: 'app-spawned', launchedBy: { member: C } }, records)).toEqual({ target: { lane: 'B', session: SPAWNED, appSessionId: 'app-spawned' }, launchedBy: { member: C } });
+    // the id an app session named before a /clear: nowhere while no record names it; on itself once the index holds it
+    expect(sheetPlacement(OLD, null, records)).toBeNull();
+    expect(sheetPlacement(OLD, { appSessionId: 'app-fresh' }, records)).toEqual({ target: { lane: 'B', session: OLD, appSessionId: 'app-fresh' } });
+    // not an engine session id, or one nothing knows
+    for (const id of ['', 'app-run', 'not-a-session', TERMINAL.toUpperCase()]) expect(sheetPlacement(id, { appSessionId: 'app-run' }, records), id).toBeNull();
+    expect(sheetPlacement(UNKNOWN, null, records)).toBeNull();
+  });
+
+  it('is held by whom each placement’s record says, never by another engine session’s', async () => {
+    const { authorizer: auth } = await authorizer(recordsOf([...records.held.values()]), spineOf(new Map(), { ready: true, asked: [] }));
+    const ranks = async (member: string) => auth.ranks(member, Date.now());
+    const [a, b, c] = [await ranks(A), await ranks(B), await ranks(C)];
+    expect([a, b, c].map((r) => r.holds(sheetPlacement(TERMINAL, null, records), 'view'))).toEqual([true, true, false]);
+    expect([a, b, c].map((r) => r.holds(sheetPlacement(UNRELAYED, { appSessionId: 'app-unrelayed' }, records), 'list'))).toEqual([false, false, false]);
+    expect([a, b, c].map((r) => r.holds(sheetPlacement(RUN, { appSessionId: 'app-run' }, records), 'converse'))).toEqual([false, true, false]);
+    // the old engine session, discovered as a record of its own: whoever sminos's record of it names (C), never NOW's (B)
+    expect([a, b, c].map((r) => r.holds(sheetPlacement(OLD, { appSessionId: 'app-fresh' }, records), 'view'))).toEqual([false, false, true]);
+    expect([a, b, c].map((r) => r.holds(sheetPlacement(OLD, null, records), 'list'))).toEqual([false, false, false]);
+    expect([a, b, c].map((r) => r.holds(null, 'list'))).toEqual([false, false, false]);
+  });
+
+  it('admits the spawner alone before hand-off; nobody after, until a record names its owners', async () => {
+    const placed = { appSessionId: 'app-spawned', launchedBy: { member: C } };
+    const cases: Array<[string, ReturnType<typeof recordsOf>, boolean[]]> = [
+      ['before hand-off', recordsOf([]), [false, false, true]],
+      ['handed off, no record', recordsOf([], ['app-spawned']), [false, false, false]],
+      ['by its record', recordsOf([{ lane: 'B', session: SPAWNED, owners: [B] }], ['app-spawned']), [false, true, false]],
+    ];
+    for (const [what, held, holders] of cases) {
+      const { authorizer: auth } = await authorizer(held, spineOf(new Map(), { ready: true, asked: [] }));
+      const step = sheetPlacement(SPAWNED, placed, held);
+      expect(await Promise.all([A, B, C].map(async (m) => (await auth.ranks(m, Date.now())).holds(step, 'converse'))), what).toEqual(holders);
+    }
+  });
+});
+
+describe('the `sheet` rule at a decision', () => {
+  const S = session(0x201);
+  const table = new Map<string, SheetIndexed>([[S, { appSessionId: 'app-s' }]]);
+  const placing = (state: { ready: boolean; asked: string[] }, records = recordsOf([])) => ({ dispatch: spineOf(table, state), log: () => {}, records });
+
+  it('reads the input’s session, refuses one that names none or another, and an act sealed with a context', async () => {
+    const state = { ready: true, asked: [] as string[] };
+    expect(await resolveTarget('sheet', {}, undefined, placing(state))).toEqual({ kind: 'refused', reason: 'no-target' });
+    expect(await resolveTarget('sheet', { session: 'app-s' }, undefined, placing(state))).toEqual({ kind: 'refused', reason: 'no-target' });
+    expect(await resolveTarget('sheet', { session: S }, { session: session(0x202) } as never, placing(state))).toEqual({ kind: 'refused', reason: 'malformed' });
+    expect(await resolveTarget('sheet', { session: S }, { context: { lane: 'A', session: S, launch: 'L1' } } as never, placing(state))).toEqual({ kind: 'refused', reason: 'malformed' });
+    expect(await resolveTarget('sheet', { session: S }, { requestDigest: 'x' } as never, placing(state))).toEqual({ kind: 'refused', reason: 'malformed' });
+    expect(state.asked).toEqual([]); // nothing asked of a request refused by its own shape
+    expect(await resolveTarget('sheet', { session: S }, { session: S } as never, placing(state))).toEqual({ kind: 'session', target: { lane: 'B', session: S, appSessionId: 'app-s' } });
+  });
+
+  it('asks the index for every id it places, and answers `unknown` for one no record names and `unavailable` while it cannot answer', async () => {
+    const state = { ready: true, asked: [] as string[] };
+    expect(await resolveTarget('sheet', { session: session(0x2ff) }, undefined, placing(state))).toEqual({ kind: 'unknown' });
+    const terminal = recordsOf([{ lane: 'A', session: session(0x203), owners: [A] }]);
+    expect(await resolveTarget('sheet', { session: session(0x203) }, undefined, placing(state, terminal))).toEqual({ kind: 'session', target: { lane: 'A', session: session(0x203) } });
+    expect(state.asked).toEqual(['machine sheet.session', 'machine sheet.session']);
+    state.ready = false;
+    expect(await resolveTarget('sheet', { session: session(0x203) }, undefined, placing(state, terminal))).toEqual({ kind: 'refused', reason: 'unavailable' });
+    expect(await resolveTarget('sheet', { session: S }, undefined, placing(state))).toEqual({ kind: 'refused', reason: 'unavailable' });
+  });
+
+  it('decides a call through the eight steps over its answer: `view` read, `grade` below it, the spawner by the bridge', async () => {
+    const records = recordsOf([{ lane: 'A', session: session(0x204), owners: [A], shares: [{ member: B, grade: 'view' }] }]);
+    const bound = new Map<string, SheetIndexed>([[session(0x205), { appSessionId: 'app-spawned', launchedBy: { member: C } }]]);
+    const { authorizer: auth } = await authorizer(records, spineOf(bound, { ready: true, asked: [] }));
+    const who = (member: string) => ({ member, device: 'd1', clientClass: 'native-mac' as const });
+    const decide = (member: string, name: string, s: string) => auth.authorize({ kind: 'call', name, input: { session: s } }, who(member), Date.now());
+    expect(await decide(B, 'sheet.view', session(0x204))).toMatchObject({ ok: true, target: { lane: 'A', session: session(0x204) } });
+    expect(await decide(C, 'sheet.view', session(0x204))).toEqual({ ok: false, reason: 'grade' });
+    expect(await decide(C, 'sheet.view', session(0x205))).toMatchObject({ ok: true, target: { lane: 'B', session: session(0x205), appSessionId: 'app-spawned' } });
+    expect(await decide(A, 'sheet.view', session(0x205))).toEqual({ ok: false, reason: 'grade' });
+    expect(await decide(A, 'sheet.view', session(0x2fe))).toEqual({ ok: false, reason: 'grade' });
+  });
+});
+
+describe('the standing check', () => {
+  const S = session(0x301);
+  const fixed = (current: () => boolean, holds: (member: string) => boolean): SessionRanks => ({ current, holds: (p) => p !== null && holds(p.target.session), ownsMachine: () => false, holdsRight: () => false });
+
+  it('reads the ranks, then asks `sheet.session` with no session; an index that cannot answer throws SheetUnavailable', async () => {
+    const order: string[] = [];
+    const state = { ready: true, asked: order };
+    const ctx = { ranks: async () => (order.push('ranks'), fixed(() => true, () => true)), dispatch: spineOf(new Map(), state), bindings: { ready: () => true, of: () => null }, records: recordsOf([]) };
+    await prepareSheetStanding(B, ctx);
+    expect(order).toEqual(['ranks', 'machine sheet.session']);
+    state.ready = false;
+    await expect(prepareSheetStanding(B, ctx)).rejects.toBeInstanceOf(SheetUnavailable);
+    await expect(askSheetSession(undefined, spineOf(new Map(), state))).rejects.toBeInstanceOf(SheetUnavailable);
+  });
+
+  it('answers moved for stale ranks, unavailable for unready bindings before any session is read, then holds with the lane or lost', async () => {
+    let current = true;
+    let ready = true;
+    let reads = 0;
+    const rows = new Map<string, SheetIndexed>([[S, { appSessionId: 'app-s' }]]);
+    const records = recordsOf([{ lane: 'A', session: session(0x302), owners: [B] }]);
+    const step = await prepareSheetStanding(B, {
+      ranks: async () => fixed(() => current, (s) => s === S || s === session(0x302)),
+      dispatch: spineOf(new Map(), { ready: true, asked: [] }),
+      bindings: { ready: () => ready, of: (s) => (reads++, rows.get(s) ?? null) },
+      records,
+    });
+    expect(step(S, 'view')).toEqual({ is: 'holds', lane: 'B' });
+    expect(step(session(0x302), 'view')).toEqual({ is: 'holds', lane: 'A' });
+    expect(step(session(0x3ff), 'view')).toEqual({ is: 'lost' });
+    rows.delete(S); // read afresh at each call: nothing captured from before
+    expect(step(S, 'view')).toEqual({ is: 'lost' });
+    expect(step(NO_SESSION, 'view')).toEqual({ is: 'lost' });
+    const before = reads;
+    ready = false;
+    expect([step(S, 'view'), step(NO_SESSION, 'view')]).toEqual([{ is: 'unavailable' }, { is: 'unavailable' }]);
+    current = false;
+    expect([step(S, 'view'), step(NO_SESSION, 'view')]).toEqual([{ is: 'moved' }, { is: 'moved' }]);
+    expect(reads).toBe(before); // no binding read while it could not stand
+  });
+
+  it('prepares again once for a hand-over judged `moved`, and answers unavailable for a second', async () => {
+    const verdicts: Array<'moved' | 'holds'> = [];
+    const stepOf = (): SheetStanding => () => (verdicts.shift() === 'moved' ? { is: 'moved' } : { is: 'holds', lane: 'A' });
+    const judge = (step: SheetStanding): string | null => (step(S, 'view').is === 'moved' ? null : 'sent');
+    let prepared = 0;
+    const prepare = async () => (prepared++, stepOf());
+    const settle = async (made: string | Promise<() => string>) => (typeof made === 'string' ? made : (await made)());
+
+    verdicts.push('holds');
+    expect(await settle(judgedOnce(stepOf(), prepare, judge, () => 'unavailable')())).toBe('sent');
+    expect(prepared).toBe(0);
+    verdicts.push('moved', 'holds');
+    expect(await settle(judgedOnce(stepOf(), prepare, judge, () => 'unavailable')())).toBe('sent');
+    expect(prepared).toBe(1);
+    verdicts.push('moved', 'moved');
+    expect(await settle(judgedOnce(stepOf(), prepare, judge, () => 'unavailable')())).toBe('unavailable');
+    expect(prepared).toBe(2);
+    const failing = async (): Promise<SheetStanding> => {
+      throw new SheetUnavailable('gone');
+    };
+    verdicts.push('moved');
+    expect(await settle(judgedOnce(stepOf(), failing, judge, () => 'unavailable')())).toBe('unavailable');
+  });
+
+  it('is moved by a new head over the real ranks', async () => {
+    const records = recordsOf([{ lane: 'A', session: S, owners: [B] }]);
+    const unit = await authorizer(records, spineOf(new Map(), { ready: true, asked: [] }));
+    const step = await prepareSheetStanding(B, { ranks: (m) => unit.authorizer.ranks(m, Date.now()), dispatch: spineOf(new Map(), { ready: true, asked: [] }), bindings: { ready: () => true, of: () => null }, records });
+    expect(step(S, 'converse')).toEqual({ is: 'holds', lane: 'A' });
+    unit.setHead(await unit.next());
+    expect(step(S, 'converse')).toEqual({ is: 'moved' });
+  });
+});

@@ -65,6 +65,16 @@
 // `no-target`. A cancel goes to the machine only for a run its channel holds reserved. Every refusal of a received act
 // (the gate's, through `refused`, and this module's own) settles its pending send.
 //
+// The question sheet's C6.1 (docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md §P5; N8, N9, N22): every
+// `machine.op` claims the asking channel's device class (`clientClass`, which the handler reads and the ledger does not
+// keep; no `pty.op` does: its claim is a closed shape). A sheet act (a `machine` row on the `sheet` rule) claims its
+// session as `sheet`, the engine session the decision placed, which the ledger keeps as the target `sheet:<id>`. It is
+// admitted only while the sender holds `converse` on the session in the step it is accepted and sent (the standing check,
+// sheet-standing.ts: the binding, the kind and the rank read then; `moved` decides the act again, once). Its `done` is a
+// publication of its own: the outcome goes to a sender who views the session as it is sent; one below `view` is told
+// `{state: 'unknown', reason: 'grade'}`, which says nothing of the sheet, and nothing is sent to the machine again (the
+// door ran once).
+//
 // Each action in flight holds `mawsd` (`hold('op')`) until its result is recorded: lane B's and the endpoint's until
 // their answer, lane A's until sminos's result or its channel's close (sminos keeps its result, and a reconnecting device
 // asks). `stop()` takes no action more (`restart`) and waits up to STOP_WAIT_MS for those in flight.
@@ -83,6 +93,8 @@ import type { Rl10, RpcResult } from './rl10/link';
 import { readSendUploads } from './send-uploads';
 import { dispatchAs, type EndpointServices } from './services';
 import type { SessionSafe } from './session-safe';
+import { prepareSheetStanding, type SheetStanding, type SheetStandingContext } from './sheet-standing';
+import { SheetUnavailable } from './targets';
 
 export const STOP_WAIT_MS = 2000;
 
@@ -116,7 +128,14 @@ export type ActionsContext = {
   sessionSafe?: SessionSafe;
   /** P5 O7 M5c: the runs each channel sent, for their cancel (leases.ts); review 1: the sends still being decided. */
   leases?: Pick<Leases, 'reserveRun' | 'sendEnded' | 'pendRun' | 'holdCancel' | 'sendRefused' | 'reserved'>;
+  /** The question sheet's C6.1: what a sheet act's standing check reads (sheet-standing.ts), beside the act's dispatch. */
+  ranks: SheetStandingContext['ranks'];
+  bindings: SheetStandingContext['bindings'];
+  records: SheetStandingContext['records'];
 };
+
+/** The question sheet's C6.1 (N8): the prefix of the target the services' ledger stores for a sheet act, which a query reads back. */
+export const SHEET_TARGET = 'sheet:';
 
 /** A ledger's kept result (`{ok: true, value}` or `{ok: false, error}`) as a device reads an outcome. */
 export function outcomeOf(result: unknown): unknown {
@@ -299,6 +318,21 @@ export class Actions {
       // P5 O7 M5c: an artifact act's claim names the artifact authorization placed.
       const onArtifact = row.executor === 'machine' && row.target === 'artifact';
       if (onArtifact && decision.artifact === undefined) return refuse('malformed');
+      // The question sheet's C6.1: a sheet act's claim names the session authorization placed, and its standing check is
+      // prepared before anything is handed on
+      const sheet = row.executor === 'machine' && row.target === 'sheet' ? (decision.target?.session ?? null) : undefined;
+      if (sheet === null) return refuse('malformed');
+      let standing: SheetStanding | undefined;
+      if (sheet !== undefined) {
+        try {
+          standing = await this.#sheetStanding(channel.member, dispatch);
+        } catch (error) {
+          if (!(error instanceof SheetUnavailable)) throw error;
+          this.ctx.log(`endpoint: a sheet act on channel ${channel.key} not admitted: ${error.message}`);
+          return refuse('unavailable');
+        }
+        if (channel.closed) return;
+      }
       // P5 O7 M5c review 1: a cancel goes to the machine only for a run its channel holds reserved; one of a send still
       // being decided waits on it (handed on in the step the send is admitted, refused `no-target` with the send)
       if (action.action === 'delivery.cancel') {
@@ -314,6 +348,14 @@ export class Actions {
       // waiting, if any, is handed on in that step, before the send.
       const runId = action.action === 'delivery.send' ? runIdOf(action.args) : null;
       if (runId !== null && (decision.artifact?.artifactId == null || this.ctx.leases?.reserveRun(channel, runId, decision.artifact.artifactId) !== true)) return refuse('busy');
+      // The sheet's admission, in the step the act is accepted and sent: a decision that moved, or ranks that did, decide
+      // the act again (once); the binding, the kind and the rank as they are now hold `converse`, or the act is `grade`
+      if (sheet !== undefined && standing !== undefined) {
+        const verdict = standing(sheet, 'converse');
+        if (decision.stands?.() === false || verdict.is === 'moved') return this.#again(m, refuse);
+        if (verdict.is === 'lost') return refuse('grade');
+        if (verdict.is === 'unavailable') return refuse('unavailable');
+      }
       this.#pending.delete(m);
       accept();
       const release = this.#hold();
@@ -326,14 +368,19 @@ export class Actions {
         // `own`, `relocate`'s row), and the acts that read in the directory take the opens (M9's review 1, F1).
         const setupInput = decision.setup === undefined ? action.args : { ...action.args, directory: decision.setup.directory, ...(OPENED_ACTS.has(action.action) ? { opened: decision.setup.opened } : {}) };
         const input = decision.opened === undefined ? setupInput : { ...setupInput, opened: decision.opened }; // a link's (Fix 1c)
-        const op = { opId: action.opId, opCreated: action.opCreated, claim: { ...who, fingerprint, ...target }, name: action.action, input, ...kept };
+        // the question sheet's C6.1 (N9): every machine act's claim says the asking device's class; `pty.op`'s takes none
+        const claimed = row.executor === 'machine' ? { clientClass: channel.clientClass, ...(sheet === undefined ? {} : { sheet }) } : {};
+        const op = { opId: action.opId, opCreated: action.opCreated, claim: { ...who, fingerprint, ...target, ...claimed }, name: action.action, input, ...kept };
         const answer = row.executor === 'machine' ? await dispatch('machine', 'machine.op', op) : await dispatch('pty-host', 'pty.op', op);
         // A pty host older than `pty.op` (adopted by a newer mawsd) knows no ledger: nothing ran, ask again later.
         const outcome = answer.ok ? answered(answer.value) : row.executor === 'pty-host' && answer.error.code === 'unknown_command' ? { state: 'refused', reason: 'unavailable' } : { state: 'unknown', reason: answer.error.code };
         // the run ended when its op did (its send answered) or never ran; anything else may still be running
         ended = answer.ok && isObject(answer.value) && (answer.value.state === 'done' || answer.value.state === 'refused');
-        const told = onArtifact ? (await this.#sessionSafe(who.member, action.action, outcome, dispatch))() : outcome;
-        if (!channel.closed) channel.send(doneMessage(channel, action.opId, told));
+        if (sheet !== undefined) await this.#sheetDone(channel, action.opId, sheet, outcome, dispatch);
+        else {
+          const told = onArtifact ? (await this.#sessionSafe(who.member, action.action, outcome, dispatch))() : outcome;
+          if (!channel.closed) channel.send(doneMessage(channel, action.opId, told));
+        }
       } finally {
         if (runId !== null) this.ctx.leases?.sendEnded(channel, runId, ended);
         release();
@@ -421,6 +468,36 @@ export class Actions {
     } finally {
       release();
     }
+  }
+
+  /** The question sheet's C6.1: a sheet act's standing check for `member`, over the act's own dispatch. */
+  #sheetStanding(member: string, dispatch: EndpointServices['dispatch']): Promise<SheetStanding> {
+    return prepareSheetStanding(member, { ranks: (who) => this.ctx.ranks(who), dispatch, bindings: this.ctx.bindings, records: this.ctx.records });
+  }
+
+  /**
+   * The question sheet's C6.1 (N22): a sheet act's `done`, a publication of its own. The check is prepared once the
+   * machine answered, and judged in the step `done` is sent: the outcome as the ledger said it to a sender who views the
+   * session; `{state: 'unknown', reason: 'grade'}` to one below `view`; `unavailable` while the bindings cannot be read,
+   * or when the ranks moved twice. Nothing goes to the machine again whichever: the door ran once.
+   */
+  async #sheetDone(channel: RemoteChannel, opId: string, session: string, outcome: unknown, dispatch: EndpointServices['dispatch']): Promise<void> {
+    const unknown = (reason: string) => ({ state: 'unknown', reason });
+    const send = (told: unknown) => void (channel.closed || channel.send(doneMessage(channel, opId, told)));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let standing: SheetStanding;
+      try {
+        standing = await this.#sheetStanding(channel.member, dispatch);
+      } catch (error) {
+        if (!(error instanceof SheetUnavailable)) throw error;
+        this.ctx.log(`endpoint: a sheet act's outcome on channel ${channel.key} not told: ${error.message}`);
+        return send(unknown('unavailable'));
+      }
+      const verdict = standing(session, 'view');
+      if (verdict.is === 'moved') continue;
+      return send(verdict.is === 'holds' ? outcome : unknown(verdict.is === 'lost' ? 'grade' : 'unavailable'));
+    }
+    send(unknown('unavailable'));
   }
 
   /** An act whose decision moved before it was handed on: decided again, once, through the gate; then `unavailable`. */

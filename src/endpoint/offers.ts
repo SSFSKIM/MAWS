@@ -24,9 +24,11 @@ import type { GradeSpec } from '@shared/ipc/grades';
  * holding `manage` on every one: targets.ts, artifacts.ts), or `task-list` (P5 O7 M8: a task list's read, `fs.tasks`: the
  * input's `appSessionId` names the session, placed as an `appSessionId`, and its `listId` must be that session's own
  * list: targets.ts), or `record` (P5 O8 M6b: a session's record act, `record.*`, naming exactly one of `session`, a lane A
- * engine session id, or `appSessionId`, a lane B app session id, placed through RL10's members join: targets.ts).
+ * engine session id, or `appSessionId`, a lane B app session id, placed through RL10's members join: targets.ts), or
+ * `sheet` (the question sheet's C6.1: a session's sheet by its engine session id, `session`, placed by the one resolver:
+ * a terminal session's by sminos's lane A record of it, else the app session whose index record names it now: targets.ts).
  */
-export type TargetRule = 'appSessionId' | 'session' | 'machine' | 'checkout' | 'each-session' | 'artifact' | 'task-list' | 'record';
+export type TargetRule = 'appSessionId' | 'session' | 'machine' | 'checkout' | 'each-session' | 'artifact' | 'task-list' | 'record' | 'sheet';
 
 /** Who runs an authorized request (M7 routes acts by it, M8 calls): a lane, the endpoint itself, or one of mawsd's hosts. */
 export type OfferExecutor = 'engine-host' | 'sminos' | 'endpoint' | 'machine' | 'pty-host' | 'main';
@@ -78,6 +80,14 @@ const checkout: OfferRow = { kind: 'call', executor: 'machine', target: 'checkou
 const laneA = (kind: 'call' | 'act', grade: GradeSpec): OfferRow => ({ kind, executor: 'sminos', target: 'session', grade });
 /** A machine-wide read answered per session (P5 O7 M6): admitted at `list`, its answer cut per session (calls.ts). */
 const eachSession: OfferRow = { kind: 'call', executor: 'machine', target: 'each-session', grade: 'list' };
+/**
+ * The question sheet's C6.1 (§P5): a session's sheet, read and answered through the machine's services (the spine's sheet
+ * service), placed by the `sheet` rule; each result is published only while the caller's standing still holds as it is
+ * handed to the channel (sheet-standing.ts).
+ */
+const sheet = (kind: 'call' | 'act'): OfferRow => ({ kind, executor: 'machine', target: 'sheet' });
+/** N21: the sheet's names this build offers and its own app does not send yet. C6.2 removes each as its adapter takes it. */
+export const SHEET_ENDPOINT_ONLY: readonly string[] = ['sheet.view', 'sheet.lookup', 'sheet.body', 'sheet.put', 'sheet.list'];
 /**
  * P5 O7 M5a: an artifact's read or write, by the `artifact` rule (targets.ts): the engine host's store, or the machine's
  * services (`artifacts.export`, the connectors' grants, the library's reads of a stored file).
@@ -530,6 +540,15 @@ export const OFFERS: Offers = {
     // source (authorize.ts): a fork names no starter, so it is the owners'. Composed by the services under the operation,
     // answered at its setup's `launching` and held there to the machine's ceiling on the record it copies its mode from.
     'session.fork': { kind: 'act', executor: 'machine', target: 'appSessionId', owners: true, accepts: isInPlaceFork },
+    // The question sheet's C6.1 (§P5): a session's sheet for a native device, by the one resolver. The view and its
+    // lookups and a body at `view`, a put at `converse` whatever its lines say, under the services' ledger with the
+    // session as its target; the list admitted at `list` and cut per session (calls.ts). `sheet.read` (the whole model)
+    // and `sheet.upload` are offered to nobody (N11, N13).
+    'sheet.view': sheet('call'),
+    'sheet.lookup': sheet('call'),
+    'sheet.body': sheet('call'),
+    'sheet.put': sheet('act'),
+    'sheet.list': eachSession,
   },
   subscriptions: ['A', 'B'],
   // P5 O7 M5a: the machine's `artifacts` feed (artifacts-feed.ts). P5 O17 M9a: a session's `browser.inventory`. P5 O8 M7b:

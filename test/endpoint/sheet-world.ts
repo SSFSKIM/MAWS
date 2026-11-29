@@ -1,0 +1,279 @@
+// A machine whose question sheets a remote device reads and answers (the question sheet's C6.1,
+// docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md, M2's Decisions): a started, enrolled endpoint dialled
+// by test devices over the sealed channel, with the real executors, over fake services whose `machine` dispatch is the
+// spine's own handlers on a bus: the real sheet service over a scratch sminos home with the stand-in door, its remote side,
+// and `machine.op` over a real ledger, so a put crosses every layer the child writes. sminos's record of each session is a
+// fake the suite edits (`records`); the index is one table the suite owns (`index`), which answers `sheet.session` and is
+// the bindings the endpoint is made with, so the two never differ. A request to the machine can be held (`hold`), the
+// stand-in door can be held at its barrier (`door`), and every request is logged (`asked`).
+//
+// The org: A, an admin who owns the machine (a1); B, a member (b1, a Mac; bw, the phone's web-cards device); C, a member
+// (c1). Every session, record and text is invented.
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { base64urlEncode, generateSigningKey, keyId, memoryOrgView, NO_CERTIFICATES, type SignedOrgState, type SigningKey } from 'org-protocol';
+import { SoftwareAuthenticator } from '../../apps/org-protocol/test-support/authenticator.ts';
+import { TestDevice as Device } from '../../apps/org-protocol/test-support/test-device.ts';
+import { OpLedger } from '@shared/host/op-ledger';
+import { endableClientRef } from '@shared/ipc/client';
+import type { HostResponse } from '@shared/ipc/host-protocol';
+import type { CommandName } from '@shared/ipc/schema';
+import { createEndpoint, type Endpoint } from '../../src/endpoint';
+import { EndpointOrg } from '../../src/endpoint/org-sync';
+import type { SessionRecord, SessionTarget } from '../../src/endpoint/sources';
+import { EndpointState } from '../../src/endpoint/state/store';
+import type { SheetBindingSource, SheetIndexed } from '../../src/endpoint/targets';
+import { registerMachineOps } from '../../src/services/machine-ops';
+import { registerSheetRemote, type SheetBindings } from '../../src/services/sheet/remote';
+import { createSheetService, registerSheet, type SheetService } from '../../src/services/sheet/service';
+import { fakeBus } from '../support/fake-bus';
+import { FAKE_SMINOS } from '../support/sheet-records';
+import { SheetDevice } from '../support/sheet-device';
+import { dialDirect } from './carriers';
+import { fakeServices, type FakeServices } from './fake-services';
+import { endorsed, genesis, iso, memberId, newDevice, successor, type TestDevice } from './org-fixtures';
+
+const ORG = 'org-sheet';
+const TAILNET = '100.101.102.105';
+const HUB = 'http://127.0.0.1:9';
+const RP_ID = 'hub.example';
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+export type Org = { A: string; B: string; C: string; a1: TestDevice; b1: TestDevice; bw: TestDevice; c1: TestDevice; passkey: SoftwareAuthenticator; recovery: SigningKey };
+let members: Promise<Org> | null = null;
+export function sheetOrg(): Promise<Org> {
+  members ??= (async () => {
+    const [A, B, C] = [memberId(), memberId(), memberId()];
+    const [a1, b1, c1] = await Promise.all([newDevice('a1'), newDevice('b1'), newDevice('c1')]);
+    const phone = await newDevice('bw', 'web-cards');
+    const passkey = new SoftwareAuthenticator(await generateSigningKey(), base64urlEncode(crypto.getRandomValues(new Uint8Array(16))), RP_ID);
+    const card = { ...phone.device, passkey: passkey.passkey };
+    delete card.stepUpPub;
+    const bw = await endorsed(ORG, B, { ...phone, device: card }, b1);
+    return { A, B, C, a1, b1, bw, c1, passkey, recovery: await generateSigningKey() };
+  })();
+  return members;
+}
+
+/** The index's bindings, one table: engine session id → the app session whose record names it now, and its spawner. */
+export class IndexTable {
+  readonly rows = new Map<string, { appSessionId: string; launchedBy?: string }>();
+  ready = true;
+  /** How many times the endpoint's own synchronous read (`of`) was made: the standing check's reads. */
+  endpointReads = 0;
+  bind(session: string, appSessionId: string, launchedBy?: string): void {
+    this.rows.set(session, { appSessionId, ...(launchedBy === undefined ? {} : { launchedBy }) });
+  }
+  /** What the spine's `sheet.session` answers from (spine-root.ts' shape). */
+  readonly spine: SheetBindings = {
+    ready: () => this.ready,
+    of: (session) => {
+      const row = this.rows.get(session);
+      return row === undefined ? null : { appSessionId: row.appSessionId, launchedBy: row.launchedBy ?? null };
+    },
+  };
+  /** What the endpoint reads in a hand-over's step (sheet-seam.ts' shape). */
+  readonly endpoint: SheetBindingSource = {
+    ready: () => this.ready,
+    of: (session): SheetIndexed => {
+      this.endpointReads += 1;
+      const row = this.rows.get(session);
+      return row === undefined ? null : { appSessionId: row.appSessionId, ...(row.launchedBy === undefined ? {} : { launchedBy: { member: row.launchedBy } }) };
+    },
+  };
+}
+
+/** sminos's records as the endpoint reads them, and which app sessions were handed off (a record seen for them). */
+export class Records {
+  readonly held = new Map<string, SessionRecord>();
+  readonly handed = new Set<string>();
+  readonly #listeners = new Set<(target: SessionTarget) => void>();
+  set(record: SessionRecord, target: SessionTarget = record.lane === 'A' ? { lane: 'A', session: record.session } : { lane: 'B', session: record.session, appSessionId: '' }): void {
+    this.held.set(`${record.lane}:${record.session}`, record);
+    this.#tell(target);
+  }
+  drop(lane: 'A' | 'B', session: string): void {
+    this.held.delete(`${lane}:${session}`);
+    this.#tell(lane === 'A' ? { lane, session } : { lane, session, appSessionId: '' });
+  }
+  #tell(target: SessionTarget): void {
+    for (const listener of [...this.#listeners]) listener(target);
+  }
+  readonly source = {
+    record: (target: SessionTarget) => this.held.get(`${target.lane}:${target.session}`) ?? null,
+    onChange: (listener: (target: SessionTarget) => void) => (this.#listeners.add(listener), () => void this.#listeners.delete(listener)),
+    handedOff: (target: SessionTarget) => target.lane === 'B' && this.handed.has(target.appSessionId),
+  };
+}
+
+/** A request to the machine held after its answer was made, until let go. */
+export type Held = { reached: Promise<void>; release(): void };
+
+export type SheetWorld = {
+  endpoint: Endpoint;
+  services: FakeServices;
+  ref: string;
+  org: Org;
+  home: string;
+  service: SheetService;
+  index: IndexTable;
+  records: Records;
+  /** Every request the endpoint made of the machine's services and hosts, `<owner> <name>`, in order. */
+  asked: string[];
+  /** The `nth` request of `name` from now on is held once its answer is made (1: the next). */
+  hold(name: string, nth?: number): Held;
+  /** The stand-in door, held at its barrier until let go. */
+  door: { hold(): void; release(): void };
+  /** The inbox of a session's record, as the stand-in door appended it. */
+  inbox(session: string): { key: string; by: string; kind: string; batch?: string }[];
+  /** A device of the org on a sealed channel. */
+  open(who: TestDevice, member: string): Promise<SheetDevice>;
+  /** A new head, so every member's ranks read before it are no longer current. */
+  newHead(): Promise<void>;
+  /** The services' ledger's answer for an operation, as `machine.opQuery` gives it. */
+  ledger(opId: string, opCreated: string): Promise<unknown>;
+};
+
+const worlds: Array<{ endpoint: Endpoint; services: FakeServices; service: SheetService; dirs: string[] }> = [];
+
+/** Stops every world started since the last call (a suite's afterEach). */
+export async function stopSheetWorlds(): Promise<void> {
+  for (const w of worlds.splice(0)) {
+    await w.endpoint.stop();
+    w.service.stop();
+    w.services.cleanup();
+    for (const dir of w.dirs) rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+export async function sheetWorld(options: { putMs?: number } = {}): Promise<SheetWorld> {
+  const org = await sheetOrg();
+  const { A, B, C, a1, b1, bw, c1, recovery } = org;
+  const services = fakeServices();
+  const ref = services.machine.ref;
+  const dirs = [mkdtempSync(join(tmpdir(), 'sheet-world-home-')), mkdtempSync(join(tmpdir(), 'sheet-world-ops-'))];
+  const [home, opsDir] = dirs as [string, string];
+  const barrier = join(opsDir, 'door-open');
+  writeFileSync(barrier, '');
+
+  // The spine's handlers: the sheet service, its remote side over the index table, and machine.op over a real ledger
+  const index = new IndexTable();
+  const records = new Records();
+  const bus = fakeBus();
+  const service = createSheetService({
+    home: Promise.resolve(home),
+    shell: Promise.resolve({ PATH: process.env.PATH ?? '', FAKE_SMINOS_BARRIER: barrier }),
+    env: { MAWS_SMINOS_CLI: FAKE_SMINOS },
+    configHome: Promise.resolve(join(home, 'no-config')),
+    sessionOf: () => null,
+    onSessionsChanged: () => () => {},
+    emit: (name, payload) => void bus.emit(name, payload),
+    timing: { pollMs: 40, debounceMs: 10, ...(options.putMs === undefined ? {} : { putMs: options.putMs }) },
+  });
+  registerSheet(service, bus.register);
+  registerSheetRemote(service, bus.register, { bindings: index.spine });
+  registerMachineOps(bus, OpLedger.open(opsDir, 'spine-ops.jsonl'));
+
+  const asked: string[] = [];
+  const holds: Array<{ name: string; left: number; reached: () => void; gate: Promise<void> }> = [];
+  const endpointRef = endableClientRef('endpoint');
+  services.dispatch = async (owner, name, input, client): Promise<HostResponse> => {
+    asked.push(`${owner} ${name}`);
+    let answer: HostResponse;
+    if (owner !== 'machine') answer = { t: 'res', id: '0', ok: false, error: { code: 'unknown_command', message: `no ${owner} here (${name})` } };
+    else answer = { t: 'res', id: '0', ...(await bus.main(name as CommandName, input, { client: client ?? endpointRef, remote: true })) } as HostResponse;
+    for (const h of holds) if (h.name === name) h.left -= 1;
+    const held = holds.find((h) => h.name === name && h.left === 0);
+    if (held !== undefined) {
+      holds.splice(holds.indexOf(held), 1);
+      held.reached();
+      await held.gate;
+    }
+    return answer;
+  };
+
+  // The org and an enrolled endpoint (as test/endpoint/grades.test.ts starts one)
+  const key = await generateSigningKey(true);
+  const kid = await keyId(key.pub);
+  const s1 = await genesis(ORG, A, a1, recovery);
+  const s2 = await successor(s1, [a1], (s) => {
+    s.members.push({ id: B, email: 'b@example.com', role: 'member', devices: [b1.device, bw.device] });
+    s.members.push({ id: C, email: 'c@example.com', role: 'member', devices: [c1.device] });
+    s.machines.push({ name: 'mini', ref, pub: key.pub, owners: [A] });
+    s.machineNames.push({ name: 'mini', ref });
+  });
+  const chain: SignedOrgState[] = [s1, s2];
+  const state = EndpointState.open(services.machine.stateDir);
+  state.setMachineKey({ version: 1, keyId: kid, jwk: (await crypto.subtle.exportKey('jwk', key.privateKey)) as JsonWebKey, created: iso(Date.now()) });
+  state.setLedger({ version: 1, heldKeys: [kid], grants: {}, highWater: {} });
+  state.setEnrollment({ version: 1, state: 'org-listed', name: 'mini', ref, org: ORG, hub: HUB, enrollment: 'e'.repeat(32), credentials: { clientId: 'id', clientSecret: 'secret' }, at: iso(Date.now()) });
+  state.setOrg({ version: 1, org: ORG, pinned: { roots: s1.state.root.keys, recoveryPub: recovery.pub }, head: null, chain: [], hashes: [], certificates: NO_CERTIFICATES, acceptedTransitions: [], highWater: 0 });
+  await new EndpointOrg(state, { log: () => {} }).adopt(chain, []);
+  let port = 0;
+  const listen = (server: Server) =>
+    new Promise<number>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', () => resolve((port = (server.address() as AddressInfo).port)));
+    });
+  const endpoint = createEndpoint({
+    sleep: (ms) => sleep(Math.min(ms, 50)),
+    env: { MAWS_ENDPOINT_DIRECT: '1' },
+    direct: { interfaces: () => ({ utun4: [{ address: TAILNET, family: 'IPv4', internal: false, netmask: '255.255.255.255', mac: '00:00:00:00:00:00', cidr: null }] }), listen },
+    authorization: { records: records.source, checkouts: { known: () => false }, settingsMode: () => 'default' },
+    sheetBindings: index.endpoint,
+  });
+  await endpoint.start(services);
+  worlds.push({ endpoint, services, service, dirs });
+  for (let i = 0; port === 0; i++) {
+    if (i > 200) throw new Error('the direct listener never bound');
+    await sleep(10);
+  }
+
+  return {
+    endpoint,
+    services,
+    ref,
+    org,
+    home,
+    service,
+    index,
+    records,
+    asked,
+    hold(name, nth = 1) {
+      let reached!: () => void;
+      let release!: () => void;
+      const at = new Promise<void>((resolve) => (reached = resolve));
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      holds.push({ name, left: nth, reached, gate });
+      return { reached: at, release };
+    },
+    door: { hold: () => rmSync(barrier, { force: true }), release: () => writeFileSync(barrier, '') },
+    inbox(session) {
+      const file = join(home, 'sheet', session, 'inbox.jsonl');
+      return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { key: string; by: string; kind: string; batch?: string }) : [];
+    },
+    async open(who, member) {
+      const clientClass = who.device.class;
+      const device = new Device({
+        identity: { org: ORG, member, device: who.device.id, clientClass, channelKey: who.channel, build: 'sheet-world', capabilities: [] },
+        org: memoryOrgView({ chain: [...chain] }),
+        ...(clientClass === 'web-cards' ? { authenticator: org.passkey } : { stepUpKey: who.stepUp }),
+      });
+      const channel = await device.open(() => dialDirect(`ws://127.0.0.1:${port}`), ref);
+      return new SheetDevice(device, channel, ref);
+    },
+    async newHead() {
+      const next = await successor(chain[chain.length - 1]!, [a1], () => {});
+      const out = await endpoint.cli('revoke', ['-'], JSON.stringify(next));
+      if (out.code !== 0) throw new Error(out.out);
+      chain.push(next);
+    },
+    async ledger(opId, opCreated) {
+      const answer = await bus.main('machine.opQuery', { opId, opCreated, tombstoneIfAbsent: false });
+      return answer.ok ? answer.value : answer;
+    },
+  };
+}

@@ -105,7 +105,7 @@ import { readerOf } from './readers';
 import { dispatchAs, type EndpointServices } from './services';
 import type { CheckoutSource, RecordSource, SessionRecord, SessionTarget } from './sources';
 import { Assertions, deviceOf, stepUpRequired, verifyDeviceStepUp } from './step-up';
-import { artifactShortCut, CheckoutBounds, ownTaskList, placeArtifact, resolveSubscription, resolveTarget, withinCheckout, type HeldNames, type Placement, type Placing, type RecordMembers, type Resolved, type Spawner } from './targets';
+import { artifactShortCut, CheckoutBounds, ownTaskList, placeArtifact, resolveSubscription, resolveTarget, withinCheckout, type HeldNames, type Placement, type Placing, type RecordMembers, type Resolved, type SheetPlacement, type Spawner } from './targets';
 
 /**
  * `session`: a call's own (P5 O7 M4, RL2's `call.session`), which the `checkout` target rule reads. A `stream` (P5 O7 M3)
@@ -145,8 +145,11 @@ export type LaneASession = { target: Extract<SessionTarget, { lane: 'A' }> };
  * it doesn't holds nothing, and its holder reads the ranks again.
  */
 export type SessionRanks = {
-  /** P5 O8 M7b: or a lane A session by its engine session id, as the `session` rule places one (sminos's record). */
-  holds(placement: Placement | LaneASession, grade: SessionRank): boolean;
+  /**
+   * P5 O8 M7b: or a lane A session by its engine session id, as the `session` rule places one (sminos's record). The
+   * question sheet's C6.1: or the sheet resolver's placement (targets.ts' `sheetPlacement`), a null one holding nothing.
+   */
+  holds(placement: Placement | LaneASession | SheetPlacement, grade: SessionRank): boolean;
   /** P5 O7 M5a: whether the member is one of the machine's owners (the `artifact` rule's short cut), while `current`. */
   ownsMachine(): boolean;
   /** P5 O7 M5c: whether the member holds the machine grade (a right: an owner's, or a grant's), while `current`. */
@@ -248,7 +251,8 @@ class Reads implements EffectReads {
   placing(live: boolean, byRecord = false): Placing {
     const held = this.held();
     const { members } = this.ctx;
-    return { dispatch: this.dispatch, log: (line) => this.ctx.log(line), live, ...(byRecord && { byRecord }), artifact: (artifactId) => this.artifact(artifactId), ...(held === undefined ? {} : { held }), ...(members === undefined ? {} : { members }) };
+    // the question sheet's C6.1: the `sheet` rule reads a session's kind from the same record source as every rank
+    return { dispatch: this.dispatch, log: (line) => this.ctx.log(line), live, ...(byRecord && { byRecord }), artifact: (artifactId) => this.artifact(artifactId), ...(held === undefined ? {} : { held }), ...(members === undefined ? {} : { members }), records: this.ctx.records };
   }
 
   /** P5 O7 M5c: the leases and runs the asking channel holds (none for the endpoint's own re-checks, which name the artifact). */

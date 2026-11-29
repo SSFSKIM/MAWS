@@ -109,7 +109,7 @@ import { anyCheckout, type CheckoutSource, type RecordSource, type SessionTarget
 import { EndpointState } from './state/store';
 import { Streams } from './streams';
 import { Subscriptions } from './subscriptions';
-import { CheckoutBounds, placeRecord, type RecordPlacement } from './targets';
+import { CheckoutBounds, NO_SHEET_BINDINGS, placeRecord, type RecordPlacement, type SheetBindingSource } from './targets';
 import { endpointStatus, NO_LINKS, type EndpointLinks, type EndpointStatus } from './status';
 import { directPort, type InterfaceTable } from './tailnet';
 
@@ -142,6 +142,11 @@ export type EndpointOptions = {
   uplink?: RelayContext['uplink'];
   /** The project registry: what the endpoint reads of the index (`mawsd` injects it); none, no record is signed. */
   projectsSource?: ProjectsSource;
+  /**
+   * The question sheet's C6.1 (§P4): the index's bindings of engine sessions, read synchronously in a hand-over's step
+   * (`mawsd` injects them: sheet-seam.ts). None, every sheet request is `unavailable`.
+   */
+  sheetBindings?: SheetBindingSource;
 };
 
 /** The whole handshake of a direct connection is this long at most (M4). */
@@ -415,6 +420,11 @@ export class Endpoint implements EndpointModule {
     const setupHome = authorization.setup;
     const setup = new MachineSetup(setupHome === undefined ? undefined : () => setupHome); // P5 O7 M9: the authorizer's and the folder list's
     this.#settingsMode = authorization.settingsMode ?? (() => settingsDefaultMode(homedir()));
+    // The record source every decision, cut and standing check reads, and (the question sheet's C6.1) the index's bindings:
+    // one each, so a suite's fakes govern every path
+    const recordSource = authorization.records ?? this.rl10.members;
+    const sheetBindings = options.sheetBindings ?? NO_SHEET_BINDINGS;
+    const ranks = (member: string) => this.authorizer.ranks(member, this.deps.now());
     this.authorizer = new Authorizer({
       ref: () => this.#services?.machine.ref ?? null,
       org: () => {
@@ -424,7 +434,7 @@ export class Endpoint implements EndpointModule {
       rights: (member) => this.#rights(member),
       policy: () => this.policy.current(),
       settingsMode: this.#settingsMode,
-      records: authorization.records ?? this.rl10.members,
+      records: recordSource,
       checkouts: this.checkouts,
       checkoutBounds: this.checkoutBounds,
       artifacts: this.artifactRanks,
@@ -505,6 +515,9 @@ export class Endpoint implements EndpointModule {
       engineHostLedger: (closed) => (this.#engineHostLedger = closed),
       offers: authorization.offers,
       leases: this.leases, // P5 O7 M5c
+      ranks, // the question sheet's C6.1: a sheet act's standing check
+      bindings: sheetBindings,
+      records: recordSource,
       now: this.deps.now,
       log,
     });
@@ -520,6 +533,9 @@ export class Endpoint implements EndpointModule {
         const app = this.rl10.members.get(session)?.lane === 'B' ? this.rl10.members.appSessionId(session) : null;
         return app === null ? { lane: 'A', session } : { lane: 'B', session, appSessionId: app };
       },
+      ranks, // the question sheet's C6.1: a sheet act's placement and its reply's standing check
+      bindings: sheetBindings,
+      records: recordSource,
       now: this.deps.now,
       log,
     });
@@ -552,7 +568,6 @@ export class Endpoint implements EndpointModule {
       recheckRetryMs: seams.recheckRetryMs,
       transmitDeadlineMs: seams.transmitDeadlineMs,
     });
-    const recordSource = authorization.records ?? this.rl10.members;
     // P5 O7 M5a: before the subscriptions' re-check (registered below), so a feed re-checked on the change reads afresh.
     // P5 O7 M5b: then every read stream whose decision the change moved is authorized again.
     this.#unseam.push(
@@ -630,6 +645,7 @@ export class Endpoint implements EndpointModule {
       sminos: () => this.rl10.sminosCapabilities(), // P5 O8 M6b: `record.policy`
       placeRecord: placeListingRecord, // the record acts' placement (desk 632 P2)
       grants: (member) => this.#grants({ member }), // P5 O8 M4b
+      sheetBindings, // the question sheet's C6.1
       log,
     });
     this.gate.setExecutors({

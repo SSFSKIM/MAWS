@@ -32,7 +32,9 @@ export function fakeServices(options: { ref?: MachineRef; kind?: 'unit' | 'priva
   const none = () => () => {};
   return {
     machine: { ref: options.ref ?? mintRef(), profileDir, stateDir, kind: options.kind ?? 'private' },
-    dispatch: async (_owner, name) => ({ t: 'res', id: '0', ok: false, error: { code: 'unknown_command', message: `the fake services dispatch nothing (${name})` } }),
+    // the question sheet's C6.1: the machine's index holds none of the sessions a sheet's resolver asks it of (`sheet.session`)
+    dispatch: async (owner, name) =>
+      owner === 'machine' && name === 'sheet.session' ? { t: 'res', id: '0', ok: true, value: { placement: null } } : { t: 'res', id: '0', ok: false, error: { code: 'unknown_command', message: `the fake services dispatch nothing (${name})` } },
     onEvent: none,
     onAttachment: none,
     onFrame: none,

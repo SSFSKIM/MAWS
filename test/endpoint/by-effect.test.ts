@@ -39,9 +39,15 @@ describe('the table', () => {
 
   it('says `no-rule` for the commands whose effect nobody has read for remote use yet', () => {
     for (const name of ['session.ui.press', 'session.ui.input', 'session.ui.select', 'session.applyFlagSettings']) expect(BY_EFFECT[name], name).toBe(NO_RULE);
-    // the question sheet's C3 M2: a window on the machine alone, until C6
-    for (const name of ['sheet.list', 'sheet.read', 'sheet.body', 'sheet.put', 'sheet.upload']) expect(BY_EFFECT[name], name).toBe(NO_RULE);
-    for (const name of ['sheet.view', 'sheet.lookup']) expect(BY_EFFECT[name], name).toBe(NO_RULE); // the question sheet's C6.1, until its M2
+    // the question sheet's C6.1 (N11, N13): the whole model and an upload are offered to nobody; the list's row carries its grade
+    for (const name of ['sheet.list', 'sheet.read', 'sheet.upload']) expect(BY_EFFECT[name], name).toBe(NO_RULE);
+  });
+
+  // The question sheet's C6.1 (N6): the view, its lookups and a body read at `view`; a put is `converse` whatever its lines say.
+  it('grades the sheet’s reads `view` and a put `converse`, whatever its lines', async () => {
+    const session = '5eed0000-0000-4000-8000-000000000004';
+    for (const [name, input] of [['sheet.view', { session }], ['sheet.lookup', { session, keys: ['page-00000001'] }], ['sheet.body', { session, of: { ref: 'a'.repeat(64) } }]] as const) expect(await grade(name, input), name).toBe('view');
+    for (const kind of ['answer', 'dismiss', 'retract']) expect(await grade('sheet.put', { session, lines: [{ v: 1, key: 'page-00000001', kind, id: 'q1', by: 'page' }] }), kind).toBe('converse');
   });
 
   // The UX wave (U9, M1): `session.update` is offered as an unarchive alone (its row's `accepts`); its rule never grades a
