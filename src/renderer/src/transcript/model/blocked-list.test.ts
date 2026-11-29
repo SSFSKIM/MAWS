@@ -72,6 +72,19 @@ describe('the blocked calls of a transcript, folded turns included (board ticket
     expect(listed(entryOf(b.events))).toEqual([]);
   });
 
+  it('a grant whose own turn is blocked again and folded: the grant, that turn’s prompt, still approves the first block', () => {
+    const b = builder();
+    blockedTurn(b, 'u1', [{ id: 't1', command: 'make deploy' }]);
+    grant(b, 'u2', 'make deploy', false);
+    b.toolUse('t2', 'Bash', { command: 'make deploy' });
+    b.result('t2', engineText(STAND_IN), { isError: true, denial: 'automode-blocked' });
+    b.end(['u2']);
+    const entry = entryOf(b.events);
+    expect(cellsIn(entry.rows), 'both turns folded').toEqual([]);
+    expect(listed(entry)).toEqual(['cell:t2 make deploy none again']);
+    expect(new Map(blockedCallsOf(entry).states)).toEqual(new Map(blockedStates(rowsOf(withAllExpanded(entry.state)), hiddenTurnsOf(entry.state))));
+  });
+
   it('a block with no name (an execution flag set) is in neither answer: there is no grant to send for it', () => {
     const b = builder();
     blockedTurn(b, 'u1', [{ id: 't1', command: 'make watch', input: { run_in_background: true } }, { id: 't2', command: 'make once' }]);

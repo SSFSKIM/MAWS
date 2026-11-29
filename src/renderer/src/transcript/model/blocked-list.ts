@@ -48,28 +48,36 @@ export function blockedCallsOf(entry: { state: TranscriptState; rows: readonly R
 }
 
 // The store's rows with every folded turn whose line counts a classifier block drawn expanded in its place; the rows
-// themselves where there is none. A row already drawn earlier is not drawn twice (the flat list's rule: the first wins).
+// themselves where there is none. A turn of a hidden branch is left as it is (the rule reads none of its rows). A row the
+// store's rows draw outside a folded turn stands where they draw it, and a folded turn's copy of it is left out, so the rule reads
+// every drawn row where the transcript draws it (one history can reach the model in two event forms, and the flat
+// list's first drawn copy wins: `flatten`).
 function withBlockedTurnsOpen(state: TranscriptState, rows: readonly Row[]): readonly Row[] {
+  const hidden = new Set(hiddenTurnsOf(state));
   const folded = new Set<TurnId>();
   for (const row of rows) {
-    if (row.kind === 'divider' && !row.expanded && row.turnId !== null && row.summary.denials.some((denial) => denial.kind === 'automode-blocked')) folded.add(row.turnId);
+    if (row.kind === 'divider' && !row.expanded && row.turnId !== null && !hidden.has(row.turnId) && row.summary.denials.some((denial) => denial.kind === 'automode-blocked')) folded.add(row.turnId);
   }
   if (folded.size === 0) return rows;
-  const seen = new Set<string>();
+  const drawn = new Set<string>(); // what the store's rows draw outside the folded turns, which are drawn anew below
+  for (const row of rows) {
+    if (row.turnId !== null && folded.has(row.turnId)) continue;
+    drawn.add(row.id);
+    if (row.kind === 'group') for (const cell of row.cells) drawn.add(cell.id);
+  }
   const out: Row[] = [];
   const done = new Set<TurnId>();
   for (const row of rows) {
     const turn = row.turnId;
     if (turn === null || !folded.has(turn)) {
-      if (!seen.has(row.id)) out.push(row);
-      seen.add(row.id);
+      out.push(row);
       continue;
     }
     if (done.has(turn)) continue;
     done.add(turn);
     for (const expanded of expandedOf(state, turn)) {
-      if (seen.has(expanded.id)) continue;
-      seen.add(expanded.id);
+      if (drawn.has(expanded.id)) continue;
+      drawn.add(expanded.id);
       out.push(expanded);
     }
   }

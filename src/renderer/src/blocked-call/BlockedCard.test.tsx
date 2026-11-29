@@ -196,6 +196,18 @@ describe('the card column’s blocked calls (board ticket 703)', () => {
     expect(entry.rows.some((row) => row.id === 'cell:t2'), 'the other turn stays folded').toBe(false);
   });
 
+  it('while it has rows the card holds the session’s transcript, so it follows the record with the session’s transcript closed', async () => {
+    const store = await storeAt(at('held-open'), twoTurns().events);
+    ready(store.key);
+    const view = card(store.key);
+    act(() => useTranscriptStore.getState().detach(store.key)); // the transcript's own view goes
+    expect(useTranscriptStore.getState().attached(store.key), 'still attached: the card holds it').toBe(true);
+    await store.push(grantOf('curl -s https://example.com -o page.html'));
+    expect(view.order(), 'the record still reaches the card').toEqual(['cell:t2']);
+    view.unmount();
+    expect(useTranscriptStore.getState().attached(store.key), 'let go with the card').toBe(false);
+  });
+
   it('no card with nothing to approve: a transcript with no block, one whose only block has no name, and one whose blocks are approved', async () => {
     const none = await storeAt(at('none'), (() => {
       const b = builder();
