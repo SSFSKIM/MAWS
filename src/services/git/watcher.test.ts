@@ -8,7 +8,7 @@ import { GitChangedSchema, type GitChanged, type GitStatus } from '@shared/ipc/s
 import { RECONCILE_MS, watchTree } from '@shared/fs/watch-tree';
 import { drain, errno, FakeWatchFs } from '../../../test/support/fake-watch-fs';
 import { GitFixture } from '../../../test/support/git-fixture';
-import { GitTimeoutError, type ExecFileFn } from './runner';
+import { GIT_TIMEOUT_MS, GitTimeoutError, type ExecFileFn } from './runner';
 import { GitService } from './service';
 import { classifyCommonPath, classifyGitPath, classifyRootPath, GitWatcher, INNER_CAP, isNestedRepository, POLL_MS, RECHECK_MS, RECHECK_TICK_MS, refMatters, type WatchFn } from './watcher';
 
@@ -372,6 +372,38 @@ describe('the repository watcher debounces, coalesces and backs off', () => {
     await vi.advanceTimersByTimeAsync(bound);
     expect(read.mock.calls.length).toBeGreaterThan(reads); // still re-read, and silent: nothing moved
     expect(emitted).toHaveLength(2);
+    watcher.dispose();
+  });
+
+  it("says refs when a re-read finds the upstream's counts moved, which the ref event's own pass will then find unchanged", async () => {
+    const fake = fakeWatch();
+    let current = status({ upstream: 'origin/main' });
+    const emitted: GitChanged[] = [];
+    const watcher = new GitWatcher({ status: async () => current, emit: (e) => emitted.push(e), watch: fake.watch, statFile: async () => null });
+    await watcher.watch(ROOT);
+    await vi.advanceTimersByTimeAsync(300);
+    current = status({ upstream: 'origin/main', behind: 2 }); // a fetch, its event not yet delivered
+    await vi.advanceTimersByTimeAsync(RECHECK_MS + RECHECK_TICK_MS);
+    expect(emitted.at(-1)).toEqual({ repoRoot: ROOT, status: current, reason: 'refs' });
+    watcher.dispose();
+  });
+
+  it('waits at most GIT_TIMEOUT_MS on a stalled root before re-reading the next', async () => {
+    const fake = fakeWatch();
+    let stalled = false;
+    const reads: string[] = [];
+    const read = async (directory: string) => (reads.push(directory), status({ repoRoot: directory, gitDir: `${directory}/.git`, commonDir: `${directory}/.git`, dirty: true, files: [{ path: 'a.ts', oldPath: null, index: '.', worktree: 'M', untracked: false }] }));
+    const statFile = (path: string) => (stalled && path.startsWith('/one/') ? new Promise<null>(() => {}) : Promise.resolve(null)); // a mount that stopped answering
+    const watcher = new GitWatcher({ status: read, emit: () => {}, watch: fake.watch, statFile });
+    await watcher.watch('/one');
+    await watcher.watch('/two');
+    await vi.advanceTimersByTimeAsync(300);
+    stalled = true;
+    reads.length = 0;
+    await vi.advanceTimersByTimeAsync(RECHECK_MS + RECHECK_TICK_MS);
+    expect(reads).toEqual(['/one']);
+    await vi.advanceTimersByTimeAsync(GIT_TIMEOUT_MS);
+    expect(reads).toEqual(['/one', '/two']);
     watcher.dispose();
   });
 

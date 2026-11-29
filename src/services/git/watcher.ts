@@ -40,7 +40,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isExhaustion, recursiveWatch } from '@shared/fs/watch-tree';
 import type { GitChangeReason, GitChanged, GitStatus } from '@shared/ipc/schema/git';
 import { ReleaseFences } from '../release-fences';
-import { GitTimeoutError } from './runner';
+import { GIT_TIMEOUT_MS, GitTimeoutError } from './runner';
 
 export type WatchFn = (
   path: string,
@@ -620,7 +620,8 @@ export class GitWatcher {
     this.recheck.unref?.();
   }
 
-  // One tick: each root due read in turn, as a rescan; the next tick timed from the sweep's end.
+  // One tick: each root due read in turn, as a rescan; the next tick timed from the sweep's end. A pass is waited for at
+  // most GIT_TIMEOUT_MS (its file stats have no timeout of their own), so one stalled root holds up none of the others.
   private async sweep(): Promise<void> {
     this.recheck = null;
     this.sweeping = true;
@@ -630,7 +631,9 @@ export class GitWatcher {
         const due = !root.closed && root.state === 'events' && !root.inFlight && root.timer === null && !root.backoff && Date.now() - root.readAt >= RECHECK_MS;
         if (!due) continue;
         root.rescan = true;
-        await this.refresh(root);
+        let bound: NodeJS.Timeout | undefined;
+        await Promise.race([this.refresh(root), new Promise<void>((resolve) => (bound = setTimeout(resolve, GIT_TIMEOUT_MS)))]);
+        clearTimeout(bound);
       }
     } finally {
       this.sweeping = false;
@@ -668,6 +671,10 @@ export class GitWatcher {
       if (root.closed || (projection === root.last.projection && !overflow)) return;
       const previous = root.last.status;
       const headMoved = status.head !== previous.head || status.branch !== previous.branch;
+      // A pass no ref event started (a re-check) that finds the refs' facts moved says so, since the ref event's own pass
+      // will then find nothing new and the branch reads listen for `refs`.
+      const refsMoved = status.upstream !== previous.upstream || status.remoteUrl !== previous.remoteUrl || status.ahead !== previous.ahead || status.behind !== previous.behind;
+      if (refsMoved) reasons.add('refs');
       root.last = { status, projection };
       this.deps.emit({ repoRoot: root.root, status, reason: headMoved ? 'head' : weightiest(reasons) });
     } catch (error) {
