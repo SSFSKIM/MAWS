@@ -638,6 +638,22 @@ A ring dropped inside a running turn (W5) is drawn by the same rules: its warnin
 
 Tests: one sheet question and its outcome, lane B first and lane A first, and with the session's holder changed between the two arrivals: two entries in the journal each time. Today's `ask` beside it as the control, unchanged: whatever count it shows in each order is reported in this document's Progress and, if it is two, logged in `docs/tech-debt-tracker.md` and listed for the composite's writer; it is not this child's to change.
 
+**As built (M5).**
+- `sheetSrc` lives in `src/shared/ipc/schema/channel.ts`, beside the src contract, and `lane-b.ts` re-exports it. The endpoint's `link.ts` needs it and does not import services.
+- Lane B reads a call by `isSheetCall(input)` and the strict result grammar alone, with no tool-name test. A subagent's call counts.
+- An answer's text is the picks joined by ", ", then the person's text after "; ", with no "Other:" prefix.
+- Of several pending outcomes for one id, the first in the record's order is taken; `closed` is read only when none is pending.
+- A record whose summary names no `appSessionId`, or whose project is pending or unjoined, is not read by lane B. Lane A still brings its own outcome.
+- Lane B's own question, kept or refused, triggers its one read. Lane A's question does not, since lane A brings its outcome itself.
+- Lane A's key takes the session from sminos's `src`, split at its last colon. The entry's `engineSessionId` stays the message's session.
+- The project channel now stops before the index closes, since a sheet read can settle after shutdown has begun.
+
+The control: today's `ask` records four entries in each order, each lane's own question and its own answer, under keys that do not meet (lane B's `…/ask/<call>/<id>`, lane A's `<writer>/<seq>`). That is two of each, as at the base. It is logged in `docs/tech-debt-tracker.md` and listed for the composite's writer.
+
+What the journal keeps still differs by lane in two ways:
+- **The outcome's words.** Lane A's are sminos's (`"<question>" → <label>.`, a lower-case "dismissed" or "withdrawn"), lane B's are "<label>", "Dismissed" or "Withdrawn". The entry shown is whichever lane arrived first.
+- **The project.** Each lane keys by its own: lane B by the checkout's, lane A by the project sminos fixed at its first projection. A session whose project changed between the two keys each lane's entries in a different project.
+
 ## The gates, by clause
 
 The composite's Acceptance for this child as it stands at `b4c035d05`, with the two sentences of its Purpose that are not in its Acceptance, Acceptance 18 as it reads for a MAWS-run session, and the killed process the composite's §12 names, cut into the clauses a milestone can prove. "Once" is a count in the model's history, in the conversation that asked.
@@ -912,7 +928,11 @@ Pending — written at finish.
 
 State, like Progress. Three lists: the sentences of the composite, as it stands at the parent pin `b4c035d05`, that this document makes false or incomplete, each with the replacement proposed; what needs the owner; what the `ux-wave` session should be told. An advisory sentence this child overturns is this document's text from now on; a binding one stands until the writer rules.
 
-**Sentences.** None at this pin; the composite holds every earlier entry of this document, the cut of F36, the hold's place on disk, P8's answer and the mark on the ring, what the wire sitting recorded of a dropped ring, and §5.2's two sentences on a stopped turn, which F34's time rule keeps true.
+**Sentences.** Two from M5's §Z (as built), on the composite's channel clause (A.m, "the project's channel shows the question and, once, what became of it, whichever lane told it first"). Neither is false, but each is narrower than it reads:
+- The outcome's words depend on which lane told it first. sminos's are `"<question>" → <label>.` and a lower-case "dismissed" or "withdrawn"; MAWS's lane B's are the label, "Dismissed" or "Withdrawn". The proposal: one wording, sminos's projection and lane B's made the same in one repository or the other.
+- Today's `ask` has the same two-lane duplication the sheet no longer has (two questions and two answers in the channel, lane B's and lane A's), unchanged by this child.
+
+Otherwise none at this pin; the composite holds every earlier entry of this document, the cut of F36, the hold's place on disk, P8's answer and the mark on the ring, what the wire sitting recorded of a dropped ring, and §5.2's two sentences on a stopped turn, which F34's time rule keeps true.
 
 **For the owner, through you.** One line of copy, when convenient: the transcript's line for a delivery on the live route, "Answers from your sheet" (F39). It holds no milestone.
 
