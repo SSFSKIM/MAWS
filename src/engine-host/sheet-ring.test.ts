@@ -650,7 +650,7 @@ describe('SheetRingFold, an adoption’s read of its journal', () => {
       fold.push(row(++seq, 'in', { type: 'command_lifecycle', command_uuid: uuid, state: 'started' }));
     }
     fold.push(row(++seq, 'in', { type: 'command_lifecycle', command_uuid: 'r-completed', state: 'completed' }));
-    fold.push(row(++seq, 'in', { type: 'command_lifecycle', command_uuid: 'r-cancelled', state: 'cancelled' }));
+    fold.push(row(seq + 1, 'in', { type: 'command_lifecycle', command_uuid: 'r-cancelled', state: 'cancelled' }));
     expect(fold.started(new Set(['r-ended']))).toEqual(['r-running']);
     expect(fold.unstarted(new Set(['r-ended']))).toEqual([]);
   });
