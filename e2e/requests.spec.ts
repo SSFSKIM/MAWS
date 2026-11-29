@@ -20,12 +20,12 @@ import type { LaunchSpec } from '@shared/engine/launch-spec';
 import type { SessionEvent } from '@shared/graph/events';
 import type { CardsHarnessApi, HarnessPane } from '../src/renderer/src/harness/composer/api';
 import { addressed } from './support/address';
-import { invoke, launchReady, queueInterruptJournal, SHEET_DROP_SESSION, SHEET_RING_SESSION, sheetDropJournal, sheetRingJournal, value } from './support/c7-replay';
+import { invoke, launchReady, queueInterruptJournal, SHEET_DROP_SESSION, SHEET_RING_SESSION, sheetDropJournal, sheetRingJournal, sheetRingRecorded, value } from './support/c7-replay';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { ALLOW_LASTING_KEY, ALLOW_ONCE_KEY, answerByKey, armEarlyPress, DENY_KEY, earlyPress, END_ROW, pastGrace, rowOf, watchPrompts } from './support/request-keys';
 import { sidebarOf, sidebarRow } from './support/sidebar';
-import { sessionCards } from './support/shell';
-import { delivered, FAKE_SMINOS, rewriteState, seedRecord, stageOutcome } from '../test/support/sheet-records'; // the question sheet's C5, M4
+import { sessionCards, showSessionCards } from './support/shell';
+import { applied, delivered, FAKE_SMINOS, rewriteState, seedRecord, stageOutcome, type StoredState } from '../test/support/sheet-records'; // the question sheet's C5, M4 and M5
 import { SHEET_WORDS } from '../src/renderer/src/sheet/copy'; // the question sheet's C5, M4
 import { SHEET_RING } from '../src/shared/maws/sheet-ring'; // the question sheet's C5, M4
 import { FULL_MAWS_TOOL_SET } from '../src/shared/maws/tool-set'; // the question sheet's C5, M4
@@ -1261,7 +1261,7 @@ const SHEET_FIXTURE = 'two-surfaces';
 const SHEET_KEY = 'page-0401a001'; // the fixture's answer to q1, whose place the person's line takes
 type JournalRowOf = { direction: string; frame: Record<string, unknown> };
 
-async function sheetScene(engineSessionId: string, side: 'before' | 'after') {
+async function sheetScene(engineSessionId: string, side: 'before' | 'after', edit?: (state: StoredState) => StoredState) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-c7-sheet-')));
   const repo = join(root, 'repo');
   const config = join(root, 'claude-config');
@@ -1276,7 +1276,7 @@ async function sheetScene(engineSessionId: string, side: 'before' | 'after') {
   writeFileSync(door, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE_SMINOS)} "$@"\n`, { mode: 0o755 });
   const shell = await launchMaws({ env: { MAWS_HARNESS: '0', MAWS_ENGINE_REPLAY: '1', CLAUDE_CONFIG_DIR: config, MAWS_SMINOS_CLI: door } });
   const home = shell.sminosHome;
-  seedRecord(home, SHEET_FIXTURE, side, engineSessionId);
+  seedRecord(home, SHEET_FIXTURE, side, engineSessionId, edit);
   if (side === 'before') stageOutcome(home, SHEET_FIXTURE, [SHEET_KEY], engineSessionId);
   const { page } = shell;
   let appId = '';
@@ -1442,6 +1442,115 @@ test('the question sheet’s ring: a person’s message sent while a ring is uns
     expect(ringRows(rows), 'no second ring').toHaveLength(1);
     expect(ringOuts(rows).map((r) => (r.frame.message as { content: unknown }).content)).toEqual([SHEET_RING]);
     expect(value(await invoke(page, 'session.queue.list', { appSessionId: appId })).entries, 'nothing waits').toEqual([]);
+    expect(scene.shell.consoleErrors()).toEqual([]);
+  } finally {
+    await scene.dispose();
+  }
+});
+
+// ---- The question sheet's C5, M5: the call's row, the waiting card and the receipt (A.a, A.b's receipt) -------------
+// (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, M5 "Proves"; C3's own cases for a terminal session
+// are e2e/lane-a.spec.ts's "the question sheet: …".) W1 replayed in the shell as M4's scene sets it up, over a record the
+// tool's writes are laid on stage by stage as W1 recorded them (`sheetRingRecorded`): seeded with no question open, then
+// q1 put as W1's call asked it, then its answer applied, then landed. The replay cannot time the tool's write of q1
+// against the call, so it is made once the call's row is drawn. These cases assert the call's row, the side sheet, the
+// waiting card and the record; how the ring itself draws in the transcript is not theirs.
+const W1 = sheetRingRecorded();
+const sheetOf = (page: Page) => page.locator('[data-sheet-tool]');
+const sideTabs = (page: Page) => page.locator('[data-region="panel"] [data-side-strip] [role="tab"]').allTextContents();
+const sheetLines = (row: Locator) => row.locator('[data-sheet-line]').evaluateAll((lines) => lines.map((line) => Array.from(line.children, (cell) => cell.textContent).filter((text) => text !== '').join(' | ')));
+// the seeded record before the call: the fixture's, with no question open and q1 next
+const beforeTheCall = (state: StoredState): StoredState => ({ ...state, questions: [], nextId: 1 });
+// q1 as W1's call put it on the sheet (its entry, its call, its time), the record's next id moved on
+const askedAsW1 = (state: StoredState): StoredState => {
+  const [entry] = W1.ask;
+  const question = { id: 'q1', revision: 1, asker: 'main', question: entry!.question, ...(entry!.header !== undefined && { header: entry!.header }), options: entry!.options, multiSelect: entry!.multiSelect ?? false, askedAt: W1.askedAt, callId: W1.callId, references: [] };
+  return { ...state, nextId: 2, questions: [question] };
+};
+
+// The scene up to the question asked: the session open in the main pane with its Session cards in the side column, the
+// recording's first turn run to its end, and q1 on the record. Each assertion of A.a's "nothing opens" is made here.
+async function askedScene(name: string) {
+  const scene = await sheetScene(SHEET_RING_SESSION, 'before', beforeTheCall);
+  const { page, appId, home, root, launch, status } = scene;
+  const fixture = sheetRingJournal(root, name, { holdTurn: false });
+  await launch(fixture);
+  const pane = page.locator('[data-region="main"]');
+  await (await sidebarRow(page, { appSessionId: appId })).click();
+  await expect(pane.locator(`[data-composer="${await addressed(page, appId)}"]`)).toBeVisible();
+  const cards = await showSessionCards(page);
+  const column = await sideTabs(page);
+  const sentence = W1.ask[0]!.question;
+  const call = pane.locator('[data-sheet-call]');
+  const items = async () => value(await invoke(page, 'attention.list', undefined)).filter((item) => item.id.startsWith(`sheet:${SHEET_RING_SESSION}:`)).map((item) => String(item.request.requestId));
+
+  await sendFirstPrompt(page, appId, fixture);
+  await expect.poll(() => sheetLines(call), { timeout: 15_000, message: 'the call’s row, before the record holds its question: no Open' }).toEqual([`q1 | ${sentence}`]);
+  await expect.poll(async () => (await status()).turn, { timeout: 15_000, message: 'the first turn ended' }).toBeNull();
+  rewriteState(home, SHEET_RING_SESSION, askedAsW1);
+  await expect.poll(items, { timeout: 15_000, message: 'the question waits' }).toEqual(['q1']);
+  await expect(call, 'one call’s row').toHaveCount(1);
+  await expect.poll(() => sheetLines(call), { timeout: 15_000, message: 'one line per question, with Open' }).toEqual([`q1 | ${sentence} | Open`]);
+  const waiting = cards.getByRole('region', { name: 'Waiting for you', exact: true });
+  const line = waiting.locator('[data-waiting-card-line$=":q1"]');
+  await expect(waiting.locator('[data-waiting-card-line]'), 'the waiting card: one line, the question’s').toHaveCount(1);
+  await expect(line).toContainText(sentence);
+  await expect(sheetOf(page), 'nothing opened by itself').toHaveCount(0);
+  expect(await sideTabs(page), 'the side column as it was').toEqual(column);
+  return { ...scene, call, waiting, line, items, sentence };
+}
+
+test('the question sheet in a MAWS-run session: the call asks and nothing opens; its row has a line per question, the waiting card a line for it, and each shows the side sheet at it (W1; A.a)', async () => {
+  test.setTimeout(150_000);
+  const scene = await askedScene('c7-sheet-asks');
+  try {
+    const { page, call, line, sentence } = scene;
+    await call.getByRole('button', { name: 'Open q1', exact: true }).click();
+    const card = sheetOf(page).locator('[data-sheet-question="q1"]');
+    await expect(card, 'Open: the side sheet with the keyboard on q1’s card').toBeFocused({ timeout: 10_000 });
+    await expect(card).toContainText(sentence);
+
+    await showSessionCards(page);
+    await expect.poll(() => page.evaluate(() => document.activeElement?.closest('[data-sheet-tool]') == null), { message: 'the keyboard left the sheet' }).toBe(true);
+    await line.click();
+    await expect(card, 'the waiting card’s line: the side sheet at q1').toBeFocused({ timeout: 10_000 });
+    expect(scene.shell.consoleErrors()).toEqual([]);
+  } finally {
+    await scene.dispose();
+  }
+});
+
+test('the question sheet in a MAWS-run session: the record closes the question and its row’s line becomes the receipt, through the ring that lands it (W1; A.b)', async () => {
+  test.setTimeout(180_000);
+  const scene = await askedScene('c7-sheet-receipt');
+  try {
+    const { page, home, call, waiting, items, sentence, journal, status, pending, release } = scene;
+    const receipt = `q1 | ${sentence} | → ${W1.landed.receipt}`;
+    await call.getByRole('button', { name: 'Open q1', exact: true }).click();
+    const sheet = sheetOf(page);
+    await expect(sheet.locator('[data-sheet-question="q1"]')).toBeFocused({ timeout: 10_000 });
+
+    // the answer applied as W1's tool applied it: q1 closed with its receipt, the outcome pending for the main conversation
+    rewriteState(home, SHEET_RING_SESSION, applied('q1', W1.answer.picks, W1.answer.key, W1.answer.at, 'cli'));
+    await expect.poll(() => sheetLines(call), { timeout: 15_000, message: 'the line is the receipt, with no Open' }).toEqual([receipt]);
+    await expect(call.getByRole('button', { name: 'Open q1', exact: true })).toHaveCount(0);
+    await expect(sheet.locator('[data-sheet-question="q1"]'), 'its card leaves the sheet').toHaveCount(0);
+    await expect(sheet.locator('[data-sheet-outcome="q1"]'), 'the sheet holds it accepted').toContainText(SHEET_WORDS.accepted);
+    await expect.poll(items, { message: 'nothing waits' }).toEqual([]);
+    await showSessionCards(page);
+    await expect(waiting, 'with nothing waiting the waiting card is absent').toHaveCount(0);
+
+    // the ring the owed answer starts, and the tool's landing of it in the ring's turn (M4's chain), then the turn's end
+    await expect.poll(async () => (await journal()).filter((r) => r.direction === 'meta' && r.frame.event === 'sheet_ring').length, { timeout: 15_000, message: 'the ring' }).toBe(1);
+    rewriteState(home, SHEET_RING_SESSION, delivered(W1.answer.key, W1.landed.deliveredAt));
+    await expect.poll(pending, { timeout: 15_000, message: 'the record read: delivered' }).toEqual([]);
+    await release();
+    await expect.poll(async () => (await status()).turn, { timeout: 15_000, message: 'the ring’s turn ended' }).toBeNull();
+
+    const model = value(await invoke(page, 'sheet.read', { session: SHEET_RING_SESSION })).model;
+    expect(model?.open, 'no question open').toEqual([]);
+    expect(model?.closed.q1, 'q1 closed as W1’s record shows it after the ring').toMatchObject(W1.landed);
+    expect(await sheetLines(call), 'the line still the receipt').toEqual([receipt]);
     expect(scene.shell.consoleErrors()).toEqual([]);
   } finally {
     await scene.dispose();

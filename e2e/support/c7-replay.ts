@@ -411,6 +411,27 @@ export function sheetRingJournal(dir: string, name: string, opts: { holdTurn: bo
   return writeJournal(dir, `${name}-sheet-ring`, derived(`${QSHEET}/qsheet-c5-m1-w1.jsonl`, insert));
 }
 
+// What W1 recorded of its question (the question sheet's C5, M5): the call that asked it (seq 22: its id, its `ask`, its
+// time), the answer the probe put through the command (seq 40: its key and pick, applied at the record's `closed.q1.at`)
+// and the record's `closed.q1` after the ring had landed it (seq 67, "after the ring"), for a test to write the record
+// the tool wrote, stage by stage, over the recording's replay.
+export interface SheetRingRecorded {
+  callId: string;
+  askedAt: string;
+  ask: { question: string; header?: string; options: { label: string }[]; multiSelect?: boolean }[];
+  answer: { key: string; picks: string[]; at: string };
+  landed: Record<string, unknown> & { at: string; receipt: string; deliveredAt: string };
+}
+export function sheetRingRecorded(): SheetRingRecorded {
+  const rows = rowsOf(`${QSHEET}/qsheet-c5-m1-w1.jsonl`);
+  const call = rows.find((row) => row.seq === 22)!.frame as { timestamp: string; message: { content: { type: string; id: string; input: { ask: SheetRingRecorded['ask'] } }[] } };
+  const use = call.message.content.find((block) => block.type === 'tool_use')!;
+  const sheetAt = (label: string) => rows.find((row) => row.direction === 'meta' && row.frame.event === 'qc5_sheet' && row.frame.label === label)!.frame as { closed: Record<string, SheetRingRecorded['landed']>; pending: { key: string; picks: string[] }[] };
+  const [pending] = sheetAt('pending').pending;
+  const landed = sheetAt('after the ring').closed.q1!;
+  return { callId: use.id, askedAt: call.timestamp, ask: use.input.ask, answer: { key: pending!.key, picks: pending!.picks, at: landed.at }, landed };
+}
+
 // W12 (`qsheet-c5-m1-w12`): a ring (seq 12) the tool drops with a person's message behind it. The probe wrote the
 // message (14) before the engine started the ring and the engine queued it (18); MAWS holds a message sent while a ring
 // is unstarted in its own queue and writes it once the ring is settled. So the message and the engine's `queued` for it
