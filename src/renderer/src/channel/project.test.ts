@@ -15,6 +15,7 @@ import type { ListedSession } from '../stores/sessions';
 import { TEST_MACHINE, OTHER_MACHINE } from '../../../../test/support/machine';
 import { channelEntries, channelOfRow, channelProjectName, channelProjects, placeByTime, toHumanEntries, waitingFor, type ChannelEntry, type StreamEntry, type ToHumanEntry } from './project';
 import type { ChannelHost, ChannelMachine } from '@shared/ipc/schema/org';
+import { sheetSrc } from '@shared/ipc/schema/channel';
 import { record as recordOf, remoteRow } from '../../../../test/support/builders';
 
 const A = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
@@ -385,6 +386,28 @@ describe('the to-human entries', () => {
     ]);
     const first = entries[0] as Extract<ToHumanEntry, { host: 'question' }>;
     expect(first.questions[0].answer).toEqual({ text: 'main', at: T(3) });
+  });
+
+  // The question sheet's C5 (F25, §Z): a sheet question and its outcome share sminos's identity across the lanes, so an
+  // outcome joins its question whichever lane told each.
+  it('joins a sheet question’s outcome to its question, of either lane, on its machine; an outcome of no question held stands alone', () => {
+    const B = { lane: 'B' as const, session: 'app-1' };
+    const sheet = (id: string, kind: 'question' | 'answered') => sheetSrc(SMNS, A, id, kind);
+    const entries = named([
+      host(TEST_MACHINE, 1, { ...B, kind: 'question', text: 'Which backend?', choices: ['Postgres', 'SQLite'], src: sheet('q1', 'question') }),
+      host(TEST_MACHINE, 2, { kind: 'question', text: 'Ship it?', src: sheet('q2', 'question') }),
+      host(TEST_MACHINE, 3, { kind: 'answered', text: '"Which backend?" → SQLite.', src: sheet('q1', 'answered') }),
+      host(TEST_MACHINE, 4, { ...B, kind: 'answered', text: 'Withdrawn', src: sheet('q2', 'answered') }),
+      host(TEST_MACHINE, 5, { ...B, kind: 'answered', text: 'Dismissed', src: sheet('q3', 'answered') }),
+      host(OTHER_MACHINE, 6, { kind: 'answered', text: 'another machine’s', src: sheet('q1', 'answered') }),
+    ]);
+    const drawn = entries.map((e) => (e.host === 'question' ? ['question', e.questions.map((q) => [q.text, q.choices, q.answer?.text ?? null])] : [e.host, e.text]));
+    expect(drawn).toEqual([
+      ['question', [['Which backend?', ['Postgres', 'SQLite'], '"Which backend?" → SQLite.']]],
+      ['question', [['Ship it?', [], 'Withdrawn']]],
+      ['answered', 'Dismissed'],
+      ['answered', 'another machine’s'],
+    ]);
   });
 
   it('marks an offline or read-once machine’s entries "as of" its time, an unavailable one’s greyed, a live one’s neither', () => {

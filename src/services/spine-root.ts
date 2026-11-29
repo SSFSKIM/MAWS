@@ -453,9 +453,10 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     });
     parts.push(['owner channel', ownerChannel.stop]);
     settling.push(ownerChannel.work);
-    // P5 O8 M7b: the project channel's journal, lane B's entries read from the same batches and the owner channel's states
-    const projectChannel = startChannel({ index, onEvent: (name, listener) => hosts.onEvent(name, listener), onEmitted: bus.onEmitted, register: bus.register, emit: bus.emit });
-    parts.push(['project channel', projectChannel.stop]);
+    // P5 O8 M7b: the project channel's journal, lane B's entries read from the same batches and the owner channel's states;
+    // the question sheet's C5 (§Z): and a sheet question's outcome from the sheet's records, where the service runs
+    const projectChannel = startChannel({ index, onEvent: (name, listener) => hosts.onEvent(name, listener), onEmitted: bus.onEmitted, register: bus.register, emit: bus.emit, ...(sheet === undefined ? {} : { sheet }) });
+    parts.splice(parts.findIndex(([name]) => name === 'index'), 0, ['project channel', projectChannel.stop]); // stopped before the index it records into closes: a sheet's read may settle after
     channel = projectChannel;
     // The session service (M3): intents, start, fork, archive, delete, rename and the trust check, reading the global
     // config and the store with the environment the engine receives. Its start resets every stale `self` holder at once

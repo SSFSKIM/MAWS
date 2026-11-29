@@ -21,6 +21,14 @@
 //   the engine's, is a `question` with its options' labels, and each answer (`question.answered`, keyed by the question's
 //   text, as the engine takes it) an `answered`, keyed by the request and a digest of the question's text (`digestOf`) as
 //   an ask's are by its id.
+// - the question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F25, §Z): each entry a
+//   live call of the sheet's form added (`isSheetCall`, `callEntries`: the result's first line, the grammar's sentences),
+//   a subagent's too, is a `question` with its options' labels; a revise, a refused entry and a call whose first line is
+//   not the sentences are none. Its outcome is the record's (`SheetService`): an `answered`, the answer pending (its picks
+//   and its text), else the closed question's receipt, "Dismissed" or "Withdrawn", once the question's entry is recorded,
+//   by either lane, looked for at each change of the record and by one read right after a question's entry is recorded.
+//   Both are keyed by the sheet's own identity (`sheetSrc`), the one lane A's entry of the same question or outcome takes
+//   from sminos's `sheet:<session>:<id>` (src/endpoint/rl10/link.ts), so the first arrival of each is the one kept.
 // Only what a MAWS process said is read (an event with its journal row, `seq`): history read back from disk is no entry
 // (M7b, "Back-fill": none), and nor is a transcript followed while a terminal or a job holds the session, whose words are
 // lane A's, sminos's to tell.
@@ -33,14 +41,20 @@
 import { createHash } from 'node:crypto';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
-import type { NewHostEntry } from '@shared/ipc/schema/channel';
+import { sheetSrc, type NewHostEntry } from '@shared/ipc/schema/channel';
 import { askQuestionId, type AskAnswer } from '@shared/maws/tools';
 import { answersOf } from '@shared/owner/answer';
 import type { OwnerChannelState } from '@shared/owner/state';
 import { finishedTextOf, messageOfCall, toHumanOfText } from '@shared/owner/to-human-items';
+import { callEntries, isSheetCall } from '@shared/sheet/call';
+import type { SheetModel } from '@shared/sheet/model';
+import type { SheetListener } from '../sheet/service';
 import { CHANNEL_BOUNDS } from './journal';
 
+export { sheetSrc };
+
 type ToolUse = Extract<SessionEvent, { kind: 'tool.use' }>;
+type ToolResult = Extract<SessionEvent, { kind: 'tool.result' }>;
 type AskOpened = Extract<SessionEvent, { kind: 'maws.ask.opened' }>;
 type Said = Pick<NewHostEntry, 'kind' | 'text' | 'at' | 'choices'>;
 
@@ -73,6 +87,8 @@ export interface LaneBDeps {
   record(entry: NewHostEntry): void;
   recorded(src: string): boolean;
   log(line: string): void;
+  // the question sheet's service: a record's model, read on demand, and each change of a record (§Z)
+  sheet?: { read(session: string): Promise<SheetModel | null>; onChange(listener: SheetListener): () => void };
 }
 
 // What a session said, waiting for its place. `requires`: the anchor of the question an answer answers, recorded first.
@@ -82,6 +98,13 @@ interface Held {
   said: Said;
   anchor: string;
   requires: string | undefined;
+  sheet?: SheetQuestion; // a sheet's question: recorded under `sheetSrc`, not under the anchor
+}
+
+// A sheet question's identity: the engine session whose record holds it, and its id there.
+interface SheetQuestion {
+  session: string;
+  id: string;
 }
 
 export class LaneBSource {
@@ -93,8 +116,24 @@ export class LaneBSource {
   private readonly unmatched = new Map<string, Map<string, Held>>(); // by its question's src: the answers waiting for it, by their src
   private readonly unmatchedOrder = new Map<string, string>(); // each waiting answer's src to its question's, oldest first
   private letGo = 0; // held entries let go past the bound since the last flush
+  private readonly sheetCalls = new Map<string, ToolUse>(); // `<appSessionId>/<toolUseId>`: a sheet call waiting for its result
+  private readonly offSheet: (() => void) | undefined;
+  private stopped = false;
 
-  constructor(private readonly deps: LaneBDeps) {}
+  constructor(private readonly deps: LaneBDeps) {
+    // A record changed: the outcomes it shows of the questions recorded, for the session the index joins it to.
+    this.offSheet = deps.sheet?.onChange((summary, session) => {
+      if (summary === null || summary.appSessionId === null) return;
+      const place = deps.place(summary.appSessionId);
+      if (place === null || place === 'pending') return; // a question held for its place looks when it is recorded
+      this.lookForOutcomes(summary.appSessionId, session, place.project);
+    });
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.offSheet?.();
+  }
 
   onEvents(appSessionId: AppSessionId, events: readonly SessionEvent[]): void {
     for (const event of events) {
@@ -131,6 +170,9 @@ export class LaneBSource {
       }
       if (event.kind === 'tool.use' && event.toolName === MAWS_ASK && !hasBlocking(event.input)) this.noteUnstated(appSessionId, event.toolUseId);
       if (event.kind === 'tool.result') this.settleFate(appSessionId, event.toolUseId, !event.isError);
+      // a sheet call, a subagent's too: the person answers its questions on the same sheet
+      if (event.kind === 'tool.use' && isSheetCall(event.input)) this.noteSheetCall(appSessionId, event);
+      if (event.kind === 'tool.result') this.sheetResult(appSessionId, event);
       if (event.parentToolUseId !== null) continue; // a subagent's words: drawn in its own transcript, not its parent's
       if (event.kind === 'tool.use') this.called(appSessionId, event);
       else if (event.kind === 'tool.result') {
@@ -170,7 +212,7 @@ export class LaneBSource {
       const waiting = this.held;
       this.held = [];
       this.heldKeys.clear();
-      for (const item of waiting) this.add(item.appSessionId, item.engineSessionId, item.said, item.anchor, item.requires);
+      for (const item of waiting) this.add(item.appSessionId, item.engineSessionId, item.said, item.anchor, item.requires, item.sheet);
     }
     if (this.letGo > 0) {
       this.deps.log(`${this.letGo} held entries were let go past ${CHANNEL_BOUNDS.held}`);
@@ -213,6 +255,56 @@ export class LaneBSource {
     if (held) this.asked(waiting.appSessionId, waiting.event);
   }
 
+  private noteSheetCall(appSessionId: AppSessionId, use: ToolUse): void {
+    this.sheetCalls.set(pathOf(appSessionId, use.toolUseId), use);
+    if (this.sheetCalls.size > PENDING_MAX) this.sheetCalls.delete(this.sheetCalls.keys().next().value!);
+  }
+
+  // A sheet call's result: each entry its first line says was added is a question, at the result's time.
+  private sheetResult(appSessionId: AppSessionId, result: ToolResult): void {
+    const key = pathOf(appSessionId, result.toolUseId);
+    const use = this.sheetCalls.get(key);
+    if (use === undefined) return;
+    this.sheetCalls.delete(key);
+    if (result.isError) return;
+    const { result: read, entries } = callEntries(use.input, resultTextOf(result.content));
+    if (read?.form !== 'sentences') return;
+    for (const entry of entries) {
+      if (entry.outcome !== 'added' || entry.id === null) continue;
+      const said: Said = { kind: 'question', text: entry.question, at: result.at, ...(entry.options.length > 0 ? { choices: entry.options } : {}) };
+      this.add(appSessionId, use.sessionId, said, pathOf('sheet', use.sessionId, entry.id), undefined, { session: use.sessionId, id: entry.id });
+    }
+  }
+
+  // One read of a record, and an `answered` for each outcome it shows of a question recorded (by either lane) whose
+  // outcome is not.
+  private lookForOutcomes(appSessionId: AppSessionId, session: string, project: string): void {
+    const sheet = this.deps.sheet;
+    if (sheet === undefined || this.stopped) return;
+    sheet.read(session).then(
+      (model) => {
+        if (model === null || this.stopped) return;
+        try {
+          this.outcomes(appSessionId, session, project, model);
+        } catch (error) {
+          this.deps.log(`the outcomes of ${session}'s sheet could not be recorded: ${messageOf(error)}`);
+        }
+      },
+      (error: unknown) => this.deps.log(`the sheet of ${session} could not be read: ${messageOf(error)}`),
+    );
+  }
+
+  private outcomes(appSessionId: AppSessionId, session: string, project: string, model: SheetModel): void {
+    const ids = new Set([...model.pending.map((outcome) => outcome.id), ...Object.keys(model.closed)]);
+    for (const id of ids) {
+      const src = sheetSrc(project, session, id, 'answered');
+      if (!this.deps.recorded(sheetSrc(project, session, id, 'question')) || this.deps.recorded(src)) continue;
+      const said = sheetOutcomeOf(model, id);
+      if (said === null) continue;
+      this.deps.record({ project, appSessionId, engineSessionId: session as SessionId, lane: 'B', kind: 'answered', ...said, src });
+    }
+  }
+
   private called(appSessionId: AppSessionId, use: ToolUse): void {
     if (messageOfCall(use, null) === null) return;
     let calls = this.pending.get(appSessionId);
@@ -221,14 +313,16 @@ export class LaneBSource {
     if (calls.size > PENDING_MAX) calls.delete(calls.keys().next().value!);
   }
 
-  private add(appSessionId: AppSessionId, engineSessionId: SessionId | undefined, said: Said, anchor: string, requires?: string): void {
+  private add(appSessionId: AppSessionId, engineSessionId: SessionId | undefined, said: Said, anchor: string, requires?: string, sheet?: SheetQuestion): void {
     const place = this.deps.place(appSessionId);
     if (place === null) return;
-    if (place === 'pending') return this.hold({ appSessionId, engineSessionId, said, anchor, requires });
+    if (place === 'pending') return this.hold({ appSessionId, engineSessionId, said, anchor, requires, ...(sheet === undefined ? {} : { sheet }) });
     const prefix = pathOf(place.project, 'lane-b', appSessionId);
-    const src = `${prefix}/${anchor}`;
+    const src = sheet === undefined ? `${prefix}/${anchor}` : sheetSrc(place.project, sheet.session, sheet.id, 'question');
     if (requires !== undefined && !this.deps.recorded(`${prefix}/${requires}`)) return this.await(`${prefix}/${requires}`, src, { appSessionId, engineSessionId, said, anchor, requires });
     this.deps.record({ project: place.project, appSessionId, engineSessionId: engineSessionId ?? place.engineSessionId, lane: 'B', ...said, src });
+    // recorded now, or by lane A before: its outcome may already be in the record
+    if (sheet !== undefined) this.lookForOutcomes(appSessionId, sheet.session, place.project);
     const answers = this.unmatched.get(src);
     if (answers === undefined) return;
     this.unmatched.delete(src);
@@ -272,6 +366,28 @@ export class LaneBSource {
 // doperpowers mod send it), else the prompt as it was written (a reply in the person's own words).
 function answerOf(head: string, text: string): string {
   return answersOf(text).find((line) => line.head === head)?.answer ?? text;
+}
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+// A tool result's text: its text blocks, joined by lines.
+function resultTextOf(content: ToolResult['content']): string {
+  if (typeof content === 'string') return content;
+  return content.flatMap((block) => (block.type === 'text' && typeof block.text === 'string' ? [block.text] : [])).join('\n');
+}
+
+// What became of a sheet question, as the record shows it: the outcome pending (an answer as an ask's reads, its picked
+// labels and then its text; a dismissal), at the time it was accepted; else how it closed, at that time (an answer's
+// receipt, the record's own cut). Null while it is open.
+function sheetOutcomeOf(model: SheetModel, id: string): Pick<Said, 'text' | 'at'> | null {
+  const pending = model.pending.find((outcome) => outcome.id === id);
+  if (pending !== undefined) {
+    const text = pending.kind === 'dismiss' ? 'Dismissed' : [pending.picks.join(', '), pending.text].filter((part) => part !== '').join('; ');
+    return { text, at: pending.acceptedAt };
+  }
+  const closed = model.closed[id];
+  if (closed === undefined) return null;
+  return { text: closed.how === 'answered' ? closed.receipt : closed.how === 'dismissed' ? 'Dismissed' : 'Withdrawn', at: closed.at };
 }
 
 // What a MAWS ask's answer says, read by the person rather than the model: the two non-answers as the steer names them

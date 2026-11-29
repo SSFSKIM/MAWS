@@ -3,13 +3,15 @@
 // the owner channel's event batches and states, and by lane A through `record`, which the endpoint's seam calls with
 // sminos's sub-less RL10 host messages (O8 M7b Task 2). `channel.history` pages a project's entries; `channel.changed`
 // tells each entry once, as it is recorded. An entry is validated here, at the journal's boundary, whichever lane sent
-// it. A session's project is sminos's project id of its checkout, through the org-project join (OX3's `smnsId`).
+// it. A session's project is sminos's project id of its checkout, through the org-project join (OX3's `smnsId`). Lane B
+// also reads the question sheet's records (`sheet`, the sheet's service; the question sheet's C5, §Z) for the outcomes of
+// the sheet questions recorded.
 import type { AppSessionId } from '@shared/graph/ids';
 import { HISTORY_LIMIT_MAX, NewHostEntrySchema, type NewHostEntry } from '@shared/ipc/schema/channel';
 import type { ServicesBus } from '@shared/spine/bus';
 import type { Index } from '../index/index';
 import type { HostEvents } from '../sessions/context';
-import { LaneBSource, type LaneBPlace } from './lane-b';
+import { LaneBSource, type LaneBDeps, type LaneBPlace } from './lane-b';
 
 export interface ChannelDeps {
   index: Pick<Index, 'channel' | 'sessions' | 'projects' | 'unavailable'>;
@@ -17,6 +19,7 @@ export interface ChannelDeps {
   onEmitted: ServicesBus['onEmitted']; // the owner channel's states
   register: ServicesBus['register'];
   emit: ServicesBus['emit'];
+  sheet?: LaneBDeps['sheet']; // the question sheet's service, where it runs
   now?: () => number; // epoch ms; the tests' clock
   log?: (line: string) => void;
 }
@@ -69,7 +72,7 @@ export function startChannel(deps: ChannelDeps): ProjectChannel {
     } catch (error) {
       log(`the journal could not be pruned at start: ${messageOf(error)}`);
     }
-    const laneB = new LaneBSource({ place, record, recorded: (src) => journal.has(src), log });
+    const laneB = new LaneBSource({ place, record, recorded: (src) => journal.has(src), log, ...(deps.sheet === undefined ? {} : { sheet: deps.sheet }) });
     const guarded = (what: string, read: () => void) => {
       try {
         read();
@@ -81,6 +84,7 @@ export function startChannel(deps: ChannelDeps): ProjectChannel {
       deps.onEvent('session.eventBatch', ({ appSessionId, events }) => guarded(`a batch of ${appSessionId}`, () => laneB.onEvents(appSessionId as AppSessionId, events))),
       deps.onEmitted('ownerChannel.changed', ({ appSessionId, state }) => guarded(`the owner channel's state of ${appSessionId}`, () => laneB.ownerChanged(state))),
       deps.index.projects.onChange(() => guarded('the held entries', () => laneB.placesChanged())),
+      () => laneB.stop(),
     );
   } else log(`lane B's entries are not kept: index unavailable: ${deps.index.unavailable}`);
 
