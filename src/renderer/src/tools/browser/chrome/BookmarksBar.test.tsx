@@ -3,6 +3,7 @@
 // tab and an anchor, the chips that do not fit hidden and handed to the », the icons the partition already showed, the
 // hidden states, ⌘⇧B from the chrome and from the page, and the tree read again when main says it changed.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { emptyBookmarkTree, type BookmarkNode, type BookmarkTree } from '@shared/browser/bookmarks';
@@ -13,6 +14,7 @@ import type { Settings } from '@shared/ipc/schema';
 import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
 import { browserTab, T1 } from '../../../test-support/browser';
 import { RECORD } from '../../../test-support/browser-import';
+import { accessibleDescription } from '../../../test-support/accessible-text';
 import { installFakeMain, ok } from '../../../test-support/code';
 import { createClient } from '../../../ipc/client';
 import { useSettings } from '../../../stores/settings';
@@ -94,8 +96,10 @@ describe('the bookmarks bar', () => {
     await vi.waitFor(() => expect(chip(2).querySelector('img')?.getAttribute('src')).toBe(ICON));
     expect(chip(3).querySelector('img')).toBeNull(); // never shown in this partition: the glyph, no fetch
     expect(chip(6).getAttribute('aria-label')).toBe('https://icon-only.example/');
-    expect(chip(3).title).toBe('B\nhttps://b.example/B');
-    expect(chip(4).hasAttribute('title')).toBe(false); // the word cut (T449): a folder's tooltip only said its name again
+    expect(accessibleDescription(chip(3))).toBe('https://b.example/B'); // its tooltip's address (board ticket 815)
+    act(() => chip(3).focus());
+    expect(screen.getByRole('tooltip').textContent).toBe('Bhttps://b.example/B'); // the name, then the address, as two lines
+    expect(chip(4).hasAttribute('aria-describedby')).toBe(false); // the word cut (T449): a folder's tooltip only said its name again
     expect(main.callsOf('browser.bookmarks.favicons')).toContainEqual({ partition: WORK, origins: ['https://a.example', 'https://b.example', 'https://icon-only.example'] });
     // the bar sits between the navigation row and anything below it
     const chrome = document.querySelector('[data-browser-chrome]')!;
@@ -117,6 +121,17 @@ describe('the bookmarks bar', () => {
     );
   });
 
+  it('Enter on a focused chip loads it and closes the tip its focus opened, the focus staying on the chip', async () => {
+    show();
+    await vi.waitFor(() => expect(bar()).not.toBeNull());
+    act(() => chip(3).focus());
+    expect(screen.getByRole('tooltip').textContent).toBe('Bhttps://b.example/B');
+    await userEvent.setup({ delay: null }).keyboard('{Enter}');
+    await vi.waitFor(() => expect(main.callsOf('browser.bookmarks.open')).toEqual([{ tabId: T1, nodeId: 3, how: 'current' }]));
+    expect(document.activeElement).toBe(chip(3));
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
   it('a folder asks main for its native menu under the chip; » for the overflow from the first chip that does not fit', async () => {
     show();
     await vi.waitFor(() => expect(bar()).not.toBeNull());
@@ -134,7 +149,7 @@ describe('the bookmarks bar', () => {
   it('hides the chips past the room and hands them to the »', async () => {
     // each chip 50 px wide from the list's left edge, the list 160 px: three fit
     const rects = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      const siblings = this.parentElement ? [...this.parentElement.children] : [];
+      const siblings = this.parentElement ? [...this.parentElement.children].filter((sibling) => sibling.matches('[data-bookmark], [data-bookmark-folder]')) : [];
       const at = this.matches('[data-bookmark], [data-bookmark-folder]') ? siblings.indexOf(this) : -1;
       return DOMRect.fromRect({ x: at === -1 ? 0 : at * 50, y: 0, width: at === -1 ? 160 : 48, height: 24 });
     });

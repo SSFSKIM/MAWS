@@ -41,6 +41,8 @@ import { existingViewState, readOnlyReason, useViewer, VIEWER_ENTRIES_MAX } from
 import { registerPanelTool } from '../../../panel/host'; // UX wave U6b-1: a link opens beside the chat, in a Files tab
 import { filesTool } from '../files/FilesTool';
 import { currentSet } from '../../../stores/layout-model';
+import { accessibleDescription } from '../../../test-support/accessible-text';
+import { keyboardFocus } from '../../../test-support/keyboard-focus';
 
 // UX wave U6b-2: happy-dom knows no `maws-artifact:` scheme, so a file's frame only takes its URL (child-frame navigation off)
 beforeAll(() => void ((window as unknown as { happyDOM: { settings: { navigation: { disableChildFrameNavigation: boolean } } } }).happyDOM.settings.navigation.disableChildFrameNavigation = true));
@@ -280,11 +282,11 @@ describe('viewer', () => {
       fireEvent.click(await screen.findByRole('link', { name: 'Website' }));
       expect(main.callsOf('layout.openExternal')).toEqual([{ url: 'https://example.com/' }]);
       const mainFiles = () => currentSet(useLayout.getState().main).panes.flatMap((pane) => pane.tabs).filter((tab) => tab.kind === 'file' && tab.path === '/r/app.ts');
-      act(() => void fireEvent.click(screen.getByTitle('/r/app.ts')));
+      act(() => void fireEvent.click(screen.getByRole('button', { description: '/r/app.ts' })));
       const beside = (useLayout.getState().panelBySession.get(A)?.tabs ?? []).filter((tab) => tab.toolId === 'files');
       expect(beside.map((tab) => useLayout.getState().panelParams[tab.id])).toEqual([{ file: '/r/app.ts', line: 7, preview: true }]);
       expect(mainFiles()).toEqual([]);
-      act(() => void fireEvent.click(screen.getByTitle('/r/app.ts'), { metaKey: true }));
+      act(() => void fireEvent.click(screen.getByRole('button', { description: '/r/app.ts' }), { metaKey: true }));
       expect(mainFiles()).toEqual([expect.objectContaining({ line: 7, appSessionId: A })]);
       expect(useLayout.getState().panelBySession.get(A)?.tabs.filter((tab) => tab.toolId === 'files')).toEqual([]);
     } finally {
@@ -994,8 +996,7 @@ describe('a file from outside the folders edits and saves (U6e)', () => {
     expect(lead().querySelector('svg')).toBeNull();
     expect(lead().textContent).toBe(OUT); // the bar shows the path as any file's
     expect(lead().getAttribute('data-outside')).toBe('writable');
-    expect(lead().getAttribute('title')).toBe(`Save writes to ${REAL}`);
-    expect(lead().getAttribute('aria-description')).toBe(`Save writes to ${REAL}`);
+    expect([lead().hasAttribute('title'), lead().tabIndex, accessibleDescription(lead())]).toEqual([false, 0, `Save writes to ${REAL}`]); // board ticket 815: a tip on the path, which takes Tab
     expect(title()).toBeNull(); // the editor's title is gone for a file that can be saved
     expect(document.querySelector('[data-file-viewer]')!.getAttribute('data-editable')).toBe('true');
     typed('two ');
@@ -1039,8 +1040,7 @@ describe('a file from outside the folders edits and saves (U6e)', () => {
     show();
     await editable();
     expect(lead().getAttribute('data-outside')).toBe('writable');
-    expect(lead().getAttribute('title')).toBe(`Save writes to ${OUT}`);
-    expect(lead().getAttribute('aria-description')).toBe(`Save writes to ${OUT}`);
+    expect([lead().hasAttribute('title'), lead().tabIndex, accessibleDescription(lead())]).toEqual([false, 0, `Save writes to ${OUT}`]); // board ticket 815: a tip on the path, which takes Tab
   });
 
   it('a chosen and a sent file save the same way; a file inside the folders keeps its tooltip and today’s files.write', async () => {
@@ -1049,7 +1049,7 @@ describe('a file from outside the folders edits and saves (U6e)', () => {
     for (const path of [OUT, '/elsewhere/sent.txt']) {
       const shownNow = show(path);
       await editable(path);
-      expect(lead().getAttribute('title')).toBe(`Save writes to ${path}`);
+      expect(accessibleDescription(lead())).toBe(`Save writes to ${path}`); // board ticket 815
       typed('+');
       await waitFor(() => expect(shown(path).dirty).toBe(true));
       expect(await act(() => useViewer.getState().save(FILE(path)))).toBe('ok');
@@ -1683,7 +1683,7 @@ describe('a file from outside the folders edits and saves (U6e)', () => {
     expect(slash.className.split(/\s+/)).toContain('shrink-0');
     expect(name.className.split(/\s+/)).toContain('shrink-0');
     expect(lead().style.minWidth).toBe(`${'todo.txt'.length + 3}ch`); // the name, the slash and the folder's two characters
-    expect(lead().getAttribute('aria-description')).toBe(`Save writes to ${LONG}`);
+    expect(accessibleDescription(lead())).toBe(`Save writes to ${LONG}`); // board ticket 815
   });
 
   it('reads with agent while the tab holds the agent’s mark; a grant alone is then refused, and the read without it shows the file', async () => {
@@ -2198,8 +2198,7 @@ describe('a file outside the folders on another machine (U6f)', () => {
     expect(shown()).toMatchObject({ named: true, locked: null, pin: REAL });
     expect(label()).toBeNull();
     expect(lead().getAttribute('data-outside')).toBe('writable');
-    expect(lead().getAttribute('title')).toBe(`Save writes to ${REAL} on studio`);
-    expect(lead().getAttribute('aria-description')).toBe(`Save writes to ${REAL} on studio`);
+    expect([lead().hasAttribute('title'), lead().tabIndex, accessibleDescription(lead())]).toEqual([false, 0, `Save writes to ${REAL} on studio`]); // board ticket 815: a tip on the path, which takes Tab
     typed('two ');
     await waitFor(() => expect(shown().dirty).toBe(true));
     await settle();
@@ -2613,10 +2612,10 @@ describe('a link in a shown Markdown file, and in a subagent’s transcript (U6b
   it('a relative link opens against the shown file’s folder beside the chat, and on ⌘ in the main area (L4)', async () => {
     disk({ '/r/docs/guide.md': '[setup](setup.md) and [the app](../app.ts#L3)', '/r/docs/setup.md': 's\n', '/r/app.ts': 'a\n' });
     shownFile('/r/docs/guide.md');
-    const setup = await screen.findByTitle('setup.md');
+    const setup = await screen.findByRole('button', { description: 'setup.md' });
     act(() => void fireEvent.click(setup));
     expect(sideFiles()).toEqual([{ file: '/r/docs/setup.md', line: null, preview: true }]);
-    act(() => void fireEvent.click(screen.getByTitle('../app.ts'), { metaKey: true }));
+    act(() => void fireEvent.click(screen.getByRole('button', { description: '../app.ts' }), { metaKey: true }));
     expect(mainFile('/r/app.ts')).toMatchObject({ line: 3, appSessionId: A });
   });
 
@@ -2624,7 +2623,7 @@ describe('a link in a shown Markdown file, and in a subagent’s transcript (U6b
   it('a relative link in a shown file outside the folders follows, then asks for its sibling by name for the tab’s session: one follow and one read of exactly that path, refused where the daemon finds no link (N2.3)', async () => {
     const main = disk({ '/elsewhere/docs/guide.md': '[setup](setup.md)', '/elsewhere/docs/setup.md': 'not named\n' }, ['/elsewhere/docs/guide.md']);
     shownFile('/elsewhere/docs/guide.md');
-    const setup = await screen.findByTitle('setup.md');
+    const setup = await screen.findByRole('button', { description: 'setup.md' });
     act(() => void fireEvent.click(setup, { metaKey: true }));
     const tab = mainFile('/elsewhere/docs/setup.md')!;
     expect(tab).toMatchObject({ appSessionId: A });
@@ -2650,7 +2649,7 @@ describe('a link in a shown Markdown file, and in a subagent’s transcript (U6b
           <Markdown markdown="See [x](../../outside/secret.md)." live={false} />
         </TranscriptProvider>,
       );
-      const chip = await screen.findByTitle('../../outside/secret.md');
+      const chip = await screen.findByRole('button', { description: '../../outside/secret.md' }); // ticket 815: a path link's path is its tip
       act(() => void fireEvent.click(chip, { metaKey: true }));
       const tab = mainFile('/outside/secret.md')!;
       expect(tab).toMatchObject({ appSessionId: A });
@@ -2676,8 +2675,8 @@ describe('a link in a shown Markdown file, and in a subagent’s transcript (U6b
       </TranscriptProvider>,
     );
     shownFile('/elsewhere/guide.md');
-    await waitFor(() => expect(screen.getAllByTitle(OUT)).toHaveLength(2));
-    const [inSubagent, inFile] = screen.getAllByTitle(OUT);
+    await waitFor(() => expect(screen.getAllByRole('button', { description: OUT })).toHaveLength(2));
+    const [inSubagent, inFile] = screen.getAllByRole('button', { description: OUT });
     const reads = () => main.callsOf('files.read').filter((input) => input.path === OUT);
     const follows = () => main.callsOf('files.follow');
     act(() => void fireEvent.click(inSubagent, { metaKey: true }));
@@ -2751,7 +2750,7 @@ describe('a link followed from a shown Markdown file, or from a subagent’s tra
   const linkIn = async (path = OUT, doc = DOC) => {
     showFile(doc);
     await waitFor(() => expect(shown(doc)?.status).toBe('ready'));
-    return screen.findByTitle(path);
+    return screen.findByRole('button', { description: path });
   };
   const click = (chip: HTMLElement, main = true) => act(() => void fireEvent.click(chip, { metaKey: main }));
   // A subagent's chip, as the child's mount opens it (Transcript.tsx gives `agent`)
@@ -2801,7 +2800,7 @@ describe('a link followed from a shown Markdown file, or from a subagent’s tra
     cleanup();
     // an artifact's view names no source: an absolute link, which a follow could take, follows nothing
     render(<MarkdownView entry={shown('/base/dir/doc.md')!} artifactView />);
-    click(screen.getByTitle(OUT));
+    click(screen.getByRole('button', { description: OUT }));
     expect(mainFile(OUT)).toBeDefined(); // the open was made
     expect(main.callsOf('files.follow')).toHaveLength(1);
   });
@@ -3155,14 +3154,14 @@ describe('a link followed from a shown Markdown file, or from a subagent’s tra
     await waitFor(() => expect(shown(DOC)!.dirty).toBe(true));
     fireEvent.click(screen.getByRole('button', { name: 'Rendered' }));
     await waitFor(() => expect(document.querySelector('[data-markdown-view]')).not.toBeNull());
-    expect(screen.queryByTitle(DRAFT), 'the rendered view draws the saved text: no chip for the typed link').toBeNull();
-    expect(screen.getByTitle(OUT), 'the control: the saved link’s chip').toBeTruthy();
+    expect(screen.queryByRole('button', { description: DRAFT }), 'the rendered view draws the saved text: no chip for the typed link').toBeNull(); // ticket 815: a chip's path is its tip
+    expect(screen.getByRole('button', { description: OUT }), 'the control: the saved link’s chip').toBeTruthy();
     expect(await ipc.invoke('files.follow', { appSessionId: A, path: DRAFT, from: { file: DOC } }), 'a direct follow of the typed link’s path').toEqual({ ok: true, value: { status: 'not-linked' } });
     act(() => follow(A, DRAFT, { file: DOC }));
     await settle();
     expect(linkedCount(A, DRAFT)).toBe(0);
     expect(main.linked(MAIN_A, DRAFT)).toBeNull();
-    click(screen.getByTitle(OUT)); // the control: the saved link follows and is recorded
+    click(screen.getByRole('button', { description: OUT })); // the control: the saved link follows and is recorded
     await waitFor(() => expect(main.linked(MAIN_A, OUT)).toEqual({ why: null }));
     expect(linkedCount(A, OUT)).toBe(1);
   });
@@ -3937,7 +3936,7 @@ describe('the file tab’s bar, cut', () => {
     expect(within(bar()).queryByRole('button', { name: 'Wrap' })).toBeNull();
     expect(view.textContent).toBe(''); // a glyph, its word the name
     expect(view.hasAttribute('title')).toBe(false);
-    act(() => view.focus());
+    keyboardFocus(view);
     expect((await screen.findByRole('tooltip')).textContent).toBe('View');
     const wrapped = useViewer.getState().wrap;
     expect(view.getAttribute('aria-expanded')).toBe('false');
@@ -3976,7 +3975,7 @@ describe('the file tab’s bar, cut', () => {
     expect(ring.getAttribute('aria-valuenow')).toBe(String(Math.round((MiB / text.length) * 100)));
     expect(within(bar()).queryByText(/Loading/)).toBeNull(); // no words at rest
     expect(screen.getByRole('progressbar', { description: '1.0 MB of 2.1 MB' })).toBe(ring);
-    act(() => ring.focus());
+    keyboardFocus(ring);
     expect((await screen.findByRole('tooltip')).textContent).toBe('1.0 MB of 2.1 MB');
     await act(async () => gateAt(MiB).resolve());
     await waitFor(() => expect(screen.getByRole('progressbar', { name: 'Loading 2.0 MB of 2.1 MB' })).toBeTruthy());

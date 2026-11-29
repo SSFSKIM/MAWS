@@ -36,6 +36,7 @@ afterEach(() => {
   cleanup();
   offs.splice(0).forEach((off) => off());
   resetSlots();
+  vi.restoreAllMocks(); // a case's stub of :focus-visible
 });
 
 describe('the chrome yields to the tab strip', () => {
@@ -65,7 +66,10 @@ describe('the chrome yields to the tab strip', () => {
     const actions = await screen.findByRole('menuitem', { name: 'Session actions' });
     act(() => actions.focus());
     await user.keyboard('{ArrowRight}');
+    // a greyed item keeps the menu's keyboard (ticket 815): Open in split, with no splitter registered, comes first
     const pinItem = await screen.findByRole('menuitem', { name: 'Pin' });
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Open in split' }));
+    await user.keyboard('{ArrowDown}');
     expect(document.activeElement).toBe(pinItem);
     await user.keyboard('{Enter}');
     expect(pin).toHaveBeenCalledWith(A);
@@ -274,9 +278,18 @@ it('Settings opened from the gear of the sidebar drawn over the window gives the
   setWidth(620);
   renderShell();
   act(() => useShellView.setState({ sidebarOverlay: true }));
+  // opened by a click, the focus Settings gives its Close is not :focus-visible in Chromium (happy-dom matches it on any
+  // focus, so the case says so)
+  const matches = Element.prototype.matches;
+  vi.spyOn(Element.prototype, 'matches').mockImplementation(function (this: Element, selector: string) {
+    return selector === ':focus-visible' ? false : matches.call(this, selector);
+  });
   await userEvent.click(within(document.getElementById('region-sidebar')!).getByRole('button', { name: 'Workspace settings' }));
   expect(useLayout.getState().settings).toEqual({ section: null });
   expect(useShellView.getState().sidebarOverlay).toBe(false);
+  // no section is drawn here, so the keyboard lands on Close; that focus opens no tooltip (ticket 815: a tip opens on
+  // keyboard focus), so one Esc closes Settings
+  expect(screen.queryByRole('tooltip')).toBeNull();
   await userEvent.keyboard('{Escape}');
   await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
   expect(useLayout.getState().settings).toBeNull();
@@ -306,7 +319,7 @@ it('does not show Session cards as pressed for an unstarted New chat', () => {
   renderShell();
   const cards = within(chrome()).getByRole('button', { name: 'Session cards' });
   expect(cards.getAttribute('aria-pressed')).toBe('false');
-  expect(cards.hasAttribute('disabled')).toBe(true);
+  expect(cards.getAttribute('aria-disabled')).toBe('true'); // greyed, keeping Tab (ticket 815)
   expect(screen.queryByRole('complementary', { name: 'Session cards' })).toBeNull();
 });
 
@@ -334,7 +347,9 @@ describe('the portaled pane strip order', () => {
     const left = within(strips()).getByRole('tablist', { name: 'Left pane tabs' });
     const right = within(strips()).getByRole('tablist', { name: 'Right pane tabs' });
     act(() => within(left).getByRole('tab').focus());
-    // The disabled New chat buttons are skipped; Tab should reach the right active tab next.
+    // The greyed New chat buttons keep Tab (ticket 815): Tab reaches the left strip's, then the right active tab.
+    await user.tab();
+    expect(document.activeElement).toBe(within(left.parentElement!).getByRole('button', { name: 'New chat' }));
     await user.tab();
     expect(document.activeElement).toBe(within(right).getByRole('tab'));
   });

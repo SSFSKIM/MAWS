@@ -48,6 +48,12 @@
 //
 //   WORDS_OUT=$HOME/maws-words/qs WORDS_ONLY='qs-*' pnpm shots:words
 //
+// Board ticket 815 (the system tooltips moved onto Tip) added launch 18 and the `t815-` scenes: what keyboard focus now
+// opens (a glyph's word and chord, a greyed glyph's reason, a row's or a line's facts) and a change drawn at rest. A
+// system tooltip never shows in a capture, so these have no before. One launch alone:
+//
+//   WORDS_OUT=$HOME/maws-words/t815 pnpm shots:words -g "board 815"
+//
 // The `m1-` to `m5-` scenes are each their milestone's, so their "before" is this rig run against master's build: in a
 // clean checkout of master, `git checkout <this branch> -- e2e/words-shots.rig.ts e2e/support`, then the command above.
 // Every launch's state is set from this file and e2e/support (fixtures, seams master's main already has). Each m1 to m5
@@ -86,6 +92,8 @@ import { PerfSeam } from './support/document-scale';
 import { createDesign, DESIGN_FILES, editDesign, FRAMES, headerAction, threadsOf, toggleComments } from './support/design';
 import { closedPort, startBrowserServer } from './support/browser-server';
 import { ComputerUseJournal, CUA_JS } from './support/computer-use-replay'; // board ticket 852's launch
+import { directStatus, PRELUDE_STATUS_ANSWER } from './support/side-replay'; // the owner's observation set 4
+import { PERMISSION_MODE_LABELS } from '../src/shared/sessions/permission-mode-labels'; // the owner's observation set 4
 import * as look from './support/sheet-look'; // the question sheet's launch
 import { closeSettings, closeSheet, importThrough, openImportSheet, profilesFile, sheetOf } from './support/browser-import-scene';
 import { buildChromeUserData } from '../test/support/chrome-profile';
@@ -481,15 +489,41 @@ async function focusTip(page: Page, owner: Locator, rest: Locator, cutOf: () => 
   if (!cutOf()) return rest.first().scrollIntoViewIfNeeded({ timeout: 10_000 });
   await owner.first().scrollIntoViewIfNeeded({ timeout: 10_000 });
   await page.waitForTimeout(400);
-  await owner.first().focus();
+  await keyFocus(owner.first());
 }
-// The check that `trigger`'s own tooltip is open: the element the tip wraps (the focused word or control, or the label
-// around a box) reads open to Radix, and a tooltip is drawn (one shows at a time). On master's, `rest` in view.
+// Focus as the keyboard gives it: a tip opens on keyboard focus alone (ui/tip.tsx, board ticket 815: the focused element
+// matches :focus-visible and the last input was no pointer's press), so a scene that focuses an owner in code says the
+// keyboard was the last input first. Shift binds nothing, and Chromium counts its press as keyboard input for
+// :focus-visible (Control, Alt and Meta it does not).
+async function keyFocus(owner: Locator): Promise<void> {
+  await owner.page().keyboard.press('Shift');
+  await owner.focus();
+}
+// The check that `trigger`'s own tooltip is open: one tooltip drawn (one shows at a time), and it is the trigger's
+// (`tipOf`). The tooltip itself is read, not the owner's `data-state`, which a component owner (a Radix radio item or
+// trigger) keeps as its own (board ticket 815). On master's, `rest` in view.
 const tipShown = (page: Page, trigger: Locator, what: string, rest: Locator, cutOf: () => boolean = cutBuild) => async () => {
   if (!cutOf()) return inView(rest, `master’s words for the tooltip of ${what}`);
-  await expect(trigger.first(), `the tooltip of ${what}`).toHaveAttribute('data-state', /^(delayed|instant)-open$/, { timeout: 3_000 });
-  await expect(page.getByRole('tooltip').first(), `the tooltip of ${what}`).toBeVisible({ timeout: 3_000 });
+  await expect(page.getByRole('tooltip'), `one tooltip drawn, ${what}’s`).toHaveCount(1, { timeout: 3_000 });
+  await expect(page.getByRole('tooltip'), `the tooltip of ${what}`).toBeVisible({ timeout: 3_000 });
+  await expect.poll(() => tipOf(trigger.first()), { message: `the tooltip drawn is ${what}’s`, timeout: 3_000 }).toBe(true);
 };
+// Whether the tooltip drawn is `owner`'s: Radix names it in the owner's aria-describedby (a tip with no description of
+// its own), or it holds each part of one of the owner's descriptions (a fact, a reason, a shortcut: ui/tip.tsx and
+// glyph.tsx describe the owner by the tip's words; a row note's may stand beside it), or it holds the owner's name (a
+// named glyph's word).
+const tipOf = (owner: Locator) =>
+  owner.evaluate((element) => {
+    const tip = element.ownerDocument.querySelector('[role="tooltip"]');
+    if (tip === null) return false;
+    const ids = (element.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean);
+    if (tip.id !== '' && ids.includes(tip.id)) return true;
+    const words = tip.textContent ?? '';
+    const described = ids.map((id) => (element.ownerDocument.getElementById(id)?.textContent ?? '').trim()).filter((text) => text !== '');
+    if (described.some((text) => text.split(' · ').every((part) => words.includes(part.trim())))) return true;
+    const name = (element.getAttribute('aria-label') ?? element.textContent ?? '').trim();
+    return name !== '' && words.includes(name);
+  });
 // The check that the row `scope` names has its own note open; on master's, the row's line at rest (a declared row's
 // `data-settings-note`, else the row, whose plain note master draws in it) in view.
 const noteShown = (scope: Locator, what: string) => async () => {
@@ -1849,7 +1883,7 @@ async function m4Scenario(app: ElectronApplication, page: Page, SID: Record<'run
   });
   await shot(page, meta('m4-customize-plugin-row-focus', 'G216, G218', 'Customize, a plugin row holding the keyboard (Acceptance 1)', 'Customize, Show: Plugins (user configuration); keyboard focus on Designer’s row', 'Designer’s row with the keyboard inside it: on M4 its note open in the row, “Design work · updated …”; master: its description and date at rest', ['customize', 'widgets/plugins', 'ui']), async () => {
     await toDesigner();
-    await designer().locator('[data-row-open]').first().focus();
+    await keyFocus(designer().locator('[data-row-open]').first());
     await page.waitForTimeout(400);
   }, {
     check: async () => {
@@ -1892,7 +1926,7 @@ async function m4Scenario(app: ElectronApplication, page: Page, SID: Record<'run
     await letGo(page);
     await installed().scrollIntoViewIfNeeded({ timeout: 20_000 });
     await page.waitForTimeout(400);
-    if (m4Cut()) await installed().focus();
+    if (m4Cut()) await keyFocus(installed());
   }, {
     check: async () => {
       await inView(installed(), 'the installed card’s mark');
@@ -1990,7 +2024,7 @@ async function m4Scenario(app: ElectronApplication, page: Page, SID: Record<'run
     await page.mouse.move(W - 2, H - 2);
     running = await sidebarRow(page, { appSessionId: SID.running });
     await running.scrollIntoViewIfNeeded({ timeout: 10_000 });
-    await running.focus();
+    await keyFocus(running);
     await page.keyboard.press('ArrowUp');
     await page.keyboard.press('ArrowDown');
     await expect(card(), 'the row’s hover card').toBeVisible({ timeout: 5_000 });
@@ -2063,7 +2097,7 @@ async function settingsM1(app: ElectronApplication, page: Page) {
   await shot(page, m1({ id: 'm1-settings-sessions-focus', title: 'Settings, Sessions, keyboard focus in its first row', how: 'Settings, Sessions; Tab from the section’s heading', state: 'The first row of the section holding the keyboard, its note open at once', folders: ['settings-tab', 'ui'] }), async () => {
     await settingsAt(app, page, 'sessions');
     await letGo(page);
-    await page.locator('#settings-sessions').focus();
+    await keyFocus(page.locator('#settings-sessions'));
     await page.keyboard.press('Tab');
   }, { check: checks(focusIn(firstSessions, 'the first Sessions row'), noteShown(firstSessions, 'the first Sessions row')) });
   // the longest note, the Binary row’s, opened by pointing: it floats over the rows that follow (G125, G127, G128)
@@ -2207,7 +2241,7 @@ async function settingsM1(app: ElectronApplication, page: Page) {
     const signIn = CUT_ORG.signInOpen === undefined ? null : section('org').getByRole('button', { name: CUT_ORG.signInOpen, exact: true });
     await expect(signIn === null ? code : signIn.or(code).first()).toBeVisible({ timeout: 10_000 });
     if (signIn !== null && (await signIn.count())) await signIn.click();
-    else await code.focus();
+    else await keyFocus(code);
   }, { check: checks(() => expect(code, 'the pairing-code field').toBeFocused({ timeout: 3_000 }), noteShown(section('org').getByRole('group', { name: ORG.code, exact: true }), 'the pairing-code row')) });
 }
 
@@ -2248,7 +2282,7 @@ async function m2Scenario(app: ElectronApplication, page: Page, SID: Record<'run
     await letGo(page);
     await mic().scrollIntoViewIfNeeded();
     await page.waitForTimeout(400);
-    await mic().focus();
+    await keyFocus(mic());
   }, { check: checks(focusIn(mic(), 'the microphone'), tipShown(page, mic(), 'the microphone', mic(), m2Cut)) });
   await letGo(page);
 
@@ -2602,7 +2636,7 @@ test('replay: transcripts, the right column, the Artifacts library and an editor
       await callOpen();
       await copyCommand().scrollIntoViewIfNeeded();
       await page.waitForTimeout(400);
-      await copyCommand().focus();
+      await keyFocus(copyCommand());
     }, { check: checks(focusIn(copyCommand(), 'Copy command'), drawn(copyCommand(), 'Copy command drawn'), tipShown(page, copyCommand(), 'Copy command', copyCommand(), m2Cut)) });
     await letGo(page);
     // its name on both builds (transcript/model/copy.ts DETAIL.copyOutput): M2's glyph over the output, master's worded footer button
@@ -2612,7 +2646,7 @@ test('replay: transcripts, the right column, the Artifacts library and an editor
       if (!m2Cut()) return void (await call().locator('.transcript-shell-footer').scrollIntoViewIfNeeded());
       await copyOutput().scrollIntoViewIfNeeded();
       await page.waitForTimeout(400);
-      await copyOutput().focus();
+      await keyFocus(copyOutput());
     }, {
       check: async () => {
         if (!m2Cut()) return inView(call().locator('.transcript-shell-footer').getByRole('button', { name: 'Copy output', exact: true }), 'master’s worded Copy output in the footer');
@@ -2652,7 +2686,7 @@ test('replay: transcripts, the right column, the Artifacts library and an editor
     await shot(page, m0({ id: 'm0-scm-commit-review', title: 'A commit opened from Source control', how: 'Source control, focus a commit and press Enter', state: 'Review on the Commit scope: the scratch repository’s unpushed commit', folders: ['tools/scm', 'tools/code/review', 'panel'] }), async () => {
       await openSession(page, ids.agents!);
       await sideSurface(app, page, 'source-control');
-      await surface(page, 'source-control').locator('button[data-scm-commit]').first().focus();
+      await keyFocus(surface(page, 'source-control').locator('button[data-scm-commit]').first());
       await page.keyboard.press('Enter');
       await expect(page.locator('[data-surface="review"] [data-chip="commit"][aria-pressed="true"]').first()).toBeVisible({ timeout: 10_000 });
     });
@@ -3476,7 +3510,7 @@ test('round 2: running agents and shells, the queue, a blocked command, Source c
       await unfoldSections(page, 'subagents');
       await expect(waitingRow(), 'the waiting agent’s row').toBeAttached({ timeout: 10_000 });
       await letGo(page);
-      if (m3Cut()) await waitingOpen().focus();
+      if (m3Cut()) await keyFocus(waitingOpen());
       else await waitingRow().scrollIntoViewIfNeeded();
     }, { check: tip3(page, waitingOpen(), 'the waiting agent’s row', waitingRow().locator('[data-part="state"]')) });
     await letGo(page);
@@ -4177,12 +4211,12 @@ test('states: Settings › Org with no delegation, the code destination set', as
       // cut's, the chevron is pressed by the keyboard from folded, and opening it hands the keyboard to the first field
       if (!cutBuild()) {
         await project().scrollIntoViewIfNeeded();
-        return project().focus();
+        return keyFocus(project());
       }
       const open = delegations().getByRole('button', { name: ORG.destination, exact: true });
       if ((await open.getAttribute('aria-expanded')) === 'true') await open.click(); // a retry finds it open
       await expect(open).toHaveAttribute('aria-expanded', 'false');
-      await open.focus();
+      await keyFocus(open);
       await page.keyboard.press('Enter');
       await expect(open).toHaveAttribute('aria-expanded', 'true');
     }, { check: checks(() => expect(project(), 'the project field').toBeFocused({ timeout: 3_000 }), saved, noteShown(destinationRow(), 'the Code destination row')) });
@@ -4663,7 +4697,7 @@ test('the word cut’s M3: Review, Source control, Files, the browser and its im
       await sideSurface(app, page, 'source-control');
       const commit = scm().locator('button[data-scm-commit]').filter({ hasText: subject }).first();
       await commit.scrollIntoViewIfNeeded({ timeout: 10_000 });
-      await commit.focus();
+      await keyFocus(commit);
       await page.keyboard.press('Enter');
       await expect(review().locator('[data-chip="commit"][aria-pressed="true"]').first(), 'the Commit scope').toBeVisible({ timeout: 10_000 });
       await page.waitForTimeout(800);
@@ -4672,7 +4706,7 @@ test('the word cut’s M3: Review, Source control, Files, the browser and its im
       await openCommit('Merge the side note');
       if (m3Cut()) {
         await letGo(page);
-        await commitChip().focus();
+        await keyFocus(commitChip());
       }
     }, { check: tip3(page, commitChip(), 'the commit’s chip', review().locator('[data-review-footer]')) });
     await letGo(page);
@@ -4748,7 +4782,7 @@ test('the word cut’s M3: Review, Source control, Files, the browser and its im
     await shot(page, meta('m3-file-unsaved', 'T338', 'A file with unsaved edits, Save holding the keyboard', 'The panels session, Files, src/notes.md in its Source view; type at its end, then Tab to Save', 'Save focused; on M3 its chord the tooltip (master: a system title, not drawn)'), async () => {
       await editedNotes();
       await letGo(page);
-      await save().focus();
+      await keyFocus(save());
     }, { check: tip3(page, save(), 'Save', save()) });
     await letGo(page);
     await shot(page, meta('m3-file-disk-changed', 'T341', 'Unsaved edits whose file changed on disk', 'The same file, its copy on disk rewritten', 'The bar’s notice that the disk changed, with Reload, Keep mine and Compare'), diskChanged, {
@@ -4816,7 +4850,7 @@ test('the word cut’s M3: Review, Source control, Files, the browser and its im
       await opened('quiet');
       await sideSurface(app, page, 'files');
       await letGo(page);
-      await pinGlyph().focus();
+      await keyFocus(pinGlyph());
     }, { check: tip3(page, pinGlyph(), 'the pin glyph', pinGlyph()) });
     await letGo(page);
 
@@ -4857,7 +4891,7 @@ test('the word cut’s M3: Review, Source control, Files, the browser and its im
       }
       await expect(back(), 'Back').toBeVisible({ timeout: 15_000 });
       await letGo(page);
-      if (m3Cut()) await back().focus();
+      if (m3Cut()) await keyFocus(back());
     }, { check: tip3(page, back(), 'Back', back()) });
     await letGo(page);
     await shot(page, meta('m3-questions-empty', 'T292', 'Questions with no open ask', 'The panels session, View › More surfaces › Questions', 'The panel’s empty state'), async () => {
@@ -4998,7 +5032,7 @@ test('the word cut’s M3: Review, Source control, Files, the browser and its im
       }
       await expect(zoomed(), 'the zoom’s place').toBeVisible({ timeout: 5_000 });
       await letGo(page);
-      if (m3Cut()) await zoomChip().focus();
+      if (m3Cut()) await keyFocus(zoomChip());
     }, { check: checks(tip3(page, zoomChip(), 'the zoom chip', zoomed()), () => expect(zoomed(), 'the level').toContainText('125%', { timeout: 3_000 })), after: async () => void (tabId && (await invoke(page, 'browser.tabs.zoom', { tabId: tabId as never, action: 'reset' }))) });
     await letGo(page);
     const viewportChip = () => browser().locator('[data-browser-viewport-chip]').first();
@@ -5007,7 +5041,7 @@ test('the word cut’s M3: Review, Source control, Files, the browser and its im
       value(await invoke(page, 'browser.tabs.setViewport', { tabId: tabId as never, viewport: { width: 390, height: 844 } }));
       await expect(viewportChip(), 'the viewport chip').toBeVisible({ timeout: 5_000 });
       await letGo(page);
-      await viewportChip().focus();
+      await keyFocus(viewportChip());
     }, { check: tip3(page, viewportChip(), 'the viewport chip', viewportChip()), after: async () => void (tabId && (await invoke(page, 'browser.tabs.setViewport', { tabId: tabId as never, viewport: null }))) });
     await letGo(page);
     const notice = (kind: string) => browser().locator(`[data-browser-notice="${kind}"]`).first();
@@ -5040,7 +5074,7 @@ test('the word cut’s M3: Review, Source control, Files, the browser and its im
       await expect(loadedValue().first(), 'a loaded page’s value').toBeVisible({ timeout: 15_000 });
       await loadedValue().first().scrollIntoViewIfNeeded();
       await letGo(page);
-      if (m3Cut()) await loadedValue().first().focus();
+      if (m3Cut()) await keyFocus(loadedValue().first());
     }, {
       check: async () => {
         await inView(browserRow(), 'the Browser tabs row');
@@ -5622,7 +5656,7 @@ test('the word cut’s M4: the mods’ rows, Customize’s plugin and skill rows
     });
     await shot(page, m4Meta('m4-customize-plugin-no-description', 'P683, G216, G218', 'Customize, a plugin with no description, holding the keyboard', 'Customize, Show: Plugins (user configuration); keyboard focus on Bare’s row', 'Bare’s row (its manifest has no description) with the keyboard inside it: on M4 its note open, its skills counted, “1 skill · updated …”; master: “by Words Rig · 1 skill” at rest', ['customize', 'widgets/plugins', 'ui']), async () => {
       await toPlugin('bare');
-      await plugin('bare').locator('[data-row-open]').first().focus();
+      await keyFocus(plugin('bare').locator('[data-row-open]').first());
       await page.waitForTimeout(400);
     }, {
       check: async () => {
@@ -7205,7 +7239,6 @@ test('the word cut’s M5: the library’s Spaces, opened artifacts, the documen
       }
       const held = owner().first();
       await expect(held, `${what} holds the keyboard`).toBeFocused({ timeout: 3_000 });
-      await expect(held, `${what}’s own tooltip open`).toHaveAttribute('data-state', /^(delayed|instant)-open$/, { timeout: 3_000 });
       const tip = page.getByRole('tooltip');
       await expect(tip, 'one tooltip drawn').toHaveCount(1, { timeout: 3_000 });
       await expect(tip, `${what}’s tooltip`).toBeVisible();
@@ -7240,7 +7273,7 @@ test('the word cut’s M5: the library’s Spaces, opened artifacts, the documen
       await tab(key).locator('[data-slide-thumb] .deck-thumb-button').first().click();
       const selected = tab(key).locator('[data-overlay] [data-selected]');
       for (let level = 0; level < 4 && (await selected.count()) > 0; level++) {
-        await tab(key).locator('[data-stage-surface]').first().focus();
+        await keyFocus(tab(key).locator('[data-stage-surface]').first());
         await page.keyboard.press('Escape');
         await page.waitForTimeout(150);
       }
@@ -7641,12 +7674,12 @@ test('the word cut’s M5: the library’s Spaces, opened artifacts, the documen
       await expect(designRail(key).or(tab(key).locator('aside.doc-rail')), 'no rail').toHaveCount(0, { timeout: 5_000 });
       // no board framed: the world's Escape lets a framed board go (World.tsx)
       if ((await designOf(key).locator('[data-board-title][aria-pressed="true"]').count()) > 0) {
-        await designOf(key).locator('[data-design-world]').first().focus();
+        await keyFocus(designOf(key).locator('[data-design-world]').first());
         await page.keyboard.press('Escape');
       }
       await expect(designOf(key).locator('[data-board-title][aria-pressed="true"]'), 'no board framed').toHaveCount(0, { timeout: 5_000 });
       // every board in view again, whatever a scene zoomed to: the world's Fit all (⇧1, World.tsx)
-      await designOf(key).locator('[data-design-world]').first().focus();
+      await keyFocus(designOf(key).locator('[data-design-world]').first());
       await page.keyboard.press('Shift+Digit1');
       await letGo(page);
     };
@@ -7742,7 +7775,7 @@ test('the word cut’s M5: the library’s Spaces, opened artifacts, the documen
     const tabletRow = () => designOf('screens').locator('[data-board-row="tablet"] .design-board-row').first();
     await shot(page, m5Meta('m5-design-row-size', 'G522', 'A design, a board’s row holding the keyboard', 'Site screens, the keyboard on the Tablet row', 'The row’s size drawn while it holds the keyboard (master: every row’s size at rest)', ['tools/design', 'src/artifacts/design/editor']), async () => {
       await designAtRest('screens');
-      await tabletRow().focus();
+      await keyFocus(tabletRow());
     }, {
       check: async () => {
         const size = designOf('screens').locator('[data-board-row="tablet"] .design-board-size');
@@ -8157,6 +8190,264 @@ test('the word cut’s M5: the library’s Spaces, opened artifacts, the documen
 });
 
 // ======================================================================================================================
+// Launch 18: board ticket 815, the system tooltips moved onto Tip (ui/tip.tsx), which keyboard focus opens, and the
+// greyed glyphs that keep Tab and say why. Each scene focuses its owner as the keyboard does and requires the owner
+// focused and its tip drawn before the capture. Three recorded transcripts read from disk, all on one scratch
+// repository (`tips`): a compacted session (its boundary, the message box's chip, the toolbar, Files, the browser), an
+// agents listing with another session's message, and a session run in a subfolder of a linked worktree on a long branch
+// (the resume chooser's preview); and an empty presentation published through the presentations seam (launch 4's way).
+// ======================================================================================================================
+const T815_LAUNCH = [
+  't815-cards-chord', 't815-location-chip', 't815-peer-line', 't815-files-row', 't815-browser-tab', 't815-back-greyed', 't815-resume-worktree',
+  't815-present-greyed', 't815-cards-greyed', 't815-reveal-elsewhere', 't815-request-failure',
+];
+const T815_DISK = [
+  { key: 'compact', file: 'test/fixtures/transcripts/w1-compact.jsonl' },
+  // ListAgents, then a message from another session, its address in the frame (M2's `listing`)
+  { key: 'listing', file: 'spikes/protocol-probe/fixtures/pass3/e7-peer-transcripts/db45d92e-e979-4edf-a62a-61f21dc01acb.jsonl' },
+  { key: 'worktree', file: 'test/fixtures/transcripts/w1-steer-next-disk.jsonl' },
+] as const;
+type T815Key = (typeof T815_DISK)[number]['key'];
+const t815Id = (i: number) => `0e8f1500-0000-4000-8000-0000000008${String(i).padStart(2, '0')}`;
+// Words of renderer modules this project does not compile (tsconfig.e2e.json's list), as this branch has them:
+// resume/copy.ts's RESUME_COPY.facts, and tools/presentation/copy.ts's DECK_COPY.nothingToPresent
+const T815_WORDS = { worktree: 'Worktree', branch: 'Branch', nothingToPresent: 'No slide to show' };
+// long enough to need more than one line of the preview's facts
+const T815_BRANCH = 'ux-wave/815-keyboard-tips-for-every-greyed-glyph-and-every-word-that-held-a-title';
+// The check that the tip `owner` opens for the keyboard is open: the owner focused and a tooltip drawn (one shows at a
+// time), holding `says`
+const tipOpen = (page: Page, owner: () => Locator, what: string, ...says: string[]) => async () => {
+  await expect(owner().first(), `${what} holds the keyboard`).toBeFocused({ timeout: 3_000 });
+  const tip = page.getByRole('tooltip').first();
+  await expect(tip, `the tip of ${what}`).toBeVisible({ timeout: 3_000 });
+  for (const words of says) await expect(tip, `the tip of ${what}`).toContainText(words, { timeout: 3_000 });
+};
+// The check that a glyph is greyed and still in the Tab order (`aria-disabled`, never `disabled`)
+const greyedGlyph = (owner: () => Locator, what: string) => () => expect(owner().first(), `${what} greyed, keeping Tab`).toHaveAttribute('aria-disabled', 'true', { timeout: 3_000 });
+
+test('board 815: tooltips the keyboard reaches', async () => {
+  test.setTimeout(900_000);
+  if (!T815_LAUNCH.some(wanted)) return;
+  const meta = (id: string, title: string, how: string, state: string, folders: string[]) => m0({ id, title, how, state, folders });
+  unreachable(meta('t815-reveal-elsewhere', 'An artifact on another machine, Reveal in Finder holding the keyboard', 'Another machine’s file artifact opened here; Tab to Reveal in Finder', 'Reveal in Finder greyed and focused, “The file is on …” its tooltip', ['tools/artifacts/viewers', 'ui']), 'another machine’s artifact needs a second machine’s daemon (e2e/remote.spec.ts’s two-machine lane), which no launch of this rig has');
+  unreachable(meta('t815-request-failure', 'A request card’s failure words holding the keyboard', 'A waiting request whose answer could not be delivered; Tab to “Couldn’t deliver the answer”', 'The failure’s words focused, why its tooltip', ['request-card', 'ui']), 'no fixture fails an answer’s delivery or a request’s read with a reason: the scenario’s stub always answers, and the replay’s mismatch reports write_failed with no detail, which draws the words with no tip');
+  const repo = makeRepo('tips');
+  // a linked worktree inside the repository, where the engine makes them; its folder kept out of the repository's status
+  const worktree = join(repo, '.claude', 'worktrees', 'word-tips');
+  if (!existsSync(worktree)) {
+    mkdirSync(join(repo, '.git/info'), { recursive: true });
+    appendFileSync(join(repo, '.git/info/exclude'), '.claude/\n');
+    git(repo, 'worktree', 'add', '--quiet', '-b', T815_BRANCH, worktree);
+  }
+  const config = join(SCRATCH, 'claude-config-t815');
+  rmSync(config, { recursive: true, force: true });
+  T815_DISK.forEach((d, i) => {
+    const cwd = d.key === 'worktree' ? join(worktree, 'src') : repo;
+    const file = join(writeDisk(config, d.file, t815Id(i), cwd), `${t815Id(i)}.jsonl`);
+    if (d.key !== 'worktree') return;
+    // the branch the engine records on every row, the worktree's
+    const rows = readFileSync(file, 'utf8').split('\n');
+    writeFileSync(file, rows.map((line) => {
+      if (!line.trim()) return line;
+      const row = JSON.parse(line) as Record<string, unknown>;
+      if ('gitBranch' in row) row.gitBranch = T815_BRANCH;
+      return JSON.stringify(row);
+    }).join('\n'));
+  });
+  trust(config);
+  const usage = usageFixture();
+  const userData = join(SCRATCH, 'profile-t815');
+  rmSync(userData, { recursive: true, force: true });
+  mkdirSync(userData, { recursive: true });
+  const stopped = (error: unknown): never => {
+    launchStopped('launch 18', T815_LAUNCH, error);
+    throw error;
+  };
+  const server = await startBrowserServer();
+  const maws = await launchMaws({ userData, prepare: noGh, env: BASE_ENV({ MAWS_ENGINE_REPLAY: '1', CLAUDE_CONFIG_DIR: config, MAWS_CLAUDE_USAGE_DIR: usage, PATH: NO_GH_PATH }) }).catch(async (error: unknown) => {
+    await server.close();
+    return stopped(error);
+  });
+  const { app, page } = maws;
+  try {
+    await size(maws);
+    await light(page);
+    const ids: Partial<Record<T815Key, string>> = {};
+    await expect.poll(async () => {
+      const { sessions } = value(await invoke(page, 'session.list', {}));
+      T815_DISK.forEach((d, i) => (ids[d.key] = sessions.find((s) => s.engineSessionId === t815Id(i))?.appId ?? ''));
+      return T815_DISK.every((d) => ids[d.key]);
+    }, { timeout: 30_000 }).toBe(true).catch((error: unknown) => setupFailed(`the disk sessions’ index (${T815_DISK.filter((d) => !ids[d.key]).map((d) => d.file).join(', ')} not listed)`, error));
+    await dismissToasts(page);
+    const opened = async (key: T815Key) => {
+      const id = ids[key];
+      if (!id) throw new Error(`the disk session of ${T815_DISK.find((d) => d.key === key)!.file} was not listed by the index`);
+      await openSession(page, id);
+      await expect(pane(page).locator('.transcript-row[data-kind]').first()).toBeVisible({ timeout: 20_000 });
+    };
+    // focused as the keyboard focuses it, from nothing pointed at or focused (focusTip, for this build)
+    const focused = async (owner: Locator) => {
+      await letGo(page);
+      await focusTip(page, owner, owner, () => true);
+    };
+    const toolbar = () => pane(page).locator('[data-composer] [role="toolbar"]').first();
+
+    // A toolbar glyph's word and chord (app/IconButton.tsx through ui/glyph.tsx's NamedGlyph). Session cards by its word,
+    // panel/SurfaceRow.tsx's literal
+    const cardsGlyph = () => page.locator('[data-toolbar] [data-surface-row] button[aria-label="Session cards"]');
+    await shot(page, meta('t815-cards-chord', 'The toolbar’s Session cards holding the keyboard', 'A session in front; Tab to Session cards in the toolbar’s row of surfaces', 'Session cards focused, its word and its shortcut the tooltip', ['app', 'panel', 'ui']), async () => {
+      await opened('compact');
+      await focused(cardsGlyph());
+    }, { check: tipOpen(page, cardsGlyph, 'Session cards', 'Session cards', formatChord(ACTIONS['panel.toggle'].chord!)) });
+
+    // No scene for a compaction line's identifiers: the owner's ruling of 2026-11-28 (board ticket 815) leaves its words
+    // plain, with no tip and no Tab stop, as on master's line at rest.
+
+    // The message box's location chip: its folder and branch the tip (composer/frame/LocationChip.tsx, named
+    // `Location <path>`, as m2-location-popover finds it)
+    const locationChip = () => toolbar().locator('button[aria-label^="Location "]');
+    await shot(page, meta('t815-location-chip', 'The message box’s location chip holding the keyboard', 'The compacted session; Tab to the folder chip under the message box', 'The chip focused, its folder and branch the tooltip', ['composer/frame', 'ui']), async () => {
+      await opened('compact');
+      await focused(locationChip());
+    }, { check: tipOpen(page, locationChip, 'the location chip') });
+
+    // Another session's message: its address, owners and summary merged into the line's one tip (rows/AgentMessage.tsx,
+    // the line's `data-address`), where the tip has a fact beyond the address. This fixture's sender has none (no owners,
+    // no summary): by the owner's ruling of 2026-11-28 its line, focused, opens no tip
+    const peer = () => pane(page).locator('.transcript-peer[data-peer][data-address]');
+    const peerLine = () => peer().locator('button.transcript-line-words');
+    await shot(page, meta('t815-peer-line', 'A message from another session, its line holding the keyboard', 'The session that listed its peers, every turn and run opened; Tab to the other session’s message', 'The message’s line focused and no tooltip: the sender’s bare address is none (the owner’s ruling of 2026-11-28); owners and a summary, where a frame has them, would be its tip with the address', ['transcript/view/rows', 'ui']), async () => {
+      await opened('listing');
+      await unfoldAll(page);
+      await seek(page, peerLine());
+      await focused(peerLine());
+    }, {
+      check: async () => {
+        await expect(peerLine().first(), 'the message’s line holds the keyboard').toBeFocused({ timeout: 3_000 });
+        await expect(peer().first(), 'a bare address to tell').toHaveAttribute('data-address', /.+/);
+        await expect(page.getByRole('tooltip'), 'no tip for an address alone').toHaveCount(0, { timeout: 3_000 });
+      },
+    });
+
+    // Files: every row's whole path is its tip, opened as the arrows reach it (tools/code/files/FilesTool.tsx)
+    const filesFocus = () => surface(page, 'files').locator('[role="treeitem"]:focus');
+    await shot(page, meta('t815-files-row', 'Files, a row arrowed to', 'The compacted session, Files with src open; focus src’s row, then ↓', 'The row under src focused, its whole path its tooltip: each row opens one as the arrows reach it', ['tools/code/files', 'panel', 'ui']), async () => {
+      await opened('compact');
+      await sideSurface(app, page, 'files');
+      await filesTree(page);
+      const root = surface(page, 'files').locator('[role="treeitem"][data-kind="root"]').first();
+      if ((await root.getAttribute('aria-expanded')) === 'false') await root.click();
+      const src = treeItem(page, `${repo}/src`);
+      if ((await src.getAttribute('aria-expanded')) === 'false') await src.click();
+      await expect(treeItem(page, `${repo}/src/sidebar.ts`)).toBeVisible({ timeout: 10_000 });
+      await focused(src);
+      await page.keyboard.press('ArrowDown');
+      await page.waitForTimeout(600);
+    }, {
+      check: async () => {
+        await tipOpen(page, filesFocus, 'the focused row')();
+        if ((await filesFocus().first().getAttribute('data-path')) === `${repo}/src`) notes.push('↓ left the keyboard on src: its own tip');
+      },
+    });
+
+    // The browser's chrome: its tips open above it and never over the live page (tools/browser/View.tsx, TipsAbove); a
+    // new tab on a scratch page has no page to go back to
+    const browser = () => surface(page, 'browser');
+    const browserTab = async () => {
+      await opened('compact');
+      await sideSurface(app, page, 'browser');
+      value(await invoke(page, 'browser.tabs.open', { appSessionId: ids.compact as never, url: server.url('/a.html'), select: true } as never));
+      await page.waitForTimeout(3000);
+    };
+    const chip = () => browser().locator('[data-browser-chip] [role="tab"][aria-selected="true"]');
+    await shot(page, meta('t815-browser-tab', 'Browser, a tab holding the keyboard', 'The compacted session, Browser, a scratch page open; Tab to its tab in the strip', 'The tab focused, its title and address the tooltip, opened above the strip, never over the page', ['tools/browser/chrome', 'tools/browser', 'ui']), async () => {
+      await browserTab();
+      await focused(chip());
+    }, {
+      check: checks(tipOpen(page, chip, 'the tab', '/a.html'), async () => {
+        const owner = (await chip().first().boundingBox())!;
+        const tipBox = (await page.locator('[data-radix-popper-content-wrapper]').filter({ has: page.getByRole('tooltip') }).first().boundingBox())!;
+        expect(tipBox.y + tipBox.height, 'the tip above the strip').toBeLessThanOrEqual(owner.y + 1);
+      }),
+    });
+    const back = () => browser().getByRole('button', { name: BROWSER_COPY.back, exact: true });
+    await shot(page, meta('t815-back-greyed', 'Browser, Back greyed, holding the keyboard', 'The compacted session, Browser, a new tab on a scratch page; Tab to Back', 'Back greyed and focused: its word, and under it why it is greyed', ['tools/browser/chrome', 'ui']), async () => {
+      await browserTab();
+      await focused(back());
+    }, { check: checks(greyedGlyph(back, 'Back'), tipOpen(page, back, 'Back', BROWSER_COPY.back, BROWSER_COPY.noBack)) });
+    await closeOverlays(page);
+    // the browser's page is a native view over the window: closed, so nothing later is under it
+    if (await browser().isVisible().catch(() => false)) await menu(app, 'surface.browser').catch(() => undefined);
+
+    // The resume chooser's preview, drawn at rest: the Worktree fact of a session run in a worktree's subfolder, and its
+    // branch drawn whole on as many lines as it takes (resume/ResumeChooser.tsx, SessionPreview)
+    const chooser = () => page.locator('[data-resume-chooser]');
+    const fact = (label: string) => chooser().locator('[data-testid="resume-preview"]').locator(`xpath=.//dt[normalize-space()="${label}"]/following-sibling::dd[1]`);
+    await shot(page, meta('t815-resume-worktree', 'The resume chooser, a session in a worktree’s subfolder', 'Type /resume in the compacted session, turn on All worktrees, then type “word-tips”', 'The preview of a session run in src/ of a linked worktree: its Folder, the new Worktree fact (the checkout’s root) and its long branch wrapping', ['resume', 'widgets']), async () => {
+      await opened('compact');
+      await typed(page, 'resume');
+      await expect(dialogOf(page, 'resume')).toBeVisible({ timeout: 15_000 });
+      // the chips run All projects, Current branch, All worktrees, Archived (resume/ResumeChooser.tsx, TOGGLES)
+      const worktrees = chooser().locator('[role="group"] button[aria-pressed]').nth(2);
+      if ((await worktrees.getAttribute('aria-pressed')) !== 'true') await worktrees.click();
+      await chooser().locator('input').first().fill('word-tips');
+      await expect(fact(T815_WORDS.worktree)).toBeVisible({ timeout: 10_000 });
+    }, {
+      check: checks(
+        () => inView(fact(T815_WORDS.worktree), 'the Worktree fact'),
+        () => inView(fact(T815_WORDS.branch), 'the Branch fact'),
+        async () => {
+          const lines = await fact(T815_WORDS.branch).first().evaluate((el) => {
+            const style = getComputedStyle(el);
+            return el.getBoundingClientRect().height / (parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.4);
+          });
+          if (lines < 1.5) notes.push('the branch took one line: it did not wrap');
+        },
+      ),
+      after: () => closeOverlays(page),
+    });
+    await reset(page);
+
+    // A deck with no slides: Present greyed with why (tools/presentation/header.ts); with the deck in front no session's
+    // tab is, so Session cards is greyed too (panel/SurfaceRow.tsx)
+    let deck: string | null = null;
+    const deckTab = async () => {
+      if (deck === null) {
+        const made = await invoke(page, 'artifacts.create', { kind: 'presentation', title: 'Empty deck' } as never);
+        if (!made.ok) throw new Error(made.error.message);
+        const id = (made.value as { artifact: { id: string } }).artifact.id;
+        await page.evaluate(([a, f]) => (window as unknown as { __maws_presentations: { seed(id: string, files: Record<string, string>): Promise<void> } }).__maws_presentations.seed(a, f), [id, { 'project/deck.json': deckJson('Empty deck', []) }] as const);
+        deck = id;
+      }
+      const tab = page.locator(`[data-region="main"] [data-artifact-tab="${deck}"]`);
+      if (!(await tab.isVisible().catch(() => false))) {
+        await library(app, page);
+        await page.locator(`[data-library] article[data-artifact-row="${deck}"]`).click();
+        await expect(tab).toBeVisible({ timeout: 20_000 });
+      }
+      await expect(tab.locator('[data-deck-editor]').first(), 'the deck editor').toBeVisible({ timeout: 20_000 });
+    };
+    // the deck's actions are drawn in its own toolbar ("Deck", its toolbar host: panel/PanelHeader.tsx's portal), not a
+    // header row: Present, the first, as a worded button
+    const present = () => page.locator('[data-region="main"] [data-editor-toolbar]').filter({ visible: true }).first().locator('[data-editor-action="present"]');
+    await shot(page, meta('t815-present-greyed', 'A deck with no slides, Present holding the keyboard', 'Artifacts, a deck whose files name no slide; Tab to Present in its header', 'Present greyed and focused: its word, and under it why it is greyed', ['tools/presentation', 'panel', 'ui']), async () => {
+      await deckTab();
+      await focused(present());
+    }, { check: checks(greyedGlyph(present, 'Present'), tipOpen(page, present, 'Present', T815_WORDS.nothingToPresent)) });
+    await shot(page, meta('t815-cards-greyed', 'The toolbar’s Session cards greyed, holding the keyboard', 'A deck in front; Tab to Session cards in the toolbar’s row of surfaces', 'Session cards greyed and focused: its word and shortcut, and under them why it is greyed', ['app', 'panel', 'ui']), async () => {
+      await deckTab();
+      await focused(cardsGlyph());
+    }, { check: checks(greyedGlyph(cardsGlyph, 'Session cards'), tipOpen(page, cardsGlyph, 'Session cards', 'Session cards')) });
+    await reset(page);
+  } catch (error) {
+    stopped(error);
+  } finally {
+    await maws.cleanup();
+    await server.close();
+  }
+});
+
+// ======================================================================================================================
 // Launch 17 (the question sheet's C3 M6, the built look; docs/doperpowers/plans/2026-11-23-question-sheet-c3-maws-app.md,
 // "The look"): the sheet's surfaces as the owner first sees them built. Three sessions the engine store lists and nothing
 // runs, so each reads stopped; the door is the stand-in (test/support/fake-sminos-cli.mjs) behind sheet-look's launcher,
@@ -8485,3 +8776,463 @@ function quietOrg({ status, view, grants }: Seeded): OrgSeed {
 }
 // An invented code destination (org-page.spec.ts's shape): where a new delegation's code would be stored
 const DESTINATION = { project: 'maws-example-prod', secret: 'desk-provisioning-v2', account: 'cli-owner@maws-example-prod.iam.gserviceaccount.com' };
+
+// ======================================================================================================================
+// The owner's observation set 4 (UX wave): the four changes the owner asked for after using the app, each in the state
+// it is about, on the branch's build and, as the "before", on master's (the m scenes' way: master's checkout with this
+// file and e2e/support taken from the branch). One launch alone, from either build:
+//
+//   WORDS_OUT=$HOME/maws-words/o4-after pnpm shots:words -g "owner obs 4"
+//
+// A fresh profile on the replay engine, the default route Direct. Four sessions the engine store lists: three started
+// here on replay journals built below (each its handshake, one turn, then what its scene asks of the engine), one never
+// started (an invented transcript):
+//   models  started; its turn done, then the engine's model list (pass2/auto-routed seq 143) for each list_models asked;
+//           the new chat's menu is opened with it running, so a session on this Mac has listed the engine's models
+//   bypass  started; then the engine's answer to set_permission_mode bypassPermissions, recorded on engine 2.1.332 by
+//           uxwave-obs4-bypass: on a build whose launch line carries --allow-dangerously-skip-permissions (the branch:
+//           src/engine-host/launch.ts) the flagged session's success and status (bypass-default seq 42, 43), on one
+//           whose line does not (master) the unflagged session's refusal (bypass-unflagged seq 8). The replay never
+//           reads the launch line, so the rig picks the answer the engine gives that line.
+//   auto    started in auto; its turn's Bash call denied because auto mode is unavailable (tool_result_meta
+//           automode-unavailable, test/fixtures/transcript/denials.jsonl's shape), then the engine's success and status
+//           for set_permission_mode default (uxwave-851-set-mode's shapes)
+//   fold    (invented) one Bash call: a 45-line script written through a heredoc, then its 60 lines of output
+// Every scene starts what it needs (a session once: the replay seam hands each start the next journal, built for the
+// scenes wanted, in their order), so WORDS_ONLY=o4-<id> runs any one alone.
+// ======================================================================================================================
+const O4 = { models: 1, bypass: 2, auto: 3, fold: 4 } as const;
+type O4Key = keyof typeof O4;
+const o4DiskId = (key: O4Key) => `0f7a8b9c-0000-4000-8000-0000000004${String(O4[key]).padStart(2, '0')}`;
+const O4_IDS = ['o4-model-menu-new-chat', 'o4-model-menu-session', 'o4-mode-menu-bypass', 'o4-auto-card-before-press', 'o4-auto-card-after-press', 'o4-tool-block-open', 'o4-tool-block-folded'];
+// The started sessions: the title the store lists, the prompt each start sends, the engine's reply
+const O4_LIVE = {
+  models: { title: 'Review the quota change', prompt: 'Get ready to review the quota change.', reply: 'Ready: the quota change is open.' },
+  bypass: { title: 'Run the release checklist', prompt: 'Set up the release checklist.', reply: 'The checklist is ready; tell me when to run it.' },
+  auto: { title: 'Run the unit tests', prompt: 'Run the unit tests.', reply: 'Auto mode isn’t available for this session, so the tests did not run. Switch to Manual mode and I will ask before running them.' },
+} as const;
+const O4_DENIED = 'toolu_01O4AutoTests';
+const O4_FOLD = 'toolu_01O4FoldScript';
+// Whether this checkout launches every session so Bypass permissions can be chosen later (the branch's first change)
+const o4Build = () => readFileSync(join(REPO_ROOT, 'src/engine-host/launch.ts'), 'utf8').includes("'--allow-dangerously-skip-permissions'");
+
+type O4Row = { seq: number; direction: 'in' | 'out' | 'meta'; at: string; frame: Record<string, unknown> };
+const o4Frame = (path: string, seq: number): Record<string, unknown> =>
+  structuredClone((readFileSync(join(REPO_ROOT, path), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as O4Row).find((row) => row.seq === seq) as O4Row).frame);
+// Every string equal to a key of `swap` becomes its value, at any depth (computer-use-replay.ts's way)
+function o4Swapped<T>(value: T, swap: Record<string, string>): T {
+  if (typeof value === 'string') return (swap[value] ?? value) as T;
+  if (Array.isArray(value)) return value.map((entry) => o4Swapped(entry, swap)) as T;
+  if (value !== null && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, o4Swapped(entry, swap)])) as T;
+  return value;
+}
+const O4_FIXTURES = {
+  handshake: 'test/fixtures/engine/replay-handshake.jsonl',
+  routed: 'spikes/protocol-probe/fixtures/pass2/auto-routed.jsonl', // init seq 9 (its session and cwd), list_models seq 142, 143
+  echoed: 'spikes/protocol-probe/fixtures/pass2/bash-context-echoed.jsonl', // assistant text seq 26, result seq 30
+  steer: 'spikes/protocol-probe/fixtures/pass3/steer-next.jsonl', // a Bash tool_use seq 38
+  flagged: 'spikes/protocol-probe/fixtures/uxwave/uxwave-obs4-bypass-default.jsonl', // bypass's success seq 42, status 43
+  unflagged: 'spikes/protocol-probe/fixtures/uxwave/uxwave-obs4-bypass-unflagged.jsonl', // bypass refused, seq 8
+};
+const O4_RECORDED = {
+  init: { session: '9d753242-8280-4bb4-a144-501cf423d6a1', cwd: '/private/tmp/maws-probe2-Gcfvti' },
+  echoed: { session: 'fd4c2f15-a381-402d-a125-a0f08a713e9c', prompt: 'a37362a6-a117-4985-b0f9-cae7bfad6114' },
+  steer: { session: '4e220cb8-9e75-4d8a-b1a9-c37655666eac' },
+  flagged: { session: 'be44870e-c02d-4781-9012-13f7855f0431', request: '07120948-7a92-456a-ab9b-ef8e64d62376' },
+  unflagged: { request: 'f05b1545-f8ea-4b9d-813b-587bd6cca2e6' },
+};
+// One started session's journal: the replay's handshake (its status without the relay's rows), the pin the seam reads,
+// one human turn, then what the scene asks. Ends with no exit row: past its last row the replay holds, answering reads
+// with an empty success.
+class O4Journal {
+  private readonly rows: O4Row[] = [];
+  private minted = 0;
+  constructor(
+    private readonly sessionId: string,
+    private readonly cwd: string,
+  ) {
+    this.push('meta', { event: 'provenance', charter: 'docs/charter.md', source: Object.values(O4_FIXTURES).join(', '), note: 'Synthetic, built by e2e/words-shots.rig.ts for the owner’s observation set 4.' });
+    for (const row of readFileSync(join(REPO_ROOT, O4_FIXTURES.handshake), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as O4Row)) this.push(row.direction, row.seq === PRELUDE_STATUS_ANSWER ? directStatus(row.frame) : row.frame);
+    this.push('meta', { event: 'spawn', args: ['--session-id', sessionId], note: 'the pin the replay seam reads' });
+  }
+  private push(direction: O4Row['direction'], frame: Record<string, unknown>) {
+    this.rows.push({ seq: this.rows.length + 1, direction, at: '2026-11-27T12:00:00.000Z', frame });
+  }
+  private uuid(): string {
+    return `c4${this.sessionId.at(-1)}40000-0000-4000-8000-${String(++this.minted).padStart(12, '0')}`;
+  }
+  // The person's prompt the replay holds at, `started`, the session's init in `mode`, `between` (the turn's work), the
+  // assistant's text, the result and `completed`.
+  turn(text: string, mode: 'auto' | 'default', between: () => void = () => {}): void {
+    const prompt = this.uuid();
+    this.push('out', { type: 'user', uuid: prompt, message: { role: 'user', content: '(written by MAWS)' }, parent_tool_use_id: null, origin: { kind: 'human' } });
+    this.push('in', { type: 'command_lifecycle', command_uuid: prompt, state: 'started', uuid: this.uuid(), session_id: this.sessionId });
+    this.push('in', { ...o4Swapped(o4Frame(O4_FIXTURES.routed, 9), { [O4_RECORDED.init.session]: this.sessionId, [O4_RECORDED.init.cwd]: this.cwd }), permissionMode: mode });
+    between();
+    const swap = { [O4_RECORDED.echoed.session]: this.sessionId, [O4_RECORDED.echoed.prompt]: prompt };
+    const assistant = o4Swapped(o4Frame(O4_FIXTURES.echoed, 26), swap) as Record<string, unknown> & { message: Record<string, unknown> };
+    this.push('in', { ...assistant, uuid: this.uuid(), message: { ...assistant.message, id: `msg_o4${this.uuid().replace(/-/g, '')}`, content: [{ type: 'text', text }] } });
+    this.push('in', { ...o4Swapped(o4Frame(O4_FIXTURES.echoed, 30), swap), result: text, uuid: this.uuid(), user_message_uuid: prompt, user_message_uuids: [prompt] });
+    this.push('in', { type: 'command_lifecycle', command_uuid: prompt, state: 'completed', uuid: this.uuid(), session_id: this.sessionId });
+  }
+  // A Bash call the engine denied because auto mode is unavailable for the session
+  autoDenied(toolUseId: string, input: { command: string; description: string }): void {
+    const call = o4Swapped(o4Frame(O4_FIXTURES.steer, 38), { [O4_RECORDED.steer.session]: this.sessionId }) as Record<string, unknown> & { message: Record<string, unknown> };
+    this.push('in', { ...call, uuid: this.uuid(), message: { ...call.message, id: `msg_o4${this.uuid().replace(/-/g, '')}`, content: [{ type: 'tool_use', id: toolUseId, name: 'Bash', input, caller: { type: 'direct' } }] }, wire_tool_inputs: { [toolUseId]: input } });
+    const words = 'Auto mode is unavailable for this session.';
+    this.push('in', {
+      type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content: words, is_error: true }] }, parent_tool_use_id: null, uuid: this.uuid(),
+      tool_use_result: `Error: ${words}`, tool_result_meta: [{ id: toolUseId, non_execution_kind: 'automode-unavailable' }], session_id: this.sessionId,
+    });
+  }
+  // set_permission_mode as MAWS writes it, and the engine's answer: its success and the status naming the new mode, or
+  // the recorded answer `answer` (its request id the recorded one, which the replay maps onto MAWS's)
+  setMode(mode: string, answer?: { frame: Record<string, unknown>; request: string }): void {
+    const request = answer?.request ?? this.uuid();
+    this.push('out', { type: 'control_request', request_id: request, request: { subtype: 'set_permission_mode', mode } });
+    if (answer) return this.push('in', answer.frame);
+    this.push('in', { type: 'control_response', response: { subtype: 'success', request_id: request, response: { mode } } });
+    this.push('in', { type: 'system', subtype: 'status', status: null, permissionMode: mode, uuid: this.uuid(), session_id: this.sessionId });
+  }
+  // The engine's status naming its mode, as it follows an accepted set_permission_mode
+  status(frame: Record<string, unknown>): void {
+    this.push('in', { ...frame, uuid: this.uuid(), session_id: this.sessionId });
+  }
+  // `count` list_models asks answered with the engine's list, each taken by the next ask in order; only reads follow,
+  // so one never asked holds nothing up
+  models(count: number): void {
+    const answer = o4Frame(O4_FIXTURES.routed, 143) as { response: Record<string, unknown> };
+    for (let k = 0; k < count; k++) {
+      const request = this.uuid();
+      this.push('out', { type: 'control_request', request_id: request, request: { subtype: 'list_models' } });
+      this.push('in', { type: 'control_response', response: { ...answer.response, request_id: request } });
+    }
+  }
+  write(dir: string, name: string): string {
+    const path = join(dir, `${name}.jsonl`);
+    writeFileSync(path, this.rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
+    return path;
+  }
+}
+function o4Journal(key: Exclude<O4Key, 'fold'>, repo: string, dir: string): string {
+  const journal = new O4Journal(o4DiskId(key), repo);
+  const live = O4_LIVE[key];
+  if (key === 'models') {
+    journal.turn(live.reply, 'auto');
+    journal.models(8);
+  } else if (key === 'bypass') {
+    journal.turn(live.reply, 'auto');
+    if (o4Build()) {
+      journal.setMode('bypassPermissions', { frame: o4Frame(O4_FIXTURES.flagged, 42), request: O4_RECORDED.flagged.request });
+      journal.status(o4Frame(O4_FIXTURES.flagged, 43));
+    } else journal.setMode('bypassPermissions', { frame: o4Frame(O4_FIXTURES.unflagged, 8), request: O4_RECORDED.unflagged.request });
+    journal.models(4);
+  } else {
+    journal.turn(live.reply, 'auto', () => journal.autoDenied(O4_DENIED, { command: 'pnpm test', description: 'Run the unit tests' }));
+    journal.setMode('default');
+    journal.models(4);
+  }
+  return journal.write(dir, `o4-${key}`);
+}
+// The fold session's transcript, as the engine writes one (tcTranscript's shape): the prompt, a note, the Bash call that
+// writes a 45-line script through a heredoc and runs it (a command past Show more's bound), its 60 lines of output, the
+// answer.
+function o4FoldTranscript(repo: string): Record<string, unknown>[] {
+  const engineId = o4DiskId('fold');
+  const rows: Record<string, unknown>[] = [];
+  let parent: string | null = null;
+  let n = 0;
+  let clock = Date.UTC(2026, 10, 27, 9, 0, 0);
+  const add = (type: string, fields: Record<string, unknown>) => {
+    const id = `c4f00000-0000-4000-8000-${String(++n).padStart(12, '0')}`;
+    rows.push({ type, uuid: id, parentUuid: parent, isSidechain: false, cwd: repo, sessionId: engineId, version: '2.1.322', timestamp: new Date((clock += 4_000)).toISOString(), userType: 'external', entrypoint: 'sdk-ts', ...fields });
+    parent = id;
+  };
+  const assistant = (content: unknown[], stop: string) => add('assistant', { message: { id: `msg_o4f${String(n).padStart(4, '0')}`, type: 'message', role: 'assistant', model: 'claude-haiku-4-5-20251001', content, stop_reason: stop, usage: { input_tokens: 1, output_tokens: 1 } } });
+  const windows = Array.from({ length: 20 }, (_, k) => `  { start: '${String(k).padStart(2, '0')}:00', hours: 5 },`);
+  const script = [
+    "cat > scripts/check-quota.ts <<'EOF'",
+    "import { resetAfterMs } from '../src/quota';",
+    '',
+    '// Each five-hour window of a day, and where its reset falls',
+    'const windows = [',
+    ...windows,
+    '];',
+    '',
+    'function resetOf(start: string, hours: number) {',
+    "  const [h, m] = start.split(':').map(Number);",
+    '  const at = (h * 60 + m) * 60_000 + hours * 3_600_000;',
+    '  return at === resetAfterMs + (h * 60 + m) * 60_000;',
+    '}',
+    '',
+    'let failed = 0;',
+    'for (const [k, w] of windows.entries()) {',
+    '  const ok = resetOf(w.start, w.hours);',
+    "  console.log(`window ${String(k + 1).padStart(2, '0')} · ${w.start} · ${ok ? 'ok' : 'off'}`);",
+    '  if (!ok) failed += 1;',
+    '}',
+    'console.log(`${windows.length - failed} of ${windows.length} windows reset on time`);',
+    'process.exit(failed === 0 ? 0 : 1);',
+    'EOF',
+    'pnpm tsx scripts/check-quota.ts',
+  ].join('\n');
+  const output = [
+    ...Array.from({ length: 5 }, (_, day) => Array.from({ length: 12 }, (_, k) => `day ${day + 1} · window ${String(k + 1).padStart(2, '0')} · ok`)).flat(),
+    '60 of 60 windows reset on time',
+  ].join('\n');
+  add('user', { message: { role: 'user', content: 'Check that every five-hour window resets on time.' }, origin: { kind: 'human' }, promptSource: 'sdk', turnOrigin: 'human' });
+  assistant([{ type: 'text', text: 'Writing a small script that walks each window of the day.' }], 'tool_use');
+  assistant([{ type: 'tool_use', id: O4_FOLD, name: 'Bash', input: { command: script, description: 'Check each window’s reset' } }], 'tool_use');
+  add('user', { toolUseResult: { stdout: output, stderr: '', interrupted: false, isImage: false, noOutputExpected: false }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: O4_FOLD, content: output, is_error: false }] } });
+  assistant([{ type: 'text', text: 'Every window resets on time: 60 of 60 over five days.' }], 'end_turn');
+  add('system', { subtype: 'turn_duration', durationMs: 42_000 });
+  return rows;
+}
+
+test('owner obs 4: the model menu, Bypass, the Auto card, folding a tool block', async () => {
+  test.setTimeout(600_000);
+  if (!O4_IDS.some(wanted)) return;
+  const repos = REPOS.map((name) => makeRepo(name, name === 'stages' ? 'scheduled' : undefined));
+  const repoOf = (key: O4Key) => repos[O4[key] % repos.length]!;
+  const config = join(SCRATCH, 'claude-config-o4');
+  rmSync(config, { recursive: true, force: true });
+  for (const key of ['models', 'bypass', 'auto'] as const) seedSession(config, repoOf(key), o4DiskId(key), O4_LIVE[key].title, '2026-11-27T08:00:00.000Z');
+  const project = join(config, 'projects', repoOf('fold').replace(/[^a-zA-Z0-9]/g, '-'));
+  mkdirSync(project, { recursive: true });
+  writeFileSync(join(project, `${o4DiskId('fold')}.jsonl`), `${o4FoldTranscript(repoOf('fold')).map((row) => JSON.stringify(row)).join('\n')}\n`);
+  trust(config);
+  // the journals of the sessions the wanted scenes start, in the order the scenes start them
+  const journals = join(SCRATCH, 'journals');
+  mkdirSync(journals, { recursive: true });
+  const needs: [Exclude<O4Key, 'fold'>, string[]][] = [
+    ['models', ['o4-model-menu-new-chat', 'o4-model-menu-session']],
+    ['bypass', ['o4-mode-menu-bypass']],
+    ['auto', ['o4-auto-card-before-press', 'o4-auto-card-after-press']],
+  ];
+  const live = needs.filter(([, scenes]) => scenes.some(wanted)).map(([key]) => o4Journal(key, repoOf(key), journals));
+  const usage = usageFixture();
+  const userData = join(SCRATCH, 'profile-o4');
+  rmSync(userData, { recursive: true, force: true });
+  mkdirSync(userData, { recursive: true });
+  const maws = await launchMaws({ userData, prepare: noGh, env: BASE_ENV({ MAWS_ENGINE_REPLAY: '1', ...(live.length > 0 && { MAWS_E2E_REPLAY_FIXTURES: live.join(',') }), CLAUDE_CONFIG_DIR: config, MAWS_CLAUDE_USAGE_DIR: usage, PATH: NO_GH_PATH }) });
+  const { page } = maws;
+  try {
+    await size(maws);
+    await light(page);
+    value(await invoke(page, 'settings.set', { gateway: { defaultRoute: 'direct' } })); // no relay in the run
+    console.log(`[words] owner obs 4: this checkout ${o4Build() ? 'launches' : 'does not launch'} sessions with --allow-dangerously-skip-permissions`);
+    const keys = Object.keys(O4) as O4Key[];
+    const sid: Partial<Record<O4Key, string>> = {};
+    await expect.poll(async () => {
+      const { sessions } = value(await invoke(page, 'session.list', {}));
+      for (const key of keys) sid[key] = sessions.find((s) => s.engineSessionId === o4DiskId(key))?.appId ?? '';
+      return keys.every((key) => sid[key]);
+    }, { timeout: 30_000 }).toBe(true).catch((error: unknown) => setupFailed(`the obs 4 sessions’ index (${keys.filter((key) => !sid[key]).join(', ')} not listed)`, error));
+    await dismissToasts(page);
+    const idOf = (key: O4Key) => {
+      if (!sid[key]) throw new Error(`the ${key} session was not listed by the index`);
+      return sid[key]!;
+    };
+    const statusOf = async (key: O4Key) => value(await invoke(page, 'session.status', { appSessionId: idOf(key) as never }));
+    // A session opened, and started once with its prompt (a retry never asks the seam for a second journal), its turn's
+    // reply drawn
+    const asked = new Set<O4Key>();
+    const opened = async (key: Exclude<O4Key, 'fold'>) => {
+      await openSession(page, idOf(key));
+      if (!asked.has(key)) {
+        asked.add(key);
+        const { prompt } = O4_LIVE[key];
+        value(await invoke(page, 'session.start', { appSessionId: idOf(key) as never, message: { content: prompt, display: prompt }, options: { gateway: 'direct', trust: 'accepted' } }));
+      }
+      await expect.poll(async () => (await statusOf(key)).process, { message: `the ${key} session ready`, timeout: 60_000 }).toBe('ready');
+      await toEnd(page);
+      await soft(pane(page).getByText(O4_LIVE[key].reply), `the ${key} session’s reply`, 30_000);
+    };
+    const toolbar = () => pane(page).locator('[data-composer] [role="toolbar"]').first();
+    // the model menu's model view as launch 1's and 10's scenes find it (widgets/ModelSelector.tsx: `data-effort-title`
+    // inside the button that names the model, `data-model-selector` the view shown, on both builds)
+    const selector = () => page.locator('[data-model-selector]').first();
+    const modelView = () => page.locator('[data-model-selector="model"]').first();
+    const toModels = async (chip: Locator) => {
+      await chip.click();
+      await expect(selector()).toBeVisible({ timeout: 10_000 });
+      if ((await selector().getAttribute('data-model-selector')) !== 'model') await selector().locator('button:has([data-effort-title])').first().click();
+      await expect(modelView()).toBeVisible({ timeout: 5_000 });
+    };
+    const listShown = async () => {
+      await expect(modelView(), 'the model view').toBeVisible({ timeout: 3_000 });
+      await inView(modelView().locator('[role="menuitemradio"]'), 'its list’s rows');
+    };
+    const META_MODEL = ['widgets', 'composer/frame', 'sessions', 'src/engine-host'];
+
+    // 1. A new chat's model menu before Send, a session running on this Mac (models): New chat as launch 10's
+    // m2-new-chat-model-view makes it (session.create, File › New chat), its tab found by its setup intent
+    const intents = async () => value(await invoke(page, 'session.intent.list', undefined)).intents.map((intent) => intent.appSessionId as string);
+    let before: Set<string> | null = null; // read once, by the first attempt: a retry's New chat reuses its empty chat
+    let chat: string | null = null;
+    const newChat = () => pane(page).locator(`[data-composer="${chat}"]`);
+    await shot(page, m0({ id: 'o4-model-menu-new-chat', title: 'New chat, the model menu before Send', how: 'The session “Review the quota change” started on the replay engine (the engine’s list read once it runs), then File › New chat (⌘N), the model chip under the message box, then the model’s name at the menu’s top (launch o4)', state: 'The models a new chat offers before its first Send. The branch: the engine’s list, the start’s model checked, no Default row and no route segment over it. Master: its own list, with Default and the route segment', folders: META_MODEL }), async () => {
+      await opened('models');
+      await reset(page);
+      const known = (before ??= new Set(await intents()));
+      await menu(maws.app, 'session.new');
+      await expect.poll(async () => {
+        const made = (await intents()).find((id) => !known.has(id));
+        chat = made === undefined ? null : await addressed(page, made);
+        return chat;
+      }, { message: 'New chat’s setup intent', timeout: 10_000 }).not.toBeNull();
+      await expect(newChat(), 'the new chat’s tab shown').toBeVisible({ timeout: 10_000 });
+      await toModels(newChat().locator('[role="toolbar"] button[aria-haspopup="dialog"]:not([data-context-ring])').last());
+      await page.waitForTimeout(1500); // the branch reads the catalogue again as the menu opens, its spinner until it answers
+    }, {
+      check: async () => {
+        await expect(newChat(), 'the new chat’s tab shown').toBeVisible({ timeout: 3_000 });
+        await listShown();
+      },
+      after: () => closeOverlays(page),
+    });
+    await reset(page);
+
+    // 2. The same menu in the running session
+    await shot(page, m0({ id: 'o4-model-menu-session', title: 'The model menu during a session', how: 'The session “Review the quota change” started on the replay engine, its turn done; the model chip under the message box, then the model’s name at the menu’s top (launch o4)', state: 'The engine’s list for a running session, its model checked. The branch: no Default row. Master: the Default row first', folders: META_MODEL }), async () => {
+      await opened('models');
+      await toModels(toolbar().locator('button[aria-haspopup="dialog"]:not([data-context-ring])').last());
+    }, { check: listShown, after: () => closeOverlays(page) });
+    await reset(page);
+
+    // 3. The mode menu, Bypass permissions picked and confirmed (statusline/ModeMenu.tsx: Bypass's row set apart, behind
+    // its inline confirm; a refusal stays in the menu, role alert; a success closes it). The chip is the composer frame's
+    // ModeChip, its label "Permission mode <mode>" (a literal on both builds); the rows' and the confirm's words are the
+    // shared labels'.
+    const modeChip = () => toolbar().getByRole('button', { name: /^Permission mode/ }).first();
+    const modeMenu = () => page.locator('[data-radix-popper-content-wrapper]').filter({ has: page.locator('[role="menuitemradio"]') }).last();
+    let bypassAsked = false;
+    const bypassRow = () => modeMenu().getByRole('menuitemradio', { name: new RegExp(`^${PERMISSION_MODE_LABELS.bypassPermissions}`) }).first();
+    await shot(page, m0({ id: 'o4-mode-menu-bypass', title: 'The mode menu, Bypass permissions picked', how: 'The session “Run the release checklist” started on the replay engine in Auto, its turn done; the mode chip under the message box, Bypass permissions, then its confirm; on the branch the chip pressed again. The engine’s answer is the recorded one for the build’s launch line (launch o4)', state: 'The branch: the chip reads Bypass permissions, the menu open again with Bypass permissions checked. Master: the menu with the engine’s refusal under its rows (not launched with --dangerously-skip-permissions), the mode unchanged', folders: ['statusline', 'composer/frame', 'src/engine-host'], hover: true }), async () => {
+      await opened('bypass');
+      // confirmed once: the journal answers one set_permission_mode, and a second would end the replay as a mismatch
+      if (!bypassAsked && (await statusOf('bypass')).permissionMode.effective !== 'bypassPermissions') {
+        if ((await modeMenu().count()) === 0) await modeChip().click();
+        await expect(bypassRow()).toBeVisible({ timeout: 5_000 });
+        await bypassRow().click();
+        // the confirm takes the rows' place in the same popover, so it is found by its own group, not by the rows
+        const confirm = page.locator('[data-radix-popper-content-wrapper]').getByRole('group', { name: `Switch to ${PERMISSION_MODE_LABELS.bypassPermissions}`, exact: true }).getByRole('button', { name: `Switch to ${PERMISSION_MODE_LABELS.bypassPermissions}`, exact: true });
+        await expect(confirm).toBeVisible({ timeout: 5_000 });
+        bypassAsked = true;
+        await confirm.click();
+        await page.waitForTimeout(1500);
+      }
+      if (o4Build()) {
+        await expect.poll(async () => (await statusOf('bypass')).permissionMode.effective, { message: 'the engine’s mode', timeout: 10_000 }).toBe('bypassPermissions');
+        if ((await modeMenu().count()) === 0) await modeChip().click();
+      }
+      await page.mouse.move(W - 2, H - 2); // a hover capture: the pointer aside, the menu left open (a click outside would close it)
+    }, {
+      check: async () => {
+        await expect(modeMenu(), 'the mode menu open').toBeVisible({ timeout: 3_000 });
+        if (o4Build()) {
+          await expect(modeChip(), 'the chip').toHaveAttribute('aria-label', new RegExp(`^Permission mode ${PERMISSION_MODE_LABELS.bypassPermissions}`), { timeout: 3_000 });
+          await expect(bypassRow(), 'Bypass permissions checked').toHaveAttribute('aria-checked', 'true', { timeout: 3_000 });
+        } else {
+          await inView(modeMenu().getByRole('alert'), 'the engine’s refusal in the menu');
+          expect((await statusOf('bypass')).permissionMode.effective, 'the mode unchanged').not.toBe('bypassPermissions');
+        }
+      },
+      after: () => closeOverlays(page),
+    });
+    await reset(page);
+
+    // 4. Auto mode unavailable: the attention item the denied call raises, its card in the opened session
+    // (request-card/variants/Notice.tsx: `data-request-card` its item's id, `<session>:auto_mode_unavailable:<call>`),
+    // then its Switch to Manual mode pressed (the card's one button; its words the shared label's)
+    const autoCard = () => page.locator(`[data-region="main"] [data-request-card$=":auto_mode_unavailable:${O4_DENIED}"]`).first();
+    const autoItem = async () => value(await invoke(page, 'attention.list', undefined)).find((item) => item.appSessionId === sid.auto && item.kind === 'auto_mode_unavailable') ?? null;
+    const META_AUTO = ['request-card', 'request-card/variants', 'src/services/attention', 'composer/frame'];
+    await shot(page, m0({ id: 'o4-auto-card-before-press', title: 'Auto mode unavailable, before its button is pressed', how: 'The session “Run the unit tests” started on the replay engine in Auto; its turn’s `pnpm test` denied because auto mode is unavailable for the session (launch o4)', state: 'The denied call in the transcript and the Auto mode unavailable card with its Switch to Manual mode; the chip reads Auto', folders: META_AUTO }), async () => {
+      await opened('auto');
+      if ((await statusOf('auto')).permissionMode.effective !== 'auto') throw new Error('the auto session left auto mode in an earlier scene: this picture comes before the press');
+      await expect.poll(async () => (await autoItem())?.state ?? 'none', { message: 'the auto mode item', timeout: 15_000 }).not.toBe('none');
+      await toEnd(page);
+    }, { check: () => inView(autoCard(), 'the Auto mode unavailable card') });
+    await shot(page, m0({ id: 'o4-auto-card-after-press', title: 'Auto mode unavailable, after Switch to Manual mode', how: 'The session “Run the unit tests” as in o4-auto-card-before-press, then the card’s Switch to Manual mode pressed; the engine answers the mode change (launch o4)', state: 'The branch: the card gone, the transcript and the chip reading Manual. Master: the mode changed and the card still there until the next prompt', folders: META_AUTO }), async () => {
+      await opened('auto');
+      if ((await statusOf('auto')).permissionMode.effective === 'auto') {
+        await expect(autoCard()).toBeVisible({ timeout: 15_000 });
+        await autoCard().getByRole('button', { name: `Switch to ${PERMISSION_MODE_LABELS.default} mode`, exact: true }).click();
+      }
+      await expect.poll(async () => (await statusOf('auto')).permissionMode.effective, { message: 'the engine’s mode', timeout: 10_000 }).toBe('default');
+      await page.waitForTimeout(1500);
+      await toEnd(page);
+    }, {
+      check: async () => {
+        await expect(modeChip(), 'the chip').toHaveAttribute('aria-label', new RegExp(`^Permission mode ${PERMISSION_MODE_LABELS.default}`), { timeout: 3_000 });
+        if (o4Build()) {
+          await expect(autoCard(), 'the card gone').toHaveCount(0, { timeout: 5_000 });
+          expect((await autoItem())?.state ?? 'retired', 'the item retired').toBe('retired');
+        } else await inView(autoCard(), 'master’s card, still there');
+      },
+    });
+    await reset(page);
+
+    // 5. A tall open tool block: the call's line opened and its whole command shown (ShellDetail's Show more), scrolled so
+    // its output stands mid-list with the call's line above the window; then a click on its blank space (inside the
+    // output's box, in its right padding beside the lines, away from the copy glyph at its top and the scrollbar at its
+    // edge). The branch folds the call there (transcript/view/fold-on-click.ts), its line given the keyboard and brought
+    // into view; master leaves it open.
+    const cellOf = () => pane(page).locator(`[data-cell-id="cell:${O4_FOLD}"]`).first();
+    const lineOf = () => cellOf().locator(':scope > button.transcript-cell-line');
+    const outputOf = () => cellOf().locator('.transcript-shell-output > pre.transcript-output').first();
+    const tall = async () => {
+      await openSession(page, idOf('fold'));
+      await expect(pane(page).locator('.transcript-row[data-kind]').first()).toBeVisible({ timeout: 20_000 });
+      await unfold(page, pane(page).locator('.transcript-row[data-kind="divider"] button.transcript-disclosure[aria-expanded="false"]'), 'a closed turn’s line', 4);
+      await seek(page, cellOf());
+      if ((await lineOf().getAttribute('aria-expanded')) !== 'true') await press(page, lineOf(), 'the call’s line');
+      const more = cellOf().locator('.transcript-shell > button[aria-expanded="false"]');
+      if ((await more.count()) > 0) await press(page, more.first(), 'the command’s Show more');
+      await page.waitForTimeout(800);
+      const [at, list] = await Promise.all([outputOf().boundingBox(), scroller(page).boundingBox()]);
+      if (!at || !list) throw new Error('the call’s output is not drawn');
+      await scroller(page).evaluate((el, dy) => {
+        el.scrollTop += dy;
+        el.dispatchEvent(new Event('scroll'));
+      }, at.y + at.height / 2 - (list.y + list.height * 0.4));
+      await page.waitForTimeout(800);
+    };
+    const blankOf = async () => {
+      const at = await outputOf().boundingBox();
+      if (!at) throw new Error('the call’s output is not drawn');
+      const point = { x: at.x + at.width - 24, y: at.y + at.height / 2 };
+      const inside = await page.evaluate(([x, y, id]) => document.querySelector(`[data-cell-id="cell:${id}"]`)?.contains(document.elementFromPoint(x, y)) ?? false, [point.x, point.y, O4_FOLD] as const);
+      if (!inside) throw new Error(`the point (${Math.round(point.x)}, ${Math.round(point.y)}) is not on the call: something is drawn over it`);
+      return point;
+    };
+    const FOLD_FOLDERS = ['transcript/view', 'transcript/view/cells', 'transcript/view/rows'];
+    await shot(page, m0({ id: 'o4-tool-block-open', title: 'A tall tool block, open', how: 'The session “Check that every five-hour window resets on time” (invented), its turn opened, the Bash call’s line pressed and its command’s Show more, then scrolled to the call’s output (launch o4)', state: 'The call open past the window’s height: its 45-line command whole, its output mid-list, its line scrolled out of view above', folders: FOLD_FOLDERS }), async () => {
+      await tall();
+      await blankOf();
+    }, {
+      check: async () => {
+        await expect(lineOf(), 'the call open').toHaveAttribute('aria-expanded', 'true', { timeout: 3_000 });
+        await inView(outputOf(), 'its output');
+        await expect(lineOf(), 'its line above the window').not.toBeInViewport();
+      },
+    });
+    await shot(page, m0({ id: 'o4-tool-block-folded', title: 'A tall tool block, after a click on its blank space', how: 'The call as in o4-tool-block-open, then a click inside its output’s box beside the lines, on no text and no control (launch o4)', state: 'The branch: the call folded to its line where the reader is, the line in view holding the keyboard. Master: the call still open (only its line folds it)', folders: FOLD_FOLDERS }), async () => {
+      await tall();
+      const point = await blankOf();
+      await page.mouse.click(point.x, point.y);
+      await page.waitForTimeout(1200);
+    }, {
+      check: async () => {
+        if (o4Build()) {
+          await expect(lineOf(), 'the call folded').toHaveAttribute('aria-expanded', 'false', { timeout: 3_000 });
+          await inView(lineOf(), 'its line');
+          await expect.poll(() => lineOf().evaluate((el) => el === document.activeElement), { message: 'its line holds the keyboard', timeout: 3_000 }).toBe(true);
+        } else await expect(lineOf(), 'master’s call still open').toHaveAttribute('aria-expanded', 'true', { timeout: 3_000 });
+      },
+    });
+  } finally {
+    await maws.cleanup();
+  }
+});

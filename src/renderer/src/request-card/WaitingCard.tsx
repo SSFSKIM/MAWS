@@ -22,6 +22,7 @@ import { selectSheetModel, selectSheetSession, useSheets, watchSheet } from '../
 import { useTranscriptStore } from '../transcript';
 import { registeredActions } from '../transcript/view/registry';
 import { BareCount } from '../ui/count';
+import { Tip } from '../ui/tip'; // board ticket 815
 import { TONE_CLASS } from './controls';
 import { WAITING } from './copy';
 import { agentNameIn, requesterName } from './requester';
@@ -82,20 +83,23 @@ export function WaitingCard({ appSessionId }: { appSessionId: AppSessionId }) {
 // A sheet question's line: "from <agent>" is shown whole or not at all (the composite's writer, 2026-11-27). The
 // question and the asker share a row that wraps and shows its first line only: the question counts there as its first
 // twenty characters at least (its basis, never past its own width), so where the asker cannot stand whole beside those
-// and the age it wraps out of sight, and the question takes the line. The line's title and accessible name keep it.
+// and the age it wraps out of sight, and the question takes the line. The line's accessible name keeps it, and so does
+// its tip, which keyboard focus opens (board ticket 815: no system title); the name already says it, so no description.
 function SheetLine({ item, from, age, onChoose }: { item: AttentionItem; from: string | null; age: string; onChoose(): void }) {
   const heading = ATTENTION_HEADINGS[item.kind];
   const asker = from === null ? null : WAITING.from(from);
   return (
-    <button type="button" className={LINE} title={asker === null ? item.summary : `${item.summary} ${asker}`} data-waiting-card-line={item.id} onClick={onChoose}>
-      <span aria-hidden className={`shrink-0 ${TONE_CLASS[heading.tone]}`}>
-        {heading.char}
-      </span>
-      <span className="flex h-7 min-w-0 flex-1 flex-wrap content-start gap-x-1.5 overflow-hidden">
-        <span className="min-w-0 max-w-max grow basis-[20ch] truncate leading-7">{item.summary}</span>
-        {asker !== null && <span data-waiting-from="" className="shrink-0 leading-7 whitespace-nowrap text-fg-muted">{asker}</span>}
-      </span>
-      <span className="shrink-0 text-fg-muted tabular-nums">{age}</span>
-    </button>
+    <Tip content={asker === null ? item.summary : `${item.summary} ${asker}`}>
+      <button type="button" className={LINE} data-waiting-card-line={item.id} onClick={onChoose}>
+        <span aria-hidden className={`shrink-0 ${TONE_CLASS[heading.tone]}`}>
+          {heading.char}
+        </span>
+        <span className="flex h-7 min-w-0 flex-1 flex-wrap content-start gap-x-1.5 overflow-hidden">
+          <span className="min-w-0 max-w-max grow basis-[20ch] truncate leading-7">{item.summary}</span>
+          {asker !== null && <span data-waiting-from="" className="shrink-0 leading-7 whitespace-nowrap text-fg-muted">{asker}</span>}
+        </span>
+        <span className="shrink-0 text-fg-muted tabular-nums">{age}</span>
+      </button>
+    </Tip>
   );
 }

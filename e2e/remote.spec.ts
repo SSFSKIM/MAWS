@@ -1026,7 +1026,8 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
       // the word cut (T429): what is drawn is the machine's name; "forwarded from" before it is for a screen reader alone
       await expect(mark.locator('.sr-only')).toHaveText('forwarded from ');
       expect(await mark.evaluate((el) => Array.from(el.childNodes).filter((node) => !(node instanceof Element && node.classList.contains('sr-only'))).map((node) => node.textContent).join('')), 'drawn: the machine alone').toBe(B_NAME);
-      await expect(mark).toHaveAttribute('title', `Port ${devPort} on ${B_NAME}, forwarded to this Mac`);
+      // board ticket 815: the port is a line of the chip's tooltip and part of its description
+      await expect(mark.locator('xpath=ancestor::*[@role="tab"][1]'), 'the chip’s tab, the mark inside it').toHaveAccessibleDescription(new RegExp(` · Port ${devPort} on ${B_NAME}, forwarded to this Mac$`));
       type Tab = { tabId: string; url: string; forward?: { machine: string; port: number; localPort: number } };
       const forwardedTab = async () => (await invoke<{ tabs: Tab[] }>(page, 'browser.tabs.list', { appSessionId: app }, b.ref)).tabs.find((t) => t.forward?.port === devPort);
       await expect.poll(async () => (await forwardedTab()) !== undefined, { timeout: 30_000, message: 'the session’s browser holds the forwarded tab' }).toBe(true);
@@ -1231,7 +1232,7 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
       await expect(pageViewer.locator('[data-external-row]'), 'no row').toHaveCount(0);
       expect(frameCopies(), 'A’s frame-copies folder lists no entry while the page is drawn').toEqual([]);
       const open = pageViewer.getByRole('button', { name: 'Open externally', exact: true }); // the bar's
-      await expect(open).toHaveAttribute('title', `Opens a copy of this file from ${B_NAME} on this Mac`, { timeout: 60_000 });
+      await expect(open).toHaveAccessibleDescription(`Opens a copy of this file from ${B_NAME} on this Mac`, { timeout: 60_000 }); // board ticket 815: its tip's words
       await open.click();
       // the open seam's lines for the file, less the file frames' own (`frame-decision`, `frame-entry`), which share its log
       const opened = () => (existsSync(openLog) ? readFileSync(openLog, 'utf8').split('\n') : []).filter((line) => line.endsWith(`/${PAGE_ON_B.name}`) && !line.startsWith('frame-'));
@@ -2297,7 +2298,7 @@ test('M8: a session spawned on B leads a full project past its cap and stays amo
       const run = composerOn(page).locator('[data-submit-state]');
       await expect(run, 'the `!` mode’s control').toHaveText('Run', { timeout: 30_000 });
       await expect(run).toBeDisabled();
-      expect(await run.getAttribute('title'), 'its reason, the declared words').toContain(REMOTE_UNAVAILABLE['session.bash']!);
+      expect(await run.evaluate((control) => (control.getAttribute('aria-describedby') ?? '').split(/\s+/).map((id) => document.getElementById(id)?.textContent ?? '').join(' ')), 'its reason, the declared words, its tip (board ticket 815)').toContain(REMOTE_UNAVAILABLE['session.bash']!);
       await page.keyboard.press('Enter');
       await expect(composerOf(page), 'Enter kept the text').toContainText('ls');
       expect((await writtenOn(spawnedApp)).length, 'nothing reached B').toBe(before);
@@ -2740,7 +2741,7 @@ async function newChatInNoProject(page: Page): Promise<void> {
 // choice of its own whatever it holds; the chip then names it (`chooseMachine`'s checks).
 async function chooseMachineFirst(page: Page, name: string): Promise<void> {
   const trigger = page.getByRole('button', { name: 'Machine This Mac', exact: true });
-  await quoting(expect(trigger, 'the machine chip, with no project chosen').toBeEnabled({ timeout: 30_000 }), async () => `the chip's title: ${(await trigger.getAttribute('title', { timeout: 1_000 }).catch(() => null)) ?? 'no chip'}\n${mainSaid(page)}`);
+  await quoting(expect(trigger, 'the machine chip, with no project chosen').toBeEnabled({ timeout: 30_000 }), async () => `the chip's tooltip: ${(await trigger.evaluate((el) => (el.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent ?? '').join(' '), undefined, { timeout: 1_000 }).catch(() => null)) ?? 'no chip'}\n${mainSaid(page)}`);
   await trigger.click();
   const menu = page.getByRole('dialog', { name: 'Choose a machine' });
   await quoting(menu.getByRole('menuitemradio', { name, exact: true }).click({ timeout: 30_000 }), async () => `the menu: ${await menu.innerText({ timeout: 1_000 }).catch(() => 'gone')}\n${mainSaid(page)}`);
@@ -3592,6 +3593,7 @@ async function menuItemOfRow(page: Page, row: ReturnType<typeof sessionRow>, nam
   const item = page.getByRole('menu').getByRole('menuitem', { name, exact: true });
   await expect(item, `the row's menu offers ${name}, enabled`).toBeVisible({ timeout: 10_000 });
   await expect(item).not.toHaveAttribute('data-disabled', /.*/);
+  await expect(item, 'not refused either (board ticket 815: a refused item is aria-disabled)').not.toHaveAttribute('aria-disabled', 'true');
   return item;
 }
 
@@ -4065,7 +4067,7 @@ test('U6b-4b L9, a session on B: a file outside B’s folders reads why, naming 
     const said = () => `${mainSaid(page)}\nB's log:\n${b.log().slice(-3000)}`;
 
     await test.step('a file outside B’s folders that B has no evidence for: the notice names B, says the three ways and offers Copy path', async () => {
-      const chip = main(page).locator(`[data-chip="path"][title="${NOTICE_RELATIVE}"]`);
+      const chip = main(page).locator(`[data-chip="path"][data-path="${NOTICE_RELATIVE}"]`);
       await expect(chip, 'the relative link drawn as a path link').toBeVisible({ timeout: 60_000 });
       await chip.click();
       const notice = sideColumn(page).locator(`[data-file-viewer][data-path="${outside}"] [data-refusal]`);
@@ -4088,7 +4090,7 @@ test('U6b-4b L9, a session on B: a file outside B’s folders reads why, naming 
       scene.aHub.cut();
       await quoting(expect(linkLine(page), 'the link’s offline mark').toHaveAttribute('data-link-phase', 'offline', { timeout: REMOTE_ACT_PENDING_MS + 60_000 }), said);
       const unreachable = async (path: string) => {
-        await main(page).locator(`[data-chip="path"][title="${path}"]`).click();
+        await main(page).locator(`[data-chip="path"][data-path="${path}"]`).click();
         const viewer = sideColumn(page).locator(`[data-file-viewer][data-path="${path}"]`);
         const notice = viewer.locator('[data-refusal]');
         await quoting(expect(notice, `the read of ${path} failed for the link`).toHaveAttribute('data-notice-cause', 'unreachable', { timeout: REMOTE_ACT_PENDING_MS + 60_000 }), said);
@@ -4110,7 +4112,7 @@ test('U6b-4b L9, a session on B: a file outside B’s folders reads why, naming 
 
       // the file in the checkout's own folder: read again by the invalidation of a watch that stood, by its showing again,
       // or by Retry where its notice still offers it
-      await main(page).locator(`[data-chip="path"][title="${inside}"]`).click();
+      await main(page).locator(`[data-chip="path"][data-path="${inside}"]`).click();
       const viewer = sideColumn(page).locator(`[data-file-viewer][data-path="${inside}"]`);
       const text = viewer.locator('.cm-content', { hasText: 'Invented tide notes' });
       const offered = viewer.locator('[data-refusal] [data-notice-retry]:enabled');
@@ -4485,15 +4487,15 @@ for (const withheld of [['rl2.send-now'], ['rl2.send-now', 'rl2.session-acts']])
 
       const sendNow = row.getByRole('button', { name: 'Send now' });
       await expect(sendNow).toBeDisabled();
-      await expect(sendNow).toHaveAttribute('title', `Can’t send now on ${B_NAME} yet. Update MAWS on ${B_NAME} and try again.`);
+      await expect(sendNow).toHaveAccessibleDescription(`Can’t send now on ${B_NAME} yet. Update MAWS on ${B_NAME} and try again.`); // its tip (board ticket 815)
       if (noActs) {
         const del = row.getByRole('button', { name: 'Delete' });
         await expect(del).toBeDisabled();
-        await expect(del).toHaveAttribute('title', `Can’t delete on ${B_NAME} yet. Update MAWS on ${B_NAME} and try again.`);
+        await expect(del).toHaveAccessibleDescription(`Can’t delete on ${B_NAME} yet. Update MAWS on ${B_NAME} and try again.`);
         await clickRevealed(row, row.getByRole('button', { name: 'More' }));
         const edit = page.getByRole('menuitem', { name: 'Edit', exact: true });
-        await expect(edit).toHaveAttribute('data-disabled', /.*/);
-        await expect(edit).toHaveAttribute('title', `Can’t edit on ${B_NAME} yet. Update MAWS on ${B_NAME} and try again.`);
+        await expect(edit).toHaveAttribute('aria-disabled', 'true'); // a refused item, in the menu's keyboard (board ticket 815)
+        await expect(edit).toHaveAccessibleDescription(`Can’t edit on ${B_NAME} yet. Update MAWS on ${B_NAME} and try again.`);
         await page.keyboard.press('Escape');
         await expect(edit).toHaveCount(0);
         // ↑ in the empty box says Edit's sentence and walks no history: the box stays empty
@@ -4637,13 +4639,13 @@ test('U6f: a file outside the session’s folders on B opens in A, is edited, an
     const linkUp = async () => (await machineOf(page, b.ref))?.state ?? null;
 
     await test.step('B1, B2, B8: the link opens the file beside the chat, editable; it is written on B only by Save, and B’s log has the line', async () => {
-      const chip = main(page).locator(`[data-chip="path"][title="${w.notes}"]`).first();
+      const chip = main(page).locator(`[data-chip="path"][data-path="${w.notes}"]`).first();
       await expect(chip, 'the agent’s link to the file outside').toBeVisible({ timeout: 60_000 });
       await chip.click();
       const viewer = sideColumn(page).locator(`[data-file-viewer][data-path="${w.notes}"]`);
       await quoting(expect(viewer, 'the file beside the chat, editable').toHaveAttribute('data-editable', 'true', { timeout: 60_000 }), said);
       await expect(viewer.locator('[data-path-lead]')).toHaveAttribute('data-outside', 'writable');
-      await expect(viewer.locator('[data-path-lead]'), 'the tooltip names where Save writes, on B').toHaveAttribute('title', `Save writes to ${w.notes} on ${B_NAME}`);
+      await expect(viewer.locator('[data-path-lead]'), 'the tooltip names where Save writes, on B').toHaveAccessibleDescription(`Save writes to ${w.notes} on ${B_NAME}`);
       await expect(viewer.locator('[data-read-only]'), 'no “Read-only” before the path').toHaveCount(0);
       await expect(viewer.locator('.cm-content')).toContainText('An invented note outside');
       await viewer.locator('.cm-content').click();
@@ -4786,7 +4788,7 @@ test('U6f: a file outside the session’s folders on B opens in A, is edited, an
       await expect(chosenTab, 'its tab in the side strip').toHaveCount(1);
       await expect(chosenTab, 'a kept tab, not the preview').not.toHaveAttribute('data-preview', 'true');
       await expect(viewer.locator('[data-path-lead]')).toHaveAttribute('data-outside', 'writable');
-      await expect(viewer.locator('[data-path-lead]')).toHaveAttribute('title', `Save writes to ${w.chosen} on ${B_NAME}`);
+      await expect(viewer.locator('[data-path-lead]')).toHaveAccessibleDescription(`Save writes to ${w.chosen} on ${B_NAME}`);
       const chosen = outsideLogOnB(b, 'choice');
       expect(chosen, 'a second choice in B’s daemon log').toHaveLength(2);
       expect(chosen[1]).toContain(`: granted ${w.chosen}`);
@@ -4881,7 +4883,7 @@ test('U6f: with B’s endpoint listing no rl2.outside-files, Open File… is dis
     await expect(openRow).not.toHaveAttribute('title', /.*/);
     await page.keyboard.press('Escape');
 
-    const chip = main(page).locator(`[data-chip="path"][title="${w.notes}"]`).first();
+    const chip = main(page).locator(`[data-chip="path"][data-path="${w.notes}"]`).first();
     await expect(chip, 'the agent’s link to the file outside').toBeVisible({ timeout: 60_000 });
     await chip.click();
     const refusal = sideColumn(page).locator(`[data-file-viewer][data-path="${w.notes}"] [data-refusal]`);

@@ -6,6 +6,7 @@
 // waiting line counts on this window's clock there), a terminal session (its bridge's `laneA.btw`).
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { accessibleDescription } from '../test-support/accessible-text';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OperationEvent } from '@shared/engine/operations';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -596,7 +597,7 @@ describe('a path in the card’s answer (U6b-4b)', () => {
     listing([exchange({ response: 'See [a](/work/a.ts#L12).' })]);
     act(() => openBtwCard(A));
     render(<BtwCard appSessionId={A} />);
-    const chip = await within(card()!).findByTitle('/work/a.ts');
+    const chip = await within(card()!).findByRole('button', { name: 'a', description: '/work/a.ts' }); // the path is its tip (board ticket 815)
     act(() => void fireEvent.click(chip));
     expect(vi.mocked(openFile).mock.calls).toEqual([[A, '/work/a.ts', 12, { main: false }]]); // one open per click, the tabs' reuse aside
     expect(filesBeside(A)).toEqual([{ file: '/work/a.ts', line: 12, preview: true }]);
@@ -611,7 +612,7 @@ describe('a path in the card’s answer (U6b-4b)', () => {
     listing([exchange({ response: 'See [o](/elsewhere/o.md).' })], { 'files.watch': undefined, 'files.unwatch': undefined });
     act(() => openBtwCard(A));
     render(<BtwCard appSessionId={A} />);
-    const chip = await within(card()!).findByTitle('/elsewhere/o.md');
+    const chip = await within(card()!).findByRole('button', { name: 'o', description: '/elsewhere/o.md' });
     act(() => void fireEvent.click(chip, { metaKey: true }));
     expect(vi.mocked(openFile).mock.calls).toEqual([[A, '/elsewhere/o.md', undefined, { main: true }]]);
     const [tab] = mainFiles();
@@ -668,7 +669,7 @@ describe('the card’s words, after the cut', () => {
     act(() => openBtwCard(A));
     render(<BtwCard appSessionId={A} />);
     await userEvent.click(within(card()!).getByRole('button', { name: 'Fold side chat' }));
-    expect(chip()!.getAttribute('title')).toBe('Open');
+    expect(accessibleDescription(chip()!)).toBe('Open'); // board ticket 815: its tip, and its description
     expect(screen.getByRole('button', { name: 'Side chat' })).toBe(chip());
   });
 

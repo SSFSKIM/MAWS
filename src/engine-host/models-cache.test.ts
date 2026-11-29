@@ -52,13 +52,16 @@ describe('models catalogue cache', () => {
     expect(again.answer(RELAY)).toEqual(cache.answer(RELAY));
   });
 
-  it('a Direct launch and a relay launch keep their own lists; a key never seen answers the built-in list, no key the newest', async () => {
+  it('a Direct launch and a relay launch keep their own lists; a key never seen answers what was last listed, no key the newest', async () => {
     let clock = 0;
     const cache = new ModelsCache(userData, { now: () => `2026-09-29T10:00:0${clock++}.000Z` });
     await cache.load();
     expect(cache.answer(DIRECT).source).toBe('builtin');
     await cache.update(RELAY, readsModels());
-    expect(cache.answer(DIRECT)).toEqual({ source: 'builtin', at: null, models: BUILTIN_MODELS }); // the relay's aliases never answer for Direct
+    // observation set 4: a route never listed answers another route's list, the relay's aliases never answering for Direct
+    expect(cache.answer(DIRECT)).toMatchObject({ source: 'cached', at: '2026-09-29T10:00:00.000Z' });
+    expect(cache.answer(DIRECT).models).toEqual(cache.answer(RELAY).models.filter((m) => !m.value.startsWith('claude/')));
+    expect(cache.answer(RELAY).models.some((m) => m.value.startsWith('claude/'))).toBe(true);
     await cache.update(DIRECT, directModels());
     const values = (key?: string) => cache.answer(key).models.map((m) => m.value);
     expect(values(RELAY)).toContain('claude/astra');
@@ -66,7 +69,9 @@ describe('models catalogue cache', () => {
     expect(values()).toEqual(values(DIRECT)); // the most recently updated
     await cache.update(RELAY, readsModels());
     expect(values()).toEqual(values(RELAY));
-    expect(cache.answer(modelsKey('2.1.284', 'gateway')).source).toBe('builtin'); // another binary's catalogue is another key
+    // another binary's catalogue is another key; until that binary lists, its route's newest list on another binary answers
+    expect(cache.answer(modelsKey('2.1.284', 'gateway'))).toEqual(cache.answer(RELAY));
+    expect(cache.answer(modelsKey('2.1.284', 'direct'))).toEqual(cache.answer(DIRECT));
     const again = new ModelsCache(userData);
     await again.load();
     expect(again.answer(DIRECT)).toEqual(cache.answer(DIRECT));
@@ -278,6 +283,31 @@ describe('ModelsCache.answer with a fallback key', () => {
     await cache.update(keyed, directModels());
     expect(cache.answer(keyed, RELAY).models.map((m) => m.value)).toEqual(['default', 'opus', 'claude-fable-5-1[1m]', 'sonnet', 'haiku']);
     expect(cache.answer(RELAY).models.map((m) => m.value)).toContain('claude/astra'); // the route's own list untouched
+  });
+
+  // Observation set 4's review: a launch keyed by its model environment that no launch of this engine version listed yet
+  // answers the list of the same route and environment on another version, before its route's (whose rows lack what the
+  // environment sets); then its route's plain list, this version's before another's; then any.
+  it("answers a keyed launch's list on another version before its route's, then its route's", async () => {
+    let clock = 0;
+    const cache = new ModelsCache(userData, { now: () => `2026-09-29T10:00:0${clock++}.000Z` });
+    await cache.load();
+    const env = 'env-0123456789ab';
+    const next = modelsKey('2.1.284', 'gateway');
+    const values = (key: string, fallback: string) => cache.answer(key, fallback).models.map((m) => m.value);
+    const envList = directModels().map((m) => (m as { value: string }).value);
+    await cache.update(`${RELAY}/${env}`, directModels()); // the environment's list on the older version, first
+    await cache.update(RELAY, readsModels()); // the route's, later
+    await cache.update(`${RELAY}/env-ffffffffffff`, readsModels()); // another environment's, latest
+    expect(values(`${next}/${env}`, next)).toEqual(envList);
+    // this version's route list, once listed, does not displace the environment's own on another version
+    await cache.update(next, readsModels());
+    expect(values(`${next}/${env}`, next)).toEqual(envList);
+    // an environment no version listed: the route's list, this version's
+    await cache.update(next, directModels().slice(0, 2));
+    expect(values(`${next}/env-aaaaaaaaaaaa`, next)).toEqual(envList.slice(0, 2));
+    // a version whose route never listed either: the route's newest plain list, never another environment's
+    expect(values(`${modelsKey('2.1.285', 'gateway')}/env-aaaaaaaaaaaa`, modelsKey('2.1.285', 'gateway'))).toEqual(envList.slice(0, 2));
   });
 });
 

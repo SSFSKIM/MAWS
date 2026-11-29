@@ -1,7 +1,7 @@
 // A word's or a glyph's tooltip that the keyboard reaches (the word cut's rule 5: a secondary fact about one word or
 // glyph may be its tooltip, provided the word takes keyboard focus). The system tooltip (`title`) shows to the pointer
 // alone, so this is Radix's Tooltip, beside the Radix HoverCard, Popover and Dialog the app already draws: shown after
-// POINTING_DELAY_MS of pointing and at once on keyboard focus, closed on Escape, on a press and when focus leaves. Its
+// POINTING_DELAY_MS of pointing and at once on keyboard focus (focus the keyboard moved: below), closed on Escape, on a press and when focus leaves. Its
 // `description` is the owner's accessible description at all times, from an element that stays mounted (Radix names
 // its content only while open), added to whatever the owner is already described by (a row note's id). The owner is
 // the one child, which must take focus: a control, or a plain word given `tabIndex={0}`. A caller adding a fact to an
@@ -33,6 +33,11 @@
 // inside a `TipBoundary` it keeps to what can be seen of that container too (a page in a panel, so a tip on a word near
 // the page's edge does not run onto the sidebar, nor past its scroller's lower edge onto the group under it).
 //
+// An owner that is a component rather than an element (a Radix radio item, a popover's or a menu's trigger) draws its
+// own `data-state` (checked, open), which the tooltip's would overwrite, since Radix's trigger spreads what it is handed
+// over its own: the tip's state is not handed to such an owner (the xhigh panel's scalpel-2#1). A plain element owner
+// carries the tip's state as before.
+//
 // `UnavailableButton` is a greyed click-activated control's enabled owner ("Every hidden fact has an owner that takes
 // keyboard focus"): a button, a link, a checkbox or a radio drawn `aria-disabled`, still in the Tab order, its reason
 // the tooltip and the description, and its click (by pointer, Enter or Space) swallowed before the control's own
@@ -41,8 +46,8 @@
 // belongs on a focusable owner beside it (its row's note) or on a field that guards its own edits. A control that
 // acts on pointerdown (a Radix menu trigger) guards itself too. The control must not be `disabled`, which takes it out
 // of the Tab order and out of the pointer's reach.
-import { Tooltip } from 'radix-ui';
-import { cloneElement, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactElement, type ReactNode, type RefObject, type SyntheticEvent } from 'react';
+import { Slot, Tooltip } from 'radix-ui';
+import { cloneElement, createContext, forwardRef, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactElement, type ReactNode, type RefObject, type SyntheticEvent } from 'react';
 import { POINTING_DELAY_MS } from './pointing';
 
 const TIP = 'z-50 max-w-[20rem] rounded-sm border border-border-strong bg-bg-overlay px-2 py-1 text-ui-sm leading-normal text-fg shadow-float [overflow-wrap:anywhere]';
@@ -70,12 +75,47 @@ export function TipBoundary({ element, children }: { element: Element | null; ch
   return <Boundary value={boundary}>{children}</Boundary>;
 }
 
+// Tips held above their owners (`TipsAbove`): where what lies below the owners must not be covered, the browser's
+// chrome over its live page. The page is a native view over the whole renderer, so a tip flipped onto it would be
+// hidden, and covering the page for a passive tip would freeze it and take its keyboard (the medium review of fix wave
+// 1). Inside, every tip opens above, whatever side its owner names, and never flips below: the side below is given a
+// collision padding no tip can fit in, so Radix's flip always finds above the better fit. It still shifts along the
+// edge it would cross. Where the window has no room above, a tall tip is cut at the window's top rather than drawn over
+// the page.
+const Above = createContext(false);
+export function TipsAbove({ children }: { children: ReactNode }) {
+  return <Above value={true}>{children}</Above>;
+}
+const BELOW_IS_OFF = { top: 8, right: 8, left: 8, bottom: 1_000_000 };
+
+// Keyboard focus: focus opens a tip only where the focused element matches :focus-visible, Chromium's own judgment of
+// whether focus should show. Focus the person did not move with the keyboard (a menu handing its trigger the keyboard
+// back after a pointer pick, a dialog's autofocus after a click) opens nothing, so no tooltip appears unasked and Escape
+// stays the dialog's (board ticket 815's last round); focus restored after a keyboard Escape or a Shift+Tab out of a
+// frame matches it, and opens. Read guarded: where the selector throws, focus opens.
+function focusVisible(focused: Element): boolean {
+  try {
+    return focused.matches(':focus-visible');
+  } catch {
+    return true;
+  }
+}
+
 // The tip that shows, closed when another opens (Radix's own signal for that fires only for the openings it makes).
-let showing: { close(): void } | null = null;
+let showing: { close(): void; owner: RefObject<HTMLElement | null> } | null = null;
+
+/** Whether a tip shows for the owner that holds keyboard focus: Escape there is the tip's (it closes it), so a window's
+ * capturing key handler (the keymap's dispatcher: a request card's Esc denies) leaves that Escape to it (the xhigh
+ * panel's scalpel-1#1). */
+export function focusedTipShowing(doc: Document = document): boolean {
+  const owner = showing?.owner.current;
+  return owner != null && owner.contains(doc.activeElement);
+}
 
 export function Tip({ content, description, pointedWithin, side = 'top', children, ...guard }: { content: ReactNode; description?: string | null; pointedWithin?: RefObject<HTMLElement | null>; side?: TipSide; children: Owner } & ClickGuard) {
   const descriptionId = useId();
   const boundary = useContext(Boundary);
+  const above = useContext(Above);
   const shows = content !== null && content !== undefined && content !== '';
   const [open, setOpen] = useState(false);
   if (open && !shows) setOpen(false); // the content went away: the tip is closed, not merely undrawn
@@ -157,7 +197,7 @@ export function Tip({ content, description, pointedWithin, side = 'top', childre
   const drawn = open && shows;
   useEffect(() => {
     if (!drawn) return;
-    const me = { close: () => setOpen(false) };
+    const me = { close: () => setOpen(false), owner: trigger };
     showing?.close();
     showing = me;
     return () => {
@@ -194,21 +234,23 @@ export function Tip({ content, description, pointedWithin, side = 'top', childre
           asChild
           {...guard}
           onPointerMove={cancel}
-          onFocus={shows ? undefined : cancel}
+          onFocus={(event) => {
+            if (!shows || !(event.target instanceof Element) || !focusVisible(event.target)) cancel(event); // the element focused (a box inside a label owner); focus the keyboard did not move opens nothing
+          }}
           onPointerEnter={pointedWithin ? undefined : point}
           onPointerLeave={pointedWithin ? undefined : stopPointing}
           onPointerDown={dismissByOwner}
           onClick={dismissByOwner} // an activation by the keyboard, which keeps the focus (a disclosure's chevron)
         >
-          {owner}
+          {typeof owner.type === 'string' ? owner : <KeepOwnState>{owner}</KeepOwnState>}
         </Tooltip.Trigger>
         {shows && (
           <Tooltip.Portal>
             <Tooltip.Content
               ref={tip}
-              side={side}
+              side={above ? 'top' : side}
               sideOffset={4}
-              collisionPadding={8}
+              collisionPadding={above ? BELOW_IS_OFF : 8}
               collisionBoundary={boundary ?? []}
               className={TIP}
               onEscapeKeyDown={() => {
@@ -229,6 +271,16 @@ export function Tip({ content, description, pointedWithin, side = 'top', childre
     </Tooltip.Provider>
   );
 }
+// Hands the trigger's props on to a component owner, all but the tooltip's `data-state` (the owner's own state wins).
+const KeepOwnState = forwardRef<HTMLElement, { 'data-state'?: string; children: ReactElement }>(function KeepOwnState({ children, ...props }, ref) {
+  delete props['data-state'];
+  return (
+    <Slot.Root ref={ref} {...props}>
+      {children}
+    </Slot.Root>
+  );
+});
+
 // Cancelled before Radix's trigger handlers read it (neither pointermove nor focus has a default action a control
 // relies on).
 const cancel = (event: SyntheticEvent) => event.preventDefault();

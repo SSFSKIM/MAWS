@@ -394,6 +394,7 @@ button.transcript-chip:hover { background: var(--bg-hover); }
 
 /* Cell: the one line, then its detail */
 .transcript-cell { flex: none; scroll-margin: 20px; outline: none; }
+.transcript-cell-line, .transcript-run-line { scroll-margin: 20px; } /* obs4: a block folded at its body scrolls its line into view this clear of the edge */
 .transcript-cell-line { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 26px; color: var(--fg-muted); font-size: var(--text-ui-sm); text-align: left; }
 .transcript-cell-line:hover { color: var(--fg); }
 .transcript-cell-line > .transcript-counts { flex: none; }
@@ -601,6 +602,12 @@ button.transcript-glyph-overflow:hover { color: var(--fg); background: var(--bg-
 .transcript-question-arrow { color: var(--fg-faint); }
 .transcript-question-answer { min-width: 0; color: var(--fg-muted); overflow-wrap: anywhere; }
 .transcript-question-answer[data-answer="none"] { color: var(--fg-faint); }
+/* Board ticket 815's touch rule: the question a header's tip shows, drawn at rest under its line where nothing can point.
+   It takes the line's whole width without widening the line: inline-size containment keeps its words out of the
+   columns' sizing (spanning the arrow's max-content column, they would size it to the sentence), and its span reaches
+   a fourth, implicit column, an auto one, which alone takes the line's free width. A long token in it breaks as the
+   answer's does. */
+.transcript-question-line > [data-touch-fact] { grid-column: 1 / span 4; contain: inline-size; overflow-wrap: anywhere; }
 
 /* The question sheet's C3 M5 (SheetRow.tsx; the look's frame 3): within board ticket 852's line model, no box. The head
    is a run's quiet line; the lines hang in its run body, one grid so ids, headers, sentences and Open stand in columns.

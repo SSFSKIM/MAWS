@@ -20,6 +20,7 @@ import { thinkingTier } from '../src/renderer/src/transcript/model/copy'; // dec
 import { FOLDS_SHAPE, foldsFileOf } from '../src/shared/owner/folds'; // UX wave U2b (M6): the labelled variant's folds file
 import { synthesise } from '../test/support/synth-transcript'; // the harness's `synthetic/<turns>` seed, for the folds file's runs
 import { addressed } from './support/address';
+import { answerLines } from './support/answer-lines'; // board ticket 815
 import { withNativeClipboard } from './support/clipboard';
 import { invoke, launchReady, turnsJournal, value } from './support/c7-replay';
 import { idle, scene, show } from './support/maws-tools'; // UX wave U6b-5b
@@ -861,6 +862,64 @@ test('a run folds while its turn runs, opens onto its calls’ rows, and folds a
   expect(harness.consoleErrors()).toEqual([]);
 });
 
+// The owner's ruling (UX wave, obs4): an open tool block folds at a click on its blank space, by the real pointer. A drag
+// across its output folds nothing; a click beside an open call's output folds that call alone, focus on its line; a click
+// on the run's own blank space, beside its line, folds the run, focus on the run's line.
+test('an open call folds at a click on its blank space, a drag folds nothing, and the run folds at a click on its own', async ({ harness }) => {
+  const { page } = harness;
+  await harnessReady(page);
+  await blockHumanInput(page);
+  await loadAll(page, 'p4/p4-tool-summaries-live');
+  // turn 1 is read once it exists: on a slow host its rows can land after the first released batch
+  await expect.poll(() => turnIdOf(page, 1).then(() => true, () => false), { message: 'turn 1 released', timeout: 20_000 }).toBe(true);
+  const turn = await turnIdOf(page, 1);
+  await expect(page.locator(`${rowSelector(`divider:${turn}`)} button.transcript-disclosure`)).toHaveText(FINISHED_TURN_LINE);
+  await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.expandTurn(1));
+  const run = page.locator(`[data-kind="group"][data-turn-id="${turn}"]`);
+  const line = run.locator('.transcript-run-line');
+  await line.click();
+  await expect(line).toHaveAttribute('aria-expanded', 'true');
+  const call = run.locator('.transcript-cell').nth(1);
+  const callLine = call.locator('.transcript-cell-line');
+  await callLine.click();
+  await expect(callLine).toHaveAttribute('aria-expanded', 'true');
+  const output = call.locator('.transcript-output');
+  await expect(output).toBeVisible();
+  await settle(page, 300);
+  const box = (await output.boundingBox())!;
+  // the first line's glyphs, where a drag is on text: the box's middle is the gap between this two-line output's lines,
+  // where a drag selects nothing
+  const text = await output.evaluate((pre) => {
+    const range = document.createRange();
+    range.setStart(pre.firstChild!, 0);
+    range.setEnd(pre.firstChild!, 4);
+    const glyphs = range.getBoundingClientRect();
+    return { left: glyphs.left, y: glyphs.top + glyphs.height / 2 };
+  });
+  // a drag across the output's text selects it and folds nothing
+  await page.mouse.move(text.left + 1, text.y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width - 12, text.y, { steps: 5 });
+  await page.mouse.up();
+  await expect(callLine).toHaveAttribute('aria-expanded', 'true');
+  expect(await page.evaluate(() => document.getSelection()?.isCollapsed), 'the drag selected text').toBe(false);
+  // a click while that selection stands is one that ends a selection, which folds nothing by design; the reader's next
+  // plain click comes with nothing selected
+  await page.evaluate(() => document.getSelection()?.removeAllRanges());
+  // a click beside the short output's first line, inside its box: blank space of the call, not of the run
+  await page.mouse.click(box.x + box.width - 12, text.y);
+  await expect(callLine).toHaveAttribute('aria-expanded', 'false');
+  await expect(line).toHaveAttribute('aria-expanded', 'true');
+  await expect(callLine).toBeFocused();
+  // beside the run's line (fit to its words) is the run's own blank space
+  const head = (await line.boundingBox())!;
+  const group = (await run.locator('.transcript-group').boundingBox())!;
+  await page.mouse.click(group.x + group.width - 12, head.y + head.height / 2);
+  await expect(line).toHaveAttribute('aria-expanded', 'false');
+  await expect(line).toBeFocused();
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
 // UX wave U2 (O-27; the U2a document, M4 "One component, two identities", decision 12): an opened run draws a thought
 // of ten seconds or more at its place, between the blocks of calls it parts or under the last, in the words a thinking
 // row reads; a shorter one is not drawn; a thought with no text has nothing to open, and its label starts where a
@@ -1028,7 +1087,7 @@ test('an answered question reads as one compact receipt that stays in view when 
   await expect(page.locator('[data-kind="thinking"]')).toHaveCount(0); // the folded work
   const widget = page.locator('[data-kind="question"] .transcript-question');
   await expect(widget).toBeVisible();
-  expect(await widget.locator('[data-question]').allTextContents()).toEqual(['Color→Red', 'Fruits→Apple, Pear']);
+  expect(await answerLines(widget.locator('[data-question]'))).toEqual(['Color→Red', 'Fruits→Apple, Pear']);
   await expect(widget).not.toContainText('Blue');
   await expect(widget).not.toContainText('Chosen');
   const box = (await widget.boundingBox())!;
@@ -1591,6 +1650,7 @@ test('a browser call’s time shows on pointing along its line and on its phrase
   await expect(tooltip).toHaveCount(0);
   await expect(quiet).toHaveCSS('opacity', '0');
 
+  await page.keyboard.press('Shift'); // board ticket 815: a tip opens on keyboard focus, so the keyboard is the last input before the focus moves
   await phrase.focus(); // the keyboard reaches the same fact, at once
   await expect(phrase).toBeFocused();
   await expect(tooltip).toContainText('60ms');
@@ -2088,7 +2148,7 @@ test('the owner’s time, Copy and Edit sit on one line under the bubble, shown 
         // by (its negative margin), so Edit's target ending the line 2 px past it is in place (hidden, the controls are
         // clipped by their box of no width and draw nothing). Not `scrollWidth`: the line packs to its end, so what cannot
         // fit runs out past its start, which scrolling never reaches (a 71 px overflow read none), while that 2 px read one.
-        lineSpills: [...(box(actions).width === 0 ? [] : Array.from(actions.children)), ...(tail ? [tail] : [])].some((part) => {
+        lineSpills: [...(box(actions).width === 0 ? [] : Array.from(actions.children).filter((part) => !part.hasAttribute('hidden') /* Edit's tip's description, board ticket 815: no box */)), ...(tail ? [tail] : [])].some((part) => {
           const { left, right } = part.getBoundingClientRect();
           const style = getComputedStyle(part);
           const [inLeft, inRight] = [Math.max(0, -parseFloat(style.marginLeft)), Math.max(0, -parseFloat(style.marginRight))];
@@ -2096,7 +2156,7 @@ test('the owner’s time, Copy and Edit sit on one line under the bubble, shown 
         }),
         actions: box(actions),
         shown: getComputedStyle(actions).opacity,
-        parts: [...Array.from(actions.children), ...(tail ? [tail] : [])].map((part) => ({ text: part.textContent ?? '', box: box(part) })),
+        parts: [...Array.from(actions.children).filter((part) => !part.hasAttribute('hidden') /* Edit's tip's description, board ticket 815 */), ...(tail ? [tail] : [])].map((part) => ({ text: part.textContent ?? '', box: box(part) })),
         tail: tail && { box: box(tail), whole: tail.scrollWidth <= tail.clientWidth, title: tail.title, last: line.lastElementChild === tail },
       };
     });
@@ -2723,8 +2783,8 @@ for (const { site, component, outcome } of r3DomCases) {
       } else {
         const receipt = pane.locator('[data-kind="question"] .transcript-question');
         await expect(receipt).toBeVisible();
-        await expect(receipt.locator('[data-question]')).toHaveText('Path→One');
-        await expect(receipt.locator('[data-question]')).toHaveAttribute('title', 'Which path?');
+        await expect.poll(() => answerLines(receipt.locator('[data-question]'))).toEqual(['Path→One']);
+        await expect(receipt.locator('[data-question-label]')).toHaveAccessibleDescription('Which path?'); // board ticket 815: the header's tip
         await expect(receipt.getByRole('button')).toHaveCount(0);
       }
     }, seed);
@@ -2783,7 +2843,7 @@ test('R3 owner to-human draws every span as Markdown, folds the working record, 
     await expect(pane.getByText('Private follow-up record.', { exact: true })).not.toBeVisible();
     await expect(pane.getByRole('button', { name: 'working record', exact: true })).toHaveCount(1);
     const receipt = pane.locator('[data-kind="question"] .transcript-question');
-    await expect(receipt.locator('[data-question]')).toHaveText('Path→One');
+    await expect.poll(() => answerLines(receipt.locator('[data-question]'))).toEqual(['Path→One']);
     await expect(receipt.getByRole('button')).toHaveCount(0);
     await captureR3bEvidence(page, 'to-human-folded');
     const usersBefore = await pane.locator('[data-kind="user"]').count();
@@ -2800,7 +2860,7 @@ test('R3 owner to-human draws every span as Markdown, folds the working record, 
     await expect(unfoldedDrawing.locator('[data-engine-slot]')).toHaveCount(1);
     await expect(pane.locator('[data-plugin-drawn="AssistantMessage"] [data-surface="markdown"]')).toHaveCount(0);
     await expect(pane.getByRole('button', { name: 'working record', exact: true })).toHaveCount(0);
-    await expect(receipt.locator('[data-question]')).toHaveText('Path→One');
+    await expect.poll(() => answerLines(receipt.locator('[data-question]'))).toEqual(['Path→One']);
     await expect(receipt.getByRole('button')).toHaveCount(0);
     await captureR3bEvidence(page, 'to-human-unfolded');
   }, (base) => {
@@ -3208,7 +3268,7 @@ test('Code-mode transcript rows keep labels, counts and inline diffs without a f
   await expect(page.getByRole('button', { name: 'Ran the unit tests', exact: true })).toBeVisible();
   const edit = page.getByRole('button', { name: /^Edited.*app.ts.*\+1.*−1/ });
   await expect(edit.locator('.transcript-file-target')).toHaveText('app.ts');
-  await expect(edit).toHaveAttribute('title', '/tmp/maws-synth-edit-and-receipt/src/app.ts');
+  await expect(edit).toHaveAccessibleDescription('/tmp/maws-synth-edit-and-receipt/src/app.ts'); // board ticket 815: a cell line's path is its tip
   await expect(edit.locator('.transcript-counts')).toHaveText(/^[+]1\s*−1$/);
   const colours = await page.evaluate(() => {
     const probe = document.createElement('span');

@@ -7,7 +7,8 @@
 // role="dialog" inside its popper wrapper:
 //   1. a Radix popper wrapper (Popover, DropdownMenu, ContextMenu, HoverCard, Tooltip): covers when its rect meets a
 //      pane, measured after two animation frames (floating-ui positions it asynchronously) and again on its own resize;
-//      a Tooltip's never covers (small, transient; the chrome's own controls use native titles);
+//      a Tooltip's never covers: a passive tip must not freeze the page or take its keyboard, so the chrome's own tips are
+//      held above the chrome (`TipsAbove`, ui/tip.tsx; board ticket 815);
 //   2. a dialog or alertdialog, or a child holding one: modal, covers while mounted (every Sheet, the palette, the widget
 //      dialog, InlineEdit's confirm, the resume picker);
 //   3. anything else but the app root, Radix's focus guards and inert elements: the intersection rule (the composer's

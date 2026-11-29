@@ -176,11 +176,20 @@ class PanelPage {
   get changeLine() {
     return this.summary.getByTestId('change-line');
   }
-  // The Sources rows, top to bottom: a file row by its path, a web row by its URL, an MCP row by its text.
+  // The Sources rows, top to bottom: a file row by its path, a web row by its URL, an MCP row by its text. A file row's
+  // path is its tip (board ticket 815): its description where the row draws less of it, else the words it draws.
   sources = (): Promise<string[]> =>
     this.section('Sources')
       .locator('li')
-      .evaluateAll((items) => items.map((li) => li.querySelector('button')?.title ?? `mcp: ${li.textContent ?? ''}`));
+      .evaluateAll((items) =>
+        items.map((li) => {
+          const button = li.querySelector('button');
+          if (button === null) return `mcp: ${li.textContent ?? ''}`;
+          if (button.title !== '') return button.title;
+          const described = (button.getAttribute('aria-describedby') ?? '').split(' ').flatMap((id) => (id === '' ? [] : [document.getElementById(id)?.textContent ?? '']));
+          return described.length > 0 ? described.join(' ') : (button.textContent ?? '');
+        }),
+      );
   tabs = (): Promise<PanelHarnessTab[]> => this.call('tabs');
   ids = async (): Promise<string[]> => (await this.tabs()).map((tab) => tab.id);
   active = async (): Promise<string | null> => (await this.tabs()).find((tab) => tab.active)?.id ?? null;
@@ -1339,7 +1348,7 @@ test.describe('the floating session card (P3-G)', () => {
       await test.step('acceptance 3 and 2: Close leaves the bar; ⌥⌘B and Open conversation reopen the card; a turn ending behind the bar marks it', async () => {
         await card.getByRole('button', { name: 'Close session card' }).click();
         await expect(card).toHaveCount(0);
-        await expect(openConversation).toHaveAttribute('title', USAGE);
+        await expect(openConversation).toHaveAccessibleDescription(USAGE); // the session's title, its tip (board ticket 815)
         await expect(composers, 'the compact composer remains usable').toHaveCount(1);
         await bar.getByRole('textbox', { name: 'Message' }).fill('Continue from the compact composer');
         await menu(app, 'panel.float');
@@ -1920,7 +1929,7 @@ test.describe('the chat over an artifact (UX wave U10b, O-43)', () => {
       await expect(bar).toHaveAttribute('data-chat-presentation', 'bar');
       await expect(bar.getByRole('toolbar'), 'no toolbar row under the box').toHaveCount(0);
       await expect(bar.getByRole('button', { name: 'Show session card' }), 'no title button').toHaveCount(0);
-      await expect(openConversation).toHaveAttribute('title', 'Harness A');
+      await expect(openConversation).toHaveAccessibleDescription('Harness A');
       await expect(hideChat).toBeVisible();
       await expect(bar.getByRole('textbox', { name: 'Message' })).toBeFocused();
       expect(Math.round((await bar.boundingBox())!.width)).toBe(484);

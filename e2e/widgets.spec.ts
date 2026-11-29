@@ -645,12 +645,12 @@ test.describe('interactive', () => {
   // W3 (C4, charter §5.4 as amended 2026-10-01 and by the UX wave's U4, l3-input-14): the chip reads the model's display
   // name and the effort in words, with the effort get_settings applied (pass2/dialogs seq 58: high), its tooltip the whole
   // display name and the alias, and opens Codex's selector above itself: the effort view first, then the model list
-  test('the model chip says Sonnet 5 High and opens the selector: effort first, the list with Default, a pick applies at once, fast after its warning', async ({ backend }) => {
+  test('the model chip says Sonnet 5 High and opens the selector: effort first, the list with no Default row, a pick applies at once, fast after its warning', async ({ backend }) => {
     const { page } = backend;
     await openPage(page, { appSessionId: READY, mode: 'interactive' });
     const chip = page.getByRole('button', { name: /^Model / });
     await expect(chip).toHaveAttribute('aria-label', 'Model Sonnet 5 High'); // named from the route's catalogue (`engine.models`)
-    await expect(chip).toHaveAttribute('title', 'Sonnet 5 · sonnet');
+    await expect(chip).toHaveAccessibleDescription('Sonnet 5 · sonnet'); // its tip (board ticket 815)
     await chip.click();
     const menu = page.getByRole('dialog', { name: 'Model and effort' });
     const selector = menu.locator('[data-model-selector]');
@@ -664,9 +664,9 @@ test.describe('interactive', () => {
     await selector.getByRole('button', { name: 'Sonnet 5 · Select model' }).click();
     await expect(selector).toHaveAttribute('data-model-selector', 'model');
     const list = selector.getByRole('menu', { name: 'Models' });
-    await expect(list.getByRole('group', { name: 'Claude models' }).getByRole('menuitemradio')).toHaveCount(4); // pass2/auto-routed seq 143, `default` as the entry above
+    await expect(list.getByRole('group', { name: 'Claude models' }).getByRole('menuitemradio')).toHaveCount(4); // pass2/auto-routed seq 143, `default` drawn as no row (the owner's observation set 4)
     await expect(list.getByRole('group', { name: 'Gateway models' }).getByRole('menuitemradio')).toHaveCount(7);
-    await expect(list.getByRole('menuitemradio', { name: /^Default/ })).toContainText('DefaultRecommended set of models');
+    await expect(list.getByRole('menuitemradio', { name: /^Default/ })).toHaveCount(0);
     await expect(list.getByRole('menuitemradio', { name: /^Sonnet 5/ })).toHaveAttribute('aria-checked', 'true');
     await expect(list.getByRole('menuitemradio', { name: /^Haiku/ })).toContainText('Cannot hold auto mode');
     await expect(list.getByRole('menuitemradio', { name: /^astra/ })).toContainText('From gateway');
@@ -1531,7 +1531,7 @@ test.describe('plugin management (E8)', () => {
     await detail.getByRole('button', { name: 'Update', exact: true }).click();
     await confirm('update', 'Update', ['plugin', 'update', id, '--scope', 'user', '--json']);
     await expect(opLineOf(detail)).toHaveText('Plugin "e8-tools" updated from 1.0.0 to 1.1.0 for scope user. Restart to apply changes. · 1.0.0 → 1.1.0');
-    await expect(detail.locator('h3 + p')).toContainText('1.1.0');
+    await expect(detail.locator('h3 ~ p')).toContainText('1.1.0'); // the byline after the name, past the name's tip description (board ticket 815)
 
     // Uninstall: destructive, so the default button waits for the acknowledgement; the plugin leaves the list, so the
     // detail returns to it, where the result stays
