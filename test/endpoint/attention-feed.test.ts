@@ -401,7 +401,8 @@ function sheetScene(options: { listed?: boolean } = {}) {
   const sminos = new Map<string, SessionRecord>();
   // `refused`: the spine cannot load (another holds its lock, or it yielded); `loadsOnAsk`: it can, and the next
   // `sheet.session` loads it, the bindings ready from then (their own read loads nothing, as src/mawsd/sheet-seam.ts)
-  const state = { head: 1, views: new Set<string>(), ready: true, refused: false, loadsOnAsk: false, getFails: new Set<string>(), asked: [] as string[] };
+  // `heldAsk`: the next `sheet.session` waits for it (a request that waits on a load while newer ones are answered)
+  const state = { head: 1, views: new Set<string>(), ready: true, refused: false, loadsOnAsk: false, getFails: new Set<string>(), heldAsk: null as Promise<void> | null, asked: [] as string[] };
   const ok = (value: unknown): HostResponse => ({ t: 'res', id: '0', ok: true, value });
   const feeds = new AttentionFeeds({
     dispatch: async (owner, name, input) => {
@@ -417,6 +418,9 @@ function sheetScene(options: { listed?: boolean } = {}) {
         return ok(records.get(id) ?? null);
       }
       if (name === 'sheet.session') {
+        const held = state.heldAsk;
+        state.heldAsk = null;
+        if (held !== null) await held;
         if (state.refused) return { t: 'res', id: '0', ok: false, error: { code: 'host_unavailable', message: 'the spine is refused' } };
         if (state.loadsOnAsk) state.ready = true;
         if (!state.ready) return { t: 'res', id: '0', ok: false, error: { code: 'internal', message: 'the index is unavailable' } };
@@ -502,6 +506,12 @@ function sheetScene(options: { listed?: boolean } = {}) {
     snaps: () => ch.sent.filter((m) => m.t === 'snap').map((m) => JSON.parse(m.body as string) as unknown),
     bodies: () => ch.sent.filter((m) => m.t === 'ev').map((m) => m.body),
     seqs: () => ch.sent.filter((m) => m.t === 'ev').map((m) => m.seq),
+    /** The next `sheet.session` waits until the returned release. */
+    holdAsk(): () => void {
+      let release: () => void = () => {};
+      state.heldAsk = new Promise<void>((resolve) => (release = resolve));
+      return release;
+    },
     /** What the device was sent, the boot's epoch left out. */
     seen: () => ch.sent.map((m) => ({ ...m, ...(m.t === 'subbed' || m.t === 'snap' || m.t === 'ev' ? { epoch: 'e' } : {}) })),
     ended: () => ch.sent.filter((m) => m.t === 'ended') as ChannelMessage[],
@@ -761,6 +771,29 @@ describe('the attention feed’s sheet items below the floor and on the backoff 
     // the lock is free: a request would load the spine; nothing else is asked or said
     s.state.refused = false;
     s.state.loadsOnAsk = true;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(s.bodies()).toEqual([{ appSessionId: 'app-t', items: [sheetItem('app-t', TERMINAL)], silent: [] }]);
+    expect(s.ended()).toEqual([]);
+  });
+
+  it('keeps the current ranks’ retry while an ask of older ranks is still out, and sends the withheld item once the spine can load, with no other event', async () => {
+    const s = sheetScene({ listed: true });
+    s.terminal(TERMINAL, 'app-t');
+    s.state.views.add(`A:${TERMINAL}`);
+    s.machine.set('app-t', [sheetItem('app-t', TERMINAL)]);
+    s.state.ready = false;
+    s.open();
+    await settle();
+    // the first retry's ask waits on a load that does not come
+    const release = s.holdAsk();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(s.state.heldAsk).toBeNull();
+    // a new head: the ranks are read again, their ask answered at once (unavailable), and the item withheld again
+    s.state.head = 2;
+    s.feeds.accessChanged();
+    await new Promise((resolve) => setTimeout(resolve, 60)); // the new ranks' retry fires while the old ask is out
+    release(); // the old ask returns, of older ranks
+    s.state.loadsOnAsk = true; // the spine can load now; nothing is said
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(s.bodies()).toEqual([{ appSessionId: 'app-t', items: [sheetItem('app-t', TERMINAL)], silent: [] }]);
     expect(s.ended()).toEqual([]);

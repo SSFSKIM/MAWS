@@ -110,8 +110,11 @@ type Feed = {
   earlySilent: Map<string, ReadonlySet<string>>;
   /** A sheet item withheld because the bindings could not be read, worked out again on the backoff (`#retry`). */
   deferral: Deferral;
-  /** The standing check is being prepared again over the ranks in hand (the retry's, while the bindings cannot be read). */
-  preparing: boolean;
+  /**
+   * The ranks read (`rankReads`) whose check is being prepared again (the retry's, while the bindings cannot be read), or
+   * null: one per read of the ranks, so an ask left over from older ranks never stands in for the current ones' retry.
+   */
+  preparingFor: number | null;
   /** What the device was given of each session as it went on the wire (its items and, where listed, their silent ids). */
   givenWire: Map<string, string>;
 };
@@ -139,7 +142,7 @@ export class AttentionFeeds {
 
   open(sub: Subscription): void {
     const listed = this.#ctx.sheetListed?.(sub.channel) === true;
-    const feed: Feed = { sub, listed, seq: 0, subbed: false, snapshotted: false, items: null, early: new Map(), placed: new Map(), placing: new Map(), given: new Map(), pending: null, ranks: null, standing: null, rankReads: 0, silent: new Map(), earlySilent: new Map(), deferral: new Deferral(() => this.#retry(feed), this.#ctx.recheckRetryMs), preparing: false, givenWire: new Map() };
+    const feed: Feed = { sub, listed, seq: 0, subbed: false, snapshotted: false, items: null, early: new Map(), placed: new Map(), placing: new Map(), given: new Map(), pending: null, ranks: null, standing: null, rankReads: 0, silent: new Map(), earlySilent: new Map(), deferral: new Deferral(() => this.#retry(feed), this.#ctx.recheckRetryMs), preparingFor: null, givenWire: new Map() };
     this.#feeds.set(sub, feed);
     // The device took some of the stream, or credit came: the queued output may be taken, and the next one due.
     sub.onRoom = () => this.#settle(feed);
@@ -527,9 +530,9 @@ export class AttentionFeeds {
 
   /** `sheet.session` asked again over the ranks in hand; the check kept meanwhile, and replaced once it answers. */
   async #prepareAgain(feed: Feed): Promise<void> {
-    if (feed.preparing) return;
-    feed.preparing = true;
+    if (feed.preparingFor === feed.rankReads) return;
     const [n, ranks] = [feed.rankReads, feed.ranks!];
+    feed.preparingFor = n;
     let standing: SheetStanding | null = null;
     try {
       standing = await prepareSheetStanding(feed.sub.who.member, { ranks: () => Promise.resolve(ranks), dispatch: dispatchAs(this.#ctx.dispatch, feed.sub.channel.client), bindings: this.#ctx.bindings ?? NO_SHEET_BINDINGS, records: this.#ctx.records ?? NO_RECORDS });
@@ -537,9 +540,10 @@ export class AttentionFeeds {
       // still unanswered (SheetUnavailable): the check in hand reads the bindings' readiness at every call, and the
       // backoff asks again
     }
-    feed.preparing = false;
-    if (n !== feed.rankReads || this.#feeds.get(feed.sub) !== feed) return;
-    if (standing !== null) feed.standing = standing;
+    if (feed.preparingFor === n) feed.preparingFor = null;
+    if (this.#feeds.get(feed.sub) !== feed) return;
+    // an ask of older ranks replaces nothing, and what is deferred is worked out again all the same
+    if (n === feed.rankReads && standing !== null) feed.standing = standing;
     this.#settle(feed);
   }
 
