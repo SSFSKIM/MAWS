@@ -268,6 +268,37 @@ describe('the ringer’s evidence across a plugin reload (the branch review, fin
     expect(ringsOf(t.transport)).toHaveLength(1);
   });
 
+  // The narrow confirmation, item 4: a final "no" stopped the ringer's timer; a reload that invalidates it with an answer
+  // owed considers again, so the unknown evidence is asked for on row 7's schedule even when the reload's one read fails
+  it('a reload after a final answer showed none, whose own mcp_status fails: asked again on row 7’s schedule, and it rings', async () => {
+    let answer: unknown = NOT_SHOWN;
+    let fail = false;
+    const t = setup({ answers: { mcp_status: () => (fail ? { error: 'the engine is busy' } : { response: answer }) } });
+    await t.session.start();
+    await flush();
+    await personTurn(t);
+    t.transport.push(initFrame([]));
+    t.transport.push(result([usersOf(t.transport).at(-1)!.uuid!]));
+    await flush();
+    await tell(t.sheet, ['k-main-0001']);
+    await flush();
+    t.clock.advance(2_000);
+    await flush();
+    await flush();
+    expect(ringsOf(t.transport)).toEqual([]); // final: the ringer stopped
+    fail = true;
+    t.session.noteReload(reloadAnswer(SHOWN.mcpServers));
+    await flush();
+    await flush();
+    expect(ringsOf(t.transport)).toEqual([]);
+    fail = false;
+    answer = SHOWN;
+    t.clock.advance(60_000);
+    await flush();
+    await flush();
+    expect(ringsOf(t.transport)).toHaveLength(1);
+  });
+
   it('an answer asked before the reload and read after it is no evidence', async () => {
     let answer: unknown = NOT_SHOWN; // read before any turn: no evidence yet
     let hold = false;

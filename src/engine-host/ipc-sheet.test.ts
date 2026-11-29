@@ -57,8 +57,8 @@ describe('engine.sheetOwed', () => {
       { appSessionId: 'app-part', main: ['k-main-0002'], rest: ['k-rest-0002'] }, // a rest key outside the hold
       { appSessionId: 'app-none', main: [], rest: [] }, // nothing owed is nothing held
     ] });
-    expect(told).toEqual({ held: ['app-held'] });
-    expect(await host.tell({ sessions: [] })).toEqual({ held: [] });
+    expect(told).toEqual({ held: ['app-held'], unknown: [] });
+    expect(await host.tell({ sessions: [] })).toEqual({ held: [], unknown: [] });
   });
 
   it('refuses a table past its bounds, an empty key and a field it does not know', () => {

@@ -67,8 +67,8 @@ export class SheetOwed {
 
   constructor(private readonly deps: { store: Pick<SessionStateStore, 'loadSheetHold' | 'saveSheetHold'>; log(line: string): void }) {}
 
-  /** Replaces the table; tells each attached ringer whose `main` changed; answers once every named hold is in memory. */
-  async tell(sessions: OwedRow[]): Promise<{ held: AppSessionId[] }> {
+  /** Replaces the table; tells each attached ringer whose `main` changed; answers once every named hold is read or found unreadable. */
+  async tell(sessions: OwedRow[]): Promise<{ held: AppSessionId[]; unknown: AppSessionId[] }> {
     const next = new Map<AppSessionId, Owed>();
     for (const row of sessions) next.set(row.appSessionId, { main: new Set(row.main), rest: new Set(row.rest) });
     const before = this.table;
@@ -84,14 +84,18 @@ export class SheetOwed {
     }
     await Promise.all([...next.keys()].map((id) => this.loaded(id)));
     const held: AppSessionId[] = [];
+    const unknown: AppSessionId[] = [];
     for (const [id, owed] of next) { // this table's word, whatever a later table replaced it with meanwhile
       const keys = [...owed.main, ...owed.rest];
+      if (keys.length === 0) continue;
       const hold = this.holds.get(id);
-      // the branch review, finding 4: a hold that could not be read may hold any of it, so the session is answered held
-      // (the teller starts nothing for it) until a read succeeds
-      if (keys.length > 0 && (hold === undefined || keys.every((key) => hold.has(key)))) held.push(id);
+      // the branch review, finding 4, and its narrow confirmation (item 3): a hold that could not be read may or may not
+      // hold any of it, so the session is answered `unknown`, which the teller reads as a start to try again later,
+      // spending nothing; it is never rung until a read succeeds
+      if (hold === undefined) unknown.push(id);
+      else if (keys.every((key) => hold.has(key))) held.push(id);
     }
-    return { held };
+    return { held, unknown };
   }
 
   /** `holdKnown`: the hold is in memory; false while its read has not succeeded, which a read of an unreadable one retries. */

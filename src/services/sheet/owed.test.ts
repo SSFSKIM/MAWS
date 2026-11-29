@@ -75,6 +75,7 @@ function fakeHost() {
     welcomes: 0,
     table: null as { appSessionId: AppSessionId; main: string[]; rest: string[] }[] | null,
     holds: new Map<AppSessionId, Set<string>>(),
+    unknown: new Set<AppSessionId>(), // sessions whose Stop's hold the host could not read (the narrow confirmation, item 3)
     refuse: 0, // the next n tellings fail
     calls: [] as string[], // every host call, in order: dispatches by name, and `want`
     linkListeners: new Set<() => void>(),
@@ -94,12 +95,14 @@ function fakeHost() {
     }
     const { sessions } = input as { sessions: { appSessionId: AppSessionId; main: string[]; rest: string[] }[] };
     host.table = sessions;
-    const held = sessions.filter(({ appSessionId, main, rest }) => {
+    const named = sessions.filter(({ main, rest }) => main.length + rest.length > 0);
+    const unknown = named.filter(({ appSessionId }) => host.unknown.has(appSessionId)).map((row) => row.appSessionId);
+    const held = named.filter(({ appSessionId, main, rest }) => {
+      if (host.unknown.has(appSessionId)) return false;
       const hold = host.holds.get(appSessionId) ?? new Set();
-      const keys = [...main, ...rest];
-      return keys.length > 0 && keys.every((key) => hold.has(key));
+      return [...main, ...rest].every((key) => hold.has(key));
     }).map((row) => row.appSessionId);
-    return { ok: true, value: { held } } as CommandResult<CommandName>;
+    return { ok: true, value: { held, unknown } } as CommandResult<CommandName>;
   };
   const deps: SheetOwedDeps['host'] = {
     welcomed: () => (host.welcome === null ? null : { lists: (capability) => host.welcome!.capabilities.includes(capability) }),
@@ -470,6 +473,23 @@ describe('the start', () => {
     t.messageCleared(A); // the person took the message back to editing or discarded it: the session service says so
     await settle(teller);
     expect(t.acquired).toHaveLength(2); // not spent: the same keys start it now
+    teller.stop();
+  });
+
+  // The narrow confirmation, item 3: a hold the host could not read may or may not hold the keys; the start spends
+  // nothing and is tried again on the retry schedule, and starts once the hold reads as not holding them
+  it('a Stop’s hold the host could not read: not started and nothing spent; tried again, it starts once the hold is read', async () => {
+    const t = harness();
+    t.host.unknown.add(A);
+    t.sheet(S1, A, model(S1, [answer('k-main-0001')]));
+    const teller = startSheetTeller(t.deps);
+    await settle(teller);
+    expect(t.acquired).toEqual([]);
+    expect(t.clock.armed()).toEqual([START_RETRIES_MS[0]]); // may pass: the retry schedule
+    t.host.unknown.delete(A); // the file reads again: nothing held
+    t.clock.advance(START_RETRIES_MS[0]);
+    await settle(teller);
+    expect(t.acquired.map((a) => a.appSessionId)).toEqual([A]);
     teller.stop();
   });
 
