@@ -51,6 +51,13 @@ export const PROGRESS_EVERY = 100;
 // unchanged store costs main one readdir pass; a host that hears nothing from main (driven alone: tests, diagnostics)
 // summarises on its own after this long (M4 fix wave).
 export const START_SCAN_FALLBACK_MS = 3_000;
+// #913: a host learns its app ids from main's first `fs.scan { known }`, which main sends once it streams, after its
+// resync; a request held across a restart or a handover reaches the successor at its welcome, before that. A read of an
+// app id the host has not been told about then waits for main's first scan (or a bind of that id) for up to this long,
+// inside main's 10 s request budget, rather than be refused as an unknown session, a refusal its asker waits out with
+// nothing to wake it (the transcript's snapshot, src/renderer/src/transcript/source/ipc.ts). Once main has scanned, an
+// unbound id is refused at once, as before.
+export const UNBOUND_READ_WAIT_MS = 8_000;
 // The floor under coalesced or dropped FSEvents for followed files (residue *Watcher mechanism*): each is poked.
 export const RECONCILE_MS = 30_000;
 // The floor under a followed file's lost or late FSEvent (an overloaded fseventsd drops some outright): each file a
@@ -92,6 +99,7 @@ export interface FsServiceOptions {
   reconcileMs?: number;
   followStatMs?: number; // FOLLOW_STAT_MS
   startScanFallbackMs?: number;
+  unboundReadWaitMs?: number; // UNBOUND_READ_WAIT_MS
   window?: WindowBudget; // tests' smaller pages
   tailRungs?: readonly number[]; // tests' smaller tail-first rungs (TAIL_RUNGS)
   releaseMs?: number; // FOLLOW_RELEASE_MS
@@ -200,6 +208,10 @@ export class FsService {
   private commandsQueued = 0; // main's fs.scan passes enqueued and not yet begun
   private fallback: ReturnType<typeof setTimeout> | null = null;
   private readonly startScanFallbackMs: number;
+  // #913: whether main's first fs.scan has arrived, and the reads of an unbound id waiting for it (or for a bind)
+  private mainScanned = false;
+  private readonly unboundReadWaitMs: number;
+  private readonly bindWaiters = new Set<() => void>();
   // The (size, mtime) main holds each transcript's summary for, from its fs.scan `known`: a refresh reads none of those
   // that still match.
   private readonly known = new Map<SessionId, { size: number; mtimeMs: number }>();
@@ -255,6 +267,7 @@ export class FsService {
     this.releaseMs = options.releaseMs ?? FOLLOW_RELEASE_MS;
     this.agentRetryMs = options.agentRetryMs ?? AGENT_RETRY_MS;
     this.startScanFallbackMs = options.startScanFallbackMs ?? START_SCAN_FALLBACK_MS;
+    this.unboundReadWaitMs = options.unboundReadWaitMs ?? UNBOUND_READ_WAIT_MS;
     this.taskReader = new TaskReader(options.paths);
     this.discovery = new Discovery(options.paths, options.hooks);
     this.watcher = new StoreWatcher(options.paths, (change) => this.onChange(change), { watch: options.watch });
@@ -299,6 +312,7 @@ export class FsService {
   stop(): void {
     this.stopped = true;
     if (this.fallback) clearTimeout(this.fallback);
+    this.wakeBindWaiters();
     this.watcher.stop();
     this.holders.stop();
     if (this.reconcile) clearInterval(this.reconcile);
@@ -336,6 +350,8 @@ export class FsService {
       this.bindings.bind(sessionId, appSessionId);
       this.known.set(sessionId, { size, mtimeMs });
     }
+    this.mainScanned = true; // #913
+    this.wakeBindWaiters();
     this.commandsQueued += 1;
     return this.enqueueScan(new Map(known.map((entry) => [entry.sessionId, entry])), 'command');
   }
@@ -353,6 +369,7 @@ export class FsService {
       if (displaced !== null && displaced !== appSessionId) moved.add(displaced);
       this.bindings.bind(sessionId, appSessionId);
     }
+    this.wakeBindWaiters(); // #913
     // The stale followers leave now, before anything awaits, so a snapshot asked the moment this returns follows the new
     // transcript rather than answering or joining the old one. A follower still starting was started under the old id:
     // its key is released at once, and when it resolves `ensureFollow` stops it instead of storing it.
@@ -435,6 +452,7 @@ export class FsService {
     if (agentId !== null) return this.agentEvents(appSessionId, agentId, request);
     const replay = this.replays?.snapshot(appSessionId);
     if (replay) return replay;
+    if (this.unboundBeforeScan(appSessionId)) await this.boundOrScanned(appSessionId); // #913
     if (quiet || !takesProvisional(request) || !this.takesTail(appSessionId)) return snapshotOf(await this.historyFollow(appSessionId, quiet), request);
     const sessionId = this.sessionOf(appSessionId);
     let wanted = true; // the read still waits on the tail: one it has answered without is let go at its next rung
@@ -567,6 +585,7 @@ export class FsService {
   // for the follow (its start, or its turn after an existing one), it counts in `awaiting`, so another client's end
   // that leaves the follow unheld meanwhile does not stop the follow this one is about to hold.
   async agentEvents(appSessionId: AppSessionId, agentId: AgentId, request: Pick<HistoryRequest, 'before' | 'seek'> = {}, client?: ClientRef): Promise<HistoryPage> {
+    if (this.unboundBeforeScan(appSessionId)) await this.boundOrScanned(appSessionId); // #913
     const sessionId = this.sessionOf(appSessionId);
     const key = followKey(appSessionId, agentId);
     if (client !== undefined) this.awaiting.set(key, (this.awaiting.get(key) ?? 0) + 1);
@@ -657,10 +676,12 @@ export class FsService {
   }
 
   async subagents(appSessionId: AppSessionId): Promise<{ agents: SubagentEntry[] }> {
+    if (this.unboundBeforeScan(appSessionId)) await this.boundOrScanned(appSessionId); // #913
     return { agents: await this.listAgents(this.sessionOf(appSessionId)) };
   }
 
   async workflows(appSessionId: AppSessionId): Promise<{ runs: WorkflowRun[] }> {
+    if (this.unboundBeforeScan(appSessionId)) await this.boundOrScanned(appSessionId); // #913
     const sessionId = this.sessionOf(appSessionId);
     const dir = this.sessionDir(sessionId);
     const runs = dir === null ? [] : await this.workflowReader.list(dir);
@@ -685,6 +706,32 @@ export class FsService {
     const path = this.listed.get(sessionId)?.path;
     if (!path) throw new Error(`Unknown transcript: ${sessionId}`);
     return this.searchReader.read(path, cursor, resume);
+  }
+
+  // #913 (UNBOUND_READ_WAIT_MS): before main's first scan, a read of an id not bound yet waits for that scan or a bind of
+  // it, at most UNBOUND_READ_WAIT_MS; then `sessionOf` answers or refuses as it always has. A bound id, or any id once
+  // main has scanned, goes on in the same tick.
+  private unboundBeforeScan(appSessionId: AppSessionId): boolean {
+    return !this.mainScanned && !this.stopped && this.bindings.sessionIdOf(appSessionId) === null;
+  }
+
+  private async boundOrScanned(appSessionId: AppSessionId): Promise<void> {
+    const until = Date.now() + this.unboundReadWaitMs;
+    while (this.unboundBeforeScan(appSessionId) && Date.now() < until) {
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(timer);
+          this.bindWaiters.delete(done);
+          resolve();
+        };
+        const timer = setTimeout(done, until - Date.now());
+        this.bindWaiters.add(done);
+      });
+    }
+  }
+
+  private wakeBindWaiters(): void {
+    for (const done of [...this.bindWaiters]) done();
   }
 
   private sessionOf(appSessionId: AppSessionId): SessionId {
