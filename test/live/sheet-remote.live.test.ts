@@ -252,7 +252,7 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('the sheet over the endpoint, liv
         const status = JSON.parse((await daemon.cli('status', '--json')).out) as { endpoint?: { detail?: { enrollment?: string } }; sheetPage?: { state: string; url: string | null } };
         expect(status.endpoint?.detail?.enrollment, 'mawsd status reads its endpoint enrolled').toBe('org-listed');
         expect(status.sheetPage, 'and its page listening').toMatchObject({ state: 'listening', url: `http://sheet.localhost:${config.port}` });
-        // sminos on the RL10 socket: hello, the project's presence and log-plane hello, restated with no session yet
+        // sminos on the RL10 socket: hello, the project's presence, restated with no session yet
         const rl10Path = join(scratch.profile, 'mawsd', 'endpoint', 'rl10.json');
         await until('the RL10 socket’s file', 30_000, () => existsSync(rl10Path));
         const rl10 = JSON.parse(readFileSync(rl10Path, 'utf8')) as { socket: string; token: string };
