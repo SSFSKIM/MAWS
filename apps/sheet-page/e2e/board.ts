@@ -12,9 +12,12 @@ export const ASKER = '5eed0000-0000-4000-8000-0000000000a1'; // the pin's asker 
 
 export const test = base.extend<{ boardOptions: BoardOptions; board: Mawsd }>({
   boardOptions: [{ store: 'done-current', side: 'before', targets: { [ASKER]: { state: 'running' } } }, { option: true }],
-  board: async ({ boardOptions }, use) => {
+  // The test's pages are closed before the daemon stops: a board tab reads every few seconds, and a read the daemon
+  // took just before its stop runs the stand-in, which writes into the scratch while the rig removes it
+  board: async ({ boardOptions, context }, use) => {
     const mawsd = await startMawsd({ board: boardOptions });
     await use(mawsd);
+    await context.close();
     await mawsd.dispose();
   },
 });
