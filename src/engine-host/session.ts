@@ -376,7 +376,10 @@ export class EngineSession {
   // P5 O16 M3 end
   // The question sheet's C5, M4 (§V): this process's ringer (null without the host's table), and row 2's evidence: the
   // launch's environment named MAWS_QUESTION_SHEET (its spawn row's, an adoption's from the row it adopted), and the
-  // newest `mcp_status` answer showed sminos's tool (null: no answer yet), with whether a read of it is in flight
+  // newest `mcp_status` answer showed sminos's tool (null: no answer yet), with whether a read of it is in flight. An
+  // answer that shows no such tool is final only when it was asked after an init frame (or a reload) reported the
+  // servers: sminos's hooks module registers its tool server after `initialize` resolves, so a read before the first
+  // turn may come before it (M6's live run) and leaves the evidence unknown, to be asked again on row 7's schedule
   private readonly ringer: SheetRinger | null;
   private readonly launchedWithSheet: boolean;
   private sheetToolShown: boolean | null = null;
@@ -1027,7 +1030,9 @@ export class EngineSession {
 
   noteMcpStatus(answer: McpStatusResponse, asked: McpAsk): void {
     if (this.tracker.applyMcpStatus(answer, asked)) this.touch();
-    this.sheetToolShown = EngineSession.showsSheetTool(answer); // the question sheet's C5, M4: row 2's evidence
+    // the question sheet's C5, M4: row 2's evidence; a "no" read before any init frame reported the servers is none yet
+    const shown = EngineSession.showsSheetTool(answer);
+    this.sheetToolShown = shown || asked.reports > 0 ? shown : null;
     this.considerRing();
   }
 

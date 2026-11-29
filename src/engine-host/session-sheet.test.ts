@@ -181,6 +181,49 @@ describe('the ringer’s evidence of a sheet launch (F31, P8)', () => {
   });
 });
 
+// M6's live run (the plan's "Faults the live run found in earlier milestones"): sminos's hooks module registers its tool
+// server after `initialize` resolves (its debug log's `$.tool.register (sminos)` some 50 ms after the session's first
+// `mcp_status` was answered under a prestart's quick ready), so an answer read before the first turn that names no such
+// server is not yet evidence of absence; one read after a turn began is (P8: by then the tools are what the model is sent).
+const initFrame = (servers: unknown[]) => ({ type: 'system', subtype: 'init', cwd: '/tmp/maws-session', session_id: ENGINE_SESSION, tools: [], mcp_servers: servers, model: 'm', permissionMode: 'default', slash_commands: [], claude_code_version: ENGINE_VERSION, output_style: 'default', uuid: 'i-1' });
+
+describe('the ringer’s evidence before the plugin registered its tool (M6’s live run)', () => {
+  it('an answer read before any turn that names no sminos server is asked again on row 7’s schedule, and rings once one shows the tool', async () => {
+    let answer: unknown = NOT_SHOWN;
+    const t = setup({ answers: { mcp_status: () => ({ response: answer }) } });
+    await tell(t.sheet, ['k-main-0001']);
+    await t.session.start();
+    await flush();
+    expect(ringsOf(t.transport)).toEqual([]);
+    answer = SHOWN; // the plugin's server, registered since
+    t.clock.advance(2_000);
+    await flush();
+    await flush();
+    expect(t.transport.requestsOf('mcp_status').length).toBeGreaterThanOrEqual(2);
+    expect(ringsOf(t.transport)).toHaveLength(1);
+  });
+
+  it('A8: an answer read after a turn began that names no sminos server is final: no ring, and nothing more asked', async () => {
+    const t = setup({ mcp: NOT_SHOWN });
+    await t.session.start();
+    await flush();
+    await personTurn(t);
+    t.transport.push(initFrame([]));
+    t.transport.push(result([usersOf(t.transport).at(-1)!.uuid!]));
+    await flush();
+    await tell(t.sheet, ['k-main-0001']); // provisional evidence: the ringer asks, after the turn's init
+    await flush();
+    t.clock.advance(2_000);
+    await flush();
+    await flush();
+    const asked = t.transport.requestsOf('mcp_status').length;
+    t.clock.advance(60 * 60_000);
+    await flush();
+    expect(ringsOf(t.transport)).toEqual([]);
+    expect(t.transport.requestsOf('mcp_status')).toHaveLength(asked);
+  });
+});
+
 describe('the Stop’s hold in a session', () => {
   it('is taken where the Stop is accepted, in the call, before anything is saved or written; the withdrawal cancels the unstarted ring', async () => {
     const t = setup();
