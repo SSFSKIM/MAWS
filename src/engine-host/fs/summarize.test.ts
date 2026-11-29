@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { consentMessage, readArrivals } from '@shared/engine/arrival';
 import { GRANT_ONE, GRANT_OPENING, neutraliseGrant } from '@shared/engine/grant';
+import { SHEET_RING_DROP } from '@shared/maws/sheet-ring';
 import { previewLine } from '@shared/owner/preview';
 import { currentChain } from '@shared/wire/transcript';
 import { FIXTURE_DIR, loadJournal, loadTranscriptFixture, TEST_FIXTURE_DIR } from '../../../test/support/fixtures';
@@ -288,6 +289,21 @@ describe('head and tail summary', () => {
     expect(summary.gitBranch).toBe('torn');
     expect(summary.lastRecordAt).toBe('2026-09-28T10:00:01.000Z');
     expect(summary.directory).toBe('/d');
+  });
+
+  // The question sheet's C5, M6's live run (§Y, F39: a dropped ring leaves no unread mark): the engine files its warning
+  // for the tool's drop of a ring as a uuid record, so the last record's time, which the index's unread rule reads, passes
+  // over it; a hook's drop of a person's prompt is the session's activity as before.
+  it('passes over the engine’s record of a ring the tool dropped in the last record’s time, not another hook’s drop', () => {
+    const first = line({ type: 'user', uuid: 'u1', parentUuid: null, cwd: '/d', timestamp: '2026-09-28T10:00:00.000Z', message: { role: 'user', content: 'hi' } });
+    const reply = line({ type: 'assistant', uuid: 'a1', parentUuid: 'u1', timestamp: '2026-09-28T10:00:01.000Z', message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }] } });
+    const drop = (n: number, reason: string) => line({ type: 'system', subtype: 'informational', uuid: `d${n}`, parentUuid: 'a1', content: `Prompt dropped by a hook: ${reason}`, isMeta: false, timestamp: `2026-09-28T10:00:0${n}.000Z`, promptSubmitEnding: { ending: { kind: 'dropped_by_hook', reason } } });
+    const summaryOf = (text: string) => {
+      const bytes = Buffer.from(text, 'utf8');
+      return summarize(bytes, bytes, { size: bytes.length, mtimeMs: 1, birthtimeMs: 0 }, '/p/S.jsonl', '-p');
+    };
+    expect(summaryOf(first + reply + drop(5, SHEET_RING_DROP) + drop(7, SHEET_RING_DROP)).lastRecordAt).toBe('2026-09-28T10:00:01.000Z');
+    expect(summaryOf(first + reply + drop(5, 'not now')).lastRecordAt).toBe('2026-09-28T10:00:05.000Z');
   });
 
   it('ignores the partial line at the start of a tail window and at the end of a head window', () => {

@@ -36,6 +36,15 @@ export function isRingDrop(outcome: unknown): boolean {
 }
 
 /**
+ * Whether a transcript record is the engine's warning for the tool's drop of a ring (§Y; the file names the outcome
+ * `promptSubmitEnding.ending`). It is no activity of the session's: the last record's time, which the unread rule and the
+ * session's recency read, passes over it (F39; M6's live run).
+ */
+export function isRingDropRecord(record: { type?: unknown; subtype?: unknown; promptSubmitEnding?: unknown }): boolean {
+  return record.type === 'system' && record.subtype === 'informational' && isRingDrop((record.promptSubmitEnding as { ending?: unknown } | undefined)?.ending);
+}
+
+/**
  * A person's text as MAWS writes it (§V, "A person's frame is never a ring"): a text that holds the ring's own text (the
  * sentence with the mark right after it) has every mark taken out; any other text is returned as it is. One text at a
  * time, nothing joined or trimmed: the engine trims each block and joins blocks with a line break before the tool reads
