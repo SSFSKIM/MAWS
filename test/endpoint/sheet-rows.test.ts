@@ -351,11 +351,18 @@ describe('a hand-over whose reads fail', () => {
   it('answers a caller who views nothing alike from an empty machine and from one with a sheet they cannot view, a binding read failing (N23)', async () => {
     const reply = async (seeded: boolean) => {
       const w = await sheetWorld();
-      const { A, C, c1 } = w.org;
+      const { A, C, a1, c1 } = w.org;
       const S = session(0x383);
       if (seeded) {
         seed(w, S);
         w.records.set({ lane: 'A', session: S, owners: [A], access: 'private' });
+        // the machine lists the sheet before the caller asks: its owner sees it on the list
+        const a = await w.open(a1, A);
+        for (const end = Date.now() + 10_000; ; await sleep(20)) {
+          const listed = await a.list();
+          if (listed.ok && (listed.output as { sessions: { session: string }[] }).sessions.some((s) => s.session === S)) break;
+          if (Date.now() > end) throw new Error('the machine never listed the sheet');
+        }
       }
       const c = await w.open(c1, C);
       w.index.endpointFails = true;
