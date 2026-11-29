@@ -355,6 +355,55 @@ describe('the start', () => {
     teller.stop();
   });
 
+  it('A.d: the only answer is retracted while the forced telling of step d is in flight: nothing is acquired (fix wave 2)', async () => {
+    const t = harness();
+    t.welcomeNow({ capabilities: [ENGINE_QUESTION_SHEET_CAPABILITY] });
+    t.sheet(S1, A, model(S1, [], [{ key: 'k-queued-0001', kind: 'answer' }]));
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    const dispatch = t.deps.host.dispatch;
+    let tellings = 0;
+    t.deps.host.dispatch = async (owner, name, input) => {
+      tellings += 1;
+      if (tellings === 2) await answered; // the start's forced telling: a host still loading holds from disk
+      return dispatch(owner, name, input);
+    };
+    const teller = startSheetTeller(t.deps);
+    for (let i = 0; i < 20 && tellings < 2; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    expect(tellings).toBe(2);
+    t.models.set(S1, model(S1, [], [{ key: 'k-queued-0001', kind: 'answer', cancelled: true }, { key: 'k-retract-001', kind: 'retract', target: 'k-queued-0001' }]));
+    t.changeRecord(S1);
+    answer();
+    await settle(teller);
+    expect(t.acquired).toEqual([]);
+    expect(t.host.table).toEqual([]);
+    teller.stop();
+  });
+
+  it('A.d: the only answer is retracted while the transcript is read: no `want`, no host call for the start (fix wave 2)', async () => {
+    const t = harness();
+    t.sheet(S1, A, model(S1, [], [{ key: 'k-queued-0001', kind: 'answer' }]));
+    let read!: () => void;
+    const readDone = new Promise<void>((resolve) => (read = resolve));
+    let reading = false;
+    const lastWriter = t.deps.lastWriter!;
+    t.deps.lastWriter = async (transcript) => {
+      reading = true;
+      await readDone;
+      return lastWriter(transcript);
+    };
+    const teller = startSheetTeller(t.deps);
+    for (let i = 0; i < 20 && !reading; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    expect(reading).toBe(true);
+    t.models.set(S1, model(S1, [], [{ key: 'k-queued-0001', kind: 'answer', cancelled: true }, { key: 'k-retract-001', kind: 'retract', target: 'k-queued-0001' }]));
+    t.changeRecord(S1);
+    read();
+    await settle(teller);
+    expect(t.host.calls).toEqual([]);
+    expect(t.acquired).toEqual([]);
+    teller.stop();
+  });
+
   it('A6: a pending answer whose recipient is a subagent, in a session with no process: started', async () => {
     const t = harness();
     t.sheet(S1, A, model(S1, [answer('k-agent-0001', { agentId: 'agent-1' })]));

@@ -18,7 +18,7 @@ import type { CommandName, CommandOutput, CommandResult } from '@shared/ipc/sche
 import { ENGINE_QUESTION_SHEET_CAPABILITY } from '@shared/host/socket-protocol';
 import { SHEET_OWED_MAX } from '@shared/maws/sheet-ring';
 import type { AcquireOutcome } from '@shared/sessions/setup';
-import type { SheetModel } from '@shared/sheet/model';
+import type { SheetModel, SheetSummary } from '@shared/sheet/model';
 import { PENDING_MESSAGE_REFUSAL } from '../sessions/start-guards';
 import { lastEntrypoint } from './last-writer';
 import type { SheetService } from './service';
@@ -142,9 +142,25 @@ export function startSheetTeller(deps: SheetOwedDeps): SheetTeller {
     request();
   }
 
-  // 1. The table, from the models the service last announced
+  // 1. The table, from the models the service last announced: the list read, then the rows from the models as they are
+  // at that instant (`tableOf`, synchronous, so a start can re-derive a session's row with no wait between it and what
+  // it does on it)
+  let lastSummaries: SheetSummary[] = [];
   async function buildTable(): Promise<{ rows: Row[]; records: Map<AppSessionId, SessionRecord> }> {
-    const summaries = await deps.sheet.list();
+    lastSummaries = await deps.sheet.list();
+    return tableOf(lastSummaries);
+  }
+
+  // M4 fix wave 2: one session's row now, from the last list and the models as the service holds them at this instant;
+  // null when it owes nothing or is not a session with no process
+  function rowNow(id: AppSessionId): Row | null {
+    const now = tableOf(lastSummaries);
+    const row = now.rows.find((candidate) => candidate.appSessionId === id);
+    return row === undefined || now.records.get(id)!.holder.kind !== 'none' ? null : row;
+  }
+  const sameRow = (a: Row, b: Row) => canonical([a]) === canonical([b]);
+
+  function tableOf(summaries: SheetSummary[]): { rows: Row[]; records: Map<AppSessionId, SessionRecord> } {
     const merged = new Map<AppSessionId, { main: Set<string>; rest: Set<string> }>();
     const records = new Map<AppSessionId, SessionRecord>();
     const listed = new Set<string>();
@@ -273,6 +289,11 @@ export function startSheetTeller(deps: SheetOwedDeps): SheetTeller {
     const transcript = await deps.sessions.transcriptOf(id);
     if (transcript === null || (await lastWriter(transcript)) !== OWN_ENTRYPOINT) return;
     if (stopped) return;
+    // M4 fix wave 2: what the reads above waited through may have changed what it owes; a known change wakes no host,
+    // and a pass from a fresh table takes it up
+    const beforeWant = rowNow(id);
+    if (beforeWant === null) return;
+    if (!sameRow(beforeWant, row)) return request();
     // c. the statement of need, then the capability from the welcome
     if (olderHost) return;
     try {
@@ -305,7 +326,12 @@ export function startSheetTeller(deps: SheetOwedDeps): SheetTeller {
       log(`${id}: every answer it owes is in a Stop's hold; not started`);
       return;
     }
-    // e. the acquisition, which requires that no message wait
+    // e. the acquisition, which requires that no message wait. M4 fix wave 2: the row is derived again in the same
+    // synchronous stretch as the acquisition; changed since the table whose `held` was read (an answer retracted while
+    // the telling ran), nothing is acquired on that reply, and a pass from a fresh table takes it up
+    const beforeAcquire = rowNow(id);
+    if (beforeAcquire === null) return;
+    if (!sameRow(beforeAcquire, row)) return request();
     let outcome: AcquireOutcome;
     try {
       outcome = await deps.sessions.acquire(id, 'resume', { requireEmptyMessage: true });
