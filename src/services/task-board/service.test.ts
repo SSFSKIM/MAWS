@@ -1,0 +1,258 @@
+// The board's service (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §8, M1; acceptance B.i and B.j at
+// the service): it runs the `sminos` MAWS finds without the parent session's variables, hands the door each line as the
+// text it was given, refuses a line the pin's door refuses before anything runs, reads every exit as §8's table says,
+// and answers a read only from a run started after it was asked. The board's stand-in
+// (test/support/fake-sminos-board.mjs) replays the pin's door; small shell stand-ins exit as a row of the table needs.
+// No test here reaches an installed sminos.
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { captureConsole } from '../../../test/support/console-capture';
+import { FAKE_SMINOS_BOARD, TASK_BOARD_SET, boardStep, heardCalls, seedStore, stageStep, storeOf } from '../../../test/support/task-board-records';
+import { BOARD_OUTPUT_MAX, boardEnvironment } from './cli';
+import { createTaskBoardService, type TaskBoardServiceDeps } from './service';
+
+const scratch: string[] = [];
+afterEach(() => {
+  vi.restoreAllMocks();
+  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+const tempDir = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), 'maws-task-board-'));
+  scratch.push(dir);
+  return dir;
+};
+
+const SESSION = '5eed0000-0000-4000-8000-0000000000a1';
+const KEY = '0b0a0d00-0000-4000-8000-000000000001';
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// The service over a scratch sminos home, with `cli` named in MAWS_SMINOS_CLI. The parent session's variables are in
+// MAWS's own environment and in the login shell's, as in a daemon started from a session's shell.
+function service(cli: string, { shell = {}, timing }: { shell?: Record<string, string>; timing?: TaskBoardServiceDeps['timing'] } = {}) {
+  const home = tempDir();
+  const parent = { CLAUDE_CODE_SESSION_ID: SESSION, CLAUDE_PID: '4242', CLAUDECODE: '1' };
+  const board = createTaskBoardService({
+    home: Promise.resolve(home),
+    shell: Promise.resolve({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: cli, ...parent, ...shell }),
+    env: { ...parent },
+    configHome: Promise.resolve(join(home, 'no-config')),
+    locate: { underTest: true },
+    ...(timing === undefined ? {} : { timing }),
+  });
+  return { home, board };
+}
+
+// A shell stand-in: the locator's probe answers 3, as a sminos that knows the sheet does; `task` runs `body`.
+function shellStandIn(body: string): string {
+  const path = join(tempDir(), 'sminos');
+  writeFileSync(path, `#!/bin/sh\nif [ "$1" = sheet ]; then exit 3; fi\n${body}\n`);
+  chmodSync(path, 0o755);
+  return path;
+}
+
+const EMPTY_BOARD = '{"v":1,"seq":0,"tasks":[]}';
+const lineOf = (name: string): string => boardStep(name).stdin!.trimEnd();
+
+describe('the board’s service', { timeout: 30_000 }, () => {
+  it('runs nothing when it is made, and nothing until a board is asked for', async () => {
+    const log = join(tempDir(), 'ran');
+    const { board } = service(shellStandIn(`echo "$@" >> "${log}"; echo '${EMPTY_BOARD}'`));
+    await sleep(200);
+    expect(existsSync(log)).toBe(false);
+    expect(await board.board()).toMatchObject({ ok: true });
+    expect(readFileSync(log, 'utf8')).toBe('task list --json\n');
+    board.stop();
+  });
+
+  it('answers the board, the closed tasks and one task from the command’s own answers', async () => {
+    const targets = join(tempDir(), 'targets.json');
+    writeFileSync(targets, JSON.stringify({ [SESSION]: { state: 'running', project_name: 'web-console' } }));
+    const { home, board } = service(FAKE_SMINOS_BOARD, { shell: { FAKE_SMINOS_TARGETS: targets } });
+    seedStore(home, 'done-current', 'after'); // t1 done, t2 open
+    const open = await board.board();
+    expect(open).toMatchObject({ ok: true, board: { v: 1, seq: 4, tasks: [{ id: 't2', project_name: 'web-console', target: { state: 'running', project_name: 'web-console' } }] } });
+    expect(open).not.toHaveProperty('wakesMaws'); // B3's to fill
+    expect(await board.closed()).toMatchObject({ ok: true, board: { tasks: [{ id: 't1', state: 'done' }] } });
+    expect(await board.task('t1')).toMatchObject({ ok: true, seq: 4, task: { id: 't1', updated: true } });
+    expect(await board.task('t99')).toEqual({ ok: true, task: null }); // exit 3: the store holds no such task
+  });
+
+  it('runs nothing for an id that is not whole t[1-9][0-9]*', async () => {
+    const heard = join(tempDir(), 'heard.jsonl');
+    const { board } = service(FAKE_SMINOS_BOARD, { shell: { FAKE_SMINOS_BOARD_HEARD: heard } });
+    for (const id of ['t0', 't07', 'T1', 't1 ', '1', '', 't1/../t2', '--json']) expect(await board.task(id), id).toEqual({ ok: true, task: null });
+    expect(heardCalls(heard)).toEqual([]);
+  });
+
+  it('starts the probe and every command without the parent session’s variables, from MAWS’s environment and the login shell’s alike', async () => {
+    const log = join(tempDir(), 'env');
+    const cli = join(tempDir(), 'sminos');
+    writeFileSync(cli, `#!/bin/sh\necho "$1 \${CLAUDE_CODE_SESSION_ID-unset} \${CLAUDE_PID-unset} \${CLAUDECODE-unset} \${KEPT-unset}" >> "${log}"\nif [ "$1" = sheet ]; then exit 3; fi\necho '${EMPTY_BOARD}'\n`);
+    chmodSync(cli, 0o755);
+    const { board } = service(cli, { shell: { KEPT: 'yes' } });
+    await board.board();
+    await board.task('t1');
+    expect(readFileSync(log, 'utf8')).toBe('sheet unset unset unset yes\ntask unset unset unset yes\ntask unset unset unset yes\n');
+    expect(boardEnvironment({ CLAUDE_CODE_SESSION_ID: SESSION, CLAUDE_CODE_CHILD_SESSION: '1', MAWS_SMINOS_CLI: '/x', PATH: '/bin', GONE: undefined })).toEqual({ MAWS_SMINOS_CLI: '/x', PATH: '/bin' });
+  });
+
+  it('applies the human’s act though MAWS runs inside a session, where the door refuses a session (B.j)', async () => {
+    const { home, board } = service(FAKE_SMINOS_BOARD);
+    seedStore(home, 'done-current');
+    stageStep(home, 'done-current');
+    expect(await board.act([lineOf('done-current')])).toEqual({ ok: true, verdicts: [JSON.parse(boardStep('done-current').stdout)] });
+    expect(readFileSync(join(home, 'tasks', 'state.json'), 'utf8')).toBe(storeOf('done-current', 'after'));
+  });
+
+  it('hands the door each line as the text it was given, and a line sent twice as the same bytes twice (B.i)', async () => {
+    const heard = join(tempDir(), 'heard.jsonl');
+    const { home, board } = service(FAKE_SMINOS_BOARD, { shell: { FAKE_SMINOS_BOARD_HEARD: heard } });
+    seedStore(home, 'done-current');
+    stageStep(home, 'done-current');
+    stageStep(home, 'same-line-twice');
+    const line = lineOf('done-current').replace('5eed0000-0000-4000-8000-00000000c001', KEY).replace('"wake":null', '"wake":true');
+    const first = await board.act([line]);
+    expect(first).toMatchObject({ ok: true, verdicts: [{ key: KEY, verdict: 'applied', outcome: 't1.1' }] });
+    const applied = readFileSync(join(home, 'tasks', 'state.json'), 'utf8');
+    expect(await board.act([line])).toEqual(first);
+    expect(readFileSync(join(home, 'tasks', 'state.json'), 'utf8')).toBe(applied);
+    expect(heardCalls(heard).filter((call) => call.argv.join(' ') === 'task act')).toEqual([
+      { argv: ['task', 'act'], stdin: `${line}\n` },
+      { argv: ['task', 'act'], stdin: `${line}\n` },
+    ]);
+  });
+
+  it('matches the door’s verdicts to the lines by key and returns them in the lines’ order', async () => {
+    const one = `{"v":1,"key":"${KEY}","act":"seen","task":"t1","seq":1}`;
+    const two = one.replace(KEY, '0b0a0d00-0000-4000-8000-000000000002').replace('"t1"', '"t2"');
+    const verdict = (key: string, task: string) => `{"v":1,"key":"${key}","act":"seen","verdict":"applied","task":"${task}","revision":1,"state":"open"}`;
+    const reversed = shellStandIn(`cat > /dev/null; echo '${verdict('0b0a0d00-0000-4000-8000-000000000002', 't2')}'; echo '${verdict(KEY, 't1')}'`);
+    expect(await service(reversed).board.act([one, two])).toMatchObject({ ok: true, verdicts: [{ key: KEY, task: 't1' }, { task: 't2' }] });
+    for (const printed of [`echo '${verdict(KEY, 't1')}'`, `echo '${verdict(KEY, 't1')}'; echo '${verdict(KEY, 't1')}'`, `echo '${verdict(KEY, 't1')}'; echo 'not json'`, 'echo "{}"; echo "{}"']) {
+      expect(await service(shellStandIn(`cat > /dev/null; ${printed}`)).board.act([one, two]), printed).toMatchObject({ ok: false, why: 'failed' });
+    }
+  });
+
+  it('refuses, and runs nothing for, each line the pin’s door refuses, a `shown`, a line not in its own compact form, and a call past fifty lines', async () => {
+    const heard = join(tempDir(), 'heard.jsonl');
+    const { home, board } = service(FAKE_SMINOS_BOARD, { shell: { FAKE_SMINOS_BOARD_HEARD: heard } });
+    seedStore(home, 'revise', 'after');
+    const before = readFileSync(join(home, 'tasks', 'state.json'), 'utf8');
+    const rejected = (JSON.parse(readFileSync(join(TASK_BOARD_SET, 'examples/rejected.json'), 'utf8')) as { line: string }[]).map(({ line }) => line);
+    const seen = `{"v":1,"key":"${KEY}","act":"seen","task":"t1","seq":1}`;
+    const refused = [
+      ...rejected.map((line) => [line]),
+      [lineOf('shown-by-a-deliverer')],
+      [seen.replace('"seq":1', '"seq":0,"seq":1')], // a repeated member
+      [seen.replace('"act":"seen"', '"act": "seen"')], // white space outside a string
+      [`${seen}\n${seen}`], // one line a line
+      [seen, '{"v":1}'], // one good line does not carry a bad one
+      [],
+      Array.from({ length: 51 }, () => seen),
+    ];
+    for (const lines of refused) expect(await board.act(lines), lines.join(' | ')).toMatchObject({ ok: false, why: 'refused' });
+    expect(heardCalls(heard)).toEqual([]);
+    expect(readFileSync(join(home, 'tasks', 'state.json'), 'utf8')).toBe(before);
+    expect(await board.act(Array.from({ length: 50 }, () => seen))).toMatchObject({ ok: true }); // fifty is the door's bound, not past it
+  });
+});
+
+describe('the board’s service reads each exit as §8’s table says', { timeout: 30_000 }, () => {
+  it('a reader: 0 under the model, 2 an older sminos, 1 an unreadable store, an answer that does not parse unreadable', async () => {
+    expect(await service(shellStandIn('exit 2')).board.board()).toMatchObject({ ok: false, why: 'old-sminos' });
+    expect(await service(shellStandIn('exit 2')).board.task('t1')).toMatchObject({ ok: false, why: 'old-sminos' });
+    expect(await service(shellStandIn('exit 1')).board.closed()).toMatchObject({ ok: false, why: 'unreadable' });
+    expect(await service(shellStandIn('exit 1')).board.task('t1')).toMatchObject({ ok: false, why: 'unreadable' });
+    expect(await service(shellStandIn(`echo '{"v":2,"seq":0,"tasks":[]}'`)).board.board()).toMatchObject({ ok: false, why: 'unreadable' });
+    expect(await service(shellStandIn('echo "not json"')).board.board()).toMatchObject({ ok: false, why: 'unreadable' });
+    expect(await service(shellStandIn(`echo '{"v":1,"seq":0,"task":{"id":"t1"}}'`)).board.task('t1')).toMatchObject({ ok: false, why: 'unreadable' });
+    expect(await service(shellStandIn('exit 9')).board.board()).toMatchObject({ ok: false, why: 'failed' });
+  });
+
+  it('a reader’s answer past 32 MiB is unreadable, and says the board is too large to read', async () => {
+    const big = shellStandIn(`head -c ${BOARD_OUTPUT_MAX + 1024} /dev/zero | tr '\\000' ' '`);
+    expect(await service(big).board.board()).toEqual({ ok: false, why: 'unreadable', detail: 'The board is too large to read here.' });
+  });
+
+  it('a command with no answer in its bound is failed', async () => {
+    const slow = shellStandIn('sleep 5');
+    expect(await service(slow, { timing: { readMs: 400 } }).board.board()).toMatchObject({ ok: false, why: 'failed' });
+    expect(await service(slow, { timing: { actMs: 400 } }).board.act([`{"v":1,"key":"${KEY}","act":"seen","task":"t1","seq":1}`])).toMatchObject({ ok: false, why: 'failed' });
+  });
+
+  it('the door: 2 refused, 75 busy, 1 and any other failed, and 3, which P6 makes unreachable, failed and logged', async () => {
+    const seen = `{"v":1,"key":"${KEY}","act":"seen","task":"t1","seq":1}`;
+    expect(await service(shellStandIn('exit 2')).board.act([seen])).toMatchObject({ ok: false, why: 'refused' });
+    expect(await service(shellStandIn('exit 75')).board.act([seen])).toMatchObject({ ok: false, why: 'busy' });
+    expect(await service(shellStandIn('exit 1')).board.act([seen])).toMatchObject({ ok: false, why: 'failed' });
+    expect(await service(shellStandIn('exit 9')).board.act([seen])).toMatchObject({ ok: false, why: 'failed' });
+    const warned = captureConsole('warn', /^\[task-board\] sminos task act refused MAWS as a session/);
+    expect(await service(shellStandIn('exit 3')).board.act([seen])).toMatchObject({ ok: false, why: 'failed' });
+    expect(warned.lines()).toHaveLength(1);
+  });
+
+  it('the door’s exit through the board’s stand-in: the next act told to fail is busy, and the same line then goes', async () => {
+    const knob = join(tempDir(), 'exit');
+    const { home, board } = service(FAKE_SMINOS_BOARD, { shell: { FAKE_SMINOS_BOARD_EXIT: knob } });
+    seedStore(home, 'done-current');
+    stageStep(home, 'done-current');
+    writeFileSync(knob, '75');
+    expect(await board.act([lineOf('done-current')])).toMatchObject({ ok: false, why: 'busy' });
+    expect(await board.act([lineOf('done-current')])).toMatchObject({ ok: true, verdicts: [{ verdict: 'applied' }] });
+  });
+
+  it('no sminos, one named by a relative path, one older than the sheet, one gone after it was proven', async () => {
+    const home = tempDir();
+    const none = createTaskBoardService({ home: Promise.resolve(home), shell: Promise.resolve({}), env: {}, configHome: Promise.resolve(home), locate: { underTest: true } });
+    expect(await none.board()).toMatchObject({ ok: false, why: 'not-installed' });
+    expect(await none.act([`{"v":1,"key":"${KEY}","act":"seen","task":"t1","seq":1}`])).toMatchObject({ ok: false, why: 'not-installed' });
+    expect(await service('sminos').board.board()).toMatchObject({ ok: false, why: 'not-runnable' });
+    const old = join(tempDir(), 'sminos');
+    writeFileSync(old, '#!/bin/sh\nexit 2\n'); // its parser knows no `sheet`: older than the sheet, so older than the board
+    chmodSync(old, 0o755);
+    expect(await service(old).board.board()).toEqual({ ok: false, why: 'old-sminos', detail: 'The installed sminos is older than the Task Board.' });
+    // Proven, then not startable (as a plugin update that removed it leaves it): the proof is dropped and the command
+    // found again, which fails to start too, so not runnable; startable once more, it is proven afresh.
+    const log = join(tempDir(), 'ran');
+    const later = join(tempDir(), 'sminos');
+    writeFileSync(later, `#!/bin/sh\necho "$1" >> "${log}"\nif [ "$1" = sheet ]; then exit 3; fi\necho '${EMPTY_BOARD}'\n`);
+    chmodSync(later, 0o755);
+    const { board } = service(later);
+    expect(await board.board()).toMatchObject({ ok: true });
+    chmodSync(later, 0o644); // its modification time, which the proof is kept by, unchanged
+    expect(await board.board()).toMatchObject({ ok: false, why: 'not-runnable' });
+    chmodSync(later, 0o755);
+    expect(await board.board()).toMatchObject({ ok: true });
+    expect(readFileSync(log, 'utf8')).toBe('sheet\ntask\nsheet\ntask\n');
+  });
+});
+
+describe('the board’s service reads one list at a time (P9)', { timeout: 30_000 }, () => {
+  it('answers a read asked while one is out from a run started after it was asked, shared by everyone who asked meanwhile', async () => {
+    const count = join(tempDir(), 'count');
+    writeFileSync(count, '0');
+    // Each run counts itself and prints its number as the store's seq, after a pause that holds it out.
+    const slow = shellStandIn(`n=$(($(cat "${count}") + 1)); echo $n > "${count}"; sleep 0.5; echo "{\\"v\\":1,\\"seq\\":$n,\\"tasks\\":[]}"`);
+    const { board } = service(slow);
+    const first = board.board();
+    await expect.poll(() => readFileSync(count, 'utf8').trim(), { timeout: 5000 }).toBe('1');
+    const second = board.board();
+    const third = board.board();
+    const seqs = (await Promise.all([first, second, third])).map((read) => (read.ok ? read.board.seq : null));
+    expect(seqs).toEqual([1, 2, 2]);
+    expect(readFileSync(count, 'utf8').trim()).toBe('2');
+    // The closed tasks are a run of their own
+    expect(await board.closed()).toMatchObject({ ok: true, board: { seq: 3 } });
+  });
+
+  it('answers nothing from a stopped service, and runs nothing for it', async () => {
+    const log = join(tempDir(), 'ran');
+    const { board } = service(shellStandIn(`echo "$@" >> "${log}"; echo '${EMPTY_BOARD}'`));
+    board.stop();
+    expect(await board.board()).toMatchObject({ ok: false, why: 'failed' });
+    expect(await board.act([`{"v":1,"key":"${KEY}","act":"seen","task":"t1","seq":1}`])).toMatchObject({ ok: false, why: 'failed' });
+    expect(existsSync(log)).toBe(false);
+  });
+});

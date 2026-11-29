@@ -1,0 +1,54 @@
+// Task Board stores for tests (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §14): a step of the pinned
+// set seeded under a scratch sminos home, and a step staged for the board's stand-in (./fake-sminos-board.mjs) to
+// replay. The fixtures are read in place and never edited.
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+
+export const TASK_BOARD_SET = join(__dirname, '../fixtures/task-board/set');
+export const TASK_BOARD_FIXTURES = join(TASK_BOARD_SET, 'fixtures');
+export const FAKE_SMINOS_BOARD = join(__dirname, 'fake-sminos-board.mjs');
+
+/** A step of the pin, as its `case.json` states it. */
+export interface BoardStep {
+  name: string;
+  covers: string;
+  now: string;
+  session: string | null;
+  argv: string[];
+  stdin: string | null;
+  exit: number;
+  stdout: string;
+  stderr: string;
+}
+
+export const boardSteps = (): string[] => readdirSync(TASK_BOARD_FIXTURES).sort();
+export const boardStep = (name: string): BoardStep => JSON.parse(readFileSync(join(TASK_BOARD_FIXTURES, name, 'case.json'), 'utf8')) as BoardStep;
+/** The steps of the door, `sminos task act`, which the stand-in replays. */
+export const doorSteps = (): string[] => boardSteps().filter((name) => boardStep(name).argv.join(' ') === 'task act');
+/** A step's store, as the bytes the pin holds; null on a side with no store. */
+export const storeOf = (name: string, side: 'before' | 'after'): string | null => {
+  const path = join(TASK_BOARD_FIXTURES, name, side, 'tasks', 'state.json');
+  return existsSync(path) ? readFileSync(path, 'utf8') : null;
+};
+
+/** A step's side seeded as the sminos home `home`: its `tasks/state.json` and the thread records it reads. */
+export function seedStore(home: string, name: string, side: 'before' | 'after' = 'before'): void {
+  const from = join(TASK_BOARD_FIXTURES, name, side);
+  mkdirSync(home, { recursive: true });
+  if (existsSync(from)) cpSync(from, home, { recursive: true });
+}
+
+/** A step staged for the stand-in's door, after any staged before it: its `case.json` and its `after` store. */
+export function stageStep(home: string, name: string): void {
+  const next = join(home, 'tasks.next');
+  mkdirSync(next, { recursive: true });
+  const taken = readdirSync(next).filter((entry) => /^[0-9]+$/.test(entry)).map(Number);
+  const dir = join(next, String(taken.length === 0 ? 1 : Math.max(...taken) + 1));
+  mkdirSync(join(dir, 'after', 'tasks'), { recursive: true });
+  cpSync(join(TASK_BOARD_FIXTURES, name, 'case.json'), join(dir, 'case.json'));
+  cpSync(join(TASK_BOARD_FIXTURES, name, 'after', 'tasks', 'state.json'), join(dir, 'after', 'tasks', 'state.json'));
+}
+
+/** What the stand-in was handed, one entry a call, from the file FAKE_SMINOS_BOARD_HEARD names. */
+export const heardCalls = (file: string): { argv: string[]; stdin: string }[] =>
+  existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter((line) => line !== '').map((line) => JSON.parse(line) as { argv: string[]; stdin: string }) : [];

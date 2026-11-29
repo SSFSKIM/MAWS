@@ -19,6 +19,7 @@ import { startFakeBridge, type FakeBridge } from '../../test/support/fake-bridge
 import { FakeSpineHost } from '../../test/support/fake-spine-host';
 import { CHECKOUTS_COMMANDS, CONNECTORS_COMMANDS, LIBRARY_CATALOG_COMMANDS, SPINE_COMMANDS } from '../../test/support/spine-lists';
 import { fixtureSession, seedRecord } from '../../test/support/sheet-records';
+import { FAKE_SMINOS_BOARD, heardCalls, seedStore } from '../../test/support/task-board-records';
 import { FIXTURE_DIR } from '../../test/support/fixtures';
 import { item, status as engineStatus } from '../../test/support/builders';
 import { summary, tempDir } from '../../test/support/index-fixture';
@@ -318,6 +319,20 @@ describe('the spine and the checkouts composed under plain Node', () => {
     });
     expect(await bus.invoke('attention.request', { appSessionId, requestId: 'q1' })).toEqual({ ok: true, value: { event: null } });
     expect(await digestOf()).toMatchObject({ phase: 'working', pendingRequests: 0 });
+  });
+
+  // The Task Board's B2 M1 (§8): the board's service is composed in a run that holds the spine, runs no command until a
+  // board is asked for, and then reads the store under lane A's sminos home through the command MAWS finds
+  it('composes the board’s service, which runs nothing until a board is asked for, then answers it from the sminos home', async () => {
+    const heard = join(dir.path, 'heard.jsonl');
+    const engineEnv = Promise.resolve<Record<string, string>>({ HOME: join(dir.path, 'home'), CLAUDE_CONFIG_DIR: join(dir.path, 'claude'), FAKE_SMINOS_BOARD_HEARD: heard });
+    seedStore(sminos, 'done-current', 'after');
+    const { spine } = compose(await openSpineData(profile, { build: BUILD }), new FakeSpineHost(), fakeBus(), { engineEnv, env: { MAWS_SMINOS_CLI: FAKE_SMINOS_BOARD } });
+    await engineEnv;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(heardCalls(heard)).toEqual([]);
+    expect(await spine.taskBoard?.board()).toMatchObject({ ok: true, board: { seq: 4, tasks: [{ id: 't2' }] } });
+    expect(heardCalls(heard).map((call) => call.argv[0] === 'sheet' ? 'probe' : call.argv.join(' '))).toEqual(['probe', 'task list --json']);
   });
 
   // The branch review of #890 (S2): an archive moves only the index's flag; the archived session's questions leave the
@@ -821,6 +836,7 @@ describe('the spine and the checkouts composed under plain Node', () => {
     const bus = fakeBus();
     const { spine } = compose(data, new FakeSpineHost(), bus);
     expect(spine.sheet).toBeUndefined(); // the question sheet's C3 M2: no sheet service where lane A has none
+    expect(spine.taskBoard).toBeUndefined(); // the Task Board's B2 M1: no board's service in a run refused the spine
     expect(await bus.invoke('git.status', { directory: repository })).toMatchObject({ ok: true, value: { repoRoot: realpathSync(repository), branch: 'main' } });
     const unknown = '11111111-1111-4111-8111-111111111111';
     expect(await bus.invoke('files.list', { appSessionId: unknown })).toMatchObject({ ok: false, error: { message: `unknown app session: ${unknown}` } });

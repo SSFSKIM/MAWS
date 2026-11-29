@@ -1,0 +1,220 @@
+// The stand-in for the Task Board's verbs (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §14, M1): it
+// replays every door step of the pinned set to the pin's own output and store, refuses a line the pin did not describe
+// with nothing changed, and answers the readers from the store in the model's shapes.
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { BoardShownSchema, BoardSnapshotSchema, BoardVerdictSchema, BoardWaitingSchema } from '@shared/task-board/model';
+import { FAKE_SMINOS_BOARD, boardStep, doorSteps, heardCalls, seedStore, stageStep, storeOf } from './task-board-records';
+
+const scratch: string[] = [];
+afterEach(() => {
+  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+const tempDir = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), 'maws-board-stand-in-'));
+  scratch.push(dir);
+  return dir;
+};
+
+const KEY = '0b0a0d00-0000-4000-8000-000000000001';
+const OTHER = '0b0a0d00-0000-4000-8000-000000000002';
+
+function standIn(home: string, args: string[], input = '', knobs: Record<string, string> = {}) {
+  const ran = spawnSync(FAKE_SMINOS_BOARD, args, { input, encoding: 'utf8', env: { PATH: process.env.PATH ?? '', SMINOS_HOME: home, ...knobs } });
+  return { code: ran.status, stdout: ran.stdout, stderr: ran.stderr };
+}
+const act = (home: string, input: string, knobs: Record<string, string> = {}) => standIn(home, ['task', 'act'], input, knobs);
+const store = (home: string): string => readFileSync(join(home, 'tasks', 'state.json'), 'utf8');
+const json = (text: string): unknown => JSON.parse(text);
+const lineOf = (name: string): string => boardStep(name).stdin!.trimEnd();
+
+describe('the board’s stand-in, its door', { timeout: 30_000 }, () => {
+  it.each(doorSteps().map((name) => ({ name })))('replays $name to the pin’s output and store, and its waiting reads under the model', ({ name }) => {
+    const home = tempDir();
+    seedStore(home, name, 'before');
+    stageStep(home, name);
+    const step = boardStep(name);
+    const ran = act(home, step.stdin ?? '');
+    expect({ code: ran.code, stdout: ran.stdout }).toEqual({ code: step.exit, stdout: step.stdout });
+    expect(store(home)).toBe(storeOf(name, 'after'));
+    expect(existsSync(join(home, 'tasks.next', '1'))).toBe(false); // the staging is used
+    const waiting = standIn(home, ['task', 'waiting', '--json']);
+    expect(waiting.code).toBe(0);
+    expect(BoardWaitingSchema.safeParse(json(waiting.stdout)).error).toBeUndefined();
+  });
+
+  it('holds door steps, `shown-by-a-deliverer` among them', () => {
+    expect(doorSteps()).toContain('shown-by-a-deliverer');
+    expect(doorSteps()).toContain('done-current');
+  });
+
+  it('refuses a line that differs from its staged step in anything but its key and its wake, prints nothing and changes nothing', () => {
+    const line = lineOf('done-current');
+    const variants = [
+      line.replace('logged in with account B', 'logged in with account C'),
+      line.replace('"revision":2', '"revision":1'),
+      line.replace('"wake":null', '"wake":null,"by":"page"'),
+      line.replace('"act":"done","task":"t1"', '"task":"t1","act":"done"'),
+      line.replace('"revision":2', '"revision":2.0'),
+      `${line}\n${line}`,
+      '',
+    ];
+    for (const variant of variants) {
+      const home = tempDir();
+      seedStore(home, 'done-current');
+      stageStep(home, 'done-current');
+      const before = store(home);
+      const ran = act(home, `${variant}\n`);
+      expect({ variant, code: ran.code, stdout: ran.stdout }).toEqual({ variant, code: 1, stdout: '' });
+      expect(store(home)).toBe(before);
+      expect(existsSync(join(home, 'tasks.next', '1', 'case.json'))).toBe(true);
+    }
+  });
+
+  it('binds a step’s key to the key it is handed, and holds every later step to that binding: an act, then the same line again', () => {
+    const home = tempDir();
+    seedStore(home, 'done-current');
+    stageStep(home, 'done-current');
+    stageStep(home, 'same-line-twice');
+    stageStep(home, 'same-line-twice');
+    const fixtureKey = (json(lineOf('done-current')) as { key: string }).key;
+    const line = lineOf('done-current').replace(fixtureKey, KEY);
+    const first = act(home, `${line}\n`);
+    expect(first).toMatchObject({ code: 0, stdout: boardStep('done-current').stdout.replace(fixtureKey, KEY) });
+    const applied = store(home);
+    expect(applied).toBe(storeOf('done-current', 'after')!.replaceAll(fixtureKey, KEY));
+    // The same line again answers the first verdict over a store it does not change
+    expect(act(home, `${line}\n`)).toMatchObject({ code: 0, stdout: first.stdout });
+    expect(store(home)).toBe(applied);
+    // Under another key it is not the step's line
+    expect(act(home, `${line.replace(KEY, OTHER)}\n`)).toMatchObject({ code: 1, stdout: '' });
+    expect(store(home)).toBe(applied);
+  });
+
+  it('takes a wake the step has as null as true or false, and writes it on the staged outcome, deciding nothing of the telling', () => {
+    const home = tempDir();
+    seedStore(home, 'done-current');
+    stageStep(home, 'done-current');
+    const line = lineOf('done-current').replace('"wake":null', '"wake":false');
+    const ran = act(home, `${line}\n`);
+    expect(ran).toMatchObject({ code: 0, stdout: boardStep('done-current').stdout }); // told stays the pin's
+    const after = json(store(home)) as { tasks: Record<string, { outcomes: { key: string; wake: boolean }[] }> };
+    expect(after.tasks.t1!.outcomes).toEqual([expect.objectContaining({ key: 't1.1', wake: false })]); // the pin's is true: t1 is blocking
+    const waiting = BoardWaitingSchema.parse(json(standIn(home, ['task', 'waiting', '--json']).stdout));
+    expect(waiting.waiting).toEqual([expect.objectContaining({ key: 't1.1', wake: false })]);
+    // Written as the set serializes a store: only the wake differs from the pin's after
+    expect(store(home)).toBe(storeOf('done-current', 'after')!.replace('"wake": true', '"wake": false'));
+  });
+
+  it('with nothing staged applies a `seen` as the README reads it, and refuses any other line', () => {
+    const home = tempDir();
+    seedStore(home, 'done-current'); // seq 3; t1 at seenSeq 1, agentSeq 3
+    const seen = `{"v":1,"key":"${KEY}","act":"seen","task":"t1","seq":9}`;
+    const ran = act(home, `${seen}\n`);
+    expect(ran.code).toBe(0);
+    expect(json(ran.stdout)).toEqual({ v: 1, key: KEY, act: 'seen', verdict: 'applied', task: 't1', revision: 2, state: 'open' });
+    expect(BoardVerdictSchema.safeParse(json(ran.stdout)).success).toBe(true);
+    const after = json(store(home)) as { seq: number; tasks: Record<string, { seenSeq: number }>; applied: Record<string, unknown> };
+    expect([after.seq, after.tasks.t1!.seenSeq, Object.keys(after.applied)]).toEqual([4, 3, [KEY]]); // never past the store's seq before the step
+    const applied = store(home);
+    expect(act(home, `${seen}\n`)).toMatchObject({ code: 0, stdout: ran.stdout });
+    expect(store(home)).toBe(applied);
+    expect(json(act(home, `${seen.replace('"seq":9', '"seq":1')}\n`).stdout)).toEqual({ v: 1, key: KEY, act: 'seen', verdict: 'refused', reason: 'key-reused' });
+    expect(json(act(home, `{"v":1,"key":"${OTHER}","act":"seen","task":"t99","seq":1}\n`).stdout)).toEqual({ v: 1, key: OTHER, act: 'seen', verdict: 'unknown', task: 't99' });
+    const before = store(home);
+    expect(act(home, `${lineOf('done-current')}\n`)).toMatchObject({ code: 1, stdout: '' });
+    expect(store(home)).toBe(before);
+  });
+
+  it('exits 3 from an act when CLAUDE_CODE_SESSION_ID is in its environment, as the door does, and still answers a reader', () => {
+    const home = tempDir();
+    seedStore(home, 'done-current');
+    stageStep(home, 'done-current');
+    const before = store(home);
+    expect(act(home, boardStep('done-current').stdin!, { CLAUDE_CODE_SESSION_ID: '5eed0000-0000-4000-8000-0000000000a1' })).toMatchObject({ code: 3, stdout: '' });
+    expect(store(home)).toBe(before);
+    expect(standIn(home, ['task', 'list', '--json'], '', { CLAUDE_CODE_SESSION_ID: '5eed0000-0000-4000-8000-0000000000a1' }).code).toBe(0);
+  });
+
+  it('exits once with the code FAKE_SMINOS_BOARD_EXIT’s file holds, applying nothing, then acts again', () => {
+    const home = tempDir();
+    seedStore(home, 'done-current');
+    stageStep(home, 'done-current');
+    const before = store(home);
+    const knob = join(tempDir(), 'exit');
+    writeFileSync(knob, '75\n');
+    expect(act(home, boardStep('done-current').stdin!, { FAKE_SMINOS_BOARD_EXIT: knob })).toMatchObject({ code: 75, stdout: '' });
+    expect([store(home), existsSync(knob)]).toEqual([before, false]);
+    expect(act(home, boardStep('done-current').stdin!, { FAKE_SMINOS_BOARD_EXIT: knob })).toMatchObject({ code: 0, stdout: boardStep('done-current').stdout });
+  });
+
+  it('records every call’s arguments, and an act’s standard input as it read it', () => {
+    const home = tempDir();
+    const heard = join(tempDir(), 'heard.jsonl');
+    const input = `{"v":1,"key":"${KEY}","act":"seen","task":"t1","seq":0}\n`;
+    act(home, input, { FAKE_SMINOS_BOARD_HEARD: heard });
+    standIn(home, ['task', 'list', '--json'], '', { FAKE_SMINOS_BOARD_HEARD: heard });
+    standIn(home, ['sheet', 'show', '--session', '00000000-0000-4000-8000-000000000000'], '', { FAKE_SMINOS_BOARD_HEARD: heard });
+    expect(heardCalls(heard)).toEqual([
+      { argv: ['task', 'act'], stdin: input },
+      { argv: ['task', 'list', '--json'], stdin: '' },
+      { argv: ['sheet', 'show', '--session', '00000000-0000-4000-8000-000000000000'], stdin: '' },
+    ]);
+  });
+});
+
+describe('the board’s stand-in, its readers', { timeout: 30_000 }, () => {
+  it('answers the locator’s probe as C3’s stand-in does, exit 3', () => {
+    expect(standIn(tempDir(), ['sheet', 'show', '--session', '00000000-0000-4000-8000-000000000000']).code).toBe(3);
+  });
+
+  it('answers no store with an empty board, a show with exit 3, and a store it cannot read with exit 1', () => {
+    const home = tempDir();
+    expect(standIn(home, ['task', 'list', '--json'])).toMatchObject({ code: 0, stdout: '{"v":1,"seq":0,"tasks":[]}\n' });
+    expect(standIn(home, ['task', 'show', 't1', '--json']).code).toBe(3);
+    seedStore(home, 'done-current');
+    writeFileSync(join(home, 'tasks', 'state.json'), '{"v":1,');
+    expect(standIn(home, ['task', 'list', '--json']).code).toBe(1);
+  });
+
+  it('lists the open tasks by number with their targets, gone in a terminal where none is given, and the closed tasks apart', () => {
+    const home = tempDir();
+    seedStore(home, 'done-current', 'after'); // t1 done, t2 open
+    const open = BoardSnapshotSchema.parse(json(standIn(home, ['task', 'list', '--json']).stdout));
+    expect(open.tasks.map((task) => [task.id, task.state, task.target.state, task.target.runner, task.updated])).toEqual([['t2', 'open', 'gone', 'terminal', false]]);
+    expect('project_name' in open.tasks[0]!).toBe(false); // a sminos before the set's version 3 prints none
+    const closed = BoardSnapshotSchema.parse(json(standIn(home, ['task', 'list', '--closed', '--json']).stdout));
+    expect(closed.tasks.map((task) => [task.id, task.state])).toEqual([['t1', 'done']]);
+    const shown = BoardShownSchema.parse(json(standIn(home, ['task', 'show', 't1', '--json']).stdout));
+    expect([shown.seq, shown.task.id, shown.task.updated]).toEqual([4, 't1', true]);
+  });
+
+  it('gives each asker the target FAKE_SMINOS_TARGETS names, and its project’s name on the task and on its target', () => {
+    const home = tempDir();
+    seedStore(home, 'done-current');
+    const file = join(tempDir(), 'targets.json');
+    writeFileSync(file, JSON.stringify({ '5eed0000-0000-4000-8000-0000000000a1': { state: 'stopped', wake: 'held', why: 'mode', project_name: 'web-console' } }));
+    const board = BoardSnapshotSchema.parse(json(standIn(home, ['task', 'list', '--json'], '', { FAKE_SMINOS_TARGETS: file }).stdout));
+    expect(board.tasks.map((task) => [task.id, task.project_name, task.target.project_name, task.target.state, task.target.wake, task.target.why])).toEqual([
+      ['t1', 'web-console', 'web-console', 'stopped', 'held', 'mode'],
+      ['t2', 'web-console', 'web-console', 'stopped', 'held', 'mode'],
+    ]);
+  });
+
+  it('answers every store of the pin’s door steps in the model’s shapes', () => {
+    for (const name of doorSteps()) {
+      for (const side of ['before', 'after'] as const) {
+        const home = tempDir();
+        seedStore(home, name, side);
+        for (const args of [['task', 'list', '--json'], ['task', 'list', '--closed', '--json'], ['task', 'waiting', '--json']]) {
+          const ran = standIn(home, args);
+          const schema = args[1] === 'waiting' ? BoardWaitingSchema : BoardSnapshotSchema;
+          expect(schema.safeParse(json(ran.stdout)).error, `${name} ${side} ${args.join(' ')}`).toBeUndefined();
+        }
+      }
+    }
+  });
+});
