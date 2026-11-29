@@ -300,9 +300,9 @@ export class SheetRinger {
     this.ended(aborted || numTurns === 0 ? 'stopped' : 'ran');
   }
 
-  /** An adopter's: the unstarted ring its journal names, the host's own kind, whose end this ringer follows. */
-  restore(messageUuid: MessageUuid): void {
-    this.ring = { uuid: messageUuid, started: false, completed: false, changes: this.changes, progress: this.progress };
+  /** An adopter's: the ring its journal names, unstarted or (M5) started with no end yet, the host's own kind, whose end this ringer follows. */
+  restore(messageUuid: MessageUuid, started = false): void {
+    this.ring = { uuid: messageUuid, started, completed: false, changes: this.changes, progress: this.progress };
     this.still = Math.max(this.still, 1);
   }
 
@@ -364,12 +364,14 @@ export class SheetRinger {
  * An adoption's read of the rings its journal holds (§V): a `sheet_ring` row names a ring's uuid and the `out` row of that
  * uuid wrote it. A ring the journal shows neither started nor dropped (any lifecycle past `queued`: a drop by the tool
  * follows its `started`), withdrawn or abandoned (a `queue` row), nor named by a main-lane result (`ended`) is still the
- * host's, unstarted.
+ * host's, unstarted. M5's fix wave 1: one the engine started that no last lifecycle (`completed`, a drop) nor result has
+ * ended is the host's too, started: its run publishes no turn until its echo (§Y).
  */
 export class SheetRingFold {
   private readonly rings: MessageUuid[] = [];
   private readonly written = new Set<string>();
   private readonly past = new Set<string>();
+  private readonly begun = new Set<string>(); // M5: started, its last lifecycle not yet read
 
   push(row: JournalRow): void {
     const f = (row.frame ?? {}) as Record<string, unknown>;
@@ -380,7 +382,14 @@ export class SheetRingFold {
       if (f.type === 'user' && typeof f.uuid === 'string') this.written.add(f.uuid);
     } else if (f.type === 'command_lifecycle' && typeof f.command_uuid === 'string' && f.state !== 'queued') {
       this.past.add(f.command_uuid);
+      if (f.state === 'started') this.begun.add(f.command_uuid);
+      else this.begun.delete(f.command_uuid);
     }
+  }
+
+  /** M5: the rings the engine started that neither a last lifecycle nor a main-lane result (`ended`) has ended. */
+  started(ended: ReadonlySet<string>): MessageUuid[] {
+    return this.rings.filter((uuid) => this.written.has(uuid) && this.begun.has(uuid) && !ended.has(uuid));
   }
 
   unstarted(ended: ReadonlySet<string>): MessageUuid[] {

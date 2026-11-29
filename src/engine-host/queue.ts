@@ -754,6 +754,15 @@ export class MessageQueue {
     else await this.releaseAfterEngineTurn();
   }
 
+  // The question sheet's C5, M5's fix wave 1 (§Y): a ring's end that published no turn is a main-lane turn end to the
+  // queue's own bookkeeping (a Stop's phase, the count a Stop's answer is read against), and names no entry; its head is
+  // considered at the ring's last lifecycle (onLifecycle), not here.
+  async onQuietTurnEnded(): Promise<void> {
+    this.turnEnds++; // ticket 790
+    this.stoppedTurn = false;
+    await this.settleEmptyPause();
+  }
+
   // A sequence can outlive the turn-ended callback (the writer drains inbound frames before resolving its write).
   // Reconsider the head once the hold drops, through the same paused/busy/ready checks as every ordinary release.
   async onSequenceEnded(): Promise<void> {

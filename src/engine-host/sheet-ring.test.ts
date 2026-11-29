@@ -640,4 +640,18 @@ describe('SheetRingFold, an adoption’s read of its journal', () => {
     fold.push(row(seq + 1, 'out', { type: 'user', uuid: 'person-1', message: { role: 'user', content: 'y' } }));
     expect(fold.unstarted(new Set(['r-ended']))).toEqual(['r-unstarted']);
   });
+
+  it('M5 fix wave 1: names a ring the engine started that no terminal lifecycle or result has ended, as started', () => {
+    const fold = new SheetRingFold();
+    let seq = 0;
+    for (const uuid of ['r-running', 'r-completed', 'r-cancelled', 'r-ended']) {
+      fold.push(row(++seq, 'meta', { event: 'sheet_ring', messageUuid: uuid }));
+      fold.push(row(++seq, 'out', { type: 'user', uuid, message: { role: 'user', content: 'x' } }));
+      fold.push(row(++seq, 'in', { type: 'command_lifecycle', command_uuid: uuid, state: 'started' }));
+    }
+    fold.push(row(++seq, 'in', { type: 'command_lifecycle', command_uuid: 'r-completed', state: 'completed' }));
+    fold.push(row(++seq, 'in', { type: 'command_lifecycle', command_uuid: 'r-cancelled', state: 'cancelled' }));
+    expect(fold.started(new Set(['r-ended']))).toEqual(['r-running']);
+    expect(fold.unstarted(new Set(['r-ended']))).toEqual([]);
+  });
 });

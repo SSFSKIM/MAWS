@@ -126,6 +126,17 @@ export interface NormalizerState {
   sheet: { rings: Set<MessageUuid>; open: OpenRing | null; quiet: Set<MessageUuid> };
 }
 
+/**
+ * The question sheet's C5, M5's fix wave 1 (§Y): the end of a ring that published no turn, a turn's end to the host alone
+ * (its hold, its ringer, its queue), never to a reader: what `turn.ended` would have told of it.
+ */
+export interface QuietTurnEnd {
+  userMessageUuids: MessageUuid[];
+  numTurns: number;
+  terminalReason: string | null;
+  endedForMessage: boolean;
+}
+
 /** A ring written while no turn was open, until its echo or its end (§Y). */
 interface OpenRing {
   uuid: MessageUuid;
@@ -146,6 +157,7 @@ export class Normalizer {
   private readonly appSessionId: AppSessionId;
   private readonly launchId: string;
   private readonly warn: (warning: NormalizerWarning) => void;
+  private readonly quietEnds: QuietTurnEnd[] = []; // the question sheet's C5, M5: until the host takes them
 
   constructor(ctx: { appSessionId: AppSessionId; launchId: string; sessionId: SessionId | null; warn?: (warning: NormalizerWarning) => void; state?: NormalizerState }) {
     this.appSessionId = ctx.appSessionId;
@@ -180,6 +192,11 @@ export class Normalizer {
   }
 
   // The events one journal row yields, in order. Never throws: a frame the schemas reject becomes `error.raised`.
+  /** The ends of rings that published no turn since the last take (§Y), for the host's own reading of a turn's end. */
+  takeQuietEnds(): QuietTurnEnd[] {
+    return this.quietEnds.splice(0);
+  }
+
   push(row: JournalRow): SessionEvent[] {
     const out = new Emitter(this.appSessionId, this.launchId, row, this.state);
     try {
@@ -664,14 +681,16 @@ export class Normalizer {
     const origin = (f.origin as { kind?: unknown } | undefined)?.kind;
     // The question sheet's C5, M5 (§Y): the end of a ring that waited alone and was never echoed (the tool dropped it, or
     // a Stop came at its start) ends no turn, since none was published: it closes here, so the session reads idle at its
-    // `completed`, where the queue considers its head
+    // `completed`, where the queue considers its head. The host reads it as a turn's end all the same (`QuietTurnEnd`)
     const { open: ring, quiet } = this.state.sheet;
     const ringsEnd = attribution.parentToolUseId === null && this.state.currentTurn === null && named.length > 0 && named.every((u) => quiet.has(u as MessageUuid) || (ring?.started === true && u === ring.uuid));
     if (ringsEnd) {
       if (ring !== null && named.includes(ring.uuid)) this.ringEnded(ring);
       for (const uuid of named) quiet.delete(uuid as MessageUuid);
-      turnEnded(this.state.sendNow, terminalReason, frame.subtype); // UX wave U4a: a main-lane end, as any
+      const endedForMessage = turnEnded(this.state.sendNow, terminalReason, frame.subtype); // UX wave U4a: a main-lane end, as any
       outputSeen(this.state.sendNow);
+      // M5's fix wave 1: nothing is published, and the host still reads a turn's end (takeQuietEnds)
+      this.quietEnds.push({ userMessageUuids: named as MessageUuid[], numTurns: frame.num_turns, terminalReason, endedForMessage });
     } else if (attribution.parentToolUseId === null) {
       // UX wave U3 (Interfaces E; pitfall 5): a placed line settles or is withdrawn before the turn's end, and the end
       // carries the origin of the arrival at the head of the engine's turn (a hand-back's turn is the engine's, the

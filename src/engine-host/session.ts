@@ -45,7 +45,7 @@ import { launchRows, OutstandingSet, type Outstanding } from './holder/restore';
 import { UnsettledFold } from './prompt-history'; // P5 O16 M3
 import { resolveStorePaths, slugOf } from './fs/paths'; // P5 O16 M3: the reseed's transcript
 import { cancelledCallOf, readMcpMessage, toolCallOf } from '@shared/maws/rpc'; // P5 O16 M3: the barrier and the disposal
-import { Normalizer, type NormalizerWarning } from './normalizer';
+import { Normalizer, type NormalizerWarning, type QuietTurnEnd } from './normalizer';
 import { JournalClosed, OutboundWriter, type WriteOptions } from './outbound-writer';
 import { MessageQueue, type SteerPriority } from './queue';
 // C12 start
@@ -1158,6 +1158,7 @@ export class EngineSession {
     this.durableCrons.note(this.normalizer.state.sessionId); // P5 O2 M2: every id the process carries joins the lineage
     for (const w of this.pendingWarnings.splice(0)) this.record('meta', { event: w.event, rowSeq: w.seq, detail: w.detail }); // journaled and normalised like any row; they yield no events
     if (direction === 'in') this.noteRingDrop(frame); // the question sheet's C5, M4: before its events are reacted to
+    const quiet = this.normalizer.takeQuietEnds(); // the question sheet's C5, M5's fix wave 1
     if (events.length > 0) {
       this.lastEventSeq = row.seq;
       this.emit('events', events);
@@ -1167,6 +1168,7 @@ export class EngineSession {
       const compat = direction === 'in' ? this.compat.observe(events, this.tracker.engineVersion ?? this.plan.engineVersion) : null;
       if (compat !== null) this.notice(ENGINE_COMPAT_NOTICE_KEY, compat);
     }
+    for (const end of quiet) this.quietTurnEnded(end);
     return row;
   }
 
@@ -1636,14 +1638,14 @@ export class EngineSession {
   private async adopt(adopted: AdoptedLaunch): Promise<void> {
     const transport = this.transport!;
     // fix wave 1: partial reader state is never trusted; a fold or a queue restore that fails is a failed adoption
-    let evidence: { written: ReadonlySet<string>; unended: MessageUuid[]; ended: ReadonlySet<string>; interrupted: boolean; hostSteers: MessageUuid[] };
+    let evidence: { written: ReadonlySet<string>; unended: MessageUuid[]; ended: ReadonlySet<string>; interrupted: boolean; hostSteers: MessageUuid[]; ringerRings: { uuid: MessageUuid; started: boolean }[] };
     try {
       evidence = this.fold();
     } catch (error) {
       this.abandonAdoption(`the journal could not be folded: ${messageOf(error)}`);
       return;
     }
-    for (const ring of evidence.hostSteers) this.ringer?.restore(ring); // the question sheet's C5, M4: the unstarted ring is this ringer's
+    for (const ring of evidence.ringerRings) this.ringer?.restore(ring.uuid, ring.started); // the question sheet's C5, M4: the unstarted ring is this ringer's; M5, a started one too
     try {
       await this.queue.adopt(evidence);
       this.queueAdopted = true;
@@ -1670,7 +1672,7 @@ export class EngineSession {
   // side-question log, the observed facts and the engine session ids. The outstanding set becomes the barrier. Answers
   // the queue's evidence: the user frames written, the steers no row ended, and the submissions a main-lane turn end
   // names (fix wave 1). A gap an earlier adoption journaled leaves the work unknown until a later Stop (fix wave 1).
-  private fold(): { written: ReadonlySet<string>; unended: MessageUuid[]; ended: ReadonlySet<string>; interrupted: boolean; hostSteers: MessageUuid[] } {
+  private fold(): { written: ReadonlySet<string>; unended: MessageUuid[]; ended: ReadonlySet<string>; interrupted: boolean; hostSteers: MessageUuid[]; ringerRings: { uuid: MessageUuid; started: boolean }[] } {
     const outstanding = new OutstandingSet();
     const unsettled = new UnsettledFold();
     const written = new Set<string>();
@@ -1687,6 +1689,7 @@ export class EngineSession {
         this.observed?.row(row);
         this.noteMessage(row);
         const events = this.normalizer.push(row);
+        for (const end of this.normalizer.takeQuietEnds()) for (const uuid of end.userMessageUuids) ended.add(uuid); // the question sheet's C5, M5: a ring's end that published no turn
         this.pendingWarnings.length = 0; // journaled, once, by the old manager
         this.durableCrons.note(this.normalizer.state.sessionId);
         if (events.length > 0) this.lastEventSeq = row.seq;
@@ -1716,8 +1719,13 @@ export class EngineSession {
     this.outstanding = outstanding;
     // ticket 790: a plain interrupt was written while the turn still open ran (the normaliser's stop asked, cleared at a
     // main-lane end), so the old manager's Stop reached that turn
-    const interrupted = this.normalizer.state.currentTurn !== null && this.normalizer.state.sendNow.stopAsked;
-    return { written, unended: unsettled.unsettled(), ended, interrupted, hostSteers: rings.unstarted(ended) };
+    // The question sheet's C5, M5's fix wave 1: or the run of a ring the engine started, whose turn opens at its echo
+    const interrupted = (this.normalizer.state.currentTurn !== null || this.normalizer.state.sheet.open?.started === true) && this.normalizer.state.sendNow.stopAsked;
+    // the rings still the host's: unstarted, and (M5) started with no last lifecycle, which the queue still awaits; the
+    // ringer follows those of them no result has ended
+    const unstarted = rings.unstarted(ended);
+    const ringerRings = [...unstarted.map((uuid) => ({ uuid, started: false })), ...rings.started(ended).map((uuid) => ({ uuid, started: true }))];
+    return { written, unended: unsettled.unsettled(), ended, interrupted, hostSteers: [...unstarted, ...rings.started(new Set())], ringerRings };
   }
 
   // fix wave 1: an adoption that failed before its first write: logged with its cause, never served, and its session host
@@ -2247,6 +2255,16 @@ export class EngineSession {
 
   // ---------------------------------------------------------------------------------------------------------------------
   // What the events mean for the host's next step
+
+  // The question sheet's C5, M5's fix wave 1 (§Y): a ring's end that published no turn, read by the host as react reads a
+  // main-lane `turn.ended`, for what is its own: an aborted end no Stop of the host's accounts for takes the hold; the
+  // ringer's end; the queue's count and a Stop's phase, its head left to the ring's last lifecycle; then the ringer.
+  private quietTurnEnded(end: QuietTurnEnd): void {
+    const aborted = end.terminalReason === 'aborted_streaming' || end.terminalReason === 'aborted_tools';
+    if (aborted && !end.endedForMessage && !this.stopOwns()) this.opts.sheet?.stopAccepted(this.spec.appSessionId);
+    this.ringer?.turnEnded(end.userMessageUuids, end.numTurns, aborted);
+    void this.queue.onQuietTurnEnded().catch((error: unknown) => this.log(`queue's turn end not saved: ${messageOf(error)}`)).then(() => this.considerRing());
+  }
 
   private react(events: SessionEvent[]): void {
     this.maws.observe(events); // P4-A2 (X35): every lane's, an artifact call shown as its input streams

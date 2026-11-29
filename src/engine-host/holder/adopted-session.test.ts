@@ -20,11 +20,13 @@ import type { JournalRow } from '@shared/wire/journal';
 import { autoResponder, scriptedTransport, type Responder, type ScriptedTransport } from '../conformance/scripted-transport';
 import { handshakeResponder, INIT_RESPONSE, launchSpec } from '../conformance/session-harness';
 import { JournalWriter } from '../journal';
-import { buildLaunch, RELAY_URL, spawnMeta, type LaunchPlan } from '../launch';
+import { buildLaunch, QUESTION_SHEET_ENV, RELAY_URL, spawnMeta, type LaunchPlan } from '../launch';
 import { EngineSession, REINITIALIZE_SLOW, type AdoptedLaunch, type EngineSessionOptions } from '../session';
 import { MemorySessionStateStore } from '../store/memory-session-state-store';
 import { ORPHANED_CALL_TEXT } from '../tool-server/server';
 import { launchRows } from './restore';
+import { SHEET_RING } from '@shared/maws/sheet-ring';
+import { SheetOwed } from '../sheet-ring';
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 async function until(check: () => boolean, what: string, ms = 5_000): Promise<void> {
@@ -701,6 +703,36 @@ describe('an adopted session whose journal left a prestart’s hidden period ope
     expect(a.events.filter((e) => e.kind === 'plugin.toast').map((e) => (e.kind === 'plugin.toast' ? e.text : ''))).toEqual(['shown toast']);
     const phases = a.rows().flatMap((row) => ((row.frame as { event?: string }).event === 'prestart' ? [(row.frame as { phase: string }).phase] : []));
     expect(phases).toEqual(['hidden', 'revealed']);
+    a.transport.exit(0);
+    await a.session.exited;
+  });
+});
+
+// The question sheet's C5, M5's fix wave 1 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, §Y): a ring
+// the engine started that the predecessor saw neither echoed nor ended is the adopter's, started; its end is followed
+describe('an adopted sheet launch whose journal holds a started ring', () => {
+  it('follows the ring to its end: one end, stopped, at its zero-turn result', async () => {
+    const plan = planOf();
+    const ring = 'r-started-0001';
+    predecessor(plan, (w) => {
+      w.row('meta', { event: 'sheet_ring', messageUuid: ring });
+      w.row('out', { type: 'user', uuid: ring, message: { role: 'user', content: SHEET_RING }, parent_tool_use_id: null, origin: { kind: 'human' }, priority: 'next' });
+      w.row('in', { type: 'command_lifecycle', command_uuid: ring, state: 'queued', uuid: 'lc-q', session_id: 's' });
+      w.row('in', { type: 'command_lifecycle', command_uuid: ring, state: 'started', uuid: 'lc-s', session_id: 's' });
+    });
+    const store = new MemorySessionStateStore();
+    const sheet = new SheetOwed({ store, log: () => {} });
+    const a = adopter(plan, { envKeys: [QUESTION_SHEET_ENV] }, store, { session: { sheet } });
+    await a.session.start();
+    a.caughtUp();
+    await until(() => a.session.lifecycle === 'ready', 'ready');
+    const result = { type: 'result', subtype: 'success', is_error: false, duration_ms: 1, duration_api_ms: 0, num_turns: 0, result: '', stop_reason: null, total_cost_usd: 0, usage: { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }, modelUsage: {}, permission_denials: [], terminal_reason: 'completed', origin: { kind: 'human' }, user_message_uuids: [ring], uuid: 'r-1', session_id: 's' };
+    a.transport.push(result, 1);
+    a.transport.push({ type: 'command_lifecycle', command_uuid: ring, state: 'completed', uuid: 'lc-c', session_id: 's' }, 2);
+    await until(() => a.transport.journaledSeqs.includes(2), 'the ring’s end journaled');
+    await sleep(10);
+    expect(a.logs.filter((line) => line.startsWith('sheet ring: ended'))).toEqual(['sheet ring: ended stopped']);
+    expect(a.events.filter((e) => e.kind === 'turn.started' || e.kind === 'turn.ended')).toEqual([]);
     a.transport.exit(0);
     await a.session.exited;
   });

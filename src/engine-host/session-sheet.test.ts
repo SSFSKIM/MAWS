@@ -317,6 +317,73 @@ describe('the task review’s fix wave 1, in a session', () => {
   });
 });
 
+// M5's fix wave 1 (§Y): a ring that ends with no echo publishes no turn, and is still a turn's end to the host: its hold,
+// its ringer and its queue read the result as after any turn
+describe('a ring’s end with no echo, in the host (M5 fix wave 1)', () => {
+  const warning = (reason: string) => ({ type: 'system', subtype: 'informational', content: `Prompt dropped by a hook: ${reason}`, level: 'warning', prevent_continuation: true, prompt_submit_outcome: { kind: 'dropped_by_hook', prompt_kept: false, reason }, uuid: `w-${reason.length}`, ...sid });
+  const initOf = () => {
+    const rows = recording('qsheet-c5-m1-w1');
+    const init = rows.find((row) => row.direction === 'in' && (row.frame as { subtype?: unknown }).subtype === 'init')!.frame as Record<string, unknown>;
+    return { ...init, session_id: ENGINE_SESSION };
+  };
+
+  it('a ring another prompt hook dropped ends at its zero-turn result, and the ringer rings again', async () => {
+    const t = setup();
+    await tell(t.sheet, ['k-main-0001']);
+    await t.session.start();
+    await flush();
+    const [ring] = ringsOf(t.transport);
+    t.transport.push(lifecycle(ring!.uuid!, 'queued'));
+    t.transport.push(lifecycle(ring!.uuid!, 'started'));
+    t.transport.push(warning('the review gate held it'));
+    t.transport.push(result([ring!.uuid!], { num_turns: 0 }));
+    t.transport.push(lifecycle(ring!.uuid!, 'completed'));
+    for (let i = 0; i < 3; i++) await flush();
+    expect(t.logs.filter((line) => line.startsWith('sheet ring: ended'))).toEqual(['sheet ring: ended stopped']);
+    t.clock.advance(60 * 60_000);
+    await flush();
+    expect(ringsOf(t.transport)).toHaveLength(2);
+  });
+
+  it('an aborted ring result that no Stop of the host’s accounts for takes the hold', async () => {
+    const t = setup();
+    await tell(t.sheet, ['k-main-0001']);
+    await t.session.start();
+    await flush();
+    const [ring] = ringsOf(t.transport);
+    t.transport.push(lifecycle(ring!.uuid!, 'queued'));
+    t.transport.push(lifecycle(ring!.uuid!, 'started'));
+    t.transport.push(result([ring!.uuid!], { ...aborted, num_turns: 0 }));
+    t.transport.push(lifecycle(ring!.uuid!, 'cancelled'));
+    for (let i = 0; i < 3; i++) await flush();
+    expect(t.stops).toEqual([ID]);
+    expect([...t.sheet.of(ID).hold]).toEqual(['k-main-0001']);
+  });
+
+  it('a Stop whose interrupt is answered after the ring ended and a successor started does not wait on the successor', async () => {
+    const t = setup({ answers: { interrupt: () => null } });
+    await tell(t.sheet, ['k-main-0001']);
+    await t.session.start();
+    await flush();
+    const [ring] = ringsOf(t.transport);
+    t.transport.push(lifecycle(ring!.uuid!, 'queued'));
+    t.transport.push(lifecycle(ring!.uuid!, 'started'));
+    await flush();
+    const stopping = t.session.interrupt({ cancelEngineQueued: false, holdEngineQueued: true });
+    await flush();
+    t.transport.push(result([ring!.uuid!], { ...aborted, num_turns: 0 }));
+    t.transport.push(lifecycle(ring!.uuid!, 'cancelled'));
+    t.transport.push(initOf()); // an engine turn of its own, before the interrupt's answer
+    await flush();
+    const request = t.transport.requestsOf('interrupt').at(-1)!;
+    t.transport.push({ type: 'control_response', response: { subtype: 'success', request_id: request.request_id, response: { still_queued: [] } } });
+    await stopping;
+    await flush();
+    expect(t.session.queue.stopOwns()).toBe(false);
+    expect(t.stops).toEqual([ID]); // the Stop's one hold
+  });
+});
+
 describe('a person’s steer (C2), and F22', () => {
   it('C2: the session’s steer takes the mark out of a text that holds the ring’s text, and ends the hold once written', async () => {
     const t = setup();
