@@ -19,11 +19,12 @@ import { builder, tool, uuid } from '../model/test-events';
 import { Disclosures, NO_ACTIONS, TranscriptProvider } from '../view/context';
 import { RowView } from '../view/rows/Row';
 import { Transcript } from '../view/Transcript';
-import { HOST_RETURN_WAIT_MS, ipcLoadSpillOver, ipcOpenExternalOver, ipcRewindOver, ipcSourceOver, KNOWN_WAIT_MS, REMOTE_ADOPTIONS_POLL_MS, REMOTE_FOLLOW_POLL_MS } from './ipc';
+import { HOST_RETURN_WAIT_MS, ipcLoadSpillOver, ipcOpenExternalOver, ipcRewindOver, ipcSourceOver, KNOWN_REASK_MS, KNOWN_WAIT_MS, REMOTE_ADOPTIONS_POLL_MS, REMOTE_FOLLOW_POLL_MS } from './ipc';
 import type { TranscriptSource } from './types';
 import { HISTORY_GAP, HISTORY_OMITTED, HISTORY_TOO_LARGE } from '../model/gap'; // P5 O7 M2; M4: HISTORY_OMITTED
 import { useMachines } from '../../stores/machines'; // P5 O7 M2
 import { useHosts } from '../../stores/hosts'; // the UX wave, U9 (O-11b)
+import { useSessions } from '../../stores/sessions'; // board 913
 import { humanTurn, record, status } from '../../../../../test/support/builders'; // P5 O7 M8
 import { remoteSessionState } from '../../lane-b/test-support/remote-session'; // P5 O15 M2b
 import { applyRemoteSession, resetRemoteLaneBStore } from '../../lane-b/remote-session'; // P5 O15 M2b
@@ -1060,6 +1061,150 @@ describe('ipcSource', () => {
       await second;
       expect(fake.calls).toHaveLength(2);
       expect(useTranscriptStore.getState().entries[APP]).toMatchObject({ phase: 'failed', error: `unknown app session: ${APP}` });
+    });
+
+    // board 913: an engine host that has not been told the binding yet (a handover's successor, a restarted host, before main's
+    // first fs.scan) refuses an existing transcript too, and nothing about that session sends a sign
+    describe('an existing transcript (its record names its engine id)', () => {
+      const REMOTE = addressOf(OTHER_MACHINE, 'app-x' as AppSessionId);
+      const refused = (id: AppSessionId) => ({ ok: false, error: { code: 'internal', message: `unknown app session: ${id}` } }) as const;
+      const withRecord = (id: AppSessionId, engineSessionId: string | null) => {
+        const previous = useSessions.getState().records;
+        useSessions.setState({ records: new Map(previous).set(id, record(id, { engineSessionId: engineSessionId as never })) });
+        onTestFinished(() => void useSessions.setState({ records: previous }));
+      };
+
+      it.each([['this machine', APP], ['another machine (any wire minor: the renderer re-asks)', REMOTE]] as const)('on %s: a refusal is asked again within seconds, with no sign, and the read loads', async (_, id) => {
+        vi.useFakeTimers();
+        onTestFinished(() => void vi.useRealTimers());
+        withRecord(id, 'eng-existing');
+        const fake = fakeClient();
+        const hydrated = useTranscriptStore.getState().attach(id, ipcSourceOver(fake.client, id));
+        await vi.advanceTimersByTimeAsync(0);
+        fake.calls[0].answer(refused(id));
+        await vi.advanceTimersByTimeAsync(KNOWN_REASK_MS[0] - 1);
+        expect(fake.calls).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(fake.calls.map((call) => call.name)).toEqual(['session.events', 'session.events']);
+        fake.calls[1].answer(refused(id)); // the host is still not told
+        await vi.advanceTimersByTimeAsync(KNOWN_REASK_MS[1]);
+        expect(fake.calls).toHaveLength(3);
+        const events = builder();
+        events.turn('u1');
+        fake.calls[2].answer({ ok: true, value: { events: events.events, lastSeq: events.events.length - 1, complete: true } } as never);
+        await hydrated;
+        expect(useTranscriptStore.getState().entries[id].phase).toBe('live');
+        expect(useTranscriptStore.getState().entries[id].rows.some((row) => row.kind === 'user')).toBe(true);
+        useTranscriptStore.getState().drop(id);
+      });
+
+      it('keeps asking every 8 s past the schedule: a refusal that clears only at about 40 s (a slow resync) loads then', async () => {
+        vi.useFakeTimers();
+        onTestFinished(() => void vi.useRealTimers());
+        withRecord(APP, 'eng-existing');
+        const fake = fakeClient();
+        const hydrated = useTranscriptStore.getState().attach(APP, ipcSourceOver(fake.client, APP));
+        await vi.advanceTimersByTimeAsync(0);
+        const asked = Date.now();
+        // 1, 2, 4, 8 s, then every 8 s: the reads at 0, 1, 3, 7, 15, 23, 31, 39 s are refused, the one at 47 s answered
+        let refusals = 0;
+        while (Date.now() - asked < 40_000) {
+          expect(fake.calls).toHaveLength(refusals + 1);
+          fake.calls[refusals].answer(refused(APP));
+          refusals += 1;
+          await vi.advanceTimersByTimeAsync(KNOWN_REASK_MS[Math.min(refusals - 1, KNOWN_REASK_MS.length - 1)]);
+        }
+        expect(refusals).toBe(8);
+        expect(fake.calls).toHaveLength(9);
+        expect(Date.now() - asked).toBe(47_000);
+        fake.calls[8].answer(EMPTY);
+        await hydrated;
+        expect(useTranscriptStore.getState().entries[APP].phase).toBe('live');
+      });
+
+      it('still fails at the watchdog when every re-ask is refused', async () => {
+        vi.useFakeTimers();
+        onTestFinished(() => void vi.useRealTimers());
+        withRecord(APP, 'eng-existing');
+        const fake = fakeClient();
+        const hydrated = useTranscriptStore.getState().attach(APP, ipcSourceOver(fake.client, APP));
+        await vi.advanceTimersByTimeAsync(0);
+        const asked = Date.now();
+        let answered = 0;
+        while (useTranscriptStore.getState().entries[APP].phase === 'hydrating' && Date.now() - asked <= KNOWN_WAIT_MS) {
+          for (; answered < fake.calls.length; answered += 1) fake.calls[answered].answer(refused(APP));
+          await vi.advanceTimersByTimeAsync(1_000);
+        }
+        await hydrated;
+        expect(useTranscriptStore.getState().entries[APP]).toMatchObject({ phase: 'failed', error: `unknown app session: ${APP}` });
+        expect(Date.now() - asked).toBeGreaterThanOrEqual(KNOWN_WAIT_MS);
+        expect(Date.now() - asked).toBeLessThan(KNOWN_WAIT_MS + 2_000);
+      });
+
+      it('a re-ask first answered after 60 s with an incomplete page still waits for the backfill (its clock starts there)', async () => {
+        vi.useFakeTimers();
+        onTestFinished(() => void vi.useRealTimers());
+        withRecord(APP, 'eng-existing');
+        const fake = fakeClient();
+        const hydrated = useTranscriptStore.getState().attach(APP, ipcSourceOver(fake.client, APP));
+        await vi.advanceTimersByTimeAsync(0);
+        const asked = Date.now();
+        let refusals = 0;
+        while (Date.now() - asked < 60_000) {
+          fake.calls[refusals].answer(refused(APP));
+          refusals += 1;
+          await vi.advanceTimersByTimeAsync(KNOWN_REASK_MS[Math.min(refusals - 1, KNOWN_REASK_MS.length - 1)]);
+        }
+        fake.calls[refusals].answer({ ok: true, value: { events: [], lastSeq: 0, complete: false } } as never); // the host still reads it
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(useTranscriptStore.getState().entries[APP].phase).toBe('hydrating');
+        fake.emit('fs.followState', { appSessionId: APP, agentId: null, state: 'following' } as never);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(fake.calls).toHaveLength(refusals + 2);
+        const events = builder();
+        events.turn('u1');
+        fake.calls[refusals + 1].answer({ ok: true, value: { events: events.events, lastSeq: events.events.length - 1, complete: true } } as never);
+        await hydrated;
+        expect(useTranscriptStore.getState().entries[APP].rows.some((row) => row.kind === 'user')).toBe(true);
+      });
+
+      it('a key let go while a re-ask is out, answered host_unavailable, waits for no ready', async () => {
+        vi.useFakeTimers();
+        onTestFinished(() => void vi.useRealTimers());
+        withRecord(APP, 'eng-existing');
+        const fake = fakeClient();
+        const store = useTranscriptStore.getState();
+        const hydrated = store.attach(APP, ipcSourceOver(fake.client, APP));
+        await vi.advanceTimersByTimeAsync(0);
+        fake.calls[0].answer(refused(APP));
+        await vi.advanceTimersByTimeAsync(KNOWN_REASK_MS[0]);
+        expect(fake.calls).toHaveLength(2);
+        store.detach(APP);
+        const subscribe = vi.spyOn(useHosts, 'subscribe');
+        onTestFinished(() => void subscribe.mockRestore());
+        fake.calls[1].answer({ ok: false, error: { code: 'host_unavailable', message: 'engine-host was recycled before answering session.events' } } as never);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(subscribe, 'no wait on the hosts store').not.toHaveBeenCalled();
+        await hydrated;
+      });
+
+      it('a launch through "+" (a record with no engine id yet) is not asked again on the schedule: it waits for a sign', async () => {
+        vi.useFakeTimers();
+        onTestFinished(() => void vi.useRealTimers());
+        withRecord(APP, null);
+        const fake = fakeClient();
+        const hydrated = useTranscriptStore.getState().attach(APP, ipcSourceOver(fake.client, APP));
+        await vi.advanceTimersByTimeAsync(0);
+        fake.calls[0].answer(refused(APP));
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(fake.calls).toHaveLength(1);
+        fake.emit('session.status', { appSessionId: APP, status: {} as never });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(fake.calls).toHaveLength(2);
+        fake.calls[1].answer(EMPTY);
+        await hydrated;
+        expect(useTranscriptStore.getState().entries[APP].phase).toBe('live');
+      });
     });
   });
 });
