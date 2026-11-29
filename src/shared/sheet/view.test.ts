@@ -179,6 +179,34 @@ describe('modelOfView', () => {
     const fields = (value: object) => Object.keys(value).sort();
     expect(fields(made.model.open[2]!)).toEqual(fields(question('q7')).filter((field) => field !== 'context' && field !== 'importedFrom'));
   });
+
+  // C6.2 parses a page with these schemas: a stub past a bound `stubOf` cuts to would stand as an outcome the model refuses
+  it('takes a stub only with its strings at the bounds they are cut to, and every stub it takes stands in a model the model’s schema takes', () => {
+    const agent = { agentId: 'a'.repeat(128), name: 'n'.repeat(200) };
+    const pendingOf = STOPPED.pending[0]!;
+    const open = { part: 'stub', of: 'open', id: 'q7', revision: 1, handle: 'q7', header: 'h'.repeat(60), asker: agent, askedAt: pendingOf.question.askedAt, callId: 'c'.repeat(256), multiSelect: false } as const;
+    const pending = {
+      part: 'stub', of: 'pending', key: 'page-big00001', id: 'q8', revision: 1, kind: 'answer', by: 'page', at: pendingOf.at, acceptedAt: pendingOf.acceptedAt, recipient: { agentId: 'r'.repeat(128) }, taken: false, acrossStop: false,
+      header: 'h'.repeat(60), asker: agent, askedAt: pendingOf.question.askedAt, multiSelect: false,
+    } as const;
+    for (const stub of [open, pending]) expect(SheetViewItemSchema.safeParse(stub).success).toBe(true);
+    expect(SheetModelSchema.safeParse(modelOfView(whole([open, pending]))!.model).success).toBe(true);
+    const past = [
+      { ...open, header: 'h'.repeat(61) },
+      { ...open, asker: { ...agent, name: 'n'.repeat(201) } },
+      { ...open, asker: { ...agent, agentId: 'a'.repeat(129) } },
+      { ...open, callId: 'c'.repeat(257) },
+      { ...pending, header: 'h'.repeat(61) },
+      { ...pending, asker: { ...agent, name: 'n'.repeat(201) } },
+      { ...pending, asker: { ...agent, agentId: 'a'.repeat(129) } },
+      { ...pending, recipient: { agentId: 'r'.repeat(129) } },
+    ];
+    past.forEach((stub, n) => expect(SheetViewItemSchema.safeParse(stub).success, `case ${n}`).toBe(false));
+    // what each of the pending ones would have made, had the view taken it
+    past.slice(4).forEach((stub, n) => expect(SheetModelSchema.safeParse(modelOfView(whole([stub]))!.model).success, `case ${n + 4}`).toBe(false));
+    // a bound counts code points, not UTF-16 units
+    expect(SheetViewItemSchema.safeParse({ ...open, header: '\u{1F600}'.repeat(60) }).success).toBe(true);
+  });
 });
 
 describe('a remote body', () => {

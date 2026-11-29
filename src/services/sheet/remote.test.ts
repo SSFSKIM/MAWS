@@ -10,6 +10,7 @@ import type { HandlerContext, HandlerOp } from '@shared/ipc/client';
 import { validateCommandInput, validateCommandOutput } from '@shared/ipc/validate';
 import type { SheetLine, SheetModel } from '@shared/sheet/model';
 import { SHEET_VIEW_PAGE_BYTES, modelOfView, takePage, type HeldPages, type SheetViewItem, type SheetViewWhole } from '@shared/sheet/view';
+import { fakeBus } from '../../../test/support/fake-bus';
 import { FAKE_SMINOS, rewriteState, seedRecord } from '../../../test/support/sheet-records';
 import { admitPut, byOf, lookup, registerSheetRemote, viewPage, type SheetBindings } from './remote';
 import { createSheetService, registerSheet, type SheetService } from './service';
@@ -306,5 +307,16 @@ describe('sheet.session', () => {
     await expect(handlers.remote('sheet.session', { session: TWO })).rejects.toThrow(/unavailable/);
     await expect(handlers.remote('sheet.session', {})).rejects.toThrow(/unavailable/);
     expect(reads).toEqual([]);
+  });
+
+  // The reply a caller of the command meets (C6.1 M2's askSheetSession reads it as the sheet unavailable), through the
+  // router's codec as main and mawsd's front answer a main-only command
+  it('answers an internal error through the bus while the index is not ready, for no session and for a named one alike', async () => {
+    const bus = fakeBus();
+    registerSheetRemote(start().service, bus.register, { bindings: { ready: () => false, of: () => ({ appSessionId: 'app-1', launchedBy: null }) } });
+    const refused = { ok: false, error: { code: 'internal', message: 'The index is unavailable: no session is placed.' } };
+    expect(await bus.main('sheet.session', {})).toEqual(refused);
+    expect(await bus.main('sheet.session', { session: TWO })).toEqual(refused);
+    expect(await bus.invoke('sheet.session', {})).toMatchObject({ ok: false, error: { code: 'forbidden_sender' } }); // main-only
   });
 });

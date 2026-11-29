@@ -24,7 +24,7 @@ import {
   type SheetQuestion,
   type SheetSent,
 } from './model';
-import { cut } from './text';
+import { codePoints, cut } from './text';
 
 /** The most a page's items encode to: inside the channel's 4 MiB and the 1 MiB of credit the phone's cards give. */
 export const SHEET_VIEW_PAGE_BYTES = 512 * 1024;
@@ -293,15 +293,20 @@ const QuestionId = SheetQuestionSchema.shape.id;
 const Revision = SheetQuestionSchema.shape.revision;
 const Time = SheetQuestionSchema.shape.askedAt;
 const Int0 = z.number().int().min(0);
-const StubAskerSchema = z.union([z.literal('main'), z.strictObject({ agentId: z.string().min(1), name: z.string() })]);
-const stubBase = { part: z.literal('stub'), id: QuestionId, revision: Revision, header: z.string().optional(), asker: StubAskerSchema, askedAt: Time, multiSelect: z.boolean() };
+// A stub's strings at the bounds `stubOf` cuts them to, the model's own for an outcome, so a stub that parses stands as
+// a question or an outcome the model's schema takes. Refinements, which leave the wire's pinned JSON Schemas as they were.
+const within = (max: number) => (text: string) => codePoints(text) <= max;
+const atMost = (max: number, string = z.string()) => string.refine(within(max), `at most ${max} characters`);
+const AgentId = atMost(128, z.string().min(1));
+const StubAskerSchema = z.union([z.literal('main'), z.strictObject({ agentId: AgentId, name: atMost(200) })]);
+const stubBase = { part: z.literal('stub'), id: QuestionId, revision: Revision, header: atMost(60).optional(), asker: StubAskerSchema, askedAt: Time, multiSelect: z.boolean() };
 
 export const SheetViewItemSchema = z.union([
   z.strictObject({ part: z.literal('pending'), outcome: SheetOutcomeSchema }),
   z.strictObject({ part: z.literal('hidden'), hidden: SheetModelSchema.shape.hidden.element }),
   z.strictObject({ part: z.literal('sent'), sent: SheetSentSchema }),
   z.strictObject({ part: z.literal('open'), question: SheetQuestionSchema }),
-  z.strictObject({ ...stubBase, of: z.literal('open'), handle: SheetQuestionSchema.shape.handle, callId: z.string().min(1) }),
+  z.strictObject({ ...stubBase, of: z.literal('open'), handle: SheetQuestionSchema.shape.handle, callId: atMost(256, z.string().min(1)) }),
   z.strictObject({
     ...stubBase,
     of: z.literal('pending'),
@@ -311,7 +316,7 @@ export const SheetViewItemSchema = z.union([
     at: Time,
     acceptedAt: Time,
     batch: Key.optional(),
-    recipient: z.union([z.literal('main'), z.strictObject({ agentId: z.string().min(1) })]),
+    recipient: z.union([z.literal('main'), z.strictObject({ agentId: AgentId })]),
     taken: z.boolean(),
     acrossStop: z.boolean(),
   }),
