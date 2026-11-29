@@ -86,7 +86,7 @@ export function TaskBoard(props: TaskBoardProps) {
   const seeing = useRef(new Set<string>()); // the tasks a `seen` is out for
 
   const chosenCard = chosen === null ? null : card(chosen);
-  const chosenState = chosenCard !== null && chosenCard !== 'none' ? chosenCard.task.state : null;
+  const chosenState = chosenCard !== null && chosenCard !== 'none' && 'task' in chosenCard ? chosenCard.task.state : null;
   const tab: BoardTab = picked !== null && picked.chosen === chosen ? picked.tab : chosenState !== null && chosenState !== 'open' ? 'closed' : (picked?.tab ?? 'open');
   const showTab = (next: BoardTab) => setPicked({ tab: next, chosen });
 

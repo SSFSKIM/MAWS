@@ -42,7 +42,7 @@ export default function Workspace({ place, store, board, api, connection, outlin
   const session = place.at === 'sheet' ? place.session : null;
   const summary = session === null ? undefined : state.sessions?.find((entry) => entry.session === session);
   const chosen = place.at === 'board' && place.task !== null && boardState !== null ? chosenOf(boardState, place.task) : null;
-  const title = summary ? titleNameOf(summary) : chosen !== null && chosen !== 'none' ? chosen.task.title : null;
+  const title = summary ? titleNameOf(summary) : chosen !== null && chosen !== 'none' && 'task' in chosen ? chosen.task.title : null;
   const stopped = summary?.live === false;
   const tasks = boardState?.on === true;
   useEffect(() => setBar({ title, stopped, tasks }), [setBar, title, stopped, tasks]);
