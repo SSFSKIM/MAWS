@@ -451,6 +451,14 @@ Four milestones. M1 makes the app a device that lists `rl2.sheet` and reads what
 
 **Gate.** Class 1a, `e2e:remote`, and `e2e:cross-build` against the peer `ad9b85fb6`; then `--gates all` on the head that lands.
 
+**As built (M4).**
+
+- `ProfileDaemon.restart` ends B with a clean SIGTERM that leaves its engine host running, since ending everything as `stop` does would drop the MAWS-run session's row cases 5 and 6 need; each restart lays its `env` over B's original options, not over the previous restart's (case 5 serves the name again with `MAWS_E2E_ENDPOINT_WITHOUT=''`).
+- "B's ledger holds the operation" is read as a `sheet.put` claim in B's `spine-ops.jsonl` with the door's put held at its barrier. The link keeps its generation through a reconnect within its grace, so case 3 reads the lost channel from B's endpoint, which numbers its channels (`channel relayed:<n>`), and shows the Send released with no "Send again". Case 5's "A's link stays up for the whole case" holds for its first part; its later parts restart B on purpose.
+- A row's count is read from the `remote.attention` and `attention.changed` events main sends the window, heard on the raw bridge (bare ids, the machine beside); A starts with its way to B's hub cut until the case's listeners are in. The quiet period is a local 30 s constant in the spec (the notifier's module is outside `tsconfig.e2e.json`).
+- Scenes: one per kind for cases 1 to 4 and 7, a case to a session, and one each for cases 5 and 6. The group's job took 27 minutes, inside its budget.
+- No case found a defect in M1 to M3; nothing touched `src/endpoint/` or the wire.
+
 ## Concrete Steps
 
 Working directory: the worktree's root. A gate tests the committed head and prints `GREEN <run-url>` or names the failed gate and its log.
@@ -495,14 +503,14 @@ The second gate line runs the two-build group with the other build from before t
 
 | case | run | head |
 |---|---|---|
-| 1 · both kinds | | |
-| 2 · the row | | |
-| 3 · a lost `done` | | |
-| 4 · the person's resend | | |
-| 5 · no `rl2.sheet` | | |
-| 6 · the restart | | |
-| 7 · too large | | |
-| the peer `ad9b85fb6`, M1's case run and not skipped | | |
+| 1 · both kinds | [46453531864](https://github.com/SSFSKIM/MAWS/actions/runs/46453531864) | `37be9434d` |
+| 2 · the row | [46453531864](https://github.com/SSFSKIM/MAWS/actions/runs/46453531864) | `37be9434d` |
+| 3 · a lost `done` | [46453531864](https://github.com/SSFSKIM/MAWS/actions/runs/46453531864) | `37be9434d` |
+| 4 · the person's resend | [46453531864](https://github.com/SSFSKIM/MAWS/actions/runs/46453531864) | `37be9434d` |
+| 5 · no `rl2.sheet` | [46453531864](https://github.com/SSFSKIM/MAWS/actions/runs/46453531864) | `37be9434d` |
+| 6 · the restart | [46453531864](https://github.com/SSFSKIM/MAWS/actions/runs/46453531864) (A's window took focus on the hosted Mac) | `37be9434d` |
+| 7 · too large | [46453531864](https://github.com/SSFSKIM/MAWS/actions/runs/46453531864) | `37be9434d` |
+| the peer `ad9b85fb6`, M1's case run and not skipped | [46459387997](https://github.com/SSFSKIM/MAWS/actions/runs/46459387997) | `37be9434d` |
 
 ## Outcomes & Retrospective
 
