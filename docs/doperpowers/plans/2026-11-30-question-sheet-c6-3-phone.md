@@ -18,7 +18,7 @@ How to see each of these is Concrete Steps. What closes the child is its accepta
 - [x] (2026-11-30) The document's buildability review: fifteen findings, fourteen taken by rule and one (a hub that sends no presence for an unchanged number) weighed and declined in V16a, with the composite's sentence put to its writer.
 - [x] (2026-11-30) One narrow re-check of that repair: eleven findings, ten taken by rule and one (a qualification of V16a's reasoning) taken into its wording. It is the document's last review: the milestones' task reviews and the branch review check it from here.
 - [x] (2026-11-29) Master merged at `5e0f62e09`; the document re-pinned to the composite at `758fe96ac`, whose change took the first list for its writer; the live cap set to the dispatcher's US$0.50 for the whole child.
-- [ ] M1 — The binding, the phone's part and the machine side.
+- [x] (2026-11-29) M1 — The binding, the phone's part and the machine side. `7127f6e77`, review fix `d7d39c61e`; task review clean after one round (an image on a retraction; a whole-machine `list()` behind one session's page). Class 1a green but the hosted runner's 5 s timeout in a suite M1 does not reach.
 - [ ] M2 — The endpoint opens the sheet to the phone's class.
 - [ ] M3 — The count and the push, on a quiet machine and across a restart.
 - [ ] M4 — The walk: every publication path the class can reach, against the floor.
