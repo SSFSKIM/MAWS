@@ -12,10 +12,12 @@
 // act's own read verified (`checkBound`, Y4), each before anything of the record is served or the door is called.
 import { createHash } from 'node:crypto';
 import type { AppSessionId } from '@shared/graph/ids';
+import { HostCommandError } from '@shared/host/runtime';
+import { ipcError } from '@shared/ipc/errors';
 import type { ServiceHandler } from '@shared/spine/bus';
 import { BOUND_REFUSED, checkBound, type SheetBound } from '@shared/sheet/bind';
 import { cardsItems, cardsReferences } from '@shared/sheet/cards';
-import type { SheetBody, SheetLine, SheetModel, SheetPutResult } from '@shared/sheet/model';
+import { SHEET_BINDING_UNREAD, type SheetBody, type SheetLine, type SheetModel, type SheetPutResult } from '@shared/sheet/model';
 import { NEUTRAL_DOOR, SHEET_LOOKUP_ENTRY_BYTES, cutPages, viewItems, type SheetLookup, type SheetViewItem, type SheetViewPage } from '@shared/sheet/view';
 import type { SheetService, VerifiedRead } from './service';
 
@@ -131,11 +133,17 @@ export function registerSheetRemote(service: SheetService, register: Register, d
   register('sheet.lookup', ({ session, keys, ids }) => lookup(service, session, keys ?? [], ids ?? []));
   register('sheet.cards', ({ session, page }) => cardsPage(service, session, page ?? 0)); // C6.3
   register('sheet.cardsBody', ({ session, ref }) => cardsBody(service, session, ref)); // C6.3
-  // The readiness first, before the input is looked at, so an outage fails alike for any session and for none (N4).
+  // The readiness first, before the input is looked at, so an outage fails alike for any session and for none (N4). A
+  // binding that cannot be read once the readiness held fails marked (C6.3, V1): the one request tells the two apart.
   register('sheet.session', (input) => {
     if (!deps.bindings.ready()) throw new Error('The index is unavailable: no session is placed.');
     if (input.session === undefined) return { placement: null };
-    const bound = deps.bindings.of(input.session);
+    let bound: ReturnType<SheetBindings['of']>;
+    try {
+      bound = deps.bindings.of(input.session);
+    } catch (error) {
+      throw new HostCommandError(ipcError('internal', `The session's binding could not be read: ${error instanceof Error ? error.message : String(error)}`, SHEET_BINDING_UNREAD));
+    }
     if (bound === null) return { placement: null };
     return { placement: { appSessionId: bound.appSessionId as AppSessionId, ...(bound.launchedBy === null ? {} : { launchedBy: { member: bound.launchedBy } }) } };
   });

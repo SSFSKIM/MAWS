@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HandlerContext, HandlerOp } from '@shared/ipc/client';
 import { validateCommandInput, validateCommandOutput } from '@shared/ipc/validate';
 import { BOUND_REFUSED, questionDigest, type SheetBound } from '@shared/sheet/bind';
-import type { SheetBodyRequest, SheetLine, SheetModel } from '@shared/sheet/model';
+import { SHEET_BINDING_UNREAD, type SheetBodyRequest, type SheetLine, type SheetModel } from '@shared/sheet/model';
 import { SHEET_VIEW_PAGE_BYTES, modelOfView, takePage, type HeldPages, type SheetViewItem, type SheetViewWhole } from '@shared/sheet/view';
 import { fakeBus } from '../../../test/support/fake-bus';
 import { FAKE_SMINOS, rewriteState, seedRecord, withdrawn } from '../../../test/support/sheet-records';
@@ -328,6 +328,21 @@ describe('sheet.session', () => {
     expect(await bus.main('sheet.session', {})).toEqual(refused);
     expect(await bus.main('sheet.session', { session: TWO })).toEqual(refused);
     expect(await bus.invoke('sheet.session', {})).toMatchObject({ ok: false, error: { code: 'forbidden_sender' } }); // main-only
+  });
+
+  // C6.3 (V1): the endpoint tells a named session's own binding unread from the index's outage by this one answer
+  it('fails a named session whose binding read throws once the index is ready marked as that, intact through the bus; no session is still answered', async () => {
+    const bus = fakeBus();
+    registerSheetRemote(start().service, bus.register, {
+      bindings: {
+        ready: () => true,
+        of: () => {
+          throw new Error('SQLITE_IOERR: disk I/O error');
+        },
+      },
+    });
+    expect(await bus.main('sheet.session', { session: TWO })).toEqual({ ok: false, error: { code: 'internal', message: "The session's binding could not be read: SQLITE_IOERR: disk I/O error", issues: SHEET_BINDING_UNREAD } });
+    expect(await bus.main('sheet.session', {})).toEqual({ ok: true, value: { placement: null } });
   });
 });
 

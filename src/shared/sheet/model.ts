@@ -25,6 +25,13 @@ export type SheetSessionId = z.infer<typeof SheetSessionIdSchema>;
 /** The one rule for a session's name in the sheet: every path made from a session is made only when this holds. */
 export const isSheetSession = (value: string): boolean => SESSION.test(value);
 
+/**
+ * C6.3 (V1): the mark `sheet.session` sets on its failure (the error's `issues`) when the bindings were ready and the named
+ * session's binding could not be read, so the endpoint tells that from the machine's condition in the one request it makes.
+ */
+export const SHEET_BINDING_UNREAD = { binding: 'unread' } as const;
+export const isBindingUnread = (issues: unknown): boolean => (issues as { binding?: unknown } | null | undefined)?.binding === SHEET_BINDING_UNREAD.binding;
+
 const Time = z.string().regex(TIME);
 const Key = z.string().regex(KEY);
 const QuestionId = z.string().regex(ID);

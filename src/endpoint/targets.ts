@@ -72,7 +72,7 @@ import { sanitiseListId } from '@shared/engine/task-list';
 import type { LaunchedBy, SessionRecord } from '@shared/graph/session';
 import { coversHome, machineHomes } from '@shared/machine/machine-home';
 import { workingFolder } from '@shared/sessions/working-folder';
-import { isSheetSession } from '@shared/sheet/model';
+import { isBindingUnread, isSheetSession } from '@shared/sheet/model';
 import type { TargetRule } from './offers';
 import type { EndpointServices } from './services';
 import type { RecordSource, SessionTarget } from './sources';
@@ -199,9 +199,9 @@ export interface SheetBindingSource {
 /** The bindings of an endpoint made with none (a suite that gives none): never ready, so every sheet request is `unavailable`. */
 export const NO_SHEET_BINDINGS: SheetBindingSource = { ready: () => false, of: () => null };
 /**
- * The spine or its index cannot say which app session names an engine session now. `named` (C6.3, V1): the command failed
- * for a named session, which the bindings' readiness asked alone may yet answer (`sheetReady`); an answer this build does
- * not read is never `named`.
+ * The spine or its index cannot say which app session names an engine session now. `named` (C6.3, V1): the bindings were
+ * ready and the named session's own binding could not be read (the spine's mark, `SHEET_BINDING_UNREAD`, or an answer
+ * this build does not read); any other failure is the machine's condition, alike for every session.
  */
 export class SheetUnavailable extends Error {
   constructor(
@@ -218,28 +218,14 @@ export class SheetUnavailable extends Error {
  * error while the index is unavailable, and an answer this build does not read.
  */
 export async function askSheetSession(session: string | undefined, dispatch: EndpointServices['dispatch']): Promise<SheetIndexed> {
-  const answer = await dispatch('machine', 'sheet.session', session === undefined ? {} : { session }).catch((error: unknown) => ({ ok: false as const, error: { code: 'internal', message: (error as Error).message } }));
-  if (!answer.ok) throw new SheetUnavailable(`the spine answered ${answer.error.code} (${answer.error.message})`, session !== undefined);
+  const answer = await dispatch('machine', 'sheet.session', session === undefined ? {} : { session }).catch((error: unknown) => ({ ok: false as const, error: { code: 'internal', message: (error as Error).message, issues: undefined } }));
+  if (!answer.ok) throw new SheetUnavailable(`the spine answered ${answer.error.code} (${answer.error.message})`, session !== undefined && isBindingUnread(answer.error.issues));
   const placement = field(answer.value, 'placement');
   if (placement === null) return null;
   const appSessionId = field(placement, 'appSessionId');
-  if (!isId(appSessionId)) throw new SheetUnavailable('the spine answered a binding this build does not read');
+  if (!isId(appSessionId)) throw new SheetUnavailable('the spine answered a binding this build does not read', true);
   const spawner = field(field(placement, 'launchedBy'), 'member');
   return { appSessionId, ...(isId(spawner) ? { launchedBy: { member: spawner } } : {}) };
-}
-
-/**
- * C6.3 (V1): whether the bindings can be read now, asked as `sheet.session` with no session (which fails alike for every
- * session while they cannot). What tells a named session's own failure from the machine's condition.
- */
-export async function sheetReady(dispatch: EndpointServices['dispatch']): Promise<boolean> {
-  try {
-    await askSheetSession(undefined, dispatch);
-    return true;
-  } catch (error) {
-    if (!(error instanceof SheetUnavailable)) throw error;
-    return false;
-  }
 }
 
 /** The resolver's answer: the target a rank is read on, or null (nobody holds a rank). */
@@ -271,7 +257,11 @@ async function sheetTarget(input: unknown, action: Action | undefined, placing: 
   } catch (error) {
     if (!(error instanceof SheetUnavailable)) throw error;
     placing.log(`endpoint: a sheet's session not placed: ${error.message}`);
-    return { kind: 'refused', reason: 'unavailable', ...(error.named ? { named: true as const } : {}) };
+    if (!error.named) return { kind: 'refused', reason: 'unavailable' };
+    // C6.3 (V1): the session's own binding unread, the placement's read is made as for an id the index places nowhere and
+    // its answer not used (ownership was not established), so the class's `class` for it costs what an absent id's does
+    sheetPlacement(session, null, placing.records ?? { record: () => null });
+    return { kind: 'refused', reason: 'unavailable', named: true };
   }
   const placed = sheetPlacement(session, indexed, placing.records ?? { record: () => null });
   if (placed === null) return { kind: 'unknown' };

@@ -289,6 +289,65 @@ describe.each(KINDS)('every answer short of ownership on a $kind session is `cla
     held.release();
     expect((await sent).ack).toEqual({ state: 'refused', reason: 'class' });
   });
+
+  it('is `class` by the same requests and reads for an id placed nowhere, a session not owned and one whose binding the machine cannot read: a body, a put, and the query of a put whose session no longer places', async () => {
+    const w = await sheetWorld();
+    const { A, B, bw } = w.org;
+    const [ABSENT, THEIRS, UNREADABLE] = [session(0x817), session(0x818), session(0x819)];
+    const ids = [ABSENT, THEIRS, UNREADABLE];
+    const phone = await w.open(bw, B);
+    // each put while B owned its session: the queries' operations; each refused put's assertion read beforehand
+    const puts: Array<Awaited<ReturnType<typeof phone.put>>> = [];
+    const later: Array<{ lines: SheetLine[]; bound: SheetBound[] }> = [];
+    for (const [i, id] of ids.entries()) {
+      seed(w, id);
+      place(w, id, { owners: [B] });
+      const lines = [answer(`desk-000008a${i}`)];
+      const put = await phone.put(id, lines, await bound(w, id, lines));
+      expect(put.outcome).toMatchObject({ state: 'done', result: { ok: true } });
+      puts.push(put);
+      const more = [answer(`desk-000008b${i}`, 'q2')];
+      later.push({ lines: more, bound: await bound(w, id, more) });
+    }
+    // placed nowhere now (no record names it, no binding); another member's; its binding unreadable at the machine, the
+    // bindings ready (set for its requests alone: `sheet.session` fails for every named session while it is)
+    w.records.drop('A', ABSENT);
+    w.records.drop('B', ABSENT);
+    w.index.rows.delete(ABSENT);
+    place(w, THEIRS, { owners: [A] });
+    // the machine's owners read, said in the world's trace beside its requests and its record reads (a record's read is
+    // one lookup of the source whatever its lane: said as `record`)
+    const ownersOf = grants.machineOwnerMembers;
+    vi.spyOn(grants, 'machineOwnerMembers').mockImplementation((...args) => {
+      w.trace.push('owners');
+      return ownersOf(...args);
+    });
+    const traced = async (id: string, run: () => Promise<unknown>): Promise<{ word: unknown; trace: string[] }> => {
+      const from = w.trace.length;
+      w.index.spineFails = id === UNREADABLE;
+      const word = await run();
+      w.index.spineFails = false;
+      return { word, trace: w.trace.slice(from).map((line) => line.replace(/^record [AB]$/, 'record')) };
+    };
+    const paths = {
+      body: (i: number) => phone.body(ids[i]!, { ref: README }),
+      put: async (i: number) => (await phone.put(ids[i]!, later[i]!.lines, later[i]!.bound)).ack,
+      query: (i: number) => phone.query(puts[i]!.action),
+    };
+    const words = { body: { ok: false, code: 'class' }, put: { state: 'refused', reason: 'class' }, query: { state: 'refused', reason: 'class' } };
+    const machine = { body: ['machine sheet.session'], put: ['machine sheet.session'], query: ['machine machine.opQuery', 'machine sheet.session'] };
+    for (const path of ['body', 'put', 'query'] as const) {
+      const seen: Array<{ word: unknown; trace: string[] }> = [];
+      for (const [i, id] of ids.entries()) seen.push(await traced(id, () => paths[path](i)));
+      for (const [i, { word }] of seen.entries()) expect(word, `${path} ${i}`).toEqual(words[path]);
+      // one `sheet.session` and nothing asked after it; the owners read, and the same record reads in the same order
+      expect(seen[0]!.trace.filter((line) => line.startsWith('machine ')), path).toEqual(machine[path]);
+      expect(seen[0]!.trace, path).toContain('owners');
+      expect(seen[1]!.trace, `${path}: not owned`).toEqual(seen[0]!.trace);
+      expect(seen[2]!.trace, `${path}: binding unreadable`).toEqual(seen[0]!.trace);
+    }
+    for (const id of ids) expect(w.inbox(id), id).toHaveLength(1); // each put's first line alone
+  });
 });
 
 describe.each(KINDS)('ownership lost at each hand-over of a $kind session’s sheet (V2)', ({ place, move }) => {

@@ -47,7 +47,7 @@ import { dispatchAs, type EndpointServices } from './services';
 import type { SessionSafe } from './session-safe';
 import { classFloor, judgedOnce, prepareSheetStanding, refusedAs, UNREAD, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import type { SessionTarget } from './sources';
-import { askSheetSession, NO_SHEET_BINDINGS, resolveTarget, sheetPlacement, sheetReady, SheetUnavailable, type SheetIndexed, type Spawner } from './targets';
+import { askSheetSession, NO_SHEET_BINDINGS, resolveTarget, sheetPlacement, SheetUnavailable, type SheetIndexed, type Spawner } from './targets';
 
 export type QueriesContext = {
   authorize(request: AuthorizeRequest, who: Who, now: number): Promise<Decision>;
@@ -231,10 +231,12 @@ export class Queries {
       } catch (error) {
         if (!(error instanceof SheetUnavailable)) throw error;
         this.ctx.log(`endpoint: a sheet act's query not placed: ${error.message}`);
-        // C6.3 (V1): to the class, the named session's own failure while the bindings' readiness holds is a session whose
-        // ownership could not be established (`refusedAs`): handed to authorization as one placed nowhere, so `class`
-        if (phone && error.named && refusedAs(asker.clientClass, UNREAD) === 'class' && (await sheetReady(dispatch))) return { state: value.state as string, ...done, binding: { member: value.member, target: null, sheet, name: value.name } };
-        return { state: value.state as string, binding: 'unplaceable' };
+        // C6.3 (V1): to the class, the named session's own failure (the spine's mark, in this one request) is a session
+        // whose ownership could not be established (`refusedAs`): handed to authorization as one placed nowhere, so
+        // `class`, after the placement's read made as for one (its answer not used), so it costs what an absent id's does
+        if (!(phone && error.named && refusedAs(asker.clientClass, UNREAD) === 'class')) return { state: value.state as string, binding: 'unplaceable' };
+        sheetPlacement(sheet, null, records);
+        return { state: value.state as string, ...done, binding: { member: value.member, target: null, sheet, name: value.name } };
       }
       const placed = sheetPlacement(sheet, indexed, records);
       if (phone) return { state: value.state as string, ...done, binding: { member: value.member, target: placed?.target ?? null, ...(placed?.launchedBy === undefined ? {} : { launchedBy: placed.launchedBy }), sheet, name: value.name } };

@@ -6,6 +6,7 @@
 import { generateSigningKey, NO_CERTIFICATES, type OrgState } from 'org-protocol';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { HostResponse } from '@shared/ipc/host-protocol';
+import { SHEET_BINDING_UNREAD } from '@shared/sheet/model';
 import { Authorizer, type AuthorizeContext, type SessionRanks } from '../../src/endpoint/authorize';
 import { classFloor, judgedOnce, lostAs, NO_SESSION, prepareSheetStanding, type SheetStanding } from '../../src/endpoint/sheet-standing';
 import type { SessionRecord, SessionTarget } from '../../src/endpoint/sources';
@@ -33,13 +34,17 @@ function recordsOf(list: SessionRecord[], handed: string[] = []) {
   };
 }
 
-/** The index's `sheet.session` over a table, as the spine answers it; `ready` false fails it; each ask is logged. */
-function spineOf(table: Map<string, SheetIndexed>, state: { ready: boolean; asked: string[] }): AuthorizeContext['dispatch'] {
+/**
+ * The index's `sheet.session` over a table, as the spine answers it; `ready` false fails it; `unread` fails a named
+ * session's read after the readiness held, marked as the spine marks it; each ask is logged.
+ */
+function spineOf(table: Map<string, SheetIndexed>, state: { ready: boolean; asked: string[]; unread?: boolean }): AuthorizeContext['dispatch'] {
   return async (owner, name, input): Promise<HostResponse> => {
     state.asked.push(`${owner} ${name}`);
     if (owner !== 'machine' || name !== 'sheet.session') return { t: 'res', id: '0', ok: false, error: { code: 'unknown_command', message: name } };
     if (!state.ready) return { t: 'res', id: '0', ok: false, error: { code: 'internal', message: 'The index is unavailable: no session is placed.' } };
     const named = (input as { session?: string }).session;
+    if (state.unread === true && named !== undefined) return { t: 'res', id: '0', ok: false, error: { code: 'internal', message: "The session's binding could not be read: SQLITE_IOERR", issues: SHEET_BINDING_UNREAD } };
     const bound = named === undefined ? null : (table.get(named) ?? null);
     return { t: 'res', id: '0', ok: true, value: { placement: bound } };
   };
@@ -140,7 +145,7 @@ describe('sheetPlacement, §P4’s table row by row', () => {
 describe('the `sheet` rule at a decision', () => {
   const S = session(0x201);
   const table = new Map<string, SheetIndexed>([[S, { appSessionId: 'app-s' }]]);
-  const placing = (state: { ready: boolean; asked: string[] }, records = recordsOf([])) => ({ dispatch: spineOf(table, state), log: () => {}, records });
+  const placing = (state: { ready: boolean; asked: string[]; unread?: boolean }, records = recordsOf([])) => ({ dispatch: spineOf(table, state), log: () => {}, records });
 
   it('reads the input’s session, refuses one that names none or another, and an act sealed with a context', async () => {
     const state = { ready: true, asked: [] as string[] };
@@ -154,15 +159,19 @@ describe('the `sheet` rule at a decision', () => {
   });
 
   it('asks the index for every id it places, and answers `unknown` for one no record names and `unavailable` while it cannot answer', async () => {
-    const state = { ready: true, asked: [] as string[] };
+    const state: { ready: boolean; asked: string[]; unread?: boolean } = { ready: true, asked: [] };
     expect(await resolveTarget('sheet', { session: session(0x2ff) }, undefined, placing(state))).toEqual({ kind: 'unknown' });
     const terminal = recordsOf([{ lane: 'A', session: session(0x203), owners: [A] }]);
     expect(await resolveTarget('sheet', { session: session(0x203) }, undefined, placing(state, terminal))).toEqual({ kind: 'session', target: { lane: 'A', session: session(0x203) } });
     expect(state.asked).toEqual(['machine sheet.session', 'machine sheet.session']);
-    state.ready = false;
-    // C6.3 (V1): the command failed for the session it named; the readiness asked alone tells the machine's condition apart
+    // C6.3 (V1): the spine's mark, in the one request, tells a named session's own binding unread from the machine's condition
+    state.unread = true;
     expect(await resolveTarget('sheet', { session: session(0x203) }, undefined, placing(state, terminal))).toEqual({ kind: 'refused', reason: 'unavailable', named: true });
     expect(await resolveTarget('sheet', { session: S }, undefined, placing(state))).toEqual({ kind: 'refused', reason: 'unavailable', named: true });
+    state.ready = false;
+    expect(await resolveTarget('sheet', { session: session(0x203) }, undefined, placing(state, terminal))).toEqual({ kind: 'refused', reason: 'unavailable' });
+    expect(await resolveTarget('sheet', { session: S }, undefined, placing(state))).toEqual({ kind: 'refused', reason: 'unavailable' });
+    expect(state.asked).toHaveLength(6); // one request each, nothing asked after it
   });
 
   it('decides a call through the eight steps over its answer: `view` read, `grade` below it, the spawner by the bridge', async () => {
