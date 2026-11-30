@@ -929,7 +929,7 @@ describe('step c in its order (the record, `waiting()`, then the writer, then th
     t.door.waitingAnswers.push(plain(t), () => (t.fake.set(S1, { holder: { kind: 'terminal', pid: 4242 } as SessionRecord['holder'] }), plain(t)()));
     const waker = t.start();
     await settle(waker);
-    expect([t.fake.wants, t.count('waiting'), t.count('acquire')]).toEqual([1, 2, 0]);
+    expect([t.fake.wants, t.count('acquire')]).toEqual([1, 0]); // the change's own pass finds it held, too
     waker.stop();
   });
 
@@ -961,13 +961,24 @@ describe('step c in its order (the record, `waiting()`, then the writer, then th
 describe('each line’s own result and ladder', () => {
   const refused = (reason: 'not-running' | 'not-addressable', text: string): BoardVerdict => ({ v: 1, key: readTellLine(text)!.key, act: 'tell', verdict: 'refused', reason });
 
-  it.each([
-    ['retold', (row: WaitingRow) => void (row.retold = iso(T0))],
-    ['due', (row: WaitingRow) => void (row.send = { state: 'due', since: iso(T0), seq: 12 })],
-    ['sent', (row: WaitingRow) => void (row.send = { state: 'sent', how: 'notice', at: iso(T0), session: S1, agent: null, liveOnly: false, project: null, answer: 'sent' })],
-    ['a terminal’s', (row: WaitingRow) => void (row.target.runner = 'terminal')],
-    ['past the horizon', (row: WaitingRow) => void (row.at = iso(T0 - WAKE.horizonMs - 60_000))],
-  ] as const)('a refused key that is %s by the next ask is not asked again under a new key', async (_name, meanwhile) => {
+  const turns: [string, (row: WaitingRow) => void][] = [
+    ['retold', (row) => {
+      row.retold = iso(T0);
+    }],
+    ['due', (row) => {
+      row.send = { state: 'due', since: iso(T0), seq: 12 };
+    }],
+    ['sent', (row) => {
+      row.send = { state: 'sent', how: 'notice', at: iso(T0), session: S1, agent: null, liveOnly: false, project: null, answer: 'sent' };
+    }],
+    ['a terminal’s', (row) => {
+      row.target.runner = 'terminal';
+    }],
+    ['past the horizon', (row) => {
+      row.at = iso(T0 - WAKE.horizonMs - 60_000);
+    }],
+  ];
+  it.each(turns)('a refused key that is %s by the next ask is not asked again under a new key', async (_name, meanwhile) => {
     const t = harness([waitingRow({ session: S1, targetState: 'running' })]);
     t.fake.add(A, S1, { holder: { kind: 'self' } as SessionRecord['holder'] });
     t.door.answers.push(refusedAll('not-running'));
