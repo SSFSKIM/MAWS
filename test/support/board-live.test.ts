@@ -11,7 +11,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { GATEWAY_AUTH_TOKEN, RELAY_URL } from '../../src/engine-host/launch';
 import {
   bashCallsFrom, boardLiveConfig, boundFrom, commandProblems, DEFAULT_PORT, doneNoticeProblems, DOPERPOWERS_SOURCE, envHas, envValue, firstMessageFrom, hookContextFrom, inertProblems, installPathOf, isNoticeTo, jsonLines, LAST_STEP, modelCalls,
-  newEvents, outcomeProblems, pinnedCommit, pluginDirs, pluginProblems, RELAY_TOKEN, runKind, scratchRefusal, CAPTURE_SHELL, doorEnvProblems, parseEnv0, type DoorEnvDeps, spendBreach, spendOf, taskLine, textsOf, transcriptRows, within, type ConfigDeps, type LogEvent, type Row,
+  newEvents, outcomeProblems, pinnedCommit, pluginDirs, pluginProblems, RELAY_TOKEN, runKind, scratchRefusal, CAPTURE_SHELL, doorEnvProblems, engineDaemonEntry, newDaemonEntries, parseEnv0, type DoorEnvDeps, spendBreach, spendOf, taskLine, textsOf, transcriptRows, within, type ConfigDeps, type LogEvent, type Row,
 } from './board-live';
 
 const deps = (over: Partial<ConfigDeps> = {}): ConfigDeps => ({
@@ -331,6 +331,21 @@ describe('the door’s environment, as the barrier records it', () => {
     const linked = { ...door, HOME: `/private${want.home}`, PATH: `/private${want.bin}:/usr/bin` };
     const real = (path: string) => path.replace(/^\/private/, '');
     expect(doorEnvProblems(linked, want, deps({ real, firstOnPath: () => `/private${want.claude}` }))).toEqual([]);
+  });
+});
+
+describe('the engine daemon’s directory outside the scratch', () => {
+  it('names a configuration’s entry as the engine does: the first 8 hex of the sha256 of its path', () => {
+    expect(engineDaemonEntry('/private/tmp/b2l.VI4yVO/home/.claude')).toBe('6a6876c4'); // paid run 2's, as the mini showed it
+  });
+
+  it('takes as the run’s only the new entries named for its configuration, and names the other new ones', () => {
+    const config = '/private/tmp/b2l.VI4yVO/home/.claude';
+    const before = ['eb93d233', '0f0f170c'];
+    expect(newDaemonEntries(before, [...before, '6a6876c4', 'c0ffee00'], [config, config.replace(/^\/private/, '')])).toEqual({ ours: ['6a6876c4'], unproven: ['c0ffee00'] });
+    // an entry there before the run is never the run's, whatever its name
+    expect(newDaemonEntries(['6a6876c4'], ['6a6876c4'], [config])).toEqual({ ours: [], unproven: [] });
+    expect(newDaemonEntries([], [], [config])).toEqual({ ours: [], unproven: [] });
   });
 });
 
