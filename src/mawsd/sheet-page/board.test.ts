@@ -388,6 +388,21 @@ describe('the board, off', () => {
     await pause(heartbeatMs * 3);
     expect(existsSync(join(home, 'tasks'))).toBe(false);
   });
+
+  it('checks the credential before the switch on its four data routes, as the sheet’s routes do: off is 404 only to a known credential', async () => {
+    const made = page({}, { MAWS_TASK_BOARD: '0' });
+    const port = await listening(made);
+    const revoked = await paired(made, port);
+    await made.unpair(revoked.id);
+    for (const credential of [revoked.credential, 'Q'.repeat(43)]) {
+      for (const target of BOARD_READS) expect((await boardRead(port, target, [bearer(credential)])).status, target).toBe(401);
+      expect((await boardAct(port, '{}\n', [ORIGIN(port), bearer(credential)])).status).toBe(401);
+    }
+    const browser = await paired(made, port);
+    for (const target of BOARD_READS) expect((await boardRead(port, target, [bearer(browser.credential)])).status, target).toBe(404);
+    expect((await boardAct(port, '{}\n', [ORIGIN(port), bearer(browser.credential)])).status).toBe(404);
+    expect(calls).toEqual([]);
+  });
 });
 
 describe('the live message (H2)', () => {
