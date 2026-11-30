@@ -21,6 +21,7 @@ import { useMachines } from '../../stores/machines';
 import { useSessions } from '../../stores/sessions';
 import { connectSheets, forgetSheets, listSheets, resetSheetStore, updateSheetMemory, watchSheet } from '../../stores/sheet';
 import { A as SHOWN, B, mainShowing, resetPanelStores } from '../../test-support/panel';
+import { preloadOf } from '../../test-support/preload-of';
 import { appSheetHost } from './host';
 import { openSheet, SHEET_TOOL_ID, sheetTool, type SheetToolParams } from './SheetTool';
 
@@ -338,6 +339,7 @@ describe('the side sheet of a session on another machine', () => {
   it('reads the view at the machine and draws a stub as too large, which Send leaves out though a draft stands on it', async () => {
     await serving(remoteSummary());
     act(() => updateSheetMemory(addressOf(OTHER_MACHINE, ENGINE), (current) => ({ ...current, drafts: new Map([['q4', draft(['Yes'])], ['q5', draft([NOTICES.options[0]!.label])]]) })));
+    window.maws = preloadOf(fake); // the side sheet's host speaks through the app's client (`ipc`)
     mount(undefined, 'sheet:remote', REMOTE);
     expect(fake.invoked('sheet.view')).toEqual([{ session: ENGINE, page: 0 }]);
     expect(fake.machines('sheet.view')).toEqual([OTHER_MACHINE]);
