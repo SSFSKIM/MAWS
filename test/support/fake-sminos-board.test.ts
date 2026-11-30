@@ -47,9 +47,21 @@ describe('the board’s stand-in, its door', { timeout: 30_000 }, () => {
     expect(BoardWaitingSchema.safeParse(json(waiting.stdout)).error).toBeUndefined();
   });
 
-  it('holds door steps, `shown-by-a-deliverer` among them', () => {
-    expect(doorSteps()).toContain('shown-by-a-deliverer');
-    expect(doorSteps()).toContain('done-current');
+  it('holds door steps, a deliverer’s `shown` and `tell` and the two with an explicit `wake` among them', () => {
+    expect(doorSteps()).toEqual(expect.arrayContaining(['done-current', 'shown-by-a-deliverer', 'tell-sends-now', 'tell-not-running', 'decline-needed-wake', 'done-blocking-no-wake']));
+  });
+
+  it('writes a line’s wake on its outcome as the pin’s steps with an explicit `wake` do: the line’s, not the class’s default', () => {
+    const explicit = doorSteps().filter((name) => /"wake":(true|false)/.test(boardStep(name).stdin ?? ''));
+    expect(explicit.sort()).toEqual(['decline-needed-wake', 'done-blocking-no-wake']);
+    for (const name of explicit) {
+      const line = json(lineOf(name)) as { task: string; wake: boolean };
+      const verdict = json(boardStep(name).stdout) as { outcome: string };
+      const after = json(storeOf(name, 'after')!) as { tasks: Record<string, { class: string; outcomes: { key: string; wake: boolean }[] }> };
+      const task = after.tasks[line.task]!;
+      expect([name, task.outcomes.find((outcome) => outcome.key === verdict.outcome)?.wake]).toEqual([name, line.wake]);
+      expect([name, task.class === 'blocking']).toEqual([name, !line.wake]); // each goes against its class's default
+    }
   });
 
   it('refuses a line that differs from its staged step in anything but its key and its wake, prints nothing and changes nothing', () => {
@@ -235,6 +247,29 @@ describe('the board’s stand-in, its readers', { timeout: 30_000 }, () => {
       ['t1', '7d000000-0000-4000-8000-0000000000b9', 'harbour', null],
       ['t2', '7d000000-0000-4000-8000-0000000000b9', 'harbour', null],
     ]);
+  });
+
+  it('lists in `waiting` an outcome shown but still owed a telling, its `shown` set, and not a shown one owed none, as the pin’s reader step does', () => {
+    const home = tempDir();
+    seedStore(home, 'waiting-owed-after-shown');
+    const file = join(tempDir(), 'targets.json');
+    // The pin's world: a3 is a MAWS-run session in no project, its process gone
+    writeFileSync(file, JSON.stringify({ '5eed0000-0000-4000-8000-0000000000a3': { runner: 'maws', project: null, project_name: null } }));
+    const step = boardStep('waiting-owed-after-shown');
+    expect(step.argv).toEqual(['task', 'waiting', '--json']);
+    expect(standIn(home, step.argv, '', { FAKE_SMINOS_TARGETS: file })).toMatchObject({ code: step.exit, stdout: step.stdout });
+    expect(BoardWaitingSchema.parse(json(step.stdout)).waiting.map((row) => [row.key, row.shown?.session, row.retold])).toEqual([['t1.1', '5eed0000-0000-4000-8000-0000000000a3', null]]);
+  });
+
+  it('gives every outcome a reader prints its `retold`, null where the store has none', () => {
+    const home = tempDir();
+    seedStore(home, 'done-current', 'after');
+    const shown = BoardShownSchema.parse(json(standIn(home, ['task', 'show', 't1', '--json']).stdout));
+    expect(shown.task.outcomes.map((outcome) => [outcome.key, outcome.retold])).toEqual([['t1.1', null]]);
+    const told = tempDir();
+    seedStore(told, 'tell-sends-now', 'after');
+    const retold = BoardShownSchema.parse(json(standIn(told, ['task', 'show', 't1', '--json']).stdout));
+    expect(retold.task.outcomes.map((outcome) => outcome.retold)).toEqual([boardStep('tell-sends-now').now]);
   });
 
   it('answers every store of the pin’s door steps in the model’s shapes', () => {

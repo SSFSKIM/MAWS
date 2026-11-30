@@ -10,27 +10,31 @@
 // the file FAKE_SMINOS_TARGETS names gives for its asker's session (`{ "<session>": { "state", "runner", "wake", "why",
 // "via", "thread", "project", "project_name" } }`, each optional), else `gone` in a terminal, so a test moves an asker's
 // state without writing the store. A `thread` given there stands for the thread sminos's records give the session (the
-// pin's door steps all assign from a session with none), so a card can offer a stopped asker's wake. A `project_name` given there is printed on the task and on its target; none is printed
-// where none is given, as a sminos before the set's version 3 prints none. `list --json` gives the open tasks by their
-// ids' numbers, `list --closed --json` the closed ones (all of them: the stand-in keeps no clock), `waiting --json` the
-// outcomes no start has shown, by `seq`, each with its task's target. No store is `{"v":1,"seq":0,"tasks":[]}`; a store
-// that cannot be read is exit 1; `show` of an id the store does not hold is exit 3.
+// pin's door steps all assign from a session with none), so a card can offer a stopped asker's wake. A `project_name`
+// given there is printed on the task and on its target; none is printed where none is given, as a sminos before the
+// set's version 3 prints none. Every outcome a reader prints carries `retold`, null where the store has none (the set's
+// version 4). `list --json` gives the open tasks by their ids' numbers, `list --closed --json` the closed ones (all of
+// them: the stand-in keeps no clock), `waiting --json` the outcomes no start has shown and, from the set's version 5,
+// the shown ones still owed a telling, by `seq`, each row with its `shown`, its `retold` and its task's target. No store
+// is `{"v":1,"seq":0,"tasks":[]}`; a store that cannot be read is exit 1; `show` of an id the store does not hold is
+// exit 3.
 //
 // The door. A test stages one or more of the pin's steps, in order, under `<SMINOS_HOME>/tasks.next/<n>/` (each the
 // step's `case.json` and its `after/tasks/state.json`; test/support/task-board-records.ts). A call takes the first. The
 // lines it is handed must be the step's own `stdin` lines with nothing changed but two things: the `key`, which the
 // first staged step that names a key binds to the key received (`tasks.next/bindings.json`), every later step meeting
 // it again under the same binding; and a `wake` the step has as null, which may come as `true` or `false` and is then
-// written on the staged outcome, as the set's README reads it ("the line's when it is not null"). A later step whose
-// line is an earlier step's line again (`same-line-twice` after `done-current`) must be handed the very text that one
-// was, wake and all, since the door answers a line sent again only when it is the same line. A call that does not meet
-// its step prints nothing, exits 1 and changes nothing, so a test cannot pass on a line the pin did not describe. One
-// that meets it prints the step's `stdout` and puts the step's `after` in place of the store (each of the step's keys
-// replaced by its binding), and the step's staging is removed; where that `after` is the store as it stands, the store
-// is not written at all, as the door writes nothing for a line it answers from its kept verdict, so its stamp stays.
-// With nothing staged, a `seen` is applied as the
-// README reads it (`seenSeq` raised to the line's `seq`, never lowered and never past the store's; the verdict kept by
-// its key), and any other line exits 1.
+// written on the staged outcome, as the set's README reads it ("the line's when it is not null") and as its two steps
+// with an explicit `wake` show it (`done-blocking-no-wake`, `decline-needed-wake`). A later step whose line is an
+// earlier step's line again (`same-line-twice` after `done-current`) must be handed the very text that one was, wake and
+// all, since the door answers a line sent again only when it is the same line. A call that does not meet its step
+// prints nothing, exits 1 and changes nothing, so a test cannot pass on a line the pin did not describe. One that meets
+// it prints the step's `stdout` and puts the step's `after` in place of the store (each of the step's keys replaced by
+// its binding), and the step's staging is removed; where that `after` is the store as it stands, the store is not
+// written at all, as the door writes nothing for a line it answers from its kept verdict, so its stamp stays. A step's
+// `world` (the sessions and notices its door saw) is not read: the step's `stdout` and `after` already hold what the
+// door made of it. With nothing staged, a `seen` is applied as the README reads it (`seenSeq` raised to the line's
+// `seq`, never lowered and never past the store's; the verdict kept by its key), and any other line exits 1.
 //
 // Its knobs, read from its environment (the login shell's, as MAWS runs the command):
 // - FAKE_SMINOS_BOARD_HEARD: a file every call appends one JSON line to, `{"argv":[…],"stdin":"…"}`: its arguments,
@@ -107,7 +111,9 @@ function targetOf(task, given) {
 function readerTask(task, given) {
   const target = targetOf(task, given);
   const named = 'project_name' in target ? { project_name: target.project_name } : {};
-  return { ...task, ...named, target, updated: task.agentSeq > task.seenSeq };
+  // Each outcome with its `retold`, null where the store has none, as the readers give it from the set's version 4.
+  const outcomes = (task.outcomes ?? []).map((outcome) => ({ ...outcome, retold: outcome.retold ?? null }));
+  return { ...task, outcomes, ...named, target, updated: task.agentSeq > task.seenSeq };
 }
 
 const [, verb, ...rest] = argv;
@@ -129,8 +135,12 @@ if (verb === 'list' || verb === 'show' || verb === 'waiting') {
     const rows = [];
     for (const task of tasks) {
       for (const outcome of task.outcomes ?? []) {
-        if (outcome.shown !== null) continue;
-        rows.push({ key: outcome.key, task: task.id, state: task.state, kind: outcome.kind, seq: outcome.seq, at: outcome.at, wake: outcome.wake, send: outcome.send, target: targetOf(task, given) });
+        // Unshown, or shown and still owed a telling (the set's version 5): its act asked for a wake, no `tell` has
+        // reopened it, and nothing was sent for it
+        const retold = outcome.retold ?? null;
+        const owed = outcome.wake === true && retold === null && (outcome.send === null || outcome.send.state === 'none');
+        if (outcome.shown !== null && !owed) continue;
+        rows.push({ key: outcome.key, task: task.id, state: task.state, kind: outcome.kind, seq: outcome.seq, at: outcome.at, wake: outcome.wake, shown: outcome.shown, send: outcome.send, retold, target: targetOf(task, given) });
       }
     }
     rows.sort((a, b) => a.seq - b.seq || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));

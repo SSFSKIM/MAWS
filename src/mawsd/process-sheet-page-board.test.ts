@@ -273,16 +273,17 @@ describe('an act sent twice under one key is applied once (B.i)', () => {
 });
 
 describe('the door reads what the tab wrote (P10)', () => {
-  it('refuses each line of the pin’s rejected.json, and a `shown`, posted as its own bytes: no act is run and the store is byte for byte as it was', async () => {
+  it('refuses each line of the pin’s rejected.json, and a `shown` and a `tell`, posted as its own bytes: no act is run and the store is byte for byte as it was', async () => {
     const rejected = JSON.parse(readFileSync(join(TASK_BOARD_SET, 'examples', 'rejected.json'), 'utf8')) as { home: string; line: string; why: string }[];
-    const shown = (JSON.parse(readFileSync(join(TASK_BOARD_SET, 'examples', 'lines.json'), 'utf8')) as { act: string }[]).find((line) => line.act === 'shown')!;
+    // A deliverer's lines, in the door's own form, so that only their act refuses them: a browser is no deliverer
+    const deliverers = ['shown-by-a-deliverer', 'tell-sends-now'].map((name) => ({ line: boardStep(name).stdin!.trimEnd(), why: name }));
     const homes = new Set(rejected.map((entry) => entry.home));
     expect([...homes]).toEqual(['fixtures/revise/after']); // one store for every line, as the pin has them
     seedStore(home, 'revise', 'after');
     const { daemon, port } = await served();
     const browser = await pairBrowser(daemon, port);
     const before = store();
-    for (const { line, why } of [...rejected, { line: JSON.stringify(shown), why: 'a shown: a browser is no deliverer' }]) {
+    for (const { line, why } of [...rejected, ...deliverers]) {
       const answer = await boardAct(port, Buffer.from(`${line}\n`, 'utf8'), [ORIGIN(port), bearer(browser.credential)]);
       expect(answer.status, why).toBe(200);
       expect(jsonOf(answer), why).toMatchObject({ ok: false, why: 'refused' });

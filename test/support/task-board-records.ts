@@ -19,6 +19,8 @@ export interface BoardStep {
   exit: number;
   stdout: string;
   stderr: string;
+  /** From the set's version 4: the sessions and notices the step's door saw, which the stand-in does not read. */
+  world?: unknown;
 }
 
 export const boardSteps = (): string[] => readdirSync(TASK_BOARD_FIXTURES).sort();

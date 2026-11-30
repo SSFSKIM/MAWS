@@ -48,8 +48,9 @@ describe('readLine', () => {
     expect(readLine(done.replace('"text":""', '"text":"😀"'))).not.toBeNull();
   });
 
-  it('refuses a `shown`, a member its act does not list, and a value of another type', () => {
+  it('refuses a `shown` and a `tell`, a member its act does not list, and a value of another type', () => {
     expect(readLine(`{"v":1,"key":"${KEY}","act":"shown","task":"t1","session":"5eed0000-0000-4000-8000-0000000000a2","keys":["t1.1"]}`)).toBeNull();
+    expect(readLine(`{"v":1,"key":"${KEY}","act":"tell","task":"t1","session":"5eed0000-0000-4000-8000-0000000000a3","keys":["t1.1"]}`)).toBeNull();
     expect(readLine(done.replace('"wake":null', '"wake":null,"by":"page"'))).toBeNull();
     expect(readLine(done.replace('"wake":null', '"wake":0'))).toBeNull();
     expect(readLine(done.replace('"revision":2', '"revision":true'))).toBeNull();

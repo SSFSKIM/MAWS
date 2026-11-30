@@ -63,8 +63,9 @@ describe('a line', () => {
     expect(BoardActLineSchema.safeParse({ ...done, text: '😀'.repeat(10_001) }).success).toBe(false);
   });
 
-  it('is never a `shown`', () => {
+  it('is never a `shown` or a `tell`, a deliverer’s lines', () => {
     expect(BoardActLineSchema.safeParse({ v: 1, key: done.key, act: 'shown', task: 't1', session: '5eed0000-0000-4000-8000-0000000000a2', keys: ['t1.1'] }).success).toBe(false);
+    expect(BoardActLineSchema.safeParse({ v: 1, key: done.key, act: 'tell', task: 't1', session: '5eed0000-0000-4000-8000-0000000000a3', keys: ['t1.1'] }).success).toBe(false);
   });
 });
 

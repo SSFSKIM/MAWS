@@ -104,14 +104,29 @@ describe('the pin’s examples under the model', () => {
     for (const verdict of readJson('examples/verdicts.json') as unknown[]) expect(BoardVerdictSchema.safeParse(verdict).error, JSON.stringify(verdict)).toBeUndefined();
   });
 
-  it('takes every line of the examples a surface may send, and not the `shown`, which is a deliverer’s', () => {
+  it('takes every line of the examples a surface may send, and not the `shown` or the `tell`, which are a deliverer’s', () => {
+    const acts = new Set<string>();
     for (const line of readJson('examples/lines.json') as { act: string }[]) {
       const text = JSON.stringify(line);
-      expect(BoardActLineSchema.safeParse(line).success, text).toBe(line.act !== 'shown');
+      const deliverers = line.act === 'shown' || line.act === 'tell';
+      acts.add(line.act);
+      expect(BoardActLineSchema.safeParse(line).success, text).toBe(!deliverers);
+      if (deliverers) expect(readLine(text), text).toBeNull();
       // The example is written with its members sorted; the line a surface sends is §3's order.
-      const sent = line.act === 'shown' ? null : lineText(BoardActLineSchema.parse(line));
-      expect(sent === null ? null : readLine(sent), text).toEqual(line.act === 'shown' ? null : line);
+      else expect(readLine(lineText(BoardActLineSchema.parse(line))), text).toEqual(line);
     }
+    expect([...acts].sort()).toEqual(['comment', 'decline', 'done', 'seen', 'shown', 'tell']);
+  });
+
+  it('keeps the fields of the set’s later versions where MAWS reads them: `retold`, a due sending’s `seq`, a waiting row’s `shown`, a `tell`’s verdicts', () => {
+    const shown = BoardShownSchema.parse(readJson('examples/show.json'));
+    expect(shown.task.outcomes.map((outcome) => outcome.retold)).toEqual([null]);
+    const waiting = BoardWaitingSchema.parse(readJson('examples/waiting.json'));
+    expect(waiting.waiting.every((row) => row.shown !== undefined && row.retold !== undefined)).toBe(true);
+    expect(waiting.waiting.flatMap((row) => (row.send?.state === 'due' ? [row.send.seq] : []))).toEqual([20]);
+    const tells = (readJson('examples/verdicts.json') as { act: string }[]).filter((verdict) => verdict.act === 'tell');
+    expect(tells.map((verdict) => BoardVerdictSchema.parse(verdict))).toEqual(tells); // nothing of a `tell`'s verdict is dropped
+    expect(tells.map((verdict) => ('reason' in verdict ? verdict.reason : 'applied')).sort()).toEqual(['applied', 'applied', 'not-addressable', 'not-running', 'not-target']);
   });
 
   it('refuses every line of examples/rejected.json as the text it is: a fraction, an exponent, a lone surrogate', () => {
@@ -122,15 +137,15 @@ describe('the pin’s examples under the model', () => {
 });
 
 describe('the pin’s door steps under the model', () => {
-  it('holds door steps to read, `shown-by-a-deliverer` among them', () => {
-    expect(doorSteps.map((step) => step.name)).toContain('shown-by-a-deliverer');
-    expect(doorSteps.length).toBeGreaterThanOrEqual(10);
+  it('holds door steps to read, a deliverer’s `shown` and `tell` and an explicit `wake` among them', () => {
+    expect(doorSteps.map((step) => step.name)).toEqual(expect.arrayContaining(['shown-by-a-deliverer', 'tell-sends-now', 'tell-not-running', 'decline-needed-wake', 'done-blocking-no-wake']));
+    expect(doorSteps.length).toBeGreaterThanOrEqual(20);
   });
 
   it.each(doorSteps)('$name: its lines and its verdicts read, and a line a surface may send is its own text again', (step) => {
     for (const text of linesOf(step.stdin ?? '')) {
       const line = readLine(text);
-      if (text.includes('"act":"shown"')) expect(line).toBeNull();
+      if (text.includes('"act":"shown"') || text.includes('"act":"tell"')) expect(line).toBeNull(); // a deliverer's line
       else {
         expect(line, text).not.toBeNull();
         expect(lineText(line!)).toBe(text); // the pin's line is §3's compact form: a surface writes it byte for byte

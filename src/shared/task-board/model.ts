@@ -5,9 +5,10 @@
 // points, as the set's README says.
 //
 // What MAWS reads is parsed openly: a field the model does not know, on a task, a target, an outcome or a verdict, is
-// dropped and never an error, since a newer sminos adds fields; a field it knows must be of its type. `project_name`
-// (the set's version 3) is optional and nullable on a task and on its target, so one build reads a sminos of either
-// side of it. What MAWS sends is exact: a line is the pin's closed shape, and its strings are well formed.
+// dropped and never an error, since a newer sminos adds fields; a field it knows must be of its type. A field a later
+// version of the set added (`project_name` in version 3; an outcome's `retold` and a due sending's `seq` in version 4;
+// a waiting row's `shown` and `retold` in version 5) is optional where MAWS reads it, so one build reads a sminos of
+// either side of it. What MAWS sends is exact: a line is the pin's closed shape, and its strings are well formed.
 import * as z from 'zod';
 import { codePoints, hasLoneSurrogate } from '@shared/sheet/text';
 
@@ -48,7 +49,7 @@ const ClosedSchema = z.object({ how: z.enum(['done', 'declined', 'withdrawn']), 
 /** What was sent for an outcome and what sminos answered then: a report of the sending, never of a reading. */
 export const BoardSendSchema = nullable(
   z.discriminatedUnion('state', [
-    z.object({ state: z.literal('due'), since: Time }),
+    z.object({ state: z.literal('due'), since: Time, seq: Int1.optional() }), // `seq` from the set's version 4: the sending's identity
     z.object({ state: z.literal('sent'), how: z.enum(['tell', 'notice']), at: Time, session: Uuid, agent: nullable(z.string()), liveOnly: z.boolean(), project: nullable(z.string()), answer: z.string() }),
     z.object({ state: z.literal('none'), at: Time, why: z.enum(['not-addressable', 'no-writer', 'log-refused']) }),
   ]),
@@ -64,6 +65,7 @@ const OutcomeSchema = z.object({
   text: text(0, 10_000),
   wake: z.boolean(),
   shown: nullable(z.object({ at: Time, session: Uuid })),
+  retold: nullable(Time).optional(), // the set's version 4: when a deliverer's `tell` reopened the sending; null while unset
   send: BoardSendSchema,
   endedLine: nullable(Time),
 });
@@ -121,7 +123,23 @@ export type BoardShown = z.infer<typeof BoardShownSchema>;
 export const BoardWaitingSchema = z.object({
   v: z.literal(1),
   seq: Int0,
-  waiting: z.array(z.object({ key: OutcomeKey, task: TaskId, state: TaskState, kind: z.enum(['done', 'declined', 'comment']), seq: Int1, at: Time, wake: z.boolean(), send: BoardSendSchema, target: BoardTargetSchema })),
+  // From the set's version 5 a row is also a shown outcome still owed a telling (its `wake` true, `retold` null, `send`
+  // null or `none`), told apart from an unshown one by its `shown`.
+  waiting: z.array(
+    z.object({
+      key: OutcomeKey,
+      task: TaskId,
+      state: TaskState,
+      kind: z.enum(['done', 'declined', 'comment']),
+      seq: Int1,
+      at: Time,
+      wake: z.boolean(),
+      shown: nullable(z.object({ at: Time, session: Uuid })).optional(),
+      send: BoardSendSchema,
+      retold: nullable(Time).optional(),
+      target: BoardTargetSchema,
+    }),
+  ),
 });
 export type BoardWaiting = z.infer<typeof BoardWaitingSchema>;
 
@@ -132,8 +150,9 @@ const Wake = nullable(z.boolean());
 const head = { v: z.literal(1), key: Uuid, task: TaskId };
 
 /**
- * One line of the door a surface may send: the pin's act-line, closed, with its `shown` member left out, since a
- * `shown` says a deliverer told a session of an outcome and a surface that draws the board is no deliverer (P10).
+ * One line of the door a surface may send: the pin's act-line, closed, with its `shown` and `tell` members left out,
+ * since each is a deliverer's (a `shown` says it told a session of an outcome, a `tell` that it brought the target up
+ * and asks the door to send again) and a surface that draws the board is no deliverer (P10).
  */
 export const BoardActLineSchema = z.discriminatedUnion('act', [
   z.strictObject({ ...head, act: z.literal('done'), revision: Int1, text: actText(0), wake: Wake }),
@@ -151,8 +170,11 @@ export const BoardVerdictSchema = z.union([
   z.object({ v: z.literal(1), key: Uuid, act: z.literal('shown'), verdict: z.literal('applied'), ...where, keys: z.array(OutcomeKey) }),
   z.object({ v: z.literal(1), key: Uuid, act: z.enum(['done', 'decline']), verdict: z.literal('stale'), ...where }),
   z.object({ v: z.literal(1), key: Uuid, act: z.enum(['done', 'decline', 'comment']), verdict: z.literal('closed'), ...where }),
-  z.object({ v: z.literal(1), key: Uuid, act: z.enum(['done', 'decline', 'comment', 'seen', 'shown']), verdict: z.literal('unknown'), task: TaskId }),
-  z.object({ v: z.literal(1), key: Uuid, act: z.enum(['done', 'decline', 'comment', 'seen', 'shown']), verdict: z.literal('refused'), reason: z.enum(['key-reused']) }),
+  // A deliverer's `tell` (the set's version 4): the keys it reopened, or why it reopened none. A surface sends none.
+  z.object({ v: z.literal(1), key: Uuid, act: z.literal('tell'), verdict: z.literal('applied'), ...where, told: z.literal('now'), keys: z.array(OutcomeKey) }),
+  z.object({ v: z.literal(1), key: Uuid, act: z.enum(['done', 'decline', 'comment', 'seen', 'shown', 'tell']), verdict: z.literal('unknown'), task: TaskId }),
+  z.object({ v: z.literal(1), key: Uuid, act: z.enum(['done', 'decline', 'comment', 'seen', 'shown', 'tell']), verdict: z.literal('refused'), reason: z.enum(['key-reused']) }),
+  z.object({ v: z.literal(1), key: Uuid, act: z.literal('tell'), verdict: z.literal('refused'), reason: z.enum(['not-target', 'not-running', 'not-addressable']) }),
 ]);
 export type BoardVerdict = z.infer<typeof BoardVerdictSchema>;
 

@@ -139,7 +139,7 @@ describe('the board’s service', { timeout: 30_000 }, () => {
     }
   });
 
-  it('refuses, and runs nothing for, each line the pin’s door refuses, a `shown`, a line not in its own compact form, and a call past fifty lines', async () => {
+  it('refuses, and runs nothing for, each line the pin’s door refuses, a `shown` and a `tell`, a line not in its own compact form, and a call past fifty lines', async () => {
     const heard = join(tempDir(), 'heard.jsonl');
     const { home, board } = service(FAKE_SMINOS_BOARD, { shell: { FAKE_SMINOS_BOARD_HEARD: heard } });
     seedStore(home, 'revise', 'after');
@@ -149,6 +149,7 @@ describe('the board’s service', { timeout: 30_000 }, () => {
     const refused = [
       ...rejected.map((line) => [line]),
       [lineOf('shown-by-a-deliverer')],
+      [lineOf('tell-sends-now')],
       [seen.replace('"seq":1', '"seq":0,"seq":1')], // a repeated member
       [seen.replace('"act":"seen"', '"act": "seen"')], // white space outside a string
       [`${seen}\n${seen}`], // one line a line
