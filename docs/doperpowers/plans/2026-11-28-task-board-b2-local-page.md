@@ -24,7 +24,7 @@ How to see each of these is Concrete Steps. What closes the child is its accepta
 - [x] (2026-11-29) M2 — The board through the page server, and the registration (X4). Reviewed clean after two fix rounds (the switch first asked in `bind()`, holding the sheet's bind, then after the home's discovery; the board's removal outside stop()'s bound; the registrations' confinement copied, which became H6 with the holder's yes, and H6's first form changing the sheet's removal outcomes). Gate run 46231321016 on the last fix.
 - [x] (2026-11-29) M3 — The page's place for the board: its reads, its acts, its memory. Reviewed clean after two fix rounds (a card's currency judged by its id rather than the read it draws, then a tie at one `seq` won by the later answer; the host's kept lines outliving their verdict and their pairing; a second `seen` in one viewing; reads outliving the Closed tab and a hidden tab). Gate run 46237188522 on the last fix. The holder's tests stand unedited: the board's requests are a `BoardApi` beside `Api`, and `Workspace`'s board is one optional prop.
 - [x] (2026-11-30) M4 — The board drawn: the list and the card. Reviewed clean after two fix rounds (K13 claiming a wake the record did not establish; a closed card losing an unanswered act's retry; `seen` acknowledging the wrong read and outliving its viewing and pairing; a narrow deep link left blank on a failed read). H7 (the rig ends its daemon's engine host) and H8 (the Markdown's actions replaced, not merged) landed in it at the holder's request. Gate run 46326444082 on the last fix (`--class1a linux`, the pool having stopped starting jobs); `e2e:lane-a` and `e2e:supervisor-daemon` green on ec5c49546 in run 46298691768.
-- [ ] Landing B2a (M1 to M4): everything a gate can prove; the board served only under its switch.
+- [x] (2026-11-30) Landing B2a (M1 to M4): landed as #918, master a1fbca71d (the architect's merged-tree gate, run 46343850697, green). The report is `2026-11-28-task-board-b2-local-page.report.md` beside this document.
 - [ ] M5 — Live on the Mac runner with a real terminal session; the default turned on.
 - [ ] Landing B2b (M5).
 
@@ -675,7 +675,7 @@ What the work changed of the plan:
 - **The set moved twice under the work** (versions 4 and 5, the door's `tell` and the owed rows of `waiting --json`); the re-pin was one task after M4, and the model's open reading meant nothing of M2 to M4 broke.
 - **The gates.** Nothing ran on the MacBook. The ci-kit pool stopped starting jobs on 2026-11-29 (its billing account closed); from then the gates ran on hosted Linux with `--class1a linux`, where `e2e:sheet-page` and `e2e:desk-web` also run, and the Mac groups on the mini. A pre-existing order flake (`artifact-tools.test.ts:425`, a tie of two creation times) reads red on most hosted unit runs of this branch; it is logged in the tracker.
 
-Left for B2b (M5) and later: the live run, the owner's look at the built board, the default turned on; the rows this landing added to `docs/tech-debt-tracker.md`.
+B2a landed on 2026-11-30 as #918, master a1fbca71d. Left for B2b (M5) and later: the live run, the owner's look at the built board, the default turned on; the rows this landing added to `docs/tech-debt-tracker.md`.
 
 ## For the composite's writer
 
