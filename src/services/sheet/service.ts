@@ -17,11 +17,10 @@ import { SheetBodyRequestSchema, SheetLineSchema, isSheetSession, type SheetBody
 import { lineError, summaryOf } from '@shared/sheet/read';
 import { SEND_MAX_LINES } from '@shared/sheet/words';
 import { watchTree, type WatchTreeHandle } from '@shared/fs/watch-tree';
-import { stat } from 'node:fs/promises';
 import { DOOR_NOT_STARTED, putLines } from './door';
 import { GONE, imageTypeOfName, isInboxConfined, isRecord, readBody, writeUpload } from './files';
 import { locateSminos, type LocateDeps, type Located, type ProofCache } from './locate';
-import { UNREADABLE, listRecords, readRecord, recordIo, sheetRoot, type RecordIo } from './reader';
+import { UNREADABLE, listRecords, pruneSheetDirectory, readRecord, recordIo, recordStamp, sheetRoot, type RecordIo } from './reader';
 import { SHEET_TIMING, type SheetTiming } from './timing';
 import { NEUTRAL_DOOR } from '@shared/sheet/view';
 import { admitPut, byOf } from './remote'; // the question sheet's C6.1
@@ -53,6 +52,14 @@ export type SheetListener = (summary: SheetSummary | null, session: string, was:
  */
 export type VerifiedRead = { fresh: true; model: SheetModel | null } | { fresh: false };
 
+/**
+ * What the service holds after a scan (the question sheet's C6.3, §Q5): every record it holds or its last scan listed (a
+ * record its file watch read between two scans is held from that read on), with the stamp its last read of that record
+ * was made against (null: listed and never read to a verdict, or its last read could not pair its files); `complete`
+ * false where its last listing of the root failed, or it found no home, so `records` proves no absence.
+ */
+export type SheetHeld = { complete: boolean; records: ReadonlyMap<string, string | null> };
+
 export interface SheetService {
   list(): Promise<SheetSummary[]>;
   read(session: string): Promise<SheetModel | null>;
@@ -63,6 +70,8 @@ export interface SheetService {
   onChange(listener: SheetListener): () => void; // what §H's items are made from
   verified(session: string): SheetModel | null; // the model last verified, as the last announcement stood: no read, nothing located (§H's items)
   summary(session: string): SheetSummary | null; // C6.3: that one record's summary as the service holds it now: no read, no other record looked at
+  held(): SheetHeld | null; // C6.3 (§Q5): what it holds after its scans; null until its first scan is done. Reads nothing
+  onInventory(listener: () => void): () => void; // C6.3: after its first scan, and after any scan that changes `complete` or the set of records listed
   door(): DoorState; // what is known now; it starts nothing
   readonly ready: Promise<void>; // the first scan of the home has announced every record it found (at once with no home)
   stop(): void;
@@ -100,6 +109,9 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
   let poll: NodeJS.Timeout | null = null;
   let rootPoll: NodeJS.Timeout | null = null; // while the root does not exist (or its watch failed)
   let scanning = false;
+  // C6.3 (§Q5): what the last scan listed and whether its listing succeeded; null before the first scan is done
+  let inventory: { complete: boolean; listed: readonly string[] } | null = null;
+  const inventoryListeners = new Set<() => void>();
   let doorState: DoorState = { known: false };
   let locating: Promise<Located> | null = null;
 
@@ -112,14 +124,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
   };
 
   // The record's files as the poll compares them: `state.json` and the inbox, each by size and modification time.
-  const stampOf = async (session: string): Promise<string> => {
-    const record = join(sheetRoot(home!), session);
-    const one = async (name: string) => {
-      const st = await stat(join(record, name), { bigint: true }).catch(() => null);
-      return st === null ? '-' : `${st.size}:${st.mtimeNs}`;
-    };
-    return `${await one('state.json')}|${await one('inbox.jsonl')}`;
-  };
+  const stampOf = (session: string): Promise<string> => recordStamp(home!, session);
   const inboxLength = (stamp: string): string => stamp.split('|')[1]!.split(':')[0]!;
 
   // One read of a record, and its announcement when it appeared, went, or its seq, its inbox's length, its count of
@@ -180,7 +185,8 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
     if (scanning || stopped || home === null) return;
     scanning = true;
     try {
-      const listed = await listRecords(home).catch(() => [] as string[]);
+      let complete = true;
+      const listed = await listRecords(home).catch(() => ((complete = false), [] as string[]));
       const reads: Promise<unknown>[] = [];
       for (const session of listed) {
         const entry = entries.get(session);
@@ -188,6 +194,12 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
       }
       for (const session of entries.keys()) if (!listed.includes(session)) reads.push(refresh(session));
       await Promise.all(reads);
+      if (stopped) return;
+      const was = inventory;
+      inventory = { complete, listed };
+      if (was === null || was.complete !== complete || was.listed.join('\n') !== listed.join('\n')) {
+        for (const listener of [...inventoryListeners]) listener();
+      }
     } finally {
       scanning = false;
     }
@@ -199,7 +211,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
     if (watcher !== null || stopped || home === null) return;
     const root = sheetRoot(home);
     try {
-      watcher = watchTree(root, { prune: (dir) => dir.includes('/') || !isSheetSession(dir) }, (_event, filename) => {
+      watcher = watchTree(root, { prune: pruneSheetDirectory }, (_event, filename) => {
         if (filename === null) return void scan();
         const session = filename.split('/')[0]!;
         if (!isSheetSession(session)) return;
@@ -250,7 +262,12 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
       }, timing.pollMs);
       poll.unref();
     },
-    () => {}, // no sminos home here (a test runner's refusal): nothing to follow, nothing listed
+    () => {
+      // no sminos home here (a test runner's refusal): nothing to follow, nothing listed, and no absence proven (C6.3)
+      if (stopped) return;
+      inventory = { complete: false, listed: [] };
+      for (const listener of [...inventoryListeners]) listener();
+    },
   );
 
   // The index's join moved: each summary projected again from the model held, no file read.
@@ -421,6 +438,19 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
 
     summary: (session) => entries.get(session)?.summary ?? null,
 
+    held() {
+      if (inventory === null) return null;
+      const records = new Map<string, string | null>();
+      for (const session of inventory.listed) records.set(session, entries.get(session)?.stamp ?? null);
+      for (const [session, entry] of entries) records.set(session, entry.stamp);
+      return { complete: inventory.complete, records };
+    },
+
+    onInventory(listener) {
+      inventoryListeners.add(listener);
+      return () => inventoryListeners.delete(listener);
+    },
+
     ready,
 
     door: () => doorState,
@@ -435,6 +465,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
       for (const timer of debounces.values()) clearTimeout(timer);
       debounces.clear();
       listeners.clear();
+      inventoryListeners.clear();
     },
   };
 }

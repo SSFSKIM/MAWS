@@ -71,6 +71,17 @@
 // that names it not makes it ordinary; a host that cannot answer keeps it held until a word, the next whole-set read that
 // answers (a read begun after it was held), or EARLY_HOLD_MS. A pin's settlement at a link decides on that link's answers
 // alone (scalpel-5#1), and a committed member it replays is joined on the live row that settled it (scalpel-5#2).
+//
+// The question sheet's C6.3 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md V21): a stopped MAWS-run
+// session with questions waiting on its sheet stays listed. While the spine is loaded, the sheet source places its sheet
+// by the resolver and joins a held, unjoined lane B member to the app session it names (`joinPlaced`), as a live row
+// would. Across a restart, with the spine cold, nothing is joined and nothing is signed: at `restated`, a listing id the
+// notifier keeps for a restated, unjoined lane B member's engine session with a number above zero (`keptListing`) is
+// not withdrawn, where `Listings` says the stored listing is what it would sign for that member's frame as to its owners
+// and its project and the member qualifies for one now (`listings.holds`). The hold reads nothing of the machine, signs
+// nothing, reports nothing. It ends at the first of: the sheet source placing that sheet (by the join, or elsewhere:
+// `releaseKept`), a live row or a spawn joining any member under that listing id (theirs is the listing), the sheet
+// found gone or with nothing waiting (`releaseKept`), the member gone.
 import { isChannelId, LISTING_GONE } from 'org-protocol';
 import type { EndpointServices } from '../services';
 import type { SessionReport } from '../listings';
@@ -170,12 +181,22 @@ export function presenceCheckouts(body: unknown): string[] | null {
 
 export type MembersContext = {
   dispatch: EndpointServices['dispatch'];
-  /** The listings M3 keeps: a member's report, a session's departure. */
-  listings: { report(report: SessionReport): Promise<void>; gone(session: string): Promise<void> };
+  /**
+   * The listings M3 keeps: a member's report, a session's departure; and (C6.3, V21) whether the listing stored under an
+   * id is what would be signed for `report` as to its owners and its project, and the report qualifies for one now
+   * (absent: never, so no listing is held).
+   */
+  listings: {
+    report(report: SessionReport): Promise<void>;
+    gone(session: string): Promise<void>;
+    holds?(listing: string, report: Pick<SessionReport, 'project' | 'owners' | 'access'>): Promise<boolean>;
+  };
   /** The sessions listed at the hub now (listings.json's keys): a restatement withdraws those it leaves out. */
   listed(): readonly string[];
   /** A session left: what notify keeps of it goes. */
   forget(session: string): void;
+  /** C6.3 (V21): the listing id the notifier keeps confirmed for an engine session's sheet with a part above zero, or null; absent, none. */
+  keptListing?(engineSession: string): string | null;
   /** U9: an operation's hold around work outside a call or an act (the listing rule's reads); none in a suite that holds nothing. */
   hold?(reason: string): () => void;
   log(line: string): void;
@@ -252,6 +273,8 @@ export class Members implements RecordSource, CheckoutSource {
   readonly #earlyTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** The prestart panel (scalpel-5#1): the links to the engine host made or lost, counted; a settlement is its link's. */
   #hostLinks = 0;
+  /** C6.3 (V21): the listings held across a restart for a sheet that still waits, each with its engine session. */
+  readonly #kept = new Map<string, string>();
 
   constructor(ctx: MembersContext) {
     this.#ctx = ctx;
@@ -279,7 +302,36 @@ export class Members implements RecordSource, CheckoutSource {
       if (listing !== null) listed.delete(listing); // `gone` settles it
       await this.gone(session);
     }
-    for (const listing of listed) await this.#withdraw(listing);
+    for (const listing of listed) {
+      if (await this.#holdsKept(listing)) continue; // C6.3 (V21)
+      await this.#withdraw(listing);
+    }
+  }
+
+  /**
+   * C6.3 (V21): a held, unjoined lane B member's engine session, its sheet placed by the resolver under `appSessionId`
+   * (the spine loaded), joined to it as a live row would join it, and reported. Nothing for a member joined or gone.
+   */
+  async joinPlaced(session: string, appSessionId: string): Promise<void> {
+    const member = this.#members.get(session);
+    if (member === undefined || member.lane !== 'B' || this.#apps.has(session)) return;
+    const release = this.#ctx.hold?.('a MAWS-run session joined by its sheet') ?? (() => {});
+    try {
+      this.#joinTo(session, appSessionId);
+      this.#changed(member, undefined);
+      await this.#report(member);
+    } finally {
+      release();
+    }
+  }
+
+  /** C6.3 (V21): a listing held for `session`'s sheet, with no member joined under it, withdrawn as `restated` would have. */
+  async releaseKept(session: string): Promise<void> {
+    for (const [listing, held] of [...this.#kept]) {
+      if (held !== session) continue;
+      this.#kept.delete(listing);
+      await this.#withdraw(listing);
+    }
   }
 
   /** A `member` frame: the session's record as it stands. */
@@ -365,6 +417,12 @@ export class Members implements RecordSource, CheckoutSource {
       this.#apps.delete(session);
       this.#superseded.delete(session);
       this.#changed(member, member);
+    }
+    // C6.3 (V21): a listing held for its sheet ends with the member
+    for (const [kept, held] of [...this.#kept]) {
+      if (held !== session) continue;
+      this.#kept.delete(kept);
+      if (kept !== listing) await this.#withdraw(kept);
     }
     // A lane B app's listing outlives an engine session it superseded: while another member holds the listing (the
     // app's engine session now), retiring the old record withdraws and forgets nothing.
@@ -777,6 +835,26 @@ export class Members implements RecordSource, CheckoutSource {
     this.#pins.reveal(session);
     const frame = this.#pins.take(session);
     if (frame !== null && !this.#members.has(session)) await this.#arrived(session, frame, row.appSessionId);
+  }
+
+  /**
+   * C6.3 (V21): whether `listing`, which a restatement left unreported, is held for a restated, unjoined lane B member
+   * whose engine session's sheet the notifier keeps under it with a number above zero, the stored listing being what
+   * `Listings` would sign for that member now. Reads nothing of the machine.
+   */
+  async #holdsKept(listing: string): Promise<boolean> {
+    const kept = this.#ctx.keptListing;
+    const holds = this.#ctx.listings.holds;
+    if (kept === undefined || holds === undefined) return false;
+    for (const [session, member] of this.#members) {
+      if (member.lane !== 'B' || this.#apps.has(session) || kept(session) !== listing) continue;
+      if (!(await holds(listing, { project: member.project, owners: member.owners, ...(member.access === undefined ? {} : { access: member.access }) }))) continue;
+      if (this.#members.get(session) !== member || this.#apps.has(session)) continue; // gone, changed or joined meanwhile
+      this.#kept.set(listing, session);
+      this.#ctx.log(`endpoint: a stopped session's listing ${listing.slice(0, 8)} is held for its sheet's waiting questions`);
+      return true;
+    }
+    return false;
   }
 
   /** Whether a member held now is listed under `listing`. */

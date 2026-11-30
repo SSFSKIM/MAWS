@@ -90,6 +90,7 @@ import { LaneBPending } from './lane-b-pending';
 import { LocalDoor, type DoorCallAnswer } from './local-door';
 import { OFFERS, withoutSheet } from './offers';
 import { SheetCards } from './sheet-cards';
+import { SheetCount, type SheetWaitingSource } from './sheet-count';
 import { EndpointRecords, Listings, RecordRetries, type RecordsContext } from './listings';
 import { Notifier } from './notify';
 import { EndpointOrg, type OrgChange } from './org-sync';
@@ -108,7 +109,7 @@ import type { RelayContext } from './rl10/log-relay';
 import type { EndpointModule, EndpointServices } from './services';
 import { SessionSafe } from './session-safe';
 import { anyCheckout, type CheckoutSource, type RecordSource, type SessionTarget } from './sources';
-import { EndpointState } from './state/store';
+import { EndpointState, type SheetCountedFile } from './state/store';
 import { Streams } from './streams';
 import { Subscriptions } from './subscriptions';
 import { CheckoutBounds, NO_SHEET_BINDINGS, placeRecord, type RecordPlacement, type SheetBindingSource } from './targets';
@@ -149,6 +150,11 @@ export type EndpointOptions = {
    * (`mawsd` injects them: sheet-seam.ts). None, every sheet request is `unavailable`.
    */
   sheetBindings?: SheetBindingSource;
+  /**
+   * The question sheet's C6.3 (§Q5): what the sheet service holds, read synchronously, and the watch outside the spine
+   * (`mawsd` injects them: sheet-seam.ts). None, no sheet is counted.
+   */
+  sheets?: SheetWaitingSource;
 };
 
 /** The whole handshake of a direct connection is this long at most (M4). */
@@ -201,6 +207,8 @@ export class Endpoint implements EndpointModule {
   readonly planeB: PlaneB;
   /** The question sheet's C6.3: the sheet part of each `cards` subscription (sheet-cards.ts). */
   readonly sheetCards: SheetCards;
+  /** C6.3 (§Q5): the sheets' contribution to the count, while this endpoint counts them and `mawsd` gave it the seam; else null. */
+  readonly sheetCount: SheetCount | null;
   /** The feeds (P5 O7 M4): a session's `checkout` feed; the machine's `attention` feed (M6). */
   readonly planeFeeds: PlaneFeeds;
   /** Lane B sessions' checkout bounds, which the `checkout` rule and the `checkout` feed both read. */
@@ -316,12 +324,14 @@ export class Endpoint implements EndpointModule {
           void this.listings.welcome().then(() => this.notifier.welcome());
         },
         ended: () => {
+          this.notifier.ended(); // C6.3 (V16): what is in flight on it is told again at the next welcome
           this.links.hub = { connected: false };
           this.#retries.clear();
           this.#target = 0;
           this.registry.hubEnded();
         },
         projects: (frame) => this.registry.hubFrame(frame),
+        confirmed: (upTo) => this.notifier.confirmed(upTo), // C6.3 (V16): the hub's relay took the frames up to `upTo`
         state: (version) => void this.#syncTo(version),
         stopped: () => this.#syncRl10(),
         refusal: (refusal) => {
@@ -345,9 +355,11 @@ export class Endpoint implements EndpointModule {
     this.listings = new Listings(records);
     this.endpointRecords = new EndpointRecords(records);
     this.notifier = new Notifier({
-      send: (frame) => this.hub.send(frame),
+      send: (frame) => (this.hub.send(frame) ? this.hub.sent : false), // C6.3: the frame's number, which the hub's confirmation names
       listed: (session) => this.listings.listed(session),
       store: { read: () => this.#state?.notified ?? {}, write: (file) => this.#state?.setNotified(file) },
+      // C6.3 (V17): what the hub holds of each sheet, only where this endpoint counts sheets (V10)
+      ...(this.sheetCardsOffered() ? { sheets: { read: () => this.#state?.sheetCounted ?? null, write: (file: SheetCountedFile) => this.#state?.setSheetCounted(file) } } : {}),
       log,
     });
     this.laneB = new LaneBPending({
@@ -378,6 +390,7 @@ export class Endpoint implements EndpointModule {
         report: (report) => this.listings.report(report),
         gone: (session) => this.listings.gone(session),
         refresh: () => this.listings.refresh(),
+        holds: (listing, report) => this.listings.holds(listing, report), // C6.3 (V21): a stopped session's listing held across a restart
         listedSessions: () => Object.entries(this.#state?.listings ?? {}).flatMap(([session, entry]) => (isListingGone(entry.record.body) ? [] : [session])),
       },
       notifier: this.notifier,
@@ -622,6 +635,28 @@ export class Endpoint implements EndpointModule {
     this.planeB = new PlaneB({ dispatch, log, backlogBytes: seams.backlogBytes, sheetCardsListed }); // C6.3 (V13): a stopped session's cards
     // C6.3 (§Q4): the sheet part a `cards` subscription carries, by the one resolver at ownership
     this.sheetCards = new SheetCards({ dispatch, ranks, bindings: sheetBindings, records: recordSource, sheetCardsListed, log, recheckRetryMs: seams.recheckRetryMs });
+    // C6.3 (§Q5): the sheets' waiting questions in the count, by the one resolver, from this build only (V10)
+    const sheets = options.sheets;
+    this.sheetCount =
+      sheets === undefined || !this.sheetCardsOffered()
+        ? null
+        : new SheetCount({
+            sheets,
+            bindings: sheetBindings,
+            records: recordSource,
+            notifier: this.notifier,
+            members: this.rl10.members,
+            retry: {
+              get: () => this.#state?.sheetCounted?.retry ?? null,
+              set: (retry) => {
+                const state = this.#state;
+                if (state === null || state.refusing !== null) return;
+                state.setSheetCounted({ v: 1, sheets: state.sheetCounted?.sheets ?? null, retry });
+              },
+            },
+            log,
+            ...(seams.recheckRetryMs === undefined ? {} : { recheckRetryMs: seams.recheckRetryMs }),
+          });
     // P5 O8 M7b fix wave: the channel's cursors, under a key in the endpoint's own state (channel-cursors.ts).
     const channelCursors = new ChannelCursors(() => {
       if (this.#state === null) throw new Error('the endpoint has not started');
@@ -786,6 +821,7 @@ export class Endpoint implements EndpointModule {
         this.planeB.event(owner, message);
         this.planeFeeds.event(owner, message);
         this.sheetCards.event(owner, message); // C6.3: a sheet's announcement, or a hint that a binding moved
+        this.sheetCount?.event(owner, message); // C6.3 (§Q5): the same, for the count
         this.calls.event(owner, message); // P5 O7 M6: a record moved under an `each-session` call in flight
         // U9: a lane B session's listing follows its record (archived, its title)
         if (owner === 'machine' && message.name === 'session.changed') void this.rl10.members.recordChanged((message.payload as { record?: unknown } | null)?.record);
@@ -853,6 +889,7 @@ export class Endpoint implements EndpointModule {
     // No action more; those in flight record their results first (up to 2 s), then the subscriptions and channels close.
     await this.actions.stop();
     this.subscriptions.stop();
+    this.sheetCount?.stop(); // C6.3: the watch outside the spine stops with it
     this.streams.stop();
     this.forwards.stop();
     this.leases.stop(); // P5 O7 M5c
@@ -1095,7 +1132,10 @@ export class Endpoint implements EndpointModule {
   #ensureLink(): void {
     if (this.#stopped) return;
     const enrollment = this.#state?.enrolled ? this.#state.enrollment : null;
-    if (enrollment?.state === 'org-listed' && this.#key !== null && this.#state?.refusing === null && this.links.refusing === undefined) this.hub.start();
+    if (enrollment?.state === 'org-listed' && this.#key !== null && this.#state?.refusing === null && this.links.refusing === undefined) {
+      this.hub.start();
+      this.sheetCount?.start(); // C6.3 (§Q5): sheets are counted, and watched outside the spine, while the machine can tell its hub
+    }
     if (this.#direct !== null && !this.#directStarted && this.#identity() !== null) {
       this.#directStarted = true;
       void this.#direct.start();

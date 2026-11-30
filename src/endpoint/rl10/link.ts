@@ -138,6 +138,8 @@ export type Rl10Context = {
     requestMessage(message: SessionLaneMessage): void;
     hostMessage(message: SessionLaneMessage, sent?: () => void): void;
     forget(session: string): void;
+    /** C6.3 (V21): the listing id kept for an engine session's sheet with a number above zero (`Members`' hold); absent, none. */
+    sheetListing?(engineSession: string): string | null;
   };
   machineOwners(): Promise<string[]>;
   dispatch: MembersContext['dispatch'];
@@ -229,6 +231,7 @@ export class Rl10 {
       listings: ctx.listings,
       listed: () => ctx.listings.listedSessions(),
       forget: (s) => ctx.notifier.forget(s),
+      keptListing: (s) => ctx.notifier.sheetListing?.(s) ?? null, // C6.3 (V21)
       log: ctx.log,
       now: ctx.now,
       // P5 O12 M11: the handed-off mark, in the state directory (`handed-off.json`); unread while the state is refused
