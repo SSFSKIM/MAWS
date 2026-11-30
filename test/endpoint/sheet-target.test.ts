@@ -250,7 +250,7 @@ describe('the standing check', () => {
     });
     expect(step(S, 'view')).toEqual({ is: 'holds', lane: 'B', appSessionId: 'app-s' }); // C6.3: the app session it placed it on
     fails = true;
-    expect(step(S, 'view')).toEqual({ is: 'unavailable' });
+    expect(step(S, 'view')).toEqual({ is: 'unavailable', unread: true }); // C6.3 (V1): this session's binding, not the bindings
     expect(step(NO_SESSION, 'view')).toEqual({ is: 'lost' }); // reads no binding, so meets no failure
   });
 
