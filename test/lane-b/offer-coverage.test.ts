@@ -113,9 +113,10 @@ describe('the sheet’s names, the endpoint’s alone until C6.2 (N21)', () => {
     }
   });
 
-  // M3 (§P8, N19): the app lists no `rl2.sheet` until C6.2's reader of the attention feed's new bodies, and sends none of
-  // the registry's sheet commands over a link, whatever the peer listed
-  it('sends none of the eight `sheet.*` commands over a link whatever the peer listed, and lists no `rl2.sheet` itself', async () => {
+  // M3 (§P8, N19): the manager's path sends none of the registry's sheet commands over a link, whatever the peer listed.
+  // The question sheet's C6.2 M1: the app lists `rl2.sheet`, with its reader of the attention feed's bodies with their
+  // silent ids (src/main/lane-b/remote-attention.ts)
+  it('sends none of the eight `sheet.*` commands over a link whatever the peer listed, and lists `rl2.sheet` itself', async () => {
     const sheetNames = NAMES.filter((name) => name.startsWith('sheet.'));
     expect(sheetNames).toHaveLength(8);
     for (const listed of [['rl2.sheet'], []]) {
@@ -124,7 +125,7 @@ describe('the sheet’s names, the endpoint’s alone until C6.2 (N21)', () => {
       for (const name of sheetNames) expect((await dispatchOverLink(link, name, { session: '5eed0000-0000-4000-8000-000000000004' })).ok, name).toBe(false);
       expect(calls, listed.join(',') || 'none listed').toEqual([]);
     }
-    expect(DEVICE_CAPABILITIES as readonly string[]).not.toContain('rl2.sheet');
+    expect(DEVICE_CAPABILITIES as readonly string[]).toContain('rl2.sheet');
   });
 });
 

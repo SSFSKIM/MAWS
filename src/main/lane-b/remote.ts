@@ -443,6 +443,10 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
       for (const lane of machines.get(machine)?.lanes.values() ?? []) lane.session.replayAttention();
     },
     streamItems: (machine) => [...(machines.get(machine)?.lanes.values() ?? [])].flatMap((lane) => lane.session.attentionItems()), // fix wave 3
+    // the question sheet's C6.2 (Z9): a sheet item goes under the row the org's listings give its session, or under a lane
+    // this app holds; `rowsChanged` places them again when either moves
+    laneOf: (machine, session) => deps.laneOf?.(machine, session) ?? null,
+    holds: (machine, app) => machines.get(machine)?.lanes.has(app) === true,
     log: deps.log,
   });
   const checkout = createRemoteCheckout({
@@ -631,6 +635,7 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
       });
       lanes.set(app, (lane = { session, open: false, sends: [], sending: false, acquiring: null }));
       opens.set(`${machine}/${app}`, openTiming(link.name, app, link.state() === 'up', now, deps.log));
+      attention.rowsChanged(); // C6.2 (Z9): a lane held places its session's sheet items
     }
     lane.open = true;
     lane.session.start();
@@ -661,6 +666,7 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
     const round = rounds.get(machine);
     if (round !== undefined) settleRound(round); // a lane let go waits for nothing
     if (lane.session.attentionItems().length > 0) attention.streamsChanged(machine, app); // fix wave 4: its items leave the streams'
+    attention.rowsChanged(); // C6.2 (Z9): a lane let go no longer places its session's sheet items
   }
 
   const interest = createRemoteInterest({
@@ -1024,7 +1030,10 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
         return failure('internal', (error as Error).message);
       }
     },
-    refresh: () => interest.refresh(),
+    refresh: () => {
+      interest.refresh();
+      attention.rowsChanged(); // C6.2 (Z9): the org's rows moved, so the machines' sheet items are placed again
+    },
     forward: {
       open: async (input) => {
         try {

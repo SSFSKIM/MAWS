@@ -41,7 +41,8 @@ const brought = () => os.focus.mock.calls.filter(([, mode]) => mode === 'bring')
 
 import { fakeSpineView, type FakeSpineView } from '../../../test/support/fake-spine-view';
 import type { MachineRef } from '@shared/machine/ref';
-import type { RemoteAttentionChange } from '../lane-b/remote-attention';
+import { createRemoteAttention, type RemoteAttentionChange } from '../lane-b/remote-attention';
+import { FakeLink } from '../../../test/lane-b/fake-link';
 import { notificationActions, type NotificationActions } from './actions';
 import type { HostDispatch } from '../ipc/router';
 import { startNotifier } from './notifier';
@@ -79,10 +80,12 @@ const MINI = 'MiniMachineRef00000000' as MachineRef;
 const STARTED = '2026-09-28T09:00:00Z'; // the notifier's start, by this Mac's clock
 type FakeRemote = ReturnType<typeof fakeRemote>;
 function fakeRemote() {
-  const machines = new Map<MachineRef, { machine: MachineRef; name: string; greyed: boolean; sessions: Map<string, AttentionItem[]> }>();
+  // the question sheet's C6.2 (§Q1): `silent`, the ids the machine holds silent, and `unplaced`, the items held back for want
+  // of a row; empty unless a case says otherwise
+  const machines = new Map<MachineRef, { machine: MachineRef; name: string; greyed: boolean; sessions: Map<string, AttentionItem[]>; silent: Set<string>; unplaced: AttentionItem[] }>();
   const listeners = new Set<(change: RemoteAttentionChange) => void>();
   const tell = (change: RemoteAttentionChange) => listeners.forEach((listener) => listener(change));
-  const held = (machine: MachineRef) => machines.get(machine) ?? machines.set(machine, { machine, name: 'mini', greyed: false, sessions: new Map() }).get(machine)!;
+  const held = (machine: MachineRef) => machines.get(machine) ?? machines.set(machine, { machine, name: 'mini', greyed: false, sessions: new Map(), silent: new Set(), unplaced: [] }).get(machine)!;
   return {
     titles: new Map<string, string>(),
     view: {
@@ -90,10 +93,11 @@ function fakeRemote() {
       machine: (machine: MachineRef) => machines.get(machine) ?? null,
       onChange: (listener: (change: RemoteAttentionChange) => void) => (listeners.add(listener), () => void listeners.delete(listener)),
     },
-    /** A feed's snapshot: the machine's items whole, no longer greyed. */
-    snapshot(items: AttentionItem[], machine = MINI) {
+    /** A feed's snapshot: the machine's items whole, no longer greyed; `silent`, those it holds silent (C6.2). */
+    snapshot(items: AttentionItem[], machine = MINI, silent: readonly string[] = []) {
       const m = held(machine);
       m.greyed = false;
+      m.silent = new Set(silent);
       m.sessions = new Map();
       for (const i of items) m.sessions.set(i.appSessionId, [...(m.sessions.get(i.appSessionId) ?? []), i]);
       tell({ machine, kind: 'snapshot' });
@@ -693,3 +697,171 @@ describe('another machine’s items', () => {
   });
 });
 
+// The question sheet's C6.2 M1 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md, Z8): silence is the
+// machine's word, kept beside its items: an item the machine holds silent raises no notice, whenever its snapshot arrives
+describe('another machine’s sheet questions', () => {
+  /** What was told from a machine (`emitFrom`'s `attention.notified`), by item. */
+  const told = (emitFrom: ReturnType<typeof vi.fn>) => emitFrom.mock.calls.filter(([, name]) => name === 'attention.notified').map(([, , payload]) => (payload as { attentionId: string }).attentionId);
+  const ENGINE = '5eed0000-0000-4000-8000-0000000000b6';
+  const sheetItem = (app: string, question: string, call: string) =>
+    item(app, 'async_input', T, { id: `sheet:${ENGINE}:${question}` as AttentionItem['id'], sessionId: ENGINE as never, request: { requestId: question as never, toolUseId: call as never, taskId: null, agentId: null } });
+
+  it('B6: a first snapshot past the app’s quiet period, holding a question the machine holds silent, raises no notice and counts it', async () => {
+    const { REMOTE_STARTUP_SILENCE_MS } = await import('./notifier');
+    const r = fakeRemote();
+    const h = harness({ remote: r, focused: true });
+    h.state.clock += REMOTE_STARTUP_SILENCE_MS + 1;
+    const waiting = sheetItem('app-b6', 'q1', 'toolu_b6_1');
+    r.snapshot([waiting], MINI, [waiting.id]);
+    expect(told(h.emitFrom)).toEqual([]);
+    expect(os.badge).toHaveBeenLastCalledWith(null, 1);
+  });
+
+  it('meets an unmet silent item quietly and counts its call as told; a question of another call, not silent, is told once', async () => {
+    const { REMOTE_STARTUP_SILENCE_MS } = await import('./notifier');
+    const r = fakeRemote();
+    const h = harness({ remote: r, focused: true });
+    h.state.clock += REMOTE_STARTUP_SILENCE_MS + 1;
+    const q1 = sheetItem('app-b6', 'q1', 'toolu_b6_1');
+    r.snapshot([q1], MINI, [q1.id]);
+    const q2 = sheetItem('app-b6', 'q2', 'toolu_b6_1'); // the same call, not silent: its call was told
+    r.session('app-b6', [q1, q2]);
+    expect(told(h.emitFrom)).toEqual([]);
+    const q3 = sheetItem('app-b6', 'q3', 'toolu_b6_2');
+    r.session('app-b6', [q1, q2, q3]);
+    expect(told(h.emitFrom)).toEqual([q3.id]);
+  });
+
+  it('raises nothing for a snapshot after the machine’s daemon started again that restates two met items and adds one, all silent, past the quiet period', async () => {
+    const { REMOTE_STARTUP_SILENCE_MS } = await import('./notifier');
+    const r = fakeRemote();
+    const h = harness({ remote: r, focused: true });
+    h.state.clock += REMOTE_STARTUP_SILENCE_MS + 1;
+    const q1 = sheetItem('app-b6', 'q1', 'toolu_b6_1');
+    r.snapshot([q1]); // today's shape, past the quiet period: told as today
+    const q2 = sheetItem('app-b6', 'q2', 'toolu_b6_2');
+    r.session('app-b6', [q1, q2]);
+    expect(told(h.emitFrom)).toEqual([q1.id, q2.id]);
+    r.grey();
+    h.state.clock += 10 * 60_000;
+    const q3 = sheetItem('app-b6', 'q3', 'toolu_b6_3'); // asked while the app had no channel, on a daemon that started again
+    r.snapshot([q1, q2, q3], MINI, [q1.id, q2.id, q3.id]);
+    expect(told(h.emitFrom)).toEqual([q1.id, q2.id]);
+    expect(os.badge).toHaveBeenLastCalledWith(null, 1);
+    const q4 = sheetItem('app-b6', 'q4', 'toolu_b6_4');
+    r.session('app-b6', [q1, q2, q3, q4]);
+    expect(told(h.emitFrom)).toEqual([q1.id, q2.id, q4.id]);
+  });
+});
+
+// C6.2 M1, with remote lane B's own attention part over a link in memory (Z9 and Z10): the items no row places are met
+// by the notifier as any of the machine's are, told only at their placing, and counted nowhere while held
+describe('another machine’s sheet questions, placed by the org’s rows', () => {
+  const TERMINAL = '5eed0000-0000-4000-8000-0000000000a1';
+  const notified = (emitFrom: ReturnType<typeof vi.fn>) => emitFrom.mock.calls.filter(([, name]) => name === 'attention.notified').map(([, , payload]) => payload as { appSessionId: string; attentionId: string });
+  const told = (emitFrom: ReturnType<typeof vi.fn>) => notified(emitFrom).map((payload) => payload.attentionId);
+  const sheetItem = (app: string, engine: string, question: string, call: string, at = T) =>
+    item(app, 'async_input', at, { id: `sheet:${engine}:${question}` as AttentionItem['id'], sessionId: engine as never, request: { requestId: question as never, toolUseId: call as never, taskId: null, agentId: null } });
+  function realRemote() {
+    const link = new FakeLink(MINI);
+    link.peers = ['rl2.executor.machine', 'rl2.feeds', 'rl2.sheet'];
+    const rows = new Map<string, 'A' | 'B'>();
+    const held = new Set<string>();
+    const roster = new Set<(machines: readonly MachineRef[]) => void>();
+    const view = createRemoteAttention({
+      remote: (machine) => (machine === MINI ? link : null),
+      onRemote: (listener) => (roster.add(listener), () => void roster.delete(listener)),
+      emit: () => {},
+      streamItems: () => [],
+      laneOf: (_machine, session) => rows.get(session) ?? null,
+      holds: (_machine, app) => held.has(app),
+      log: () => {},
+    });
+    const sub = () => link.open().find((one) => one.request.feed === 'attention')!;
+    let seq = 0;
+    return {
+      titles: new Map<string, string>(),
+      view,
+      rows,
+      held,
+      up: () => roster.forEach((listener) => listener([MINI])),
+      listed(items: AttentionItem[], silent: string[] = []) {
+        sub().sink.subbed('snapshot', { epoch: 'attention:boot-1', seq: 0 });
+        sub().sink.snapshot({ epoch: 'attention:boot-1', seq: 0 }, { items, silent });
+      },
+      change: (app: string, items: AttentionItem[], silent: string[] = []) => sub().sink.event({ epoch: 'attention:boot-1', seq: ++seq }, { appSessionId: app, items, silent }),
+    };
+  }
+  const started = (r: ReturnType<typeof realRemote>) => {
+    const h = harness({ remote: r as unknown as FakeRemote, focused: true });
+    r.up();
+    return h;
+  };
+
+  it('meets an item held at a first snapshot within the quiet period, and says it under its row later raising no notice', async () => {
+    const { REMOTE_STARTUP_SILENCE_MS } = await import('./notifier');
+    const r = realRemote();
+    const h = started(r);
+    const q1 = sheetItem('app-t', TERMINAL, 'q1', 'toolu_t1');
+    r.listed([q1]);
+    expect(r.view.machine(MINI)!.unplaced).toHaveLength(1);
+    expect(os.badge).toHaveBeenLastCalledWith(null, 0); // a held item is counted nowhere
+    h.state.clock += REMOTE_STARTUP_SILENCE_MS + 1;
+    r.rows.set(TERMINAL, 'A');
+    r.view.rowsChanged();
+    expect([...r.view.machine(MINI)!.sessions.keys()]).toEqual([TERMINAL]);
+    expect(told(h.emitFrom)).toEqual([]);
+    expect(os.badge).toHaveBeenLastCalledWith(null, 1);
+  });
+
+  it('tells an item that arrived in a change past the quiet period, held, once at its placing', async () => {
+    const { REMOTE_STARTUP_SILENCE_MS } = await import('./notifier');
+    const r = realRemote();
+    const h = started(r);
+    r.listed([]);
+    h.state.clock += REMOTE_STARTUP_SILENCE_MS + 1;
+    const q1 = sheetItem('app-t', TERMINAL, 'q1', 'toolu_t1');
+    r.change('app-t', [q1]);
+    expect(told(h.emitFrom)).toEqual([]);
+    expect(os.badge).toHaveBeenLastCalledWith(null, 0);
+    r.rows.set(TERMINAL, 'A');
+    r.view.rowsChanged();
+    r.view.rowsChanged();
+    expect(told(h.emitFrom)).toEqual([q1.id]);
+    expect(notified(h.emitFrom)).toMatchObject([{ appSessionId: TERMINAL, attentionId: q1.id }]); // under its row
+    expect(os.badge).toHaveBeenLastCalledWith(null, 1);
+  });
+
+  it('never tells an item again when it moves rows, nor a second question of its call that arrives after the move', async () => {
+    const { REMOTE_STARTUP_SILENCE_MS } = await import('./notifier');
+    const r = realRemote();
+    const h = started(r);
+    r.listed([]);
+    h.state.clock += REMOTE_STARTUP_SILENCE_MS + 1;
+    r.held.add('app-t'); // this app holds the index's app session before the listing names the terminal session
+    r.view.rowsChanged();
+    const q1 = sheetItem('app-t', TERMINAL, 'q1', 'toolu_t1');
+    r.change('app-t', [q1]);
+    expect(told(h.emitFrom)).toEqual([q1.id]);
+    r.rows.set(TERMINAL, 'A');
+    r.view.rowsChanged();
+    expect([...r.view.machine(MINI)!.sessions.keys()]).toEqual([TERMINAL]);
+    const q2 = sheetItem('app-t', TERMINAL, 'q2', 'toolu_t1');
+    r.change('app-t', [q1, q2]);
+    expect(told(h.emitFrom)).toEqual([q1.id]);
+    expect(os.badge).toHaveBeenLastCalledWith(null, 1);
+  });
+
+  it('walks a snapshot’s sessions in the wire’s order, a rewritten row among them', async () => {
+    const { REMOTE_STARTUP_SILENCE_MS } = await import('./notifier');
+    const r = realRemote();
+    const h = started(r);
+    h.state.clock += REMOTE_STARTUP_SILENCE_MS + 1;
+    r.rows.set(TERMINAL, 'A').set('app-a', 'B').set('app-z', 'B');
+    const z = sheetItem('app-z', '5eed0000-0000-4000-8000-0000000000f1', 'q1', 'toolu_z', '2026-09-28T09:10:00Z');
+    const t = sheetItem('app-m', TERMINAL, 'q1', 'toolu_t', '2026-09-28T09:20:00Z');
+    const a = sheetItem('app-a', '5eed0000-0000-4000-8000-0000000000f2', 'q1', 'toolu_a', '2026-09-28T09:30:00Z');
+    r.listed([z, t, a]);
+    expect(told(h.emitFrom)).toEqual([z.id, t.id, a.id]);
+  });
+});

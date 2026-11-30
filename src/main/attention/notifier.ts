@@ -20,7 +20,14 @@
 // question's item is told in-app only, as a terminal's prompts are (O-22), and once per call: an item is told when it is
 // new and no item of its call was told before (or was open at the start, or arrived silent), so a call of eight
 // questions makes one notice and a revise none. What a MAWS-run session's sheet item does with macOS notifications is C5's.
+// The question sheet's C6.2 M1 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md, Z8 to Z10): another
+// machine's silence is its own word, kept beside its items (`RemoteMachineAttention.silent`): an unmet item it holds
+// silent is met as a restored one is, whenever its snapshot arrives, so a remote daemon's restart is quiet at any age of
+// the app. Which unmet remote item is met quietly is decided in one place, `metQuietly`. The items no row places yet
+// (`unplaced`) are met there too, never told or counted while unplaced; and another machine's sheet item's call is keyed
+// by its engine session, so an item that changes rows never tells its call twice.
 import type { AttentionItem } from '@shared/graph/attention';
+import { questionOfItem } from '@shared/attention/sheet-item'; // C6.2 (Z10)
 import { isNoClient, type ClientPort, type NotificationHandle, type NotifyEvent, type NotifyRequest } from '@shared/client/port';
 import type { AttentionKind } from '@shared/graph/enums';
 import { isLaneAItem } from '@shared/attention/lane-a-item'; // P5 O9 M6; P5 O3-C: neutral, lane A being the spine's
@@ -33,7 +40,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { isActionable, waits } from '@shared/attention/kinds';
 import { previewLine } from '@shared/owner/preview';
 import type { emit as emitEvent, emitFrom as emitEventFrom } from '../ipc/events';
-import type { RemoteAttention, RemoteAttentionChange } from '../lane-b/remote-attention';
+import type { RemoteAttention, RemoteAttentionChange, RemoteMachineAttention } from '../lane-b/remote-attention';
 import type { NotificationActions, NotificationOffer } from './actions';
 
 // The buttons of a permission's notification, in the order they are sent, and their words.
@@ -71,7 +78,9 @@ export type NotifierView = Pick<SpineView, 'allAttention' | 'digests' | 'attenti
 export function startNotifier(view: NotifierView, deps: NotifierDeps): () => void {
   const seen = new Set<AttentionId>([...view.allAttention().values()].flat().map((i) => i.id));
   // The question sheet's C3 M4 (S11): the calls whose sheet questions were told, or were open at the start, by session and call
-  const callOf = (item: AttentionItem, machine = '') => `${machine}\n${item.appSessionId}\n${item.request.toolUseId ?? item.id}`;
+  // C6.2 (Z10): another machine's sheet item is keyed by its engine session, not by the row it is said under
+  const callOf = (item: AttentionItem, machine = '') =>
+    `${machine}\n${machine === '' ? item.appSessionId : (questionOfItem(item.id)?.session ?? item.appSessionId)}\n${item.request.toolUseId ?? item.id}`;
   const calls = new Set<string>([...view.allAttention().values()].flat().filter((i) => isSheetItem(i.id)).map((i) => callOf(i)));
   /** Whether a new item may be told: any item but a sheet question whose call was told already. */
   const firstOfCall = (item: AttentionItem, machine?: string) => {
@@ -216,6 +225,12 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
     const held = deps.remote?.machine(machine);
     return held !== null && held !== undefined && !held.greyed && (held.sessions.get(app) ?? []).some((i) => i.id === id && waits(i));
   };
+  /**
+   * The question sheet's C6.2 (Z8): the one rule for whether an unmet item of another machine is met quietly (no notice,
+   * its call counted as told): one of a machine's first snapshot within the app's quiet period (`restoring`), or one the
+   * machine holds silent. The two are an "or".
+   */
+  const metQuietly = (held: RemoteMachineAttention, item: AttentionItem, restoring: boolean): boolean => restoring || held.silent.has(item.id);
   const titleOf = (machine: MachineRef, name: string, app: string) => {
     const title = deps.remoteTitle?.(machine, app) ?? null;
     return title === null ? name : `${name} · ${title}`;
@@ -232,13 +247,20 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
       // a machine's first snapshot, met at startup: what it holds was waiting before this app ran, as restored items are
       const restoring = change.kind === 'snapshot' && !remoteMet.has(change.machine) && now() - startedAt <= REMOTE_STARTUP_SILENCE_MS;
       if (change.kind === 'snapshot') remoteMet.add(change.machine);
+      // C6.2 (Z9): the items no row places are met here only where they are met quietly; none is told or counted unplaced
+      for (const item of held.unplaced) {
+        const key = `${change.machine}\n${item.id}`;
+        if (remoteSeen.has(key) || !metQuietly(held, item, restoring)) continue;
+        remoteSeen.add(key);
+        if (isSheetItem(item.id)) calls.add(callOf(item, change.machine));
+      }
       const apps = change.kind === 'session' ? [change.app] : [...held.sessions.keys()];
       for (const app of apps) {
         for (const item of held.sessions.get(app) ?? []) {
           const key = `${change.machine}\n${item.id}`;
           if (remoteSeen.has(key)) continue;
           remoteSeen.add(key);
-          if (restoring) {
+          if (metQuietly(held, item, restoring)) {
             if (isSheetItem(item.id)) calls.add(callOf(item, change.machine));
             continue;
           }

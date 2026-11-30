@@ -4615,6 +4615,105 @@ test('(another machine’s outside file, the peer as that machine) this build’
   }
 });
 
+// ---- The question sheet's C6.2 M1: an endpoint older than the `sheet` feed, the peer as that machine -----------------
+// C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md, M1's "the older machine has a case of its
+// own") makes this build's device list `rl2.sheet`, with its reader of the attention feed's bodies, and asks nothing of
+// the sheet of an endpoint that did not list it: a build from before the `sheet` feed's name closes a channel that names
+// it. U6f's case above skips for the peers this needs, so this one is the evidence that the app holds its link to such
+// an endpoint. Its peers are the builds whose apps/org-protocol/src/messages.ts names no `sheet` machine feed
+// (`sheetFeedPeer`); for one that names it the case skips, saying so. A B the rig cannot start fails it.
+//   (the sheet's capability, the peer as that machine)  machine B is a private `mawsd` of the peer's build (e2e/support/
+//        remote-scene.ts with `b.buildRoot`), its session holding a pending permission on a replay journal; this build's
+//        app as A reaches it over RL2. B's entry in A's roster is `up`, A's Needs you draws B's permission (the attention
+//        feed opened and was read in today's shape), and for 20 s after that the entry's generation does not move, A's
+//        main log says no channel was lost or closed by the machine, and B's log gains no line of a refused or failed
+//        channel. At M1 it holds the handshake and the reader; from M2 on, that the app asks such an endpoint for no feed
+//        it does not know.
+function sheetFeedPeer(peer: Build): string | null {
+  return /const MACHINE_FEEDS[^\n]*'sheet'/.test(peerSource(peer, 'apps/org-protocol/src/messages.ts')) ? `the peer (wire ${wireOf(peer)}) names the \`sheet\` machine feed (its apps/org-protocol/src/messages.ts): a build from the question sheet's C6.1 on` : null;
+}
+const SHEET_PEER_SESSION = 'b0c0d0e0-0000-4000-8000-0000000000c6';
+const SHEET_PEER_TITLE = 'B’s waiting session of the peer’s build';
+const SHEET_PEER_ASK = 'Check the build on B.';
+const SHEET_PEER_WORD = 'sheet-peer-asked';
+
+test('(the sheet’s capability, the peer as that machine) this build’s app, which lists rl2.sheet, holds its link to a mawsd of a peer that knows no `sheet` feed: B’s permission is in A’s Needs you, and for 20 s B’s entry stays up at one generation with no channel lost', async () => {
+  const { here, peer } = builds();
+  const knows = sheetFeedPeer(peer);
+  test.skip(knows !== null, knows ?? '');
+  test.setTimeout(480_000);
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-xb-c62-')));
+  const aUserData = mkdtempSync(join(tmpdir(), 'maws-xb-c62-a-'));
+  const [checkout, journals, bHome] = ['b-checkout', 'journals', 'b-home'].map((name) => join(root, name)) as [string, string, string];
+  for (const dir of [checkout, journals, bHome]) mkdirSync(dir);
+  const journal = new SideJournal(SHEET_PEER_SESSION, checkout);
+  journal.permission(journal.prompt(), 'Bash', { command: `echo ${SHEET_PEER_WORD}`, description: 'Print a word' }, SHEET_PEER_WORD); // the replay holds at its `allow`
+  const fixture = journal.write(journals, 'b-waiting');
+  const said = [`${here.label} (wire ${wireOf(here)}) as A, listing rl2.sheet; ${peer.label} (wire ${wireOf(peer)}) as machine B, whose feeds name no sheet`];
+  let scene: RemoteScene | null = null;
+  let a: MawsLaunch | null = null;
+  try {
+    const sc = (scene = await startRemoteScene({
+      scratch: join(root, 'scene'),
+      aUserData,
+      b: {
+        root: '/tmp', // the replay writes the session's transcript only into a config home that is its own real path
+        buildRoot: peer.root!,
+        env: { MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: fixture, DISABLE_AUTOUPDATER: '1', HOME: bHome },
+        prepare: ({ claudeConfigDir }) => {
+          writeFileSync(join(claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [checkout]: { hasTrustDialogAccepted: true } } }));
+          writeFileSync(join(claudeConfigDir, 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'default' } }));
+        },
+      },
+    }));
+    const { b } = sc;
+    // B's session, started over its machine.sock as its own app's composer starts one: its first turn asks a permission
+    await b.request('machineSettings.set', { patch: { gateway: { defaultRoute: 'direct' } } });
+    const project = await b.request<{ id: string }>('session.projects.add', { directory: checkout });
+    const app = (await b.request<{ appSessionId: string }>('session.create', { projectId: project.id, location: null })).appSessionId;
+    await b.request('session.intent.patch', { appSessionId: app, patch: { gateway: 'direct' } });
+    const started = await b.request<{ status: string }>('session.start', { appSessionId: app, message: { content: SHEET_PEER_ASK, display: SHEET_PEER_ASK }, options: {} });
+    expect(started.status, `B's session starts: ${JSON.stringify(started)}`).not.toBe('needs_trust');
+
+    const launched = (a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: sc.devOrgDir(false), MAWS_MACHINE_NAME: 'A' } }));
+    const { page } = launched;
+    type Machine = { ref: string; state: string; generation: number; capabilities?: string[] };
+    const machineB = async () => (value(await invoke(page, 'machines.list', undefined)).machines as Machine[]).find((m) => m.ref === b.ref);
+    await expect.poll(async () => (await machineB())?.state ?? null, { timeout: 60_000, message: 'A’s link to B comes up over the relay' }).toBe('up');
+    expect((await machineB())?.capabilities ?? [], 'B’s endpoint lists no rl2.sheet').not.toContain('rl2.sheet');
+    await sc.sminos.list({ engine: SHEET_PEER_SESSION, app, owners: [sc.member], project: machineProjectId((await sc.org.chain()).org, B_NAME), title: SHEET_PEER_TITLE, cwd: checkout });
+    // B's permission, under its listed row: the attention feed opened on this channel and its snapshot read
+    const row = sidebarOf(page).getByRole('list', { name: 'Needs you' }).locator(`button[data-needs-you="${addressOf(b.ref, app)}"]`);
+    await expect(row, `B’s permission in A’s Needs you\n${b.log().slice(-3000)}`).toHaveAccessibleName(`${B_NAME} · ${SHEET_PEER_TITLE} · Approval needed`, { timeout: 90_000 });
+    said.push('  A: B up; B’s permission in Needs you (the attention feed read in today’s shape)');
+
+    // 20 s on one channel: the generation does not move, the link stays up, and neither side says a channel ended
+    const generation = (await machineB())!.generation;
+    const aLog = () => ['main.log.1', 'main.log'].map((name) => join(aUserData, 'logs', name)).filter((file) => existsSync(file)).map((file) => readFileSync(file, 'utf8')).join('');
+    const [aMark, bMark] = [aLog().length, b.log().length];
+    const until = Date.now() + 20_000;
+    while (Date.now() < until) {
+      const now = await machineB();
+      expect(now?.state, 'B’s entry stays up').toBe('up');
+      expect(now?.generation, 'B’s entry keeps its generation: no channel was lost and made again').toBe(generation);
+      await page.waitForTimeout(2_000);
+    }
+    const aSaid = aLog().slice(aMark).split('\n').filter((line) => line.includes(b.ref) && /channel was lost|closed the channel|a malformed /.test(line));
+    expect(aSaid, 'A’s log: no channel to B lost, closed by B or malformed').toEqual([]);
+    const bSaid = b.log().slice(bMark).split('\n').filter((line) => /channel was refused|could not be sent on channel|route failed|malformed/.test(line));
+    expect(bSaid, 'B’s log: no channel refused or failed').toEqual([]);
+    await expect(row, 'B’s permission still in Needs you').toBeVisible();
+    expect(launched.consoleErrors()).toEqual([]);
+    said.push(`  20 s at generation ${generation}: up, no channel lost on either side`);
+    record(said);
+  } finally {
+    await a?.cleanup();
+    await scene?.stop();
+    rmSync(aUserData, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // ---- UX wave U3b (docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md, M6): a command's output -----
 // The engine writes a slash command's output as an assistant frame with `local_command_source` and, from 2.1.322, the
 // run it made (`local_command_run`); a build from U3 on maps it to the person's line of class `command` (its
