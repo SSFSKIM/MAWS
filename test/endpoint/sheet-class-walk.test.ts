@@ -125,7 +125,7 @@ class Walk {
     try {
       word = await run();
     } catch (error) {
-      throw new Error(`${label}: ${(error as Error).message}`);
+      throw new Error(`${label}: ${(error as Error).message}`, { cause: error });
     }
     const segment = { label, word, messages: this.phone.inbox.slice(messages).filter((m) => m.t !== 'ping' && m.t !== 'pong'), trace: this.w.trace.slice(trace) };
     this.segments.push(segment);
@@ -402,12 +402,14 @@ function streamOf(m: ChannelMessage): string {
 
 /**
  * Fields whose values differ between any two runs, each named by its first appearance in a walk (`indexed`), or (where a
- * segment's order is its own) by its field alone.
+ * segment's order is its own) by its field alone. A snapshot's `body` is JSON in a string, read as its value: a line
+ * queued on a sheet carries the clock (`at`), and the page's `cut` is a digest of what it holds.
  */
-const VOLATILE: ReadonlySet<string> = new Set(['id', 'opId', 'opCreated', 'epoch', 'at', 'nonce', 'created', 'received', 'sent']);
+const VOLATILE: ReadonlySet<string> = new Set(['id', 'opId', 'opCreated', 'epoch', 'at', 'nonce', 'created', 'received', 'sent', 'cut']);
 function normalizer(indexed: boolean): (value: unknown) => unknown {
   const seen = new Map<string, string>();
   const walk = (value: unknown, key?: string): unknown => {
+    if (key === 'body' && typeof value === 'string' && value.startsWith('{')) return JSON.stringify(walk(JSON.parse(value)));
     if (Array.isArray(value)) return value.map((item) => walk(item));
     if (isObject(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walk(v, k)]));
     if (key !== undefined && VOLATILE.has(key) && (typeof value === 'string' || typeof value === 'number')) {
