@@ -113,7 +113,11 @@ describe('the board’s data, as the command gives it (B.a)', () => {
     expect(jsonOf(closed)).toMatchObject({ ok: true, board: { v: 1, seq: 4, tasks: [{ id: 't1', state: 'done' }] } });
     expect(jsonOf(await kept(boardRead(port, '/api/tasks/t1', [bearer(browser.credential)])))).toMatchObject({ ok: true, seq: 4, task: { id: 't1', state: 'done' } });
     expect(jsonOf(await kept(boardRead(port, '/api/tasks/t9', [bearer(browser.credential)])))).toEqual({ ok: true, task: null });
-    expect(heardCalls(heard).filter((call) => call.argv[0] === 'task').map((call) => call.argv.join(' '))).toEqual(['task list --json', 'task list --closed --json', 'task show t1 --json', 'task show t9 --json']);
+    // Each read the page made ran the command; the open board's list is also the spine's watch's (B3's §17), which reads
+    // the store at the spine's load while the board is on, so that one is counted at least once and not exactly
+    const ran = heardCalls(heard).filter((call) => call.argv[0] === 'task').map((call) => call.argv.join(' '));
+    expect(ran.filter((call) => call !== 'task list --json')).toEqual(['task list --closed --json', 'task show t1 --json', 'task show t9 --json']);
+    expect(ran.filter((call) => call === 'task list --json').length).toBeGreaterThanOrEqual(1);
     expect(new Set(types)).toEqual(new Set(['application/json; charset=utf-8']));
   });
 });
