@@ -178,7 +178,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
     const keepPane = (name: string) => made.terminals && writeFileSync(join(config.out, `${name}-pane.txt`), made.terminals.pane(pane));
     let shown: Page | null = null; // the person's tab, pictured on a failure
     // `session`: the step needs the terminal's session (each model step does), so a dry run logs it as skipped
-    const step = async (n: number, name: string, body: () => Promise<Record<string, unknown>>, { model = false, session = model } = {}) => {
+    const step = async (n: number, name: string, body: () => Promise<Record<string, unknown>>, { model = false, session = model }: { model?: boolean; session?: boolean } = {}) => {
       if (n > config.until) return false;
       const label = `${n}-${name}`;
       if (dry && session) {
