@@ -3,7 +3,7 @@
 // door gave no verdict, and the wake's word read from the store each time.
 import { describe, expect, it } from 'vitest';
 import { doneLine, lineText } from '@shared/task-board/lines';
-import type { BoardActResult } from '@shared/task-board/model';
+import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { answered, EMPTY_BOARD_MEMORY, press, taskMemory, wakeChoice } from '../task-board';
 import { pinTask } from '../task-board/test-support/pin';
@@ -12,6 +12,7 @@ import { appTaskBoardHost } from './host';
 
 const PRESSED = '5eed0000-0000-4000-8000-00000000c001'; // a press's key, in the pin's own form
 const line = (key = PRESSED) => doneLine({ key, task: 't1', revision: 2, text: 'logged in with account B', wake: null });
+const wakeOf = (pressed: BoardActLine) => ('wake' in pressed ? pressed.wake : undefined);
 const applied = (key = PRESSED): BoardActResult => ({ ok: true, verdicts: [{ v: 1, key, act: 'done', verdict: 'applied', task: 't1', revision: 2, state: 'done', outcome: 't1.1', told: 'next-start' }] });
 
 function setup(current = true, wakesMaws = false) {
@@ -61,7 +62,7 @@ describe('appTaskBoardHost', () => {
     const { fake, store, host } = setup();
     const running = pinTask({}, 't1'); // blocking, its asker running: no box, `wake: null`
     const first = press(EMPTY_BOARD_MEMORY, running, 'done', host.newKey(), wakeChoice(running, undefined, false).wake);
-    expect(first.line.wake).toBeNull();
+    expect(wakeOf(first.line)).toBeNull();
     const pressed = host.act(first.line);
     await fake.fail('taskBoard.act', "taskBoard.act: This Mac's daemon is not connected now", 'host_unavailable', { refusal: 'unsent' });
     const result = await pressed;
@@ -76,7 +77,7 @@ describe('appTaskBoardHost', () => {
     const choice = wakeChoice(stopped, taskMemory(memory, 't1'), false);
     expect(choice).toEqual({ box: true, wake: true });
     const second = press(memory, stopped, 'done', host.newKey(), choice.wake);
-    expect([second.line.key === first.line.key, second.line.wake]).toEqual([false, true]);
+    expect([second.line.key === first.line.key, wakeOf(second.line)]).toEqual([false, true]);
     const going = host.act(second.line);
     await fake.reply('taskBoard.act', applied(second.line.key));
     await going;
