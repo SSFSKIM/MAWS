@@ -9,7 +9,7 @@ import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, rea
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { chromium, type BrowserContext } from '@playwright/test';
-import { boardLiveConfig, envHas, envValue, installPathOf, jsonLines, MARKETPLACE, pinnedCommit, pluginDirs, pluginProblems, PLUGINS, scratchRefusal, spendBreach, spendOf, transcriptRows, within, type BoardLiveConfig, type LogEvent, type Row, type Spend } from '../../../test/support/board-live';
+import { boardLiveConfig, CAPTURE_SHELL, doorEnvProblems, envHas, envValue, installPathOf, jsonLines, MARKETPLACE, parseEnv0, pinnedCommit, pluginDirs, pluginProblems, PLUGINS, scratchRefusal, spendBreach, spendOf, transcriptRows, within, type BoardLiveConfig, type LogEvent, type Row, type Spend } from '../../../test/support/board-live';
 import { killMarked, processOps } from '../../../test/support/board-live-lifecycle';
 import { BASE_KEYS, onPath, quote, refuseOnceHalted, ROOT, TEMP_ROOTS, type Scratch } from './live';
 
@@ -33,6 +33,8 @@ export interface BoardScratch extends Scratch {
   barrier: string; // the file the barrier waits on (the pids of the acts it holds beside it, `.held`)
   signal: string; // the file the agent's waiting command waits on (`.waiting` beside it once it waits)
   bin: string; // the one directory of the engine every session runs, first on each one's PATH: the terminal's and the wake's
+  shell: string; // the daemon's SHELL, which MAWS's capture runs: CAPTURE_SHELL, no login profile
+  doorEnv: string; // where the barrier records the environment of its latest call (SMINOS_ENV_RECORD), owner-only
   claude: string; // that engine, `<bin>/claude`, a link to the run's BOARD_LIVE_CLAUDE
   tmp: string; // the children's TMPDIR
   browser: string; // the browser's own HOME and profile
@@ -91,7 +93,7 @@ export function writeBoardScratch(cfg: BoardLiveConfig): BoardScratch {
 function boardScratchIn(root: string, cfg: BoardLiveConfig): BoardScratch {
   const home = join(root, 'home');
   const config = join(home, '.claude');
-  const s = { root, home, config, sminosHome: join(root, 's'), work: join(root, 'work'), profile: join(root, 'p'), envFile: join(root, 'env'), clone: join(root, 'dp'), barrier: join(root, 'barrier'), signal: join(root, 'signal'), bin: join(root, 'bin'), tmp: join(root, 'tmp'), browser: join(root, 'browser') };
+  const s = { root, home, config, sminosHome: join(root, 's'), work: join(root, 'work'), profile: join(root, 'p'), envFile: join(root, 'env'), clone: join(root, 'dp'), barrier: join(root, 'barrier'), signal: join(root, 'signal'), bin: join(root, 'bin'), tmp: join(root, 'tmp'), browser: join(root, 'browser'), shell: join(root, 'shell'), doorEnv: join(root, 'door-env') };
   const realHomes = [homedir(), join(homedir(), '.claude'), join(homedir(), '.sminos'), join(homedir(), 'Library/Application Support/MAWS'), ...['CLAUDE_CONFIG_DIR', 'SMINOS_HOME', 'MAWS_USER_DATA'].flatMap((k) => (process.env[k] ? [resolve(process.env[k]!)] : []))];
   const refusal = scratchRefusal(root, { home, config, 'sminos home': s.sminosHome, profile: s.profile, project: s.work, 'browser profile': s.browser, 'temporary directory': s.tmp }, realHomes);
   if (refusal !== null) throw new SetupFault(`refused before anything was written: ${refusal}`);
@@ -106,6 +108,7 @@ function boardScratchIn(root: string, cfg: BoardLiveConfig): BoardScratch {
   mkdirSync(s.bin);
   const claude = join(s.bin, 'claude');
   symlinkSync(realpathSync(cfg.claude), claude);
+  writeFileSync(s.shell, CAPTURE_SHELL, { mode: 0o755 });
 
   // the clone, at the run's ref, holding the commit the set is pinned at
   run('cloning doperpowers', 'git', ['clone', '-q', '--filter=blob:none', cfg.doperpowers, s.clone], { env: gitEnv(home), timeout: 300_000 });
@@ -253,10 +256,21 @@ export function sessionsOf(s: BoardScratch): string[] {
  */
 export function provenRun(line: string | null, s: BoardScratch, modelEnv: Record<string, string>): string[] {
   if (line === null) return ['the process does not run, or its environment cannot be read'];
-  const expected: [string, string][] = [['CLAUDE_CONFIG_DIR', s.config], ['SMINOS_HOME', s.sminosHome], ['CLAUDE_CODE_ENABLE_FUNCTION_HOOKS', '1'], ...Object.entries(modelEnv)];
+  const expected: [string, string][] = [['HOME', s.home], ['CLAUDE_CONFIG_DIR', s.config], ['SMINOS_HOME', s.sminosHome], ['CLAUDE_CODE_ENABLE_FUNCTION_HOOKS', '1'], ...Object.entries(modelEnv)];
   const problems = expected.filter(([key, value]) => !envHas(line, key, value)).map(([key]) => `${key} is not the run’s`);
   if (envValue(line, 'PATH')?.split(delimiter)[0] !== s.bin) problems.push('its PATH does not find the run’s engine first');
   return problems;
+}
+
+/**
+ * The environment the door ran with at the barrier's latest call, checked (doorEnvProblems): its problems, keys only,
+ * or one saying no call was recorded.
+ */
+export function doorEnvVerdict(s: BoardScratch, modelEnv: Record<string, string>): { problems: string[] } {
+  if (!existsSync(s.doorEnv)) return { problems: ['no door call recorded its environment'] };
+  const env = parseEnv0(readFileSync(s.doorEnv, 'utf8'));
+  const real = (path: string) => (existsSync(path) ? realpathSync(path) : path);
+  return { problems: doorEnvProblems(env, { home: s.home, config: s.config, sminosHome: s.sminosHome, bin: s.bin, claude: s.claude, modelEnv }, { real, exists: existsSync, firstOnPath: (name, path) => onPath(name, path) }) };
 }
 
 // ---- the processes, the spend, the browser ------------------------------------------------------------------------

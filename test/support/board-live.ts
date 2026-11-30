@@ -182,6 +182,60 @@ export function commandProblems(found: string[], wanted: { command: string; dirs
 }
 
 /**
+ * The daemon's SHELL in the run. MAWS captures `$SHELL -ilc 'env -0'` and runs the door, and from it sminos's wake, with
+ * what that prints; a login shell runs the machine's profile into it (paid run 2: macOS's path_helper put the system's
+ * directories ahead of the scratch's engine, and the woken session ran with none of the run's model variables). This runs
+ * the captured command with no profile, so the capture is the daemon's own environment; any other use goes to /bin/sh
+ * as it came.
+ */
+export const CAPTURE_SHELL = [
+  '#!/bin/sh',
+  '# The Task Board live run\'s SHELL for its daemon (test/support/board-live.ts, CAPTURE_SHELL): the capture with no profile.',
+  'if [ "$#" -eq 2 ] && [ "$1" = -ilc ]; then exec /bin/sh -c "$2"; fi',
+  'exec /bin/sh "$@"',
+  '',
+].join('\n');
+
+/** `env -0`'s output: each NUL-terminated `KEY=value`, split at its first `=`. */
+export function parseEnv0(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const pair of text.split('\0')) {
+    const at = pair.indexOf('=');
+    if (at > 0) out[pair.slice(0, at)] = pair.slice(at + 1);
+  }
+  return out;
+}
+
+export interface DoorEnvDeps {
+  real(path: string): string; // a path's real form
+  exists(path: string): boolean;
+  firstOnPath(name: string, path: string): string | null; // the first `name` a PATH finds
+}
+
+/**
+ * What is wrong with the environment the door ran with (the barrier's record of it), which a session the door wakes
+ * inherits: the scratch's HOME, configuration and sminos home; every model variable the run's; function hooks on; the
+ * scratch's engine directory first on PATH and its `claude` the first found; no gateway settings for sminos's wake to
+ * drop the model's variables by (CLODEX_SETTINGS, or `.claude/clodex-settings.json` under HOME); no session's id. Names
+ * keys, never values, since a value may be a credential.
+ */
+export function doorEnvProblems(env: Record<string, string>, want: { home: string; config: string; sminosHome: string; bin: string; claude: string; modelEnv: Record<string, string> }, deps: DoorEnvDeps): string[] {
+  const problems: string[] = [];
+  const same = (value: string | undefined, path: string) => value !== undefined && value !== '' && deps.real(value) === deps.real(path);
+  for (const [key, path] of [['HOME', want.home], ['CLAUDE_CONFIG_DIR', want.config], ['SMINOS_HOME', want.sminosHome]] as const) if (!same(env[key], path)) problems.push(`${key} is not the scratch’s`);
+  for (const [key, value] of Object.entries(want.modelEnv)) if (env[key] !== value) problems.push(`${key} is not the run’s`);
+  if (env.CLAUDE_CODE_ENABLE_FUNCTION_HOOKS !== '1') problems.push('CLAUDE_CODE_ENABLE_FUNCTION_HOOKS is not 1');
+  const path = env.PATH ?? '';
+  if (!same(path.split(':')[0], want.bin)) problems.push('PATH’s first entry is not the scratch’s engine directory');
+  const claude = deps.firstOnPath('claude', path);
+  if (claude === null || !same(claude, want.claude)) problems.push('the first claude on PATH is not the scratch’s');
+  if (env.CLODEX_SETTINGS !== undefined) problems.push('CLODEX_SETTINGS is set');
+  if (env.HOME && deps.exists(`${env.HOME}/.claude/clodex-settings.json`)) problems.push('HOME holds .claude/clodex-settings.json');
+  if (env.CLAUDE_CODE_SESSION_ID !== undefined) problems.push('CLAUDE_CODE_SESSION_ID is set');
+  return problems;
+}
+
+/**
  * What is wrong with what a terminal's inert command saw (Terminals.openInert's `key=value` lines): it ran with the
  * scratch's HOME, configuration, sminos home and temporary directory, in the project, with the scratch's own engine
  * directory first on PATH and its `claude` the one PATH finds. Paths are compared by their real paths.

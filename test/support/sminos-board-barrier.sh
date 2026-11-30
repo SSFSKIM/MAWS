@@ -6,6 +6,11 @@
 # how many acts are held and releases them together. A hold past SMINOS_BARRIER_MAX seconds (120) runs nothing and
 # exits 75, so a run that never releases it leaves no act waiting. The readers and the locator's probe (`sheet show`)
 # are never held: a held reader would read as a board that cannot be read.
+# With SMINOS_ENV_RECORD set, every call first writes the environment it runs with (`env -0`, which is the door's, and
+# what a session the door wakes inherits) to that file, owner-only, each call's replacing the last whole.
+if [ -n "$SMINOS_ENV_RECORD" ]; then
+  (umask 077 && env -0 >"$SMINOS_ENV_RECORD.$$" && mv -f "$SMINOS_ENV_RECORD.$$" "$SMINOS_ENV_RECORD")
+fi
 if [ -n "$SMINOS_BARRIER" ] && [ "$1" = task ] && [ "$2" = act ]; then
   echo "$$" >>"$SMINOS_BARRIER.held"
   end=$(($(date +%s) + ${SMINOS_BARRIER_MAX:-120}))

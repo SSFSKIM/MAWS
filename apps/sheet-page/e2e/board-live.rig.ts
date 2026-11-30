@@ -60,7 +60,7 @@ import {
 import { end, exited, quiesce, removal, sweep, takeWoken, type Held } from '../../../test/support/board-live-lifecycle';
 import { PAIRING } from '../src/copy';
 import {
-  BOARD_BARRIER, boardConfig, boardSminos, chatSince, chromiumMissing, launchBrowser, logFileEvents, membersOf, openTasks, PERMISSION_MODE, processOps, provenRun, registrations, ROTATED, rowsOf, sessionsOf, SetupFault,
+  BOARD_BARRIER, boardConfig, boardSminos, doorEnvVerdict, chatSince, chromiumMissing, launchBrowser, logFileEvents, membersOf, openTasks, PERMISSION_MODE, processOps, provenRun, registrations, ROTATED, rowsOf, sessionsOf, SetupFault,
   sminosJson, SpendGuard, spendNow, storeBytes, storeStamp, taskOf, writeBoardScratch, type BoardScratch, type StoreTask,
 } from './board-live';
 import { Daemon, haltWaitsWhen, idle, ping, presences, refuseOnceHalted, removeScratch, Terminals, until } from './live';
@@ -223,6 +223,8 @@ test('the board live: a terminal session assigns the human tasks and is answered
       MAWS_SMINOS_CLI: BOARD_BARRIER,
       SMINOS_REAL: scratch.sminos,
       SMINOS_BARRIER: scratch.barrier,
+      SMINOS_ENV_RECORD: scratch.doorEnv, // the barrier records each call's environment, the door's
+      SHELL: scratch.shell, // MAWS's capture with no login profile: the door runs with this environment, not the machine's
       ...extra,
     });
 
@@ -294,6 +296,20 @@ test('the board live: a terminal session assigns the human tasks and is answered
       return all.find((p) => p.line.includes(` CLAUDE_CONFIG_DIR=${scratch.config} `) && p.line.split(' CLAUDE_CONFIG_DIR=')[0]!.includes(sid))?.pid ?? null;
     };
 
+    const curlEnv = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: scratch.home };
+    const curl = (args: string[], full = false) => {
+      if (args.includes('POST')) refuseOnceHalted('a request by curl'); // an act, or a pairing: none once the run is stopping
+      return new Promise<string>((done) => execFile('curl', ['-q', '-s', ...(full ? [] : ['-i']), '--max-time', '40', ...args], { env: curlEnv, timeout: 60_000 }, (_, out) => done(full ? out : (out.split('\r\n')[0] ?? ''))));
+    };
+    const P = ['--resolve', `sheet.localhost:${config.port}:127.0.0.1`];
+    const O = ['-H', `Origin: ${origin}`];
+    // the door's environment, as the barrier recorded it at its latest call: what a session the door wakes inherits
+    const doorEnvOk = (when: string) => {
+      const { problems } = doorEnvVerdict(scratch, config.modelEnv);
+      if (problems.length > 0) throw new SetupFault(`the door’s environment ${when} is not the run’s: ${problems.join('; ')}`);
+      return { ok: true };
+    };
+
     // ---- 1. D: the board's registration beside the sheet's (B.k) ------------------------------------------------
     await step(1, 'daemon', async () => {
       await d.start(daemonEnv(scratch));
@@ -308,7 +324,13 @@ test('the board live: a terminal session assigns the human tasks and is answered
       const reader = await sminosJson<{ board: { url: string } | null }>(scratch, ['task', 'status', '--session', DRY_SESSION, '--json']);
       expect(reader.board, 'the command’s own reader took the registration').toEqual({ url: board });
       writeFileSync(join(config.out, '1-registrations.json'), JSON.stringify({ tasks: tasks[0], sheet: registrations(scratch, 'sheet/surfaces')[0] }, null, 2));
-      return { sheetPage: status?.sheetPage, pid: d.pid, board: tasks[0], reader: reader.board };
+      // a first door call, a read with a credential of its own, and the environment it ran with: the run's, before any
+      // step relies on the door, in a dry run as in a live one
+      const code = (await d.cli('sheet', 'pair')).out.split('\n')[0]!;
+      const { credential } = JSON.parse(await curl([...P, '-X', 'POST', ...O, '-H', 'Content-Type: application/json', '-d', JSON.stringify({ code }), `${origin}/api/pair`], true)) as { credential: string };
+      expect(await curl([...P, '-H', `Authorization: Bearer ${credential}`, `${origin}/api/tasks`]), 'the door read').toMatch(/^HTTP\/1\.1 200/);
+      const doorEnv = doorEnvOk('at the first door call');
+      return { sheetPage: status?.sheetPage, pid: d.pid, board: tasks[0], reader: reader.board, doorEnv };
     });
 
     // ---- 2. three tasks assigned in one Bash call; the terminal's line names the board (A1; B.k) ----------------
@@ -408,13 +430,6 @@ test('the board live: a terminal session assigns the human tasks and is answered
     }, { model: true });
 
     // ---- 5. the strangers, while the daemon is known to answer (B.d) --------------------------------------------
-    const curlEnv = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: scratch.home };
-    const curl = (args: string[], full = false) => {
-      if (args.includes('POST')) refuseOnceHalted('a request by curl'); // an act, or a pairing: none once the run is stopping
-      return new Promise<string>((done) => execFile('curl', ['-q', '-s', ...(full ? [] : ['-i']), '--max-time', '40', ...args], { env: curlEnv, timeout: 60_000 }, (_, out) => done(full ? out : (out.split('\r\n')[0] ?? ''))));
-    };
-    const P = ['--resolve', `sheet.localhost:${config.port}:127.0.0.1`];
-    const O = ['-H', `Origin: ${origin}`];
     let A: string[] = [];
     await step(5, 'strangers', async () => {
       const code = (await d.cli('sheet', 'pair')).out.split('\n')[0]!;
@@ -568,6 +583,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
       await expect(card(page, ids.console)).toBeVisible();
       const reads = await holdReads(page);
       await d.stop(); // the old connection ends here, and reads nothing more
+      rmSync(scratch.doorEnv, { force: true }); // the restarted daemon's own door calls record it again
       const heldBefore = reads.held();
       await d.start(daemonEnv(scratch, { CLAUDE_CODE_SESSION_ID: STAND_IN }));
       await expect.poll(() => reads.held(), { timeout: 60_000, message: 'the first read on the new connection, held' }).toBeGreaterThan(heldBefore);
@@ -576,6 +592,10 @@ test('the board live: a terminal session assigns the human tasks and is answered
       await reads.release();
       const box = card(page, ids.console).getByRole('checkbox', { name: BOARD_WORDS.wake(who) });
       await expect(box).toBeChecked({ timeout: 30_000 });
+      // before the wake, fail closed: the environment the restarted daemon's door ran its reads with, which the session
+      // the Done wakes inherits, is the run's
+      await until('the restarted daemon’s door call', 30_000, () => existsSync(scratch.doorEnv));
+      log('9-door-env', { doorEnv: doorEnvOk('before the wake') });
       const baseline = await chatSince(scratch, started);
       expect(baseline.filter((e) => isNoticeTo(e, sid)), 'the baseline: step 6’s comment’s notice, and none for step 8’s decline').toHaveLength(1);
       const rowsBefore = rows().length;
@@ -673,8 +693,9 @@ test('the board live: a terminal session assigns the human tasks and is answered
         await page.goto(board);
         await expect(page.locator('[data-task-list-note="empty"]')).toContainText(BOARD_WORDS.empty, { timeout: 30_000 });
         await picture(page, '11c-480-empty');
+        const doorEnv = doorEnvOk('at the last door call'); // the dry run's word on what a wake would inherit
         await d.stop();
-        return {};
+        return { doorEnv };
       }
       await page.goto(`${board}/${ids.rotate}`);
       await expect(card(page, ids.rotate)).toBeVisible({ timeout: 30_000 });
@@ -695,8 +716,9 @@ test('the board live: a terminal session assigns the human tasks and is answered
       await expect(card(page, ids.rotate)).toBeVisible({ timeout: 15_000 });
       await expect(card(page, ids.rotate)).toContainText(ROTATED);
       await picture(page, '11d-480-task');
+      const doorEnv = doorEnvOk('at the last door call');
       await d.stop();
-      return {};
+      return { doorEnv };
     });
     expect(said.filter((text) => /error/i.test(text) && !/ERR_CONNECTION_REFUSED|WebSocket connection to .* failed|Failed to load resource/.test(text)), 'no console errors on the person’s tab beyond the daemon’s absences').toEqual([]);
   } catch (error) {
