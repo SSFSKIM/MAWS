@@ -3,6 +3,7 @@
 // real home, a process's environment read from `ps -E`, the plugins' listing, the pinned commit, the line above the
 // prompt, the project's log by identity, what the run reads of a transcript, the spend its cap watches, the bounds its
 // timed steps hold and step 9's evidence.
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -10,7 +11,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { GATEWAY_AUTH_TOKEN, RELAY_URL } from '../../src/engine-host/launch';
 import {
   bashCallsFrom, boardLiveConfig, boundFrom, commandProblems, DEFAULT_PORT, doneNoticeProblems, DOPERPOWERS_SOURCE, envHas, envValue, firstMessageFrom, hookContextFrom, inertProblems, installPathOf, isNoticeTo, jsonLines, LAST_STEP, modelCalls,
-  newEvents, outcomeProblems, pinnedCommit, pluginDirs, pluginProblems, RELAY_TOKEN, runKind, scratchRefusal, spendBreach, spendOf, taskLine, textsOf, transcriptRows, within, type ConfigDeps, type LogEvent, type Row,
+  newEvents, outcomeProblems, pinnedCommit, pluginDirs, pluginProblems, RELAY_TOKEN, runKind, scratchRefusal, CAPTURE_SHELL, doorEnvProblems, parseEnv0, type DoorEnvDeps, spendBreach, spendOf, taskLine, textsOf, transcriptRows, within, type ConfigDeps, type LogEvent, type Row,
 } from './board-live';
 
 const deps = (over: Partial<ConfigDeps> = {}): ConfigDeps => ({
@@ -280,6 +281,82 @@ describe('what the terminal’s inert command saw', () => {
     ]);
     const noConfig = Object.fromEntries(Object.entries(seen).filter(([key]) => key !== 'config'));
     expect(inertProblems({ ...noConfig, pid: '' }, want, real)).toEqual(['no pid: ""', `config is null, not ${want.config}`]);
+  });
+});
+
+describe('the door’s environment, as the barrier records it', () => {
+  const want = {
+    home: '/tmp/b2l.x/home', config: '/tmp/b2l.x/home/.claude', sminosHome: '/tmp/b2l.x/s', bin: '/tmp/b2l.x/bin', claude: '/tmp/b2l.x/bin/claude',
+    modelEnv: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:8641', ANTHROPIC_AUTH_TOKEN: 'marker', ANTHROPIC_MODEL: 'haiku', CLAUDE_CODE_SUBAGENT_MODEL: 'haiku' },
+  };
+  const door: Record<string, string> = {
+    HOME: want.home, CLAUDE_CONFIG_DIR: want.config, SMINOS_HOME: want.sminosHome, CLAUDE_CODE_ENABLE_FUNCTION_HOOKS: '1', PATH: `${want.bin}:/usr/bin:/bin`, ...want.modelEnv,
+  };
+  const deps = (over: Partial<DoorEnvDeps> = {}): DoorEnvDeps => ({ real: (path) => path, exists: () => false, firstOnPath: (name, path) => (name === 'claude' && path.startsWith(want.bin) ? want.claude : '/usr/local/bin/claude'), ...over });
+
+  it('reads `env -0`: each NUL-terminated pair split at its first =, a value with = and newlines kept whole', () => {
+    expect(parseEnv0('A=1\0B=x=y\nz\0EMPTY=\0')).toEqual({ A: '1', B: 'x=y\nz', EMPTY: '' });
+    expect(parseEnv0('')).toEqual({});
+  });
+
+  it('passes the daemon’s own environment: the scratch’s homes, the run’s model, function hooks, its engine first on PATH', () => {
+    expect(doorEnvProblems(door, want, deps())).toEqual([]);
+  });
+
+  it('names each key that is wrong, and never a value', () => {
+    // a login profile's environment: the machine's PATH first, its gateway settings, a model of its own, a session's id
+    const profiled = { ...door, PATH: `/usr/local/bin:${want.bin}:/usr/bin`, ANTHROPIC_BASE_URL: 'https://gateway.example.invalid', ANTHROPIC_MODEL: 'secret-model-name', CLODEX_SETTINGS: '/etc/clodex.json', CLAUDE_CODE_SESSION_ID: '1f' };
+    delete profiled.ANTHROPIC_AUTH_TOKEN;
+    const problems = doorEnvProblems(profiled, want, deps());
+    expect(problems).toEqual([
+      'ANTHROPIC_BASE_URL is not the run’s',
+      'ANTHROPIC_AUTH_TOKEN is not the run’s',
+      'ANTHROPIC_MODEL is not the run’s',
+      'PATH’s first entry is not the scratch’s engine directory',
+      'the first claude on PATH is not the scratch’s',
+      'CLODEX_SETTINGS is set',
+      'CLAUDE_CODE_SESSION_ID is set',
+    ]);
+    for (const value of ['gateway.example.invalid', 'secret-model-name', '/etc/clodex.json', '1f']) expect(problems.join('\n')).not.toContain(value);
+  });
+
+  it('wants the scratch’s homes, function hooks on, and no gateway settings file under that HOME', () => {
+    const elsewhere = { ...door, HOME: '/Users/someone', SMINOS_HOME: '/Users/someone/.sminos', CLAUDE_CODE_ENABLE_FUNCTION_HOOKS: '' };
+    delete elsewhere.CLAUDE_CONFIG_DIR;
+    expect(doorEnvProblems(elsewhere, want, deps())).toEqual(['HOME is not the scratch’s', 'CLAUDE_CONFIG_DIR is not the scratch’s', 'SMINOS_HOME is not the scratch’s', 'CLAUDE_CODE_ENABLE_FUNCTION_HOOKS is not 1']);
+    expect(doorEnvProblems(door, want, deps({ exists: (path) => path === `${want.home}/.claude/clodex-settings.json` }))).toEqual(['HOME holds .claude/clodex-settings.json']);
+  });
+
+  it('compares the paths by their real paths', () => {
+    const linked = { ...door, HOME: `/private${want.home}`, PATH: `/private${want.bin}:/usr/bin` };
+    const real = (path: string) => path.replace(/^\/private/, '');
+    expect(doorEnvProblems(linked, want, deps({ real, firstOnPath: () => `/private${want.claude}` }))).toEqual([]);
+  });
+});
+
+describe('the daemon’s SHELL, which the capture runs', () => {
+  const made: string[] = [];
+  afterAll(() => made.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+  const rig = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'b2l-shell-'));
+    made.push(dir);
+    const shell = join(dir, 'shell');
+    writeFileSync(shell, CAPTURE_SHELL, { mode: 0o755 });
+    const profile = join(dir, 'profile');
+    writeFileSync(profile, 'MARK=profile; export MARK\n');
+    writeFileSync(join(dir, '.profile'), `. ${profile}\n`);
+    return { shell, env: { PATH: '/usr/bin:/bin', HOME: dir, ENV: profile, MARK: 'mine' } };
+  };
+
+  it('runs the captured command with no profile, where a login shell runs the profile into it', () => {
+    const { shell, env } = rig();
+    expect(spawnSync('/bin/sh', ['-ilc', 'printf %s "$MARK"'], { env, encoding: 'utf8' }).stdout).toBe('profile'); // the control: a login shell
+    expect(spawnSync(shell, ['-ilc', 'printf %s "$MARK"'], { env, encoding: 'utf8' }).stdout).toBe('mine');
+  });
+
+  it('passes any other use to /bin/sh as it came', () => {
+    const { shell, env } = rig();
+    expect(spawnSync(shell, ['-c', 'printf %s "$0:$1"', 'a', 'b'], { env, encoding: 'utf8' }).stdout).toBe('a:b');
   });
 });
 

@@ -3,7 +3,7 @@
 // held act leaves a line the live run counts, and everything else, the readers and the locator's probe, passes at once
 // with its arguments, its standard input and its exit as they were.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -94,6 +94,21 @@ describe('the board’s barrier', () => {
     expect(ran.stderr).toMatch(/held past 1 s with no release; nothing was run/);
     expect(read('args')).toBe('');
     expect(read('open.held').split('\n').filter(Boolean)).toHaveLength(1);
+  });
+
+  it('records the environment it was run with, for every call, owner-only, each call’s replacing the last', () => {
+    const { dir, env } = rig();
+    const record = join(dir, 'door-env');
+    for (const mark of ['first', 'second']) {
+      const ran = spawnSync(BARRIER, ['task', 'list', '--json'], { env: { ...env, SMINOS_ENV_RECORD: record, MARK: mark }, input: '', encoding: 'utf8', timeout: 5_000 });
+      expect(ran.status).toBe(7);
+    }
+    const pairs = readFileSync(record, 'utf8').split('\0').filter(Boolean);
+    expect(pairs).toContain('MARK=second');
+    expect(pairs).not.toContain('MARK=first');
+    expect(pairs).toContain(`SMINOS_REAL=${env.SMINOS_REAL}`);
+    expect(statSync(record).mode & 0o777).toBe(0o600);
+    expect(readdirSync(dir).filter((name) => name.startsWith('door-env.'))).toEqual([]); // no partial file left
   });
 
   it('holds nothing without SMINOS_BARRIER', () => {
