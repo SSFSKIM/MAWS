@@ -331,6 +331,18 @@ describe('a task in Waiting for you', () => {
     fireEvent.click(line);
     expect(boards).toEqual([]);
   });
+
+  // M3's review: a mount that registers no opener (the transcript actions' default) has no board to show
+  it('of this machine, where nothing opens a board, reads the same as no control', async () => {
+    offs.pop()!(); // the opener this suite registered
+    const WaitingCard = await waitingCard();
+    const ours = taskItem('t7', 0);
+    act(() => useAttention.getState().applySnapshot([ours], TEST_MACHINE));
+    render(<WaitingCard appSessionId={APP} />);
+    const line = cardLine(ours.id);
+    expect(line.tagName).not.toBe('BUTTON');
+    expect(line.textContent).toMatch(/^□Title of t7waiting /);
+  });
 });
 
 describe('a way to a request from outside its transcript', () => {

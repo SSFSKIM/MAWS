@@ -14,8 +14,10 @@
 // sheet holds something the person acted on (`selectSheetHeld`), once no question of it waits, so a queued answer and
 // its Take back, or a note that another surface answered first, read where they were sent.
 // The Task Board's B3 M3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md N9, Q12; frame 6): each open
-// blocking task of the session is one bordered line under its last line, with Open, which shows the board at the task;
-// the mark and "Task for you" are the glyph's. A task is no request the card mounts: the request is the oldest of the rest.
+// blocking task of the session is one bordered line under its last line, with Open, which shows the board at the task
+// (only where that board is this machine's: a listed session's card draws the lines too); the mark and "Task for you"
+// are the glyph's, and the activity line's where the glyph is the task's. A task is no request the card mounts: the
+// request is the oldest of the rest.
 import { useEffect, type KeyboardEvent, type MouseEvent } from 'react';
 import { Tip } from '../ui/tip';
 import type { AttentionItem } from '@shared/graph/attention';
@@ -128,8 +130,10 @@ function ListedCard({ listed, showProject, stop, onFocus, onKeyDown }: Omit<Sess
   const appSessionId = listed.appId;
   const pending = useAttention((s) => selectPendingOf(s, appSessionId));
   const machine = useMachineMark(appSessionId);
+  const actions = useRegisteredActions();
   const glyph = listedGlyph(listed.state, pending);
-  const waiting = waitingItem(pending);
+  const waiting = waitingItem(pending.filter((item) => !isBoardItem(item.id)));
+  const tasks = pending.filter((item) => isBoardItem(item.id) && waits(item));
   const activity = waiting !== null && isActionable(waiting.oldest) && waiting.oldest.kind === 'permission' ? 'Waiting for approval' : glyph.label;
   const summary = waiting === null || waiting.oldest.summary === '' ? null : (previewLine(waiting.oldest.summary, 200) ?? waiting.oldest.summary);
   const title = listedTitle(listed);
@@ -160,6 +164,7 @@ function ListedCard({ listed, showProject, stop, onFocus, onKeyDown }: Omit<Sess
           {summary}
         </p>
       )}
+      {tasks.map((task) => <BoardLine key={task.id} item={task} local={ipc.localMachine} actions={actions} className="mt-1" />)}
     </article>
   );
 }

@@ -5,9 +5,10 @@
 // unarchived). A session that no longer has one has its list cleared.
 //
 // A read that could not be answered (the watch's null) leaves the lists as they were: a board unreadable for a moment
-// unmarks no session. Stopping unsubscribes and sets nothing: the spine stops the attention service in the same pass,
-// and its lists are never restored, so the next load's first read projects them again; a clear here would only tell
-// the windows an empty list during a handover. A board that is off is never read, so it marks nothing.
+// unmarks no session. Stopping unsubscribes and sets nothing: the marks are left as every other list is, as the
+// windows' mirror cached them, and the next load's first snapshot replaces them (the attention service persists no board
+// item, so none is restored); a clear here would unmark every session at each release while its tasks still wait. A
+// board that is off is never read, so a load with it off feeds none and its snapshot clears them.
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId } from '@shared/graph/ids';
 import { boardItemsOf } from '@shared/attention/board-item';

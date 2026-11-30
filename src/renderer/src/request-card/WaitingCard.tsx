@@ -16,7 +16,8 @@ import { useEffect } from 'react';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AgentId, AppSessionId } from '@shared/graph/ids';
 import { headingOf } from '@shared/attention/headings';
-import { localTaskOf, taskOfItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
+import { taskOfItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
+import { boardOpenOf } from '../attention/BoardLine'; // the Task Board's B3 M3
 import { ipc } from '../ipc/client';
 import { questionOfItem } from '@shared/attention/sheet-item';
 import type { SheetModel } from '@shared/sheet/model';
@@ -25,7 +26,7 @@ import { itemAge } from '../sidebar/derive';
 import { selectWaitingRequests, useAttention } from '../stores/attention';
 import { selectSheetModel, selectSheetSession, useSheets, watchSheet } from '../stores/sheet';
 import { useTranscriptStore } from '../transcript';
-import { registeredActions } from '../transcript/view/registry';
+import { registeredActions, useRegisteredActions } from '../transcript/view/registry';
 import { BareCount } from '../ui/count';
 import { Tip } from '../ui/tip'; // board ticket 815
 import { TONE_CLASS } from './controls';
@@ -111,10 +112,11 @@ function SheetLine({ item, from, age, onChoose }: { item: AttentionItem; from: s
 }
 
 // A task's line (N10): the mark, the title cut with an ellipsis, and its age; choosing it shows this machine's board at
-// the task. Another machine's task is drawn the same, as no control.
+// the task. Where there is no board to open (another machine's task, or a mount that registers no opener) it is drawn
+// the same, as no control.
 function TaskLine({ item, age }: { item: AttentionItem; age: string }) {
   const heading = headingOf(item);
-  const task = localTaskOf(item.id, ipc.localMachine);
+  const open = boardOpenOf(useRegisteredActions(), item.id, ipc.localMachine);
   const body = (
     <>
       <span aria-hidden className={`shrink-0 ${TONE_CLASS[heading.tone]}`}>
@@ -124,9 +126,9 @@ function TaskLine({ item, age }: { item: AttentionItem; age: string }) {
       <span className="shrink-0 text-fg-muted tabular-nums">{age}</span>
     </>
   );
-  if (task === null) return <div className={LINE} title={item.summary} data-waiting-card-line={item.id}>{body}</div>;
+  if (open === null) return <div className={LINE} title={item.summary} data-waiting-card-line={item.id}>{body}</div>;
   return (
-    <button type="button" className={LINE} title={item.summary} aria-label={`${heading.text}: ${item.summary}, ${age}`} data-waiting-card-line={item.id} onClick={() => registeredActions().openTaskBoard(task)}>
+    <button type="button" className={LINE} title={item.summary} aria-label={`${heading.text}: ${item.summary}, ${age}`} data-waiting-card-line={item.id} onClick={open}>
       {body}
     </button>
   );

@@ -65,6 +65,9 @@ function openGlyph(open: AttentionItem[], working: boolean): Glyph | null {
   return waitingGlyph(open.filter((item) => isSheetItem(item.id)));
 }
 
+// Whether a glyph is the task's mark (M3's review, N9: a card whose glyph it is reads its word where its activity stands).
+export const isTaskGlyph = (shown: Glyph): boolean => shown.char === BOARD_HEADING.char && shown.label === BOARD_HEADING.text;
+
 // What the open actionable items ask for, the first matching row of the table; null with none.
 function waitingGlyph(open: AttentionItem[]): Glyph | null {
   if (open.some((i) => i.kind === 'question')) return glyph('?', 'warning', 'Question');

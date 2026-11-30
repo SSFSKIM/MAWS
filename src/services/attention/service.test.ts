@@ -1136,6 +1136,26 @@ describe('board items', () => {
     service.stop();
   });
 
+  // M3's review: a persisted row would make a discovered record non-bare (refusing it a bind) and would meet its own id
+  // in the store's table when its task moves to its target's successor
+  it('publishes them and never hands them to the store: a change of them alone writes nothing', async () => {
+    const { service, store, fire, last } = setup();
+    await service.ready;
+    const permission = item({ kind: 'permission', state: 'pending' });
+    fire('session.brokerItems', { appSessionId: APP, items: [permission] });
+    service.setBoardItems(APP, [boardItem('t1')]);
+    await service.settled();
+    expect(last()).toEqual([permission, boardItem('t1')]);
+    expect(service.list()).toEqual([permission, boardItem('t1')]);
+    expect(store.replaced).toEqual([[APP, [permission]]]);
+    service.setBoardItems(APP, [boardItem('t4')]);
+    service.setBoardItems(APP, []);
+    await service.settled();
+    expect(last()).toEqual([permission]);
+    service.stop();
+    expect(store.replaced).toHaveLength(1);
+  });
+
   it('is not restored from the store: the watch’s first read projects them again', async () => {
     const { service, last } = setup({ store: new FakeStore([boardItem('t1')]) });
     await service.ready;

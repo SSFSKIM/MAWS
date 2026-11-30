@@ -224,6 +224,18 @@ describe('overview card lines', () => {
     expect(cardActivity(held, digest('t', { phase: 'waiting' }), [item('t', 'permission', '2026-10-28T10:00:00Z')])).toBe('Waiting for approval');
   });
 
+  // The Task Board's B3 M3's review (N9): the task's glyph gives the word where the activity stands; a task is no request,
+  // so beside one it is the request's words
+  it('reads Task for you where the task’s mark is the glyph, a terminal’s with no digest too; beside a request, the request’s words', () => {
+    const task = (id: string, at: string) => item(id, 'async_input', at, { id: 'board:t1' as never, request: { requestId: 't1' as never, toolUseId: null, taskId: null, agentId: null } });
+    const held = record('t', { holder: { kind: 'terminal', pid: 7 } });
+    expect(cardActivity(held, null, [task('t', '2026-10-28T10:00:00Z')])).toBe('Task for you');
+    expect(cardActivity(held, digest('t', { phase: 'foreign' }), [task('t', '2026-10-28T10:00:00Z')])).toBe('Task for you');
+    expect(cardActivity(record('w'), digest('w', { phase: 'working', activity: 'Running ls' }), [task('w', '2026-10-28T10:00:00Z')])).toBe('Task for you');
+    const older = task('p', '2026-10-28T09:00:00Z');
+    expect(cardActivity(record('p'), digest('p', { phase: 'waiting' }), [older, item('p', 'permission', '2026-10-28T10:00:00Z')])).toBe('Waiting for approval');
+  });
+
   it('the card’s facts are context, cost since seen and active child agents, each only when known', () => {
     const r = byTitle('Charter + research');
     expect(cardFacts(digests.get(r.appId)!)).toEqual(['ctx 41%', '$0.00 since seen', '2 agents']);

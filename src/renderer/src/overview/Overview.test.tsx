@@ -260,6 +260,22 @@ describe('another machine’s waiting session', () => {
     expect(within(card('Studio build')).getByTestId('card-activity').textContent).toBe('Working');
   });
 
+  // M3's review (Q12): a session known only by its listing draws its tasks as any card does, with no Open, since its board
+  // is its machine's; nothing else waits, so no summary
+  it('a session known by its listing alone draws each task as a line without Open', () => {
+    offs.push(registerTranscriptActions({ openTaskBoard: () => {} }));
+    const task = (id: string, minute: number) => item(b1, 'async_input', `2026-09-28T01:0${minute}:00Z`, { id: addressOf(OTHER_MACHINE, `board:${id}`) as never, summary: `Sign the lease ${id}`, request: { requestId: id as never, toolUseId: null, taskId: null, agentId: null } });
+    render(<Overview paneIndex={0} />);
+    act(() => useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items: [task('t1', 0), task('t2', 1)], greyed: false }));
+    const remote = card('Studio build');
+    expect(remote.dataset.listedCard).toBe('');
+    expect(within(remote).getByRole('img', { name: 'Task for you' }).textContent).toBe('□');
+    expect(within(remote).getByTestId('card-activity').textContent).toBe('Task for you');
+    expect(within(remote).queryByTestId('card-summary')).toBeNull();
+    expect([...remote.querySelectorAll('[data-board-line]')].map((line) => line.textContent)).toEqual(['t1Sign the lease t1', 't2Sign the lease t2']);
+    expect(within(remote).queryAllByRole('button')).toEqual([]);
+  });
+
   it('a greyed machine’s session is neither counted nor carded', () => {
     render(<><Toolbar /><Overview paneIndex={0} /></>);
     const before = waitingCount();
@@ -432,5 +448,36 @@ describe('a session that holds an open blocking task', () => {
     await userEvent.setup().click(within(line).getByRole('button', { name: 'Open t9 on the task board' }));
     expect(boards).toEqual(['t9']);
     expect(activeTab(useLayout.getState().main), 'Open opens no session').toBeNull();
+  });
+
+  // M3's review (N9): the task's glyph gives the activity line its word, where a terminal holds the session with no digest
+  it('reads Task for you on a session a terminal holds with no digest', () => {
+    const id = idOf('Somersault terminal run');
+    act(() => useSessions.setState((s) => {
+      const digests = new Map(s.digests);
+      digests.delete(id);
+      return { digests };
+    }));
+    act(() => useAttention.getState().applyChanged({ appSessionId: id, items: [task(id, 't9', 1)] }, TEST_MACHINE));
+    render(<Overview paneIndex={0} />);
+    const run = card('Somersault terminal run');
+    expect(within(run).getByRole('img', { name: 'Task for you' }).textContent).toBe('□');
+    expect(within(run).getByTestId('card-activity').textContent).toBe('Task for you');
+    expect(run.querySelectorAll('[data-board-line]')).toHaveLength(1);
+  });
+
+  // M3's review: a task older than a request the card mounts leaves the request where it was, and its words
+  it('beside an older task, a request keeps its card and its words', async () => {
+    offs.push(registerTranscriptActions({ openTaskBoard: () => {} }));
+    const id = idOf('Fix sidebar drag');
+    const waiting = useAttention.getState().bySession.get(id) ?? [];
+    act(() => useAttention.getState().applyChanged({ appSessionId: id, items: [...waiting, task(id, 't9', 0)] }, TEST_MACHINE));
+    render(<Overview paneIndex={0} />);
+    const fix = card('Fix sidebar drag');
+    expect(await within(fix).findByText('git log --oneline')).toBeTruthy();
+    expect(fix.querySelectorAll('[data-request-card]')).toHaveLength(1);
+    expect(within(fix).getByRole('img', { name: 'Needs approval' })).toBeTruthy();
+    expect(within(fix).getByTestId('card-activity').textContent).toBe('Waiting for approval');
+    expect(fix.querySelector('[data-board-line]')?.textContent).toBe('t9Pay the proof invoice t9Open');
   });
 });
