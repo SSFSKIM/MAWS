@@ -23,7 +23,7 @@ How to see each of these is Concrete Steps. What closes the child is its accepta
 - [x] (2026-11-29) M1 — The pin, the model, the board's service. Reviewed clean after one fix round (a line that threw instead of being refused, a deadline that did not bound finding the command, a replay that took a changed wake, `examples/state.json` unheld). Gate runs 46223250335 (with `e2e:lane-a`) and 46225689146 on the fix; `e2e:lane-a` runs again on the landing's head.
 - [x] (2026-11-29) M2 — The board through the page server, and the registration (X4). Reviewed clean after two fix rounds (the switch first asked in `bind()`, holding the sheet's bind, then after the home's discovery; the board's removal outside stop()'s bound; the registrations' confinement copied, which became H6 with the holder's yes, and H6's first form changing the sheet's removal outcomes). Gate run 46231321016 on the last fix.
 - [x] (2026-11-29) M3 — The page's place for the board: its reads, its acts, its memory. Reviewed clean after two fix rounds (a card's currency judged by its id rather than the read it draws, then a tie at one `seq` won by the later answer; the host's kept lines outliving their verdict and their pairing; a second `seen` in one viewing; reads outliving the Closed tab and a hidden tab). Gate run 46237188522 on the last fix. The holder's tests stand unedited: the board's requests are a `BoardApi` beside `Api`, and `Workspace`'s board is one optional prop.
-- [ ] M4 — The board drawn: the list and the card.
+- [x] (2026-11-30) M4 — The board drawn: the list and the card. Reviewed clean after two fix rounds (K13 claiming a wake the record did not establish; a closed card losing an unanswered act's retry; `seen` acknowledging the wrong read and outliving its viewing and pairing; a narrow deep link left blank on a failed read). H7 (the rig ends its daemon's engine host) and H8 (the Markdown's actions replaced, not merged) landed in it at the holder's request. Gate run 46326444082 on the last fix (`--class1a linux`, the pool having stopped starting jobs); `e2e:lane-a` and `e2e:supervisor-daemon` green on ec5c49546 in run 46298691768.
 - [ ] Landing B2a (M1 to M4): everything a gate can prove; the board served only under its switch.
 - [ ] M5 — Live on the Mac runner with a real terminal session; the default turned on.
 - [ ] Landing B2b (M5).
@@ -356,7 +356,8 @@ One switch serves the page and the app: the spine asks the same function for B3'
                           the stored line; it clears them all when the store's `pairing()` has moved (a pairing changed, a proven revocation), never
                           at an ordinary reconnect
       board/BoardView.tsx what the frame holds on the board: M3 mounts it and it draws nothing; M4 draws the look. As built it takes `navigate`,
-                          and `chosenOf(state, id)` gives the card or 'none'; Workspace's `setBar` carries `tasks`, and App gives the Frame the chosen
+                          and `chosenOf(state, id)` (in store.ts) gives the card, 'none', or a failed one-task request, which the store keeps per
+                          task until that task's next good read so the card's place draws it in either layout; Workspace's `setBar` carries `tasks`, and App gives the Frame the chosen
                           task's title on the board (K18)
       views/Workspace.tsx the board place mounts BoardView; its one prop `board?: { store, host }` is optional, since the holder's
                           live-state.test.tsx renders Workspace without it, and without it the place draws nothing
@@ -398,7 +399,8 @@ The board's code is in the page's own load, as the workspace is, and adds no laz
       words.ts            pure: what a card and a row say (K5, K10, K13), from the task and the memory                         (M4)
 
     TaskBoard's props as built: board, trouble?, closed, card(id) → { task, seq } | 'none' | null, chosen, onChoose, hrefOf?, host, memory,
-    onMemory, onClosedShown?, onActed?; BOARD_WIDE_PX = 900, NOTE_MAX (10,000 code points). The Closed tab is derived in render: a tab the
+    onMemory, onClosedShown?, onActed?, pairing?() (the surface's pairing token: a `seen`'s or an act's answer is kept only under the
+    viewing and the pairing it was sent under, so a reset or a Back to the list that lands before the answer writes nothing); BOARD_WIDE_PX = 900, NOTE_MAX (10,000 code points). The Closed tab is derived in render: a tab the
     person picked for the chosen task stays; otherwise a chosen task that is not open shows under Closed. K13 reads "<asker> was woken for
     it" only where the surface holds the act's verdict with `told: 'wake'`, since `show --json` keeps no `told` (D9); otherwise "Sent to
     <asker>". Dates go through `@shared/app/date-format` (en-US, the one-locale rule: "due Nov 21"), not the frames' "21 Nov".
