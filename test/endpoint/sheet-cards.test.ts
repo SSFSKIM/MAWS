@@ -195,6 +195,23 @@ describe('the sheet part, held to the member’s ownership as each page is taken
     await until(() => phone.part('c').whole !== null, 'the pages');
   });
 
+  it('carries a long answer another surface had accepted as its receipt alone (B6)', async () => {
+    const w = await sheetWorld();
+    const { B, bw } = w.org;
+    const S = session(0x929);
+    seed(w, S);
+    const long = { key: 'page-pend0001', id: 'q101', revision: 1, by: 'page', at: AT, acceptedAt: AT, recipient: 'main', taken: false, acrossStop: false, kind: 'answer', images: [], picks: [], text: 'x'.repeat(20_000), question: { askedAt: AT, asker: 'main', header: 'Old', multiSelect: false, options: ['Yes', 'No'], question: 'An earlier question?' } };
+    rewriteState(w.home, S, (state) => ({ ...state, pending: [long] }));
+    w.records.set({ lane: 'A', session: S, owners: [B] });
+    const phone = await w.open(bw, B, CARDS);
+    await phone.cards('c', { lane: 'A', id: S });
+    await until(() => phone.part('c').whole !== null, 'the part');
+    const pending = phone.part('c').whole!.items.find((item) => item.part === 'pending');
+    expect(pending?.part === 'pending' && pending.outcome.kind === 'answer' ? pending.outcome.text.length : -1).toBeGreaterThan(0);
+    expect(pending?.part === 'pending' && pending.outcome.kind === 'answer' ? pending.outcome.text.length : Infinity).toBeLessThan(1000);
+    expect(JSON.stringify(phone.parts('c'))).not.toContain('x'.repeat(1000));
+  });
+
   it('says an unreadable sheet', async () => {
     const w = await sheetWorld();
     const { B, bw } = w.org;
