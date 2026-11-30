@@ -223,12 +223,16 @@ export class Walk {
     return 'subbed';
   }
 
-  /** A `cards` subscription of `ref` opened under `sub` and left open: `subbed` once quiet, or its end's word. */
-  async cards(ref: { lane: 'A' | 'B'; id: string }, sub: string): Promise<string> {
+  /**
+   * A `cards` subscription of `ref` opened under `sub` and left open: `subbed` once quiet, or its end's word. `settle`
+   * false answers at `subbed` without waiting for quiet (a part under a fault is worked out again on the re-check backoff
+   * for as long as the fault lasts, so it is never quiet).
+   */
+  async cards(ref: { lane: 'A' | 'B'; id: string }, sub: string, settle = true): Promise<string> {
     const from = this.phone.inbox.length;
     await this.phone.channel.send({ t: 'sub', sub, session: ref, view: 'cards', cursor: null, credit: 1024 * 1024 } as ChannelMessage);
     const m = await this.answer<{ t: string; reason?: string }>(from, (x) => (x.t === 'subbed' || x.t === 'ended') && x.sub === sub);
-    await this.quiet(300);
+    if (settle) await this.quiet(300);
     return m.t === 'ended' ? (m.reason ?? 'ended') : 'subbed';
   }
 
@@ -267,9 +271,25 @@ const manifest = JSON.parse(readFileSync(join(__dirname, '../../src/shared/ipc/w
  */
 export function inputOf(name: string, id: string, appId: string): unknown {
   const key = `${name} ${id} ${appId}`;
-  if (!inputs.has(key)) inputs.set(key, inputFor(name, id, appId));
+  if (!inputs.has(key)) {
+    const input = inputFor(name, id, appId);
+    // a command that takes none (z.void()) is sent `null`, which step 2 reads as none
+    inputs.set(key, !takes(name, input) && takes(name, null) ? null : input);
+  }
   return inputs.get(key);
 }
+const WALK_ARTIFACT = 'a7000000-0000-4000-8000-00000000a1c0';
+/**
+ * The requests no input the phone can send takes, with why: such a request is refused at step 2 in both worlds, before
+ * the class's step. An upload's bytes hold to the schema only as a `Uint8Array`, which a device that lists no
+ * `rl2.bytes` has no wire form for; a read open is `malformed` to a device that lists no `rl2.read-open`.
+ */
+const UNSENDABLE: ReadonlyMap<string, string> = new Map([
+  ['act artifacts.uploadAsset', 'its bytes: the phone lists no `rl2.bytes`'],
+  ['stream http', 'a read open: the phone lists no `rl2.read-open`'],
+  ['stream document', 'a read open: the phone lists no `rl2.read-open`'],
+  ['stream browser.screencast', 'a read open: the phone lists no `rl2.read-open`'],
+]);
 /** Each input made once, so both worlds and the routes read the same (a sampled id is fresh each time it is made). */
 const inputs = new Map<string, unknown>();
 function inputFor(name: string, id: string, appId: string): unknown {
@@ -283,6 +303,16 @@ function inputFor(name: string, id: string, appId: string): unknown {
       return { session: id, of: { ref: README } };
     case 'sheet.cardsBody':
       return { session: id, ref: README };
+    // the rows whose schema refines past what the sampler reads (a version or a seq, an asset's path, an absolute path)
+    case 'artifacts.versionState':
+      return { artifactId: WALK_ARTIFACT, versionId: 1 };
+    case 'artifacts.holdAssets':
+      return { artifactId: WALK_ARTIFACT, refs: ['assets/walk.png'] };
+    case 'connectors.signIn':
+      return { name: 'walk', scope: 'user', cwd: null, path: '/walk', appSessionId: appId };
+    // the row takes the archived list alone (`isArchivedList`)
+    case 'session.list':
+      return { includeArchived: true };
     case 'sheet.put':
       return { session: id, lines: [answer('desk-0000w001')], bound: blind('desk-0000w001') };
     case 'sheet.upload':
@@ -533,11 +563,31 @@ const CHANGES: Array<[string, (w: SheetWorld) => void]> = [
 /**
  * The phone's own sheet read under a fault: its cards opened, read and closed, and a body of it, so a fault on a read
  * only an owner's request makes (`sheet.cards`, `sheet.cardsBody`) fires in both worlds; quiet before the callers walk.
+ * Under the fault the part is worked out again on the re-check backoff until the cards close, so how many times it
+ * said its state is the clock's: the open-to-close segment keeps its word, and its messages each once in their order.
  */
 export async function walkOwn(k: Walk): Promise<void> {
-  await k.step('its own cards opened', () => k.cards({ lane: 'A', id: MINE }, 'own-cards'));
+  const segment = await k.step('its own cards opened under the fault, then closed', async () => {
+    const word = await k.cards({ lane: 'A', id: MINE }, 'own-cards', false);
+    await sleep(OWN_UNDER_FAULT_MS);
+    await k.unsub('own-cards');
+    return word;
+  });
+  segment.messages = once(segment.messages);
+  segment.trace = once(segment.trace);
   await k.step('a body of its own sheet', () => k.call('sheet.body', { session: MINE, of: { ref: README } }));
-  await k.step('its own cards closed', () => k.unsub('own-cards'));
+}
+/** How long the phone's own cards stay open under a fault: past several re-check retries (the walk's backoff is 50 ms). */
+const OWN_UNDER_FAULT_MS = 400;
+/** `items` with every repeat after its first left out, compared as their normal forms read (a snap's `seq` aside). */
+function once<T>(items: T[]): T[] {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    const key = JSON.stringify(item, (k, v: unknown) => (k === 'seq' ? undefined : v));
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 /**
@@ -659,7 +709,7 @@ export function routesAsDecided(k: Walk): void {
   // the inputs: none of a session-naming caller's is refused at step 2
   const untaken: string[] = [];
   for (const [id, appId] of [[S, app(S)], [NOWHERE, app(NOWHERE)]] as const)
-    for (const r of requests(id, appId)) if (r.route === 'malformed') untaken.push(`${id === S ? 'S' : 'nowhere'}: ${r.label}`);
+    for (const r of requests(id, appId)) if (r.route === 'malformed' && !UNSENDABLE.has(r.label)) untaken.push(`${id === S ? 'S' : 'nowhere'}: ${r.label}`);
   expect(untaken).toEqual([]);
 }
 
