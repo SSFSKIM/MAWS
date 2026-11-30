@@ -90,6 +90,8 @@ describe('what the endpoint answers, read as the app reads it', () => {
     const { A, a1 } = w.org;
     seedRecord(w.home, 'two-surfaces', 'before', S);
     w.records.set({ lane: 'A', session: S, owners: [A] });
+    // the service finds a record seeded after its start at its next poll; the feed's snapshot is its list then
+    for (const end = Date.now() + 10_000; !(await w.service.list()).some((held) => held.session === S); await sleep(20)) if (Date.now() > end) throw new Error('never: the service holds the record');
     const a = await w.open(a1, A, SHEET);
     expect(await a.subscribe()).toMatchObject({ t: 'subbed' });
     const snapshot = await until(() => a.snapshots()[0], 'the feed’s snapshot');
