@@ -268,7 +268,7 @@ describe('another machine’s waiting session', () => {
     render(<Overview paneIndex={0} />);
     act(() => useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items: [task('t1', 0), task('t2', 1)], greyed: false }));
     const remote = card('Studio build');
-    expect(remote.dataset.listedCard).toBe('');
+    expect(remote.hasAttribute('data-listed-card')).toBe(true);
     expect(within(remote).getByRole('img', { name: 'Task for you' }).textContent).toBe('□');
     expect(within(remote).getByTestId('card-activity').textContent).toBe('Task for you');
     expect(within(remote).queryByTestId('card-summary')).toBeNull();
@@ -444,7 +444,7 @@ describe('a session that holds an open blocking task', () => {
     expect(within(probe).getByTestId('card-activity').textContent).toBe('Task for you');
     const line = probe.querySelector<HTMLElement>('[data-board-line]')!;
     expect(line.textContent).toBe('t9Pay the proof invoice t9Open');
-    expect(probe.querySelectorAll('[data-request-card]'), 'a task is no request card').toHaveLength(0);
+    expect(within(probe).queryAllByRole('heading', { level: 3 }), 'a task is no request the card mounts').toEqual([]);
     await userEvent.setup().click(within(line).getByRole('button', { name: 'Open t9 on the task board' }));
     expect(boards).toEqual(['t9']);
     expect(activeTab(useLayout.getState().main), 'Open opens no session').toBeNull();
@@ -475,7 +475,7 @@ describe('a session that holds an open blocking task', () => {
     render(<Overview paneIndex={0} />);
     const fix = card('Fix sidebar drag');
     expect(await within(fix).findByText('git log --oneline')).toBeTruthy();
-    expect(fix.querySelectorAll('[data-request-card]')).toHaveLength(1);
+    expect(within(fix).getAllByRole('heading', { level: 3 }).map((h) => h.textContent), 'the permission’s request, alone').toEqual(['Bash']);
     expect(within(fix).getByRole('img', { name: 'Needs approval' })).toBeTruthy();
     expect(within(fix).getByTestId('card-activity').textContent).toBe('Waiting for approval');
     expect(fix.querySelector('[data-board-line]')?.textContent).toBe('t9Pay the proof invoice t9Open');
