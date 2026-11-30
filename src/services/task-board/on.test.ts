@@ -19,7 +19,7 @@ describe('boardOn', () => {
   });
 
   it('falls to the constant when neither says, and when the login shell cannot be had', async () => {
-    expect(TASK_BOARD_DEFAULT_ON).toBe(false); // until M5's live steps pass
+    expect(TASK_BOARD_DEFAULT_ON).toBe(true); // on since M5's live steps passed
     expect(await boardOn({}, async () => ({}))).toBe(TASK_BOARD_DEFAULT_ON);
     expect(await boardOn({}, async () => ({ MAWS_TASK_BOARD: 'on' }))).toBe(TASK_BOARD_DEFAULT_ON);
     expect(await boardOn({}, () => Promise.reject(new Error('the capture failed')))).toBe(TASK_BOARD_DEFAULT_ON);

@@ -154,8 +154,8 @@ const replaceStore = (text = `{"v":1,"seq":${Date.now()}}`) => {
 const unreleased = () => holds.filter((hold) => !hold.released).length;
 
 describe('the switch (P3, §11)', () => {
-  it('is MAWS_TASK_BOARD in the daemon’s own environment first, then in the login shell, then the constant, which is off until M5', async () => {
-    expect(TASK_BOARD_DEFAULT_ON).toBe(false);
+  it('is MAWS_TASK_BOARD in the daemon’s own environment first, then in the login shell, then the constant, which is on since M5', async () => {
+    expect(TASK_BOARD_DEFAULT_ON).toBe(true);
     const cases: [Record<string, string>, Record<string, string>, boolean][] = [
       [{ MAWS_TASK_BOARD: '1' }, { MAWS_TASK_BOARD: '0' }, true],
       [{ MAWS_TASK_BOARD: '0' }, { MAWS_TASK_BOARD: '1' }, false],
