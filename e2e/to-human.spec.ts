@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { CONTRACT_HEADER, NATIVE_TO_HUMAN_ENV, TO_HUMAN_MIRROR_VERSION, TO_HUMAN_SUPPLEMENT, TO_HUMAN_SUPPLEMENT_ENGINE } from '../src/shared/owner/contract';
+import { CONTRACT_HEADER, NATIVE_TO_HUMAN_ENV, TO_HUMAN_MIRROR_VERSION, TO_HUMAN_SUPPLEMENT, TO_HUMAN_SUPPLEMENT_SHEET } from '../src/shared/owner/contract';
 import { FULL_MAWS_TOOL_SET } from '../src/shared/maws/tool-set'; // board ticket 421
 import { fixtureIdentity } from '../test/support/fixture-session-id'; // board ticket 421: the recorded first prompt
 import { addressed } from './support/address';
@@ -262,8 +262,9 @@ test('a style declaring the plugin’s message tool (6): the supplement once and
 
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, A2's launch half, A11 and D12): beside the case above,
 // which holds MAWS's ask flags, a new chat whose question tool is the engine's own (Question "Default") launches with
-// neither flag and, under the plugin's style, appends supplement 4 in place of 3.
-test('Question Default: a new chat under the plugin’s style launches with neither ask flag, supplement 4 appended in place of 3', async () => {
+// neither flag and, under the plugin's style, appends supplement 4 in place of 3. The question sheet's C5 (F6): on this
+// build's host, which lists engine.questionSheet, that launch is a sheet launch and appends supplement 5 in place of 4.
+test('Question Default: a new chat under the plugin’s style launches with neither ask flag, supplement 5 appended in place of 3', async () => {
   test.setTimeout(120_000);
   const FIXTURE = 'spikes/protocol-probe/fixtures/pass2/auto-routed.jsonl'; // a new session's first turn, as sessions.spec.ts starts one
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-421-engine-ask-')));
@@ -289,7 +290,7 @@ test('Question Default: a new chat under the plugin’s style launches with neit
     const { args } = spawn;
     expect(args, 'no --disallowedTools AskUserQuestion: the native ask stays').not.toContain('--disallowedTools');
     expect(args, 'no --allowedTools mcp__maws__ask: no MAWS ask is listed').not.toContain('--allowedTools');
-    expect(args.flatMap((arg, k) => (arg === '--append-system-prompt' ? [args[k + 1]] : []))).toEqual([TO_HUMAN_SUPPLEMENT_ENGINE]);
+    expect(args.flatMap((arg, k) => (arg === '--append-system-prompt' ? [args[k + 1]] : []))).toEqual([TO_HUMAN_SUPPLEMENT_SHEET]);
     expect(spawn.mawsTools, 'the spawn row records the set').toEqual(tools);
     const settings = JSON.parse(args[args.indexOf('--settings') + 1]!) as { env?: Record<string, string> };
     expect(settings.env?.[NATIVE_TO_HUMAN_ENV], 'the lane advertised as for MAWS’s ask').toBe(String(TO_HUMAN_MIRROR_VERSION));

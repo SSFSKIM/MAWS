@@ -12,8 +12,9 @@ import type { SessionEvent } from '@shared/graph/events';
 import { LaunchSpecSchema, type LaunchSpec } from '@shared/engine/launch-spec';
 import {
   CONTRACT_HEADER, LEGACY_CONTRACT_1, LEGACY_CONTRACT_5, LEGACY_CONTRACT_7, LEGACY_MESSAGE_TOOL_ALIAS, LEGACY_SUPPLEMENT_1, LEGACY_SUPPLEMENT_2, NATIVE_TO_HUMAN_ENV, SUPPLEMENT_HEADER,
-  TO_HUMAN_MIRROR_VERSION, TO_HUMAN_SUPPLEMENT, TO_HUMAN_SUPPLEMENT_ENGINE, TO_HUMAN_SUPPLEMENT_VERSION,
+  TO_HUMAN_MIRROR_VERSION, TO_HUMAN_SUPPLEMENT, TO_HUMAN_SUPPLEMENT_ENGINE, TO_HUMAN_SUPPLEMENT_SHEET, TO_HUMAN_SUPPLEMENT_VERSION,
 } from '@shared/owner/contract';
+import { ENGINE_QUESTION_SHEET_CAPABILITY } from '@shared/host/socket-protocol'; // the question sheet's C5
 import { FULL_MAWS_TOOL_SET } from '@shared/maws/tool-set'; // board ticket 421
 import { advertisementOf, drawnBy } from '@shared/owner/draws';
 import { FOLD_SUMMARIES_ENV } from '@shared/owner/folds';
@@ -77,6 +78,22 @@ describe('decideFlags for the engine’s question tool (board ticket 421, D12)',
   });
   it('the lane off appends nothing whatever the question tool', () => {
     expect(decideFlags('off', 'supplement:4', true, 'engine')).toEqual({ append: null, off: true, offUnavailable: false, applied: 'off' });
+  });
+});
+
+// The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F6, §R): a sheet launch appends
+// supplement 5 and records it; a prompt recorded under 4 (the same session, launched before its host made it a sheet
+// launch) or under 3 renders anew
+describe('decideFlags for a sheet launch (the question sheet’s C5, F6)', () => {
+  it.each([
+    ['unrecorded', { append: 'supplement-sheet', off: false, applied: 'external-style-plus-supplement' }],
+    ['supplement:5', { append: 'supplement-sheet', off: false, applied: 'external-style-plus-supplement' }],
+    ['supplement:4', { append: 'supplement-sheet', off: true, applied: 'external-style-plus-supplement' }],
+    ['supplement:3', { append: 'supplement-sheet', off: true, applied: 'external-style-plus-supplement' }],
+    ['none', { append: 'supplement-sheet', off: true, applied: 'external-style-plus-supplement' }],
+  ] as const)('desired the supplement, recorded %s', (recorded, expected) => {
+    const { append, off, applied } = decideFlags('external-style-plus-supplement', recorded, true, 'sheet');
+    expect({ append, off, applied }).toEqual(expected);
   });
 });
 
@@ -305,6 +322,32 @@ describe('ownerChannelLaunch over a scratch config home', () => {
     // MAWS's ask, the set not full otherwise: supplement 3, as with no set at all
     const mawsAsk = { ...FULL_MAWS_TOOL_SET, artifacts: false, documents: false, dashboards: false };
     expect((await ownerChannelLaunch(s, spec({ mawsTools: mawsAsk }), { kind: 'new', transcriptOf: null })).spec.appendSystemPrompt).toBe(TO_HUMAN_SUPPLEMENT);
+  });
+
+  // The question sheet's C5 (F6, §R; X18 as amended): on a host that lists engine.questionSheet, the engine's question tool
+  // is a sheet launch's, supplement 5, and a prompt recorded under 4 renders anew; MAWS's ask is never asked about
+  it('a launch of the engine’s question tool on a host listing engine.questionSheet appends supplement 5, and renders a prompt recorded under 4 anew', async () => {
+    style(configHome);
+    const asked: string[] = [];
+    const sheet: OwnerLaunchSetup = { ...s, hostLists: async (capability) => (asked.push(capability), capability === ENGINE_QUESTION_SHEET_CAPABILITY) };
+    const engineSet = { ...FULL_MAWS_TOOL_SET, question: 'engine' as const };
+    const { spec: decided, record: decision } = await ownerChannelLaunch(sheet, spec({ mawsTools: engineSet }), { kind: 'new', transcriptOf: null });
+    expect(decided).toMatchObject({ appendSystemPrompt: TO_HUMAN_SUPPLEMENT_SHEET, mawsTools: engineSet });
+    expect(decision).toMatchObject({ recorded: 'unrecorded', appended: true, snapshotOff: false, applied: 'external-style-plus-supplement' });
+    expect(asked).toEqual([ENGINE_QUESTION_SHEET_CAPABILITY]);
+    transcript(configHome, TO_HUMAN_SUPPLEMENT_ENGINE);
+    const resumed = await ownerChannelLaunch(sheet, resumeSpec({ mawsTools: engineSet }), { kind: 'resume', transcriptOf: record });
+    expect(resumed.spec).toMatchObject({ appendSystemPrompt: TO_HUMAN_SUPPLEMENT_SHEET, systemPromptSnapshot: 'off' });
+    expect(resumed.record).toMatchObject({ recorded: 'supplement:4', appended: true, snapshotOff: true });
+    recordSnapshot(configHome, TO_HUMAN_SUPPLEMENT_SHEET); // that launch rendered anew: the engine appends its snapshot
+    expect((await ownerChannelLaunch(sheet, resumeSpec({ mawsTools: engineSet }), { kind: 'resume', transcriptOf: record })).record).toMatchObject({ recorded: 'supplement:5', snapshotOff: false });
+    // MAWS's ask: supplement 3, the host not asked
+    asked.length = 0;
+    expect((await ownerChannelLaunch(sheet, spec(), { kind: 'new', transcriptOf: null })).spec.appendSystemPrompt).toBe(TO_HUMAN_SUPPLEMENT);
+    expect(asked).toEqual([]);
+    // a host without it: supplement 4, as before this child
+    const older: OwnerLaunchSetup = { ...s, hostLists: async () => false };
+    expect((await ownerChannelLaunch(older, spec({ mawsTools: engineSet }), { kind: 'new', transcriptOf: null })).spec.appendSystemPrompt).toBe(TO_HUMAN_SUPPLEMENT_ENGINE);
   });
 
   it('a fork reads its parent’s transcript', async () => {

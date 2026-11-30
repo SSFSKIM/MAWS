@@ -8,10 +8,12 @@
 // synthetic variables MAWS's allowlist would drop (`syntheticEnv`), recorded by name in the spawn row, to observe what
 // the engine does with them. Listeners are 127.0.0.1 only.
 import { spawn, type ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve as resolvePath } from 'node:path';
 import type { LaunchSpec } from '@shared/engine/launch-spec';
+import type { SessionId } from '@shared/graph/ids';
 import type { McpStatusResponse } from '@shared/wire/control';
 import type { JournalDirection, JournalRow } from '@shared/wire/journal';
 import { captureLocalKey } from '../../src/engine-host/connectors/local-key';
@@ -233,7 +235,7 @@ export async function startProbeEngine(layout: ProbeLayout, options: { cwd: stri
     ...options.launchEnv,
   };
   const spec = { subagentModel: null, gateway: 'direct', effort: null, extraSettings: null } as unknown as LaunchSpec;
-  const env = { ...buildEnvironment(spec, captured, RELAY_URL, process.pid), ...options.syntheticEnv };
+  const env = { ...buildEnvironment(spec, captured, RELAY_URL, process.pid, null, randomUUID() as SessionId), ...options.syntheticEnv }; // no set: never a sheet launch, so the id is read by nothing
   const flagSettings = mergeFlagSettings(spec);
   const args = [...ENGINE_FLAGS, ...(options.dynamic ? ['--mcp-config', JSON.stringify(options.dynamic)] : []), '--settings', JSON.stringify(flagSettings)];
   assertNoAuthFixture({ cwd: options.cwd, env, args }); // on exactly what the engine is handed, before anything of it runs

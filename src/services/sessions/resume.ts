@@ -23,7 +23,7 @@ import { trustStateOf } from './trust';
 import { ownerChannelLaunch, ownerChannelLaunched } from '../owner/launch'; // P2-C (2026-10-09)
 import { launchScopeOf } from './artifact-scope'; // P2-E1
 import { FULL_MAWS_TOOL_SET } from '@shared/maws/tool-set'; // board ticket 421
-import { servedSet } from './served-set'; // board ticket 421
+import { servedSet, sheetHomeFor, sheetOverride } from './served-set'; // board ticket 421; the question sheet's C5: sheetHomeFor, sheetOverride
 
 export const PAUSED_READY_MS = 15_000; // W14: a resume over a paused terminal CLI is ready within this, or rolled back
 
@@ -43,9 +43,12 @@ export async function runResume(
   try {
     await passLaunchGate(s); // C12: the gate refuses before the trust bootstrap and the handover
     // board ticket 421 (D1, D8): the record's own set, answered once; a host that cannot serve it refuses the resume here,
-    // before the bootstrap and the handover
-    const served = await servedSet(s, { kind: 'kept', set: record.mawsTools ?? FULL_MAWS_TOOL_SET });
+    // before the bootstrap and the handover. The question sheet's C5 (F5): a record whose sheet holds anything is served
+    // with the engine's question tool for this launch, its stored set unchanged; F4: and its launch names the sminos home
+    const kept = await sheetOverride(s, record.mawsTools ?? FULL_MAWS_TOOL_SET, record.engineSessionId);
+    const served = await servedSet(s, { kind: 'kept', set: kept });
     if ('refused' in served) throw new SetupFailure('launching', served.refused);
+    const sminosHome = await sheetHomeFor(s, served.set);
     const trust = await trustStateOf(record.directory, { git: s.git, env: s.env });
     const attestation = input.decision === 'accepted' ? { accepted: true as const, directory: trust.trustKey } : null;
     const route = resumeRouteOf(record, input.options, s.settings()); // P5 O7 M9: `route` before `routed`
@@ -80,7 +83,7 @@ export async function runResume(
     // P5 O12 M11: the record's spawner, as at its start; the bootstrap above named none
     const proofFile = s.spawnerProofs.pathOf(appSessionId);
     const ceiling = launchCeiling(s, appSessionId, record.launchedBy); // observation set 4's review
-    const decided = await ownerChannelLaunch(s, resumeLaunchSpec(record, input.options, { trust: attestation, replay: fixture?.path ?? null, browserBackend: s.browserBackend(appSessionId), proofFile, mawsTools: served.set /* board ticket 421 */, ceiling }, s.settings()), { kind: 'resume', transcriptOf: appSessionId });
+    const decided = await ownerChannelLaunch(s, resumeLaunchSpec(record, input.options, { trust: attestation, replay: fixture?.path ?? null, browserBackend: s.browserBackend(appSessionId), proofFile, mawsTools: served.set /* board ticket 421 */, ceiling, sminosHome /* the question sheet's C5 */ }, s.settings()), { kind: 'resume', transcriptOf: appSessionId });
     let spec = decided.spec;
     // P2-C end
     let end: LaunchEnd;

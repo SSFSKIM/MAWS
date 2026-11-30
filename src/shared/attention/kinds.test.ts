@@ -65,6 +65,16 @@ describe('waitingByCall', () => {
     ]);
     expect([...map.keys()]).toEqual(['toolu_async']);
   });
+
+  // The Task Board's B3 (§19): a board item names no call; were one to carry a call id, it would still mark none
+  it('skips a board item, by its bare id and by the address a window holds', () => {
+    const map = waitingByCall([
+      entry('board:t1', { kind: 'async_input', request: { requestId: 't1' as RequestId, toolUseId: null, taskId: null, agentId: null } }),
+      entry('machine-ref-0000000001/board:t4', { call: 'toolu_board', kind: 'async_input' }),
+      entry('asked', { call: 'toolu_async', kind: 'async_input' }),
+    ]);
+    expect([...map.keys()]).toEqual(['toolu_async']);
+  });
 });
 
 describe('waitingAgents', () => {

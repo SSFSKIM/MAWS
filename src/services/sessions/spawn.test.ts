@@ -315,7 +315,7 @@ describe('session.spawn on the spine', () => {
   };
   const phases = (bus: FakeBus, appSessionId: string) => bus.emittedOf('session.setup').filter((event) => event.appSessionId === appSessionId).map((event) => event.phase);
   // the variable the engine host gives the launch, over a capture that holds another
-  const variableOf = (spec: LaunchSpec | undefined) => buildEnvironment(spec!, { MAWS_LAUNCHED_BY: '{"member":"captured"}' }, 'http://127.0.0.1:9', 4242).MAWS_LAUNCHED_BY;
+  const variableOf = (spec: LaunchSpec | undefined) => buildEnvironment(spec!, { MAWS_LAUNCHED_BY: '{"member":"captured"}' }, 'http://127.0.0.1:9', 4242, null, (spec!.sessionId ?? spec!.resume?.sessionId) as SessionId).MAWS_LAUNCHED_BY;
 
   it('starts a spawned session naming its spawner, the genuine sealed action’s proof written 0600 before the launch', async () => {
     trust(checkout);

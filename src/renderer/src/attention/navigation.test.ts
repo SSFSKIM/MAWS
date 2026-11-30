@@ -120,6 +120,54 @@ describe('attention.navigate', () => {
   });
 });
 
+// The Task Board's B3 M3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §19, Q12): this machine's board
+// item, the next row's oldest, opens the board at its task, with no tab opened or moved in any pane, behind a page too;
+// another machine's t7, which this machine's store may also hold, opens that machine's session as today and never the
+// local board
+describe('a board item', () => {
+  const task = (appSessionId: AppSessionId, id: string): AttentionItem => ({
+    ...item(appSessionId, 'async_input', '2026-01-01T00:00:00.000Z', { request: { requestId: 't7' as RequestId, toolUseId: null, taskId: null, agentId: null }, summary: 'Log in to the cloud console' }),
+    id: id as AttentionId,
+  });
+  const only = (appSessionId: AppSessionId, items: AttentionItem[]) => useAttention.setState({ bySession: new Map([[appSessionId, items]]), version: useAttention.getState().version + 1 });
+
+  it('of this machine: ⌘⇧J and a notice’s button open the board at its task and no tab, behind a page the same', () => {
+    const fix = idOf('Fix sidebar drag');
+    only(fix, [task(fix, at('board:t7'))]);
+    const main = useLayout.getState().main;
+    runAction('attention.next');
+    expect(useLayout.getState().destination).toEqual({ kind: 'taskBoard', task: 't7' });
+    expect(useLayout.getState().main, 'no tab opened or moved').toBe(main);
+    useLayout.getState().openDestination({ kind: 'projects' });
+    runAction('attention.next');
+    expect(useLayout.getState().destination).toEqual({ kind: 'taskBoard', task: 't7' });
+    useLayout.getState().closeDestination();
+    fake.event('attention.navigate', { appSessionId: fix, attentionId: at('board:t7'), source: 'notification' });
+    expect(useLayout.getState().destination).toEqual({ kind: 'taskBoard', task: 't7' });
+    expect(useLayout.getState().main).toBe(main);
+  });
+
+  it('of another machine: opens that machine’s session through its lane’s opener as any of its items does, and never this machine’s board', () => {
+    const board: string[] = [];
+    const offBoard = registerTranscriptActions({ openTaskBoard: (id) => void board.push(id) });
+    const theirs = addressOf(OTHER_MACHINE, 'b7' as AppSessionId);
+    const opened: ListedSession[] = [];
+    const offOpener = registerRemoteOpener('B', (listed) => opened.push(listed));
+    useSessions.setState({ listed: new Map([[theirs, { ...remoteRow(OTHER_MACHINE, 'b7', { title: 'Studio b7' }), appId: theirs }]]), listedMachines: new Set([OTHER_MACHINE]) });
+    useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items: [task(theirs, addressOf(OTHER_MACHINE, 'board:t7'))], greyed: false });
+    try {
+      runAction('attention.next');
+      expect(opened.map((l) => l.appId)).toEqual([theirs]);
+      expect(useLayout.getState().destination).toBeNull();
+      expect(board, 'another store’s t7 opens nothing of this machine’s').toEqual([]);
+    } finally {
+      offOpener();
+      offBoard();
+      useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items: [], greyed: false });
+    }
+  });
+});
+
 // P5 O7 M6 (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, M6): another machine's item, with no tab open and
 // no record, opens through its lane's opener (M2's pane) from ⌘⇧J, a notification click and a fallback toast; a greyed
 // machine's item is never ⌘⇧J's answer.

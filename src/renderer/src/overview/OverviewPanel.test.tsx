@@ -395,6 +395,21 @@ it('with a page open under it, one Esc closes the Overview and the page stays', 
   expect(document.getElementById('region-page')).not.toBeNull();
 });
 
+// The Task Board's B3 (N9, the branch's Mac run): a page opened by an action inside the panel (a task line's Open)
+// closes it, so the page is not drawn under it, and the page takes the keyboard; one opened from outside leaves it open.
+it('a page opened from inside the panel closes it and the page takes the keyboard; one opened from outside leaves it open', async () => {
+  render(<><World /><DestinationPage /></>);
+  act(() => useLayout.getState().setOverviewOpen(true));
+  act(() => useLayout.getState().openDestination({ kind: 'library' }));
+  expect(useLayout.getState().overviewOpen).toBe(true);
+  act(() => useLayout.getState().closeDestination());
+  fireEvent.click(panel());
+  act(() => useLayout.getState().openDestination({ kind: 'library' }));
+  expect(screen.queryByRole('dialog', { name: 'Overview' })).toBeNull();
+  expect(useLayout.getState().destination).toEqual({ kind: 'library' });
+  expect(document.activeElement).toBe(document.getElementById('region-page'));
+});
+
 it('Escape dismisses the Overview even after focus moves outside it', async () => {
   const user = userEvent.setup();
   render(<World />);

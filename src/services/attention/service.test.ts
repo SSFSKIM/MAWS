@@ -1,12 +1,15 @@
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AttentionItemSchema, type AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';
-import type { AppSessionId } from '@shared/graph/ids';
+import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { CommandName, EventName, HostState } from '@shared/ipc/schema';
 import { validateEventPayload } from '@shared/ipc/validate';
 import { interruptedSummary, PERSIST_RETRY_MS, startAttentionService, type AttentionServiceDeps } from './service';
 import type { AttentionStore } from './store';
+import { summary, tempDir } from '../../../test/support/index-fixture';
+import { Index } from '../index/index';
 import { laneAAttention } from '../lane-a/attention';
 import type { LaneAView } from '../lane-a/driver';
 
@@ -1096,8 +1099,95 @@ describe('sheet items', () => {
     service.stop();
   });
 
+  // HR5, the sheet's holder's request: published and never persisted, as the board's items are. Their kind is one the
+  // load's merge skips and the sheet's feed re-projects them at start, so a stored row serves nothing, and it would make
+  // a discovered record non-bare, refusing it a bind. A row an earlier build stored is dropped at the first load.
+  it('sheet items neither persisted nor restored; a discovered record carrying one yields to a bind', async () => {
+    const dir = tempDir();
+    const index = new Index(join(dir.path, 'index.sqlite'));
+    try {
+      const discovered = index.sessions.upsertFromSummary(summary({ sessionId: SID as SessionId })).record.appId; // bare
+      await index.attention.replaceForSession(discovered, [{ ...sheetItem('q0'), appSessionId: discovered }]); // an earlier build's row
+      const { service } = setup({ store: index.attention as unknown as FakeStore });
+      await service.ready;
+      expect(service.list(), 'not restored').toEqual([]);
+      const q1 = { ...sheetItem('q1'), appSessionId: discovered };
+      service.setSheetItems(discovered, [q1], []);
+      expect(service.list(), 'published').toEqual([q1]);
+      await service.settled();
+      expect(await index.attention.list(), 'the earlier row dropped, the live one never written').toEqual([]);
+      const launched = index.sessions.createForLaunch({ directory: '/w', additionalDirectories: [], worktree: null, model: { requested: null, resolved: null }, effort: null, permissionMode: { requested: 'default', effective: 'default', refusal: null } }).record.appId;
+      expect(index.sessions.bindEngineId(launched, SID as SessionId).appId).toBe(launched);
+      expect(index.sessions.get(discovered), 'yielded as bare').toBeNull();
+      service.stop();
+    } finally {
+      index.close();
+      dir.dispose();
+    }
+  });
+
   it('is not restored from the store: the sheet service re-projects its records at start', async () => {
     const { service, last } = setup({ store: new FakeStore([sheetItem('q1')]) });
+    await service.ready;
+    expect(last()).toEqual([]);
+    expect(service.list()).toEqual([]);
+    service.stop();
+  });
+});
+
+// The Task Board's B3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §19; Q10, Q13): a sixth list, the
+// session's open blocking tasks from the board's watch (src/services/task-board/attention.ts), a live projection with no
+// request view, never restored from the store, and silent whole: a new task is the asker's mod's to announce.
+describe('board items', () => {
+  const boardItem = (task: string): AttentionItem =>
+    AttentionItemSchema.parse({
+      id: `board:${task}`, appSessionId: APP, sessionId: SID, kind: 'async_input', request: { requestId: task, toolUseId: null, taskId: null, agentId: null },
+      summary: 'Log in to the cloud console', createdAt: AT, state: 'pending', stateChangedAt: AT, expiresAt: null,
+    });
+
+  it('merges them after the rest, replaces them whole, each silent on every change; answers attention.request with none and asks the host nothing', async () => {
+    const { service, fire, batch, last, changed, handlers, dispatch } = setup();
+    await service.ready;
+    const permission = item({ kind: 'permission', state: 'pending' });
+    fire('session.brokerItems', { appSessionId: APP, items: [permission] });
+    const [t1, t4] = [boardItem('t1'), boardItem('t4')];
+    service.setBoardItems(APP, [t1]);
+    expect(changed.at(-1)).toEqual({ appSessionId: APP, items: [permission, t1], silent: [t1.id] });
+    service.setBoardItems(APP, [t1, t4]);
+    expect(changed.at(-1)).toEqual({ appSessionId: APP, items: [permission, t1, t4], silent: [t1.id, t4.id] });
+    expect(await handlers.get('attention.request')!({ appSessionId: APP, requestId: 't1' })).toEqual({ event: null });
+    expect(dispatch).not.toHaveBeenCalled();
+    batch(event('turn.started', { userMessageUuid: null, origin: 'human' })); // no turn retires them
+    expect(last()).toEqual([permission, t1, t4]);
+    service.setBoardItems(APP, [t4]);
+    expect(last()).toEqual([permission, t4]);
+    service.setBoardItems(APP, []);
+    expect(last()).toEqual([permission]);
+    service.stop();
+  });
+
+  // M3's review: a persisted row would make a discovered record non-bare (refusing it a bind) and would meet its own id
+  // in the store's table when its task moves to its target's successor
+  it('publishes them and never hands them to the store: a change of them alone writes nothing', async () => {
+    const { service, store, fire, last } = setup();
+    await service.ready;
+    const permission = item({ kind: 'permission', state: 'pending' });
+    fire('session.brokerItems', { appSessionId: APP, items: [permission] });
+    service.setBoardItems(APP, [boardItem('t1')]);
+    await service.settled();
+    expect(last()).toEqual([permission, boardItem('t1')]);
+    expect(service.list()).toEqual([permission, boardItem('t1')]);
+    expect(store.replaced).toEqual([[APP, [permission]]]);
+    service.setBoardItems(APP, [boardItem('t4')]);
+    service.setBoardItems(APP, []);
+    await service.settled();
+    expect(last()).toEqual([permission]);
+    service.stop();
+    expect(store.replaced).toHaveLength(1);
+  });
+
+  it('is not restored from the store: the watch’s first read projects them again', async () => {
+    const { service, last } = setup({ store: new FakeStore([boardItem('t1')]) });
     await service.ready;
     expect(last()).toEqual([]);
     expect(service.list()).toEqual([]);

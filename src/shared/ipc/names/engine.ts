@@ -24,4 +24,5 @@ export const mainOnlyEvents = ['engine.prestart'] as const;
 // P5 O10: `engine.pendingItems` is the endpoint's (lane B's pending counts for `notify`), sent from `mawsd`, never a window.
 // Ticket 851, M2: `engine.prestarts`, the hidden set, the endpoint's from `mawsd` (M4); the xhigh panel: `engine.relayHealth.cached`,
 // the prestart's cache-only read of the relay, the spine's
-export const mainOnlyCommands = ['engine.configure', 'engine.policy.set', 'engine.observedFacts' /* P2-A */, 'engine.pendingItems', 'engine.prestarts', 'engine.relayHealth.cached'] as const;
+// The question sheet's C5 (M4): `engine.sheetOwed`, the table of what each session's sheet shows owed, the spine's teller's
+export const mainOnlyCommands = ['engine.configure', 'engine.policy.set', 'engine.observedFacts' /* P2-A */, 'engine.pendingItems', 'engine.prestarts', 'engine.relayHealth.cached', 'engine.sheetOwed'] as const;

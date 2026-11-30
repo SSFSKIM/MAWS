@@ -16,7 +16,9 @@
 // (the stderr line `stub-engine stdin <frames> frames, <user> user` at its exit) and `--stub-print-env <K1,K2>` (each
 // as the stderr line `stub-engine env K=V` at its start); `--stub-burst <file>,<lines>` (once `<file>` exists, that
 // many padded `system/status` lines of about 1 KB at once: output nobody asked for, a session host's ring overflow
-// under a reader that stopped reading). `--version` alone answers the tested version. A write the
+// under a reader that stopped reading); `--stub-mcp-status <json>` (every `mcp_status` read answered at once with that
+// response, where the replay would answer an unrecorded read empty: the question sheet's C5, M4, whose ring is written
+// only for a process that shows sminos's tool). `--version` alone answers the tested version. A write the
 // fixture never recorded ends the replay as a mismatch: the reason on stderr and exit 1. An `end_session` and the end of
 // stdin end it with 0, SIGTERM with the signal, as the engine does.
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -79,6 +81,9 @@ if (!prelude) {
 
 for (const key of (option('--stub-print-env') ?? '').split(',').filter(Boolean)) process.stderr.write(`stub-engine env ${key}=${process.env[key] ?? ''}\n`);
 
+const mcpStatus = option('--stub-mcp-status');
+const mcpAnswer: unknown = mcpStatus === undefined ? undefined : JSON.parse(mcpStatus);
+
 const burst = option('--stub-burst');
 if (burst !== undefined) {
   const [file, lines] = burst.split(',');
@@ -127,6 +132,11 @@ input.on('line', (line) => {
   }
   frames += 1;
   if ((frame as { type?: string }).type === 'user') users += 1;
+  const request = frame as { type?: string; request_id?: string; request?: { subtype?: string } };
+  if (mcpAnswer !== undefined && request.type === 'control_request' && request.request?.subtype === 'mcp_status') {
+    process.stdout.write(`${JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: request.request_id, response: mcpAnswer } })}\n`);
+    return;
+  }
   adoptInitialize(frame as never);
   replay.write(frame).catch((error: unknown) => {
     // a mismatch is also an item (below); a write after the replay ended is the engine's dropped input

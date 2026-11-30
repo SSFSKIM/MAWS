@@ -39,6 +39,7 @@ export function spyActions(): TranscriptActions {
     openAsk: vi.fn(), openDelivered: vi.fn(async () => null), revealDelivered: vi.fn(async () => null), // E1
     openSideThread: vi.fn(), // E3
     openSheet: vi.fn(), // the question sheet's C3 M4
+    openTaskBoard: vi.fn(), // the Task Board's B3 M3
     replyToPeer: vi.fn(async () => {}), peerReplies: NO_ACTIONS.peerReplies, // E7
     openArtifact: vi.fn(), // E2; P3-L M6b
     // E4d start

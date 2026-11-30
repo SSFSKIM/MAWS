@@ -9,9 +9,10 @@
 # change its `Affected:` trailers list can reach, or the whole suite where vitest's module graph cannot see (the plan
 # says which, and why, in its summary). Such a run is never landing evidence (ci-kit's test-history spec, M4). A `Lane:`
 # trailer (ci-gate.sh --lane vm or vm-trial) sends the run's MAC_VM_E2E groups to ci-kit's macOS guest alone. A job the
-# plan puts on the guest's labels never builds out/, which the guest's 4 GB cannot: the pool's e2e-build job builds the
-# variants those jobs need at the tested sha, and e2e-vm runs them, restoring out/ from its artifacts (ci-kit's mac-lane
-# concurrency spec, Decision Log "out/ is built on the pool"). On a macOS lane the eligible groups on HOSTED_MAC_E2E, or
+# plan puts on the guest's labels never builds out/, which the guest's 4 GB cannot: the e2e-build job, on class 1a's
+# Linux box (the pool's, or hosted Linux when class 1a is off the pool), builds the variants those jobs need at the
+# tested sha, and e2e-vm runs them, restoring out/ from its artifacts (ci-kit's mac-lane concurrency spec, Decision Log
+# "out/ is built on the pool"). On a macOS lane the eligible groups on HOSTED_MAC_E2E, or
 # every eligible group of a run under `Lane: hosted` (ci-gate.sh --lane hosted; `no-hosted` keeps them all here), run on
 # GitHub's hosted Macs. HOSTED_MAC_ROUTE (Hosted-Route: overrides it) defaults to mirror: e2e-hosted waits on the pool
 # for SSFSKIM/maws-app. With direct, e2e runs the group here on macos-26, without the filter, scan or waiter. The lists
@@ -378,7 +379,7 @@ jobs:
     # GATE_RUNNER (linux, macos or pool), each e2e job its lane's runner or, for POOL_E2E, the pool's or hosted Linux's;
     # on the Mac, the exclusive instance's labels, the shared instances' for unit:darwin and the e2e groups on
     # MAC_SHARED_E2E, or [ci-kit-mac-solo] for those on MAC_VM_E2E (the guest's alone under a `Lane:`), which e2e-vm runs
-    # after e2e-build, on the pool, made their out/.
+    # after e2e-build, on class 1a's Linux box, made their out/.
     # A push to master runs nothing here (the warm job of Decision Log 26 left with Decision Log 53); master's class 1a
     # is the landing gate's.
     runs-on: ${{ vars.GATE_RUNNER == 'macos' && fromJSON('["self-hosted","macOS","ARM64"]') || vars.GATE_LIGHT_RUNNER || 'ubuntu-slim' }}
@@ -812,11 +813,12 @@ jobs:
           if-no-files-found: ignore
 
   # The out/ variants the guest-eligible e2e groups restore (the plan's e2e_build; ci-kit's mac-lane concurrency spec,
-  # Decision Log "out/ is built on the pool"), each built once at this sha on a pool box through scripts/e2e-build.sh's
-  # own build-and-store, into a cache of this job's own, and uploaded as the artifact e2e-build-<sha>-<variant>, which
-  # holds that cache's <sha>/<variant>/{out,digest}. Only when the plan puts an e2e job on the guest's labels; else the
-  # job does not run and the pool's minutes are as before. Kept a week, as the e2e reports are, so a rerun of an e2e-vm
-  # job finds its build; overwritten by a rerun of this job.
+  # Decision Log "out/ is built on the pool"), each built once at this sha through scripts/e2e-build.sh's own
+  # build-and-store, into a cache of this job's own, and uploaded as the artifact e2e-build-<sha>-<variant>, which holds
+  # that cache's <sha>/<variant>/{out,digest}. Only when the plan puts an e2e job on the guest's labels; else the job
+  # does not run. Its box follows class 1a: the pool's cpus-4, or hosted Linux when class 1a is linux or macos
+  # (gate-plan.mjs's E2E_BUILD_BOX), so a run routed off a pool that is down waits on no pool job. Kept a week, as the
+  # e2e reports are, so a rerun of an e2e-vm job finds its build; overwritten by a rerun of this job.
   e2e-build:
     needs: plan
     if: needs.plan.outputs.e2e_build != '[]'

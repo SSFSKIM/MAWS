@@ -3,9 +3,12 @@
 // walks every state in which a session's transcript is not visible, for each of its two carriers, the tab on screen and
 // the floating card, and the session is left out in each. Every id is invented.
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { AppSessionId } from '@shared/graph/ids';
+import type { AppSessionId, AttentionId } from '@shared/graph/ids';
+import { addressOf } from '@shared/machine/address';
 import { LAYOUT_DEFAULTS, type TabRef } from '@shared/ipc/schema/layout';
-import { at, TEST_MACHINE } from '../../../../test/support/machine';
+import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
+import { useNotices } from '../stores/notices';
+import { registerTranscriptActions } from '../transcript/view/registry';
 import { useFloatingCard } from '../shell/floating';
 import { useLayout } from '../stores/layout';
 import { mainShowing } from '../test-support/panel';
@@ -58,5 +61,26 @@ describe('the sessions in front', () => {
     CARRIERS[carrier]();
     hide();
     expect(inFront()).not.toContain(A);
+  });
+});
+
+// The Task Board's B3 M3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §19, Q12): a board item is in no
+// transcript; this machine's opens the board at its task through the transcript actions, before anything of a
+// transcript, and another machine's opens nothing here and says nothing
+describe('a board item', () => {
+  it('of this machine opens the board at its task, and of another machine nothing', () => {
+    const opened: string[] = [];
+    const off = registerTranscriptActions({ openTaskBoard: (task) => void opened.push(task) });
+    const said = useNotices.getState().notices.length;
+    try {
+      showing.showWaiting(A, at('board:t7' as AttentionId));
+      showing.showWaiting(A, 'board:t8' as AttentionId);
+      expect(opened).toEqual(['t7', 't8']);
+      showing.showWaiting(A, addressOf(OTHER_MACHINE, 'board:t7' as AttentionId));
+      expect(opened, 'another store’s t7').toEqual(['t7', 't8']);
+      expect(useNotices.getState().notices, 'nothing said gone').toHaveLength(said);
+    } finally {
+      off();
+    }
   });
 });

@@ -131,3 +131,42 @@ describe('a session waiting on sheet questions', () => {
     expect(glyphFor(record('s'), null, [item('s', 'async_input', at)])).toMatchObject({ tone: 'info', label: 'Question waiting' });
   });
 });
+
+// The Task Board's B3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md Q11, N4 to N6): a session with an
+// open blocking task reads the task's mark where its glyph stands, pulsing while it works; a request inside the session
+// keeps the glyph while it waits; a sheet question beside a task gives the task's mark
+describe('a session that holds an open blocking task', () => {
+  const task = (id: string) => item('s', 'async_input', at, { id: `board:${id}` as never });
+  const lifted = (id: string) => item('s', 'async_input', at, { id: `machine-ref-0000000001/board:${id}` as never });
+  const asked = (question: string) => item('s', 'async_input', at, { id: `sheet:5eed0000-0000-4000-8000-000000000042:${question}` as never });
+  const MARK = { char: '□', tone: 'warning', label: 'Task for you' };
+
+  it('reads the task’s mark alone, bare or lifted, pulsing while working or starting and at rest when idle, stopped or with no digest', () => {
+    expect(glyphFor(record('s'), digest('s', { phase: 'working' }), [task('t1')])).toEqual({ ...MARK, pulse: true });
+    expect(glyphFor(record('s'), digest('s', { phase: 'starting' }), [lifted('t1')])).toEqual({ ...MARK, pulse: true });
+    for (const phase of ['idle', 'exited', 'waiting'] as const) expect(glyphFor(record('s'), digest('s', { phase }), [task('t1')]), phase).toEqual({ ...MARK, pulse: false });
+    expect(glyphFor(record('s'), null, [task('t1'), task('t4')])).toEqual({ ...MARK, pulse: false });
+    expect(glyphFor(record('s', { holder: { kind: 'terminal', pid: 7 } }), null, [task('t1')]), 'a terminal session held with no bridge').toEqual({ ...MARK, pulse: false });
+  });
+
+  it('reads the other request’s glyph while one waits beside it: a permission prompt, a question, a plan, an error', () => {
+    const r = record('s');
+    expect(glyphFor(r, digest('s', { phase: 'working' }), [task('t1'), item('s', 'permission', at)]).label).toBe('Needs approval');
+    expect(glyphFor(r, digest('s'), [task('t1'), item('s', 'question', at)]).label).toBe('Question');
+    expect(glyphFor(r, digest('s'), [task('t1'), item('s', 'plan', at)]).label).toBe('Plan review');
+    expect(glyphFor(r, digest('s'), [task('t1'), item('s', 'error', at)]).label).toBe('Needs you: error');
+    expect(glyphFor(r, digest('s'), [task('t1'), item('s', 'async_input', at)]).label, 'the owner channel’s question').toBe('Question waiting');
+  });
+
+  it('reads the task’s mark beside sheet questions, and the calm sheet glyph once the task is gone', () => {
+    expect(glyphFor(record('s'), null, [asked('q1'), task('t1')])).toEqual({ ...MARK, pulse: false });
+    expect(glyphFor(record('s'), null, [asked('q1')])).toMatchObject({ tone: 'info', label: 'Question waiting' });
+  });
+
+  it('as a listed row, pulses while its word is busy', () => {
+    expect(listedGlyph('busy', [task('t1')])).toEqual({ ...MARK, pulse: true });
+    expect(listedGlyph('idle', [task('t1')])).toEqual({ ...MARK, pulse: false });
+    expect(listedGlyph('busy', [task('t1'), item('s', 'permission', at)]).label).toBe('Needs approval');
+    expect(listedGlyph('busy', [asked('q1'), task('t1')]).label).toBe('Task for you');
+  });
+});

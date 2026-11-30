@@ -82,6 +82,31 @@ describe('the tone of a mark that stands for waiting sessions', () => {
   });
 });
 
+// The Task Board's B3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md N7, Q11): a session with an open
+// blocking task stands in Needs you in the warning tone, running or stopped, and counts; a sheet question beside the task
+// keeps no calm, and a project's count and the toolbar's badge over it read the warning tone
+describe('a session that holds an open blocking task', () => {
+  const SHEET = '5eed0000-0000-4000-8000-000000000042';
+  const task = (id: string, at = '2026-11-24T09:00:00Z') => item(id, 'async_input', at, { id: `board:t1` as AttentionItem['id'] });
+  const asked = (id: string, question: string) => item(id, 'async_input', '2026-11-24T10:00:00Z', { id: `sheet:${SHEET}:${question}` as AttentionItem['id'] });
+  const rows = (bySession: Record<string, AttentionItem[]>, holder: SessionRecord['holder'] = { kind: 'none' }) =>
+    needsYou(new Map(Object.entries(bySession).map(([id, items]) => [id as AppSessionId, items])), new Map(Object.keys(bySession).map((id) => [id as AppSessionId, record(id, { holder })])));
+
+  it('is a tier 1 row in the warning tone, stopped or running, that counts', () => {
+    for (const holder of [{ kind: 'none' }, { kind: 'terminal', pid: 7 }] as SessionRecord['holder'][]) {
+      expect(rows({ s: [task('s')] }, holder), holder.kind).toEqual([{ appSessionId: 's', oldest: task('s'), count: 1, tier: 1 }]);
+    }
+  });
+
+  it('is not calm beside a sheet question, nor is a count or a badge over it', () => {
+    expect(calmWaiting([asked('a', 'q1'), task('a')])).toBe(false);
+    expect(calmWaiting([task('a')])).toBe(false);
+    expect(rows({ a: [asked('a', 'q1'), task('a')] })[0]?.calm).toBeUndefined();
+    expect(waitingTone(rows({ a: [asked('a', 'q1')], b: [task('b')] }))).toBe('warning');
+    expect(waitingTone(rows({ a: [asked('a', 'q1'), task('a')] }))).toBe('warning');
+  });
+});
+
 describe('needs-you ordering', () => {
   it('lists one row per waiting session, longest wait first', () => {
     expect(needsYou(atLoad(), records).map((row) => titleOf(row.appSessionId))).toEqual([

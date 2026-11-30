@@ -28,6 +28,12 @@
 // open sheet question of the session's record (`setSheetItems`, src/services/sheet/attention.ts), a live projection as
 // lane A's is: never restored (the sheet service re-projects its records at start), retired by no turn, and with no
 // request view (`attention.request` answers none for one: a sheet question is answered on the sheet).
+// The Task Board's B3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §19; Q10, Q13): a sixth list, each
+// open blocking task whose target is the session (`setBoardItems`, src/services/task-board/attention.ts), a live
+// projection of the board's watch: published and never persisted (M3's review: a stored row would make a discovered
+// record non-bare, refusing it a bind, and would meet its own id in the store's table when its task moves to its
+// target's successor), so never restored (the next load's first read projects it again), retired by no turn, with no
+// request view, and every item silent: a new task is the asker's mod's to announce, never MAWS's.
 import type { AttentionItem } from '@shared/graph/attention';
 import { waits } from '@shared/attention/kinds';
 import type { SessionEvent } from '@shared/graph/events';
@@ -134,6 +140,8 @@ export interface AttentionService {
   // The question sheet's C3 M4: the session's sheet items whole (replacing the last); `silent` ids join `restoredIds`
   // before the change is emitted, as the owner channel's do (questions that waited before the launch, an unarchive).
   setSheetItems(appSessionId: AppSessionId, items: AttentionItem[], silent: readonly AttentionId[]): void;
+  // The Task Board's B3: the session's board items whole (replacing the last), each one silent.
+  setBoardItems(appSessionId: AppSessionId, items: AttentionItem[]): void;
   // The session was seen up to `at` (ms; its last-seen mark moved): its errors raised at or before then retire for good.
   seen(appSessionId: AppSessionId, at: number): void;
   settled(): Promise<void>; // every change so far has reached the store
@@ -150,7 +158,9 @@ interface SessionState {
   owner: AttentionItem[]; // P2-C: the owner channel's projection
   laneA: { item: AttentionItem; request: SessionEvent }[]; // P5 O9 M6
   sheet: AttentionItem[]; // the question sheet's C3 M4
+  board: AttentionItem[]; // the Task Board's B3
   signature: string;
+  stored: string; // the Task Board's B3: the signature of what the store is to hold, the list less its sheet and board items
   // retired live since this run started, per kind: the moment (ms) before which a persisted item of the kind stays retired
   retiredBefore: Map<AttentionItem['kind'], number>;
   apiError: string | null; // the main conversation's last assistant message, when it is the engine's API error envelope: its text
@@ -170,10 +180,14 @@ export function startAttentionService(deps: AttentionServiceDeps): AttentionServ
 
   const stateOf = (id: AppSessionId): SessionState => {
     let state = sessions.get(id);
-    if (!state) sessions.set(id, (state = { broker: [], derived: new Map(), owner: [], laneA: [], sheet: [], signature: '[]', retiredBefore: new Map(), apiError: null, mode: null, unreconciled: new Set() }));
+    if (!state) sessions.set(id, (state = { broker: [], derived: new Map(), owner: [], laneA: [], sheet: [], board: [], signature: '[]', stored: '[]', retiredBefore: new Map(), apiError: null, mode: null, unreconciled: new Set() }));
     return state;
   };
-  const merged = (state: SessionState): AttentionItem[] => [...state.broker, ...state.derived.values(), ...state.owner, ...state.laneA.map((e) => e.item), ...state.sheet];
+  // What the store holds: every list but the sheet's and the board's, which are published and never persisted (the
+  // comment at the top; HR5, the sheet's holder's: a sheet item's kind is one the load's merge skips and the sheet's
+  // feed re-projects them at start, so a stored row serves nothing and would refuse a discovered record its bind)
+  const durable = (state: SessionState): AttentionItem[] => [...state.broker, ...state.derived.values(), ...state.owner, ...state.laneA.map((e) => e.item)];
+  const merged = (state: SessionState): AttentionItem[] => [...durable(state), ...state.sheet, ...state.board];
 
   // Persistence (M5 review): the sessions whose stored list is behind the in-memory one, written in order; a failed
   // write stays owed, is retried with the next change and after PERSIST_RETRY_MS, and makes settled() reject until a
@@ -188,7 +202,7 @@ export function startAttentionService(deps: AttentionServiceDeps): AttentionServ
   let failure: unknown = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   const write = (id: AppSessionId, op: 'replace' | 'retire') =>
-    op === 'retire' ? deps.store.retireForSession(id) : deps.store.replaceForSession(id, merged(sessions.get(id) ?? stateOf(id)));
+    op === 'retire' ? deps.store.retireForSession(id) : deps.store.replaceForSession(id, durable(sessions.get(id) ?? stateOf(id)));
   let passes = 0; // P5 O3-D M2: write passes queued or running
   const writeOwed = () => {
     passes += 1;
@@ -226,13 +240,17 @@ export function startAttentionService(deps: AttentionServiceDeps): AttentionServ
   // P5 O3-D (D13): the restored ids among a change's items travel on it, so a reader in another process hears them in band
   const silentOf = (items: readonly AttentionItem[]): AttentionId[] => items.flatMap((item) => (restoredIds.has(item.id) ? [item.id] : []));
 
-  // After any change: emit and persist the session's whole list when it differs from the last one.
+  // After any change: emit the session's whole list when it differs from the last one, and persist what the store holds
+  // of it when that differs.
   const changed = (id: AppSessionId, state: SessionState) => {
     const items = merged(state);
     const signature = JSON.stringify(items);
     if (signature === state.signature) return;
     state.signature = signature;
     deps.emit('attention.changed', { appSessionId: id, items, silent: silentOf(items) });
+    const stored = JSON.stringify(durable(state));
+    if (stored === state.stored) return;
+    state.stored = stored;
     owed.set(id, 'replace');
     writeOwed();
   };
@@ -447,7 +465,7 @@ export function startAttentionService(deps: AttentionServiceDeps): AttentionServ
         restoredIds.add(item.id);
         state.derived.set(item.id, item);
       }
-      if (JSON.stringify(merged(state)) !== JSON.stringify(items)) owed.set(id, 'replace'); // the store holds what was dropped
+      if (JSON.stringify(durable(state)) !== JSON.stringify(items)) owed.set(id, 'replace'); // the store holds what was dropped
       changed(id, state);
       writeOwed();
     }
@@ -512,6 +530,14 @@ export function startAttentionService(deps: AttentionServiceDeps): AttentionServ
     changed(id, state);
   };
 
+  // The Task Board's B3: a live projection, as the sheet's, and silent whole (Q10)
+  const setBoardItems = (id: AppSessionId, items: AttentionItem[]) => {
+    for (const item of items) restoredIds.add(item.id);
+    const state = stateOf(id);
+    state.board = [...items];
+    changed(id, state);
+  };
+
   return {
     ready,
     restoredIds,
@@ -519,6 +545,7 @@ export function startAttentionService(deps: AttentionServiceDeps): AttentionServ
     setOwnerItems, // P2-C
     setLaneAItems, // P5 O9 M6
     setSheetItems, // the question sheet's C3 M4
+    setBoardItems, // the Task Board's B3
     seen,
     settled: async () => {
       await attempt;

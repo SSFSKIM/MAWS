@@ -207,6 +207,13 @@ export const SheetModelSchema = z.looseObject({
 });
 export type SheetModel = z.infer<typeof SheetModelSchema>;
 
+/**
+ * One read of a record with what it found (the question sheet's C5, F5): its model; no record; `busy`, a read that could
+ * not pair while the record moved (the service's `read` then answers the last verified model); or a record this build
+ * cannot read, with why.
+ */
+export type SheetRecordRead = { status: 'ok'; model: SheetModel } | { status: 'none' } | { status: 'busy' } | { status: 'unreadable'; why: string };
+
 // A map keyed by inbox keys, every own key kept: `__proto__` is a valid key, and `z.record` would drop it (its output is
 // built by assignment, which sets a prototype for that name). Only a plain object is a map: anything else, a list of
 // pairs included, reaches the entries' schema as null and is refused. `Object.fromEntries` defines each key as its own.

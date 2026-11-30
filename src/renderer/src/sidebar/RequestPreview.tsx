@@ -8,7 +8,7 @@
 // nothing, because keyboard approval belongs to the focused session pane or Overview card alone (§5.1, binding).
 import { useRef, useState, type MouseEvent, type PointerEvent } from 'react';
 import type { SessionEvent } from '@shared/graph/events';
-import { ATTENTION_HEADINGS, type AttentionTone } from '@shared/attention/headings';
+import { ATTENTION_HEADINGS, headingOf, type AttentionTone } from '@shared/attention/headings';
 import { isReadOnlyRequest } from '@shared/attention/read-only-tools';
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { Slots } from '../app/slots';
@@ -69,7 +69,7 @@ export const RequestPreview: Slots['requestCard'] = ({ item, request, placement 
   const now = useNow();
   const [delivery, setDelivery] = useState<Delivery>('idle');
 
-  const heading = HEADINGS[item.kind];
+  const heading = headingOf(item);
   const shown = request ? describe(request) : { title: item.summary, input: null };
   const answerable = useSessionControls(item.appSessionId)?.capability('answer').available === true; // P5 O9 M4: none for a session held elsewhere
   const canAnswer = placement === 'hover' && item.kind === 'permission' && waits(item) && answerable && isReadOnlyRequest(request);

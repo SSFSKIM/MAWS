@@ -60,7 +60,7 @@
 import { RL1_CAPABILITIES, type Action, type Certificates, type OrgState, type SigningKey } from 'org-protocol';
 import type { EndpointPolicy, Policy } from '../policy';
 import { isCeiling } from '../policy';
-import type { NewHostEntry } from '@shared/ipc/schema/channel';
+import { sheetSrc, type NewHostEntry } from '@shared/ipc/schema/channel';
 import type { LogProject } from '../hub-link';
 import type { SessionLaneMessage } from '../notify';
 import type { EndpointState } from '../state/store';
@@ -903,6 +903,9 @@ export class Rl10 {
    * (the journal's `UNIQUE(src)`). sminos's three host kinds map as they come: `message` and `answered` by their text, a
    * `question` by its questions (one text, or several, joined as the channel draws them) and its choices; its time is the
    * event's `ts` (in UTC), else now. An entry no session is named for, which nobody could be ranked on, is not kept.
+   * The question sheet's C5 (F25, §Z): a `question` or an `answered` whose own `src` is sminos's `sheet:<session>:<id>`
+   * (its projection of a record to the project log) is recorded under the sheet's src for its kind (`sheetSrc`), the one
+   * lane B gives the same question and its outcome, so the journal keeps the first arrival of each.
    */
   #journal(message: SessionLaneMessage): void {
     const channel = this.#ctx.channel;
@@ -916,7 +919,8 @@ export class Rl10 {
     const choices = kind === 'question' && Array.isArray(event.choices) ? event.choices.filter((c): c is string => typeof c === 'string') : [];
     const said = typeof event.ts === 'string' ? Date.parse(event.ts) : NaN;
     const at = new Date(Number.isFinite(said) ? said : this.#ctx.now()).toISOString();
-    const src = [message.project, writer, String(event.seq)].map(encodeURIComponent).join('/');
+    const sheet = sheetOf(event.src);
+    const src = kind === 'message' || sheet === null ? [message.project, writer, String(event.seq)].map(encodeURIComponent).join('/') : sheetSrc(message.project, sheet.session, sheet.id, kind);
     try {
       channel.record({ project: message.project, appSessionId: null, engineSessionId: message.session as NewHostEntry['engineSessionId'], lane: 'A', kind, text, ...(choices.length > 0 ? { choices } : {}), at, src });
     } catch (error) {
@@ -1023,6 +1027,15 @@ export class Rl10 {
     // v1 events held for want of the key can be checked now.
     if (kept === 'kept') await this.relay.retry();
   }
+}
+
+// A sheet question's identity in sminos's own `src` (`sheet:<session>:<id>`, `src` in sminos_sheet_step.py), the id the
+// part after the last colon; null for any other src.
+function sheetOf(src: unknown): { session: string; id: string } | null {
+  if (typeof src !== 'string' || !src.startsWith('sheet:')) return null;
+  const rest = src.slice('sheet:'.length);
+  const colon = rest.lastIndexOf(':');
+  return colon <= 0 || colon === rest.length - 1 ? null : { session: rest.slice(0, colon), id: rest.slice(colon + 1) };
 }
 
 function readPolicy(value: unknown): Policy | null {

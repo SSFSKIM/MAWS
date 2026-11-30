@@ -22,6 +22,7 @@ import type { ReplaySeam } from './replay-seam';
 import type { OwnerChannelLaunches } from '../owner/launch'; // P2-C (2026-10-09)
 import type { RewindNotes } from './rewind-note'; // P5 O3-D M4
 import type { SpawnerProofs } from './spawner-proof'; // P5 O12 M11
+import type { SheetRecordRead } from '@shared/sheet/model'; // the question sheet's C5
 
 // The service's dependencies, resolved (the engine's environment in hand).
 export interface Setup {
@@ -57,6 +58,11 @@ export interface Setup {
   // acquisition: `heldToCeiling`), held to it
   aboveCeiling: CeilingCheck;
   askedElsewhere: ReadonlySet<AppSessionId>;
+  // The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F4, F5, §R): the sheet's
+  // facts a launch is made from: the sminos home its reader reads (null when none could be resolved), and whether the
+  // record of an engine session as one read of it found it (`SheetService.readStatus`: its model, none, busy or
+  // unreadable); null: no sheet service this run
+  sheet: { home(): Promise<string | null>; read(engineSessionId: SessionId): Promise<SheetRecordRead> } | null;
 }
 
 // Observation set 4's review: the ceiling a launch is held to, a remote member's spawn (its `launchedBy`) and a launch

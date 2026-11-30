@@ -24,3 +24,26 @@ change to the set, copy the directory again from the new merge commit itself, ne
     cp -R "$T/sminos/types/sheet" test/fixtures/sheet/set
 
 then move the row above to that commit, the sminos version it published, and the manifest's `version` and `digest`.
+
+# The MAWS-run ring's transcripts (C5, M5)
+
+`transcripts/maws-ring*.jsonl` are transcripts of the question sheet's ring (`docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md`,
+§Y), built from the wire sitting's recordings of the real engine and sminos (`spikes/protocol-probe/fixtures/qsheet/qsheet-c5-m1-w1.jsonl` and
+`-w2.jsonl`): from the meta rows in which the sitting kept the session's transcript (`qc5_transcript`, `qc5_transcript_whole`) and the
+ring's own records (`qc5_ring_records`), the assistant messages from the sitting's `in` frames. Each file is a chain the chain follower reads
+as `session.events` would; `src/renderer/src/lane-a/sheet-ring-routes.test.ts` says what each is for.
+
+| File | What it is |
+|---|---|
+| `maws-ring.jsonl` | W1's transcript: the ring filled, its context bound to it through a `budget_usd` attachment, as the engine wrote it |
+| `maws-ring-direct.jsonl` | the same, the attachment taken out and the context made the ring's direct child |
+| `maws-ring-terminal.jsonl` | the same session under a terminal's entrypoint (`cli`, prompts `typed`): the ring's own text typed alone, an invented reply, then the ring's text with the tool's envelope attached (B6a) |
+| `maws-ring-unbound.jsonl` | the asking turn under MAWS's entrypoint, then the plain sentence and the ring's own text with no context bound, each with an invented reply |
+| `maws-ring-dropped.jsonl` | W2's whole transcript (two rings dropped, then the person's message carrying the dismissal), its listings kept as bare attachments, and an invented unrelated hook warning beside the first drop's, with its own `promptSubmitEnding` (B6b) |
+
+Invented, so a case can tell them apart from what was recorded: the uuids `c5000000-0000-4000-8000-0000000000…`, the replies `NOTED` and
+`NOTHING HERE`, their timestamps, and the warning's reason `the review gate held it`. Left out of every record: the engine's request
+bookkeeping (`turnAttributionKey`, `promptId`, `turnPromptId`, `requestRef`, `requestDigest`, `shapeHash`, `wireToolInputs`,
+`toolInputStreamMs`, `apiBlockIndex`, `requestedModel`, `promptCacheRequested`, `effort`, `perTurnEffort`, `madeBy`, `turnPosition`,
+`permissionMode`), and from each assistant message everything but its `id`, `type`, `role`, `model`, `content` and `stop_reason`. Nothing else
+was edited; a new recording is derived again the same way, never by editing these files.

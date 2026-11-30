@@ -16,7 +16,7 @@ import { ownerChannelLaunch } from '../owner/launch';
 import { realOrSelf } from './context';
 import { seedPermissionMode, trustMapping } from './launch-mapping';
 import { guardResolution, hostLaunchOf } from './machine-route';
-import { servedSet } from './served-set';
+import { servedSet, sheetHomeFor } from './served-set';
 import { existingWorktreeOf, intentSpecOf, wantedSet, type Setup } from './setup';
 import { judgeIntent } from './start-guards';
 import { trustStateOf } from './trust';
@@ -70,7 +70,8 @@ export async function prestartLaunch(s: Setup, intent: SetupIntent, browserSocke
   const mapping = trustMapping({ decision: intent.trust, decisionKey: intent.trustKey, trustRecorded: intent.progress.trustRecorded }, trust);
   if (mapping.bootstrap) return { skip: 'trust_bootstrap: a start would record trust first' };
   const mode = intent.permissionMode ?? seedPermissionMode(await s.userDefaults());
-  const spec = intentSpecOf(s, intent, { route: verdict.route, directFallback: false }, { cwd, mode, attestation: mapping.attestation, replay: null, browserBackend: browserSocketPath(intent.appSessionId), mawsTools: served.set });
+  const sminosHome = await sheetHomeFor(s, served.set); // the question sheet's C5 (F4): the home Send names too
+  const spec = intentSpecOf(s, intent, { route: verdict.route, directFallback: false }, { cwd, mode, attestation: mapping.attestation, replay: null, browserBackend: browserSocketPath(intent.appSessionId), mawsTools: served.set, sminosHome });
   const decided = await ownerChannelLaunch(s, spec, { kind: 'new', transcriptOf: null }, { reserve: false });
   const sent = await hostLaunchOf(s, decided.spec);
   if ('refused' in sent) return { skip: `route: ${sent.refused}` };

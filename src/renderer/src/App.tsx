@@ -12,6 +12,8 @@ import { ipc } from './ipc/client';
 import { connectShell } from './ipc/events';
 import { connectLaneA } from './stores/lane-a'; // P5 O9 M5
 import { connectSheets } from './stores/sheet'; // the question sheet's C3 M2
+import { connectTaskBoard } from './stores/task-board'; // the Task Board's B3 M2
+import { openTaskBoard } from './main/task-board'; // the Task Board's B3 M3
 import { connectRemoteLaneA } from './lane-a/remote-connect'; // P5 O9 M9
 import { connectRemoteLaneB } from './lane-b/remote-connect'; // P5 O7 M2
 import { connectHubAccess } from './stores/hub-access'; // P5 O7 M2
@@ -187,6 +189,7 @@ export function App() {
   useEffect(() => connectShell(), []); // C5: sessions, attention and layout, app-wide
   useEffect(() => connectLaneA(), []); // P5 O9 M5: the terminal sessions MAWS drives through their sminos bridges
   useEffect(() => connectSheets(ipc), []); // the question sheet's C3 M2: this machine's sheets, in lane A's order
+  useEffect(() => connectTaskBoard(ipc), []); // the Task Board's B3 M2: this machine's board, for the Tasks row and the page
   useEffect(() => connectRemoteLaneA(), []); // P5 O9 M9: other machines' terminal sessions: their rows' opener, their cards
   useEffect(() => connectRemoteLaneB(), []); // P5 O7 M2: other machines' lane B sessions: their rows' opener, their panes' reads (after connectShell)
   useEffect(() => connectHubAccess(), []); // P5 O7 M2 (A2): the sidebar's "Hub unreachable"
@@ -306,6 +309,8 @@ export function App() {
     registerPanelTool(sheetTool);
   }, []);
   useEffect(() => registerMawsTranscriptActions({ openSheet }), []);
+  // The Task Board's B3 M3: every task's line opens this machine's board at the task, through the one opener
+  useEffect(() => registerMawsTranscriptActions({ openTaskBoard }), []);
   // E1 end
   // E6 start: the Source control tool in the panel's "+" menu (and `show_pane`'s `source-control`), registered once and
   // never unregistered, as C8a's block does

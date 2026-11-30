@@ -64,6 +64,11 @@ import { createSheetService, registerSheet, type SheetService } from './sheet/se
 import { registerSheetRemote, type SheetBindings } from './sheet/remote'; // the question sheet's C6.1
 import { feedSheetItems } from './sheet/attention'; // the question sheet's C3 M4
 import { createTaskBoardService, type TaskBoardService } from './task-board/service'; // the Task Board's B2 M1
+import { boardOn } from './task-board/on'; // the Task Board's B3 M1
+import { registerTaskBoard } from './task-board/register'; // the Task Board's B3 M1
+import { watchBoard } from './task-board/watch'; // the Task Board's B3 M1
+import { feedBoardItems } from './task-board/attention'; // the Task Board's B3 M3
+import { startSheetTeller } from './sheet/owed'; // the question sheet's C5 M4
 import { startLibrary } from './library';
 import { registerLibraryReads } from './library/files';
 import { registerMachineOps } from './machine-ops';
@@ -82,7 +87,7 @@ import { splitSettingsFiles } from './settings/split';
 import { readUserEngineDefaults } from './settings/user-engine-defaults';
 import { sideThreadEvents, startSideThreads } from './side/side-threads';
 import { startSessions, type HeldReplay } from './sessions';
-import { transcriptPathOf } from './sessions/context';
+import { transcriptPathOf, type SessionServiceDeps } from './sessions/context'; // the question sheet's C5: SessionServiceDeps
 import { trashFor } from './sessions/e2e-trash';
 import { InactiveArchive, scheduleInactiveArchive } from './sessions/inactive-archive';
 import { BootstrapNotes, FileIntentStore } from './sessions/intents';
@@ -138,7 +143,9 @@ export async function openSpineData(profile: string, { build, lock: given, syste
 
 // P5 O3-D M2: `replay`, a host adapter that replays what it held while the spine loaded (mawsd's; sessions/index.ts).
 // P5: `need`, a command waits on the engine host (mawsd wakes a parked one for it; main's host is never parked).
-export type SpineHosts = Pick<HostSupervisor, 'dispatch' | 'onEvent' | 'onState' | 'onStreaming' | 'streaming' | 'snapshot' | 'setResync'> & { replay?: HeldReplay; need?(): void; handoverState?: HostSupervisor['handoverState'] /* O16 panel 1 */; peer?: HostSupervisor['peer'] /* P5 O7 M9: the engine host's welcome, for its capabilities */ };
+// The question sheet's C5 (M4, F38): `want`, the sheet's statement of need (mawsd's: the load becomes wanted, and a parked
+// host is woken; resolves once a welcome is current); absent (a stand-in root's hosts), it resolves at once.
+export type SpineHosts = Pick<HostSupervisor, 'dispatch' | 'onEvent' | 'onState' | 'onStreaming' | 'streaming' | 'snapshot' | 'setResync'> & { replay?: HeldReplay; need?(): void; want?(reason: 'sheet'): Promise<void>; handoverState?: HostSupervisor['handoverState'] /* O16 panel 1 */; peer?: HostSupervisor['peer'] /* P5 O7 M9: the engine host's welcome, for its capabilities */ };
 
 export interface SpineDeps {
   profile: string; // <userData>, the daemon's profile (O3 §1)
@@ -330,11 +337,15 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   // The question sheet's C3 M2 (docs/doperpowers/plans/2026-11-23-question-sheet-c3-maws-app.md §C, S3): the sheet's
   // service, beside lane A and under its condition: it follows every record under the same sminos home, joins each to the
   // index's session by its engine id, and appends through `sminos sheet put`, found only once there is a record to answer.
+  // The question sheet's C5 (§R, F4, F5): the facts a launch reads of the sheet, from the same home promise the service
+  // is given (a rejection, the test runner's refusal of the real home among them, names none) and from its reads.
   let sheet: SheetService | undefined;
+  let sheetLaunches: SessionServiceDeps['sheet'];
   let sheetBindings: SheetBindings | undefined; // the question sheet's C6.1
   if (attention) {
+    const home = engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv));
     const service = createSheetService({
-      home: engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv)),
+      home,
       shell: engineEnv,
       env: deps.env,
       configHome: engineEnv.then((env) => claudeConfigDir(env, env.HOME || deps.home)),
@@ -369,6 +380,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       service.stop();
     }]);
     sheet = service;
+    sheetLaunches = { home: () => home.catch(() => null), read: (engineSessionId) => service.readStatus(engineSessionId) };
   }
 
   // The Task Board's B2 M1 (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §8, P4): the board's service,
@@ -376,13 +388,33 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   // its own, and making it starts nothing: the command is found and run only when a board is asked for.
   let taskBoard: TaskBoardService | undefined;
   if (spineRuns) {
+    const home = engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv));
     const service = createTaskBoardService({
-      home: engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv)),
+      home,
       shell: engineEnv,
       env: deps.env,
       configHome: engineEnv.then((env) => claudeConfigDir(env, env.HOME || deps.home)),
     });
-    parts.push(['task board', () => service.stop()]);
+    // The Task Board's B3 M1 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §17, Q2, Q3): the wire over
+    // the service, and the watch of the store's stamp, which runs a timer and a command only once B2's switch, asked
+    // once here, says the board is on; off, it answers `{ on: false }` and the other commands answer what the service does
+    const watch = watchBoard({ service, home, on: boardOn(deps.env, () => engineEnv), wakes: () => false, emit: (state) => void bus.emit('taskBoard.changed', state) });
+    registerTaskBoard(service, watch, bus.register);
+    // M3 (§19; Q9, Q10): each open blocking task whose target the index holds, and not archived, is a silent item of that
+    // session's list, projected at each read of the watch and each change of the index; nothing while the board is off,
+    // which the watch never reads
+    const offBoardItems = attention
+      ? feedBoardItems(watch, (appSessionId, items) => attention.setBoardItems(appSessionId, items), {
+          byEngineId: (engineSessionId) => (index.unavailable === null ? (index.sessions.getByEngineId(engineSessionId as SessionId)?.appId ?? null) : null),
+          archived: (appSessionId) => index.unavailable === null && index.sessions.get(appSessionId)?.archived === true,
+          onChange: (listener) => (index.unavailable === null ? index.sessions.onChange((record) => listener(record.appId)) : () => {}),
+        })
+      : () => {};
+    parts.push(['task board', () => {
+      offBoardItems();
+      watch.stop();
+      service.stop();
+    }]);
     taskBoard = service;
   }
 
@@ -482,9 +514,10 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     });
     parts.push(['owner channel', ownerChannel.stop]);
     settling.push(ownerChannel.work);
-    // P5 O8 M7b: the project channel's journal, lane B's entries read from the same batches and the owner channel's states
-    const projectChannel = startChannel({ index, onEvent: (name, listener) => hosts.onEvent(name, listener), onEmitted: bus.onEmitted, register: bus.register, emit: bus.emit });
-    parts.push(['project channel', projectChannel.stop]);
+    // P5 O8 M7b: the project channel's journal, lane B's entries read from the same batches and the owner channel's states;
+    // the question sheet's C5 (§Z): and a sheet question's outcome from the sheet's records, where the service runs
+    const projectChannel = startChannel({ index, onEvent: (name, listener) => hosts.onEvent(name, listener), onEmitted: bus.onEmitted, register: bus.register, emit: bus.emit, ...(sheet === undefined ? {} : { sheet }) });
+    parts.splice(parts.findIndex(([name]) => name === 'index'), 0, ['project channel', projectChannel.stop]); // stopped before the index it records into closes: a sheet's read may settle after
     channel = projectChannel;
     // The session service (M3): intents, start, fork, archive, delete, rename and the trust check, reading the global
     // config and the store with the environment the engine receives. Its start resets every stale `self` holder at once
@@ -514,6 +547,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       launchGate: () => engineConfigure!.launchGate(), // C12: a launch waits for the host to hold the binary settings name
       browserBackend: deps.browserSocket, // E13
       ownerChannel: ownerChannel.launches, // P2-C
+      ...(sheetLaunches ? { sheet: sheetLaunches } : {}), // the question sheet's C5: a launch's sheet facts
       acquisitions: sessions.model, // P2-A (X16): the digest's availability follows each acquisition
       systemRoot: data.systemRoot, // P5 O7 M9: the machine route's managed settings (the tests' seam)
       ...(deps.aboveCeiling === undefined ? {} : { aboveCeiling: deps.aboveCeiling }), // the UX wave (U9, M2)
@@ -531,6 +565,45 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     registerSetupTrust(bus.register, service, setupGuard); // P5 O7 M9: a remote setup's trust read, guarded
     sessionService = service;
     settling.push(service.work);
+    // The question sheet's C5 (M4, §W): the teller, where the sheet service and the session service both are. It tells
+    // the engine host what each session's sheet shows owed, and starts a session with no process that MAWS ran last; it
+    // reads the link's welcome and never dispatches to learn it, and wakes a parked host only through `want`.
+    if (sheet !== undefined && index.unavailable === null) {
+      const teller = startSheetTeller({
+        sheet,
+        host: {
+          welcomed: () => {
+            const peer = hosts.snapshot('engine-host').state === 'ready' ? (hosts.peer?.('engine-host') ?? null) : null;
+            return peer === null ? null : { lists: (capability) => peer.capabilities.includes(capability) };
+          },
+          dispatch: hosts.dispatch,
+          onLink: (listener) => {
+            const offStreaming = hosts.onStreaming('engine-host', listener);
+            const offState = hosts.onState('engine-host', (state) => (state.state === 'ready' ? undefined : listener()));
+            return () => {
+              offStreaming();
+              offState();
+            };
+          },
+          want: (reason) => hosts.want?.(reason) ?? Promise.resolve(),
+        },
+        sessions: {
+          record: (appSessionId) => index.sessions.get(appSessionId),
+          onChange: (listener) => index.sessions.onChange((record) => listener(record.appId)),
+          transcriptOf: async (appSessionId) => {
+            const record = index.sessions.get(appSessionId);
+            if (record === null) return null;
+            const known = index.sessions.summaryOf(appSessionId)?.transcriptPath;
+            if (known) return known;
+            return record.engineSessionId === null ? null : transcriptPathOf(await engineEnv, record.directory, record.engineSessionId);
+          },
+          acquire: (appSessionId, reason, options) => service.acquire(appSessionId, reason, options),
+          onMessageCleared: (listener) => service.onMessageCleared(listener), // the branch review, finding 5
+        },
+        log: (line) => console.warn(line),
+      });
+      parts.splice(parts.findIndex(([name]) => name === 'index'), 0, ['sheet teller', () => teller.stop()]); // stopped before the index it reads closes
+    }
     // The sweep keeps the machine's interest union (D11): on the embedded shape main's interest report's set
     const inactiveArchive = new InactiveArchive({
       index, git: createGitRunner(), status: (id) => sessions.model.engineStatus(id),

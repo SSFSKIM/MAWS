@@ -8,7 +8,8 @@ import { machineOf } from '@shared/machine/address';
 import { machineKey, type OrgKey } from '@shared/machine/org-key';
 import type { MachineRef } from '@shared/machine/ref';
 import { heldLine, isActionable, waitingItem, type NeedsYouRow } from '../attention/derive';
-import { glyphFor, wordGlyph } from '../attention/glyph';
+import { glyphFor, isTaskGlyph, wordGlyph } from '../attention/glyph';
+import { isBoardItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
 import { isWorking, listedStateOf } from '../sessions/listed-state'; // P5 O7 M10
 import { machineOfRow, machineOrder } from '../stores/org-projects';
 import type { ListedSession } from '../stores/sessions';
@@ -85,13 +86,17 @@ export function overviewCards(input: OverviewInput): AppSessionId[] {
 // session shows both. P5 O9 M6 (the owner's Q1): a foreign session MAWS drives through its bridge reads as any session
 // (its digest is never `foreign` then); the holder line is one with no live bridge. P5 O7 M10: another machine's lane B
 // record, with no digest, says its listing's word (`listedStateOf`) as its glyph does. The word cut: a holder reads who
-// runs it, with no pid (W75); an idle session has no activity line (W107), null.
+// runs it, with no pid (W75); an idle session has no activity line (W107), null. The Task Board's B3 M3 (N9): a session
+// whose glyph is the task's reads "Task for you" there, a terminal's with no digest too; a task is no request, so the
+// words of what else waits are its oldest other item's.
 export function cardActivity(record: SessionRecord, digest: SessionDigest | null, pending: AttentionItem[], listed?: ListedSession): string | null {
+  const shown = glyphFor(record, digest, pending, listed);
+  if (isTaskGlyph(shown)) return shown.label;
   const holder = digest === null || digest.phase === 'foreign' ? heldLine(record) : null;
   if (holder) return holder;
-  const waiting = waitingItem(pending);
+  const waiting = waitingItem(pending.filter((item) => !isBoardItem(item.id)));
   if (waiting && isActionable(waiting.oldest)) {
-    return waiting.oldest.kind === 'permission' ? 'Waiting for approval' : glyphFor(record, digest, pending, listed).label;
+    return waiting.oldest.kind === 'permission' ? 'Waiting for approval' : shown.label;
   }
   const word = listedStateOf(digest, listed);
   if (word !== null) return wordGlyph(word)?.label ?? null;

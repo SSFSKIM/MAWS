@@ -304,8 +304,14 @@ const laneBParts = (src: string): string[] | null => {
   const parts = src.split('/');
   return parts.length >= 4 && parts[1] === 'lane-b' ? parts : null;
 };
-/** The `src` of the question an answer answers, on its machine; null when its src names none. */
+/**
+ * The `src` of the question an answer answers, on its machine; null when its src names none. A sheet's outcome
+ * (`<project>/sheet/<engine session>/<id>/answered`, `sheetSrc`) answers `<project>/sheet/<engine session>/<id>`, whichever
+ * lane told either (the question sheet's C5, §Z).
+ */
 function questionOf(src: string): string | null {
+  const sheet = src.split('/');
+  if (sheet.length === 5 && sheet[1] === 'sheet' && sheet[4] === 'answered') return sheet.slice(0, 4).join('/');
   const parts = laneBParts(src);
   if (parts === null) return null;
   const [kind, ...anchor] = parts.slice(3);

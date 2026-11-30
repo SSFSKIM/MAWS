@@ -11,18 +11,20 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, ProjectId, SessionId } from '@shared/graph/ids';
 import type { EventName, EventPayload } from '@shared/ipc/schema';
-import type { HostEntry, NewHostEntry } from '@shared/ipc/schema/channel';
+import { sheetSrc, type HostEntry, type NewHostEntry } from '@shared/ipc/schema/channel';
 import type { ProjectOrg } from '@shared/ipc/schema/session';
 import type { OrgKey } from '@shared/machine/org-key';
 import { answerText } from '@shared/owner/answer';
 import { markIdOf } from '@shared/owner/marks';
 import type { OwnerChannelState, OwnerMark } from '@shared/owner/state';
+import type { SheetModel, SheetSummary } from '@shared/sheet/model';
 import { validateEventPayload } from '@shared/ipc/validate';
 import type { JournalRow } from '@shared/wire/journal';
 import { loadJournal, loadUxwaveJournal } from '../../../test/support/fixtures';
 import { summary, tempDir } from '../../../test/support/index-fixture';
 import { Normalizer } from '../../engine-host/normalizer';
 import { Index } from '../index/index';
+import type { SheetListener } from '../sheet/service';
 import { CHANNEL_BOUNDS, CUT_MARKER } from './journal';
 import { startChannel, type ProjectChannel } from './register';
 
@@ -54,8 +56,23 @@ function harness() {
     const { appSessionId, events } = payload as { appSessionId: AppSessionId; events: SessionEvent[] };
     for (const read of ownerReads) read(appSessionId, events);
   });
+  // The question sheet's service (C5, §Z): a record per engine session, read on demand, and its changes announced.
+  const models = new Map<string, SheetModel>();
+  const sheetListeners = new Set<SheetListener>();
+  let sheetReads = 0;
+  const sheet = {
+    read: async (session: string) => {
+      sheetReads += 1;
+      return models.get(session) ?? null;
+    },
+    onChange: (listener: SheetListener) => {
+      sheetListeners.add(listener);
+      return () => void sheetListeners.delete(listener);
+    },
+  };
   const channel: ProjectChannel = startChannel({
     index,
+    sheet,
     onEvent: on(host) as never,
     onEmitted: on(taps) as never,
     register: ((name: string, handler: (input: unknown) => unknown) => void handlers.set(name, handler)) as never,
@@ -93,8 +110,16 @@ function harness() {
     for (const listener of taps.get('ownerChannel.changed') ?? []) listener({ appSessionId: state.appSessionId, state });
   };
   const history = (input: { project: string; before?: string; limit?: number }) => handlers.get('channel.history')!(input) as { entries: HostEntry[]; more: boolean };
+  // the record of an engine session changed, as the sheet's service announces it (`appSessionId`: the index's join)
+  const sheetChanged = (session: SessionId, appSessionId: AppSessionId | null, model: SheetModel | null) => {
+    if (model === null) models.delete(session);
+    else models.set(session, model);
+    const summary = model === null ? null : ({ session, appSessionId, title: null, live: null, seq: model.seq, open: 0, queued: 0, pending: model.pending.length, hidden: 0, oldestAskedAt: null, unreadable: false } as SheetSummary);
+    for (const listener of sheetListeners) listener(summary, session, null);
+  };
   return {
-    index, channel, emitted, logs, session, pendingSession, batch, ownerState, history, handlers, ownerReads,
+    index, channel, emitted, logs, session, pendingSession, batch, ownerState, history, handlers, ownerReads, models, sheetChanged,
+    sheetReads: () => sheetReads,
     rows: () => {
       const raw = new DatabaseSync(join(dir.path, 'index.sqlite'), { readOnly: true });
       try {
@@ -139,6 +164,24 @@ const laneA = (over: Partial<NewHostEntry> = {}): NewHostEntry => ({
   project: 'proj-a', appSessionId: null, engineSessionId: '11111111-1111-4111-8111-111111111111' as SessionId, lane: 'A', kind: 'message', text: 'From the terminal.',
   at: iso(NOW - 60_000), src: 'proj-a/mini/s1/7', ...over,
 });
+
+// The question sheet (C5, §Z): a call of the sminos tool in the sheet's form, its result's first line the grammar's
+// sentences, and a record's pending outcomes and closed questions as the model gives them.
+const SHEET_TOOL = 'mcp__sminos__AskUserQuestion';
+const sheetEntry = (question: string, labels: string[] = [], over: Record<string, unknown> = {}) => ({ question, header: 'Pick', options: labels.map((label) => ({ label, description: `about ${label}` })), multiSelect: false, ...over });
+const sheetCall = (engine: SessionId, at: string, toolUseId: string, ask: unknown[], over: Record<string, unknown> = {}) => toolUse(engine, at, toolUseId, SHEET_TOOL, { ask }, over);
+const sheetResult = (engine: SessionId, at: string, toolUseId: string, text: string, over: Record<string, unknown> = {}) => toolResult(engine, at, toolUseId, false, { content: [{ type: 'text', text }], ...over });
+const sheetModel = (session: SessionId, over: Partial<SheetModel> = {}): SheetModel => ({ v: 1, session, seq: 3, open: [], hidden: [], sent: [], pending: [], closed: {}, ...over });
+type Pending = SheetModel['pending'][number];
+const snapshot = (question: string) => ({ multiSelect: false, askedAt: iso(NOW - 120_000), asker: 'main', question, options: ['Postgres', 'SQLite'] });
+const pendingAnswer = (id: string, picks: string[], text: string, acceptedAt: string): Pending =>
+  ({ key: `k-${id}`, id, revision: 1, by: 'maws', at: acceptedAt, acceptedAt, recipient: 'main', taken: false, acrossStop: false, question: snapshot(id), kind: 'answer', images: [], picks, text, places: [] }) as unknown as Pending;
+const pendingDismissal = (id: string, acceptedAt: string): Pending =>
+  ({ key: `k-${id}`, id, revision: 1, by: 'cli', at: acceptedAt, acceptedAt, recipient: 'main', taken: false, acrossStop: false, question: snapshot(id), kind: 'dismiss' }) as unknown as Pending;
+const closed = (how: 'answered' | 'dismissed' | 'withdrawn', at: string, receipt?: string): SheetModel['closed'][string] =>
+  ({ at, revision: 1, asker: 'main', how, ...(how === 'answered' ? { receipt, places: [1] } : {}) }) as SheetModel['closed'][string];
+/** What the read the lane makes of a record settles to: its promise, and the record it then hands the journal. */
+const settled = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 describe('the project channel journal', () => {
   let h: ReturnType<typeof harness>;
@@ -440,6 +483,171 @@ describe('the project channel journal', () => {
         { ...askOpened(e, iso(NOW - 6_000), 'toolu_disk', [question]), seq: null } as SessionEvent,
       ]);
       expect(h.history({ project: 'proj-1' }).entries.map((entry) => `${entry.kind}: ${entry.text}`)).toEqual(['answered: Yes', 'question: Ship it?']);
+    });
+  });
+
+  // The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F25, §Z): lane B takes a
+  // sheet question from the live call and its outcome from the record, each under the sheet's own src, which lane A's
+  // entry for the same question or outcome shares.
+  describe('lane B, the question sheet', () => {
+    it('records each question a live sheet call added, with its options’ labels, under its sheet src; a revise, a refused entry, a call whose first line is not the sentences, an error and a replay record nothing; a subagent’s call alike', async () => {
+      const { appSessionId, engineSessionId: e } = h.session('proj-1');
+      const asked = iso(NOW - 60_000);
+      const call = sheetCall(e, iso(NOW - 61_000), 'toolu_sheet1', [sheetEntry('Which backend should the board use?', ['Postgres', 'SQLite']), sheetEntry('What should it be called?')]);
+      const result = sheetResult(e, asked, 'toolu_sheet1', 'Added q1, q2.');
+      h.batch(appSessionId, [call, result]);
+      h.batch(appSessionId, [call, result]); // a replay
+      // a revise of q1 beside a refused entry; a call that did nothing; one whose outcome is not known; an error; a denial
+      h.batch(appSessionId, [
+        sheetCall(e, asked, 'toolu_sheet2', [sheetEntry('Which backend, given the load?', ['Postgres', 'SQLite'], { id: 'q1' }), sheetEntry('')]),
+        sheetResult(e, asked, 'toolu_sheet2', 'Revised q1 (revision 2).\nNot done: entry 2: a question needs its text.'),
+        sheetCall(e, asked, 'toolu_sheet3', [sheetEntry('Refused whole?')]),
+        sheetResult(e, asked, 'toolu_sheet3', 'Nothing done.\nNot done: entry 1: too many open questions.'),
+        sheetCall(e, asked, 'toolu_sheet4', [sheetEntry('Unknown outcome?')]),
+        sheetResult(e, asked, 'toolu_sheet4', 'Outcome not known yet.'),
+        sheetCall(e, asked, 'toolu_sheet5', [sheetEntry('Failed?')]),
+        toolResult(e, asked, 'toolu_sheet5', true, { content: [{ type: 'text', text: 'Added q9.' }] }),
+        sheetCall(e, asked, 'toolu_sheet6', [sheetEntry('Denied?')]),
+        sheetResult(e, asked, 'toolu_sheet6', 'The user doesn’t want to proceed with this tool use.'),
+        // today's form of the tool (`questions`) is no sheet call
+        toolUse(e, asked, 'toolu_today', SHEET_TOOL, { questions: [sheetEntry('Today’s form?')] }),
+        sheetResult(e, asked, 'toolu_today', 'Added q8.'),
+      ]);
+      // a subagent's call, read the same way
+      const sub = { parentToolUseId: 'toolu_task', agentId: 'agent-1' };
+      h.batch(appSessionId, [sheetCall(e, asked, 'toolu_sheet7', [sheetEntry('Which fixture set?', ['small'])], sub), sheetResult(e, iso(NOW - 50_000), 'toolu_sheet7', 'Added q3 (entry 1).', sub)]);
+      expect(h.history({ project: 'proj-1' }).entries.map(({ lane, kind, text, choices, at, src, appSessionId: app, engineSessionId }) => ({ lane, kind, text, choices, at, src, app, engineSessionId }))).toEqual([
+        { lane: 'B', kind: 'question', text: 'Which fixture set?', choices: ['small'], at: iso(NOW - 50_000), src: sheetSrc('proj-1', e, 'q3', 'question'), app: appSessionId, engineSessionId: e },
+        { lane: 'B', kind: 'question', text: 'What should it be called?', choices: undefined, at: asked, src: sheetSrc('proj-1', e, 'q2', 'question'), app: appSessionId, engineSessionId: e },
+        { lane: 'B', kind: 'question', text: 'Which backend should the board use?', choices: ['Postgres', 'SQLite'], at: asked, src: sheetSrc('proj-1', e, 'q1', 'question'), app: appSessionId, engineSessionId: e },
+      ]);
+      expect(sheetSrc('proj-1', e, 'q1', 'question')).toBe(`proj-1/sheet/${e}/q1`);
+      expect(h.emitted).toHaveLength(3);
+      await settled();
+      expect(h.history({ project: 'proj-1' }).entries).toHaveLength(3); // the record holds no outcome
+    });
+
+    it('records each question’s outcome from the record, once: an answer pending as its picks and text, a dismissal; a closed one by its receipt, "Dismissed" or "Withdrawn"; at each change of the record', async () => {
+      const { appSessionId, engineSessionId: e } = h.session('proj-1');
+      const asked = iso(NOW - 60_000);
+      const ask = ['Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6'].map((q) => sheetEntry(q, ['Postgres', 'SQLite']));
+      h.batch(appSessionId, [sheetCall(e, asked, 'toolu_sheet', ask), sheetResult(e, asked, 'toolu_sheet', 'Added q1, q2, q3, q4, q5, q6.')]);
+      await settled();
+      const t = (minute: number) => iso(NOW - 40 * 60_000 + minute * 60_000);
+      const model = sheetModel(e, {
+        pending: [pendingAnswer('q1', ['SQLite'], 'for now', t(1)), pendingDismissal('q2', t(2)), pendingAnswer('q6', [], 'Neither: a flat file.', t(6))],
+        closed: {
+          q1: closed('answered', t(1), 'SQLite'), q2: closed('dismissed', t(2)), q3: closed('answered', t(3), 'Postgres'), q4: closed('dismissed', t(4)), q5: closed('withdrawn', t(5)), q6: closed('answered', t(6), 'Neither: a flat file.'),
+          q7: closed('answered', t(7), 'a question neither lane recorded'),
+        },
+      });
+      h.sheetChanged(e, appSessionId, model);
+      await settled();
+      h.sheetChanged(e, appSessionId, model); // stated again: nothing more
+      await settled();
+      const answered = h.history({ project: 'proj-1' }).entries.filter((entry) => entry.kind === 'answered');
+      expect(answered.map(({ lane, text, at, src }) => ({ lane, text, at, src })).sort((a, b) => a.at.localeCompare(b.at))).toEqual([
+        { lane: 'B', text: 'SQLite; for now', at: t(1), src: sheetSrc('proj-1', e, 'q1', 'answered') },
+        { lane: 'B', text: 'Dismissed', at: t(2), src: sheetSrc('proj-1', e, 'q2', 'answered') },
+        { lane: 'B', text: 'Postgres', at: t(3), src: sheetSrc('proj-1', e, 'q3', 'answered') },
+        { lane: 'B', text: 'Dismissed', at: t(4), src: sheetSrc('proj-1', e, 'q4', 'answered') },
+        { lane: 'B', text: 'Withdrawn', at: t(5), src: sheetSrc('proj-1', e, 'q5', 'answered') },
+        { lane: 'B', text: 'Neither: a flat file.', at: t(6), src: sheetSrc('proj-1', e, 'q6', 'answered') },
+      ]);
+      expect(h.emitted).toHaveLength(12);
+      // a record gone, or one the index joins to no session, records nothing and reads nothing more
+      const reads = h.sheetReads();
+      h.sheetChanged(e, appSessionId, null);
+      h.sheetChanged(e, null, model);
+      await settled();
+      expect(h.sheetReads()).toBe(reads);
+      expect(h.logs).toEqual([]);
+    });
+
+    it('looks for the outcome right after the question is recorded, by one read of the record, and answers a question lane A recorded', async () => {
+      const { appSessionId, engineSessionId: e } = h.session('proj-1');
+      const asked = iso(NOW - 60_000);
+      // the record already shows q1 closed when the call's result is read (no change is announced after)
+      h.models.set(e, sheetModel(e, { closed: { q1: closed('answered', iso(NOW - 30_000), 'SQLite'), q2: closed('withdrawn', iso(NOW - 20_000)) } }));
+      h.batch(appSessionId, [sheetCall(e, asked, 'toolu_sheet', [sheetEntry('Which backend?', ['Postgres', 'SQLite'])]), sheetResult(e, asked, 'toolu_sheet', 'Added q1.')]);
+      expect(h.sheetReads()).toBe(1);
+      await settled();
+      expect(h.history({ project: 'proj-1' }).entries.map(({ kind, text }) => [kind, text])).toEqual([['answered', 'SQLite'], ['question', 'Which backend?']]);
+      // q2's question came by lane A only (its src the same): the record's next change answers it here
+      h.channel.record(laneA({ project: 'proj-1', engineSessionId: e, kind: 'question', text: 'Ship it?', src: sheetSrc('proj-1', e, 'q2', 'question') }));
+      h.sheetChanged(e, appSessionId, h.models.get(e)!);
+      await settled();
+      expect(h.history({ project: 'proj-1' }).entries.map(({ lane, kind, text }) => [lane, kind, text])).toEqual([
+        ['B', 'answered', 'Withdrawn'], ['B', 'answered', 'SQLite'], ['A', 'question', 'Ship it?'], ['B', 'question', 'Which backend?'],
+      ]);
+    });
+
+    // Review finding 4: an outcome goes to the project its question was first recorded under, whatever project the
+    // session's checkout joins by then; a question asked after the move is the new project's.
+    it('records an outcome on its question’s own project after the session moved to another, and a later question on the new one', async () => {
+      const { appSessionId, engineSessionId: e, derive } = h.pendingSession();
+      derive('proj-1');
+      const asked = iso(NOW - 60_000);
+      h.batch(appSessionId, [sheetCall(e, asked, 'toolu_sheet1', [sheetEntry('Which backend?')]), sheetResult(e, asked, 'toolu_sheet1', 'Added q1.')]);
+      await settled();
+      derive('proj-2');
+      h.batch(appSessionId, [sheetCall(e, asked, 'toolu_sheet2', [sheetEntry('Which name?')]), sheetResult(e, asked, 'toolu_sheet2', 'Added q2.')]);
+      await settled();
+      h.sheetChanged(e, appSessionId, sheetModel(e, { closed: { q1: closed('answered', iso(NOW - 30_000), 'SQLite'), q2: closed('withdrawn', iso(NOW - 20_000)) } }));
+      await settled();
+      const of = (project: string) => h.history({ project }).entries.map(({ kind, text, src }) => [kind, text, src]);
+      expect(of('proj-1')).toEqual([
+        ['answered', 'SQLite', sheetSrc('proj-1', e, 'q1', 'answered')],
+        ['question', 'Which backend?', sheetSrc('proj-1', e, 'q1', 'question')],
+      ]);
+      expect(of('proj-2')).toEqual([
+        ['answered', 'Withdrawn', sheetSrc('proj-2', e, 'q2', 'answered')],
+        ['question', 'Which name?', sheetSrc('proj-2', e, 'q2', 'question')],
+      ]);
+      expect(h.logs).toEqual([]);
+    });
+
+    // M5's fix wave 2 (re-review finding c): a record change reads no row of the journal for the outcomes already
+    // recorded, and the question's project is never found by a scan
+    it('a record change whose outcomes are all recorded reads nothing of the journal', async () => {
+      const { appSessionId, engineSessionId: e } = h.session('proj-1');
+      const asked = iso(NOW - 60_000);
+      const ids = ['q1', 'q2', 'q3', 'q4', 'q5'];
+      h.batch(appSessionId, [sheetCall(e, asked, 'toolu_sheet', ids.map((id) => sheetEntry(`Which ${id}?`))), sheetResult(e, asked, 'toolu_sheet', 'Added q1, q2, q3, q4, q5.')]);
+      await settled();
+      const model = sheetModel(e, { closed: Object.fromEntries(ids.map((id) => [id, closed('withdrawn', iso(NOW - 20_000))])) });
+      h.sheetChanged(e, appSessionId, model);
+      await settled();
+      expect(h.history({ project: 'proj-1' }).entries.filter((entry) => entry.kind === 'answered')).toHaveLength(5);
+      const db = (h.index.channel as unknown as { db: { get: (...a: unknown[]) => unknown; all: (...a: unknown[]) => unknown } }).db;
+      const read: string[] = [];
+      const { get, all } = db;
+      db.get = (...a: unknown[]) => (read.push(String(a[0])), get.apply(db, a));
+      db.all = (...a: unknown[]) => (read.push(String(a[0])), all.apply(db, a));
+      try {
+        h.sheetChanged(e, appSessionId, model);
+        await settled();
+      } finally {
+        db.get = get;
+        db.all = all;
+      }
+      expect(read.filter((sql) => sql.includes('channel_entries'))).toEqual([]);
+    });
+
+    it('holds a sheet question until its project’s org id is derived, then records it and looks for its outcome', async () => {
+      const { appSessionId, engineSessionId: e, derive } = h.pendingSession();
+      const asked = iso(NOW - 60_000);
+      h.models.set(e, sheetModel(e, { pending: [pendingDismissal('q1', iso(NOW - 10_000))], closed: { q1: closed('dismissed', iso(NOW - 10_000)) } }));
+      h.batch(appSessionId, [sheetCall(e, asked, 'toolu_sheet', [sheetEntry('Which backend?')]), sheetResult(e, asked, 'toolu_sheet', 'Added q1.')]);
+      h.sheetChanged(e, appSessionId, h.models.get(e)!); // the question held: the record shows no outcome of a question recorded
+      await settled();
+      expect(h.rows()).toBe(0);
+      derive('proj-9');
+      await settled();
+      expect(h.history({ project: 'proj-9' }).entries.map(({ kind, text, src }) => [kind, text, src])).toEqual([
+        ['answered', 'Dismissed', sheetSrc('proj-9', e, 'q1', 'answered')],
+        ['question', 'Which backend?', sheetSrc('proj-9', e, 'q1', 'question')],
+      ]);
     });
   });
 
