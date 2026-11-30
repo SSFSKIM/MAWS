@@ -43,7 +43,7 @@ import { ComputerUseStrip } from '../computer-use/Strip'; // UX wave U12a
 import { BtwCard } from '../side/BtwCard'; // UX wave U4a
 import { selectWaitingRequests, useAttention } from '../stores/attention'; // UX wave U1b
 import { isBoardItem } from '@shared/attention/board-item'; // the Task Board's B3: the waiting line names its tasks
-import { showWaiting } from '../request-card/show-waiting'; // UX wave U1b
+import { showWaiting, waitingBoardTask } from '../request-card/show-waiting'; // UX wave U1b; the Task Board's B3: waitingBoardTask
 import { openCard } from '../shell/floating'; // UX wave U1b
 import { WAITING } from '../request-card/copy'; // the word cut, N113
 import { Tip } from '../ui/tip'; // the word cut, N113
@@ -179,7 +179,8 @@ function WaitingLine({ appSessionId }: { appSessionId: AppSessionId }) {
   const tasks = useAttention((s) => selectWaitingRequests(s, appSessionId).filter((item) => isBoardItem(item.id)).length); // the Task Board's B3
   if (waiting === 0) return null;
   const go = () => {
-    openCard(false);
+    // the Task Board's B3 (Q12): this machine's task, oldest, opens the board at it, and no chat
+    if (waitingBoardTask(appSessionId, null) === null) openCard(false);
     showWaiting(appSessionId, null);
   };
   const meaning = WAITING.countName(waiting, tasks);

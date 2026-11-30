@@ -4,12 +4,12 @@
 // main after the link was lost and before the window heard it; the supervisor would hold that act while its host
 // restarts and send it on the next connection, before the window has read the task there, so the door could take a Done
 // made on a card that never showed what the asker became meanwhile (B2's P21). So `taskBoard.act` is refused
-// `host_unavailable` while no daemon is welcomed, never held: the window answers it `failed`, and the card offers the
-// line again, which goes once a read of the new link has landed. A line the window let go before is refused the same,
-// and is sent again as the same bytes once the link is back.
+// `host_unavailable` while no daemon is welcomed, never held, marked as never sent (@shared/ipc/unsent): the window lets
+// the line go, so the card builds a new one from what it reads on the new link. A line the window let go before is
+// refused the same, and is sent again as the same bytes once the link is back, the door perhaps holding it.
 import type { BeforeHook } from '../ipc/router';
-import { ipcError } from '@shared/ipc/errors';
 import type { CommandName } from '@shared/ipc/schema';
+import { unsentError } from '@shared/ipc/unsent';
 
 /** The commands the route's hook reads. */
 export const TASK_BOARD_ACT_COMMANDS: readonly CommandName[] = ['taskBoard.act'];
@@ -18,6 +18,6 @@ export const TASK_BOARD_ACT_COMMANDS: readonly CommandName[] = ['taskBoard.act']
 export function refuseActsWithoutDaemon(peer: () => unknown, machineName: string): BeforeHook {
   return async (name) => {
     if (name !== 'taskBoard.act' || peer() !== null) return undefined;
-    return { ok: false, error: ipcError('host_unavailable', `${name}: ${machineName}'s daemon is not connected now`) };
+    return { ok: false, error: unsentError(`${name}: ${machineName}'s daemon is not connected now`) };
   };
 }

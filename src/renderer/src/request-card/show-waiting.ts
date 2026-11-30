@@ -56,10 +56,22 @@ export function sessionsInFront(): AppSessionId[] {
 let remembered: (() => void) | null = null; // lets the remembered request go
 const forget = () => remembered?.();
 
+const shownId = (appSessionId: AppSessionId, attentionId: AttentionId | null): AttentionId | null =>
+  attentionId ?? selectWaitingRequests(useAttention.getState(), appSessionId)[0]?.id ?? null;
+
+/**
+ * The task of this machine's board `showWaiting` would open for these arguments, or null. A caller that brings the
+ * session to the front first asks it before, since the board opens with no session moved (Q12).
+ */
+export function waitingBoardTask(appSessionId: AppSessionId, attentionId: AttentionId | null): string | null {
+  const id = shownId(appSessionId, attentionId);
+  return id === null ? null : localTaskOf(id, ipc.localMachine);
+}
+
 /** `attentionId` null: the session's oldest waiting request, resolved to its id now. A session's transcript store key is its id. */
 export function showWaiting(appSessionId: AppSessionId, attentionId: AttentionId | null): void {
   forget(); // any later call replaces what an earlier one left remembered, whatever it finds
-  const id = attentionId ?? selectWaitingRequests(useAttention.getState(), appSessionId)[0]?.id ?? null;
+  const id = shownId(appSessionId, attentionId);
   if (id === null) return; // nothing waits: nothing to show, and nothing was named that could be gone
   if (taskOfItem(id) !== null) {
     const task = localTaskOf(id, ipc.localMachine);

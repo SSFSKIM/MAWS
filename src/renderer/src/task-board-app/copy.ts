@@ -8,6 +8,7 @@ export const TASKS = {
   open: (n: number) => (n === 1 ? 'open task' : 'open tasks'),
   off: 'The task board is off on this Mac.', // own: the page opened while the board's switch is off (Q2)
   notRead: 'This task is being read again.', // B2's page's words for a new act on a task not yet read since the link came back (Q5)
+  unsent: 'this Mac’s services were away; press it again once the task is read', // own: after B2's "Not sent: ", an act main never sent (Q5)
   // M3 (N9, N10): a task's line on a session's surfaces. "Open" is frame 6's; its accessible name is own
   openLine: 'Open',
   openLineName: (task: string) => `Open ${task} on the task board`,

@@ -5,14 +5,17 @@
 // and it is answered `failed`. A line this host let go before goes again as it was, current or not, for as long as the
 // door has given its act no verdict: changing it would be another line under a used key, and the door answers the same
 // line again with its first verdict. A line is kept until a verdict for its key, or a call the door refused whole. A
-// call main refused before sending it (`host_unavailable`: no daemon on its link; src/main/machines/task-board-peer.ts)
-// let nothing go, so a line no earlier call carried is not kept by it: pressed again, it is a new line, and waits for a
-// read of the link that came back (Q5).
+// call main refused before sending it (no daemon on its link, marked so: @shared/ipc/unsent, from
+// src/main/machines/task-board-peer.ts) let nothing go: a line no other call carried is answered `refused` and its key
+// forgotten, so the card drops it (B2's `answered`) and the next press builds a new line from the card as it reads once
+// it is current again (Q5), its wake choice included. Any other failure, the supervisor's `host_unavailable` for a call
+// it sent when its link closed among them, may have reached the door, and keeps the line.
 // Whether MAWS wakes a MAWS-run session is read from the board's state each time it is asked. A link opens in the
 // system's browser, as a transcript's does; only an http or https one reaches it.
 //
 // Made once for the window (`windowTaskBoardHost`), as the local page's is, so a remount of the page forgets no key.
 import type { MawsBridge } from '@shared/ipc/schema';
+import { isUnsent } from '@shared/ipc/unsent';
 import { lineText } from '@shared/task-board/lines';
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
 import { ipc } from '../ipc/client';
@@ -50,7 +53,7 @@ export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardSt
     try {
       const result = await client.invoke('taskBoard.act', { lines: [lineText(line)] });
       if (result.ok) return { result: result.value, unsent: false };
-      return { result: { ok: false, why: 'failed', message: result.error.message }, unsent: result.error.code === 'host_unavailable' };
+      return { result: { ok: false, why: 'failed', message: result.error.message }, unsent: isUnsent(result.error) };
     } catch (error) {
       return { result: { ok: false, why: 'failed', message: error instanceof Error ? error.message : String(error) }, unsent: false };
     }
@@ -66,9 +69,9 @@ export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardSt
       const { result, unsent } = await call(going.line);
       going.out -= 1;
       if (!unsent) going.reached = true;
-      const done = settled(going.line.key, result) || (!going.reached && going.out === 0);
-      if (done && unanswered.get(going.line.key) === going) unanswered.delete(going.line.key);
-      return result;
+      const never = !going.reached && going.out === 0; // no call carrying it was ever handed to a daemon
+      if ((never || settled(going.line.key, result)) && unanswered.get(going.line.key) === going) unanswered.delete(going.line.key);
+      return never ? { ok: false, why: 'refused', message: TASKS.unsent } : result;
     },
     current: (task) => store.current(task),
     get wakesMawsSessions() {
