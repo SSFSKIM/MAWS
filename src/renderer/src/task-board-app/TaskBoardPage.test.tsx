@@ -1,7 +1,7 @@
 // The board's page (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §18; Q1, Q5, Q6, Q7): B2's TaskBoard over
 // the window's store and the window's host, with a client the test answers. The page at the task the layout's page
 // carries, a choice that opens the page at another and keeps it mounted, an address that writes nothing, the wake's box
-// as the board's state says, and no new act on a card read before the link last came back.
+// as the board's state says, and no new act on a card read before the link to this machine's daemon last came back.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BoardState } from '@shared/ipc/schema/task-board';
@@ -12,7 +12,7 @@ import { useLayout } from '../stores/layout';
 import { connectTaskBoard, resetTaskBoardStore } from '../stores/task-board';
 import { BOARD_WORDS, type TaskBoardHost } from '../task-board';
 import { PIN_LIST, pinTask } from '../task-board/test-support/pin';
-import { hostStatus } from '../test-support/host-status';
+import { daemonLink } from '../test-support/daemon-link';
 import { resetShellStores } from '../test-support/shell-stores';
 import { TASKS } from './copy';
 import { appTaskBoardHost } from './host';
@@ -56,7 +56,7 @@ const answer = (name: Parameters<FakeClient['reply']>[0], value: unknown) => act
 
 // The link ready and the board's state read, then the page opened at `task` and its snapshot read
 async function opened(task: string | null, state: BoardState = ON(), board: BoardRead = read()): Promise<void> {
-  await answer('host.status', hostStatus());
+  await answer('machines.list', daemonLink(true));
   await answer('taskBoard.state', state);
   act(() => openTaskBoard(task));
   render(<Page />);
@@ -117,8 +117,9 @@ describe('the board’s page', () => {
     await act(() => fake.fail('taskBoard.act', 'taskBoard.act did not answer within its budget', 'timeout'));
     const first = sentLines(fake)[0];
 
-    act(() => fake.event('host.status', hostStatus({ state: 'restarting' })));
-    act(() => fake.event('host.status', hostStatus()));
+    // main's link to this machine's daemon lost and found again, the engine host's state never moving
+    act(() => fake.event('machines.changed', daemonLink(false)));
+    act(() => fake.event('machines.changed', daemonLink(true)));
     expect(fake.pending('taskBoard.board'), 'the first read since, held').toBe(1);
     act(() => fireEvent.click(press(BOARD_WORDS.sendAgain)));
     expect(sentLines(fake)).toEqual([first, first]); // the same bytes, though the card is not current

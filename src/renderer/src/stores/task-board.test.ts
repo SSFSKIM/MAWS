@@ -7,6 +7,7 @@ import type { BoardState } from '@shared/ipc/schema/task-board';
 import type { BoardRead, BoardTask, TaskRead } from '@shared/task-board/model';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { OTHER_MACHINE } from '../../../../test/support/machine';
+import { daemonLink } from '../test-support/daemon-link';
 import { hostStatus } from '../test-support/host-status';
 import { pinTask } from '../task-board/test-support/pin';
 import { BOARD_SHOWN_MS, cardOf, chosenOf, connectTaskBoard, resetTaskBoardStore, taskBoard, useTaskBoard, wakesMawsOf } from './task-board';
@@ -25,9 +26,9 @@ let off: () => void;
 let visible: boolean;
 let shown: (() => void) | null;
 
-// Connected and linked: the host's status answered ready and the state read answered `state`
+// Connected and linked: the machines' states answered the daemon's link up and the state read answered `state`
 async function linked(state: BoardState = ON(3)): Promise<void> {
-  await fake.reply('host.status', hostStatus());
+  await fake.reply('machines.list', daemonLink(true));
   await fake.reply('taskBoard.state', state);
 }
 
@@ -44,11 +45,11 @@ afterEach(() => {
 });
 
 describe('the state', () => {
-  it('subscribes first, asks the link’s status, and reads the state once the link is ready', async () => {
-    expect(fake.calls).toEqual(['on taskBoard.changed', 'on host.status', 'invoke host.status']);
-    await fake.reply('host.status', hostStatus({ state: 'starting' }));
+  it('subscribes first, asks the machines’ states, and reads the state once the link to this machine’s daemon is ready', async () => {
+    expect(fake.calls).toEqual(['on taskBoard.changed', 'on machines.changed', 'invoke machines.list']);
+    await fake.reply('machines.list', daemonLink(false));
     expect(fake.pending('taskBoard.state'), 'not before the link is ready').toBe(0);
-    fake.event('host.status', hostStatus());
+    fake.event('machines.changed', daemonLink(true));
     expect(fake.pending('taskBoard.state')).toBe(1);
     await fake.reply('taskBoard.state', ON(3));
     expect(s().state).toEqual(ON(3));
@@ -56,7 +57,7 @@ describe('the state', () => {
   });
 
   it('takes every change heard, and a state read answered after a change is not applied over it', async () => {
-    await fake.reply('host.status', hostStatus());
+    await fake.reply('machines.list', daemonLink(true));
     fake.event('taskBoard.changed', ON(4));
     await fake.reply('taskBoard.state', ON(3));
     expect(s().state).toEqual(ON(4));
@@ -67,7 +68,7 @@ describe('the state', () => {
   });
 
   it('keeps no state from a read that was not answered, and says why', async () => {
-    await fake.reply('host.status', hostStatus());
+    await fake.reply('machines.list', daemonLink(true));
     await fake.fail('taskBoard.state', 'machine is restarting', 'host_unavailable');
     expect(s().state).toBeNull();
     expect(s().stateTrouble).toBe('unavailable');
@@ -75,12 +76,22 @@ describe('the state', () => {
 
   it('reads the state again each time the link is ready after it was not, and only then', async () => {
     await linked();
-    fake.event('host.status', hostStatus()); // ready again, as main says at every supervisor status
+    fake.event('machines.changed', daemonLink(true)); // up still, as main says at every machine's change
     expect(fake.pending('taskBoard.state')).toBe(0);
-    fake.event('host.status', hostStatus({ state: 'restarting' }));
+    fake.event('machines.changed', daemonLink(false));
     expect(s().live).toBeNull();
-    fake.event('host.status', hostStatus());
+    fake.event('machines.changed', daemonLink(true));
     expect(fake.pending('taskBoard.state')).toBe(1);
+  });
+
+  it('follows the link the board’s commands ride, not the engine host’s state', async () => {
+    await linked();
+    taskBoard.show({ task: 't1' });
+    await fake.reply('taskBoard.board', read([T1], 3));
+    fake.event('host.status', hostStatus({ state: 'restarting' })); // the engine host alone restarts
+    expect(taskBoard.current('t1'), 'the board’s link is up').toBe(true);
+    fake.event('host.status', hostStatus());
+    expect(fake.pending('taskBoard.state'), 'nothing to read again').toBe(0);
   });
 
   it('says whether MAWS wakes a MAWS-run session from the state, false while off or unknown', async () => {
@@ -112,9 +123,8 @@ describe('the page’s reads', () => {
     await fake.reply('taskBoard.board', read([T1, T2], 4));
     fake.event('taskBoard.changed', { on: true, seq: 4, counts: null, why: 'failed', wakesMaws: false }); // a read failing: nothing new to read
     fake.event('taskBoard.changed', ON(4)); // and recovering, nothing written
+    fake.event('taskBoard.changed', ON(4, { open: 1, blocking: 0 })); // the seq applied, whatever its counts say
     expect(fake.pending('taskBoard.board')).toBe(0);
-    fake.event('taskBoard.changed', ON(4, { open: 1, blocking: 0 })); // a store whose seq repeats (a stand-in's replay), its counts moved
-    expect(fake.pending('taskBoard.board')).toBe(1);
   });
 
   it('reads every BOARD_SHOWN_MS while the window is visible and the page open, and once when it is shown again', async () => {
@@ -196,6 +206,33 @@ describe('the page’s reads', () => {
     expect(chosenOf(s(), 't9')).toBe('none');
   });
 
+  it('keeps one task read out and one queued for the window: a newer choice takes a queued one’s place, a choice no longer the page’s goes unread, and an act’s read back is kept', async () => {
+    const asked = () => (fake.invoked('taskBoard.task') as { task: string }[]).map((input) => input.task);
+    const answerTask = (id: string) => fake.reply('taskBoard.task', taskRead(pinTask({ state: 'done', id }), 3)); // the pin's t1 under another id
+    await linked();
+    taskBoard.show({ task: 't3' });
+    await fake.reply('taskBoard.board', read([T1], 3));
+    expect(asked()).toEqual(['t3']); // held
+    for (const id of ['t4', 't5', 't6']) taskBoard.show({ task: id });
+    expect(fake.pending('taskBoard.task'), 'one out while the lookup is held').toBe(1);
+    await answerTask('t3');
+    expect(asked(), 'the newest choice alone').toEqual(['t3', 't6']);
+
+    taskBoard.show({ task: 't7' }); // queued behind t6
+    taskBoard.show({ task: 't1' }); // the snapshot holds it: no read of its own
+    await answerTask('t6');
+    expect(asked(), 't7 is no longer the page’s task').toEqual(['t3', 't6']);
+    expect(fake.pending('taskBoard.task')).toBe(0);
+
+    taskBoard.show({ task: 't8' });
+    taskBoard.acted('t2'); // an act on t2 answered, queued behind t8
+    taskBoard.show({ task: 't9' }); // a newer choice does not take an act's read back's place
+    await answerTask('t8');
+    expect(asked()).toEqual(['t3', 't6', 't8', 't2']);
+    await answerTask('t2');
+    expect(fake.pending('taskBoard.task')).toBe(0);
+  });
+
   it('keeps the board as it was when a read is not had, and says why', async () => {
     await linked();
     taskBoard.show({ task: null });
@@ -227,10 +264,10 @@ describe('a card, and whether it is current (Q5)', () => {
     taskBoard.show({ task: 't1' });
     await fake.reply('taskBoard.board', read([T1], 3));
     expect(taskBoard.current('t1')).toBe(true);
-    fake.event('host.status', hostStatus({ state: 'restarting' }));
+    fake.event('machines.changed', daemonLink(false)); // the daemon's link alone: the engine host stays ready
     expect(taskBoard.current('t1')).toBe(false);
     expect(s().board).toEqual(read([T1], 3));
-    fake.event('host.status', hostStatus());
+    fake.event('machines.changed', daemonLink(true));
     expect(taskBoard.current('t1'), 'back, and its first read held').toBe(false);
     await fake.reply('taskBoard.state', ON(3));
     await fake.reply('taskBoard.board', read([T1], 3));
@@ -243,8 +280,8 @@ describe('a card, and whether it is current (Q5)', () => {
     fake.event('taskBoard.changed', ON(4));
     await fake.reply('taskBoard.board', read([T1], 3)); // the opening's read
     expect(fake.pending('taskBoard.board')).toBe(1); // the change's, still out
-    fake.event('host.status', hostStatus({ state: 'restarting' }));
-    fake.event('host.status', hostStatus());
+    fake.event('machines.changed', daemonLink(false));
+    fake.event('machines.changed', daemonLink(true));
     await fake.reply('taskBoard.board', read([T1], 4), 0); // the old generation's read lands first
     expect(s().board).toEqual(read([T1], 4));
     expect(taskBoard.current('t1')).toBe(false);
@@ -255,7 +292,7 @@ describe('a card, and whether it is current (Q5)', () => {
 
   it('reads nothing while the link is not ready', async () => {
     await linked();
-    fake.event('host.status', hostStatus({ state: 'crashed' }));
+    fake.event('machines.changed', daemonLink(false));
     taskBoard.show({ task: 't1' });
     taskBoard.showClosed(true);
     taskBoard.acted('t1');
@@ -269,7 +306,7 @@ describe('the memory', () => {
     taskBoard.remember((memory) => ({ ...memory, second: [{ task: 't1', state: 'done' }] }));
     taskBoard.remember((memory) => ({ ...memory, second: [...memory.second, { task: 't2', state: 'declined' }] }));
     expect(s().memory.second).toEqual([{ task: 't1', state: 'done' }, { task: 't2', state: 'declined' }]);
-    fake.event('host.status', hostStatus({ state: 'restarting' }));
+    fake.event('machines.changed', daemonLink(false));
     expect(s().memory.second).toHaveLength(2);
   });
 });

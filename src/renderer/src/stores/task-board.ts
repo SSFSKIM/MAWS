@@ -8,22 +8,28 @@
 // page is open the snapshot is read at its opening, at each change, and every BOARD_SHOWN_MS while the window is visible;
 // the closed tasks while their tab shows, at its showing and at each change; one task for the page's task where the
 // snapshot does not hold it (a closed task's card), after each snapshot read, and after an act on a task was answered.
-// A change that moves neither the store's `seq` nor its counts reads nothing: every write moves the `seq` (a `shown`, a
-// `seen` and a comment among them), and such a change is a read failing or recovering, or the wake's word. Counts that
-// moved under one `seq` are read for too, which only a stand-in that replays a step over a store of the same `seq` makes. With the page closed nothing but the state is read. Each kind of read keeps one in flight and one queued, and an
-// answer is applied only where no read of its kind started after it has been. A hidden window lets the interval pass
-// and reads once when shown again; what a change asks for it reads at once, since a window behind another is still on
-// screen.
+// A change whose `seq` is the one already applied reads nothing: every write moves the `seq` (a `shown`, a `seen` and a
+// comment among them), and such a change is a read failing or recovering, or the wake's word. With the page closed
+// nothing but the state is read. The state, the snapshot and the closed tasks each keep one read in flight and one
+// queued. The task reads share one lane for the window, one in flight and one queued, since each is its own `task show`:
+// a queued read for the page's task gives way to a newer choice and goes only while its task is still the page's, and an
+// act's read back is kept over it. An answer is applied only where no read of the same kind (of the same task) started
+// after it has been. A hidden window lets the interval pass and reads once when shown again; what a change asks for it
+// reads at once, since a window behind another is still on screen.
 //
 // Current (Q5; B2's P21) belongs to the card drawn, not to the task's id: `cardOf` picks the one read a card draws a task
 // from (the later `seq`, and of two at one `seq` the later started), and that same read says whether it is current: it
-// was started and applied in this generation of the link. Each time the link is ready a generation starts; a link that
-// leaves ready makes every task not current at once, the board staying on screen, and a card read before it offers no
-// new act until a read of the new generation has landed.
+// was started and applied in this generation of the link. The link is the one the `taskBoard.*` commands ride: main's to
+// this machine's `mawsd`, which the window hears as the local machine's state in `machines.changed` (its `capabilities`,
+// present while a daemon is welcomed on it and absent while none is; src/main/machines/project-acts-peer.ts), not the
+// engine host's state `host.status` says. Each time the link is ready a generation starts; a link that leaves ready
+// makes every task not current at once, the board staying on screen, and a card read before it offers no new act until
+// a read of the new generation has landed.
 //
 // Its client is a parameter, as `stores/sheet.ts`'s is: the store imports no IPC client of its own.
 import { create } from 'zustand';
 import type { MawsBridge } from '@shared/ipc/schema';
+import type { MachineState } from '@shared/ipc/schema/machines';
 import type { BoardState } from '@shared/ipc/schema/task-board';
 import type { BoardRead, BoardTask, TaskRead } from '@shared/task-board/model';
 import { EMPTY_BOARD_MEMORY, type BoardMemory } from '../task-board';
@@ -42,7 +48,7 @@ export interface ReadMark {
 export interface TaskBoardState {
   state: BoardState | null; // the board's state as last heard (`taskBoard.state` or `taskBoard.changed`); null before either
   stateTrouble: ReadTrouble | null; // the last state read was not had, and none was heard since
-  live: number | null; // the generation of the window's link to its machine, null while it is not ready
+  live: number | null; // the generation of main's link to this machine's daemon, null while it is not ready
   board: BoardRead | null; // the last snapshot read applied, sminos's own word where it could not read
   trouble: ReadTrouble | null; // the last snapshot read was not had; `board` stays
   closed: BoardRead | null; // the closed tasks, once their tab has shown
@@ -150,7 +156,12 @@ const documentVisibility = (listener: () => void) => {
   return () => document.removeEventListener('visibilitychange', listener);
 };
 
-const sameCounts = (a: { open: number; blocking: number }, b: { open: number; blocking: number }) => a.open === b.open && a.blocking === b.blocking;
+// Main's link to this machine's daemon is ready: the local machine's state names capabilities, which main reads from the
+// daemon's welcome on that link and drops when it closes
+const daemonLinked = (machines: readonly MachineState[]) => machines.find((machine) => machine.local)?.capabilities !== undefined;
+
+// The window's one lane of task reads: the read out, and the one queued, a choice of the page's task or an act's read back
+type TaskAsk = { task: string; by: 'choice' | 'act' };
 
 export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): () => void {
   const visible = deps.visible ?? documentVisible;
@@ -162,8 +173,9 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
   let generation = 0;
   let started = 0; // each read's place in the order reads were started, shared by every kind
   let heard = 0; // the state changes heard, so a state read answered after one is not applied over it
-  let statusHeard = 0; // likewise for the link's status
-  const reads = { state: serial(), board: serial(), closed: serial(), tasks: new Map<string, Serial>() };
+  let machinesHeard = 0; // likewise for the machines' states, which say the link's
+  const reads = { state: serial(), board: serial(), closed: serial() };
+  const tasks = { out: null as number | null, queued: null as TaskAsk | null, applied: new Map<string, number>() };
   let timer: ReturnType<typeof setInterval> | null = null;
 
   // A read the wire did not answer: the machine's services away, or anything else
@@ -219,15 +231,13 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
     });
   }
 
-  // The board's state, from a read or a change heard. A change of the store, or of what the board counts, reads what
-  // the page shows again.
+  // The board's state, from a read or a change heard. A change of the store's `seq` reads what the page shows again.
   function applyState(next: BoardState): void {
     const before = get().state;
     set({ state: next, stateTrouble: null });
     tick();
     if (!next.on) return;
-    const moved = before === null || !before.on || before.seq !== next.seq || (before.counts !== null && next.counts !== null && !sameCounts(before.counts, next.counts));
-    if (!moved) return;
+    if (before !== null && before.on && before.seq === next.seq) return;
     readBoard();
     readClosed();
   }
@@ -256,35 +266,61 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
     });
   }
 
-  function readTask(id: string): void {
-    let reader = reads.tasks.get(id);
-    if (reader === undefined) reads.tasks.set(id, (reader = serial()));
-    run(reader, onScreen, () => asked(() => client.invoke('taskBoard.task', { task: id })), (answer, mark) => {
-      if (!answer.ok) return set({ taskTrouble: { ...get().taskTrouble, [id]: answer.trouble } });
-      const taskTrouble = Object.fromEntries(Object.entries(get().taskTrouble).filter(([task]) => task !== id));
-      set({ tasks: { ...get().tasks, [id]: answer.value }, taskTrouble, marks: { ...get().marks, tasks: { ...get().marks.tasks, [id]: mark } } });
+  // One task's read in the window's lane: now, or queued behind the one out. A choice queued gives way to a newer one,
+  // and never to an act's read back, which is kept over it
+  function readTask(ask: TaskAsk): void {
+    if (!onScreen()) return;
+    if (tasks.out !== null) {
+      if (tasks.queued?.by !== 'act') tasks.queued = ask;
+      return;
+    }
+    started += 1;
+    const at = { generation, started };
+    tasks.out = at.started;
+    const id = ask.task;
+    void asked(() => client.invoke('taskBoard.task', { task: id })).then((answer) => {
+      if (!alive) return;
+      if (at.started > (tasks.applied.get(id) ?? 0)) {
+        tasks.applied.set(id, at.started);
+        const mark = { at: at.started, fresh: at.generation === generation && get().live === generation ? generation : null };
+        if (!answer.ok) set({ taskTrouble: { ...get().taskTrouble, [id]: answer.trouble } });
+        else {
+          const taskTrouble = Object.fromEntries(Object.entries(get().taskTrouble).filter(([task]) => task !== id));
+          set({ tasks: { ...get().tasks, [id]: answer.value }, taskTrouble, marks: { ...get().marks, tasks: { ...get().marks.tasks, [id]: mark } } });
+        }
+      }
+      if (tasks.out !== at.started) return; // let go of at the link's return: a later read is the one out
+      tasks.out = null;
+      const next = tasks.queued;
+      tasks.queued = null;
+      if (next !== null && (next.by === 'act' || placedUnread() === next.task)) readTask(next);
     });
   }
 
   // The page's task, where the snapshot shown does not hold it
-  function readPlaced(): void {
+  const placedUnread = (): string | null => {
     const id = place?.task;
     const board = get().board;
-    if (!id || !board?.ok || board.board.tasks.some((task) => task.id === id)) return;
-    readTask(id);
+    return !id || !board?.ok || board.board.tasks.some((task) => task.id === id) ? null : id;
+  };
+  function readPlaced(): void {
+    const id = placedUnread();
+    if (id !== null) readTask({ task: id, by: 'choice' });
   }
 
   // The link's reads are its generation's: what was in flight before no longer holds a read back, and is applied only
   // where nothing read since has been
   const freshReads = () => {
-    for (const reader of [reads.state, reads.board, reads.closed, ...reads.tasks.values()]) {
+    for (const reader of [reads.state, reads.board, reads.closed]) {
       reader.out = null;
       reader.queued = false;
     }
+    tasks.out = null;
+    tasks.queued = null;
   };
 
-  // The window's link to its machine: ready starts a generation and reads what is shown; leaving ready ends it, every
-  // task not current and the board on screen as it was
+  // Main's link to this machine's daemon: ready starts a generation and reads what is shown; leaving ready ends it,
+  // every task not current and the board on screen as it was
   function link(ready: boolean): void {
     if (ready === (get().live !== null)) return;
     generation += 1;
@@ -306,10 +342,9 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
       heard += 1;
       applyState(next);
     }),
-    client.on('host.status', (status, { machine }) => {
-      if (machine !== client.localMachine) return;
-      statusHeard += 1;
-      link(status.state === 'ready');
+    client.on('machines.changed', ({ machines }) => {
+      machinesHeard += 1;
+      link(daemonLinked(machines));
     }),
     // Shown again: one read of what is on screen, since a hidden window let the interval pass
     (deps.watchVisibility ?? documentVisibility)(() => {
@@ -318,10 +353,10 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
       readClosed();
     }),
   ];
-  const statusAsked = statusHeard;
-  void client.invoke('host.status', undefined).then(
+  const machinesAsked = machinesHeard;
+  void client.invoke('machines.list', undefined).then(
     (result) => {
-      if (alive && result.ok && statusHeard === statusAsked) link(result.value.state === 'ready');
+      if (alive && result.ok && machinesHeard === machinesAsked) link(daemonLinked(result.value.machines));
     },
     () => {},
   );
@@ -340,7 +375,7 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
       closedShown = shown;
       if (shown && !before) readClosed();
     },
-    acted: readTask,
+    acted: (task) => readTask({ task, by: 'act' }),
   };
   const mine = controller;
 
