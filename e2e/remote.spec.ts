@@ -5264,14 +5264,12 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
         const card = sheet.locator('[data-sheet-question="q1"]');
         await quoting(expect(card).toBeFocused({ timeout: 60_000 }), s.said);
         await card.getByRole('radio', { name: 'Passkeys', exact: true }).click();
-        const [claimed, put] = [putsClaimedOnB(b), door.puts()];
-        let channel = -1;
+        const [claimed, put, channel] = [putsClaimedOnB(b), door.puts(), relayedChannelOnB(b)];
         door.hold();
         try {
           await sheet.getByRole('button', { name: SHEET_WORDS.send(1), exact: true }).click();
           await quoting(expect.poll(() => [putsClaimedOnB(b) - claimed, door.puts() - put], { timeout: 60_000, message: 'B’s ledger holds the put, and the door holds it at its barrier' }).toEqual([1, 1]), s.said);
           expect(inboxOnB(b, lost.engine), 'nothing appended yet').toEqual([]);
-          channel = relayedChannelOnB(b);
           scene.aHub.cut();
           door.release();
           await expect.poll(() => inboxOnB(b, lost.engine).length, { timeout: 30_000, message: 'the door appends while A is cut off' }).toBe(1);
