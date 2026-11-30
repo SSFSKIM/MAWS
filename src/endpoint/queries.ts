@@ -45,7 +45,7 @@ import type { EndpointActions } from './endpoint-actions';
 import type { QueryAnswer, Rl10 } from './rl10/link';
 import { dispatchAs, type EndpointServices } from './services';
 import type { SessionSafe } from './session-safe';
-import { classFloor, judgedOnce, lostAs, prepareSheetStanding, type SheetStanding, type SheetStandingContext } from './sheet-standing';
+import { classFloor, judgedOnce, prepareSheetStanding, refusedAs, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import type { SessionTarget } from './sources';
 import { askSheetSession, NO_SHEET_BINDINGS, resolveTarget, sheetPlacement, SheetUnavailable, type SheetIndexed, type Spawner } from './targets';
 
@@ -72,6 +72,8 @@ export type QueriesContext = {
   ranks?: SheetStandingContext['ranks'];
   bindings?: SheetStandingContext['bindings'];
   records?: SheetStandingContext['records'];
+  /** C6.3 (V5, V10): the endpoint serves the phone's sheet (`Endpoint.sheetCardsOffered`); absent, it does not. */
+  sheetCards?: boolean;
 };
 
 /**
@@ -129,8 +131,9 @@ export class Queries {
     if (answer.binding === 'class') return queried({ state: 'refused', reason: 'class' });
     if (answer.binding === null) return queried({ state: 'refused', reason: 'grade' });
     const { member, target, launchedBy, artifact } = answer.binding;
-    // P5 O12 M11: the placement's spawner; P5 O7 M5a: the artifact, placed by authorization
-    const input: QueryBinding = { member, target, ...(launchedBy === undefined ? {} : { launchedBy }), ...(artifact === undefined ? {} : { artifact }) };
+    // P5 O12 M11: the placement's spawner; P5 O7 M5a: the artifact, placed by authorization; C6.3 (V5): the phone's sheet act
+    const phoneSheet = who.clientClass === 'web-cards' && answer.binding.sheet !== undefined ? { sheet: answer.binding.sheet } : {};
+    const input: QueryBinding = { member, target, ...(launchedBy === undefined ? {} : { launchedBy }), ...(artifact === undefined ? {} : { artifact }), ...phoneSheet };
     // P5 O7 M5a2 fix wave 1: an artifact op's result tells the asker nothing of a session they don't view (session-safe.ts):
     // its reads made before the decision, so the decision and the projection are taken in the step the answer goes.
     const told = artifact === undefined ? () => answer.outcome : await this.#sessionSafe(who.member, answer.binding.name, answer.outcome, dispatchAs(this.ctx.dispatch, channel.client));
@@ -170,8 +173,9 @@ export class Queries {
     const judge = (step: SheetStanding): QueriedMessage | null => {
       const verdict = step(session, classFloor(channel.clientClass, 'view'));
       if (verdict.is === 'moved') return null;
-      if (verdict.is === 'unavailable') return unavailable();
-      return verdict.is === 'holds' ? reply : queried({ state: 'refused', reason: lostAs(channel.clientClass) });
+      if (verdict.is === 'holds') return reply;
+      const word = refusedAs(channel.clientClass, verdict);
+      return word === 'unavailable' ? unavailable() : queried({ state: 'refused', reason: word });
     };
     return judgedOnce(standing, prepare, judge, unavailable);
   }
@@ -210,12 +214,14 @@ export class Queries {
     const done = value.state === 'done' ? { outcome: outcomeOf(value.outcome) } : {};
     // The question sheet's C6.1: a sheet act's target, placed again by the sheet's resolver (an id no record names now
     // places nowhere: no binding). Who may hear of it at all is judged first, from what the ledger stored and the asker's
-    // own class, as authorization's `#query` would judge it: another member's op is `grade` to a native asker whatever the
-    // session's binding now is, so neither answer, nor its time, depends on the index. C6.3 (V5): a web-cards asker's
-    // query is placed alike whosever it is, and told `class` for anything but its member's own on a session it owns.
+    // own class, as authorization's `#query` would judge it: another member's op is `grade` and a web-cards asker's
+    // `class` whatever the session's binding now is, so neither answer, nor its time, depends on the index. C6.3 (V5):
+    // where the endpoint serves the phone's sheet, a web-cards asker's query is placed alike whosever it is and handed to
+    // authorization with its placement (none, for an id placed nowhere), which reads the same for every one of them.
     if (owner === 'machine' && isText(value.target) && value.target.startsWith(SHEET_TARGET)) {
-      const webCards = asker.clientClass === 'web-cards';
-      if (value.member !== asker.member && !webCards) return { state: value.state as string, binding: null };
+      const phone = asker.clientClass === 'web-cards' && this.ctx.sheetCards === true;
+      if (!phone && value.member !== asker.member) return { state: value.state as string, binding: null };
+      if (!phone && asker.clientClass === 'web-cards') return { state: value.state as string, binding: 'class' };
       const sheet = value.target.slice(SHEET_TARGET.length);
       const records = this.ctx.records;
       if (records === undefined) return { state: value.state as string, binding: 'unplaceable' };
@@ -228,7 +234,8 @@ export class Queries {
         return { state: value.state as string, binding: 'unplaceable' };
       }
       const placed = sheetPlacement(sheet, indexed, records);
-      if (placed === null || value.member !== asker.member) return { state: value.state as string, binding: webCards ? 'class' : null };
+      if (phone) return { state: value.state as string, ...done, binding: { member: value.member, target: placed?.target ?? null, ...(placed?.launchedBy === undefined ? {} : { launchedBy: placed.launchedBy }), sheet, name: value.name } };
+      if (placed === null) return { state: value.state as string, binding: null };
       return { state: value.state as string, ...done, binding: { member: value.member, target: placed.target, ...(placed.launchedBy === undefined ? {} : { launchedBy: placed.launchedBy }), sheet, name: value.name } };
     }
     // P5 O7 M5a: an artifact act's target, re-placed by authorization through the `artifact` rule.

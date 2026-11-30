@@ -565,6 +565,7 @@ export class Endpoint implements EndpointModule {
       ranks, // the question sheet's C6.1: a sheet act's placement and its reply's standing check
       bindings: sheetBindings,
       records: recordSource,
+      sheetCards: this.sheetCardsOffered(), // C6.3 (V5, V10): the phone's class queries a put only from this build
       now: this.deps.now,
       log,
     });

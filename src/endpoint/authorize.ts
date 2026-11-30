@@ -148,9 +148,11 @@ export type SetupTarget = { directory: string; opened: string[] };
 export type ArtifactTarget = { artifactId: string | null };
 /**
  * What an executing side stored for an operation (M7): a query's `input`, its `name` the operation's. P5 O12 M11:
- * `launchedBy`, the spawner the placement of a lane B target read from the spine's record.
+ * `launchedBy`, the spawner the placement of a lane B target read from the spine's record. C6.3 (V5): `sheet`, a sheet
+ * act the phone's class queries, by its stored engine session; `target` is then its placement now, null where it places
+ * nowhere.
  */
-export type QueryBinding = { member: string; target: SessionTarget | null; launchedBy?: Spawner; artifact?: ArtifactTarget };
+export type QueryBinding = { member: string; target: SessionTarget | null; launchedBy?: Spawner; artifact?: ArtifactTarget; sheet?: string };
 /** The sender an act's ledger stored, which a stream opened under the act (or kept open) is authorized against. */
 export type StreamBinding = { member: string; device: string };
 /** A lane A session as the `session` target rule places it: its engine session id, which keys sminos's record. */
@@ -724,6 +726,16 @@ export class Authorizer {
   /** A query, against the binding its executing side stored: the same member, still holding `view` (or the right) on it. */
   async #query(request: AuthorizeRequest, who: Who, reads: Reads): Promise<Decision> {
     const binding = request.input as QueryBinding;
+    // C6.3 (V5): the phone's query of a sheet act reads the same, in the same order, whatever it names (another member's
+    // operation, an id placed nowhere now, a session it no longer owns): the placement's record (an id placed nowhere, the
+    // lane A record the resolver read for it), then the machine's owners; `class` for anything but its member's own on a
+    // session it owns.
+    if (who.clientClass === 'web-cards' && binding.sheet !== undefined) {
+      const record = reads.record(binding.target ?? { lane: 'A', session: binding.sheet }, binding.launchedBy);
+      const owned = owns(record, who.member, await reads.owners());
+      const queryable = this.ctx.sheetCards === true ? QUERYABLE_BY_WEB_CARDS_SHEET : QUERYABLE_BY_WEB_CARDS;
+      return binding.target !== null && binding.member === who.member && queryable.has(request.name) && owned ? { ok: true, target: binding.target } : refuse('class');
+    }
     if (binding.member !== who.member) return refuse('grade');
     // P5 O7 M5a: an artifact act's stored target, placed again through the rule: `view` on it still (the orphan form, the
     // machine's owners alone). A web-cards device acts on no artifact.

@@ -97,6 +97,9 @@ export interface Plane<S extends Subscription = Subscription> {
 type Out = { message: EndpointMessage; cost: number; bytes: number; group?: number; key?: string; stands?: () => boolean };
 
 /** One subscription of one channel. */
+/** Who holds a subscription's stream (`Subscription.hold`). */
+export type Holder = 'access' | 'sheet';
+
 export class Subscription implements StreamSource {
   readonly id: string;
   readonly channel: RemoteChannel;
@@ -126,8 +129,11 @@ export class Subscription implements StreamSource {
   readonly #out: Out[] = [];
   #backlog = 0;
   #ended = false;
-  /** Held while its access is checked again: nothing more goes until a current decision grants it. */
-  #held = false;
+  /**
+   * Who holds it: its access re-check (`access`, also a machine feed's own standing), and C6.3's sheet part while it
+   * prepares its check again (`sheet`). Nothing more goes while anyone does.
+   */
+  readonly #holds = new Set<Holder>();
   #groups = 0;
   /** The snapshot whose first page went and whose last hasn't: never cut, never replaced. */
   #started: number | null = null;
@@ -165,15 +171,14 @@ export class Subscription implements StreamSource {
     this.#wake();
   }
 
-  /** Its access is being checked again: the stream waits. */
-  hold(): void {
-    this.#held = true;
+  /** Its access is being checked again (or, `sheet`, its sheet part's check): the stream waits. */
+  hold(by: Holder = 'access'): void {
+    this.#holds.add(by);
   }
 
-  /** A current decision granted it: the stream goes on. */
-  unhold(): void {
-    if (!this.#held) return;
-    this.#held = false;
+  /** A current decision granted it (or, `sheet`, the part's check is prepared): the stream goes on once no one holds it. */
+  unhold(by: Holder = 'access'): void {
+    if (!this.#holds.delete(by) || this.#holds.size > 0) return;
     this.#window.ready(this);
     this.#wake();
   }
@@ -261,7 +266,7 @@ export class Subscription implements StreamSource {
 
   /** The stream window's turn: the next message, if the device's credit (and no hold) allows one. */
   next(): { message: EndpointMessage; bytes: number } | null {
-    if (this.ended || this.#held || this.#out.length === 0) return null;
+    if (this.ended || this.#holds.size > 0 || this.#out.length === 0) return null;
     const head = this.#out[0];
     if (head.cost > 0 && this.#credit <= 0) return null;
     if (head.stands?.() === false) {

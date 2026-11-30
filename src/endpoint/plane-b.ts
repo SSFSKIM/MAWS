@@ -43,8 +43,10 @@ export type PlaneBContext = {
   sheetCardsListed?(channel: SessionSubscription['channel']): boolean;
 };
 
-/** The engine host's word that it holds no row for a session (engine-host/ipc.ts' `unknownSession`). */
-const UNKNOWN_SESSION = /^unknown session /;
+/** The engine host's word that it holds no row for `appSessionId` (engine-host/ipc.ts' `unknownSession`). */
+const unknownSession = (error: { code: string; message?: string }, appSessionId: string): boolean => error.code === 'internal' && error.message === `unknown session ${appSessionId}`;
+/** C6.3 (V13): whether a `cards` stream has answered its reader itself, which supersedes a stopped session's probe. */
+type Answered = { answered: boolean };
 
 /** Lane B's plane: each subscription a stream of `@shared/host/stream-catchup`, from the launch's start. */
 export class PlaneB implements Plane<SessionSubscription> {
@@ -66,8 +68,9 @@ export class PlaneB implements Plane<SessionSubscription> {
   }
 
   open(sub: SessionSubscription): void {
-    const stopped = sub.view === 'cards' && this.#ctx.sheetCardsListed?.(sub.channel) === true ? (reason: 'unavailable' | 'behind') => this.#stopped(sub, reason) : null;
-    const handle = this.#streams.openStream({ app: sub.session.id, cursor: sub.cursor === null ? null : { epoch: sub.cursor.epoch, seq: sub.cursor.seq, ...(sub.cursor.idx === undefined ? {} : { idx: sub.cursor.idx }) }, view: sub.view, from: 'start' }, sinkOf(sub, stopped));
+    const stream: Answered = { answered: false };
+    const stopped = sub.view === 'cards' && this.#ctx.sheetCardsListed?.(sub.channel) === true ? (reason: 'unavailable' | 'behind') => this.#stopped(sub, reason, stream) : null;
+    const handle = this.#streams.openStream({ app: sub.session.id, cursor: sub.cursor === null ? null : { epoch: sub.cursor.epoch, seq: sub.cursor.seq, ...(sub.cursor.idx === undefined ? {} : { idx: sub.cursor.idx }) }, view: sub.view, from: 'start' }, sinkOf(sub, stopped, stream));
     this.#handles.set(sub, handle);
     // Room to send more (credit came, the device took its stream, a hold ended): the journal reads on.
     sub.onRoom = () => this.#streams.room(handle);
@@ -98,9 +101,10 @@ export class PlaneB implements Plane<SessionSubscription> {
 
   /**
    * C6.3 (V13): a `cards` stream ended before it was answered, on a channel where both listed `rl2.sheet-cards`: kept
-   * open, answered with an empty set, where the engine host says once more that it holds no such session.
+   * open, answered with an empty set, where the engine host says once more that it holds no such session. A stream that
+   * answered meanwhile (a launch showed while the status was asked) supersedes the probe, whatever it hears.
    */
-  async #stopped(sub: SessionSubscription, reason: 'unavailable' | 'behind'): Promise<void> {
+  async #stopped(sub: SessionSubscription, reason: 'unavailable' | 'behind', stream: Answered): Promise<void> {
     if (reason !== 'unavailable') return sub.end(reason);
     let answer;
     try {
@@ -109,8 +113,8 @@ export class PlaneB implements Plane<SessionSubscription> {
       this.#ctx.log(`endpoint: a stopped session's cards could not be asked of the engine host: ${(error as Error).message}`);
       answer = null;
     }
-    if (sub.ended || !this.#handles.has(sub)) return;
-    if (answer === null || answer.ok || !UNKNOWN_SESSION.test(answer.error.message ?? '')) return sub.end('unavailable');
+    if (sub.ended || !this.#handles.has(sub) || stream.answered) return;
+    if (answer === null || answer.ok || !unknownSession(answer.error, sub.session.id)) return sub.end('unavailable');
     if (this.#stoppedSent.has(sub)) return; // answered so already: the stream opens itself when a launch shows
     this.#stoppedSent.add(sub);
     const at = { epoch: 'stopped', seq: 0 };
@@ -125,9 +129,7 @@ export class PlaneB implements Plane<SessionSubscription> {
 }
 
 /** A subscription as the stream's reader: its messages, with `paused` and `resumed` as its control messages. */
-function sinkOf(sub: SessionSubscription, stopped: ((reason: 'unavailable' | 'behind') => Promise<void>) | null): StreamSink {
-  // C6.3 (V13): whether the stream answered its reader
-  let answered = false;
+function sinkOf(sub: SessionSubscription, stopped: ((reason: 'unavailable' | 'behind') => Promise<void>) | null, stream: Answered): StreamSink {
   return {
     get ended() {
       return sub.ended;
@@ -136,13 +138,13 @@ function sinkOf(sub: SessionSubscription, stopped: ((reason: 'unavailable' | 'be
       return sub.backlog;
     },
     subbed: (mode, at) => {
-      answered = true;
+      stream.answered = true; // C6.3 (V13)
       sub.subbed(mode, at);
     },
     snap: (at, values, kind) => sub.snap(at, values, kind),
     ev: (at, event) => sub.ev(at, event),
     paused: () => sub.control({ t: 'paused', sub: sub.id, reason: 'no-app' }),
     resumed: () => sub.control({ t: 'resumed', sub: sub.id }),
-    end: (reason) => (stopped === null || answered ? sub.end(reason) : void stopped(reason)),
+    end: (reason) => (stopped === null || stream.answered ? sub.end(reason) : void stopped(reason)),
   };
 }

@@ -82,7 +82,7 @@
 //     (N18) that the caller views in that step, and says the neutral door (N23).
 //   - The question sheet's C6.3 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md §Q3, V4): the phone's
 //     class reads a body as an owner of the session, at the admission and at the hand-over (`classFloor`, `class` for one
-//     who lost it), and its call goes to the machine as `sheet.cardsBody`, never `sheet.body`: the machine serves only a
+//     who lost it or whose session's binding could not be read: `refusedAs`), and its call goes to the machine as `sheet.cardsBody`, never `sheet.body`: the machine serves only a
 //     reference of a question open now, and anything else, which it calls not allowed, is `class`; a failed read is
 //     `unavailable`, its message not told.
 // Every dispatch carries the asking channel's `ClientRef` (P5 O7 M2). A result over the channel's message limit answers
@@ -118,7 +118,7 @@ import { dispatchAs, type EndpointServices } from './services';
 import type { RecordSource, SessionTarget } from './sources';
 import { namedSessions, projectSessions, SESSION_NAMING, type SessionSafe } from './session-safe';
 import { firstAsked, inAskedOrder, prepareOver, sheetSessionOf, VIEWED, VIEWED_RUN } from './sheet-handover';
-import { classFloor, judgedOnce, lostAs, NO_SESSION, prepareSheetStanding, type SheetStanding, type SheetStandingContext } from './sheet-standing';
+import { classFloor, judgedOnce, NO_SESSION, prepareSheetStanding, refusedAs, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import { namesSession, type SessionSubscription, type Subscription } from './subscriptions';
 import { placeRecorded, recordedPlacement, SheetUnavailable, type Placement, type RecordPlacement, type SheetBindingSource } from './targets';
 
@@ -471,9 +471,9 @@ export class Calls {
     const verdictOf = (step: SheetStanding): Result | null => {
       const verdict = step(session, floor);
       if (verdict.is === 'moved') return null;
-      if (verdict.is === 'unavailable') return unavailable();
-      if (verdict.is === 'lost') return { ok: false, code: lostAs(channel.clientClass) };
-      return { ok: true, output: undefined };
+      if (verdict.is === 'holds') return { ok: true, output: undefined };
+      const word = refusedAs(channel.clientClass, verdict);
+      return word === 'unavailable' ? unavailable() : { ok: false, code: word };
     };
     // the admission, in the step the read is dispatched (rule 2: `moved` prepares again, once): a refusal here is the
     // answer, and nothing is read

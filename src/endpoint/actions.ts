@@ -77,7 +77,8 @@
 //
 // The question sheet's C6.3 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md §Q3, V2): a sheet act from the
 // phone's class is admitted, refused past the floor and completed at ownership, and one who lost it hears `class`, not
-// `grade` (sheet-standing.ts' `classFloor` and `lostAs`, the one place that knows either).
+// `grade`, as does one whose session's binding could not be read once the bindings were ready (V1) (sheet-standing.ts'
+// `classFloor` and `refusedAs`, the one place that knows either).
 //
 // Each action in flight holds `mawsd` (`hold('op')`) until its result is recorded: lane B's and the endpoint's until
 // their answer, lane A's until sminos's result or its channel's close (sminos keeps its result, and a reconnecting device
@@ -98,7 +99,7 @@ import type { Rl10, RpcResult } from './rl10/link';
 import { readSendUploads } from './send-uploads';
 import { dispatchAs, type EndpointServices } from './services';
 import type { SessionSafe } from './session-safe';
-import { classFloor, lostAs, prepareSheetStanding, type SheetStanding, type SheetStandingContext } from './sheet-standing';
+import { classFloor, prepareSheetStanding, refusedAs, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import { SheetUnavailable } from './targets';
 
 export const STOP_WAIT_MS = 2000;
@@ -250,7 +251,7 @@ export class Actions {
     const floor = pastFloor.own === true ? classFloor(channel.clientClass, pastFloor.grade) : pastFloor.grade;
     const told = (standing: SheetStanding): string | null => {
       const verdict = standing(pastFloor.session, floor);
-      return verdict.is === 'moved' ? null : verdict.is === 'holds' ? reason : verdict.is === 'lost' ? lostAs(channel.clientClass) : 'unavailable';
+      return verdict.is === 'moved' ? null : verdict.is === 'holds' ? reason : refusedAs(channel.clientClass, verdict);
     };
     const send = (why: string) => void (channel.closed || this.refused(channel, m, why));
     const run = (async () => {
@@ -391,8 +392,7 @@ export class Actions {
       if (sheet !== undefined && standing !== undefined) {
         const verdict = standing(sheet, classFloor(channel.clientClass, 'converse'));
         if (decision.stands?.() === false || verdict.is === 'moved') return this.#again(m, refuse);
-        if (verdict.is === 'lost') return refuse(lostAs(channel.clientClass));
-        if (verdict.is === 'unavailable') return refuse('unavailable');
+        if (verdict.is !== 'holds') return refuse(refusedAs(channel.clientClass, verdict));
       }
       this.#pending.delete(m);
       accept();
@@ -539,7 +539,7 @@ export class Actions {
       }
       const verdict = standing(session, classFloor(channel.clientClass, 'view'));
       if (verdict.is === 'moved') continue;
-      return send(verdict.is === 'holds' ? outcome : unknown(verdict.is === 'lost' ? lostAs(channel.clientClass) : 'unavailable'));
+      return send(verdict.is === 'holds' ? outcome : unknown(refusedAs(channel.clientClass, verdict)));
     }
     send(unknown('unavailable'));
   }

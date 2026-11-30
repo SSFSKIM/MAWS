@@ -15,7 +15,8 @@
 // and a suite says a hint of its own (`emit`); the machine answers `session.get` from the index table (a lane B
 // subscription's placement); and an engine host stands in for MAWS-run sessions (`engine`): one it runs answers
 // `session.status` and `session.pendingItems`, any other `unknown session`, as the real one does for a session it holds
-// no row for.
+// no row for. A suite may connect sminos on RL10 (`sminos`), for a terminal session's bridge, and read every request and
+// every read of the records in one order (`trace`).
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -41,6 +42,8 @@ import { FAKE_SMINOS } from '../support/sheet-records';
 import { SheetDevice } from '../support/sheet-device';
 import { dialDirect } from './carriers';
 import { fakeServices, type FakeServices } from './fake-services';
+import type { FakeSminos } from './rl10/fake-sminos';
+import { PROJECT, sminos as connectSminos, type Fixture } from './sub-harness';
 import { endorsed, genesis, iso, memberId, newDevice, successor, type TestDevice } from './org-fixtures';
 
 const ORG = 'org-sheet';
@@ -99,6 +102,8 @@ export class IndexTable {
 /** sminos's records as the endpoint reads them, and which app sessions were handed off (a record seen for them). */
 export class Records {
   readonly held = new Map<string, SessionRecord>();
+  /** Where each read of a record is said, `record <lane>` (the world's `trace`). */
+  trace: string[] | null = null;
   readonly handed = new Set<string>();
   readonly #listeners = new Set<(target: SessionTarget) => void>();
   set(record: SessionRecord, target: SessionTarget = record.lane === 'A' ? { lane: 'A', session: record.session } : { lane: 'B', session: record.session, appSessionId: '' }): void {
@@ -113,7 +118,10 @@ export class Records {
     for (const listener of [...this.#listeners]) listener(target);
   }
   readonly source = {
-    record: (target: SessionTarget) => this.held.get(`${target.lane}:${target.session}`) ?? null,
+    record: (target: SessionTarget) => {
+      this.trace?.push(`record ${target.lane}`);
+      return this.held.get(`${target.lane}:${target.session}`) ?? null;
+    },
     onChange: (listener: (target: SessionTarget) => void) => (this.#listeners.add(listener), () => void this.#listeners.delete(listener)),
     handedOff: (target: SessionTarget) => target.lane === 'B' && this.handed.has(target.appSessionId),
   };
@@ -133,6 +141,10 @@ export type SheetWorld = {
   records: Records;
   /** Every request the endpoint made of the machine's services and hosts, `<owner> <name>`, in order. */
   asked: string[];
+  /** `asked` and each read of sminos's records (`record <lane>`), in one order; a suite may add its own reads. */
+  trace: string[];
+  /** C6.3: sminos on RL10, reporting `members` (sub-harness' `laneAMember`), its pending set restated empty. */
+  sminos(members: Array<Record<string, unknown>>): Promise<FakeSminos>;
   /** Names whose next request of the machine rejects (its dispatch failed, as a front that went away), after any hold. */
   rejects: Set<string>;
   /** The `nth` request of `name` from now on is held once its answer is made (1: the next). */
@@ -155,11 +167,12 @@ export type SheetWorld = {
   ledger(opId: string, opCreated: string): Promise<unknown>;
 };
 
-const worlds: Array<{ endpoint: Endpoint; services: FakeServices; service: SheetService; dirs: string[] }> = [];
+const worlds: Array<{ endpoint: Endpoint; services: FakeServices; service: SheetService; dirs: string[]; links: FakeSminos[] }> = [];
 
 /** Stops every world started since the last call (a suite's afterEach). */
 export async function stopSheetWorlds(): Promise<void> {
   for (const w of worlds.splice(0)) {
+    for (const link of w.links) link.close();
     await w.endpoint.stop();
     w.service.stop();
     w.services.cleanup();
@@ -204,6 +217,8 @@ export async function sheetWorld(options: { putMs?: number; env?: Record<string,
   registerMachineOps(bus, OpLedger.open(opsDir, 'spine-ops.jsonl'));
 
   const asked: string[] = [];
+  const trace: string[] = [];
+  records.trace = trace;
   const rejects = new Set<string>();
   const holds: Array<{ name: string; left: number; reached: () => void; gate: Promise<void> }> = [];
   const endpointRef = endableClientRef('endpoint');
@@ -228,6 +243,7 @@ export async function sheetWorld(options: { putMs?: number; env?: Record<string,
   };
   services.dispatch = async (owner, name, input, client): Promise<HostResponse> => {
     asked.push(`${owner} ${name}`);
+    trace.push(`${owner} ${name}`);
     let answer: HostResponse;
     if (owner === 'engine-host') answer = engineHost(name, input);
     else if (owner !== 'machine') answer = { t: 'res', id: '0', ok: false, error: { code: 'unknown_command', message: `no ${owner} here (${name})` } };
@@ -276,7 +292,8 @@ export async function sheetWorld(options: { putMs?: number; env?: Record<string,
     ...(options.recheckRetryMs === undefined ? {} : { subscriptions: { recheckRetryMs: options.recheckRetryMs } }),
   });
   await endpoint.start(services);
-  worlds.push({ endpoint, services, service, dirs });
+  const links: FakeSminos[] = [];
+  worlds.push({ endpoint, services, service, dirs, links });
   for (let i = 0; port === 0; i++) {
     if (i > 200) throw new Error('the direct listener never bound');
     await sleep(10);
@@ -292,6 +309,13 @@ export async function sheetWorld(options: { putMs?: number; env?: Record<string,
     index,
     records,
     asked,
+    trace,
+    async sminos(members) {
+      const link = await connectSminos({ services, endpoint } as unknown as Fixture, members);
+      links.push(link);
+      link.send({ t: 'pending', project: PROJECT, raised: [] });
+      return link;
+    },
     rejects,
     hold(name, nth = 1) {
       let reached!: () => void;

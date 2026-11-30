@@ -11,6 +11,7 @@ import { questionDigest } from '@shared/sheet/bind';
 import type { SheetBound } from '@shared/sheet/bound';
 import { BOUND_REFUSED } from '@shared/sheet/bind';
 import type { SheetLine } from '@shared/sheet/model';
+import * as grants from '../../src/endpoint/grants';
 import type { SessionRecord } from '../../src/endpoint/sources';
 import { asked, revised, rewriteState, seedRecord, withdrawn } from '../support/sheet-records';
 import { sheetWorld, stopSheetWorlds, type SheetWorld } from './sheet-world';
@@ -137,6 +138,16 @@ describe.each(KINDS)('the phone on a $kind session’s sheet its member owns (B2
     rewriteState(w.home, S, revised('q1', 'Rewritten after the answer?'));
     expect((await phone.put(S, again, fresh)).outcome).toMatchObject({ state: 'done', result: { ok: true } });
     expect(w.inbox(S).map((line) => line.key)).toEqual(['desk-00000812', 'desk-00000812']);
+    // a dismissal, under its own assertion, of a question rewritten since it was shown: refused whole, the door not run
+    const gone = [dismiss('desk-00000814', 'q2')];
+    const shownGone = await bound(w, S, gone);
+    rewriteState(w.home, S, revised('q2', 'Rewritten once more?'));
+    const assert = vi.spyOn(w.org.passkey, 'assert');
+    const dismissal = await phone.put(S, gone, shownGone);
+    expect(assert).toHaveBeenCalledTimes(1);
+    expect(dismissal.ack).toEqual({ state: 'accepted' });
+    expect(dismissal.outcome).toMatchObject({ state: 'done', result: { ok: false, why: 'refused', message: BOUND_REFUSED } });
+    expect(w.inbox(S).map((line) => line.key)).toEqual(['desk-00000812', 'desk-00000812']);
   });
 
   it('is `step-up` for an assertion over another action, and for none', async () => {
@@ -214,6 +225,25 @@ describe.each(KINDS)('every answer short of ownership on a $kind session is `cla
     const phone = await w.open(bw, B);
     expect((await phone.put(MINE, [answer('desk-00000830')], await bound(w, MINE, [answer('desk-00000830')]))).ack).toEqual({ state: 'refused', reason: 'read-only' });
     expect((await phone.put(THEIRS, [answer('desk-00000831')], await bound(w, THEIRS, [answer('desk-00000831')]))).ack).toEqual({ state: 'refused', reason: 'class' });
+  });
+
+  it('is `class` to an owner for a body, a put and a query once its session’s binding cannot be read, the bindings ready; a native device hears `unavailable`', async () => {
+    const w = await sheetWorld();
+    const { B, b1, bw } = w.org;
+    const S = session(0x815);
+    seed(w, S);
+    place(w, S, { owners: [B] });
+    const [phone, mac] = [await w.open(bw, B), await w.open(b1, B)];
+    const lines = [answer('desk-00000880')];
+    const put = await phone.put(S, lines, await bound(w, S, lines));
+    expect(put.outcome).toMatchObject({ state: 'done', result: { ok: true } });
+    w.index.endpointFails = true; // the index's synchronous read fails while it says it is ready
+    expect(await phone.body(S, { ref: README })).toEqual({ ok: false, code: 'class' });
+    const more = [answer('desk-00000881', 'q2')];
+    expect((await phone.put(S, more, await bound(w, S, more))).ack).toEqual({ state: 'refused', reason: 'class' });
+    expect(await phone.query(put.action)).toEqual({ state: 'refused', reason: 'class' });
+    expect(await mac.body(S, { ref: README })).toEqual({ ok: false, code: 'unavailable' });
+    expect(w.inbox(S).map((line) => line.key)).toEqual(['desk-00000880']);
   });
 
   it('judges a refusal reached past the floor again at ownership as it is sent', async () => {
@@ -317,15 +347,28 @@ describe('the phone’s query of a sheet put (V5)', () => {
     w.index.rows.delete(GONE); // an engine session no record names now
     const disowned = own.action;
     w.records.set({ lane: 'A', session: MINE, owners: [A] }); // a session no longer owned
+    // the machine's owners read, said in the world's trace beside its requests and its record reads
+    const ownersOf = grants.machineOwnerMembers;
+    vi.spyOn(grants, 'machineOwnerMembers').mockImplementation((...args) => {
+      w.trace.push('owners');
+      return ownersOf(...args);
+    });
     const asked: string[][] = [];
+    const reads: string[][] = [];
     for (const [what, action] of [['another member’s', others.action], ['no record names it', gone.action], ['no longer owned', disowned]] as const) {
-      const from = w.asked.length;
+      const [from, traced] = [w.asked.length, w.trace.length];
       expect(await phone.query(action), what).toEqual({ state: 'refused', reason: 'class' });
       asked.push(w.asked.slice(from));
+      reads.push(w.trace.slice(traced));
     }
     expect(asked[0]).toEqual(['machine machine.opQuery', 'machine sheet.session']);
     expect(asked[1]).toEqual(asked[0]);
     expect(asked[2]).toEqual(asked[0]);
+    // the local reads too: the placement's record, then the owners, for every one of them alike
+    expect(reads[0].slice(0, 3)).toEqual(['machine machine.opQuery', 'machine sheet.session', 'record A']);
+    expect(reads[0].indexOf('owners')).toBeGreaterThan(2);
+    expect(reads[1]).toEqual(reads[0]);
+    expect(reads[2]).toEqual(reads[0]);
     // a native asker's stay C6.1's
     expect(await mac.query(others.action)).toEqual({ state: 'refused', reason: 'grade' });
     expect(await mac.query(gone.action)).toEqual({ state: 'refused', reason: 'grade' });
@@ -390,6 +433,11 @@ describe('an endpoint without the phone’s sheet (V10, B16)', () => {
         const mac = await w.open(b1, B);
         const put = await mac.put(S, [answer('desk-00000871')]);
         expect(await phone.query(put.action)).toEqual({ state: 'refused', reason: 'class' });
+        // C6.1's path exactly: `class` from the ledger's answer alone, the index not asked, so its being down changes nothing
+        w.index.ready = false;
+        const from = w.asked.length;
+        expect(await phone.query(put.action)).toEqual({ state: 'refused', reason: 'class' });
+        expect(w.asked.slice(from)).toEqual(['machine machine.opQuery']);
       }
       await stopSheetWorlds();
     }

@@ -7,7 +7,7 @@
 import type { EndpointMessage } from 'org-protocol';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { endableClientRef } from '@shared/ipc/client';
 import type { HostResponse } from '@shared/ipc/host-protocol';
 import type { SheetCardsBody } from '@shared/sheet/cards';
@@ -20,6 +20,7 @@ import { Subscriptions, type Plane, type SessionSubscription } from '../../src/e
 import { asked, rewriteState, seedRecord } from '../support/sheet-records';
 import type { SheetDevice } from '../support/sheet-device';
 import { sheetWorld, stopSheetWorlds, type SheetWorld } from './sheet-world';
+import { act, done, evs, HUB, laneAMember, makeOrg, of, openRemote, plane, PROJECT, sminos, snapshots, startEndpoint, stopAll, subscribe, until as eventually, type Fixture, type Org, type Remote } from './sub-harness';
 
 afterEach(() => stopSheetWorlds());
 
@@ -35,32 +36,50 @@ async function until(check: () => boolean, what: string, ms = 10_000): Promise<v
 const seed = (w: SheetWorld, id: string, fixture = 'references') => seedRecord(w.home, fixture, 'before', id);
 const ids = (device: SheetDevice, sub: string) => device.part(sub).whole?.items.map((item) => (item.part === 'open' ? item.question.id : item.part)) ?? null;
 
-// The two kinds and their states: a terminal session (sminos's lane A record, no bridge here), a MAWS-run session the
-// engine host runs, and one it holds no row for (stopped).
-type Kind = { kind: string; lane: 'A' | 'B'; place(w: SheetWorld, id: string, fields: Omit<SessionRecord, 'lane' | 'session'>): void; sub(id: string): { lane: 'A' | 'B'; id: string } };
+// The two kinds and their states: a terminal session (sminos's lane A record) whose bridge runs (its member's launch) or
+// is stopped (no bridge), a MAWS-run session the engine host runs, and one it holds no row for (stopped).
+type Kind = { kind: string; lane: 'A' | 'B'; place(w: SheetWorld, id: string, fields: Omit<SessionRecord, 'lane' | 'session'>): void | Promise<void>; sub(id: string): { lane: 'A' | 'B'; id: string } };
 const app = (id: string) => `app-${id.slice(-6)}`;
-const KINDS: Kind[] = [
-  { kind: 'terminal', lane: 'A', place: (w, id, fields) => w.records.set({ lane: 'A', session: id, ...fields }), sub: (id) => ({ lane: 'A', id }) },
-  {
-    kind: 'running MAWS-run',
-    lane: 'B',
-    place: (w, id, fields) => {
-      w.index.bind(id, app(id));
-      w.engine.set(app(id), { launchId: 'launch-1', engineSessionId: id });
-      w.records.set({ lane: 'B', session: id, ...fields });
-    },
-    sub: (id) => ({ lane: 'B', id: app(id) }),
+const TERMINAL_RUNNING: Kind = {
+  kind: 'running terminal',
+  lane: 'A',
+  place: async (w, id, fields) => {
+    w.records.set({ lane: 'A', session: id, ...fields });
+    await w.sminos([laneAMember({ session: id, launch: 'L1' })]);
   },
-  {
-    kind: 'stopped MAWS-run',
-    lane: 'B',
-    place: (w, id, fields) => {
-      w.index.bind(id, app(id));
-      w.records.set({ lane: 'B', session: id, ...fields });
-    },
-    sub: (id) => ({ lane: 'B', id: app(id) }),
+  sub: (id) => ({ lane: 'A', id }),
+};
+const TERMINAL_STOPPED: Kind = {
+  kind: 'stopped terminal',
+  lane: 'A',
+  place: async (w, id, fields) => {
+    w.records.set({ lane: 'A', session: id, ...fields });
+    const member = laneAMember({ session: id, state: 'stopped' });
+    delete member.launch; // no bridge
+    await w.sminos([member]);
   },
-];
+  sub: (id) => ({ lane: 'A', id }),
+};
+const MAWS_RUNNING: Kind = {
+  kind: 'running MAWS-run',
+  lane: 'B',
+  place: (w, id, fields) => {
+    w.index.bind(id, app(id));
+    w.engine.set(app(id), { launchId: 'launch-1', engineSessionId: id });
+    w.records.set({ lane: 'B', session: id, ...fields });
+  },
+  sub: (id) => ({ lane: 'B', id: app(id) }),
+};
+const MAWS_STOPPED: Kind = {
+  kind: 'stopped MAWS-run',
+  lane: 'B',
+  place: (w, id, fields) => {
+    w.index.bind(id, app(id));
+    w.records.set({ lane: 'B', session: id, ...fields });
+  },
+  sub: (id) => ({ lane: 'B', id: app(id) }),
+};
+const KINDS: Kind[] = [TERMINAL_RUNNING, TERMINAL_STOPPED, MAWS_RUNNING, MAWS_STOPPED];
 
 describe('a stopped MAWS-run session’s cards (V13; the first test: `ended unavailable` on master)', () => {
   it('stays open, answered `subbed stopped` with an empty card set, and carries the sheet part', async () => {
@@ -68,9 +87,9 @@ describe('a stopped MAWS-run session’s cards (V13; the first test: `ended unav
     const { B, bw } = w.org;
     const S = session(0x901);
     seed(w, S);
-    KINDS[2]!.place(w, S, { owners: [B] });
+    await MAWS_STOPPED.place(w, S, { owners: [B] });
     const phone = await w.open(bw, B, CARDS);
-    expect(await phone.cards('c', KINDS[2]!.sub(S))).toEqual({ t: 'subbed', epoch: 'stopped', seq: 0 });
+    expect(await phone.cards('c', MAWS_STOPPED.sub(S))).toEqual({ t: 'subbed', epoch: 'stopped', seq: 0 });
     await until(() => phone.part('c').whole !== null, 'the sheet part');
     expect(phone.cardSets('c')).toEqual([{ pendingItems: [] }]);
     expect(phone.part('c').whole).toMatchObject({ session: S, exists: true });
@@ -83,6 +102,28 @@ describe('a stopped MAWS-run session’s cards (V13; the first test: `ended unav
     expect(phone.ended('c')).toBeNull();
     expect(phone.part('c').whole).toMatchObject({ session: S });
   });
+
+  it('lets a launch that shows while the engine host is asked again take the subscription over, whatever that answer says', async () => {
+    const w = await sheetWorld();
+    const { B, bw } = w.org;
+    const S = session(0x902);
+    seed(w, S);
+    await MAWS_STOPPED.place(w, S, { owners: [B] });
+    // the status read by the subscription's placement, then by its stream, then by the stopped session's probe
+    const probe = w.hold('session.status', 3);
+    const phone = await w.open(bw, B, CARDS);
+    const opening = phone.cards('c', MAWS_STOPPED.sub(S));
+    await probe.reached; // its answer made: the host holds no such session
+    w.engine.set(app(S), { launchId: 'launch-2', engineSessionId: S });
+    w.emit('session.status', { appSessionId: app(S), status: { launchId: 'launch-2', engineSessionId: S } }, 'engine-host');
+    expect(await opening).toMatchObject({ t: 'subbed', epoch: 'launch-2' });
+    await until(() => phone.cardSets('c').length === 1, 'the launch’s set');
+    probe.release();
+    await sleep(300);
+    expect(phone.feed('c').flatMap((m) => (m.t === 'subbed' ? [(m as unknown as { epoch: string }).epoch] : []))).toEqual(['launch-2']);
+    expect(phone.cardSets('c')).toHaveLength(1);
+    expect(phone.ended('c')).toBeNull();
+  });
 });
 
 describe.each(KINDS)('the sheet part of a $kind session’s cards (B1, B7)', (k) => {
@@ -91,7 +132,7 @@ describe.each(KINDS)('the sheet part of a $kind session’s cards (B1, B7)', (k)
     const { B, bw } = w.org;
     const S = session(0x911);
     seed(w, S);
-    k.place(w, S, { owners: [B] });
+    await k.place(w, S, { owners: [B] });
     const phone = await w.open(bw, B, CARDS);
     expect((await phone.cards('c', k.sub(S))).t).toBe('subbed');
     await until(() => phone.part('c').whole !== null, 'the sheet part');
@@ -141,9 +182,9 @@ describe('the sheet part, held to the member’s ownership as each page is taken
     const { A, B, bw } = w.org;
     const S = session(0x922);
     seed(w, S);
-    KINDS[1]!.place(w, S, { owners: [B] });
+    await MAWS_RUNNING.place(w, S, { owners: [B] });
     const phone = await w.open(bw, B, CARDS);
-    await phone.cards('c', KINDS[1]!.sub(S), 1);
+    await phone.cards('c', MAWS_RUNNING.sub(S), 1);
     await sleep(500);
     w.index.rows.delete(S); // no event said
     await phone.credit('c', 1024 * 1024);
@@ -151,14 +192,14 @@ describe('the sheet part, held to the member’s ownership as each page is taken
     expect(phone.ended('c')).toBe('behind');
     expect(phone.parts('c')).toEqual([]);
 
-    KINDS[1]!.place(w, S, { owners: [B] });
-    await phone.cards('d', KINDS[1]!.sub(S), 1);
+    await MAWS_RUNNING.place(w, S, { owners: [B] });
+    await phone.cards('d', MAWS_RUNNING.sub(S), 1);
     await sleep(500);
     w.records.set({ lane: 'B', session: S, owners: [A] });
     await until(() => phone.ended('d') !== null, 'the end');
     expect(phone.ended('d')).toBe('removed');
     expect(phone.parts('d')).toEqual([]);
-    expect(await phone.cards('e', KINDS[1]!.sub(S))).toEqual({ t: 'ended', reason: 'class' });
+    expect(await phone.cards('e', MAWS_RUNNING.sub(S))).toEqual({ t: 'ended', reason: 'class' });
   });
 
   it('says the bindings not readable once as the part’s state, then sends the pages when they read, asking `sheet.session` at each retry', async () => {
@@ -257,7 +298,7 @@ describe('the sheet part, held to the member’s ownership as each page is taken
     seed(w, OLD);
     seed(w, NOW);
     rewriteState(w.home, NOW, asked('A third?', AT, 'toolu_01Third'));
-    KINDS[1]!.place(w, OLD, { owners: [B] });
+    await MAWS_RUNNING.place(w, OLD, { owners: [B] });
     w.records.set({ lane: 'B', session: NOW, owners: [B] });
     const phone = await w.open(bw, B, CARDS);
     await phone.cards('c', { lane: 'B', id: app(OLD) });
@@ -288,10 +329,10 @@ describe('a page that did not list `rl2.sheet-cards`, and an endpoint that withh
       seed(w, S);
       seed(w, R);
       w.records.set({ lane: 'A', session: S, owners: [B] });
-      KINDS[2]!.place(w, R, { owners: [B] });
+      await MAWS_STOPPED.place(w, R, { owners: [B] });
       const phone = await w.open(bw, B, 'MAWS_E2E' in env ? CARDS : []);
       await phone.cards('c', { lane: 'A', id: S });
-      expect(await phone.cards('r', KINDS[2]!.sub(R))).toEqual({ t: 'ended', reason: 'unavailable' });
+      expect(await phone.cards('r', MAWS_STOPPED.sub(R))).toEqual({ t: 'ended', reason: 'unavailable' });
       await sleep(500);
       expect(phone.parts('c')).toEqual([]);
       seen.push(transcript(phone, 'c'));
@@ -307,9 +348,9 @@ describe('a page that did not list `rl2.sheet-cards`, and an endpoint that withh
       const { B, bw } = w.org;
       const S = session(0x933);
       seed(w, S);
-      KINDS[1]!.place(w, S, { owners: [B] });
+      await MAWS_RUNNING.place(w, S, { owners: [B] });
       const phone = await w.open(bw, B, capabilities);
-      await phone.cards('c', KINDS[1]!.sub(S));
+      await phone.cards('c', MAWS_RUNNING.sub(S));
       await until(() => phone.cardSets('c').length > 0, 'the card set');
       if (capabilities.length > 0) await until(() => phone.part('c').whole !== null, 'the part');
       sets.push(phone.cardSets('c'));
@@ -322,7 +363,12 @@ describe('a page that did not list `rl2.sheet-cards`, and an endpoint that withh
 // ---- On a stand-in subscription: what no channel reaches -----------------------------------------------------------
 
 type Msg = EndpointMessage & Record<string, unknown>;
-function standIn() {
+/**
+ * A cards subscription of a lane A session the member owns, on the real `Subscriptions` with a plane that answers it
+ * (at once, or when the case says: `subbedLater`), and a part over a machine of the case's: a cut of `pages` pages, each
+ * `filler` bytes more, the member's ownership (`owns`) and the head the ranks were read under (`head`).
+ */
+function standIn(options: { pages?: number; credit?: number; filler?: number; subbedLater?: boolean } = {}) {
   const sent: Msg[] = [];
   const ch = {
     key: 'direct:1',
@@ -341,16 +387,21 @@ function standIn() {
     onClose: () => () => {},
   } as unknown as RemoteChannel;
   const S = session(0x941);
-  const state = { head: 1, cut: 'c1' };
-  const page = (cut: string) => ({ v: 1, session: S, exists: true, seq: 1, cut: cut.padEnd(32, '0'), page: 0, pages: 1, items: [], door: { known: false } });
+  const state = { head: 1, cut: 'c1', pages: options.pages ?? 1, owns: true, reads: 0 };
+  const filler = options.filler === undefined ? {} : { filler: 'f'.repeat(options.filler) };
+  const page = (cut: string, n: number) => ({ v: 1, session: S, exists: true, seq: 1, cut: cut.padEnd(32, '0'), page: n, pages: state.pages, items: [], door: { known: false }, ...filler });
   const ok = (value: unknown): HostResponse => ({ t: 'res', id: '0', ok: true, value });
   const record: SessionRecord = { lane: 'A', session: S, owners: ['m-1'] };
   const parts = new SheetCards({
-    dispatch: async (_owner, name) => (name === 'sheet.session' ? ok({ placement: null }) : ok({ page: page(state.cut), unreadable: false })),
+    dispatch: async (_owner, name, input) => {
+      if (name === 'sheet.session') return ok({ placement: null });
+      state.reads += 1;
+      return ok({ page: page(state.cut, (input as { page?: number } | null)?.page ?? 0), unreadable: false });
+    },
     ranks: async (): Promise<SessionRanks> => {
       const head = state.head;
       const current = () => state.head === head;
-      return { current, holds: () => current(), owns: () => current(), ownsMachine: () => false, holdsRight: () => false };
+      return { current, holds: () => current(), owns: () => current() && state.owns, ownsMachine: () => false, holdsRight: () => false };
     },
     bindings: { ready: () => true, of: () => null },
     records: { record: (target) => (target.lane === 'A' && target.session === S ? record : null) },
@@ -358,11 +409,15 @@ function standIn() {
     log: () => {},
   });
   let opened: SessionSubscription | null = null;
+  /** The plane's answer: its `subbed` and its set. */
+  const answer = (sub: SessionSubscription) => {
+    sub.subbed('snapshot', { epoch: 'cards', seq: 0 });
+    sub.snap({ epoch: 'cards', seq: 0 }, { raised: [], launch: null }, 'cards');
+  };
   const plane: Plane<SessionSubscription> = {
     open: (sub) => {
       opened = sub;
-      sub.subbed('snapshot', { epoch: 'cards', seq: 0 });
-      sub.snap({ epoch: 'cards', seq: 0 }, { raised: [], launch: null }, 'cards');
+      if (options.subbedLater !== true) answer(sub);
     },
     close: () => {},
     stop: () => {},
@@ -376,10 +431,13 @@ function standIn() {
     now: () => Date.now(),
     log: () => {},
   });
-  subs.receive(ch, { t: 'sub', sub: 'c', session: { lane: 'A', id: S }, view: 'cards', cursor: null, credit: 1 << 22 }, (c, m) => subs.start(c, m, { target: { lane: 'A', session: S } }));
+  subs.receive(ch, { t: 'sub', sub: 'c', session: { lane: 'A', id: S }, view: 'cards', cursor: null, credit: options.credit ?? 1 << 22 }, (c, m) => subs.start(c, m, { target: { lane: 'A', session: S } }));
   const bodies = () => sent.filter((m) => m.t === 'snap').map((m) => JSON.parse(m.body as string) as object);
   const sheets = () => bodies().filter((b): b is SheetCardsBody => 'sheet' in b);
-  return { sent, state, parts, sub: () => opened!, bodies, cuts: () => sheets().flatMap((b) => (b.sheet.state === 'page' ? [b.sheet.page.cut.slice(0, 2)] : [])) };
+  /** The frames of the part's snapshots, as sent. */
+  const partFrames = () => sent.filter((m) => m.t === 'snap' && String(m.epoch).startsWith('sheet:'));
+  const changed = () => parts.event('machine', { name: 'sheet.changed', payload: { session: S, summary: null } });
+  return { sent, state, parts, sub: () => opened!, answer: () => answer(opened!), changed, partFrames, bodies, cuts: () => sheets().flatMap((b) => (b.sheet.state === 'page' ? [b.sheet.page.cut.slice(0, 2)] : [])) };
 }
 
 describe('the sheet part on a stand-in subscription', () => {
@@ -398,7 +456,7 @@ describe('the sheet part on a stand-in subscription', () => {
     await until(() => s.cuts().length === 1, 'the first cut');
     s.sub().hold();
     s.state.cut = 'c2';
-    s.parts.event('machine', { name: 'sheet.changed', payload: { session: s.sub().target!.session, summary: null } });
+    s.changed();
     await sleep(50);
     s.state.head = 2; // a new head: the ranks the check was prepared over are not current
     s.parts.accessChanged();
@@ -407,5 +465,137 @@ describe('the sheet part on a stand-in subscription', () => {
     await until(() => s.cuts().length === 2, 'the cut under the new check');
     expect(s.cuts()).toEqual(['c1', 'c2']);
     expect(s.sent.some((m) => m.t === 'ended')).toBe(false);
+  });
+
+  it('reads a stable cut longer than its restart budget whole, each page once', async () => {
+    const s = standIn({ pages: 70 });
+    await until(() => s.cuts().length === 70, 'the seventy pages');
+    expect(s.state.reads).toBe(70);
+    expect(s.sent.some((m) => m.t === 'ended')).toBe(false);
+  });
+
+  it('holds only its latest publication until the subscription’s `subbed`, and none once that was dropped', async () => {
+    const s = standIn({ subbedLater: true });
+    await until(() => s.state.reads === 1, 'the first read');
+    s.state.cut = 'c2';
+    s.changed();
+    await until(() => s.state.reads === 2, 'the second read');
+    await sleep(50);
+    s.answer();
+    await sleep(50);
+    expect(s.cuts()).toEqual(['c2']);
+
+    // the member's ownership lost before the opening: nothing of the sheet was given, and nothing waits to be
+    const t = standIn({ subbedLater: true });
+    await until(() => t.state.reads === 1, 'the read');
+    await sleep(50);
+    t.state.owns = false;
+    t.parts.accessChanged();
+    t.answer();
+    await sleep(50);
+    expect(t.cuts()).toEqual([]);
+    expect(t.sent.some((m) => m.t === 'ended')).toBe(false);
+  });
+
+  it('prepares a moved check again under a hold of the subscription, so a snapshot already begun goes on under the fresh check', async () => {
+    // a page of about 600 KiB, sent in frames of 256 KiB: one credit's worth at a time
+    const s = standIn({ credit: 1, filler: 600 * 1024 });
+    await until(() => s.state.reads === 1, 'the read');
+    await sleep(50);
+    await until(() => {
+      s.sub().credit(64);
+      return s.partFrames().length > 0;
+    }, 'the part’s first frame');
+    expect(s.partFrames().map((m) => m.last)).toEqual([false]);
+    s.state.head = 2; // the ranks the check was prepared over are not current: the next judging says `moved`
+    s.parts.accessChanged();
+    s.sub().credit(4 * 1024 * 1024); // the rest of the snapshot may go now, judged by the check prepared again
+    await until(() => s.partFrames().some((m) => m.last === true), 'the snapshot’s last frame');
+    expect(s.sent.some((m) => m.t === 'ended')).toBe(false);
+  });
+});
+
+// ---- Today's cards beside the part (B16), on the subscriptions' harness: a session's pending requests and their answers ----
+
+describe('today’s cards beside the sheet part (B16)', () => {
+  let org: Org;
+  const started: Fixture[] = [];
+  beforeAll(async () => {
+    org = await makeOrg();
+  });
+  afterEach(() => stopAll(started));
+
+  const RUN = session(0x9b1);
+  const TERMINAL = session(0x9b2);
+  /** A sheet with an open question, one page, as the machine's `sheet.cards` answers it. */
+  const sheetCut = (id: string) => ({ page: { v: 1, session: id, exists: true, seq: 1, cut: 'b16'.padEnd(32, '0'), page: 0, pages: 1, items: [{ part: 'open', question: { id: 'q1', revision: 1, question: 'Which way?' } }], door: { known: false } }, unreadable: false });
+  const isPart = (body: Record<string, unknown>) => 'sheet' in body;
+  const cardSets = (r: Remote, sub: string) => snapshots(r, sub).filter((body) => !isPart(body));
+  /** What the plane sent on `sub`: its first and last card sets and its events, their clocks and digests aside. */
+  const cardsOf = (r: Remote, sub: string) => {
+    const sets = cardSets(r, sub);
+    return JSON.stringify([sets[0], sets.at(-1), evs(r, sub).map((e) => e.body)], (key, value: unknown) => (key === 'requestDigest' ? 'digest' : typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value) ? 'at' : value));
+  };
+
+  it('answers a MAWS-run session’s question and permission by `session.answer` and a terminal session’s question by `sminos.answer`, its card sets the same with and without the part', async () => {
+    const seen: string[] = [];
+    for (const capabilities of [['rl2.sheet', 'rl2.sheet-cards'], ['rl2.sheet']]) {
+      const index = new Map([[RUN, { appSessionId: 'app-r' }]]);
+      const f = await startEndpoint(org, started, { sheetBindings: { ready: () => true, of: (id) => index.get(id) ?? null } });
+      f.host.add('app-r', RUN);
+      f.spine.set('app-r', RUN, { appId: 'app-r' });
+      f.records.set({ lane: 'B', session: RUN, owners: [org.C] }, 'app-r');
+      f.host.attach(true);
+      f.spine.handle('sheet.session', (input) => ({ placement: index.get((input as { session?: string }).session ?? '') ?? null }));
+      f.spine.handle('sheet.cards', (input) => sheetCut((input as { session: string }).session));
+      f.host.request('app-r', 'question', 'rq-q');
+      f.host.request('app-r', 'permission', 'rq-p');
+      const s = await sminos(f, [laneAMember({ session: TERMINAL, owners: [org.C] })]);
+      s.send({ t: 'pending', project: PROJECT, raised: [{ request: 'toolu_t', session: TERMINAL, tool: 'AskUserQuestion', input: { questions: [{ question: 'Which?' }] } }] });
+      const phone = await openRemote(f, org.c1, org.C, { passkey: org.passkey, capabilities });
+      expect(await subscribe(phone, 'b', { lane: 'B', id: 'app-r' }, { view: 'cards' })).toMatchObject({ t: 'subbed' });
+      expect(await subscribe(phone, 'a', { lane: 'A', id: TERMINAL }, { view: 'cards' })).toMatchObject({ t: 'subbed' });
+      const part = capabilities.includes('rl2.sheet-cards');
+      await eventually(() => ['a', 'b'].every((sub) => snapshots(phone, sub).some(isPart) === part && cardSets(phone, sub).length > 0), 'the card sets, and the part beside them where listed');
+
+      // the MAWS-run session's two, answered from their cards as the page answers them
+      type Card = { item: { kind: 'question' | 'permission'; request: { requestId: string } }; context: { launchId: string; engineSessionId: string }; requestDigest: unknown };
+      const cards = cardSets(phone, 'b').at(-1)!.pendingItems as Card[];
+      expect(cards.map((card) => card.item.kind).sort()).toEqual(['permission', 'question']);
+      const given = { question: { kind: 'question', answers: { 'Which way?': 'left' } }, permission: { kind: 'permission', decision: 'allow', scope: 'once' } };
+      for (const card of cards) {
+        const action = await phone.device.webauthn(
+          phone.device.action({ machine: f.ref, action: 'session.answer', session: 'app-r', context: { lane: 'B', ...card.context }, requestDigest: card.requestDigest as never, args: { appSessionId: 'app-r', requestId: card.item.request.requestId, answer: given[card.item.kind] } }),
+          HUB,
+        );
+        const from = phone.inbox.length;
+        expect(await act(phone, action)).toBe('ok');
+        expect(await done(phone, action, from)).toEqual({ state: 'done', result: { outcome: 'delivered' } });
+      }
+      expect([...f.host.answered].sort()).toEqual(['app-r rq-p', 'app-r rq-q']);
+      await eventually(() => (cardSets(phone, 'b').at(-1)?.pendingItems as unknown[] | undefined)?.length === 0, 'the cards settled');
+
+      // the terminal session's question, through sminos's ledger
+      expect(cardSets(phone, 'a').at(-1)).toMatchObject({ launch: 'L1' });
+      const terminal = await phone.device.webauthn(
+        phone.device.action({ machine: f.ref, action: 'sminos.answer', session: TERMINAL, context: { lane: 'A', session: TERMINAL, launch: 'L1' }, args: { session: TERMINAL, digest: { session: TERMINAL, request: 'toolu_t' }, answers: { 'Which?': 'A' } } }),
+        HUB,
+      );
+      const from = phone.inbox.length;
+      const acked = act(phone, terminal);
+      await s.next((x) => x.t === 'query' && x.opId === terminal.opId, 'the admission query');
+      s.send({ t: 'queried', opId: terminal.opId, state: 'not-received' });
+      expect(await acked).toBe('ok');
+      await s.next((x) => x.t === 'rpc' && (x.rpc as { opId?: string }).opId === terminal.opId, 'the rpc');
+      s.send({ t: 'rpc-result', project: PROJECT, opId: terminal.opId, nonce: terminal.nonce, outcome: { state: 'done', result: {} } });
+      expect(await done(phone, terminal, from)).toEqual({ state: 'done', result: {} });
+      s.send(plane('settled', { request: 'toolu_t', winner: 'web', outcome: 'answered', by: org.C }, { session: TERMINAL }));
+      await eventually(() => evs(phone, 'a').length > 0, 'the settlement');
+      await sleep(200);
+      expect(of(phone, 'a').concat(of(phone, 'b')).some((m) => m.t === 'ended')).toBe(false);
+      seen.push(cardsOf(phone, 'b') + cardsOf(phone, 'a'));
+      await stopAll(started);
+    }
+    expect(seen[0]).toEqual(seen[1]);
   });
 });

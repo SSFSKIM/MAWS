@@ -15,14 +15,16 @@
 // with no predicate where the bindings cannot be read (nothing of any session was read: the step asked with no session),
 // with the step where a read of the session's pages failed (that is something of its sheet). Before a cut is queued every
 // snapshot of the part not yet begun is dropped, so only the latest waits for credit; nothing is queued before the
-// subscription's `subbed`. A binding read that throws for this session after the readiness held sends nothing and is
-// deferred. Whatever cannot be worked out now is worked out again on the subscriptions' re-check backoff (`Deferral`),
-// each retry preparing the check again, so asking `sheet.session` with no session (a load trigger).
+// subscription's `subbed`, and until then only the latest publication waits (one dropped meanwhile, none). A binding
+// read that throws for this session after the readiness held sends nothing and is deferred. Whatever cannot be worked
+// out now is worked out again on the subscriptions' re-check backoff (`Deferral`), each retry preparing the check
+// again, so asking `sheet.session` with no session (a load trigger).
 //
 // At each change of access and each hint that a binding moved, what is queued is judged now: what no longer stands is
 // unqueued, and where the device was already given something of the sheet the subscription ends `behind`, which the
 // page answers by opening it again, authorized afresh. A step that answers `moved` (ranks read under an older head)
-// unqueues what waits and is prepared again: the subscription's own hold is its access re-check's, never the part's.
+// unqueues what waits and is prepared again under a hold of the subscription (`hold('sheet')`, beside its access
+// re-check's own), so a snapshot already begun is judged at its next page by the fresh check, not the stale one.
 // The subscription is never ended `unavailable` for the sheet's sake (the page reads that as final, and today's cards
 // ride on it).
 import { randomBytes } from 'node:crypto';
@@ -49,8 +51,11 @@ export type SheetCardsContext = {
   recheckRetryMs?: readonly number[];
 };
 
-/** A cut is read again from page 0 at most this many times while its pages keep naming another cut; then deferred. */
-const READS_MAX = 64;
+/**
+ * A cut's read starts over at most this many times (its pages naming another cut, or a page that adds nothing); then it
+ * is deferred. Pages read forward are not counted: a cut of any length arrives.
+ */
+const RESTARTS_MAX = 64;
 const STATE = 'sheet:state';
 const UNAVAILABLE: SheetCardsBody = { sheet: { state: 'unavailable' } };
 
@@ -72,6 +77,11 @@ type Part = {
   last: Last | null;
   /** Every key the part queued under. */
   keys: Set<string>;
+  /** What is to be queued once the subscription's `subbed` is (the latest only), and whether its run waits for it. */
+  pending: { entries: ReadonlyArray<readonly [string, SheetCardsBody]>; judged: boolean } | null;
+  waiting: boolean;
+  /** The part holds the subscription while its check is prepared again (`moved`). */
+  holding: boolean;
   /** The device took a message holding something of this session's sheet. */
   given: boolean;
   seq: number;
@@ -114,6 +124,9 @@ export class SheetCards implements CardsParts {
       again: false,
       last: null,
       keys: new Set(),
+      pending: null,
+      waiting: false,
+      holding: false,
       given: false,
       seq: 0,
       deferral: new Deferral(() => void this.#prepare(part), this.#ctx.recheckRetryMs),
@@ -131,6 +144,8 @@ export class SheetCards implements CardsParts {
     this.#parts.delete(sub);
     part.closed = true;
     part.deferral.clear();
+    part.pending = null;
+    this.#release(part);
     if (sub.onCleared !== null) sub.onCleared = null;
   }
 
@@ -180,15 +195,19 @@ export class SheetCards implements CardsParts {
       if (!(error instanceof SheetUnavailable)) this.#ctx.log(`endpoint: a cards subscription's sheet check could not be prepared: ${(error as Error).message}`);
       // the machine's condition, read before any session: said as the part's state, and worked out again later
       this.#unavailable(part);
-      return part.deferral.defer();
+      part.deferral.defer();
+      return this.#release(part);
     }
     if (n !== part.preparations || part.closed) return;
     part.preparing = false;
     part.standing = standing;
     // a placement the step no longer admits is what is queued judged again; anything else is worked out as at the opening
     const verdict = standing(part.session, 'own');
-    if (verdict.is === 'lost' || (verdict.is === 'holds' && !this.#admits(part, verdict))) return this.#recheck(part);
-    this.#work(part);
+    if (verdict.is === 'lost' || (verdict.is === 'holds' && !this.#admits(part, verdict))) this.#recheck(part);
+    else this.#work(part);
+    // judged under the fresh check, what waits goes on (or the subscription ended); unless that judging found the check
+    // moved again, and prepares it once more under the same hold
+    if (!part.preparing) this.#release(part);
   }
 
   /**
@@ -212,12 +231,24 @@ export class SheetCards implements CardsParts {
     void this.#read(part);
   }
 
-  /** The step answered `moved`: nothing waits on the stale check, which is prepared again. */
+  /**
+   * The step answered `moved`: nothing waits on the stale check, which is prepared again with the subscription held, so
+   * the next page of a snapshot already begun is judged by the fresh check (V11's predicate), never by the stale one.
+   */
   #again(part: Part): void {
     if (part.preparing) return;
     part.standing = null;
     this.#drop(part);
+    part.holding = true;
+    part.sub.hold('sheet');
     void this.#prepare(part);
+  }
+
+  /** The part's hold of the subscription, if it holds it, let go. */
+  #release(part: Part): void {
+    if (!part.holding) return;
+    part.holding = false;
+    if (!part.sub.ended) part.sub.unhold('sheet');
   }
 
   /** What is queued, judged now: unqueued where it no longer stands, and the subscription ended where the device holds some. */
@@ -237,9 +268,10 @@ export class SheetCards implements CardsParts {
     this.#drop(part);
   }
 
-  /** Every snapshot of the part not yet begun, unqueued; the device was given nothing of it. */
+  /** Every snapshot of the part not yet begun, unqueued (and what waits for `subbed`, dropped); the device was given nothing of it. */
   #drop(part: Part): void {
     for (const key of part.keys) part.sub.dropSnapshot(key);
+    part.pending = null;
     part.last = null;
   }
 
@@ -250,14 +282,23 @@ export class SheetCards implements CardsParts {
     this.#queue(part, [[STATE, UNAVAILABLE]], false);
   }
 
-  /** `entries` queued once the subscription's `subbed` is, every snapshot of the part not yet begun dropped first. */
+  /**
+   * `entries` queued once the subscription's `subbed` is, every snapshot of the part not yet begun dropped first. Before
+   * it, one publication waits, the latest: a newer one replaces it, and a drop takes it.
+   */
   #queue(part: Part, entries: ReadonlyArray<readonly [string, SheetCardsBody]>, judged: boolean): void {
+    part.pending = { entries, judged };
+    if (part.waiting) return;
+    part.waiting = true;
     part.sub.whenSubbed(() => {
-      if (part.closed) return;
+      part.waiting = false;
+      const pending = part.pending;
+      part.pending = null;
+      if (part.closed || pending === null) return;
       for (const key of part.keys) part.sub.dropSnapshot(key);
-      for (const [key, body] of entries) {
+      for (const [key, body] of pending.entries) {
         part.keys.add(key);
-        part.sub.snap({ epoch: this.#epoch, seq: ++part.seq }, body, key, judged ? this.#stands(part) : undefined);
+        part.sub.snap({ epoch: this.#epoch, seq: ++part.seq }, body, key, pending.judged ? this.#stands(part) : undefined);
       }
     });
   }
@@ -311,7 +352,7 @@ export class SheetCards implements CardsParts {
     let cut: string | null = null;
     const got = new Map<number, SheetCardsBody>();
     let page = 0;
-    for (let reads = 0; reads < READS_MAX; reads += 1) {
+    for (let restarts = 0; restarts <= RESTARTS_MAX; ) {
       const standing = part.standing;
       if (standing === null || !this.#admits(part, standing(part.session, 'own'))) return 'judge';
       let answer: { page: SheetViewPage; unreadable: boolean } | null;
@@ -327,15 +368,19 @@ export class SheetCards implements CardsParts {
       if (answer === null) return 'failed';
       const read = answer.page;
       if (read.cut !== cut) {
+        // another cut: what was held of the last is of no use, and a page past 0 of it starts the read over
+        if (got.size > 0) restarts += 1;
         got.clear();
         if (read.page !== 0) {
           cut = null;
           page = 0;
+          restarts += 1;
           continue;
         }
         cut = read.cut;
       }
-      if (read.page < read.pages) got.set(read.page, { sheet: { state: 'page', page: read, unreadable: answer.unreadable } });
+      if (read.page < read.pages && !got.has(read.page)) got.set(read.page, { sheet: { state: 'page', page: read, unreadable: answer.unreadable } });
+      else restarts += 1; // a page that adds nothing
       if (got.size === read.pages) return [...got.keys()].sort((a, b) => a - b).map((n) => got.get(n)!);
       page = 0;
       while (got.has(page)) page += 1;
