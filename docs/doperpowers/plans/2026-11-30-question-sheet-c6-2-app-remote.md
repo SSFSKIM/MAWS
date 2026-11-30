@@ -218,7 +218,7 @@ What each name is answered with:
 | `done`, its result a `SheetPutResult` (`SheetPutResultSchema`) | that result |
 | `done` with any other result | `{ ok: false, why: 'failed', message }` |
 | `refused` with `grade`, `class`, `read-only`, `not-offered`, `malformed` or `too-large` | `{ ok: false, why: 'refused', message: <the reason, Z17> }`: nothing ran, and the same lines would be refused again |
-| any other `refused` (`offline`, `step-up-cancelled`, `stale`, `unavailable`, …), `not-sent`, `failed`, `unknown`, and the pending bound | `{ ok: false, why: 'failed', message: <the words `outcomeAsResult` or `pendingResult` gives that outcome> }`: the lines are held to be sent again |
+| any other `refused` (`offline`, `step-up-cancelled`, `stale`, `unavailable`, …), `not-sent`, `failed`, `unknown`, and the pending bound | `{ ok: false, why: 'failed', message: <the reason alone: for a `refused` outcome the reason `refusalReason` gives it, else the words `outcomeAsResult` or `pendingResult` gives that outcome> }`: the lines are held to be sent again. The window draws a failed Send's message under its own "Not sent." (`memory.ts`'s `settle`), so a message that began "Not sent: " would say it twice |
 
 An act past the pending bound is not abandoned: the link goes on querying it, its late outcome is logged and changes nothing, and what became of its lines reaches the window through the lookup of their keys.
 
@@ -373,6 +373,15 @@ Four milestones. M1 makes the app a device that lists `rl2.sheet` and reads what
 **Nothing in use changes, shown by:** every other case of `test/lane-b/` and of `src/main/machines/remote/` unedited; `e2e:remote` green; `e2e:cross-build` green against the older peer, whose endpoint would close the channel on the feed's name.
 
 **Gate.** Class 1a, `e2e:remote`; and `e2e:cross-build` against the peer `ad9b85fb6`.
+
+**As built (M2)** (what M3 consumes):
+
+- A read that is not sent (no channel, or a listing without `rl2.sheet`) answers `host_unavailable` with no `issues.refusal`; a read the machine refused carries its refusal in `issues.refusal`, and `sheet.body` over the bound is `internal` with `{ refusal: 'too-large' }` (Z6). §Q4's rule reads these: no refusal is "keep what is shown", a refusal is a null model.
+- The sheet's five names are dispatched at the top of lane B's `run`, before `REMOTE_NEEDS`' generic refusal. `bounded` is lane B's own (`ActOutcome | 'pending'`); `putResultOf` keeps `null` for the pending bound.
+- The feed: a body that does not read, or one too large to carry, reopens the feed on the doubling backoff, not at once, so an unreadable snapshot cannot loop. `not-offered` and any other end keep the feed closed until the channel's listing changes; `not-offered` also says every held session null. A link the roster makes again keeps the held summaries until its own snapshot; only a machine leaving the roster is said gone.
+- Exports beside §Q3's: `putActOf`, `SHEET_CAPABILITY` (`remote-sheet.ts`), `refusalReason` (`src/shared/ipc/remote-unavailable.ts`, formerly the private `reasonOf`), and M1's attention readers (`remote-attention.ts`). `test/endpoint/sheet-world.ts` gains opt-in `feeds`, `bus` and a `capabilities` argument to `open`; `test/lane-b/fake-link.ts` models the link table's gate for the `sheet` feed only.
+- The offer-coverage case that replaced the endpoint-only one pins the offered `sheet.*` names exactly; an offer row C6.3 adds under `sheet.` moves that list.
+- Two `ci-gate.sh` calls run at once from one worktree made the two-build gate misread this tree's wire; run alone it is green. Run that gate alone.
 
 ### M3 — The window: sheets per machine, the side sheet, the row and the waiting card
 
