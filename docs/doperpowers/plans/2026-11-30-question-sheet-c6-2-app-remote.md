@@ -1,0 +1,456 @@
+# Question sheet, C6.2 — the MAWS app, for a session on another machine: execution (2026-11-30)
+
+> **Composite:** `docs/doperpowers/specs/2026-11-28-question-sheet-c6-remote-design.md`, child **C6.2** (The MAWS app, for a session on another machine). **Parent pin:** `7c5cbcb3b` (the last commit of that file on MAWS master, read at master `95f3cbf42`; SHA-256 of the file's body as read: `843d61261d3ff5d6c45b8915c09b947f95c5298c86501881a158db4d88c6ca13`). **Ticket:** MAWS board #900, under #871 and #600. The child's section in the composite ("### C6.2: The MAWS app, for a session on another machine") is its spec, and the composite's section 5 its design. Sections 1 to 4 and 8 are read for what this child consumes; the contracts Y1 and Y2 bind it as a consumer, in the shapes C6.1 fixed in `docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md` (its §P1 to §P9 and its "As built" notes). The composite's parent, `docs/doperpowers/specs/2026-11-23-question-sheet-design.md`, is read for its §8 and its contract X5. This document carries the constraints, the decisions the composite left to this child, the interfaces and the milestones, and nothing of the design.
+>
+> **Written against:** this branch's code at `acdac8280` (C6.1's landing head; C6.1's M1 to M3 are in it). Every fact below about what exists was read there and names its file and symbol. Master has moved on to `95f3cbf42`, which adds C6.1's live rig (`test/live/sheet-remote.live.test.ts`) and changes nothing this document reads. **Before M1:** merge `origin/master` into this branch and read the composite again; if its commit is no longer `7c5cbcb3b`, re-pin this header and take what moved into the sections it bears on.
+>
+> **Read before M1:** the composite whole; C6.1's execution document, its §P1, §P5 to §P9 and the three "As built" notes; C3's plan `docs/doperpowers/plans/2026-11-23-question-sheet-c3-maws-app.md` (its "Words", §F to §I); the opening comments of `src/main/lane-b/remote.ts`, `src/main/lane-b/remote-attention.ts`, `src/main/machines/remote/acts.ts`, `subs.ts`, `dispatch.ts` and `capabilities.ts`, of `src/main/attention/notifier.ts`, and of `src/renderer/src/stores/sheet.ts`, `stores/attention.ts` and `lane-a/remote-connect.ts`, which are the design of what this child changes, written where it is built.
+
+After this child, a person at the MAWS app on one Mac can answer the question sheet of a session that runs on another Mac. The session's row in Needs you says a question waits, the side sheet opens with its questions, an answer, a dismissal and a take-back sent there reach the session's sheet on its own machine, and the transcript's row of the call reads what became of each question. It holds for a terminal session and for a session MAWS runs, running or stopped. A machine whose endpoint does not serve the sheet is shown as today and is asked nothing of it.
+
+To see it working: the remote e2e group (`e2e:remote`) opens a session of a second machine from the app, opens its sheet, sends an answer and reads it in that machine's record; its cases are listed under M4. The owner's look at it on two real Macs is the composite's recomposition, not a step of this plan.
+
+What closes the child is its acceptance in the composite, cut into clauses under "The acceptance, by clause".
+
+## Progress
+
+- [x] (2026-11-30) This document written against this branch at `acdac8280`.
+- [ ] The document's buildability review, and one narrow re-check of its repair.
+- [ ] M1 — The attention feed as a device that lists `rl2.sheet` is sent it: the reader, silence, a terminal session's row.
+- [ ] M2 — The sheet over a machine link: main's adapter, the link's gate, the feed.
+- [ ] M3 — The window: sheets per machine, the side sheet, the row and the waiting card.
+- [ ] M4 — The remote e2e group: the acceptance as written.
+- [ ] The branch review (medium rung).
+- [ ] The landing (M1 to M4, one pull request).
+
+## Words this document adds
+
+The composite's parent defines terminal session, MAWS-run session, sheet, question, asker and surface. C3's plan adds the model, the spine, the stand-in door (`test/support/fake-sminos-cli.mjs`) and the surface's memory. C6.1's document adds lane A and lane B (the code's names for a terminal session and a MAWS-run one), the view, a page, a cut, a stub, a lookup, and "both sides listed `rl2.sheet`". Added here:
+
+- **The app** is the MAWS app under change, on the Mac the person sits at. **The machine** is another Mac whose sessions it shows. **The link** is the app's `RemoteLink` to that machine (`src/main/machines/remote/link.ts`): one object per machine that lives across the sealed channels it opens, one after another, to the machine's endpoint. A **channel** is one such connection; its **listing** is the capability list the endpoint sent in its handshake (`RemoteLink.peerCapabilities()`), null while no channel is current.
+- **Main** is the app's Electron main process (`src/main/`); **the window** is its renderer (`src/renderer/src/`). The window invokes a command at a machine (`MawsBridge.invoke(name, input, { machine })`) and hears an event with the machine it came from; main's router hands a command for another machine to the remote adapters (`routeLaneB` around `routeLaneA`, composed in `src/main/app.ts`).
+- **An address** is `<machine>/<bare id>` (`src/shared/machine/address.ts`). The IPC boundary lifts an `AppSessionId` and an `AttentionId` to an address on their way to the window; an engine session id is never lifted.
+- **A row** is the id under which the app shows a session of another machine. A MAWS-run session's row is its app session id on that machine; a terminal session's row is its engine session id (`RemoteRow.session`, `src/shared/ipc/schema/org.ts`: "lane A: the engine session id; lane B: the appSessionId"). Rows come from the org's listings (`remoteRows` in `src/main/app.ts`; `ListedSession` in the window), which is what main's `laneOf(machine, session)` reads.
+- **A wire group** is one app session's items as the machine's attention feed sends them: `{ appSessionId, items }`, the app session being the one the machine's index joins the items' record to.
+- **The mirror** is the window's list of a remote terminal session's own requests, written from its lane A state while a page watches it (`applyMirrored`, `src/renderer/src/lane-a/remote-connect.ts`).
+- **The app's quiet period** is `REMOTE_STARTUP_SILENCE_MS` (30 s, `src/main/attention/notifier.ts`): a machine's first attention snapshot that arrives within it of the notifier's start raises no notice.
+- **A sheet key** names one session's sheet in the window's store: the engine session id for this Mac, `addressOf(machine, session)` for another machine (Z12).
+
+Interface sections are §Q1 to §Q6 (C6.1's are §P). Decisions are Z1 to Z21 (the charter's are D-, C3's S, C4's T, C5's F, C2's U and K, C6.1's N). Acceptance clauses are B1 to B8.
+
+## Verification
+
+- This document: the buildability review (the composite's Verification), once, and one narrow re-check of its repair.
+- Each milestone: the task review of doperpowers:subagent-driven-execution at its boundary. M1 is reviewed before M2 and M2 before M3, each consuming the one before; M4 consumes all three.
+- The branch: doperpowers:review-code at **medium** (the composite's Verification names that rung for C6.2: it adds a consumer of an endpoint surface already reviewed at high, and widens nothing the endpoint admits). One landing, M1 to M4.
+- A fix M4's cases force in `src/endpoint/` is not this child's to make (see "For the composite's writer"): it is reported and the case that needs it is marked blocked.
+
+## Constraints on every milestone
+
+**Binding inheritance.**
+
+- The engine is unmodified (charter D-1). Nothing here touches it.
+- The composite's §1 and the parent's X5 and X2: the app reads another machine's sheet through that machine's endpoint and nothing else, and writes through `sheet.put` there. No record is read by the app, and no second path to the door is made.
+- The composite's §4: no remote caller is sent the model. The window never asks `sheet.read` or `sheet.upload` of another machine, and main refuses both before the link (as `dispatchOverLink` does today).
+- The composite's §3 and §5: the app asks an endpoint that did not list `rl2.sheet` for nothing of the sheet: no call, no act, and above all no `sub` of the `sheet` feed, on any channel, a channel the link opened by itself after a reconnect included (Z3). An older endpoint closes the channel on a feed name it does not know.
+- Y1: the names, the grades, the feed's bodies, the attention feed's bodies where both sides listed, the pages and the lookups are C6.1's, read with its schemas (`src/shared/sheet/view.ts`, `src/shared/sheet/model.ts`). This child changes none of them and no file under `src/endpoint/` but the one list C6.1 left for it (`SHEET_ENDPOINT_ONLY`, `offers.ts`).
+- Y2: a remote body is read with `RemoteSheetBodySchema`, never through the registry's `sheet.body` output; the window's remote host hands the viewer a `RemoteSheetBody`; `tooLarge` from `modelOfView` reaches `SessionSheet`. The components are C3's and C6.1's and are changed in one place only, a sentence of copy (Z17).
+- Nothing in use changes. Against an endpoint that does not list `rl2.sheet`, and for every session of this Mac, each existing suite's behaviour is the same. Each milestone's "Proves" names the suites that show it and the existing cases it had to edit, with the reason.
+- The composite's section 5: a remote host has no `saveImage` and no `openFile`.
+
+**The repository's rules and the environment.**
+
+- Gates run on GitHub Actions: `scripts/ci-gate.sh <worktree> --gates static,unit,probes` is class 1a; an Electron e2e group is `--gates e2e:<group>` and runs on a Mac lane; a call naming no gates is refused. While the Linux runner pool is down, add `--class1a linux`, which runs class 1a and the pool-only groups on hosted runners. A gate tests the committed head.
+- Nothing is installed, built or run as Electron on the machine the executor works on. One focused unit file while iterating is fine (`pnpm vitest run <file>`); the app, a daemon and every e2e spec run only through the gates.
+- No live run is part of this plan (Z20). The composite's live check of C6.2 on two real Macs is its recomposition.
+- **Both repositories are public.** No file, test, fixture, document or commit message carries a path under a person's home, a machine's name, an account or the version of installed software. Fixtures use invented names and paths (`/Users/me/…`). The pinned set under `test/fixtures/sheet/set/` is never edited: a test that needs another record builds it in a temporary directory (`seedRecord`, `rewriteState`, `stageOutcome` in `test/support/sheet-records.ts`).
+- Light theme is the default; components use tokens only. This child adds no colour and no size. Copy lives in `src/renderer/src/sheet/copy.ts` and follows the word cut's rules.
+- **No wire change.** Every command this child sends exists in the registry (C6.1's M1), so `WIRE_MINOR` does not move, and neither do `wire-manifest.json`, `wire-fingerprint.json` or `routes.json`. `RL2_PROTOCOL.minor` does not move either (Z18).
+
+**Files shared with a build in flight.** Whichever lands second merges master first.
+
+- With the parent's C5 (branch `question-sheet-c5`, read at its head on 2026-11-30): `src/main/attention/notifier.ts` and its test (C5 changes one line of `post`, the in-app rule for a sheet item of a session this Mac holds; this child changes `onRemote` and the calls' key), `test/lane-b/offer-coverage.test.ts` (C5 appends a block), `test/support/sheet-records.ts`.
+- With C6.3 (branch `question-sheet-c6-3`, authored beside this document): `src/endpoint/offers.ts` (this child removes `SHEET_ENDPOINT_ONLY`; `SHEET_ROWS` stays), `test/lane-b/offer-coverage.test.ts`, `src/renderer/src/sheet/copy.ts` (one sentence added here), `docs/tech-debt-tracker.md`. This child does not edit `apps/org-protocol/`, `test/support/sheet-device.ts`, `src/shared/sheet/`, or any component under `src/renderer/src/sheet/` but `copy.ts`.
+
+**Facts of the code at the pin.**
+
+- **A command for another machine goes to an adapter or to the manager's path.** `routeLaneB` (`src/main/lane-b/remote.ts`) gives lane B's adapter every name its `handles` takes; anything else reaches `dispatchOverLink` (`src/main/machines/remote/dispatch.ts`), which sends only a command graded plainly `list` or `view` and refuses the rest `act-required` before the link. The sheet's commands are graded by effect (C6.1's N6), so today each is refused there. `test/lane-b/offer-coverage.test.ts` holds every offered act of a registry command to lane B's `handles`, and every offered call it does not handle to a plain grade; the sheet's five names are exempt through `SHEET_ENDPOINT_ONLY`, with a case of their own that this child retires.
+- **Lane B's adapter is composed of parts**, each made by `createRemoteLaneB` with the link accessor and the roster: `createRemoteAttention` (`remote-attention.ts`), `createRemoteArtifacts`, `createRemoteCheckout`, `createRemoteConnectors`. The attention part already serves both kinds of session. The adapter holds `deps.laneOf(machine, session)`, the lane of the org's listed row or null, and is told when the rows change (`refresh()`, called from `src/main/app.ts`).
+- **A capability gates a request per channel.** `REMOTE_NEEDS` (`src/shared/ipc/remote-unavailable.ts`) names the capability an offered command needs; lane B's adapter reads the channel's listing before a call and sends the call `oneChannel` (the pattern of `GIT_READ_CALLS`), because the link otherwise holds a call made with no channel for the next one and resends one whose channel ended, to whatever peer that is. An act carries `requires`, which the link judges at each transmission (`ActRequest.requires`, `acts.ts`). A subscription is kept by the link across its channels and sent again on each; the link's table gates a feed by name against the channel's listing and ends it `not-offered` unsent (`subs.ts`, the `gated` map: `artifacts`, `browser.inventory`, `channel`). `MachineFeedRequest` there does not name `sheet` yet.
+- **An act answers at its outcome or at the pending bound.** `ActHandle.outcome` never rejects. The link reseals an act that was sent and never acknowledged when its channel is lost, under the same operation id, and queries every other unsettled act up to the ledger's horizon (`acts.ts`). Lane B answers the window at the outcome or at `sendPendingMs` (`REMOTE_ACT_PENDING_MS`, 60 s, `src/shared/machine/remote-pending.ts`) with the pending words, and the act goes on being queried (`bounded`, `pendingResult`, `outcomeAsResult` in `remote.ts` and `remote-outcomes.ts`). The machine's own bound on a put is the sheet service's 25 s; nothing else times it (C6.1's M2 "As built").
+- **`isAction` drops an `action.session` that comes without a `context`** (`apps/org-protocol/src/action.ts`), and the endpoint's `sheet` rule refuses an act that carries a `context` or a `requestDigest` as `malformed`. A sheet act names its session in its args alone.
+- **The attention reader takes an array.** `snapshot` in `remote-attention.ts` logs and drops a snapshot that is not an array; a change is read through the `attention.changed` schema, whose `silent` is optional already. It keeps each wire group under its app session, in the wire's order, says a snapshot as `remote.attention { machine, items, greyed }` and a change as `attention.changed` from the machine (`emitFrom`).
+- **The order of sessions on the wire is the caller's own chronology.** C6.1 orders the sessions of an attention snapshot by the earliest `createdAt` among the items sent to that caller, and the notifier's `onRemote` walks `held.sessions` in that order after a reconnect. A reader that regroups must keep it.
+- **The notifier raises another machine's item once.** `onRemote` (`notifier.ts`) keys what it has met by machine and item id (`remoteSeen`), takes a machine's first snapshot as restored only within the app's quiet period (`remoteMet`, `REMOTE_STARTUP_SILENCE_MS`), and tells a sheet question once per call (`firstOfCall`, keyed by `callOf`: machine, app session, call). A sheet item is told in-app only, and only while the app is focused: `post` returns before any system notification for one, so an unfocused app raises nothing observable for a sheet question.
+- **A sheet item's id is stable across a daemon's restart**: `sheet:<engine session>:<question>` (`src/shared/attention/sheet-item.ts`). The machine's sheet service holds silent the questions each record held at its first scan (`feedSheetItems`, `src/services/sheet/attention.ts`), for the service's life; a daemon that starts again scans again.
+- **A terminal session's sheet item arrives under the machine's index.** `feedSheetItems` lists a record's items under the app session the machine's index joins the record to, a terminal session's too, and the endpoint sends that group as it is where both sides listed (C6.1's §P7; `test/endpoint/attention-feed.test.ts`, the cases on `app-t`). The app has no row at that id: a terminal session's row is its engine session id.
+- **The window's attention store lets the mirror own a terminal session's list.** `replace` in `src/renderer/src/stores/attention.ts` skips a feed item of a mirrored session ("the feed carries no terminal session's item"), and `applyMirrored` replaces the session's whole list.
+- **The window's sheet store is this Mac's.** `connectSheets` (`src/renderer/src/stores/sheet.ts`) applies every `sheet.changed` it hears without reading the machine it came from, lists with `sheet.list`, reads a watched session with `sheet.read`, and keys everything by the engine session id. `selectSheetSession` matches a summary's `appSessionId`. Its readers are the side sheet (`tools/sheet/`), the transcript's row (`transcript/view/rows/SheetRow.tsx`), the waiting card (`request-card/WaitingCard.tsx`), the Overview's card and the channel's Waiting (`SheetInPlace`, `selectSheetHeld`, `selectSheetsHeld`).
+- **`openSheet` returns for another machine's session** (`tools/sheet/SheetTool.tsx`), and `SheetTool.test.tsx` holds a case for it.
+- **The window knows a machine's listing.** A roster entry carries `capabilities`, the endpoint's list (`src/shared/ipc/schema/machines.ts`), and `takeRoster` in `src/renderer/src/ipc/events.ts` is where a machine's link is seen up at a new generation.
+- **A memory settles an act from the model's `sent`.** `reconcile` (`src/renderer/src/sheet/memory.ts`) reads each act's state by key from `model.sent`, and `settle` releases a Send the door refused (`refused`, `no-sheet`, `unavailable`: drafts kept, a note "Not sent: …") and holds one that is `busy` or `failed` to be sent again under the same keys.
+- **The remote e2e scene** (`e2e/support/remote-scene.ts`): machine B is a private `mawsd` with no app (`startProfileDaemon`), enrolled in a local org, with a fake sminos on its RL10 socket that lists its sessions; A is the app under test. `bEnv: { MAWS_E2E_ENDPOINT_WITHOUT: '<capability>' }` makes B's endpoint withhold a capability. `aHub` and the direct pipe cut and restore A's way to B. `startProfileDaemon` makes B's sminos home afresh and removes it at `stop`, exposes neither, and has no restart. The scene's openers (`laneBOpened`, `terminalAgent`) are functions inside `e2e/remote.spec.ts`. `e2e:cross-build` runs this tree against a peer build, one case with the peer as machine B (`buildRoot`). The gate refuses that group against a peer of this tree's own wire minor unless the peer is named with `--peer-exact`; this branch's merge base with master has this tree's minor (67), so the group is always run here against a named older peer: `ad9b85fb6`, a first-parent master commit from before C6.1 landed (wire minor 66; its `MACHINE_FEEDS` are `attention`, `artifacts` and `channel`, so its endpoint closes a channel that names the `sheet` feed).
+- **`test/support/sheet-device.ts` answers no ping**, so the endpoint closes a channel a suite leaves idle for about 15 s.
+
+## Decisions settled at authoring
+
+Each is a choice the composite left to this child. Where one makes a sentence of the composite false or incomplete, the sentence is in the last section.
+
+**Main**
+
+- **Z1 · The adapter is a part of remote lane B, `src/main/lane-b/remote-sheet.ts`, and lane B's `handles` takes the sheet's five names.** The offer-coverage suite's rule is written against lane B's `handles`, and the attention part beside it already serves both kinds of session. A third router wrapper beside `routeLaneA` and `routeLaneB` was weighed and lost: the suite and `ANSWERED_IN_MAIN` would each need a third case for no gain.
+- **Z2 · The window asks the registry's own commands at the session's machine, and main is transport.** `sheet.view`, `sheet.lookup`, `sheet.body`, `sheet.put` and `sheet.list`, invoked with `{ machine }`, are answered by the adapter; the window holds the pages and builds the model with C6.1's pure functions (`takePage`, `modelOfView`). So there is no new command, no new event and no wire change. Main building the model was weighed and lost: main would hold a second copy of every page and would need the keys of each window's memory to ask the lookups, and `tooLarge` would need a new shape to cross to the window.
+- **Z3 · Every request is gated on the channel it leaves on.** A call is made only after the current channel's listing was read and holds `rl2.sheet`, and goes `oneChannel`, so the link never carries it to another peer; with no channel or no listing it is answered here. The act carries `requires: 'rl2.sheet'`. The `sheet` feed's `sub` is gated inside the link's table (`subs.ts`), because the link sends a kept subscription again on each new channel by itself: a check in the adapter alone would let a machine that restarts as an older build be asked the name. `REMOTE_NEEDS` gains the five names with `rl2.sheet`.
+- **Z4 · One source for a machine's summaries: the feed.** Main keeps what the `sheet` feed said (a snapshot replaces, a change replaces one session), answers `sheet.list` at that machine from it with the neutral door, and says every session of each snapshot as `sheet.changed` from the machine, with `summary: null` for a session it held that the snapshot no longer names. `sheet.list` is never sent over the link. A call beside the feed was weighed and lost: two answers of one fact, with a race between them to settle on every reconnect. Every session of a snapshot is said, not only one whose summary moved, because a view can change under an unchanged summary and a window re-reads a watched session at each word of it.
+- **Z5 · A put is one `machine` act, answered at its outcome or at the pending bound, always as a `SheetPutResult`.** `{ action: 'sheet.put', args: { session, lines }, executor: 'machine', requires: 'rl2.sheet' }`, with no `session`, `context` or `requestDigest`, and the link's default step-up (`if-asked`; C6.1's N7: none is asked of a native device). The lines go as the window built them: the keys are the window's, and the machine stamps `by`. The answer is bounded by lane B's `sendPendingMs`, which is above the door's 25 s. The outcome is read as `outcomeAsResult` reads any act's and then put in the sheet's own terms (§Q4), so the components' existing rule decides: a refusal that would meet the same lines again releases the Send with its reason, anything else holds the lines to be sent again under the same keys. A Send that is held and sent again is a new act with the same keys, which the session's step applies once (C6.1's A7 and A17); main keeps no table of Sends.
+- **Z6 · A body too large crosses from main to the window as the refusal it is.** The endpoint answers `sheet.body` over the bound as `{ kind: 'too-large' }` (C6.1's N17). The registry's `sheet.body` output has no such member and may not gain one (a changed union is a breaking wire change). So the adapter parses the answer with `RemoteSheetBodySchema`, answers a local-shaped body as the command's value, and answers `too-large` as the error every too-large call result is to the window: `ipcError('internal', …, { refusal: 'too-large' })`. The window's remote host turns that one refusal into `{ kind: 'too-large' }` and every other failure into `{ kind: 'gone' }`, as the local host answers a failed read.
+- **Z7 · The attention feed's bodies are read by their own shape.** An array is today's snapshot; an object with `items` and `silent` arrays is the listed one; anything else is logged and dropped, as today. A change is read through the `attention.changed` schema either way. Nothing is inferred from the capability lists at read time: the link moves a subscription across channels by itself, and the endpoint's rule already ties the shape to the channel.
+- **Z8 · Silence is the machine's word, kept beside its items.** `RemoteMachineAttention` gains `silent`, the ids the machine holds silent among the items held (a snapshot's replace it whole; a change's replace its wire group's). The notifier treats an unmet item whose id is silent as it treats a restored one: met, its call counted as told, no notice. That is what makes a machine's daemon restart quiet at any age of the app: every question waiting at the daemon's first scan is silent in the snapshot that follows. Its consequence is stated, not hidden: a question asked while the app had no channel to the machine, on a daemon that started again before the app returned (which it does after most quiet periods, the composite's §6), is in Needs you and in the badge when the app reconnects and raises no notice. A question asked while the daemon stays up is raised when the app reconnects, as today. The app's quiet period stays as it is for an endpoint that sends today's shapes.
+- **Z9 · A sheet item of another machine is said under the row the app can open.** For a body in the listed shape, each sheet item (`questionOfItem(item.id)`) is placed by this table, and every other item stays in its wire group:
+
+  | the org's rows and the app's lanes say | the item is said under |
+  |---|---|
+  | a terminal session is listed at the item's engine session (`laneOf(machine, engineSession) === 'A'`) | that engine session id, its `appSessionId` rewritten to it |
+  | else a MAWS-run session is listed at the wire group's app session (`laneOf(machine, app) === 'B'`), or the app holds a lane open for it (`holds(machine, app)`) | the wire group's app session, as sent |
+  | neither | nothing yet: the item is held back, with its silence, and placed when the rows next change |
+
+  A body in today's shape is not touched: its items stay in their wire groups, held back never. The reason for the first row is that the machine names a terminal session's item by its index's app session, an id no listing carries; the reason for the last is the composite's rule that the app is shown no row it cannot open, which also keeps a notice from pointing at nothing and the dock's badge from counting a row Needs you does not draw. Held items are in none of `sessions`, the badge, the notices or what the window is told. The order of sessions is the order in which each row first appears in the wire's order. Rewriting the id in the window was weighed and lost: main's notifier titles and navigates by the same row, so main must know it anyway.
+- **Z10 · The notifier's call key for another machine's sheet item names the item's engine session**, not the app session it is listed under, so an item that moves between rows (Z9's last row to its first) never tells its call twice. This Mac's key is unchanged.
+- **Z18 · Neither minor moves.** `rl2.sheet` and what it gates entered RL2 with C6.1 at minor 19; this child starts listing a name that exists. A peer checks the capability, never the minor, and C6.3 moves the minor for its own capability in the same constant.
+
+**The window**
+
+- **Z11 · In the window's attention store, a mirrored session's list is the mirror's items followed by the feed's.** With Z9 the feed now says sheet items under a terminal session's row, the same address the mirror writes while a page watches the session. Each writer replaces its own part and neither removes the other's: a snapshot without the session's sheet items takes them and leaves the mirror's; the mirror emptied leaves the feed's. Only sheet items can arrive from the feed for such a session.
+- **Z12 · The store keeps this Mac's sheets exactly as it does, and another machine's beside them.** `summaries` stays this Mac's alone, so everything that iterates it (the Overview's and the channel's held sets, the tab's count) reads what it reads today. Another machine's summaries are held per machine. Models and memories are keyed by sheet key: the engine session id for this Mac, unchanged, and `addressOf(machine, session)` for another machine, so the same engine session id on two machines is two sheets. An event is applied to the partition of the machine it came from; today's handler, which reads no machine, would apply another machine's change to this Mac.
+- **Z13 · Which sheet is a session's.** For an app session id of another machine: that machine's summary whose `appSessionId` is the id; else the one whose `session` is the id's bare part (a terminal session's row is its engine session id). For this Mac's: as today.
+- **Z14 · A remote sheet is read as pages, then one lookup.** A read asks page 0, takes it with `takePage`, asks the pages it lacks, and starts again from page 0 when a page names another cut, at most three times in one read; a read that never holds a whole cut leaves what is shown, and the next change reads again. With the whole view it asks one lookup: the keys of the memory's acts and of its held Send, and the question ids the watchers named that the view lists nowhere, each list in chunks of `SHEET_LOOKUP_MAX`; then `modelOfView(whole, known)`. A name answered too large is final and not asked again: such a key leaves its act as it stands, and such a question id is drawn by the transcript's row as answered with the composite's sentence in the receipt's place (only an answered entry carries a string without a bound). Reads of one session are counted as today's are, and an answer is applied only when no later read of that session was. A watcher that names an id not yet asked makes a lookup alone.
+- **Z15 · The window's remote host** says `by: 'maws'`, mints keys as the local one does, sends and fetches at the session's machine, opens a link as the local one does, and has no `saveImage` and no `openFile` (the composite's section 5).
+- **Z16 · `openSheet` opens another machine's session's sheet where that machine's roster entry lists `rl2.sheet`, and returns as today where it does not.** The "+" menu is unchanged.
+- **Z17 · Words.** One sentence is added to `SHEET_WORDS`: `unavailableOn: (machine: string) => \`Answers cannot be sent from here: sminos was not found on ${machine}.\``, drawn in place of Send when a remote view's door is known and not available; today's `unavailable` names "this Mac". A put the machine refused reads, after the sheet's own "Not sent: ", the reason `refusalWords` gives that refusal (`src/shared/ipc/remote-unavailable.ts`; its reason part is exported for this if it is not), so no new sentence is written for a refusal. Both are the owner's to see at recomposition.
+- **Z21 · The Overview's and the channel's held sets stay this Mac's.** `selectSheetsHeld` and `heldSheets` iterate `summaries`, which Z12 leaves alone. A sheet drawn in place (`SheetInPlace`) reads the same hook as the side sheet, so it draws another machine's sheet wherever such a card is drawn already; this child designs and proves nothing more there.
+
+**Proof**
+
+- **Z19 · The acceptance cases are appended to `e2e/remote.spec.ts`.** The scene's openers are functions of that file; a file of their own would mean moving them out of a spec other branches edit. What the group can and cannot show is fixed here, so no case passes for the wrong reason:
+  - The door on B is the stand-in, which appends and applies nothing. "Applied once" (B3) is shown in the group as its two halves: the link's own resend of an act runs the door once, and a Send the person sends again carries the same keys. That the session's step applies a key once was shown live against the real door (C6.1's A17) and is seen again at recomposition.
+  - B6 waits out the app's quiet period by the clock (about half a minute in one case); no switch is added to shorten it.
+  - A sheet question raises a notice only while the app is focused, so the restart case brings A's window to the front and holds two positive controls (a question added while B runs is told, before the restart and after it). If the lane cannot focus a window, the controls fail, and the case is then reported as unprovable there and not weakened: B6 rests on M1's unit proof and the recomposition.
+- **Z20 · No live run in this plan.** The one stand-in between the app and a real answer is the door, and the real door behind this same act was run by C6.1's M4. What is left unseen is the owner's two Macs and a real phone-free reading of the built screens, which is the composite's recomposition. A scratch-home run on a second Mac would add an Electron build there and prove nothing the group does not.
+
+## Interfaces and Dependencies
+
+Each section names the milestone that builds it. A later milestone consumes a name only from an earlier one.
+
+### §Q1 · The attention feed in main (M1)
+
+`src/main/machines/remote/capabilities.ts`: `DEVICE_CAPABILITIES` gains `'rl2.sheet'`, with a note of what this device now reads for it (the attention feed's bodies with their silent ids, the `sheet` feed); the name leaves `EndpointCapability`. `sheetOffered` stays the one predicate.
+
+`src/main/lane-b/remote-attention.ts`:
+
+    export interface RemoteMachineAttention { /* as today, and: */ readonly silent: ReadonlySet<string> }   // bare ids, of the items in `sessions`
+    export interface RemoteAttentionDeps { /* as today, and: */
+      laneOf(machine: MachineRef, session: string): 'A' | 'B' | null;   // the org's listed row's lane
+      holds(machine: MachineRef, app: string): boolean;                 // this app holds a lane open for that app session
+    }
+    export interface RemoteAttention { /* as today, and: */ rowsChanged(): void }   // the org's rows or the app's lanes moved: place again
+    /** Z9's table for one item of a body in the listed shape. null: held back. */
+    export function rowOfItem(item: AttentionItem, group: string, placed: { laneOf(session: string): 'A' | 'B' | null; holds(app: string): boolean }): string | null;
+
+The part keeps what the feed sent (wire groups, their order, the silent ids, and which shape the opening's snapshot had) and derives from it what it says: `sessions` by row, `silent`, the `remote.attention` it emits, and an `attention.changed` from the machine for each row whose list differs from what was last said. A wire change, a snapshot and `rowsChanged()` all go through that one derivation, so a held item that gains a row is said, and an item that changes rows is taken from the one and given to the other, in that order. `lane-b/remote.ts` hands in `laneOf` and `holds` and calls `rowsChanged()` from `refresh()` and when a lane opens or closes. While the streams speak for a machine (`fed` false) nothing here changes: `silent` is empty and no item is placed.
+
+`src/main/attention/notifier.ts`, `onRemote`: an unmet item whose id is in the machine's `silent` is met, its call added to `calls` if it is a sheet item, and not told (Z8); `callOf` for another machine's sheet item keys on the item's engine session (Z10). Nothing else of the notifier changes.
+
+`src/renderer/src/stores/attention.ts`: Z11, inside the partition's writers (`replace`, `applyChanged`, `applyMirrored`).
+
+### §Q2 · The link's gate (M2)
+
+`src/main/machines/remote/subs.ts`: `MachineFeedRequest` gains `{ feed: 'sheet' }` (no project, no session), and the table's `gated` map names it with `rl2.sheet`, so on a channel whose listing lacks the name the subscription ends `not-offered` and nothing is sent, at its first opening and at every resend. `src/shared/ipc/remote-unavailable.ts`: `REMOTE_NEEDS` gains `sheet.view`, `sheet.lookup`, `sheet.body`, `sheet.put` and `sheet.list`, each `'rl2.sheet'`. `src/endpoint/offers.ts`: `SHEET_ENDPOINT_ONLY` is removed, with its case in `test/lane-b/offer-coverage.test.ts`; the suite's two older cases then hold the five names like any other.
+
+### §Q3 · Main's sheet adapter, `src/main/lane-b/remote-sheet.ts` (M2)
+
+    export const SHEET_OVER_LINK: ReadonlySet<CommandName>;   // the five names; lane B's `handles` takes them
+    export interface RemoteSheets {
+      dispatch(link: RemoteLink, name: CommandName, input: unknown): Promise<CommandResult<CommandName>>;
+      stop(): void;
+    }
+    export function createRemoteSheets(deps: {
+      remote(machine: MachineRef): RemoteLink | null;
+      onRemote(listener: (machines: readonly MachineRef[]) => void): () => void;
+      emit<N extends EventName>(machine: MachineRef, name: N, payload: EventPayload<N>): void;   // emitFrom
+      bounded(handle: ActHandle, deadline: number): Promise<ActOutcome | null>;                  // lane B's pending bound; null: past it
+      timing: Pick<RemoteLaneBTiming, 'sendPendingMs'> & Partial<Pick<RemoteCheckoutTiming, 'feedRetryMs'>>;
+      log(line: string): void;
+    }): RemoteSheets;
+    // the pure readers, exported for the adapter's tests and the contract test
+    export function readSheetSnapshot(value: unknown): SheetSummary[] | null;                        // `{ sessions: SheetSummary[] }`, each summary read on its own
+    export function readSheetChange(body: unknown): { session: string; summary: SheetSummary | null } | null;
+    export function putResultOf(machine: string, outcome: ActOutcome | null): SheetPutResult;        // null: the pending bound passed
+    export function bodyResultOf(machine: string, output: unknown): CommandResult<'sheet.body'>;     // Z6
+
+The exact signature of `bounded` is lane B's own; the adapter takes whatever `remote.ts` gives its other parts.
+
+What each name is answered with:
+
+| name | the channel's listing holds `rl2.sheet` | no channel, or the listing lacks it |
+|---|---|---|
+| `sheet.view`, `sheet.lookup` | the call, `oneChannel`, its output read with the registry's codec (`callOverLink`) | `host_unavailable`, saying the machine is not reachable or does not serve question sheets; nothing is sent |
+| `sheet.body` | the call, `oneChannel`, read by `bodyResultOf` | the same |
+| `sheet.put` | the act of Z5, answered by `putResultOf` | with no channel, the act is made all the same and the link holds it for its minute (today's "Not sent" path); with a channel whose listing lacks the name, `{ ok: false, why: 'refused', message }` and no act |
+| `sheet.list` | `{ sessions: <what the feed holds for the machine>, door: { known: false } }`, no call | `{ sessions: [], door: { known: false } }` |
+
+`putResultOf`:
+
+| the act's outcome | the answer |
+|---|---|
+| `done`, its result a `SheetPutResult` (`SheetPutResultSchema`) | that result |
+| `done` with any other result | `{ ok: false, why: 'failed', message }` |
+| `refused` with `grade`, `class`, `read-only`, `not-offered`, `malformed` or `too-large` | `{ ok: false, why: 'refused', message: <the reason, Z17> }`: nothing ran, and the same lines would be refused again |
+| any other `refused` (`offline`, `step-up-cancelled`, `stale`, `unavailable`, …), `not-sent`, `failed`, `unknown`, and the pending bound | `{ ok: false, why: 'failed', message: <the words `outcomeAsResult` or `pendingResult` gives that outcome> }`: the lines are held to be sent again |
+
+An act past the pending bound is not abandoned: the link goes on querying it, its late outcome is logged and changes nothing, and what became of its lines reaches the window through the lookup of their keys.
+
+**The feed.** One `sub { feed: 'sheet' }` per link, opened and reopened as the attention part opens its feed (the link `up`, a channel current, `REOPENS` and the doubling backoff for `unavailable`, `behind` at once, any other end taken as no feed on this channel until the listing changes). The link's table does the capability gate (§Q2); the adapter asks nothing before it subscribes.
+
+| it hears | it does |
+|---|---|
+| a snapshot | holds its summaries in place of what it held; says each as `sheet.changed { session, summary }` from the machine, in the snapshot's order, then `{ session, summary: null }` for each session it held before that the snapshot does not name |
+| a change | holds or drops that session's summary; says it |
+| an `omitted` snapshot or change, or a body that does not read | logs it and reopens the feed, so the next snapshot restates the machine |
+| the feed ended with no reopen, or the link down | keeps what it holds and says nothing: the window shows the sheets as last known |
+| the machine left the roster | says `summary: null` for every session it held and forgets the machine |
+
+A summary's `appSessionId` is sent bare and lifted to the machine's address by the IPC boundary, as every event's is. `sheet.changed` stays a client event in `src/main/machines/link-surface.ts` (no profile's `mawsd` relays it); its note there is corrected to say that main's adapter emits it for an RL2 machine.
+
+### §Q4 · The window's store, `src/renderer/src/stores/sheet.ts` (M3)
+
+    export interface SheetsState { /* `summaries`, `models`, `door`, `memories` as today (Z12), and: */
+      remote: ReadonlyMap<MachineRef, ReadonlyMap<string, SheetSummary>>;      // another machine's summaries, by engine session id
+      views: ReadonlyMap<string, { tooLarge: SheetTooLarge; door: DoorState }>; // by sheet key, for another machine's watched sessions
+    }
+    export const sheetKey: (machine: MachineRef, session: string, local: MachineRef) => string;           // Z12
+    export function listSheets(machine: MachineRef): void;                                                // another machine, at a new generation of its link
+    export function forgetSheets(machine: MachineRef): void;                                              // a machine that left the roster
+    export function watchSheet(key: string, ids?: readonly string[], client?: MawsBridge | null): () => void;   // `ids`: the questions whose closing this watcher reads (Z14)
+    export const selectSheetSummary: (state, key: string | null) => SheetSummary | null;
+    // selectSheetSession (Z13), selectSheetModel, selectSheetMemory, updateSheetMemory: by sheet key
+
+`connectSheets` hears `sheet.changed` with its source: this Mac's goes where it goes today; another machine's replaces or drops that machine's summary (dropping the session's memory with it, as today) and reads the session again if it is watched. `listSheets(machine)` invokes `sheet.list` at the machine under the same order `connectSheets` keeps for this Mac (changes heard while the list is out are laid over it), and reads every watched session of that machine again. `src/renderer/src/ipc/events.ts` calls it from `takeRoster` when a machine is up at a new generation and its entry lists `rl2.sheet`, and calls `forgetSheets` for a machine that left; a machine up without the name is never asked. A failed view read keeps what the store holds, as a failed `sheet.read` does. A view whose `exists` is false is a null model.
+
+The store still imports no IPC client: its client is the one `connectSheets` was given.
+
+### §Q5 · The side sheet, the host, the row and the waiting card (M3)
+
+- `src/renderer/src/tools/sheet/host.ts`: `appSheetHost(appSessionId)` answers the local host for a session of this Mac and Z15's for another machine's, deciding by the id's machine. The remote `send` invokes `sheet.put` at the machine and answers its value, or `{ ok: false, why: 'failed', message }` for an invoke that failed; `body` is Z6's.
+- `src/renderer/src/tools/sheet/use-session-sheet.ts`: `SessionSheetState`'s `sheet` member gains `tooLarge?: SheetTooLarge`. For another machine's session, `unavailable` is `SHEET_WORDS.unavailableOn(<the machine's name in the roster>)` when its view's door is known and not available, `live` and `unreadable` are its summary's, and the model, the memory and the watch go by its sheet key. `SheetTool.tsx` and `SheetInPlace.tsx` pass `tooLarge` to `SessionSheet`.
+- `src/renderer/src/tools/sheet/SheetTool.tsx`: `openSheet` by Z16; the tab's count reads the session's summary through Z13.
+- `src/renderer/src/transcript/view/rows/SheetRow.tsx`: the row watches with the ids of its lines that are in place and carry no outcome of their own; a line whose id the lookup answered too large reads as Z14 says. `src/renderer/src/request-card/WaitingCard.tsx` reads the asker's name from the same store, unchanged but for the key.
+
+### §Q6 · What C6.2 consumes of C6.1, by name
+
+`sheetOffered` (`src/main/machines/remote/capabilities.ts`); `SheetViewPageSchema`, `SheetLookupSchema`, `RemoteSheetBodySchema`, `takePage`, `modelOfView`, `SheetTooLarge`, `SHEET_LOOKUP_MAX`, `NEUTRAL_DOOR` (`src/shared/sheet/view.ts`); `SheetSummarySchema`, `SheetPutResultSchema` (`src/shared/sheet/model.ts`); `questionOfItem` (`src/shared/attention/sheet-item.ts`); the feed's bodies as `src/endpoint/sheet-feed.ts` sends them (`{ sessions: SheetSummary[] }`, `{ session, summary | null }`) and the attention feed's as `src/endpoint/attention-feed.ts` sends them where both listed (`{ items, silent }`, `{ appSessionId, items, silent }`); the suites' world `test/endpoint/sheet-world.ts` and client `test/support/sheet-device.ts`; the endpoint's switch `MAWS_E2E_ENDPOINT_WITHOUT`.
+
+## The acceptance, by clause
+
+The child's acceptance in the composite, cut into the clauses a milestone proves. "Both kinds" means the clause's cases run for a terminal session and for a MAWS-run session. B7 and B8 are not sentences of the child's acceptance: B7 is the composite's §3 ("a terminal session's items reach another machine's app from C6.2 on") with its section 5 ("the waiting card draws from the store"), and B8 is Y2 on this surface.
+
+| clause | what it says | proven in |
+|---|---|---|
+| B1 | the side sheet opens for a session on another machine and shows its questions (both kinds) | M3 (the store and the tool), M4 (the group) |
+| B2 | an answer sent there reaches the record (both kinds) | M2 (the act), M4 |
+| B3 | a Send resent after a dropped link is applied once | M2 (one operation id, the same keys), M4 (Z19's two halves); the step's own once is C6.1's A17 |
+| B4 | a transcript row reads a closed question's answer through the lookup | M3, M4 |
+| B5 | a machine whose endpoint does not list `rl2.sheet` shows today's behaviour and is asked nothing of the sheet | M1 (today's bodies read as today), M2 (the gate, on every channel), M4 (the group; the peer build older than the feed's name) |
+| B6 | a remote daemon's restart raises no notice for questions already waiting, also when the app has run for longer than its quiet period | M1 (its first test fails before the change), M4 |
+| B7 | a terminal session's question on another machine is on that session's row in Needs you, and its waiting card lists it | M1, M3, M4 |
+| B8 | a body too large and an item too large draw their sentence in the app, and a Send leaves a stub out | M3 |
+
+## Plan of Work
+
+Four milestones. M1 makes the app a device that lists `rl2.sheet` and reads what such a device is sent. M2 carries the sheet's requests and its feed. M3 draws it. M4 is the acceptance.
+
+### M1 — The attention feed as a device that lists `rl2.sheet` is sent it
+
+**At its end.** The app lists `rl2.sheet`. Against an endpoint that lists it too, the app reads the attention feed's snapshot and changes with their silent ids, raises no notice for an item the machine holds silent, whenever the snapshot arrives, and shows a terminal session's "Question waiting" on that session's row. Choosing it opens the session and no sheet yet (the guard is M3's). Against any other endpoint nothing differs.
+
+**Touches.** `src/main/machines/remote/capabilities.ts`; `src/main/lane-b/remote-attention.ts` and its test; `src/main/lane-b/remote.ts` (the two dependencies handed in, `rowsChanged()` called); `src/main/attention/notifier.ts` and its test; `src/renderer/src/stores/attention.ts` and its test; `test/lane-b/offer-coverage.test.ts` (its expectation that `DEVICE_CAPABILITIES` holds no `rl2.sheet` turns); whatever pins the device's capability list (found by the gate; each moves by the name alone).
+
+**Interfaces.** Exposes §Q1. Consumes §Q6's attention bodies and `questionOfItem`.
+
+**Decisions.** Z7 to Z11 and Z18. Beyond them:
+
+- The first test written is B6's, in `notifier.test.ts`, against the code as it stands: the notifier's clock is moved past the app's quiet period, a machine's first snapshot then arrives holding one waiting sheet question that the machine holds silent, and no notice is raised. It fails before the change (the notifier knows no silence for another machine) and passes after.
+- `remote-attention.test.ts` and `notifier.test.ts` keep every existing case unedited; their stand-ins gain the two dependencies and the `silent` member with empty answers.
+- A machine's first snapshot within the app's quiet period is still restored whole, whatever its silent ids say: the two rules are an "or".
+
+**Does not touch.** `src/endpoint/`; `apps/`; the sheet store and the sheet tool; `subs.ts` and `REMOTE_NEEDS` (M2); the notifier's `post`, its badge rule and this Mac's `onAttention`.
+
+**Proves.** B6 and B7 at main, B5 for the attention feed. Its tests also pin:
+
+- The reader: a listed snapshot's items and silent ids are held; a change's `silent` replaces its wire group's and no other's; an array is read as today and holds no silence; a value of neither shape is logged and dropped; an `omitted` body ends the feed on that channel as today.
+- Z9's table, row by row: a terminal session listed at the item's engine session; a MAWS-run session listed at the group's app session; a session the app holds open and no listing names; neither, then the rows change and the item is said once, under its row, with its silence. A wire group that holds a broker item and a sheet item keeps the broker item in the group whatever the sheet item's row. A body in today's shape places nothing and holds nothing back.
+- The order: three sessions whose earliest items are not in id order arrive in the wire's order and are held, said and walked in it, one of them a rewritten row.
+- A row that moves: an item said under its wire group, then listed as a terminal session's, is taken from the first row and given to the second, and no notice is raised for it a second time (Z10: a second question of the same call, arriving after the move, raises none either).
+- The notifier: an unmet silent item raises nothing and its call is counted; a later question of another call, not silent, raises one notice; a snapshot after a daemon's restart that restates two met items and adds one, all silent, raises nothing, past the quiet period; today's shape past the quiet period raises as today.
+- The badge counts a placed sheet item's session and not a held one's.
+- The window's attention store (Z11): the mirror's items and the feed's sheet items under one address are both in the session's list, the mirror's first; the mirror emptied leaves the feed's; a snapshot without them leaves the mirror's; a machine with no mirror reads as today, every existing case unedited.
+
+**Nothing in use changes, shown by:** the existing cases of the three suites unedited; `e2e:remote` green (the app, now listing the name, against this tree's endpoint: its Needs you, its notices and its answers over a link); `e2e:cross-build` green against the older peer (below: an app that lists the name against a daemon that has never heard of it, and that build's app against this daemon).
+
+**Gate.** Class 1a, `e2e:remote`, `e2e:lane-a`; and `e2e:cross-build` against the peer `ad9b85fb6`.
+
+### M2 — The sheet over a machine link
+
+**At its end.** The window's five commands, invoked at another machine, are answered through that machine's endpoint: a page of a view, a lookup, a body, a put with its fate, and the list. Main follows the machine's `sheet` feed and says each change to the window. An endpoint that does not list `rl2.sheet` is sent none of it on any channel. Nothing in the window asks yet.
+
+**Touches.** New: `src/main/lane-b/remote-sheet.ts` and its test; `test/lane-b/sheet-wire.test.ts`. Changed: `src/main/lane-b/remote.ts` (the part made, `handles`, the dispatch, `stop`); `src/main/machines/remote/subs.ts` and its test; `src/shared/ipc/remote-unavailable.ts`; `src/main/machines/link-surface.ts` (a note); `src/endpoint/offers.ts` (`SHEET_ENDPOINT_ONLY` removed) and `test/lane-b/offer-coverage.test.ts` (its case removed; the case on the manager's path kept for the names that stay refused there).
+
+**Interfaces.** Exposes §Q2 and §Q3. Consumes §Q6, and M1's listing of the capability (the endpoint serves the feed only where both sides listed).
+
+**Decisions.** Z1 to Z6. Beyond them:
+
+- `remote-sheet.test.ts` runs the adapter on `test/lane-b/fake-link.ts`'s link, as the other parts' tests do.
+- `test/lane-b/sheet-wire.test.ts` is the consumer's hold on Y1, since C6.3 edits the endpoint beside this child: over C6.1's `sheet-world.ts` and a `SheetDevice`, it takes what the real endpoint answers (a page, a lookup, a body and a body over the bound, the `sheet` feed's snapshot and a change, a put's `done`, a put refused `grade`, and, on a channel where both listed, the attention feed's snapshot and a change) and hands each to the reader this child reads it with (`SheetViewPageSchema`, `SheetLookupSchema`, `bodyResultOf`, `readSheetSnapshot`, `readSheetChange`, `putResultOf`, and M1's reader of the attention bodies, exported for it). Every case dials its own channel and ends within 10 s of its last message, and none waits on an idle channel: the client answers no ping.
+- A put's `message` for a refusal is the reason alone (Z17): the sheet's note already says "Not sent: ".
+
+**Does not touch.** `src/endpoint/` beyond the one constant; `apps/org-protocol/`; `dispatch.ts` (the manager's path keeps refusing every sheet name it is handed); the window.
+
+**Proves.** B2 and B3 at main, B5 for the sheet. Its tests also pin:
+
+- The gate, for each of the five names and for the feed: with a listing that lacks `rl2.sheet`, and with no channel, the link's counts of calls, acts and `sheet` subs are zero and each name is answered as §Q3's second column says.
+- The link's table: a `sheet` subscription kept across channels is sent on a channel whose listing holds the name and not on the next whose listing lacks it, where it ends `not-offered`; a later channel that holds the name is asked again by the adapter's reopening.
+- Each call goes `oneChannel`; a call whose channel ends under it fails and is not carried to the next.
+- The act as built: its action, its args, `executor: 'machine'`, `requires: 'rl2.sheet'`, no `session`, no `context`, no `requestDigest`; the lines unchanged, keys included.
+- `putResultOf`, row by row; the pending bound answers `failed` and the act is still held by the link; its late outcome changes no answer.
+- The same lines sent again after a `failed` answer are a second act with another operation id and the same keys.
+- `bodyResultOf`: a text body is the value; `{ kind: 'too-large' }` is the refusal `too-large`; an output of neither shape is an `internal` error.
+- The feed: a snapshot is said session by session; a second snapshot that drops one says it null; a change is said; a body that does not read reopens the feed; `behind` reopens at once and `unavailable` on the backoff; a machine that leaves the roster is said gone; a link down says nothing.
+- `sheet.list` answers what the feed holds and sends nothing.
+- `sheet.read`, `sheet.upload` and `sheet.session` at another machine are refused before the link, whatever the listing.
+- The offer-coverage suite's two older cases hold with the five names in them, and `REMOTE_NEEDS` names each with a capability the endpoint lists.
+
+**Nothing in use changes, shown by:** every other case of `test/lane-b/` and of `src/main/machines/remote/` unedited; `e2e:remote` green; `e2e:cross-build` green against the older peer, whose endpoint would close the channel on the feed's name.
+
+**Gate.** Class 1a, `e2e:remote`; and `e2e:cross-build` against the peer `ad9b85fb6`.
+
+### M3 — The window: sheets per machine, the side sheet, the row and the waiting card
+
+**At its end.** In the app, a session of another machine whose endpoint lists `rl2.sheet` has its sheet: the side sheet opens from its row's question, shows the questions, takes drafts, sends, shows an answer queued and takes it back; the transcript's row of the call reads what became of each question; the waiting card lists the questions and names a subagent asker. A reference too large to fetch and a question too large to send draw the composite's sentence. A session of this Mac behaves as before in every one of these places.
+
+**Touches.** `src/renderer/src/stores/sheet.ts` and its test; `src/renderer/src/ipc/events.ts`; `src/renderer/src/tools/sheet/host.ts`, `use-session-sheet.ts`, `SheetTool.tsx` and its test, `SheetInPlace.tsx`; `src/renderer/src/transcript/view/rows/SheetRow.tsx` and its test; `src/renderer/src/request-card/WaitingCard.tsx` if the key reaches it; `src/renderer/src/sheet/copy.ts` (Z17's sentence); `src/renderer/src/tools/sheet/SheetTool.test.tsx`'s case "opens nothing for another machine's session" is replaced by Z16's two.
+
+**Interfaces.** Exposes §Q4 and §Q5. Consumes M2's five commands and `sheet.changed` from a machine, and M1's rows.
+
+**Decisions.** Z12 to Z17 and Z21. Beyond them:
+
+- The store's tests run on its fake bridge, as `sheet.test.ts` does, with a second machine's events and answers; no test needs a link.
+- The existing cases of `sheet.test.ts`, `SessionSheet.test.tsx`, `SheetRow`'s and `WaitingCard`'s tests stay unedited: this Mac's keys and shapes do not move.
+- Whether the tab of another machine's terminal session takes the Sheet tool in its side column is read first (it takes the agents tool today). A guard that keeps this one tool out is lifted here, for this tool.
+
+**Does not touch.** Main; the components under `src/renderer/src/sheet/` but `copy.ts`; `selectSheetsHeld`, `heldSheets` and what iterates `summaries` (Z21); the "+" menu; `apps/`.
+
+**Proves.** B1, B4, B7 and B8 in the window. Its tests also pin:
+
+- Partition: another machine's `sheet.changed` moves nothing of this Mac's, and this Mac's nothing of another's; the same engine session id on two machines is two summaries, two models and two memories.
+- Z13: a MAWS-run session's address finds its summary by `appSessionId`; a terminal session's by `session`; an address of a machine with no such summary finds none.
+- A read (Z14): one page makes a model; two pages make none until both are held, and a memory with a draft on a question of the second page keeps it meanwhile; a page of another cut starts again from page 0; three restarts leave what is shown.
+- The lookup: the keys of the memory's acts and of its held Send, and the watchers' ids the view does not list, are asked in chunks of 200; an act the lookup says was accepted is retired by `reconcile`; a name answered too large is not asked again; a watcher that adds an id makes a lookup and no view read.
+- A change heard for a watched session reads it again; for an unwatched one it moves the summary alone. `listSheets` lays changes heard meanwhile over its answer and reads the machine's watched sessions again; `forgetSheets` drops the machine's summaries, models and memories.
+- A machine up without `rl2.sheet` is never asked: no `sheet.list`, no view, and `openSheet` adds no tool for its session; with the name, `openSheet` adds the tool at the question.
+- The host: a put's value is answered as it is; a failed invoke is `failed`; a body refused `too-large` is `{ kind: 'too-large' }` and any other failure `{ kind: 'gone' }`; the host has no `saveImage` and no `openFile`, so the card offers no paste and the reference no file control.
+- `useSessionSheet` for another machine: `tooLarge` reaches `SessionSheet`, and a Send built beside a stub leaves it out; a door known and not available draws `unavailableOn` with the machine's name; `unreadable` is the summary's.
+- The row: a line whose question the view lists reads as today; one closed, known only through the lookup, reads its receipt; one answered too large reads the sentence as an answered receipt; a session of this Mac asks no lookup.
+
+**Nothing in use changes, shown by:** the existing cases named above unedited; `e2e:lane-a` and `e2e:transcript` green (this Mac's side sheet, row and waiting card over the changed store).
+
+**Gate.** Class 1a, `e2e:lane-a`, `e2e:transcript`, `e2e:remote`.
+
+### M4 — The remote e2e group: the acceptance as written
+
+**At its end.** `e2e:remote` holds the child's acceptance as cases, for a terminal session and for a MAWS-run session of machine B, and every clause of the table has its evidence named in this document.
+
+**Touches.** `e2e/remote.spec.ts` (cases appended); `e2e/support/profile-daemon.ts` and `e2e/support/remote-scene.ts` (below); this document's Progress, Concrete Steps and retrospective; `docs/tech-debt-tracker.md` for a limit accepted.
+
+**Interfaces.** Consumes everything of M1 to M3.
+
+**Decisions.** Z19 and Z20. Beyond them:
+
+- **B's sheets are real records under B's sminos home, and B's door is the stand-in.** `startProfileDaemon` exposes the sminos home it makes (`sminosHome`), and B is started with `MAWS_SMINOS_CLI` naming a launcher of `test/support/fake-sminos-cli.mjs`, as `e2e/lane-a.spec.ts`'s `sheetDoor` makes one, with its barrier where a case holds the door. A record is seeded before B starts or while it runs with `seedRecord(…, as)`, as the engine session the case's session has; a question is added to a running B's record with `rewriteState`, each under a call id of its own where a notice is expected.
+- **The two kinds.** The terminal session is one the fake sminos lists as lane A with the app's member as its owner, its transcript served from the fake's plane (`terminalAgent`'s way); its row is its engine session id. The MAWS-run session is one B's engine host runs from a journal (`laneBOpened`'s way), listed as lane B; its record is seeded under the engine session id the journal gives it. One parameterised block runs B1 and B2 for both.
+- **B restarts in place.** `ProfileDaemon` gains `restart()`: the daemon is ended as `stop` ends it, with its profile, its sminos home and its config home kept, and started again with the same options. The scene's `b.ref`, its direct port and the fake sminos do not move: the enrolment is in the profile and the port in the environment. `stop` still removes everything.
+- **A dropped link** is the scene's cut of A's way to B while the stand-in door's barrier holds a put; the barrier is released while the link is down and the way restored.
+- **Notices** are read on A's page as `attention.notified` events (the way `e2e/c12-prerun.spec.ts` collects them), with A's window brought to the front first.
+
+**Does not touch.** Shipped code, unless a case finds a defect in what M1 to M3 built; such a fix is reviewed at its own boundary.
+
+**Proves.** Every clause, as the cases under Concrete Steps.
+
+**Gate.** Class 1a, `e2e:remote`, and `e2e:cross-build` against the peer `ad9b85fb6`; then `--gates all` on the head that lands.
+
+## Concrete Steps
+
+Working directory: the worktree's root. A gate tests the committed head and prints `GREEN <run-url>` or names the failed gate and its log.
+
+**Before M1.**
+
+    git fetch origin master && git merge origin/master
+    git log -1 --format=%h origin/master -- docs/doperpowers/specs/2026-11-28-question-sheet-c6-remote-design.md     # expect 7c5cbcb3b, else re-pin
+
+**M1.**
+
+    pnpm vitest run src/main/attention/notifier.test.ts      # B6's new case alone is red before the change; the file is green after
+    scripts/ci-gate.sh "$PWD" --gates static,unit,probes,e2e:remote,e2e:lane-a
+    scripts/ci-gate.sh "$PWD" --gates e2e:cross-build --peer ad9b85fb6
+
+The second gate line runs the two-build group with the other build from before the `sheet` feed's name existed. It must be green at M1 (an older endpoint reads a handshake that lists a name it does not know), at M2 (an app that asked that build for the feed would have its channel closed, and the group's case with the peer as machine B would not hold its link) and on the head that lands. Should the gate refuse that peer, name the newest first-parent master commit before `ae747ca8f` that it takes.
+
+**M2.**
+
+    scripts/ci-gate.sh "$PWD" --gates static,unit,probes,e2e:remote
+    scripts/ci-gate.sh "$PWD" --gates e2e:cross-build --peer ad9b85fb6
+
+**M3.**
+
+    scripts/ci-gate.sh "$PWD" --gates static,unit,probes,e2e:lane-a,e2e:transcript,e2e:remote
+
+**M4.** The cases, each named by what it must show. "A" is the app, "B" the machine. Cases 1 to 3 run once for each kind of session; cases 5 and 6 hold a session of each kind in one scene; case 4 and case 7 run for the terminal session alone, since what they show (the window's held Send after the pending bound's minute; the components' drawing of a stub) is the same code for both kinds once cases 1 and 3 hold for both.
+
+1. *B1, B2, both kinds.* B holds a record with three open questions for the session. A's Needs you row for the session is calm and counts it; for the terminal session the row is the session's own, listed row. Choosing the question opens the session and its side sheet with the keyboard on the question's card. Two answers and one typed answer are sent in one Send; B's inbox (`<B's sminos home>/sheet/<session>/inbox.jsonl`) holds three lines, each `by: 'maws'`, under the keys the window minted; the cards read queued. One is taken back, and the inbox holds its retraction.
+2. *B4.* The session's transcript holds a call in the sheet's form that asked two questions (a row of the fake's plane for the terminal session, an event of the journal for the MAWS-run one), and B's record holds the first of them closed as answered (`closedAnswered` over a seeded record, as `e2e/support/sheet-look.ts` builds its `rows` session), which the view lists nowhere. The transcript's row of that call reads the receipt on the first line. The second question is then closed in the record, and its line reads its receipt after the feed's change.
+3. *B3, the link's own resend.* With the door's barrier down, a Send is pressed; A's way to B is cut before the door answers; the barrier is lifted; the way is restored. The card reads queued without another press, the door's log shows one run, and the inbox holds the line once.
+4. *B3, the person's resend.* The same, with the way kept cut past the pending bound: the sheet offers "Send again" with the lines held. Restored and pressed, the door's log shows a second run, and the inbox's two lines for the question carry one key.
+5. *B5.* B is started with `MAWS_E2E_ENDPOINT_WITHOUT=rl2.sheet`. A MAWS-run session's waiting question is in Needs you as today, choosing it opens the session, and no side sheet opens (`[data-sheet-tool]` is absent); the terminal session's question is on no row. A's link to B stays `up` for the whole case, and A's main logs no sheet request for B.
+6. *B6.* B holds, for a session of each kind, a record with one open question when A starts. A's window is in front. No notice is raised for it. A question of a second call is added to each record while B runs: one notice for each session. Once A has run for more than `REMOTE_STARTUP_SILENCE_MS` (the case waits out what is left), B is stopped, a question of a third call is added to each record, and B restarts. A reconnects and each session's row counts three; no notice was raised since the second questions'. A question of a fourth call is added to each while B runs: one notice for each.
+7. *B8, in the app.* B's record holds a question whose item is over a page's bound ahead of a small one (C6.1's built record). The side sheet draws the first as its header and "Too large to show on this device." and the second as a card; answering the second sends one line.
+
+    scripts/ci-gate.sh "$PWD" --gates static,unit,probes,e2e:remote
+    scripts/ci-gate.sh "$PWD" --gates e2e:cross-build --peer ad9b85fb6
+
+**The landing.** One pull request for M1 to M4, reviewed at the medium rung, with `scripts/ci-gate.sh "$PWD" --gates all` on its head.
+
+**As run** (filled by M4): for each case, the run that holds it and the head it ran on.
+
+| case | run | head |
+|---|---|---|
+| 1 · both kinds | | |
+| 2 · the row | | |
+| 3 · the link's resend | | |
+| 4 · the person's resend | | |
+| 5 · no `rl2.sheet` | | |
+| 6 · the restart | | |
+| 7 · too large | | |
+| the peer `ad9b85fb6` | | |
+
+## Outcomes & Retrospective
+
+Pending — written when the child closes.
+
+## For the composite's writer
+
+State, like Progress: each sentence of the composite, read at the parent pin, that this child's work makes false or incomplete, with the replacement proposed. An entry leaves when the pin moves past the rewrite.
+
+1. **§3, "Attention": "so a terminal session's items reach another machine's app from C6.2 on".** Incomplete. The feed names a terminal session's item by the app session of the machine's index (Y1, as C6.1 built it), and the app's row for a terminal session of another machine is its engine session id, from the org's listing. The app therefore places each sheet item itself, by the listing, and holds back one the listing does not place (Z9). Proposed addition: "The app says a sheet item under the row its listings give the session (a terminal session's is its engine session id) and holds an item it has no row for." Advisory proposal beside it, for whoever next changes the endpoint: the listed shape's group could say the session's lane, which the endpoint's standing check already knows, and the app's inference and its wait for the listing would go. This child does not depend on it.
+2. **§1: "a private session has no listing and no count on the hub, so it is not on any phone's board (a native device still reaches it over the channel)".** Incomplete for the app. The MAWS app lists another machine's sessions from the hub's listings, so a private session of another machine has no row in it, and its sheet item is held and never shown there. Proposed: "(a native device can still ask for it over the channel; the MAWS app, which has rows only for listed sessions, shows nothing of it)".
+3. **C6.2's acceptance: "a Send resent after a dropped link is applied once", "in the remote e2e group".** The group's door is the stand-in, which applies nothing. Proposed: "a Send resent after a dropped link reaches the door once under its operation id, and a Send the person sends again carries the same keys (that the step applies a key once is C6.1's live proof and recomposition's)".
+4. **§3, "Attention", the silence sentence, read with §6's "A quiet machine".** Not false; its consequence for the app is unstated. Every question found at a daemon's first scan is silent to the app, the question that woke a quiet machine included, where §6 makes that same question push to the phone. So a question asked while the app had no channel, on a daemon that then started again, raises no in-app notice when the app returns (Z8). If the owner wants the app to tell such a question, the machine has to say which silent items it never told anyone, which is an endpoint change. Proposed sentence, as built: "For the app, an item silent in a snapshot raises no notice, a question asked while the app was away on a daemon that has since restarted included; it is in Needs you and the badge."
+5. **Files both surface children change** (no sentence; for the merge): `src/endpoint/offers.ts` (this child removes `SHEET_ENDPOINT_ONLY` and nothing else), `test/lane-b/offer-coverage.test.ts`, `src/renderer/src/sheet/copy.ts` (this child adds `unavailableOn`), `docs/tech-debt-tracker.md`. `RL2_PROTOCOL.minor` is C6.3's to move; this child does not (Z18). This child adds nothing to Y1 or Y2.
+6. **C6.1's execution document, M3 "As built": "the `sheet` feed's snapshot is `{ sessions: [{ session, summary }] }`".** The code sends `{ sessions: SheetSummary[] }`, each summary carrying its `session` (`src/endpoint/sheet-feed.ts`; its §P6 says the same). A correction for that document's note, which C6.3's author reads too.
