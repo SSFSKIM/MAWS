@@ -336,7 +336,7 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
       // did the first time. A verdict heard, a reply cut short's among them, is that line's; a sending again carries
       // only the lines still unknown, each as its own bytes, and a line unknown after the last is null.
       const heard: (BoardVerdict | null)[] = texts.map(() => null);
-      let failure: Extract<BoardActResult, { ok: false }> | null = null;
+      let failure: Extract<BoardActResult, { ok: false }> | null;
       for (let sending = 1; ; sending += 1) {
         const open = heard.flatMap((verdict, i) => (verdict === null ? [i] : []));
         const openKeys = open.map((i) => keys[i]!);
