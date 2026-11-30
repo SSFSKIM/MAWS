@@ -27,9 +27,12 @@ export interface LiveConfig {
   gateway: Record<string, string>; // the model gateway's variables of the run's environment, for the terminal alone
 }
 
+/** What the daemon and the terminals read of a run's configuration: the Task Board's live run (board-live.ts) has its own. */
+export type RunConfig = Pick<LiveConfig, 'claude' | 'model' | 'port'>;
+
 // C2's live check's GATEWAY_KEYS and BASE_KEYS (live-bridge-check.py): what of the caller's environment the terminal gets
 const GATEWAY_KEYS = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY'] as const;
-const BASE_KEYS = ['PATH', 'LANG', 'USER', 'LOGNAME'] as const; // not TMPDIR: the run's children get a scratch one
+export const BASE_KEYS = ['PATH', 'LANG', 'USER', 'LOGNAME'] as const; // not TMPDIR: the run's children get a scratch one
 
 export function liveConfig(env: NodeJS.ProcessEnv = process.env): LiveConfig {
   const need = (name: string) => {
@@ -65,7 +68,7 @@ export function freshUnderTemp(out: string): string {
 /** Playwright's own output for the run, which it clears before the test body: a directory made here, fresh. */
 export const runnerOutput = (): string => mkdtempSync(join(TEMP_ROOTS[0]!, 'qs4-runner.'));
 
-function onPath(name: string, path: string): string | null {
+export function onPath(name: string, path: string): string | null {
   for (const dir of path.split(delimiter)) if (dir && existsSync(join(dir, name))) return join(dir, name);
   return null;
 }
@@ -78,7 +81,7 @@ export const until = async <T>(what: string, ms: number, check: () => T | null |
   }
 };
 
-const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+export const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
 /** The run's scratch: HOME (whose .claude is the config directory), the sminos home, the project, the profile, the env file. */
 export interface Scratch {
@@ -90,7 +93,7 @@ export interface Scratch {
   profile: string;
   envFile: string;
   sminos: string;
-  plugin: string;
+  plugin: string | null; // the plugin the terminal loads by --plugin-dir; null: the configuration's installed plugins alone
 }
 
 /** README.md of the scratch project: the file a question references. */
@@ -170,7 +173,7 @@ export class Daemon {
   private child: ChildProcess | null = null;
   output = '';
   constructor(
-    private readonly cfg: LiveConfig,
+    private readonly cfg: RunConfig,
     private readonly s: Scratch,
   ) {}
 
@@ -258,8 +261,9 @@ export class Terminals {
   private readonly env: Record<string, string>;
   private readonly engines = new Map<number, string>();
   constructor(
-    private readonly cfg: LiveConfig,
+    private readonly cfg: RunConfig,
     private readonly s: Scratch,
+    private readonly permissionMode = 'default', // the terminal's; a session the door may wake must run in one that asks for nothing
   ) {
     this.tmux = ['-L', `qs4-${process.pid}`, '-f', '/dev/null'];
     const sockets = join(s.root, 'tmux'); // the server's socket under the run's scratch, never the account's
@@ -274,7 +278,8 @@ export class Terminals {
   /** A pane running `claude` in the project with the checkout's plugin; its session id once its bridge answers. */
   async open(name: string, args: string[] = []): Promise<{ sid: string; pid: number }> {
     const known = new Set(presences(this.s).map((p) => p.pid));
-    const inner = `set -e; . ${quote(this.s.envFile)}; cd ${quote(this.s.work)}; exec ${quote(this.cfg.claude)} --plugin-dir ${quote(this.s.plugin)} --model ${quote(this.cfg.model)} --permission-mode default ${args.map(quote).join(' ')}`;
+    const plugin = this.s.plugin === null ? '' : ` --plugin-dir ${quote(this.s.plugin)}`;
+    const inner = `set -e; . ${quote(this.s.envFile)}; cd ${quote(this.s.work)}; exec ${quote(this.cfg.claude)}${plugin} --model ${quote(this.cfg.model)} --permission-mode ${quote(this.permissionMode)} ${args.map(quote).join(' ')}`;
     // the pane's command as an argv, which tmux runs without a shell; the server's own default shell is /bin/sh besides
     this.tmuxSync(['new-session', '-d', '-s', name, '-x', '200', '-y', '50', '/usr/bin/env', '-i', '/bin/bash', '--noprofile', '--norc', '-c', inner]);
     const { pid, sid } = await until(`${name}'s session`, 120_000, () => presences(this.s).find((p) => !known.has(p.pid)) ?? null, () => this.pane(name));
@@ -510,4 +515,70 @@ export function usageOf(s: Scratch): { models: string[]; usage: Required<Usage> 
   walk(join(s.config, 'projects'));
   for (const counted of last.values()) for (const key of Object.keys(usage) as (keyof Usage)[]) usage[key] += counted[key] ?? 0;
   return { models: [...models], usage };
+}
+
+// What a small model's tokens cost, per million, by the model the transcript names (input, output, cache write, cache read)
+const PRICES: [RegExp, [number, number, number, number]][] = [
+  [/haiku-4-5/, [1, 5, 1.25, 0.1]],
+  [/haiku-5-5/, [0.1, 0.5, 0.125, 0.01]],
+];
+
+/** usageOf priced: null where it cannot be (a model the table does not hold, or more than one). */
+export function spendOf(s: Scratch): { models: string[]; usd: number | null; usage: ReturnType<typeof usageOf>['usage'] } {
+  const { models, usage } = usageOf(s);
+  const price = models.length === 1 ? PRICES.find(([match]) => match.test(models[0]!))?.[1] : undefined;
+  if (models.length === 0) return { models, usd: 0, usage };
+  if (price === undefined) return { models, usd: null, usage };
+  const usd = (usage.input_tokens * price[0] + usage.output_tokens * price[1] + usage.cache_creation_input_tokens * price[2] + usage.cache_read_input_tokens * price[3]) / 1e6;
+  return { models, usd, usage };
+}
+
+// ---- the run's own processes -------------------------------------------------------------------------------------
+/** `ps -E` of one process: its command and the environment it was started with, or null when it does not run. */
+export function psLine(pid: number): string | null {
+  const ps = spawnSync('/bin/ps', ['-E', '-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8', env: { LC_ALL: 'C' } });
+  const line = ps.status === 0 ? ps.stdout.trim() : '';
+  return line === '' ? null : line;
+}
+
+/**
+ * Every process of this account whose environment names one of the run's scratch paths (`marks`, each a `KEY=value`
+ * that only the run's own processes carry, since the scratch root is new), with its command alone. The run's own
+ * process never carries one.
+ */
+export function scratchProcesses(marks: string[]): { pid: number; command: string }[] {
+  const ps = spawnSync('/bin/ps', ['-E', '-ww', '-A', '-o', 'pid=,command='], { encoding: 'utf8', env: { LC_ALL: 'C' }, maxBuffer: 64 * 1024 * 1024 });
+  return (ps.stdout ?? '').split('\n').flatMap((line) => {
+    const m = /^\s*(\d+)\s+(.*)$/.exec(line);
+    if (!m || Number(m[1]) === process.pid) return [];
+    const rest = m[2]!;
+    if (!marks.some((mark) => rest.includes(` ${mark} `) || rest.endsWith(` ${mark}`))) return [];
+    return [{ pid: Number(m[1]), command: rest.split(' ')[0]! }];
+  });
+}
+
+/** Ends the run's own processes (scratchProcesses), SIGTERM then SIGKILL; answers what was ended and what still runs. */
+export async function sweepScratch(marks: string[]): Promise<{ ended: { pid: number; command: string }[]; left: { pid: number; command: string }[] }> {
+  const found = scratchProcesses(marks);
+  for (const { pid } of found) {
+    try {
+      process.kill(pid, 'SIGTERM');
+    } catch {
+      // gone already
+    }
+  }
+  const running = () => scratchProcesses(marks);
+  try {
+    await until('the scratch’s processes ended', 10_000, () => running().length === 0);
+  } catch {
+    for (const { pid } of running()) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // gone meanwhile
+      }
+    }
+    await new Promise((wake) => setTimeout(wake, 1_000));
+  }
+  return { ended: found, left: running() };
 }

@@ -1,0 +1,202 @@
+// The Task Board's live run, what it decides without running anything (test/support/board-live.ts; docs/doperpowers/
+// plans/2026-11-28-task-board-b2-local-page.md, M5's Decisions): its variables and their defaults, the refusal of a
+// real home, a process's environment read from `ps -E`, the plugins' listing, the pinned commit, the line above the
+// prompt, the project's log by identity and what the run reads of a transcript.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { GATEWAY_AUTH_TOKEN, RELAY_URL } from '../../src/engine-host/launch';
+import {
+  bashCallsFrom, boardLiveConfig, DEFAULT_PORT, DOPERPOWERS_SOURCE, envHas, envValue, firstMessageFrom, hookContextFrom, installPathOf, isNoticeTo, jsonLines, modelCalls, newEvents, pinnedCommit,
+  pluginProblems, RELAY_TOKEN, scratchRefusal, taskLine, textsOf, within, type ConfigDeps, type LogEvent, type Row,
+} from './board-live';
+
+const deps = (over: Partial<ConfigDeps> = {}): ConfigDeps => ({
+  root: '/work/maws',
+  home: '/home/someone',
+  tempRoots: ['/tmp'],
+  exists: () => false,
+  real: (path) => path,
+  onPath: (name) => `/usr/local/bin/${name}`,
+  ...over,
+});
+
+describe('the run’s variables', () => {
+  it('has a default for everything but where the model comes from, which is the run’s own variables or else the relay', () => {
+    expect(boardLiveConfig({}, deps())).toEqual({
+      doperpowers: DOPERPOWERS_SOURCE,
+      ref: 'main',
+      out: '/work/maws/test-results/board-live',
+      claude: '/usr/local/bin/claude',
+      model: 'haiku',
+      budget: 1,
+      port: DEFAULT_PORT,
+      until: 99,
+      route: 'relay',
+      modelEnv: { ANTHROPIC_BASE_URL: RELAY_URL, ANTHROPIC_AUTH_TOKEN: RELAY_TOKEN, ENABLE_TOOL_SEARCH: 'true' },
+    });
+    expect(RELAY_TOKEN).toBe(GATEWAY_AUTH_TOKEN);
+  });
+
+  it('takes each BOARD_LIVE_* variable, and the model’s variables the run’s environment carries, and nothing else of it', () => {
+    const config = boardLiveConfig(
+      {
+        BOARD_LIVE_DOPERPOWERS: '/src/doperpowers',
+        BOARD_LIVE_DOPERPOWERS_REF: 'abc123',
+        BOARD_LIVE_OUT: '/tmp/board-evidence',
+        BOARD_LIVE_CLAUDE: '/opt/claude',
+        BOARD_LIVE_MODEL: 'claude-haiku-4-5',
+        BOARD_LIVE_BUDGET: '0.5',
+        BOARD_LIVE_PORT: '47600',
+        BOARD_LIVE_UNTIL: '4',
+        ANTHROPIC_API_KEY: 'key',
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-haiku-4-5',
+        UNRELATED_VARIABLE: 'not the model’s',
+      },
+      deps(),
+    );
+    expect(config).toEqual({ doperpowers: '/src/doperpowers', ref: 'abc123', out: '/tmp/board-evidence', claude: '/opt/claude', model: 'claude-haiku-4-5', budget: 0.5, port: 47600, until: 4, route: 'environment', modelEnv: { ANTHROPIC_API_KEY: 'key', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-haiku-4-5' } });
+  });
+
+  it('reads a model variable that names no credential as no route of its own: the relay', () => {
+    expect(boardLiveConfig({ ANTHROPIC_DEFAULT_HAIKU_MODEL: 'x' }, deps()).route).toBe('relay');
+    expect(boardLiveConfig({ ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', ANTHROPIC_AUTH_TOKEN: 't' }, deps()).modelEnv).toEqual({ ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', ANTHROPIC_AUTH_TOKEN: 't' });
+  });
+
+  it('finds the engine on PATH, else in ~/.local/bin, else refuses', () => {
+    expect(boardLiveConfig({}, deps({ onPath: () => null, exists: (p) => p === '/home/someone/.local/bin/claude' })).claude).toBe('/home/someone/.local/bin/claude');
+    expect(() => boardLiveConfig({}, deps({ onPath: () => null }))).toThrow(/BOARD_LIVE_CLAUDE/);
+  });
+
+  it.each([
+    [{ BOARD_LIVE_PORT: '47590' }, /not 47590/],
+    [{ BOARD_LIVE_PORT: '80' }, /1024 to 65535/],
+    [{ BOARD_LIVE_BUDGET: '0' }, /positive/],
+    [{ BOARD_LIVE_BUDGET: 'lots' }, /positive/],
+    [{ BOARD_LIVE_UNTIL: '2.5' }, /whole number/],
+    [{ BOARD_LIVE_OUT: '/home/someone/evidence' }, /test-results\/ \(ignored by git\) or a temporary directory/],
+    [{ BOARD_LIVE_OUT: 'docs/evidence' }, /test-results/],
+    [{ BOARD_LIVE_OUT: '/tmp' }, /test-results/],
+  ])('refuses %j', (env, why) => {
+    expect(() => boardLiveConfig(env, deps())).toThrow(why);
+  });
+
+  it('refuses an evidence directory that exists, and takes one under a temporary directory by its real path', () => {
+    expect(() => boardLiveConfig({}, deps({ exists: (p) => p === '/work/maws/test-results/board-live' }))).toThrow(/does not exist yet/);
+    expect(boardLiveConfig({ BOARD_LIVE_OUT: '/var/t/x' }, deps({ tempRoots: ['/private/var/t'], real: (p) => p.replace(/^\/var/, '/private/var') })).out).toBe('/var/t/x');
+  });
+});
+
+describe('no real home', () => {
+  const real = ['/home/someone', '/home/someone/.claude', '/home/someone/.sminos'];
+  const homes = { config: '/tmp/b2.x/home/.claude', sminos: '/tmp/b2.x/s', profile: '/tmp/b2.x/p', home: '/tmp/b2.x/home' };
+
+  it('lets a run start whose every home lies under its own scratch root', () => {
+    expect(scratchRefusal('/tmp/b2.x', homes, real)).toBeNull();
+  });
+
+  it('refuses a home outside the scratch root, a home that is or holds a real one, and a root inside a real home', () => {
+    expect(scratchRefusal('/tmp/b2.x', { ...homes, sminos: '/home/someone/.sminos' }, real)).toMatch(/sminos .* not under the run’s scratch root/);
+    expect(scratchRefusal('/tmp/b2.x', { ...homes, config: '/tmp/b2.x' }, real)).toMatch(/config .* not under/);
+    expect(scratchRefusal('/home/someone/scratch', { config: '/home/someone/scratch/c' }, real)).toMatch(/overlap/);
+    expect(scratchRefusal('/tmp/b2.x', homes, [...real, '/tmp/b2.x/s'])).toMatch(/overlap/);
+  });
+
+  it('reads a path as within a directory by its parts, not its letters', () => {
+    expect(within('/tmp/b2.xy', '/tmp/b2.x')).toBe(false);
+    expect(within('/tmp/b2.x/a', '/tmp/b2.x')).toBe(true);
+    expect(within('/tmp/b2.x', '/tmp/b2.x')).toBe(true);
+    expect(within('/tmp/b2.x', '/tmp/b2.x', false)).toBe(false);
+  });
+});
+
+describe('a process’s environment, from ps -E', () => {
+  const line = '/opt/claude --bg --resume 1f --permission-mode dontAsk HOME=/tmp/b2.x/home CLAUDE_CONFIG_DIR=/tmp/b2.x/home/.claude SMINOS_HOME=/tmp/b2.x/s ANTHROPIC_BASE_URL=http://127.0.0.1:8641';
+
+  it('holds a variable at its value only as a whole word', () => {
+    expect(envHas(line, 'CLAUDE_CONFIG_DIR', '/tmp/b2.x/home/.claude')).toBe(true);
+    expect(envHas(line, 'ANTHROPIC_BASE_URL', 'http://127.0.0.1:8641')).toBe(true);
+    expect(envHas(line, 'SMINOS_HOME', '/tmp/b2.x')).toBe(false); // a prefix of the value
+    expect(envHas(line, 'HOME', '/tmp/b2.x/s')).toBe(false); // SMINOS_HOME's value under another key's name
+    expect(envHas(line, 'CLAUDE_CODE_SESSION_ID', '1f')).toBe(false);
+  });
+
+  it('reads a value', () => {
+    expect(envValue(line, 'SMINOS_HOME')).toBe('/tmp/b2.x/s');
+    expect(envValue(line, 'CLAUDE_CODE_SESSION_ID')).toBeNull();
+  });
+});
+
+describe('the plugins, as `claude plugin list --json` lists them', () => {
+  const row = (id: string, over: Record<string, unknown> = {}) => ({ id, version: '1', scope: 'user', enabled: true, installPath: `/tmp/b2.x/home/.claude/plugins/cache/doperpowers/${id.split('@')[0]}/1`, ...over });
+
+  it('are both installed at user scope and enabled', () => {
+    const listing = [row('sminos@doperpowers'), row('task@doperpowers'), row('other@elsewhere', { enabled: false })];
+    expect(pluginProblems(listing)).toEqual([]);
+    expect(installPathOf(listing, 'task@doperpowers')).toBe('/tmp/b2.x/home/.claude/plugins/cache/doperpowers/task/1');
+  });
+
+  it('says what is missing', () => {
+    expect(pluginProblems([row('sminos@doperpowers', { enabled: false }), row('task@doperpowers', { scope: 'project' })])).toEqual(['sminos@doperpowers is installed but not enabled', 'task@doperpowers is not installed at user scope']);
+    expect(pluginProblems({ plugins: [] })).toEqual(['`claude plugin list --json` did not answer a list']);
+    expect(pluginProblems([row('sminos@doperpowers', { installPath: '' }), row('task@doperpowers')])).toEqual(['sminos@doperpowers names no install path']);
+  });
+});
+
+describe('the pin and the line above the prompt', () => {
+  it('reads the set’s merge commit from the pin’s own provenance', () => {
+    expect(pinnedCommit(readFileSync(resolve(__dirname, '../fixtures/task-board/PROVENANCE.md'), 'utf8'))).toMatch(/^[0-9a-f]{40}$/);
+    expect(() => pinnedCommit('# nothing')).toThrow(/no merge commit/);
+  });
+
+  it('writes the tasks’ line as the mod does', () => {
+    expect(taskLine(3, 2, 'http://sheet.localhost:47592/tasks')).toBe('3 tasks for the human (2 blocking) · http://sheet.localhost:47592/tasks');
+    expect(taskLine(1, 0, 'u')).toBe('1 task for the human · u');
+  });
+});
+
+describe('the project’s log, by identity', () => {
+  const at = (writer: string, seq: number, more: Partial<LogEvent> = {}): LogEvent => ({ writer, seq, kind: 'say', ...more });
+
+  it('knows a new event by its writer and seq, whatever else it holds', () => {
+    const baseline = [at('m/1', 1), at('m/1', 2), at('s/2', 1)];
+    const notice = at('m/1', 3, { kind: 'human', notice: 'tasks', to: [{ session: 'S', alias: null }] });
+    expect(newEvents(baseline, [...baseline, notice])).toEqual([notice]);
+    expect(newEvents(baseline, [at('m/1', 2, { text: 'changed' })])).toEqual([]);
+    expect(isNoticeTo(notice, 'S')).toBe(true);
+    expect(isNoticeTo(notice, 'T')).toBe(false);
+    expect(isNoticeTo({ ...notice, notice: undefined }, 'S')).toBe(false);
+    expect(isNoticeTo({ ...notice, to: '*' }, 'S')).toBe(false);
+  });
+
+  it('reads --json output a line an event, and finds a text anywhere in one', () => {
+    expect(jsonLines('{"a":1}\n\nnot json\n{"b":2}\n')).toEqual([{ a: 1 }, { b: 2 }]);
+    expect(textsOf({ kind: 'human', text: ['one', { nested: 'two' }], seq: 3 })).toEqual(['human', 'one', 'two']);
+  });
+});
+
+describe('a transcript', () => {
+  const rows: Row[] = [
+    { type: 'user', message: { role: 'user', content: 'before the wake' } },
+    { type: 'attachment', attachment: { type: 'hook_additional_context', hookName: 'SessionStart', content: ['The human acted on tasks you assigned: declined t3; marked t1 done.'] } },
+    { type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[tasks v1] The human marked t1 done, a task you assigned. Read it: sminos task show t1' }] } },
+    { type: 'assistant', message: { id: 'm1', model: 'claude-haiku-4-5', content: [{ type: 'tool_use', id: 'u1', name: 'Bash', input: { command: 'sminos task show t1' } }], usage: { input_tokens: 10, output_tokens: 1 } } },
+    { type: 'assistant', message: { id: 'm1', model: 'claude-haiku-4-5', content: [], usage: { input_tokens: 10, output_tokens: 5 } } },
+    { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'u1', content: 'note: logged in with account B' }] } },
+    { type: 'assistant', message: { id: 'm2', model: 'claude-haiku-4-5', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 20, output_tokens: 2, cache_read_input_tokens: 7 } } },
+  ];
+
+  it('finds the first message put to the session from a row on, a tool’s result being none', () => {
+    expect(firstMessageFrom(rows, 1)).toEqual({ index: 2, text: '[tasks v1] The human marked t1 done, a task you assigned. Read it: sminos task show t1' });
+    expect(firstMessageFrom(rows, 3)).toBeNull();
+  });
+
+  it('reads the hooks’ context and the Bash calls with their results', () => {
+    expect(hookContextFrom(rows, 1)).toEqual([{ hook: 'SessionStart', text: 'The human acted on tasks you assigned: declined t3; marked t1 done.' }]);
+    expect(bashCallsFrom(rows, 0)).toEqual([{ command: 'sminos task show t1', result: 'note: logged in with account B' }]);
+  });
+
+  it('counts each model call once, at its last row', () => {
+    expect(modelCalls(rows)).toEqual({ calls: 2, models: ['claude-haiku-4-5'], usage: { input_tokens: 30, output_tokens: 7, cache_creation_input_tokens: 0, cache_read_input_tokens: 7 } });
+  });
+});

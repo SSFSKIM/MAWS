@@ -1,0 +1,87 @@
+// The Task Board's barrier (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §14, M5 steps 6 and 7),
+// in front of a recording stand-in for the real command: a `task act` is held until the barrier's file exists, each
+// held act leaves a line the live run counts, and everything else, the readers and the locator's probe, passes at once
+// with its arguments, its standard input and its exit as they were.
+import { spawn, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+
+const BARRIER = resolve(__dirname, 'sminos-board-barrier.sh');
+const scratch: string[] = [];
+afterEach(() => {
+  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+/** A scratch directory with a stand-in `sminos` that records its arguments and standard input, then exits 7. */
+function rig() {
+  const dir = mkdtempSync(join(tmpdir(), 'maws-board-barrier-'));
+  scratch.push(dir);
+  const real = join(dir, 'sminos');
+  writeFileSync(real, `#!/bin/sh\nprintf '%s\\n' "$*" >>"${dir}/args"\ncat >>"${dir}/stdin"\necho answered\nexit 7\n`);
+  chmodSync(real, 0o755);
+  const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', SMINOS_REAL: real, SMINOS_BARRIER: join(dir, 'open') };
+  const read = (name: string) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), 'utf8') : '');
+  return { dir, env, read, open: () => writeFileSync(env.SMINOS_BARRIER, '') };
+}
+
+const until = async (what: string, check: () => boolean, ms = 5_000) => {
+  for (const end = Date.now() + ms; !check(); await new Promise((wake) => setTimeout(wake, 20))) if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+};
+
+describe('the board’s barrier', () => {
+  it('holds a `task act` until its file exists, then hands the real command the act’s arguments and input byte for byte', async () => {
+    const { env, read, open } = rig();
+    const line = '{"v":1,"key":"k","act":"comment","task":"t1","text":"café — 2.0","wake":null}\n';
+    const child = spawn(BARRIER, ['task', 'act'], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = '';
+    child.stdout.on('data', (chunk: Buffer) => void (out += chunk.toString()));
+    const exited = new Promise<number | null>((done) => child.once('exit', (code) => done(code)));
+    child.stdin.end(line);
+    await until('the act counted as held', () => read('open.held').split('\n').filter(Boolean).length === 1);
+    await new Promise((wake) => setTimeout(wake, 300));
+    expect(read('args')).toBe(''); // still held: the real command has not run
+    open();
+    expect(await exited).toBe(7);
+    expect(read('args')).toBe('task act\n');
+    expect(read('stdin')).toBe(line);
+    expect(out).toBe('answered\n');
+    expect(read('open.held').trim()).toBe(String(child.pid));
+  });
+
+  it('counts each held act, so two in flight are known to be held before either is released', async () => {
+    const { env, read, open } = rig();
+    const children = [0, 1].map(() => spawn(BARRIER, ['task', 'act'], { env, stdio: ['pipe', 'ignore', 'ignore'] }));
+    const exited = children.map((child) => new Promise<number | null>((done) => child.once('exit', (code) => done(code))));
+    for (const child of children) child.stdin!.end('{}\n');
+    await until('both acts held', () => read('open.held').split('\n').filter(Boolean).length === 2);
+    expect(read('args')).toBe('');
+    open();
+    expect(await Promise.all(exited)).toEqual([7, 7]);
+    expect(read('args')).toBe('task act\ntask act\n');
+  });
+
+  it.each([
+    ['the board’s reader', ['task', 'list', '--json']],
+    ['one task', ['task', 'show', 't1', '--json']],
+    ['the locator’s probe', ['sheet', 'show', '--session', '00000000-0000-4000-8000-000000000000']],
+    ['a sheet’s door', ['sheet', 'put']],
+  ])('passes %s at once, with its arguments, input and exit', (_what, args) => {
+    const { env, read } = rig();
+    const ran = spawnSync(BARRIER, args, { env, input: 'in', encoding: 'utf8', timeout: 5_000 });
+    expect(ran.status).toBe(7);
+    expect(ran.stdout).toBe('answered\n');
+    expect(read('args')).toBe(`${args.join(' ')}\n`);
+    expect(read('stdin')).toBe('in');
+    expect(read('open.held')).toBe('');
+  });
+
+  it('holds nothing without SMINOS_BARRIER', () => {
+    const { env, read } = rig();
+    const ran = spawnSync(BARRIER, ['task', 'act'], { env: { ...env, SMINOS_BARRIER: '' }, input: '{}\n', encoding: 'utf8', timeout: 5_000 });
+    expect(ran.status).toBe(7);
+    expect(read('args')).toBe('task act\n');
+    expect(read('open.held')).toBe('');
+  });
+});
