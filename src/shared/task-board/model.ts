@@ -220,3 +220,6 @@ export const BoardActResultSchema = z.union([
   z.object({ ok: z.literal(false), why: z.enum(['refused', 'busy', 'failed', 'not-installed', 'not-runnable', 'old-sminos']), message: z.string() }),
 ]);
 export type BoardActResult = z.infer<typeof BoardActResultSchema>;
+// B3's M4 (§20): what the waker's `tell` hears of one call. A verdict the door printed for a line is that line's own,
+// whatever became of the call after it; a line with none (null) has an unknown result, sent again as the same bytes.
+export type BoardTellResult = { ok: true; verdicts: (BoardVerdict | null)[] } | Extract<BoardActResult, { ok: false }>;

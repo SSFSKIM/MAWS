@@ -9,7 +9,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { AcquireOutcome } from '@shared/sessions/setup';
 import { readTellLine } from '@shared/task-board/lines';
-import type { BoardActResult, BoardVerdict, BoardWaiting, WaitingRead } from '@shared/task-board/model';
+import type { BoardTellResult, BoardVerdict, BoardWaiting, WaitingRead } from '@shared/task-board/model';
 import { Work } from '../../src/services/work';
 import type { BoardWakerClock, BoardWakerDeps } from '../../src/services/task-board/waker';
 
@@ -72,7 +72,7 @@ export function scriptedBoard(rows: WaitingRow[] = []) {
     version: 5 as number | null,
     calls: [] as string[], // 'waiting', 'tell', 'setVersion', in order (the sessions' fake writes 'acquire' here too)
     tells: [] as string[][], // each call of `tell`, its lines' texts
-    answers: [] as ((texts: string[]) => BoardActResult | Promise<BoardActResult>)[],
+    answers: [] as ((texts: string[]) => BoardTellResult | Promise<BoardTellResult>)[],
     waitingAnswers: [] as (() => WaitingRead | Promise<WaitingRead>)[],
     seq: 10,
     now: () => T0,
@@ -107,7 +107,7 @@ export function scriptedBoard(rows: WaitingRow[] = []) {
       const scripted = board.answers.shift();
       if (scripted === undefined) return { ok: true, verdicts: lines.map(decide) };
       const answer = await scripted([...lines]);
-      if (answer.ok) for (const verdict of answer.verdicts) if (!kept.has(verdict.key)) kept.set(verdict.key, verdict);
+      if (answer.ok) for (const verdict of answer.verdicts) if (verdict !== null && !kept.has(verdict.key)) kept.set(verdict.key, verdict);
       return answer;
     },
     async setVersion() {
@@ -119,11 +119,11 @@ export function scriptedBoard(rows: WaitingRow[] = []) {
 }
 
 // The verdicts for every line of a call: each refused for `reason`
-export const refusedAll = (reason: 'not-running' | 'not-addressable' | 'not-target') => (texts: string[]): BoardActResult => ({
+export const refusedAll = (reason: 'not-running' | 'not-addressable' | 'not-target') => (texts: string[]): BoardTellResult => ({
   ok: true,
   verdicts: texts.map((text): BoardVerdict => ({ v: 1, key: readTellLine(text)!.key, act: 'tell', verdict: 'refused', reason })),
 });
-export const unanswered = (): BoardActResult => ({ ok: false, why: 'failed', message: 'sminos did not answer in time; send again.' });
+export const unanswered = (): BoardTellResult => ({ ok: false, why: 'failed', message: 'sminos did not answer in time; send again.' });
 
 /** A record of a session MAWS launched and ran last, with no process. */
 export function sessionRecord(appId: AppSessionId, engineSessionId: string, over: { holder?: SessionRecord['holder']; archived?: boolean; launched?: boolean } = {}): SessionRecord {
@@ -158,6 +158,8 @@ export function fakeSessions(calls: string[] = []) {
     wants: 0,
     want: null as null | (() => Promise<void>), // a test's own `want`; null resolves at once
     onLaunch: null as null | ((appSessionId: AppSessionId) => void),
+    writerHold: null as null | Promise<void>,
+    writerReads: 0,
     sends: 0, // a send, a steer or an operation of the engine host: none of these is the waker's, so nothing counts them up
     /** A session MAWS launched and ran last, with no process. */
     add(appId: AppSessionId, engineSessionId: string, over: Parameters<typeof sessionRecord>[2] & { writer?: string | null } = {}) {
@@ -206,9 +208,13 @@ export function fakeSessions(calls: string[] = []) {
       if (fake.want !== null) await fake.want();
     },
   };
+  // the writer as it is read, then `writerHold` waited for before it is answered (a read a change overtakes)
   const lastWriter = async (transcript: string) => {
     const appId = /([^/]+)\.jsonl$/.exec(transcript)?.[1] as AppSessionId;
-    return writers.get(appId) ?? null;
+    const writer = writers.get(appId) ?? null;
+    fake.writerReads += 1;
+    if (fake.writerHold !== null) await fake.writerHold;
+    return writer;
   };
   return { fake, sessions, host, lastWriter };
 }

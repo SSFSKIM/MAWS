@@ -67,9 +67,13 @@ export function readLine(text: string): BoardActLine | null {
   return readAs(text, BoardActLineSchema);
 }
 
-/** The `tell` line a text is, by readLine's rule: null unless it is the compact form of its own parse, well formed. */
+/**
+ * The `tell` line a text is, by readLine's rule and one more: the text is `lineText`'s own output for the line, its
+ * members in the pin's order, so that the bytes the waker sends again are the bytes a reader of them would write.
+ */
 export function readTellLine(text: string): BoardTellLine | null {
-  return readAs(text, BoardTellLineSchema);
+  const line = readAs(text, BoardTellLineSchema);
+  return line !== null && lineText(line) === text ? line : null;
 }
 
 function readAs<T>(text: string, schema: z.ZodType<T>): T | null {

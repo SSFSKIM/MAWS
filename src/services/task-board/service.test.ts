@@ -371,8 +371,8 @@ describe('the board’s service for the waker (B3’s §20)', { timeout: 30_000 
     const heard = join(dir, 'heard.jsonl');
     const slow = join(dir, 'slow');
     const cli = join(dir, 'sminos');
-    // The door applies, then its answer is lost: the first `task act` outlives the call's bound
-    writeFileSync(cli, `#!/bin/sh\nif [ "$1" = task ] && [ "$2" = act ] && [ -f "$SLOW" ]; then rm "$SLOW"; "$NODE" "$BOARD" "$@"; sleep 3; exit 0; fi\nexec "$NODE" "$BOARD" "$@"\n`);
+    // The door applies, then its answer is lost: the first `task act` prints nothing and outlives the call's bound
+    writeFileSync(cli, `#!/bin/sh\nif [ "$1" = task ] && [ "$2" = act ] && [ -f "$SLOW" ]; then rm "$SLOW"; "$NODE" "$BOARD" "$@" > /dev/null; sleep 3; exit 0; fi\nexec "$NODE" "$BOARD" "$@"\n`);
     chmodSync(cli, 0o755);
     writeFileSync(slow, '');
     const { home, board } = service(cli, { shell: { FAKE_SMINOS_BOARD_HEARD: heard, SLOW: slow, NODE: process.execPath, BOARD: FAKE_SMINOS_BOARD }, timing: { actMs: 1_500, doorAgainMs: 20 } });
@@ -384,6 +384,20 @@ describe('the board’s service for the waker (B3’s §20)', { timeout: 30_000 
     expect(heardCalls(heard).filter((call) => call.argv.join(' ') === 'task act').map((call) => call.stdin)).toEqual([`${line}\n`, `${line}\n`]);
   });
 
+  it('keeps each line’s own result: a reply cut short answers the line it holds a verdict for, and leaves the other unknown, where a window’s `act` is failed whole', async () => {
+    const second = tellWith('0b0a0d00-0000-4000-8000-000000000002', '["t2.1"]').replace('"task":"t1"', '"task":"t2"');
+    const heardFirst = `{"v":1,"key":"${KEY}","act":"tell","verdict":"applied","task":"t1","revision":1,"state":"done","told":"now","keys":["t1.1"]}`;
+    for (const end of ['exit 1', 'exit 0']) {
+      const cut = shellStandIn(`cat > /dev/null; echo '${heardFirst}'; ${end}`);
+      const { board } = service(cut, { timing: { doorAgainMs: 20 } });
+      expect(await board.tell([tellWith(KEY), second]), end).toEqual({ ok: true, verdicts: [JSON.parse(heardFirst), null] });
+    }
+    const one = `{"v":1,"key":"${KEY}","act":"seen","task":"t1","seq":1}`;
+    const seenVerdict = `{"v":1,"key":"${KEY}","act":"seen","verdict":"applied","task":"t1","revision":1,"state":"open"}`;
+    const cutAct = shellStandIn(`cat > /dev/null; echo '${seenVerdict}'; exit 1`);
+    expect(await service(cutAct).board.act([one, one.replace(KEY, '0b0a0d00-0000-4000-8000-000000000002')])).toMatchObject({ ok: false, why: 'failed' });
+  });
+
   it('sends a call answered busy or failed three times in all, the same bytes, and answers what it last heard', async () => {
     const log = join(tempDir(), 'acts');
     const busy = shellStandIn(`cat >> "${log}"; exit 75`);
@@ -391,12 +405,12 @@ describe('the board’s service for the waker (B3’s §20)', { timeout: 30_000 
     expect(readFileSync(log, 'utf8')).toBe(`${TELL}\n`.repeat(3));
   });
 
-  it('reads the set’s version from the manifest beside the installed command, and runs no `task` verb for it', async () => {
+  it('reads the set’s version from the manifest beside the installed command, which it finds and never runs', async () => {
     for (const [version, expected] of [[5, 5], [4, 4], ['absent', null], ['unreadable', null]] as const) {
       const heard = join(tempDir(), 'heard.jsonl');
       const { board } = service(installedStandIn(tempDir(), version), { shell: { FAKE_SMINOS_BOARD_HEARD: heard } });
       expect(await board.setVersion(), String(version)).toBe(expected);
-      expect(heardCalls(heard).filter((call) => call.argv[0] === 'task'), String(version)).toEqual([]);
+      expect(heardCalls(heard), String(version)).toEqual([]); // not the locator's proof either: no process at all
     }
     expect(await service(join(tempDir(), 'no-sminos')).board.setVersion()).toBeNull();
   });

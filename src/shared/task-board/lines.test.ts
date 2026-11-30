@@ -97,4 +97,11 @@ describe('the waker’s `tell` line', () => {
     expect(readTellLine(`{"v":1,"key":"${KEY}","act":"seen","task":"t1","seq":14}`)).toBeNull();
     expect(readTellLine(`${'['.repeat(100_000)}${']'.repeat(100_000)}`)).toBeNull();
   });
+
+  it('refuses its members in any order but the pin’s, which readLine’s rule alone lets pass', () => {
+    const reordered = `{"v":1,"key":"${KEY}","act":"tell","session":"${SESSION}","task":"t1","keys":["t1.1","t1.2"]}`;
+    expect(JSON.stringify(JSON.parse(reordered))).toBe(reordered); // compact: only the order is not lineText's
+    expect(readTellLine(reordered)).toBeNull();
+    expect(readTellLine(`{"key":"${KEY}","v":1,"act":"tell","task":"t1","session":"${SESSION}","keys":["t1.1","t1.2"]}`)).toBeNull();
+  });
 });

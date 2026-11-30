@@ -16,8 +16,8 @@
 import { readFile, realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { BOARD_ACT_MAX, readLine, readTellLine } from '@shared/task-board/lines';
-import { BoardShownSchema, BoardSnapshotSchema, BoardVerdictSchema, BoardWaitingSchema, isTaskId, type BoardActResult, type BoardRead, type BoardUnreadable, type BoardVerdict, type TaskRead, type WaitingRead } from '@shared/task-board/model';
-import { locateSminos, type LocateDeps, type Located, type ProofCache, type SminosCli } from '../sheet/locate';
+import { BoardShownSchema, BoardSnapshotSchema, BoardVerdictSchema, BoardWaitingSchema, isTaskId, type BoardActResult, type BoardRead, type BoardUnreadable, type BoardVerdict, type BoardTellResult, type TaskRead, type WaitingRead } from '@shared/task-board/model';
+import { locateCommand, locateSminos, type LocateDeps, type Located, type ProofCache, type SminosCli } from '../sheet/locate';
 import { SHEET_TIMING } from '../sheet/timing';
 import { boardEnvironment, runBoard, type BoardRun } from './cli';
 import { BOARD_TIMING, type BoardTiming } from './timing';
@@ -47,11 +47,14 @@ export interface TaskBoardService {
   waiting(): Promise<WaitingRead>;
   // B3's M4 (§20): one call of the door with the waker's `tell` lines, each its own text: at most BOARD_ACT_MAX, each
   // read by `readTellLine`. A call the door did not answer, or answered busy or failed, is sent again as the same bytes,
-  // twice more, `doorAgainMs` apart; what was last heard is answered. It mints nothing and writes no line again.
-  tell(lines: readonly string[]): Promise<BoardActResult>;
+  // twice more, `doorAgainMs` apart; what was last heard is answered. It mints nothing and writes no line again. Each
+  // line's result is its own: a verdict the door printed for a line before the call failed or was cut short is that
+  // line's, and a line with none is null, unknown.
+  tell(lines: readonly string[]): Promise<BoardTellResult>;
   // B3's M4 (§20): the `version` of the published set the installed command ships beside itself
   // (`<plugin>/types/tasks/MANIFEST.json`, two directories up from the launcher's real path), for the command the locator
-  // finds; null where none is there or it does not read. No `task` verb is run and nothing under the sminos home is read.
+  // finds where it is (`locateCommand`) and never runs; null where none is there or it does not read. No process is
+  // started and nothing under the sminos home is read.
   setVersion(): Promise<number | null>;
   stop(): void;
 }
@@ -239,12 +242,33 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
     return { ok: true, verdicts: ordered };
   }
 
+  // Each line's verdict among what the door printed, by its key, or null: a reply cut short, or one with a line that
+  // does not read, still answers the lines it holds verdicts for
+  function heardOf(stdout: string, keys: readonly string[]): (BoardVerdict | null)[] {
+    const byKey = new Map<string, BoardVerdict>();
+    for (const line of stdout.split('\n')) {
+      if (line.trim() === '') continue;
+      const parsed = BoardVerdictSchema.safeParse(parsedJson(line));
+      if (parsed.success && !byKey.has(parsed.data.key)) byKey.set(parsed.data.key, parsed.data);
+    }
+    return keys.map((key) => byKey.get(key) ?? null);
+  }
+
   // One run of the door with `texts`, each one line, read by §8's table; `keys` are the lines' keys in their order
   async function door(texts: readonly string[], keys: readonly string[], allowed?: () => boolean): Promise<BoardActResult> {
-    if (stopped) return { ok: false, why: 'failed', message: DETAIL.stopped };
+    return (await doorRun(texts, keys, allowed)).result;
+  }
+
+  // The door's run, and what it printed (empty where it did not run): `tell` reads each line's own verdict from it
+  async function doorRun(texts: readonly string[], keys: readonly string[], allowed?: () => boolean): Promise<{ result: BoardActResult; stdout: string }> {
+    if (stopped) return { result: { ok: false, why: 'failed', message: DETAIL.stopped }, stdout: '' };
     const ran = await run(['task', 'act'], texts.map((text) => `${text}\n`).join(''), timing.actMs, allowed);
-    if (ran === 'not-allowed') return { ok: false, why: 'refused', message: MESSAGE.notAllowed };
-    if ('ok' in ran) return { ok: false, why: ran.why === 'unreadable' ? 'failed' : ran.why, message: ran.detail };
+    if (ran === 'not-allowed') return { result: { ok: false, why: 'refused', message: MESSAGE.notAllowed }, stdout: '' };
+    if ('ok' in ran) return { result: { ok: false, why: ran.why === 'unreadable' ? 'failed' : ran.why, message: ran.detail }, stdout: '' };
+    return { result: doorResult(ran, keys), stdout: ran.overflowed ? '' : ran.stdout };
+  }
+
+  function doorResult(ran: Extract<BoardRun, { started: true }>, keys: readonly string[]): BoardActResult {
     if (ran.timedOut) return { ok: false, why: 'failed', message: MESSAGE.noAnswer };
     switch (ran.code) {
       case 0:
@@ -309,22 +333,33 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
         keys.push(line.key);
       }
       // The same bytes each time: a sending whose answer was lost is answered, when it is next sent, with what the door
-      // did the first time
-      let answer = await door(texts, keys);
+      // did the first time. A sending that heard some lines' verdicts is answered with them, the others unknown.
+      const send = async (): Promise<BoardTellResult> => {
+        const { result, stdout } = await doorRun(texts, keys);
+        if (result.ok || result.why !== 'failed') return result;
+        const heard = heardOf(stdout, keys);
+        return heard.some((verdict) => verdict !== null) ? { ok: true, verdicts: heard } : result;
+      };
+      let answer = await send();
       for (let sending = 2; sending <= DOOR_SENDINGS && !answer.ok && (answer.why === 'busy' || answer.why === 'failed') && !stopped; sending += 1) {
         await sleep(timing.doorAgainMs);
         if (stopped) break;
-        answer = await door(texts, keys);
+        answer = await send();
       }
       return answer;
     },
 
     async setVersion() {
       if (stopped) return null;
-      const located = await locate(Date.now() + timing.readMs);
-      if (!located.ok) return null;
+      // where the command is, found and never run: no process, and nothing read under the sminos home
+      const deadline = Date.now() + timing.readMs;
+      const inputs = await within(Promise.all([deps.shell, deps.configHome]), deadline).catch(() => null);
+      if (inputs === null || inputs === LATE) return null;
+      const [shell, configHome] = inputs;
+      const found = await within(locateCommand({ env: deps.env, shell: boardEnvironment(shell), configHome, ...deps.locate }), deadline).catch(() => null);
+      if (found === null || found === LATE || 'reason' in found) return null;
       try {
-        const launcher = await realpath(located.cli.path);
+        const launcher = await realpath(found.path);
         const manifest = JSON.parse(await readFile(join(dirname(dirname(launcher)), 'types', 'tasks', 'MANIFEST.json'), 'utf8')) as { version?: unknown };
         return Number.isInteger(manifest.version) && (manifest.version as number) > 0 ? (manifest.version as number) : null;
       } catch {

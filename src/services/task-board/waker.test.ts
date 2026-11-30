@@ -7,11 +7,12 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { OWN_ENTRYPOINT } from '@shared/engine/entrypoint';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { AcquireOutcome } from '@shared/sessions/setup';
 import { lineText, readTellLine } from '@shared/task-board/lines';
-import type { BoardActResult, BoardVerdict } from '@shared/task-board/model';
+import type { BoardTellResult, BoardVerdict, WaitingRead } from '@shared/task-board/model';
 import { fakeClock, fakeSessions, fakeWatch, held, iso, ready, refusedAll, scriptedBoard, T0, unanswered, waitingRow, type WaitingRow } from '../../../test/support/board-waker';
 import { boardStep, heardCalls, installedStandIn, seedStore, stageStep } from '../../../test/support/task-board-records';
 import { PENDING_MESSAGE_REFUSAL } from '../sessions/start-guards';
@@ -695,7 +696,7 @@ describe('the release’s notice (Q23), on the waker', () => {
     t.fake.add(A, S1);
     const acquisition = held<AcquireOutcome>();
     t.fake.outcomes.push(acquisition.promise);
-    const told = held<BoardActResult>();
+    const told = held<BoardTellResult>();
     t.door.answers.push(() => told.promise);
     const waker = t.start();
     await until(() => t.count('acquire') === 1, 'the acquisition');
@@ -902,6 +903,253 @@ describe('the telling through the door: the pin’s `tell` steps, replayed', { t
     const waker = d.start();
     await settle(waker);
     expect([d.fake.wants, d.fake.acquired.length, d.acts().length]).toEqual([0, 0, 0]);
+    waker.stop();
+  });
+});
+
+// The review's round on M4: the start's step c in its order, each line's own result and ladder, a refusal read under a
+// change that came first, the counts a host's return or a new key begins afresh, and the triggers
+describe('step c in its order (the record, `waiting()`, then the writer, then the holder with the call)', () => {
+  const plain = (t: ReturnType<typeof harness>) => (): WaitingRead => ({ ok: true, waiting: { v: 1, seq: t.door.seq, waiting: structuredClone(t.door.rows) } });
+
+  it('reads the transcript’s last writer after its second `waiting()`: a terminal writing during that read is seen, and nothing is acquired', async () => {
+    const t = harness([waitingRow({ session: S1 })]);
+    t.fake.add(A, S1);
+    t.door.waitingAnswers.push(plain(t), () => (t.fake.writers.set(A, 'cli'), plain(t)()));
+    const waker = t.start();
+    await settle(waker);
+    expect([t.fake.wants, t.count('waiting'), t.count('acquire')]).toEqual([1, 2, 0]);
+    expect(t.logs).toContain(`[board waker] ${A}: not started (MAWS did not run it last)`);
+    waker.stop();
+  });
+
+  it('reads the holder with the call: a process taking the session during the second `waiting()` is seen, and nothing is acquired', async () => {
+    const t = harness([waitingRow({ session: S1 })]);
+    t.fake.add(A, S1);
+    t.door.waitingAnswers.push(plain(t), () => (t.fake.set(S1, { holder: { kind: 'terminal', pid: 4242 } as SessionRecord['holder'] }), plain(t)()));
+    const waker = t.start();
+    await settle(waker);
+    expect([t.fake.wants, t.count('waiting'), t.count('acquire')]).toEqual([1, 2, 0]);
+    waker.stop();
+  });
+
+  it('hands rows whose target the second read finds running to the telling, with no launch and no other trigger', async () => {
+    const t = harness([waitingRow({ session: S1 })]);
+    t.fake.add(A, S1);
+    t.door.waitingAnswers.push(plain(t), () => {
+      t.door.rows.forEach((row) => (row.target.state = 'running'));
+      return plain(t)();
+    });
+    const waker = t.start();
+    await settle(waker);
+    expect([t.fake.wants, t.count('acquire'), t.count('tell')]).toEqual([1, 0, 1]);
+    expect(t.tellsOf()[0]!.map((line) => [line.session, line.keys])).toEqual([[S1, ['t1.1']]]);
+    waker.stop();
+  });
+
+  it('a second read whose command cannot be started asks the probe again: a sminos found older stops the waker', async () => {
+    const t = harness([waitingRow({ session: S1 })]);
+    t.fake.add(A, S1);
+    t.door.waitingAnswers.push(plain(t), () => ((t.door.version = 4), { ok: false, why: 'not-installed', detail: 'No sminos is installed.' }));
+    const waker = t.start();
+    await settle(waker);
+    expect([t.count('setVersion'), t.count('acquire'), waker.running()]).toEqual([2, 0, false]);
+    waker.stop();
+  });
+});
+
+describe('each line’s own result and ladder', () => {
+  const refused = (reason: 'not-running' | 'not-addressable', text: string): BoardVerdict => ({ v: 1, key: readTellLine(text)!.key, act: 'tell', verdict: 'refused', reason });
+
+  it.each([
+    ['retold', (row: WaitingRow) => void (row.retold = iso(T0))],
+    ['due', (row: WaitingRow) => void (row.send = { state: 'due', since: iso(T0), seq: 12 })],
+    ['sent', (row: WaitingRow) => void (row.send = { state: 'sent', how: 'notice', at: iso(T0), session: S1, agent: null, liveOnly: false, project: null, answer: 'sent' })],
+    ['a terminal’s', (row: WaitingRow) => void (row.target.runner = 'terminal')],
+    ['past the horizon', (row: WaitingRow) => void (row.at = iso(T0 - WAKE.horizonMs - 60_000))],
+  ] as const)('a refused key that is %s by the next ask is not asked again under a new key', async (_name, meanwhile) => {
+    const t = harness([waitingRow({ session: S1, targetState: 'running' })]);
+    t.fake.add(A, S1, { holder: { kind: 'self' } as SessionRecord['holder'] });
+    t.door.answers.push(refusedAll('not-running'));
+    const waker = t.start();
+    await settle(waker);
+    meanwhile(t.door.rows[0]!);
+    for (const wait of [...WAKE.tellAgainMs, RECHECK]) {
+      t.clock.advance(wait);
+      await settle(waker);
+    }
+    expect(t.count('tell')).toBe(1);
+    waker.stop();
+  });
+
+  it('a kept refusal and an unanswered neighbour in one call: the refused line is asked under a new key, the other sent again as its own bytes', async () => {
+    const t = harness([waitingRow({ session: S1 }), waitingRow({ session: S1, key: 't2.1', seq: 4 })]);
+    t.fake.add(A, S1);
+    t.door.answers.push((texts) => ({ ok: true, verdicts: [refused('not-running', texts[0]!), null] }));
+    const waker = t.start();
+    await settle(waker);
+    const [first] = t.door.tells;
+    t.clock.advance(WAKE.tellAgainMs[0]);
+    await settle(waker);
+    const [rebuilt, resent] = t.door.tells.slice(1);
+    expect(readTellLine(rebuilt![0]!)).toMatchObject({ task: 't1', keys: ['t1.1'] });
+    expect(rebuilt![0]).not.toBe(first![0]);
+    expect(resent).toEqual([first![1]]);
+    expect(t.door.rows.every((row) => row.retold !== null)).toBe(true);
+    waker.stop();
+  });
+
+  it('a new task’s first `not-addressable`, in a session whose older line ran out its ladder, begins a ladder of its own, the older one’s left as it was', async () => {
+    const t = harness([waitingRow({ session: S1, targetState: 'running' })]);
+    t.fake.add(A, S1, { holder: { kind: 'self' } as SessionRecord['holder'] });
+    for (let i = 0; i < 12; i += 1) t.door.answers.push((texts) => ({ ok: true, verdicts: texts.map((text) => refused(readTellLine(text)!.task === 't1' ? 'not-running' : 'not-addressable', text)) }));
+    const waker = t.start();
+    await settle(waker);
+    for (const wait of WAKE.tellAgainMs) {
+      t.clock.advance(wait);
+      await settle(waker);
+    }
+    expect(t.count('tell')).toBe(4); // t1's ladder ran out: the recheck's now
+    t.door.rows.push(waitingRow({ session: S1, key: 't2.1', targetState: 'running', seq: 6 }));
+    t.watch.stamp();
+    await settle(waker);
+    expect(t.tellsOf()[4]!.map((line) => line.task)).toEqual(['t2']);
+    expect(t.logs.filter((line) => line.includes('given up'))).toEqual([]);
+    t.clock.advance(WAKE.tellAgainMs[0]);
+    await settle(waker);
+    expect(t.tellsOf().slice(5).map((call) => call.map((line) => line.task))).toEqual([['t2']]); // t2 again, not t1
+    waker.stop();
+  });
+
+  it('an unanswered line keeps its key and bytes across its session going away: running, unanswered, gone, then started, it is sent again as it was', async () => {
+    const t = harness([waitingRow({ session: S1, targetState: 'running' })]);
+    t.fake.add(A, S1, { holder: { kind: 'self' } as SessionRecord['holder'] });
+    t.door.answers.push(unanswered);
+    const waker = t.start();
+    await settle(waker);
+    t.door.rows[0]!.target.state = 'gone';
+    t.fake.set(S1, { holder: { kind: 'none' } as SessionRecord['holder'] });
+    await settle(waker);
+    expect(t.count('acquire')).toBe(1);
+    expect(t.door.tells).toHaveLength(2);
+    expect(t.door.tells[1]).toEqual(t.door.tells[0]);
+    expect(t.door.rows[0]!.retold).not.toBeNull();
+    waker.stop();
+  });
+
+  it('a multi-call round stops once a call reports the command replaced and the probe finds the set below 5', async () => {
+    const t = harness(Array.from({ length: 51 }, (_, i) => waitingRow({ session: S1, key: `t${i + 1}.1`, seq: i + 3 })));
+    t.fake.add(A, S1);
+    t.door.answers.push(() => ((t.door.version = 4), { ok: false, why: 'not-installed', message: 'No sminos is installed.' }));
+    const waker = t.start();
+    await settle(waker);
+    expect([t.count('acquire'), t.door.tells.length, t.count('setVersion'), waker.running()]).toEqual([1, 1, 2, false]);
+    waker.stop();
+  });
+});
+
+describe('a refusal read under a change that came first is not latched', () => {
+  it('`held`, answered after the index announced the holder gone: tried again on the ladder', async () => {
+    const t = harness([waitingRow({ session: S1 })]);
+    t.fake.add(A, S1);
+    const answer = held<AcquireOutcome>();
+    t.fake.outcomes.push(answer.promise);
+    const waker = t.start();
+    await until(() => t.count('acquire') === 1, 'the acquisition');
+    t.fake.change(A); // the other holder's departure, heard before the answer
+    answer.resolve({ status: 'held', appSessionId: A, holder: { kind: 'terminal', pid: 4242 }, attach: {} as never } as AcquireOutcome);
+    await settle(waker);
+    expect(t.clock.armed()).toContain(START_RETRIES_MS[0]);
+    t.clock.advance(START_RETRIES_MS[0]);
+    await settle(waker);
+    expect([t.count('acquire'), t.count('tell')]).toEqual([2, 1]);
+    waker.stop();
+  });
+
+  it('a waiting message, let go before its refusal came: tried again on the ladder', async () => {
+    const t = harness([waitingRow({ session: S1 })]);
+    t.fake.add(A, S1);
+    const answer = held<AcquireOutcome>();
+    t.fake.outcomes.push(answer.promise);
+    const waker = t.start();
+    await until(() => t.count('acquire') === 1, 'the acquisition');
+    t.fake.messageCleared(A);
+    answer.resolve({ status: 'refused', appSessionId: A, reason: 'busy', message: PENDING_MESSAGE_REFUSAL });
+    await settle(waker);
+    t.clock.advance(START_RETRIES_MS[0]);
+    await settle(waker);
+    expect([t.count('acquire'), t.count('tell')]).toEqual([2, 1]);
+    waker.stop();
+  });
+
+  it('a terminal’s write, read before MAWS wrote last and announced: judged again, and started', async () => {
+    const t = harness([waitingRow({ session: S1 })]);
+    t.fake.add(A, S1, { writer: 'cli' });
+    const hold = held();
+    t.fake.writerHold = hold.promise;
+    const waker = t.start();
+    await until(() => t.fake.writerReads === 1, 'the writer’s read');
+    t.fake.writers.set(A, OWN_ENTRYPOINT);
+    t.fake.writerHold = null;
+    t.fake.change(A);
+    hold.resolve();
+    await settle(waker);
+    expect(t.logs.filter((line) => line.includes('not started'))).toEqual([]);
+    expect([t.count('acquire'), t.count('tell')]).toEqual([1, 1]);
+    waker.stop();
+  });
+});
+
+describe('the counts begun afresh, and the watch’s reads', () => {
+  const failed = (): AcquireOutcome => ({ status: 'failed', appSessionId: A, message: 'the session is still stopping', resources: {} as never });
+
+  it('a welcome of the host begins the ladder again from its first wait', async () => {
+    const t = harness([waitingRow({ session: S1 })]);
+    t.fake.add(A, S1);
+    t.fake.outcomes.push(failed(), failed(), failed(), failed(), failed());
+    const waker = t.start();
+    await settle(waker);
+    for (const wait of START_RETRIES_MS) {
+      t.clock.advance(wait);
+      await settle(waker);
+    }
+    expect(t.clock.armed()).toEqual([RECHECK]);
+    t.fake.welcome();
+    await settle(waker);
+    expect(t.count('acquire')).toBe(5);
+    expect(t.clock.armed()).toContain(START_RETRIES_MS[0]);
+    waker.stop();
+  });
+
+  it('a key not among a failed attempt’s keys begins at once, its count afresh', async () => {
+    const t = harness([waitingRow({ session: S1 })]);
+    t.fake.add(A, S1);
+    t.fake.outcomes.push(failed(), failed(), failed());
+    const waker = t.start();
+    await settle(waker);
+    t.clock.advance(START_RETRIES_MS[0]);
+    await settle(waker);
+    expect(t.clock.armed()).toContain(START_RETRIES_MS[1]);
+    t.door.rows.push(waitingRow({ session: S1, key: 't2.1', seq: 8 }));
+    t.watch.stamp();
+    await settle(waker);
+    expect(t.count('acquire')).toBe(3);
+    expect(t.clock.armed()).toContain(START_RETRIES_MS[0]);
+    waker.stop();
+  });
+
+  it('a read of the watch within an interval of the last pass is not dropped: its pass comes at the interval’s end', async () => {
+    const t = harness();
+    const waker = t.start();
+    await settle(waker);
+    expect(t.count('waiting')).toBe(1);
+    t.clock.advance(10_000);
+    t.watch.read();
+    await settle(waker);
+    expect(t.count('waiting')).toBe(1);
+    t.clock.advance(20_000);
+    await settle(waker);
+    expect(t.count('waiting')).toBe(2);
     waker.stop();
   });
 });
