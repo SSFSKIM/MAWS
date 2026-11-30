@@ -699,6 +699,7 @@ Seven milestones. M1 changes nothing a remote caller can reach. M2 opens the end
 - The spending cap is US$0.50 for all of this child's live runs together, held by the rig's own guard (C6.1's M4 found the engine's flag bounds only a printed run); the model is Haiku, through the gateway on that Mac's loopback.
 - The daemon runs with `MAWS_SPINE_QUIET_MS=5000`. The quiet step closes the browser's channel, waits for `[spine] released` in the daemon's log, and only then has the terminal's agent ask.
 - The MAWS-run step is not run until the parent's C5 is on master. Until then its Progress line stays open, says so, and blocks nothing else: the landing does not wait for it.
+- The rig's teardown kills each engine's whole process tree or process group, never the engine's pid alone: the engine's Bash-tool children (a shell and a file-wait loop) outlive a kill of the engine (the parent's C5 found fourteen such pairs left on the second Mac by its live runs, whose `e2e/support/sheet-live.ts` teardown kills pids). The run's end asserts that no process under its scratch root is still running; this is the fix and the proof C5 left to this milestone (C5's tracker entry).
 - Times are one observation each for an act (a put cannot be repeated without changing the record) and the median of three for a read, as in C6.1's M4.
 
 **Does not touch.** The owner's profile, home, sminos home, org or phone; any deployed hub.
