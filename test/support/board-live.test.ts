@@ -3,12 +3,13 @@
 // real home, a process's environment read from `ps -E`, the plugins' listing, the pinned commit, the line above the
 // prompt, the project's log by identity, what the run reads of a transcript, the spend its cap watches, the bounds its
 // timed steps hold and step 9's evidence.
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
 import { GATEWAY_AUTH_TOKEN, RELAY_URL } from '../../src/engine-host/launch';
 import {
-  bashCallsFrom, boardLiveConfig, boundFrom, commandProblems, DEFAULT_PORT, doneNoticeProblems, DOPERPOWERS_SOURCE, envHas, envValue, firstMessageFrom, hookContextFrom, installPathOf, isNoticeTo, jsonLines, LAST_STEP, modelCalls,
+  bashCallsFrom, boardLiveConfig, boundFrom, commandProblems, DEFAULT_PORT, doneNoticeProblems, DOPERPOWERS_SOURCE, envHas, envValue, firstMessageFrom, hookContextFrom, inertProblems, installPathOf, isNoticeTo, jsonLines, LAST_STEP, modelCalls,
   newEvents, outcomeProblems, pinnedCommit, pluginDirs, pluginProblems, RELAY_TOKEN, runKind, scratchRefusal, spendBreach, spendOf, taskLine, textsOf, transcriptRows, within, type ConfigDeps, type LogEvent, type Row,
 } from './board-live';
 
@@ -77,10 +78,11 @@ describe('the run’s variables', () => {
     expect(() => boardLiveConfig({ BOARD_LIVE_DRY: 'yes' }, deps())).toThrow(/BOARD_LIVE_DRY is 1/);
   });
 
-  it('runs as a live gate’s run or a dry one, never as neither, which would pass having run nothing', () => {
+  it('runs as a live gate’s run or a dry one, never as neither, which would pass having run nothing, nor as both', () => {
     expect(runKind({ MAWS_LIVE: '1' })).toBe('live');
     expect(runKind({ BOARD_LIVE_DRY: '1' })).toBe('dry');
-    expect(runKind({ MAWS_LIVE: '1', BOARD_LIVE_DRY: '1' })).toBe('dry');
+    expect(runKind({ MAWS_LIVE: '1', BOARD_LIVE_DRY: '' })).toBe('live');
+    expect(() => runKind({ MAWS_LIVE: '1', BOARD_LIVE_DRY: '1' })).toThrow(/both set: a run is one or the other/);
     expect(() => runKind({})).toThrow(/MAWS_LIVE=1 .* or BOARD_LIVE_DRY=1/);
     expect(() => runKind({ MAWS_LIVE: '', BOARD_LIVE_DRY: '' })).toThrow(/neither is set/);
   });
@@ -189,6 +191,7 @@ describe('the commands a session runs, the installed plugins’ own', () => {
     { command: 'task', dirs: pluginDirs(listing, marketplace, clone, 'task@doperpowers') },
   ];
   const real = (path: string) => path;
+  const root = '/tmp/b2l.x';
 
   it('names each plugin’s install path and its source in the scratch’s own marketplace clone', () => {
     expect(wanted[0]!.dirs).toEqual([cache('sminos', '1.69.0'), `${clone}/sminos`]);
@@ -197,22 +200,86 @@ describe('the commands a session runs, the installed plugins’ own', () => {
   });
 
   it('accepts the commands from the install path, the cache copy', () => {
-    expect(commandProblems([`${cache('sminos', '1.69.0')}/bin/sminos`, `${cache('task', '0.5.0')}/bin/task`], wanted, real)).toEqual([]);
+    expect(commandProblems([`${cache('sminos', '1.69.0')}/bin/sminos`, `${cache('task', '0.5.0')}/bin/task`], wanted, real, root)).toEqual([]);
   });
 
   it('accepts the commands from the marketplace clone’s plugin directories, as the first live run found them', () => {
-    expect(commandProblems([`${clone}/sminos/bin/sminos`, `${clone}/task/bin/task`], wanted, real)).toEqual([]);
+    expect(commandProblems([`${clone}/sminos/bin/sminos`, `${clone}/task/bin/task`], wanted, real, root)).toEqual([]);
   });
 
   it('refuses a command outside both, a binary outside the scratch above all, and a command not found', () => {
-    expect(commandProblems(['/usr/local/bin/sminos', `${clone}/task/bin/task`], wanted, real)).toEqual([expect.stringMatching(/^sminos at \/usr\/local\/bin\/sminos is no installed plugin's own/)]);
-    expect(commandProblems([`${clone}/web/bin/sminos`, `${clone}/task/bin/task`], wanted, real)).toHaveLength(1);
-    expect(commandProblems([`${clone}/sminos/bin/sminos`], wanted, real)).toEqual(["the session's shell found no task"]);
+    expect(commandProblems(['/usr/local/bin/sminos', `${clone}/task/bin/task`], wanted, real, root)).toEqual([expect.stringMatching(/^sminos at \/usr\/local\/bin\/sminos is outside the scratch/)]);
+    expect(commandProblems([`${clone}/web/bin/sminos`, `${clone}/task/bin/task`], wanted, real, root)).toHaveLength(1);
+    expect(commandProblems([`${clone}/sminos/bin/sminos`], wanted, real, root)).toEqual(["the session's shell found no task"]);
+  });
+
+  it('wants exactly one line per command and no other line', () => {
+    const both = [`${clone}/sminos/bin/sminos`, `${clone}/task/bin/task`];
+    expect(commandProblems([...both, `${cache('sminos', '1.69.0')}/bin/sminos`], wanted, real, root)).toEqual([expect.stringMatching(/^the session's shell found sminos 2 times/)]);
+    expect(commandProblems([...both, 'sminos: aliased to echo'], wanted, real, root)).toEqual(["the session's shell printed a line that is none of the commands: sminos: aliased to echo"]);
+  });
+
+  it('holds the scratch as a directory, not a prefix of a name', () => {
+    const neighbour = (path: string) => path.replace('/tmp/b2l.x/', '/tmp/b2l.xy/');
+    const dirs = (command: string) => [neighbour(`${clone}/${command}`)];
+    expect(commandProblems([neighbour(`${clone}/sminos/bin/sminos`), `${clone}/task/bin/task`], [{ command: 'sminos', dirs: dirs('sminos') }, wanted[1]!], real, root)).toEqual([expect.stringMatching(/^sminos at \/tmp\/b2l\.xy\/.* is outside the scratch/)]);
   });
 
   it('compares by real path', () => {
     const linked = (path: string) => (path.startsWith('/private/') ? path : `/private${path}`); // /tmp, a link to /private/tmp
-    expect(commandProblems([`/private${clone}/sminos/bin/sminos`, `${clone}/task/bin/task`], wanted, linked)).toEqual([]);
+    expect(commandProblems([`/private${clone}/sminos/bin/sminos`, `${clone}/task/bin/task`], wanted, linked, linked(root))).toEqual([]);
+  });
+});
+
+describe('the commands’ paths on a real filesystem', () => {
+  const made: string[] = [];
+  afterAll(() => made.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+  const real = (path: string) => (existsSync(path) ? realpathSync(path) : path);
+  const scratch = () => {
+    const root = mkdtempSync(join(tmpdir(), 'b2l-paths-'));
+    const outside = mkdtempSync(join(tmpdir(), 'b2l-outside-'));
+    made.push(root, outside);
+    for (const command of ['sminos', 'task']) {
+      mkdirSync(join(root, 'dp', command, 'bin'), { recursive: true });
+      writeFileSync(join(outside, command), '#!/bin/sh\n');
+    }
+    const wanted = ['sminos', 'task'].map((command) => ({ command, dirs: [join(root, 'dp', command)] }));
+    return { root, outside, wanted, found: wanted.map(({ command }) => join(root, 'dp', command, 'bin', command)) };
+  };
+
+  it('refuses a command that is a link out of the scratch, on the found side and on the wanted side alike', () => {
+    const { root, outside, wanted, found } = scratch();
+    symlinkSync(join(outside, 'sminos'), found[0]!);
+    writeFileSync(found[1]!, '#!/bin/sh\n');
+    expect(commandProblems(found, wanted, real, root)).toEqual([expect.stringMatching(/^sminos at .* is outside the scratch/)]);
+  });
+
+  it('accepts a link that stays inside it', () => {
+    const { root, wanted, found } = scratch();
+    for (const path of found) writeFileSync(`${path}.real`, '#!/bin/sh\n');
+    for (const path of found) symlinkSync(`${path}.real`, path);
+    expect(commandProblems(found, wanted, real, root)).toEqual([]);
+  });
+});
+
+describe('what the terminal’s inert command saw', () => {
+  const want = { home: '/tmp/b2l.x/home', config: '/tmp/b2l.x/home/.claude', sminosHome: '/tmp/b2l.x/s', tmp: '/tmp/b2l.x/tmp', work: '/tmp/b2l.x/work', bin: '/tmp/b2l.x/bin', claude: '/tmp/b2l.x/bin/claude' };
+  const seen = { pid: '4242', home: want.home, config: want.config, sminos_home: want.sminosHome, tmpdir: want.tmp, pwd: want.work, path0: want.bin, claude: want.claude, sminos: '', task: '' };
+  const real = (path: string) => path;
+
+  it('accepts a launch in the scratch: its homes, its project, its engine first on PATH', () => {
+    expect(inertProblems(seen, want, real)).toEqual([]);
+    expect(inertProblems({ ...seen, home: `/private${want.home}` }, want, (path) => path.replace(/^\/private/, ''))).toEqual([]);
+  });
+
+  it('names each fact that is not the scratch’s', () => {
+    expect(inertProblems({ ...seen, home: '/Users/someone', path0: '/usr/local/bin', claude: '/usr/local/bin/claude' }, want, real)).toEqual([
+      `home is "/Users/someone", not ${want.home}`,
+      `path0 is "/usr/local/bin", not ${want.bin}`,
+      `claude is "/usr/local/bin/claude", not ${want.claude}`,
+    ]);
+    const noConfig = Object.fromEntries(Object.entries(seen).filter(([key]) => key !== 'config'));
+    expect(inertProblems({ ...noConfig, pid: '' }, want, real)).toEqual(['no pid: ""', `config is null, not ${want.config}`]);
   });
 });
 
