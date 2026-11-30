@@ -23,7 +23,7 @@ What closes the child is its acceptance in the composite, cut into clauses under
 - [x] (2026-11-30) Before M3: `origin/master` at `9cb69b77b` merged (`d212fa1ef`); the composite re-pinned to `758fe96ac`, its four absorbed entries dropped from the last section.
 - [x] (2026-11-30) M3 — The window: sheets per machine, the side sheet, the row and the waiting card.
 - [x] (2026-11-30) Before M4: `origin/master` at `99caf19e2` merged (`cb4eb9289`): C5 (WIRE_MINOR 68; its `post` rule for a sheet item MAWS holds, which the merge keeps in-app only for another machine's item) and the pool-outage fix (`e2e-build` follows `--class1a`). The composite's pin is unchanged.
-- [ ] M4 — The remote e2e group: the acceptance as written.
+- [x] (2026-11-30) M4 — The remote e2e group: the acceptance as written.
 - [ ] The branch review (medium rung).
 - [ ] The landing (M1 to M4, one pull request).
 
@@ -503,14 +503,14 @@ The second gate line runs the two-build group with the other build from before t
 
 | case | run | head |
 |---|---|---|
-| 1 · both kinds | [46453531864](https://github.com/SSFSKIM/MAWS/actions/runs/46453531864) | `37be9434d` |
-| 2 · the row | [46453531864](https://github.com/SSFSKIM/MAWS/actions/runs/46453531864) | `37be9434d` |
-| 3 · a lost `done` | [46453531864](https://github.com/SSFSKIM/MAWS/actions/runs/46453531864) | `37be9434d` |
-| 4 · the person's resend | [46453531864](https://github.com/SSFSKIM/MAWS/actions/runs/46453531864) | `37be9434d` |
-| 5 · no `rl2.sheet` | [46453531864](https://github.com/SSFSKIM/MAWS/actions/runs/46453531864) | `37be9434d` |
-| 6 · the restart | [46453531864](https://github.com/SSFSKIM/MAWS/actions/runs/46453531864) (A's window took focus on the hosted Mac) | `37be9434d` |
-| 7 · too large | [46453531864](https://github.com/SSFSKIM/MAWS/actions/runs/46453531864) | `37be9434d` |
-| the peer `ad9b85fb6`, M1's case run and not skipped | [46459387997](https://github.com/SSFSKIM/MAWS/actions/runs/46459387997) | `37be9434d` |
+| 1 · both kinds | [46475972357](https://github.com/SSFSKIM/MAWS/actions/runs/46475972357) | `b0c0c50f2` |
+| 2 · the row | [46475972357](https://github.com/SSFSKIM/MAWS/actions/runs/46475972357) | `b0c0c50f2` |
+| 3 · a lost `done` | [46475972357](https://github.com/SSFSKIM/MAWS/actions/runs/46475972357) | `b0c0c50f2` |
+| 4 · the person's resend | [46475972357](https://github.com/SSFSKIM/MAWS/actions/runs/46475972357) | `b0c0c50f2` |
+| 5 · no `rl2.sheet` | [46475972357](https://github.com/SSFSKIM/MAWS/actions/runs/46475972357) | `b0c0c50f2` |
+| 6 · the restart | [46475972357](https://github.com/SSFSKIM/MAWS/actions/runs/46475972357) (A's window in front before first contact, on the hosted Mac and the mini copy) | `b0c0c50f2` |
+| 7 · too large | [46475972357](https://github.com/SSFSKIM/MAWS/actions/runs/46475972357) | `b0c0c50f2` |
+| the peer `ad9b85fb6`, M1's case run and not skipped | [46471238602](https://github.com/SSFSKIM/MAWS/actions/runs/46471238602) | `ef4c412a2` (the fix after it touched case 5 alone) |
 
 ## Outcomes & Retrospective
 
