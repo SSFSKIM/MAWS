@@ -124,15 +124,18 @@ function OverviewPanel({ bounds }: { bounds: { width: number; height: number } }
 
   // Any layout change an action inside the panel causes closes it and hands focus to the focused pane: a card's click or
   // Enter, a ⌘-click or ⌘Enter into the split, its request's Open session, the session already active included (that
-  // reactivates or moves a tab without changing which one is active). A change caused elsewhere (a sidebar click, ⌘⇧J,
-  // a notification, a background removal) leaves it open.
+  // reactivates or moves a tab without changing which one is active). A page opened from inside (a task line's Open, the
+  // Task Board's B3 N9) closes it too, and the page takes the keyboard (the cleanup above). A change caused elsewhere (a
+  // sidebar click, ⌘⇧J, a notification, a background removal) leaves it open.
   useEffect(
     () =>
       useLayout.subscribe((state, previous) => {
-        if (!acting.current || !state.overviewOpen || state.main === previous.main) return;
-        restoreFocus.current = false;
-        state.setOverviewOpen(false);
-        requestAnimationFrame(() => focusPaneElement(currentSet(useLayout.getState().main).focusedPane));
+        if (!acting.current || !state.overviewOpen) return;
+        if (state.main !== previous.main) {
+          restoreFocus.current = false;
+          state.setOverviewOpen(false);
+          requestAnimationFrame(() => focusPaneElement(currentSet(useLayout.getState().main).focusedPane));
+        } else if (state.destination !== null && state.destination !== previous.destination) state.setOverviewOpen(false);
       }),
     [],
   );
