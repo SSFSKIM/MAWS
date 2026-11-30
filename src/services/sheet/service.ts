@@ -23,6 +23,8 @@ import { GONE, imageTypeOfName, isInboxConfined, isRecord, readBody, writeUpload
 import { locateSminos, type LocateDeps, type Located, type ProofCache } from './locate';
 import { UNREADABLE, listRecords, readRecord, recordIo, sheetRoot, type RecordIo } from './reader';
 import { SHEET_TIMING, type SheetTiming } from './timing';
+import { NEUTRAL_DOOR } from '@shared/sheet/view';
+import { admitPut, byOf } from './remote'; // the question sheet's C6.1
 
 export type { DoorState } from '@shared/ipc/schema/sheet';
 
@@ -417,14 +419,31 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
 type SheetCommand = 'sheet.list' | 'sheet.read' | 'sheet.put' | 'sheet.body' | 'sheet.upload';
 type Register = <N extends SheetCommand>(name: N, handler: ServiceHandler<N>) => void;
 
-/** The wire's handlers (§D): `sheet.put` stamps `by: 'maws'` on every line; the service refuses what it must. */
+/**
+ * The wire's handlers (§D): `sheet.put` stamps `by: 'maws'` on every line of a local caller; the service refuses what it
+ * must. The question sheet's C6.1 (docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md §P3): a request that
+ * came through the endpoint (`context.remote`, which `mawsd`'s front sets, never a request's args) writes only as a
+ * claimed act admitted for its device class, its lines stamped from that class; and it reads no model and adds no image
+ * (N13: no remote caller is sent the model; the endpoint offers neither).
+ */
 export function registerSheet(service: SheetService, register: Register): void {
   register('sheet.list', async () => ({ sessions: await service.list(), door: service.door() }));
-  register('sheet.read', async ({ session }) => {
+  register('sheet.read', async ({ session }, context) => {
+    if (context.remote) return { model: null, door: NEUTRAL_DOOR };
     const model = await service.read(session);
     return { model, door: service.door() };
   });
-  register('sheet.put', ({ session, lines }) => service.put(session, lines.map((line) => ({ ...line, by: 'maws' as const }))));
+  register('sheet.put', async ({ session, lines }, context) => {
+    if (!context.remote) return service.put(session, lines.map((line) => ({ ...line, by: 'maws' as const })));
+    const op = context.op;
+    if (op === undefined) return refused('A remote put is a claimed act.');
+    const refusal = admitPut(op.clientClass, session, lines);
+    if (refusal !== null) return refusal;
+    const by = byOf(op.clientClass!); // admitted: a claim with a native device's class
+    return service.put(session, lines.map((line) => ({ ...line, by })));
+  });
   register('sheet.body', ({ session, of }) => service.body(session, of));
-  register('sheet.upload', ({ session, mediaType, data }) => service.upload(session, { mediaType, data }));
+  register('sheet.upload', async ({ session, mediaType, data }, context) =>
+    context.remote ? { ok: false as const, why: 'This device cannot add an image to a sheet.' } : service.upload(session, { mediaType, data }),
+  );
 }

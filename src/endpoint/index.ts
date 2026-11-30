@@ -8,6 +8,7 @@ export type { Endpoint, EndpointOptions };
 export type { DelegatedInput, EnrollmentState };
 export type { EndpointModule, EndpointServices } from './services';
 export type { CheckoutSource } from './sources';
+export type { SheetBindingSource } from './targets'; // the question sheet's C6.1: mawsd's sheet-seam.ts
 export type { EndpointStatus } from './status';
 
 export function createEndpoint(options?: EndpointOptions): Endpoint {

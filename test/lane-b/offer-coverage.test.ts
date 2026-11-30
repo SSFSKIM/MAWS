@@ -11,6 +11,10 @@
 // any round trip, unless the lane B adapter takes it first (its `handles`). So every act row is one the adapter handles,
 // and every call row it doesn't handle is graded plain `list` or `view`.
 //
+// The question sheet's C6.1 (N21): the sheet's names this build's endpoint offers and its own app does not send yet
+// (`SHEET_ENDPOINT_ONLY`) are held to neither of the device's two cases but to one of their own: the app sends none of
+// them, whatever the peer listed. C6.2 empties the list as its adapter takes each name.
+//
 // Each failure names the command and what it lacks.
 import { afterAll, describe, expect, it } from 'vitest';
 import { gradeOf } from '@shared/ipc/grades';
@@ -21,12 +25,14 @@ import type { CommandName, CommandResult } from '@shared/ipc/schema';
 import { addressedPaths } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { ENDPOINT_CAPABILITIES } from '../../src/endpoint/capabilities';
-import { OFFERS } from '../../src/endpoint/offers';
+import { OFFERS, SHEET_ENDPOINT_ONLY } from '../../src/endpoint/offers';
 import type { MainContext } from '../../src/main/ipc/router';
 import { routeLaneA, type RemoteLaneA } from '../../src/main/lane-a/remote';
 import { createRemoteLaneB } from '../../src/main/lane-b/remote';
 import { onLink } from '../../src/main/machines/link-surface';
 import { ANSWERED_IN_MAIN } from '../../src/main/machines/remote/answered-in-main';
+import { DEVICE_CAPABILITIES } from '../../src/main/machines/remote/capabilities';
+import { dispatchOverLink } from '../../src/main/machines/remote/dispatch';
 import type { RemoteLink } from '../../src/main/machines/remote/link';
 
 const NAMES = Object.keys(REGISTRY.commands) as CommandName[];
@@ -36,6 +42,7 @@ const bySession = (name: CommandName) => routeOf(name) === 'addressed' && addres
 const offered = (name: string) => Object.hasOwn(OFFERS.commands, name);
 const declared = (name: string) => Object.hasOwn(REMOTE_UNAVAILABLE, name);
 const answeredInMain = (name: string) => Object.hasOwn(ANSWERED_IN_MAIN, name);
+const endpointOnly = (name: string) => SHEET_ENDPOINT_ONLY.includes(name);
 
 // The lane B adapter as the composition root makes it, for its `handles` alone (nothing is dispatched; no link is up).
 const MACHINE = 'M0000000000000000000000' as MachineRef;
@@ -69,7 +76,7 @@ describe('the device’s half of an offer', () => {
     // An endpoint name (`forward.open`, `machine.browserControl`, `sminos.*`, …) is no registry command: no window asks it
     // through the router, so `dispatchOverLink` never meets it; its adapter seals it by name.
     const unhandled = Object.entries(OFFERS.commands)
-      .filter(([name, row]) => row.kind === 'act' && isCommand(name) && !laneB.handles(name))
+      .filter(([name, row]) => row.kind === 'act' && isCommand(name) && !endpointOnly(name) && !laneB.handles(name))
       .map(([name]) => `${name}: an act row the lane B adapter doesn’t handle (ENGINE_HOST_ACTS, MACHINE_ACTS, …)`);
     expect(unhandled).toEqual([]);
   });
@@ -78,10 +85,46 @@ describe('the device’s half of an offer', () => {
     // A row off the link (`daemon.status`, `connectors.callback`, the dashboards' asset holds) is main's own call to the
     // machine, never a window's through `dispatchOverLink`.
     const overGraded = Object.entries(OFFERS.commands)
-      .filter(([name, row]) => row.kind === 'call' && isCommand(name) && onLink(name) && !laneB.handles(name))
+      .filter(([name, row]) => row.kind === 'call' && isCommand(name) && !endpointOnly(name) && onLink(name) && !laneB.handles(name))
       .filter(([name]) => gradeOf(name) !== 'list' && gradeOf(name) !== 'view')
       .map(([name]) => `${name}: a call row graded ${JSON.stringify(gradeOf(name))}, which dispatchOverLink refuses act-required`);
     expect(overGraded).toEqual([]);
+  });
+});
+
+describe('the sheet’s names, the endpoint’s alone until C6.2 (N21)', () => {
+  it('offers every name of the list, and lists no other offered name', () => {
+    expect(SHEET_ENDPOINT_ONLY.filter((name) => !offered(name))).toEqual([]);
+    const others = Object.keys(OFFERS.commands).filter((name) => name.startsWith('sheet.') && !endpointOnly(name));
+    expect(others).toEqual([]);
+  });
+
+  it('has the app send none of them: the lane B adapter takes none, and dispatchOverLink refuses each before the link, whatever the peer listed', async () => {
+    for (const listed of [['rl2.sheet'], []]) {
+      const calls: string[] = [];
+      // a link whose peer listed `rl2.sheet`, and one whose peer did not: dispatchOverLink reads no listing either way
+      const link = { name: 'other', capabilities: listed, call: async (name: string) => (calls.push(name), { ok: true as const, output: null }) };
+      for (const name of SHEET_ENDPOINT_ONLY) {
+        expect(laneB.handles(name as CommandName), name).toBe(false);
+        const answer = await dispatchOverLink(link, name as CommandName, { session: '5eed0000-0000-4000-8000-000000000004' });
+        expect(answer.ok, `${name} (${listed.join(',') || 'none listed'})`).toBe(false);
+      }
+      expect(calls, listed.join(',') || 'none listed').toEqual([]);
+    }
+  });
+
+  // M3 (§P8, N19): the app lists no `rl2.sheet` until C6.2's reader of the attention feed's new bodies, and sends none of
+  // the registry's sheet commands over a link, whatever the peer listed
+  it('sends none of the eight `sheet.*` commands over a link whatever the peer listed, and lists no `rl2.sheet` itself', async () => {
+    const sheetNames = NAMES.filter((name) => name.startsWith('sheet.'));
+    expect(sheetNames).toHaveLength(8);
+    for (const listed of [['rl2.sheet'], []]) {
+      const calls: string[] = [];
+      const link = { name: 'other', capabilities: listed, call: async (name: string) => (calls.push(name), { ok: true as const, output: null }) };
+      for (const name of sheetNames) expect((await dispatchOverLink(link, name, { session: '5eed0000-0000-4000-8000-000000000004' })).ok, name).toBe(false);
+      expect(calls, listed.join(',') || 'none listed').toEqual([]);
+    }
+    expect(DEVICE_CAPABILITIES as readonly string[]).not.toContain('rl2.sheet');
   });
 });
 

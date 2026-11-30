@@ -8,3 +8,6 @@ export const commands = [
 export const events = [
   'attention.changed', 'attention.notified', 'attention.navigate',
 ] as const;
+
+// The question sheet's C6.1: the endpoint's read of the items and their silence, never a window's
+export const mainOnlyCommands = ['attention.snapshot'] as const;

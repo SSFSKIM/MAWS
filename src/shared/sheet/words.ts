@@ -85,18 +85,22 @@ export const SEND_MAX_LINES = 50;
  * draft in conflict with the answer its card shows and one whose text is too long. A draft
  * that edits a queued answer gives a retract of that answer's key and then its answer, never parted. It stops before
  * the draft whose lines would pass `SEND_MAX_LINES`: `ids` are the questions it answers, `left` the confirmed drafts
- * with an answer it did not take, which stay drafts for the next Send.
+ * with an answer it did not take, which stay drafts for the next Send. A question in `skip` (one a remote view sent as
+ * too large to show, C6.1's N16) gives no line, is not among `ids` and is not counted in `left`: its draft is kept, and
+ * no Send carries an answer to a question the person cannot see.
  */
 export function sendOf(
   open: readonly SheetQuestion[],
   drafts: ReadonlyMap<string, QuestionDraft>,
   by: SheetBy,
   newKey: () => string,
+  skip: ReadonlySet<string> = new Set(),
 ): { lines: SheetLine[]; ids: string[]; left: number } {
   const lines: SheetLine[] = [];
   const ids: string[] = [];
   let left = 0;
   for (const question of open) {
+    if (skip.has(question.id)) continue;
     const draft = drafts.get(question.id);
     if (draft === undefined || !hasAnswer(draft) || !isConfirmed(draft, question) || draftConflict(draft, question) || isTooLong(draft)) continue;
     const size = draft.replaces === undefined ? 1 : 2;

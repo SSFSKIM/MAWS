@@ -105,6 +105,9 @@ export const INPUTS: Record<string, unknown> = {
   'sheet.body': { session: '00000000-0000-4000-8000-00000000c0b5', of: { ref: '0'.repeat(64) } },
   'sheet.put': { session: '00000000-0000-4000-8000-00000000c0b5', lines: [] },
   'sheet.upload': { session: '00000000-0000-4000-8000-00000000c0b5', mediaType: 'image/png', data: '' },
+  // The question sheet's C6.1: a view and a lookup of the same session, which has no record: no sheet, nothing named
+  'sheet.view': { session: '00000000-0000-4000-8000-00000000c0b5' },
+  'sheet.lookup': { session: '00000000-0000-4000-8000-00000000c0b5' },
 };
 
 // A command whose own handler refuses an input that names no real file: `side.screenshot.preview` reads an image under

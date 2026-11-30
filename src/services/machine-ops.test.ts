@@ -308,3 +308,55 @@ describe('machine.op for an act whose answer the ledger does not keep', () => {
     expect(invoke).toHaveBeenCalledTimes(1);
   });
 });
+
+// The question sheet's C6.1 (docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md §P3, N8, N9): a sheet act's
+// session is the operation's stored target, `sheet:<id>`, and the asking channel's device class reaches the handler and
+// nothing the ledger keeps.
+describe('a sheet act’s claim', () => {
+  const SESSION = '5eed0000-0000-4000-8000-000000000004';
+  const put = (opId: string, claim: Record<string, unknown>, opCreated = now()) => ({
+    opId,
+    opCreated,
+    claim: { ...CLAIM, ...claim },
+    name: 'sheet.put',
+    input: { session: SESSION, lines: [{ v: 1, key: 'maws-00000001', kind: 'dismiss', id: 'q1', by: 'maws' }] },
+  });
+
+  it('hands the claim’s class to the handler’s op and keeps it nowhere; stores the claim’s session as the target `sheet:<id>`', async () => {
+    const { ops, reopen, invoke, file } = lab();
+    const input = put('op-sheet-00000001', { clientClass: 'native-mac', sheet: SESSION });
+    expect(validateCommandInput('machine.op', input).ok).toBe(true);
+    expect(await ops.op(input, CONTEXT)).toMatchObject({ state: 'done', result: { ok: true } });
+    expect(invoke).toHaveBeenCalledWith('sheet.put', input.input, { ...CONTEXT, op: { opId: input.opId, opCreated: input.opCreated, ...CLAIM, clientClass: 'native-mac' } });
+    const [claimed] = readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { claim?: Record<string, unknown> });
+    expect(claimed?.claim).toEqual({ ...CLAIM, target: `sheet:${SESSION}`, name: 'sheet.put' });
+    expect(readFileSync(file, 'utf8')).not.toContain('native-mac');
+    expect(ops.opQuery({ opId: input.opId, opCreated: input.opCreated, tombstoneIfAbsent: false })).toMatchObject({ state: 'done', target: `sheet:${SESSION}`, name: 'sheet.put' });
+    expect(reopen().opQuery({ opId: input.opId, opCreated: input.opCreated, tombstoneIfAbsent: false })).toMatchObject({ state: 'done', target: `sheet:${SESSION}` });
+    // the same op sent again from a channel of another class: answered from the ledger, run nothing
+    expect(await ops.op({ ...input, claim: { ...input.claim, clientClass: 'web-cards' } }, CONTEXT)).toMatchObject({ state: 'done', result: { ok: true } });
+    expect(invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives a handler no class where the claim names none, and keeps an artifact’s target before a sheet’s', async () => {
+    const { ops, invoke, file } = lab();
+    const input = put('op-sheet-00000002', {});
+    await ops.op(input, CONTEXT);
+    expect(invoke).toHaveBeenLastCalledWith('sheet.put', input.input, { ...CONTEXT, op: { opId: input.opId, opCreated: input.opCreated, ...CLAIM } });
+    const ARTIFACT = '0a1b2c3d-0000-4000-8000-000000000001';
+    const grant = { artifactId: ARTIFACT, tool: { server: 'notes', tool: 'search', mode: 'read' } };
+    expect(await ops.op({ opId: 'op-target-00000009', opCreated: now(), claim: { ...CLAIM, target: `artifact:${ARTIFACT}`, sheet: SESSION }, name: 'artifacts.grantConnectorTool', input: grant }, CONTEXT)).toMatchObject({ state: 'done' });
+    const claims = readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { opId: string; claim?: { target: string | null } }).filter((line) => line.claim);
+    expect(claims.map((line) => [line.opId, line.claim?.target])).toEqual([
+      ['op-sheet-00000002', null], // sheet.put names no appSessionId, and this claim no session
+      ['op-target-00000009', `artifact:${ARTIFACT}`],
+    ]);
+  });
+
+  it('refuses, by the schema, a claim whose session is not an engine session id or whose class is not a device class', () => {
+    expect(validateCommandInput('machine.op', put('op-sheet-00000003', { sheet: 'app-1' })).ok).toBe(false);
+    expect(validateCommandInput('machine.op', put('op-sheet-00000004', { sheet: `${SESSION}/..` })).ok).toBe(false);
+    expect(validateCommandInput('machine.op', put('op-sheet-00000005', { clientClass: 'web' })).ok).toBe(false);
+    expect(validateCommandInput('machine.op', put('op-sheet-00000006', { clientClass: 'web-cards', sheet: SESSION })).ok).toBe(true);
+  });
+});

@@ -90,4 +90,10 @@ export const ENDPOINT_CAPABILITIES = [
   // default route (a New chat's model list for a spawn here); a device asks a machine for it only when its `h2` listed it,
   // since an older one has no row for it and answers `not-offered` (ENGINE_MODELS_CAPABILITY).
   'rl2.engine-models',
+  // The question sheet's C6.1 (docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md §P8): this endpoint offers
+  // `sheet.view`, `sheet.lookup`, `sheet.body`, `sheet.put` and `sheet.list`, serves the machine's `sheet` feed, and words
+  // the `attention` feed's bodies with their silent ids (sending a terminal session's sheet items), the last two only on
+  // a channel whose device listed it too (`Endpoint.sheetListed`). A device sends a machine none of it unless its `h2`
+  // listed it (`sheetOffered`): an older one has no row for the names and reads the feed's `sub` `malformed`.
+  'rl2.sheet',
 ] as const;

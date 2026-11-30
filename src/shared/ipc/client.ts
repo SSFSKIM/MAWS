@@ -40,6 +40,9 @@ export interface HandlerOp {
   readonly device: string;
   readonly fingerprint: string;
   readonly action?: unknown;
+  // The question sheet's C6.1 (N9): the asking channel's device class, as the endpoint's handshake verified it; set for
+  // every machine act the endpoint sends, never kept in the ledger (a query is ranked by the asking channel's own class)
+  readonly clientClass?: 'native-mac' | 'web-cards';
 }
 
 // A ClientRef its owner ends (P5 O1 M5): main's page instances (src/main/ipc/clients.ts) and a host's remote clients

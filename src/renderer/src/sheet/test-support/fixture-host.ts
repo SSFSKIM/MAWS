@@ -1,7 +1,8 @@
 // A host for the sheet's components that records what it is asked (the C3 plan's M3): the sheet's suites, the harness's
 // `#sheet` page and desk-web's suite draw the components over it. Each answer can be replaced: a test makes a Send fail,
 // or never answer, or a body arrive late.
-import type { SheetBody, SheetBodyRequest, SheetLine, SheetPutResult } from '@shared/sheet/model';
+import type { SheetBodyRequest, SheetLine, SheetPutResult } from '@shared/sheet/model';
+import type { RemoteSheetBody } from '@shared/sheet/view';
 import type { SheetHost } from '../host';
 
 export interface RecordingHost extends SheetHost {
@@ -15,7 +16,7 @@ export interface RecordingHost extends SheetHost {
 export interface FixtureHostOptions {
   by?: SheetHost['by'];
   send?: (session: string, lines: SheetLine[]) => Promise<SheetPutResult>;
-  body?: (session: string, of: SheetBodyRequest) => Promise<SheetBody>;
+  body?: (session: string, of: SheetBodyRequest) => Promise<RemoteSheetBody>; // a remote host's may be too large (C6.1)
   saveImage?: boolean; // offer pasting; each saved image answers `uploads/maws-fixture-<n>.png`
   openFile?: boolean;
 }

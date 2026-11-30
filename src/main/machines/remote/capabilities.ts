@@ -48,8 +48,19 @@ export type Capability = (typeof DEVICE_CAPABILITIES)[number];
  * of a terminal session only where the endpoint listed it). P5 O8 M7b's `rl2.channel`: a project's `channel` feed, asked
  * only of an endpoint that listed it (subs.ts); against one that didn't, the Channel tab reads `channel.history` once on
  * open (src/main/org/channel/machines.ts).
+ *
+ * The question sheet's C6.1 (N19): `rl2.sheet`, the sheet's names, its `sheet` feed and the attention feed's bodies with
+ * their silent ids. This device does not list it yet: C6.2 adds it to DEVICE_CAPABILITIES with its reader of those
+ * bodies. Until then it is asked only through `sheetOffered`, before anything of the sheet is sent.
  */
-export type EndpointCapability = 'rl2.upload-blocks' | 'rl2.spawn-home' | 'rl2.agent-scope' | 'rl2.channel';
+export type EndpointCapability = 'rl2.upload-blocks' | 'rl2.spawn-home' | 'rl2.agent-scope' | 'rl2.channel' | 'rl2.sheet';
+
+/**
+ * The question sheet's C6.1 (§P8): whether an endpoint whose `h2` listed `peerCapabilities` serves the sheet, the one
+ * predicate a device asks before it sends a sheet call, a sheet act or the `sheet` feed's `sub` (an older endpoint reads
+ * that `sub` `malformed` and closes the channel). False while no channel is current (null).
+ */
+export const sheetOffered = (peerCapabilities: readonly string[] | null): boolean => peerCapabilities?.includes('rl2.sheet') === true;
 
 /** Whether the peer of the current channel listed `capability` in its handshake; false while no channel is current. */
 export function peerLists(link: { peerCapabilities(): readonly string[] | null }, capability: Capability | EndpointCapability): boolean {

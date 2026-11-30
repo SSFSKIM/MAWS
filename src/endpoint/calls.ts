@@ -74,6 +74,12 @@
 //   - P5 O8 M4b: `endpoint.grants` is the endpoint's own: the machine's grant ledger read back, the caller's own entry, or
 //     every member's for an owner of the machine (an admin, for an org-owned one), made as the answer goes from the head
 //     the owners were read under (grants.ts' `grantsAnswer`), `unavailable` once that head moved.
+//   - The question sheet's C6.1 (docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md §P5): `sheet.view`,
+//     `sheet.lookup` and `sheet.body`, placed by the `sheet` rule, go to the machine's services as any `machine` row, and
+//     their answer goes only while the caller still holds `view` on the session in the step it is sent (sheet-standing.ts:
+//     the binding, the kind and the rank read then), else `grade`; a body whose encoding passes the channel's bound
+//     answers `{kind: 'too-large'}` (N17). `sheet.list`, admitted at `list`, keeps the summaries with something on them
+//     (N18) that the caller views in that step, and says the neutral door (N23).
 // Every dispatch carries the asking channel's `ClientRef` (P5 O7 M2). A result over the channel's message limit answers
 // `too-large`. For a device that listed `rl2.bytes` (P5 O7 M5a), the input came decoded (gate.ts) and the output goes in the
 // bytes codec's tagged form (bytes.ts), measured so.
@@ -86,6 +92,7 @@ import { gradeOf, type SessionRank } from '@shared/ipc/grades';
 import { remoteDaemonStatus, type DaemonStatus } from '@shared/ipc/schema/daemon';
 import { SESSION_SEARCH_LIMIT, SESSION_SEARCH_SESSIONS_MAX } from '@shared/ipc/schema/session';
 import { HISTORY_LIMIT_MAX, type HostEntry } from '@shared/ipc/schema/channel';
+import { NEUTRAL_DOOR } from '@shared/sheet/view';
 import { holdsArtifact, type ArtifactRanks, type CachedPlacement } from './artifacts';
 import { holdsToSchema, type SessionRanks } from './authorize';
 import type { ChannelCursors } from './channel-cursors';
@@ -105,8 +112,10 @@ import { listingWithdrawn, type Member, type RecordSays } from './rl10/members';
 import { dispatchAs, type EndpointServices } from './services';
 import type { RecordSource, SessionTarget } from './sources';
 import { namedSessions, projectSessions, SESSION_NAMING, type SessionSafe } from './session-safe';
+import { firstAsked, inAskedOrder, prepareOver, sheetSessionOf, VIEWED, VIEWED_RUN } from './sheet-handover';
+import { judgedOnce, NO_SESSION, prepareSheetStanding, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import { namesSession, type SessionSubscription, type Subscription } from './subscriptions';
-import { placeRecorded, recordedPlacement, type Placement, type RecordPlacement } from './targets';
+import { placeRecorded, recordedPlacement, SheetUnavailable, type Placement, type RecordPlacement, type SheetBindingSource } from './targets';
 
 export type CallsContext = {
   dispatch: EndpointServices['dispatch'];
@@ -151,6 +160,10 @@ export type CallsContext = {
   placeRecord?(appSessionId: string): Promise<RecordPlacement>;
   /** P5 O8 M4b: `endpoint.grants` for `member`, the step that makes its answer as it goes (grants.ts' `grantsAnswer`). */
   grants?(member: string): Promise<() => Result>;
+  /** The question sheet's C6.1: the index's bindings as read in a hand-over's step (the sheet's standing check). */
+  sheetBindings: SheetBindingSource;
+  /** The question sheet's C6.1 (§P7): both sides listed `rl2.sheet` on the channel (`Endpoint.sheetListed`); absent, never. */
+  sheetListed?(channel: RemoteChannel): boolean;
   log(line: string): void;
 };
 
@@ -159,6 +172,11 @@ export const HISTORY_READS = 3;
 
 type Fields = Record<string, unknown>;
 type Result = { ok: true; output: unknown } | { ok: false; code: string; message?: string };
+/**
+ * What a run answers when its answer is made as it goes: the step taken as it is sent, which answers the result, or (the
+ * question sheet's standing check, prepared again: sheet-standing.ts) a promise of the next such step.
+ */
+type Step = () => Result | Promise<Step>;
 /**
  * P5 O7 M8: a forwarded failure's message reaches the device as the local IPC carries it (a missing file's `not found:
  * <path>` and the files service's refusal answer one code, `internal`, told apart by the message), at most this many
@@ -224,6 +242,20 @@ function pythonNumber(v: number): string {
 class DecisionMoved extends Error {}
 
 const sessionOf = (v: unknown): string | null => (isObject(v) && isText(v.appSessionId, 512) ? v.appSessionId : null);
+/**
+ * Items by their app sessions in attention's order (sheet-handover.ts' `firstAsked`: the earliest of the items given,
+ * ties by the session's id), each session's in the order given (a stable sort).
+ */
+function bySession(items: unknown[]): unknown[] {
+  const groups = new Map<string, unknown[]>();
+  for (const item of items) {
+    const id = sessionOf(item) ?? '';
+    const group = groups.get(id);
+    if (group === undefined) groups.set(id, [item]);
+    else group.push(item);
+  }
+  return [...groups].map(([id, group]) => ({ id, key: firstAsked(group), group })).sort(inAskedOrder).flatMap(({ group }) => group);
+}
 
 /**
  * P5 O7 M6: each `each-session` row's answer, by the sessions it names: `attention.list`'s items, `session.search`'s
@@ -348,7 +380,8 @@ export class Calls {
       if (channel.closed) return;
       if (!result.ok) return void channel.send({ t: 'result', id: m.id, ok: false, error: { code: result.code, ...(result.message === undefined ? {} : { message: result.message }) } });
       const output = writeBytes(channel, result.output);
-      if (Buffer.byteLength(JSON.stringify(output ?? null)) > MESSAGE_MAX_BYTES - 1024) return void channel.send({ t: 'result', id: m.id, ok: false, error: { code: 'too-large' } });
+      // the question sheet's C6.1 (N17): a sheet's body past the bound is the remote result's own `too-large`
+      if (Buffer.byteLength(JSON.stringify(output ?? null)) > MESSAGE_MAX_BYTES - 1024) return void channel.send(m.name === 'sheet.body' && row?.target === 'sheet' ? { t: 'result', id: m.id, ok: true, output: { kind: 'too-large' } } : { t: 'result', id: m.id, ok: false, error: { code: 'too-large' } });
       channel.send({ t: 'result', id: m.id, ok: true, output });
     };
     const asReader = dispatchAs(this.ctx.dispatch, channel.client, decision.reader);
@@ -356,9 +389,11 @@ export class Calls {
     // an acquisition's bound, from the call's arrival (acquire.ts), read by the two rows that acquire
     const by = () => (decision.askedAt ?? this.ctx.now()) + (this.ctx.acquireWithinMs ?? ACQUIRE_WITHIN_MS);
     // What runs answers a result, or (an `each-session` row) the step that makes it, taken as the answer goes.
-    let run: Promise<Result | (() => Result)>;
-    if (row?.target === 'each-session' && m.name === 'channel.history') run = this.#channelHistory(dispatch, channel.member, m);
-    else if (row?.target === 'each-session') run = this.#eachSession(dispatch, channel.member, m);
+    let run: Promise<Result | Step>;
+    if (m.name === 'sheet.list' && row?.target === 'each-session') run = this.#sheetList(dispatch, channel.member, m);
+    else if (row?.target === 'sheet') run = this.#sheet(dispatch, channel, m);
+    else if (row?.target === 'each-session' && m.name === 'channel.history') run = this.#channelHistory(dispatch, channel.member, m);
+    else if (row?.target === 'each-session') run = this.#eachSession(dispatch, channel, m);
     else if (m.name === 'connectors.open' && row?.executor === 'machine') run = this.#open(dispatch, channel, m, by());
     else if (m.name === 'connectors.close' && row?.executor === 'machine') run = this.#close(dispatch, channel, m);
     else if (m.name === 'delivery.receipts' && row?.executor === 'machine') run = this.#receipts(dispatch, channel, m);
@@ -379,11 +414,136 @@ export class Calls {
     else if (m.name === 'endpoint.grants' && row?.executor === 'endpoint') run = this.ctx.grants?.(channel.member) ?? Promise.resolve({ ok: false, code: 'unavailable' });
     else if (m.name === 'endpoint.listings') run = this.#listings(channel.member).then((listings) => ({ ok: true as const, output: { listings } }));
     else run = Promise.resolve({ ok: false, code: 'unavailable' });
-    run.then((result) => answer(typeof result === 'function' ? result() : result), (error: unknown) => {
+    const failed = (error: unknown) => {
       if (error instanceof DecisionMoved) return channel.closed ? undefined : decision.again === undefined ? answer({ ok: false, code: 'unavailable' }) : decision.again();
       this.ctx.log(`endpoint: a \`${m.name.slice(0, 64)}\` call failed: ${(error as Error).message}`);
       answer({ ok: false, code: 'unavailable' });
-    });
+    };
+    // A step is taken in the step its answer is sent; one that hands back a later step is taken again when that is ready.
+    const settle = (result: Result | Step): void => {
+      let made: Result | Promise<Step>;
+      try {
+        made = typeof result === 'function' ? result() : result;
+      } catch (error) {
+        return failed(error);
+      }
+      if (made instanceof Promise) return void made.then(settle, failed);
+      answer(made);
+    };
+    run.then(settle, failed);
+  }
+
+  /** The sheet's standing check for `member` (sheet-standing.ts), over the call's own dispatch. */
+  #standing(member: string, dispatch: EndpointServices['dispatch']): () => Promise<SheetStanding> {
+    const ctx: SheetStandingContext = { ranks: (who) => this.ctx.ranks(who), dispatch, bindings: this.ctx.sheetBindings, records: this.ctx.records };
+    return () => prepareSheetStanding(member, ctx);
+  }
+
+  /**
+   * The question sheet's C6.1 (§P5): a sheet's view, lookup or body. The standing check is prepared first and judged in
+   * the step the read goes to the machine, so a caller who is below `view` by then (the binding moved while the gate
+   * decided) starts no read of the record, and no read that would move the door (N23); then the read, forwarded as any
+   * `machine` read; then the answer made in the step it is sent, judged again: the machine's answer (a failure too, one
+   * whose dispatch rejected among them) only while the caller holds `view` on the session then, else `grade`. A body over
+   * the channel's bound is `too-large` as the remote result's own answer (N17, `execute`'s one bound), so the registry's
+   * `sheet.body` never meets it.
+   */
+  async #sheet(dispatch: EndpointServices['dispatch'], channel: RemoteChannel, m: CallMessage): Promise<Result | Step> {
+    const session = isObject(m.input) && typeof m.input.session === 'string' ? m.input.session : null;
+    if (session === null) return { ok: false, code: 'malformed' };
+    const prepare = this.#standing(channel.member, dispatch);
+    const unavailable = (): Result => ({ ok: false, code: 'unavailable' });
+    const ready = async (): Promise<SheetStanding | null> => {
+      try {
+        return await prepare();
+      } catch (error) {
+        if (!(error instanceof SheetUnavailable)) throw error;
+        this.ctx.log(`endpoint: a \`${m.name}\` read not started: ${error.message}`);
+        return null;
+      }
+    };
+    const verdictOf = (step: SheetStanding): Result | null => {
+      const verdict = step(session, 'view');
+      if (verdict.is === 'moved') return null;
+      if (verdict.is === 'unavailable') return unavailable();
+      if (verdict.is === 'lost') return { ok: false, code: 'grade' };
+      return { ok: true, output: undefined };
+    };
+    // the admission, in the step the read is dispatched (rule 2: `moved` prepares again, once): a refusal here is the
+    // answer, and nothing is read
+    let standing = await ready();
+    if (standing === null) return unavailable();
+    let admission = verdictOf(standing);
+    if (admission === null) {
+      standing = await ready();
+      if (standing === null) return unavailable();
+      admission = verdictOf(standing) ?? unavailable();
+    }
+    if (!admission.ok) return admission;
+    // a machine that failed to answer is a failure as any other, told only to a caller who still views the session
+    const result = await this.#forward(dispatch, 'machine', m).catch((error: unknown) => this.#unanswered(m, error));
+    const judge = (step: SheetStanding): Result | null => {
+      const verdict = verdictOf(step);
+      return verdict === null || !verdict.ok ? verdict : result;
+    };
+    return judgedOnce(standing, prepare, judge, unavailable);
+  }
+
+  /**
+   * The question sheet's C6.1 (§P5): the machine's sheets, cut per session as the answer goes. The summaries with
+   * something on them are kept (N18); the standing check is prepared whatever was kept (N4); in the step the answer is
+   * sent, bindings that cannot be read are `unavailable` whatever was kept, and each summary goes only where the caller
+   * views its session then (one whose own binding read fails is withheld). The door is always the neutral one: its state is the machine's, moved by anyone's read (N23).
+   */
+  async #sheetList(dispatch: EndpointServices['dispatch'], member: string, m: CallMessage): Promise<Result | Step> {
+    if (!holdsToSchema(m.name, m.input)) return { ok: false, code: 'malformed' };
+    // the machine's failure, told after the bindings' readiness as its list would be
+    let failure: Result | null = null;
+    let listed: Fields[] = [];
+    try {
+      const response = await dispatch('machine', 'sheet.list', {});
+      if (!response.ok) failure = { ok: false, code: response.error.code === 'host_unavailable' || response.error.code === 'timeout' ? 'unavailable' : response.error.code };
+      else listed = isObject(response.value) && Array.isArray(response.value.sessions) ? response.value.sessions.filter(isObject) : [];
+    } catch (error) {
+      failure = this.#unanswered(m, error);
+    }
+    const something = (summary: Fields) => summary.unreadable === true || [summary.open, summary.queued, summary.pending, summary.hidden].some((count) => typeof count === 'number' && count > 0);
+    const kept = listed.filter(something);
+    const prepare = this.#standing(member, dispatch);
+    const unavailable = (): Result => ({ ok: false, code: 'unavailable' });
+    let standing: SheetStanding;
+    try {
+      standing = await prepare();
+    } catch (error) {
+      if (!(error instanceof SheetUnavailable)) throw error;
+      this.ctx.log(`endpoint: a \`sheet.list\` answer not sent: ${error.message}`);
+      return unavailable();
+    }
+    const judge = (step: SheetStanding): Result | null => {
+      // the bindings' readiness and the ranks, before any session: alike whatever the machine lists
+      const first = step(NO_SESSION, 'view');
+      if (first.is === 'moved') return null;
+      if (first.is === 'unavailable') return unavailable();
+      if (failure !== null) return failure;
+      const sessions: Fields[] = [];
+      for (const summary of kept) {
+        if (typeof summary.session !== 'string') continue;
+        const verdict = step(summary.session, 'view');
+        if (verdict.is === 'moved') return null;
+        // a summary whose binding cannot be read is withheld, as one not viewed: only the source-wide readiness above may
+        // answer the whole list `unavailable`, or a caller who views nothing could tell a sheet from no sheet (N23)
+        if (verdict.is === 'holds') sessions.push(summary);
+      }
+      return { ok: true, output: { sessions, door: NEUTRAL_DOOR } };
+    };
+    return judgedOnce(standing, prepare, judge, unavailable);
+  }
+
+  /** The question sheet's C6.1: a sheet read the machine never answered (its dispatch rejected), as the failure it is answered by. */
+  #unanswered(m: CallMessage, error: unknown): Result {
+    if (error instanceof DecisionMoved) throw error;
+    this.ctx.log(`endpoint: a \`${m.name}\` call failed: ${(error as Error).message}`);
+    return { ok: false, code: 'unavailable' };
   }
 
   /** P5 O7 M8: a remote unfollow an engine host without follow ownership would apply to every client's follow. */
@@ -531,7 +691,8 @@ export class Calls {
    * registry's grade on. Every read is made first (the answer, each session's placement by its record, the member's
    * ranks); what it resolves to is the cut, which `execute` takes in the same synchronous step as it sends the answer.
    */
-  async #eachSession(dispatch: EndpointServices['dispatch'], member: string, m: CallMessage): Promise<Result | (() => Result)> {
+  async #eachSession(dispatch: EndpointServices['dispatch'], channel: RemoteChannel, m: CallMessage): Promise<Result | (() => Result)> {
+    const member = channel.member;
     const filter = Object.hasOwn(EACH_SESSION, m.name) ? EACH_SESSION[m.name] : undefined;
     const grade = filter?.grade ?? gradeOf(m.name);
     if (filter === undefined || typeof grade !== 'string' || !isSessionRank(grade)) return { ok: false, code: 'unavailable' };
@@ -563,7 +724,10 @@ export class Calls {
     const response = await dispatch('machine', m.name, input).catch((error: unknown) => ({ ok: false as const, error: { code: 'internal', message: (error as Error).message } }));
     if (!response.ok) return done(unavailable(response.error.code));
     const output = response.value ?? null;
-    const sessions = [...new Set(filter.sessions(output, asked))];
+    // the question sheet's C6.1 (N23): a sheet item is placed on its own engine session, so `attention.list`'s app
+    // sessions are read only for its other items, and a sheet the caller cannot view costs no read and fails none
+    const placing = m.name === 'attention.list' && Array.isArray(output) ? output.filter((item) => sheetSessionOf(item) === null) : output;
+    const sessions = [...new Set(filter.sessions(placing, asked))];
     let placed: Map<string, Placement>;
     try {
       placed = new Map(await Promise.all(sessions.map(async (id): Promise<[string, Placement]> => [id, await placeRecorded(id, dispatch)])));
@@ -571,11 +735,20 @@ export class Calls {
       this.ctx.log(`endpoint: a \`${m.name}\` answer could not be cut: ${(error as Error).message}`);
       return done({ ok: false, code: 'unavailable' });
     }
+    // the question sheet's C6.1 (§P7): `attention.list`'s sheet items by the sheet's standing check, prepared over these
+    // ranks whatever the answer holds (N4)
+    const sheetStep = m.name === 'attention.list' ? await prepareOver(ranks, member, { dispatch, bindings: this.ctx.sheetBindings, records: this.ctx.records }, (line) => this.ctx.log(line)) : null;
+    const admits = this.ctx.sheetListed?.(channel) === true ? VIEWED : VIEWED_RUN;
     return () => {
       this.#heard.delete(heard);
       if (!ranks.current()) return { ok: false, code: 'unavailable' };
       const seen = (id: string): Placement[] => [...(listed.has(id) ? [listed.get(id)!] : []), placed.get(id) ?? null, ...(heard.get(id) ?? [])];
-      return { ok: true, output: filter.keep(output, (id) => id !== null && seen(id).every((placement) => ranks.holds(placement, grade)), ranks.ownsMachine(), asked) };
+      const kept = (id: string | null) => id !== null && seen(id).every((placement) => ranks.holds(placement, grade));
+      // a sheet item goes where the check admits it on its own engine session in this step (one the check cannot judge,
+      // the bindings unreadable, is withheld: N23), any other item by its app session's placements; the sessions by the
+      // earliest item of each kept, ties by their ids, each one's items in the machine's order (`bySession`)
+      if (sheetStep !== null) return { ok: true, output: Array.isArray(output) ? bySession(output.filter((item) => (sheetSessionOf(item) === null ? kept(sessionOf(item)) : admits(sheetStep(sheetSessionOf(item)!, 'view'))))) : [] };
+      return { ok: true, output: filter.keep(output, kept, ranks.ownsMachine(), asked) };
     };
   }
 
