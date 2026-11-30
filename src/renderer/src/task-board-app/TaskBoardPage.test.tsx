@@ -25,7 +25,7 @@ const ON = (wakesMaws = false): BoardState => ({ on: true, seq: 3, counts: { ope
 const read = (tasks: BoardTask[] = PIN_LIST.tasks, seq = 3): BoardRead => ({ ok: true, board: { v: 1, seq, tasks } });
 const ASKER = 'session 5eed0000'; // t1's asker, which has no alias
 const card = (id: string) => document.querySelector(`[data-task-card="${id}"]`) as HTMLElement | null;
-const press = (name: string) => screen.getByRole('button', { name, exact: true });
+const press = (name: string) => screen.getByRole('button', { name });
 const sentLines = (fake: FakeClient) => (fake.invoked('taskBoard.act') as { lines: string[] }[]).map((call) => call.lines);
 const lineOf = (fake: FakeClient, n: number) => JSON.parse(sentLines(fake)[n]![0]!) as Record<string, unknown>;
 

@@ -2074,7 +2074,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const row = tasksRow(page);
     await expect(row).toBeVisible({ timeout: 30_000 });
     const order = await page.getByRole('navigation', { name: 'App destinations' }).evaluate((nav) => {
-      const buttons = [...nav.querySelectorAll('button')];
+      const buttons = Array.from(nav.querySelectorAll('button'));
       const at = (test: (button: Element) => boolean) => buttons.findIndex(test);
       return { newChat: at((b) => b.getAttribute('aria-label') === 'New chat'), tasks: at((b) => b.hasAttribute('data-tasks-row')), projects: at((b) => b.textContent?.trim() === 'Projects') };
     });

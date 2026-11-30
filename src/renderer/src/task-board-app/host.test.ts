@@ -8,9 +8,9 @@ import { fakeClient } from '../../../../test/support/fake-client';
 import { TASKS } from './copy';
 import { appTaskBoardHost } from './host';
 
-const KEY = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
-const line = (key = KEY) => doneLine({ key, task: 't1', revision: 2, text: 'logged in with account B', wake: null });
-const applied = (key = KEY): BoardActResult => ({ ok: true, verdicts: [{ v: 1, key, act: 'done', verdict: 'applied', task: 't1', revision: 2, state: 'done', outcome: 't1.1', told: 'next-start' }] });
+const PRESSED = '5eed0000-0000-4000-8000-00000000c001'; // a press's key, in the pin's own form
+const line = (key = PRESSED) => doneLine({ key, task: 't1', revision: 2, text: 'logged in with account B', wake: null });
+const applied = (key = PRESSED): BoardActResult => ({ ok: true, verdicts: [{ v: 1, key, act: 'done', verdict: 'applied', task: 't1', revision: 2, state: 'done', outcome: 't1.1', told: 'next-start' }] });
 
 function setup(current = true, wakesMaws = false) {
   const fake = fakeClient();
