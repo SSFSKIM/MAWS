@@ -263,7 +263,10 @@ export function startBoardWaker(deps: BoardWakerDeps): BoardWaker {
       return;
     }
     const rows = read.waiting.waiting;
-    const stateOf = new Map(rows.map((row) => [row.target.session, row.target.state]));
+    const targetOf = new Map(rows.map((row) => [row.target.session, row.target]));
+    const stateOf = (session: string) => targetOf.get(session)?.state;
+    // delivery can reach a session now: its target runs, a process MAWS runs (a terminal's run is not told)
+    const deliverable = (session: string) => targetOf.get(session)?.state === 'running' && targetOf.get(session)?.runner === 'maws';
     const owedBy = owedBySession(rows, clock.now());
 
     watched.clear();
@@ -284,7 +287,7 @@ export function startBoardWaker(deps: BoardWakerDeps): BoardWaker {
     // launching again in this load
     for (const [session, telling] of tellings) {
       const record = deps.sessions.byEngineId(session);
-      if (!telling.dormant && stateOf.get(session) === 'gone' && (record === null || record.holder.kind === 'none')) sleep(session, telling);
+      if (!telling.dormant && stateOf(session) === 'gone' && (record === null || record.holder.kind === 'none')) sleep(session, telling);
     }
 
     // 2. a telling with something due, and each session owed a telling or holding a sleeping one whose target runs: told,
@@ -292,11 +295,11 @@ export function startBoardWaker(deps: BoardWakerDeps): BoardWaker {
     const told = new Set<string>();
     for (const [session, telling] of tellings) if (!telling.dormant && dueIn(telling)) told.add(session);
     for (const [session, owedRows] of owedBy) if (owedRows[0]!.target.state === 'running') told.add(session);
-    for (const [session, telling] of tellings) if (telling.dormant && stateOf.get(session) === 'running') told.add(session);
+    for (const [session, telling] of tellings) if (telling.dormant && deliverable(session)) told.add(session);
     for (const session of told) {
       if (!active()) return;
       const owedRows = owedBy.get(session) ?? [];
-      await tell(session, stateOf.get(session) === 'running' ? owedRows : [], { afterLaunch: false, resume: stateOf.get(session) === 'running', owed: new Set(owedRows.map((row) => row.key)) });
+      await tell(session, stateOf(session) === 'running' ? owedRows : [], { afterLaunch: false, resume: deliverable(session), owed: new Set(owedRows.map((row) => row.key)) });
     }
 
     // 3. each session whose rows authorize a launch, ordered by its oldest such row's `seq`
@@ -350,17 +353,21 @@ export function startBoardWaker(deps: BoardWakerDeps): BoardWaker {
     return record.appId;
   }
 
-  // MAWS the transcript's last writer, read now. A refusal is latched in `preflight` only where no change of the session
-  // was heard meanwhile; otherwise the session is judged again by a pass. Answers true, false, or QUIET.
+  // MAWS the transcript's last writer, read now. Either answer stands only where no change of the session was heard
+  // during the read (a terminal can write and exit before it returns): otherwise it is no answer, and the session is
+  // judged again by a pass. A refusal is latched in `preflight`. Answers true, false, or QUIET.
   async function writtenByMaws(session: string, appSessionId: AppSessionId): Promise<boolean | typeof QUIET> {
     const before = changesOf(appSessionId);
     const transcript = await race(deps.sessions.transcriptOf(appSessionId));
     if (transcript === QUIET || !active()) return QUIET;
     const writer = transcript === null ? null : await race(lastWriter(transcript));
     if (writer === QUIET || !active()) return QUIET;
+    if (changesOf(appSessionId) !== before) {
+      request();
+      return false;
+    }
     if (writer === OWN_ENTRYPOINT) return true;
-    if (changesOf(appSessionId) !== before) request();
-    else refuse(session, appSessionId, transcript === null ? 'it has no transcript' : 'MAWS did not run it last');
+    refuse(session, appSessionId, transcript === null ? 'it has no transcript' : 'MAWS did not run it last');
     return false;
   }
 
@@ -370,7 +377,7 @@ export function startBoardWaker(deps: BoardWakerDeps): BoardWaker {
     const appSessionId = recordFor(session, null);
     if (appSessionId === null) return;
     const written = await writtenByMaws(session, appSessionId);
-    if (written !== true) return;
+    if (written !== true || !active()) return; // a release's notice can land between the read's answer and this
     // b. the host
     try {
       if (deps.host.want !== undefined && (await race(deps.host.want('board'))) === QUIET) return;
@@ -393,7 +400,8 @@ export function startBoardWaker(deps: BoardWakerDeps): BoardWaker {
     if (k[0]!.target.state === 'running') return tell(session, k, { afterLaunch: false, resume: true, owed: keys });
     if (!k.some((row) => row.target.state === 'gone' && !launched.has(row.key))) return; // nothing authorizes a launch now
     if ((await writtenByMaws(session, appSessionId)) !== true) return;
-    // the holder once more, in the same synchronous stretch as the call
+    // the release's notice, and the holder once more, in the same synchronous stretch as the call
+    if (!active()) return;
     const last = deps.sessions.byEngineId(session);
     if (last === null || last.appId !== appSessionId || last.archived || last.holder.kind !== 'none') return;
     // d. the launch: from here its answer is waited for, and after `ready` the telling's first call
@@ -443,6 +451,12 @@ export function startBoardWaker(deps: BoardWakerDeps): BoardWaker {
 
   // A failed attempt for `keys`: a pass after the next of START_RETRIES_MS; after the third, at each recheck
   function failed(session: string, keys: Set<string>, why: string): void {
+    // a key not among the last attempt's (an act that landed during the start) begins the count afresh
+    const prior = attempts.get(session);
+    if (prior !== undefined && [...keys].some((key) => !prior.keys.has(key))) {
+      prior.cancel?.();
+      attempts.delete(session);
+    }
     const attempt = attempts.get(session) ?? { keys, failures: 0, cancel: null, fired: false };
     attempt.keys = keys;
     attempt.fired = false;
@@ -482,6 +496,21 @@ export function startBoardWaker(deps: BoardWakerDeps): BoardWaker {
       if (!how.resume) return;
       telling.dormant = false;
       for (const call of telling.calls) call.due = true;
+    }
+    if (how.afterLaunch) {
+      // a launch answered: every line already holding a key of K goes at once, the same bytes where its result is
+      // unknown, under a new key where a refusal was kept, whatever its wait
+      const holds = (keys: string[]) => keys.some((key) => how.owed.has(key));
+      for (const call of telling.calls) {
+        if (!call.lines.some((line) => holds(line.keys))) continue;
+        disarm(call);
+        call.due = true;
+      }
+      for (const entry of telling.fresh) {
+        if (!holds(entry.keys)) continue;
+        disarm(entry);
+        entry.due = true;
+      }
     }
     const byTask = new Map<string, string[]>();
     for (const row of rows) {

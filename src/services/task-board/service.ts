@@ -333,20 +333,24 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
         keys.push(line.key);
       }
       // The same bytes each time: a sending whose answer was lost is answered, when it is next sent, with what the door
-      // did the first time. A sending that heard some lines' verdicts is answered with them, the others unknown.
-      const send = async (): Promise<BoardTellResult> => {
-        const { result, stdout } = await doorRun(texts, keys);
-        if (result.ok || result.why !== 'failed') return result;
-        const heard = heardOf(stdout, keys);
-        return heard.some((verdict) => verdict !== null) ? { ok: true, verdicts: heard } : result;
-      };
-      let answer = await send();
-      for (let sending = 2; sending <= DOOR_SENDINGS && !answer.ok && (answer.why === 'busy' || answer.why === 'failed') && !stopped; sending += 1) {
+      // did the first time. A verdict heard, a reply cut short's among them, is that line's; a sending again carries
+      // only the lines still unknown, each as its own bytes, and a line unknown after the last is null.
+      const heard: (BoardVerdict | null)[] = texts.map(() => null);
+      let failure: Extract<BoardActResult, { ok: false }> | null = null;
+      for (let sending = 1; ; sending += 1) {
+        const open = heard.flatMap((verdict, i) => (verdict === null ? [i] : []));
+        const openKeys = open.map((i) => keys[i]!);
+        const { result, stdout } = await doorRun(open.map((i) => texts[i]!), openKeys);
+        const answered = result.ok ? result.verdicts : heardOf(stdout, openKeys);
+        for (const [at, i] of open.entries()) heard[i] = answered[at] ?? null;
+        failure = result.ok ? null : result;
+        if (heard.every((verdict) => verdict !== null)) break;
+        if (failure === null || (failure.why !== 'busy' && failure.why !== 'failed') || sending >= DOOR_SENDINGS || stopped) break;
         await sleep(timing.doorAgainMs);
         if (stopped) break;
-        answer = await send();
       }
-      return answer;
+      if (failure !== null && heard.every((verdict) => verdict === null)) return failure;
+      return { ok: true, verdicts: heard };
     },
 
     async setVersion() {

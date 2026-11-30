@@ -384,13 +384,16 @@ describe('the board’s service for the waker (B3’s §20)', { timeout: 30_000 
     expect(heardCalls(heard).filter((call) => call.argv.join(' ') === 'task act').map((call) => call.stdin)).toEqual([`${line}\n`, `${line}\n`]);
   });
 
-  it('keeps each line’s own result: a reply cut short answers the line it holds a verdict for, and leaves the other unknown, where a window’s `act` is failed whole', async () => {
+  it('keeps each line’s own result: a reply cut short answers the line it holds a verdict for, sends the other again within the call, and leaves it unknown after the last, where a window’s `act` is failed whole', async () => {
     const second = tellWith('0b0a0d00-0000-4000-8000-000000000002', '["t2.1"]').replace('"task":"t1"', '"task":"t2"');
     const heardFirst = `{"v":1,"key":"${KEY}","act":"tell","verdict":"applied","task":"t1","revision":1,"state":"done","told":"now","keys":["t1.1"]}`;
     for (const end of ['exit 1', 'exit 0']) {
-      const cut = shellStandIn(`cat > /dev/null; echo '${heardFirst}'; ${end}`);
+      const log = join(tempDir(), 'acts');
+      const cut = shellStandIn(`cat >> "${log}"; echo '${heardFirst}'; ${end}`);
       const { board } = service(cut, { timing: { doorAgainMs: 20 } });
       expect(await board.tell([tellWith(KEY), second]), end).toEqual({ ok: true, verdicts: [JSON.parse(heardFirst), null] });
+      // three sendings: both lines, then the one still unknown, twice, as its own bytes
+      expect(readFileSync(log, 'utf8'), end).toBe(`${tellWith(KEY)}\n${second}\n${second}\n${second}\n`);
     }
     const one = `{"v":1,"key":"${KEY}","act":"seen","task":"t1","seq":1}`;
     const seenVerdict = `{"v":1,"key":"${KEY}","act":"seen","verdict":"applied","task":"t1","revision":1,"state":"open"}`;
