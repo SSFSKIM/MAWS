@@ -278,7 +278,7 @@ describe('the sheet part, held to the member’s ownership as each page is taken
 
 describe('a page that did not list `rl2.sheet-cards`, and an endpoint that withholds it (V10, B16)', () => {
   /** A transcript as the device reads it, its epochs as their kind (the cards' are random per subscription). */
-  const transcript = (device: SheetDevice, sub: string) => device.feed(sub).map((m) => JSON.stringify({ ...m, ...('epoch' in m ? { epoch: (m as { epoch: string }).epoch === 'stopped' ? 'stopped' : 'e' } : {}) }));
+  const transcript = (device: SheetDevice, sub: string) => device.feed(sub).map((m) => JSON.stringify({ ...m, ...('epoch' in m ? { epoch: (m as unknown as { epoch: string }).epoch === 'stopped' ? 'stopped' : 'e' } : {}) }));
   it('carries, message for message, what the cards carry with the name withheld; a stopped MAWS-run session’s ends `unavailable`', async () => {
     const seen: string[][] = [];
     for (const env of [{}, { MAWS_E2E: '1', MAWS_E2E_ENDPOINT_WITHOUT: 'rl2.sheet-cards' }] as Array<Record<string, string>>) {
