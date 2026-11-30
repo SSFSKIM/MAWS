@@ -196,6 +196,27 @@ describe('the memory', () => {
     expect(selectSheetMemory(useSheets.getState(), A)).toBe(EMPTY_MEMORY);
     off();
   });
+
+  // The question sheet's C6.2 (M2): main says another machine's sheets before this store keeps them per machine (M3), so
+  // until then it takes nothing from them; the same engine session id on another machine is another sheet
+  it('takes nothing from another machine’s `sheet.changed`, a summary or a null for a session this Mac holds', async () => {
+    const fake = fakeClient();
+    const off = connectSheets(fake.client);
+    await fake.reply('sheet.list', { sessions: [summary(A)], door: { known: false } });
+    updateSheetMemory(A, (current) => ({ ...current, drafts: new Map([['q1', draft]]) }));
+    const unwatch = watchSheet(A);
+    await fake.reply('sheet.read', { model: model(A, 1), door: { known: false } });
+    const before = useSheets.getState();
+    fake.event('sheet.changed', { session: A, summary: summary(A, { seq: 9, queued: 2 }) }, OTHER_MACHINE);
+    fake.event('sheet.changed', { session: B, summary: summary(B) }, OTHER_MACHINE);
+    fake.event('sheet.changed', { session: A, summary: null }, OTHER_MACHINE);
+    expect(useSheets.getState()).toBe(before);
+    expect(useSheets.getState().summaries.get(A)?.seq).toBe(1);
+    expect(selectSheetMemory(useSheets.getState(), A).drafts.get('q1')).toEqual(draft);
+    expect(fake.invoked('sheet.read')).toHaveLength(1); // a watched session is not read again for another machine's word
+    unwatch();
+    off();
+  });
 });
 
 // M4's review: what keeps a compact sheet in place once none of its questions waits

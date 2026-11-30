@@ -194,14 +194,24 @@ const NONE_SILENT: ReadonlySet<string> = new Set();
 const sameList = (a: readonly AttentionItem[] | undefined, b: readonly AttentionItem[] | undefined) => JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
 /**
  * C6.2 (Z7): a snapshot's body by its own shape: today's array, or the listed `{items, silent}` (`silent` then the ids the
- * machine holds silent); null for anything else.
+ * machine holds silent); null for anything else. Its items are read per session by `readAttentionChange`. Exported for
+ * test/lane-b/sheet-wire.test.ts, which hands it what the real endpoint sends.
  */
-function snapshotBody(value: unknown): { items: unknown[]; silent: ReadonlySet<string> | null } | null {
+export function readAttentionSnapshot(value: unknown): { items: unknown[]; silent: ReadonlySet<string> | null } | null {
   if (Array.isArray(value)) return { items: value, silent: null };
   if (isObject(value) && Array.isArray(value.items) && Array.isArray(value.silent)) {
     return { items: value.items, silent: new Set(value.silent.filter((id): id is string => typeof id === 'string')) };
   }
   return null;
+}
+
+/**
+ * A session's items as the `attention.changed` schema reads them, its `silent` empty where the body carries none (today's
+ * shape); null for a body that doesn't read. Exported for test/lane-b/sheet-wire.test.ts.
+ */
+export function readAttentionChange(body: unknown): { app: string; items: AttentionItem[]; silent: readonly string[] } | null {
+  const payload = events.readEventPayload('attention.changed', body);
+  return payload.ok ? { app: payload.value.appSessionId, items: payload.value.items, silent: payload.value.silent ?? [] } : null;
 }
 
 export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttention {
@@ -234,12 +244,9 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
 
   /** A session's items as this build reads them, or null (logged) when they don't read. */
   function read(feed: Feed, body: unknown): { app: string; items: AttentionItem[]; silent: readonly string[] } | null {
-    const payload = events.readEventPayload('attention.changed', body);
-    if (!payload.ok) {
-      deps.log(`lane B: ${feed.link.name}: an attention change doesn’t read; left out`);
-      return null;
-    }
-    return { app: payload.value.appSessionId, items: payload.value.items, silent: payload.value.silent ?? [] };
+    const session = readAttentionChange(body);
+    if (session === null) deps.log(`lane B: ${feed.link.name}: an attention change doesn’t read; left out`);
+    return session;
   }
 
   /**
@@ -302,7 +309,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
 
   /** The machine's items, as a snapshot says them: each session's read on its own, one that doesn't read left out. */
   function snapshot(machine: MachineRef, feed: Feed, value: unknown): void {
-    const body = snapshotBody(value);
+    const body = readAttentionSnapshot(value);
     if (body === null) return deps.log(`lane B: ${feed.link.name}: an attention snapshot doesn’t read; left out`);
     const grouped = new Map<unknown, unknown[]>();
     for (const raw of body.items) {

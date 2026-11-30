@@ -75,8 +75,10 @@ export function connectSheets(client: MawsBridge): () => void {
   let live = true;
   let listing = false;
   let heard = false; // the host was heard while a list was out, whose answer may be older than its return
-  const off = client.on('sheet.changed', ({ session, summary }) => {
-    if (!live) return;
+  // The question sheet's C6.2 (M2): main says another machine's sheets as that machine's `sheet.changed`, which this
+  // store, still this Mac's alone, takes nothing from: the same engine session id there is another sheet
+  const off = client.on('sheet.changed', ({ session, summary }, { machine }) => {
+    if (!live || machine !== client.localMachine) return;
     if (held !== null) held.push([session, summary]);
     else applySummary(session, summary);
     if (watchers.has(session)) read(client, session);

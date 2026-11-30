@@ -45,9 +45,12 @@ export interface SessionSubscribeRequest {
 }
 /**
  * P5 O7 M6: the machine's `attention` feed, which names no session; M5a's `artifacts` feed (behind `rl2.artifacts`) the
- * same. P5 O8 M7b: a project's `channel` feed (behind `rl2.channel`) names its project, and no other feed does.
+ * same. P5 O8 M7b: a project's `channel` feed (behind `rl2.channel`) names its project, and no other feed does. The
+ * question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md, §Q2, Z3): the machine's
+ * `sheet` feed (behind `rl2.sheet`) names none either. Its gate is here and not in the adapter alone, since this table
+ * sends a kept subscription again on every channel by itself: an endpoint older than the name closes the channel on it.
  */
-export type MachineFeedRequest = { feed: 'attention' | 'artifacts'; project?: undefined; session?: undefined; view?: undefined; cursor?: undefined } | { feed: 'channel'; project: string; session?: undefined; view?: undefined; cursor?: undefined };
+export type MachineFeedRequest = { feed: 'attention' | 'artifacts' | 'sheet'; project?: undefined; session?: undefined; view?: undefined; cursor?: undefined } | { feed: 'channel'; project: string; session?: undefined; view?: undefined; cursor?: undefined };
 export interface SubscriptionSink {
   /** A snapshot or missing starts the stream over from `at`. */
   subbed(mode: 'replay' | 'snapshot' | 'missing', at: Cursor): void;
@@ -248,7 +251,7 @@ export class SubTable {
       }
       return void this.#deps.send({ t: 'sub', sub: entry.id, session: request.session, ...(request.view === undefined ? {} : { view: request.view }), ...(agentId === undefined ? {} : { agentId }), cursor: entry.cursor, credit });
     }
-    const gated = request.feed === 'artifacts' ? 'rl2.artifacts' : request.feed === 'browser.inventory' ? 'rl2.browser-screencast' : request.feed === 'channel' ? 'rl2.channel' : null;
+    const gated = request.feed === 'artifacts' ? 'rl2.artifacts' : request.feed === 'browser.inventory' ? 'rl2.browser-screencast' : request.feed === 'channel' ? 'rl2.channel' : request.feed === 'sheet' ? 'rl2.sheet' : null;
     if (peers?.includes('rl2.feeds') !== true || (gated !== null && !peers.includes(gated))) {
       this.#remove(entry);
       return void queueMicrotask(() => entry.sink.ended('not-offered'));

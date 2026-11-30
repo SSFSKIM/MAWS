@@ -86,8 +86,6 @@ const eachSession: OfferRow = { kind: 'call', executor: 'machine', target: 'each
  * handed to the channel (sheet-standing.ts).
  */
 const sheet = (kind: 'call' | 'act'): OfferRow => ({ kind, executor: 'machine', target: 'sheet' });
-/** N21: the sheet's names this build offers and its own app does not send yet. C6.2 removes each as its adapter takes it. */
-export const SHEET_ENDPOINT_ONLY: readonly string[] = ['sheet.view', 'sheet.lookup', 'sheet.body', 'sheet.put', 'sheet.list'];
 /** The rows `rl2.sheet` lists (§P8): what an endpoint whose capability is withheld does not offer (`withoutSheet`). */
 export const SHEET_ROWS: readonly string[] = ['sheet.view', 'sheet.lookup', 'sheet.body', 'sheet.put', 'sheet.list'];
 /**

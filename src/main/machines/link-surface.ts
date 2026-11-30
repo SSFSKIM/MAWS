@@ -34,7 +34,7 @@ const CLIENT_RULES = {
   // UX wave U2b (panel finding 3): `mods.foldSummariesChanged` is the machine's own switch said to its own app's mods lists;
   // no list of another machine's mods is drawn here (`mods.list` is not offered over a link, remote-unavailable.ts)
   names: ['attention.navigate', 'attention.notified', 'engine.budget', 'host.status', 'host.supervisorStatus', 'clientPort.request', 'daemon.engineHandover', 'host.browserIdle', 'engine.prestart' /* ticket 851 (R4-6): the engine host's word to mawsd's endpoint about a prestart's hidden row, heard by no app and no link */, 'projects.act.request', 'projects.act.withdrawn' /* the project registry's M12: mawsd's request to its own app and its withdrawal, never a link's */, 'mods.foldSummariesChanged',
-    'sheet.changed' /* the question sheet's C3 M2: this machine's sheets to its own app; no remote caller reads a sheet until C6 */],
+    'sheet.changed' /* the question sheet's C3 M2: this machine's sheets to its own app, which no profile's mawsd relays; C6.2: main's adapter says it for an RL2 machine from that machine's `sheet` feed (src/main/lane-b/remote-sheet.ts) */],
 };
 
 const placedBy = (rules: { namespaces: string[]; names: string[] }) => (name: string) => rules.names.includes(name) || rules.namespaces.includes(name.slice(0, name.indexOf('.')));

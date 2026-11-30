@@ -95,6 +95,10 @@
 //   session's folders. A keyed read (`files.read` with `named`) and the four outside acts are handed, with their caller,
 //   to ./remote-outside-files.ts, which alone decides when a request becomes an outside act; the copy route reads a
 //   session's file through the same read.
+// - The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md, §Q3): a session's
+//   sheet there, its five names (`SHEET_OVER_LINK`) and the machine's `sheet` feed, ./remote-sheet.ts's, each asked only
+//   on a channel whose endpoint lists `rl2.sheet`; `sheet.read`, `sheet.upload` and `sheet.session` take the manager's
+//   path, which refuses them before the link.
 import type { Socket } from 'node:net';
 import type { MessageChannelMain } from 'electron';
 import type { OpenAnswer } from '@shared/client/port';
@@ -141,6 +145,7 @@ import { chooserTimings, openTiming, type ChooserRead, type OpenTiming } from '.
 import { createSpawnAttempts } from './remote-spawn';
 import { readFileInPages, readInPages } from './remote-files-read';
 import { createRemoteOutsideFiles } from './remote-outside-files';
+import { createRemoteSheets, SHEET_OVER_LINK } from './remote-sheet';
 import { createRemoteForwards, REMOTE_FORWARDS_TIMING, type RemoteForwards, type RemoteForwardsTiming } from './remote-forward';
 import { createRemotePty, PTY_NAMES, REMOTE_PTY_TIMING, type RemotePtyTiming } from './remote-pty';
 import { uploadInParts } from './remote-upload';
@@ -500,6 +505,8 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
     holdMs: (link) => budgetedMs(link.budgets, 'files.read') ?? timing.carriedCallMs,
     log: deps.log,
   });
+  // the question sheet's C6.2 (§Q3): a session's sheet on the machine, and the machine's `sheet` feed
+  const sheets = createRemoteSheets({ remote: deps.remote, onRemote: deps.onRemote, emit: deps.emit, bounded: (handle, deadline) => bounded(handle, deadline), timing, log: deps.log });
   // P5 O7 M5a: artifacts
   const artifacts = createRemoteArtifacts({
     remote: deps.remote,
@@ -968,6 +975,7 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
   }
 
   async function run(link: RemoteLink, name: CommandName, fields: Fields, ctx: MainContext): Promise<CommandResult<CommandName>> {
+    if (SHEET_OVER_LINK.has(name)) return sheets.dispatch(link, name, fields); // C6.2: its own gate, before REMOTE_NEEDS' refusal below
     const deadline = now() + timing.sendPendingMs;
     if (needsProjectActs(name, fields)) {
       const peers = link.peerCapabilities();
@@ -1023,7 +1031,7 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
   }
 
   return {
-    handles: (name) => ENGINE_HOST_ACTS.has(name) || MACHINE_ACTS.has(name) || PROJECT_CALLS.has(name) || SESSION_CALLS.has(name) || GIT_READ_CALLS.has(name) || MACHINE_CALLS.has(name) || SUBSTITUTES.has(name) || PAGED_READS.has(name) || TARGETED_CALLS.has(name) || WATCH_COMMANDS.has(name) || PTY_NAMES.has(name) || artifacts.handles(name),
+    handles: (name) => ENGINE_HOST_ACTS.has(name) || MACHINE_ACTS.has(name) || PROJECT_CALLS.has(name) || SESSION_CALLS.has(name) || GIT_READ_CALLS.has(name) || MACHINE_CALLS.has(name) || SUBSTITUTES.has(name) || PAGED_READS.has(name) || TARGETED_CALLS.has(name) || WATCH_COMMANDS.has(name) || PTY_NAMES.has(name) || artifacts.handles(name) || SHEET_OVER_LINK.has(name),
     async dispatch(link, name, input, ctx) {
       try {
         return await run(link, name, record(input) ?? {}, ctx);
@@ -1068,6 +1076,7 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
       offRemote();
       checkout.stop();
       attention.stop();
+      sheets.stop(); // C6.2
       spawns.stop();
       ptys.stop();
       forwards.stop();
