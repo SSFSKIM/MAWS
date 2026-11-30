@@ -57,7 +57,7 @@ export function WaitingCard({ appSessionId }: { appSessionId: AppSessionId }) {
       <h3 className="flex h-10 min-w-0 items-center gap-1.5 px-3 font-medium">
         {WAITING.title}
         {items.length > 1 && ' '}
-        {items.length > 1 && <BareCount count={items.length} meaning={WAITING.countName(items.length)} />}
+        {items.length > 1 && <BareCount count={items.length} meaning={WAITING.countName(items.length, items.filter((item) => taskOfItem(item.id) !== null).length)} />}
       </h3>
       <div className="flex min-w-0 flex-col pb-1">
         {items.map((item) => {

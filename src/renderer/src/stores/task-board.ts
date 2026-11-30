@@ -6,8 +6,9 @@
 //
 // The state is read once the link is ready and taken from every `taskBoard.changed`, which carries it whole. While the
 // page is open the snapshot is read at its opening, at each change, and every BOARD_SHOWN_MS while the window is visible;
-// the closed tasks while their tab shows, at its showing and at each change; one task for the page's task where the
-// snapshot does not hold it (a closed task's card), after each snapshot read, and after an act on a task was answered.
+// the closed tasks while their tab shows, at its showing, at each change, and at the interval while they were not listed;
+// one task for the page's task where the snapshot does not hold it (a closed task's card, or a snapshot that could not
+// be read), after each snapshot read, and after an act on a task was answered.
 // A change whose `seq` is the one already applied reads nothing: every write moves the `seq` (a `shown`, a `seen` and a
 // comment among them), and such a change is a read failing or recovering, or the wake's word. With the page closed
 // nothing but the state is read. The state, the snapshot and the closed tasks each keep one read in flight and one
@@ -198,7 +199,8 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
       timer = setInterval(() => {
         if (!visible()) return;
         readBoard();
-        if (get().closedTrouble !== null) readClosed(); // a Closed read not had is tried again while its tab shows
+        // a Closed list not had (the wire's failure, or sminos's word that it could not list) is tried again while its tab shows
+        if (get().closedTrouble !== null || get().closed?.ok === false) readClosed();
       }, BOARD_SHOWN_MS);
     else if (!onScreen() && timer !== null) {
       clearInterval(timer);
@@ -253,7 +255,10 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
 
   function readBoard(): void {
     run(reads.board, onScreen, () => asked(() => client.invoke('taskBoard.board', {})), (answer, mark) => {
-      if (!answer.ok) return set({ trouble: answer.trouble });
+      if (!answer.ok) {
+        set({ trouble: answer.trouble });
+        return readPlaced();
+      }
       set({ board: answer.value, trouble: null, marks: { ...get().marks, board: mark } });
       readPlaced();
     });
@@ -304,11 +309,13 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
     });
   }
 
-  // The page's task, where the snapshot shown does not hold it
+  // The page's task, where the snapshot shown does not hold it. A snapshot that did not read (sminos's own word that it
+  // could not, or the wire's failure with none kept) holds no task; before the first one is in, it may
   const placedUnread = (): string | null => {
     const id = place?.task;
-    const board = get().board;
-    return !id || !board?.ok || board.board.tasks.some((task) => task.id === id) ? null : id;
+    const { board, trouble } = get();
+    if (!id || (board === null && trouble === null)) return null;
+    return board?.ok && board.board.tasks.some((task) => task.id === id) ? null : id;
   };
   function readPlaced(): void {
     const id = placedUnread();

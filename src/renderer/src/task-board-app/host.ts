@@ -4,7 +4,10 @@
 // only one (B2's P10). A new line goes out only for a task that is current (the store's Q5): otherwise no call is made
 // and it is answered `failed`. A line this host let go before goes again as it was, current or not, for as long as the
 // door has given its act no verdict: changing it would be another line under a used key, and the door answers the same
-// line again with its first verdict. A line is kept until a verdict for its key, or a call the door refused whole.
+// line again with its first verdict. A line is kept until a verdict for its key, or a call the door refused whole. A
+// call main refused before sending it (`host_unavailable`: no daemon on its link; src/main/machines/task-board-peer.ts)
+// let nothing go, so a line no earlier call carried is not kept by it: pressed again, it is a new line, and waits for a
+// read of the link that came back (Q5).
 // Whether MAWS wakes a MAWS-run session is read from the board's state each time it is asked. A link opens in the
 // system's browser, as a transcript's does; only an http or https one reaches it.
 //
@@ -37,15 +40,19 @@ const web = (url: string): boolean => {
 };
 
 export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardStore = theStore): TaskBoardHost {
-  const unanswered = new Map<string, BoardActLine>(); // each key let go and not yet answered, with the line it carried
+  // Each key let go and not yet answered: the line it carried, the calls carrying it still out, and whether one may have
+  // reached the door
+  const unanswered = new Map<string, { line: BoardActLine; out: number; reached: boolean }>();
   // One call of the door with one line's text. A call the wire did not carry, or that passed its budget, is `failed`:
-  // nobody knows whether the door took it, so the card offers the same line again.
-  const call = async (line: BoardActLine): Promise<BoardActResult> => {
+  // nobody knows whether the door took it, so the card offers the same line again. `unsent`: main refused it before any
+  // daemon was handed it.
+  const call = async (line: BoardActLine): Promise<{ result: BoardActResult; unsent: boolean }> => {
     try {
       const result = await client.invoke('taskBoard.act', { lines: [lineText(line)] });
-      return result.ok ? result.value : { ok: false, why: 'failed', message: result.error.message };
+      if (result.ok) return { result: result.value, unsent: false };
+      return { result: { ok: false, why: 'failed', message: result.error.message }, unsent: result.error.code === 'host_unavailable' };
     } catch (error) {
-      return { ok: false, why: 'failed', message: error instanceof Error ? error.message : String(error) };
+      return { result: { ok: false, why: 'failed', message: error instanceof Error ? error.message : String(error) }, unsent: false };
     }
   };
   return {
@@ -53,10 +60,14 @@ export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardSt
     async act(line) {
       const before = unanswered.get(line.key);
       if (before === undefined && !store.current(line.task)) return { ok: false, why: 'failed', message: TASKS.notRead };
-      const going = before ?? line;
-      unanswered.set(going.key, going);
-      const result = await call(going);
-      if (settled(going.key, result) && unanswered.get(going.key) === going) unanswered.delete(going.key);
+      const going = before ?? { line, out: 0, reached: false };
+      unanswered.set(going.line.key, going);
+      going.out += 1;
+      const { result, unsent } = await call(going.line);
+      going.out -= 1;
+      if (!unsent) going.reached = true;
+      const done = settled(going.line.key, result) || (!going.reached && going.out === 0);
+      if (done && unanswered.get(going.line.key) === going) unanswered.delete(going.line.key);
       return result;
     },
     current: (task) => store.current(task),

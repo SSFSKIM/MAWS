@@ -319,11 +319,14 @@ export function ListedHoverCard({ appId, title, open, onOpenChange, children }: 
 
 function ListedBody({ appId }: { appId: AppSessionId }) {
   const listed = useSessions((s) => s.listed.get(appId));
+  const pending = useAttention((s) => selectPendingOf(s, appId)); // its machine's feed, as its row reads it
   const machine = useMachineMark(appId);
   const now = useNow();
   const atRest = useContext(OpenedByKeyboard);
   if (!listed) return null;
-  const glyph = listedGlyph(listed.state);
+  const glyph = listedGlyph(listed.state, pending);
+  // The Task Board's B3: a task shown as the record's card shows it, with no Open (there is no board of its machine here)
+  const waiting = waitingItem(pending);
   const issued = Date.parse(listed.issued);
   // W77: the age alone, the state word the glyph's (at rest on a card the keyboard opened); N155: "Stopped" stays, since its glyph is Done's
   const meta = [atRest ? glyph.label : wordAtRest(glyph), Number.isFinite(issued) ? formatAgo(Math.max(0, now - issued), { narrow: true }) : null].filter(Boolean).join(' · ');
@@ -341,6 +344,11 @@ function ListedBody({ appId }: { appId: AppSessionId }) {
       </p>
       <Owners appId={appId} />
       <ReachLine address={appId} />
+      {waiting && isBoardItem(waiting.oldest.id) && (
+        <div className="mt-1 border-t border-border pt-3">
+          <TaskPreview item={waiting.oldest} />
+        </div>
+      )}
     </div>
   );
 }

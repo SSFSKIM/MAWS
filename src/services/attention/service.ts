@@ -160,7 +160,7 @@ interface SessionState {
   sheet: AttentionItem[]; // the question sheet's C3 M4
   board: AttentionItem[]; // the Task Board's B3
   signature: string;
-  stored: string; // the Task Board's B3: the signature of what the store is to hold, the list less its board items
+  stored: string; // the Task Board's B3: the signature of what the store is to hold, the list less its sheet and board items
   // retired live since this run started, per kind: the moment (ms) before which a persisted item of the kind stays retired
   retiredBefore: Map<AttentionItem['kind'], number>;
   apiError: string | null; // the main conversation's last assistant message, when it is the engine's API error envelope: its text
@@ -183,9 +183,11 @@ export function startAttentionService(deps: AttentionServiceDeps): AttentionServ
     if (!state) sessions.set(id, (state = { broker: [], derived: new Map(), owner: [], laneA: [], sheet: [], board: [], signature: '[]', stored: '[]', retiredBefore: new Map(), apiError: null, mode: null, unreconciled: new Set() }));
     return state;
   };
-  // What the store holds: every list but the board's, which is published and never persisted (the comment at the top)
-  const durable = (state: SessionState): AttentionItem[] => [...state.broker, ...state.derived.values(), ...state.owner, ...state.laneA.map((e) => e.item), ...state.sheet];
-  const merged = (state: SessionState): AttentionItem[] => [...durable(state), ...state.board];
+  // What the store holds: every list but the sheet's and the board's, which are published and never persisted (the
+  // comment at the top; HR5, the sheet's holder's: a sheet item's kind is one the load's merge skips and the sheet's
+  // feed re-projects them at start, so a stored row serves nothing and would refuse a discovered record its bind)
+  const durable = (state: SessionState): AttentionItem[] => [...state.broker, ...state.derived.values(), ...state.owner, ...state.laneA.map((e) => e.item)];
+  const merged = (state: SessionState): AttentionItem[] => [...durable(state), ...state.sheet, ...state.board];
 
   // Persistence (M5 review): the sessions whose stored list is behind the in-memory one, written in order; a failed
   // write stays owed, is retried with the next change and after PERSIST_RETRY_MS, and makes settled() reject until a
