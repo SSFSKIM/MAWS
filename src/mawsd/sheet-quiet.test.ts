@@ -66,7 +66,7 @@ function daemon(sminos: string, files: Files, options: { deaf?: boolean; pollMs?
     log: () => {},
   });
   let count: SheetCount | null = null;
-  const deaf = ((_root: string, _options: unknown, _heard: () => void) => ({ close: () => {}, on: () => undefined, reconcileNow: () => {} }) as unknown as WatchTreeHandle) as unknown as NonNullable<SheetWatchDeps['watch']>;
+  const deaf = (() => ({ close: () => {}, on: () => undefined, reconcileNow: () => {} }) as unknown as WatchTreeHandle) as unknown as NonNullable<SheetWatchDeps['watch']>;
   const seam = sheetWaitingSeam({
     root: () => (state === 'loaded' && service !== null ? ({ sheet: service } as unknown as SpineRoot) : null),
     watch: {
@@ -181,7 +181,7 @@ describe('a quiet machine (V15 to V19)', () => {
     expect(p.take()).toEqual([[TWO, 'waiting', 2]]);
   });
 
-  it('a frame in flight when the process stops is told again by the next one: the kept stamp is behind the disk, so its watch loads', async () => {
+  it('a frame in flight when the process stops is told again by the next one: the kept stamp is behind the disk, so its watch loads, on the backoff of the ask before', async () => {
     const sminos = home();
     const files: Files = { notified: {}, sheets: null };
     const p = await firstStart(sminos, files);
@@ -190,10 +190,16 @@ describe('a quiet machine (V15 to V19)', () => {
     expect(p.take()).toEqual([[TWO, 'waiting', 2]]);
     p.end(); // stopped before the hub's confirmation: the stated window in which an ask can push twice (V16)
 
-    const next = daemon(sminos, files);
+    // the stopped process asked a load for this same difference (the stamp moved) a moment ago, and kept that ask in
+    // `retry`: the next one asks again once its wait passed, not at once (V18)
+    const clock = { at: Date.now() };
+    const next = daemon(sminos, files, { pollMs: 40, clock });
     // sminos restates its (empty) set at its welcome: the requests' part is known again, the sheet's confirmed part carried
     next.notifier.pendingSet('p1', []);
     expect(next.take()).toEqual([[TWO, 'settled', 1]]);
+    await sleep(200);
+    expect(next.loads).toEqual([]);
+    clock.at += 61_000;
     await vi.waitFor(() => expect(next.frames.length).toBe(1), { timeout: 3_000, interval: 10 });
     expect(next.loads).toEqual(['event']);
     expect(next.take()).toEqual([[TWO, 'waiting', 2]]);

@@ -167,18 +167,22 @@ describe('the number is a sum of two parts per listing (V16, V17; B11)', () => {
   });
 
   it('a MAWS-run session’s sheet is told under its app session id, beside the engine host’s count, in either order', () => {
-    const w = counting();
-    w.notifier.laneBCount(APP, 1);
-    w.notifier.sheet(T1, APP, ['q1'], ['q1'], 's1');
-    expect(w.take(true)).toEqual([
-      [APP, 'waiting', 1],
-      [APP, 'waiting', 2],
-    ]);
-    w.confirmAll();
-    const a = w.restart();
+    /** The engine host's one request and the sheet's one question under the app session id, told and confirmed. */
+    const laneB = () => {
+      const w = counting();
+      w.notifier.laneBCount(APP, 1);
+      w.notifier.sheet(T1, APP, ['q1'], ['q1'], 's1');
+      expect(w.take(true)).toEqual([
+        [APP, 'waiting', 1],
+        [APP, 'waiting', 2],
+      ]);
+      w.confirmAll();
+      return w;
+    };
+    const a = laneB().restart();
     a.notifier.laneBSet(new Map());
     expect(a.take(true)).toEqual([[APP, 'settled', 1]]);
-    const b = w.restart();
+    const b = laneB().restart();
     b.notifier.sheet(T1, APP, [], ['q1'], 's2');
     expect(b.take(true)).toEqual([[APP, 'settled', 1]]);
   });
