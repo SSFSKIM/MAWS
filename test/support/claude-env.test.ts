@@ -58,4 +58,12 @@ describe('ownerPlugins', () => {
     ];
     expect(ownerPlugins(init, ['/tmp/maws-s2-config-x'])).toEqual(['neighbour@m', 'unplaced@m']);
   });
+
+  it("leaves out MAWS's own subagent-tell mod, which a normalized session.init lists with no path", () => {
+    const init = [
+      { name: 'maws-tell', source: 'maws-tell@inline' },
+      { name: 'prompt-autosave', source: 'prompt-autosave@inline' },
+    ];
+    expect(ownerPlugins(init, [])).toEqual(['prompt-autosave@inline']);
+  });
 });
