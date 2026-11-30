@@ -43,6 +43,20 @@ const SHEET_DYNAMIC = { selector: `ImportExpression[source.value=/${PORTABLE_DYN
 // The app's own paths, as SHEET_PATTERNS's regex refuses them, for `import()` (`\W` stands for the slash, as above).
 const SHEET_APP_DYNAMIC = { selector: 'ImportExpression[source.value=/^(?:\\.\\.\\W)+(?:ipc|stores|panel|session|lane-a|lane-b|tools)(?:\\W|$)/]', message: SHEET };
 // Question sheet C3 end
+// Task Board B2 start (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §13): the board's components are
+// imported as they stand by the page (B2), the app (B3) and the phone (B4), so they keep the sheet's boundary, and of
+// the sheet they take what its index exports (`sheetLinkAction`), never a file behind it.
+const TASK_BOARD = 'src/renderer/src/task-board/ is the Task Board\'s portable half (B2 §13): no Electron, no Node, no window.maws, none of the app\'s IPC, stores, panel, session, lanes or tools, and of the sheet only its index; reach the app through TaskBoardHost (src/renderer/src/task-board/host.ts).';
+const TASK_BOARD_PATHS = ['electron', ...NODE_MODULES].map((name) => ({ name, message: TASK_BOARD }));
+const TASK_BOARD_PATTERNS = [
+  { group: ['node:*'], message: TASK_BOARD },
+  { regex: '^(\\.\\./)+(ipc|stores|panel|session|lane-a|lane-b|tools)(/|$)', message: TASK_BOARD },
+  { regex: '^(\\.\\./)+sheet/(?!index$)', message: TASK_BOARD },
+];
+const TASK_BOARD_DYNAMIC = { selector: `ImportExpression[source.value=/${PORTABLE_DYNAMIC.source}/]`, message: TASK_BOARD };
+// The app's own paths and the sheet's files, as TASK_BOARD_PATTERNS refuses them, for `import()` (`\W` stands for the slash)
+const TASK_BOARD_APP_DYNAMIC = { selector: 'ImportExpression[source.value=/^(?:\\.\\.\\W)+(?:(?:ipc|stores|panel|session|lane-a|lane-b|tools)(?:\\W|$)|sheet\\W(?!index$))/]', message: TASK_BOARD };
+// Task Board B2 end
 // P5 O1 M3 start (docs/doperpowers/plans/2026-10-27-p5-o1-seams.md, M3): the machine-bound services, the ones P5 moves
 // to mawsd (survey §2 items 1-7 and 12), import no Electron (value, type or dynamic) and not main's open-external (an
 // Electron effect): every client-only effect goes through the injected client port (OX4). P5 O3-C moved the spine and
@@ -163,7 +177,7 @@ const COMPILED_POSTFIX = {
 module.exports = defineConfig(
   // electron-vite bundles its config to electron.vite.config.<ms>.mjs beside it for the moment it loads it; the gate's
   // static job lints while it builds, and a file listed then gone failed the lint (ENOENT, run 39599150487).
-  { ignores: ['.doperpowers/', 'out/', 'dist/', 'node_modules/', 'mockups/', 'research/', 'spikes/', 'plugins/', 'test-results/', 'playwright-report/', '.claude/', 'apps/*/dist/', 'apps/*/.wrangler/', 'electron.vite.config.*.mjs', 'test/fixtures/sheet/set/'] }, // DC3: the desk apps' build and wrangler state
+  { ignores: ['.doperpowers/', 'out/', 'dist/', 'node_modules/', 'mockups/', 'research/', 'spikes/', 'plugins/', 'test-results/', 'playwright-report/', '.claude/', 'apps/*/dist/', 'apps/*/.wrangler/', 'electron.vite.config.*.mjs', 'test/fixtures/sheet/set/', 'test/fixtures/task-board/set/'] }, // DC3: the desk apps' build and wrangler state
   js.configs.recommended,
   tseslint.configs.recommended,
   {
@@ -245,6 +259,19 @@ module.exports = defineConfig(
         'error',
         { object: 'window', property: 'maws', message: SHEET },
         { object: 'globalThis', property: 'maws', message: SHEET },
+      ],
+    },
+  },
+  // Task Board B2: the board's components' boundary (TASK_BOARD, above), their suites and test support included
+  {
+    files: ['src/renderer/src/task-board/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': ['error', { paths: TASK_BOARD_PATHS, patterns: [...TASK_BOARD_PATTERNS, ...YJS_PATTERNS, ...ENDPOINT_PATTERNS, SERVICE_COMPOSITION] }],
+      'no-restricted-syntax': ['error', TASK_BOARD_DYNAMIC, TASK_BOARD_APP_DYNAMIC, COMPILED_POSTFIX, YJS_DYNAMIC],
+      'no-restricted-properties': [
+        'error',
+        { object: 'window', property: 'maws', message: TASK_BOARD },
+        { object: 'globalThis', property: 'maws', message: TASK_BOARD },
       ],
     },
   },
@@ -334,6 +361,12 @@ module.exports = defineConfig(
     files: ['test/**/*.{ts,tsx}', 'e2e/**/*.ts'],
     ignores: ['test/endpoint/**'],
     rules: { 'no-restricted-imports': ['error', { patterns: ENDPOINT_PATTERNS }] },
+  },
+  // Question sheet C6.1 M4: the live rig proves the built mawsd's endpoint with the endpoint's own harness (its hub,
+  // carriers, org fixtures and fake sminos), as process-endpoint.test.ts does, so it leaves out ENDPOINT_PATTERNS too.
+  {
+    files: ['test/live/sheet-remote.live.test.ts'],
+    rules: { 'no-restricted-imports': 'off' },
   },
   // P5 O7 M1 (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, "Proves"): the app's RL2 link is proved against
   // the endpoint's own harness (test/endpoint/sub-harness.ts, its org fixtures) and pins its timing to the endpoint's

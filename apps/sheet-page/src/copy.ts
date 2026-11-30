@@ -65,3 +65,15 @@ export const OUTLINE = {
   drafted: (n: number) => `${n} drafted`, // after the count: "8 questions · 3 drafted"
   queued: 'queued', // before a stopped session's queued answer
 } as const;
+
+// What the page itself says of the Task Board (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md, "The
+// look"); the board's own words are its components' (src/renderer/src/task-board/)
+export const BOARD = {
+  name: 'Tasks', // K18: the bar's name on the board, and the browser tab's title, "(n) Tasks" with n open blocking tasks
+  allTasks: 'All tasks', // K18: the link back to the list, in the bar below 900 px on a task
+  toSheet: 'Sheet', // K18: the bar's quiet link from the board to the sheet's overview
+  toBoard: 'Tasks', // K18: the same link back, on the sheet's overview
+  noAnswer: 'MAWS did not answer.', // this child's own: an act with no answer, or not one of the door's
+  notConnected: 'Not connected to MAWS.', // this child's own: an act not sent, no connection being proven
+  notRead: 'This task is being read again.', // this child's own: a new act on a task not yet read on this connection (P21)
+} as const;

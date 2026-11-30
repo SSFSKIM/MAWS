@@ -1,0 +1,97 @@
+// Every word the board's components draw (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md, "The look",
+// K2 to K18; the word cut's rules, docs/doperpowers/specs/2026-11-16-word-cut-design.md). The words the frames and "The
+// look" give are marked by the settlement that gives them; the rest are this child's own, marked "own", for the owner to
+// see on the built board (M5). Text an agent wrote (a title, an alias, an agent's name, a tag, sminos's reason) is
+// passed in and drawn as text.
+export const BOARD_WORDS = {
+  open: 'Open', // K2: the list's first tab, with the count of open tasks
+  closed: 'Closed', // K2
+  tabs: 'Tasks', // own: the tab list's accessible name
+  classes: { blocking: 'Blocking', needed: 'Needed', optional: 'Optional' }, // K3, K7
+  updated: 'Updated', // K4, K7, K11
+  new: 'new', // K11: an agent's comment new since the task was last seen
+  due: (day: string) => `due ${day}`, // K4, K7
+  from: (agent: string) => `from ${agent}`, // K4, K7: where a subagent asked
+  session: (id: string) => `session ${id.slice(0, 8)}`, // K5: an asker with no alias
+  states: { running: 'running', stopped: 'stopped', ended: 'ended' }, // K5
+  askedBy: 'Asked by', // K7
+  today: 'today', // K6, K7: a day that is today
+  // K6, K14: what became of a closed task
+  closedHow: { done: 'Done by you', declined: 'Declined by you', withdrawn: 'Withdrawn by its session' },
+  keptList: 'A closed task is kept for 30 days.', // K6: under the closed rows
+  keptDone: 'The asker can reopen it. It is kept for 30 days.', // K14
+  kept: 'It is kept for 30 days.', // K14: a declined or a withdrawn one
+  noClosed: 'No task was closed here in the last 30 days.', // own: the Closed tab with nothing in it
+  // K16: nothing open, two lines in the list's place
+  empty: 'No open tasks on this Mac',
+  emptyNote: 'A session’s tasks for you appear here when it assigns one.',
+  noTag: (tag: string) => `No open task is tagged ${tag}.`, // own: a tag's filter that leaves nothing open
+  noClosedTag: (tag: string) => `No closed task is tagged ${tag}.`, // own: a tag's filter that leaves nothing closed
+  removeTag: (tag: string) => `Show every task, not only ${tag}`, // own: the filter chip's accessible name (K17)
+  // K15: an act that came second, a note at the list's head until the person closes it
+  second: {
+    done: (id: string) => `${id} was already completed`,
+    declined: (id: string) => `${id} was already declined`,
+    withdrawn: (id: string) => `${id} was withdrawn by its session`,
+  },
+  closeNote: 'Close', // own: the note's close button, its accessible name
+  // K8: one field for the three acts
+  field: 'A note, a comment, or the reason you decline',
+  fieldName: (id: string) => `Your note on ${id}`, // own: the field's accessible name
+  decline: 'Decline',
+  comment: 'Comment',
+  done: 'Done',
+  // K9, K10: what the card says of its asker above the buttons, and the wake's box
+  wake: (asker: string) => `Wake ${asker}`,
+  running: (asker: string) => `${asker} is running and hears of a Done or a comment at once.`,
+  stoppedWoken: (asker: string) => `${asker} is stopped. It is started in the background to read what you did.`,
+  stoppedResumes: (asker: string) => `${asker} is stopped. It reads what you did when it next resumes.`,
+  held: (asker: string, why: string) => `${asker} is stopped, and this Mac holds its wake: ${why}. It reads what you did when it is next resumed.`, // the frame's, with sminos's own reason
+  heldNoWhy: (asker: string) => `${asker} is stopped, and this Mac holds its wake. It reads what you did when it is next resumed.`, // own: a held wake sminos gave no reason for
+  ended: (project: string | null) => `The conversation that asked has ended, so nobody is told. The task is still yours to close; one line goes to ${project === null ? 'its project’s' : `${project}’s`} log.`, // K10; "its project" own, where no name is known
+  maws: (asker: string) => `MAWS runs ${asker}, and it is not running. It reads what you did when it is next opened.`, // K10
+  mawsWoken: (asker: string) => `MAWS runs ${asker}, and it is not running. MAWS starts it to read what you did.`, // own: the same box, ticked
+  noProject: (asker: string) => `${asker} is stopped and in no project, so it cannot be woken. It reads what you did when it next resumes.`, // own (P12)
+  gone: (asker: string) => `${asker} is not running. It reads what you did at its next start.`, // own: a terminal session that is gone
+  unknown: (asker: string) => `This Mac cannot tell whether ${asker} is running. It reads what you did at its next start.`, // own: an `unknown` target
+  // K12: a stale refusal, above the task's new text; the typed note stays
+  stale: { done: 'The task changed before your Done arrived, so nothing was applied. Your note is kept. Read it again, then choose Done.', decline: 'The task changed before your Decline arrived, so nothing was applied. Your reason is kept. Read it again, then choose Decline.' }, // the decline's own
+  unknownTask: 'This task is no longer on this Mac’s board, so nothing was applied.', // own: a verdict `unknown`
+  keyReused: 'Nothing was applied. Press it again to send it anew.', // own: a verdict `refused` (a key used before)
+  // An act that did not reach the door, or that it never answered (P11): the same line is offered again
+  notSent: 'Not sent.', // own
+  answerLost: 'The answer to what you sent was not received.', // own: no verdict came for the act, which may have been applied (on a closed card, the act that closed it)
+  sendAgain: 'Send again', // own
+  refused: (why: string) => `Not sent: ${why}`, // own: a call the board refused whole; the note stays for a new press
+  notRead: 'Reading this task again before it can be sent.', // own (P21): a card not yet read on the present connection
+  // K16: where no act can be sent, the reason in the buttons' place
+  cannot: {
+    'not-installed': 'Tasks cannot be completed from here: sminos was not found on this Mac.', // K16
+    'not-runnable': 'Tasks cannot be completed from here: sminos could not be started on this Mac.', // own
+    'old-sminos': 'Tasks cannot be completed from here: the sminos on this Mac is older than the task board.', // own
+  },
+  // The board that cannot be read, in the list's place (own)
+  unreadable: {
+    'not-installed': 'sminos was not found on this Mac, so its tasks cannot be shown.',
+    'not-runnable': 'sminos could not be started on this Mac, so its tasks cannot be shown.',
+    'old-sminos': 'The sminos on this Mac is older than the task board. Update it to see tasks here.',
+    unreadable: 'The task board on this Mac could not be read.',
+    failed: 'sminos did not answer. Trying again.',
+  },
+  servicesDown: 'MAWS’s session services are not available right now. Trying again.', // own: the board's reads not had
+  noAnswer: 'MAWS did not answer. Trying again.', // own
+  noTask: 'This task is not on this Mac’s board.', // own: an address naming a task the store does not hold
+  // K7, K13: the history, and under each of the person's acts one faint line on what was sent
+  history: 'History', // own: the history's accessible name
+  you: 'You', // K7: the person's acts in the history
+  acted: { done: 'marked it done', declined: 'declined it', comment: 'commented' },
+  sentTo: (who: string) => `Sent to ${who}`, // K13
+  woken: (asker: string) => `${asker} was woken for it`, // K13
+  owed: (who: string) => `A notice to ${who} was recorded; its delivery was not confirmed then`, // own: sminos appended it, and its delivery had not answered when the sending was recorded
+  nextStart: (asker: string) => `${asker} reads it at its next start`, // K13
+  sending: (asker: string) => `Being sent to ${asker}`, // own: the sending still due
+  nothingSent: (asker: string) => `Nothing could be sent; ${asker} reads it at its next start`, // own
+  shownAtStart: (asker: string) => `Shown to ${asker} at its start`, // own: the start line printed it
+  endedLine: 'One line was written to the log of the project the conversation ended in', // own: an ended asker; the outcome records the append's time, not its project
+  subagent: 'its subagent', // own: a subagent told whose name sminos did not give
+} as const;

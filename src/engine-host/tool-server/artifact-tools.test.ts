@@ -422,7 +422,7 @@ describe('artifact_describe_type', () => {
     const unknown = await describe({ kind: 'document', space: 'Nowhere' });
     expect(unknown.isError).toBe(true);
     expect(artifactRefusalOf(textOf(unknown))).toMatchObject({ reason: 'notFound', space: 'Nowhere' });
-    expect(textOf(unknown)).toContain('no Space "Nowhere"; the Spaces are "Launch", "Plain"');
+    expect(textOf(unknown)).toMatch(/no Space "Nowhere"; the Spaces are ("Launch", "Plain"|"Plain", "Launch")/); // created in one millisecond, two Spaces list in id order (ORDER BY createdAt, id)
     const deck = ArtifactCreateResultSchema.parse(jsonOf(await create({ kind: 'presentation', title: 'Deck', handle: 'deck' })));
     expect(jsonOf(await describe({ kind: 'presentation', artifact: 'deck', space: 'Launch' }))).toMatchObject({ artifactId: deck.artifactId, home: 'General', designSystem: 'LAW:Owner' });
   });
