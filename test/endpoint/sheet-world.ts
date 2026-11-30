@@ -146,7 +146,7 @@ export type SheetWorld = {
   /** C6.3: the engine host's running sessions, by app session id (any other: `unknown session`). */
   engine: Map<string, { launchId: string; engineSessionId: string }>;
   /** C6.3: an event of the machine (or of `owner`), as the services' `onEvent` hands it the endpoint. */
-  emit(name: string, payload: unknown, owner?: string): void;
+  emit(name: string, payload: unknown, owner?: 'engine-host' | 'pty-host' | 'machine'): void;
   /** C6.3: the origin a web-cards assertion is made for (the hub's). */
   origin: string;
   /** A new head, so every member's ranks read before it are no longer current. */
@@ -182,8 +182,9 @@ export async function sheetWorld(options: { putMs?: number; env?: Record<string,
   const index = new IndexTable();
   const records = new Records();
   const bus = fakeBus();
-  const listeners = new Set<(owner: string, message: { name: string; payload: unknown }) => void>();
-  const tell = (name: string, payload: unknown, owner = 'machine') => {
+  type Owner = 'engine-host' | 'pty-host' | 'machine';
+  const listeners = new Set<(owner: Owner, message: { name: string; payload: unknown }) => void>();
+  const tell = (name: string, payload: unknown, owner: Owner = 'machine') => {
     for (const listener of [...listeners]) listener(owner, { name, payload });
   };
   const service = createSheetService({

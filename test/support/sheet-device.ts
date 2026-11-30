@@ -46,7 +46,7 @@ export class SheetDevice {
   ) {
     channel.onMessage((message) => {
       this.inbox.push(message);
-      if (message.t === 'ping') void channel.send({ t: 'pong', at: (message as { at: number }).at } as ChannelMessage).catch(() => {});
+      if (message.t === 'ping') void channel.send({ t: 'pong', at: (message as unknown as { at: number }).at } as ChannelMessage).catch(() => {});
     });
   }
 
