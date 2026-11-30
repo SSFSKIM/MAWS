@@ -35,16 +35,17 @@
 //   run while no daemon runs, `env` laid over B's own), and then the scene's sminos follows it as sminos follows a daemon
 //   that came back: B's endpoint connected again (its hub link and its listener), sminos opens the socket the new B's
 //   `rl10.json` names, and restates every project, session and owner it had listed, a lane B session once B's engine host
-//   runs it again; a terminal session's plane is served from the same transcripts, through the handle `laneA` gave.
+//   runs it again; a terminal session's plane is served from the same transcripts, through the handle `laneA` gave. It
+//   returns once B's own listing (`listings.json`) names each restated session again under its owners.
 //   `b.ref` and the direct port do not move: the enrolment is in B's profile and the port in its environment.
 //
 // The scene changes nothing the machine checks: the device keys, the handshakes, the endpoint's authorization and the
 // listings are all production's. Nothing reaches beyond 127.0.0.1.
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { expect } from '@playwright/test';
 import { build } from 'esbuild';
 import type { MachineRef } from '../../src/shared/machine/ref';
@@ -259,9 +260,16 @@ export async function startRemoteScene(opts: { scratch: string; aUserData: strin
         .toBe(true);
       sminos.member(session.project, { engine: session.engine, alias: session.app, title: session.title ?? session.app, cwd, owners: session.owners, ...(session.state === undefined ? {} : { state: session.state }) });
     };
+    // B's own listings, as its endpoint keeps them for the hub (`listings.json` beside `rl10.json`), by listing id: a
+    // terminal session's engine session, a lane B session's app session
+    type Kept = Record<string, { revision: number; record: { body: { fields: { owners: string[]; project: string | null } } } }>;
+    const listingsPath = join(dirname(rl10Path), 'listings.json');
+    const kept = (): Kept => (existsSync(listingsPath) ? (JSON.parse(readFileSync(listingsPath, 'utf8')) as Kept) : {});
     const restartDaemon = daemon.restart.bind(daemon);
     const restart: ProfileDaemon['restart'] = async (again) => {
       const before = readFileSync(rl10Path, 'utf8');
+      const restated = [...listedA.map((held) => held.session.engine), ...[...listedB.values()].map((session) => session.app)];
+      const listedBefore = kept();
       sminos.close();
       await restartDaemon(again);
       await endpointUp();
@@ -272,6 +280,17 @@ export async function startRemoteScene(opts: { scratch: string; aUserData: strin
         held.plane = sminos.laneA(held.project, held.session);
       }
       for (const session of listedB.values()) await listOnB(session);
+      // The restatement's frames are sends: B has taken them once its own listing of each session is signed again since
+      // the restart, under the owners it named before (the new sminos's empty restatement withdrew each first)
+      const unlisted = () => {
+        const now = kept();
+        return restated.filter((id) => {
+          const was = listedBefore[id];
+          const is = now[id];
+          return was === undefined || is === undefined || is.revision <= was.revision || is.record.body.fields.project === null || JSON.stringify(is.record.body.fields.owners) !== JSON.stringify(was.record.body.fields.owners);
+        });
+      };
+      await expect.poll(unlisted, { timeout: ENDPOINT_WITHIN_MS, message: `B lists every session sminos restated, with its owners\n${said()}` }).toEqual([]);
     };
     return {
       org,
