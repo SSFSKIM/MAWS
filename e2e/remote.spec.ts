@@ -4999,7 +4999,7 @@ async function sheetOnB(b: RemoteScene['b'], engine: string, open: readonly stri
   return app;
 }
 
-// What the window hears, from A's launch on: each notice (`attention.notified`), and each row's items as main says them
+// What the window hears, from before A first hears of B: each notice (`attention.notified`), and each row's items as main says them
 // (a machine's `remote.attention` replaces its rows, an `attention.changed` one row), ids bare.
 async function keepSheetEvents(page: Page): Promise<void> {
   await page.evaluate(() => {
@@ -5120,11 +5120,15 @@ async function sheetScene(opts: { root: string; aUserData: string; sessions: rea
   const bProject = machineProjectId((await scene.org.chain()).org, B_NAME);
   for (const s of runs) await scene.sminos.list({ engine: s.engine, app: apps.get(s.engine)!, owners: [scene.member], project: bProject, title: s.title, cwd: runCwd });
 
+  // A starts with its way to B cut, so its window listens before it first hears of B: B's first snapshot and any notice
+  // of it are heard
+  scene.aHub.cut();
   const a = (held.a = await launchMaws({ userData: opts.aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(false), MAWS_MACHINE_NAME: 'A' } }));
   const launchedAt = Date.now();
   keepMainLines(a);
   const { page } = a;
   await keepSheetEvents(page);
+  scene.aHub.restore();
   const said = () => `${mainSaid(page)}\nB's endpoint to sminos:\n${scene.sminos.said().split('\n').slice(-30).join('\n')}\nB's log:\n${b.log().slice(-3000)}`;
   await expect.poll(async () => (await machineOf(page, b.ref))?.state ?? null, { timeout: 60_000, message: `A's link to B comes up over the relay\n${mainSaid(page)}` }).toBe('up');
   const address = (s: SheetSession) => addressOf(b.ref, s.kind === 'terminal' ? s.engine : apps.get(s.engine)!);
