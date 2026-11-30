@@ -79,10 +79,10 @@ const second = (share: 'view' | null) => laneAMember({ session: 'la-2', alias: '
 /** Lane A's sessions: `la-1` listed (B holds `list`, below `view`), `la-2` shared with B at `view`. */
 const laneAMembers = () => [laneAMember(), second('view')];
 
-async function call(r: Remote, name: string, input: unknown): Promise<Msg> {
+async function call(r: Remote, name: string, input: unknown, ms?: number): Promise<Msg> {
   const id = `c${r.inbox.length}-${Math.random().toString(36).slice(2, 8)}`;
   await r.channel.send({ t: 'call', id, name, input });
-  return waitFor(r, (m) => m.t === 'result' && m.id === id, `the result of ${name}`);
+  return waitFor(r, (m) => m.t === 'result' && m.id === id, `the result of ${name}`, 0, ms);
 }
 
 /** Another project of the machine's. Every case's org head lists no project, as no production head does (channel-view.ts' reach). */
@@ -90,10 +90,10 @@ const OTHER = 'proj-other';
 const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
 
 /** The `channel` feed of `project` opened (its `subbed`, or its `ended`). */
-async function channelFeed(r: Remote, sub: string, project: string, credit = 4 * 1024 * 1024): Promise<Msg> {
+async function channelFeed(r: Remote, sub: string, project: string, credit = 4 * 1024 * 1024, ms?: number): Promise<Msg> {
   const from = r.inbox.length;
   await r.channel.send({ t: 'sub', sub, feed: 'channel', project, cursor: null, credit });
-  return waitFor(r, (m) => m.sub === sub && (m.t === 'subbed' || m.t === 'ended'), `the answer to channel feed ${sub}`, from);
+  return waitFor(r, (m) => m.sub === sub && (m.t === 'subbed' || m.t === 'ended'), `the answer to channel feed ${sub}`, from, ms);
 }
 /** The texts of the entries each `changed` frame of the feed carried, in order. */
 const changed = (r: Remote, sub: string) => evs(r, sub).map((e) => (e.body as { entry: HostEntry }).entry.text);
@@ -276,21 +276,23 @@ describe('channel.history, view-filtered lane by lane', () => {
     expect(channel.index.channel.history({ project: PROJECT, limit: 200 }, Date.now()).more).toBe(true);
     const b = await openRemote(f, org.b1, org.B);
 
+    // the bound is the device's call deadline, so each wait below runs to it, not to the harness's 3 s default
+    const DEADLINE_MS = 10_000; // the device's CALL_TIMEOUT_MS
     let from = Date.now();
-    const answer = await call(b, 'channel.history', { project: PROJECT });
+    const answer = await call(b, 'channel.history', { project: PROJECT }, DEADLINE_MS);
     const historyMs = Date.now() - from;
     expect(answer).toMatchObject({ ok: true, output: { more: false } });
     expect(texts(answer)).toEqual(['mine']);
 
     from = Date.now();
-    await channelFeed(b, 'ch', PROJECT);
-    const snap = await snapshot(b, 'ch');
+    await channelFeed(b, 'ch', PROJECT, undefined, DEADLINE_MS);
+    const snap = await snapshot(b, 'ch', 0, DEADLINE_MS);
     const snapshotMs = Date.now() - from;
     expect(snap.body).toMatchObject({ more: false });
     expect((snap.body.entries as HostEntry[]).map((e) => e.text)).toEqual(['mine']);
     if (process.env.CHANNEL_SCAN_TIMING === '1') process.stdout.write(`channel scan: history ${historyMs} ms, snapshot ${snapshotMs} ms\n`);
-    expect(historyMs).toBeLessThan(10_000); // the device's CALL_TIMEOUT_MS
-    expect(snapshotMs).toBeLessThan(10_000);
+    expect(historyMs).toBeLessThan(DEADLINE_MS);
+    expect(snapshotMs).toBeLessThan(DEADLINE_MS);
   });
 });
 

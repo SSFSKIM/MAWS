@@ -123,7 +123,7 @@ it('keeps conversation search beside the input and keyboard-reachable with all 7
   await userEvent.keyboard('{Enter}');
   expect(usePalette.getState()).toMatchObject({ open: true, query: 'test', scope: 'sessions' });
   usePalette.setState({ open: false, query: '', scope: 'all' });
-});
+}, 20_000); // 785 rows drawn: over 5 s on a 4-vCPU hosted runner (run 46292021496)
 
 describe('sidebar action stability', () => {
   const alpha = project('alpha', 0);

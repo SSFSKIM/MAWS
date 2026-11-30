@@ -12,7 +12,7 @@ import { loadUxwaveJournal } from '../../../../../test/support/fixtures';
 import { journalToEvents } from '../dev/journal';
 import { dividerCopy } from './copy';
 import { rowsOf, withAllExpanded } from './derive';
-import { heldByPermission, runLine, runSegments, THOUGHT_LINE_MS } from './groups';
+import { drawsAsRun, heldByPermission, runLine, runSegments, THOUGHT_LINE_MS } from './groups';
 import { rowId } from './keys';
 import { applyEvents, createState } from './reduce';
 import type { Cell, Row } from './rows';
@@ -101,6 +101,67 @@ describe('where a thought goes, and the run’s id', () => {
     command(unrecorded, 't2', 'm2', 1);
     unrecorded.end(['u1']);
     expect(shape(drawn(unrecorded.events)), 'with no recorded duration it can never earn a line, so it does not travel').toEqual(['run t1,t2']);
+  });
+});
+
+// obs23 (the owner's ruling "js + failed join", 2026-11-29, superseding E13's lone `js` call): a computer-use `js` call
+// and a failed call are steps of their run, so the calls between two texts read as one run; a denied or auto-denied
+// call still stands alone, for the person may have to act on it; and a failed call alone in its run keeps its own line.
+describe('which calls join a run', () => {
+  const JS = 'mcp__plugin_cua_cua_repl__js';
+  const js = (b: Builder, id: string, outcome: 'done' | 'error' = 'done') => {
+    b.toolUse(id, JS, { code: `await cua.click('${id}')` });
+    b.result(id, outcome === 'done' ? 'ok' : 'Error: no such element', { isError: outcome === 'error' });
+  };
+  const failing = (b: Builder, id: string) => {
+    b.toolUse(id, 'Bash', { command: `make ${id}` });
+    b.result(id, 'Exit code 2', { isError: true, structured: BASH_RESULT('') });
+  };
+
+  it('computer-use calls and failed calls between two texts are one run, whose line says what failed', () => {
+    const b = builder();
+    b.turn('u1');
+    b.text('m0', 0, 'Pages are probably disabled.');
+    command(b, 't1');
+    js(b, 'j1', 'error');
+    js(b, 'j2', 'error');
+    failing(b, 't2');
+    js(b, 'j3');
+    b.text('m9', 0, 'Now the prompt.');
+    command(b, 't3');
+    b.text('m10', 0, 'Done.');
+    b.end(['u1']);
+    const rows = drawn(b.events);
+    expect(shape(rows)).toEqual(['assistant_text', 'run t1,j1,j2,t2,j3', 'assistant_text', 'call t3', 'assistant_text']);
+    expect(runs(rows)[0].summary).toBe('Ran 2 commands (1 failed), used computer use 3 times (2 failed)');
+  });
+
+  it('a denied or auto-denied call still stands alone between the run’s calls', () => {
+    const b = builder();
+    b.turn('u1');
+    js(b, 'j1');
+    b.toolUse('t1', 'Bash', { command: 'rm -rf /tmp/x' });
+    b.result('t1', 'Permission for this action was denied by the Claude Code auto mode classifier.', { isError: true, denial: 'automode-blocked' });
+    js(b, 'j2');
+    b.toolUse('t2', 'WebFetch', { url: 'https://example.test', prompt: 'read' });
+    b.result('t2', 'The user doesn’t want to proceed with this tool use.', { isError: true, denial: 'permission-rule' });
+    js(b, 'j3');
+    command(b, 't3');
+    b.text('m9', 0, 'Done.');
+    b.end(['u1']);
+    expect(shape(drawn(b.events))).toEqual(['call j1', 'call t1', 'call j2', 'call t2', 'run j3,t3', 'assistant_text']);
+  });
+
+  it('a failed call alone in its run keeps its own line, with its error mark', () => {
+    const b = builder();
+    b.turn('u1');
+    b.text('m0', 0, 'Trying the page.');
+    js(b, 'j1', 'error');
+    b.text('m9', 0, 'It failed.');
+    b.end(['u1']);
+    const row = drawn(b.events).find((candidate): candidate is Extract<Row, { kind: 'cell' }> => candidate.kind === 'cell')!;
+    expect(row.status).toBe('error');
+    expect(drawsAsRun(row)).toBe(false);
   });
 });
 

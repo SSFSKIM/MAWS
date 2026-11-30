@@ -8,9 +8,9 @@ import { GitChangedSchema, type GitChanged, type GitStatus } from '@shared/ipc/s
 import { RECONCILE_MS, watchTree } from '@shared/fs/watch-tree';
 import { drain, errno, FakeWatchFs } from '../../../test/support/fake-watch-fs';
 import { GitFixture } from '../../../test/support/git-fixture';
-import { GitTimeoutError, type ExecFileFn } from './runner';
+import { GIT_TIMEOUT_MS, GitTimeoutError, type ExecFileFn } from './runner';
 import { GitService } from './service';
-import { classifyCommonPath, classifyGitPath, classifyRootPath, GitWatcher, INNER_CAP, isNestedRepository, POLL_MS, refMatters, type WatchFn } from './watcher';
+import { classifyCommonPath, classifyGitPath, classifyRootPath, GitWatcher, INNER_CAP, isNestedRepository, POLL_MS, RECHECK_MS, RECHECK_TICK_MS, refMatters, type WatchFn } from './watcher';
 
 const ROOT = '/repo';
 
@@ -328,20 +328,133 @@ describe('the repository watcher debounces, coalesces and backs off', () => {
     await vi.advanceTimersByTimeAsync(200); // the retry
     expect(read.mock.calls.length).toBe(settled + 2);
     expect(emitted.at(-1)).toEqual({ repoRoot: ROOT, status: current, reason: 'worktree' });
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(read.mock.calls.length).toBe(settled + 2); // a success schedules nothing
+    await vi.advanceTimersByTimeAsync(60_000); // a success schedules no retry, only the re-check's reads (#908)
+    const rechecked = read.mock.calls.length;
 
     failing = true;
     fake.fire(ROOT, 'b.ts');
     await vi.advanceTimersByTimeAsync(300); // times out
     await vi.advanceTimersByTimeAsync(5000); // the retry times out too
-    expect(read.mock.calls.length).toBe(settled + 4);
+    expect(read.mock.calls.length).toBe(rechecked + 2);
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(read.mock.calls.length).toBe(settled + 4); // bounded: one retry per change
+    expect(read.mock.calls.length).toBe(rechecked + 2); // bounded: one retry per change, and no re-check while backed off
     failing = false;
     fake.fire(ROOT, 'c.ts'); // a new event still reads, under the back-off
     await vi.advanceTimersByTimeAsync(5000);
-    expect(read.mock.calls.length).toBe(settled + 5);
+    expect(read.mock.calls.length).toBe(rechecked + 3);
+    watcher.dispose();
+  });
+
+  // #908: FSEvents drops some events outright. A file written from outside any session (a new entry of the status) and a
+  // second write to an already-dirty file (only its size and mtime move) each reach git.changed with no event at all.
+  it('re-reads a root whose events were lost within RECHECK_MS and a tick, emitting only when the projection moved', async () => {
+    const fake = fakeWatch();
+    const edited = { path: 'a.ts', oldPath: null, index: '.', worktree: 'M', untracked: false } as const;
+    let current = status({ dirty: true, files: [edited] });
+    let facts = { size: 1, mtimeMs: 1 };
+    const read = vi.fn(async () => current);
+    const emitted: GitChanged[] = [];
+    const watcher = new GitWatcher({ status: read, emit: (e) => emitted.push(e), watch: fake.watch, statFile: async () => facts });
+    await watcher.watch(ROOT);
+    await vi.advanceTimersByTimeAsync(300); // the settle pass
+    emitted.length = 0;
+    const bound = RECHECK_MS + RECHECK_TICK_MS;
+
+    current = status({ dirty: true, files: [edited, { path: 'quay/annex.ts', oldPath: null, index: '?', worktree: '?', untracked: true }] });
+    await vi.advanceTimersByTimeAsync(bound);
+    expect(emitted).toEqual([{ repoRoot: ROOT, status: current, reason: 'worktree' }]);
+
+    facts = { size: 2, mtimeMs: 2 };
+    await vi.advanceTimersByTimeAsync(bound);
+    expect(emitted).toHaveLength(2);
+
+    const reads = read.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(bound);
+    expect(read.mock.calls.length).toBeGreaterThan(reads); // still re-read, and silent: nothing moved
+    expect(emitted).toHaveLength(2);
+    watcher.dispose();
+  });
+
+  it("says refs when a re-read finds the upstream's counts moved, which the ref event's own pass will then find unchanged", async () => {
+    const fake = fakeWatch();
+    let current = status({ upstream: 'origin/main' });
+    const emitted: GitChanged[] = [];
+    const watcher = new GitWatcher({ status: async () => current, emit: (e) => emitted.push(e), watch: fake.watch, statFile: async () => null });
+    await watcher.watch(ROOT);
+    await vi.advanceTimersByTimeAsync(300);
+    current = status({ upstream: 'origin/main', behind: 2 }); // a fetch, its event not yet delivered
+    await vi.advanceTimersByTimeAsync(RECHECK_MS + RECHECK_TICK_MS);
+    expect(emitted.at(-1)).toEqual({ repoRoot: ROOT, status: current, reason: 'refs' });
+    watcher.dispose();
+  });
+
+  it('waits at most GIT_TIMEOUT_MS on a stalled root before re-reading the next', async () => {
+    const fake = fakeWatch();
+    let stalled = false;
+    const reads: string[] = [];
+    const read = async (directory: string) => (reads.push(directory), status({ repoRoot: directory, gitDir: `${directory}/.git`, commonDir: `${directory}/.git`, dirty: true, files: [{ path: 'a.ts', oldPath: null, index: '.', worktree: 'M', untracked: false }] }));
+    const statFile = (path: string) => (stalled && path.startsWith('/one/') ? new Promise<null>(() => {}) : Promise.resolve(null)); // a mount that stopped answering
+    const watcher = new GitWatcher({ status: read, emit: () => {}, watch: fake.watch, statFile });
+    await watcher.watch('/one');
+    await watcher.watch('/two');
+    await vi.advanceTimersByTimeAsync(300);
+    stalled = true;
+    reads.length = 0;
+    await vi.advanceTimersByTimeAsync(RECHECK_MS + RECHECK_TICK_MS);
+    expect(reads).toEqual(['/one']);
+    await vi.advanceTimersByTimeAsync(GIT_TIMEOUT_MS);
+    expect(reads).toEqual(['/one', '/two']);
+    watcher.dispose();
+  });
+
+  it('re-reads no root while none is held, nor one that events keep read', async () => {
+    const fake = fakeWatch();
+    const read = vi.fn(async () => status());
+    const watcher = new GitWatcher({ status: read, emit: () => {}, watch: fake.watch, statFile: async () => null });
+    await vi.advanceTimersByTimeAsync(RECHECK_MS * 4);
+    expect(vi.getTimerCount()).toBe(0);
+
+    await watcher.watch(ROOT, 'page:1.1');
+    await vi.advanceTimersByTimeAsync(300);
+    const settled = read.mock.calls.length;
+    for (let i = 0; i < 12; i++) {
+      fake.fire(ROOT, 'a.ts');
+      await vi.advanceTimersByTimeAsync(RECHECK_MS / 2);
+    }
+    expect(read.mock.calls.length).toBe(settled + 12); // one per event's window, none more
+
+    watcher.release('page:1.1');
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(RECHECK_MS * 4);
+    expect(read.mock.calls.length).toBe(settled + 12);
+    watcher.dispose();
+  });
+
+  it('re-reads the roots due one at a time, and waits thirty times as long as a sweep took before the next', async () => {
+    const fake = fakeWatch();
+    const starts: [string, number][] = [];
+    let slow = false;
+    const read = vi.fn(async (directory: string) => {
+      if (slow) {
+        starts.push([directory, Date.now()]);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      return status({ repoRoot: directory, gitDir: `${directory}/.git`, commonDir: `${directory}/.git` });
+    });
+    const watcher = new GitWatcher({ status: read, emit: () => {}, watch: fake.watch, statFile: async () => null });
+    await watcher.watch('/one');
+    await watcher.watch('/two');
+    await vi.advanceTimersByTimeAsync(300);
+    slow = true;
+    const t0 = Date.now();
+    await vi.advanceTimersByTimeAsync(RECHECK_MS * 8);
+    const at = starts.map(([directory, time]) => [directory, time - t0]);
+    expect(at.slice(0, 4)).toEqual([
+      ['/one', at[0]![1]],
+      ['/two', (at[0]![1] as number) + 500], // the second waits for the first
+      ['/one', (at[0]![1] as number) + 1000 + 30000], // the sweep took 1 s: the next tick 30 s after it ends
+      ['/two', (at[0]![1] as number) + 1000 + 30000 + 500],
+    ]);
     watcher.dispose();
   });
 
@@ -1058,7 +1171,8 @@ describe('the repository watcher over the watch tree', () => {
     watcher.dispose();
   });
 
-  it("finds a tracked file's modification whose event was lost at the tree's next slow reconcile", async () => {
+  // #908: the re-check finds it first, long before the tree's slow reconcile would.
+  it("finds a tracked file's modification whose event was lost within RECHECK_MS and a tick", async () => {
     const fs = new FakeWatchFs(ROOT);
     fs.write('a.ts');
     let current = status();
@@ -1069,12 +1183,8 @@ describe('the repository watcher over the watch tree', () => {
     await vi.advanceTimersByTimeAsync(1000);
     const quiet = emitted.length;
     current = dirty; // its callback withheld
-    await vi.advanceTimersByTimeAsync(RECONCILE_MS - 1001);
+    await vi.advanceTimersByTimeAsync(RECHECK_MS + RECHECK_TICK_MS);
     await drain();
-    expect(emitted).toHaveLength(quiet);
-    await vi.advanceTimersByTimeAsync(1);
-    await drain();
-    await vi.advanceTimersByTimeAsync(300);
     expect(emitted.slice(quiet)).toEqual([{ repoRoot: ROOT, status: dirty, reason: 'worktree' }]);
     watcher.dispose();
   });

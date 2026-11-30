@@ -53,16 +53,17 @@ function OptionText({ n, label, description }: { n: number; label: string; descr
   );
 }
 
-// Enter in the box is the step's Enter (C5's dispatcher refuses text entry, so it never reaches the card's binding).
+// Enter in the box is the step's Enter (C5's dispatcher refuses text entry, so it never reaches the card's binding);
+// Shift+Enter is a new line. A long answer wraps and the field grows with it, up to six lines, then scrolls.
 function OtherInput({ question, value, onChange, onEnter, disabled }: { question: string; value: string; onChange(value: string): void; onEnter(): void; disabled: boolean }) {
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
     onEnter();
   };
   return (
-    <input
-      type="text"
+    <textarea
+      rows={1}
       aria-label={`Other answer to ${question}`}
       placeholder="Type your own answer"
       value={value}
@@ -70,7 +71,7 @@ function OtherInput({ question, value, onChange, onEnter, disabled }: { question
       autoFocus={!disabled}
       onChange={(event) => onChange(event.target.value)}
       onKeyDown={onKeyDown}
-      className="w-full rounded-sm border border-border-strong bg-bg px-2 py-1 text-ui text-fg outline-accent focus-visible:outline-2"
+      className="max-h-[calc(6lh+0.5rem)] w-full resize-none rounded-sm border border-border-strong bg-bg px-2 py-1 text-ui text-fg outline-accent field-sizing-content focus-visible:outline-2"
     />
   );
 }
