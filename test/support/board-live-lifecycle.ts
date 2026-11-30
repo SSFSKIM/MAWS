@@ -3,8 +3,8 @@
 // processes are the run's, how one is ended and seen to exit, the sweep of every process that carries the scratch's
 // marks, and whether the scratch may then be removed. A scan that failed is never read as one that found nothing, and
 // a process is let go only once its exit is seen. Every effect goes through ProcessOps, so the unit project drives each
-// failure path with a fake (board-live-lifecycle.test.ts); the rig's support hands it `ps` and signals
-// (apps/sheet-page/e2e/board-live.ts, processOps).
+// failure path with a fake (board-live-lifecycle.test.ts); processOps, at the end, is the account's own `ps` and signals.
+import { spawnSync } from 'node:child_process';
 
 /** A process as `ps -E -ww -o pid=,command=` shows it: its pid, and its command followed by its environment. */
 export interface Proc {
@@ -19,7 +19,10 @@ export interface ProcessOps {
   line(pid: number): string | null;
   /** Whether the pid is in use (signal 0: false only for no such process). */
   alive(pid: number): boolean;
-  /** The process's start time and command (`ps -o lstart=,command=`), null when it cannot be read. */
+  /**
+   * The process's start time (`ps -o lstart=`), null when it cannot be read: with the pid, what makes it this process
+   * and no later one. Never its command, which an `exec` changes in the same process (the barrier's, a door's).
+   */
   identity(pid: number): string | null;
   signal(pid: number, name: 'SIGTERM' | 'SIGKILL'): void;
   sleep(ms: number): Promise<void>;
@@ -146,13 +149,48 @@ export async function quiesce(ops: ProcessOps, pids: number[], marks: string[], 
 
 /**
  * Whether the scratch may be removed: the step the run's stop left running settled (nothing of it can start anything
- * more), the woken session seen to exit (or never held), and a sweep that scanned and found none left.
+ * more), every released act seen to exit (quiesce's answer, `acts`), the woken session seen to exit (or never held), and
+ * a sweep that scanned and found none left.
  */
-export function removal(swept: Swept, woken: 'exited' | 'none' | 'running' | 'foreign', settled = true): { remove: true } | { remove: false; why: string } {
+export function removal(swept: Swept, woken: 'exited' | 'none' | 'running' | 'foreign', settled = true, acts: number[] = []): { remove: true } | { remove: false; why: string } {
   if (!settled) return { remove: false, why: 'the step the run’s stop left running did not settle, so what it may still start cannot be ruled out' };
+  if (acts.length > 0) return { remove: false, why: `the exit of the acts released at the barrier was not seen: ${acts.join(', ')}` };
   if (woken === 'running') return { remove: false, why: 'the woken session’s exit was not seen' };
   if (woken === 'foreign') return { remove: false, why: 'a process holds the session that cannot be shown to be the run’s' };
   if (!swept.scanned) return { remove: false, why: 'the account’s processes could not be scanned, so none can be shown to have ended' };
   if (swept.left.length > 0) return { remove: false, why: `processes of the scratch still run: ${swept.left.join(', ')}` };
   return { remove: true };
 }
+
+/** The account's own processes, for the rig: `ps` (macOS's, `-E` for a process's environment) and signals. */
+export const processOps: ProcessOps = {
+  scan(): Proc[] | null {
+    const ps = spawnSync('/bin/ps', ['-E', '-ww', '-A', '-o', 'pid=,command='], { encoding: 'utf8', env: { LC_ALL: 'C' }, maxBuffer: 64 * 1024 * 1024, timeout: 15_000 });
+    if (ps.status !== 0 || ps.error || !ps.stdout) return null;
+    return ps.stdout.split('\n').flatMap((line) => {
+      const m = /^\s*(\d+)\s+(.*)$/.exec(line);
+      return m && Number(m[1]) !== process.pid ? [{ pid: Number(m[1]), line: m[2]! }] : [];
+    });
+  },
+  line(pid: number): string | null {
+    const ps = spawnSync('/bin/ps', ['-E', '-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8', env: { LC_ALL: 'C' }, timeout: 10_000 });
+    const line = ps.status === 0 ? ps.stdout.trim() : '';
+    return line === '' ? null : line;
+  },
+  alive(pid: number): boolean {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code !== 'ESRCH';
+    }
+  },
+  identity(pid: number): string | null {
+    const ps = spawnSync('/bin/ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { LC_ALL: 'C', TZ: 'UTC' }, timeout: 10_000 });
+    const start = ps.status === 0 ? ps.stdout.trim() : '';
+    return start === '' ? null : start;
+  },
+  signal: (pid, name) => void process.kill(pid, name),
+  sleep: (ms) => new Promise((wake) => setTimeout(wake, ms)),
+  now: () => Date.now(),
+};

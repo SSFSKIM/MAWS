@@ -10,7 +10,7 @@ import { homedir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { chromium, type BrowserContext } from '@playwright/test';
 import { boardLiveConfig, envHas, envValue, installPathOf, jsonLines, MARKETPLACE, pinnedCommit, pluginProblems, PLUGINS, scratchRefusal, spendBreach, spendOf, transcriptRows, type BoardLiveConfig, type LogEvent, type Row, type Spend } from '../../../test/support/board-live';
-import { killMarked, type Proc, type ProcessOps } from '../../../test/support/board-live-lifecycle';
+import { killMarked, processOps } from '../../../test/support/board-live-lifecycle';
 import { BASE_KEYS, onPath, quote, refuseOnceHalted, ROOT, TEMP_ROOTS, type Scratch } from './live';
 
 export const BOARD_BARRIER = join(ROOT, 'test/support/sminos-board-barrier.sh');
@@ -256,38 +256,7 @@ export function provenRun(line: string | null, s: BoardScratch, modelEnv: Record
 }
 
 // ---- the processes, the spend, the browser ------------------------------------------------------------------------
-/** The account's processes as `ps` and signals give them, for board-live-lifecycle.ts. */
-export const processOps: ProcessOps = {
-  scan(): Proc[] | null {
-    const ps = spawnSync('/bin/ps', ['-E', '-ww', '-A', '-o', 'pid=,command='], { encoding: 'utf8', env: { LC_ALL: 'C' }, maxBuffer: 64 * 1024 * 1024, timeout: 15_000 });
-    if (ps.status !== 0 || ps.error || !ps.stdout) return null;
-    return ps.stdout.split('\n').flatMap((line) => {
-      const m = /^\s*(\d+)\s+(.*)$/.exec(line);
-      return m && Number(m[1]) !== process.pid ? [{ pid: Number(m[1]), line: m[2]! }] : [];
-    });
-  },
-  line(pid: number): string | null {
-    const ps = spawnSync('/bin/ps', ['-E', '-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8', env: { LC_ALL: 'C' }, timeout: 10_000 });
-    const line = ps.status === 0 ? ps.stdout.trim() : '';
-    return line === '' ? null : line;
-  },
-  alive(pid: number): boolean {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch (error) {
-      return (error as NodeJS.ErrnoException).code !== 'ESRCH';
-    }
-  },
-  identity(pid: number): string | null {
-    const ps = spawnSync('/bin/ps', ['-o', 'lstart=,command=', '-p', String(pid)], { encoding: 'utf8', env: { LC_ALL: 'C', TZ: 'UTC' }, timeout: 10_000 });
-    const line = ps.status === 0 ? ps.stdout.trim() : '';
-    return line === '' ? null : line;
-  },
-  signal: (pid, name) => void process.kill(pid, name),
-  sleep: (ms) => new Promise((wake) => setTimeout(wake, ms)),
-  now: () => Date.now(),
-};
+export { processOps };
 
 /**
  * Every row of every transcript under the scratch configuration (the terminal's, the woken session's, their

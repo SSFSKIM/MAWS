@@ -641,7 +641,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
     clearTimeout(deadline);
     stopRun('the run is ending'); // from here nothing starts, and a step left running stops at its next look
     const faults = await teardown(made, cfg, record, active);
-    haltWaitsWhen(() => null);
+    // the fence stays latched for the rest of this worker: a continuation that never settled starts nothing after the cleanup
     if (failure === null && faults.length > 0) failure = new Error(`the teardown failed: ${faults.join('; ')}`);
   }
   // M5's proof is the whole run: a partial one says so and is no acceptance
@@ -715,7 +715,7 @@ async function teardown(made: { s: BoardScratch | null; daemon: Daemon | null; t
   } catch (error) {
     faults.push(`the spend could not be counted: ${String(error)}`);
   }
-  const verdict = removal(swept, woken, settled);
+  const verdict = removal(swept, woken, settled, acts);
   if (verdict.remove) await attempt('removing the scratch', 60_000, () => removeScratch(s));
   else faults.push(`the scratch is kept at ${s.root}: ${verdict.why}`);
   record({ step: 'teardown', ok: faults.length === 0, faults });
