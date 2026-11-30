@@ -50,6 +50,10 @@ const service: TaskBoardService = {
     calls.push('door');
     return VERDICTS;
   },
+  // the waker's verbs (B3's M4), which nothing here asks
+  waiting: () => Promise.reject(new Error('not asked here')),
+  tell: () => Promise.reject(new Error('not asked here')),
+  setVersion: () => Promise.reject(new Error('not asked here')),
   stop: () => {},
 };
 const board: BoardAccess = {

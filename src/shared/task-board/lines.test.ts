@@ -2,7 +2,7 @@
 // compact and in B1's §3 order, the same line is the same bytes, and the check of a line as it came takes only the
 // compact form of its own parse, well formed, of a shape a surface may send.
 import { describe, expect, it } from 'vitest';
-import { BOARD_ACT_MAX, commentLine, declineLine, doneLine, lineText, readLine, seenLine } from './lines';
+import { BOARD_ACT_MAX, commentLine, declineLine, doneLine, lineText, readLine, readTellLine, seenLine, TELL_KEYS_MAX, tellLine } from './lines';
 
 const KEY = '5eed0000-0000-4000-8000-00000000c001';
 
@@ -66,5 +66,35 @@ describe('readLine', () => {
 
   it('names the door’s bound', () => {
     expect(BOARD_ACT_MAX).toBe(50);
+  });
+});
+
+// B3's M4 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §20): the waker's `tell`, sent only as lineText
+// writes it and read by readLine's rule, apart from readLine, which goes on refusing it
+describe('the waker’s `tell` line', () => {
+  const SESSION = '5eed0000-0000-4000-8000-0000000000a3';
+  const tell = `{"v":1,"key":"${KEY}","act":"tell","task":"t1","session":"${SESSION}","keys":["t1.1","t1.2"]}`;
+
+  it('is written compact, in §3’s order, and read back as itself', () => {
+    expect(lineText(tellLine(KEY, 't1', SESSION, ['t1.1', 't1.2']))).toBe(tell);
+    expect(readTellLine(tell)).toEqual(tellLine(KEY, 't1', SESSION, ['t1.1', 't1.2']));
+    expect(readLine(tell)).toBeNull();
+  });
+
+  it('holds the door’s bounds: one key at least, a thousand at most', () => {
+    const keys = (n: number) => Array.from({ length: n }, (_, i) => `t1.${i + 1}`);
+    expect(TELL_KEYS_MAX).toBe(1_000);
+    expect(readTellLine(lineText(tellLine(KEY, 't1', SESSION, keys(1_000))))).not.toBeNull();
+    expect(readTellLine(lineText(tellLine(KEY, 't1', SESSION, keys(1_001))))).toBeNull();
+    expect(readTellLine(lineText(tellLine(KEY, 't1', SESSION, [])))).toBeNull();
+  });
+
+  it('refuses what readLine refuses: white space, a repeated member, a member it does not list, and a surface’s line', () => {
+    expect(readTellLine(tell.replace('"task":"t1"', '"task":"t2","task":"t1"'))).toBeNull();
+    expect(readTellLine(tell.replace('"act":"tell"', '"act": "tell"'))).toBeNull();
+    expect(readTellLine(tell.replace('"keys":', '"by":"maws","keys":'))).toBeNull();
+    expect(readTellLine(tell.replace('"t1.1"', '"t01.1"'))).toBeNull();
+    expect(readTellLine(`{"v":1,"key":"${KEY}","act":"seen","task":"t1","seq":14}`)).toBeNull();
+    expect(readTellLine(`${'['.repeat(100_000)}${']'.repeat(100_000)}`)).toBeNull();
   });
 });

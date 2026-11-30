@@ -5,8 +5,11 @@
 // parse, so `readLine` only reads a copy: whether the text is exactly the compact form of its own parse (which a
 // fraction, an exponent, a repeated member, an escape the serializer would not write or stray white space fails),
 // whether its strings are well formed, and whether it is a line a surface may send.
+import type * as z from 'zod';
 import { hasLoneSurrogate } from '@shared/sheet/text';
-import { BoardActLineSchema, type BoardActLine } from './model';
+import { BoardActLineSchema, BoardTellLineSchema, TELL_KEYS_MAX, type BoardActLine, type BoardTellLine } from './model';
+
+export { TELL_KEYS_MAX };
 
 /** The door takes at most this many lines in one call. */
 export const BOARD_ACT_MAX = 50;
@@ -23,9 +26,20 @@ export const commentLine = ({ key, task, text, wake }: Fields<'comment'>): Line<
 /** The human opened the card drawn from the snapshot `seq`: "Updated" is cleared up to it. */
 export const seenLine = ({ key, task, seq }: Fields<'seen'>): Line<'seen'> => ({ v: 1, key, act: 'seen', task, seq });
 
-/** The compact text a surface sends for a line, its members in B1's §3 order whatever order the object holds them in. */
-export function lineText(line: BoardActLine): string {
+/**
+ * MAWS's waker's `tell` (B3's §20): the door is asked to send the board's notice for `keys`, outcomes of `task`, to
+ * `session`, the task's target the waker brought up or found running.
+ */
+export const tellLine = (key: string, task: string, session: string, keys: readonly string[]): BoardTellLine => ({ v: 1, key, act: 'tell', task, session, keys: [...keys] });
+
+/**
+ * The compact text a line is sent as, its members in B1's §3 order whatever order the object holds them in: a surface's
+ * four acts, and the waker's `tell`.
+ */
+export function lineText(line: BoardActLine | BoardTellLine): string {
   switch (line.act) {
+    case 'tell':
+      return JSON.stringify({ v: line.v, key: line.key, act: line.act, task: line.task, session: line.session, keys: line.keys });
     case 'done':
     case 'decline':
       return JSON.stringify({ v: line.v, key: line.key, act: line.act, task: line.task, revision: line.revision, text: line.text, wake: line.wake });
@@ -50,12 +64,21 @@ function wellFormed(value: unknown): boolean {
  * `seen` of the pin's closed shape.
  */
 export function readLine(text: string): BoardActLine | null {
+  return readAs(text, BoardActLineSchema);
+}
+
+/** The `tell` line a text is, by readLine's rule: null unless it is the compact form of its own parse, well formed. */
+export function readTellLine(text: string): BoardTellLine | null {
+  return readAs(text, BoardTellLineSchema);
+}
+
+function readAs<T>(text: string, schema: z.ZodType<T>): T | null {
   // It never throws: the flat shape is checked before anything walks or writes the parse again, so a deeply nested
   // value is refused by the schema and never reaches a recursion; and the whole check is caught besides.
   try {
     if (hasLoneSurrogate(text)) return null;
     const parsed: unknown = JSON.parse(text);
-    const line = BoardActLineSchema.safeParse(parsed);
+    const line = schema.safeParse(parsed);
     if (!line.success || JSON.stringify(parsed) !== text || !wellFormed(parsed)) return null;
     return line.data;
   } catch {

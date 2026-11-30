@@ -14,6 +14,13 @@ import { status as statusOf } from '../../test/support/builders';
 import { ev } from '../../test/support/events';
 import { takeSpineLock, type SpineLock } from '../services/settings/spine-lock';
 import type { SpineDeps, SpineHosts, SpineRoot } from '../services/spine-root';
+import type { AppSessionId } from '@shared/graph/ids';
+import type { SessionRecord } from '@shared/graph/session';
+import type { AcquireOutcome } from '@shared/sessions/setup';
+import { fakeClock, fakeSessions, fakeWatch, held, refusedAll, scriptedBoard, waitingRow, type WaitingRow } from '../../test/support/board-waker';
+import { stopParts } from '../services/stop-parts';
+import { startBoardWaker, type BoardWaker } from '../services/task-board/waker';
+import { Work } from '../services/work';
 import type { EngineLink } from './spine-hosts';
 import { createLazySpine, workingSession, type LazySpine, type LazySpineOptions, type SpineEntry } from './spine-seam';
 
@@ -913,5 +920,203 @@ describe('the yield', () => {
     link.batch('s1', 2); // nothing wakes a yielded seam
     await sleep(10);
     expect(roots).toHaveLength(1);
+  });
+});
+
+// The Task Board's B3 M4 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md, "Release", Q23; the sheet holder's
+// HR4): the seam tells the root a release has begun before it waits for the root's work, on a release and on the load
+// that must yield. The root here holds a real board waker (src/services/task-board/waker.ts) over a scripted door and
+// fake sessions whose `want` and `acquire` the test holds; its passes are the root's work, and its `releasing` is fanned
+// out as the real root's is (each part in its own try), beside a part that throws.
+describe('the release’s notice to the root (HR4), with the board’s waker in it', () => {
+  const live = new Map<number, string>();
+  const processes = { isAlive: (pid: number) => live.has(pid), procStartOf: (pid: number) => live.get(pid) ?? null };
+  const S1 = '5eed0000-0000-4000-8000-0000000000b1';
+  const S2 = '5eed0000-0000-4000-8000-0000000000b2';
+  const A = 'app-board-a' as AppSessionId;
+  const B = 'app-board-b' as AppSessionId;
+  beforeEach(() => {
+    live.clear();
+    live.set(777, 'start-777');
+  });
+
+  // One door, one set of sessions and one clock for every root the seam composes: a new root is a new load over the
+  // same store and index
+  function wakerRoots(rows: WaitingRow[]) {
+    const clock = fakeClock();
+    const door = scriptedBoard(rows);
+    door.board.now = clock.now;
+    const { fake, sessions, host, lastWriter } = fakeSessions(door.board.calls);
+    const order: string[] = [];
+    const wakers: BoardWaker[] = [];
+    const wakerLogs: string[] = [];
+    const startWaker = (work: Work) => startBoardWaker({ board: door.deps, watch: fakeWatch().deps, sessions, host, lastWriter, work, clock, log: (line) => void wakerLogs.push(line) });
+    const entry: SpineEntry = {
+      takeSpineLock,
+      openSpineData: async (_profile, { lock }) => ({ lock: lock!, refused: lock!.refused, machineSettings: null as never, paths: { client: '', machine: '' } }),
+      startSpine: (deps) => {
+        const root = new FakeRoot(deps.hosts, deps);
+        roots.push(root);
+        const work = new Work();
+        const waker = startWaker(work);
+        wakers.push(waker);
+        const busy = root.busy.bind(root);
+        const settled = root.settled.bind(root);
+        Object.assign(root, {
+          busy: () => busy() || work.busy(),
+          settled: async () => {
+            order.push('settled');
+            await settled();
+            await work.settled();
+          },
+          releasing: () => {
+            order.push('releasing');
+            stopParts('the test root (releasing)', [['a part that throws', () => { throw new Error('a part that fails at the notice'); }], ['board waker', () => waker.quiesce()]], (line) => void logs.push(line));
+          },
+        });
+        root.stop.mockImplementation(() => {
+          order.push('stop');
+          waker.stop();
+        });
+        return root;
+      },
+    };
+    const count = (call: string) => door.board.calls.filter((name) => name === call).length;
+    return { clock, door: door.board, fake, order, wakers, wakerLogs, entry, count, startWaker };
+  }
+
+  it('a release begun while a start awaits `want`: told before the first settle, the pass ends with `want` unresolved, nothing is acquired, the settle does not wait, no timer fires, and a part that throws is logged and passed over', async () => {
+    const w = wakerRoots([waitingRow({ session: S2, seq: 3 }), waitingRow({ session: S1, key: 't2.1', seq: 4 })]);
+    w.fake.add(A, S1);
+    w.fake.add(B, S2);
+    w.fake.outcomes.push({ status: 'failed', appSessionId: B, message: 'the session is still stopping', resources: {} as never }); // B's retry armed
+    const want = held();
+    w.fake.want = () => (w.fake.wants === 1 ? Promise.resolve() : want.promise);
+    const spine = seam({ load: async () => (loads++, w.entry) });
+    await spine.ensure('command');
+    await vi.waitFor(() => expect(w.fake.wants).toBe(2));
+    expect(w.clock.armed()).toEqual([5_000]);
+    const started = Date.now();
+    await spine.stop();
+    expect(Date.now() - started).toBeLessThan(100); // the stop's budget: the settle did not wait for `want`
+    expect(w.order[0]).toBe('releasing');
+    expect(w.order.at(-1)).toBe('stop');
+    expect(logs).toContain('[shutdown] the test root (releasing): a part that throws failed; going on');
+    expect(logs.filter((line) => line.includes('in flight to the exit'))).toEqual([]);
+    expect(w.clock.armed()).toEqual([]);
+    w.clock.advance(5_000);
+    want.resolve();
+    await sleep(20);
+    expect(w.fake.acquired.map((call) => call.appSessionId)).toEqual([B]); // the first, before the release; none since
+    expect(w.wakers[0]!.running()).toBe(false);
+  });
+
+  it('a release begun while `acquire` is unanswered: the settle waits; at `ready` one `tell` is sent and its answer waited for, then the root is idle, and a `not-running` arms nothing', async () => {
+    const w = wakerRoots([waitingRow({ session: S1 })]);
+    w.fake.add(A, S1);
+    const acquisition = held<AcquireOutcome>();
+    w.fake.outcomes.push(acquisition.promise);
+    w.door.answers.push(refusedAll('not-running'));
+    const spine = seam({ processes, load: async () => (loads++, w.entry) });
+    const root = (await spine.ensure('command')) as FakeRoot;
+    await vi.waitFor(() => expect(w.count('acquire')).toBe(1));
+    spine.yield(777);
+    await sleep(30);
+    expect(w.order).toEqual(['releasing', 'settled']); // waiting for the acquisition
+    expect(root.stop).not.toHaveBeenCalled();
+    acquisition.resolve({ status: 'ready', appSessionId: A, launched: true, joined: false });
+    await vi.waitFor(() => expect(spine.state()).toBe('yielded'));
+    expect(w.count('tell')).toBe(1);
+    expect(root.stop).toHaveBeenCalledOnce();
+    expect(w.clock.armed()).toEqual([]);
+    expect(yieldExits).toBe(0);
+  });
+
+  it('on the load that must yield, with a start in `want`: told before that path’s settle, nothing acquired', async () => {
+    link.stream();
+    const open = link.gate('engine.sessions');
+    const w = wakerRoots([waitingRow({ session: S1 })]);
+    w.fake.add(A, S1);
+    const want = held();
+    w.fake.want = () => want.promise;
+    const spine = seam({ processes, load: async () => (loads++, w.entry) });
+    const loading = spine.ensure('command');
+    await vi.waitFor(() => expect(w.fake.wants).toBe(1));
+    spine.yield(777);
+    open();
+    await expect(loading).rejects.toThrow(/yielded/);
+    await vi.waitFor(() => expect(spine.state()).toBe('yielded'));
+    expect(w.order.slice(0, 2)).toEqual(['releasing', 'settled']);
+    expect(w.order.at(-1)).toBe('stop');
+    want.resolve();
+    await sleep(20);
+    expect(w.count('acquire')).toBe(0);
+  });
+
+  it('on the load that must yield, with `acquire` unanswered: the settle waits for it and for the telling’s first call', async () => {
+    link.stream();
+    const open = link.gate('engine.sessions');
+    const w = wakerRoots([waitingRow({ session: S1 })]);
+    w.fake.add(A, S1);
+    const acquisition = held<AcquireOutcome>();
+    w.fake.outcomes.push(acquisition.promise);
+    const spine = seam({ processes, load: async () => (loads++, w.entry) });
+    const loading = spine.ensure('command');
+    await vi.waitFor(() => expect(w.count('acquire')).toBe(1));
+    spine.yield(777);
+    open();
+    await sleep(30);
+    expect(w.order).toEqual(['releasing', 'settled']);
+    expect(roots[0]!.stop).not.toHaveBeenCalled();
+    acquisition.resolve({ status: 'ready', appSessionId: A, launched: true, joined: false });
+    await expect(loading).rejects.toThrow(/yielded/);
+    await vi.waitFor(() => expect(spine.state()).toBe('yielded'));
+    expect([w.count('tell'), w.door.rows[0]!.retold !== null]).toEqual([1, true]);
+    expect(roots[0]!.stop).toHaveBeenCalledOnce();
+  });
+
+  it('the stop’s deadline cuts a start at `acquire` as an interrupted delivery: nothing stopped under it; the next load tells the session it finds running, with no acquire', async () => {
+    const w = wakerRoots([waitingRow({ session: S1 })]);
+    w.fake.add(A, S1);
+    w.fake.outcomes.push(new Promise<AcquireOutcome>(() => {})); // the process dies before it is answered
+    const spine = seam({ load: async () => (loads++, w.entry) });
+    const root = (await spine.ensure('command')) as FakeRoot;
+    await vi.waitFor(() => expect(w.count('acquire')).toBe(1));
+    await spine.stop();
+    expect(logs).toContain('[spine] the exit leaves the spine’s work in flight to the exit; nothing stopped under it');
+    expect(root.stop).not.toHaveBeenCalled();
+    expect(w.count('tell')).toBe(0);
+    // the next load: the session came up, untold, and its row is still owed
+    w.fake.set(S1, { holder: { kind: 'self' } as SessionRecord['holder'] });
+    w.door.rows[0]!.target.state = 'running';
+    const next = w.startWaker(new Work());
+    await vi.waitFor(() => expect(w.count('tell')).toBe(1));
+    expect(w.count('acquire')).toBe(1);
+    next.stop();
+  });
+
+  it('is one-way: a release once begun never brings that root back to loaded; a request meanwhile loads a new root, and the quiesced waker stays quiet', async () => {
+    const w = wakerRoots([waitingRow({ session: S1 })]);
+    w.fake.add(A, S1);
+    const acquisition = held<AcquireOutcome>();
+    w.fake.outcomes.push(acquisition.promise);
+    const spine = seam({ processes, load: async () => (loads++, w.entry) });
+    const first = (await spine.ensure('command')) as FakeRoot;
+    await vi.waitFor(() => expect(w.count('acquire')).toBe(1));
+    spine.yield(777);
+    live.delete(777); // the yield lifted while the release waits
+    await vi.waitFor(() => expect(spine.yieldedTo()).toBeNull());
+    const again = spine.ensure('command'); // a request during the release
+    await sleep(30);
+    expect(spine.state()).toBe('releasing');
+    acquisition.resolve({ status: 'ready', appSessionId: A, launched: true, joined: false });
+    const second = await again;
+    expect(second).not.toBe(first);
+    expect(first.stop).toHaveBeenCalledOnce();
+    const after = states.slice(states.indexOf('releasing') + 1);
+    expect(after.findIndex((state) => state.startsWith('loaded'))).toBeGreaterThan(after.findIndex((state) => state.startsWith('cold')));
+    expect(after.findIndex((state) => state.startsWith('cold'))).toBeGreaterThanOrEqual(0);
+    expect(w.wakers[0]!.running()).toBe(false);
+    await vi.waitFor(() => expect(w.wakers[1]!.running()).toBe(true));
   });
 });

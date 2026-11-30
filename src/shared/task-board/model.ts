@@ -165,6 +165,18 @@ export const BoardActLineSchema = z.discriminatedUnion('act', [
 ]);
 export type BoardActLine = z.infer<typeof BoardActLineSchema>;
 
+/** The door takes at most this many outcome keys in one `tell` line (the pin's act-line). */
+export const TELL_KEYS_MAX = 1_000;
+
+/**
+ * A deliverer's `tell` (the set's version 4; B3's §20): the line MAWS's waker sends, after bringing the target up or
+ * finding it running, asking the door to send the board's notice for outcomes of one task it sent nothing for. The
+ * pin's act-line's `tell` member, closed. It stands beside BoardActLineSchema, which goes on leaving it out: a surface
+ * sends none.
+ */
+export const BoardTellLineSchema = z.strictObject({ v: z.literal(1), key: Uuid, act: z.literal('tell'), task: TaskId, session: Uuid, keys: z.array(OutcomeKey).min(1).max(TELL_KEYS_MAX) });
+export type BoardTellLine = z.infer<typeof BoardTellLineSchema>;
+
 const where = { task: TaskId, revision: Int1, state: TaskState };
 /** One verdict the door prints: what the door decided, which does not change. */
 export const BoardVerdictSchema = z.union([
@@ -184,6 +196,9 @@ export type BoardVerdict = z.infer<typeof BoardVerdictSchema>;
 /** Why the board could not be read: no sminos, one that cannot run, one older than the board, a store or an answer that cannot be read, or no answer. */
 export const BoardUnreadableSchema = z.enum(['not-installed', 'not-runnable', 'old-sminos', 'unreadable', 'failed']);
 export type BoardUnreadable = z.infer<typeof BoardUnreadableSchema>;
+
+/** `sminos task waiting --json` as the service answers it to the waker (B3's §20), or why it could not be read. */
+export type WaitingRead = { ok: true; waiting: BoardWaiting } | { ok: false; why: BoardUnreadable; detail: string };
 
 // `detail` and `message` are one sentence a card can show, and hold no path.
 const cannot = { ok: z.literal(false), why: BoardUnreadableSchema, detail: z.string() };

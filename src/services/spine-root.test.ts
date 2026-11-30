@@ -19,7 +19,7 @@ import { startFakeBridge, type FakeBridge } from '../../test/support/fake-bridge
 import { FakeSpineHost } from '../../test/support/fake-spine-host';
 import { CHECKOUTS_COMMANDS, CONNECTORS_COMMANDS, LIBRARY_CATALOG_COMMANDS, SPINE_COMMANDS } from '../../test/support/spine-lists';
 import { fixtureSession, seedRecord } from '../../test/support/sheet-records';
-import { FAKE_SMINOS_BOARD, heardCalls, seedStore } from '../../test/support/task-board-records';
+import { FAKE_SMINOS_BOARD, heardCalls, installedStandIn, seedStore } from '../../test/support/task-board-records';
 import { FIXTURE_DIR } from '../../test/support/fixtures';
 import { item, status as engineStatus } from '../../test/support/builders';
 import { summary, tempDir } from '../../test/support/index-fixture';
@@ -359,6 +359,29 @@ describe('the spine and the checkouts composed under plain Node', () => {
     expect(heardCalls(heard)).toEqual([]);
     expect(await spine.taskBoard?.board()).toMatchObject({ ok: true, board: { seq: 4, tasks: [{ id: 't2' }] } });
     expect(heardCalls(heard).map((call) => call.argv[0] === 'sheet' ? 'probe' : call.argv.join(' '))).toEqual(['probe', 'task list --json']);
+  });
+
+  // The Task Board's B3 M4 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §20; Q7, Q18): the waker is
+  // started only where the board's switch and the wake switch are both on, under a sminos whose set knows `tell`
+  it('with the wake switch off, starts no waker: a board read carries no wakesMaws, and the windows are told it is false', async () => {
+    const engineEnv = Promise.resolve<Record<string, string>>({ HOME: join(dir.path, 'home'), CLAUDE_CONFIG_DIR: join(dir.path, 'claude'), PATH: process.env.PATH ?? '' });
+    const bus = fakeBus();
+    const { spine } = compose(await openSpineData(profile, { build: BUILD }), new FakeSpineHost(), bus, { engineEnv, env: { MAWS_SMINOS_CLI: installedStandIn(join(dir.path, 'plugin'), 5), MAWS_TASK_BOARD: '1' } });
+    await vi.waitFor(() => expect(bus.emittedOf('taskBoard.changed').at(-1)).toMatchObject({ on: true, seq: 0 }), { timeout: 10_000 });
+    expect(await spine.taskBoard!.board()).not.toHaveProperty('wakesMaws');
+    expect(bus.emittedOf('taskBoard.changed').map((state) => (state.on ? state.wakesMaws : null))).not.toContain(true);
+    expect(spine.releasing).toBeTypeOf('function');
+    spine.releasing!(); // nothing registered for it here but the waker's slot, which holds none
+  });
+
+  it('with both switches on and a sminos of set version 5, starts the waker: a read carries wakesMaws true, and the windows are told it', async () => {
+    const engineEnv = Promise.resolve<Record<string, string>>({ HOME: join(dir.path, 'home'), CLAUDE_CONFIG_DIR: join(dir.path, 'claude'), PATH: process.env.PATH ?? '' });
+    const bus = fakeBus();
+    const { spine } = compose(await openSpineData(profile, { build: BUILD }), new FakeSpineHost(), bus, { engineEnv, env: { MAWS_SMINOS_CLI: installedStandIn(join(dir.path, 'plugin'), 5), MAWS_TASK_BOARD: '1', MAWS_TASK_BOARD_WAKE: '1' } });
+    await vi.waitFor(() => expect(bus.emittedOf('taskBoard.changed').at(-1)).toMatchObject({ on: true, wakesMaws: true }), { timeout: 10_000 });
+    expect(await spine.taskBoard!.board()).toMatchObject({ ok: true, wakesMaws: true });
+    spine.releasing!(); // the release's notice: the waker stops admitting work, and says so on the next read
+    expect(await spine.taskBoard!.board()).toMatchObject({ ok: true, wakesMaws: false });
   });
 
   // The branch review of #890 (S2): an archive moves only the index's flag; the archived session's questions leave the
