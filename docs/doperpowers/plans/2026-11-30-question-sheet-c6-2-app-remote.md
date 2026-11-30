@@ -21,7 +21,7 @@ What closes the child is its acceptance in the composite, cut into clauses under
 - [x] (2026-11-30) M1 — The attention feed as a device that lists `rl2.sheet` is sent it: the reader, silence, a terminal session's row.
 - [x] (2026-11-30) M2 — The sheet over a machine link: main's adapter, the link's gate, the feed.
 - [x] (2026-11-30) Before M3: `origin/master` at `9cb69b77b` merged (`d212fa1ef`); the composite re-pinned to `758fe96ac`, its four absorbed entries dropped from the last section.
-- [ ] M3 — The window: sheets per machine, the side sheet, the row and the waiting card.
+- [x] (2026-11-30) M3 — The window: sheets per machine, the side sheet, the row and the waiting card.
 - [ ] M4 — The remote e2e group: the acceptance as written.
 - [ ] The branch review (medium rung).
 - [ ] The landing (M1 to M4, one pull request).
