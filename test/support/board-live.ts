@@ -221,9 +221,25 @@ export function daemonLogNames(log: string, sid: string): boolean {
   return log.split('\n').some((line) => new RegExp(`\\bbg (claimed-spare|spawned) ${short} `).test(line));
 }
 
-/** `text` with each of `secrets` (the non-empty ones) replaced, for a log copied into the evidence. */
+/**
+ * `text` with each of `secrets` (the non-empty ones) replaced, for a log copied into the evidence: one pass, the longest
+ * first, so a secret that holds another is taken whole and no replacement is read again.
+ */
 export function redacted(text: string, secrets: readonly string[]): string {
-  return secrets.filter((secret) => secret !== '').reduce((out, secret) => out.split(secret).join('[redacted]'), text);
+  const all = [...new Set(secrets.filter((secret) => secret !== ''))].sort((a, b) => b.length - a.length);
+  if (all.length === 0) return text;
+  return text.replace(new RegExp(all.map((secret) => secret.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g'), '[redacted]');
+}
+
+/**
+ * What stops the wake before the Done, from the scratch configuration's engine daemon: its check's problems, and a
+ * control socket in the scratch's entry whose owner is no running daemon proven the scratch's (an owner that cannot be
+ * identified or read never counts as no daemon).
+ */
+export function preWakeDaemonProblems(seen: { socket: boolean; verdict: { running: boolean; problems: string[] } }): string[] {
+  const problems = [...seen.verdict.problems];
+  if (seen.socket && !seen.verdict.running) problems.push('the scratch’s engine entry has a control socket whose owner is no running daemon proven the scratch’s');
+  return problems;
 }
 
 /** What is wrong with the woken session's model calls: none at all, or one on a model other than the pinned one. */

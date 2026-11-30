@@ -47,8 +47,11 @@
 // settled; otherwise it keeps it and says where (board-live-lifecycle.ts holds each of those decisions to its tests).
 // One place outside the scratch is the engine's to write: `claude --bg` runs a session through an engine daemon of its
 // configuration, whose directory is /tmp/cc-daemon-<uid>/<entry> (by uid, not HOME or TMPDIR; engineDaemonEntry). It is
-// listed before the run and after each step; the teardown asks the scratch's daemon to stop, which removes its entry,
-// removes the entry if it stayed, and fails the run on any other new entry, which it leaves alone. That daemon's
+// listed before the run (an entry of the scratch's name already there refuses the run) and after each step; the
+// teardown sends SIGTERM to the daemon proven the scratch's (a `daemon run` process of the run's marks whose environment
+// names the scratch configuration; the engine's own stop verb is never used, since it also stops the account's
+// installed service), which removes its entry, removes the entry if it stayed, and fails the run on any other new
+// entry, which it leaves alone. That daemon's
 // environment is its first launcher's, the door's, and the woken session takes its route from it: the door's and the
 // daemon's environments are checked before the wake (doorEnvProblems), the daemon's again after it.
 import { randomUUID } from 'node:crypto';
@@ -61,15 +64,15 @@ import { BOARD_WORDS } from '../../../src/renderer/src/task-board/copy';
 import { RELAY_URL } from '../../../src/engine-host/relay-url';
 import { relayDown } from '../../../test/support/board-live-relay';
 import {
-  bashCallsFrom, boundFrom, commandProblems, daemonEntryChanges, daemonLogNames, doneNoticeProblems, engineDaemonEntry, pinnedModelProblems, firstMessageFrom, hookContextFrom, inertProblems, isNoticeTo, LAST_STEP, modelCalls, newEvents, outcomeProblems, spendBreach, taskLine, textsOf, type BoardLiveConfig, type LogEvent,
+  bashCallsFrom, boundFrom, commandProblems, daemonEntryChanges, daemonLogNames, doneNoticeProblems, engineDaemonEntry, pinnedModelProblems, preWakeDaemonProblems, firstMessageFrom, hookContextFrom, inertProblems, isNoticeTo, LAST_STEP, modelCalls, newEvents, outcomeProblems, spendBreach, taskLine, textsOf, type BoardLiveConfig, type LogEvent,
 } from '../../../test/support/board-live';
 import { end, exited, quiesce, removal, sweep, takeWoken, type Held } from '../../../test/support/board-live-lifecycle';
 import { PAIRING } from '../src/copy';
 import {
-  BOARD_BARRIER, boardConfig, boardSminos, daemonLogOf, wokenSessionProblems, daemonVerdict, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, stopEngineDaemon, chatSince, chromiumMissing, launchBrowser, logFileEvents, membersOf, openTasks, PERMISSION_MODE, processOps, registrations, ROTATED, rowsOf, sessionsOf, SetupFault,
+  BOARD_BARRIER, boardConfig, boardSminos, daemonLogOf, wokenSessionProblems, daemonVerdict, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, engineDaemonProcess, chatSince, chromiumMissing, launchBrowser, logFileEvents, membersOf, openTasks, PERMISSION_MODE, processOps, registrations, ROTATED, rowsOf, sessionsOf, SetupFault,
   sminosJson, SpendGuard, spendNow, storeBytes, storeStamp, taskOf, writeBoardScratch, type BoardScratch, type StoreTask,
 } from './board-live';
-import { Daemon, haltWaitsWhen, idle, ping, presences, refuseOnceHalted, removeScratch, settle, Terminals, until } from './live';
+import { Daemon, haltWaitsWhen, idle, ping, presences, refuseOnceHalted, removeScratch, Terminals, until } from './live';
 import { observe } from './observe';
 import { secondOrigin } from './second-origin.mjs';
 
@@ -186,9 +189,9 @@ test('the board live: a terminal session assigns the human tasks and is answered
     const daemonNew = () => {
       if (made.s === null || made.daemonBefore === null) return {};
       const now = engineDaemonEntries();
-      if (now === null) return { engineDaemon: `${ENGINE_DAEMON_DIR} could not be listed` };
+      if (now === null) return { cc_daemon_delta: `${ENGINE_DAEMON_DIR} could not be listed` };
       const changes = daemonEntryChanges(made.daemonBefore, now, engineDaemonEntry(made.s.config));
-      return changes.ours || changes.foreign.length + changes.gone.length > 0 ? { engineDaemon: changes } : {};
+      return changes.ours || changes.foreign.length + changes.gone.length > 0 ? { cc_daemon_delta: changes } : {};
     };
     const log = (step: string, evidence: Record<string, unknown>) => record({ step, ...(dry && { dry: 'DRY' }), ...daemonNew(), load: loadavg().map((n) => n.toFixed(2)), spend: spend()?.usd ?? 0, ...evidence });
     const picture = async (page: Page, name: string) => void (await page.screenshot({ path: join(config.out, `${name}.png`), animations: 'disabled', caret: 'hide' }));
@@ -257,6 +260,8 @@ test('the board live: a terminal session assigns the human tasks and is answered
       }
       console.log(`[board-live] the model's route: ${config.route === 'relay' ? 'ClaudeUsage’s relay (the environment carries no credential)' : 'the run’s own variables'}`);
       const scratch = (made.s = writeBoardScratch(config));
+      // the scratch configuration's entry under the engine daemon's directory is the run's by its name, only if it is new
+      if (made.daemonBefore!.includes(engineDaemonEntry(scratch.config))) throw new SetupFault(`${ENGINE_DAEMON_DIR}/${engineDaemonEntry(scratch.config)} was there before the run: what is in it could not be told the run’s`);
       const guard = (made.guard = new SpendGuard(scratch, config.budget, (why, killed) => {
         record({ step: 'spend-cap', why, killed: killed ?? 'the scan failed' });
         stopRun(`the run's spend cap stopped it: ${why}`);
@@ -614,10 +619,13 @@ test('the board live: a terminal session assigns the human tasks and is answered
       // the Done wakes inherits, is the run's
       await until('the restarted daemon’s door call', 30_000, () => existsSync(scratch.doorEnv));
       const doorEnv = doorEnvOk('before the wake');
-      // and the scratch configuration's engine daemon, when one already runs: the wake's session takes its route from it
+      // and the scratch configuration's engine daemon, when one already runs, or its entry has a control socket: the
+      // wake's session takes its route from it, so an owner not proven the scratch's daemon stops the step
       const engineBefore = daemonVerdict(scratch, config.modelEnv);
-      if (engineBefore.problems.length > 0) throw new SetupFault(`the scratch’s engine daemon before the wake is not the run’s: ${engineBefore.problems.join('; ')}`);
-      log('9-door-env', { doorEnv, engineDaemon: { running: engineBefore.running, ok: true } });
+      const socket = existsSync(join(ENGINE_DAEMON_DIR, engineDaemonEntry(scratch.config), 'control.sock'));
+      const unproven = preWakeDaemonProblems({ socket, verdict: engineBefore });
+      if (unproven.length > 0) throw new SetupFault(`the scratch’s engine daemon before the wake: ${unproven.join('; ')}`);
+      log('9-door-env', { doorEnv, engineDaemon: { running: engineBefore.running, socket, ok: true } });
       const baseline = await chatSince(scratch, started);
       expect(baseline.filter((e) => isNoticeTo(e, sid)), 'the baseline: step 6’s comment’s notice, and none for step 8’s decline').toHaveLength(1);
       const rowsBefore = rows().length;
@@ -801,6 +809,8 @@ async function teardown(made: { s: BoardScratch | null; daemon: Daemon | null; t
   const acts = await quiesce(processOps, heldPids(s), s.marks, 30_000);
   if (acts.length > 0) faults.push(`acts released at the barrier still run: ${acts.join(', ')}`);
   if (made.daemon) await attempt('the daemon', 40_000, () => made.daemon!.stop());
+  // the door's environment record holds the run's credentials: gone once its writer, D, has stopped, kept scratch or not
+  await attempt('removing the door’s environment record', 5_000, () => rmSync(s.doorEnv, { force: true }));
   if (made.terminals) await attempt('the terminals', 45_000, () => made.terminals!.closeAll());
   // the woken session: the one step 9 took, else whatever process now holds the session, taken only when it is the scratch's
   let woken: 'exited' | 'none' | 'running' | 'foreign' = 'none';
@@ -820,17 +830,26 @@ async function teardown(made: { s: BoardScratch | null; daemon: Daemon | null; t
     woken = await end(processOps, held);
     if (woken === 'running') faults.push(`the woken session ${held.pid} did not exit after SIGKILL`);
   }
-  // the scratch's engine daemon, asked to stop under the scratch configuration so it removes its own directory under
-  // /tmp/cc-daemon-<uid>/ (a killed one leaves it); its log copied first, credentials redacted
+  // the scratch's engine daemon, proven the scratch's by its own environment and the run's marks, sent SIGTERM (which it
+  // handles by removing its own directory under /tmp/cc-daemon-<uid>/) and seen to exit, bounded; nothing not so proven
+  // is signalled. Its log is copied first, credentials redacted
   const entry = join(ENGINE_DAEMON_DIR, engineDaemonEntry(s.config));
-  const daemonLog = cfg ? daemonLogOf(s, cfg.modelEnv) : null;
-  if (cfg && daemonLog !== null) await attempt('copying daemon.log', 5_000, () => writeFileSync(join(cfg.out, 'daemon.log'), daemonLog));
-  let engineStop: number | null | 'none' = 'none';
-  if (existsSync(entry)) {
-    engineStop = await stopEngineDaemon(s);
-    await settle('the engine daemon’s directory removed by its own stop', 10_000, () => !existsSync(entry)).catch(() => undefined);
+  if (cfg) await attempt('copying daemon.log', 5_000, () => {
+    const daemonLog = daemonLogOf(s, cfg.modelEnv);
+    if (daemonLog !== null) writeFileSync(join(cfg.out, 'daemon.log'), daemonLog);
+  });
+  let engineEnd: 'exited' | 'running' | 'none' | 'unscanned' = 'none';
+  const engine = engineDaemonProcess(s);
+  if (engine === undefined) engineEnd = 'unscanned';
+  else if (engine !== null) {
+    const identity = processOps.identity(engine.pid);
+    if (identity !== null) {
+      engineEnd = await end(processOps, { pid: engine.pid, identity, command: 'claude daemon run' }, { termMs: 15_000, killMs: 5_000 });
+      if (engineEnd === 'running') faults.push(`the scratch’s engine daemon ${engine.pid} did not exit after SIGKILL`);
+    }
   }
   const swept = await sweep(processOps, s.marks);
+  await attempt('removing the door’s environment record', 5_000, () => rmSync(s.doorEnv, { force: true })); // nothing writes it now
   made.guard?.stop();
   record({ step: 'sweep', ...swept, woken, settled });
   // containment outside the scratch: the engine daemon's directory as at the run's start, but for the run's own entry,
@@ -844,7 +863,7 @@ async function teardown(made: { s: BoardScratch | null; daemon: Daemon | null; t
       if (changes.ours && swept.scanned && swept.left.length === 0) await attempt(`removing ${entry}`, 10_000, () => rmSync(entry, { recursive: true, force: true }));
       else if (changes.ours) faults.push(`the run's entry ${entry} is kept: the sweep did not show every process of the scratch ended`);
       if (changes.foreign.length > 0) faults.push(`new in ${ENGINE_DAEMON_DIR} and not the run's, left alone: ${changes.foreign.join(', ')}`);
-      record({ step: 'engine-daemon', entry, stop: engineStop, ...changes, left: existsSync(entry) });
+      record({ step: 'engine-daemon', entry, end: engineEnd, ...changes, left: existsSync(entry) });
     }
   }
   // the final count, every session's transcript whole now that none runs: past the cap, or unpriced, fails the run
