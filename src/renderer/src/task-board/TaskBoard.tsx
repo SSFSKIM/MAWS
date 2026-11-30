@@ -83,8 +83,10 @@ export function TaskBoard(props: TaskBoardProps) {
   const [picked, setPicked] = useState<{ tab: BoardTab; chosen: string | null } | null>(null);
   const [tag, setTag] = useState<string | null>(null);
   // the door last said of an act that it did not apply, by task: why, whether no act can be sent, and whether the door
-  // answered at all (a `failed` act's answer may have been lost after the door applied it)
-  const [troubles, setTroubles] = useState<Readonly<Record<string, { message: string; cannot: boolean; answered: boolean }>>>({});
+  // answered at all, for the act's key (a `failed` act's answer may have been lost after the door applied it, and a retry
+  // of that key that the door answers `busy` says only that the retry applied nothing: the key's answer stays lost
+  // until a verdict comes)
+  const [troubles, setTroubles] = useState<Readonly<Record<string, { key: string; message: string; cannot: boolean; answered: boolean }>>>({});
   // the seenSeq a viewing began from, by task, where this viewing sent a `seen`: its new comments stay marked (K11)
   const [seenFrom, setSeenFrom] = useState<Readonly<Record<string, number>>>({});
   const viewed = useRef<string | null>(null); // the task whose viewing is the present one
@@ -167,7 +169,11 @@ export function TaskBoard(props: TaskBoardProps) {
     const result = await host.act(line);
     if (epoch() !== pairedAt) return; // the memory the line was pressed in is let go
     onMemory((current) => answered(current, line.key, result));
-    setTroubles((current) => (result.ok ? without(current, line.task) : { ...current, [line.task]: { message: result.message, cannot: CANNOT.has(result.why), answered: result.why !== 'failed' } }));
+    setTroubles((current) => {
+      if (result.ok) return without(current, line.task);
+      const lost = current[line.task]?.key === line.key && !current[line.task]!.answered; // this key's answer was lost before
+      return { ...current, [line.task]: { key: line.key, message: result.message, cannot: CANNOT.has(result.why), answered: result.why !== 'failed' && !lost } };
+    });
     if (result.ok) onActed?.(line.task);
   }
 

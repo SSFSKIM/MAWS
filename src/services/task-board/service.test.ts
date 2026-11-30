@@ -306,9 +306,9 @@ describe('the board’s service reads one list at a time (P9)', { timeout: 30_00
   it('asks `allowed` immediately before the door: a browser unpaired while the probe is held starts nothing', async () => {
     const log = join(tempDir(), 'ran');
     const cli = join(tempDir(), 'sminos');
-    writeFileSync(cli, `#!/bin/sh\necho "$1" >> "${log}"\nif [ "$1" = sheet ]; then sleep 1; exit 3; fi\necho '${EMPTY_BOARD}'\n`);
+    writeFileSync(cli, `#!/bin/sh\necho "$1" >> "$BOARD_LOG"\nif [ "$1" = sheet ]; then sleep 1; exit 3; fi\necho '${EMPTY_BOARD}'\n`);
     chmodSync(cli, 0o755);
-    const { board } = service(cli);
+    const { board } = service(cli, { shell: { BOARD_LOG: log } }); // the log's path reaches the stand-in as a variable, never as shell text
     let paired = true;
     const asked: boolean[] = [];
     setTimeout(() => (paired = false), 300); // the unpair, while the probe is out

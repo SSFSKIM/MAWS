@@ -386,6 +386,23 @@ describe('the acts (K8 to K12; P11, P12, P21)', () => {
     expect(host.lines[1]).toEqual(host.lines[0]); // the same line, its key with it
   });
 
+  it('a retry the door answers busy keeps the act’s answer lost: the first send may have been applied', async () => {
+    const host = recordingHost();
+    host.answer(() => ({ ok: false, why: 'failed', message: 'MAWS did not answer.' })); // the reply lost
+    host.answer(() => ({ ok: false, why: 'busy', message: 'The board was busy; send again.' })); // the retry applied nothing
+    await open(host, 't7');
+    type('t7', 'checked');
+    fireEvent.click(button('Comment'));
+    await settle();
+    fireEvent.click(button('Send again'));
+    await settle();
+    expect(host.lines[1]).toEqual(host.lines[0]);
+    expect(cardOf('t7').querySelector('[data-task-not-sent]')!.textContent).toContain('The answer to what you sent was not received. The board was busy; send again.');
+    fireEvent.click(button('Send again'));
+    await settle(); // the default answer: applied, a verdict at last
+    expect(cardOf('t7').querySelector('[data-task-not-sent]')).toBeNull();
+  });
+
   it('an act the door answered busy reads "Not sent.", since the door said it applied nothing', async () => {
     const host = recordingHost();
     host.answer(() => ({ ok: false, why: 'busy', message: 'The board was busy; send again.' }));
