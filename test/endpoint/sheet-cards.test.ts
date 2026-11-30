@@ -281,7 +281,7 @@ describe('a page that did not list `rl2.sheet-cards`, and an endpoint that withh
   const transcript = (device: SheetDevice, sub: string) => device.feed(sub).map((m) => JSON.stringify({ ...m, ...('epoch' in m ? { epoch: (m as { epoch: string }).epoch === 'stopped' ? 'stopped' : 'e' } : {}) }));
   it('carries, message for message, what the cards carry with the name withheld; a stopped MAWS-run session’s ends `unavailable`', async () => {
     const seen: string[][] = [];
-    for (const env of [{}, { MAWS_E2E: '1', MAWS_E2E_ENDPOINT_WITHOUT: 'rl2.sheet-cards' }]) {
+    for (const env of [{}, { MAWS_E2E: '1', MAWS_E2E_ENDPOINT_WITHOUT: 'rl2.sheet-cards' }] as Array<Record<string, string>>) {
       const w = await sheetWorld({ env });
       const { B, bw } = w.org;
       const [S, R] = [session(0x931), session(0x932)];
