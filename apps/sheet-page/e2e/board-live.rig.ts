@@ -1,54 +1,66 @@
 // The Task Board's live run (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md, M5, its Decisions and its
 // Concrete Steps 0 to 11): the board's acceptance (B.a to B.k) seen with a real terminal session, a real model and the
 // real `sminos`, the board served by a private `mawsd` built from this checkout and driven in Playwright's Chromium,
-// the terminal in a tmux server of the run's own. A driver, not a test of any group: this file is not a *.spec.ts, so
-// the page's suite and the gate never collect it; its own config, board-live.config.ts, is the whole selection. It
-// spends model calls (a few short turns of a small model, under its own cap), so it runs on demand only, on a Mac with
-// tmux and git, once, with no retry:
+// the terminal in a tmux server of the run's own. It is the live gate group `board-live` (gate.yml's LIVE_E2E), run
+// once, paid, with no retry, on the Mac a live gate takes:
 //
-//   pnpm install && pnpm e2e:board-live
+//   scripts/ci-gate.sh <head> --live --gates e2e:board-live --runner macos --evidence
 //
-// Every variable has a default (test/support/board-live.ts, BoardLiveConfig): BOARD_LIVE_DOPERPOWERS (the git source
-// cloned, the public repository), BOARD_LIVE_DOPERPOWERS_REF (main), BOARD_LIVE_OUT (test-results/board-live, a new
-// directory), BOARD_LIVE_CLAUDE (`claude` on PATH, else ~/.local/bin/claude), BOARD_LIVE_MODEL (haiku), BOARD_LIVE_BUDGET
-// (US$1.00), BOARD_LIVE_PORT (47592), BOARD_LIVE_UNTIL (the last step). The model is the run's own variables where its
-// environment carries a credential (MODEL_KEYS), else ClaudeUsage's relay, probed first; no file names a credential.
+// and skipped unless MAWS_LIVE is 1. This file is no *.spec.ts, so the page's suite never collects it; its own config,
+// board-live.config.ts, is its whole selection. Every variable has a default (test/support/board-live.ts,
+// BoardLiveConfig): BOARD_LIVE_DOPERPOWERS (the git source cloned, the public repository), BOARD_LIVE_DOPERPOWERS_REF
+// (main), BOARD_LIVE_OUT (test-results/board-live, a new directory), BOARD_LIVE_CLAUDE (`claude` on PATH, else
+// ~/.local/bin/claude), BOARD_LIVE_MODEL (haiku; another only with BOARD_LIVE_PAID_MODEL naming it too),
+// BOARD_LIVE_BUDGET (US$1.00), BOARD_LIVE_PORT (47592), BOARD_LIVE_UNTIL (11, the last step; a run that stops before it
+// says it is partial and fails). The model is the run's own variables where its environment carries a credential
+// (MODEL_KEYS), else ClaudeUsage's relay, probed first; step 0 says which. No file names a credential.
 //
 // Everything is scratch: a new root under /tmp holds HOME (whose .claude is the engine's configuration, with the sminos
 // and `task` plugins installed at user scope from a clone of doperpowers' own marketplace, and no session given
-// --plugin-dir), the sminos home, the project, MAWS's profile and the clone; the run refuses before it writes a
-// configuration if any of them is or holds a real home. Each step asserts what the store, the transcript, the terminal
-// and the page show, and leaves under BOARD_LIVE_OUT its picture or text and a line of steps.jsonl with its evidence and
-// the spend so far. The run stops at the first step that fails; at step 0, or at step 9 if the woken session cannot be
-// shown to have run inside the scratch, that is a fault of the setup and says so. Before a model step it stops once the
-// spend has passed 85% of BOARD_LIVE_BUDGET, and after one it fails past the budget. However it ends, its teardown
-// ends the woken session (once shown to be the run's), the terminals, the daemon and every process whose environment
-// names the scratch, and only then removes the scratch.
+// --plugin-dir), the sminos home, the project, MAWS's profile, the browser's profile and the clone; the run refuses
+// before it writes a configuration if any of them is or holds a real home. Each step asserts what the store, the
+// transcript, the terminal and the page show, and leaves under BOARD_LIVE_OUT its picture or text and a line of
+// steps.jsonl with its evidence and the spend so far. The run stops at the first step that fails; at step 0, or at step 9
+// if the woken session cannot be shown to have run inside the scratch, that is a fault of the setup and says so.
+//
+// The spend is watched every two seconds while the sessions run (SpendGuard): a call no price is known for, or the
+// cap passed, kills every process of the scratch at once and fails the run; the final count fails it too. The steps stop
+// at STEPS_MS whatever they wait on, so the teardown's bounded waits fit inside the test's own limit. The teardown
+// closes the browser (no more acts), releases what the barrier and the agent's signal hold and waits for those acts, then
+// stops the daemon, closes the terminals, ends the woken session once shown to be the scratch's and sees it exit, sweeps
+// every process that carries the scratch's marks, and removes the scratch only when a scan shows none left; otherwise it
+// keeps it and says where (board-live-lifecycle.ts holds each of those decisions to its tests).
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { loadavg } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { expect, test, type BrowserContext, type Page, type Request, type Route } from '@playwright/test';
 import { BOARD_WORDS } from '../../../src/renderer/src/task-board/copy';
 import { RELAY_URL } from '../../../src/engine-host/relay-url';
 import { relaySkipReason } from '../../../test/support/relay-health';
-import { bashCallsFrom, firstMessageFrom, hookContextFrom, isNoticeTo, modelCalls, newEvents, taskLine, textsOf, type BoardLiveConfig, type LogEvent } from '../../../test/support/board-live';
+import {
+  bashCallsFrom, boundFrom, doneNoticeProblems, firstMessageFrom, hookContextFrom, isNoticeTo, LAST_STEP, modelCalls, newEvents, outcomeProblems, spendBreach, spendOf, taskLine, textsOf, type BoardLiveConfig, type LogEvent,
+} from '../../../test/support/board-live';
+import { end, exited, quiesce, removal, sweep, takeWoken, type Held } from '../../../test/support/board-live-lifecycle';
 import { PAIRING } from '../src/copy';
 import {
-  BOARD_BARRIER, boardConfig, boardSminos, chatSince, openTasks, PERMISSION_MODE, provenRun, registrations, ROTATED, rowsOf, sessionsOf, SetupFault, sminosJson, storeBytes, storeStamp,
-  taskOf, writeBoardScratch, type BoardScratch, type StoreTask,
+  allRows, BOARD_BARRIER, boardConfig, boardSminos, chatSince, launchBrowser, logFileEvents, membersOf, openTasks, PERMISSION_MODE, processOps, provenRun, registrations, ROTATED, rowsOf, sessionsOf, SetupFault,
+  sminosJson, SpendGuard, storeBytes, storeStamp, taskOf, writeBoardScratch, type BoardScratch, type StoreTask,
 } from './board-live';
-import { Daemon, idle, presences, psLine, removeScratch, scratchProcesses, spendOf, sweepScratch, Terminals, until } from './live';
+import { Daemon, idle, ping, presences, removeScratch, Terminals, until } from './live';
 import { observe } from './observe';
 import { secondOrigin } from './second-origin.mjs';
 
 const TURN_MS = 300_000; // one model turn under a loaded machine
+const STEPS_MS = 50 * 60_000; // the steps' own end, from the test's start: the teardown's bounded waits fit in the ten minutes left of TEST_MS
+const TEST_MS = 60 * 60_000; // inside the gate's 70 for the group, after the page's build (gate.yml's E2E_MINUTES)
 const STAND_IN = '5ab1e000-0000-4000-8000-00000000d0e5'; // the id step 9's daemon carries as CLAUDE_CODE_SESSION_ID (B.j)
 const TITLES = { console: 'Log in to the console', rotate: 'Rotate the key', invoice: 'Approve the invoice' };
 const REVISED = 'Rotate the signing key';
 const TYPED = { comment: 'Which account should I use?', stale: 'Rotated on the old schedule.', decline: 'The invoice is not mine to approve.', done: 'logged in with account B', refused: 'refused' };
 const ONE_CALL = (command: string, reply: string) => `Run exactly this in one Bash call, changing nothing, then reply with only ${reply}: ${command}`;
+const WAIT = { timeout: 30_000 }; // a page's request or response that a press sends
 
 const row = (page: Page, id: string) => page.locator(`[data-task-row="${id}"]`);
 const card = (page: Page, id: string) => page.locator(`[data-task-card="${id}"]`);
@@ -56,12 +68,22 @@ const field = (page: Page, id: string) => page.getByLabel(BOARD_WORDS.fieldName(
 const press = (page: Page, id: string, name: string) => card(page, id).getByRole('button', { name, exact: true });
 const isAct = (r: Request) => new URL(r.url()).pathname === '/api/tasks/act' && r.method() === 'POST';
 const whoOf = (t: StoreTask) => t.askers[0]?.alias ?? BOARD_WORDS.session(t.askers[0]!.session);
-const heldCount = (s: BoardScratch) => (existsSync(`${s.barrier}.held`) ? readFileSync(`${s.barrier}.held`, 'utf8').split('\n').filter(Boolean).length : 0);
+const heldPids = (s: BoardScratch) => (existsSync(`${s.barrier}.held`) ? readFileSync(`${s.barrier}.held`, 'utf8').split('\n').filter(Boolean).map(Number) : []);
 const dueIn = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+const sleep = (ms: number) => new Promise<void>((wake) => setTimeout(wake, ms));
+/** `work`, or a failure once `ms` have passed without it. */
+async function bounded<T>(what: string, ms: number, work: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([work, new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`${what} did not finish within ${ms / 1_000} s`)), ms)))]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** A wait polled every 50 ms, for the bounds a step times (two seconds, five). */
 async function soon<T>(what: string, ms: number, check: () => T | null | undefined | false): Promise<T> {
-  for (const end = Date.now() + ms; ; await new Promise((wake) => setTimeout(wake, 50))) {
+  for (const end = Date.now() + ms; ; await sleep(50)) {
     const got = check();
     if (got) return got;
     if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
@@ -69,12 +91,18 @@ async function soon<T>(what: string, ms: number, check: () => T | null | undefin
 }
 
 /** Holds the page's board reads on the wire until `release` (board-drawn.spec.ts's): a card stays as drawn until then. */
-async function holdReads(page: Page): Promise<{ release(): Promise<void> }> {
+async function holdReads(page: Page): Promise<{ held(): number; release(): Promise<void> }> {
   const held: Route[] = [];
   let holding = true;
+  let count = 0;
   const reads = (url: URL) => url.pathname === '/api/tasks' || /^\/api\/tasks\/t[0-9]+$/.test(url.pathname);
-  await page.route(reads, (route) => (holding && route.request().method() === 'GET' ? void held.push(route) : route.continue()));
+  await page.route(reads, (route) => {
+    if (!holding || route.request().method() !== 'GET') return route.continue();
+    held.push(route);
+    count += 1;
+  });
   return {
+    held: () => count, // every read held so far
     async release() {
       holding = false;
       for (const route of held.splice(0)) await route.continue();
@@ -83,26 +111,33 @@ async function holdReads(page: Page): Promise<{ release(): Promise<void> }> {
   };
 }
 
+test.skip(process.env.MAWS_LIVE !== '1', 'the Task Board’s live run spends model calls: it runs only under MAWS_LIVE=1, a live gate’s');
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 
-test('the board live: a terminal session assigns the human tasks and is answered on the page (B2, M5: B.a to B.k)', async ({ browser }) => {
-  test.setTimeout(80 * 60_000);
-  const releases: { what: string; run: () => unknown }[] = [];
-  const own = (what: string, run: () => unknown) => releases.push({ what, run });
-  const teardownFaults: string[] = []; // what the teardown could not do that it must report
+test('the board live: a terminal session assigns the human tasks and is answered on the page (B2, M5: B.a to B.k)', async () => {
+  test.setTimeout(TEST_MS);
+  const startedAt = Date.now();
+  const started = new Date(startedAt).toISOString();
   let failure: unknown = null;
   let cfg: BoardLiveConfig | null = null;
-  // what step 0 makes, which the steps after it, the failure's evidence and the teardown read
-  const made: { s: BoardScratch | null; daemon: Daemon | null; terminals: Terminals | null } = { s: null, daemon: null, terminals: null };
-  const started = new Date().toISOString();
+  // what the steps make, which the steps after them, a failure's evidence and the teardown read
+  const made: { s: BoardScratch | null; daemon: Daemon | null; terminals: Terminals | null; browser: BrowserContext | null; guard: SpendGuard | null; stranger: { close(): Promise<void> } | null; woken: Held | null; sid: string } = {
+    s: null, daemon: null, terminals: null, browser: null, guard: null, stranger: null, woken: null, sid: '',
+  };
+  // the run's stop: the steps' deadline, or the spend's cap passed; every step races it
+  let stopRun: (error: Error) => void = () => undefined;
+  const stopped = new Promise<never>((_, reject) => (stopRun = reject));
+  stopped.catch(() => undefined);
+  const deadline = setTimeout(() => stopRun(new Error(`the steps ran past their ${STEPS_MS / 60_000} minutes; the teardown has the rest`)), STEPS_MS);
+  const record = (line: Record<string, unknown>) => cfg && appendFileSync(join(cfg.out, 'steps.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), ...line })}\n`);
   try {
     cfg = boardConfig();
     mkdirSync(cfg.out, { recursive: true });
     const config = cfg;
     const origin = `http://sheet.localhost:${config.port}`;
     const board = `${origin}/tasks`;
-    const spend = () => (made.s ? spendOf(made.s) : { usd: 0, models: [] });
-    const log = (step: string, evidence: Record<string, unknown>) => appendFileSync(join(config.out, 'steps.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), step, load: loadavg().map((n) => n.toFixed(2)), spend: spend().usd, ...evidence })}\n`);
+    const spend = () => made.guard?.spend() ?? null;
+    const log = (step: string, evidence: Record<string, unknown>) => record({ step, load: loadavg().map((n) => n.toFixed(2)), spend: spend()?.usd ?? 0, ...evidence });
     const picture = async (page: Page, name: string) => void (await page.screenshot({ path: join(config.out, `${name}.png`), animations: 'disabled', caret: 'hide' }));
     const pane = 'main';
     const keepPane = (name: string) => made.terminals && writeFileSync(join(config.out, `${name}-pane.txt`), made.terminals.pane(pane));
@@ -111,31 +146,35 @@ test('the board live: a terminal session assigns the human tasks and is answered
       if (n > config.until) return false;
       const label = `${n}-${name}`;
       try {
-        if (model) {
-          const { usd } = spend();
-          if (usd === null) throw new Error(`the spend cannot be priced: ${JSON.stringify(spend())}`);
-          if (usd > config.budget * 0.85) throw new Error(`stopped before step ${n}: the spend, US$${usd.toFixed(4)}, is past 85% of the budget (US$${config.budget})`);
+        if (model && made.guard) {
+          const why = made.guard.check();
+          if (why !== null) throw new Error(`stopped before step ${n}: ${why}`);
+          const { usd } = made.guard.spend();
+          if (usd > config.budget * 0.85) throw new Error(`stopped before step ${n}: the spend, US$${usd.toFixed(4)}, is past 85% of the cap (US$${config.budget})`);
         }
-        const evidence = await test.step(label, body);
-        if (model && (spend().usd ?? 0) > config.budget) throw new Error(`the spend, US$${spend().usd!.toFixed(4)}, passed the budget (US$${config.budget}) during step ${n}`);
+        const evidence = await Promise.race([test.step(label, body), stopped]);
         log(label, { ok: true, ...evidence });
       } catch (error) {
         const setup = error instanceof SetupFault;
         log(label, { ok: false, setup, error: String(error).slice(0, 4_000) });
         const page = shown;
         const kept = [() => page && picture(page, `${label}-FAILED`), () => keepPane(`${label}-FAILED`), () => made.daemon && writeFileSync(join(config.out, `${label}-FAILED-mawsd.log`), made.daemon.log().slice(-20_000))];
-        for (const keep of kept) await Promise.resolve().then(keep).catch(() => undefined);
-        throw error instanceof SetupFault ? new Error(`the run stopped at step ${n}, a fault of its setup, which proves nothing of the board: ${error.message}`) : error;
+        for (const keep of kept) await bounded('the failure’s evidence', 15_000, Promise.resolve().then(keep)).catch(() => undefined);
+        throw setup ? new Error(`the run stopped at step ${n}, a fault of its setup, which proves nothing of the board: ${(error as Error).message}`) : error;
       }
       return true;
     };
-    log('admission', { route: config.route, model: config.model, budget: config.budget, port: config.port, doperpowers: config.doperpowers, ref: config.ref });
+    log('admission', { route: config.route, model: config.model, budget: config.budget, port: config.port, doperpowers: config.doperpowers, ref: config.ref, until: config.until, partial: config.partial });
 
     // the daemon's environment over live.ts's: the board on, the barrier in front of the installed sminos, the model
-    // the sessions use (a session the door wakes inherits the door's), and the engine on PATH for that wake
+    // pinned, and what a session the door wakes inherits from it: the engine first on PATH, the scratch's temporary
+    // directory, function hooks on (its bridge is one)
     const daemonEnv = (scratch: BoardScratch, extra: Record<string, string> = {}) => ({
       ...config.modelEnv,
-      PATH: [dirname(config.claude), process.env.PATH ?? '/usr/bin:/bin'].join(delimiter),
+      PATH: [scratch.bin, process.env.PATH ?? '/usr/bin:/bin'].join(delimiter),
+      TMPDIR: scratch.tmp,
+      CLAUDE_CODE_ENABLE_FUNCTION_HOOKS: '1',
+      DISABLE_AUTOUPDATER: '1',
       MAWS_TASK_BOARD: '1',
       MAWS_SMINOS_CLI: BOARD_BARRIER,
       SMINOS_REAL: scratch.sminos,
@@ -144,46 +183,59 @@ test('the board live: a terminal session assigns the human tasks and is answered
     });
 
     // ---- 0. the setup, checked before anything is read off it ---------------------------------------------------
-    let sid = '';
+    let terminal: Held | null = null; // the terminal's engine, by pid and start: step 8 times from its exit
     await step(0, 'setup', async () => {
       if (config.route === 'relay') {
         const down = relaySkipReason(RELAY_URL);
         if (down !== null) throw new SetupFault(`no model: the run's environment carries no credential, and ${down}`);
       }
+      console.log(`[board-live] the model's route: ${config.route === 'relay' ? 'ClaudeUsage’s relay (the environment carries no credential)' : 'the run’s own variables'}`);
       const scratch = (made.s = writeBoardScratch(config));
-      own('the scratch', () => removeScratch(scratch));
-      own('the scratch’s processes', async () => {
-        const { ended, left } = await sweepScratch(scratch.marks);
-        appendFileSync(join(config.out, 'steps.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), step: 'sweep', ended, left })}\n`);
-        if (left.length > 0) teardownFaults.push(`processes of the scratch still run: ${left.map((p) => `${p.pid} ${p.command}`).join(', ')}`);
-      });
-      const d = (made.daemon = new Daemon(config, scratch));
-      own('the daemon', () => d.stop());
-      const t = (made.terminals = new Terminals(config, scratch, PERMISSION_MODE));
-      own('the terminals', () => t.closeAll());
+      const guard = (made.guard = new SpendGuard(scratch, config.budget, (why, killed) => {
+        record({ step: 'spend-cap', why, killed: killed ?? 'the scan failed' });
+        stopRun(new Error(`the run's spend cap stopped it: ${why}`));
+      }));
+      guard.start();
+      made.daemon = new Daemon(config, scratch);
+      const t = (made.terminals = new Terminals({ ...config, claude: scratch.claude }, scratch, PERMISSION_MODE));
       writeFileSync(scratch.barrier, ''); // open: the barrier holds an act only while a step removes this file
-      ({ sid } = await t.open(pane)); // its presence under the scratch configuration, its bridge under the scratch sminos home
+      const opened = await t.open(pane); // its presence under the scratch configuration, its bridge under the scratch sminos home
+      made.sid = opened.sid;
+      const identity = processOps.identity(opened.pid);
+      if (identity === null) throw new SetupFault(`the terminal’s engine ${opened.pid} has no start that can be read`);
+      terminal = { pid: opened.pid, identity, command: 'claude' };
       await t.say(pane, ONE_CALL('command -v sminos task', 'its output'));
-      const call = await until('the session’s `command -v`', TURN_MS, () => bashCallsFrom(rowsOf(scratch, sid), 0).find((c) => c.command.includes('command -v') && c.result !== null), () => t.pane(pane));
-      await idle(scratch, sid);
-      const guide = hookContextFrom(rowsOf(scratch, sid), 0).find((c) => /sminos/i.test(c.text));
-      if (guide === undefined) throw new SetupFault('the session started with no --plugin-dir shows no start guide of sminos’s: the installed plugin did not load');
+      const call = await until('the session’s `command -v`', TURN_MS, () => bashCallsFrom(rowsOf(scratch, made.sid), 0).find((c) => c.command.includes('command -v') && c.result !== null), () => t.pane(pane));
+      await idle(scratch, made.sid);
+      // a member of the scratch project, its bridge up (no start guide: that needs a machine identity, which the scratch has none of)
+      const member = membersOf(scratch).find((m) => m.session === made.sid);
+      if (member === undefined) throw new SetupFault('the session started with no --plugin-dir is no member of the scratch project: the installed plugin did not load');
+      const bridge = await ping(scratch, made.sid);
+      if (bridge === null) throw new SetupFault('the session’s bridge under the scratch sminos home does not answer');
       // each command the session's shell finds is the installed plugin's own, under the scratch configuration
       const found = call.result!.split('\n').map((l) => l.trim()).filter(Boolean);
-      const installed = (name: string) => found.some((path) => path.endsWith(`/bin/${name}`) && path.startsWith(`${scratch.config}/plugins/`));
-      if (!installed('sminos') || !installed('task')) throw new SetupFault(`the session’s shell does not run the installed plugins’ commands: it found ${JSON.stringify(found)}, not ${scratch.sminos} and ${scratch.task}`);
+      const real = (path: string) => (existsSync(path) ? realpathSync(path) : path);
+      const installed = (bin: string) => found.some((path) => real(path) === real(bin));
+      if (!installed(scratch.sminos) || !installed(scratch.task)) throw new SetupFault(`the session’s shell does not run the installed plugins’ commands: it found ${JSON.stringify(found)}, not ${scratch.sminos} and ${scratch.task}`);
       keepPane('0-setup');
-      return { commit: scratch.commit, session: sid, guide: guide.hook, found, permissionMode: PERMISSION_MODE };
+      return { route: config.route, commit: scratch.commit, session: made.sid, member: { alias: member.alias, state: member.state, engine: member.engine?.kind ?? null }, bridge: true, found, engine: real(scratch.claude), permissionMode: PERMISSION_MODE };
     }, { model: true });
-    if (made.s === null || made.daemon === null || made.terminals === null) return;
+    if (made.s === null || made.daemon === null || made.terminals === null || terminal === null) return;
     const scratch: BoardScratch = made.s;
     const d: Daemon = made.daemon;
     const t: Terminals = made.terminals;
+    const sid = made.sid;
+    const asker: Held = terminal;
     const rows = () => rowsOf(scratch, sid);
     // the session's process once its terminal has closed: its presence record under the scratch configuration, else a
-    // process whose environment names that configuration and whose arguments name the session
-    const wokenPid = (): number | null =>
-      presences(scratch).find((p) => p.sid === sid)?.pid ?? scratchProcesses([`CLAUDE_CONFIG_DIR=${scratch.config}`]).find((p) => psLine(p.pid)?.includes(sid))?.pid ?? null;
+    // process whose environment names that configuration and whose arguments name the session; undefined: the scan failed
+    const wokenPid = (): number | null | undefined => {
+      const byPresence = presences(scratch).find((p) => p.sid === sid)?.pid;
+      if (byPresence !== undefined) return byPresence;
+      const all = processOps.scan();
+      if (all === null) return undefined;
+      return all.find((p) => p.line.includes(` CLAUDE_CONFIG_DIR=${scratch.config} `) && p.line.split(' CLAUDE_CONFIG_DIR=')[0]!.includes(sid))?.pid ?? null;
+    };
 
     // ---- 1. D: the board's registration beside the sheet's (B.k) ------------------------------------------------
     await step(1, 'daemon', async () => {
@@ -220,8 +272,8 @@ test('the board live: a terminal session assigns the human tasks and is answered
     }, { model: true });
 
     // ---- 3. the board, unpaired then paired; its rows as the command prints them; a card's links (B.a, B.e) -------
-    const person: BrowserContext = await browser.newContext({ viewport: { width: 1280, height: 860 } });
-    own('the person’s browser', () => person.close());
+    // the person's Chromium, launched only now that the scratch it lives in stands (its HOME, temporary directory and profile)
+    const person = (made.browser = await launchBrowser(scratch));
     const page = (shown = await person.newPage());
     const said: string[] = [];
     page.on('console', (message) => void said.push(message.text()));
@@ -264,11 +316,11 @@ test('the board live: a terminal session assigns the human tasks and is answered
       const stamp = storeStamp(scratch);
       await t.say(pane, ONE_CALL(`task revise ${ids.rotate} --title "${REVISED}"`, 'the word done'));
       await soon('the store replaced by the revise', TURN_MS, () => storeStamp(scratch) !== stamp);
-      const replaced = Date.now(); // the command's return, as the store shows it, within this wait's 50 ms
-      const left = () => Math.max(1, 2_000 - (Date.now() - replaced));
-      await expect(row(page, ids.rotate)).toContainText(REVISED, { timeout: left() });
-      await expect(row(page, ids.rotate)).toContainText(BOARD_WORDS.updated, { timeout: left() });
-      const drawnMs = Date.now() - replaced;
+      const drawn = boundFrom(Date.now(), 2_000); // the command's return, as the store shows it, within this wait's 50 ms
+      await expect(row(page, ids.rotate)).toContainText(REVISED, { timeout: drawn.left() });
+      await expect(row(page, ids.rotate)).toContainText(BOARD_WORDS.updated, { timeout: drawn.left() });
+      const drawnMs = drawn.elapsed();
+      expect(drawnMs, 'the new title and Updated drawn within two seconds of the command’s return').toBeLessThanOrEqual(2_000);
       await picture(page, '4a-updated');
       await idle(scratch, sid);
       await page.goto(`${board}/${ids.rotate}`);
@@ -284,7 +336,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
 
     // ---- 5. the strangers, while the daemon is known to answer (B.d) --------------------------------------------
     const curlEnv = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: scratch.home };
-    const curl = (args: string[], full = false) => new Promise<string>((done) => execFile('curl', ['-q', '-s', ...(full ? [] : ['-i']), '--max-time', '40', ...args], { env: curlEnv }, (_, out) => done(full ? out : (out.split('\r\n')[0] ?? ''))));
+    const curl = (args: string[], full = false) => new Promise<string>((done) => execFile('curl', ['-q', '-s', ...(full ? [] : ['-i']), '--max-time', '40', ...args], { env: curlEnv, timeout: 60_000 }, (_, out) => done(full ? out : (out.split('\r\n')[0] ?? ''))));
     const P = ['--resolve', `sheet.localhost:${config.port}:127.0.0.1`];
     const O = ['-H', `Origin: ${origin}`];
     let A: string[] = [];
@@ -310,8 +362,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
         expect(answers[what], `${what}: refused, no command run`).toMatchObject({ ok: false, why: 'refused' });
       }
       expect(taskOf(scratch, ids.console).state, 'the task still open').toBe('open');
-      const stranger = await secondOrigin();
-      own('the second origin', () => stranger.close());
+      const stranger = (made.stranger = await secondOrigin());
       const at = await person.newPage();
       const { wire, sent } = await observe(at, origin);
       await at.goto(stranger.pageFor(stranger.sameName, origin, undefined, undefined, { tries: true }));
@@ -326,6 +377,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
       await picture(at, '5-strangers');
       await at.close();
       await stranger.close();
+      made.stranger = null;
       expect(storeBytes(scratch), 'the store as it was').toBe(bytes);
       return { lines, answers, wire };
     });
@@ -333,19 +385,19 @@ test('the board live: a terminal session assigns the human tasks and is answered
     // ---- 6. a comment sent twice under one key, both held at the barrier: applied once (B.i) --------------------
     await step(6, 'once', async () => {
       rmSync(scratch.barrier);
-      const held = heldCount(scratch);
+      const held = heldPids(scratch).length;
       const notices = () => rows().filter((r) => r.type !== 'assistant' && JSON.stringify(r).includes(`The human commented on ${ids.console}`)).length;
       const heard = notices();
       await row(page, ids.console).click();
       await field(page, ids.console).fill(TYPED.comment);
-      const request = page.waitForRequest(isAct);
-      const response = page.waitForResponse((r) => isAct(r.request()));
+      const request = page.waitForRequest(isAct, WAIT);
+      const response = page.waitForResponse((r) => isAct(r.request()), WAIT);
       await press(page, ids.console, BOARD_WORDS.comment).click();
       const sentBytes = (await request).postData()!;
       const again = join(scratch.root, 'again.txt');
       writeFileSync(again, sentBytes);
       const second = curl([...P, ...A, ...O, '-X', 'POST', '-H', 'Content-Type: text/plain', '--data-binary', `@${again}`, `${origin}/api/tasks/act`], true);
-      await soon('both acts held at the barrier', 15_000, () => heldCount(scratch) === held + 2);
+      await soon('both acts held at the barrier', 15_000, () => heldPids(scratch).length === held + 2);
       await picture(page, '6a-held');
       writeFileSync(scratch.barrier, '');
       const first = (await (await response).json()) as { ok: boolean; verdicts?: { verdict: string; key: string }[] };
@@ -365,18 +417,18 @@ test('the board live: a terminal session assigns the human tasks and is answered
     await step(7, 'stale', async () => {
       rmSync(scratch.barrier);
       for (const f of [scratch.signal, `${scratch.signal}.waiting`]) rmSync(f, { force: true });
-      const held = heldCount(scratch);
+      const held = heldPids(scratch).length;
       const revision = taskOf(scratch, ids.rotate).revision;
       await t.say(pane, ONE_CALL(`./after-signal ${scratch.signal} task revise ${ids.rotate} --body-file rotate.md`, 'the word done'));
       await until('the agent’s command waiting on the signal', TURN_MS, () => existsSync(`${scratch.signal}.waiting`), () => t.pane(pane));
       await row(page, ids.rotate).click();
       await field(page, ids.rotate).fill(TYPED.stale);
-      const request = page.waitForRequest(isAct);
-      const response = page.waitForResponse((r) => isAct(r.request()));
+      const request = page.waitForRequest(isAct, WAIT);
+      const response = page.waitForResponse((r) => isAct(r.request()), WAIT);
       await press(page, ids.rotate, BOARD_WORDS.done).click();
       const line = JSON.parse((await request).postData()!.trim()) as { act: string; revision: number };
       expect(line, 'the line names the revision the card shows').toMatchObject({ act: 'done', revision });
-      await soon('the Done held at the barrier', 10_000, () => heldCount(scratch) === held + 1);
+      await soon('the Done held at the barrier', 10_000, () => heldPids(scratch).length === held + 1);
       writeFileSync(scratch.signal, '');
       await until('the next revision in the store', 20_000, () => taskOf(scratch, ids.rotate).revision === revision + 1);
       writeFileSync(scratch.barrier, '');
@@ -394,19 +446,20 @@ test('the board live: a terminal session assigns the human tasks and is answered
 
     // ---- 8. the terminal closed: stopped within five seconds, the store not written; a wake declined (B.g, B.h) ---
     let who = '';
+    let declined = ''; // the decline's outcome, as its verdict names it
     await step(8, 'stopped', async () => {
       await row(page, ids.console).click();
       const bytes = storeBytes(scratch);
       t.close(pane);
-      await soon('the session’s engine gone', 30_000, () => presences(scratch).every((p) => p.sid !== sid));
-      const exited = Date.now(); // the process's exit, as its presence record shows it, within this wait's 50 ms
-      const left = () => Math.max(1, 5_000 - (Date.now() - exited));
+      await soon('the terminal’s engine exited', 30_000, () => exited(processOps, asker));
+      const window = boundFrom(Date.now(), 5_000); // the process's exit, as the run saw it within this wait's 50 ms
       const task = listed()[ids.console]!;
       who = whoOf(task);
-      await expect(row(page, ids.console).locator('[data-task-who]')).toHaveText(new RegExp(` · ${BOARD_WORDS.states.stopped}$`), { timeout: left() });
-      await expect(card(page, ids.console).getByRole('checkbox', { name: BOARD_WORDS.wake(who) })).toBeChecked({ timeout: left() });
-      const stoppedMs = Date.now() - exited;
-      await expect(card(page, ids.console).locator('[data-task-sentence]')).toHaveText(BOARD_WORDS.stoppedWoken(who));
+      await expect(row(page, ids.console).locator('[data-task-who]')).toHaveText(new RegExp(` · ${BOARD_WORDS.states.stopped}$`), { timeout: window.left() });
+      await expect(card(page, ids.console).getByRole('checkbox', { name: BOARD_WORDS.wake(who) })).toBeChecked({ timeout: window.left() });
+      await expect(card(page, ids.console).locator('[data-task-sentence]')).toHaveText(BOARD_WORDS.stoppedWoken(who), { timeout: window.left() });
+      const stoppedMs = window.elapsed();
+      expect(stoppedMs, 'the row, the box and its sentence read stopped within five seconds of the process’s exit').toBeLessThanOrEqual(5_000);
       expect(storeBytes(scratch), 'the store as it was before the terminal closed').toBe(bytes);
       await picture(page, '8a-stopped');
       await row(page, ids.invoice).click();
@@ -415,17 +468,20 @@ test('the board live: a terminal session assigns the human tasks and is answered
       await box.click();
       await expect(box).not.toBeChecked();
       await field(page, ids.invoice).fill(TYPED.decline);
-      const request = page.waitForRequest(isAct);
-      const response = page.waitForResponse((r) => isAct(r.request()));
+      const request = page.waitForRequest(isAct, WAIT);
+      const response = page.waitForResponse((r) => isAct(r.request()), WAIT);
       await press(page, ids.invoice, BOARD_WORDS.decline).click();
       expect(JSON.parse((await request).postData()!.trim()), 'the line carries the box as it stood').toMatchObject({ act: 'decline', task: ids.invoice, wake: false });
-      const answer = (await (await response).json()) as { verdicts?: { verdict: string; told?: string }[] };
+      const answer = (await (await response).json()) as { verdicts?: { verdict: string; told?: string; outcome?: string }[] };
       expect(answer.verdicts?.[0], 'applied, told at its next start').toMatchObject({ verdict: 'applied', told: 'next-start' });
+      declined = answer.verdicts![0]!.outcome!;
       const waiting = sminosJson<{ waiting: { task: string; wake: boolean | null; send: unknown }[] }>(scratch, ['task', 'waiting', '--json']).waiting.filter((w) => w.task === ids.invoice);
       expect(waiting, 'stored as declined, with no wake').toMatchObject([{ wake: false, send: null }]);
       await picture(page, '8b-declined');
       await page.waitForTimeout(15_000);
-      expect(wokenPid(), 'no process holds the session').toBeNull();
+      const holder = wokenPid();
+      expect(holder, 'the account’s processes scanned').not.toBeUndefined();
+      expect(holder, 'no process holds the session').toBeNull();
       return { stoppedMs, who, answer, waiting };
     });
 
@@ -434,9 +490,11 @@ test('the board live: a terminal session assigns the human tasks and is answered
       await row(page, ids.console).click();
       await expect(card(page, ids.console)).toBeVisible();
       const reads = await holdReads(page);
-      await d.stop();
+      await d.stop(); // the old connection ends here, and reads nothing more
+      const heldBefore = reads.held();
       await d.start(daemonEnv(scratch, { CLAUDE_CODE_SESSION_ID: STAND_IN }));
-      await expect(card(page, ids.console).locator('[data-task-not-current]'), 'no act until the card is read on the new connection').toBeVisible({ timeout: 60_000 });
+      await expect.poll(() => reads.held(), { timeout: 60_000, message: 'the first read on the new connection, held' }).toBeGreaterThan(heldBefore);
+      await expect(card(page, ids.console).locator('[data-task-not-current]'), 'no act until the card is read on the new connection').toBeVisible({ timeout: 10_000 });
       for (const name of [BOARD_WORDS.decline, BOARD_WORDS.comment, BOARD_WORDS.done]) await expect(press(page, ids.console, name)).toBeDisabled();
       await reads.release();
       const box = card(page, ids.console).getByRole('checkbox', { name: BOARD_WORDS.wake(who) });
@@ -444,54 +502,33 @@ test('the board live: a terminal session assigns the human tasks and is answered
       const baseline = chatSince(scratch, started);
       expect(baseline.filter((e) => isNoticeTo(e, sid)), 'the baseline: step 6’s comment’s notice, and none for step 8’s decline').toHaveLength(1);
       const rowsBefore = rows().length;
-      // the teardown of the session the door wakes, registered before Done: ended only once shown to be the run's
-      let ended = false;
-      const endWoken = async () => {
-        if (ended) return;
-        ended = true;
-        const pid = wokenPid();
-        const line = pid === null ? null : psLine(pid);
-        if (pid === null || line === null) return; // it never started, or has exited
-        const problems = provenRun(line, scratch, config.modelEnv);
-        if (problems.length > 0) return void teardownFaults.push(`the woken session ${pid} was left running: it cannot be shown to be the run’s (${problems.join('; ')})`);
-        const signal = (name: NodeJS.Signals) => {
-          try {
-            process.kill(pid, name);
-          } catch {
-            // exited meanwhile
-          }
-        };
-        signal('SIGTERM');
-        try {
-          await until('the woken session exited', 20_000, () => psLine(pid) === null);
-        } catch {
-          signal('SIGKILL');
-          await until('the woken session killed', 10_000, () => psLine(pid) === null);
-        }
-      };
-      own('the woken session', endWoken);
+      // the session the door wakes is the run's to end: the teardown takes it (made.woken, else found by the session's id)
       await field(page, ids.console).fill(TYPED.done);
-      const request = page.waitForRequest(isAct);
-      const response = page.waitForResponse((r) => isAct(r.request()));
+      const request = page.waitForRequest(isAct, WAIT);
+      const response = page.waitForResponse((r) => isAct(r.request()), WAIT);
       await press(page, ids.console, BOARD_WORDS.done).click();
       const line = JSON.parse((await request).postData()!.trim()) as Record<string, unknown>;
       expect(line, 'the box untouched: a wake').toMatchObject({ act: 'done', task: ids.console, text: TYPED.done, wake: true });
-      const answer = (await (await response).json()) as { verdicts?: { verdict: string; told?: string }[] };
+      const answer = (await (await response).json()) as { verdicts?: { verdict: string; told?: string; outcome?: string }[] };
       expect(answer.verdicts?.[0], 'applied by the door, inside a session’s variable (B.j)').toMatchObject({ verdict: 'applied', told: 'wake' });
+      const doneKey = answer.verdicts![0]!.outcome!;
       await expect(card(page, ids.console).locator('[data-task-closing="done"] [data-task-sent]')).toHaveText(BOARD_WORDS.woken(who), { timeout: 15_000 });
       await picture(page, '9a-done');
       // the setup's check on the woken process, before anything of A4 counts
-      const pid = await until('the woken session’s process', 120_000, wokenPid).catch(() => null);
+      const pid = await until('the woken session’s process', 120_000, () => wokenPid() ?? null).catch(() => null);
       if (pid === null) throw new SetupFault('the Done’s wake started no process of the session inside the scratch within two minutes');
-      const woken = { pid };
-      const problems = provenRun(psLine(woken.pid), scratch, config.modelEnv);
-      if (psLine(woken.pid)?.includes(`CLAUDE_CODE_SESSION_ID=${STAND_IN}`)) problems.push('it carries the daemon’s stand-in session id');
+      const taken = takeWoken(processOps, pid, scratch);
+      if (taken.state === 'held') made.woken = taken.held;
+      const problems = taken.state === 'foreign' ? [taken.why] : provenRun(processOps.line(pid), scratch, config.modelEnv);
+      if (processOps.line(pid)?.includes(` CLAUDE_CODE_SESSION_ID=${STAND_IN}`)) problems.push('it carries the daemon’s stand-in session id');
       if (problems.length > 0) throw new SetupFault(`the woken session did not run inside the scratch: ${problems.join('; ')}`);
       await until('the woken session’s transcript under the scratch configuration', 60_000, () => rows().length > rowsBefore);
+      // its bridge, a function hook: the background session loaded the installed plugin with function hooks on
+      const bridge = await until('the woken session’s bridge', 90_000, () => ping(scratch, sid)).catch(() => null);
+      if (bridge === null) throw new SetupFault('the woken session’s bridge never answered: it did not load the installed plugin with function hooks on');
       // A4's effects, each seen
-      const listedRow = sminosJson<{ session: string; engine: unknown }[] | { session: string; engine: unknown }>(scratch, ['list', '--json']);
-      const members = (Array.isArray(listedRow) ? listedRow : [listedRow]).filter((m) => m.session === sid);
-      expect(members.map((m) => m.engine !== null), 'sminos lists the session running').toEqual([true]);
+      const member = membersOf(scratch).find((m) => m.session === sid);
+      expect(member?.engine?.kind, 'sminos lists the session running in the background').toBe('bg');
       const notice = `[tasks v1] The human marked ${ids.console} done, a task you assigned. Read it: sminos task show ${ids.console}`;
       const first = await until('the woken session’s first message', TURN_MS, () => firstMessageFrom(rows(), rowsBefore));
       expect(first.text, 'its first message is the notice').toContain(notice);
@@ -502,18 +539,29 @@ test('the board live: a terminal session assigns the human tasks and is answered
       const showCall = await until('the woken session’s `task show`', TURN_MS, () => bashCallsFrom(rows(), rowsBefore).find((c) => new RegExp(`task show ${ids.console}\\b`).test(c.command) && c.result !== null));
       expect(showCall.result, 'the note, read in the session').toContain(TYPED.done);
       await idle(scratch, sid);
-      const outcome = await until('the Done shown to the session', 60_000, () => (taskOf(scratch, ids.console).outcomes ?? []).find((o) => o.kind === 'done' && o.shown !== null));
-      expect(outcome.send, 'sent as a notice, not for the live alone').toMatchObject({ state: 'sent', how: 'notice', liveOnly: false });
-      expect(outcome.shown?.session).toBe(sid);
+      // both outcomes by the keys their verdicts named: the Done sent as a notice that woke the asker, both shown to it
+      const outcomes = await until('the Done shown to the session', 60_000, () => {
+        const done = (taskOf(scratch, ids.console).outcomes ?? []).find((o) => o.key === doneKey);
+        return done?.shown ? done : null;
+      });
+      expect(outcomeProblems(outcomes, { key: doneKey, kind: 'done', text: TYPED.done, session: sid, woke: true }), 'the Done’s outcome').toEqual([]);
+      const decline = (taskOf(scratch, ids.invoice).outcomes ?? []).find((o) => o.key === declined);
+      expect(outcomeProblems(decline, { key: declined, kind: 'declined', text: TYPED.decline, session: sid, woke: false }), 'step 8’s decline, shown at the start').toEqual([]);
       const after = chatSince(scratch, started);
       const fresh = newEvents(baseline, after);
-      expect(fresh.map((e) => isNoticeTo(e, sid)), 'exactly one new event: the Done’s notice to the asker').toEqual([true]);
-      expect(after.filter((e) => textsOf(e).some((text) => text.includes(TYPED.done))), 'the note in no event of the log').toEqual([]);
+      expect(doneNoticeProblems(fresh, { text: notice, session: sid }), 'exactly one new event: the Done’s notice, to the asker').toEqual([]);
+      const everything = logFileEvents(scratch);
+      expect(everything.length, 'the log’s files read').toBeGreaterThanOrEqual(after.length);
+      expect(everything.filter((e) => textsOf(e).some((text) => text.includes(TYPED.done))), 'the note in no event of the log, of any kind').toEqual([]);
       const byHand = boardSminos(scratch, ['task', 'done', ids.rotate, '--note', 'by hand'], { CLAUDE_CODE_SESSION_ID: STAND_IN });
       expect(byHand.status, 'the command inside a session refuses (exit 3)').toBe(3);
       writeFileSync(join(config.out, '9-transcript-tail.txt'), rows().slice(rowsBefore).map((r) => JSON.stringify({ type: r.type, content: r.message?.content ?? r.attachment?.content }).slice(0, 2_000)).join('\n'));
-      await endWoken();
-      return { line, answer, woken: { pid: woken.pid, proven: 'CLAUDE_CONFIG_DIR, SMINOS_HOME and the model’s variables are the run’s' }, notice: first.text.slice(0, 600), fresh: fresh as LogEvent[], byHand: byHand.status };
+      if (made.woken !== null) {
+        const ended = await end(processOps, made.woken);
+        if (ended === 'exited') made.woken = null;
+        else throw new Error(`the woken session ${pid} did not exit when ended`);
+      }
+      return { line, answer, woken: { pid, engine: member?.engine, proven: 'CLAUDE_CONFIG_DIR, SMINOS_HOME, function hooks, the engine on PATH and the model’s variables are the run’s' }, notice: first.text.slice(0, 600), fresh: fresh as LogEvent[], byHand: byHand.status };
     }, { model: true });
 
     // ---- 10. last, since it ends the daemon: stopped, started, killed (B.k) ------------------------------------
@@ -532,22 +580,28 @@ test('the board live: a terminal session assigns the human tasks and is answered
       return { registration: registrations(scratch, 'tasks/surfaces')[0] };
     });
 
-    // ---- 11. the board's pictures at 1280 px and 480 px, for the composite's writer -------------------------------
+    // ---- 11. the board's pictures at 1280 px and 480 px, for the composite's writer, each once its rows are drawn ----
     await step(11, 'pictures', async () => {
       await d.start(daemonEnv(scratch));
       await page.setViewportSize({ width: 1280, height: 860 });
       await page.goto(`${board}/${ids.rotate}`);
       await expect(card(page, ids.rotate)).toBeVisible({ timeout: 30_000 });
+      await expect(page.locator('[data-task-row]')).toHaveCount(1, { timeout: 15_000 });
+      await expect(row(page, ids.rotate)).toContainText(REVISED);
       await picture(page, '11a-1280-list-and-card');
       await page.getByRole('tab', { name: BOARD_WORDS.closed }).click();
       await expect(page.getByText(BOARD_WORDS.keptList)).toBeVisible({ timeout: 15_000 });
+      await expect(page.locator('[data-task-row]')).toHaveCount(2, { timeout: 15_000 });
+      for (const id of [ids.console, ids.invoice]) await expect(row(page, id)).toBeVisible();
       await picture(page, '11b-1280-closed');
       await page.setViewportSize({ width: 480, height: 900 });
       await page.goto(board);
       await expect(page.locator('[data-task-list]')).toBeVisible({ timeout: 30_000 });
+      await expect(page.locator('[data-task-row]')).toHaveCount(1, { timeout: 15_000 });
       await picture(page, '11c-480-list');
       await row(page, ids.rotate).click();
       await expect(card(page, ids.rotate)).toBeVisible({ timeout: 15_000 });
+      await expect(card(page, ids.rotate)).toContainText(ROTATED);
       await picture(page, '11d-480-task');
       await d.stop();
       return {};
@@ -556,28 +610,77 @@ test('the board live: a terminal session assigns the human tasks and is answered
   } catch (error) {
     failure = error;
   } finally {
-    const failed: string[] = [];
-    if (cfg && made.s) {
-      try {
-        const scratch = made.s;
-        const sessions = Object.fromEntries(sessionsOf(scratch).map((id) => [id, modelCalls(rowsOf(scratch, id))]));
-        const final = { ...spendOf(scratch), sessions };
-        appendFileSync(join(cfg.out, 'steps.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), step: 'spend', ...final })}\n`);
-        console.log(`[board-live] spend: ${JSON.stringify(final)}`);
-      } catch (error) {
-        console.error('[board-live] spend', error);
-      }
-    }
-    for (const { what, run } of releases.reverse()) {
-      try {
-        await run();
-      } catch (error) {
-        failed.push(`${what}: ${String(error)}`);
-      }
-    }
-    failed.push(...teardownFaults);
-    if (cfg) appendFileSync(join(cfg.out, 'steps.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), step: 'teardown', ok: failed.length === 0, failed })}\n`);
-    if (failure === null && failed.length > 0) failure = new Error(`the teardown failed: ${failed.join('; ')}`);
+    clearTimeout(deadline);
+    const faults = await teardown(made, cfg, record);
+    if (failure === null && faults.length > 0) failure = new Error(`the teardown failed: ${faults.join('; ')}`);
   }
+  // M5's proof is the whole run: a partial one says so and is no acceptance
+  const partial = cfg?.partial ?? false;
+  if (failure === null && partial) failure = new Error(`a partial run (BOARD_LIVE_UNTIL=${cfg!.until}, the last step ${LAST_STEP}) is no acceptance of M5`);
+  record({ step: 'acceptance', accepted: failure === null, partial, ...(failure !== null && { why: String(failure).slice(0, 2_000) }) });
   if (failure !== null) throw failure;
 });
+
+/**
+ * However the run ends: ingress closed (the browser, the stranger), the held acts released and waited for, the daemon
+ * stopped, the terminals closed, the woken session ended once shown to be the scratch's and seen to exit, every process
+ * of the scratch swept, the spend counted, and the scratch removed only when a scan shows nothing of it left. Each wait
+ * is bounded. Answers what it could not do, which fails the run.
+ */
+async function teardown(made: { s: BoardScratch | null; daemon: Daemon | null; terminals: Terminals | null; browser: BrowserContext | null; guard: SpendGuard | null; stranger: { close(): Promise<void> } | null; woken: Held | null; sid: string }, cfg: BoardLiveConfig | null, record: (line: Record<string, unknown>) => unknown): Promise<string[]> {
+  const faults: string[] = [];
+  const attempt = async (what: string, ms: number, work: () => unknown) => {
+    try {
+      await bounded(what, ms, Promise.resolve().then(work));
+    } catch (error) {
+      faults.push(`${what}: ${String(error)}`);
+    }
+  };
+  if (made.browser) await attempt('the person’s browser', 20_000, () => made.browser!.close());
+  if (made.stranger) await attempt('the second origin', 10_000, () => made.stranger!.close());
+  const s = made.s;
+  if (s === null) return faults;
+  // the acts the barrier holds and the agent's command, released, and the acts seen to finish
+  for (const file of [s.barrier, s.signal]) await attempt(`releasing ${file}`, 5_000, () => writeFileSync(file, ''));
+  const acts = await quiesce(processOps, heldPids(s), s.marks, 30_000);
+  if (acts.length > 0) faults.push(`acts released at the barrier still run: ${acts.join(', ')}`);
+  if (made.daemon) await attempt('the daemon', 40_000, () => made.daemon!.stop());
+  if (made.terminals) await attempt('the terminals', 45_000, () => made.terminals!.closeAll());
+  // the woken session: the one step 9 took, else whatever process now holds the session, taken only when it is the scratch's
+  let woken: 'exited' | 'none' | 'running' | 'foreign' = 'none';
+  let held = made.woken;
+  if (held === null && made.sid) {
+    const pid = presences(s).find((p) => p.sid === made.sid)?.pid;
+    if (pid !== undefined) {
+      const taken = takeWoken(processOps, pid, s);
+      if (taken.state === 'held') held = taken.held;
+      else if (taken.state === 'foreign') {
+        woken = 'foreign';
+        faults.push(`the process ${pid} holding the session was left running: ${taken.why}`);
+      }
+    }
+  }
+  if (held !== null) {
+    woken = await end(processOps, held);
+    if (woken === 'running') faults.push(`the woken session ${held.pid} did not exit after SIGKILL`);
+  }
+  const swept = await sweep(processOps, s.marks);
+  made.guard?.stop();
+  record({ step: 'sweep', ...swept, woken });
+  // the final count, every session's transcript whole now that none runs: past the cap, or unpriced, fails the run
+  try {
+    const final = spendOf(allRows(s));
+    const sessions = Object.fromEntries(sessionsOf(s).map((id) => [id, modelCalls(rowsOf(s, id))]));
+    record({ step: 'spend', ...final, budget: cfg?.budget, sessions });
+    console.log(`[board-live] spend: US$${final.usd.toFixed(4)} over ${final.calls} model calls (${final.models.join(', ')})`);
+    const breach = cfg ? spendBreach(final, cfg.budget) : null;
+    if (breach !== null) faults.push(breach);
+  } catch (error) {
+    faults.push(`the spend could not be counted: ${String(error)}`);
+  }
+  const verdict = removal(swept, woken);
+  if (verdict.remove) await attempt('removing the scratch', 60_000, () => removeScratch(s));
+  else faults.push(`the scratch is kept at ${s.root}: ${verdict.why}`);
+  record({ step: 'teardown', ok: faults.length === 0, faults });
+  return faults;
+}

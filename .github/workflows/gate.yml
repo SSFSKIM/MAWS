@@ -135,7 +135,10 @@ env:
   # development surface (e2e/support/dev-surface.vite.config.mjs).
   # ask-interrupt-live is E11 S1, an interrupt during a blocking maws ask: a vitest file of the `live` project, skipped
   # by its gate unless MAWS_LIVE is 1, its spend held to its own US$0.15 over three attempts, its log under test-results/.
-  LIVE_E2E: library-live document-live document-provisional-live presentations-live presentations-provisional-live design-systems-live design-live dashboard-live available-live plugins-library-live plugins-live p1-live tools-live agents-live ask-interrupt-live tool-time-heavy-live
+  # board-live is the Task Board's B2 M5 (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md): a terminal
+  # session and a page in Playwright's Chromium beside a private mawsd, skipped unless MAWS_LIVE is 1, its spend under
+  # the run's own cap, its evidence under test-results/board-live.
+  LIVE_E2E: library-live document-live document-provisional-live presentations-live presentations-provisional-live design-systems-live design-live dashboard-live available-live plugins-library-live plugins-live p1-live tools-live agents-live ask-interrupt-live tool-time-heavy-live board-live
   LIVE_GUARD_E2E: tool-time-heavy-live
   # The timing-measured groups, whose bounds were calibrated on the mini at @2x with no viewer and no foreign load, so a
   # result read under another posture is void (Decision Log 75's posture go). On a Mac each job's first step is ci-kit's
@@ -198,7 +201,8 @@ env:
   # the spec's 20-minute case bound), so about 40 with its scenes, which its build and two settle guards outgrow in 60.
   # default's tests took 22 minutes on the host (run 43397387398, 2026-11-13); the guest runs 1.3-1.7x the host's time,
   # past the 30 a job on the guest's own label gets.
-  E2E_MINUTES: daemon-idle-render=90 p1-live=45 default=45
+  # board-live's steps stop at 50 minutes and its teardown is bounded within its test's 60, after the page's build.
+  E2E_MINUTES: daemon-idle-render=90 p1-live=45 default=45 board-live=70
   # The Mac jobs that may run beside another: e2e groups, and `unit:darwin`, that ask for ci-kit's shared instances
   # ([ci-kit-mac-shared], their only label), which run two jobs at a time on the mini's one desktop (ci-kit's mac-lane
   # concurrency spec, SSFSKIM/ci-kit docs/doperpowers/specs/2026-10-21-mac-lane-concurrency-design.md). Every other Mac
@@ -988,6 +992,9 @@ jobs:
         run: pnpm --filter desk-web exec playwright install chromium webkit
       # The question sheet's C4 (T24): the local page's suite, Chromium alone, with its own Playwright's browsers.
       - if: matrix.group == 'sheet-page' && runner.os == 'Linux'
+        run: pnpm --filter sheet-page exec playwright install chromium
+      # The Task Board's live run (board-live) drives the same Chromium on the Mac, launched by the rig itself.
+      - if: matrix.group == 'board-live'
         run: pnpm --filter sheet-page exec playwright install chromium
       # A measured group's out/, built (or restored from this Mac's disk, where the command below finds it again) before a
       # second guard: the first released the job before the setup and the build, whose load then landed in the measured

@@ -1,8 +1,9 @@
 // What the Task Board's live run (apps/sheet-page/e2e/board-live.rig.ts; docs/doperpowers/plans/
 // 2026-11-28-task-board-b2-local-page.md, M5) decides without a browser, an engine or a daemon: its variables, the
 // checks that it is pointed at no real home, how it reads a process's environment, the plugins' listing, the project's
-// log by identity and a transcript. Pure, so the unit project holds each to a test (board-live.test.ts); the rig and
-// its support (apps/sheet-page/e2e/board-live.ts) do the running.
+// log by identity and a transcript, the spend its cap watches, the bounds of its timed steps and step 9's evidence.
+// Pure, so the unit project holds each to a test (board-live.test.ts); the rig and its support
+// (apps/sheet-page/e2e/board-live.ts) do the running, and board-live-lifecycle.ts decides about its processes.
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { RELAY_URL } from '../../src/engine-host/relay-url';
 
@@ -20,18 +21,24 @@ export const RELAY_TOKEN = 'claudeusage-local-gateway';
 export const MODEL_KEYS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY', 'ENABLE_TOOL_SEARCH'] as const;
 const CREDENTIAL_KEYS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'];
 
+/** The run's last step: a run that stops before it (BOARD_LIVE_UNTIL) is partial, and no acceptance. */
+export const LAST_STEP = 11;
+/** The model every session of the run uses unless BOARD_LIVE_PAID_MODEL names another, word for word with BOARD_LIVE_MODEL. */
+export const PINNED_MODEL = 'haiku';
+
 /** What the run is given, every field with a default but the evidence's freshness. */
 export interface BoardLiveConfig {
   doperpowers: string; // BOARD_LIVE_DOPERPOWERS: a git source (URL or path) the run clones; DOPERPOWERS_SOURCE
   ref: string; // BOARD_LIVE_DOPERPOWERS_REF: the branch or commit checked out; main
   out: string; // BOARD_LIVE_OUT: a new directory for the evidence; <checkout>/test-results/board-live
-  claude: string; // BOARD_LIVE_CLAUDE: the terminal's engine; `claude` on PATH, else ~/.local/bin/claude
-  model: string; // BOARD_LIVE_MODEL: haiku
-  budget: number; // BOARD_LIVE_BUDGET: US$, the run's own cap on the sessions' spend; 1
+  claude: string; // BOARD_LIVE_CLAUDE: the engine every session runs; `claude` on PATH, else ~/.local/bin/claude
+  model: string; // BOARD_LIVE_MODEL: PINNED_MODEL; another only with BOARD_LIVE_PAID_MODEL naming it too
+  budget: number; // BOARD_LIVE_BUDGET: US$, the run's own cap on the sessions' spend, watched while they run; 1
   port: number; // BOARD_LIVE_PORT: DEFAULT_PORT
-  until: number; // BOARD_LIVE_UNTIL: the last step to run; every step
+  until: number; // BOARD_LIVE_UNTIL: the last step to run; LAST_STEP
+  partial: boolean; // until short of LAST_STEP: the evidence says so and the run fails its acceptance
   route: 'environment' | 'relay'; // the model's: the run's own variables (MODEL_KEYS), else ClaudeUsage's relay
-  modelEnv: Record<string, string>; // what every session and the daemon get of it
+  modelEnv: Record<string, string>; // what every session and the daemon get of it, the model pinned in it
 }
 
 export interface ConfigDeps {
@@ -48,14 +55,18 @@ export function boardLiveConfig(env: Record<string, string | undefined>, deps: C
   if (!Number.isInteger(port) || port < 1024 || port > 65535 || port === 47590) throw new Error('BOARD_LIVE_PORT names a port of its own: 1024 to 65535, not 47590');
   const budget = Number(env.BOARD_LIVE_BUDGET ?? 1);
   if (!Number.isFinite(budget) || budget <= 0) throw new Error('BOARD_LIVE_BUDGET is the run’s cap in US$, a positive number');
-  const until = Number(env.BOARD_LIVE_UNTIL ?? 99);
-  if (!Number.isInteger(until) || until < 0) throw new Error('BOARD_LIVE_UNTIL is the last step to run, a whole number');
+  const until = Number(env.BOARD_LIVE_UNTIL ?? LAST_STEP);
+  if (!Number.isInteger(until) || until < 0 || until > LAST_STEP) throw new Error(`BOARD_LIVE_UNTIL is the last step to run, a whole number from 0 to ${LAST_STEP}`);
+  const model = env.BOARD_LIVE_MODEL || PINNED_MODEL;
+  if (model !== PINNED_MODEL && env.BOARD_LIVE_PAID_MODEL !== model) throw new Error(`BOARD_LIVE_MODEL names ${model}, not ${PINNED_MODEL}: the run takes another model only when BOARD_LIVE_PAID_MODEL names it too`);
   const usual = resolve(deps.home, '.local/bin/claude');
   const claude = env.BOARD_LIVE_CLAUDE || deps.onPath('claude') || (deps.exists(usual) ? usual : null);
   if (claude === null) throw new Error('no `claude` on PATH nor in ~/.local/bin: name the terminal’s engine in BOARD_LIVE_CLAUDE');
   const present = MODEL_KEYS.flatMap((key) => (env[key] ? [[key, env[key]!] as const] : []));
   const route = present.some(([key]) => CREDENTIAL_KEYS.includes(key)) ? 'environment' : 'relay';
-  const modelEnv = route === 'environment' ? Object.fromEntries(present) : { ANTHROPIC_BASE_URL: RELAY_URL, ANTHROPIC_AUTH_TOKEN: RELAY_TOKEN, ENABLE_TOOL_SEARCH: 'true' };
+  // the model pinned for every session, the woken one and its subagents included, whatever its launch names
+  const pin = { ANTHROPIC_MODEL: model, CLAUDE_CODE_SUBAGENT_MODEL: model };
+  const modelEnv = { ...(route === 'environment' ? Object.fromEntries(present) : { ANTHROPIC_BASE_URL: RELAY_URL, ANTHROPIC_AUTH_TOKEN: RELAY_TOKEN, ENABLE_TOOL_SEARCH: 'true' }), ...pin };
   const out = resolve(deps.root, env.BOARD_LIVE_OUT || 'test-results/board-live');
   if (deps.exists(out)) throw new Error(`BOARD_LIVE_OUT must name a directory that does not exist yet (${out} does)`);
   const realOut = deps.real(out);
@@ -63,7 +74,7 @@ export function boardLiveConfig(env: Record<string, string | undefined>, deps: C
   if (!(deps.tempRoots.some((root) => within(realOut, root, false)) || within(realOut, results, false))) {
     throw new Error(`BOARD_LIVE_OUT must lie under the checkout’s test-results/ (ignored by git) or a temporary directory: ${out}`);
   }
-  return { doperpowers: env.BOARD_LIVE_DOPERPOWERS || DOPERPOWERS_SOURCE, ref: env.BOARD_LIVE_DOPERPOWERS_REF || 'main', out, claude, model: env.BOARD_LIVE_MODEL || 'haiku', budget, port, until, route, modelEnv };
+  return { doperpowers: env.BOARD_LIVE_DOPERPOWERS || DOPERPOWERS_SOURCE, ref: env.BOARD_LIVE_DOPERPOWERS_REF || 'main', out, claude, model, budget, port, until, partial: until < LAST_STEP, route, modelEnv };
 }
 
 /** Whether `path` is `dir` or lies under it (`orEqual` false: strictly under it). */
@@ -236,4 +247,120 @@ export function modelCalls(rows: Row[]): { calls: number; models: string[]; usag
   const usage: Record<string, number> = { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
   for (const counted of last.values()) for (const key of Object.keys(usage)) usage[key]! += counted[key] ?? 0;
   return { calls: last.size, models: [...models], usage };
+}
+
+// ---- the spend --------------------------------------------------------------------------------------------------
+/** US$ per million tokens: input, output, cache write, cache read. */
+type Rate = [number, number, number, number];
+/**
+ * What the models the run may use cost, by the name the transcript gives (Anthropic's list prices): a model not here is
+ * unpriced, and the cap counts unpriced spend as past it. Claude Haiku 5.5's rate is its rate for a prompt of up to
+ * 100,000 tokens; a call whose prompt is longer is priced at its longer rate.
+ */
+export const PRICES: { model: RegExp; rate: Rate; long?: { over: number; rate: Rate } }[] = [
+  { model: /haiku-5-5/, rate: [0.1, 0.5, 0.125, 0.01], long: { over: 100_000, rate: [0.5, 2.5, 0.625, 0.05] } },
+  { model: /haiku-4-5/, rate: [1, 5, 1.25, 0.1] },
+  { model: /sonnet-5-5/, rate: [2, 10, 2.5, 0.1] },
+  { model: /opus-5-5/, rate: [4, 20, 5, 0.2] },
+];
+
+export interface Spend {
+  usd: number; // what the priced calls cost
+  calls: number; // the model calls, each assistant message once
+  models: string[];
+  unpriced: string[]; // the models of calls with usage that PRICES does not price
+}
+
+const TOKENS = ['input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'] as const;
+
+/**
+ * The spend of the rows of every transcript the run's sessions wrote: each assistant message's usage counted once, by
+ * its id, at its last row, priced by its own model. A row the engine made itself (`<synthetic>`) that used no tokens is
+ * no call; any other call whose model is missing or not in PRICES is unpriced.
+ */
+export function spendOf(rows: Row[]): Spend {
+  const last = new Map<string, { model: string; usage: Record<string, number | undefined> }>();
+  for (const row of rows) {
+    const id = row.message?.id;
+    if (row.type !== 'assistant' || id === undefined || !row.message?.usage) continue;
+    last.set(id, { model: row.message.model ?? '', usage: row.message.usage });
+  }
+  let usd = 0;
+  let calls = 0;
+  const models = new Set<string>();
+  const unpriced = new Set<string>();
+  for (const { model, usage } of last.values()) {
+    const tokens = TOKENS.map((key) => usage[key] ?? 0);
+    if (model === '<synthetic>' && tokens.every((n) => n === 0)) continue;
+    calls += 1;
+    models.add(model);
+    const price = PRICES.find((p) => p.model.test(model));
+    if (price === undefined) {
+      unpriced.add(model || '(no model named)');
+      continue;
+    }
+    const prompt = tokens[0]! + tokens[2]! + tokens[3]!;
+    const rate = price.long && prompt > price.long.over ? price.long.rate : price.rate;
+    usd += tokens.reduce((sum, n, i) => sum + n * rate[i]!, 0) / 1e6;
+  }
+  return { usd, calls, models: [...models], unpriced: [...unpriced] };
+}
+
+/** Why the spend stops the run, or null: a call no price is known for (the cap fails closed), or the cap passed. */
+export function spendBreach(spend: Spend, budget: number): string | null {
+  if (spend.unpriced.length > 0) return `the sessions called a model the run cannot price (${spend.unpriced.join(', ')}), which it counts as past its cap`;
+  if (spend.usd > budget) return `the sessions' spend, US$${spend.usd.toFixed(4)}, passed the run's cap of US$${budget}`;
+  return null;
+}
+
+// ---- the timed steps and step 9's evidence ------------------------------------------------------------------------
+/** A bound timed from a moment the run saw (`from`): what is left of it, and how long since. */
+export function boundFrom(from: number, bound: number, now: () => number = Date.now) {
+  return {
+    left: () => Math.max(1, bound - (now() - from)),
+    elapsed: () => now() - from,
+  };
+}
+
+/** What is wrong with the log's events since the baseline, step 9's: exactly one, the Done's notice, word for word, to the asker alone. */
+export function doneNoticeProblems(fresh: LogEvent[], want: { text: string; session: string }): string[] {
+  if (fresh.length !== 1) return [`the log holds ${fresh.length} new events, not one: ${fresh.map((e) => `${eventId(e)} (${e.kind})`).join(', ') || 'none'}`];
+  const e = fresh[0]!;
+  const problems: string[] = [];
+  if (e.kind !== 'human' || e.notice !== 'tasks') problems.push(`the new event is a ${e.kind} event marked ${JSON.stringify(e.notice)}, not the board's notice`);
+  if (e.text !== want.text) problems.push(`its text is ${JSON.stringify(e.text)}, not ${JSON.stringify(want.text)}`);
+  const to = Array.isArray(e.to) ? (e.to as { session?: unknown }[]) : [];
+  if (to.length !== 1 || to[0]?.session !== want.session) problems.push(`it is addressed to ${JSON.stringify(e.to)}, not the asker ${want.session} alone`);
+  return problems;
+}
+
+/** An outcome of a task, as `sminos task show --json` holds it. */
+export interface Outcome {
+  key: string;
+  kind: string;
+  text?: string;
+  wake?: boolean | null;
+  shown?: { session: string } | null;
+  send?: Record<string, unknown> | null;
+}
+
+/** The answers a woken asker's notice may get from its delivery: sminos's PUSHED, those of a wake. */
+export const WOKEN_ANSWERS = ['woken', 'woken?'];
+
+/**
+ * What is wrong with the outcome a verdict named (its `outcome`), step 9's: the act's own kind and note, shown to the
+ * asker, and, where the act woke it, sent as a notice, not for the live alone, to the asker, answered by a wake.
+ */
+export function outcomeProblems(outcome: Outcome | undefined, want: { key: string; kind: string; text: string; session: string; woke: boolean }): string[] {
+  if (outcome === undefined) return [`no outcome ${want.key}`];
+  const problems: string[] = [];
+  if (outcome.kind !== want.kind || outcome.text !== want.text) problems.push(`${want.key} is a ${outcome.kind} with ${JSON.stringify(outcome.text)}, not a ${want.kind} with ${JSON.stringify(want.text)}`);
+  if (outcome.shown?.session !== want.session) problems.push(`${want.key} is shown to ${JSON.stringify(outcome.shown ?? null)}, not ${want.session}`);
+  if (want.woke) {
+    const send = outcome.send ?? {};
+    const expected: Record<string, unknown> = { state: 'sent', how: 'notice', liveOnly: false, session: want.session };
+    for (const [key, value] of Object.entries(expected)) if (send[key] !== value) problems.push(`${want.key}'s send has ${key} ${JSON.stringify(send[key])}, not ${JSON.stringify(value)}`);
+    if (!WOKEN_ANSWERS.includes(String(send.answer))) problems.push(`${want.key}'s send was answered ${JSON.stringify(send.answer)}, not a wake (${WOKEN_ANSWERS.join(' or ')})`);
+  }
+  return problems;
 }

@@ -229,26 +229,25 @@ export class Daemon {
     return code === 0 ? (JSON.parse(out) as { sheetPage?: { state: string; url: string | null } }) : null;
   }
 
-  /** SIGTERM, a clean stop: the registration is removed. */
+  /** SIGTERM, a clean stop: the registration is removed. SIGKILL after 15 s; an exit not seen 10 s after that throws. */
   async stop(): Promise<void> {
-    const running = this.child;
-    this.child = null;
-    if (running === null || running.exitCode !== null || running.signalCode !== null) return;
-    const exited = new Promise<void>((done) => running.once('exit', () => done()));
-    running.kill('SIGTERM');
-    const late = setTimeout(() => running.kill('SIGKILL'), 15_000);
-    await exited;
-    clearTimeout(late);
+    await this.end('SIGTERM', 15_000);
   }
 
-  /** SIGKILL: a death, after which the registration stands. */
+  /** SIGKILL: a death, after which the registration stands; an exit not seen within 10 s throws. */
   async kill(): Promise<void> {
+    await this.end('SIGKILL', 0);
+  }
+
+  private async end(first: NodeJS.Signals, grace: number): Promise<void> {
     const running = this.child;
+    if (running === null || running.exitCode !== null || running.signalCode !== null) return void (this.child = null);
+    const exited = new Promise<boolean>((done) => running.once('exit', () => done(true)));
+    const within = (ms: number) => Promise.race([exited, new Promise<boolean>((done) => setTimeout(() => done(false), ms).unref())]);
+    running.kill(first);
+    if (first !== 'SIGKILL' && !(await within(grace))) running.kill('SIGKILL');
+    if (!(await within(10_000))) throw new Error(`mawsd ${running.pid} did not exit after SIGKILL`);
     this.child = null;
-    if (running === null || running.exitCode !== null || running.signalCode !== null) return;
-    const exited = new Promise<void>((done) => running.once('exit', () => done()));
-    running.kill('SIGKILL');
-    await exited;
   }
 }
 
@@ -272,7 +271,7 @@ export class Terminals {
   }
 
   private tmuxSync(args: string[]): string {
-    return execFileSync('tmux', [...this.tmux, ...args], { env: this.env, encoding: 'utf8' });
+    return execFileSync('tmux', [...this.tmux, ...args], { env: this.env, encoding: 'utf8', timeout: 10_000 });
   }
 
   /** A pane running `claude` in the project with the checkout's plugin; its session id once its bridge answers. */
@@ -297,15 +296,16 @@ export class Terminals {
   }
 
   pane(name: string): string {
-    return spawnSync('tmux', [...this.tmux, 'capture-pane', '-p', '-J', '-t', name], { env: this.env, encoding: 'utf8' }).stdout ?? '';
+    return spawnSync('tmux', [...this.tmux, 'capture-pane', '-p', '-J', '-t', name], { env: this.env, encoding: 'utf8', timeout: 10_000 }).stdout ?? '';
   }
 
   close(name: string): void {
-    spawnSync('tmux', [...this.tmux, 'kill-session', '-t', name], { env: this.env });
+    spawnSync('tmux', [...this.tmux, 'kill-session', '-t', name], { env: this.env, timeout: 10_000 });
   }
 
+  /** The tmux server ended and each pane's engine seen to exit, SIGKILL after 20 s; one whose exit is not seen 10 s later throws. */
   async closeAll(): Promise<void> {
-    spawnSync('tmux', [...this.tmux, 'kill-server'], { env: this.env });
+    spawnSync('tmux', [...this.tmux, 'kill-server'], { env: this.env, timeout: 10_000 });
     const running = () => {
       for (const [pid, identity] of this.engines) if (processIdentity(pid) !== identity) this.engines.delete(pid);
       return this.engines.size;
@@ -313,7 +313,14 @@ export class Terminals {
     try {
       await until('the terminals’ engines ended', 20_000, () => running() === 0);
     } catch {
-      for (const [pid, identity] of this.engines) if (processIdentity(pid) === identity) process.kill(pid, 'SIGKILL');
+      for (const [pid, identity] of this.engines) {
+        try {
+          if (processIdentity(pid) === identity) process.kill(pid, 'SIGKILL');
+        } catch {
+          // exited meanwhile
+        }
+      }
+      await until('the terminals’ engines killed', 10_000, () => running() === 0);
     }
   }
 }
@@ -531,54 +538,4 @@ export function spendOf(s: Scratch): { models: string[]; usd: number | null; usa
   if (price === undefined) return { models, usd: null, usage };
   const usd = (usage.input_tokens * price[0] + usage.output_tokens * price[1] + usage.cache_creation_input_tokens * price[2] + usage.cache_read_input_tokens * price[3]) / 1e6;
   return { models, usd, usage };
-}
-
-// ---- the run's own processes -------------------------------------------------------------------------------------
-/** `ps -E` of one process: its command and the environment it was started with, or null when it does not run. */
-export function psLine(pid: number): string | null {
-  const ps = spawnSync('/bin/ps', ['-E', '-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8', env: { LC_ALL: 'C' } });
-  const line = ps.status === 0 ? ps.stdout.trim() : '';
-  return line === '' ? null : line;
-}
-
-/**
- * Every process of this account whose environment names one of the run's scratch paths (`marks`, each a `KEY=value`
- * that only the run's own processes carry, since the scratch root is new), with its command alone. The run's own
- * process never carries one.
- */
-export function scratchProcesses(marks: string[]): { pid: number; command: string }[] {
-  const ps = spawnSync('/bin/ps', ['-E', '-ww', '-A', '-o', 'pid=,command='], { encoding: 'utf8', env: { LC_ALL: 'C' }, maxBuffer: 64 * 1024 * 1024 });
-  return (ps.stdout ?? '').split('\n').flatMap((line) => {
-    const m = /^\s*(\d+)\s+(.*)$/.exec(line);
-    if (!m || Number(m[1]) === process.pid) return [];
-    const rest = m[2]!;
-    if (!marks.some((mark) => rest.includes(` ${mark} `) || rest.endsWith(` ${mark}`))) return [];
-    return [{ pid: Number(m[1]), command: rest.split(' ')[0]! }];
-  });
-}
-
-/** Ends the run's own processes (scratchProcesses), SIGTERM then SIGKILL; answers what was ended and what still runs. */
-export async function sweepScratch(marks: string[]): Promise<{ ended: { pid: number; command: string }[]; left: { pid: number; command: string }[] }> {
-  const found = scratchProcesses(marks);
-  for (const { pid } of found) {
-    try {
-      process.kill(pid, 'SIGTERM');
-    } catch {
-      // gone already
-    }
-  }
-  const running = () => scratchProcesses(marks);
-  try {
-    await until('the scratch’s processes ended', 10_000, () => running().length === 0);
-  } catch {
-    for (const { pid } of running()) {
-      try {
-        process.kill(pid, 'SIGKILL');
-      } catch {
-        // gone meanwhile
-      }
-    }
-    await new Promise((wake) => setTimeout(wake, 1_000));
-  }
-  return { ended: found, left: running() };
 }
