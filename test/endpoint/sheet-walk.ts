@@ -545,10 +545,12 @@ export const CONDITIONS: Array<{ what: string; apply(k: Walk): void; fires: stri
     fires: ['not fresh'],
   },
   { what: 'the session’s binding read throwing after the readiness held', apply: (k) => void ((k.w.index.endpointFails = true), (k.w.index.spineFails = true)), fires: ['binding throws'] },
+  // apart: a `sheet.session` that times out leaves the part's check unprepared, so no `sheet.cards` would be asked
+  { what: 'the machine answering `timeout` for `sheet.session`', apply: (k) => void k.timingOut.add('sheet.session'), fires: ['timeout sheet.session'] },
   {
-    what: 'the machine answering `timeout`',
-    apply: (k) => ['sheet.session', 'sheet.cards', 'sheet.cardsBody'].forEach((name) => k.timingOut.add(name)),
-    fires: ['timeout sheet.session', 'timeout sheet.cards', 'timeout sheet.cardsBody'],
+    what: 'the machine answering `timeout` for `sheet.cards` and `sheet.cardsBody`',
+    apply: (k) => ['sheet.cards', 'sheet.cardsBody'].forEach((name) => k.timingOut.add(name)),
+    fires: ['timeout sheet.cards', 'timeout sheet.cardsBody'],
   },
 ];
 
