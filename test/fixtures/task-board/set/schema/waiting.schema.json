@@ -11,6 +11,10 @@
     },
     {
      "properties": {
+      "seq": {
+       "minimum": 1,
+       "type": "integer"
+      },
       "since": {
        "$ref": "#/$defs/time"
       },
@@ -243,12 +247,44 @@
       ],
       "type": "string"
      },
+     "retold": {
+      "oneOf": [
+       {
+        "$ref": "#/$defs/time"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "send": {
       "$ref": "#/$defs/send"
      },
      "seq": {
       "minimum": 1,
       "type": "integer"
+     },
+     "shown": {
+      "oneOf": [
+       {
+        "type": "null"
+       },
+       {
+        "properties": {
+         "at": {
+          "$ref": "#/$defs/time"
+         },
+         "session": {
+          "$ref": "#/$defs/uuid"
+         }
+        },
+        "required": [
+         "at",
+         "session"
+        ],
+        "type": "object"
+       }
+      ]
      },
      "state": {
       "enum": [
@@ -277,7 +313,9 @@
      "seq",
      "at",
      "wake",
+     "shown",
      "send",
+     "retold",
      "target"
     ],
     "type": "object"
