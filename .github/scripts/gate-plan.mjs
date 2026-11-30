@@ -230,8 +230,9 @@ export function planOf(env, scripts, now, { docsOnly = false } = {}) {
   // e2e-build's box: one `electron-vite build`, which exhausted V8's default heap (about 1 GB) in the 4 GB guest (widgets);
   // the workflow's NODE_OPTIONS lifts that limit to 5 GB. It follows class 1a onto the pool, where cpus-4's
   // c3d-highcpu-4, with 8 GB, holds that heap; off the pool it takes hosted Linux, whose 4 vCPU and 16 GB hold it too, so
-  // a run routed off a pool that is down (ci-gate.sh --class1a linux) has no job waiting on a box that never starts
-  // (run 46339693096 waited 8 h). Class 1a on macos builds there as well: out/ is a Linux-built artifact either way.
+  // a run routed off a pool that is down (ci-gate.sh --class1a linux) does not wait on e2e-build's box (run 46339693096
+  // waited 8 h). The mirror route's hosted-Mac waiters still take the pool: such a run also needs --lane no-hosted, or the
+  // direct route (HOSTED_MAC_ROUTE). Class 1a on macos builds there as well: out/ is a Linux-built artifact either way.
   const E2E_BUILD_BOX = class1a === 'pool' ? poolBox(4) : RUNNERS.linux;
 
   const lane = ((dispatched ? env.INPUT_RUNNER : trailer('Runner')) || env.GATE_E2E_RUNNER || (gateRunner === 'pool' ? '' : gateRunner) || 'linux').toLowerCase();
