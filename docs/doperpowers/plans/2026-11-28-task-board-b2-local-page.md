@@ -666,7 +666,16 @@ If step 0 fails, or step 9's session does not start in the background inside the
 
 ## Outcomes & Retrospective
 
-Pending: written when the child closes.
+**B2a (M1 to M4, 2026-11-28 to 2026-11-30).** Built as planned, behind the switch: the set pinned (at version 5 after a re-pin, P16), the board's service on the spine, the five routes behind the page server's three checks, the registration (X4), the page's place with its reads, acts and memory, and the drawn board of the look. Clauses B.a to B.k are proven to M4's depth by the gates; what only M5's live run can show (A4's effect with a real session, the owner's eye on the built board, the command's own reader taking the registration) is still M5's. `TASK_BOARD_DEFAULT_ON` stays false.
+
+What the work changed of the plan:
+
+- **Three requests of the holder beyond the accepted five** (§15): H6, the two registrations' confinement shared in `confined-file.ts`, after M2's review found it copied; H7, the page's rig ending its daemon's detached engine host, after M4's cases pushed `e2e:sheet-page` past the Linux runner's memory (every rig daemon had leaked one, about 100 MB); H8, the Markdown's ambient actions replaced rather than merged, after M4's review found the deny-list copied. Each came from a review finding, went to the holder as a sentence, and was built in the holder's form.
+- **The reviews' main yield was truthfulness at the edges**, not the main path: a card drawn from one read and judged current by another (P21), a `seen` outliving its viewing and pairing (P13), K13 claiming a wake or a present delivery the record did not establish (D9), and, at the branch review, an act that a revocation during the command's discovery would still have started. Each is now in §12 and §13 as built.
+- **The set moved twice under the work** (versions 4 and 5, the door's `tell` and the owed rows of `waiting --json`); the re-pin was one task after M4, and the model's open reading meant nothing of M2 to M4 broke.
+- **The gates.** Nothing ran on the MacBook. The ci-kit pool stopped starting jobs on 2026-11-29 (its billing account closed); from then the gates ran on hosted Linux with `--class1a linux`, where `e2e:sheet-page` and `e2e:desk-web` also run, and the Mac groups on the mini. A pre-existing order flake (`artifact-tools.test.ts:425`, a tie of two creation times) reads red on most hosted unit runs of this branch; it is logged in the tracker.
+
+Left for B2b (M5) and later: the live run, the owner's look at the built board, the default turned on; the rows this landing added to `docs/tech-debt-tracker.md`.
 
 ## For the composite's writer
 
