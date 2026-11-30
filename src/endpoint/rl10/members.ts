@@ -310,16 +310,19 @@ export class Members implements RecordSource, CheckoutSource {
 
   /**
    * C6.3 (V21): a held, unjoined lane B member's engine session, its sheet placed by the resolver under `appSessionId`
-   * (the spine loaded), joined to it as a live row would join it, and reported. Nothing for a member joined or gone.
+   * (the spine loaded), joined to it as a live row would join it, and reported. Nothing for a member joined already or
+   * of lane A. False where no member of the engine session is held (not yet restated): the source asks again later.
    */
-  async joinPlaced(session: string, appSessionId: string): Promise<void> {
+  async joinPlaced(session: string, appSessionId: string): Promise<boolean> {
     const member = this.#members.get(session);
-    if (member === undefined || member.lane !== 'B' || this.#apps.has(session)) return;
+    if (member === undefined) return false;
+    if (member.lane !== 'B' || this.#apps.has(session)) return true;
     const release = this.#ctx.hold?.('a MAWS-run session joined by its sheet') ?? (() => {});
     try {
       this.#joinTo(session, appSessionId);
       this.#changed(member, undefined);
       await this.#report(member);
+      return true;
     } finally {
       release();
     }

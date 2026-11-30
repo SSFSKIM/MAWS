@@ -12,13 +12,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, onTestFailed, vi } from 'vitest';
 import { sheetItemId } from '@shared/attention/sheet-item';
+import type { SessionId } from '@shared/graph/ids';
 import type { WatchTreeHandle } from '@shared/fs/watch-tree';
 import { MawsdScene, sleep, until } from '../../test/support/mawsd-scene';
+import { summary } from '../../test/support/index-fixture';
 import { asked, fixtureSession, rewriteState, seedRecord } from '../../test/support/sheet-records';
 import { Notifier } from '../endpoint/notify';
 import { SheetCount } from '../endpoint/sheet-count';
 import type { SessionTarget } from '../endpoint/sources';
 import type { NotifiedFile, SheetCountedFile } from '../endpoint/state/store';
+import { Index } from '../services/index/index';
 import type { SpineRoot } from '../services/spine-root';
 import { createSheetService, type SheetService } from '../services/sheet/service';
 import type { DaemonServices, EndpointExtras, EndpointModule } from './endpoint-seam';
@@ -102,7 +105,7 @@ function daemon(sminos: string, files: Files, options: { deaf?: boolean; pollMs?
     bindings: { ready: () => state === 'loaded' && (options.spine?.bindings ?? true), of: () => null }, // a terminal session: no app session names it
     records: { record: (target: SessionTarget) => (target.lane === 'A' && target.session === TWO ? { session: TWO, lane: 'A', owners: ['m-owner'] } : null), onChange: () => () => {} },
     notifier,
-    members: { joinPlaced: async () => {}, releaseKept: async () => {} },
+    members: { joinPlaced: async () => true, releaseKept: async () => {} },
     retry: { get: () => files.sheets?.retry ?? null, set: (retry) => void (files.sheets = { v: 1, sheets: files.sheets?.sheets ?? null, retry }) },
     log: () => {},
   });
@@ -267,9 +270,12 @@ describe('the watch’s retry (V18): a difference is retired by its disposition,
 // The same on the daemon's own shape: `mawsd` in this process with the product's options (test/support/mawsd-scene.ts),
 // its spine the services entry, its engine host a stand-in that stays parked, no app and no channel. The endpoint module
 // is a stand-in the daemon builds with the extras it gives its own (`sheets`: the real seam over the daemon's lazy
-// spine), which runs the real notifier and sheet source over the daemon's services and files that outlive the process.
+// spine), which runs the real notifier and sheet source over the daemon's services and files that outlive the process
+// (an enrolled endpoint's own start of the source is sheet-push.local.test.ts'). The machine's index holds the terminal
+// session's record (as a discovery of its transcript would have made it), so its questions are items of the attention
+// lists and the load's snapshot holds the asked question's item, silent.
 describe('a quiet machine, on the daemon’s shape', () => {
-  const QUIET_MS = 1_500; // the spine's quiet period (MAWS_SPINE_QUIET_MS): long enough to read the snapshot in its load
+  const QUIET_MS = 3_000; // the spine's quiet period (MAWS_SPINE_QUIET_MS): long enough to read the snapshot in its load
   let scene: MawsdScene;
   let sminos: string;
 
@@ -302,7 +308,7 @@ describe('a quiet machine, on the daemon’s shape', () => {
             // sminos's lane A record of the terminal session
             records: { record: (target: SessionTarget) => (target.lane === 'A' && target.session === TWO ? { session: TWO, lane: 'A', owners: ['m-owner'] } : null), onChange: () => () => {} },
             notifier,
-            members: { joinPlaced: async () => {}, releaseKept: async () => {} },
+            members: { joinPlaced: async () => true, releaseKept: async () => {} },
             retry: { get: () => files.sheets?.retry ?? null, set: (retry) => void (files.sheets = { v: 1, sheets: files.sheets?.sheets ?? null, retry }) },
             log: () => {},
           });
@@ -344,6 +350,9 @@ describe('a quiet machine, on the daemon’s shape', () => {
     scene.engineSpawn = { onExitIdle: (host) => void host.die(), answers: { 'engine.ping': () => ({ pid: 1, uptimeMs: 1, hostVersion: 'stand-in' }) } };
     sminos = mkdtempSync(join(tmpdir(), 'maws-sheet-quiet-sminos-'));
     seedRecord(sminos, 'two-surfaces');
+    const seeded = new Index(join(scene.root, 'index.sqlite')); // the terminal session's record in the machine's index
+    seeded.sessions.upsertFromSummary(summary({ sessionId: TWO as SessionId }));
+    seeded.close();
     onTestFailed(() => void globalThis.process.stdout.write(`--- mawsd's log\n${scene.logs.join('\n')}\n`));
     for (const method of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, method).mockImplementation(() => {}); // the spine's own lines
     try {
@@ -362,13 +371,19 @@ describe('a quiet machine, on the daemon’s shape', () => {
       rewriteState(sminos, TWO, asked('Which one?', '2026-11-30T10:00:00.000Z', 'call-2'));
       await until(() => endpoint.frames.length === 1, 10_000, 'the push');
       expect(endpoint.take()).toEqual([[TWO, 'waiting', 2]]);
-      // V15a: the attention service's silence is the app's rule for its own notice, never the push's. A terminal session's
-      // record joins no app session in the index, so its questions are no item of the app's lists at all: whatever the
-      // snapshot holds of this record's question is held silent, and the push went regardless.
-      const snapshot = await endpoint.services().dispatch('machine', 'attention.snapshot', {});
-      expect(snapshot).toMatchObject({ ok: true });
-      const { items, silent } = (snapshot as { value: { items: Array<{ id: string }>; silent: string[] } }).value;
-      for (const item of items.filter((candidate) => candidate.id === sheetItemId(TWO, 'q2'))) expect(silent).toContain(item.id);
+      // V15a: the attention service's silence is the app's rule for its own notice, never the push's. The question was
+      // asked while the spine was released, so this load's first scan found it: its item is in the snapshot, silent, and
+      // the push went regardless.
+      const item = sheetItemId(TWO, 'q2');
+      let held: { items: Array<{ id: string }>; silent: string[] } | null = null;
+      for (const deadline = Date.now() + QUIET_MS / 2; held === null || !held.items.some((candidate) => candidate.id === item); ) {
+        if (Date.now() > deadline) throw new Error(`no item ${item} in this load's attention snapshot: ${JSON.stringify(held)}`);
+        const snapshot = await endpoint.services().dispatch('machine', 'attention.snapshot', {});
+        expect(snapshot).toMatchObject({ ok: true });
+        held = (snapshot as { value: { items: Array<{ id: string }>; silent: string[] } }).value;
+        if (!held.items.some((candidate) => candidate.id === item)) await sleep(50);
+      }
+      expect(held?.silent).toContain(item);
       expect(loadingLines()).toEqual(['[spine] loading (event)', '[spine] loading (event)']);
       expect(daemon.hosts.parked('engine-host')).toBe(true);
       expect(scene.spawn).not.toHaveBeenCalled();

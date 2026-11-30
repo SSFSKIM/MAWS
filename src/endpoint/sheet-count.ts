@@ -12,12 +12,20 @@
 // sheet service's first scan then tells this what each sheet holds.
 //
 // A MAWS-run session's member is joined to the app session the resolver places its sheet under where `Members` holds it
-// unjoined (`joinPlaced`), so a stopped session with waiting questions is listed; a listing `Members` held across a
-// restart for an engine session's kept listing id is let go where its sheet is gone, has nothing waiting or is placed
-// under another listing id (`releaseKept`, V21).
+// unjoined (`joinPlaced`), so a stopped session with waiting questions is listed; where no member is held yet, the join
+// is asked again at each change of the records, until a member is joined or the sheet is placed elsewhere or gone. A
+// listing `Members` held across a restart for an engine session's kept listing id is let go where its sheet is gone
+// (announced, or absent from a whole set that listed the root), has nothing waiting or is placed under another listing
+// id (`releaseKept`, V21).
+//
+// A sheet placed nowhere (no record names its session yet: sminos has not restated it) is remembered in this process
+// until it is placed or gone; when sminos's lane A record of it arrives while the spine is released, a load is asked
+// (`load`, which wakes no engine host), whose scan places it then. A new process needs no such memory: the tally never
+// confirms the stamp of a sheet placed nowhere with questions waiting, so its watch loads and the first scan places
+// every sheet again.
 import type { Notifier } from './notify';
 import { Deferral } from './sheet-handover';
-import type { RecordSource } from './sources';
+import type { RecordSource, SessionTarget } from './sources';
 import { RECHECK_RETRY_MS } from './subscriptions';
 import { sheetPlacement, type SheetBindingSource } from './targets';
 
@@ -38,15 +46,20 @@ export interface SheetWaitingSource {
   onInventory(listener: () => void): () => void;
   /** Starts the watch outside the spine (V18). `kept` answers the stamp kept for each engine session, or null for nothing kept (V19); `retry` is where its backoff is kept. Returns its stop. */
   watch(kept: () => ReadonlyMap<string, string> | null, retry: { get(): SheetRetry | null; set(retry: SheetRetry | null): void }): () => void;
+  /** Asks for a load that wakes no engine host (`spine.ensure('event')`), as the watch does; nothing while the spine is loaded. */
+  load(): void;
 }
 
 export type SheetCountContext = {
   sheets: SheetWaitingSource;
   bindings: SheetBindingSource;
   records: Pick<RecordSource, 'record' | 'onChange'>;
-  notifier: Pick<Notifier, 'sheet' | 'sheetGone' | 'sheetSet' | 'sheetStamps' | 'sheetListing'>;
-  /** V21: the join of a MAWS-run member held unjoined, and the end of a listing held for an engine session's kept id. */
-  members: { joinPlaced(engineSession: string, appSessionId: string): Promise<void>; releaseKept(engineSession: string): Promise<void> };
+  notifier: Pick<Notifier, 'sheet' | 'sheetGone' | 'sheetSet' | 'sheetStamps' | 'sheetListing' | 'sheetSessions'>;
+  /**
+   * V21: the join of a MAWS-run member held unjoined (false: no member of that engine session is held yet), and the end
+   * of a listing held for an engine session's kept id.
+   */
+  members: { joinPlaced(engineSession: string, appSessionId: string): Promise<boolean>; releaseKept(engineSession: string): Promise<void> };
   /** The watch's backoff, kept in `sheet-counted.json`. */
   retry: { get(): SheetRetry | null; set(retry: SheetRetry | null): void };
   log(line: string): void;
@@ -62,6 +75,10 @@ export class SheetCount {
   readonly #placed = new Map<string, string | null>();
   /** The sheets whose binding could not be read when last placed. */
   readonly #notNow = new Set<string>();
+  /** The sheets placed nowhere when last placed, until placed or gone. */
+  readonly #nowhere = new Set<string>();
+  /** MAWS-run sheets placed under an app session whose engine session has no member held yet: the join to ask again. */
+  readonly #unjoined = new Map<string, string>();
   readonly #deferral: Deferral;
   readonly #offs: Array<() => void> = [];
   #running = false;
@@ -79,15 +96,20 @@ export class SheetCount {
     this.#offs.push(
       sheets.watch(() => notifier.sheetStamps(), retry),
       sheets.onInventory(() => this.#whole()),
-      records.onChange(() => this.#placeAgain()),
+      records.onChange((target) => this.#recordChanged(target)),
     );
     if (sheets.all() !== null) this.#whole();
   }
 
+  /** Stops the watch and forgets what this process placed (an endpoint stopped, or its enrollment ended). */
   stop(): void {
     this.#running = false;
     this.#deferral.clear();
     for (const off of this.#offs.splice(0)) off();
+    this.#placed.clear();
+    this.#notNow.clear();
+    this.#nowhere.clear();
+    this.#unjoined.clear();
   }
 
   /** The machine's events: a sheet announced (`sheet.changed`), or a hint that a binding moved (`session.changed`, `session.removed`). */
@@ -104,13 +126,18 @@ export class SheetCount {
     if (message.name === 'session.changed' || message.name === 'session.removed') this.#placeAgain();
   }
 
-  /** A whole set: every record the service holds, then, from a scan that listed the root, the set itself. */
+  /**
+   * A whole set: every record the service holds; then, from a scan that listed the root, each sheet held that it does not
+   * list is gone (its held listing let go as an announcement's is), and the set itself.
+   */
   #whole(): void {
     if (!this.#running) return;
     const all = this.#ctx.sheets.all();
     if (all === null) return;
     for (const [session, waiting] of all.records) this.#take(session, waiting);
-    if (all.complete) this.#ctx.notifier.sheetSet(new Set(all.records.keys()));
+    if (!all.complete) return;
+    for (const session of this.#ctx.notifier.sheetSessions()) if (!all.records.has(session)) this.#gone(session);
+    this.#ctx.notifier.sheetSet(new Set(all.records.keys()));
   }
 
   /** A sheet read now: placed, its hold let go where it must be, and given to the notifier; or deferred. */
@@ -123,7 +150,10 @@ export class SheetCount {
     }
     this.#notNow.delete(session);
     const { listing, app } = place;
-    if (app !== null) this.#call('a MAWS-run session’s join', this.#ctx.members.joinPlaced(session, app));
+    if (listing === null) this.#nowhere.add(session);
+    else this.#nowhere.delete(session);
+    if (app !== null) this.#join(session, app);
+    else this.#unjoined.delete(session);
     const kept = this.#ctx.notifier.sheetListing(session);
     if (kept !== null && (kept !== listing || (waiting.ids !== null && waiting.ids.length === 0))) this.#call('a held listing’s release', this.#ctx.members.releaseKept(session));
     this.#placed.set(session, listing);
@@ -133,8 +163,24 @@ export class SheetCount {
   #gone(session: string): void {
     this.#placed.delete(session);
     this.#notNow.delete(session);
+    this.#nowhere.delete(session);
+    this.#unjoined.delete(session);
     if (this.#ctx.notifier.sheetListing(session) !== null) this.#call('a held listing’s release', this.#ctx.members.releaseKept(session));
     this.#ctx.notifier.sheetGone(session);
+  }
+
+  /**
+   * A record moved (a member arrived, changed or left): the joins still to make asked again; while the spine is released,
+   * a load asked where sminos now holds a lane A record of a sheet placed nowhere; and every sheet placed again.
+   */
+  #recordChanged(target: SessionTarget): void {
+    if (!this.#running) return;
+    for (const [session, app] of [...this.#unjoined]) this.#join(session, app);
+    if (this.#ctx.sheets.all() === null && target.lane === 'A' && this.#nowhere.has(target.session) && this.#ctx.records.record({ lane: 'A', session: target.session }) !== null) {
+      this.#ctx.log(`endpoint: a sheet placed nowhere has a session now (${target.session.slice(0, 8)}); loading the spine to place it`);
+      this.#ctx.sheets.load();
+    }
+    this.#placeAgain();
   }
 
   /** A binding or a record moved: every sheet whose listing id may have moved, or that was held with none, placed again. */
@@ -176,6 +222,17 @@ export class SheetCount {
     const placed = sheetPlacement(session, indexed, records);
     if (placed === null) return { listing: null, app: null };
     return placed.target.lane === 'A' ? { listing: session, app: null } : { listing: placed.target.appSessionId, app: placed.target.appSessionId };
+  }
+
+  /** The join of a MAWS-run member to `app`, remembered until a member was there to join. */
+  #join(session: string, app: string): void {
+    this.#unjoined.set(session, app);
+    this.#ctx.members.joinPlaced(session, app).then(
+      (joined) => {
+        if (joined && this.#unjoined.get(session) === app) this.#unjoined.delete(session);
+      },
+      (error: unknown) => this.#ctx.log(`endpoint: a MAWS-run session’s join for a sheet failed: ${(error as Error).message}`),
+    );
   }
 
   #call(what: string, done: Promise<void>): void {

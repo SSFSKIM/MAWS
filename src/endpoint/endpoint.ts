@@ -1003,6 +1003,10 @@ export class Endpoint implements EndpointModule {
     const parts = this.parts;
     if (parts === null) throw new Error('the endpoint has not started');
     const result = await parts.org.exclusive(() => parts.state.unenroll(this.deps.now()));
+    // C6.3 (§Q5): the count ends with the enrollment: its watch stops (nothing more is written of it), and the notifier
+    // reads the state as it is now (its files moved aside: nothing told, nothing kept), so a new enrollment counts anew
+    this.sheetCount?.stop();
+    this.notifier.restore();
     this.#judgments++;
     this.#speaks = false;
     this.#key = null;

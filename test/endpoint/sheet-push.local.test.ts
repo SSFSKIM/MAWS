@@ -14,7 +14,8 @@ import { encodeEnrollmentCodeV2, type EnrollmentIssued, type EnrollmentKey, type
 import WebSocket from 'ws';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { decrypt, userAgent, type UserAgent } from '../../apps/desk-hub/test/support/push';
-import { createEndpoint, type Endpoint } from '../../src/endpoint';
+import { createEndpoint, type Endpoint, type EndpointOptions, type SheetWaiting, type SheetWaitingSource } from '../../src/endpoint';
+import type { RecordSource } from '../../src/endpoint/sources';
 import { fakeServices, type FakeServices } from './fake-services';
 import { ADMIN, credentials, ORG, startMiniflareHub, type LocalHub } from './miniflare-hub';
 import { genesis, memberId, newDevice, successor, type TestDevice } from './org-fixtures';
@@ -75,9 +76,9 @@ afterAll(async () => {
   await stopHub?.();
 });
 
-/** An endpoint started over `services`, kept for the suite's end. */
-async function startEndpoint(services: FakeServices): Promise<Endpoint> {
-  const endpoint = createEndpoint({ build: 'c6-3-m3-suite', sleep: (ms) => sleep(Math.min(ms, 50)) });
+/** An endpoint started over `services` (with `options` beside the suite's), kept for the suite's end. */
+async function startEndpoint(services: FakeServices, options: EndpointOptions = {}): Promise<Endpoint> {
+  const endpoint = createEndpoint({ build: 'c6-3-m3-suite', sleep: (ms) => sleep(Math.min(ms, 50)), ...options });
   await endpoint.start(services);
   started.push({ endpoint, services, stopped: false });
   return endpoint;
@@ -96,11 +97,22 @@ type Scene = { endpoint: Endpoint; services: FakeServices; ref: string; project:
  * confirms within a second), relaying one project, and one terminal session of it listed at the hub, owned by the
  * machine's owner (A).
  */
-async function scene(name: string): Promise<Scene> {
+async function scene(name: string, options: EndpointOptions = {}, session: string = uuid()): Promise<Scene> {
   const services = fakeServices();
-  const endpoint = await startEndpoint(services);
+  const endpoint = await startEndpoint(services, options);
   const ref = services.machine.ref;
   await hub.timing(`ref:${ref}`, { heartbeatMs: 300, leaseMs: 3000 });
+  await enroll(endpoint, ref, name, false);
+  const project = uuid();
+  await relayAndList(endpoint, project, session);
+  return { endpoint, services, ref, project, session };
+}
+
+/**
+ * `endpoint` enrolled through its command line as `name`, its posted key put in the org state: a new machine, or (`again`)
+ * the ref's machine already listed, its key replaced (an enrollment after an unenrollment).
+ */
+async function enroll(endpoint: Endpoint, ref: string, name: string, again: boolean): Promise<void> {
   const issued = (await (await hub.fetchAs(ADMIN, '/api/enrollments', { body: {} })).json()) as EnrollmentIssued;
   const code = encodeEnrollmentCodeV2({ hub: hub.url, token: issued.token, roots: [await keyId(a1.stepUp.pub)], recoveryPub: recovery.pub, k: base64urlEncode(crypto.getRandomValues(new Uint8Array(32))) });
   const enrolling = endpoint.cli('enroll', ['--name', name, '--wait', '30', '--json'], code);
@@ -109,14 +121,14 @@ async function scene(name: string): Promise<Scene> {
     return response.status === 200 ? ((await response.json()) as EnrollmentKey) : (await response.body?.cancel(), null);
   }, 'the posted key');
   await accept((s) => {
-    s.machines.push({ name, ref, pub: key.pub, owners: [A] });
-    s.machineNames.push({ name, ref });
+    const listed = s.machines.find((machine) => machine.ref === ref);
+    if (again && listed !== undefined) listed.pub = key.pub;
+    else {
+      s.machines.push({ name, ref, pub: key.pub, owners: [A] });
+      s.machineNames.push({ name, ref });
+    }
   });
   expect((await enrolling).code).toBe(0);
-  const project = uuid();
-  const session = uuid();
-  await relayAndList(endpoint, project, session);
-  return { endpoint, services, ref, project, session };
 }
 
 /** Once the link is welcomed: `project` relayed and `session` listed in it, at the hub and for notify. */
@@ -157,11 +169,12 @@ async function appSocket(ref: string, who: string): Promise<Presence[]> {
   return frames;
 }
 
+type Counted = { listing: string | null; told: number; sum: number; ids: string[]; stamp: string | null };
 /** `sheet-counted.json`'s entry for `session`, or null. */
-function counted(services: FakeServices, session: string): { listing: string | null; told: number; sum: number; ids: string[] } | null {
+function counted(services: FakeServices, session: string): Counted | null {
   const path = join(services.machine.stateDir, 'sheet-counted.json');
   if (!fs.existsSync(path)) return null;
-  const file = JSON.parse(fs.readFileSync(path, 'utf8')) as { sheets: Record<string, { listing: string | null; told: number; sum: number; ids: string[] }> | null };
+  const file = JSON.parse(fs.readFileSync(path, 'utf8')) as { sheets: Record<string, Counted> | null };
   return file.sheets?.[session] ?? null;
 }
 
@@ -240,4 +253,85 @@ describe('the sheet’s push at the hub', () => {
     await sleep(QUIET_MS);
     expect(await pushedFor(s.session, from)).toEqual([{ to: 'A', kind: 'waiting' }]);
   }, 90_000);
+
+  it('an enrolled endpoint starts its count with the hub link, no channel open: its first inventory is the baseline, and a question after it is pushed once', async () => {
+    const session = uuid();
+    const spine = sheetSeam(session);
+    const s = await scene('sheet-push-source', spine.options, session);
+    expect(s.endpoint.sheetCount).not.toBeNull();
+    await until(() => spine.watches() === 1, 'the watch started with the hub link');
+    const owner = await appSocket(s.ref, ADMIN);
+    const from = hub.pushes.length;
+
+    // the spine's load: its sheet service's first scan
+    spine.scan({ ids: ['q1'], live: ['q1'], stamp: 'stamp-0' });
+    await until(() => counted(s.services, s.session)?.told === 1, 'the baseline confirmed');
+    await until(() => owner.at(-1)?.pending[session]?.pending === 1, 'the baseline’s number at the hub');
+    expect(owner.at(-1)!.pending[session]).toEqual({ project: s.project, kind: 'settled', pending: 1 });
+
+    spine.set({ ids: ['q1', 'q2'], live: ['q1', 'q2'], stamp: 'stamp-1' });
+    s.endpoint.sheetCount!.event('machine', { name: 'sheet.changed', payload: { session, summary: { open: 2 } } });
+    await until(async () => (await pushedFor(session, from)).length > 0, 'the push');
+    await until(() => counted(s.services, s.session)?.ids.includes('q2') === true, 'q2 counted');
+    await sleep(QUIET_MS);
+    expect(await pushedFor(session, from)).toEqual([{ to: 'A', kind: 'waiting' }]);
+    expect(counted(s.services, s.session)).toMatchObject({ listing: session, told: 2, ids: ['q1', 'q2'], stamp: 'stamp-1' });
+  }, 60_000);
+
+  it('ends its count with the enrollment, and counts again from a baseline of its own once enrolled again', async () => {
+    const session = uuid();
+    const spine = sheetSeam(session);
+    const s = await scene('sheet-push-unenroll', spine.options, session);
+    await until(() => spine.watches() === 1, 'the watch started with the hub link');
+    spine.scan({ ids: ['q1'], live: ['q1'], stamp: 'stamp-0' });
+    await until(() => counted(s.services, s.session)?.told === 1, 'the baseline confirmed');
+
+    expect((await s.endpoint.cli('unenroll', [])).code).toBe(0);
+    expect(spine.stops()).toBe(1); // the watch outside the spine stopped: nothing more is written of the count
+    expect(fs.existsSync(join(s.services.machine.stateDir, 'sheet-counted.json'))).toBe(false);
+    expect(s.endpoint.notifier.sheetStamps()).toBeNull(); // nothing held of the old enrollment's counts
+
+    const from = hub.pushes.length;
+    await enroll(s.endpoint, s.ref, 'sheet-push-unenroll', true);
+    await until(() => spine.watches() === 2, 'the watch started again with the new enrollment’s hub link');
+    await relayAndList(s.endpoint, s.project, session);
+    spine.scan({ ids: ['q1'], live: ['q1'], stamp: 'stamp-0' }); // the spine's next scan: q1 waits still
+    await until(() => counted(s.services, s.session)?.told === 1, 'the new baseline confirmed');
+    expect(counted(s.services, s.session)).toMatchObject({ listing: session, ids: ['q1'] });
+    spine.set({ ids: ['q1', 'q2'], live: ['q1', 'q2'], stamp: 'stamp-1' });
+    s.endpoint.sheetCount!.event('machine', { name: 'sheet.changed', payload: { session, summary: { open: 2 } } });
+    await until(async () => (await pushedFor(session, from)).length > 0, 'the push');
+    await sleep(QUIET_MS);
+    expect(await pushedFor(session, from)).toEqual([{ to: 'A', kind: 'waiting' }]); // q2 alone: the new baseline waived q1
+  }, 90_000);
 });
+
+/**
+ * The spine's sheet service as the endpoint's seam sees it (`scan`: a load's first scan of `session`'s record; `set`: a
+ * later read of it), the watch counted, sminos's lane A record of the terminal session (so the resolver places its sheet
+ * under its own id), and no binding: the endpoint's options for them.
+ */
+function sheetSeam(session: string) {
+  let records: Map<string, SheetWaiting> | null = null; // none while the spine is cold
+  const inventories = new Set<() => void>();
+  let watches = 0;
+  let stops = 0;
+  const sheets: SheetWaitingSource = {
+    all: () => (records === null ? null : { complete: true, records: new Map(records) }),
+    of: (id) => (records === null ? null : records.get(id)),
+    onInventory: (listener) => (inventories.add(listener), () => void inventories.delete(listener)),
+    watch: () => ((watches += 1), () => void (stops += 1)),
+    load: () => {},
+  };
+  const sessionRecords: RecordSource = { record: (target) => (target.lane === 'A' && target.session === session ? { session, lane: 'A', owners: ['@machine'] } : null), onChange: () => () => {} };
+  return {
+    options: { sheets, sheetBindings: { ready: () => true, of: () => null }, authorization: { records: sessionRecords } } satisfies EndpointOptions,
+    watches: () => watches,
+    stops: () => stops,
+    scan(waiting: SheetWaiting) {
+      records = new Map([[session, waiting]]);
+      for (const listener of [...inventories]) listener();
+    },
+    set: (waiting: SheetWaiting) => void records?.set(session, waiting),
+  };
+}

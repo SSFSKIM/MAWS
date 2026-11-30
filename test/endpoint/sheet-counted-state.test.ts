@@ -47,7 +47,7 @@ describe('the count by what the endpoint offers (V10)', () => {
   async function started(withheld: boolean) {
     const services = fakeServices();
     let watches = 0;
-    const sheets: SheetWaitingSource = { all: () => null, of: () => null, onInventory: () => () => {}, watch: () => ((watches += 1), () => {}) };
+    const sheets: SheetWaitingSource = { all: () => null, of: () => null, onInventory: () => () => {}, watch: () => ((watches += 1), () => {}), load: () => {} };
     const env = withheld ? { MAWS_E2E: '1', MAWS_E2E_ENDPOINT_WITHOUT: 'rl2.sheet-cards' } : {};
     const endpoint: Endpoint = createEndpoint({ build: 'c6-3-m3-offer', env, sheets });
     await endpoint.start(services);

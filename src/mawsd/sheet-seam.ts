@@ -59,6 +59,9 @@ export function sheetWaitingSeam(deps: { root: () => SpineRoot | null; watch: Om
       return () => listeners.delete(listener);
     },
     watch: (kept, retry) => watchSheets({ ...deps.watch, home: deps.watch.home(), kept, retry }), // the home found only once a watch starts
+    load: () => {
+      if (!deps.watch.loaded()) deps.watch.load();
+    },
     spineState(state) {
       const service = state === 'loaded' ? (deps.root()?.sheet ?? null) : null;
       if (attached !== null && attached.service === service) return;

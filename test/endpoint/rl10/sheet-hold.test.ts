@@ -85,12 +85,21 @@ describe('a stopped MAWS-run session’s listing across a restart (V21)', () => 
     await m.members.member(memberFrame(S1));
     await m.members.restated();
     expect(m.withdrawn).toEqual([APP]);
-    await m.members.joinPlaced(S1, APP);
+    expect(await m.members.joinPlaced(S1, APP)).toBe(true);
     expect(m.members.listingId(S1)).toBe(APP);
     expect(m.reports.map((report) => [report.session, report.lane, report.owners])).toEqual([[APP, 'B', ['m-owner']]]);
     expect([...m.listed.keys()]).toEqual([APP]);
-    await m.members.joinPlaced(S1, APP); // already joined: nothing
+    expect(await m.members.joinPlaced(S1, APP)).toBe(true); // already joined: nothing
     expect(m.reports).toHaveLength(1);
+  });
+
+  it('answers a join asked before any member of the engine session is held `false`, joining nothing, so the source asks again once one is', async () => {
+    const m = machine();
+    expect(await m.members.joinPlaced(S1, APP)).toBe(false);
+    expect(m.reports).toEqual([]);
+    await m.members.member(memberFrame(S1));
+    expect(await m.members.joinPlaced(S1, APP)).toBe(true);
+    expect(m.members.listingId(S1)).toBe(APP);
   });
 
   it('is withdrawn at `restated` where the restated member no longer says what the listing says: made private, another owner, another project', async () => {

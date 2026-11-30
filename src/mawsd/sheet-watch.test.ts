@@ -223,4 +223,33 @@ describe('the watch outside the spine (V18, V19)', () => {
     await w.fire();
     expect(w.loads()).toBe(1);
   });
+
+  it('logs a pass whose backoff write fails, asks no load then, and tries again at the next pass', async () => {
+    const lines: string[] = [];
+    let refuse = true;
+    let loads = 0;
+    const deaf = (() => ({ close: () => {}, on: () => undefined, reconcileNow: () => {} }) as unknown as WatchTreeHandle) as unknown as NonNullable<SheetWatchDeps['watch']>;
+    stops.push(
+      watchSheets({
+        home: Promise.resolve(home()),
+        kept: () => new Map(),
+        loaded: () => false,
+        load: () => void (loads += 1),
+        retry: {
+          get: () => null,
+          set: () => {
+            if (refuse) throw new Error('the endpoint state refuses writes');
+          },
+        },
+        watch: deaf,
+        pollMs: 40,
+        log: (line) => void lines.push(line),
+      }),
+    );
+    await vi.waitFor(() => expect(lines.some((line) => line.includes('a pass failed (the endpoint state refuses writes)'))).toBe(true), { timeout: 3_000, interval: 10 });
+    expect(loads).toBe(0);
+    refuse = false;
+    await vi.waitFor(() => expect(loads).toBeGreaterThan(0), { timeout: 3_000, interval: 10 });
+  });
 });
+

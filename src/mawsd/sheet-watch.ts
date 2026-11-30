@@ -17,7 +17,8 @@
 // while the same set of differences stands, a load is asked again on a backoff in elapsed time (one minute, doubling to a
 // cap of ten), written to `retry` before each ask, so a load that was refused, yielded, or left the binding unreadable is
 // tried again with no change on disk, and a daemon started again after every release does not ask at once for what it
-// already asked for. A pass that finds no difference clears it.
+// already asked for. A pass that finds no difference clears it. A pass that fails (its write refused) is logged, and the
+// next one tries again.
 import { createHash } from 'node:crypto';
 import type { SheetRetry } from '../endpoint/index';
 import { watchTree, type WatchTreeHandle } from '@shared/fs/watch-tree';
@@ -129,6 +130,9 @@ export function watchSheets(deps: SheetWatchDeps): () => void {
         deps.log(`[sheet watch] ${found.length} sheet record(s) changed while the spine is not loaded; loading it (ask ${tries})`);
         deps.load();
       } while (again && !stopped);
+    } catch (error) {
+      // the backoff's write refused (the endpoint's state), or the load's ask threw: the next pass tries again
+      deps.log(`[sheet watch] a pass failed (${(error as Error).message}); tried again at the next pass`);
     } finally {
       passing = false;
     }
