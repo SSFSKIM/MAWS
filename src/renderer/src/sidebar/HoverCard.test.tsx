@@ -190,9 +190,9 @@ describe('a session row’s hover card', () => {
     const opened: string[] = [];
     const off = registerTranscriptActions({ openTaskBoard: (task) => void opened.push(task) });
     const session = idOf('Fix sidebar drag');
-    const task = (id: string) => pageItem(session, 'async_input', '2026-09-01T00:00:00.000Z', { id: id as never, request: { requestId: 't7' as RequestId, toolUseId: null, taskId: null, agentId: null }, summary: 'Log in to the cloud console' });
+    const task = pageItem(session, 'async_input', '2026-09-01T00:00:00.000Z', { id: 'board:t7' as never, request: { requestId: 't7' as RequestId, toolUseId: null, taskId: null, agentId: null }, summary: 'Log in to the cloud console' });
     try {
-      act(() => useAttention.getState().applyChanged({ appSessionId: session, items: [{ ...task(''), id: at('board:t7') as never }] }, TEST_MACHINE));
+      act(() => useAttention.getState().applyChanged({ appSessionId: session, items: [task] }, TEST_MACHINE));
       render(<Sidebar />);
       expect(within(needsRow('Fix sidebar drag')).getAllByRole('img', { name: 'Task for you' }).length).toBeGreaterThan(0);
       const card = await open('Fix sidebar drag');
@@ -203,7 +203,7 @@ describe('a session row’s hover card', () => {
       expect(opened).toEqual(['t7']);
       expect(fake.invoked('attention.request'), 'a task has no request to read').toEqual([]);
 
-      act(() => useAttention.getState().applyChanged({ appSessionId: session, items: [{ ...task(''), id: addressOf(OTHER_MACHINE, 'board:t7') as never }] }, TEST_MACHINE));
+      act(() => useAttention.getState().applyChanged({ appSessionId: session, items: [{ ...task, id: addressOf(OTHER_MACHINE, 'board:t7') as never }] }, TEST_MACHINE));
       expect(within(within(card).getByRole('group', { name: 'Task for you: Log in to the cloud console' })).queryByRole('button'), 'another machine’s task: no board here').toBeNull();
     } finally {
       off();

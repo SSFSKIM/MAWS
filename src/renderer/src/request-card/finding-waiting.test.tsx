@@ -303,10 +303,10 @@ describe('a task in Waiting for you', () => {
     act(() => useAttention.getState().applySnapshot([prompt, taskItem('t7', 0)], TEST_MACHINE));
     render(<WaitingCard appSessionId={APP} />);
     const all = [...card()!.querySelectorAll<HTMLElement>('[data-waiting-card-line]')];
-    expect(all.map((line) => line.dataset.waitingCardLine)).toEqual([taskItem('t7', 0).id, prompt.id]); // oldest first
-    const mark = all[0]!.querySelector('[aria-hidden]')!;
+    expect(all.map((line) => line.dataset.waitingCardLine)).toEqual([prompt.id, taskItem('t7', 0).id]); // oldest first: the scene's prompt is older
+    const mark = all[1]!.querySelector('[aria-hidden]')!;
     expect([mark.textContent, mark.className.includes('text-warning')]).toEqual(['□', true]);
-    expect(all[0]!.textContent).toMatch(/^□Title of t7waiting /);
+    expect(all[1]!.textContent).toMatch(/^□Title of t7waiting /);
   });
 
   it('shows the board at its task when chosen, and nothing in the transcript: no form, no end card, no toast', async () => {

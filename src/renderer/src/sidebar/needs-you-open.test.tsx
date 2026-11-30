@@ -111,7 +111,7 @@ describe('a Needs-you row’s open', () => {
   // any item of it does
   it('a row of this machine’s task reads Task for you and opens the board at it, with no tab moved; another machine’s opens no board', () => {
     const session = idOf('Fix sidebar drag');
-    const task = pageItem(session, 'async_input', '2026-09-01T00:00:00.000Z', { id: at('board:t7') as AttentionId, request: { requestId: 't7' as never, toolUseId: null, taskId: null, agentId: null }, summary: 'Log in to the cloud console' });
+    const task = pageItem(session, 'async_input', '2026-09-01T00:00:00.000Z', { id: 'board:t7' as AttentionId, request: { requestId: 't7' as never, toolUseId: null, taskId: null, agentId: null }, summary: 'Log in to the cloud console' });
     const later = pageItem(session, 'permission', '2026-09-02T00:00:00.000Z');
     act(() => useAttention.getState().applyChanged({ appSessionId: session, items: [task, later] }, TEST_MACHINE));
     const tabs = JSON.stringify(useLayout.getState().main);
