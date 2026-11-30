@@ -1,5 +1,5 @@
 // The page (UX wave U7b, O-40; docs/doperpowers/plans/2026-11-12-ux-wave-U7-sidebar-title-bar-destinations.md, M5 and
-// Interfaces §F and §H): Customize, Projects or the Artifacts library, drawn beside the sidebar over the main area and
+// Interfaces §F and §H): Customize, Projects, the Artifacts library or the Task Board, drawn beside the sidebar over the main area and
 // the side column's place, as a grid item of the shell. It decides the size of nothing: what it covers stays mounted at
 // its box, invisible and inert (the shell's, decision 2), and its name and Back are the title bar's.
 //
@@ -16,6 +16,7 @@ import { useSlot } from '../app/slots';
 import { CustomizeView } from '../customize/CustomizeView';
 import { focusPaneElement, paneDomId } from '../main/pane-dom';
 import { ProjectsView } from '../projects/ProjectsView';
+import { TaskBoardPage } from '../task-board-app/TaskBoardPage'; // the Task Board's B3 M2
 import { useLayout } from '../stores/layout';
 import { currentSet } from '../stores/layout-model';
 import { escapeTaker, leaveField } from './escape';
@@ -114,5 +115,8 @@ function PageBody({ destination }: { destination: Destination }) {
     case 'library':
       // eslint-disable-next-line react-hooks/static-components -- registered once at composition, not created in render
       return <Library />;
+    case 'taskBoard':
+      // the Task Board's B3 M2 (§18, Q1): the board at the task the page carries; a choice of another keeps it mounted
+      return <TaskBoardPage task={destination.task} />;
   }
 }

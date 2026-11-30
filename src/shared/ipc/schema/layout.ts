@@ -666,6 +666,10 @@ export const DestinationSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('customize'), view: z.enum(['mine', 'discover']), show: z.enum(['all', 'plugins', 'skills', 'connectors']) }),
   z.strictObject({ kind: z.literal('library') }),
   z.strictObject({ kind: z.literal('projects') }),
+  // The Task Board's B3 M2 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §18, Q1): the board, with the
+  // task whose card it shows (null: the list), as Customize carries its view. A stored value of this kind is read by a
+  // build before it as no page (this union is strict), and hydration falls back to the tabs.
+  z.strictObject({ kind: z.literal('taskBoard'), task: z.string().regex(/^t[1-9][0-9]*$/).nullable() }),
 ]);
 export type Destination = z.infer<typeof DestinationSchema>;
 export const StoredDestinationSchema = z.strictObject({ version: z.literal(1), destination: DestinationSchema });   // key `destination`; absent: the tabs show

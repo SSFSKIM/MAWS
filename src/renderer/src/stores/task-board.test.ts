@@ -1,0 +1,275 @@
+// The window's store of the Task Board (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §18; Q4, Q5): the
+// state read once the link is ready and taken from every change; the page's reads while it is open, at its opening, at
+// each change that moved the store, every BOARD_SHOWN_MS while visible; the closed tasks while their tab shows; one task
+// where the snapshot does not hold it and after an act; and what is current, by the link's generation.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { BoardState } from '@shared/ipc/schema/task-board';
+import type { BoardRead, BoardTask, TaskRead } from '@shared/task-board/model';
+import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
+import { OTHER_MACHINE } from '../../../../test/support/machine';
+import { hostStatus } from '../test-support/host-status';
+import { pinTask } from '../task-board/test-support/pin';
+import { BOARD_SHOWN_MS, cardOf, chosenOf, connectTaskBoard, resetTaskBoardStore, taskBoard, useTaskBoard, wakesMawsOf } from './task-board';
+
+const ON = (seq: number, counts = { open: 2, blocking: 1 }, wakesMaws = false): BoardState => ({ on: true, seq, counts, why: null, wakesMaws });
+const OFF: BoardState = { on: false };
+const read = (tasks: BoardTask[], seq: number): BoardRead => ({ ok: true, board: { v: 1, seq, tasks } });
+const T1 = pinTask({}, 't1');
+const T2 = pinTask({}, 't2');
+const DONE = pinTask({ state: 'done' }, 't1');
+const taskRead = (task: BoardTask, seq: number): TaskRead => ({ ok: true, seq, task });
+const s = () => useTaskBoard.getState();
+
+let fake: FakeClient;
+let off: () => void;
+let visible: boolean;
+let shown: (() => void) | null;
+
+// Connected and linked: the host's status answered ready and the state read answered `state`
+async function linked(state: BoardState = ON(3)): Promise<void> {
+  await fake.reply('host.status', hostStatus());
+  await fake.reply('taskBoard.state', state);
+}
+
+beforeEach(() => {
+  resetTaskBoardStore();
+  fake = fakeClient();
+  visible = true;
+  shown = null;
+  off = connectTaskBoard(fake.client, { visible: () => visible, watchVisibility: (listener) => ((shown = listener), () => (shown = null)) });
+});
+afterEach(() => {
+  off();
+  vi.useRealTimers();
+});
+
+describe('the state', () => {
+  it('subscribes first, asks the link’s status, and reads the state once the link is ready', async () => {
+    expect(fake.calls).toEqual(['on taskBoard.changed', 'on host.status', 'invoke host.status']);
+    await fake.reply('host.status', hostStatus({ state: 'starting' }));
+    expect(fake.pending('taskBoard.state'), 'not before the link is ready').toBe(0);
+    fake.event('host.status', hostStatus());
+    expect(fake.pending('taskBoard.state')).toBe(1);
+    await fake.reply('taskBoard.state', ON(3));
+    expect(s().state).toEqual(ON(3));
+    expect(fake.pending('taskBoard.board'), 'the page is not open: nothing but the state').toBe(0);
+  });
+
+  it('takes every change heard, and a state read answered after a change is not applied over it', async () => {
+    await fake.reply('host.status', hostStatus());
+    fake.event('taskBoard.changed', ON(4));
+    await fake.reply('taskBoard.state', ON(3));
+    expect(s().state).toEqual(ON(4));
+    fake.event('taskBoard.changed', OFF);
+    expect(s().state).toEqual(OFF);
+    fake.event('taskBoard.changed', ON(9), OTHER_MACHINE); // another machine's board is not this window's
+    expect(s().state).toEqual(OFF);
+  });
+
+  it('keeps no state from a read that was not answered, and says why', async () => {
+    await fake.reply('host.status', hostStatus());
+    await fake.fail('taskBoard.state', 'machine is restarting', 'host_unavailable');
+    expect(s().state).toBeNull();
+    expect(s().stateTrouble).toBe('unavailable');
+  });
+
+  it('reads the state again each time the link is ready after it was not, and only then', async () => {
+    await linked();
+    fake.event('host.status', hostStatus()); // ready again, as main says at every supervisor status
+    expect(fake.pending('taskBoard.state')).toBe(0);
+    fake.event('host.status', hostStatus({ state: 'restarting' }));
+    expect(s().live).toBeNull();
+    fake.event('host.status', hostStatus());
+    expect(fake.pending('taskBoard.state')).toBe(1);
+  });
+
+  it('says whether MAWS wakes a MAWS-run session from the state, false while off or unknown', async () => {
+    expect(wakesMawsOf(s())).toBe(false);
+    await linked(ON(3, { open: 1, blocking: 1 }, true));
+    expect(wakesMawsOf(s())).toBe(true);
+    fake.event('taskBoard.changed', OFF);
+    expect(wakesMawsOf(s())).toBe(false);
+  });
+});
+
+describe('the page’s reads', () => {
+  it('reads nothing of the board with the page closed or the board off', async () => {
+    await linked(OFF);
+    taskBoard.show({ task: null });
+    expect(fake.pending('taskBoard.board')).toBe(0);
+    taskBoard.show(null);
+    fake.event('taskBoard.changed', ON(4));
+    expect(fake.pending('taskBoard.board'), 'on, the page closed').toBe(0);
+  });
+
+  it('reads the snapshot at the page’s opening, and again at a change that moved the store’s seq', async () => {
+    await linked();
+    taskBoard.show({ task: null });
+    await fake.reply('taskBoard.board', read([T1, T2], 3));
+    expect(s().board).toEqual(read([T1, T2], 3));
+    fake.event('taskBoard.changed', ON(4)); // a write that moves no count, a `seen` or a `shown`
+    expect(fake.pending('taskBoard.board')).toBe(1);
+    await fake.reply('taskBoard.board', read([T1, T2], 4));
+    fake.event('taskBoard.changed', { on: true, seq: 4, counts: null, why: 'failed', wakesMaws: false }); // a read failing: nothing new to read
+    fake.event('taskBoard.changed', ON(4)); // and recovering, nothing written
+    expect(fake.pending('taskBoard.board')).toBe(0);
+    fake.event('taskBoard.changed', ON(4, { open: 1, blocking: 0 })); // a store whose seq repeats (a stand-in's replay), its counts moved
+    expect(fake.pending('taskBoard.board')).toBe(1);
+  });
+
+  it('reads every BOARD_SHOWN_MS while the window is visible and the page open, and once when it is shown again', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] }); // the fake client settles on a real timeout
+    await linked();
+    taskBoard.show({ task: null });
+    await fake.reply('taskBoard.board', read([T1], 3));
+    vi.advanceTimersByTime(BOARD_SHOWN_MS);
+    expect(fake.pending('taskBoard.board')).toBe(1);
+    await fake.reply('taskBoard.board', read([T1], 3));
+    visible = false;
+    vi.advanceTimersByTime(3 * BOARD_SHOWN_MS);
+    expect(fake.pending('taskBoard.board'), 'hidden: the interval passes').toBe(0);
+    visible = true;
+    shown!();
+    expect(fake.pending('taskBoard.board')).toBe(1);
+    await fake.reply('taskBoard.board', read([T1], 3));
+    taskBoard.show(null);
+    vi.advanceTimersByTime(3 * BOARD_SHOWN_MS);
+    expect(fake.pending('taskBoard.board'), 'closed: no interval').toBe(0);
+  });
+
+  it('keeps one read in flight and one queued, and applies no answer older than one applied', async () => {
+    await linked();
+    taskBoard.show({ task: null });
+    fake.event('taskBoard.changed', ON(4));
+    fake.event('taskBoard.changed', ON(5));
+    fake.event('taskBoard.changed', ON(6));
+    expect(fake.pending('taskBoard.board'), 'the queued ones are one').toBe(1);
+    await fake.reply('taskBoard.board', read([T1], 3));
+    expect(fake.pending('taskBoard.board')).toBe(1);
+    await fake.reply('taskBoard.board', read([T1, T2], 6));
+    expect(s().board).toEqual(read([T1, T2], 6));
+    expect(fake.pending('taskBoard.board')).toBe(0);
+  });
+
+  it('reads the closed tasks while their tab shows, at its showing and at each change', async () => {
+    await linked();
+    taskBoard.show({ task: null });
+    await fake.reply('taskBoard.board', read([T2], 3));
+    expect(fake.pending('taskBoard.closed')).toBe(0);
+    taskBoard.showClosed(true);
+    await fake.reply('taskBoard.closed', read([DONE], 3));
+    expect(s().closed).toEqual(read([DONE], 3));
+    fake.event('taskBoard.changed', ON(4));
+    expect(fake.pending('taskBoard.closed')).toBe(1);
+    await fake.reply('taskBoard.closed', read([DONE], 4));
+    taskBoard.showClosed(false);
+    fake.event('taskBoard.changed', ON(5));
+    expect(fake.pending('taskBoard.closed')).toBe(0);
+  });
+
+  it('reads the page’s task where the snapshot does not hold it, after each snapshot read, and a task after an act on it', async () => {
+    await linked();
+    taskBoard.show({ task: 't2' });
+    await fake.reply('taskBoard.board', read([T2], 3));
+    expect(fake.pending('taskBoard.task'), 'the snapshot holds it').toBe(0);
+    taskBoard.show({ task: 't1' });
+    expect(fake.invoked('taskBoard.task')).toEqual([{ task: 't1' }]);
+    await fake.reply('taskBoard.task', taskRead(DONE, 3));
+    expect(chosenOf(s(), 't1')).toEqual({ task: DONE, seq: 3 });
+    fake.event('taskBoard.changed', ON(4)); // a `shown` for its outcome: no count moved
+    await fake.reply('taskBoard.board', read([T2], 4));
+    expect(fake.invoked('taskBoard.task')).toHaveLength(2);
+    await fake.reply('taskBoard.task', taskRead(pinTask({ state: 'done', title: 'shown since' }, 't1'), 4));
+    expect(chosenOf(s(), 't1')).toMatchObject({ seq: 4, task: { title: 'shown since' } });
+    taskBoard.acted('t2');
+    expect(fake.invoked('taskBoard.task').at(-1)).toEqual({ task: 't2' });
+  });
+
+  it('says why a task could not be read, and that the store holds none', async () => {
+    await linked();
+    taskBoard.show({ task: 't9' });
+    await fake.reply('taskBoard.board', read([T1], 3));
+    await fake.fail('taskBoard.task', 'no answer in time', 'timeout');
+    expect(chosenOf(s(), 't9')).toEqual({ trouble: 'failed' });
+    taskBoard.acted('t9');
+    await fake.reply('taskBoard.task', { ok: true, task: null });
+    expect(chosenOf(s(), 't9')).toBe('none');
+  });
+
+  it('keeps the board as it was when a read is not had, and says why', async () => {
+    await linked();
+    taskBoard.show({ task: null });
+    await fake.reply('taskBoard.board', read([T1], 3));
+    fake.event('taskBoard.changed', ON(4));
+    await fake.fail('taskBoard.board', 'the services are away', 'host_unavailable');
+    expect(s().board).toEqual(read([T1], 3));
+    expect(s().trouble).toBe('unavailable');
+  });
+});
+
+describe('a card, and whether it is current (Q5)', () => {
+  it('draws from the read with the later seq, and of two at one seq the later started', async () => {
+    await linked();
+    taskBoard.show({ task: 't1' });
+    await fake.reply('taskBoard.board', read([T1], 3));
+    expect(cardOf(s(), 't1')).toMatchObject({ seq: 3, current: true });
+    taskBoard.showClosed(true);
+    await fake.reply('taskBoard.closed', read([DONE], 4));
+    expect(cardOf(s(), 't1'), 'the closed list is later, and offers no act').toMatchObject({ task: DONE, seq: 4, current: false });
+    const stopped = pinTask({ target: { ...T1.target, state: 'stopped' } }, 't1');
+    taskBoard.acted('t1');
+    await fake.reply('taskBoard.task', taskRead(stopped, 4));
+    expect(cardOf(s(), 't1'), 'one seq: the later started').toMatchObject({ task: stopped, current: true });
+  });
+
+  it('makes every task not current when the link leaves ready, the board staying; a read of the new generation makes it current again', async () => {
+    await linked();
+    taskBoard.show({ task: 't1' });
+    await fake.reply('taskBoard.board', read([T1], 3));
+    expect(taskBoard.current('t1')).toBe(true);
+    fake.event('host.status', hostStatus({ state: 'restarting' }));
+    expect(taskBoard.current('t1')).toBe(false);
+    expect(s().board).toEqual(read([T1], 3));
+    fake.event('host.status', hostStatus());
+    expect(taskBoard.current('t1'), 'back, and its first read held').toBe(false);
+    await fake.reply('taskBoard.state', ON(3));
+    await fake.reply('taskBoard.board', read([T1], 3));
+    expect(taskBoard.current('t1')).toBe(true);
+  });
+
+  it('never makes current a read started before the link was lost, whenever it lands', async () => {
+    await linked();
+    taskBoard.show({ task: null });
+    fake.event('taskBoard.changed', ON(4));
+    await fake.reply('taskBoard.board', read([T1], 3)); // the opening's read
+    expect(fake.pending('taskBoard.board')).toBe(1); // the change's, still out
+    fake.event('host.status', hostStatus({ state: 'restarting' }));
+    fake.event('host.status', hostStatus());
+    await fake.reply('taskBoard.board', read([T1], 4), 0); // the old generation's read lands first
+    expect(s().board).toEqual(read([T1], 4));
+    expect(taskBoard.current('t1')).toBe(false);
+    await fake.reply('taskBoard.state', ON(4));
+    await fake.reply('taskBoard.board', read([T1], 4)); // the new generation's
+    expect(taskBoard.current('t1')).toBe(true);
+  });
+
+  it('reads nothing while the link is not ready', async () => {
+    await linked();
+    fake.event('host.status', hostStatus({ state: 'crashed' }));
+    taskBoard.show({ task: 't1' });
+    taskBoard.showClosed(true);
+    taskBoard.acted('t1');
+    expect([fake.pending('taskBoard.board'), fake.pending('taskBoard.closed'), fake.pending('taskBoard.task')]).toEqual([0, 0, 0]);
+  });
+});
+
+describe('the memory', () => {
+  it('is applied as it stands now, and kept for the window’s life', async () => {
+    await linked();
+    taskBoard.remember((memory) => ({ ...memory, second: [{ task: 't1', state: 'done' }] }));
+    taskBoard.remember((memory) => ({ ...memory, second: [...memory.second, { task: 't2', state: 'declined' }] }));
+    expect(s().memory.second).toEqual([{ task: 't1', state: 'done' }, { task: 't2', state: 'declined' }]);
+    fake.event('host.status', hostStatus({ state: 'restarting' }));
+    expect(s().memory.second).toHaveLength(2);
+  });
+});
