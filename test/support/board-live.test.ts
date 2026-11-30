@@ -12,7 +12,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { GATEWAY_AUTH_TOKEN, RELAY_URL } from '../../src/engine-host/launch';
 import {
   bashCallsFrom, boardLiveConfig, boundFrom, commandProblems, DEFAULT_PORT, doneNoticeProblems, DOPERPOWERS_SOURCE, envHas, envValue, firstMessageFrom, hookContextFrom, inertProblems, installPathOf, isNoticeTo, jsonLines, LAST_STEP, modelCalls,
-  newEvents, outcomeProblems, pinnedCommit, pluginDirs, pluginProblems, RELAY_TOKEN, runKind, scratchRefusal, CAPTURE_SHELL, daemonEntryChanges, daemonEnvProblems, daemonLogNames, doorEnvProblems, engineDaemonEntry, parseEnv0, pinnedModelProblems, preWakeDaemonProblems, redacted, type DoorEnvDeps, spendBreach, spendOf, taskLine, textsOf, transcriptRows, within, type ConfigDeps, type LogEvent, type Row,
+  newEvents, outcomeProblems, pinnedCommit, pluginDirs, pluginProblems, RELAY_TOKEN, rowsDiagnostic, runKind, scratchRefusal, CAPTURE_SHELL, daemonEntryChanges, daemonEnvProblems, daemonLogNames, doorEnvProblems, engineDaemonEntry, parseEnv0, pinnedModelProblems, preWakeDaemonProblems, redacted, type DoorEnvDeps, spendBreach, spendOf, taskLine, textsOf, transcriptRows, within, type ConfigDeps, type LogEvent, type Row,
 } from './board-live';
 
 const deps = (over: Partial<ConfigDeps> = {}): ConfigDeps => ({
@@ -485,8 +485,41 @@ describe('a transcript', () => {
   });
 
   it('reads the hooks’ context and the Bash calls with their results', () => {
-    expect(hookContextFrom(rows, 1)).toEqual([{ hook: 'SessionStart', text: 'The human acted on tasks you assigned: declined t3; marked t1 done.' }]);
+    expect(hookContextFrom(rows, 1)).toEqual([{ hook: 'SessionStart', text: 'The human acted on tasks you assigned: declined t3; marked t1 done.', saved: false }]);
     expect(bashCallsFrom(rows, 0)).toEqual([{ command: 'sminos task show t1', result: 'note: logged in with account B' }]);
+  });
+
+  it('reads a SessionStart hook’s plain output, as the engine records it, its content else its stdout', () => {
+    const start = (attachment: NonNullable<Row['attachment']>): Row => ({ type: 'attachment', attachment });
+    const resumed = [
+      start({ type: 'hook_success', hookName: 'SessionStart:resume', hookEvent: 'SessionStart', content: 'Tasks: declined t3; marked t1 done.', stdout: 'Tasks: declined t3; marked t1 done.\n' }),
+      start({ type: 'hook_success', hookName: 'SessionStart:resume', hookEvent: 'SessionStart', stdout: 'from stdout alone' }),
+      start({ type: 'hook_success', hookName: 'PostToolUse:Bash', hookEvent: 'PostToolUse', content: 'marked t9 done' }), // another event's
+      start({ type: 'hook_additional_context', hookName: 'SessionStart', content: ['as JSON additionalContext'] }),
+    ];
+    expect(hookContextFrom(resumed, 0)).toEqual([
+      { hook: 'SessionStart:resume', text: 'Tasks: declined t3; marked t1 done.', saved: false },
+      { hook: 'SessionStart:resume', text: 'from stdout alone', saved: false },
+      { hook: 'SessionStart', text: 'as JSON additionalContext', saved: false },
+    ]);
+  });
+
+  it('marks a start output too large to keep, the row holding a pointer to its file', () => {
+    const pointer: Row = { type: 'attachment', attachment: { type: 'hook_success', hookName: 'SessionStart:resume', hookEvent: 'SessionStart', content: 'Output too large (41 KB), saved to: /tmp/b2l.x/home/.claude/out/1.txt' } };
+    expect(hookContextFrom([pointer], 0)).toEqual([{ hook: 'SessionStart:resume', text: 'Output too large (41 KB), saved to: /tmp/b2l.x/home/.claude/out/1.txt', saved: true }]);
+  });
+
+  it('writes each row after a point as its kinds and its text’s start, redacted, for a failure’s evidence', () => {
+    const tail = [
+      ...rows.slice(0, 2),
+      { type: 'attachment', attachment: { type: 'hook_success', hookName: 'SessionStart:resume', hookEvent: 'SessionStart', content: `key sk-secret ${'x'.repeat(400)}` } },
+    ] as Row[];
+    const lines = rowsDiagnostic(tail, 1, ['sk-secret']).split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toEqual({ type: 'attachment', attachment: 'hook_additional_context', hookName: 'SessionStart', hookEvent: null, text: 'The human acted on tasks you assigned: declined t3; marked t1 done.' });
+    expect(lines[1]).toMatchObject({ attachment: 'hook_success', hookEvent: 'SessionStart' });
+    expect(lines[1]!.text).toHaveLength(300);
+    expect(String(lines[1]!.text)).toMatch(/^key \[redacted\] x+$/);
   });
 
   it('counts each model call once, at its last row', () => {
