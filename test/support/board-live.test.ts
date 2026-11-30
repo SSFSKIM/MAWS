@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { GATEWAY_AUTH_TOKEN, RELAY_URL } from '../../src/engine-host/launch';
 import {
   bashCallsFrom, boardLiveConfig, boundFrom, DEFAULT_PORT, doneNoticeProblems, DOPERPOWERS_SOURCE, envHas, envValue, firstMessageFrom, hookContextFrom, installPathOf, isNoticeTo, jsonLines, LAST_STEP, modelCalls,
-  newEvents, outcomeProblems, pinnedCommit, pluginProblems, RELAY_TOKEN, scratchRefusal, spendBreach, spendOf, taskLine, textsOf, within, type ConfigDeps, type LogEvent, type Row,
+  newEvents, outcomeProblems, pinnedCommit, pluginProblems, RELAY_TOKEN, scratchRefusal, spendBreach, spendOf, taskLine, textsOf, transcriptRows, within, type ConfigDeps, type LogEvent, type Row,
 } from './board-live';
 
 const deps = (over: Partial<ConfigDeps> = {}): ConfigDeps => ({
@@ -47,8 +47,7 @@ describe('the run’s variables', () => {
         BOARD_LIVE_DOPERPOWERS_REF: 'abc123',
         BOARD_LIVE_OUT: '/tmp/board-evidence',
         BOARD_LIVE_CLAUDE: '/opt/claude',
-        BOARD_LIVE_MODEL: 'claude-haiku-4-5',
-        BOARD_LIVE_PAID_MODEL: 'claude-haiku-4-5',
+        BOARD_LIVE_MODEL: 'haiku',
         BOARD_LIVE_BUDGET: '0.5',
         BOARD_LIVE_PORT: '47600',
         BOARD_LIVE_UNTIL: '4',
@@ -59,16 +58,15 @@ describe('the run’s variables', () => {
       deps(),
     );
     expect(config).toEqual({
-      doperpowers: '/src/doperpowers', ref: 'abc123', out: '/tmp/board-evidence', claude: '/opt/claude', model: 'claude-haiku-4-5', budget: 0.5, port: 47600, until: 4, partial: true, route: 'environment',
-      modelEnv: { ANTHROPIC_API_KEY: 'key', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-haiku-4-5', ANTHROPIC_MODEL: 'claude-haiku-4-5', CLAUDE_CODE_SUBAGENT_MODEL: 'claude-haiku-4-5' },
+      doperpowers: '/src/doperpowers', ref: 'abc123', out: '/tmp/board-evidence', claude: '/opt/claude', model: 'haiku', budget: 0.5, port: 47600, until: 4, partial: true, route: 'environment',
+      modelEnv: { ANTHROPIC_API_KEY: 'key', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-haiku-4-5', ANTHROPIC_MODEL: 'haiku', CLAUDE_CODE_SUBAGENT_MODEL: 'haiku' },
     });
   });
 
-  it('pins Haiku: another model only when BOARD_LIVE_PAID_MODEL names it word for word', () => {
-    expect(() => boardLiveConfig({ BOARD_LIVE_MODEL: 'sonnet' }, deps())).toThrow(/BOARD_LIVE_PAID_MODEL names it too/);
-    expect(() => boardLiveConfig({ BOARD_LIVE_MODEL: 'sonnet', BOARD_LIVE_PAID_MODEL: 'opus' }, deps())).toThrow(/BOARD_LIVE_PAID_MODEL/);
-    expect(boardLiveConfig({ BOARD_LIVE_MODEL: 'sonnet', BOARD_LIVE_PAID_MODEL: 'sonnet' }, deps()).modelEnv.ANTHROPIC_MODEL).toBe('sonnet');
-    expect(boardLiveConfig({ BOARD_LIVE_PAID_MODEL: 'sonnet' }, deps()).model).toBe('haiku');
+  it('pins Haiku: BOARD_LIVE_MODEL may only name it again, and no variable names another', () => {
+    expect(() => boardLiveConfig({ BOARD_LIVE_MODEL: 'sonnet' }, deps())).toThrow(/the run's model is haiku, pinned/);
+    expect(() => boardLiveConfig({ BOARD_LIVE_MODEL: 'claude-haiku-4-5' }, deps())).toThrow(/pinned/);
+    expect(boardLiveConfig({ BOARD_LIVE_PAID_MODEL: 'sonnet' }, deps()).modelEnv.ANTHROPIC_MODEL).toBe('haiku');
     expect(boardLiveConfig({ ANTHROPIC_API_KEY: 'k', ANTHROPIC_MODEL: 'opus' }, deps()).modelEnv.ANTHROPIC_MODEL).toBe('haiku');
   });
 
@@ -224,7 +222,7 @@ describe('a transcript', () => {
 describe('the spend, watched against the cap', () => {
   const call = (id: string, model: string | undefined, usage: Record<string, number>): Row => ({ type: 'assistant', message: { id, model, content: [], usage } });
 
-  it('prices each call by its own model, once at its last row, a long Haiku 5.5 prompt at its longer rate', () => {
+  it('prices each Haiku call by its own model, once at its last row, a long Haiku 5.5 prompt at its longer rate', () => {
     const spend = spendOf([
       call('a', 'claude-haiku-4-5-20251001', { input_tokens: 1_000_000, output_tokens: 0 }),
       call('a', 'claude-haiku-4-5-20251001', { input_tokens: 1_000_000, output_tokens: 1_000_000 }), // its last row: US$1 + US$5
@@ -239,10 +237,25 @@ describe('the spend, watched against the cap', () => {
     expect(spendBreach(spend, 5)).toMatch(/passed the run's cap of US\$5/);
   });
 
-  it('fails closed: a call it cannot price stops the run whatever its size', () => {
-    const spend = spendOf([call('a', 'claude-mystery-9', { input_tokens: 1, output_tokens: 1 }), call('b', undefined, { input_tokens: 1, output_tokens: 0 }), call('c', '<synthetic>', { input_tokens: 3, output_tokens: 0 })]);
-    expect(spend.unpriced.sort()).toEqual(['(no model named)', '<synthetic>', 'claude-mystery-9']);
+  it('fails closed: a billed call of another family, an unknown Haiku, or no model named stops the run whatever its size', () => {
+    const spend = spendOf([
+      call('a', 'claude-sonnet-5-5', { input_tokens: 1, output_tokens: 1 }),
+      call('b', undefined, { input_tokens: 1, output_tokens: 0 }),
+      call('c', '<synthetic>', { input_tokens: 3, output_tokens: 0 }),
+      call('e', 'claude-haiku-9', { input_tokens: 1, output_tokens: 0 }),
+    ]);
+    expect(spend.unpriced.sort()).toEqual(['(no model named)', '<synthetic>', 'claude-haiku-9', 'claude-sonnet-5-5']);
     expect(spendBreach(spend, 100)).toMatch(/cannot price/);
+  });
+
+  it('counts a complete row that does not parse as past the cap; only a last line still being written is left out, and only while live', () => {
+    const good = JSON.stringify(call('a', 'claude-haiku-4-5', { input_tokens: 1, output_tokens: 1 }));
+    expect(transcriptRows(`${good}\n${good}\n`, true)).toMatchObject({ broken: 0 });
+    expect(transcriptRows(`${good}\n{"type":"assist`, true)).toMatchObject({ broken: 0, rows: [{ type: 'assistant' }] });
+    expect(transcriptRows(`${good}\n{"type":"assist`, false).broken).toBe(1);
+    expect(transcriptRows(`not json\n${good}\n`, true).broken).toBe(1);
+    expect(spendBreach(spendOf([], 1), 100)).toMatch(/do not parse/);
+    expect(spendOf([], 0).broken).toBe(0);
   });
 });
 

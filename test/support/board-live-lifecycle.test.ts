@@ -15,6 +15,7 @@ interface Fake {
   onTerm?: 'exit' | 'stay';
   onKill?: 'exit' | 'stay';
   exitsAt?: number; // exits by itself once the fake's clock reaches this
+  lineless?: boolean; // its environment cannot be read
 }
 
 /** An account of processes: each ends on the signals it is told to, a scan fails while `scanFails`, and time is the fake's. */
@@ -29,7 +30,7 @@ function account(procs: Record<number, Fake>, { scanFails = false } = {}) {
   };
   const ops: ProcessOps = {
     scan: () => (fails.scan ? null : [...now()].map(([pid, p]) => ({ pid, line: p.line }))),
-    line: (pid) => now().get(pid)?.line ?? null,
+    line: (pid) => (now().get(pid)?.lineless ? null : (running.get(pid)?.line ?? null)),
     alive: (pid) => now().has(pid),
     identity: (pid) => (now().has(pid) ? running.get(pid)!.identity : null),
     signal: (pid, name) => {
@@ -46,16 +47,18 @@ function account(procs: Record<number, Fake>, { scanFails = false } = {}) {
 const ours = (extra = '') => `claude --bg --resume s1 HOME=/tmp/b2l.x/home CLAUDE_CONFIG_DIR=${CONFIG} SMINOS_HOME=${SMINOS}${extra}`;
 
 describe('the woken session, taken for the run’s', () => {
-  it('only with both scratch homes in its environment and its start readable', () => {
+  it('whenever its environment carries one of the run’s scratch paths and its start is readable; one scratch home is enough to be ended', () => {
     const { ops } = account({
       10: { line: ours(), identity: 'Mon 10:00 claude' },
       11: { line: `claude --bg --resume s1 CLAUDE_CONFIG_DIR=${CONFIG} SMINOS_HOME=/home/someone/.sminos`, identity: 'Mon 10:00 claude' },
       12: { line: ours(), identity: null },
+      14: { line: 'claude --bg --resume s1 CLAUDE_CONFIG_DIR=/home/someone/.claude SMINOS_HOME=/home/someone/.sminos', identity: 'Mon 10:00 claude' },
     });
-    expect(takeWoken(ops, 10, { config: CONFIG, sminosHome: SMINOS })).toEqual({ state: 'held', held: { pid: 10, identity: 'Mon 10:00 claude', command: 'claude' } });
-    expect(takeWoken(ops, 11, { config: CONFIG, sminosHome: SMINOS })).toEqual({ state: 'foreign', why: 'its SMINOS_HOME is not the scratch\'s' });
-    expect(takeWoken(ops, 12, { config: CONFIG, sminosHome: SMINOS })).toMatchObject({ state: 'foreign' });
-    expect(takeWoken(ops, 13, { config: CONFIG, sminosHome: SMINOS })).toEqual({ state: 'gone' });
+    expect(takeWoken(ops, 10, MARKS)).toEqual({ state: 'held', held: { pid: 10, identity: 'Mon 10:00 claude', command: 'claude' } });
+    expect(takeWoken(ops, 11, MARKS)).toEqual({ state: 'held', held: { pid: 11, identity: 'Mon 10:00 claude', command: 'claude' } });
+    expect(takeWoken(ops, 12, MARKS)).toMatchObject({ state: 'foreign', why: expect.stringMatching(/cannot be read/) });
+    expect(takeWoken(ops, 14, MARKS)).toEqual({ state: 'foreign', why: 'its environment carries none of the run’s scratch paths' });
+    expect(takeWoken(ops, 13, MARKS)).toEqual({ state: 'gone' });
   });
 
   it('is let go only once its exit is seen: SIGTERM, then SIGKILL, then "running" when neither ends it', async () => {
@@ -129,6 +132,18 @@ describe('the held acts, released', () => {
     expect(await quiesce(stuck.ops, [30], MARKS, 5_000)).toEqual([30]);
     expect(stuck.ops.now()).toBeLessThanOrEqual(5_200);
   });
+
+  it('waits for one whose environment cannot be read until its exit is seen, by the start it was first seen with', async () => {
+    const unread = account({ 32: { line: 'x', identity: 'A', lineless: true, exitsAt: 2_000 } });
+    expect(await quiesce(unread.ops, [32], MARKS, 5_000)).toEqual([]);
+    expect(unread.ops.now()).toBeGreaterThanOrEqual(2_000);
+    const stays = account({ 32: { line: 'x', identity: 'A', lineless: true } });
+    expect(await quiesce(stays.ops, [32], MARKS, 5_000)).toEqual([32]);
+    const reused = account({ 32: { line: 'x', identity: 'A', lineless: true } });
+    const later = quiesce(reused.ops, [32], MARKS, 5_000); // held as 'A' at its first look
+    reused.reuse(32, { line: 'x', identity: 'B', lineless: true }); // then another process takes the pid
+    expect(await later).toEqual([]);
+  });
 });
 
 describe('the scratch, removed', () => {
@@ -140,5 +155,6 @@ describe('the scratch, removed', () => {
     expect(removal(clean, 'foreign')).toMatchObject({ remove: false });
     expect(removal({ scanned: false, ended: [], left: [] }, 'exited')).toMatchObject({ remove: false, why: expect.stringMatching(/could not be scanned/) });
     expect(removal({ scanned: true, ended: [], left: ['21 tmux'] }, 'exited')).toMatchObject({ remove: false, why: expect.stringMatching(/21 tmux/) });
+    expect(removal(clean, 'exited', false)).toMatchObject({ remove: false, why: expect.stringMatching(/did not settle/) });
   });
 });
