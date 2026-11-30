@@ -4999,20 +4999,22 @@ async function sheetOnB(b: RemoteScene['b'], engine: string, open: readonly stri
   return app;
 }
 
-// What the window hears, from before A first hears of B: each notice (`attention.notified`), and each row's items as main says them
-// (a machine's `remote.attention` replaces its rows, an `attention.changed` one row), ids bare.
+// What the window hears, from before A first hears of B: each notice (`attention.notified`), and each row's items as main
+// says them (a machine's `remote.attention` replaces its rows, an `attention.changed` one row). The raw bridge hands an
+// event over as main sent it, its ids bare and the machine it came from beside it, so each is kept under its address.
 async function keepSheetEvents(page: Page): Promise<void> {
   await page.evaluate(() => {
     const w = window as unknown as { __sheetNotified: { appSessionId: string; attentionId: string | null }[]; __sheetWaiting: Map<string, string[]> };
     w.__sheetNotified = [];
     w.__sheetWaiting = new Map();
+    const at = (machine: string | undefined, id: string) => (machine === undefined || id.includes('/') ? id : `${machine}/${id}`);
     const bare = (id: string) => id.slice(id.indexOf('/') + 1);
-    window.maws.on('attention.notified', (n) => void w.__sheetNotified.push({ appSessionId: n.appSessionId, attentionId: n.attentionId }));
+    window.maws.on('attention.notified', (n, machine) => void w.__sheetNotified.push({ appSessionId: at(machine, n.appSessionId), attentionId: n.attentionId === null ? null : bare(n.attentionId) }));
     window.maws.on('remote.attention', (e) => {
       for (const key of [...w.__sheetWaiting.keys()]) if (key.startsWith(`${e.machine}/`)) w.__sheetWaiting.delete(key);
-      for (const item of e.items) w.__sheetWaiting.set(item.appSessionId, [...(w.__sheetWaiting.get(item.appSessionId) ?? []), bare(item.id)]);
+      for (const item of e.items) w.__sheetWaiting.set(at(e.machine, item.appSessionId), [...(w.__sheetWaiting.get(at(e.machine, item.appSessionId)) ?? []), bare(item.id)]);
     });
-    window.maws.on('attention.changed', (e) => void w.__sheetWaiting.set(e.appSessionId, e.items.map((item) => bare(item.id))));
+    window.maws.on('attention.changed', (e, machine) => void w.__sheetWaiting.set(at(machine, e.appSessionId), e.items.map((item) => bare(item.id))));
   });
 }
 const questionsOf = (ids: readonly string[], engine: string) => ids.flatMap((id) => (id.startsWith(`sheet:${engine}:`) ? [id.slice(`sheet:${engine}:`.length)] : []));
@@ -5024,7 +5026,7 @@ const waitingAnywhere = async (page: Page, engine: string) => questionsOf(await 
 /** The questions of `engine` noticed on the row at `address`, in the order told. */
 const noticedOnA = async (page: Page, address: string, engine: string) =>
   questionsOf(
-    await page.evaluate((at) => (window as unknown as { __sheetNotified: { appSessionId: string; attentionId: string | null }[] }).__sheetNotified.flatMap((n) => (n.appSessionId === at && n.attentionId !== null ? [n.attentionId.slice(n.attentionId.indexOf('/') + 1)] : [])), address),
+    await page.evaluate((at) => (window as unknown as { __sheetNotified: { appSessionId: string; attentionId: string | null }[] }).__sheetNotified.flatMap((n) => (n.appSessionId === at && n.attentionId !== null ? [n.attentionId] : [])), address),
     engine,
   );
 
