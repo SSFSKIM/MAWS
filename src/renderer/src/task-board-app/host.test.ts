@@ -5,6 +5,8 @@ import { describe, expect, it } from 'vitest';
 import { doneLine, lineText } from '@shared/task-board/lines';
 import type { BoardActResult } from '@shared/task-board/model';
 import { fakeClient } from '../../../../test/support/fake-client';
+import { answered, EMPTY_BOARD_MEMORY, press, taskMemory, wakeChoice } from '../task-board';
+import { pinTask } from '../task-board/test-support/pin';
 import { TASKS } from './copy';
 import { appTaskBoardHost } from './host';
 
@@ -52,21 +54,46 @@ describe('appTaskBoardHost', () => {
   });
 
   // Q5's gap: main lost its link to the daemon before the window heard it, so a card still current was pressed. Main
-  // refuses the act there (host_unavailable) rather than hold it for the next connection; the door never saw it, so the
-  // line is not kept as let go: pressed again before a read of the new link, it makes no call, and after one the card's
-  // same line goes as the same bytes.
-  it('keeps no line main refused before sending it: pressed again it waits for a read of the new link, then goes as the same bytes', async () => {
+  // refuses the act there, marked as never sent (@shared/ipc/unsent), rather than hold it for the next connection. The
+  // door never saw it: the host answers it `refused` and forgets its key, so B2's memory drops the line, and the next
+  // press, once the card reads the new link, builds a new line from what the card now shows, the wake choice included.
+  it('answers refused a line main never sent, so the card builds a new one from the task as it reads again', async () => {
     const { fake, store, host } = setup();
-    const pressed = host.act(line());
-    await fake.fail('taskBoard.act', "taskBoard.act: This Mac's daemon is not connected now", 'host_unavailable');
-    expect(await pressed).toMatchObject({ ok: false, why: 'failed' });
+    const running = pinTask({}, 't1'); // blocking, its asker running: no box, `wake: null`
+    const first = press(EMPTY_BOARD_MEMORY, running, 'done', host.newKey(), wakeChoice(running, undefined, false).wake);
+    expect(first.line.wake).toBeNull();
+    const pressed = host.act(first.line);
+    await fake.fail('taskBoard.act', "taskBoard.act: This Mac's daemon is not connected now", 'host_unavailable', { refusal: 'unsent' });
+    const result = await pressed;
+    expect(result).toEqual({ ok: false, why: 'refused', message: TASKS.unsent });
+    const memory = answered(first.memory, first.line.key, result);
+    expect(taskMemory(memory, 't1').pending, 'B2’s memory lets the line go').toBeNull();
     store.current = () => false; // the window has heard the link go, and come back unread
-    expect(await host.act(line())).toEqual({ ok: false, why: 'failed', message: TASKS.notRead });
+    expect(await host.act(first.line), 'the forgotten key is a new line: not before a read').toEqual({ ok: false, why: 'failed', message: TASKS.notRead });
     expect(fake.invoked('taskBoard.act')).toHaveLength(1);
-    store.current = () => true; // a read of the new link landed
-    const again = host.act(line());
+    store.current = () => true; // the re-read landed: the asker has stopped, with a thread, and would be woken
+    const stopped = pinTask({ target: { state: 'stopped', wake: 'woken', thread: '7d000000-0000-4000-8000-0000000000b1' } }, 't1');
+    const choice = wakeChoice(stopped, taskMemory(memory, 't1'), false);
+    expect(choice).toEqual({ box: true, wake: true });
+    const second = press(memory, stopped, 'done', host.newKey(), choice.wake);
+    expect([second.line.key === first.line.key, second.line.wake]).toEqual([false, true]);
+    const going = host.act(second.line);
+    await fake.reply('taskBoard.act', applied(second.line.key));
+    await going;
+    expect((fake.invoked('taskBoard.act') as { lines: string[] }[]).map((call) => call.lines)).toEqual([[lineText(first.line)], [lineText(second.line)]]);
+  });
+
+  // The supervisor answers `host_unavailable` too, unmarked, for a call it sent when its link closed before the answer:
+  // the door may have applied it, so its line is kept and sent again as the same bytes, current or not
+  it('keeps a line whose call the link lost after sending it, and sends it again as the same bytes', async () => {
+    const { fake, store, host } = setup();
+    const first = host.act(line());
+    await fake.fail('taskBoard.act', 'machine was recycled before answering taskBoard.act', 'host_unavailable');
+    expect(await first).toMatchObject({ ok: false, why: 'failed' });
+    store.current = () => false;
+    const second = host.act({ ...line(), text: 'something else' });
     await fake.reply('taskBoard.act', applied());
-    expect(await again).toEqual(applied());
+    expect(await second).toEqual(applied());
     expect((fake.invoked('taskBoard.act') as { lines: string[] }[]).map((call) => call.lines)).toEqual([[lineText(line())], [lineText(line())]]);
   });
 
@@ -77,8 +104,8 @@ describe('appTaskBoardHost', () => {
     await first;
     store.current = () => false;
     const second = host.act(line());
-    await fake.fail('taskBoard.act', "taskBoard.act: This Mac's daemon is not connected now", 'host_unavailable');
-    await second;
+    await fake.fail('taskBoard.act', "taskBoard.act: This Mac's daemon is not connected now", 'host_unavailable', { refusal: 'unsent' });
+    expect(await second, 'still unknown: offered again as it was').toMatchObject({ ok: false, why: 'failed' });
     const third = host.act(line()); // still not current: the kept line goes as it was
     await fake.reply('taskBoard.act', applied());
     expect(await third).toEqual(applied());

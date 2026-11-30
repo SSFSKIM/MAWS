@@ -326,6 +326,29 @@ describe('a task in Waiting for you', () => {
     expect(compact.getByRole('button', { name: 'Waiting for you 1 request and 1 task' }).textContent).toBe('Waiting for you 2');
   });
 
+  // Q12: the compact composer's line, whose oldest item is this machine's task, opens the board at it and no chat, so
+  // Back from the board finds the layout as it was; another machine's task, or a request, opens the card as before
+  it('the compact composer’s line opens the board at this machine’s oldest task and leaves the chat closed', async () => {
+    const showWaitingModule = (await import(/* @vite-ignore */ SHOW_WAITING)) as { waitingBoardTask: (appSessionId: AppSessionId, attentionId: AttentionId | null) => string | null };
+    const { prompt } = scene();
+    act(() => useSessions.setState({ records: new Map([[APP, record(APP)]]) }));
+    act(() => useAttention.getState().applySnapshot([taskItem('t7', 0)], TEST_MACHINE));
+    expect(showWaitingModule.waitingBoardTask(APP, null)).toBe('t7');
+    expect(showWaitingModule.waitingBoardTask(APP, taskItem('t7', 0, OTHER_MACHINE).id), 'another machine’s task: no board here').toBeNull();
+    act(() => useFloatingCard.setState({ closed: true }));
+    const compact = render(<SessionPane appSessionId={APP} paneIndex={0} compact />);
+    fireEvent.click(compact.getByRole('button', { name: 'Waiting for you 1 task' }));
+    expect(boards).toEqual(['t7']);
+    expect(useFloatingCard.getState().closed, 'no chat opened').toBe(true);
+    compact.unmount();
+    list([prompt, taskItem('t7', 0)]); // the prompt is older: its way is the chat, as before
+    expect(showWaitingModule.waitingBoardTask(APP, null)).toBeNull();
+    const again = render(<SessionPane appSessionId={APP} paneIndex={0} compact />);
+    fireEvent.click(again.getByRole('button', { name: 'Waiting for you 1 request and 1 task' }));
+    expect(useFloatingCard.getState().closed).toBe(false);
+    expect(boards).toEqual(['t7']);
+  });
+
   it('shows the board at its task when chosen, and nothing in the transcript: no form, no end card, no toast', async () => {
     const WaitingCard = await waitingCard();
     const { prompt } = scene();

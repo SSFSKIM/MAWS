@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
 import type { ClientRef } from '@shared/ipc/client';
 import type { MachineRef } from '@shared/machine/ref';
+import { isUnsent } from '@shared/ipc/unsent';
 import type { HostDispatch } from '../ipc/router';
 import { refuseActsWithoutDaemon, TASK_BOARD_ACT_COMMANDS } from './task-board-peer';
 
@@ -41,7 +42,10 @@ describe('a Task Board act and main’s link to this Mac’s daemon', () => {
     expect(TASK_BOARD_ACT_COMMANDS).toEqual(['taskBoard.act']);
     expect(await hook('taskBoard.act', { lines: [LINE] }, client)).toBeUndefined();
     daemon = null;
-    expect(await hook('taskBoard.act', { lines: [LINE] }, client)).toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
+    const refused = await hook('taskBoard.act', { lines: [LINE] }, client);
+    expect(refused).toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
+    expect(refused?.ok === false && isUnsent(refused.error), 'marked as never sent').toBe(true);
+    expect(isUnsent({ code: 'host_unavailable' }), 'the supervisor’s, for a request it sent when its link closed').toBe(false);
     expect(await hook('taskBoard.board', {}, client), 'a read is the window’s to judge by its generation').toBeUndefined();
   });
 
@@ -60,7 +64,7 @@ describe('a Task Board act and main’s link to this Mac’s daemon', () => {
     let daemon: typeof welcome | null = null; // lost in main; the window has not heard
     router.beforeCommand(TASK_BOARD_ACT_COMMANDS, refuseActsWithoutDaemon(() => daemon, 'This Mac'));
     const press = () => electron.handlers.get('maws:cmd:taskBoard.act')!(appWindow(), { lines: [LINE] });
-    await expect(press()).resolves.toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
+    await expect(press()).resolves.toMatchObject({ ok: false, error: { code: 'host_unavailable', issues: { refusal: 'unsent' } } });
     daemon = welcome; // the next connection
     expect(handed, 'nothing held for it').toEqual([]);
     await expect(press()).resolves.toEqual({ ok: true, value: { ok: true, verdicts: [] } });
