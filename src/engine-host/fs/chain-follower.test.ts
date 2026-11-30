@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { SessionEventSchema, type SessionEvent } from '@shared/graph/events';
 import type { AgentId, MessageUuid, SessionId } from '@shared/graph/ids';
+import { SHEET_RING_DROP } from '@shared/maws/sheet-ring';
 import { currentChain } from '@shared/wire/transcript';
 import { FIXTURE_DIR, loadSyntheticTranscript, loadTranscriptFixture, TEST_FIXTURE_DIR, TRANSCRIPT_FIXTURE_DIR } from '../../../test/support/fixtures';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
@@ -500,6 +501,17 @@ describe('follows the leaf across a rewind', () => {
     expect(state.skeletons.get('p1' as never)?.isProgress).toBe(true);
     expect(out.events().map((e) => e.kind)).toEqual(['session.started', 'turn.started', 'user.message', 'assistant.block.complete']);
     expect(out.of('boundary.retraction')).toEqual([]);
+  });
+
+  // The question sheet's C5, M6's live run (§Y, F39): the engine's record of a ring the tool dropped is no activity, so
+  // the last record's time passes over it; another hook's drop of a prompt is activity as before.
+  it('the last record’s time passes over the engine’s record of a ring the tool dropped, not another hook’s drop', async () => {
+    const drop = (n: number, reason: string) => line({ type: 'system', subtype: 'informational', uuid: `d${n}`, parentUuid: 'u1', content: `Prompt dropped by a hook: ${reason}`, isMeta: false, timestamp: at(n), promptSubmitEnding: { ending: { kind: 'dropped_by_hook', reason } } });
+    const user = line({ type: 'user', uuid: 'u1', parentUuid: null, cwd: '/d', timestamp: at(0), message: { role: 'user', content: 'one' } });
+    const ring = await started(joined([user, drop(5, SHEET_RING_DROP)]), 'S' as SessionId);
+    expect(ring.out.facts().lastRecordAt).toBe(at(0));
+    const other = await started(joined([user, drop(5, 'not now')]), 'S' as SessionId);
+    expect(other.out.facts().lastRecordAt).toBe(at(5));
   });
 
   it('non-uuid records: titles and relocation become facts, known bookkeeping is silent, anything else is an unknown frame', async () => {

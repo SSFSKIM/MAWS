@@ -97,7 +97,7 @@ describe('a row’s note opens in the row, for the pointer and the keyboard (G13
   // `first` is the row's first control in the page, `focused` the one Tab lands on (a radio group's checked radio)
   it.each([
     ['MAWS tools', 'switch', 'Artifacts', 'Artifacts', 'What a new session starts with. A session keeps its own.'],
-    ['Question tool', 'radio', 'Default', 'MAWS', "Default is Claude Code's own and waits for your answer. With MAWS's the session can go on working while you answer. A session keeps its own."],
+    ['Question tool', 'radio', 'Default', 'MAWS', "Default is the question sheet where sminos is installed: the session goes on working while you answer. Without it, Claude Code's own, which waits. A session keeps its own."],
   ] as const)('%s keeps its note out of the resting text, opens it on its control’s focus and is described by it', async (label, role, first, focused, words) => {
     renderView();
     const tools = await screen.findByRole('group', { name: label });

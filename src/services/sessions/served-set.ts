@@ -5,8 +5,11 @@
 // record then holds none, and says so), while a session that already has a set of its own (a resume's record, a fork's
 // source) is refused: the engine holds a conversation to the tools it was first sent, so it never runs under another list.
 // Such a host exists only across an update or after a downgrade.
-import { ENGINE_MAWS_TOOLS_CAPABILITY } from '@shared/host/socket-protocol';
+import type { SessionId } from '@shared/graph/ids';
+import { ENGINE_MAWS_TOOLS_CAPABILITY, ENGINE_QUESTION_SHEET_CAPABILITY } from '@shared/host/socket-protocol';
 import { FULL_MAWS_TOOL_SET, isFullSet, type MawsToolSet } from '@shared/maws/tool-set';
+import type { SheetRecordRead } from '@shared/sheet/model';
+import { sheetHolds } from '@shared/sheet/read';
 import type { Setup } from './setup-steps';
 
 export const MAWS_TOOLS_UNSUPPORTED = "This session's tools need a newer MAWS on this machine.";
@@ -18,4 +21,39 @@ export type WantedSet = { kind: 'new' | 'kept'; set: MawsToolSet };
 export async function servedSet(s: Pick<Setup, 'hostLists'>, wanted: WantedSet): Promise<{ set: MawsToolSet } | { refused: string }> {
   if (isFullSet(wanted.set) || (await s.hostLists(ENGINE_MAWS_TOOLS_CAPABILITY))) return { set: wanted.set };
   return wanted.kind === 'new' ? { set: FULL_MAWS_TOOL_SET } : { refused: MAWS_TOOLS_UNSUPPORTED };
+}
+
+// The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F5, §R): a resume of a
+// session whose record already holds a sheet (an open or hidden question, a pending outcome, a queued line) is launched
+// with the sheet for that launch, on a host that makes it a sheet launch, whatever its stored question tool: the set
+// served is the record's with `question: 'engine'`. Nothing is written back (D1 stores a set once; the stored `maws`
+// goes on meaning `ask` for every launch that finds no sheet). Asked once per attempt, before `servedSet`, by a resume
+// alone: a new session and a fork have no sheet. No record, or one that holds nothing, leaves the set as given; a record
+// this build cannot read, one read as `busy` (whose last verified model may be stale) and a read that fails leave it too,
+// logged: what the record holds now is not known.
+export async function sheetOverride(s: Pick<Setup, 'hostLists' | 'sheet' | 'log'>, set: MawsToolSet, engineSessionId: SessionId | null): Promise<MawsToolSet> {
+  if (set.question !== 'maws' || engineSessionId === null || s.sheet === null) return set;
+  if (!(await s.hostLists(ENGINE_QUESTION_SHEET_CAPABILITY))) return set;
+  const kept = (why: string): MawsToolSet => (s.log(`the sheet of ${engineSessionId} ${why}; the session keeps its stored question tool`), set);
+  let read: SheetRecordRead;
+  try {
+    read = await s.sheet.read(engineSessionId);
+  } catch (error) {
+    return kept(`could not be read: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (read.status === 'busy') return kept('was busy, its files moving at every read');
+  if (read.status === 'unreadable') return kept(`could not be read: ${read.why}`);
+  if (read.status === 'none' || !sheetHolds(read.model)) return set;
+  s.log(`the sheet of ${engineSessionId} holds questions or answers: launched with the sheet, its stored question tool (maws) kept`);
+  return { ...set, question: 'engine' };
+}
+
+// The question sheet's C5 (F3, F4): the sminos home a launch of `set` names, only where its question tool is the
+// engine's and the host lists engine.questionSheet: the home the sheet's reader was created with, or null where there is
+// none (no sheet service, a home that could not be resolved, or a host that would make no sheet launch of it, whose
+// Default launch stays today's). The one rule for the three spec builders, so a prestart's spec and its Send's agree.
+export async function sheetHomeFor(s: Pick<Setup, 'hostLists' | 'sheet'>, set: MawsToolSet): Promise<string | null> {
+  if (set.question !== 'engine' || s.sheet === null) return null;
+  if (!(await s.hostLists(ENGINE_QUESTION_SHEET_CAPABILITY))) return null;
+  return s.sheet.home().catch(() => null);
 }

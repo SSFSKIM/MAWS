@@ -102,10 +102,10 @@ regexTarget = "match"
 regexes = ['''SHA256 = '[0-9a-f]{64}''']
 
 [[allowlists]]
-description = "The UX wave's probe fixtures (spikes/protocol-probe/fixtures/uxwave and pass3/uxwave, 2026-11-12): an engine transcript row's `turnAttributionKey` is a uuid the engine draws for a turn, not a credential"
+description = "The UX wave's probe fixtures (spikes/protocol-probe/fixtures/uxwave and pass3/uxwave, 2026-11-12) and the question sheet's (fixtures/qsheet, C5's wire sitting, 2026-11-28): an engine transcript row's `turnAttributionKey` is a uuid the engine draws for a turn, not a credential"
 targetRules = ["generic-api-key"]
 condition = "AND"
-paths = ['''^spikes/protocol-probe/fixtures/(?:pass3/)?uxwave/[^/]+\.jsonl$''']
+paths = ['''^spikes/protocol-probe/fixtures/(?:(?:pass3/)?uxwave|qsheet)/[^/]+\.jsonl$''']
 regexes = ['''^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$''']
 
 [[allowlists]]

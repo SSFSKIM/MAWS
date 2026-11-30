@@ -7,15 +7,21 @@
 //
 // A real journal (the spine's `startChannel` over a real index in a temporary directory) behind a real endpoint, a fake
 // sminos on its RL10 socket, and devices on real channels.
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { SessionEvent } from '@shared/graph/events';
+import type { AppSessionId, ProjectId, SessionId } from '@shared/graph/ids';
 import { gradeOf } from '@shared/ipc/grades';
-import type { HostEntry, NewHostEntry } from '@shared/ipc/schema/channel';
+import { sheetSrc, type HostEntry, type NewHostEntry } from '@shared/ipc/schema/channel';
+import type { OrgKey } from '@shared/machine/org-key';
+import type { SheetModel, SheetSummary } from '@shared/sheet/model';
 import { OFFERS } from '../../src/endpoint/offers';
 import { EndpointState } from '../../src/endpoint/state/store';
 import { startChannel, type ProjectChannel } from '../../src/services/channel/register';
 import { Index } from '../../src/services/index/index';
-import { tempDir } from '../support/index-fixture';
+import type { SheetListener } from '../../src/services/sheet/service';
+import { summary, tempDir } from '../support/index-fixture';
 import { fakeServices } from './fake-services';
 import { evs, laneAMember, makeOrg, of, openRemote, plane, PROJECT, sminos, snapshot, startEndpoint, stopAll, until, waitFor, type Fixture, type Msg, type Org, type Remote } from './sub-harness';
 
@@ -102,6 +108,68 @@ const journaled = (channel: ReturnType<typeof journal>, n: number, project = PRO
 
 const texts = (answer: Msg) => ((answer.output as { entries: HostEntry[] }).entries ?? []).map((entry) => entry.text);
 
+/**
+ * The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F25, §Z): the spine's journal
+ * with both lanes feeding it, as `mawsd` composes them. Lane B reads a session of the index in `PROJECT`'s checkout from
+ * its live event batches and the sheet's record (a stand-in for the sheet's service); lane A is the endpoint's, sminos's
+ * host messages on its RL10 socket. `handed` counts lane A's entries as the endpoint hands them, kept or refused.
+ */
+function bothLanes(f: Fixture, engine: SessionId) {
+  const dir = tempDir('channel-lanes-');
+  const index = new Index(join(dir.path, 'index.sqlite'));
+  const batches = new Set<(payload: unknown) => void>();
+  const models = new Map<string, SheetModel>();
+  const sheetListeners = new Set<SheetListener>();
+  const lines: string[] = [];
+  const channel = startChannel({
+    index,
+    sheet: {
+      read: async (session) => models.get(session) ?? null,
+      onChange: (listener) => (sheetListeners.add(listener), () => void sheetListeners.delete(listener)),
+    },
+    onEvent: ((name: string, listener: (payload: unknown) => void) => {
+      if (name === 'session.eventBatch') batches.add(listener);
+      return () => void batches.delete(listener);
+    }) as never,
+    onEmitted: (() => () => {}) as never,
+    register: (() => {}) as never,
+    emit: (() => true) as never,
+    log: (line) => void lines.push(line),
+  });
+  const handed: NewHostEntry[] = [];
+  f.services.channel = { record: (entry) => (handed.push(entry), channel.record(entry)) };
+  disposals.push(() => {
+    channel.stop();
+    index.close();
+    dir.dispose();
+  });
+  const directory = join(dir.path, 'checkout');
+  mkdirSync(directory);
+  const record = index.sessions.upsertFromSummary(summary({ directory, sessionId: engine })).record;
+  index.projects.setOrg(record.projectId as ProjectId, { key: `smns:${PROJECT}` as OrgKey, name: 'm8', source: 'smns', smnsId: PROJECT });
+  const appSessionId = record.appId as AppSessionId;
+  return {
+    index, handed, lines, appSessionId,
+    batch: (events: SessionEvent[]) => batches.forEach((listener) => listener({ appSessionId, events })),
+    sheetChanged: (model: SheetModel) => {
+      models.set(engine, model);
+      const summarised = { session: engine, appSessionId, title: null, live: null, seq: model.seq, open: 0, queued: 0, pending: model.pending.length, hidden: 0, oldestAskedAt: null, unreadable: false } as SheetSummary;
+      sheetListeners.forEach((listener) => listener(summarised, engine, null));
+    },
+    holder: (holder: { kind: 'self' } | { kind: 'terminal'; pid: number }) => index.sessions.applyEngineStatus(appSessionId, { holder }).holder.kind,
+    // the session's checkout now joins another org project (its sminos id moved)
+    move: (project: string) => index.projects.setOrg(record.projectId as ProjectId, { key: `smns:${project}` as OrgKey, name: 'moved', source: 'smns', smnsId: project }),
+    // the record as it stands, no change announced (a read finds it)
+    keep: (model: SheetModel) => void models.set(engine, model),
+    entries: (project = PROJECT) => index.channel.history({ project, limit: 50 }, Date.now()).entries,
+  };
+}
+
+let laneBSeq = 0;
+const laneBEvent = (engine: SessionId, minute: number, body: Record<string, unknown>) =>
+  ({ id: `ev-${++laneBSeq}`, sessionId: engine, at: at(minute), seq: laneBSeq, agentId: null, parentToolUseId: null, ...body }) as unknown as SessionEvent;
+const settled = () => new Promise<void>((resolve) => setImmediate(resolve));
+
 describe('lane A’s host messages, handed to the journal', () => {
   it('journals each of sminos’s host kinds as it arrives, beside notify, with its project, its session and its src', async () => {
     const f = await startEndpoint(org, started);
@@ -117,6 +185,28 @@ describe('lane A’s host messages, handed to the journal', () => {
       { project: PROJECT, appSessionId: null, engineSessionId: 'la-1', lane: 'A', kind: 'question', text: 'Which?\n\nAnd why?', choices: ['A', 'B'], at: at(2), src: src(2) },
       { project: PROJECT, appSessionId: null, engineSessionId: 'la-1', lane: 'A', kind: 'answered', text: 'A', at: at(3), src: src(3) },
     ]);
+  });
+
+  it('journals a sheet question and its outcome under the sheet’s src for their kind; a message, and every other src, keep the host event’s', async () => {
+    const f = await startEndpoint(org, started);
+    const s = await sminos(f);
+    const engine = '44444444-4444-4444-8444-444444444444';
+    s.send(host('la-1', 1, { kind: 'question', to: 'host', text: ['Which backend?'], choices: ['Postgres', 'SQLite'], src: `sheet:${engine}:q1` }));
+    s.send(host('la-1', 2, { kind: 'answered', text: '"Which backend?" → SQLite.', src: `sheet:${engine}:q1` }));
+    s.send(host('la-1', 3, { kind: 'answered', text: 'dismissed', closed: 'dismissed', src: `sheet:${engine}:q2/x` }));
+    s.send(host('la-1', 4, { kind: 'message', to: 'host', text: 'not a sheet’s', src: `sheet:${engine}:q3` }));
+    s.send(host('la-1', 5, { kind: 'question', to: 'host', text: ['No session?'], src: 'sheet::q4' }));
+    s.send(host('la-1', 6, { kind: 'question', to: 'host', text: ['An ask'], src: 'toolu_q' }));
+    await until(() => f.services.recorded.length >= 6, 'six entries');
+    expect(f.services.recorded.map((entry) => [entry.kind, entry.engineSessionId, entry.src])).toEqual([
+      ['question', 'la-1', sheetSrc(PROJECT, engine, 'q1', 'question')],
+      ['answered', 'la-1', sheetSrc(PROJECT, engine, 'q1', 'answered')],
+      ['answered', 'la-1', sheetSrc(PROJECT, engine, 'q2/x', 'answered')], // its id encoded: `q2%2Fx`, no identity of another's
+      ['message', 'la-1', `${PROJECT}/mini%2Fla-1/4`],
+      ['question', 'la-1', `${PROJECT}/mini%2Fla-1/5`],
+      ['question', 'la-1', `${PROJECT}/mini%2Fla-1/6`],
+    ]);
+    expect(sheetSrc(PROJECT, engine, 'q2/x', 'answered')).toBe(`${PROJECT}/sheet/${engine}/q2%2Fx/answered`);
   });
 
   it('journals a message the durable host mark already holds, and the journal keeps a resend once', async () => {
@@ -142,6 +232,133 @@ describe('lane A’s host messages, handed to the journal', () => {
       ['done', `${PROJECT}/mini%2Fla-1/1`],
     ]);
   });
+});
+
+// The question sheet's C5 (F25, §Z; clause A.m): one sheet question and its outcome, told by both lanes, is two entries
+// in the journal, whichever lane tells each first and whoever holds the session at either arrival; the entry kept is the
+// first. Today's `ask`, told by both lanes too, is measured beside it, unchanged.
+describe('a sheet question and its outcome, told by both lanes', () => {
+  const ENGINE = '33333333-3333-4333-8333-333333333333' as SessionId;
+  const QUESTION = 'Which backend should the board use?';
+  const MOVED = 'proj-moved';
+  // the record once the person answered q1
+  const ANSWERED = {
+    v: 1, session: ENGINE, seq: 4, open: [], hidden: [], sent: [],
+    pending: [{ key: 'k1', id: 'q1', revision: 1, by: 'maws', at: at(3), acceptedAt: at(3), recipient: 'main', taken: false, acrossStop: false, question: { multiSelect: false, askedAt: at(1), asker: 'main', question: QUESTION, options: ['Postgres', 'SQLite'] }, kind: 'answer', images: [], picks: ['SQLite'], text: '', places: [2] }],
+    closed: { q1: { at: at(3), revision: 1, asker: 'main', how: 'answered', receipt: 'SQLite', places: [2] } },
+  } as unknown as SheetModel;
+  type Lanes = ReturnType<typeof bothLanes>;
+  type Step = (lanes: Lanes, s: Awaited<ReturnType<typeof sminos>>) => Promise<void> | void;
+  let seq = 0;
+  /** Lane A's host message, waited for until the endpoint has handed it to the journal (kept or refused). */
+  const fromSminos = (lanes: Lanes, s: Awaited<ReturnType<typeof sminos>>, event: Record<string, unknown>, project = PROJECT) => {
+    const handed = lanes.handed.length;
+    s.send(host(ENGINE, ++seq, event, project));
+    return until(() => lanes.handed.length > handed, 'lane A’s entry handed to the journal').then(() => {});
+  };
+  const steps: Record<string, Step> = {
+    // the live call and its result, which lane B reads; then one read of the record
+    'B question': async (lanes) => {
+      lanes.batch([
+        laneBEvent(ENGINE, 1, { kind: 'tool.use', toolUseId: 'toolu_sheet', toolName: 'mcp__sminos__AskUserQuestion', input: { ask: [{ question: QUESTION, header: 'Backend', options: [{ label: 'Postgres', description: 'a' }, { label: 'SQLite', description: 'b' }], multiSelect: false }] }, apiMessageId: 'api-1', messageUuid: 'mu-1' }),
+        laneBEvent(ENGINE, 1, { kind: 'tool.result', toolUseId: 'toolu_sheet', content: [{ type: 'text', text: 'Added q1.' }], isError: false, structured: null, spillPath: null, denial: null, safeguard: 'not_evaluated', messageUuid: 'res-1' }),
+      ]);
+      await settled();
+    },
+    // the person answered: the record's change
+    'B outcome': async (lanes) => {
+      lanes.sheetChanged(ANSWERED);
+      await settled();
+    },
+    // what sminos's projection writes to the project log, as its daemon's uplink brings it
+    'A question': (lanes, s) => fromSminos(lanes, s, { kind: 'question', to: 'host', text: [QUESTION], choices: ['Postgres', 'SQLite'], src: `sheet:${ENGINE}:q1`, ts: at(1) }),
+    'A outcome': (lanes, s) => fromSminos(lanes, s, { kind: 'answered', text: `"${QUESTION}" → SQLite.`, src: `sheet:${ENGINE}:q1`, ts: at(3) }),
+    // the same, as sminos would name another project for them (its projection placed the question after a move)
+    'A question, naming the new project': (lanes, s) => fromSminos(lanes, s, { kind: 'question', to: 'host', text: [QUESTION], choices: ['Postgres', 'SQLite'], src: `sheet:${ENGINE}:q1`, ts: at(1) }, MOVED),
+    'A outcome, naming the new project': (lanes, s) => fromSminos(lanes, s, { kind: 'answered', text: `"${QUESTION}" → SQLite.`, src: `sheet:${ENGINE}:q1`, ts: at(3) }, MOVED),
+    'the session moves to another project': (lanes) => void lanes.move(MOVED),
+    'the record closes q1, with no change announced': (lanes) => lanes.keep(ANSWERED),
+    'a terminal holds it': (lanes) => void expect(lanes.holder({ kind: 'terminal', pid: 4242 })).toBe('terminal'),
+    'MAWS holds it': (lanes) => void expect(lanes.holder({ kind: 'self' })).toBe('self'),
+  };
+  const orders: { name: string; steps: string[]; kept: [question: 'A' | 'B', outcome: 'A' | 'B'] }[] = [
+    { name: 'lane B first', steps: ['B question', 'B outcome', 'A question', 'A outcome'], kept: ['B', 'B'] },
+    { name: 'lane A first', steps: ['A question', 'A outcome', 'B question', 'B outcome'], kept: ['A', 'A'] },
+    { name: 'lane B’s question first, a terminal taking the session before lane A’s arrive, lane A’s outcome first', steps: ['MAWS holds it', 'B question', 'a terminal holds it', 'A question', 'A outcome', 'B outcome'], kept: ['B', 'A'] },
+    { name: 'lane A’s question first while a terminal holds it, MAWS taking it before lane B’s arrive, lane B’s outcome first', steps: ['a terminal holds it', 'A question', 'MAWS holds it', 'B question', 'B outcome', 'A outcome'], kept: ['A', 'B'] },
+  ];
+  // Review finding 4: a question and its outcome stay on the project the question was first recorded under, across a
+  // move of the session's checkout to another project, whichever lane tells each.
+  const moves: { name: string; steps: string[]; kept: [question: 'A' | 'B', outcome: 'A' | 'B'] }[] = [
+    { name: 'a move between the question and its outcome', steps: ['B question', 'the session moves to another project', 'B outcome', 'A question', 'A outcome'], kept: ['B', 'B'] },
+    { name: 'a move between the two lanes’ questions, lane A’s first', steps: ['A question', 'the session moves to another project', 'B question', 'B outcome', 'A outcome'], kept: ['A', 'B'] },
+    { name: 'a move between the two lanes’ questions, lane B’s first, sminos naming the new project', steps: ['B question', 'the session moves to another project', 'A question, naming the new project', 'A outcome, naming the new project', 'B outcome'], kept: ['B', 'A'] },
+  ];
+  for (const order of moves) {
+    it(`is two entries on the question’s own project, ${order.name}`, async () => {
+      const f = await startEndpoint(org, started);
+      const lanes = bothLanes(f, ENGINE);
+      const s = await sminos(f);
+      for (const step of order.steps) await steps[step]!(lanes, s);
+      expect(lanes.entries().map(({ kind, lane, src }) => [kind, lane, src])).toEqual([
+        ['answered', order.kept[1], sheetSrc(PROJECT, ENGINE, 'q1', 'answered')],
+        ['question', order.kept[0], sheetSrc(PROJECT, ENGINE, 'q1', 'question')],
+      ]);
+      expect(lanes.entries(MOVED)).toEqual([]);
+      expect(lanes.lines).toEqual([]);
+    });
+  }
+
+  // Review finding 5: the outcome is looked for right after a question's entry is recorded by either lane, so one already
+  // in the record when lane A's question arrives is recorded with no later change of the record and no outcome of lane A's.
+  it('records the outcome the record already shows once lane A records the question, once', async () => {
+    const f = await startEndpoint(org, started);
+    const lanes = bothLanes(f, ENGINE);
+    const s = await sminos(f);
+    for (const step of ['the record closes q1, with no change announced', 'A question']) await steps[step]!(lanes, s);
+    await until(() => lanes.entries().length === 2, 'the outcome lane B read from the record');
+    await steps['A question']!(lanes, s); // sminos's resend
+    await settled();
+    expect(lanes.entries().map(({ kind, lane, text, src }) => [kind, lane, text, src])).toEqual([
+      ['answered', 'B', 'SQLite', sheetSrc(PROJECT, ENGINE, 'q1', 'answered')],
+      ['question', 'A', QUESTION, sheetSrc(PROJECT, ENGINE, 'q1', 'question')],
+    ]);
+    expect(lanes.lines).toEqual([]);
+  });
+
+  for (const order of orders) {
+    it(`is two entries, ${order.name}`, async () => {
+      const f = await startEndpoint(org, started);
+      const lanes = bothLanes(f, ENGINE);
+      const s = await sminos(f);
+      for (const step of order.steps) await steps[step]!(lanes, s);
+      expect(lanes.entries().map(({ kind, lane, src }) => [kind, lane, src])).toEqual([
+        ['answered', order.kept[1], sheetSrc(PROJECT, ENGINE, 'q1', 'answered')],
+        ['question', order.kept[0], sheetSrc(PROJECT, ENGINE, 'q1', 'question')],
+      ]);
+      expect(lanes.handed).toHaveLength(2); // lane A's two were handed, kept or refused
+      expect(lanes.lines).toEqual([]);
+    });
+  }
+
+  // The control: a MAWS ask of one question, which lane B keys by the ask (`…/lane-b/<app>/ask/<askId>/<question>`) and
+  // sminos by its own src (the ask's id), recorded by the endpoint under its host event's `<project>/<writer>/<seq>`.
+  // Measured, not changed by this child: whatever count it shows in each order.
+  const askSteps: Record<string, Step> = {
+    'B question': (lanes) => lanes.batch([laneBEvent(ENGINE, 1, { kind: 'maws.ask.opened', askId: 'toolu_ask', toolUseId: 'toolu_ask', requestId: 'req-1', blocking: false, title: 'Before I build', context: null, questions: [{ id: 'q1', question: QUESTION, modality: 'choice', options: [{ label: 'Postgres' }, { label: 'SQLite' }] }] })]),
+    'B outcome': (lanes) => lanes.batch([laneBEvent(ENGINE, 3, { kind: 'maws.ask.answered', askId: 'toolu_ask', toolUseId: 'toolu_ask', answers: [{ id: 'q1', question: QUESTION, status: 'answered', value: ['SQLite'] }], delivery: 'steer' })]),
+    'A question': (lanes, s) => fromSminos(lanes, s, { kind: 'question', to: 'host', text: [QUESTION], choices: ['Postgres', 'SQLite'], src: 'toolu_ask', ts: at(1) }),
+    'A outcome': (lanes, s) => fromSminos(lanes, s, { kind: 'answered', text: 'SQLite', src: 'toolu_ask', ts: at(3) }),
+  };
+  for (const order of [{ name: 'lane B first', steps: ['B question', 'B outcome', 'A question', 'A outcome'] }, { name: 'lane A first', steps: ['A question', 'A outcome', 'B question', 'B outcome'] }]) {
+    it(`the control: today’s ask, ${order.name}, is four entries, each lane’s question and answer`, async () => {
+      const f = await startEndpoint(org, started);
+      const lanes = bothLanes(f, ENGINE);
+      const s = await sminos(f);
+      for (const step of order.steps) await askSteps[step]!(lanes, s);
+      expect(lanes.entries().map(({ kind, lane }) => `${lane} ${kind}`).sort()).toEqual(['A answered', 'A question', 'B answered', 'B question']);
+    });
+  }
 });
 
 describe('channel.history, view-filtered lane by lane', () => {

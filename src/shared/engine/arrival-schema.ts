@@ -114,7 +114,10 @@ export function commandOf(arrival: readonly ArrivalEntry[] | undefined): Command
 // carrier of the sheet's envelope, on the same rule as `command`'s: not a member of the carried union, held here to a
 // strict schema of its own, so a build that knows no such entry keeps the event and an entry that does not fit is none.
 
-const SheetEntrySchema = z.strictObject({ class: z.literal('sheet'), deliveries: z.array(SheetDeliverySchema) });
+// The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, §Y): `ring`, MAWS's own frame
+// for a delivery (`SHEET_RING`), known by the uuid MAWS journaled for it; on the live route it carries no delivery, since
+// none crosses the wire (the tool's context is in the transcript alone).
+const SheetEntrySchema = z.strictObject({ class: z.literal('sheet'), deliveries: z.array(SheetDeliverySchema), ring: z.literal(true).optional() });
 
 /** The deliveries the arrivals of one carrier hold, in order. */
 export function sheetFactsOf(arrivals: readonly Arrival[]): SheetDelivery[] {
@@ -126,8 +129,19 @@ export function sheetEntry(deliveries: readonly SheetDelivery[]): ArrivalEntry[]
   return deliveries.length === 0 ? [] : [{ class: 'sheet', deliveries: [...deliveries] }];
 }
 
+/** The entry of MAWS's ring (§Y): the deliveries it is known to carry, none on the live route. */
+export function ringEntry(deliveries: readonly SheetDelivery[]): ArrivalEntry[] {
+  return [{ class: 'sheet', deliveries: [...deliveries], ring: true }];
+}
+
 /** The deliveries a `user.message` carries: its first entry of class `sheet`, held strictly; an entry that does not fit, or none, reads as none. */
 export function sheetDeliveriesOf(arrival: readonly ArrivalEntry[] | undefined): SheetDelivery[] {
   const read = SheetEntrySchema.safeParse(arrival?.find((entry) => entry.class === 'sheet'));
   return read.success ? (read.data.deliveries as SheetDelivery[]) : [];
+}
+
+/** Whether a `user.message` is MAWS's ring (§Y): its first entry of class `sheet` fits and says so. */
+export function isSheetRing(arrival: readonly ArrivalEntry[] | undefined): boolean {
+  const read = SheetEntrySchema.safeParse(arrival?.find((entry) => entry.class === 'sheet'));
+  return read.success && read.data.ring === true;
 }

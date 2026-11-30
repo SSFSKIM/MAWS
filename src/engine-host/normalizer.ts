@@ -44,9 +44,10 @@ import type { SafeguardVerdict } from '@shared/graph/enums';
 import { messageText, peerEventsOf } from '@shared/engine/peer-envelope'; // E7
 import { MAWS_SERVER_NAME } from '@shared/maws/tools'; // P2-C3
 import { TranscriptRecordSchema } from '@shared/wire/transcript'; // P5 O16 M3
-import { createBackfillContext, recordToEvents } from './fs/backfill'; // P5 O16 M3: a gap's reseed
+import { createBackfillContext, recordToEvents, releaseHeldRing } from './fs/backfill'; // P5 O16 M3: a gap's reseed; the question sheet's C5, releaseHeldRing
 import { isHookMadeMessageId, isMadeUpFinalAnswer, isMessageTool, messageCallText } from '@shared/owner/message-call'; // P4-R7z
-import { carriedOf, commandEntry, commandFactsOf, ownWordsOf, readArrivals, sheetEntry, sheetFactsOf, type Arrival } from '@shared/engine/arrival'; // UX wave U3 (UC-2)
+import { carriedOf, commandEntry, commandFactsOf, ownWordsOf, readArrivals, ringEntry, sheetEntry, sheetFactsOf, type Arrival } from '@shared/engine/arrival'; // UX wave U3 (UC-2); the question sheet's C5, ringEntry
+import { isRingDrop } from '@shared/maws/sheet-ring'; // the question sheet's C5, M5 (§Y)
 import { splitPersonsMessage } from '@shared/engine/persons-message'; // UX wave, ticket 704
 import { localCommandText } from '@shared/engine/engine-markers';
 import { notificationText, taskNotificationBlocks } from '@shared/engine/task-notification';
@@ -115,6 +116,32 @@ export interface NormalizerState {
   // Ticket 851, M2's review (finding 11): within a prestart's hidden period (the `meta prestart` rows), a toast and a
   // surface ask are dropped, live and on every rebuild, as the host dropped them while the row was hidden
   prestartHidden?: boolean;
+  // The question sheet's C5, M5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, §Y): the rings MAWS wrote
+  // in this launch, by the uuid its `sheet_ring` row names (MAWS's own evidence, never the words), and the one written
+  // while no turn was open whose admission is not known yet (`open`): whether the engine started it, and the session's
+  // state changes its run brought, held. Its echo says the tool filled it: its turn opens there, the held changes go
+  // out first. Its end with no echo (the tool's drop, a Stop at its start, the engine dropping it before its start)
+  // publishes nothing, so a ring that found nothing moves no phase and opens no turn.
+  // `quiet`: the rings that ended so after the engine started them, until the result that names them, which ends no turn.
+  sheet: { rings: Set<MessageUuid>; open: OpenRing | null; quiet: Set<MessageUuid> };
+}
+
+/**
+ * The question sheet's C5, M5's fix wave 1 (§Y): the end of a ring that published no turn, a turn's end to the host alone
+ * (its hold, its ringer, its queue), never to a reader: what `turn.ended` would have told of it.
+ */
+export interface QuietTurnEnd {
+  userMessageUuids: MessageUuid[];
+  numTurns: number;
+  terminalReason: string | null;
+  endedForMessage: boolean;
+}
+
+/** A ring written while no turn was open, until its echo or its end (§Y). */
+interface OpenRing {
+  uuid: MessageUuid;
+  started: boolean;
+  held: { payload: EventPayload; attribution: Attribution }[];
 }
 
 // C10 start: the engine's trust line on stderr (fixture pass2/trust-no-attestation seq 5). It is printed at settings
@@ -130,6 +157,7 @@ export class Normalizer {
   private readonly appSessionId: AppSessionId;
   private readonly launchId: string;
   private readonly warn: (warning: NormalizerWarning) => void;
+  private readonly quietEnds: QuietTurnEnd[] = []; // the question sheet's C5, M5: until the host takes them
 
   constructor(ctx: { appSessionId: AppSessionId; launchId: string; sessionId: SessionId | null; warn?: (warning: NormalizerWarning) => void; state?: NormalizerState }) {
     this.appSessionId = ctx.appSessionId;
@@ -159,10 +187,16 @@ export class Normalizer {
       reseededMessages: new Set(), // P5 O16 M3 fix wave 1
       arrivals: noLiveArrivals(), // UX wave U3
       sendNow: noSendNow(), // UX wave U4a
+      sheet: { rings: new Set(), open: null, quiet: new Set() }, // the question sheet's C5, M5
     };
   }
 
   // The events one journal row yields, in order. Never throws: a frame the schemas reject becomes `error.raised`.
+  /** The ends of rings that published no turn since the last take (§Y), for the host's own reading of a turn's end. */
+  takeQuietEnds(): QuietTurnEnd[] {
+    return this.quietEnds.splice(0);
+  }
+
   push(row: JournalRow): SessionEvent[] {
     const out = new Emitter(this.appSessionId, this.launchId, row, this.state);
     try {
@@ -224,9 +258,17 @@ export class Normalizer {
       case 'system': {
         const system = frame as SystemFrame;
         if (system.subtype === 'init') this.systemInit(system as SystemInitFrame, row, out, attribution);
+        // the question sheet's C5, M5 (§Y): the tool's drop of a ring is no notice, live as on the file's route
+        else if (system.subtype === 'informational' && isRingDrop((system as { prompt_submit_outcome?: unknown }).prompt_submit_outcome)) return;
         else {
           const mapping = mapSystemFrame(system, this.tasks);
-          for (const payload of mapping.payloads) out.emit(payload, { parentToolUseId: lane, agentId: agentId ?? mapping.agentId });
+          for (const payload of mapping.payloads) {
+            const at = { parentToolUseId: lane, agentId: agentId ?? mapping.agentId };
+            // the question sheet's C5, M5 (§Y): the session's state while a ring written to an idle session waits for its
+            // admission is held with it, so a ring the tool drops moves no phase
+            if (lane === null && payload.kind === 'session.state' && this.ringHolds()) this.state.sheet.open!.held.push({ payload, attribution: at });
+            else out.emit(payload, at);
+          }
           // UX wave U3 (Interfaces E): a background command's or monitor's end is kept until the model is told; the
           // engine going idle gives up the ends no turn told
           if (lane === null && system.subtype === 'task_notification' && typeof uuid === 'string') keep(this.state.arrivals, arrivals, uuid as MessageUuid, row.seq);
@@ -300,7 +342,10 @@ export class Normalizer {
     // Opens an engine turn only when no turn is open (a human turn: its `started` lifecycle opened it and marked
     // acceptance) and no `!` echo awaits its receipt (the echo's own lifecycle, pass2/bash-context-echoed seq 12: opens
     // nothing, marks nothing).
-    if (this.state.pendingEcho === null && !this.state.currentTurn) {
+    // The question sheet's C5, M5 (§Y): nor while a ring the engine started waits for its admission: this init is its
+    // run's, and its turn opens at its echo or never
+    if (this.state.pendingEcho === null && !this.state.currentTurn && this.state.sheet.open?.started !== true) {
+      this.releaseRing(out);
       this.state.currentTurn = { origin: 'engine', userMessageUuids: [], startedAt: out.at, acceptedAt: out.at };
       out.emit({ kind: 'turn.started', userMessageUuid: null, origin: 'engine' }, attribution);
       engineTurnOpened(this.state.arrivals, row.seq, out); // UX wave U3: a scheduled fire's line, or a kept end's, at its head
@@ -466,7 +511,10 @@ export class Normalizer {
       // UX wave U4a (decision 32 b): unless the engine wrote several waiting prompts as one under this uuid: then the one
       // message it wrote, which a reader draws in their place
       const joined = replayJoins(this.state.sendNow, uuid, content);
-      if (joined === null) return;
+      if (joined === null) {
+        if (main && this.state.sheet.rings.has(uuid)) this.ringAdmitted(uuid, frame, row, out, attribution); // the question sheet's C5, M5 (§Y)
+        return;
+      }
       // UX wave U1c (Interfaces §C, 4): with the consent marks the host put on each frame it joins, in the joined order
       const consent = joinedMarks(this.state.sendNow, uuid, joined);
       out.emit({ kind: 'user.message', messageUuid: uuid, content, isReplay: true, isSynthetic: false, origin: 'human', bash: null, joined, ...(consent.length > 0 && { arrival: consent }) }, attribution);
@@ -514,6 +562,7 @@ export class Normalizer {
           // idle: a peer's turn, in the place of the engine's that held nothing (decision 6); the normaliser's own record
           // keeps the engine's word, the status's (`EngineSessionStatus.turn.origin` is the person's or the engine's)
           if (this.state.currentTurn === null) this.state.currentTurn = { origin: 'engine', userMessageUuids: [], startedAt: out.at, acceptedAt: out.at };
+          this.releaseRing(out); // the question sheet's C5, M5: a turn opens before the ring's admission
           arrivalTurnOpened(live, seq);
           out.emit({ kind: 'turn.started', userMessageUuid: null, origin: 'peer' }, attribution);
         }
@@ -527,6 +576,7 @@ export class Normalizer {
       case 'own': {
         if (this.state.currentTurn === null || opensAtHead(live)) {
           // idle: the person's turn, in the place of the engine's that held nothing (decision 6)
+          this.releaseRing(out); // the question sheet's C5, M5: a turn opens before the ring's admission
           arrivalTurnOpened(live, seq);
           headed(live, first);
           this.state.currentTurn = { origin: 'human', userMessageUuids: uuid === null ? [] : [uuid], startedAt: out.at, acceptedAt: out.at };
@@ -548,6 +598,48 @@ export class Normalizer {
         out.emit({ ...carried(uuid, content, [...carriedOf(claimed), ...sheetEntry(sheetFactsOf(claimed))]), isReplay }, attribution); // the question sheet's deliveries beside the carried classes (the C3 plan's §I)
         return true;
     }
+  }
+
+  // The question sheet's C5, M5 (§Y). The engine's echo of a ring MAWS wrote: the tool let it in, filled. It is no message
+  // of the person's: one line, the sheet's delivery, which names no question here (the tool's context is in the
+  // transcript alone, B5). A ring that waited with no turn open opens its turn here, after the state changes its run
+  // brought; one the engine folded into a running turn is drawn in that turn.
+  private ringAdmitted(uuid: MessageUuid, frame: UserFrame, row: JournalRow, out: Emitter, attribution: Attribution): void {
+    const open = this.state.sheet.open;
+    if (open?.uuid === uuid) {
+      this.releaseRing(out);
+      if (this.state.currentTurn === null) {
+        this.state.unstartedPrompts.delete(uuid);
+        this.state.currentTurn = { origin: 'engine', userMessageUuids: [uuid], startedAt: out.at, acceptedAt: out.at };
+        out.emit({ kind: 'turn.started', userMessageUuid: uuid, origin: 'task-notification' }, attribution);
+        personsTurnOpened(this.state.arrivals, row.seq); // no kept end is placed on it
+      }
+    }
+    out.emit({ ...carried(uuid, frame.message.content, ringEntry([])), isReplay: frame.isReplay ?? false }, attribution);
+  }
+
+  // A ring written while no turn was open holds the session's state changes until its admission is known (§Y).
+  private ringHolds(): boolean {
+    return this.state.sheet.open !== null && this.state.currentTurn === null;
+  }
+
+  // The ring no longer waits alone: its admission came, or another turn opens, which it joins if the engine starts it
+  // then. What it held goes out, in order.
+  private releaseRing(out: Emitter): void {
+    const open = this.state.sheet.open;
+    if (open === null) return;
+    for (const { payload, attribution } of open.held.splice(0)) out.emit(payload, attribution);
+    if (open.started || this.state.currentTurn !== null) this.state.sheet.open = null;
+  }
+
+  // A ring that waited alone ended with no echo: what it held is dropped, and it waits for nothing more. One the engine
+  // had started may still be named by a result, which then ends no turn. Its uuid stays among the unstarted prompts until
+  // its last lifecycle (M5's fix wave 2), so the queue reads the session busy until then and considers its head there,
+  // before the ringer (M4's finding 3)
+  private ringEnded(open: OpenRing): void {
+    this.state.sheet.open = null;
+    this.state.pendingHumanUuids.delete(open.uuid);
+    if (open.started) this.state.sheet.quiet.add(open.uuid);
   }
 
   // Rule 5: the replayed notification of a task whose end an earlier carrier told (the hand-back that claimed it) is
@@ -588,7 +680,20 @@ export class Normalizer {
     const denials = (frame.permission_denials as { tool_name?: unknown; tool_use_id?: unknown; tool_input?: unknown }[]).map((d) => ({ toolName: String(d.tool_name), toolUseId: String(d.tool_use_id) as ToolUseId, toolInput: d.tool_input }));
     const usage = tokenUsageOf(frame.usage);
     const origin = (f.origin as { kind?: unknown } | undefined)?.kind;
-    if (attribution.parentToolUseId === null) {
+    // The question sheet's C5, M5 (§Y): the end of a ring that waited alone and was never echoed (the tool dropped it, or
+    // a Stop came at its start) ends no turn, since none was published: it closes here, so the session reads idle at its
+    // `completed`, where the queue considers its head (its uuid stays unstarted until then, ringEnded). The host reads it as a
+    // turn's end all the same (`QuietTurnEnd`)
+    const { open: ring, quiet } = this.state.sheet;
+    const ringsEnd = attribution.parentToolUseId === null && this.state.currentTurn === null && named.length > 0 && named.every((u) => quiet.has(u as MessageUuid) || (ring?.started === true && u === ring.uuid));
+    if (ringsEnd) {
+      if (ring !== null && named.includes(ring.uuid)) this.ringEnded(ring);
+      for (const uuid of named) quiet.delete(uuid as MessageUuid);
+      const endedForMessage = turnEnded(this.state.sendNow, terminalReason, frame.subtype); // UX wave U4a: a main-lane end, as any
+      outputSeen(this.state.sendNow);
+      // M5's fix wave 1: nothing is published, and the host still reads a turn's end (takeQuietEnds)
+      this.quietEnds.push({ userMessageUuids: named as MessageUuid[], numTurns: frame.num_turns, terminalReason, endedForMessage });
+    } else if (attribution.parentToolUseId === null) {
       // UX wave U3 (Interfaces E; pitfall 5): a placed line settles or is withdrawn before the turn's end, and the end
       // carries the origin of the arrival at the head of the engine's turn (a hand-back's turn is the engine's, the
       // owner's own send the person's), else the result's own word
@@ -619,17 +724,27 @@ export class Normalizer {
   private promptLifecycle(frame: CommandLifecycleFrame, row: JournalRow, out: Emitter, attribution: Attribution): void {
     const uuid = frame.command_uuid as MessageUuid;
     if (!this.state.unstartedPrompts.has(uuid)) return;
+    const ring = this.state.sheet.open?.uuid === uuid ? this.state.sheet.open : null; // the question sheet's C5, M5 (§Y)
     if (frame.state === 'cancelled' || frame.state === 'discarded' || frame.state === 'refused' || frame.state === 'completed') {
       this.state.unstartedPrompts.delete(uuid);
+      if (ring !== null) this.ringEnded(ring); // gone before its start, or ended with no echo: nothing was published
       return;
     }
     if (frame.state !== 'started') return;
-    this.state.unstartedPrompts.delete(uuid);
     promptStarted(this.state.sendNow, uuid); // UX wave U4a
+    // the question sheet's C5, M5 (§Y): a ring the engine started while no turn is open waits for its admission, and is
+    // still the queue's unended frame; no turn opens until its echo
+    if (ring !== null && this.state.currentTurn === null) {
+      ring.started = true;
+      return;
+    }
+    this.state.unstartedPrompts.delete(uuid);
     if (this.state.currentTurn) {
+      if (ring !== null) this.releaseRing(out); // folded into the running turn: nothing of it waits
       this.state.currentTurn.userMessageUuids.push(uuid);
       return;
     }
+    this.releaseRing(out); // the question sheet's C5, M5: a turn opens before the ring's admission
     this.state.currentTurn = { origin: 'human', userMessageUuids: [uuid], startedAt: out.at, acceptedAt: out.at };
     out.emit({ kind: 'turn.started', userMessageUuid: uuid, origin: 'human' }, attribution);
     personsTurnOpened(this.state.arrivals, row.seq); // UX wave U3: no kept end is placed on it
@@ -715,7 +830,7 @@ export class Normalizer {
         return;
       case 'control_request':
         this.state.outbound.set(frame.request_id as RequestId, { subtype: frame.request.subtype, request: frame.request });
-        interruptWritten(this.state.sendNow, frame.request, this.state.currentTurn !== null); // UX wave U4a
+        interruptWritten(this.state.sendNow, frame.request, this.state.currentTurn !== null || this.state.sheet.open?.started === true); // UX wave U4a; the question sheet's C5 (branch review, finding 3): a ring the engine started is a run a Stop interrupts, though its turn opens only at its echo
         return;
       case 'control_response': {
         const requestId = frame.response.request_id as RequestId;
@@ -745,6 +860,13 @@ export class Normalizer {
     // no turn opens at the write: the engine's `started` for this uuid opens it (promptLifecycle)
     if (uuid !== null) this.state.unstartedPrompts.add(uuid);
     this.state.lastUserMessageUuid = uuid;
+    // The question sheet's C5, M5 (§Y): MAWS's ring is no message of the person's, and is drawn only once the engine
+    // admits it (its echo, `ringAdmitted`): a ring the tool drops is never a row. One written while no turn is open
+    // waits for that admission, holding what its run brings
+    if (uuid !== null && this.state.sheet.rings.has(uuid)) {
+      if (this.state.currentTurn === null) this.state.sheet.open = { uuid, started: false, held: [] };
+      return;
+    }
     // UX wave U3 (UC-2, class `consent`; decision 10): MAWS's own "Approve and retry" message is the person's prompt or
     // steer and carries its arrival, which draws it as one line
     const consent = readArrivals({ type: 'user', origin: { kind: 'human' }, message: frame.message }).filter((arrival): arrival is Extract<Arrival, { class: 'consent' }> => arrival.class === 'consent');
@@ -762,6 +884,8 @@ export class Normalizer {
       case 'exit': {
         this.postTrustNotice(out, main); // C10: exited before answering initialize: nothing recorded
         launchEnded(this.state.arrivals, out); // UX wave U3 (decision 21): a line placed and not settled stands on no turn once its launch has ended
+        this.state.sheet.open = null; // the question sheet's C5, M5: a ring waiting for its admission ends with its launch
+        this.state.sheet.quiet.clear();
         const code = typeof meta.code === 'number' ? meta.code : null;
         const signal = stringOrNull(meta.signal);
         const reason = typeof meta.reason === 'string' ? (meta.reason as 'quit' | 'stop' | 'archive' | 'crash' | 'unknown' | 'budget' /* C12 */ | 'idle' /* E10 */) : code === 0 && signal === null ? 'unknown' : 'crash';
@@ -783,6 +907,9 @@ export class Normalizer {
         out.emit({ kind: 'notice.posted', level, text: stringOrNull(meta.text) ?? '', key: stringOrNull(meta.key) }, main);
         return;
       }
+      case 'sheet_ring': // the question sheet's C5 (§V, §Y): the uuid of the ring the next `out` row writes
+        if (typeof meta.messageUuid === 'string') this.state.sheet.rings.add(meta.messageUuid as MessageUuid);
+        return;
       case 'prestart': // ticket 851
         this.state.prestartHidden = meta.phase === 'hidden';
         return;
@@ -833,18 +960,22 @@ export class Normalizer {
         // is not told again, and what they told is the live reader's state after them, for the frames that follow and
         // the next reseed; a frame of a record read here is not read again (pushIn). The gap's frames never come
         const ctx = createBackfillContext({ sessionId: this.state.sessionId ?? ('unknown' as SessionId), agent: null, arrivals: this.state.arrivals.open });
+        const restamp = (events: SessionEvent[]) => {
+          for (const event of events) {
+            const payload: Partial<SessionEvent> = { ...event };
+            for (const key of ['id', 'sessionId', 'seq', 'at', 'agentId', 'parentToolUseId'] as const) delete payload[key]; // the base this row restamps
+            out.emit(payload as EventPayload, { agentId: event.agentId, parentToolUseId: event.parentToolUseId }, { at: event.at, reseeded: true });
+          }
+        };
         for (const raw of Array.isArray(meta.rows) ? meta.rows : []) {
           const parsed = TranscriptRecordSchema.safeParse(raw);
           if (!parsed.success || typeof parsed.data.uuid !== 'string' || this.state.reseeded.has(parsed.data.uuid)) continue;
           this.state.reseeded.add(parsed.data.uuid);
           const messageId = (parsed.data as { message?: { id?: unknown } }).message?.id;
           if (parsed.data.type === 'assistant' && typeof messageId === 'string') this.state.reseededMessages.add(messageId);
-          for (const event of recordToEvents(parsed.data, ctx)) {
-            const payload: Partial<SessionEvent> = { ...event };
-            for (const key of ['id', 'sessionId', 'seq', 'at', 'agentId', 'parentToolUseId'] as const) delete payload[key]; // the base this row restamps
-            out.emit(payload as EventPayload, { agentId: event.agentId, parentToolUseId: event.parentToolUseId }, { at: event.at, reseeded: true });
-          }
+          restamp(recordToEvents(parsed.data, ctx));
         }
+        restamp(releaseHeldRing(ctx, (uuid) => this.state.sheet.rings.has(uuid as MessageUuid))); // the question sheet's C5, M5: a ring whose context is past the gap's rows
         this.state.arrivals.open = ctx.arrivals; // UX wave U3
         for (const [lane, current] of this.state.streaming) if (current.apiMessageId === null || !this.state.reseededMessages.has(current.apiMessageId)) this.state.streaming.delete(lane);
         return;

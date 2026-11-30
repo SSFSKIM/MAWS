@@ -18,7 +18,7 @@ export const PLUS_MENU = {
 export const TOOLS_MENU = {
   label: 'Tools',
   question: 'Question',
-  questionFacts: { engine: "Claude Code's own question", maws: "MAWS's question" },
+  questionFacts: { engine: "The question sheet, or Claude Code's own", maws: "MAWS's question" },
 } as const;
 
 // The location popover's copy glyph, its name and its tooltip (C24)

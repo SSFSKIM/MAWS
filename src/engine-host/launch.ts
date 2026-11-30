@@ -10,6 +10,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { canonicalize } from 'org-protocol';
+import { OWN_ENTRYPOINT } from '@shared/engine/entrypoint';
 import { appInitialize } from '@shared/engine/initialize';
 import type { LaunchSpec } from '@shared/engine/launch-spec';
 import { GATEWAY_KEYS, readRoute, type LegacyRoute, type Route } from '@shared/engine/route'; // P5 O7 M9
@@ -136,14 +137,35 @@ function isAllowed(key: string): boolean {
   return ALLOWED_KEYS.has(key) || ALLOWED_PREFIXES.some((p) => key.startsWith(p));
 }
 
+// The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F2, F32, §R): a sheet launch
+// carries MAWS_QUESTION_SHEET, `<form>:<the session id buildLaunch resolved>`, the value under which sminos's tool takes
+// the session's sheet with runner `maws`. The form names the delivery: 2, the tool delivers and MAWS rings (the
+// composite's §5.4); a plugin that knows no form 2 passes the value over, and the session keeps the engine's own
+// question tool. A sheet launch is one whose set's question tool is `engine` and whose spec names the sminos home
+// MAWS's reader reads (`SMINOS_HOME` in the settings' env, which the spine writes: SMINOS_HOME_ENV,
+// src/services/sessions/launch-mapping.ts): a sheet whose record MAWS could not find is one nobody could answer.
+export const QUESTION_SHEET_ENV = 'MAWS_QUESTION_SHEET';
+export const QUESTION_SHEET_FORM = 2; // the delivery's form: the tool delivers, MAWS rings (composite §5.4)
+const SHEET_HOME_SETTING = 'SMINOS_HOME'; // the settings' env key the spine names the home under
+
+// Whether `spec` is a sheet launch (above): its set's question tool is the engine's and its settings name the home.
+function isSheetLaunch(spec: LaunchSpec): boolean {
+  if ((spec.mawsTools ?? FULL_MAWS_TOOL_SET).question !== 'engine') return false;
+  const env = spec.extraSettings?.env;
+  const home = env !== null && typeof env === 'object' && !Array.isArray(env) ? (env as Record<string, unknown>)[SHEET_HOME_SETTING] : undefined;
+  return typeof home === 'string' && home !== '';
+}
+
 // `spawnerPid`: the process that spawns the engine, which is the engine's parent (sminos membership, below). P5 O16 M2:
 // `holder`, a launch under a session host (holder/transport.ts): the gate's socket for the observer bridge, and
 // `spawnerPid` a placeholder the launcher replaces with the session host's pid once it has started (the engine's parent).
-export function buildEnvironment(spec: LaunchSpec, captured: Record<string, string>, relayUrl: string, spawnerPid: number, holder: { gateSocket: string } | null = null): Record<string, string> {
+// The question sheet's C5: `sessionId`, the id the launch runs under (buildLaunch's, resolved), which a sheet launch's
+// MAWS_QUESTION_SHEET names.
+export function buildEnvironment(spec: LaunchSpec, captured: Record<string, string>, relayUrl: string, spawnerPid: number, holder: { gateSocket: string } | null, sessionId: SessionId): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(captured)) if (isAllowed(key)) env[key] = value;
   env.CLAUDE_CODE_EMIT_TOOL_USE_SUMMARIES = 'false';
-  env.CLAUDE_CODE_ENTRYPOINT = 'sdk-ts'; // the probe's identity; every fixture was recorded under it
+  env.CLAUDE_CODE_ENTRYPOINT = OWN_ENTRYPOINT; // the probe's identity; every fixture was recorded under it
   env.CLAUDE_CODE_FORK_SUBAGENT = 'true'; // C12: kept (D9, ruled at M5): the terminal's interactive default; probe fixtures pass3/launch-env-{terminal,fork,unset}
   env.CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING = '1';
   env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS = '1'; // C12: session_state_changed on the wire (a host-facing option, C12 M5 probe)
@@ -178,6 +200,8 @@ export function buildEnvironment(spec: LaunchSpec, captured: Record<string, stri
   // P5 O16 M2 (Interfaces §E): where the observer bridge asks the engine host's gate (OX10); a refused connect is no gate
   // (nothing listens until M5). Never set without a session host, and never from the capture (`MAWS_*` fails the allowlist).
   if (holder !== null) env.MAWS_HOLDER_SOCKET = holder.gateSocket;
+  // The question sheet's C5 (F2): a sheet launch's form and session, never from the capture (`MAWS_*` fails the allowlist)
+  if (isSheetLaunch(spec)) env[QUESTION_SHEET_ENV] = `${QUESTION_SHEET_FORM}:${sessionId}`;
   env.TERM = 'dumb';
   env.DISABLE_AUTOUPDATER = '1'; // W13: MAWS's processes never race the user's own updater; Settings › Engine offers the update
   if (spec.subagentModel !== null) env.CLAUDE_CODE_SUBAGENT_MODEL = spec.subagentModel;
@@ -323,7 +347,7 @@ export function buildLaunch(
   return {
     bin: opts.bin,
     args,
-    env: buildEnvironment(spec, captured, opts.relayUrl, opts.spawnerPid, opts.holder ?? null),
+    env: buildEnvironment(spec, captured, opts.relayUrl, opts.spawnerPid, opts.holder ?? null, sessionId),
     cwd: spec.cwd,
     flagSettings,
     launchId: mintLaunchId(),

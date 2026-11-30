@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
 import type { LaunchSpec } from '@shared/engine/launch-spec';
+import type { SessionId } from '@shared/graph/ids';
 import { captureShellEnvironment } from '@shared/host/shell-env';
 import type { MawsPaneShow } from '@shared/ipc/schema/maws';
 import { TOOL_ERRORS, type AskAnswer } from '@shared/maws/tools';
@@ -205,7 +206,7 @@ describe('the maws tool server, live (E1 M2)', () => {
     if (resumable === null) ctx.skip('case 2 did not record a session');
     const { repo, engineSessionId } = resumable!;
     const captured = { ...withoutClaudeVariables(await captureShellEnvironment()), CLAUDE_CONFIG_DIR: g.home }; // E11 W-E: no inherited CLAUDE*
-    const env = buildEnvironment(liveSpec(repo, { subagentModel: null }), captured, RELAY_URL, process.pid);
+    const env = buildEnvironment(liveSpec(repo, { subagentModel: null }), captured, RELAY_URL, process.pid, null, engineSessionId as SessionId);
     delete env.CLAUDE_CODE_ENTRYPOINT; // a terminal launch, not the SDK's
     const prompt = 'Reply with the names of the tools you have whose names start with mcp__maws, or NONE if there are none.';
     const args = ['-p', '--resume', engineSessionId, '--output-format', 'stream-json', '--verbose', '--model', 'haiku', prompt];
