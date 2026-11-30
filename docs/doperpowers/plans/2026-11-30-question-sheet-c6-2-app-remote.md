@@ -19,7 +19,7 @@ What closes the child is its acceptance in the composite, cut into clauses under
 - [x] (2026-11-30) The re-check of that repair: five findings. Four taken (a session said gone invalidates what the window holds of it; a machine's serving is followed by its listing, not its generation; the cold case seeded before the app starts; case 3 claims its outcome alone). One taken in part: the sentence on a row after a `/clear` said more than the design gives and is corrected; binding a row to its transcript's engine session is declined, since a session of this Mac behaves the same and that path is C3's (logged in the tracker by M3). It is the document's last review: the milestones' task reviews and the branch review check it from here.
 - [x] (2026-11-29) Before M1: `origin/master` at `99d5a9e8b` merged (`792bbe598`); the composite's last commit is still `b132c1b96`, so the pin stands; of the files named here master changed only `transcript/view/context.tsx`, as the header says.
 - [x] (2026-11-30) M1 — The attention feed as a device that lists `rl2.sheet` is sent it: the reader, silence, a terminal session's row.
-- [ ] M2 — The sheet over a machine link: main's adapter, the link's gate, the feed.
+- [x] (2026-11-30) M2 — The sheet over a machine link: main's adapter, the link's gate, the feed.
 - [ ] M3 — The window: sheets per machine, the side sheet, the row and the waiting card.
 - [ ] M4 — The remote e2e group: the acceptance as written.
 - [ ] The branch review (medium rung).
@@ -218,7 +218,7 @@ What each name is answered with:
 | `done`, its result a `SheetPutResult` (`SheetPutResultSchema`) | that result |
 | `done` with any other result | `{ ok: false, why: 'failed', message }` |
 | `refused` with `grade`, `class`, `read-only`, `not-offered`, `malformed` or `too-large` | `{ ok: false, why: 'refused', message: <the reason, Z17> }`: nothing ran, and the same lines would be refused again |
-| any other `refused` (`offline`, `step-up-cancelled`, `stale`, `unavailable`, …), `not-sent`, `failed`, `unknown`, and the pending bound | `{ ok: false, why: 'failed', message: <the reason alone: for a `refused` outcome the reason `refusalReason` gives it; for `not-sent`, that the machine never received it; else the words `outcomeAsResult` or `pendingResult` gives that outcome, never beginning "Not sent"> }`: the lines are held to be sent again. The window draws a failed Send's message under its own "Not sent." (`memory.ts`'s `settle`), so a message that began "Not sent: " would say it twice |
+| any other `refused` (`offline`, `step-up-cancelled`, `stale`, `unavailable`, …), `not-sent`, `failed`, `unknown`, and the pending bound | `{ ok: false, why: 'failed', message: <the reason alone: for a `refused` outcome the reason `refusalReason` gives it; for `not-sent`, that the machine never received it; else the words `outcomeAsResult` or `pendingResult` gives that outcome; no word this adapter writes begins "Not sent" (a `failed` outcome forwards the machine's own error message, and no producer of one writes that prefix today)> }`: the lines are held to be sent again. The window draws a failed Send's message under its own "Not sent." (`memory.ts`'s `settle`), so a message that began "Not sent: " would say it twice |
 
 An act past the pending bound is not abandoned: the link goes on querying it, its late outcome is logged and changes nothing, and what became of its lines reaches the window through the lookup of their keys.
 
