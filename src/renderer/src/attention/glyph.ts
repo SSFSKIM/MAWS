@@ -7,11 +7,11 @@ import { ATTENTION_HEADINGS } from '@shared/attention/headings';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionRecord } from '@shared/graph/session';
 import type { SessionDigest } from '@shared/ipc/schema';
-import { listedStateOf } from '../sessions/listed-state'; // P5 O7 M10
+import { isWorking, listedStateOf } from '../sessions/listed-state'; // P5 O7 M10
 import type { ListedSession } from '../stores/sessions';
 import { isActionable, waits } from '@shared/attention/kinds';
 import { isSheetItem } from '@shared/attention/sheet-item';
-import { calmWaiting } from './derive';
+import { BOARD_HEADING, isBoardItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
 
 export type Glyph = { char: string; tone: 'accent' | 'warning' | 'info' | 'danger' | 'faint'; label: string; pulse: boolean };
 
@@ -36,8 +36,7 @@ export function glyphFor(record: SessionRecord, digest: SessionDigest | null, pe
   // W7: MAWS runs it and a foreign process resumed it too (contested); MAWS yields once that process writes
   if (holder.kind === 'self' && holder.contestedBy !== undefined) return glyph('⇄', 'warning', holder.contestedBy.kind === 'terminal' ? 'Contested: also live in terminal' : 'Contested: also live as background job');
 
-  // L5 (the composite's writer, 2026-11-27): sheet questions alone draw their calm glyph; beside anything else, the glyph is that other item's
-  const waiting = waitingGlyph(calmWaiting(open) ? open : open.filter((item) => !isSheetItem(item.id)));
+  const waiting = openGlyph(open, isWorking(digest, listed)); // the Task Board's B3: a task's mark pulses mid-turn
   if (waiting !== null) return waiting;
   const word = listedStateOf(digest, listed); // P5 O7 M10
   if (word !== null) return wordGlyph(word) ?? idleGlyph(record);
@@ -54,6 +53,17 @@ export function glyphFor(record: SessionRecord, digest: SessionDigest | null, pe
 }
 
 const idleGlyph = (record: SessionRecord): Glyph => (record.unread ? glyph('●', 'faint', 'Idle, unread') : glyph('○', 'faint', 'Idle'));
+
+// What the open actionable items give, in order: the items that are neither a sheet question nor a board item first; then
+// a board item's mark, the task's (the Task Board's B3, Q11 and N4 to N6: "Task for you" in the warning tone, pulsing
+// while the session works); then sheet questions standing alone, calm (L5, the composite's writer, 2026-11-27). A sheet
+// question beside a task gives the task's mark, and beside anything else that other item's glyph. Null with none open.
+function openGlyph(open: AttentionItem[], working: boolean): Glyph | null {
+  const others = waitingGlyph(open.filter((item) => !isSheetItem(item.id) && !isBoardItem(item.id)));
+  if (others !== null) return others;
+  if (open.some((item) => isBoardItem(item.id))) return glyph(BOARD_HEADING.char, BOARD_HEADING.tone, BOARD_HEADING.text, working);
+  return waitingGlyph(open.filter((item) => isSheetItem(item.id)));
+}
 
 // What the open actionable items ask for, the first matching row of the table; null with none.
 function waitingGlyph(open: AttentionItem[]): Glyph | null {
@@ -75,7 +85,7 @@ function waitingGlyph(open: AttentionItem[]): Glyph | null {
 // (the record's rows above), whatever the listing's word.
 export function listedGlyph(state: string, pending: AttentionItem[] = []): Glyph {
   const open = pending.filter((i) => waits(i) && isActionable(i));
-  return waitingGlyph(calmWaiting(open) ? open : open.filter((item) => !isSheetItem(item.id))) ?? wordGlyph(state) ?? glyph('○', 'faint', 'Idle');
+  return openGlyph(open, state === 'busy') ?? wordGlyph(state) ?? glyph('○', 'faint', 'Idle');
 }
 
 const STOPPED = 'Stopped';

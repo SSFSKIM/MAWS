@@ -1104,3 +1104,43 @@ describe('sheet items', () => {
     service.stop();
   });
 });
+
+// The Task Board's B3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §19; Q10, Q13): a sixth list, the
+// session's open blocking tasks from the board's watch (src/services/task-board/attention.ts), a live projection with no
+// request view, never restored from the store, and silent whole: a new task is the asker's mod's to announce.
+describe('board items', () => {
+  const boardItem = (task: string): AttentionItem =>
+    AttentionItemSchema.parse({
+      id: `board:${task}`, appSessionId: APP, sessionId: SID, kind: 'async_input', request: { requestId: task, toolUseId: null, taskId: null, agentId: null },
+      summary: 'Log in to the cloud console', createdAt: AT, state: 'pending', stateChangedAt: AT, expiresAt: null,
+    });
+
+  it('merges them after the rest, replaces them whole, each silent on every change; answers attention.request with none and asks the host nothing', async () => {
+    const { service, fire, batch, last, changed, handlers, dispatch } = setup();
+    await service.ready;
+    const permission = item({ kind: 'permission', state: 'pending' });
+    fire('session.brokerItems', { appSessionId: APP, items: [permission] });
+    const [t1, t4] = [boardItem('t1'), boardItem('t4')];
+    service.setBoardItems(APP, [t1]);
+    expect(changed.at(-1)).toEqual({ appSessionId: APP, items: [permission, t1], silent: [t1.id] });
+    service.setBoardItems(APP, [t1, t4]);
+    expect(changed.at(-1)).toEqual({ appSessionId: APP, items: [permission, t1, t4], silent: [t1.id, t4.id] });
+    expect(await handlers.get('attention.request')!({ appSessionId: APP, requestId: 't1' })).toEqual({ event: null });
+    expect(dispatch).not.toHaveBeenCalled();
+    batch(event('turn.started', { userMessageUuid: null, origin: 'human' })); // no turn retires them
+    expect(last()).toEqual([permission, t1, t4]);
+    service.setBoardItems(APP, [t4]);
+    expect(last()).toEqual([permission, t4]);
+    service.setBoardItems(APP, []);
+    expect(last()).toEqual([permission]);
+    service.stop();
+  });
+
+  it('is not restored from the store: the watch’s first read projects them again', async () => {
+    const { service, last } = setup({ store: new FakeStore([boardItem('t1')]) });
+    await service.ready;
+    expect(last()).toEqual([]);
+    expect(service.list()).toEqual([]);
+    service.stop();
+  });
+});

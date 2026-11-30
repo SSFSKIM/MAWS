@@ -13,6 +13,9 @@
 // session's too, since a sheet is answered without its process (an answer is queued). M4's review: it stays while the
 // sheet holds something the person acted on (`selectSheetHeld`), once no question of it waits, so a queued answer and
 // its Take back, or a note that another surface answered first, read where they were sent.
+// The Task Board's B3 M3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md N9, Q12; frame 6): each open
+// blocking task of the session is one bordered line under its last line, with Open, which shows the board at the task;
+// the mark and "Task for you" are the glyph's. A task is no request the card mounts: the request is the oldest of the rest.
 import { useEffect, type KeyboardEvent, type MouseEvent } from 'react';
 import { Tip } from '../ui/tip';
 import type { AttentionItem } from '@shared/graph/attention';
@@ -39,6 +42,10 @@ import { openListed } from '../sessions/remote-openers'; // P5 O7 M6
 import { isSheetItem } from '@shared/attention/sheet-item'; // the question sheet's C3 M4
 import { SheetInPlace } from '../tools/sheet/SheetInPlace';
 import { selectSheetHeld, useSheets } from '../stores/sheet';
+import { isBoardItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
+import { waits } from '@shared/attention/kinds'; // the Task Board's B3 M3
+import { useRegisteredActions } from '../transcript/view/registry'; // the Task Board's B3 M3
+import { BoardLine } from '../attention/BoardLine'; // the Task Board's B3 M3
 
 type PaneIndex = 0 | 1;
 
@@ -63,9 +70,11 @@ export function SessionCard({ appSessionId, paneIndex, showProject, stop, onFocu
   const controlled = useSessionControls(appSessionId) !== null; // P5 O9 M6: none for a session held elsewhere with no live bridge
   const listed = useSessions((s) => s.listed.get(appSessionId)); // P5 O7 M6: a session with no record carded by it; P5 O7 M10: a remote lane B record's state
   const held = useSheets((s) => selectSheetHeld(s, appSessionId)); // C3 M4's review
+  const actions = useRegisteredActions(); // the Task Board's B3 M3: a task line's Open
   if (!record) return listed ? <ListedCard listed={listed} showProject={showProject} stop={stop} onFocus={onFocus} onKeyDown={onKeyDown} /> : null;
 
-  const waiting = waitingItem(pending);
+  const waiting = waitingItem(pending.filter((item) => !isBoardItem(item.id))); // the Task Board's B3 M3: a task is a line of its own
+  const tasks = pending.filter((item) => isBoardItem(item.id) && waits(item));
   const asked = waiting?.tier === 1 && isSheetItem(waiting.oldest.id) ? waiting.oldest : null; // C3 M4: a sheet question first
   const request = controlled && waiting?.tier === 1 && asked === null ? waiting.oldest : null;
   const title = displayTitle(record);
@@ -106,6 +115,7 @@ export function SessionCard({ appSessionId, paneIndex, showProject, stop, onFocu
             {digest.lastAssistantLine}
           </p>
         )}
+        {tasks.map((task) => <BoardLine key={task.id} item={task} local={ipc.localMachine} actions={actions} className="mt-1" />)}
         {request && <CardRequest item={request} paneIndex={paneIndex} />}
         {(asked !== null || held) && <SheetInPlace appSessionId={appSessionId} className={REQUEST_FRAME} fallback={asked !== null && controlled && <CardRequest item={asked} paneIndex={paneIndex} />} />}
       </article>

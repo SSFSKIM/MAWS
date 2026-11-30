@@ -2322,4 +2322,104 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(board.heard().filter((call) => call.argv[1] === 'list' || call.argv[1] === 'show' || call.argv[1] === 'act'), 'no read of the board, no act').toEqual([]);
     expect(c.maws.consoleErrors()).toEqual([]);
   });
+
+  // The Task Board's B3 M3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md, M3's Proves; C.i, Q8 to Q13,
+  // N4 to N11): the task's mark on the session the task's target names, the case's session given the pin's asker's id as
+  // its engine id, so the stand-in's targets move its state. What the spine holds is read with `attention.list` (bare ids,
+  // as main holds them); what the window draws, on the sidebar, the tab, Needs you, the Overview and the session's cards.
+  const boardItems = async (c: Case) => value(await invoke(c.page, 'attention.list', undefined)).filter((entry) => entry.appSessionId === c.appId && entry.id.startsWith('board:')).map((entry) => entry.id).sort();
+  const seqOf = (fixture: string, side: 'before' | 'after') => (JSON.parse(storeOf(fixture, side)!) as { seq: number }).seq;
+  const sessionTab = async (c: Case) => c.page.locator(`[role="tab"][data-tab-id="session:${await addressed(c.page, c.appId)}"]`);
+  const mainTabs = (page: Page) => page.locator('[role="tab"][data-tab-id]').evaluateAll((tabs) => tabs.map((tab) => `${tab.getAttribute('data-tab-id')}:${tab.getAttribute('aria-selected')}`));
+  const TASK_FOR_YOU = 'Task for you';
+
+  test('the Task Board’s mark: a blocking task on this session marks its row and tab with □ by the poll alone, stands it in Needs you and the counts; its Waiting for you line, its Needs you row and its Overview card’s Open each show the board at the task with no tab moved; done through the board, the mark goes, and a needed task marks nothing (C.i)', async () => {
+    test.setTimeout(240_000);
+    const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current', side: 'after' }) });
+    const { page, maws } = c;
+    const board = boardOf(c);
+    await wideWindows(c);
+    const sidebar = sidebarOf(page);
+    const row = await sidebarRow(page, { appSessionId: c.appId });
+    // t1 done, t2 needed and open: the board is read (the row counts it) and nothing marks the session (N8)
+    await expect(tasksRow(page).locator('[data-tasks-count="muted"]')).toHaveText('1 open task', { timeout: 30_000 });
+    expect(await boardItems(c), 'a needed task marks nothing').toEqual([]);
+    await expect(row.getByRole('img', { name: TASK_FOR_YOU })).toHaveCount(0);
+
+    // t1 open and blocking again, by a replace of the store: within two seconds, by the poll alone (N4, N7)
+    await row.click(); // its tab, in the focused pane
+    const tab = await sessionTab(c);
+    await expect(tab).toBeVisible({ timeout: 15_000 });
+    board.changed('done-current', 'before', seqOf('done-current', 'after') + 1, () => {});
+    await expect(row.getByRole('img', { name: TASK_FOR_YOU }), 'the tree row').toHaveText(TASK_MARK, { timeout: 2_000 });
+    await expect(tab.getByRole('img', { name: TASK_FOR_YOU }), 'the tab').toHaveText(TASK_MARK);
+    expect(await boardItems(c)).toEqual(['board:t1']);
+    const needsYou = sidebar.getByRole('list', { name: 'Needs you' }).locator(`[data-needs-you="${await addressed(page, c.appId)}"]`);
+    await expect(needsYou).toHaveAccessibleName(/ · Task for you$/);
+    await expect(needsYou.locator('[data-tone]'), 'the list’s ◐ in the warning tone').toHaveAttribute('data-tone', 'warning');
+    await expect(needsYou.locator('[data-tone]')).toHaveText('◐');
+    await expect(page.getByRole('button', { name: 'Overview, 1 waiting', exact: true }), 'the Overview button’s count').toBeVisible();
+    await expect.poll(() => badge(maws), 'the dock badge counts it').toBe('1');
+
+    // N10: its Waiting for you card lists the task with the mark; choosing the line shows the board at that task
+    const cards = await showSessionCards(page);
+    const line = cards.getByRole('region', { name: 'Waiting for you', exact: true }).locator(`[data-waiting-card-line="${await addressed(page, 'board:t1')}"]`);
+    await expect(line).toContainText(`${TASK_MARK}Log in to the cloud console`);
+    await expect(main(page).getByRole('button', { name: 'Needs your input. Scroll to the request' }), 'a task raises no jump pill').toHaveCount(0);
+    const tabs = await mainTabs(page);
+    await line.click();
+    await expect(taskCard(page, 't1'), 'the board at t1').toBeVisible({ timeout: 15_000 });
+    await backToTabs(page);
+
+    // Q12: the Needs you row shows the board at the task and moves no tab
+    await needsYou.click();
+    await expect(taskCard(page, 't1')).toBeVisible({ timeout: 15_000 });
+    await backToTabs(page);
+    expect(await mainTabs(page), 'no tab opened or moved').toEqual(tabs);
+
+    // N9: the Overview card reads the mark with the task's line, whose Open shows the board at it
+    await maws.app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('tab.overview')?.click());
+    const overview = main(page).getByRole('dialog', { name: 'Overview' });
+    const overviewCard = overview.locator(`[data-card="${await addressed(page, c.appId)}"]`);
+    await expect(overviewCard.getByRole('img', { name: TASK_FOR_YOU })).toBeVisible({ timeout: 10_000 });
+    await expect(overviewCard.locator('[data-board-line]')).toHaveText('t1Log in to the cloud consoleOpen');
+    await overviewCard.getByRole('button', { name: 'Open t1 on the task board', exact: true }).click();
+    await expect(taskCard(page, 't1')).toBeVisible({ timeout: 15_000 });
+    expect(board.acts(), 'an address writes nothing (Q6)').toEqual([]);
+
+    // done through the board: the mark, the Needs you row and the counts go; t2, needed, marks nothing
+    await seeFirst(c, 't1');
+    board.stageOn('done-current', 't1');
+    await noteField(page, 't1').fill('logged in with account B');
+    await cardButton(page, 't1', 'Done').click();
+    await expect.poll(() => board.task('t1').state, { timeout: 10_000 }).toBe('done');
+    await expect(row.getByRole('img', { name: TASK_FOR_YOU })).toHaveCount(0, { timeout: 5_000 });
+    await expect(sidebar.getByRole('list', { name: 'Needs you' })).toHaveCount(0);
+    await expect.poll(() => badge(maws)).toBe('');
+    expect(await boardItems(c)).toEqual([]);
+    expect(maws.consoleErrors()).toEqual([]);
+  });
+
+  test('the Task Board’s mark follows the target: ended, nothing is marked and the Tasks row still counts the task; stopped, the mark and the Needs you row stand (C.i, N7, N8)', async () => {
+    test.setTimeout(180_000);
+    const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current', targets: { state: 'ended', project_name: 'quayside' } }) });
+    const { page } = c;
+    const board = boardOf(c);
+    await wideWindows(c);
+    const row = await sidebarRow(page, { appSessionId: c.appId });
+    await expect(tasksRow(page).locator('[data-tasks-count="warning"]'), 'the Tasks row counts it').toHaveText(`${TASK_MARK}1 blocking task`, { timeout: 30_000 });
+    expect(await boardItems(c), 'an ended target marks nobody').toEqual([]);
+    await expect(row.getByRole('img', { name: TASK_FOR_YOU })).toHaveCount(0);
+    await expect(sidebarOf(page).getByRole('list', { name: 'Needs you' })).toHaveCount(0);
+
+    // the asker stopped with no write: the page on screen reads the board every few seconds, and the mark follows
+    await openBoard(page);
+    board.targets(BOARD_STOPPED);
+    await expect(row.getByRole('img', { name: TASK_FOR_YOU })).toHaveText(TASK_MARK, { timeout: 15_000 });
+    const needsYou = sidebarOf(page).getByRole('list', { name: 'Needs you' }).locator(`[data-needs-you="${await addressed(page, c.appId)}"]`);
+    await expect(needsYou.locator('[data-tone]')).toHaveAttribute('data-tone', 'warning');
+    expect(await boardItems(c)).toEqual(['board:t1']);
+    expect(board.acts()).toEqual([]);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
 });

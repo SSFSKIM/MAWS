@@ -9,8 +9,13 @@
 // The question sheet's C3 M4 (docs/doperpowers/plans/2026-11-23-question-sheet-c3-maws-app.md §H): a sheet question is
 // in no transcript; its way is the session's sheet, at the question (the transcript actions' `openSheet`), which every
 // caller reaches by the person's act once it has shown the session.
+// The Task Board's B3 M3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §19, Q12): a board item is in no
+// transcript either; this machine's opens the board at its task (the transcript actions' `openTaskBoard`), and another
+// machine's, another store's task with no board here, goes to nothing of a transcript.
 import type { AppSessionId, AttentionId } from '@shared/graph/ids';
 import { questionOfItem } from '@shared/attention/sheet-item';
+import { localTaskOf, taskOfItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
+import { ipc } from '../ipc/client';
 import { openCardSession, useFloatingCard } from '../shell/floating';
 import { selectWaitingRequests, useAttention } from '../stores/attention';
 import { panelInMain } from '../app/regions';
@@ -56,6 +61,11 @@ export function showWaiting(appSessionId: AppSessionId, attentionId: AttentionId
   forget(); // any later call replaces what an earlier one left remembered, whatever it finds
   const id = attentionId ?? selectWaitingRequests(useAttention.getState(), appSessionId)[0]?.id ?? null;
   if (id === null) return; // nothing waits: nothing to show, and nothing was named that could be gone
+  if (taskOfItem(id) !== null) {
+    const task = localTaskOf(id, ipc.localMachine);
+    if (task !== null) registeredActions().openTaskBoard(task);
+    return;
+  }
   const question = questionOfItem(id);
   if (question !== null) return registeredActions().openSheet(appSessionId, question.questionId);
   const views = waitingViewsOf(appSessionId);

@@ -9,9 +9,14 @@
 // composite's writer, 2026-11-27, over M4's review): a session's card stays once its questions no longer wait only while
 // its sheet holds a Send still in the air or an act whose note waits (`heldSheets`), after the waiting ones; a queued
 // answer, a queued dismissal and an accepted outcome leave with the card, Take back staying in the side sheet.
+// The Task Board's B3 M3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md N9, Q12): a task is N9's bordered
+// line under its session's title, with Open, in place of a request card; a session's tasks make no sheet card.
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId } from '@shared/graph/ids';
 import { isSheetItem } from '@shared/attention/sheet-item';
+import { isBoardItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
+import { BoardLine } from '../attention/BoardLine'; // the Task Board's B3 M3
+import { useRegisteredActions } from '../transcript/view/registry'; // the Task Board's B3 M3
 import { MachineChip } from '../app/MachineChip';
 import { ipc } from '../ipc/client';
 import { RequestCard } from '../request-card';
@@ -40,6 +45,7 @@ export function Waiting({ project }: { project: string }) {
     <section data-channel-waiting aria-label={CHANNEL.waiting} className="flex flex-col gap-3 border-t border-border pt-4">
       <h2 className="m-0 text-ui-sm font-medium text-fg-muted">{CHANNEL.waiting}</h2>
       {items.map((item, at) => {
+        if (isBoardItem(item.id)) return <TaskCard key={item.id} item={item} />;
         if (!isSheetItem(item.id)) return <WaitingCard key={item.id} item={item} />;
         const first = items.findIndex((other) => other.appSessionId === item.appSessionId && isSheetItem(other.id)) === at;
         return first ? <SheetCard key={`sheet:${item.appSessionId}`} appSessionId={item.appSessionId} items={items.filter((other) => other.appSessionId === item.appSessionId && isSheetItem(other.id))} /> : null;
@@ -60,6 +66,21 @@ function WaitingCard({ item }: { item: AttentionItem }) {
         <MachineChip address={item.appSessionId} />
       </div>
       <RequestCard item={item} request={null} placement="inline" paneIndex={null} askInPlace />
+    </div>
+  );
+}
+
+// The Task Board's B3 M3: one task of a session, its line under the session's title
+function TaskCard({ item }: { item: AttentionItem }) {
+  const title = useSessionTitle(item.appSessionId);
+  const actions = useRegisteredActions();
+  return (
+    <div data-channel-card={item.id} className="flex min-w-0 flex-col gap-1.5">
+      <div className="flex min-w-0 items-baseline gap-1.5 text-ui-sm">
+        <span className="truncate font-medium text-fg">{title}</span>
+        <MachineChip address={item.appSessionId} />
+      </div>
+      <BoardLine item={item} local={ipc.localMachine} actions={actions} />
     </div>
   );
 }

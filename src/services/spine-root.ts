@@ -67,6 +67,7 @@ import { createTaskBoardService, type TaskBoardService } from './task-board/serv
 import { boardOn } from './task-board/on'; // the Task Board's B3 M1
 import { registerTaskBoard } from './task-board/register'; // the Task Board's B3 M1
 import { watchBoard } from './task-board/watch'; // the Task Board's B3 M1
+import { feedBoardItems } from './task-board/attention'; // the Task Board's B3 M3
 import { startLibrary } from './library';
 import { registerLibraryReads } from './library/files';
 import { registerMachineOps } from './machine-ops';
@@ -391,7 +392,18 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     // once here, says the board is on; off, it answers `{ on: false }` and the other commands answer what the service does
     const watch = watchBoard({ service, home, on: boardOn(deps.env, () => engineEnv), wakes: () => false, emit: (state) => void bus.emit('taskBoard.changed', state) });
     registerTaskBoard(service, watch, bus.register);
+    // M3 (§19; Q9, Q10): each open blocking task whose target the index holds, and not archived, is a silent item of that
+    // session's list, projected at each read of the watch and each change of the index; nothing while the board is off,
+    // which the watch never reads
+    const offBoardItems = attention
+      ? feedBoardItems(watch, (appSessionId, items) => attention.setBoardItems(appSessionId, items), {
+          byEngineId: (engineSessionId) => (index.unavailable === null ? (index.sessions.getByEngineId(engineSessionId as SessionId)?.appId ?? null) : null),
+          archived: (appSessionId) => index.unavailable === null && index.sessions.get(appSessionId)?.archived === true,
+          onChange: (listener) => (index.unavailable === null ? index.sessions.onChange((record) => listener(record.appId)) : () => {}),
+        })
+      : () => {};
     parts.push(['task board', () => {
+      offBoardItems();
       watch.stop();
       service.stop();
     }]);

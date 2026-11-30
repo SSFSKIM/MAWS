@@ -9,10 +9,15 @@
 // frame 4): a sheet question's line is its calm mark, the question's sentence, "from <agent>" when a subagent asked
 // (named by the transcript's rows, else by the sheet), and its age; where the card is too narrow for all four, "from
 // <agent>" gives way before the question does, whole or not at all (SheetLine). Choosing it opens the session's sheet at the question.
+// The Task Board's B3 M3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md N10, Q12; frame 6): a task is one
+// line, its mark, its title cut with an ellipsis and how long it has waited, among the others by age; choosing it shows
+// this machine's board at the task. Another machine's task has no board here: its line reads the same and opens nothing.
 import { useEffect } from 'react';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AgentId, AppSessionId } from '@shared/graph/ids';
-import { ATTENTION_HEADINGS } from '@shared/attention/headings';
+import { headingOf } from '@shared/attention/headings';
+import { localTaskOf, taskOfItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
+import { ipc } from '../ipc/client';
 import { questionOfItem } from '@shared/attention/sheet-item';
 import type { SheetModel } from '@shared/sheet/model';
 import { useNow } from '../app/use-now';
@@ -57,7 +62,8 @@ export function WaitingCard({ appSessionId }: { appSessionId: AppSessionId }) {
         {items.map((item) => {
           const question = questionOfItem(item.id);
           if (question !== null) return <SheetLine key={item.id} item={item} from={sheetFrom(item, question.questionId)} age={itemAge(item, now)} onChoose={() => registeredActions().openSheet(appSessionId, question.questionId)} />;
-          const heading = ATTENTION_HEADINGS[item.kind];
+          if (taskOfItem(item.id) !== null) return <TaskLine key={item.id} item={item} age={itemAge(item, now)} />;
+          const heading = headingOf(item);
           const from = item.request.agentId === null ? null : requesterName(rows ?? [], item.request.agentId as AgentId);
           return (
             <button key={item.id} type="button" className={LINE} title={item.summary} data-waiting-card-line={item.id} onClick={() => showWaiting(appSessionId, item.id)}>
@@ -86,7 +92,7 @@ export function WaitingCard({ appSessionId }: { appSessionId: AppSessionId }) {
 // and the age it wraps out of sight, and the question takes the line. The line's accessible name keeps it, and so does
 // its tip, which keyboard focus opens (board ticket 815: no system title); the name already says it, so no description.
 function SheetLine({ item, from, age, onChoose }: { item: AttentionItem; from: string | null; age: string; onChoose(): void }) {
-  const heading = ATTENTION_HEADINGS[item.kind];
+  const heading = headingOf(item);
   const asker = from === null ? null : WAITING.from(from);
   return (
     <Tip content={asker === null ? item.summary : `${item.summary} ${asker}`}>
@@ -101,5 +107,27 @@ function SheetLine({ item, from, age, onChoose }: { item: AttentionItem; from: s
         <span className="shrink-0 text-fg-muted tabular-nums">{age}</span>
       </button>
     </Tip>
+  );
+}
+
+// A task's line (N10): the mark, the title cut with an ellipsis, and its age; choosing it shows this machine's board at
+// the task. Another machine's task is drawn the same, as no control.
+function TaskLine({ item, age }: { item: AttentionItem; age: string }) {
+  const heading = headingOf(item);
+  const task = localTaskOf(item.id, ipc.localMachine);
+  const body = (
+    <>
+      <span aria-hidden className={`shrink-0 ${TONE_CLASS[heading.tone]}`}>
+        {heading.char}
+      </span>
+      <span className="min-w-0 flex-1 truncate">{item.summary}</span>
+      <span className="shrink-0 text-fg-muted tabular-nums">{age}</span>
+    </>
+  );
+  if (task === null) return <div className={LINE} title={item.summary} data-waiting-card-line={item.id}>{body}</div>;
+  return (
+    <button type="button" className={LINE} title={item.summary} aria-label={`${heading.text}: ${item.summary}, ${age}`} data-waiting-card-line={item.id} onClick={() => registeredActions().openTaskBoard(task)}>
+      {body}
+    </button>
   );
 }

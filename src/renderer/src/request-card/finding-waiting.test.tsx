@@ -16,7 +16,7 @@ import type { PreloadBridge } from '@shared/ipc/schema';
 import { bareOf } from '@shared/machine/address';
 import { record } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
-import { at, TEST_MACHINE } from '../../../../test/support/machine';
+import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { connectAttention } from '../attention/navigation';
 import { resetSurfaceRegistry } from '../engine-surface/registry';
 import { ipc } from '../ipc/client';
@@ -276,6 +276,60 @@ describe('a sheet question in Waiting for you', () => {
     act(() => showWaiting(APP, null)); // the session's oldest waiting
     expect(opened).toEqual([[APP, 'q4'], [APP, 'q4']]);
     expect(toasts()).toEqual([]);
+  });
+});
+
+// The Task Board's B3 M3 (N10, Q12; frame 6): a task's line in the card, and its way, which is the board at the task. A
+// board item as the spine makes it (src/shared/attention/board-item.ts) and the page holds it (addressed); it names no call.
+function taskItem(task: string, minute: number, machine: string = TEST_MACHINE): AttentionItem {
+  const at0 = `2026-11-24T09:${String(minute).padStart(2, '0')}:00.000Z`;
+  return {
+    id: `${machine}/board:${task}` as AttentionId, appSessionId: APP, sessionId: SHEET.session as AttentionItem['sessionId'], kind: 'async_input',
+    request: { requestId: task as AttentionItem['request']['requestId'], toolUseId: null, taskId: null, agentId: null },
+    summary: `Title of ${task}`, createdAt: at0, state: 'pending', stateChangedAt: at0, expiresAt: null,
+  };
+}
+
+describe('a task in Waiting for you', () => {
+  let boards: string[];
+  beforeEach(() => {
+    boards = [];
+    offs.push(registerTranscriptActions({ openTaskBoard: (task) => void boards.push(task) }));
+  });
+
+  it('is a line of its own among the others by age: the task’s mark in the warning tone, the title, how long it has waited', async () => {
+    const WaitingCard = await waitingCard();
+    const { prompt } = scene();
+    act(() => useAttention.getState().applySnapshot([prompt, taskItem('t7', 0)], TEST_MACHINE));
+    render(<WaitingCard appSessionId={APP} />);
+    const all = [...card()!.querySelectorAll<HTMLElement>('[data-waiting-card-line]')];
+    expect(all.map((line) => line.dataset.waitingCardLine)).toEqual([taskItem('t7', 0).id, prompt.id]); // oldest first
+    const mark = all[0]!.querySelector('[aria-hidden]')!;
+    expect([mark.textContent, mark.className.includes('text-warning')]).toEqual(['□', true]);
+    expect(all[0]!.textContent).toMatch(/^□Title of t7waiting /);
+  });
+
+  it('shows the board at its task when chosen, and nothing in the transcript: no form, no end card, no toast', async () => {
+    const WaitingCard = await waitingCard();
+    const { prompt } = scene();
+    await mount([prompt, taskItem('t7', 0)], <WaitingCard appSessionId={APP} />);
+    await waitFor(() => expect(end()?.querySelector('[data-request-card]')).not.toBeNull());
+    expect(end()!.querySelectorAll('[data-request-card]')).toHaveLength(1); // the prompt's alone
+    fireEvent.click(cardLine(taskItem('t7', 0).id));
+    expect(boards).toEqual(['t7']);
+    expect(toasts()).toEqual([]);
+  });
+
+  it('of another machine reads the same and opens nothing: there is no board of its machine here', async () => {
+    const WaitingCard = await waitingCard();
+    const theirs = taskItem('t7', 0, OTHER_MACHINE);
+    act(() => useAttention.getState().applySnapshot([theirs], TEST_MACHINE));
+    render(<WaitingCard appSessionId={APP} />);
+    const line = cardLine(theirs.id);
+    expect(line.tagName).not.toBe('BUTTON');
+    expect(line.textContent).toMatch(/^□Title of t7waiting /);
+    fireEvent.click(line);
+    expect(boards).toEqual([]);
   });
 });
 
@@ -670,5 +724,15 @@ describe('the jump button', () => {
     see(() => false);
     await waitFor(() => expect(jump()?.getAttribute('aria-label')).toBe('Jump to latest'));
     expect(jump()!.dataset.state).not.toBe('input'); // the plain arrow: its state its tip's (board ticket 815: a named glyph)
+  });
+
+  // The Task Board's B3 M3 (§19, Q12): a task is placed nowhere in a transcript, so it raises no pill
+  it('with a task alone waiting the pill is the plain arrow', async () => {
+    scene();
+    await mount([taskItem('t7', 0)]);
+    fireEvent.wheel(scroller(), { deltaY: -100 });
+    see(() => false);
+    await waitFor(() => expect(jump()?.getAttribute('aria-label')).toBe('Jump to latest'));
+    expect(jump()!.dataset.state).not.toBe('input');
   });
 });

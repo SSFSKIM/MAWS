@@ -28,6 +28,7 @@ import { SHEET_WORDS } from '../sheet';
 import { preloadOf } from '../test-support/preload-of';
 import type { SheetLine } from '@shared/sheet/model';
 import { vi } from 'vitest';
+import { registerTranscriptActions } from '../transcript/view/registry'; // the Task Board's B3 M3
 vi.mock('../transcript/view/markdown/Markdown', () => ({ Markdown: ({ markdown }: { markdown: string }) => <div data-markdown="">{markdown}</div> }));
 
 const nine = scenarioFile('nine-sessions');
@@ -403,5 +404,33 @@ describe('a session whose sheet questions wait', () => {
     await waitFor(() => expect(within(fix()).queryByText(SHEET_WORDS.queuedStopped)).toBeNull());
     expect(fix().querySelectorAll('[data-sheet-in-place]')).toHaveLength(1);
     expect(fix().querySelector('[data-sheet-question="q7"]'), 'open again, its line in the card').not.toBeNull();
+  });
+});
+
+// The Task Board's B3 M3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md N9, Q12; frame 6): a session with
+// an open blocking task, stopped, stands in Needs you; its card reads the mark and "Task for you", and its task is one
+// bordered line, the id faint, the title, and Open, which shows the board at the task. A request beside it is still the
+// card's request. Nothing is closed from there.
+describe('a session that holds an open blocking task', () => {
+  const task = (appSessionId: AppSessionId, id: string, minute: number) =>
+    item(appSessionId, 'async_input', `2026-09-28T07:0${minute}:00.000Z`, { id: addressOf(TEST_MACHINE, `board:${id}`) as never, summary: `Pay the proof invoice ${id}`, request: { requestId: id as never, toolUseId: null, taskId: null, agentId: null } });
+
+  it('reads the mark and Task for you, and draws a line a task whose Open shows the board at it; a request beside it keeps its card', async () => {
+    const boards: string[] = [];
+    offs.push(registerTranscriptActions({ openTaskBoard: (id) => void boards.push(id) }));
+    const id = idOf('Settings idle probe');
+    act(() => useSessions.setState((s) => ({ records: new Map(s.records).set(id, { ...s.records.get(id)!, holder: { kind: 'none' } }) })));
+    act(() => useAttention.getState().applyChanged({ appSessionId: id, items: [task(id, 't9', 1)] }, TEST_MACHINE));
+    render(<Overview paneIndex={0} />);
+    expect(cardTitles(group('Needs you'))).toContain('Settings idle probe');
+    const probe = card('Settings idle probe');
+    expect(within(probe).getByRole('img', { name: 'Task for you' }).textContent).toBe('□');
+    expect(within(probe).getByTestId('card-activity').textContent).toBe('Task for you');
+    const line = probe.querySelector<HTMLElement>('[data-board-line]')!;
+    expect(line.textContent).toBe('t9Pay the proof invoice t9Open');
+    expect(probe.querySelectorAll('[data-request-card]'), 'a task is no request card').toHaveLength(0);
+    await userEvent.setup().click(within(line).getByRole('button', { name: 'Open t9 on the task board' }));
+    expect(boards).toEqual(['t9']);
+    expect(activeTab(useLayout.getState().main), 'Open opens no session').toBeNull();
   });
 });

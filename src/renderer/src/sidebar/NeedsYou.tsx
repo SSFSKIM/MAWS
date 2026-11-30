@@ -5,11 +5,14 @@
 // opener; a greyed machine's rows (`greyed`, main's word: its link went down and no snapshot has come since) follow the
 // live ones, drawn muted with the reason in their label, and the heading counts only the live ones.
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { ATTENTION_HEADINGS } from '@shared/attention/headings';
+import { headingOf } from '@shared/attention/headings';
+import { localTaskOf } from '@shared/attention/board-item'; // the Task Board's B3 M3
 import { waitsOnAnswer } from '@shared/attention/kinds'; // UX wave U1b
 import type { AppSessionId } from '@shared/graph/ids'; // P2-C
 import type { SessionRecord } from '@shared/graph/session'; // P5 O7 M6
 import { MachineChip } from '../app/MachineChip';
+import { ipc } from '../ipc/client';
+import { openTaskBoard } from '../main/task-board'; // the Task Board's B3 M3
 import { greyWords, useMachineMark } from '../app/machine-mark';
 import { openAnchor, ownerAnchorOf } from '../attention/anchor'; // P2-C
 import type { NeedsYouRow } from '../attention/derive';
@@ -107,12 +110,15 @@ function NeedsYouItem({ row, labels, selected, tabStop, onFocus, onBlur, onKeyDo
   const project = (record === undefined || record.projectId === null ? undefined : labels.get(record.projectId)) ?? machine.name;
   const title = record !== undefined ? displayTitle(record) : listedTitle(listed ?? { title: '' });
   const anchor = ownerAnchorOf(row.oldest); // P2-C: a question left or a must-read reads its summary and opens at its mark
-  const reason = anchor !== null ? row.oldest.summary : ATTENTION_HEADINGS[row.oldest.kind].text;
+  const reason = anchor !== null ? row.oldest.summary : headingOf(row.oldest).text;
+  const task = localTaskOf(row.oldest.id, ipc.localMachine); // the Task Board's B3 M3: this machine's task, opened on its board
   // every activation opens the session its way (a click takes the focused pane's place; ⌘-click and a middle click give
   // it a tab of its own), and an owner item's lands on its mark (P2-C); P5 O7 M6: a plain click on another machine's
   // listed session goes through its lane's opener (M2's pane, which tries a session it could not place again); UX wave U7
   // (ticket 559): every activation, an owner item's included, with the opener's new-tab request for a ⌘-click and a middle click
+  // The Task Board's B3 M3 (Q12): a row whose item is this machine's task opens the board at it, and moves no tab
   const open = (how: OpenSessionOptions) => {
+    if (task !== null) return openTaskBoard(task);
     const openSession = (id: AppSessionId) => {
       if (!openListed(id, how.how === 'tab' ? { newTab: true } : undefined)) useLayout.getState().openSession(id, how);
     };

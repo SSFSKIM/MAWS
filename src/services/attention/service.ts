@@ -28,6 +28,10 @@
 // open sheet question of the session's record (`setSheetItems`, src/services/sheet/attention.ts), a live projection as
 // lane A's is: never restored (the sheet service re-projects its records at start), retired by no turn, and with no
 // request view (`attention.request` answers none for one: a sheet question is answered on the sheet).
+// The Task Board's B3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §19; Q10, Q13): a sixth list, each
+// open blocking task whose target is the session (`setBoardItems`, src/services/task-board/attention.ts), a live
+// projection of the board's watch: never restored (the watch's first read projects it again), retired by no turn, with
+// no request view, and every item silent: a new task is the asker's mod's to announce, never MAWS's.
 import type { AttentionItem } from '@shared/graph/attention';
 import { waits } from '@shared/attention/kinds';
 import type { SessionEvent } from '@shared/graph/events';
@@ -134,6 +138,8 @@ export interface AttentionService {
   // The question sheet's C3 M4: the session's sheet items whole (replacing the last); `silent` ids join `restoredIds`
   // before the change is emitted, as the owner channel's do (questions that waited before the launch, an unarchive).
   setSheetItems(appSessionId: AppSessionId, items: AttentionItem[], silent: readonly AttentionId[]): void;
+  // The Task Board's B3: the session's board items whole (replacing the last), each one silent.
+  setBoardItems(appSessionId: AppSessionId, items: AttentionItem[]): void;
   // The session was seen up to `at` (ms; its last-seen mark moved): its errors raised at or before then retire for good.
   seen(appSessionId: AppSessionId, at: number): void;
   settled(): Promise<void>; // every change so far has reached the store
@@ -150,6 +156,7 @@ interface SessionState {
   owner: AttentionItem[]; // P2-C: the owner channel's projection
   laneA: { item: AttentionItem; request: SessionEvent }[]; // P5 O9 M6
   sheet: AttentionItem[]; // the question sheet's C3 M4
+  board: AttentionItem[]; // the Task Board's B3
   signature: string;
   // retired live since this run started, per kind: the moment (ms) before which a persisted item of the kind stays retired
   retiredBefore: Map<AttentionItem['kind'], number>;
@@ -170,10 +177,10 @@ export function startAttentionService(deps: AttentionServiceDeps): AttentionServ
 
   const stateOf = (id: AppSessionId): SessionState => {
     let state = sessions.get(id);
-    if (!state) sessions.set(id, (state = { broker: [], derived: new Map(), owner: [], laneA: [], sheet: [], signature: '[]', retiredBefore: new Map(), apiError: null, mode: null, unreconciled: new Set() }));
+    if (!state) sessions.set(id, (state = { broker: [], derived: new Map(), owner: [], laneA: [], sheet: [], board: [], signature: '[]', retiredBefore: new Map(), apiError: null, mode: null, unreconciled: new Set() }));
     return state;
   };
-  const merged = (state: SessionState): AttentionItem[] => [...state.broker, ...state.derived.values(), ...state.owner, ...state.laneA.map((e) => e.item), ...state.sheet];
+  const merged = (state: SessionState): AttentionItem[] => [...state.broker, ...state.derived.values(), ...state.owner, ...state.laneA.map((e) => e.item), ...state.sheet, ...state.board];
 
   // Persistence (M5 review): the sessions whose stored list is behind the in-memory one, written in order; a failed
   // write stays owed, is retried with the next change and after PERSIST_RETRY_MS, and makes settled() reject until a
@@ -512,6 +519,14 @@ export function startAttentionService(deps: AttentionServiceDeps): AttentionServ
     changed(id, state);
   };
 
+  // The Task Board's B3: a live projection, as the sheet's, and silent whole (Q10)
+  const setBoardItems = (id: AppSessionId, items: AttentionItem[]) => {
+    for (const item of items) restoredIds.add(item.id);
+    const state = stateOf(id);
+    state.board = [...items];
+    changed(id, state);
+  };
+
   return {
     ready,
     restoredIds,
@@ -519,6 +534,7 @@ export function startAttentionService(deps: AttentionServiceDeps): AttentionServ
     setOwnerItems, // P2-C
     setLaneAItems, // P5 O9 M6
     setSheetItems, // the question sheet's C3 M4
+    setBoardItems, // the Task Board's B3
     seen,
     settled: async () => {
       await attempt;

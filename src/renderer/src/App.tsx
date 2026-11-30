@@ -13,6 +13,7 @@ import { connectShell } from './ipc/events';
 import { connectLaneA } from './stores/lane-a'; // P5 O9 M5
 import { connectSheets } from './stores/sheet'; // the question sheet's C3 M2
 import { connectTaskBoard } from './stores/task-board'; // the Task Board's B3 M2
+import { openTaskBoard } from './main/task-board'; // the Task Board's B3 M3
 import { connectRemoteLaneA } from './lane-a/remote-connect'; // P5 O9 M9
 import { connectRemoteLaneB } from './lane-b/remote-connect'; // P5 O7 M2
 import { connectHubAccess } from './stores/hub-access'; // P5 O7 M2
@@ -308,6 +309,8 @@ export function App() {
     registerPanelTool(sheetTool);
   }, []);
   useEffect(() => registerMawsTranscriptActions({ openSheet }), []);
+  // The Task Board's B3 M3: every task's line opens this machine's board at the task, through the one opener
+  useEffect(() => registerMawsTranscriptActions({ openTaskBoard }), []);
   // E1 end
   // E6 start: the Source control tool in the panel's "+" menu (and `show_pane`'s `source-control`), registered once and
   // never unregistered, as C8a's block does
