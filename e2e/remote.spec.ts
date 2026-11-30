@@ -5263,11 +5263,13 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
         await quoting(expect(card).toBeFocused({ timeout: 60_000 }), s.said);
         await card.getByRole('radio', { name: 'Passkeys', exact: true }).click();
         const [claimed, put] = [putsClaimedOnB(b), door.puts()];
+        let generation = -1;
         door.hold();
         try {
           await sheet.getByRole('button', { name: SHEET_WORDS.send(1), exact: true }).click();
           await quoting(expect.poll(() => [putsClaimedOnB(b) - claimed, door.puts() - put], { timeout: 60_000, message: 'B’s ledger holds the put, and the door holds it at its barrier' }).toEqual([1, 1]), s.said);
           expect(inboxOnB(b, lost.engine), 'nothing appended yet').toEqual([]);
+          generation = (await machineOf(page, b.ref))!.generation;
           scene.aHub.cut();
           door.release();
           await expect.poll(() => inboxOnB(b, lost.engine).length, { timeout: 30_000, message: 'the door appends while A is cut off' }).toBe(1);
@@ -5277,6 +5279,7 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
         }
         await quoting(expect(card.getByText(SHEET_QUEUED), 'the card reads queued with no second press').toBeVisible({ timeout: REMOTE_ACT_PENDING_MS }), s.said);
         await expect(sheet.getByRole('button', { name: SHEET_WORDS.sendAgain, exact: true }), 'nothing held to be sent again').toHaveCount(0);
+        await quoting(expect.poll(async () => (await machineOf(page, b.ref))?.generation ?? -1, { timeout: 60_000, message: 'the answer crossed a lost channel: A’s link to B is on a new one' }).toBeGreaterThan(generation), s.said);
         // the Send's hold released by its answer: a draft of another question is taken, and Send counts it
         await quoting(
           expect(async () => {
