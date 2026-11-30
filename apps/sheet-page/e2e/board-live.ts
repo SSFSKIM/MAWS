@@ -92,7 +92,8 @@ function boardScratchIn(root: string, cfg: BoardLiveConfig): BoardScratch {
 
   // the engine's configuration: onboarded, the project trusted, the steps' commands allowed, a supplied key approved
   const claudeJson: Record<string, unknown> = { hasCompletedOnboarding: true, projects: { [s.work]: { hasTrustDialogAccepted: true } } };
-  if (cfg.modelEnv.ANTHROPIC_API_KEY) claudeJson.customApiKeyResponses = { approved: [cfg.modelEnv.ANTHROPIC_API_KEY.slice(-20)], rejected: [] };
+  const key = cfg.modelEnv.ANTHROPIC_API_KEY;
+  if (key) claudeJson.customApiKeyResponses = { approved: [key.slice(-20)], rejected: [] }; // the engine's own record of a key the person approved
   writeFileSync(join(config, '.claude.json'), JSON.stringify(claudeJson), { mode: 0o600 });
   writeFileSync(join(config, 'settings.json'), JSON.stringify(SETTINGS));
   const engineEnv = { PATH: [dirname(cfg.claude), process.env.PATH ?? '/usr/bin:/bin'].join(delimiter), HOME: home, CLAUDE_CONFIG_DIR: config, TMPDIR: tmp, DISABLE_AUTOUPDATER: '1', LANG: process.env.LANG ?? 'en_US.UTF-8' };
