@@ -56,8 +56,9 @@ export const BOUND_REFUSED = 'The sheet changed since this was shown. Nothing wa
 /**
  * The machine side's check of a phone's put (V8), on a model verified by the read made for this act: null where every
  * line is admitted, else BOUND_REFUSED. A line whose key the record already knows passes (the step answers it with
- * what became of it); an answer or a dismissal needs exactly one bound entry, its question open now at that revision
- * with that digest, and no image; a retraction needs its target queued in the record as an answer or a dismissal. A
+ * what became of it); any other line names no image; an answer or a dismissal needs exactly one bound entry, its
+ * question open now at that revision with that digest; a retraction needs its target queued in the record as an answer
+ * or a dismissal. A
  * bound entry that names no answer or dismissal line of the act refuses it too: a put says nothing it does not use.
  */
 export async function checkBound(model: SheetModel | null, lines: readonly SheetLine[], bound: readonly SheetBound[]): Promise<string | null> {
@@ -71,12 +72,12 @@ export async function checkBound(model: SheetModel | null, lines: readonly Sheet
   const sent = new Map(model.sent.map((entry) => [entry.key, entry]));
   for (const line of lines) {
     if (sent.has(line.key)) continue;
+    if ((line.images?.length ?? 0) > 0) return BOUND_REFUSED; // the phone cannot paste: an image names another surface's upload
     if (line.kind === 'retract') {
       const target = line.target === undefined ? undefined : sent.get(line.target);
       if (target === undefined || target.state !== 'queued' || (target.kind !== 'answer' && target.kind !== 'dismiss')) return BOUND_REFUSED;
       continue;
     }
-    if ((line.images?.length ?? 0) > 0) return BOUND_REFUSED; // the phone cannot paste: an image names another surface's upload
     const entry = entries.get(line.key);
     if (entry === undefined || entry.id !== line.id) return BOUND_REFUSED;
     if (line.kind === 'answer' && entry.revision !== line.revision) return BOUND_REFUSED;

@@ -140,6 +140,8 @@ describe('the machine side’s check (V8, §Q1’s table)', () => {
     expect(await checkBound(MODEL, [retract('desk-r000', 'cli-done-0000')], []), 'a key with a verdict').toBe(BOUND_REFUSED);
     expect(await checkBound(MODEL, [retract('desk-r000', 'desk-unknown')], []), 'a key the record does not hold').toBe(BOUND_REFUSED);
     expect(await checkBound(MODEL, [retract('desk-r000', 'cli-queued-r9')], []), 'a queued retraction').toBe(BOUND_REFUSED);
+    expect(await checkBound(MODEL, [{ ...retract('desk-r002', 'cli-queued-a2'), images: ['uploads/sketch.png'] }], []), 'a retraction of a queued answer that names an image').toBe(BOUND_REFUSED);
+    expect(await checkBound(MODEL, [{ ...dismiss('desk-d001', 'q1'), images: ['uploads/sketch.png'] }], [await boundOf('desk-d001', q1)]), 'a bound dismissal that names an image').toBe(BOUND_REFUSED);
   });
 
   it('passes a line whose key the record knows unchecked, and one bad line beside it still refuses the act', async () => {

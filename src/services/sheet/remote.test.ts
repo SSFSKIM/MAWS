@@ -369,6 +369,20 @@ describe('a phone’s put', () => {
     expect(t.inbox(REFS), 'the stand-in door appends every put it runs').toEqual([]);
   });
 
+  it('is refused whole for a retraction that names an image, a queued line in the record or not; the inbox is unchanged', async () => {
+    const t = start();
+    seedRecord(t.home, 'references');
+    const inbox = join(t.home, 'sheet', REFS, 'inbox.jsonl');
+    appendFileSync(inbox, `${JSON.stringify({ ...answer('cli-0000c6r1', 'cli', 'q1'), at: AT })}\n`); // an answer queued from the terminal
+    const handlers = wire(t.service);
+    const takeBack: SheetLine = { v: 1, key: 'desk-0000c6r2', kind: 'retract', target: 'cli-0000c6r1', by: 'desk' };
+    expect(validateCommandInput('sheet.put', { session: REFS, lines: [{ ...takeBack, images: ['uploads/sketch.png'] }] }).ok, 'the surface schema takes it').toBe(true);
+    expect(await handlers.remote('sheet.put', { session: REFS, lines: [{ ...takeBack, images: ['uploads/sketch.png'] }] }, { clientClass: 'web-cards' })).toEqual({ ok: false, why: 'refused', message: BOUND_REFUSED });
+    expect(t.inbox(REFS).map((line) => line.key)).toEqual(['cli-0000c6r1']);
+    expect(await handlers.remote('sheet.put', { session: REFS, lines: [takeBack] }, { clientClass: 'web-cards' }), 'the same retraction with no image').toMatchObject({ ok: true });
+    expect(t.inbox(REFS).map((line) => line.key)).toEqual(['cli-0000c6r1', 'desk-0000c6r2']);
+  });
+
   it('is refused for a question replaced under the same id and revision since it was shown', async () => {
     const t = start();
     seedRecord(t.home, 'references');
@@ -419,7 +433,7 @@ describe('a page of the phone’s cut', () => {
     const t = start();
     seedRecord(t.home, 'two-surfaces');
     const model = await t.service.read(TWO);
-    const service = { read: async () => model, door: () => DOOR, list: async () => t.service.list() };
+    const service = { read: async () => model, door: () => DOOR, summary: (session: string) => t.service.summary(session) };
     expect(await cardsPage(service, TWO, 0)).toEqual({ page: await viewPage(service, TWO, 0), unreadable: false });
     expect(validateCommandOutput('sheet.cards', await cardsPage(service, TWO, 0)).ok).toBe(true);
   });
@@ -442,7 +456,11 @@ describe('a page of the phone’s cut', () => {
     const BAD = '5eed0000-0000-4000-8000-0000000c63ba';
     seedRecord(t.home, 'two-surfaces', 'before', BAD);
     writeFileSync(join(t.home, 'sheet', BAD, 'state.json'), '{ not json');
-    const unreadable = await cardsPage(t.service, BAD, 0);
+    // Only that session's own summary is read: never the machine's list, whose cost grows with every sheet on it
+    const listed = vi.fn(async () => t.service.list());
+    const service = { read: (session: string) => t.service.read(session), door: () => t.service.door(), summary: (session: string) => t.service.summary(session), list: listed };
+    const unreadable = await cardsPage(service, BAD, 0);
+    expect(listed).not.toHaveBeenCalled();
     expect(unreadable).toMatchObject({ unreadable: true, page: { exists: false, items: [], pages: 1, door: { known: false } } });
     expect(validateCommandOutput('sheet.cards', unreadable).ok).toBe(true);
     expect(await cardsPage(t.service, NONE, 0)).toMatchObject({ unreadable: false, page: { exists: false } });
@@ -453,7 +471,7 @@ describe('a page of the phone’s cut', () => {
     seedRecord(t.home, 'two-surfaces');
     const open = await t.service.read(TWO);
     const nothingAnswerable = { ...open!, open: [], hidden: [] };
-    const service = (model: SheetModel | null) => ({ read: async () => model, door: () => DOOR, list: async () => [] });
+    const service = (model: SheetModel | null) => ({ read: async () => model, door: () => DOOR, summary: () => null });
     expect((await cardsPage(service(open), TWO, 0)).page.door).toEqual(DOOR);
     expect((await cardsPage(service(nothingAnswerable), TWO, 0)).page.door).toEqual({ known: false });
     expect((await cardsPage(service(null), TWO, 0)).page.door).toEqual({ known: false });

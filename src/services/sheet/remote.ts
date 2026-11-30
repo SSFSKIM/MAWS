@@ -62,12 +62,12 @@ export function viewPage(service: Pick<SheetService, 'read' | 'door'>, session: 
 /**
  * One page of the phone's cut of a session's view (C6.3, §Q2): `viewPage` over `cardsItems`, so its cut, its pages, its
  * stubs and its door are the view's, and a pending outcome carries its receipt. `unreadable` where the service holds
- * the record as unreadable (its summary says so); the page is then the no-sheet page.
+ * the record as unreadable (its summary says so); the page is then the no-sheet page. Only this session's own summary
+ * is looked at, never the machine's list, so what the page costs does not depend on any other sheet.
  */
-export async function cardsPage(service: Pick<SheetService, 'read' | 'door' | 'list'>, session: string, page: number): Promise<{ page: SheetViewPage; unreadable: boolean }> {
+export async function cardsPage(service: Pick<SheetService, 'read' | 'door' | 'summary'>, session: string, page: number): Promise<{ page: SheetViewPage; unreadable: boolean }> {
   const view = await pageOf(service, session, page, cardsItems);
-  const unreadable = !view.exists && (await service.list()).some((summary) => summary.session === session && summary.unreadable);
-  return { page: view, unreadable };
+  return { page: view, unreadable: !view.exists && service.summary(session)?.unreadable === true };
 }
 
 /**

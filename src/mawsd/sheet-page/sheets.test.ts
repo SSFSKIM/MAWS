@@ -48,6 +48,7 @@ const service = (): SheetService => ({
   onChange: () => () => {},
   door: () => DOOR,
   verified: () => null, // the page reads a model through `read`, never the last verified one
+  summary: () => null, // the question sheet's C6.3: the phone's cut; the page never asks it
   ready: Promise.resolve(), // the stand-in has no first scan to wait for
   stop: () => {},
 });
