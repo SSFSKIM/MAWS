@@ -227,19 +227,25 @@ test('a live run refuses any gate that is not a live group: e2e:default, a fake 
 });
 
 // The Task Board's B2 M5: its live run is one of gate.yml's live groups, so a live run naming it alone is admitted, on
-// the home Mac, and any other run refuses it.
-test('a live run takes e2e:board-live alone, as gate.yml lists it; a run that is not live refuses it', () => {
+// the home Mac; it is a DRY_E2E group too, so a run that is not live takes it, on the home Mac as well (its dry run checks
+// the mini's relay), and any other live group stays refused there.
+test('a live run takes e2e:board-live alone, as gate.yml lists it; a run that is not live takes it as DRY_E2E, and no other live group', () => {
   const own = ownLists();
   assert.ok(own.LIVE_E2E.split(/\s+/).includes('board-live'));
+  assert.equal(own.DRY_E2E, 'board-live');
   const admitted = plan({ ...own, GATE_RUNNER: 'pool', GATE_E2E_RUNNER: 'macos', HEAD_MESSAGE: livePush('e2e:board-live', '\nRunner: macos\nLive: yes') }).outputs;
   assert.equal(admitted.live, 'true');
   // LIVE_GUARD_E2E's heavy case beside it, as in every live run
   assert.deepEqual(placement(admitted), { 'board-live': [homeMac, 80], 'tool-time-heavy-live': [homeMac, 55] });
   const dispatched = plan({ ...own, GATE_RUNNER: 'pool', EVENT: 'workflow_dispatch', INPUT_GATES: 'e2e:board-live', INPUT_RUNNER: 'macos', INPUT_LIVE: 'true' }).outputs;
   assert.equal(dispatched.live, 'true');
-  const { status, stderr } = refusal({ ...own, GATE_RUNNER: 'pool', GATE_E2E_RUNNER: 'macos', HEAD_MESSAGE: livePush('e2e:board-live', '\nRunner: macos') });
+  // not live: the run flags stay off, no heavy case joins, and the group keeps the home Mac
+  const dry = plan({ ...own, GATE_RUNNER: 'pool', GATE_E2E_RUNNER: 'macos', HEAD_MESSAGE: livePush('e2e:board-live', '\nRunner: macos') }).outputs;
+  assert.equal(dry.live, 'false');
+  assert.deepEqual(placement(dry), { 'board-live': [homeMac, 80] });
+  const { status, stderr } = refusal({ ...own, GATE_RUNNER: 'pool', GATE_E2E_RUNNER: 'macos', HEAD_MESSAGE: livePush('e2e:board-live,e2e:ask-interrupt-live', '\nRunner: macos') });
   assert.equal(status, 1);
-  assert.equal(stderr, 'gate-plan: e2e:board-live run only in a live run, a paid one: ask with Live: yes (ci-gate.sh --live)\n');
+  assert.equal(stderr, 'gate-plan: e2e:ask-interrupt-live run only in a live run, a paid one: ask with Live: yes (ci-gate.sh --live)\n');
 });
 
 // design-live and dashboard-live set MAWS_LIVE=1 in their own scripts, so outside a live run they would spend.
@@ -366,7 +372,7 @@ const placement = (outputs) => Object.fromEntries(JSON.parse(outputs.e2e).map((e
 // class-1 set, only when a run names them); no group shares the host desktop.
 test("gate.yml's proven-VM groups run on Solo Mac, or the named VM lane alone; every other Mac job keeps today's labels and waits", () => {
   const workflow = readWorkflow();
-  const names = ['CLASS1_E2E', 'LINUX_E2E', 'POOL_E2E', 'LIBREOFFICE_E2E', 'POPPLER_E2E', 'LIVE_E2E', 'LIVE_GUARD_E2E', 'MEASURED_E2E', 'MAC_SHARED_E2E', 'MAC_VM_E2E', 'HOSTED_MAC_E2E', 'MAC_SECRET_E2E', 'MAC_HOME_E2E', 'LAUNCHD_E2E', 'E2E_MINUTES'];
+  const names = ['CLASS1_E2E', 'LINUX_E2E', 'POOL_E2E', 'LIBREOFFICE_E2E', 'POPPLER_E2E', 'LIVE_E2E', 'LIVE_GUARD_E2E', 'MEASURED_E2E', 'MAC_SHARED_E2E', 'MAC_VM_E2E', 'HOSTED_MAC_E2E', 'MAC_SECRET_E2E', 'MAC_HOME_E2E', 'LAUNCHD_E2E', 'DRY_E2E', 'E2E_MINUTES'];
   // The mini's own placement, as with no group on HOSTED_MAC_E2E; the list's waiters are pinned by their own test below.
   const own = { ...Object.fromEntries(names.map((name) => [name, workflowList(workflow, name)])), HOSTED_MAC_E2E: '' };
   assert.equal(own.MAC_SHARED_E2E, '');
@@ -381,7 +387,7 @@ test("gate.yml's proven-VM groups run on Solo Mac, or the named VM lane alone; e
   const { outputs, summary } = plan({ ...own, GATE_RUNNER: 'pool', GATE_E2E_RUNNER: 'macos', HEAD_MESSAGE: 'ci-gate: test' });
   const offMac = own.POOL_E2E.split(/\s+/);
   const home = own.MAC_HOME_E2E.split(/\s+/);
-  assert.deepEqual(home, ['discover']);
+  assert.deepEqual(home, ['discover', 'board-live']);
   const groups = Object.entries(placement(outputs));
   assert.ok(groups.length > 30, `the class-1 set (${groups.length} groups)`);
   for (const [group, where] of groups) assert.deepEqual(where, offMac.includes(group) ? [box, 30] : home.includes(group) ? [homeMac, 40] : group === 'daemon-unit' ? [ec2Mac, 40] : proven.includes(group) ? [soloMac, solo(group)] : [mac, 40], group);
@@ -683,7 +689,7 @@ test("default on MAC_VM_E2E is guest-eligible on the plain variant, builds only 
 // The workflow's proven-VM groups build only the variants this run needs, even when a solo job lands on the host.
 test("gate.yml's proven-VM groups split into e2e_vm with just their build variants; Linux and class 1a alone build nothing", () => {
   const workflow = readWorkflow();
-  const names = ['CLASS1_E2E', 'LINUX_E2E', 'POOL_E2E', 'LIBREOFFICE_E2E', 'POPPLER_E2E', 'LIVE_E2E', 'LIVE_GUARD_E2E', 'MEASURED_E2E', 'MAC_SHARED_E2E', 'MAC_VM_E2E', 'HOSTED_MAC_E2E', 'MAC_SECRET_E2E', 'MAC_HOME_E2E', 'LAUNCHD_E2E', 'E2E_MINUTES'];
+  const names = ['CLASS1_E2E', 'LINUX_E2E', 'POOL_E2E', 'LIBREOFFICE_E2E', 'POPPLER_E2E', 'LIVE_E2E', 'LIVE_GUARD_E2E', 'MEASURED_E2E', 'MAC_SHARED_E2E', 'MAC_VM_E2E', 'HOSTED_MAC_E2E', 'MAC_SECRET_E2E', 'MAC_HOME_E2E', 'LAUNCHD_E2E', 'DRY_E2E', 'E2E_MINUTES'];
   // The mini's own placement, as with no group on HOSTED_MAC_E2E; the list's waiters are pinned by their own test below.
   const own = { ...Object.fromEntries(names.map((name) => [name, workflowList(workflow, name)])), HOSTED_MAC_E2E: '' };
   assert.equal(own.MAC_VM_E2E, 'document-app widgets to-human transcript panel c7 code scm library document settings tools dashboard side presentations deliverables browser browser-comment browser-import agents c12 available design-systems browser-chrome composer layout delivery connectors-oauth artifacts browser-cua connectors connectors-direct default');
@@ -784,7 +790,7 @@ const cachedOf = (group) => {
 };
 const ownLists = () => {
   const workflow = readWorkflow();
-  const names = ['CLASS1_E2E', 'LINUX_E2E', 'POOL_E2E', 'LIBREOFFICE_E2E', 'POPPLER_E2E', 'LIVE_E2E', 'LIVE_GUARD_E2E', 'MEASURED_E2E', 'MAC_SHARED_E2E', 'MAC_VM_E2E', 'HOSTED_MAC_E2E', 'MAC_SECRET_E2E', 'MAC_HOME_E2E', 'LAUNCHD_E2E', 'E2E_MINUTES'];
+  const names = ['CLASS1_E2E', 'LINUX_E2E', 'POOL_E2E', 'LIBREOFFICE_E2E', 'POPPLER_E2E', 'LIVE_E2E', 'LIVE_GUARD_E2E', 'MEASURED_E2E', 'MAC_SHARED_E2E', 'MAC_VM_E2E', 'HOSTED_MAC_E2E', 'MAC_SECRET_E2E', 'MAC_HOME_E2E', 'LAUNCHD_E2E', 'DRY_E2E', 'E2E_MINUTES'];
   return Object.fromEntries(names.map((name) => [name, workflowList(workflow, name)]));
 };
 

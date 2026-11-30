@@ -8,8 +8,8 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { GATEWAY_AUTH_TOKEN, RELAY_URL } from '../../src/engine-host/launch';
 import {
-  bashCallsFrom, boardLiveConfig, boundFrom, DEFAULT_PORT, doneNoticeProblems, DOPERPOWERS_SOURCE, envHas, envValue, firstMessageFrom, hookContextFrom, installPathOf, isNoticeTo, jsonLines, LAST_STEP, modelCalls,
-  newEvents, outcomeProblems, pinnedCommit, pluginProblems, RELAY_TOKEN, scratchRefusal, spendBreach, spendOf, taskLine, textsOf, transcriptRows, within, type ConfigDeps, type LogEvent, type Row,
+  bashCallsFrom, boardLiveConfig, boundFrom, commandProblems, DEFAULT_PORT, doneNoticeProblems, DOPERPOWERS_SOURCE, envHas, envValue, firstMessageFrom, hookContextFrom, installPathOf, isNoticeTo, jsonLines, LAST_STEP, modelCalls,
+  newEvents, outcomeProblems, pinnedCommit, pluginDirs, pluginProblems, RELAY_TOKEN, runKind, scratchRefusal, spendBreach, spendOf, taskLine, textsOf, transcriptRows, within, type ConfigDeps, type LogEvent, type Row,
 } from './board-live';
 
 const deps = (over: Partial<ConfigDeps> = {}): ConfigDeps => ({
@@ -34,6 +34,7 @@ describe('the run’s variables', () => {
       port: DEFAULT_PORT,
       until: LAST_STEP,
       partial: false,
+      dry: false,
       route: 'relay',
       modelEnv: { ANTHROPIC_BASE_URL: RELAY_URL, ANTHROPIC_AUTH_TOKEN: RELAY_TOKEN, ENABLE_TOOL_SEARCH: 'true', ANTHROPIC_MODEL: 'haiku', CLAUDE_CODE_SUBAGENT_MODEL: 'haiku' },
     });
@@ -58,7 +59,7 @@ describe('the run’s variables', () => {
       deps(),
     );
     expect(config).toEqual({
-      doperpowers: '/src/doperpowers', ref: 'abc123', out: '/tmp/board-evidence', claude: '/opt/claude', model: 'haiku', budget: 0.5, port: 47600, until: 4, partial: true, route: 'environment',
+      doperpowers: '/src/doperpowers', ref: 'abc123', out: '/tmp/board-evidence', claude: '/opt/claude', model: 'haiku', budget: 0.5, port: 47600, until: 4, partial: true, dry: false, route: 'environment',
       modelEnv: { ANTHROPIC_API_KEY: 'key', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-haiku-4-5', ANTHROPIC_MODEL: 'haiku', CLAUDE_CODE_SUBAGENT_MODEL: 'haiku' },
     });
   });
@@ -68,6 +69,20 @@ describe('the run’s variables', () => {
     expect(() => boardLiveConfig({ BOARD_LIVE_MODEL: 'claude-haiku-4-5' }, deps())).toThrow(/pinned/);
     expect(boardLiveConfig({ BOARD_LIVE_PAID_MODEL: 'sonnet' }, deps()).modelEnv.ANTHROPIC_MODEL).toBe('haiku');
     expect(boardLiveConfig({ ANTHROPIC_API_KEY: 'k', ANTHROPIC_MODEL: 'opus' }, deps()).modelEnv.ANTHROPIC_MODEL).toBe('haiku');
+  });
+
+  it('takes BOARD_LIVE_DRY=1 as a dry run, and nothing else as one', () => {
+    expect(boardLiveConfig({ BOARD_LIVE_DRY: '1' }, deps()).dry).toBe(true);
+    expect(boardLiveConfig({}, deps()).dry).toBe(false);
+    expect(() => boardLiveConfig({ BOARD_LIVE_DRY: 'yes' }, deps())).toThrow(/BOARD_LIVE_DRY is 1/);
+  });
+
+  it('runs as a live gate’s run or a dry one, never as neither, which would pass having run nothing', () => {
+    expect(runKind({ MAWS_LIVE: '1' })).toBe('live');
+    expect(runKind({ BOARD_LIVE_DRY: '1' })).toBe('dry');
+    expect(runKind({ MAWS_LIVE: '1', BOARD_LIVE_DRY: '1' })).toBe('dry');
+    expect(() => runKind({})).toThrow(/MAWS_LIVE=1 .* or BOARD_LIVE_DRY=1/);
+    expect(() => runKind({ MAWS_LIVE: '', BOARD_LIVE_DRY: '' })).toThrow(/neither is set/);
   });
 
   it('reads a run that stops before the last step as partial', () => {
@@ -158,6 +173,46 @@ describe('the plugins, as `claude plugin list --json` lists them', () => {
     expect(pluginProblems([row('sminos@doperpowers', { enabled: false }), row('task@doperpowers', { scope: 'project' })])).toEqual(['sminos@doperpowers is installed but not enabled', 'task@doperpowers is not installed at user scope']);
     expect(pluginProblems({ plugins: [] })).toEqual(['`claude plugin list --json` did not answer a list']);
     expect(pluginProblems([row('sminos@doperpowers', { installPath: '' }), row('task@doperpowers')])).toEqual(['sminos@doperpowers names no install path']);
+  });
+});
+
+describe('the commands a session runs, the installed plugins’ own', () => {
+  const clone = '/tmp/b2l.x/dp';
+  const cache = (name: string, version: string) => `/tmp/b2l.x/home/.claude/plugins/cache/doperpowers/${name}/${version}`;
+  const listing = [
+    { id: 'sminos@doperpowers', scope: 'user', enabled: true, installPath: cache('sminos', '1.69.0') },
+    { id: 'task@doperpowers', scope: 'user', enabled: true, installPath: cache('task', '0.5.0') },
+  ];
+  const marketplace = { plugins: [{ name: 'doperpowers', source: './' }, { name: 'sminos', source: './sminos' }, { name: 'task', source: './task' }, { name: 'ci-kit', source: { source: 'url', url: 'https://example.invalid/ci-kit.git' } }] };
+  const wanted = [
+    { command: 'sminos', dirs: pluginDirs(listing, marketplace, clone, 'sminos@doperpowers') },
+    { command: 'task', dirs: pluginDirs(listing, marketplace, clone, 'task@doperpowers') },
+  ];
+  const real = (path: string) => path;
+
+  it('names each plugin’s install path and its source in the scratch’s own marketplace clone', () => {
+    expect(wanted[0]!.dirs).toEqual([cache('sminos', '1.69.0'), `${clone}/sminos`]);
+    expect(pluginDirs(listing, { plugins: [{ name: 'sminos', source: '../elsewhere' }] }, clone, 'sminos@doperpowers')).toEqual([cache('sminos', '1.69.0')]);
+    expect(pluginDirs(listing, null, clone, 'sminos@doperpowers')).toEqual([cache('sminos', '1.69.0')]);
+  });
+
+  it('accepts the commands from the install path, the cache copy', () => {
+    expect(commandProblems([`${cache('sminos', '1.69.0')}/bin/sminos`, `${cache('task', '0.5.0')}/bin/task`], wanted, real)).toEqual([]);
+  });
+
+  it('accepts the commands from the marketplace clone’s plugin directories, as the first live run found them', () => {
+    expect(commandProblems([`${clone}/sminos/bin/sminos`, `${clone}/task/bin/task`], wanted, real)).toEqual([]);
+  });
+
+  it('refuses a command outside both, a binary outside the scratch above all, and a command not found', () => {
+    expect(commandProblems(['/usr/local/bin/sminos', `${clone}/task/bin/task`], wanted, real)).toEqual([expect.stringMatching(/^sminos at \/usr\/local\/bin\/sminos is no installed plugin's own/)]);
+    expect(commandProblems([`${clone}/web/bin/sminos`, `${clone}/task/bin/task`], wanted, real)).toHaveLength(1);
+    expect(commandProblems([`${clone}/sminos/bin/sminos`], wanted, real)).toEqual(["the session's shell found no task"]);
+  });
+
+  it('compares by real path', () => {
+    const linked = (path: string) => (path.startsWith('/private/') ? path : `/private${path}`); // /tmp, a link to /private/tmp
+    expect(commandProblems([`/private${clone}/sminos/bin/sminos`, `${clone}/task/bin/task`], wanted, linked)).toEqual([]);
   });
 });
 
