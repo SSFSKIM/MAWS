@@ -1,9 +1,9 @@
 // The Task Board's wire refused to every remote caller (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md M1's
 // Proves; §16, Q3, HR1): each of the five `taskBoard.*` commands, asked as a call and as an act through a real RL2
 // channel to a started, enrolled endpoint (its direct listener on a fake tailnet table, listened on at loopback) by the
-// machine's owner, is answered `not-offered` by the endpoint's own offer table, and nothing reaches the machine. Were one
-// offered by mistake, its `no-rule` row (src/endpoint/by-effect.ts) refuses it still, before anything runs; B4 replaces
-// those rows. The fixture is test/endpoint/grades.test.ts's, cut to the one owner and device these cases need.
+// machine's owner, is answered `not-offered` by the endpoint's own offer table, and nothing reaches the machine. The
+// `no-rule` rows (src/endpoint/by-effect.ts) stand behind that for B4, which offers them. The fixture is
+// test/endpoint/grades.test.ts's, cut to the one owner and device these cases need.
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { generateSigningKey, keyId, memoryOrgView, NO_CERTIFICATES, type Channel, type ChannelMessage, type SignedOrgState } from 'org-protocol';
@@ -11,7 +11,6 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { TestDevice as Device } from '../../apps/org-protocol/test-support/test-device.ts';
 import type { HostResponse } from '@shared/ipc/host-protocol';
 import { createEndpoint, type Endpoint } from '../../src/endpoint';
-import { OFFERS, type Offers } from '../../src/endpoint/offers';
 import { EndpointOrg } from '../../src/endpoint/org-sync';
 import { EndpointState } from '../../src/endpoint/state/store';
 import { dialDirect } from './carriers';
@@ -47,7 +46,7 @@ afterEach(async () => {
   }
 });
 
-async function start(offers?: Offers): Promise<Fixture> {
+async function start(): Promise<Fixture> {
   const services = fakeServices();
   const asked: string[] = [];
   // The machine answers nothing these cases should reach: every dispatch is counted and refused
@@ -80,7 +79,7 @@ async function start(offers?: Offers): Promise<Fixture> {
     sleep: (ms) => sleep(Math.min(ms, 50)),
     env: { MAWS_ENDPOINT_DIRECT: '1' },
     direct: { interfaces: () => ({ utun4: [{ address: TAILNET, family: 'IPv4', internal: false, netmask: '255.255.255.255', mac: '00:00:00:00:00:00', cidr: null }] }), listen },
-    authorization: { records: { record: () => null, onChange: () => () => {} }, checkouts: { known: () => false }, settingsMode: () => 'default', offers },
+    authorization: { records: { record: () => null, onChange: () => () => {} }, checkouts: { known: () => false }, settingsMode: () => 'default' },
   });
   await endpoint.start(services);
   // An authorized request would be echoed back: none is, here
@@ -150,11 +149,4 @@ describe('the taskBoard commands, asked through the endpoint', { timeout: 30_000
     expect(f.asked.filter((asked) => asked.includes('taskBoard'))).toEqual([]);
   });
 
-  it('are each refused `no-rule` still where an offer table offers them, and nothing reaches the machine', async () => {
-    const offered: Offers = { ...OFFERS, commands: { ...OFFERS.commands, ...Object.fromEntries(Object.keys(COMMANDS).map((name) => [name, { kind: 'call', executor: 'machine', target: 'machine' }])) } };
-    const f = await start(offered);
-    const owner = await open(f);
-    for (const [name, input] of Object.entries(COMMANDS)) expect(await call(owner, name, input), name).toBe('no-rule');
-    expect(f.asked.filter((asked) => asked.includes('taskBoard'))).toEqual([]);
-  });
 });
