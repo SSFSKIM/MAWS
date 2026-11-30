@@ -15,6 +15,7 @@ import { GH_READ_TIMEOUT_MS } from './scm/pr-state';
 import { COMMIT_TIMEOUT_MS, LOCAL_TIMEOUT_MS, SCM_ADMIT_MS } from './scm/service';
 import { BRIDGE_SLACK_MS, LANE_A_TIMING } from './lane-a/driver';
 import { SHEET_PUT_BUDGET_MS } from './sheet/timing'; // the question sheet's C3 M2
+import { BOARD_TIMING } from './task-board/timing'; // the Task Board's B3 M1
 import { CONFIGURE_WAIT_MS } from './settings/engine-configure';
 import { EXIT_WAIT_MS, STOP_WAIT_MS, WATCHDOG_MS } from './sessions/context';
 import { CLEAR_WAIT_MS, PAUSE_WAIT_MS } from './sessions/pause-take-over';
@@ -153,4 +154,11 @@ export const COMMAND_BUDGETS_MS: Readonly<Partial<Record<CommandName, number>>> 
   // the question sheet's C3 M2: one put, the locator's probe and one call of `sminos sheet put` under one bound; the door
   // can wait on the record's lock and on the session's bridge, ten seconds each
   'sheet.put': SHEET_PUT_BUDGET_MS,
+  // the Task Board's B3 M1 (§16): the board's service bounds each call, finding the command and running it, by its own
+  // timing; five seconds over it for the answer's way back, so main is answered what the service answered (a read past
+  // its bound is `failed`, with the service's words) rather than `timeout`
+  'taskBoard.act': BOARD_TIMING.actMs + 5_000,
+  'taskBoard.board': BOARD_TIMING.readMs + 5_000,
+  'taskBoard.closed': BOARD_TIMING.readMs + 5_000,
+  'taskBoard.task': BOARD_TIMING.readMs + 5_000,
 };
