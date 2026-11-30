@@ -168,7 +168,7 @@ describe.each(KINDS)('every answer short of ownership on a $kind session is `cla
       ['holds nothing (private)', { owners: [A], access: 'private' }],
       ['views', { owners: [A], shares: [{ member: B, grade: 'view' }] }],
       ['converses', { owners: [A], shares: [{ member: B, grade: 'converse' }] }],
-      ['manages by a share', { owners: [A], shares: [{ member: B, grade: 'manage' }] }],
+      ['approves by a share', { owners: [A], shares: [{ member: B, grade: 'approve' }] }],
       ['names an id that places nowhere', null],
     ];
     for (const [who, fields] of callers) {

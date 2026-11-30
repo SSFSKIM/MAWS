@@ -377,8 +377,9 @@ function standIn() {
     log: () => {},
   });
   subs.receive(ch, { t: 'sub', sub: 'c', session: { lane: 'A', id: S }, view: 'cards', cursor: null, credit: 1 << 22 }, (c, m) => subs.start(c, m, { target: { lane: 'A', session: S } }));
-  const bodies = () => sent.filter((m) => m.t === 'snap').map((m) => JSON.parse(m.body as string) as SheetCardsBody | Record<string, unknown>);
-  return { sent, state, parts, sub: () => opened!, bodies, cuts: () => bodies().flatMap((b) => ('sheet' in b && b.sheet.state === 'page' ? [b.sheet.page.cut.slice(0, 2)] : [])) };
+  const bodies = () => sent.filter((m) => m.t === 'snap').map((m) => JSON.parse(m.body as string) as object);
+  const sheets = () => bodies().filter((b): b is SheetCardsBody => 'sheet' in b);
+  return { sent, state, parts, sub: () => opened!, bodies, cuts: () => sheets().flatMap((b) => (b.sheet.state === 'page' ? [b.sheet.page.cut.slice(0, 2)] : [])) };
 }
 
 describe('the sheet part on a stand-in subscription', () => {
