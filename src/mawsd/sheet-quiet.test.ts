@@ -7,7 +7,7 @@
 // (notify.ts) what waits; the notifier's frame is confirmed as the hub link would confirm it. The spine itself is a
 // stand-in that loads and releases when the test says (its load counted), since the daemon hands the seam only to the
 // endpoint module it loads itself.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, onTestFailed, vi } from 'vitest';
@@ -45,9 +45,10 @@ afterEach(() => {
  * spine whose load composes the real sheet service (its emit routed to the source as the machine's `sheet.changed`),
  * the seam over it, the real notifier and sheet source, sminos's lane A record of the terminal session, and a hub that
  * takes every frame (`confirm()` is its answer to a heartbeat). `deaf`: the watch hears no file event, only its slow
- * pass every `pollMs`.
+ * pass every `pollMs`. `spine.refuses`: a load is refused (another process holds the spine's lock), counted `refused`;
+ * `spine.bindings` false: the index's bindings cannot be read while it is loaded. `clock`: the watch's clock.
  */
-function daemon(sminos: string, files: Files, options: { deaf?: boolean; pollMs?: number } = {}) {
+function daemon(sminos: string, files: Files, options: { deaf?: boolean; pollMs?: number; spine?: { refuses: boolean; bindings: boolean }; clock?: { at: number } } = {}) {
   const frames: Frame[] = [];
   const loads: string[] = [];
   let numbered = 0;
@@ -74,6 +75,7 @@ function daemon(sminos: string, files: Files, options: { deaf?: boolean; pollMs?
       // the daemon's `spine.ensure('event')`: a load that wakes no engine host
       load: () => {
         if (state !== 'cold') return;
+        if (options.spine?.refuses) return void loads.push('refused');
         loads.push('event');
         state = 'loading';
         service = createSheetService({
@@ -91,12 +93,13 @@ function daemon(sminos: string, files: Files, options: { deaf?: boolean; pollMs?
       },
       ...(options.deaf ? { watch: deaf } : {}),
       pollMs: options.pollMs ?? 60_000,
+      ...(options.clock ? { now: () => options.clock!.at } : {}),
       log: () => {},
     },
   });
   count = new SheetCount({
     sheets: seam,
-    bindings: { ready: () => state === 'loaded', of: () => null }, // a terminal session: no app session names it
+    bindings: { ready: () => state === 'loaded' && (options.spine?.bindings ?? true), of: () => null }, // a terminal session: no app session names it
     records: { record: (target: SessionTarget) => (target.lane === 'A' && target.session === TWO ? { session: TWO, lane: 'A', owners: ['m-owner'] } : null), onChange: () => () => {} },
     notifier,
     members: { joinPlaced: async () => {}, releaseKept: async () => {} },
@@ -135,7 +138,7 @@ function home(): string {
 }
 
 /** The first start of a build that counts: nothing kept, one load at once, the baseline told as a settlement and confirmed. */
-async function firstStart(sminos: string, files: Files, options: { deaf?: boolean; pollMs?: number } = {}) {
+async function firstStart(sminos: string, files: Files, options: Parameters<typeof daemon>[2] = {}) {
   const p = daemon(sminos, files, options);
   await vi.waitFor(() => expect(p.frames.length).toBe(1), { timeout: 3_000, interval: 10 });
   expect(p.loads).toEqual(['event']);
@@ -194,6 +197,64 @@ describe('a quiet machine (V15 to V19)', () => {
     await vi.waitFor(() => expect(next.frames.length).toBe(1), { timeout: 3_000, interval: 10 });
     expect(next.loads).toEqual(['event']);
     expect(next.take()).toEqual([[TWO, 'waiting', 2]]);
+  });
+});
+
+describe('the watch’s retry (V18): a difference is retired by its disposition, not by having asked', () => {
+  const MINUTE = 60_000;
+
+  it('a load refused, then one whose bindings cannot be read, then one where they read: the push goes after the third, the asks spaced by the backoff', async () => {
+    const sminos = home();
+    const files: Files = { notified: {}, sheets: null };
+    const clock = { at: Date.UTC(2026, 10, 30) };
+    const spine = { refuses: false, bindings: true };
+    const p = await firstStart(sminos, files, { pollMs: 40, spine, clock });
+    const start = clock.at;
+    spine.refuses = true;
+    rewriteState(sminos, TWO, asked('Which one?', '2026-11-30T10:00:00.000Z', 'call-2'));
+    await vi.waitFor(() => expect(p.loads).toEqual(['event', 'refused']), { timeout: 3_000, interval: 10 });
+    clock.at = start + 59_000;
+    await sleep(200); // passes on the slow pass, inside the first minute's wait: no ask
+    expect(p.loads).toEqual(['event', 'refused']);
+
+    spine.refuses = false;
+    spine.bindings = false;
+    clock.at = start + MINUTE + 1_000;
+    await vi.waitFor(() => expect(p.loads).toEqual(['event', 'refused', 'event']), { timeout: 3_000, interval: 10 });
+    await sleep(200); // its first scan was taken: the sheet not placed, its stamp not taken, nothing sent
+    expect(p.take()).toEqual([]);
+    p.release();
+    clock.at = start + MINUTE + 1_000 + 2 * MINUTE - 1_000;
+    await sleep(200); // inside the second wait (two minutes): no ask
+    expect(p.loads).toEqual(['event', 'refused', 'event']);
+
+    spine.bindings = true;
+    clock.at = start + MINUTE + 1_000 + 2 * MINUTE;
+    await vi.waitFor(() => expect(p.frames.length).toBe(1), { timeout: 3_000, interval: 10 });
+    expect(p.loads).toEqual(['event', 'refused', 'event', 'event']);
+    expect(p.take()).toEqual([[TWO, 'waiting', 2]]);
+    p.confirm();
+    p.release();
+    clock.at += 60 * MINUTE;
+    await sleep(200); // the difference was disposed of: no ask, whatever the clock
+    expect(p.loads).toHaveLength(4);
+    expect(files.sheets?.retry).toBeNull();
+  });
+
+  it('a record the service holds unreadable is a disposition: one load, its stamp taken, no second', async () => {
+    const sminos = home();
+    const files: Files = { notified: {}, sheets: null };
+    const clock = { at: Date.UTC(2026, 10, 30) };
+    const p = await firstStart(sminos, files, { pollMs: 40, clock });
+    writeFileSync(join(sminos, 'sheet', TWO, 'state.json'), JSON.stringify({ v: 2 })); // a state this build cannot read
+    await vi.waitFor(() => expect(p.loads).toEqual(['event', 'event']), { timeout: 3_000, interval: 10 });
+    await sleep(200);
+    expect(p.take()).toEqual([]); // V20: nothing settled, its counted question kept
+    expect(files.sheets?.sheets?.[TWO]).toMatchObject({ told: 1, ids: ['q1'] });
+    p.release();
+    clock.at += 60 * MINUTE;
+    await sleep(200);
+    expect(p.loads).toEqual(['event', 'event']);
   });
 });
 

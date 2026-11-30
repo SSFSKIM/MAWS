@@ -1,10 +1,14 @@
 // The question sheet's C6.3 (V17): `sheet-counted.json` in the endpoint's state directory: kept and read back whole; a
-// file that is absent or does not hold its shape is nothing kept, and refuses nothing of the state.
+// file that is absent or does not hold its shape is nothing kept, and refuses nothing of the state. With
+// `rl2.sheet-cards` withheld (V10) an endpoint handed the sheet seam builds no source, starts no watch and writes no
+// such file: its notifier is master's.
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createEndpoint, type Endpoint, type SheetWaitingSource } from '../../src/endpoint';
 import { EndpointState, FILES, type SheetCountedFile } from '../../src/endpoint/state/store';
+import { fakeServices } from './fake-services';
 
 let dir: string;
 beforeEach(() => {
@@ -35,5 +39,33 @@ describe('sheet-counted.json', () => {
       expect(state.refusing, text).toBeNull();
       expect(state.sheetCounted, text).toBeNull();
     }
+  });
+});
+
+describe('the count by what the endpoint offers (V10)', () => {
+  /** An endpoint handed a sheet seam whose watch counts its starts, started over fake services, `rl2.sheet-cards` withheld or not. */
+  async function started(withheld: boolean) {
+    const services = fakeServices();
+    let watches = 0;
+    const sheets: SheetWaitingSource = { all: () => null, of: () => null, onInventory: () => () => {}, watch: () => ((watches += 1), () => {}) };
+    const env = withheld ? { MAWS_E2E: '1', MAWS_E2E_ENDPOINT_WITHOUT: 'rl2.sheet-cards' } : {};
+    const endpoint: Endpoint = createEndpoint({ build: 'c6-3-m3-offer', env, sheets });
+    await endpoint.start(services);
+    endpoint.notifier.sheetSet(new Set()); // a baseline taken over no sheet: the file is written where the count runs
+    const written = fs.existsSync(join(services.machine.stateDir, FILES.sheetCounted));
+    const source = endpoint.sheetCount;
+    await endpoint.stop();
+    services.cleanup();
+    return { source, written, watches };
+  }
+
+  it('builds no source and writes no sheet-counted.json with `rl2.sheet-cards` withheld; builds one and writes it where offered', async () => {
+    const withheld = await started(true);
+    expect(withheld.source).toBeNull();
+    expect(withheld.written).toBe(false);
+    expect(withheld.watches).toBe(0);
+    const offered = await started(false);
+    expect(offered.source).not.toBeNull();
+    expect(offered.written).toBe(true);
   });
 });
