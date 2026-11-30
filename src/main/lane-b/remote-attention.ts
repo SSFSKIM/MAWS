@@ -275,7 +275,8 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
    * `attention.changed`. Every row's removals go before any row's additions: a row that lost an item is said first, as it
    * ends where it gained nothing, else as what it held less what it lost; then every row that gained or changed an item is
    * said as it ends. So an item that changes rows is taken before it is given, also when its new row gives up another item
-   * at the same time. Then the held items, where they or their silence moved, are told the notifier (`held`).
+   * at the same time. The notifier hears each row once, after its final list. Then the held items, where they or their
+   * silence moved, are told the notifier (`held`).
    */
   function placeAgain(machine: MachineRef, feed: Feed): void {
     const before = feed.sessions;
@@ -286,12 +287,16 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     const moved = [...new Set([...before.keys(), ...after.keys()])].filter((row) => !sameList(before.get(row), after.get(row)));
     const lost = (row: string) => [...ids(row, before)].some((id) => !ids(row, after).has(id));
     const gained = (row: string) => [...ids(row, after)].some((id) => !ids(row, before).has(id));
-    const say = (row: string, items: AttentionItem[]) => {
+    // the notifier hears a row once, at its final list: a fresh item of a row that also gave one up is told after it is said
+    const say = (row: string, items: AttentionItem[], final: boolean) => {
       deps.emit(machine, 'attention.changed', { appSessionId: row as AppSessionId, items });
-      changed({ machine, kind: 'session', app: row });
+      if (final) changed({ machine, kind: 'session', app: row });
     };
-    for (const row of moved.filter(lost)) say(row, gained(row) ? (before.get(row) ?? []).filter((item) => ids(row, after).has(item.id)) : (after.get(row) ?? []));
-    for (const row of moved.filter((row) => !lost(row) || gained(row))) say(row, after.get(row) ?? []);
+    for (const row of moved.filter(lost)) {
+      if (gained(row)) say(row, (before.get(row) ?? []).filter((item) => ids(row, after).has(item.id)), false);
+      else say(row, after.get(row) ?? [], true);
+    }
+    for (const row of moved.filter((row) => !lost(row) || gained(row))) say(row, after.get(row) ?? [], true);
     if (heldOf(feed) !== heldBefore) changed({ machine, kind: 'held' });
   }
 

@@ -792,6 +792,42 @@ describe('another machine’s sheet questions', () => {
     expect(told(again.h.emitFrom)).toEqual([q(1).id]);
   });
 
+  it('accounts again for a question told, pruned and back: the app started after that raises no second notice', async () => {
+    const d = disk();
+    const first = await run(d);
+    first.r.snapshot([q(1)], MINI, []); // first contact, not silent: told
+    first.r.snapshot([], MINI, []); // a listed body without it (answered elsewhere): out of the set
+    first.r.snapshot([q(1)], MINI, []); // taken back: open again, met already, so untold and accounted for again
+    expect(told(first.h.emitFrom)).toEqual([q(1).id]);
+    first.h.stop();
+    const again = await run(d);
+    again.r.snapshot([q(1)], MINI, [q(1).id]);
+    expect(told(again.h.emitFrom)).toEqual([]);
+  });
+
+  it('tells a peer that never listed rl2.sheet as before: today’s shape is told, after a restart too, and nothing is kept for it', async () => {
+    const d = disk();
+    const first = await run(d);
+    first.r.snapshot([q(1)]); // today's shape: a MAWS-run session's sheet item, with no silence
+    expect(told(first.h.emitFrom)).toEqual([q(1).id]);
+    first.h.stop();
+    const again = await run(d);
+    again.r.snapshot([q(1)]);
+    expect(told(again.h.emitFrom)).toEqual([q(1).id]); // as before this child: the app started again tells it again
+    expect(d.read()).toBeUndefined();
+  });
+
+  it('reads the set of a machine that has a record and later sends today’s shape, and prunes nothing from it', async () => {
+    const d = disk();
+    const first = await run(d);
+    first.r.snapshot([q(1)], MINI, [q(1).id]); // first contact: accounted for
+    first.r.snapshot([]); // today's shape without it: q1 stays
+    first.h.stop();
+    const again = await run(d);
+    again.r.snapshot([q(1), q(2)]); // today's shape, past the quiet period
+    expect(told(again.h.emitFrom)).toEqual([q(2).id]);
+  });
+
   it('keeps the machine’s word for an item that is not a sheet item: silent, it raises nothing on a machine contacted before', async () => {
     const { r, h } = await run(disk());
     r.snapshot([], MINI, []);
@@ -828,10 +864,11 @@ describe('another machine’s sheet questions, placed by the org’s rows', () =
     const rows = new Map<string, 'A' | 'B'>();
     const held = new Set<string>();
     const roster = new Set<(machines: readonly MachineRef[]) => void>();
+    const emitted = vi.fn();
     const view = createRemoteAttention({
       remote: (machine) => (machine === MINI ? link : null),
       onRemote: (listener) => (roster.add(listener), () => void roster.delete(listener)),
-      emit: () => {},
+      emit: (...args) => void emitted(...args),
       streamItems: () => [],
       laneOf: (_machine, session) => rows.get(session) ?? null,
       holds: (_machine, app) => held.has(app),
@@ -842,6 +879,7 @@ describe('another machine’s sheet questions, placed by the org’s rows', () =
     return {
       titles: new Map<string, string>(),
       view,
+      emitted,
       rows,
       held,
       up: () => roster.forEach((listener) => listener([MINI])),
@@ -932,6 +970,22 @@ describe('another machine’s sheet questions, placed by the org’s rows', () =
     const q2 = sheetItem('app-t', TERMINAL, 'q2', 'toolu_t2');
     r.today([q1, q2]);
     expect(told(h.emitFrom)).toEqual([q1.id, q2.id]);
+  });
+
+  it('tells a fresh question of a row that also gave one up only after the window was told the row’s final list', async () => {
+    const { REMOTE_STARTUP_SILENCE_MS } = await import('./notifier');
+    const r = realRemote();
+    const h = started(r);
+    h.state.clock += REMOTE_STARTUP_SILENCE_MS + 1;
+    r.rows.set('app-x', 'B');
+    const q1 = sheetItem('app-x', TERMINAL, 'q1', 'toolu_x1');
+    r.listed([q1]);
+    const q3 = sheetItem('app-x', TERMINAL, 'q3', 'toolu_x3');
+    r.change('app-x', [q3]); // q1 answered, q3 asked: the row gives one and takes one
+    expect(told(h.emitFrom)).toEqual([q1.id, q3.id]);
+    const sayingIt = r.emitted.mock.calls.findIndex(([, name, payload]) => name === 'attention.changed' && (payload as { items: AttentionItem[] }).items.some((i) => i.id === q3.id));
+    const tellingIt = (h.emitFrom.mock.calls as unknown[][]).findIndex(([, name, payload]) => name === 'attention.notified' && (payload as { attentionId: string }).attentionId === q3.id);
+    expect(r.emitted.mock.invocationCallOrder[sayingIt]!).toBeLessThan(h.emitFrom.mock.invocationCallOrder[tellingIt]!);
   });
 
   it('walks a snapshot’s sessions in the wire’s order, a rewritten row among them', async () => {

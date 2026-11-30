@@ -588,7 +588,10 @@ describe('the listed shape', () => {
     expect(sessions(l)).toEqual([['app-x', [q1]], [OTHER, [rewritten(q2, OTHER)]]]);
     // TERMINAL is listed as a terminal session and OTHER no longer is: app-x gives q1 to TERMINAL and takes q2 back
     l.rows.set(`${MINI}/${TERMINAL}`, 'A').delete(`${MINI}/${OTHER}`);
+    const heard = l.changes.length;
     l.attention.rowsChanged();
+    // the notifier hears each row once, at its final list: app-x not at its removal
+    expect(l.changes.slice(heard)).toEqual([OTHER, 'app-x', TERMINAL].map((app) => ({ machine: MINI, kind: 'session', app })));
     const said = l.said('attention.changed') as Array<{ appSessionId: string; items: AttentionItem[] }>;
     expect(said.map((c) => [c.appSessionId, c.items.map((i) => i.id)])).toEqual([
       ['app-x', []],

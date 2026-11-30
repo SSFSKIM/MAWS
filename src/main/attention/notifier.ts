@@ -24,9 +24,10 @@
 // owner's ruling of 2026-11-30, "Notify once per question"): the app keeps, per machine and across its restarts, the
 // sheet questions it has accounted for (`remoteQuestions`, ./remote-questions.ts), and tells another machine's sheet
 // question once: an unmet one is met quietly while restoring, when its question is in the machine's set, or, at this
-// build's first contact with the machine, when the machine holds it silent; any other is told. Every sheet question met
-// joins the set, and one leaves it when a body in the listed shape no longer holds it open. An item that is not a sheet
-// item keeps the machine's word: restored, or silent. Which unmet remote item is met quietly is decided in one place,
+// build's first contact with the machine, when the machine holds it silent; any other is told. Every sheet question met,
+// or met before and open again, joins the set, and one leaves it when a body in the listed shape no longer holds it
+// open. Only such a body makes a machine's record: a machine that never sent one is told as before C6.2, its set neither
+// read nor written. An item that is not a sheet item keeps the machine's word: restored, or silent. Which unmet remote item is met quietly is decided in one place,
 // `metQuietly`. The items no row places yet (`unplaced`) are met there too, never told or counted while unplaced; and
 // another machine's sheet item's call is keyed by its engine session, so an item that changes rows never tells its call
 // twice.
@@ -236,15 +237,16 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
   /**
    * The question sheet's C6.2 (Z8, the owner's ruling "Notify once per question"): the one rule for whether an unmet item
    * of another machine is met quietly (no notice, its call counted as told). Any item is while `restoring` (a machine's
-   * first snapshot within the app's quiet period). A sheet item otherwise is when its question is in the machine's set
-   * of questions accounted for, or when the machine holds it silent at this build's `first` contact with the machine;
-   * any other item when the machine holds it silent.
+   * first snapshot within the app's quiet period). A sheet item otherwise is, on a machine the app keeps a record of
+   * (`tracked`: one that has sent a body in the listed shape), when its question is in the machine's set of questions
+   * accounted for, or when the machine holds it silent at this build's `first` contact with the machine; on a machine
+   * that never sent one it is told, as before C6.2. Any other item is when the machine holds it silent.
    */
-  const metQuietly = (held: RemoteMachineAttention, item: AttentionItem, restoring: boolean, first: boolean): boolean => {
+  const metQuietly = (held: RemoteMachineAttention, item: AttentionItem, restoring: boolean, first: boolean, tracked: boolean): boolean => {
     if (restoring) return true;
     const question = questionOf(item.id);
     if (question === null) return held.silent.has(item.id);
-    return questions.has(held.machine, question) || (first && held.silent.has(item.id));
+    return tracked && (questions.has(held.machine, question) || (first && held.silent.has(item.id)));
   };
   /** C6.2 (Z8): a sheet item met, told or quiet: its question accounted for. */
   const accounted = (machine: MachineRef, item: AttentionItem) => {
@@ -267,23 +269,35 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
       // a machine's first snapshot, met at startup: what it holds was waiting before this app ran, as restored items are
       const restoring = change.kind === 'snapshot' && !remoteMet.has(change.machine) && now() - startedAt <= REMOTE_STARTUP_SILENCE_MS;
       if (change.kind === 'snapshot') remoteMet.add(change.machine);
-      const first = !questions.known(change.machine); // C6.2 (Z8): this build has no record of the machine yet
+      // C6.2 (Z8): `first`, this build has no record of the machine yet; only a body in the listed shape makes one, and the set
+      // is read and written only for a machine that has one (`tracked`): a peer that never listed is told as before C6.2
+      const first = !questions.known(change.machine);
+      if (held.listed) questions.contact(change.machine);
+      const tracked = questions.known(change.machine);
+      const account = (item: AttentionItem) => (tracked ? accounted(change.machine, item) : undefined);
       // C6.2 (Z9): the items no row places are met here only where they are met quietly; none is told or counted unplaced
       for (const item of held.unplaced) {
         const key = `${change.machine}\n${item.id}`;
-        if (remoteSeen.has(key) || !metQuietly(held, item, restoring, first)) continue;
+        if (remoteSeen.has(key)) {
+          account(item); // C6.2 (Z8): met already, open again: accounted for again, untold
+          continue;
+        }
+        if (!metQuietly(held, item, restoring, first, tracked)) continue;
         remoteSeen.add(key);
-        accounted(change.machine, item);
+        account(item);
         if (isSheetItem(item.id)) calls.add(callOf(item, change.machine));
       }
       const apps = change.kind === 'session' ? [change.app] : change.kind === 'held' ? [] : [...held.sessions.keys()]; // `held`: the unplaced alone
       for (const app of apps) {
         for (const item of held.sessions.get(app) ?? []) {
           const key = `${change.machine}\n${item.id}`;
-          if (remoteSeen.has(key)) continue;
+          if (remoteSeen.has(key)) {
+            account(item); // C6.2 (Z8): met already, open again (a question back after a take-back): accounted for again, untold
+            continue;
+          }
           remoteSeen.add(key);
-          const quiet = metQuietly(held, item, restoring, first);
-          accounted(change.machine, item); // C6.2 (Z8): told below, or quiet, or of a call told already: accounted for
+          const quiet = metQuietly(held, item, restoring, first, tracked);
+          account(item); // C6.2 (Z8): told below, or quiet, or of a call told already: accounted for
           if (quiet) {
             if (isSheetItem(item.id)) calls.add(callOf(item, change.machine));
             continue;
@@ -295,8 +309,7 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
       }
       // C6.2 (Z8): a body in the listed shape is every question open there: the machine's record made, and a question it no
       // longer holds, placed or held, leaves its set; today's shape, a greyed machine or no feed prunes nothing
-      if (held.listed && change.kind !== 'greyed') {
-        questions.contact(change.machine);
+      if (held.listed) {
         const open = new Set([...held.sessions.values(), held.unplaced].flat().flatMap((item) => questionOf(item.id) ?? []));
         questions.retain(change.machine, open);
       }
