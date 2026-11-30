@@ -68,7 +68,8 @@ export function viewPage(service: Pick<SheetService, 'read' | 'door'>, session: 
  * is looked at, never the machine's list, so what the page costs does not depend on any other sheet.
  */
 export async function cardsPage(service: Pick<SheetService, 'read' | 'door' | 'summary'>, session: string, page: number): Promise<{ page: SheetViewPage; unreadable: boolean }> {
-  const view = await pageOf(service, session, page, cardsItems);
+  // C6.3's walk (M4): the door the page states is located first, so it is the same whichever session was read before
+  const view = await pageOf({ read: (id) => service.read(id, { locate: true }), door: () => service.door() }, session, page, cardsItems);
   return { page: view, unreadable: !view.exists && service.summary(session)?.unreadable === true };
 }
 

@@ -29,7 +29,7 @@ import { OpLedger } from '@shared/host/op-ledger';
 import { endableClientRef } from '@shared/ipc/client';
 import type { HostResponse } from '@shared/ipc/host-protocol';
 import type { CommandName } from '@shared/ipc/schema';
-import { createEndpoint, type Endpoint } from '../../src/endpoint';
+import { createEndpoint, type Endpoint, type SheetWaitingSource } from '../../src/endpoint';
 import { EndpointOrg } from '../../src/endpoint/org-sync';
 import type { SessionRecord, SessionTarget } from '../../src/endpoint/sources';
 import { EndpointState } from '../../src/endpoint/state/store';
@@ -183,8 +183,11 @@ export async function stopSheetWorlds(): Promise<void> {
   }
 }
 
-/** `env`: the endpoint's environment beside the direct listener's switch (C6.3: a capability withheld). */
-export async function sheetWorld(options: { putMs?: number; env?: Record<string, string>; recheckRetryMs?: number[] } = {}): Promise<SheetWorld> {
+/**
+ * `env`: the endpoint's environment beside the direct listener's switch (C6.3: a capability withheld). `sheets` (C6.3's
+ * walk): the count's seam over the spine's sheet service, so the endpoint counts sheets and joins MAWS-run members.
+ */
+export async function sheetWorld(options: { putMs?: number; env?: Record<string, string>; recheckRetryMs?: number[]; sheets?: SheetWaitingSource } = {}): Promise<SheetWorld> {
   const org = await sheetOrg();
   const { A, B, C, a1, b1, bw, c1, recovery } = org;
   const services = fakeServices();
@@ -292,6 +295,7 @@ export async function sheetWorld(options: { putMs?: number; env?: Record<string,
     direct: { interfaces: () => ({ utun4: [{ address: TAILNET, family: 'IPv4', internal: false, netmask: '255.255.255.255', mac: '00:00:00:00:00:00', cidr: null }] }), listen },
     authorization: { records: records.source, checkouts: { known: () => false }, settingsMode: () => 'default' },
     sheetBindings: index.endpoint,
+    ...(options.sheets === undefined ? {} : { sheets: options.sheets }),
     ...(options.recheckRetryMs === undefined ? {} : { subscriptions: { recheckRetryMs: options.recheckRetryMs } }),
   });
   await endpoint.start(services);

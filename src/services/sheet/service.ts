@@ -62,7 +62,10 @@ export type SheetHeld = { complete: boolean; records: ReadonlyMap<string, string
 
 export interface SheetService {
   list(): Promise<SheetSummary[]>;
-  read(session: string): Promise<SheetModel | null>;
+  // C6.3's walk (M4): `locate`, the phone's page: where the model can be answered and the door is not known, its location
+  // is waited on (within `timing.cardsDoorMs`) before the answer, so the door the page states never depends on which
+  // session was read first; without it, located behind the answer as the view's and the window's reads are
+  read(session: string, options?: { locate?: boolean }): Promise<SheetModel | null>;
   readVerified(session: string): Promise<VerifiedRead>; // C6.3: the model this call's own read verified; what admits a write or a body (what is drawn is `read`)
   put(session: string, lines: SheetLine[]): Promise<SheetPutResult>;
   body(session: string, of: SheetBodyRequest): Promise<SheetBody>;
@@ -114,6 +117,10 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
   const inventoryListeners = new Set<() => void>();
   let doorState: DoorState = { known: false };
   let locating: Promise<Located> | null = null;
+  // C6.3's walk (M4): the records whose reads answered while the door was not known (and whether a list did), the ones
+  // the door's first location is announced for; a read that waited on the location was told the door it found
+  const toldUnknown = new Set<string>();
+  let listedUnknown = false;
 
   const factsOf = (session: string): Facts => deps.sessionOf(session) ?? NO_FACTS;
 
@@ -289,10 +296,16 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
 
   // A move of the door's state reaches the windows as an announcement of every record held, its summary as it was: a
   // window re-reads what it watches and takes the door from that read, and the next list carries it. Only the windows
-  // hear it; nothing of a record changed, so the service's own listeners (§H) do not.
-  const announceDoor = () => {
+  // hear it; nothing of a record changed, so the service's own listeners (§H) do not. The door's first location (C6.3's
+  // walk, M4) is announced only for the records a read answered while it was not known, or every record where a list
+  // did: an announcement of a record nobody was told an unknown door for would make its readers read again on account of
+  // another record's read.
+  const announceDoor = (was: DoorState) => {
     if (stopped) return;
-    for (const [session, entry] of entries) deps.emit('sheet.changed', { session, summary: entry.summary });
+    const every = was.known || listedUnknown;
+    for (const [session, entry] of entries) if (every || toldUnknown.has(session)) deps.emit('sheet.changed', { session, summary: entry.summary });
+    toldUnknown.clear();
+    listedUnknown = false;
   };
 
   // The door's state, located again only while it is not known to be available, or at a put; one location at a time,
@@ -302,7 +315,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
       const located = await locateSminos({ env: deps.env, shell: await deps.shell, configHome: await deps.configHome, home: home!, proofs, probeMs, ...deps.locate });
       const was = doorState;
       doorState = located.ok ? { known: true, available: true } : { known: true, available: false, reason: located.detail };
-      if (!sameDoor(was, doorState)) announceDoor();
+      if (!sameDoor(was, doorState)) announceDoor(was);
       return located;
     })().finally(() => {
       locating = null;
@@ -334,18 +347,27 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
   return {
     async list() {
       await ready;
+      if (!doorState.known) listedUnknown = true; // the list's door, as it stands
       return [...entries.values()].map((entry) => entry.summary).sort((a, b) => (a.session < b.session ? -1 : a.session > b.session ? 1 : 0));
     },
 
-    async read(session) {
+    async read(session, options) {
       if (!isSheetSession(session)) return null;
       await ready;
       if (home === null) return null;
       await refresh(session);
       const model = entries.get(session)?.model ?? null;
+      if (model === null || !answerable(model) || (doorState.known && doorState.available)) return model;
+      // The phone's page (C6.3's walk): a door never located is located before the answer, within its bound; its state as
+      // it stands past that
+      if (options?.locate === true && !doorState.known) {
+        await locateWithin(Date.now() + timing.cardsDoorMs).catch(() => null);
+        return model;
+      }
       // Located behind the answer: the read answers within the host's deadline whatever the probe does, the door's
       // state as it stands until the probe ends.
-      if (model !== null && answerable(model) && !(doorState.known && doorState.available)) void locate().catch(() => {});
+      if (!doorState.known) toldUnknown.add(session);
+      void locate().catch(() => {});
       return model;
     },
 

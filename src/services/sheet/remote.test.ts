@@ -491,6 +491,18 @@ describe('a page of the phone’s cut', () => {
     expect((await cardsPage(service(nothingAnswerable), TWO, 0)).page.door).toEqual({ known: false });
     expect((await cardsPage(service(null), TWO, 0)).page.door).toEqual({ known: false });
   });
+
+  // C6.3's walk (M4): the door the phone's page states does not depend on whether another record was read first
+  it('states the door located before the page on a machine where it was never located, as on one where it was', async () => {
+    const t = start();
+    seedRecord(t.home, 'two-surfaces');
+    await vi.waitFor(() => expect(t.service.summary(TWO)).not.toBeNull());
+    expect(t.service.door()).toEqual({ known: false });
+    const cold = (await wire(t.service).remote('sheet.cards', { session: TWO })) as { page: { door: unknown } };
+    expect(cold.page.door).toEqual({ known: true, available: true });
+    const warm = (await wire(t.service).remote('sheet.cards', { session: TWO })) as { page: { door: unknown } };
+    expect(warm.page.door).toEqual(cold.page.door);
+  });
 });
 
 // The question sheet's C6.3 (V4, B5 at the machine side): a body for the phone only of an open question's reference

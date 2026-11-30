@@ -526,6 +526,33 @@ describe('the wire', () => {
     expect(COMMAND_BUDGETS_MS['sheet.put']).toBeGreaterThan(SHEET_TIMING.putMs);
   });
 
+  // C6.3's walk (M4): the door's first location is the machine's, and must not move what a reader of another record hears
+  it('waits on the door’s first location for a located read (the phone’s page), and announces it for no record nobody was told it unknown for', async () => {
+    const t = start();
+    const OTHER = '5eed0000-0000-4000-8000-0000000c63d0';
+    seedRecord(t.home, 'two-surfaces');
+    seedRecord(t.home, 'two-surfaces', 'before', OTHER);
+    await vi.waitFor(() => expect([of(t.emitted, TWO).length, of(t.emitted, OTHER).length]).toEqual([1, 1]));
+    expect(t.service.door()).toEqual({ known: false });
+    expect(await t.service.read(TWO, { locate: true })).toMatchObject({ session: TWO });
+    expect(t.service.door()).toEqual({ known: true, available: true }); // located before the answer
+    await sleep(150);
+    expect([of(t.emitted, TWO).length, of(t.emitted, OTHER).length]).toEqual([1, 1]); // nothing announced
+  });
+
+  it('announces the door’s first location for the record a read answered behind it, and not for another', async () => {
+    const t = start();
+    const OTHER = '5eed0000-0000-4000-8000-0000000c63d0';
+    seedRecord(t.home, 'two-surfaces');
+    seedRecord(t.home, 'two-surfaces', 'before', OTHER);
+    await vi.waitFor(() => expect([of(t.emitted, TWO).length, of(t.emitted, OTHER).length]).toEqual([1, 1]));
+    await t.service.read(OTHER); // answered at once, the door not known: located behind it
+    await vi.waitFor(() => expect(t.service.door()).toEqual({ known: true, available: true }));
+    await vi.waitFor(() => expect(of(t.emitted, OTHER)).toHaveLength(2));
+    await sleep(150);
+    expect(of(t.emitted, TWO)).toHaveLength(1);
+  });
+
   it('answers the list and a read with the door’s state', async () => {
     const t = start();
     seedRecord(t.home, 'two-surfaces');
