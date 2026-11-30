@@ -305,7 +305,7 @@ describe('the door’s environment, as the barrier records it', () => {
 
   it('names each key that is wrong, and never a value', () => {
     // a login profile's environment: the machine's PATH first, its gateway settings, a model of its own, a session's id
-    const profiled = { ...door, PATH: `/usr/local/bin:${want.bin}:/usr/bin`, ANTHROPIC_BASE_URL: 'https://gateway.example.invalid', ANTHROPIC_MODEL: 'secret-model-name', CLODEX_SETTINGS: '/etc/clodex.json', CLAUDE_CODE_SESSION_ID: '1f' };
+    const profiled: Record<string, string> = { ...door, PATH: `/usr/local/bin:${want.bin}:/usr/bin`, ANTHROPIC_BASE_URL: 'https://gateway.example.invalid', ANTHROPIC_MODEL: 'secret-model-name', CLODEX_SETTINGS: '/etc/clodex.json', CLAUDE_CODE_SESSION_ID: '1f' };
     delete profiled.ANTHROPIC_AUTH_TOKEN;
     const problems = doorEnvProblems(profiled, want, deps());
     expect(problems).toEqual([
@@ -321,7 +321,7 @@ describe('the door’s environment, as the barrier records it', () => {
   });
 
   it('wants the scratch’s homes, function hooks on, and no gateway settings file under that HOME', () => {
-    const elsewhere = { ...door, HOME: '/Users/someone', SMINOS_HOME: '/Users/someone/.sminos', CLAUDE_CODE_ENABLE_FUNCTION_HOOKS: '' };
+    const elsewhere: Record<string, string> = { ...door, HOME: '/Users/someone', SMINOS_HOME: '/Users/someone/.sminos', CLAUDE_CODE_ENABLE_FUNCTION_HOOKS: '' };
     delete elsewhere.CLAUDE_CONFIG_DIR;
     expect(doorEnvProblems(elsewhere, want, deps())).toEqual(['HOME is not the scratch’s', 'CLAUDE_CONFIG_DIR is not the scratch’s', 'SMINOS_HOME is not the scratch’s', 'CLAUDE_CODE_ENABLE_FUNCTION_HOOKS is not 1']);
     expect(doorEnvProblems(door, want, deps({ exists: (path) => path === `${want.home}/.claude/clodex-settings.json` }))).toEqual(['HOME holds .claude/clodex-settings.json']);
