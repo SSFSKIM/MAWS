@@ -4,7 +4,7 @@
 // and a clock that moves only when the code under test sleeps.
 import { describe, expect, it } from 'vitest';
 import { spawn, spawnSync } from 'node:child_process';
-import { end, exited, killMarked, marked, processOps, quiesce, removal, sweep, takeWoken, type ProcessOps } from './board-live-lifecycle';
+import { end, exited, killMarked, marked, parseScan, processOps, quiesce, removal, scratchDaemon, sweep, takeWoken, type ProcessOps } from './board-live-lifecycle';
 
 const CONFIG = '/tmp/b2l.x/home/.claude';
 const SMINOS = '/tmp/b2l.x/s';
@@ -30,7 +30,7 @@ function account(procs: Record<number, Fake>, { scanFails = false } = {}) {
     return running;
   };
   const ops: ProcessOps = {
-    scan: () => (fails.scan ? null : [...now()].map(([pid, p]) => ({ pid, line: p.line }))),
+    scan: () => (fails.scan ? null : [...now()].map(([pid, p]) => ({ pid, line: p.line, ...(p.identity !== null && { start: p.identity }) }))),
     line: (pid) => (now().get(pid)?.lineless ? null : (running.get(pid)?.line ?? null)),
     alive: (pid) => now().has(pid),
     identity: (pid) => (now().has(pid) ? running.get(pid)!.identity : null),
@@ -185,5 +185,37 @@ describe('the scratch, removed', () => {
     expect(removal({ scanned: true, ended: [], left: ['21 tmux'] }, 'exited')).toMatchObject({ remove: false, why: expect.stringMatching(/21 tmux/) });
     expect(removal(clean, 'exited', false)).toMatchObject({ remove: false, why: expect.stringMatching(/did not settle/) });
     expect(removal(clean, 'exited', true, [30])).toMatchObject({ remove: false, why: expect.stringMatching(/acts released at the barrier was not seen: 30/) });
+  });
+});
+
+describe('the scratch’s engine daemon, taken in one read', () => {
+  const daemon = (extra = '') => `/opt/claude/versions/2.1.332 daemon run --origin transient HOME=/tmp/b2l.x/home CLAUDE_CONFIG_DIR=${CONFIG} SMINOS_HOME=${SMINOS}${extra}`;
+
+  it('reads each process’s pid, start and line from one `ps` output, a space-padded day included', () => {
+    const out = ['  501 Mon Nov 30 10:00:00 2026 /opt/claude daemon run X=1', '   7 Tue Dec  1 09:05:03 2026 sleep 30', ' 999 Mon Nov 30 10:00:00 2026 the rig itself', 'not a row'].join('\n');
+    expect(parseScan(out, 999)).toEqual([
+      { pid: 501, start: 'Mon Nov 30 10:00:00 2026', line: '/opt/claude daemon run X=1' },
+      { pid: 7, start: 'Tue Dec  1 09:05:03 2026', line: 'sleep 30' },
+    ]);
+  });
+
+  it('takes only a `daemon run` argv of the run’s marks naming the scratch configuration, with the start the same read gave', () => {
+    const procs = [
+      { pid: 20, start: 'A', line: `bash -c echo daemon run CLAUDE_CONFIG_DIR=${CONFIG} SMINOS_HOME=${SMINOS}` }, // the words, not its argv
+      { pid: 21, start: 'A', line: '/opt/claude daemon run --origin transient CLAUDE_CONFIG_DIR=/home/someone/.claude' }, // the account's own
+      { pid: 22, line: daemon() }, // no start read with it
+      { pid: 23, start: 'Mon 10:00', line: daemon() },
+    ];
+    expect(scratchDaemon(procs, CONFIG, MARKS)).toEqual({ held: { pid: 23, identity: 'Mon 10:00', command: 'claude daemon run' }, line: daemon() });
+    expect(scratchDaemon(procs.slice(0, 3), CONFIG, MARKS)).toBeNull();
+  });
+
+  it('signals nothing once its pid holds another process between the read and the signal', async () => {
+    const { ops, signals, reuse } = account({ 50: { line: daemon(), identity: 'Mon 10:00' } });
+    const found = scratchDaemon(ops.scan()!, CONFIG, MARKS)!;
+    expect(found.held).toMatchObject({ pid: 50, identity: 'Mon 10:00' });
+    reuse(50, { line: 'Safari', identity: 'Mon 10:07', onTerm: 'stay', onKill: 'stay' }); // the daemon exited, its pid taken
+    expect(await end(ops, found.held, { termMs: 1_000, killMs: 1_000 })).toBe('exited');
+    expect(signals).toEqual([]);
   });
 });
