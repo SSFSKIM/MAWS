@@ -12,7 +12,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { GATEWAY_AUTH_TOKEN, RELAY_URL } from '../../src/engine-host/launch';
 import {
   bashCallsFrom, boardLiveConfig, boundFrom, commandProblems, DEFAULT_PORT, doneNoticeProblems, DOPERPOWERS_SOURCE, envHas, envValue, firstMessageFrom, hookContextFrom, inertProblems, installPathOf, isNoticeTo, jsonLines, LAST_STEP, modelCalls,
-  newEvents, outcomeProblems, pinnedCommit, pluginDirs, pluginProblems, RELAY_TOKEN, runKind, scratchRefusal, CAPTURE_SHELL, daemonEntryChanges, daemonEnvProblems, daemonLogNames, doorEnvProblems, engineDaemonEntry, parseEnv0, pinnedModelProblems, redacted, type DoorEnvDeps, spendBreach, spendOf, taskLine, textsOf, transcriptRows, within, type ConfigDeps, type LogEvent, type Row,
+  newEvents, outcomeProblems, pinnedCommit, pluginDirs, pluginProblems, RELAY_TOKEN, runKind, scratchRefusal, CAPTURE_SHELL, daemonEntryChanges, daemonEnvProblems, daemonLogNames, doorEnvProblems, engineDaemonEntry, parseEnv0, pinnedModelProblems, preWakeDaemonProblems, redacted, type DoorEnvDeps, spendBreach, spendOf, taskLine, textsOf, transcriptRows, within, type ConfigDeps, type LogEvent, type Row,
 } from './board-live';
 
 const deps = (over: Partial<ConfigDeps> = {}): ConfigDeps => ({
@@ -375,8 +375,31 @@ describe('the engine daemon the wake goes through', () => {
     expect(daemonLogNames('[t] [bg] bg refused 35914299 (spare): gone\n[t] [bg] bg claimed-spare 359142990 (spare)\n', sid)).toBe(false);
   });
 
-  it('keeps no credential the run holds out of a copied log', () => {
+  it('keeps no credential the run holds out of a copied log, the longest first, in one pass', () => {
     expect(redacted('auth marker-long-token ok; key sk-123', ['marker-long-token', 'sk-123', ''])).toBe('auth [redacted] ok; key [redacted]');
+    // a secret inside another: the longer is taken whole, and nothing of it is left to read
+    expect(redacted('token abc-def-ghi; short abc', ['abc', 'abc-def-ghi'])).toBe('token [redacted]; short [redacted]');
+    expect(redacted('a.b*c (x)', ['.b*c', '(x)'])).toBe('a[redacted] [redacted]');
+  });
+
+  it('before the wake, holds a control socket in the scratch’s entry to a running daemon proven the scratch’s', () => {
+    expect(preWakeDaemonProblems({ socket: false, verdict: { running: false, problems: [] } })).toEqual([]);
+    expect(preWakeDaemonProblems({ socket: true, verdict: { running: true, problems: [] } })).toEqual([]);
+    expect(preWakeDaemonProblems({ socket: true, verdict: { running: false, problems: [] } })).toEqual(['the scratch’s engine entry has a control socket whose owner is no running daemon proven the scratch’s']);
+    expect(preWakeDaemonProblems({ socket: true, verdict: { running: false, problems: ['the account’s processes could not be scanned'] } })).toEqual(['the account’s processes could not be scanned', 'the scratch’s engine entry has a control socket whose owner is no running daemon proven the scratch’s']);
+    expect(preWakeDaemonProblems({ socket: false, verdict: { running: true, problems: ['PATH’s first entry is not the scratch’s engine directory'] } })).toEqual(['PATH’s first entry is not the scratch’s engine directory']);
+  });
+
+  it('never asks the engine to stop its daemon: that verb also stops the account’s installed background service', () => {
+    const sources = [
+      ...['board-live.rig.ts', 'board-live.ts', 'live.ts'].map((name) => resolve(__dirname, '../../apps/sheet-page/e2e', name)),
+      ...['board-live.ts', 'board-live-lifecycle.ts', 'live-waits.ts', 'sminos-board-barrier.sh'].map((name) => resolve(__dirname, name)),
+    ];
+    for (const file of sources) {
+      const text = readFileSync(file, 'utf8');
+      expect(text, file).not.toMatch(/['"`]daemon['"`]\s*,\s*['"`]stop['"`]/);
+      expect(text, file).not.toMatch(/daemon\s+stop\b/);
+    }
   });
 
   it('wants every model call of the woken session’s rows on the pinned model', () => {
