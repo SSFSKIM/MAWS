@@ -46,9 +46,17 @@ export interface SheetServiceDeps {
 
 export type SheetListener = (summary: SheetSummary | null, session: string, was: SheetSummary | null) => void;
 
+/**
+ * What one read of a record verified (the question sheet's C6.3, §Q2): its model (null: no record, or one it cannot
+ * read), or `fresh: false` where the read could not pair the record's two files now (`busy`), which is no proof of what
+ * the record holds.
+ */
+export type VerifiedRead = { fresh: true; model: SheetModel | null } | { fresh: false };
+
 export interface SheetService {
   list(): Promise<SheetSummary[]>;
   read(session: string): Promise<SheetModel | null>;
+  readVerified(session: string): Promise<VerifiedRead>; // C6.3: the model this call's own read verified; what admits a write or a body (what is drawn is `read`)
   put(session: string, lines: SheetLine[]): Promise<SheetPutResult>;
   body(session: string, of: SheetBodyRequest): Promise<SheetBody>;
   upload(session: string, image: { mediaType: SheetImageType; data: string }): Promise<{ ok: true; path: string } | { ok: false; why: string }>;
@@ -82,7 +90,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
   const io = deps.io ?? recordIo;
   const entries = new Map<string, Entry>();
   const listeners = new Set<SheetListener>();
-  const reading = new Map<string, { again: boolean; done: Promise<void> }>();
+  const reading = new Map<string, { again: boolean; done: Promise<VerifiedRead> }>();
   const debounces = new Map<string, NodeJS.Timeout>();
   const proofs: ProofCache = new Set();
   let home: string | null = null;
@@ -115,20 +123,22 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
 
   // One read of a record, and its announcement when it appeared, went, or its seq, its inbox's length, its count of
   // queued lines or its join to the index moved. A read that cannot pair changes nothing and is made again at the next
-  // tick.
-  async function readOnce(session: string): Promise<void> {
+  // tick. It answers what it verified (C6.3).
+  async function readOnce(session: string): Promise<VerifiedRead> {
     const stamp = await stampOf(session);
     const result = await readRecord(home!, session, io).catch(() => ({ unreadable: UNREADABLE.record }));
-    if (stopped) return;
+    if (stopped) return { fresh: false };
     const was = entries.get(session) ?? null;
     if (result === null) {
-      if (was === null) return;
-      entries.delete(session);
-      return announce(session, null, was.summary);
+      if (was !== null) {
+        entries.delete(session);
+        announce(session, null, was.summary);
+      }
+      return { fresh: true, model: null };
     }
     if ('busy' in result) {
       if (was !== null) was.stamp = null;
-      return;
+      return { fresh: false };
     }
     const facts = factsOf(session);
     const entry: Entry =
@@ -137,22 +147,25 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
         : { model: null, summary: { session, ...facts, seq: 0, open: 0, queued: 0, pending: 0, hidden: 0, oldestAskedAt: null, unreadable: true }, mark: `unreadable:${result.unreadable}`, stamp };
     entries.set(session, entry);
     if (was === null || was.mark !== entry.mark || !sameFacts(was.summary, entry.summary)) announce(session, entry.summary, was?.summary ?? null);
+    return { fresh: true, model: entry.model };
   }
 
-  // Reads a record, one read of it at a time: asked again while one is under way, it reads once more after.
-  function refresh(session: string): Promise<void> {
+  // Reads a record, one read of it at a time: asked again while one is under way, it reads once more after, so what it
+  // answers is what a read begun after the ask verified.
+  function refresh(session: string): Promise<VerifiedRead> {
     const current = reading.get(session);
     if (current !== undefined) {
       current.again = true;
       return current.done;
     }
-    const state = { again: false, done: Promise.resolve() };
+    const state: { again: boolean; done: Promise<VerifiedRead> } = { again: false, done: Promise.resolve<VerifiedRead>({ fresh: false }) };
     state.done = (async () => {
       try {
-        do {
+        for (;;) {
           state.again = false;
-          await readOnce(session);
-        } while (state.again && !stopped);
+          const read = await readOnce(session);
+          if (!state.again || stopped) return read;
+        }
       } finally {
         reading.delete(session);
       }
@@ -167,7 +180,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
     scanning = true;
     try {
       const listed = await listRecords(home).catch(() => [] as string[]);
-      const reads: Promise<void>[] = [];
+      const reads: Promise<unknown>[] = [];
       for (const session of listed) {
         const entry = entries.get(session);
         if (entry === undefined || entry.stamp === null || entry.stamp !== (await stampOf(session))) reads.push(refresh(session));
@@ -318,6 +331,13 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
       return model;
     },
 
+    async readVerified(session) {
+      if (!isSheetSession(session)) return { fresh: true, model: null };
+      await ready;
+      if (home === null) return { fresh: true, model: null };
+      return refresh(session);
+    },
+
     async put(session, lines) {
       if (!isSheetSession(session)) return refused('A sheet’s session is named by its engine session id.');
       if (lines.length === 0) return refused('A put carries at least one inbox line.');
@@ -433,13 +453,14 @@ export function registerSheet(service: SheetService, register: Register): void {
     const model = await service.read(session);
     return { model, door: service.door() };
   });
-  register('sheet.put', async ({ session, lines }, context) => {
-    if (!context.remote) return service.put(session, lines.map((line) => ({ ...line, by: 'maws' as const })));
+  register('sheet.put', async ({ session, lines, bound }, context) => {
+    if (!context.remote) return service.put(session, lines.map((line) => ({ ...line, by: 'maws' as const }))); // a local caller's `bound` is not read
     const op = context.op;
     if (op === undefined) return refused('A remote put is a claimed act.');
-    const refusal = admitPut(op.clientClass, session, lines);
+    // C6.3 (V8): the phone's lines checked against a model this act's own read verified, before the door
+    const refusal = await admitPut(op.clientClass, () => service.readVerified(session), lines, bound);
     if (refusal !== null) return refusal;
-    const by = byOf(op.clientClass!); // admitted: a claim with a native device's class
+    const by = byOf(op.clientClass!); // admitted: a claim of a native device's or the phone's class; the lines go without the bound
     return service.put(session, lines.map((line) => ({ ...line, by })));
   });
   register('sheet.body', ({ session, of }) => service.body(session, of));

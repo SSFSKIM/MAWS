@@ -41,6 +41,7 @@ const service = (): SheetService => ({
     return sessions;
   },
   read: async (session) => (steps.push(`read ${session}`), null),
+  readVerified: async () => ({ fresh: true, model: null }), // the question sheet's C6.3: the phone's admissions; the page never asks it
   put: async () => (steps.push('put'), { ok: true, results: [] }),
   body: async () => ({ kind: 'gone' }),
   upload: async () => (steps.push('upload'), { ok: false, why: 'stand-in' }),

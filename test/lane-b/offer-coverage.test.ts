@@ -115,9 +115,9 @@ describe('the sheet’s names, the endpoint’s alone until C6.2 (N21)', () => {
 
   // M3 (§P8, N19): the app lists no `rl2.sheet` until C6.2's reader of the attention feed's new bodies, and sends none of
   // the registry's sheet commands over a link, whatever the peer listed
-  it('sends none of the eight `sheet.*` commands over a link whatever the peer listed, and lists no `rl2.sheet` itself', async () => {
+  it('sends none of the ten `sheet.*` commands over a link whatever the peer listed, and lists no `rl2.sheet` itself', async () => {
     const sheetNames = NAMES.filter((name) => name.startsWith('sheet.'));
-    expect(sheetNames).toHaveLength(8);
+    expect(sheetNames).toHaveLength(10); // the question sheet's C6.3: sheet.cards and sheet.cardsBody, the endpoint's
     for (const listed of [['rl2.sheet'], []]) {
       const calls: string[] = [];
       const link = { name: 'other', capabilities: listed, call: async (name: string) => (calls.push(name), { ok: true as const, output: null }) };
