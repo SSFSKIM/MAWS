@@ -314,7 +314,10 @@ export function connectShell(
   // The question sheet's C6.2 (§Q4): whether a machine serves the sheet is followed by its entry's own listing at every
   // word of the roster, not by its generation alone, since the link can change channels (and so peers and listings)
   // inside one generation. The generation each serving machine was listed at; a machine down keeps its entry (its sheets
-  // stay as last known) and is listed again at its next generation; so does an up machine whose entry omits its listing.
+  // stay as last known) and is listed again at its next generation. An up machine whose entry omits its listing keeps its
+  // sheets too, and is marked to be listed again (`RELIST`) at the next entry that lists the name, whatever its generation:
+  // the channel came back, and what went meanwhile is restated only by a list and a read.
+  const RELIST = -1; // no generation is negative
   const sheetsListed = new Map<MachineRef, number>();
   const followSheets = (machines: MachineState[]) => {
     const named = new Set(machines.map((m) => m.ref));
@@ -327,7 +330,11 @@ export function connectShell(
       // An entry with no listing says nothing of it: the link reports up while it clears its channel in a reconnect's
       // grace, and the manager omits the list then. Unknown keeps the partition and asks nothing; only a known listing
       // without the name, or the roster dropping the machine, forgets it.
-      if (m.ref === local || m.state !== 'up' || m.capabilities === undefined) continue;
+      if (m.ref === local || m.state !== 'up') continue;
+      if (m.capabilities === undefined) {
+        if (sheetsListed.has(m.ref)) sheetsListed.set(m.ref, RELIST);
+        continue;
+      }
       if (m.capabilities.includes(SHEET_CAPABILITY)) {
         if (sheetsListed.get(m.ref) === m.generation) continue;
         sheetsListed.set(m.ref, m.generation);

@@ -318,8 +318,10 @@ function noSheet(key: string): void {
   if (watchers.has(key) && useSheets.getState().models.get(key) !== null) useSheets.setState({ models: new Map(useSheets.getState().models).set(key, null) });
 }
 
-// A read the machine refused, of the view or of a lookup (§Q4): the session is drawn as no sheet, and what was held of it goes.
+// A read the machine refused, of the view or of a lookup (§Q4): the session is drawn as no sheet, what was held of it goes,
+// and every read of it asked before lands nowhere.
 function refusedRead(key: string): void {
+  applied.set(key, Math.max(issued.get(key) ?? 0, applied.get(key) ?? 0)); // fenced as a null is: no read asked before lands after
   lookups.delete(key);
   const state = useSheets.getState();
   useSheets.setState({ models: new Map(state.models).set(key, null), views: without(state.views, (shown) => shown === key) });

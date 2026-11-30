@@ -26,7 +26,7 @@ import { useNotices } from '../stores/notices';
 import { ownersLabel } from '../sidebar/owners'; // P5 O8 M5
 import { resetRemoteLaneBStore } from '../lane-b/remote-session'; // P5 O7 M2
 import { remoteSessionState } from '../lane-b/test-support/remote-session';
-import { connectSheets, resetSheetStore, selectSheetModel, useSheets, watchSheet } from '../stores/sheet'; // the question sheet's C6.2
+import { connectSheets, resetSheetStore, selectSheetMemory, selectSheetModel, updateSheetMemory, useSheets, watchSheet } from '../stores/sheet'; // the question sheet's C6.2
 
 // P5 O6 M2: `fake` stands for main (its answers, events and the saved layout hold bare ids); the shell connects through
 // the page's client over it, so the stores hold addresses (`A`, `at(id)`), and a saved layout from before O6 reads lifted.
@@ -1021,7 +1021,8 @@ describe('another machine’s sheets, by the roster', () => {
   });
 
   // fix round 1: a reconnect's grace reports the machine up with no listing, which is not a downgrade
-  it('keeps a machine’s sheets through an entry that omits its listing, and asks nothing then; forgets only a listing that lacks the name', async () => {
+  // fix round 2: the first known listing after an omitted one lists and reads again, at the same generation
+  it('keeps a machine’s sheets and drafts through an entry that omits its listing, asking nothing then; lists and reads again at the next listing; forgets only a listing that lacks the name', async () => {
     const { fake, disconnect } = setup(0, { machines: [LOCAL_ENTRY, serving(1, ['rl2.sheet'])] });
     const off = connectSheets(pageClient(fake));
     await fake.reply('sheet.list', { sessions: [], door: { known: false } }); // this Mac's
@@ -1029,19 +1030,28 @@ describe('another machine’s sheets, by the roster', () => {
     const unwatch = watchSheet(KEY);
     await fake.reply('sheet.view', page);
     expect(selectSheetModel(useSheets.getState(), KEY)).not.toBeNull();
+    const draft = { revision: 1, picks: ['Yes'], text: '', images: [] };
+    updateSheetMemory(KEY, (current) => ({ ...current, drafts: new Map([['q1', draft]]) }));
 
     fake.event('machines.changed', { machines: [LOCAL_ENTRY, serving(1, undefined)] }); // the grace: up, listing omitted
     expect(selectSheetModel(useSheets.getState(), KEY)).not.toBeNull();
     expect(asked(fake, 'sheet.list')).toBe(1);
+    expect(asked(fake, 'sheet.view')).toBe(1);
     fake.event('machines.changed', { machines: [LOCAL_ENTRY, serving(1, ['rl2.sheet'])] }); // the channel back, the same generation
-    expect(asked(fake, 'sheet.list')).toBe(1); // listed at the last word it knew: nothing to ask again
+    expect(asked(fake, 'sheet.list')).toBe(2); // listed again
+    await fake.reply('sheet.list', { sessions: [], door: { known: false } });
+    expect(asked(fake, 'sheet.view')).toBe(2); // and the watched session read again
+    await fake.reply('sheet.view', page);
     expect(selectSheetModel(useSheets.getState(), KEY)).not.toBeNull();
+    expect(selectSheetMemory(useSheets.getState(), KEY).drafts.get('q1')).toEqual(draft);
+    fake.event('machines.changed', { machines: [LOCAL_ENTRY, serving(1, ['rl2.sheet'])] }); // listed at the last word: nothing more
+    expect(asked(fake, 'sheet.list')).toBe(2);
 
     fake.event('machines.changed', { machines: [LOCAL_ENTRY, serving(1, undefined)] });
     expect(selectSheetModel(useSheets.getState(), KEY)).not.toBeNull();
     fake.event('machines.changed', { machines: [LOCAL_ENTRY, serving(1, ['rl2.project-acts'])] }); // a listing that lacks it
     expect(selectSheetModel(useSheets.getState(), KEY)).toBeNull();
-    expect(asked(fake, 'sheet.view')).toBe(1);
+    expect(asked(fake, 'sheet.view')).toBe(2);
     unwatch();
     off();
     disconnect();

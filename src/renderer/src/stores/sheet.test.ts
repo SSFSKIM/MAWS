@@ -709,4 +709,28 @@ describe('another machine’s sheets', () => {
     unwatch();
     off();
   });
+
+  // fix round 2: a refusal accepted fences the reads asked before it, as a null does
+  it('lands no older read after a refused lookup alone, though that read’s own lookup then fails for want of an answer', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const fake = fakeClient();
+    const off = await serving(fake, summary(S));
+    updateSheetMemory(KEY, (current) => ({ ...current, acts: [sending('maws-key-0')] }));
+    const sheet = watchSheet(KEY);
+    await fake.reply('sheet.view', page(S, [open('q1')]));
+    await fake.reply('sheet.lookup', { seq: 1, sent: [], closed: {}, tooLarge: nothingLarge });
+    const row = watchSheet(KEY, ['q9']); // a lookup alone goes out
+    fake.event('sheet.changed', { session: S, summary: summary(S, { seq: 2 }) }, OTHER_MACHINE);
+    await fake.reply('sheet.view', page(S, [open('q1'), open('q2')], { cut: CUT(2) })); // the full read now waits on its lookup
+    expect(fake.pending('sheet.lookup')).toBe(2);
+    await fake.fail('sheet.lookup', 'sheet.lookup: refused grade by machine Studio', 'internal', { refusal: 'grade' }); // the lookup alone
+    expect(selectSheetModel(useSheets.getState(), KEY)).toBeNull();
+    await fake.fail('sheet.lookup', 'sheet.lookup: machine Studio is not reachable', 'host_unavailable'); // the full read's
+    expect(selectSheetModel(useSheets.getState(), KEY)).toBeNull();
+    expect(useSheets.getState().views.has(KEY)).toBe(false);
+    row();
+    sheet();
+    off();
+    warn.mockRestore();
+  });
 });
