@@ -36,7 +36,7 @@ import type { DoorState } from '@shared/ipc/schema/sheet';
 import { addressOf, bareOf, isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import type { SheetClosed, SheetModel, SheetSent, SheetSummary } from '@shared/sheet/model';
-import { modelOfView, NEUTRAL_DOOR, SHEET_LOOKUP_MAX, takePage, type HeldPages, type SheetTooLarge, type SheetViewWhole } from '@shared/sheet/view';
+import { modelOfView, SHEET_LOOKUP_MAX, takePage, type HeldPages, type SheetTooLarge, type SheetViewWhole } from '@shared/sheet/view';
 import { EMPTY_MEMORY, type SheetMemory } from '../sheet/memory';
 
 /** What another machine's watched sheet holds beside its model (Z14): its stubs, its door, and the closings a lookup answered too large. */
