@@ -31,6 +31,11 @@
 // `sheetPlacement`): an index that cannot answer is `unavailable`, an id no record names now is no binding (`grade`).
 // The reply is a publication of the sheet: once authorized, the standing check is prepared and the reply made in the step
 // it is sent, its state and outcome only while the asker views the session then, else `refused {reason: 'grade'}`.
+//
+// The question sheet's C6.3 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md V5): the phone's class may
+// query its member's put. Its query is placed by the same reads in the same order whatever it names (another member's
+// operation, an id no record names now, a session it owns), and every answer but a reply to an owner, at the decision
+// and at the hand-over, is `refused {reason: 'class'}`; a native asker's stay C6.1's.
 import { OP_HORIZON_S, type DeviceClass, type QueriedMessage, type QueryMessage } from 'org-protocol';
 import { ARTIFACT_TARGET, closedLedgerOf, outcomeOf, SHEET_TARGET } from './actions';
 import type { ArtifactTarget, AuthorizeRequest, Decision, QueryBinding, Who } from './authorize';
@@ -40,7 +45,7 @@ import type { EndpointActions } from './endpoint-actions';
 import type { QueryAnswer, Rl10 } from './rl10/link';
 import { dispatchAs, type EndpointServices } from './services';
 import type { SessionSafe } from './session-safe';
-import { judgedOnce, prepareSheetStanding, type SheetStanding, type SheetStandingContext } from './sheet-standing';
+import { classFloor, judgedOnce, lostAs, prepareSheetStanding, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import type { SessionTarget } from './sources';
 import { askSheetSession, NO_SHEET_BINDINGS, resolveTarget, sheetPlacement, SheetUnavailable, type SheetIndexed, type Spawner } from './targets';
 
@@ -163,10 +168,10 @@ export class Queries {
       return unavailable();
     }
     const judge = (step: SheetStanding): QueriedMessage | null => {
-      const verdict = step(session, 'view');
+      const verdict = step(session, classFloor(channel.clientClass, 'view'));
       if (verdict.is === 'moved') return null;
       if (verdict.is === 'unavailable') return unavailable();
-      return verdict.is === 'holds' ? reply : queried({ state: 'refused', reason: 'grade' });
+      return verdict.is === 'holds' ? reply : queried({ state: 'refused', reason: lostAs(channel.clientClass) });
     };
     return judgedOnce(standing, prepare, judge, unavailable);
   }
@@ -205,11 +210,12 @@ export class Queries {
     const done = value.state === 'done' ? { outcome: outcomeOf(value.outcome) } : {};
     // The question sheet's C6.1: a sheet act's target, placed again by the sheet's resolver (an id no record names now
     // places nowhere: no binding). Who may hear of it at all is judged first, from what the ledger stored and the asker's
-    // own class, as authorization's `#query` would judge it: another member's op is `grade` and a web-cards asker's
-    // `class` whatever the session's binding now is, so neither answer, nor its time, depends on the index.
+    // own class, as authorization's `#query` would judge it: another member's op is `grade` to a native asker whatever the
+    // session's binding now is, so neither answer, nor its time, depends on the index. C6.3 (V5): a web-cards asker's
+    // query is placed alike whosever it is, and told `class` for anything but its member's own on a session it owns.
     if (owner === 'machine' && isText(value.target) && value.target.startsWith(SHEET_TARGET)) {
-      if (value.member !== asker.member) return { state: value.state as string, binding: null };
-      if (asker.clientClass === 'web-cards') return { state: value.state as string, binding: 'class' };
+      const webCards = asker.clientClass === 'web-cards';
+      if (value.member !== asker.member && !webCards) return { state: value.state as string, binding: null };
       const sheet = value.target.slice(SHEET_TARGET.length);
       const records = this.ctx.records;
       if (records === undefined) return { state: value.state as string, binding: 'unplaceable' };
@@ -222,7 +228,7 @@ export class Queries {
         return { state: value.state as string, binding: 'unplaceable' };
       }
       const placed = sheetPlacement(sheet, indexed, records);
-      if (placed === null) return { state: value.state as string, binding: null };
+      if (placed === null || value.member !== asker.member) return { state: value.state as string, binding: webCards ? 'class' : null };
       return { state: value.state as string, ...done, binding: { member: value.member, target: placed.target, ...(placed.launchedBy === undefined ? {} : { launchedBy: placed.launchedBy }), sheet, name: value.name } };
     }
     // P5 O7 M5a: an artifact act's target, re-placed by authorization through the `artifact` rule.

@@ -7,7 +7,7 @@ import { generateSigningKey, NO_CERTIFICATES, type OrgState } from 'org-protocol
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { HostResponse } from '@shared/ipc/host-protocol';
 import { Authorizer, type AuthorizeContext, type SessionRanks } from '../../src/endpoint/authorize';
-import { judgedOnce, NO_SESSION, prepareSheetStanding, type SheetStanding } from '../../src/endpoint/sheet-standing';
+import { classFloor, judgedOnce, lostAs, NO_SESSION, prepareSheetStanding, type SheetStanding } from '../../src/endpoint/sheet-standing';
 import type { SessionRecord, SessionTarget } from '../../src/endpoint/sources';
 import { askSheetSession, resolveTarget, sheetPlacement, SheetUnavailable, type SheetIndexed } from '../../src/endpoint/targets';
 import { genesis, memberId, newDevice, successor, type TestDevice } from './org-fixtures';
@@ -218,7 +218,7 @@ describe('the standing check', () => {
       bindings: { ready: () => ready, of: (s) => (reads++, rows.get(s) ?? null) },
       records,
     });
-    expect(step(S, 'view')).toEqual({ is: 'holds', lane: 'B' });
+    expect(step(S, 'view')).toEqual({ is: 'holds', lane: 'B', appSessionId: 'app-s' }); // C6.3: the app session it placed it on
     expect(step(session(0x302), 'view')).toEqual({ is: 'holds', lane: 'A' });
     expect(step(session(0x3ff), 'view')).toEqual({ is: 'lost' });
     rows.delete(S); // read afresh at each call: nothing captured from before
@@ -248,10 +248,23 @@ describe('the standing check', () => {
       },
       records: recordsOf([]),
     });
-    expect(step(S, 'view')).toEqual({ is: 'holds', lane: 'B' });
+    expect(step(S, 'view')).toEqual({ is: 'holds', lane: 'B', appSessionId: 'app-s' }); // C6.3: the app session it placed it on
     fails = true;
     expect(step(S, 'view')).toEqual({ is: 'unavailable' });
     expect(step(NO_SESSION, 'view')).toEqual({ is: 'lost' }); // reads no binding, so meets no failure
+  });
+
+  // the question sheet's C6.3 (V2): ownership, not a rank, is the phone's floor; a ranks object without `owns` owns nothing
+  it('judges the floor `own` by the ranks’ ownership, and holds nothing at it for ranks that cannot say', async () => {
+    const owner = new Set([S]);
+    const ranks = (withOwns: boolean): SessionRanks => ({ ...fixed(() => true, () => true), ...(withOwns ? { owns: (p) => p !== null && owner.has(p.target.session) } : {}) });
+    const ctx = { dispatch: spineOf(new Map(), { ready: true, asked: [] }), bindings: { ready: () => true, of: () => ({ appSessionId: 'app-s' }) }, records: recordsOf([]) };
+    const step = await prepareSheetStanding(B, { ...ctx, ranks: async () => ranks(true) });
+    expect(step(S, 'own')).toEqual({ is: 'holds', lane: 'B', appSessionId: 'app-s' });
+    expect(step(session(0x303), 'own')).toEqual({ is: 'lost' });
+    expect(step(session(0x303), 'manage')).toEqual({ is: 'holds', lane: 'B', appSessionId: 'app-s' }); // a rank is not ownership
+    expect((await prepareSheetStanding(B, { ...ctx, ranks: async () => ranks(false) }))(S, 'own')).toEqual({ is: 'lost' });
+    expect([classFloor('web-cards', 'view'), classFloor('native-mac', 'converse'), lostAs('web-cards'), lostAs('native-mac')]).toEqual(['own', 'converse', 'class', 'grade']);
   });
 
   it('prepares again once for a hand-over judged `moved`, and answers unavailable for a second', async () => {

@@ -7,8 +7,15 @@
 // the bindings the endpoint is made with, so the two never differ. A request to the machine can be held (`hold`), the
 // stand-in door can be held at its barrier (`door`), and every request is logged (`asked`).
 //
-// The org: A, an admin who owns the machine (a1); B, a member (b1, a Mac; bw, the phone's web-cards device); C, a member
-// (c1). Every session, record and text is invented.
+// The org: A, an admin who owns the machine (a1); B, a member (b1, a Mac; bw, the phone's web-cards device, with a passkey
+// in the org state and the authenticator that signs for it); C, a member (c1). Every session, record and text is invented.
+//
+// The question sheet's C6.3 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md M2): a device may list
+// capabilities (`open`'s third argument); the sheet service's events reach the endpoint as the machine's (`sheet.changed`),
+// and a suite says a hint of its own (`emit`); the machine answers `session.get` from the index table (a lane B
+// subscription's placement); and an engine host stands in for MAWS-run sessions (`engine`): one it runs answers
+// `session.status` and `session.pendingItems`, any other `unknown session`, as the real one does for a session it holds
+// no row for.
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -134,8 +141,14 @@ export type SheetWorld = {
   door: { hold(): void; release(): void };
   /** The inbox of a session's record, as the stand-in door appended it. */
   inbox(session: string): { key: string; by: string; kind: string; batch?: string }[];
-  /** A device of the org on a sealed channel. */
-  open(who: TestDevice, member: string): Promise<SheetDevice>;
+  /** A device of the org on a sealed channel, listing `capabilities` in its `h1`. */
+  open(who: TestDevice, member: string, capabilities?: string[]): Promise<SheetDevice>;
+  /** C6.3: the engine host's running sessions, by app session id (any other: `unknown session`). */
+  engine: Map<string, { launchId: string; engineSessionId: string }>;
+  /** C6.3: an event of the machine (or of `owner`), as the services' `onEvent` hands it the endpoint. */
+  emit(name: string, payload: unknown, owner?: string): void;
+  /** C6.3: the origin a web-cards assertion is made for (the hub's). */
+  origin: string;
   /** A new head, so every member's ranks read before it are no longer current. */
   newHead(): Promise<void>;
   /** The services' ledger's answer for an operation, as `machine.opQuery` gives it. */
@@ -154,7 +167,8 @@ export async function stopSheetWorlds(): Promise<void> {
   }
 }
 
-export async function sheetWorld(options: { putMs?: number } = {}): Promise<SheetWorld> {
+/** `env`: the endpoint's environment beside the direct listener's switch (C6.3: a capability withheld). */
+export async function sheetWorld(options: { putMs?: number; env?: Record<string, string>; recheckRetryMs?: number[] } = {}): Promise<SheetWorld> {
   const org = await sheetOrg();
   const { A, B, C, a1, b1, bw, c1, recovery } = org;
   const services = fakeServices();
@@ -168,6 +182,10 @@ export async function sheetWorld(options: { putMs?: number } = {}): Promise<Shee
   const index = new IndexTable();
   const records = new Records();
   const bus = fakeBus();
+  const listeners = new Set<(owner: string, message: { name: string; payload: unknown }) => void>();
+  const tell = (name: string, payload: unknown, owner = 'machine') => {
+    for (const listener of [...listeners]) listener(owner, { name, payload });
+  };
   const service = createSheetService({
     home: Promise.resolve(home),
     shell: Promise.resolve({ PATH: process.env.PATH ?? '', FAKE_SMINOS_BARRIER: barrier }),
@@ -175,7 +193,9 @@ export async function sheetWorld(options: { putMs?: number } = {}): Promise<Shee
     configHome: Promise.resolve(join(home, 'no-config')),
     sessionOf: () => null,
     onSessionsChanged: () => () => {},
-    emit: (name, payload) => void bus.emit(name, payload),
+    emit: (name, payload) => {
+      if (bus.emit(name, payload)) tell(name, payload);
+    },
     timing: { pollMs: 40, debounceMs: 10, ...(options.putMs === undefined ? {} : { putMs: options.putMs }) },
   });
   registerSheet(service, bus.register);
@@ -186,10 +206,31 @@ export async function sheetWorld(options: { putMs?: number } = {}): Promise<Shee
   const rejects = new Set<string>();
   const holds: Array<{ name: string; left: number; reached: () => void; gate: Promise<void> }> = [];
   const endpointRef = endableClientRef('endpoint');
+  const engine = new Map<string, { launchId: string; engineSessionId: string }>();
+  services.onEvent = (listener) => (listeners.add(listener), () => void listeners.delete(listener));
+  // C6.3: the engine host as a lane B subscription reads it, and the index's record of an app session
+  const engineHost = (name: string, input: unknown): HostResponse => {
+    const app = (input as { appSessionId?: string } | null)?.appSessionId ?? '';
+    const running = engine.get(app);
+    if (name === 'session.status' || name === 'session.pendingItems') {
+      if (running === undefined) return { t: 'res', id: '0', ok: false, error: { code: 'internal', message: `unknown session ${app}` } };
+      return { t: 'res', id: '0', ok: true, value: name === 'session.status' ? { appSessionId: app, launchId: running.launchId, engineSessionId: running.engineSessionId, state: 'idle' } : { items: [] } };
+    }
+    return { t: 'res', id: '0', ok: false, error: { code: 'unknown_command', message: `no engine-host here (${name})` } };
+  };
+  const recordOf = (input: unknown): HostResponse => {
+    const app = (input as { appSessionId?: string } | null)?.appSessionId;
+    const row = [...index.rows].find(([, bound]) => bound.appSessionId === app);
+    if (row === undefined) return { t: 'res', id: '0', ok: false, error: { code: 'internal', message: `unknown session ${app}` } };
+    const [engineSessionId, bound] = row;
+    return { t: 'res', id: '0', ok: true, value: { appId: app, engineSessionId, ...(bound.launchedBy === undefined ? {} : { launchedBy: { member: bound.launchedBy } }) } };
+  };
   services.dispatch = async (owner, name, input, client): Promise<HostResponse> => {
     asked.push(`${owner} ${name}`);
     let answer: HostResponse;
-    if (owner !== 'machine') answer = { t: 'res', id: '0', ok: false, error: { code: 'unknown_command', message: `no ${owner} here (${name})` } };
+    if (owner === 'engine-host') answer = engineHost(name, input);
+    else if (owner !== 'machine') answer = { t: 'res', id: '0', ok: false, error: { code: 'unknown_command', message: `no ${owner} here (${name})` } };
+    else if (name === 'session.get') answer = recordOf(input);
     else answer = { t: 'res', id: '0', ...(await bus.main(name as CommandName, input, { client: client ?? endpointRef, remote: true })) } as HostResponse;
     for (const h of holds) if (h.name === name) h.left -= 1;
     const held = holds.find((h) => h.name === name && h.left === 0);
@@ -227,10 +268,11 @@ export async function sheetWorld(options: { putMs?: number } = {}): Promise<Shee
     });
   const endpoint = createEndpoint({
     sleep: (ms) => sleep(Math.min(ms, 50)),
-    env: { MAWS_ENDPOINT_DIRECT: '1' },
+    env: { MAWS_ENDPOINT_DIRECT: '1', ...options.env },
     direct: { interfaces: () => ({ utun4: [{ address: TAILNET, family: 'IPv4', internal: false, netmask: '255.255.255.255', mac: '00:00:00:00:00:00', cidr: null }] }), listen },
     authorization: { records: records.source, checkouts: { known: () => false }, settingsMode: () => 'default' },
     sheetBindings: index.endpoint,
+    ...(options.recheckRetryMs === undefined ? {} : { subscriptions: { recheckRetryMs: options.recheckRetryMs } }),
   });
   await endpoint.start(services);
   worlds.push({ endpoint, services, service, dirs });
@@ -263,15 +305,18 @@ export async function sheetWorld(options: { putMs?: number } = {}): Promise<Shee
       const file = join(home, 'sheet', session, 'inbox.jsonl');
       return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { key: string; by: string; kind: string; batch?: string }) : [];
     },
-    async open(who, member) {
+    engine,
+    emit: tell,
+    origin: new URL(HUB).origin,
+    async open(who, member, capabilities = []) {
       const clientClass = who.device.class;
       const device = new Device({
-        identity: { org: ORG, member, device: who.device.id, clientClass, channelKey: who.channel, build: 'sheet-world', capabilities: [] },
+        identity: { org: ORG, member, device: who.device.id, clientClass, channelKey: who.channel, build: 'sheet-world', capabilities },
         org: memoryOrgView({ chain: [...chain] }),
         ...(clientClass === 'web-cards' ? { authenticator: org.passkey } : { stepUpKey: who.stepUp }),
       });
       const channel = await device.open(() => dialDirect(`ws://127.0.0.1:${port}`), ref);
-      return new SheetDevice(device, channel, ref);
+      return new SheetDevice(device, channel, ref, clientClass === 'web-cards' ? new URL(HUB).origin : undefined);
     },
     async newHead() {
       const next = await successor(chain[chain.length - 1]!, [a1], () => {});

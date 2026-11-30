@@ -21,6 +21,14 @@
 // P5 O7 M8: a `full` subscription also carries the session's operation completions and its panels' changes, each a
 // `snap` of its own under its key (`{operation}` by its opId, `{subagents}`, `{workflow}` by its run, `{tasks}`, `{side}`:
 // stream-catchup.ts), so a remote operation completes and a remote panel follows its session as a local one does.
+//
+// The question sheet's C6.3 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md §Q4, V13): a stopped MAWS-run
+// session's `cards` subscription stays open where both sides listed `rl2.sheet-cards` (`sheetCardsListed`), since its
+// sheet part is what it carries then. A stream that ends `unavailable` before it was answered asks `session.status` once
+// more: the engine host's answer that it holds no such session is answered `subbed {mode: 'snapshot', epoch: 'stopped',
+// seq: 0}` with an empty set under the key `cards`, and the subscription kept; the stream opens itself when a launch of
+// the session shows, and its own `subbed` and set replace these. Any other answer ends it as today; on any other channel
+// nothing changes.
 import { SessionStreams, type StreamHandle, type StreamSink } from '@shared/host/stream-catchup';
 import type { EndpointServices } from './services';
 import type { Plane, SessionSubscription } from './subscriptions';
@@ -31,14 +39,23 @@ export type PlaneBContext = {
   dispatch: EndpointServices['dispatch'];
   log(line: string): void;
   backlogBytes?: number;
+  /** C6.3: both sides listed `rl2.sheet-cards` on the channel (`Endpoint.sheetCardsListed`); absent, never. */
+  sheetCardsListed?(channel: SessionSubscription['channel']): boolean;
 };
+
+/** The engine host's word that it holds no row for a session (engine-host/ipc.ts' `unknownSession`). */
+const UNKNOWN_SESSION = /^unknown session /;
 
 /** Lane B's plane: each subscription a stream of `@shared/host/stream-catchup`, from the launch's start. */
 export class PlaneB implements Plane<SessionSubscription> {
   readonly #streams: SessionStreams;
   readonly #handles = new Map<SessionSubscription, StreamHandle>();
+  readonly #ctx: PlaneBContext;
+  /** C6.3 (V13): the `cards` subscriptions answered as a stopped session's, until their stream answers itself. */
+  readonly #stoppedSent = new Set<SessionSubscription>();
 
   constructor(ctx: PlaneBContext) {
+    this.#ctx = ctx;
     this.#streams = new SessionStreams({
       read: (name, input) => ctx.dispatch('engine-host', name, input),
       log: (line) => ctx.log(`endpoint: ${line}`),
@@ -49,7 +66,8 @@ export class PlaneB implements Plane<SessionSubscription> {
   }
 
   open(sub: SessionSubscription): void {
-    const handle = this.#streams.openStream({ app: sub.session.id, cursor: sub.cursor === null ? null : { epoch: sub.cursor.epoch, seq: sub.cursor.seq, ...(sub.cursor.idx === undefined ? {} : { idx: sub.cursor.idx }) }, view: sub.view, from: 'start' }, sinkOf(sub));
+    const stopped = sub.view === 'cards' && this.#ctx.sheetCardsListed?.(sub.channel) === true ? (reason: 'unavailable' | 'behind') => this.#stopped(sub, reason) : null;
+    const handle = this.#streams.openStream({ app: sub.session.id, cursor: sub.cursor === null ? null : { epoch: sub.cursor.epoch, seq: sub.cursor.seq, ...(sub.cursor.idx === undefined ? {} : { idx: sub.cursor.idx }) }, view: sub.view, from: 'start' }, sinkOf(sub, stopped));
     this.#handles.set(sub, handle);
     // Room to send more (credit came, the device took its stream, a hold ended): the journal reads on.
     sub.onRoom = () => this.#streams.room(handle);
@@ -59,6 +77,7 @@ export class PlaneB implements Plane<SessionSubscription> {
     const handle = this.#handles.get(sub);
     if (handle === undefined) return;
     this.#handles.delete(sub);
+    this.#stoppedSent.delete(sub);
     sub.onRoom = null;
     this.#streams.closeStream(handle);
   }
@@ -77,6 +96,28 @@ export class PlaneB implements Plane<SessionSubscription> {
     this.#streams.relinked();
   }
 
+  /**
+   * C6.3 (V13): a `cards` stream ended before it was answered, on a channel where both listed `rl2.sheet-cards`: kept
+   * open, answered with an empty set, where the engine host says once more that it holds no such session.
+   */
+  async #stopped(sub: SessionSubscription, reason: 'unavailable' | 'behind'): Promise<void> {
+    if (reason !== 'unavailable') return sub.end(reason);
+    let answer;
+    try {
+      answer = await this.#ctx.dispatch('engine-host', 'session.status', { appSessionId: sub.session.id });
+    } catch (error) {
+      this.#ctx.log(`endpoint: a stopped session's cards could not be asked of the engine host: ${(error as Error).message}`);
+      answer = null;
+    }
+    if (sub.ended || !this.#handles.has(sub)) return;
+    if (answer === null || answer.ok || !UNKNOWN_SESSION.test(answer.error.message ?? '')) return sub.end('unavailable');
+    if (this.#stoppedSent.has(sub)) return; // answered so already: the stream opens itself when a launch shows
+    this.#stoppedSent.add(sub);
+    const at = { epoch: 'stopped', seq: 0 };
+    sub.subbed('snapshot', at);
+    sub.snap(at, { pendingItems: [] }, 'cards');
+  }
+
   /** A live engine-host event (`onEvent`). */
   event(owner: string, message: { name: string; payload: unknown }): void {
     if (owner === 'engine-host') this.#streams.liveEvent(message.name, message.payload);
@@ -84,7 +125,9 @@ export class PlaneB implements Plane<SessionSubscription> {
 }
 
 /** A subscription as the stream's reader: its messages, with `paused` and `resumed` as its control messages. */
-function sinkOf(sub: SessionSubscription): StreamSink {
+function sinkOf(sub: SessionSubscription, stopped: ((reason: 'unavailable' | 'behind') => Promise<void>) | null): StreamSink {
+  // C6.3 (V13): whether the stream answered its reader
+  let answered = false;
   return {
     get ended() {
       return sub.ended;
@@ -92,11 +135,14 @@ function sinkOf(sub: SessionSubscription): StreamSink {
     get backlog() {
       return sub.backlog;
     },
-    subbed: (mode, at) => sub.subbed(mode, at),
+    subbed: (mode, at) => {
+      answered = true;
+      sub.subbed(mode, at);
+    },
     snap: (at, values, kind) => sub.snap(at, values, kind),
     ev: (at, event) => sub.ev(at, event),
     paused: () => sub.control({ t: 'paused', sub: sub.id, reason: 'no-app' }),
     resumed: () => sub.control({ t: 'resumed', sub: sub.id }),
-    end: (reason) => sub.end(reason),
+    end: (reason) => (stopped === null || answered ? sub.end(reason) : void stopped(reason)),
   };
 }
