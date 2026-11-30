@@ -1046,7 +1046,9 @@ async function assertToolbarPlacement(page: Page): Promise<void> {
   await expect(toolbar.locator('[data-toolbar-project]'), 'W4: no project chip').toHaveCount(0);
   await expect(wordmark).toHaveCount(0);
   const destinations = page.getByRole('navigation', { name: 'App destinations' });
-  const ordered = [search, newChat, ...['Projects', 'Artifacts', 'Customize'].map((name) => destinations.getByRole('button', { name, exact: true }))];
+  const tasks = destinations.locator('[data-tasks-row]'); // the Task Board's row (B3's N1), on by default; its name may carry a count
+  await expect(tasks).toBeVisible({ timeout: 30_000 });
+  const ordered = [search, newChat, tasks, ...['Projects', 'Artifacts', 'Customize'].map((name) => destinations.getByRole('button', { name, exact: true }))];
   const boxes = await Promise.all(ordered.map((element) => element.boundingBox()));
   for (let i = 1; i < boxes.length; i++) expect(boxes[i]!.y).toBeGreaterThanOrEqual(boxes[i - 1]!.y + boxes[i - 1]!.height);
   await expect(newChat.locator('svg')).toHaveCSS('color', await newChat.evaluate((el) => getComputedStyle(el).color));
@@ -1135,11 +1137,15 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
     for (const [index, label] of [`MAWS · ${FIX} · Approval needed`, `MAWS · ${SIP} · Question`, `codex_somersault · ${QUOTA} · Plan review`].entries()) {
       await expect(needsYou.nth(index), 'compact rows retain their attention reason for assistive technology').toHaveAccessibleName(label);
     }
+    // K moved Search above the app destinations; L's old Search -> Needs you Tab adjacency no longer applies. The Task
+    // Board's row (B3's N1, on by default) sits under New chat; it is drawn once the board's state is read, so it is
+    // waited for before the walk, and found by its mark, as its name may carry a count.
+    const destinations = sidebar.getByRole('navigation', { name: 'App destinations' });
+    await expect(destinations.locator('[data-tasks-row]')).toBeVisible({ timeout: 30_000 });
     await sidebar.getByRole('searchbox').focus();
-    // K moved Search above the app destinations; L's old Search -> Needs you Tab adjacency no longer applies.
-    for (const name of ['New chat', 'Projects', 'Artifacts', 'Customize']) {
+    for (const destination of ['New chat', 'Tasks', 'Projects', 'Artifacts', 'Customize']) {
       await page.keyboard.press('Tab');
-      await expect(sidebar.getByRole('navigation', { name: 'App destinations' }).getByRole('button', { name, exact: true })).toBeFocused();
+      await expect(destination === 'Tasks' ? destinations.locator('[data-tasks-row]') : destinations.getByRole('button', { name: destination, exact: true })).toBeFocused();
     }
     await page.keyboard.press('Tab');
     await expect(needsYou.nth(0)).toBeFocused();
