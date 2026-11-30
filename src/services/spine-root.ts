@@ -64,6 +64,9 @@ import { createSheetService, registerSheet, type SheetService } from './sheet/se
 import { registerSheetRemote, type SheetBindings } from './sheet/remote'; // the question sheet's C6.1
 import { feedSheetItems } from './sheet/attention'; // the question sheet's C3 M4
 import { createTaskBoardService, type TaskBoardService } from './task-board/service'; // the Task Board's B2 M1
+import { boardOn } from './task-board/on'; // the Task Board's B3 M1
+import { registerTaskBoard } from './task-board/register'; // the Task Board's B3 M1
+import { watchBoard } from './task-board/watch'; // the Task Board's B3 M1
 import { startLibrary } from './library';
 import { registerLibraryReads } from './library/files';
 import { registerMachineOps } from './machine-ops';
@@ -376,13 +379,22 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   // its own, and making it starts nothing: the command is found and run only when a board is asked for.
   let taskBoard: TaskBoardService | undefined;
   if (spineRuns) {
+    const home = engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv));
     const service = createTaskBoardService({
-      home: engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv)),
+      home,
       shell: engineEnv,
       env: deps.env,
       configHome: engineEnv.then((env) => claudeConfigDir(env, env.HOME || deps.home)),
     });
-    parts.push(['task board', () => service.stop()]);
+    // The Task Board's B3 M1 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §17, Q2, Q3): the wire over
+    // the service, and the watch of the store's stamp, which runs a timer and a command only once B2's switch, asked
+    // once here, says the board is on; off, it answers `{ on: false }` and the other commands answer what the service does
+    const watch = watchBoard({ service, home, on: boardOn(deps.env, () => engineEnv), wakes: () => false, emit: (state) => void bus.emit('taskBoard.changed', state) });
+    registerTaskBoard(service, watch, bus.register);
+    parts.push(['task board', () => {
+      watch.stop();
+      service.stop();
+    }]);
     taskBoard = service;
   }
 
