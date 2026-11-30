@@ -9,7 +9,7 @@ import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, rea
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { chromium, type BrowserContext } from '@playwright/test';
-import { boardLiveConfig, envHas, envValue, installPathOf, jsonLines, MARKETPLACE, pinnedCommit, pluginProblems, PLUGINS, scratchRefusal, spendBreach, spendOf, transcriptRows, type BoardLiveConfig, type LogEvent, type Row, type Spend } from '../../../test/support/board-live';
+import { boardLiveConfig, envHas, envValue, installPathOf, jsonLines, MARKETPLACE, pinnedCommit, pluginDirs, pluginProblems, PLUGINS, scratchRefusal, spendBreach, spendOf, transcriptRows, type BoardLiveConfig, type LogEvent, type Row, type Spend } from '../../../test/support/board-live';
 import { killMarked, processOps } from '../../../test/support/board-live-lifecycle';
 import { BASE_KEYS, onPath, quote, refuseOnceHalted, ROOT, TEMP_ROOTS, type Scratch } from './live';
 
@@ -29,6 +29,7 @@ export interface BoardScratch extends Scratch {
   clone: string; // the doperpowers clone the marketplace was added from
   commit: string; // its checked-out commit
   task: string; // the installed `task` plugin's command
+  commandDirs: { sminos: string[]; task: string[] }; // where a session may run each from: the install path, or the plugin's source in the clone (pluginDirs)
   barrier: string; // the file the barrier waits on (the pids of the acts it holds beside it, `.held`)
   signal: string; // the file the agent's waiting command waits on (`.waiting` beside it once it waits)
   bin: string; // the one directory of the engine every session runs, first on each one's PATH: the terminal's and the wake's
@@ -128,6 +129,8 @@ function boardScratchIn(root: string, cfg: BoardLiveConfig): BoardScratch {
   const sminosBin = join(installPathOf(listing, `sminos@${MARKETPLACE}`), 'bin/sminos');
   const taskBin = join(installPathOf(listing, `task@${MARKETPLACE}`), 'bin/task');
   for (const bin of [sminosBin, taskBin]) if (!existsSync(bin) || !bin.startsWith(config)) throw new SetupFault(`the installed command ${bin} is missing or outside the scratch configuration`);
+  const marketplace = JSON.parse(readFileSync(join(s.clone, '.claude-plugin', 'marketplace.json'), 'utf8')) as unknown;
+  const commandDirs = { sminos: pluginDirs(listing, marketplace, s.clone, `sminos@${MARKETPLACE}`), task: pluginDirs(listing, marketplace, s.clone, `task@${MARKETPLACE}`) };
 
   // the project, its files and the terminal's environment
   writeFileSync(join(s.work, 'console.md'), CONSOLE);
@@ -151,7 +154,7 @@ function boardScratchIn(root: string, cfg: BoardLiveConfig): BoardScratch {
   const fd = openSync(s.envFile, 'wx', 0o600);
   writeSync(fd, Object.entries(env).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `export ${k}=${quote(v)}\n`).join(''));
   closeSync(fd);
-  const scratch: BoardScratch = { ...s, claude, sminos: sminosBin, plugin: null, commit, task: taskBin, marks: [`CLAUDE_CONFIG_DIR=${config}`, `SMINOS_HOME=${s.sminosHome}`, `MAWS_USER_DATA=${s.profile}`, `HOME=${home}`, `HOME=${s.browser}`] };
+  const scratch: BoardScratch = { ...s, claude, sminos: sminosBin, plugin: null, commit, task: taskBin, commandDirs, marks: [`CLAUDE_CONFIG_DIR=${config}`, `SMINOS_HOME=${s.sminosHome}`, `MAWS_USER_DATA=${s.profile}`, `HOME=${home}`, `HOME=${s.browser}`] };
   const init = spawnSync(scratch.sminos, ['project', 'init', '--name', PROJECT], { cwd: scratch.work, env: sminosEnv(scratch), encoding: 'utf8', timeout: 60_000 });
   if (init.status !== 0) throw new SetupFault(`sminos project init failed: ${init.stderr}`);
   return scratch;

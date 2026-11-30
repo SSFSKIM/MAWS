@@ -37,6 +37,7 @@ export interface BoardLiveConfig {
   port: number; // BOARD_LIVE_PORT: DEFAULT_PORT
   until: number; // BOARD_LIVE_UNTIL: the last step to run; LAST_STEP
   partial: boolean; // until short of LAST_STEP: the evidence says so and the run fails its acceptance
+  dry: boolean; // BOARD_LIVE_DRY=1: everything the run does that calls no model, no session started; never an acceptance
   route: 'environment' | 'relay'; // the model's: the run's own variables (MODEL_KEYS), else ClaudeUsage's relay
   modelEnv: Record<string, string>; // what every session and the daemon get of it, the model pinned in it
 }
@@ -59,6 +60,7 @@ export function boardLiveConfig(env: Record<string, string | undefined>, deps: C
   if (!Number.isInteger(until) || until < 0 || until > LAST_STEP) throw new Error(`BOARD_LIVE_UNTIL is the last step to run, a whole number from 0 to ${LAST_STEP}`);
   if (env.BOARD_LIVE_MODEL && env.BOARD_LIVE_MODEL !== PINNED_MODEL) throw new Error(`BOARD_LIVE_MODEL names ${env.BOARD_LIVE_MODEL}: the run's model is ${PINNED_MODEL}, pinned, and no variable names another`);
   const model = PINNED_MODEL;
+  if (env.BOARD_LIVE_DRY && env.BOARD_LIVE_DRY !== '1') throw new Error('BOARD_LIVE_DRY is 1 for a dry run, or unset');
   const usual = resolve(deps.home, '.local/bin/claude');
   const claude = env.BOARD_LIVE_CLAUDE || deps.onPath('claude') || (deps.exists(usual) ? usual : null);
   if (claude === null) throw new Error('no `claude` on PATH nor in ~/.local/bin: name the terminal’s engine in BOARD_LIVE_CLAUDE');
@@ -74,7 +76,18 @@ export function boardLiveConfig(env: Record<string, string | undefined>, deps: C
   if (!(deps.tempRoots.some((root) => within(realOut, root, false)) || within(realOut, results, false))) {
     throw new Error(`BOARD_LIVE_OUT must lie under the checkout’s test-results/ (ignored by git) or a temporary directory: ${out}`);
   }
-  return { doperpowers: env.BOARD_LIVE_DOPERPOWERS || DOPERPOWERS_SOURCE, ref: env.BOARD_LIVE_DOPERPOWERS_REF || 'main', out, claude, model, budget, port, until, partial: until < LAST_STEP, route, modelEnv };
+  return { doperpowers: env.BOARD_LIVE_DOPERPOWERS || DOPERPOWERS_SOURCE, ref: env.BOARD_LIVE_DOPERPOWERS_REF || 'main', out, claude, model, budget, port, until, partial: until < LAST_STEP, dry: env.BOARD_LIVE_DRY === '1', route, modelEnv };
+}
+
+/**
+ * Which run this is: a dry one under BOARD_LIVE_DRY=1 (whether or not a live gate set MAWS_LIVE), else a live gate's
+ * under MAWS_LIVE=1. Neither is refused: the run's one test would skip, and its job pass having run nothing, in a run
+ * the plan admits the group to without --live (gate.yml's DRY_E2E).
+ */
+export function runKind(env: Record<string, string | undefined>): 'live' | 'dry' {
+  if (env.BOARD_LIVE_DRY === '1') return 'dry';
+  if (env.MAWS_LIVE === '1') return 'live';
+  throw new Error('the board’s live run runs under MAWS_LIVE=1 (a live gate: ci-gate.sh --live) or BOARD_LIVE_DRY=1 (a dry run, which spends nothing): neither is set');
 }
 
 /** Whether `path` is `dir` or lies under it (`orEqual` false: strictly under it). */
@@ -127,6 +140,33 @@ export function pluginProblems(listing: unknown, required: readonly string[] = P
     if (row.enabled !== true) return [`${id} is installed but not enabled`];
     if (typeof row.installPath !== 'string' || row.installPath === '') return [`${id} names no install path`];
     return [];
+  });
+}
+
+/**
+ * The directories a plugin of the scratch's own marketplace may run its commands from: its install path (the cache copy
+ * `installPath` names), and its source in the marketplace clone, where the engine puts a directory marketplace's plugin
+ * `bin` on PATH from (the first live run's finding: `command -v` found `<clone>/sminos/bin/sminos`). The source is the
+ * marketplace's own `source` for the plugin, a path inside the clone; any other kind of source gives none.
+ */
+export function pluginDirs(listing: unknown, marketplace: unknown, clone: string, id: string): string[] {
+  const name = id.split('@')[0];
+  const source = (marketplace as { plugins?: { name?: unknown; source?: unknown }[] } | null)?.plugins?.find((p) => p?.name === name)?.source;
+  const inClone = typeof source === 'string' && source.startsWith('./') ? resolve(clone, source) : null;
+  return [installPathOf(listing, id), ...(inClone !== null && within(inClone, clone, false) ? [inClone] : [])];
+}
+
+/**
+ * What is wrong with the paths a session's `command -v` found for the run's commands: each command must be one of the
+ * installed plugins' own, `<dir>/bin/<command>` for one of that plugin's directories (pluginDirs), compared by real
+ * path; any other path, a binary outside the scratch above all, is a problem.
+ */
+export function commandProblems(found: string[], wanted: { command: string; dirs: string[] }[], real: (path: string) => string): string[] {
+  return wanted.flatMap(({ command, dirs }) => {
+    const allowed = new Set(dirs.map((dir) => real(`${dir}/bin/${command}`)));
+    const mine = found.filter((path) => path.endsWith(`/${command}`));
+    if (mine.length === 0) return [`the session's shell found no ${command}`];
+    return mine.filter((path) => !allowed.has(real(path))).map((path) => `${command} at ${path} is no installed plugin's own (${[...allowed].join(' or ')})`);
   });
 }
 

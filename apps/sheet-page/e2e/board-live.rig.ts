@@ -6,7 +6,18 @@
 //
 //   scripts/ci-gate.sh <head> --live --gates e2e:board-live --runner macos --evidence
 //
-// and skipped unless MAWS_LIVE is 1. This file is no *.spec.ts, so the page's suite never collects it; its own config,
+// and skipped unless MAWS_LIVE is 1. Its dry run, under BOARD_LIVE_DRY=1, spends nothing, so a run that is not live takes
+// it (gate.yml's DRY_E2E), on the same Mac, the variable given the job by the launcher (CI-opt's manual gate:
+// `--gates e2e:board-live --e2e-script e2e:board-live --e2e-env 'BOARD_LIVE_DRY=1'`, without --live); a run with neither
+// variable is refused by board-live.config.ts, since it would pass having run nothing.
+//
+// It does everything here that calls no model, and starts no terminal session: the setup with its checks but the
+// session's own (step 0), the registration and sminos's reader of it (1), the pairing and the empty board (3), the
+// strangers (5), the daemon's stop, start and kill (10), the pictures of the empty board (11), and the whole teardown
+// and sweep; the session's steps (2, 4, 6 to 9) are logged as skipped. Its evidence says DRY in each step's line, in a file of
+// its own and in its acceptance line, which never accepts: it proves the run's plumbing, not the board.
+//
+// This file is no *.spec.ts, so the page's suite never collects it; its own config,
 // board-live.config.ts, is its whole selection. Every variable has a default (test/support/board-live.ts,
 // BoardLiveConfig): BOARD_LIVE_DOPERPOWERS (the git source cloned, the public repository), BOARD_LIVE_DOPERPOWERS_REF
 // (main), BOARD_LIVE_OUT (test-results/board-live, a new directory), BOARD_LIVE_CLAUDE (`claude` on PATH, else
@@ -43,7 +54,7 @@ import { BOARD_WORDS } from '../../../src/renderer/src/task-board/copy';
 import { RELAY_URL } from '../../../src/engine-host/relay-url';
 import { relayDown } from '../../../test/support/board-live-relay';
 import {
-  bashCallsFrom, boundFrom, doneNoticeProblems, firstMessageFrom, hookContextFrom, isNoticeTo, LAST_STEP, modelCalls, newEvents, outcomeProblems, spendBreach, taskLine, textsOf, type BoardLiveConfig, type LogEvent,
+  bashCallsFrom, boundFrom, commandProblems, doneNoticeProblems, firstMessageFrom, hookContextFrom, isNoticeTo, LAST_STEP, modelCalls, newEvents, outcomeProblems, spendBreach, taskLine, textsOf, type BoardLiveConfig, type LogEvent,
 } from '../../../test/support/board-live';
 import { end, exited, quiesce, removal, sweep, takeWoken, type Held } from '../../../test/support/board-live-lifecycle';
 import { PAIRING } from '../src/copy';
@@ -59,6 +70,7 @@ const TURN_MS = 300_000; // one model turn under a loaded machine
 const STEPS_MS = 50 * 60_000; // the steps' own end, from the test's start: the teardown's bounded waits fit in the ten minutes left of TEST_MS
 const TEST_MS = 60 * 60_000; // inside the gate's 70 for the group, after the page's build (gate.yml's E2E_MINUTES)
 const STAND_IN = '5ab1e000-0000-4000-8000-00000000d0e5'; // the id step 9's daemon carries as CLAUDE_CODE_SESSION_ID (B.j)
+const DRY_SESSION = 'd5e55100-0000-4000-8000-00000000d5e5'; // a dry run's session id for sminos's reader: no session runs
 const TITLES = { console: 'Log in to the console', rotate: 'Rotate the key', invoice: 'Approve the invoice' };
 const REVISED = 'Rotate the signing key';
 const TYPED = { comment: 'Which account should I use?', stale: 'Rotated on the old schedule.', decline: 'The invoice is not mine to approve.', done: 'logged in with account B', refused: 'refused' };
@@ -120,7 +132,7 @@ async function holdReads(page: Page): Promise<{ held(): number; release(): Promi
   };
 }
 
-test.skip(process.env.MAWS_LIVE !== '1', 'the Task Board’s live run spends model calls: it runs only under MAWS_LIVE=1, a live gate’s');
+test.skip(process.env.MAWS_LIVE !== '1' && process.env.BOARD_LIVE_DRY !== '1', 'the Task Board’s live run spends model calls: it runs only under MAWS_LIVE=1, a live gate’s, or as a dry run under BOARD_LIVE_DRY=1');
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 
 test('the board live: a terminal session assigns the human tasks and is answered on the page (B2, M5: B.a to B.k)', async () => {
@@ -152,17 +164,27 @@ test('the board live: a terminal session assigns the human tasks and is answered
     cfg = boardConfig();
     mkdirSync(cfg.out, { recursive: true });
     const config = cfg;
+    const dry = config.dry;
+    if (dry) {
+      writeFileSync(join(config.out, 'DRY.txt'), 'A dry run (BOARD_LIVE_DRY=1): no session started, no model called. Its evidence proves the run’s plumbing and is no acceptance of M5.\n');
+      console.log('[board-live] DRY run: everything but the session’s steps, no model called; no acceptance whatever it shows');
+    }
     const origin = `http://sheet.localhost:${config.port}`;
     const board = `${origin}/tasks`;
     const spend = () => made.guard?.spend() ?? null;
-    const log = (step: string, evidence: Record<string, unknown>) => record({ step, load: loadavg().map((n) => n.toFixed(2)), spend: spend()?.usd ?? 0, ...evidence });
+    const log = (step: string, evidence: Record<string, unknown>) => record({ step, ...(dry && { dry: 'DRY' }), load: loadavg().map((n) => n.toFixed(2)), spend: spend()?.usd ?? 0, ...evidence });
     const picture = async (page: Page, name: string) => void (await page.screenshot({ path: join(config.out, `${name}.png`), animations: 'disabled', caret: 'hide' }));
     const pane = 'main';
     const keepPane = (name: string) => made.terminals && writeFileSync(join(config.out, `${name}-pane.txt`), made.terminals.pane(pane));
     let shown: Page | null = null; // the person's tab, pictured on a failure
-    const step = async (n: number, name: string, body: () => Promise<Record<string, unknown>>, { model = false } = {}) => {
+    // `session`: the step needs the terminal's session (each model step does), so a dry run logs it as skipped
+    const step = async (n: number, name: string, body: () => Promise<Record<string, unknown>>, { model = false, session = model } = {}) => {
       if (n > config.until) return false;
       const label = `${n}-${name}`;
+      if (dry && session) {
+        log(label, { skipped: 'DRY: the step needs the terminal’s session' });
+        return false;
+      }
       try {
         if (model && made.guard) {
           const why = made.guard.check();
@@ -185,7 +207,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
       }
       return true;
     };
-    log('admission', { route: config.route, model: config.model, budget: config.budget, port: config.port, doperpowers: config.doperpowers, ref: config.ref, until: config.until, partial: config.partial });
+    log('admission', { route: config.route, model: config.model, budget: config.budget, port: config.port, doperpowers: config.doperpowers, ref: config.ref, until: config.until, partial: config.partial, dry });
 
     // the daemon's environment over live.ts's: the board on, the barrier in front of the installed sminos, the model
     // pinned, and what a session the door wakes inherits from it: the engine first on PATH, the scratch's temporary
@@ -220,8 +242,13 @@ test('the board live: a terminal session assigns the human tasks and is answered
       }));
       guard.start();
       made.daemon = new Daemon(config, scratch);
-      const t = (made.terminals = new Terminals({ ...config, claude: scratch.claude }, scratch, PERMISSION_MODE));
       writeFileSync(scratch.barrier, ''); // open: the barrier holds an act only while a step removes this file
+      // a dry run starts no session: what the session's shell finds, its membership and its bridge are the live run's to see
+      if (dry) {
+        made.sid = DRY_SESSION;
+        return { route: config.route, commit: scratch.commit, commandDirs: scratch.commandDirs, engine: realpathSync(scratch.claude), session: null };
+      }
+      const t = (made.terminals = new Terminals({ ...config, claude: scratch.claude }, scratch, PERMISSION_MODE));
       const opened = await t.open(pane); // its presence under the scratch configuration, its bridge under the scratch sminos home
       made.sid = opened.sid;
       const identity = processOps.identity(opened.pid);
@@ -238,17 +265,17 @@ test('the board live: a terminal session assigns the human tasks and is answered
       // each command the session's shell finds is the installed plugin's own, under the scratch configuration
       const found = call.result!.split('\n').map((l) => l.trim()).filter(Boolean);
       const real = (path: string) => (existsSync(path) ? realpathSync(path) : path);
-      const installed = (bin: string) => found.some((path) => real(path) === real(bin));
-      if (!installed(scratch.sminos) || !installed(scratch.task)) throw new SetupFault(`the session’s shell does not run the installed plugins’ commands: it found ${JSON.stringify(found)}, not ${scratch.sminos} and ${scratch.task}`);
+      const wrong = commandProblems(found, [{ command: 'sminos', dirs: scratch.commandDirs.sminos }, { command: 'task', dirs: scratch.commandDirs.task }], real);
+      if (wrong.length > 0) throw new SetupFault(`the session’s shell does not run the installed plugins’ commands: ${wrong.join('; ')}`);
       keepPane('0-setup');
       return { route: config.route, commit: scratch.commit, session: made.sid, member: { alias: member.alias, state: member.state, engine: member.engine?.kind ?? null }, bridge: true, found, engine: real(scratch.claude), permissionMode: PERMISSION_MODE };
-    }, { model: true });
-    if (made.s === null || made.daemon === null || made.terminals === null || made.asker === null) return;
+    }, { model: true, session: false });
+    if (made.s === null || made.daemon === null || (!dry && (made.terminals === null || made.asker === null))) return;
     const scratch: BoardScratch = made.s;
     const d: Daemon = made.daemon;
-    const t: Terminals = made.terminals;
+    const t = made.terminals as Terminals; // null in a dry run, whose steps that use it are skipped
     const sid = made.sid;
-    const asker: Held = made.asker;
+    const asker = made.asker as Held; // likewise
     const rows = () => rowsOf(scratch, sid);
     // the session's process once its terminal has closed: its presence record under the scratch configuration, else a
     // process whose environment names that configuration and whose arguments name the session; undefined: the scan failed
@@ -270,8 +297,11 @@ test('the board live: a terminal session assigns the human tasks and is answered
       });
       expect(tasks[0], 'the board’s address, reach local').toMatchObject({ url: board, reach: 'local' });
       expect(registrations(scratch, 'sheet/surfaces'), 'the sheet’s own registration beside it').toHaveLength(1);
+      // sminos's own reader takes it for any session that asks (no session runs yet; a dry run's never does)
+      const reader = await sminosJson<{ board: { url: string } | null }>(scratch, ['task', 'status', '--session', DRY_SESSION, '--json']);
+      expect(reader.board, 'the command’s own reader took the registration').toEqual({ url: board });
       writeFileSync(join(config.out, '1-registrations.json'), JSON.stringify({ tasks: tasks[0], sheet: registrations(scratch, 'sheet/surfaces')[0] }, null, 2));
-      return { sheetPage: status?.sheetPage, pid: d.pid, board: tasks[0] };
+      return { sheetPage: status?.sheetPage, pid: d.pid, board: tasks[0], reader: reader.board };
     });
 
     // ---- 2. three tasks assigned in one Bash call; the terminal's line names the board (A1; B.k) ----------------
@@ -313,6 +343,16 @@ test('the board live: a terminal session assigns the human tasks and is answered
       await page.getByRole('button', { name: PAIRING.pair, exact: true }).click();
       await expect(page.locator('[data-task-list]')).toBeVisible({ timeout: 30_000 });
       expect(new URL(page.url()).pathname, 'the board, at the same address').toBe('/tasks');
+      if (dry) {
+        // no session assigned anything: the board read through the door, and empty
+        await expect(page.locator('[data-task-list-note="empty"]')).toContainText(BOARD_WORDS.empty, { timeout: 15_000 });
+        await expect(page.locator('[data-task-row]')).toHaveCount(0);
+        const list = await boardSminos(scratch, ['task', 'list']);
+        expect(list.status, list.stderr).toBe(0);
+        writeFileSync(join(config.out, '3-list.txt'), list.stdout);
+        await picture(page, '3b-board-empty');
+        return { rows: 0, list: list.stdout };
+      }
       await expect(page.locator('[data-task-group="blocking"] [data-task-row]')).toHaveCount(2, { timeout: 15_000 });
       await expect(page.locator('[data-task-group="needed"] [data-task-row]')).toHaveCount(1);
       const order = await page.locator('[data-task-row]').evaluateAll((all) => all.map((e) => e.getAttribute('data-task-row')));
@@ -382,15 +422,17 @@ test('the board live: a terminal session assigns the human tasks and is answered
       lines.readForeignOrigin = await curl([...P, ...A, '-H', 'Origin: http://localhost:5173', `${origin}/api/tasks`]);
       lines.actNoOrigin = await curl([...P, ...A, '-X', 'POST', '--data-binary', '{}', `${origin}/api/tasks/act`]);
       expect(lines).toMatchObject({ readNoCredential: 'HTTP/1.1 401 Unauthorized', hostAddress: 'HTTP/1.1 421 Misdirected Request', readForeignOrigin: 'HTTP/1.1 403 Forbidden', actNoOrigin: 'HTTP/1.1 403 Forbidden' });
-      const revision = (await taskOf(scratch, ids.console)).revision;
-      const two = `{"v":1,"key":"${randomUUID()}","act":"done","task":"${ids.console}","revision":${revision}.0,"text":"${TYPED.refused}","wake":null}`;
-      const shownLine = `{"v":1,"key":"${randomUUID()}","act":"shown","task":"${ids.console}","session":"${sid}","keys":[]}`;
+      // a dry run's store holds no task: the lines name t1 at revision 1, refused all the same before any command runs
+      const target = dry ? 't1' : ids.console;
+      const revision = dry ? 1 : (await taskOf(scratch, ids.console)).revision;
+      const two = `{"v":1,"key":"${randomUUID()}","act":"done","task":"${target}","revision":${revision}.0,"text":"${TYPED.refused}","wake":null}`;
+      const shownLine = `{"v":1,"key":"${randomUUID()}","act":"shown","task":"${target}","session":"${sid}","keys":[]}`;
       const answers: Record<string, unknown> = {};
       for (const [what, body] of [['revisionWritten2.0', two], ['shown', shownLine]] as const) {
         answers[what] = JSON.parse(await curl([...P, ...A, ...O, '-X', 'POST', '-H', 'Content-Type: text/plain', '--data-binary', `${body}\n`, `${origin}/api/tasks/act`], true));
         expect(answers[what], `${what}: refused, no command run`).toMatchObject({ ok: false, why: 'refused' });
       }
-      expect((await taskOf(scratch, ids.console)).state, 'the task still open').toBe('open');
+      if (!dry) expect((await taskOf(scratch, ids.console)).state, 'the task still open').toBe('open');
       const stranger = (made.stranger = await secondOrigin());
       const at = await person.newPage();
       const { wire, sent } = await observe(at, origin);
@@ -511,7 +553,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
       expect(holder, 'the account’s processes scanned').not.toBeUndefined();
       expect(holder, 'no process holds the session').toBeNull();
       return { stoppedMs, who, answer, waiting };
-    });
+    }, { session: true });
 
     // ---- 9. D restarted inside a session's variable; Done wakes the asker in the background, inside the scratch (B.c, B.j)
     await step(9, 'woken', async () => {
@@ -612,6 +654,21 @@ test('the board live: a terminal session assigns the human tasks and is answered
     await step(11, 'pictures', async () => {
       await d.start(daemonEnv(scratch));
       await page.setViewportSize({ width: 1280, height: 860 });
+      if (dry) {
+        // the empty board's, open and closed, at both widths: the pictures' plumbing, which the live run's rows fill
+        await page.goto(board);
+        await expect(page.locator('[data-task-list-note="empty"]')).toContainText(BOARD_WORDS.empty, { timeout: 30_000 });
+        await picture(page, '11a-1280-empty');
+        await page.getByRole('tab', { name: BOARD_WORDS.closed }).click();
+        await expect(page.locator('[data-task-list-note="no-closed"]')).toContainText(BOARD_WORDS.noClosed, { timeout: 15_000 });
+        await picture(page, '11b-1280-closed-empty');
+        await page.setViewportSize({ width: 480, height: 900 });
+        await page.goto(board);
+        await expect(page.locator('[data-task-list-note="empty"]')).toContainText(BOARD_WORDS.empty, { timeout: 30_000 });
+        await picture(page, '11c-480-empty');
+        await d.stop();
+        return {};
+      }
       await page.goto(`${board}/${ids.rotate}`);
       await expect(card(page, ids.rotate)).toBeVisible({ timeout: 30_000 });
       await expect(page.locator('[data-task-row]')).toHaveCount(1, { timeout: 15_000 });
@@ -644,10 +701,12 @@ test('the board live: a terminal session assigns the human tasks and is answered
     // the fence stays latched for the rest of this worker: a continuation that never settled starts nothing after the cleanup
     if (failure === null && faults.length > 0) failure = new Error(`the teardown failed: ${faults.join('; ')}`);
   }
-  // M5's proof is the whole run: a partial one says so and is no acceptance
+  // M5's proof is the whole run: a partial one says so and is no acceptance. A dry run passes its own job when its
+  // checks hold, and is never an acceptance whatever it shows
   const partial = cfg?.partial ?? false;
+  const dry = cfg?.dry ?? false;
   if (failure === null && partial) failure = new Error(`a partial run (BOARD_LIVE_UNTIL=${cfg!.until}, the last step ${LAST_STEP}) is no acceptance of M5`);
-  record({ step: 'acceptance', accepted: failure === null, partial, ...(failure !== null && { why: String(failure).slice(0, 2_000) }) });
+  record({ step: 'acceptance', accepted: failure === null && !dry, partial, ...(dry && { dry: 'DRY', dryPassed: failure === null }), ...(failure !== null && { why: String(failure).slice(0, 2_000) }) });
   if (failure !== null) throw failure;
 });
 
@@ -712,6 +771,7 @@ async function teardown(made: { s: BoardScratch | null; daemon: Daemon | null; t
     console.log(`[board-live] spend: US$${final.usd.toFixed(4)} over ${final.calls} model calls (${final.models.join(', ')})`);
     const breach = cfg ? spendBreach(final, cfg.budget) : null;
     if (breach !== null) faults.push(breach);
+    if (cfg?.dry && (final.calls > 0 || sessionsOf(s).length > 0)) faults.push(`a dry run called the model: ${final.calls} calls in ${sessionsOf(s).length} sessions`);
   } catch (error) {
     faults.push(`the spend could not be counted: ${String(error)}`);
   }

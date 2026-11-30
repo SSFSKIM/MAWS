@@ -25,8 +25,10 @@
 // would run them all under those flags, and that no other group's spec reads them is only today's convention, MAWS_LIVE
 // being the name a new live case most likely gates on.
 // It refuses a LIVE_E2E group in a run that is not live too: design-live and dashboard-live set MAWS_LIVE in their own
-// scripts and would spend, the others would build and skip (Decision Log 75). Every live run also takes the
-// LIVE_GUARD_E2E groups (P4-A2, X34: the tool-time guard's heavy-case fixture), whichever live groups it names.
+// scripts and would spend, the others would build and skip (Decision Log 75); a DRY_E2E group is the exception, a live
+// group whose run with no run flag spends nothing and does something (board-live's dry run, BOARD_LIVE_DRY=1). Every live
+// run also takes the LIVE_GUARD_E2E groups (P4-A2, X34: the tool-time guard's heavy-case fixture), whichever live groups
+// it names.
 // `Selection: affected` (a push only; ci-gate.sh --affected): an iteration run whose unit and unit:darwin test only what
 // its change, listed in the commit's `Affected:` trailers, can reach (gate-affected.mjs; ci-kit's test-history spec, M4).
 // It adds `selection` and `related` (the paths for vitest related as JSON, or empty for the full suite) to the outputs
@@ -287,7 +289,8 @@ export function planOf(env, scripts, now, { docsOnly = false } = {}) {
   const liveGroups = words(env.LIVE_E2E).map((group) => `e2e:${group}`);
   const notLive = live ? [...gates].filter((gate) => !liveGroups.includes(gate)) : [];
   if (notLive.length > 0) refuse(`a live run takes only the live e2e groups (${liveGroups.join(', ')}), not ${words(asked).length > 0 ? notLive.join(', ') : 'the default set'}: ask with Gates: naming those alone (ci-gate.sh --live --gates e2e:<group>,…)`);
-  const paid = live ? [] : [...gates].filter((gate) => liveGroups.includes(gate));
+  const dryGroups = words(env.DRY_E2E).map((group) => `e2e:${group}`);
+  const paid = live ? [] : [...gates].filter((gate) => liveGroups.includes(gate) && !dryGroups.includes(gate));
   if (paid.length > 0) refuse(`${paid.join(', ')} run only in a live run, a paid one: ask with Live: yes (ci-gate.sh --live)`);
 
   // A Linux lane runs only the groups §3.1's table found green there; the rest are macOS work, refused here rather than

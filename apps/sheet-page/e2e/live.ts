@@ -9,6 +9,7 @@ import { execFile, execFileSync, spawn, spawnSync, type ChildProcess } from 'nod
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { request } from 'node:http';
 import { delimiter, dirname, join, resolve, sep } from 'node:path';
+import { refuseOnceHalted, settle, until } from '../../../test/support/live-waits';
 
 export const ROOT = resolve(import.meta.dirname, '../../..');
 export const MAWSD = join(ROOT, 'out/main/mawsd.js');
@@ -73,28 +74,9 @@ export function onPath(name: string, path: string): string | null {
   return null;
 }
 
-// A run's own stop, read by every wait of `until`: a reason once the run is stopping, null while it is not. The
-// Task Board's live run sets it (board-live.rig.ts), so a step its deadline left running stops at its next look.
-let halted: () => string | null = () => null;
-export function haltWaitsWhen(check: () => string | null): void {
-  halted = check;
-}
-
-/** A start refused once the run is stopping: nothing new runs while its teardown ends what did. */
-export function refuseOnceHalted(what: string): void {
-  const stop = halted();
-  if (stop !== null) throw new Error(`${what} not started: ${stop}`);
-}
-
-export const until = async <T>(what: string, ms: number, check: () => T | null | undefined | false | Promise<T | null | undefined | false>, detail?: () => string): Promise<T> => {
-  for (const end = Date.now() + ms; ; await new Promise((wake) => setTimeout(wake, 250))) {
-    const stop = halted();
-    if (stop !== null) throw new Error(`stopped waiting for ${what}: ${stop}`);
-    const got = await check();
-    if (got) return got;
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}${detail ? `\n${detail()}` : ''}`);
-  }
-};
+// The waits and the run's stop fence live in test/support/live-waits.ts, where the unit project holds them: `until`
+// (a step's wait, which stops once the run does), `settle` (a teardown's wait, which never does) and the fence.
+export { haltWaitsWhen, refuseOnceHalted, settle, until } from '../../../test/support/live-waits';
 
 export const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
@@ -331,8 +313,9 @@ export class Terminals {
       for (const [pid, identity] of this.engines) if (processIdentity(pid) !== identity) this.engines.delete(pid);
       return this.engines.size;
     };
+    // the teardown's own waits: unfenced, since the run's stop is latched by the time it closes the terminals
     try {
-      await until('the terminals’ engines ended', 20_000, () => running() === 0);
+      await settle('the terminals’ engines ended', 20_000, () => running() === 0);
     } catch {
       for (const [pid, identity] of this.engines) {
         try {
@@ -341,7 +324,7 @@ export class Terminals {
           // exited meanwhile
         }
       }
-      await until('the terminals’ engines killed', 10_000, () => running() === 0);
+      await settle('the terminals’ engines killed', 10_000, () => running() === 0);
     }
   }
 }
