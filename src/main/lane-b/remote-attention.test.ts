@@ -517,7 +517,23 @@ describe('the listed shape', () => {
     expect(l.said('attention.changed')).toEqual([{ appSessionId: 'app-u', items: [unknown] }]);
     expect(l.attention.machine(MINI)!.unplaced).toEqual([]);
     expect(l.attention.machine(MINI)!.silent.has(unknown.id)).toBe(true);
-    expect(l.changes.at(-1)).toEqual({ machine: MINI, kind: 'session', app: 'app-u' });
+    expect(l.changes.slice(-2)).toEqual([{ machine: MINI, kind: 'session', app: 'app-u' }, { machine: MINI, kind: 'held' }]); // the held items moved too
+  });
+
+  it('tells the notifier when only the held items, or their silence, move', () => {
+    const l = lab();
+    l.rosterIs(MINI);
+    l.listed([]);
+    const q1 = sheet('app-t', TERMINAL, 'q1');
+    l.listedChange('app-t', [q1], [q1.id]);
+    expect(l.said('attention.changed')).toEqual([]); // no row moved: nothing said to the window
+    expect(l.changes.at(-1)).toEqual({ machine: MINI, kind: 'held' });
+    expect(l.attention.machine(MINI)).toMatchObject({ unplaced: [q1] });
+    l.listedChange('app-t', [q1], []);
+    expect(l.changes.at(-1)).toEqual({ machine: MINI, kind: 'held' }); // its silence moved
+    const told = l.changes.length;
+    l.listedChange('app-t', [q1], []);
+    expect(l.changes).toHaveLength(told); // nothing moved
   });
 
   it('keeps a broker item in its wire group whatever its sheet item’s row, and holds no broker item back', () => {
@@ -558,6 +574,36 @@ describe('the listed shape', () => {
     expect(l.said('attention.changed')).toEqual([{ appSessionId: 'app-t', items: [] }, { appSessionId: TERMINAL, items: [rewritten(q1, TERMINAL)] }]);
     expect(l.changes.slice(-2)).toEqual([{ machine: MINI, kind: 'session', app: 'app-t' }, { machine: MINI, kind: 'session', app: TERMINAL }]);
     expect(sessions(l)).toEqual([[TERMINAL, [rewritten(q1, TERMINAL)]]]);
+  });
+
+  it('says every row’s removals before any row’s additions, so no item is under two rows at once, also when a row gives one and takes another', () => {
+    const l = lab();
+    l.rosterIs(MINI);
+    const OTHER = '5eed0000-0000-4000-8000-0000000000a2';
+    l.rows.set(`${MINI}/app-x`, 'B').set(`${MINI}/${OTHER}`, 'A');
+    // the machine lists both records' items under one app session (its index's join): q1 of TERMINAL, q2 of OTHER
+    const q1 = sheet('app-x', TERMINAL, 'q1');
+    const q2 = sheet('app-x', OTHER, 'q1');
+    l.listed([q1, q2]);
+    expect(sessions(l)).toEqual([['app-x', [q1]], [OTHER, [rewritten(q2, OTHER)]]]);
+    // TERMINAL is listed as a terminal session and OTHER no longer is: app-x gives q1 to TERMINAL and takes q2 back
+    l.rows.set(`${MINI}/${TERMINAL}`, 'A').delete(`${MINI}/${OTHER}`);
+    l.attention.rowsChanged();
+    const said = l.said('attention.changed') as Array<{ appSessionId: string; items: AttentionItem[] }>;
+    expect(said.map((c) => [c.appSessionId, c.items.map((i) => i.id)])).toEqual([
+      ['app-x', []],
+      [OTHER, []],
+      ['app-x', [q2.id]],
+      [TERMINAL, [q1.id]],
+    ]);
+    // as a window applies them: at no step is an item under two rows
+    const window = new Map<string, string[]>([['app-x', [q1.id]], [OTHER, [q2.id]]]);
+    for (const c of said) {
+      window.set(c.appSessionId, c.items.map((i) => i.id));
+      const all = [...window.values()].flat();
+      expect(new Set(all).size, JSON.stringify([...window])).toBe(all.length);
+    }
+    expect(sessions(l)).toEqual([[TERMINAL, [rewritten(q1, TERMINAL)]], ['app-x', [q2]]]);
   });
 
   it('places nothing and holds no silence while the sessions’ streams speak for the machine', () => {

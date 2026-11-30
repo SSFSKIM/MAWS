@@ -790,6 +790,11 @@ describe('another machine’s sheet questions, placed by the org’s rows', () =
         sub().sink.snapshot({ epoch: 'attention:boot-1', seq: 0 }, { items, silent });
       },
       change: (app: string, items: AttentionItem[], silent: string[] = []) => sub().sink.event({ epoch: 'attention:boot-1', seq: ++seq }, { appSessionId: app, items, silent }),
+      /** An opening in today's shape (an endpoint without `rl2.sheet`, after a channel that listed it). */
+      today(items: AttentionItem[]) {
+        sub().sink.subbed('snapshot', { epoch: 'attention:boot-2', seq: 0 });
+        sub().sink.snapshot({ epoch: 'attention:boot-2', seq: 0 }, items);
+      },
     };
   }
   const started = (r: ReturnType<typeof realRemote>) => {
@@ -850,6 +855,22 @@ describe('another machine’s sheet questions, placed by the org’s rows', () =
     r.change('app-t', [q1, q2]);
     expect(told(h.emitFrom)).toEqual([q1.id]);
     expect(os.badge).toHaveBeenLastCalledWith(null, 1);
+  });
+
+  it('meets a silent item held at a change past the quiet period there and then: the same item in today’s shape later raises nothing', async () => {
+    const { REMOTE_STARTUP_SILENCE_MS } = await import('./notifier');
+    const r = realRemote();
+    const h = started(r);
+    h.state.clock += REMOTE_STARTUP_SILENCE_MS + 1;
+    r.listed([]);
+    const q1 = sheetItem('app-t', TERMINAL, 'q1', 'toolu_t1');
+    r.change('app-t', [q1], [q1.id]); // no row places it: held, and silent
+    r.today([q1]); // a later channel without the name restates it in its wire group, with no silent ids
+    expect([...r.view.machine(MINI)!.sessions.keys()]).toEqual(['app-t']);
+    expect(told(h.emitFrom)).toEqual([]);
+    const q2 = sheetItem('app-t', TERMINAL, 'q2', 'toolu_t2');
+    r.today([q1, q2]); // a control: a question of another call is told
+    expect(told(h.emitFrom)).toEqual([q2.id]);
   });
 
   it('walks a snapshot’s sessions in the wire’s order, a rewritten row among them', async () => {

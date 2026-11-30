@@ -43,8 +43,9 @@
 //   item goes under the row the org's listings give its session (`rowOfItem`; a terminal session's row is its engine
 //   session id, which no wire group names), and one with no row yet is held back (`unplaced`), told nowhere and counted
 //   nowhere, until the rows change (`rowsChanged`). A snapshot, a change and a move of the rows all go through that one
-//   derivation, and each row whose list moved is said as its `attention.changed`, a row an item left before the row it
-//   joined. A body in today's shape places nothing and holds nothing back.
+//   derivation, and each row whose list moved is said as its `attention.changed`, every row's removals before any row's
+//   additions, so no item is said under two rows at once; a move of the held items alone is told the notifier (`held`),
+//   which meets them there. A body in today's shape places nothing and holds nothing back.
 import { questionOfItem } from '@shared/attention/sheet-item';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -78,8 +79,11 @@ export interface RemoteMachineAttention {
   /** C6.2 (Z9): the sheet items no row places yet: in no session, counted nowhere, told nowhere, met by the notifier. */
   readonly unplaced: readonly AttentionItem[];
 }
-/** What changed: every session of the machine (a snapshot), one session (an `ev`), its greying, or the machine left. */
-export type RemoteAttentionChange = { machine: MachineRef; kind: 'snapshot' | 'greyed' | 'gone' } | { machine: MachineRef; kind: 'session'; app: string };
+/**
+ * What changed: every session of the machine (a snapshot), one session (an `ev`), its greying, the machine left, or (the
+ * question sheet's C6.2) the items no row places, or their silence, moved (`held`: for the notifier to meet them).
+ */
+export type RemoteAttentionChange = { machine: MachineRef; kind: 'snapshot' | 'greyed' | 'gone' | 'held' } | { machine: MachineRef; kind: 'session'; app: string };
 
 export interface RemoteAttention {
   machines(): readonly RemoteMachineAttention[];
@@ -262,20 +266,31 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     feed.unplaced = unplaced;
   }
 
+  /** C6.2: the held items and which of them are silent, as one string to compare. */
+  const heldOf = (feed: Feed) => JSON.stringify(feed.unplaced.map((item) => [item.id, feed.silent.has(item.id)]));
   /**
    * C6.2: placed again after the wire or the rows moved, each row whose list differs from what was said for it said as its
-   * `attention.changed`, the rows that lost an item first, so an item that changes rows is taken before it is given.
+   * `attention.changed`. Every row's removals go before any row's additions: a row that lost an item is said first, as it
+   * ends where it gained nothing, else as what it held less what it lost; then every row that gained or changed an item is
+   * said as it ends. So an item that changes rows is taken before it is given, also when its new row gives up another item
+   * at the same time. Then the held items, where they or their silence moved, are told the notifier (`held`).
    */
   function placeAgain(machine: MachineRef, feed: Feed): void {
     const before = feed.sessions;
+    const heldBefore = heldOf(feed);
     place(machine, feed);
     const after = feed.sessions;
+    const ids = (row: string, of: Map<string, AttentionItem[]>) => new Set((of.get(row) ?? []).map((item) => item.id));
     const moved = [...new Set([...before.keys(), ...after.keys()])].filter((row) => !sameList(before.get(row), after.get(row)));
-    const lost = (row: string) => (before.get(row) ?? []).some((had) => !(after.get(row) ?? []).some((has) => has.id === had.id));
-    for (const row of [...moved.filter(lost), ...moved.filter((row) => !lost(row))]) {
-      deps.emit(machine, 'attention.changed', { appSessionId: row as AppSessionId, items: after.get(row) ?? [] });
+    const lost = (row: string) => [...ids(row, before)].some((id) => !ids(row, after).has(id));
+    const gained = (row: string) => [...ids(row, after)].some((id) => !ids(row, before).has(id));
+    const say = (row: string, items: AttentionItem[]) => {
+      deps.emit(machine, 'attention.changed', { appSessionId: row as AppSessionId, items });
       changed({ machine, kind: 'session', app: row });
-    }
+    };
+    for (const row of moved.filter(lost)) say(row, gained(row) ? (before.get(row) ?? []).filter((item) => ids(row, after).has(item.id)) : (after.get(row) ?? []));
+    for (const row of moved.filter((row) => !lost(row) || gained(row))) say(row, after.get(row) ?? []);
+    if (heldOf(feed) !== heldBefore) changed({ machine, kind: 'held' });
   }
 
   /** The machine's items, as a snapshot says them: each session's read on its own, one that doesn't read left out. */

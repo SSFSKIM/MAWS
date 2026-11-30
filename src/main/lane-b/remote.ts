@@ -446,7 +446,7 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
     // the question sheet's C6.2 (Z9): a sheet item goes under the row the org's listings give its session, or under a lane
     // this app holds; `rowsChanged` places them again when either moves
     laneOf: (machine, session) => deps.laneOf?.(machine, session) ?? null,
-    holds: (machine, app) => machines.get(machine)?.lanes.has(app) === true,
+    holds: (machine, app) => machines.get(machine)?.lanes.get(app)?.open === true, // a lane a tab holds, not one a send keeps
     log: deps.log,
   });
   const checkout = createRemoteCheckout({
@@ -635,10 +635,11 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
       });
       lanes.set(app, (lane = { session, open: false, sends: [], sending: false, acquiring: null }));
       opens.set(`${machine}/${app}`, openTiming(link.name, app, link.state() === 'up', now, deps.log));
-      attention.rowsChanged(); // C6.2 (Z9): a lane held places its session's sheet items
     }
+    const was = lane.open;
     lane.open = true;
     lane.session.start();
+    if (!was) attention.rowsChanged(); // C6.2 (Z9): a lane opened, or one a send kept opened again, places its sheet items
   }
 
   /** A lane's stream and feed closed, said as `ended` when given. */
@@ -651,9 +652,11 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
     const lanes = machines.get(machine)?.lanes;
     const lane = lanes?.get(app);
     if (lane === undefined) return;
+    const was = lane.open;
     lane.open = false;
     end(machine, app, lane);
     forget(machine, app, lane);
+    if (was) attention.rowsChanged(); // C6.2 (Z9): a lane closed, though a send keeps it, no longer places its sheet items
   }
 
   /** A lane no tab holds and with no send out is let go. */
@@ -666,7 +669,6 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
     const round = rounds.get(machine);
     if (round !== undefined) settleRound(round); // a lane let go waits for nothing
     if (lane.session.attentionItems().length > 0) attention.streamsChanged(machine, app); // fix wave 4: its items leave the streams'
-    attention.rowsChanged(); // C6.2 (Z9): a lane let go no longer places its session's sheet items
   }
 
   const interest = createRemoteInterest({

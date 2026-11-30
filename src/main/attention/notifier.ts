@@ -254,7 +254,7 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
         remoteSeen.add(key);
         if (isSheetItem(item.id)) calls.add(callOf(item, change.machine));
       }
-      const apps = change.kind === 'session' ? [change.app] : [...held.sessions.keys()];
+      const apps = change.kind === 'session' ? [change.app] : change.kind === 'held' ? [] : [...held.sessions.keys()]; // `held`: the unplaced alone
       for (const app of apps) {
         for (const item of held.sessions.get(app) ?? []) {
           const key = `${change.machine}\n${item.id}`;
