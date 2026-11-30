@@ -30,6 +30,13 @@
 // - UX wave U6f (docs/doperpowers/plans/2026-11-15-ux-wave-U6f-outside-file-another-machine.md, §G): `b.buildRoot` runs
 //   B's daemon from another build's checkout (profile-daemon.ts's `buildRoot`: e2e:cross-build's peer as the other
 //   machine); this checkout's build when absent, as before.
+// - The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md, M4): `b.restart`
+//   restarts B in place (profile-daemon.ts's `restart`: its engine host and the sessions it runs left running, `between`
+//   run while no daemon runs, `env` laid over B's own), and then the scene's sminos follows it as sminos follows a daemon
+//   that came back: B's endpoint connected again (its hub link and its listener), sminos opens the socket the new B's
+//   `rl10.json` names, and restates every project, session and owner it had listed, a lane B session once B's engine host
+//   runs it again; a terminal session's plane is served from the same transcripts, through the handle `laneA` gave.
+//   `b.ref` and the direct port do not move: the enrolment is in B's profile and the port in its environment.
 //
 // The scene changes nothing the machine checks: the device keys, the handshakes, the endpoint's authorization and the
 // listings are all production's. Nothing reaches beyond 127.0.0.1.
@@ -145,7 +152,7 @@ net.Server.prototype.listen = function (...args) {
  * The org, B enrolled and served, sminos on B's RL10 socket and A's device listed. `b.env` and `b.prepare` are B's
  * own (its replay fixtures, its trusted folders), as profile-daemon.ts takes them.
  */
-export async function startRemoteScene(opts: { scratch: string; aUserData: string; secondUserData?: string; b?: { env?: Record<string, string>; prepare?: (paths: { claudeConfigDir: string }) => void; root?: string; buildRoot?: string /* UX wave U6f */ }; directPipe?: boolean }): Promise<RemoteScene> {
+export async function startRemoteScene(opts: { scratch: string; aUserData: string; secondUserData?: string; b?: { env?: Record<string, string>; prepare?: (paths: { claudeConfigDir: string; sminosHome: string }) => void; root?: string; buildRoot?: string /* UX wave U6f */ }; directPipe?: boolean }): Promise<RemoteScene> {
   const { scratch, aUserData } = opts;
   mkdirSync(scratch, { recursive: true });
   const undo: (() => Promise<void> | void)[] = [];
@@ -193,15 +200,18 @@ export async function startRemoteScene(opts: { scratch: string; aUserData: strin
       const ran = await daemon.cli(['endpoint', 'status', '--json']);
       return ran.status === 0 ? (JSON.parse(ran.stdout) as Status) : null;
     };
-    await expect
-      .poll(async () => {
-        const status = await endpointStatus();
-        return status !== null && status.hub.connected && status.listener.bound;
-      }, { timeout: ENDPOINT_WITHIN_MS, message: `B's hub link and direct listener:\n${daemon.log().slice(-4000)}` })
-      .toBe(true);
+    const endpointUp = () =>
+      expect
+        .poll(async () => {
+          const status = await endpointStatus();
+          return status !== null && status.hub.connected && status.listener.bound;
+        }, { timeout: ENDPOINT_WITHIN_MS, message: `B's hub link and direct listener:\n${daemon.log().slice(-4000)}` })
+        .toBe(true);
+    await endpointUp();
 
-    const rl10 = JSON.parse(readFileSync(join(bUserData, 'mawsd', 'endpoint', 'rl10.json'), 'utf8')) as { socket: string; token: string };
-    const sminos: FakeSminos = await startFakeSminos(scratch, rl10, B_NAME);
+    const rl10Path = join(bUserData, 'mawsd', 'endpoint', 'rl10.json');
+    const rl10 = JSON.parse(readFileSync(rl10Path, 'utf8')) as { socket: string; token: string };
+    let sminos: FakeSminos = await startFakeSminos(scratch, rl10, B_NAME);
     undo.push(() => sminos.close());
 
     const aHub = await pipeTo(org.url);
@@ -232,29 +242,62 @@ export async function startRemoteScene(opts: { scratch: string; aUserData: strin
     };
 
     const said = () => `B's endpoint said to sminos:\n${sminos.said().slice(-4000)}\nB's log:\n${daemon.log().slice(-4000)}`;
+    // What sminos has listed, restated to a B that started again (C6.2): each lane B session as last listed, and each
+    // terminal session with the plane it is served on now
+    type Listed = Parameters<RemoteScene['sminos']['list']>[0];
+    const listedB = new Map<string, Listed>();
+    const listedA: { project: string; session: LaneASession; plane: LaneAPlane }[] = [];
+    const listOnB = async (session: Listed) => {
+      const cwd = session.cwd ?? '/';
+      sminos.project(session.project, [cwd]);
+      type Live = { appSessionId: string; engineSessionId: string | null };
+      await expect
+        .poll(async () => (await daemon.request<Live[]>('engine.sessions')).some((s) => s.appSessionId === session.app && s.engineSessionId === session.engine), {
+          timeout: 30_000,
+          message: `B's engine host runs ${session.app} as ${session.engine}\n${said()}`,
+        })
+        .toBe(true);
+      sminos.member(session.project, { engine: session.engine, alias: session.app, title: session.title ?? session.app, cwd, owners: session.owners, ...(session.state === undefined ? {} : { state: session.state }) });
+    };
+    const restartDaemon = daemon.restart.bind(daemon);
+    const restart: ProfileDaemon['restart'] = async (again) => {
+      const before = readFileSync(rl10Path, 'utf8');
+      sminos.close();
+      await restartDaemon(again);
+      await endpointUp();
+      await expect.poll(() => readFileSync(rl10Path, 'utf8') !== before, { timeout: ENDPOINT_WITHIN_MS, message: `the new B's rl10.json\n${daemon.log().slice(-4000)}` }).toBe(true);
+      sminos = await startFakeSminos(scratch, JSON.parse(readFileSync(rl10Path, 'utf8')) as { socket: string; token: string }, B_NAME);
+      for (const held of listedA) {
+        sminos.project(held.project, [held.session.cwd]);
+        held.plane = sminos.laneA(held.project, held.session);
+      }
+      for (const session of listedB.values()) await listOnB(session);
+    };
     return {
       org,
-      b: Object.assign(daemon, { ref, directPort }),
+      b: Object.assign(daemon, { ref, directPort, restart }),
       member: org.admin.member,
       sminos: {
         async list(session) {
-          const cwd = session.cwd ?? '/';
-          sminos.project(session.project, [cwd]);
-          type Live = { appSessionId: string; engineSessionId: string | null };
-          await expect
-            .poll(async () => (await daemon.request<Live[]>('engine.sessions')).some((s) => s.appSessionId === session.app && s.engineSessionId === session.engine), {
-              timeout: 30_000,
-              message: `B's engine host runs ${session.app} as ${session.engine}\n${said()}`,
-            })
-            .toBe(true);
-          sminos.member(session.project, { engine: session.engine, alias: session.app, title: session.title ?? session.app, cwd, owners: session.owners, ...(session.state === undefined ? {} : { state: session.state }) });
+          await listOnB(session);
+          listedB.set(session.engine, session);
         },
         async gone(engine) {
+          listedB.delete(engine);
           sminos.gone(engine);
         },
         laneA(project, session) {
           sminos.project(project, [session.cwd]);
-          return sminos.laneA(project, session);
+          const held = { project, session, plane: sminos.laneA(project, session) };
+          listedA.push(held);
+          // the plane as sminos serves it now: a restart's restatement serves it afresh (C6.2)
+          return {
+            append: (agentId, row) => held.plane.append(agentId, row),
+            end: (agentId) => held.plane.end(agentId),
+            subscribes: (agentId) => held.plane.subscribes(agentId),
+            pages: (agentId) => held.plane.pages(agentId),
+            presence: (record) => held.plane.presence(record),
+          };
         },
         said: () => sminos.said(),
       },
