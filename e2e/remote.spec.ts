@@ -4984,6 +4984,8 @@ function inboxOnB(b: RemoteScene['b'], engine: string): InboxLine[] {
   return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as InboxLine) : [];
 }
 const putsClaimedOnB = (b: RemoteScene['b']) => claimedOnB(b).filter((name) => name === 'sheet.put').length;
+/** The number of the latest channel B's endpoint relayed (its log's `channel relayed:<n>`): it moves at each channel a device opens through the hub. */
+const relayedChannelOnB = (b: RemoteScene['b']) => Math.max(0, ...[...b.log().matchAll(/channel relayed:(\d+)/g)].map((m) => Number(m[1])));
 
 /** Z19: the case's fixture on B, over B's own socket: B's index binds the engine session, and B's `attention.list` holds the questions `open`. Answers its app session. */
 async function sheetOnB(b: RemoteScene['b'], engine: string, open: readonly string[]): Promise<string> {
@@ -5263,13 +5265,13 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
         await quoting(expect(card).toBeFocused({ timeout: 60_000 }), s.said);
         await card.getByRole('radio', { name: 'Passkeys', exact: true }).click();
         const [claimed, put] = [putsClaimedOnB(b), door.puts()];
-        let generation = -1;
+        let channel = -1;
         door.hold();
         try {
           await sheet.getByRole('button', { name: SHEET_WORDS.send(1), exact: true }).click();
           await quoting(expect.poll(() => [putsClaimedOnB(b) - claimed, door.puts() - put], { timeout: 60_000, message: 'B’s ledger holds the put, and the door holds it at its barrier' }).toEqual([1, 1]), s.said);
           expect(inboxOnB(b, lost.engine), 'nothing appended yet').toEqual([]);
-          generation = (await machineOf(page, b.ref))!.generation;
+          channel = relayedChannelOnB(b);
           scene.aHub.cut();
           door.release();
           await expect.poll(() => inboxOnB(b, lost.engine).length, { timeout: 30_000, message: 'the door appends while A is cut off' }).toBe(1);
@@ -5279,7 +5281,7 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
         }
         await quoting(expect(card.getByText(SHEET_QUEUED), 'the card reads queued with no second press').toBeVisible({ timeout: REMOTE_ACT_PENDING_MS }), s.said);
         await expect(sheet.getByRole('button', { name: SHEET_WORDS.sendAgain, exact: true }), 'nothing held to be sent again').toHaveCount(0);
-        await quoting(expect.poll(async () => (await machineOf(page, b.ref))?.generation ?? -1, { timeout: 60_000, message: 'the answer crossed a lost channel: A’s link to B is on a new one' }).toBeGreaterThan(generation), s.said);
+        await quoting(expect.poll(() => relayedChannelOnB(b), { timeout: 60_000, message: 'the answer crossed a lost channel: A reaches B on a new one' }).toBeGreaterThan(channel), s.said);
         // the Send's hold released by its answer: a draft of another question is taken, and Send counts it
         await quoting(
           expect(async () => {
