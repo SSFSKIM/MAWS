@@ -5429,6 +5429,9 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
         await b.restart();
         await onB();
         await quoting(expect.poll(() => sheetServing(page, b.ref), { timeout: 120_000, message: 'B back, without the sheet' }).toBe(false), s.said);
+        // what the counts below read is A's open tab, listed again: B's listing kept on disk says only that B made it
+        await quoting(expect.poll(async () => (await rowsOf(page)).some((row) => row.machine === b.ref && row.session === terminal.engine), { timeout: 60_000, message: 'the terminal session a row of A’s again' }).toBe(true), s.said);
+        await quoting(expect(sheet, 'the side sheet’s tab still open, not reopened').toBeVisible({ timeout: 60_000 }), s.said);
         await quoting(expect(sheet.locator('[data-sheet-question]'), 'no sheet drawn').toHaveCount(0, { timeout: 60_000 }), s.said);
         await expect(sheet.getByRole('button', { name: /^Send/ }), 'no Send').toHaveCount(0);
         await quoting(expect(needsYouRow(page, s.address(run)), 'the MAWS-run session’s question, as today').toBeVisible({ timeout: 60_000 }), s.said);
