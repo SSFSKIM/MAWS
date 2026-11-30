@@ -121,8 +121,8 @@ test('the board live: a terminal session assigns the human tasks and is answered
   let failure: unknown = null;
   let cfg: BoardLiveConfig | null = null;
   // what the steps make, which the steps after them, a failure's evidence and the teardown read
-  const made: { s: BoardScratch | null; daemon: Daemon | null; terminals: Terminals | null; browser: BrowserContext | null; guard: SpendGuard | null; stranger: { close(): Promise<void> } | null; woken: Held | null; sid: string } = {
-    s: null, daemon: null, terminals: null, browser: null, guard: null, stranger: null, woken: null, sid: '',
+  const made: { s: BoardScratch | null; daemon: Daemon | null; terminals: Terminals | null; browser: BrowserContext | null; guard: SpendGuard | null; stranger: { close(): Promise<void> } | null; woken: Held | null; sid: string; asker: Held | null } = {
+    s: null, daemon: null, terminals: null, browser: null, guard: null, stranger: null, woken: null, sid: '', asker: null,
   };
   // the run's stop: the steps' deadline, or the spend's cap passed; every step races it
   let stopRun: (error: Error) => void = () => undefined;
@@ -183,7 +183,6 @@ test('the board live: a terminal session assigns the human tasks and is answered
     });
 
     // ---- 0. the setup, checked before anything is read off it ---------------------------------------------------
-    let terminal: Held | null = null; // the terminal's engine, by pid and start: step 8 times from its exit
     await step(0, 'setup', async () => {
       if (config.route === 'relay') {
         const down = relaySkipReason(RELAY_URL);
@@ -203,7 +202,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
       made.sid = opened.sid;
       const identity = processOps.identity(opened.pid);
       if (identity === null) throw new SetupFault(`the terminal’s engine ${opened.pid} has no start that can be read`);
-      terminal = { pid: opened.pid, identity, command: 'claude' };
+      made.asker = { pid: opened.pid, identity, command: 'claude' }; // the terminal's engine, by pid and start: step 8 times from its exit
       await t.say(pane, ONE_CALL('command -v sminos task', 'its output'));
       const call = await until('the session’s `command -v`', TURN_MS, () => bashCallsFrom(rowsOf(scratch, made.sid), 0).find((c) => c.command.includes('command -v') && c.result !== null), () => t.pane(pane));
       await idle(scratch, made.sid);
@@ -220,12 +219,12 @@ test('the board live: a terminal session assigns the human tasks and is answered
       keepPane('0-setup');
       return { route: config.route, commit: scratch.commit, session: made.sid, member: { alias: member.alias, state: member.state, engine: member.engine?.kind ?? null }, bridge: true, found, engine: real(scratch.claude), permissionMode: PERMISSION_MODE };
     }, { model: true });
-    if (made.s === null || made.daemon === null || made.terminals === null || terminal === null) return;
+    if (made.s === null || made.daemon === null || made.terminals === null || made.asker === null) return;
     const scratch: BoardScratch = made.s;
     const d: Daemon = made.daemon;
     const t: Terminals = made.terminals;
     const sid = made.sid;
-    const asker: Held = terminal;
+    const asker: Held = made.asker;
     const rows = () => rowsOf(scratch, sid);
     // the session's process once its terminal has closed: its presence record under the scratch configuration, else a
     // process whose environment names that configuration and whose arguments name the session; undefined: the scan failed
@@ -627,7 +626,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
  * of the scratch swept, the spend counted, and the scratch removed only when a scan shows nothing of it left. Each wait
  * is bounded. Answers what it could not do, which fails the run.
  */
-async function teardown(made: { s: BoardScratch | null; daemon: Daemon | null; terminals: Terminals | null; browser: BrowserContext | null; guard: SpendGuard | null; stranger: { close(): Promise<void> } | null; woken: Held | null; sid: string }, cfg: BoardLiveConfig | null, record: (line: Record<string, unknown>) => unknown): Promise<string[]> {
+async function teardown(made: { s: BoardScratch | null; daemon: Daemon | null; terminals: Terminals | null; browser: BrowserContext | null; stranger: { close(): Promise<void> } | null; guard: SpendGuard | null; woken: Held | null; sid: string }, cfg: BoardLiveConfig | null, record: (line: Record<string, unknown>) => unknown): Promise<string[]> {
   const faults: string[] = [];
   const attempt = async (what: string, ms: number, work: () => unknown) => {
     try {

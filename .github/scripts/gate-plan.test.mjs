@@ -233,7 +233,8 @@ test('a live run takes e2e:board-live alone, as gate.yml lists it; a run that is
   assert.ok(own.LIVE_E2E.split(/\s+/).includes('board-live'));
   const admitted = plan({ ...own, GATE_RUNNER: 'pool', GATE_E2E_RUNNER: 'macos', HEAD_MESSAGE: livePush('e2e:board-live', '\nRunner: macos\nLive: yes') }).outputs;
   assert.equal(admitted.live, 'true');
-  assert.deepEqual(placement(admitted), { 'board-live': [homeMac, 80] });
+  // LIVE_GUARD_E2E's heavy case beside it, as in every live run
+  assert.deepEqual(placement(admitted), { 'board-live': [homeMac, 80], 'tool-time-heavy-live': [homeMac, 55] });
   const dispatched = plan({ ...own, GATE_RUNNER: 'pool', EVENT: 'workflow_dispatch', INPUT_GATES: 'e2e:board-live', INPUT_RUNNER: 'macos', INPUT_LIVE: 'true' }).outputs;
   assert.equal(dispatched.live, 'true');
   const { status, stderr } = refusal({ ...own, GATE_RUNNER: 'pool', GATE_E2E_RUNNER: 'macos', HEAD_MESSAGE: livePush('e2e:board-live', '\nRunner: macos') });
