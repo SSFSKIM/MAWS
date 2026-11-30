@@ -73,8 +73,23 @@ export function onPath(name: string, path: string): string | null {
   return null;
 }
 
+// A run's own stop, read by every wait of `until`: a reason once the run is stopping, null while it is not. The
+// Task Board's live run sets it (board-live.rig.ts), so a step its deadline left running stops at its next look.
+let halted: () => string | null = () => null;
+export function haltWaitsWhen(check: () => string | null): void {
+  halted = check;
+}
+
+/** A start refused once the run is stopping: nothing new runs while its teardown ends what did. */
+export function refuseOnceHalted(what: string): void {
+  const stop = halted();
+  if (stop !== null) throw new Error(`${what} not started: ${stop}`);
+}
+
 export const until = async <T>(what: string, ms: number, check: () => T | null | undefined | false | Promise<T | null | undefined | false>, detail?: () => string): Promise<T> => {
   for (const end = Date.now() + ms; ; await new Promise((wake) => setTimeout(wake, 250))) {
+    const stop = halted();
+    if (stop !== null) throw new Error(`stopped waiting for ${what}: ${stop}`);
     const got = await check();
     if (got) return got;
     if (Date.now() > end) throw new Error(`timed out waiting for ${what}${detail ? `\n${detail()}` : ''}`);
@@ -200,6 +215,8 @@ export class Daemon {
 
   /** Started (with `extra` over D's environment: the barrier's three), and listening on the run's port. */
   async start(extra: Record<string, string> = {}): Promise<void> {
+    refuseOnceHalted('mawsd');
+    if (this.child !== null && this.child.exitCode === null && this.child.signalCode === null) throw new Error(`mawsd ${this.child.pid} still runs: stop it before another start`);
     this.output = '';
     const running = spawn(process.execPath, ['--disable-sigusr1', MAWSD, 'run', '--private', '--dir', join(this.s.profile, 'mawsd')], { env: this.env(extra), stdio: ['ignore', 'pipe', 'pipe'] });
     this.child = running;
@@ -241,13 +258,14 @@ export class Daemon {
 
   private async end(first: NodeJS.Signals, grace: number): Promise<void> {
     const running = this.child;
-    if (running === null || running.exitCode !== null || running.signalCode !== null) return void (this.child = null);
+    if (running === null) return;
+    if (running.exitCode !== null || running.signalCode !== null) return void (this.child === running && (this.child = null));
     const exited = new Promise<boolean>((done) => running.once('exit', () => done(true)));
     const within = (ms: number) => Promise.race([exited, new Promise<boolean>((done) => setTimeout(() => done(false), ms).unref())]);
     running.kill(first);
     if (first !== 'SIGKILL' && !(await within(grace))) running.kill('SIGKILL');
     if (!(await within(10_000))) throw new Error(`mawsd ${running.pid} did not exit after SIGKILL`);
-    this.child = null;
+    if (this.child === running) this.child = null; // a start since then holds its own process: the one who ended this clears only this
   }
 }
 
@@ -276,6 +294,7 @@ export class Terminals {
 
   /** A pane running `claude` in the project with the checkout's plugin; its session id once its bridge answers. */
   async open(name: string, args: string[] = []): Promise<{ sid: string; pid: number }> {
+    refuseOnceHalted(`the terminal ${name}`);
     const known = new Set(presences(this.s).map((p) => p.pid));
     const plugin = this.s.plugin === null ? '' : ` --plugin-dir ${quote(this.s.plugin)}`;
     const inner = `set -e; . ${quote(this.s.envFile)}; cd ${quote(this.s.work)}; exec ${quote(this.cfg.claude)}${plugin} --model ${quote(this.cfg.model)} --permission-mode ${quote(this.permissionMode)} ${args.map(quote).join(' ')}`;
@@ -290,8 +309,10 @@ export class Terminals {
 
   /** Text typed into the pane and sent, as a person types a prompt. */
   async say(name: string, text: string): Promise<void> {
+    refuseOnceHalted(`a prompt to ${name}`);
     this.tmuxSync(['send-keys', '-t', name, '-l', text]);
     await new Promise((wake) => setTimeout(wake, 600));
+    refuseOnceHalted(`a prompt to ${name}`); // the run may have begun to stop while the text was typed
     this.tmuxSync(['send-keys', '-t', name, 'Enter']);
   }
 

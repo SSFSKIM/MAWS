@@ -993,9 +993,6 @@ jobs:
       # The question sheet's C4 (T24): the local page's suite, Chromium alone, with its own Playwright's browsers.
       - if: matrix.group == 'sheet-page' && runner.os == 'Linux'
         run: pnpm --filter sheet-page exec playwright install chromium
-      # The Task Board's live run (board-live) drives the same Chromium on the Mac, launched by the rig itself.
-      - if: matrix.group == 'board-live'
-        run: pnpm --filter sheet-page exec playwright install chromium
       # A measured group's out/, built (or restored from this Mac's disk, where the command below finds it again) before a
       # second guard: the first released the job before the setup and the build, whose load then landed in the measured
       # window (O2's idle-bound runs, 2026-10-28: released at a 1-minute load of 2.33 and 3.32, ended at 7.11 and 9.87).

@@ -5,7 +5,6 @@
 // a process is let go only once its exit is seen. Every effect goes through ProcessOps, so the unit project drives each
 // failure path with a fake (board-live-lifecycle.test.ts); the rig's support hands it `ps` and signals
 // (apps/sheet-page/e2e/board-live.ts, processOps).
-import { envHas } from './board-live';
 
 /** A process as `ps -E -ww -o pid=,command=` shows it: its pid, and its command followed by its environment. */
 export interface Proc {
@@ -58,17 +57,17 @@ export async function waitFor(ops: ProcessOps, done: () => boolean, ms: number, 
 export type Taken = { state: 'held'; held: Held } | { state: 'gone' } | { state: 'foreign'; why: string };
 
 /**
- * The woken session's process taken for the run's to end, or why not: it must run, its start must be readable, and
- * its environment must hold both scratch homes (the engine's configuration and the sminos home). Whether it ran with the
- * run's model is the evidence's question (provenRun), not this one's: the teardown ends what is the scratch's.
+ * The woken session's process taken for the run's to end, or why not: it must run, its start and its environment must
+ * be readable, and its environment must carry one of the run's scratch paths (`marks`, unique to the run: whatever
+ * carries one, the run started, and nothing of it may be left running). Whether it ran with both scratch homes and the
+ * run's model is the evidence's question (provenRun), a fault of the setup when it did not, and it is ended all the same.
  */
-export function takeWoken(ops: ProcessOps, pid: number, homes: { config: string; sminosHome: string }): Taken {
+export function takeWoken(ops: ProcessOps, pid: number, marks: string[]): Taken {
   if (!ops.alive(pid)) return { state: 'gone' };
   const line = ops.line(pid);
   const identity = ops.identity(pid);
   if (line === null || identity === null) return ops.alive(pid) ? { state: 'foreign', why: 'its environment or its start cannot be read' } : { state: 'gone' };
-  const missing = [['CLAUDE_CONFIG_DIR', homes.config], ['SMINOS_HOME', homes.sminosHome]].filter(([key, value]) => !envHas(line, key!, value!)).map(([key]) => key);
-  if (missing.length > 0) return { state: 'foreign', why: `its ${missing.join(' and ')} is not the scratch's` };
+  if (!marked(line, marks)) return { state: 'foreign', why: 'its environment carries none of the run’s scratch paths' };
   return { state: 'held', held: { pid, identity, command: commandOf(line) } };
 }
 
@@ -127,18 +126,30 @@ export function killMarked(ops: ProcessOps, marks: string[]): string[] | null {
   });
 }
 
-/** The held acts (the barrier's pids) given time to finish once released: the pids still running as the run's. */
+/**
+ * The held acts (the barrier's pids) given time to finish once released: the pids still running as the run's. Each is
+ * held by its start as first seen, so a pid another process took since counts as finished, and one whose environment
+ * cannot be read is waited for all the same until its exit is seen; one that is no longer the run's (its environment
+ * readable and unmarked) is another process already.
+ */
 export async function quiesce(ops: ProcessOps, pids: number[], marks: string[], ms = 30_000): Promise<number[]> {
-  const running = () => pids.filter((pid) => {
+  const held = pids.flatMap((pid): { pid: number; identity: string | null }[] => {
+    if (!ops.alive(pid)) return [];
     const line = ops.line(pid);
-    return line === null ? ops.alive(pid) && ops.identity(pid) === null : marked(line, marks); // unreadable but alive: counted as running
+    if (line !== null && !marked(line, marks)) return [];
+    return [{ pid, identity: ops.identity(pid) }];
   });
+  const running = () => held.filter((h) => (h.identity === null ? ops.alive(h.pid) : !exited(ops, { pid: h.pid, identity: h.identity, command: '' }))).map((h) => h.pid);
   await waitFor(ops, () => running().length === 0, ms, 200);
   return running();
 }
 
-/** Whether the scratch may be removed: the woken session seen to exit (or never held), and a sweep that scanned and found none left. */
-export function removal(swept: Swept, woken: 'exited' | 'none' | 'running' | 'foreign'): { remove: true } | { remove: false; why: string } {
+/**
+ * Whether the scratch may be removed: the step the run's stop left running settled (nothing of it can start anything
+ * more), the woken session seen to exit (or never held), and a sweep that scanned and found none left.
+ */
+export function removal(swept: Swept, woken: 'exited' | 'none' | 'running' | 'foreign', settled = true): { remove: true } | { remove: false; why: string } {
+  if (!settled) return { remove: false, why: 'the step the run’s stop left running did not settle, so what it may still start cannot be ruled out' };
   if (woken === 'running') return { remove: false, why: 'the woken session’s exit was not seen' };
   if (woken === 'foreign') return { remove: false, why: 'a process holds the session that cannot be shown to be the run’s' };
   if (!swept.scanned) return { remove: false, why: 'the account’s processes could not be scanned, so none can be shown to have ended' };

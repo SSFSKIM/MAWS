@@ -23,7 +23,7 @@ const CREDENTIAL_KEYS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHRO
 
 /** The run's last step: a run that stops before it (BOARD_LIVE_UNTIL) is partial, and no acceptance. */
 export const LAST_STEP = 11;
-/** The model every session of the run uses unless BOARD_LIVE_PAID_MODEL names another, word for word with BOARD_LIVE_MODEL. */
+/** The model every session of the run uses: Haiku, pinned, with no variable that names another. */
 export const PINNED_MODEL = 'haiku';
 
 /** What the run is given, every field with a default but the evidence's freshness. */
@@ -32,7 +32,7 @@ export interface BoardLiveConfig {
   ref: string; // BOARD_LIVE_DOPERPOWERS_REF: the branch or commit checked out; main
   out: string; // BOARD_LIVE_OUT: a new directory for the evidence; <checkout>/test-results/board-live
   claude: string; // BOARD_LIVE_CLAUDE: the engine every session runs; `claude` on PATH, else ~/.local/bin/claude
-  model: string; // BOARD_LIVE_MODEL: PINNED_MODEL; another only with BOARD_LIVE_PAID_MODEL naming it too
+  model: string; // PINNED_MODEL, always: BOARD_LIVE_MODEL may only say it again
   budget: number; // BOARD_LIVE_BUDGET: US$, the run's own cap on the sessions' spend, watched while they run; 1
   port: number; // BOARD_LIVE_PORT: DEFAULT_PORT
   until: number; // BOARD_LIVE_UNTIL: the last step to run; LAST_STEP
@@ -57,8 +57,8 @@ export function boardLiveConfig(env: Record<string, string | undefined>, deps: C
   if (!Number.isFinite(budget) || budget <= 0) throw new Error('BOARD_LIVE_BUDGET is the run’s cap in US$, a positive number');
   const until = Number(env.BOARD_LIVE_UNTIL ?? LAST_STEP);
   if (!Number.isInteger(until) || until < 0 || until > LAST_STEP) throw new Error(`BOARD_LIVE_UNTIL is the last step to run, a whole number from 0 to ${LAST_STEP}`);
-  const model = env.BOARD_LIVE_MODEL || PINNED_MODEL;
-  if (model !== PINNED_MODEL && env.BOARD_LIVE_PAID_MODEL !== model) throw new Error(`BOARD_LIVE_MODEL names ${model}, not ${PINNED_MODEL}: the run takes another model only when BOARD_LIVE_PAID_MODEL names it too`);
+  if (env.BOARD_LIVE_MODEL && env.BOARD_LIVE_MODEL !== PINNED_MODEL) throw new Error(`BOARD_LIVE_MODEL names ${env.BOARD_LIVE_MODEL}: the run's model is ${PINNED_MODEL}, pinned, and no variable names another`);
+  const model = PINNED_MODEL;
   const usual = resolve(deps.home, '.local/bin/claude');
   const claude = env.BOARD_LIVE_CLAUDE || deps.onPath('claude') || (deps.exists(usual) ? usual : null);
   if (claude === null) throw new Error('no `claude` on PATH nor in ~/.local/bin: name the terminal’s engine in BOARD_LIVE_CLAUDE');
@@ -253,15 +253,14 @@ export function modelCalls(rows: Row[]): { calls: number; models: string[]; usag
 /** US$ per million tokens: input, output, cache write, cache read. */
 type Rate = [number, number, number, number];
 /**
- * What the models the run may use cost, by the name the transcript gives (Anthropic's list prices): a model not here is
- * unpriced, and the cap counts unpriced spend as past it. Claude Haiku 5.5's rate is its rate for a prompt of up to
- * 100,000 tokens; a call whose prompt is longer is priced at its longer rate.
+ * What the Haiku models the `haiku` alias may name cost, by the name the transcript gives (Anthropic's list prices): a
+ * billed call of any other model, another family's above all, is unpriced, and the cap counts unpriced spend as past
+ * it. Claude Haiku 5.5's rate is its rate for a prompt of up to 100,000 tokens; a call whose prompt is longer is
+ * priced at its longer rate.
  */
 export const PRICES: { model: RegExp; rate: Rate; long?: { over: number; rate: Rate } }[] = [
-  { model: /haiku-5-5/, rate: [0.1, 0.5, 0.125, 0.01], long: { over: 100_000, rate: [0.5, 2.5, 0.625, 0.05] } },
-  { model: /haiku-4-5/, rate: [1, 5, 1.25, 0.1] },
-  { model: /sonnet-5-5/, rate: [2, 10, 2.5, 0.1] },
-  { model: /opus-5-5/, rate: [4, 20, 5, 0.2] },
+  { model: /^claude-haiku-5-5(-|$)/, rate: [0.1, 0.5, 0.125, 0.01], long: { over: 100_000, rate: [0.5, 2.5, 0.625, 0.05] } },
+  { model: /^claude-haiku-4-5(-|$)/, rate: [1, 5, 1.25, 0.1] },
 ];
 
 export interface Spend {
@@ -269,6 +268,7 @@ export interface Spend {
   calls: number; // the model calls, each assistant message once
   models: string[];
   unpriced: string[]; // the models of calls with usage that PRICES does not price
+  broken: number; // transcript rows that do not parse, each a call the count cannot see
 }
 
 const TOKENS = ['input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'] as const;
@@ -278,7 +278,7 @@ const TOKENS = ['input_tokens', 'output_tokens', 'cache_creation_input_tokens', 
  * its id, at its last row, priced by its own model. A row the engine made itself (`<synthetic>`) that used no tokens is
  * no call; any other call whose model is missing or not in PRICES is unpriced.
  */
-export function spendOf(rows: Row[]): Spend {
+export function spendOf(rows: Row[], broken = 0): Spend {
   const last = new Map<string, { model: string; usage: Record<string, number | undefined> }>();
   for (const row of rows) {
     const id = row.message?.id;
@@ -303,11 +303,35 @@ export function spendOf(rows: Row[]): Spend {
     const rate = price.long && prompt > price.long.over ? price.long.rate : price.rate;
     usd += tokens.reduce((sum, n, i) => sum + n * rate[i]!, 0) / 1e6;
   }
-  return { usd, calls, models: [...models], unpriced: [...unpriced] };
+  return { usd, calls, models: [...models], unpriced: [...unpriced], broken };
 }
 
-/** Why the spend stops the run, or null: a call no price is known for (the cap fails closed), or the cap passed. */
+/**
+ * A transcript's rows, and how many of its lines do not parse. While its session runs (`live`), a last line with no
+ * newline after it may be one the engine is still writing, and is left out unread; every other line, and that one too
+ * once nothing writes, is a row or a broken one.
+ */
+export function transcriptRows(text: string, live: boolean): { rows: Row[]; broken: number } {
+  const lines = text.split('\n');
+  const open = lines.pop() ?? ''; // the text after the last newline: '' when the file ends with one
+  const rows: Row[] = [];
+  let broken = 0;
+  const read = (line: string, mayBeOpen: boolean) => {
+    if (line.trim() === '') return;
+    try {
+      rows.push(JSON.parse(line) as Row);
+    } catch {
+      if (!mayBeOpen) broken += 1;
+    }
+  };
+  for (const line of lines) read(line, false);
+  read(open, live);
+  return { rows, broken };
+}
+
+/** Why the spend stops the run, or null: a row it cannot read or a call no price is known for (the cap fails closed), or the cap passed. */
 export function spendBreach(spend: Spend, budget: number): string | null {
+  if (spend.broken > 0) return `${spend.broken} transcript row${spend.broken === 1 ? '' : 's'} of the sessions do not parse, so their calls cannot be counted: the run counts that as past its cap`;
   if (spend.unpriced.length > 0) return `the sessions called a model the run cannot price (${spend.unpriced.join(', ')}), which it counts as past its cap`;
   if (spend.usd > budget) return `the sessions' spend, US$${spend.usd.toFixed(4)}, passed the run's cap of US$${budget}`;
   return null;
