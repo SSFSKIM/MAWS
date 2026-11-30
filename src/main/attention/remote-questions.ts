@@ -12,7 +12,7 @@ import { questionOfItem } from '@shared/attention/sheet-item';
 import { atomicWriteFileSync } from '@shared/fs/atomic-write';
 import type { MachineRef } from '@shared/machine/ref';
 
-/** The most questions kept per machine; past it the oldest go first. Open questions alone stay in a set, so it is a guard. */
+/** The most questions kept per machine, the set's one bound (none leaves it for being absent); past it the oldest accounted go first. */
 export const REMOTE_QUESTIONS_MAX = 1000;
 
 export interface RemoteQuestions {
@@ -21,10 +21,8 @@ export interface RemoteQuestions {
   has(machine: MachineRef, question: string): boolean;
   /** The machine's record made, empty, if it has none. */
   contact(machine: MachineRef): void;
-  /** Questions accounted for, appended after the ones held, the oldest going past the cap. */
+  /** A question accounted for, appended after the ones held (one held already keeps its place), the oldest going past the cap. */
   add(machine: MachineRef, question: string): void;
-  /** Every question not in `open` leaves the machine's set. */
-  retain(machine: MachineRef, open: ReadonlySet<string>): void;
   /** A machine that left the roster: its record dropped. */
   forget(machine: MachineRef): void;
   /** What changed since the last write, written. */
@@ -57,14 +55,6 @@ export function createRemoteQuestions(io: { load?(): unknown; save?(value: unkno
       const held = machines.get(machine) ?? [];
       if (held.includes(question)) return;
       machines.set(machine, [...held, question].slice(-max));
-      changed();
-    },
-    retain(machine, open) {
-      const held = machines.get(machine);
-      if (held === undefined) return;
-      const kept = held.filter((question) => open.has(question));
-      if (kept.length === held.length) return;
-      machines.set(machine, kept);
       changed();
     },
     forget(machine) {

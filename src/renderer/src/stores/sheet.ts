@@ -28,7 +28,9 @@
 // is two sheets. Another machine's sheet is read as pages of its view and one lookup (Z14), never as its model; what
 // the view sent as stubs (`views`) reaches the components as `tooLarge`. A machine that stops serving the sheet, or
 // leaves, takes its partition with it (`forgetSheets`), and every read of it in flight lands nowhere (a count per machine
-// beside the count per session).
+// beside the count per session). A watched sheet's read or lookup that fails in transport is tried again on a backoff
+// (`SHEET_RETRY_MS`) while the sheet is watched and its machine serves: nothing else may tell the window to read it
+// again (a reconnect within the link's grace says nothing, and a sheet with no summary hears no change).
 import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandResult, MawsBridge } from '@shared/ipc/schema';
@@ -93,12 +95,13 @@ interface Lookups {
   closed: Map<string, SheetClosed>;
   largeKeys: Set<string>;
   largeIds: Set<string>;
-  asked: Set<string>; // ids asked at least once
+  answered: Set<string>; // ids a lookup that landed asked: not asked again while the key is watched
+  asking: Set<string>; // ids a lookup has out; one that fails in transport is asked again by the next
 }
 const lookups = new Map<string, Lookups>();
 const lookupsOf = (key: string): Lookups => {
   let held = lookups.get(key);
-  if (held === undefined) lookups.set(key, (held = { whole: null, sent: new Map(), closed: new Map(), largeKeys: new Set(), largeIds: new Set(), asked: new Set() }));
+  if (held === undefined) lookups.set(key, (held = { whole: null, sent: new Map(), closed: new Map(), largeKeys: new Set(), largeIds: new Set(), answered: new Set(), asking: new Set() }));
   return held;
 };
 
@@ -107,6 +110,30 @@ export const SHEET_READ_RESTARTS = 3;
 
 /** A watched remote read that fails in transport is tried again after `first`, the wait doubling up to `max`. */
 export const SHEET_RETRY_MS = { first: 2_000, max: 60_000 } as const;
+
+// The tries of each remote key whose read failed in transport: the wait before the next and its timer, while one waits.
+const retries = new Map<string, { wait: number; timer: ReturnType<typeof setTimeout> | null }>();
+
+// A read of `key` again after the backoff, unless one already waits: a new read under the same counts, asked only if the
+// key is still watched and its machine still serves when it is due.
+function retryLater(client: MawsBridge, key: string): void {
+  const held = retries.get(key);
+  if (held?.timer != null) return;
+  const wait = held === undefined ? SHEET_RETRY_MS.first : Math.min(held.wait * 2, SHEET_RETRY_MS.max);
+  const next: { wait: number; timer: ReturnType<typeof setTimeout> | null } = { wait, timer: null };
+  next.timer = setTimeout(() => {
+    next.timer = null;
+    if (connected === client && watchers.has(key) && serving.has(machineOf(key))) read(client, key);
+  }, wait);
+  retries.set(key, next);
+}
+
+// No more tries of `key`: a read landed, or the machine refused it, said its session null, was forgotten, or nothing watches it.
+function stopRetry(key: string): void {
+  const held = retries.get(key);
+  if (held?.timer != null) clearTimeout(held.timer);
+  retries.delete(key);
+}
 
 function applySummary(session: string, summary: SheetSummary | null): void {
   const summaries = new Map(useSheets.getState().summaries);
@@ -150,6 +177,7 @@ const thrown = (error: unknown): Failure => ({ ok: false, error: { message: erro
 function dropKey(key: string, memory: boolean): void {
   applied.set(key, Math.max(issued.get(key) ?? 0, applied.get(key) ?? 0));
   lookups.delete(key);
+  stopRetry(key);
   const state = useSheets.getState();
   const gone = (held: string) => held === key;
   useSheets.setState({ models: without(state.models, gone), views: without(state.views, gone), ...(memory && { memories: without(state.memories, gone) }) });
@@ -209,7 +237,7 @@ export function forgetSheets(machine: MachineRef): void {
   listings.delete(machine);
   epochs.set(machine, (epochs.get(machine) ?? 0) + 1);
   const of = (key: string) => remoteOf(key) === machine;
-  for (const key of new Set([...issued.keys(), ...lookups.keys()])) if (of(key)) dropKey(key, false);
+  for (const key of new Set([...issued.keys(), ...lookups.keys(), ...retries.keys()])) if (of(key)) dropKey(key, false);
   const state = useSheets.getState();
   const remote = new Map(state.remote);
   remote.delete(machine);
@@ -218,9 +246,10 @@ export function forgetSheets(machine: MachineRef): void {
   useSheets.setState({ remote, models, views: without(state.views, of), memories: without(state.memories, of) });
 }
 
-// The pages of one cut, from page 0, or why there is none: 'refused' when the machine refused the read, null when it
-// could not be read (no channel, a timeout, the link down) or never held a whole cut, which keeps what is shown.
-async function readWhole(client: MawsBridge, machine: MachineRef, session: string, current: () => boolean): Promise<SheetViewWhole | 'refused' | null> {
+// The pages of one cut, from page 0, or why there is none: 'refused' when the machine refused the read, 'failed' when it
+// could not be read (no channel, a timeout, the link down), null when it was outdated or never held a whole cut. Neither
+// of the last two changes what is shown.
+async function readWhole(client: MawsBridge, machine: MachineRef, session: string, current: () => boolean): Promise<SheetViewWhole | 'refused' | 'failed' | null> {
   let held: HeldPages = null;
   let restarts = 0;
   let page = 0;
@@ -229,7 +258,7 @@ async function readWhole(client: MawsBridge, machine: MachineRef, session: strin
     if (!current()) return null;
     if (!result.ok) {
       console.warn(`[sheet] sheet.view of ${session} at ${machine} failed`, result.error.message);
-      return refused(result.error) === null ? null : 'refused';
+      return refused(result.error) === null ? 'failed' : 'refused';
     }
     if (held !== null && result.value.cut !== held.cut && result.value.page !== 0) {
       if (restarts === SHEET_READ_RESTARTS) return null; // the sheet moves faster than it is read: the next change reads again
@@ -266,9 +295,9 @@ const namedIds = (key: string): Set<string> => new Set([...(named.get(key)?.valu
 type Answered = { sent: SheetSent[]; closed: Record<string, SheetClosed>; largeKeys: string[]; largeIds: string[] };
 
 // One lookup of the named keys and ids, in chunks of the wire's bound, each asked only while `current` holds: 'refused'
-// when the machine refused a chunk (as a refused view, the session is no longer this caller's to read); null when a
-// chunk could not be read or the read was outdated meanwhile (what was known stands).
-async function lookup(client: MawsBridge, machine: MachineRef, session: string, keys: readonly string[], ids: readonly string[], current: () => boolean): Promise<Answered | 'refused' | null> {
+// when the machine refused a chunk (as a refused view, the session is no longer this caller's to read); 'failed' when a
+// chunk could not be read, null when the read was outdated meanwhile (what was known stands either way).
+async function lookup(client: MawsBridge, machine: MachineRef, session: string, keys: readonly string[], ids: readonly string[], current: () => boolean): Promise<Answered | 'refused' | 'failed' | null> {
   const answered: Answered = { sent: [], closed: {}, largeKeys: [], largeIds: [] };
   for (let at = 0; at < Math.max(keys.length, ids.length); at += SHEET_LOOKUP_MAX) {
     if (!current()) return null;
@@ -279,7 +308,7 @@ async function lookup(client: MawsBridge, machine: MachineRef, session: string, 
       .catch(thrown);
     if (!result.ok) {
       console.warn(`[sheet] sheet.lookup of ${session} at ${machine} failed`, result.error.message);
-      return refused(result.error) === null ? null : 'refused';
+      return refused(result.error) === null ? 'failed' : 'refused';
     }
     answered.sent.push(...result.value.sent);
     Object.assign(answered.closed, result.value.closed);
@@ -290,9 +319,8 @@ async function lookup(client: MawsBridge, machine: MachineRef, session: string, 
 }
 
 // What a lookup answered, into the key's lookups.
-function remember(held: Lookups, answered: Answered | 'refused' | null): void {
-  if (answered === 'refused') return;
-  if (answered === null) return;
+function remember(held: Lookups, answered: Answered | 'refused' | 'failed' | null): void {
+  if (answered === 'refused' || answered === 'failed' || answered === null) return;
   for (const entry of answered.sent) held.sent.set(entry.key, entry);
   for (const [id, closed] of Object.entries(answered.closed)) held.closed.set(id, closed);
   for (const key of answered.largeKeys) held.largeKeys.add(key);
@@ -326,6 +354,7 @@ function noSheet(key: string): void {
 function refusedRead(key: string): void {
   applied.set(key, Math.max(issued.get(key) ?? 0, applied.get(key) ?? 0)); // fenced as a null is: no read asked before lands after
   lookups.delete(key);
+  stopRetry(key);
   const state = useSheets.getState();
   useSheets.setState({ models: new Map(state.models).set(key, null), views: without(state.views, (shown) => shown === key) });
 }
@@ -344,6 +373,7 @@ function readRemote(client: MawsBridge, key: string): void {
   void (async () => {
     const whole = await readWhole(client, machine, session, current);
     if (whole === null || !current()) return;
+    if (whole === 'failed') return retryLater(client, key);
     if (whole === 'refused') {
       applied.set(key, n);
       return refusedRead(key);
@@ -351,15 +381,18 @@ function readRemote(client: MawsBridge, key: string): void {
     const listed = listedIds(whole);
     const keys = keysToAsk(key, held);
     const ids = [...namedIds(key)].filter((id) => !listed.has(id) && !held.closed.has(id) && !held.largeIds.has(id));
-    for (const id of ids) held.asked.add(id);
+    for (const id of ids) held.asking.add(id);
     const answered = keys.length + ids.length === 0 ? null : await lookup(client, machine, session, keys, ids, current);
+    for (const id of ids) held.asking.delete(id);
     if (!current()) return;
     applied.set(key, n);
     if (answered === 'refused') return refusedRead(key);
     const into = lookupsOf(key); // the one asked from, unless the key was let go and watched again meanwhile
-    for (const id of ids) into.asked.add(id);
+    if (answered !== 'failed') for (const id of ids) into.answered.add(id);
     remember(into, answered);
-    applyWhole(key, into, whole, keys);
+    applyWhole(key, into, whole, keys); // a failed lookup keeps what the lookups held, under the fresh view
+    if (answered === 'failed') return retryLater(client, key); // the next try asks them all again
+    stopRetry(key);
     // a watcher that came while this read was out (a row mounted during its lookup) named ids it did not ask
     lookupAlone(client, key, [...namedIds(key)]);
   })();
@@ -370,16 +403,19 @@ function lookupAlone(client: MawsBridge, key: string, ids: readonly string[]): v
   const held = lookups.get(key);
   if (held === undefined || held.whole === null) return; // the read under way asks them
   const listed = listedIds(held.whole);
-  const fresh = ids.filter((id) => !held.asked.has(id) && !listed.has(id) && !held.closed.has(id) && !held.largeIds.has(id));
+  const fresh = ids.filter((id) => !held.answered.has(id) && !held.asking.has(id) && !listed.has(id) && !held.closed.has(id) && !held.largeIds.has(id));
   if (fresh.length === 0) return;
-  for (const id of fresh) held.asked.add(id);
+  for (const id of fresh) held.asking.add(id);
   const machine = machineOf(key);
   const epoch = epochs.get(machine) ?? 0;
   const current = () => connected === client && lookups.get(key) === held && (epochs.get(machine) ?? 0) === epoch && watchers.has(key);
   void lookup(client, machine, bareOf(key), [], fresh, current).then((answered) => {
+    for (const id of fresh) held.asking.delete(id);
     // a closing is final, so it is laid over the latest view held, whatever read applied meanwhile
     if (answered === null || !current() || held.whole === null) return;
     if (answered === 'refused') return refusedRead(key);
+    if (answered === 'failed') return retryLater(client, key); // asked again by the read the backoff makes, or by a watcher before it
+    for (const id of fresh) held.answered.add(id);
     remember(held, answered);
     applyWhole(key, held, held.whole, keysToAsk(key, held));
   });
@@ -438,6 +474,7 @@ export function connectSheets(client: MawsBridge): () => void {
     if (connected !== client) return;
     connected = null;
     listings.clear(); // a list this connection had out is answered to nobody
+    for (const key of [...retries.keys()]) stopRetry(key); // its tries were this connection's
   };
 }
 
@@ -466,6 +503,7 @@ export function watchSheet(key: string, ids: readonly string[] = [], client: Maw
     if (left > 0) return void watchers.set(key, left);
     watchers.delete(key);
     lookups.delete(key);
+    stopRetry(key);
     const state = useSheets.getState();
     const gone = (held: string) => held === key;
     useSheets.setState({ models: without(state.models, gone), views: without(state.views, gone) });
@@ -557,5 +595,6 @@ export function resetSheetStore(): void {
   listings.clear();
   named.clear();
   lookups.clear();
+  for (const key of [...retries.keys()]) stopRetry(key);
   useSheets.setState(empty());
 }

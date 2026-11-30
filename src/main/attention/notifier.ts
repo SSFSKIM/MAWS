@@ -27,9 +27,10 @@
 // sheet questions it has accounted for (`remoteQuestions`, ./remote-questions.ts), and tells another machine's sheet
 // question once: an unmet one is met quietly while restoring, when its question is in the machine's set, or, at this
 // build's first contact with the machine, when the machine holds it silent; any other is told. Every sheet question met,
-// or met before and open again, joins the set, and one leaves it when a body in the listed shape no longer holds it
-// open. Only such a body makes a machine's record: a machine that never sent one is told as before C6.2, its set neither
-// read nor written. An item that is not a sheet item keeps the machine's word: restored, or silent. Which unmet remote item is met quietly is decided in one place,
+// or met before and open again, joins the set, and none leaves it for being absent (a question id is never reused, and
+// absence proves nothing: a snapshot answered before the machine's first scan, an answer a take-back reopens); the cap
+// alone bounds it. Only a body in the listed shape makes a machine's record: a machine that never sent one is told as
+// before C6.2, its set neither read nor written. An item that is not a sheet item keeps the machine's word: restored, or silent. Which unmet remote item is met quietly is decided in one place,
 // `metQuietly`. The items no row places yet (`unplaced`) are met there too, never told or counted while unplaced; and
 // another machine's sheet item's call is keyed by its engine session, so an item that changes rows never tells its call
 // twice.
@@ -308,12 +309,6 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
           const settings = deps.settings().notifications;
           if (settings.enabled && settings.kinds[GROUP[item.kind]]) post({ appSessionId: app as AppSessionId, attentionId: item.id, body: item.summary, remote: { machine: change.machine, title: titleOf(change.machine, held.name, app) } });
         }
-      }
-      // C6.2 (Z8): a body in the listed shape is every question open there: the machine's record made, and a question it no
-      // longer holds, placed or held, leaves its set; today's shape, a greyed machine or no feed prunes nothing
-      if (held.listed) {
-        const open = new Set([...held.sessions.values(), held.unplaced].flat().flatMap((item) => questionOf(item.id) ?? []));
-        questions.retain(change.machine, open);
       }
     }
     if (change.kind === 'gone' && held === null) questions.forget(change.machine); // a machine that left the roster

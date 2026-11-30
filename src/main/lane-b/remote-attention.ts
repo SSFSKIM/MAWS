@@ -78,7 +78,7 @@ export interface RemoteMachineAttention {
   readonly silent: ReadonlySet<string>;
   /** C6.2 (Z9): the sheet items no row places yet: in no session, counted nowhere, told nowhere, met by the notifier. */
   readonly unplaced: readonly AttentionItem[];
-  /** C6.2 (Z8): the items came in the listed shape on the current opening, so they are every question open there for this member. */
+  /** C6.2 (Z8): the items came in the listed shape on the current opening: only such a body makes the machine's record of questions accounted for. */
   readonly listed: boolean;
 }
 /**
