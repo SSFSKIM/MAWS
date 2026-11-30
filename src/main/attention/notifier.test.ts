@@ -43,6 +43,7 @@ import { fakeSpineView, type FakeSpineView } from '../../../test/support/fake-sp
 import type { MachineRef } from '@shared/machine/ref';
 import { createRemoteAttention, type RemoteAttentionChange } from '../lane-b/remote-attention';
 import { FakeLink } from '../../../test/lane-b/fake-link';
+import { createRemoteQuestions, type RemoteQuestions } from './remote-questions';
 import { notificationActions, type NotificationActions } from './actions';
 import type { HostDispatch } from '../ipc/router';
 import { startNotifier } from './notifier';
@@ -57,7 +58,7 @@ const SETTINGS: Settings = SETTINGS_DEFAULTS_V21;
 
 // P5 O3-C (reader R1): the notifier reads the spine through its view alone
 // `dispatch`: the engine host's answers, read by main's own notification actions over this view (UX wave U1a §H)
-function harness(opts: { focused?: boolean; settings?: Settings; before?: (v: FakeSpineView) => void; actions?: NotificationActions; dispatch?: HostDispatch; remote?: FakeRemote } = {}) {
+function harness(opts: { focused?: boolean; settings?: Settings; before?: (v: FakeSpineView) => void; actions?: NotificationActions; dispatch?: HostDispatch; remote?: FakeRemote; questions?: RemoteQuestions } = {}) {
   const view = fakeSpineView({
     projects: [project('maws', 0, { name: 'MAWS' })],
     records: [record(CHARTER, { projectId: 'maws' as never, title: { text: 'Charter + research', source: 'user' } }), record(LOOSE, { title: { text: 'Terminal workflow notes', source: 'user' } })],
@@ -68,7 +69,7 @@ function harness(opts: { focused?: boolean; settings?: Settings; before?: (v: Fa
   const emitFrom = vi.fn(() => true);
   const navigate = vi.fn();
   const failure = vi.fn();
-  const remote = opts.remote === undefined ? {} : { remote: opts.remote.view, emitFrom, remoteTitle: (machine: MachineRef, app: string) => opts.remote!.titles.get(`${machine}/${app}`) ?? null, now: () => state.clock };
+  const remote = opts.remote === undefined ? {} : { remote: opts.remote.view, emitFrom, remoteTitle: (machine: MachineRef, app: string) => opts.remote!.titles.get(`${machine}/${app}`) ?? null, now: () => state.clock, ...(opts.questions !== undefined && { remoteQuestions: opts.questions }) };
   const actions = opts.actions ?? (opts.dispatch === undefined ? undefined : notificationActions({ dispatch: opts.dispatch, view }));
   const stop = startNotifier(view, { port, actions, failure, isFocused: () => state.focused, isViewing: (id) => state.focused && state.viewing === id, navigate, settings: () => state.settings, emit, ...remote });
   const set = (appSessionId: AppSessionId, items: AttentionItem[], silent: AttentionItem['id'][] = []) => view.setAttention(appSessionId, items, silent);
@@ -82,10 +83,10 @@ type FakeRemote = ReturnType<typeof fakeRemote>;
 function fakeRemote() {
   // the question sheet's C6.2 (§Q1): `silent`, the ids the machine holds silent, and `unplaced`, the items held back for want
   // of a row; empty unless a case says otherwise
-  const machines = new Map<MachineRef, { machine: MachineRef; name: string; greyed: boolean; sessions: Map<string, AttentionItem[]>; silent: Set<string>; unplaced: AttentionItem[] }>();
+  const machines = new Map<MachineRef, { machine: MachineRef; name: string; greyed: boolean; sessions: Map<string, AttentionItem[]>; silent: Set<string>; unplaced: AttentionItem[]; listed: boolean }>();
   const listeners = new Set<(change: RemoteAttentionChange) => void>();
   const tell = (change: RemoteAttentionChange) => listeners.forEach((listener) => listener(change));
-  const held = (machine: MachineRef) => machines.get(machine) ?? machines.set(machine, { machine, name: 'mini', greyed: false, sessions: new Map(), silent: new Set(), unplaced: [] }).get(machine)!;
+  const held = (machine: MachineRef) => machines.get(machine) ?? machines.set(machine, { machine, name: 'mini', greyed: false, sessions: new Map(), silent: new Set(), unplaced: [], listed: false }).get(machine)!;
   return {
     titles: new Map<string, string>(),
     view: {
@@ -93,11 +94,15 @@ function fakeRemote() {
       machine: (machine: MachineRef) => machines.get(machine) ?? null,
       onChange: (listener: (change: RemoteAttentionChange) => void) => (listeners.add(listener), () => void listeners.delete(listener)),
     },
-    /** A feed's snapshot: the machine's items whole, no longer greyed; `silent`, those it holds silent (C6.2). */
-    snapshot(items: AttentionItem[], machine = MINI, silent: readonly string[] = []) {
+    /**
+     * A feed's snapshot: the machine's items whole, no longer greyed. C6.2: `silent` given, a body in the listed shape and
+     * those it holds silent; else today's shape.
+     */
+    snapshot(items: AttentionItem[], machine = MINI, silent?: readonly string[]) {
       const m = held(machine);
       m.greyed = false;
-      m.silent = new Set(silent);
+      m.silent = new Set(silent ?? []);
+      m.listed = silent !== undefined;
       m.sessions = new Map();
       for (const i of items) m.sessions.set(i.appSessionId, [...(m.sessions.get(i.appSessionId) ?? []), i]);
       tell({ machine, kind: 'snapshot' });
@@ -706,51 +711,106 @@ describe('another machine’s sheet questions', () => {
   const sheetItem = (app: string, question: string, call: string) =>
     item(app, 'async_input', T, { id: `sheet:${ENGINE}:${question}` as AttentionItem['id'], sessionId: ENGINE as never, request: { requestId: question as never, toolUseId: call as never, taskId: null, agentId: null } });
 
-  it('B6: a first snapshot past the app’s quiet period, holding a question the machine holds silent, raises no notice and counts it', async () => {
+  /** A store kept on a disk in memory, so a fresh notifier over it is the app started again (C6.2, Z8). */
+  const disk = () => {
+    let held: unknown;
+    return { open: () => createRemoteQuestions({ load: () => held, save: (value) => ((held = structuredClone(value)), true) }), read: () => held };
+  };
+  /** The app started (again) over `d`'s store, past the quiet period, its window in front. */
+  const run = async (d: ReturnType<typeof disk>) => {
     const { REMOTE_STARTUP_SILENCE_MS } = await import('./notifier');
     const r = fakeRemote();
-    const h = harness({ remote: r, focused: true });
+    const h = harness({ remote: r, focused: true, questions: d.open() });
     h.state.clock += REMOTE_STARTUP_SILENCE_MS + 1;
-    const waiting = sheetItem('app-b6', 'q1', 'toolu_b6_1');
-    r.snapshot([waiting], MINI, [waiting.id]);
-    expect(told(h.emitFrom)).toEqual([]);
+    return { r, h };
+  };
+  const q = (n: number, call = `toolu_b6_${n}`) => sheetItem('app-b6', `q${n}`, call);
+
+  it('B6 (first contact): the silent questions a machine first contacted holds raise no notice, past the quiet period, nor after the app starts again', async () => {
+    const d = disk();
+    const first = await run(d);
+    first.r.snapshot([q(1)], MINI, [q(1).id]);
+    expect(told(first.h.emitFrom)).toEqual([]);
     expect(os.badge).toHaveBeenLastCalledWith(null, 1);
+    first.h.stop();
+    const again = await run(d);
+    again.r.snapshot([q(1)], MINI, [q(1).id]);
+    expect(told(again.h.emitFrom)).toEqual([]);
   });
 
-  it('meets an unmet silent item quietly and counts its call as told; a question of another call, not silent, is told once', async () => {
-    const { REMOTE_STARTUP_SILENCE_MS } = await import('./notifier');
+  it('B6 (restoring): a machine’s first snapshot within the quiet period raises nothing, and its questions are accounted for across a restart', async () => {
+    const d = disk();
     const r = fakeRemote();
-    const h = harness({ remote: r, focused: true });
-    h.state.clock += REMOTE_STARTUP_SILENCE_MS + 1;
-    const q1 = sheetItem('app-b6', 'q1', 'toolu_b6_1');
-    r.snapshot([q1], MINI, [q1.id]);
-    const q2 = sheetItem('app-b6', 'q2', 'toolu_b6_1'); // the same call, not silent: its call was told
-    r.session('app-b6', [q1, q2]);
+    const h = harness({ remote: r, focused: true, questions: d.open() });
+    r.snapshot([q(1)], MINI, []); // within the quiet period, not silent
     expect(told(h.emitFrom)).toEqual([]);
-    const q3 = sheetItem('app-b6', 'q3', 'toolu_b6_2');
-    r.session('app-b6', [q1, q2, q3]);
-    expect(told(h.emitFrom)).toEqual([q3.id]);
+    h.stop();
+    const again = await run(d);
+    again.r.snapshot([q(1)], MINI, []);
+    expect(told(again.h.emitFrom)).toEqual([]);
   });
 
-  it('raises nothing for a snapshot after the machine’s daemon started again that restates two met items and adds one, all silent, past the quiet period', async () => {
-    const { REMOTE_STARTUP_SILENCE_MS } = await import('./notifier');
-    const r = fakeRemote();
-    const h = harness({ remote: r, focused: true });
-    h.state.clock += REMOTE_STARTUP_SILENCE_MS + 1;
-    const q1 = sheetItem('app-b6', 'q1', 'toolu_b6_1');
-    r.snapshot([q1]); // today's shape, past the quiet period: told as today
-    const q2 = sheetItem('app-b6', 'q2', 'toolu_b6_2');
-    r.session('app-b6', [q1, q2]);
-    expect(told(h.emitFrom)).toEqual([q1.id, q2.id]);
+  it('meets a silent question at first contact quietly and counts its call as told; a question of another call is told once', async () => {
+    const { r, h } = await run(disk());
+    r.snapshot([q(1)], MINI, [q(1).id]);
+    const q2 = q(2, 'toolu_b6_1'); // the same call: its call was told
+    r.session('app-b6', [q(1), q2]);
+    expect(told(h.emitFrom)).toEqual([]);
+    r.session('app-b6', [q(1), q2, q(3)]);
+    expect(told(h.emitFrom)).toEqual([q(3).id]);
+  });
+
+  it('the away case: a question asked while the app had no channel, found silent after the daemon started again, is told once at reconnect, and never again', async () => {
+    const d = disk();
+    const { r, h } = await run(d);
+    r.snapshot([q(1)], MINI, []); // first contact past the quiet period, not silent: told
+    r.session('app-b6', [q(1), q(2)]);
+    expect(told(h.emitFrom)).toEqual([q(1).id, q(2).id]);
     r.grey();
     h.state.clock += 10 * 60_000;
-    const q3 = sheetItem('app-b6', 'q3', 'toolu_b6_3'); // asked while the app had no channel, on a daemon that started again
-    r.snapshot([q1, q2, q3], MINI, [q1.id, q2.id, q3.id]);
-    expect(told(h.emitFrom)).toEqual([q1.id, q2.id]);
+    r.snapshot([q(1), q(2), q(3)], MINI, [q(1).id, q(2).id, q(3).id]); // the daemon's first scan holds all three silent
+    expect(told(h.emitFrom)).toEqual([q(1).id, q(2).id, q(3).id]);
     expect(os.badge).toHaveBeenLastCalledWith(null, 1);
-    const q4 = sheetItem('app-b6', 'q4', 'toolu_b6_4');
-    r.session('app-b6', [q1, q2, q3, q4]);
-    expect(told(h.emitFrom)).toEqual([q1.id, q2.id, q4.id]);
+    r.grey();
+    r.snapshot([q(1), q(2), q(3)], MINI, [q(1).id, q(2).id, q(3).id]); // the daemon loads again
+    expect(told(h.emitFrom)).toEqual([q(1).id, q(2).id, q(3).id]);
+    h.stop();
+    const again = await run(d); // the app starts again
+    again.r.snapshot([q(1), q(2), q(3)], MINI, [q(1).id, q(2).id, q(3).id]);
+    expect(told(again.h.emitFrom)).toEqual([]);
+  });
+
+  it('a question pruned by a listed body is told when it is back; today’s shape prunes nothing', async () => {
+    const d = disk();
+    const first = await run(d);
+    first.r.snapshot([q(1), q(2)], MINI, [q(1).id, q(2).id]); // first contact: accounted for
+    first.r.snapshot([q(2)], MINI, [q(2).id]); // listed: q1 no longer open, out of the set
+    first.r.snapshot([]); // today's shape: q2 stays in the set
+    first.h.stop();
+    const again = await run(d);
+    again.r.snapshot([q(1), q(2)], MINI, [q(1).id, q(2).id]);
+    expect(told(again.h.emitFrom)).toEqual([q(1).id]);
+  });
+
+  it('keeps the machine’s word for an item that is not a sheet item: silent, it raises nothing on a machine contacted before', async () => {
+    const { r, h } = await run(disk());
+    r.snapshot([], MINI, []);
+    const asked = item('app-b6', 'permission', T);
+    r.grey();
+    r.snapshot([asked], MINI, [asked.id]);
+    expect(told(h.emitFrom)).toEqual([]);
+    const fresh = item('app-b6', 'plan', T);
+    r.session('app-b6', [asked, fresh]);
+    expect(told(h.emitFrom)).toEqual([fresh.id]);
+  });
+
+  it('drops a machine’s record when it leaves the roster: its next contact is a first one', async () => {
+    const d = disk();
+    const { r } = await run(d);
+    r.snapshot([q(1)], MINI, [q(1).id]);
+    expect(d.read()).toEqual({ version: 1, machines: { [MINI]: [`${ENGINE}:q1`] } });
+    r.gone();
+    expect(d.read()).toEqual({ version: 1, machines: {} });
   });
 });
 
@@ -857,20 +917,21 @@ describe('another machine’s sheet questions, placed by the org’s rows', () =
     expect(os.badge).toHaveBeenLastCalledWith(null, 1);
   });
 
-  it('meets a silent item held at a change past the quiet period there and then: the same item in today’s shape later raises nothing', async () => {
+  it('tells a question held silent at a change past the quiet period, on a machine contacted before, once: when today’s shape restates it, and not again', async () => {
     const { REMOTE_STARTUP_SILENCE_MS } = await import('./notifier');
     const r = realRemote();
     const h = started(r);
     h.state.clock += REMOTE_STARTUP_SILENCE_MS + 1;
-    r.listed([]);
+    r.listed([]); // first contact
     const q1 = sheetItem('app-t', TERMINAL, 'q1', 'toolu_t1');
-    r.change('app-t', [q1], [q1.id]); // no row places it: held, and silent
-    r.today([q1]); // a later channel without the name restates it in its wire group, with no silent ids
-    expect([...r.view.machine(MINI)!.sessions.keys()]).toEqual(['app-t']);
+    r.change('app-t', [q1], [q1.id]); // no row places it: held, silent, not accounted for: met nowhere yet
     expect(told(h.emitFrom)).toEqual([]);
+    r.today([q1]); // a later channel without the name restates it in its wire group
+    expect([...r.view.machine(MINI)!.sessions.keys()]).toEqual(['app-t']);
+    expect(told(h.emitFrom)).toEqual([q1.id]);
     const q2 = sheetItem('app-t', TERMINAL, 'q2', 'toolu_t2');
-    r.today([q1, q2]); // a control: a question of another call is told
-    expect(told(h.emitFrom)).toEqual([q2.id]);
+    r.today([q1, q2]);
+    expect(told(h.emitFrom)).toEqual([q1.id, q2.id]);
   });
 
   it('walks a snapshot’s sessions in the wire’s order, a rewritten row among them', async () => {

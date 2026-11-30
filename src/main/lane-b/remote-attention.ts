@@ -78,6 +78,8 @@ export interface RemoteMachineAttention {
   readonly silent: ReadonlySet<string>;
   /** C6.2 (Z9): the sheet items no row places yet: in no session, counted nowhere, told nowhere, met by the notifier. */
   readonly unplaced: readonly AttentionItem[];
+  /** C6.2 (Z8): the items came in the listed shape on the current opening, so they are every question open there for this member. */
+  readonly listed: boolean;
 }
 /**
  * What changed: every session of the machine (a snapshot), one session (an `ev`), its greying, the machine left, or (the
@@ -219,7 +221,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
   };
   const effective = (machine: MachineRef, feed: Feed) => (feed.fed ? feed.sessions : streamSessions(machine));
   const viewOf = (machine: MachineRef, feed: Feed): RemoteMachineAttention => ({
-    machine, name: feed.link.name, greyed: feed.greyed, sessions: effective(machine, feed), silent: feed.fed ? feed.silent : NONE_SILENT, unplaced: feed.fed ? feed.unplaced : [],
+    machine, name: feed.link.name, greyed: feed.greyed, sessions: effective(machine, feed), silent: feed.fed ? feed.silent : NONE_SILENT, unplaced: feed.fed ? feed.unplaced : [], listed: feed.fed && feed.listed,
   });
   /** The machine's state as it stands: the feed's cache once fed, else its streams' items (fix waves 3 and 4). */
   const say = (machine: MachineRef, feed: Feed) => (feed.fed ? sayAll(machine, feed) : sayStreams(machine, feed));
