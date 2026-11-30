@@ -391,6 +391,7 @@ export class Endpoint implements EndpointModule {
         gone: (session) => this.listings.gone(session),
         refresh: () => this.listings.refresh(),
         holds: (listing, report) => this.listings.holds(listing, report), // C6.3 (V21): a stopped session's listing held across a restart
+        qualifies: (report) => this.listings.qualifies(report), // C6.3's walk (M4): a sheet joins its member only where the hub would list it
         listedSessions: () => Object.entries(this.#state?.listings ?? {}).flatMap(([session, entry]) => (isListingGone(entry.record.body) ? [] : [session])),
       },
       notifier: this.notifier,

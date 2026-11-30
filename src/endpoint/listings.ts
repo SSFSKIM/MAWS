@@ -248,7 +248,15 @@ export class Listings {
     return sent;
   }
 
-  #qualifies(report: SessionReport): boolean {
+  /**
+   * C6.3's walk (M4): whether a session of `report`'s access and project would be listed at the hub now (not private, its
+   * project relayed): where §6's count and push reach. Reads nothing; signs and sends nothing.
+   */
+  qualifies(report: Pick<SessionReport, 'project' | 'access'>): boolean {
+    return this.#qualifies(report);
+  }
+
+  #qualifies(report: Pick<SessionReport, 'project' | 'access'>): boolean {
     return report.access !== 'private' && this.#ctx.relays(report.project);
   }
 

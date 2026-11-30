@@ -15,7 +15,9 @@
 // unjoined (`joinPlaced`), so a stopped session with waiting questions is listed. Only a sheet with a question waiting is
 // joined (M4's walk): a listing is what every member who may list the session is sent, so one made for a sheet with
 // nothing waiting would tell them that a sheet they may not view exists, where one made for a waiting question tells
-// them no more than the count it carries, which every member is sent (the composite's §6). Where no member is held yet,
+// them no more than the count it carries, which every member is sent (the composite's §6); and only where the session
+// would be listed at the hub now (`Members.joinPlaced` asks `Listings.qualifies`): a private session, or one of a project
+// not relayed, has no count and no push, so its sheet lists nothing either. Where no member is held yet,
 // the join is asked again when that engine session's record moves, through the resolver as it places the sheet then (a
 // load asked while the spine is released), until a member is joined or the sheet is placed elsewhere or gone. A
 // listing `Members` held across a restart for an engine session's kept listing id is let go where its sheet is gone

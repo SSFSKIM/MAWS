@@ -190,6 +190,8 @@ export type MembersContext = {
     report(report: SessionReport): Promise<void>;
     gone(session: string): Promise<void>;
     holds?(listing: string, report: Pick<SessionReport, 'project' | 'owners' | 'access'>): Promise<boolean>;
+    /** C6.3's walk (M4): whether a session of this access and project would be listed at the hub now (absent: always). */
+    qualifies?(report: Pick<SessionReport, 'project' | 'access'>): boolean;
   };
   /** The sessions listed at the hub now (listings.json's keys): a restatement withdraws those it leaves out. */
   listed(): readonly string[];
@@ -311,12 +313,17 @@ export class Members implements RecordSource, CheckoutSource {
   /**
    * C6.3 (V21): a held, unjoined lane B member's engine session, its sheet placed by the resolver under `appSessionId`
    * (the spine loaded), joined to it as a live row would join it, and reported. Nothing for a member joined already or
-   * of lane A. False where no member of the engine session is held (not yet restated): the source asks again later.
+   * of lane A. False where no member of the engine session is held (not yet restated), or (C6.3's walk, M4) where the
+   * member would not be listed at the hub now (private, or of a project not relayed): the source asks again at its next
+   * move. A sheet joins its member only where §6's count and push reach: a listing made elsewhere would sign the session
+   * into a member's direct listings, which tells a member who may list it that a question waits, where the hub tells
+   * no one.
    */
   async joinPlaced(session: string, appSessionId: string): Promise<boolean> {
     const member = this.#members.get(session);
     if (member === undefined) return false;
     if (member.lane !== 'B' || this.#apps.has(session)) return true;
+    if (this.#ctx.listings.qualifies?.({ project: member.project, ...(member.access === undefined ? {} : { access: member.access }) }) === false) return false;
     const release = this.#ctx.hold?.('a MAWS-run session joined by its sheet') ?? (() => {});
     try {
       this.#joinTo(session, appSessionId);
