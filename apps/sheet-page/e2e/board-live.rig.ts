@@ -45,6 +45,9 @@
 // terminals, ends the woken session (any process that carries a scratch path is the run's) and sees it exit, sweeps
 // every process that carries the scratch's marks, and removes the scratch only when a scan shows none left and the step
 // settled; otherwise it keeps it and says where (board-live-lifecycle.ts holds each of those decisions to its tests).
+// One place outside the scratch is the engine's to write, its daemon's /tmp/cc-daemon-<uid>/ (by uid, not HOME or
+// TMPDIR): listed before the run, each step's evidence names what is new there, and the teardown removes only the new
+// entries named for the scratch configuration (engineDaemonEntry), reporting any other and leaving it.
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -55,12 +58,12 @@ import { BOARD_WORDS } from '../../../src/renderer/src/task-board/copy';
 import { RELAY_URL } from '../../../src/engine-host/relay-url';
 import { relayDown } from '../../../test/support/board-live-relay';
 import {
-  bashCallsFrom, boundFrom, commandProblems, doneNoticeProblems, firstMessageFrom, hookContextFrom, inertProblems, isNoticeTo, LAST_STEP, modelCalls, newEvents, outcomeProblems, spendBreach, taskLine, textsOf, type BoardLiveConfig, type LogEvent,
+  bashCallsFrom, boundFrom, commandProblems, newDaemonEntries, doneNoticeProblems, firstMessageFrom, hookContextFrom, inertProblems, isNoticeTo, LAST_STEP, modelCalls, newEvents, outcomeProblems, spendBreach, taskLine, textsOf, type BoardLiveConfig, type LogEvent,
 } from '../../../test/support/board-live';
 import { end, exited, quiesce, removal, sweep, takeWoken, type Held } from '../../../test/support/board-live-lifecycle';
 import { PAIRING } from '../src/copy';
 import {
-  BOARD_BARRIER, boardConfig, boardSminos, doorEnvVerdict, chatSince, chromiumMissing, launchBrowser, logFileEvents, membersOf, openTasks, PERMISSION_MODE, processOps, provenRun, registrations, ROTATED, rowsOf, sessionsOf, SetupFault,
+  BOARD_BARRIER, boardConfig, boardSminos, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, chatSince, chromiumMissing, launchBrowser, logFileEvents, membersOf, openTasks, PERMISSION_MODE, processOps, provenRun, registrations, ROTATED, rowsOf, sessionsOf, SetupFault,
   sminosJson, SpendGuard, spendNow, storeBytes, storeStamp, taskOf, writeBoardScratch, type BoardScratch, type StoreTask,
 } from './board-live';
 import { Daemon, haltWaitsWhen, idle, ping, presences, refuseOnceHalted, removeScratch, Terminals, until } from './live';
@@ -92,6 +95,8 @@ const whoOf = (t: StoreTask) => t.askers[0]?.alias ?? BOARD_WORDS.session(t.aske
 const heldPids = (s: BoardScratch) => (existsSync(`${s.barrier}.held`) ? readFileSync(`${s.barrier}.held`, 'utf8').split('\n').filter(Boolean).map(Number) : []);
 const dueIn = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 const sleep = (ms: number) => new Promise<void>((wake) => setTimeout(wake, ms));
+/** The paths an engine may name the scratch configuration by: its real one, and the same under /tmp's link. */
+const daemonConfigs = (s: BoardScratch) => [s.config, s.config.replace(/^\/private\/tmp\//, '/tmp/')];
 /** `work`, or a failure once `ms` have passed without it. */
 async function bounded<T>(what: string, ms: number, work: Promise<T>): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
@@ -143,8 +148,8 @@ test('the board live: a terminal session assigns the human tasks and is answered
   let failure: unknown = null;
   let cfg: BoardLiveConfig | null = null;
   // what the steps make, which the steps after them, a failure's evidence and the teardown read
-  const made: { s: BoardScratch | null; daemon: Daemon | null; terminals: Terminals | null; browser: BrowserContext | null; guard: SpendGuard | null; stranger: { close(): Promise<void> } | null; woken: Held | null; sid: string; asker: Held | null } = {
-    s: null, daemon: null, terminals: null, browser: null, guard: null, stranger: null, woken: null, sid: '', asker: null,
+  const made: { s: BoardScratch | null; daemon: Daemon | null; terminals: Terminals | null; browser: BrowserContext | null; guard: SpendGuard | null; stranger: { close(): Promise<void> } | null; woken: Held | null; sid: string; asker: Held | null; daemonBefore: string[] | null } = {
+    s: null, daemon: null, terminals: null, browser: null, guard: null, stranger: null, woken: null, sid: '', asker: null, daemonBefore: null,
   };
   // the run's stop: the steps' deadline, the spend's cap passed, or the run's end. Every step races it, and from then
   // on every start refuses (the daemon, a terminal, a prompt, the browser, an act) and every wait stops (live.ts,
@@ -163,6 +168,8 @@ test('the board live: a terminal session assigns the human tasks and is answered
   const record = (line: Record<string, unknown>) => cfg && appendFileSync(join(cfg.out, 'steps.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), ...line })}\n`);
   try {
     cfg = boardConfig();
+    // the engine daemon's directory outside the scratch (/tmp/cc-daemon-<uid>), listed before anything of the run starts
+    made.daemonBefore = engineDaemonEntries();
     mkdirSync(cfg.out, { recursive: true });
     const config = cfg;
     const dry = config.dry;
@@ -173,7 +180,16 @@ test('the board live: a terminal session assigns the human tasks and is answered
     const origin = `http://sheet.localhost:${config.port}`;
     const board = `${origin}/tasks`;
     const spend = () => made.guard?.spend() ?? null;
-    const log = (step: string, evidence: Record<string, unknown>) => record({ step, ...(dry && { dry: 'DRY' }), load: loadavg().map((n) => n.toFixed(2)), spend: spend()?.usd ?? 0, ...evidence });
+    // what is new in the engine daemon's directory since the run's start, after each step: the run's own (named for its
+    // configuration) and what it cannot show is its own; the teardown removes the first and leaves the second
+    const daemonNew = () => {
+      if (made.s === null || made.daemonBefore === null) return {};
+      const now = engineDaemonEntries();
+      if (now === null) return { engineDaemon: `${ENGINE_DAEMON_DIR} could not be listed` };
+      const fresh = newDaemonEntries(made.daemonBefore, now, daemonConfigs(made.s));
+      return fresh.ours.length + fresh.unproven.length > 0 ? { engineDaemon: fresh } : {};
+    };
+    const log = (step: string, evidence: Record<string, unknown>) => record({ step, ...(dry && { dry: 'DRY' }), ...daemonNew(), load: loadavg().map((n) => n.toFixed(2)), spend: spend()?.usd ?? 0, ...evidence });
     const picture = async (page: Page, name: string) => void (await page.screenshot({ path: join(config.out, `${name}.png`), animations: 'disabled', caret: 'hide' }));
     const pane = 'main';
     const keepPane = (name: string) => made.terminals && writeFileSync(join(config.out, `${name}-pane.txt`), made.terminals.pane(pane));
@@ -231,6 +247,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
     // ---- 0. the setup, checked before anything is read off it ---------------------------------------------------
     await step(0, 'setup', async () => {
       // before anything is written or spent: Playwright's Chromium, and the relay, looked at from this process
+      if (made.daemonBefore === null) throw new SetupFault(`${ENGINE_DAEMON_DIR} cannot be listed: what the run leaves there could not be told from what was there`);
       const browserless = chromiumMissing();
       if (browserless !== null) throw new SetupFault(browserless);
       if (config.route === 'relay') {
@@ -745,7 +762,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
  * of the scratch swept, the spend counted, and the scratch removed only when a scan shows nothing of it left. Each wait
  * is bounded. Answers what it could not do, which fails the run.
  */
-async function teardown(made: { s: BoardScratch | null; daemon: Daemon | null; terminals: Terminals | null; browser: BrowserContext | null; stranger: { close(): Promise<void> } | null; guard: SpendGuard | null; woken: Held | null; sid: string }, cfg: BoardLiveConfig | null, record: (line: Record<string, unknown>) => unknown, active: Promise<void> | null): Promise<string[]> {
+async function teardown(made: { s: BoardScratch | null; daemon: Daemon | null; terminals: Terminals | null; browser: BrowserContext | null; stranger: { close(): Promise<void> } | null; guard: SpendGuard | null; woken: Held | null; sid: string; daemonBefore: string[] | null }, cfg: BoardLiveConfig | null, record: (line: Record<string, unknown>) => unknown, active: Promise<void> | null): Promise<string[]> {
   const faults: string[] = [];
   const attempt = async (what: string, ms: number, work: () => unknown) => {
     try {
@@ -792,6 +809,21 @@ async function teardown(made: { s: BoardScratch | null; daemon: Daemon | null; t
   const swept = await sweep(processOps, s.marks);
   made.guard?.stop();
   record({ step: 'sweep', ...swept, woken, settled });
+  // the run's entries in the engine daemon's directory, outside the scratch: removed once nothing of the scratch runs,
+  // each shown to be the run's by its name (engineDaemonEntry); a new entry it cannot show is its own is reported, left
+  if (made.daemonBefore !== null) {
+    const now = engineDaemonEntries();
+    if (now === null) faults.push(`${ENGINE_DAEMON_DIR} could not be listed: the run's entries there are unaccounted for`);
+    else {
+      const { ours, unproven } = newDaemonEntries(made.daemonBefore, now, daemonConfigs(s));
+      const quiet = swept.scanned && swept.left.length === 0;
+      if (quiet) for (const name of ours) await attempt(`removing ${ENGINE_DAEMON_DIR}/${name}`, 10_000, () => rmSync(join(ENGINE_DAEMON_DIR, name), { recursive: true, force: true }));
+      else if (ours.length > 0) faults.push(`the run's entries in ${ENGINE_DAEMON_DIR} are kept (${ours.join(', ')}): the sweep did not show every process of the scratch ended`);
+      const left = ours.filter((name) => existsSync(join(ENGINE_DAEMON_DIR, name)));
+      record({ step: 'engine-daemon', dir: ENGINE_DAEMON_DIR, ours, left, unproven });
+      if (unproven.length > 0) console.log(`[board-live] new in ${ENGINE_DAEMON_DIR}, not shown to be the run's, left alone: ${unproven.join(', ')}`);
+    }
+  }
   // the final count, every session's transcript whole now that none runs: past the cap, or unpriced, fails the run
   try {
     const final = spendNow(s, false); // nothing runs now: a last line that does not parse is broken too

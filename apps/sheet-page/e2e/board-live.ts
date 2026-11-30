@@ -273,6 +273,18 @@ export function doorEnvVerdict(s: BoardScratch, modelEnv: Record<string, string>
   return { problems: doorEnvProblems(env, { home: s.home, config: s.config, sminosHome: s.sminosHome, bin: s.bin, claude: s.claude, modelEnv }, { real, exists: existsSync, firstOnPath: (name, path) => onPath(name, path) }) };
 }
 
+/** The engine daemon's directory for this account (engineDaemonEntry), outside the scratch: /tmp's, whatever TMPDIR says. */
+export const ENGINE_DAEMON_DIR = `/tmp/cc-daemon-${process.getuid?.() ?? 0}`;
+
+/** Its entries: none when it does not exist, null when it cannot be read (a listing that failed is never "none"). */
+export function engineDaemonEntries(): string[] | null {
+  try {
+    return readdirSync(ENGINE_DAEMON_DIR);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? [] : null;
+  }
+}
+
 // ---- the processes, the spend, the browser ------------------------------------------------------------------------
 export { processOps };
 

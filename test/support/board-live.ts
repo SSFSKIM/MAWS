@@ -4,6 +4,7 @@
 // log by identity and a transcript, the spend its cap watches, the bounds of its timed steps and step 9's evidence.
 // Pure, so the unit project holds each to a test (board-live.test.ts); the rig and its support
 // (apps/sheet-page/e2e/board-live.ts) do the running, and board-live-lifecycle.ts decides about its processes.
+import { createHash } from 'node:crypto';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { RELAY_URL } from '../../src/engine-host/relay-url';
 
@@ -179,6 +180,24 @@ export function commandProblems(found: string[], wanted: { command: string; dirs
     else if (!allowed.has(real(mine[0]!))) problems.push(`${command} at ${mine[0]} is no installed plugin's own (${[...allowed].join(' or ') || 'none of its directories lies inside the scratch'})`);
   }
   return problems;
+}
+
+/**
+ * The engine's background daemon keeps a directory per configuration under `/tmp/cc-daemon-<uid>/`, outside any HOME or
+ * TMPDIR, named by the first 8 hex of the sha256 of the configuration directory's path (paid run 2's woken session made
+ * `6a6876c4`, its scratch configuration's). The name is the proof an entry is a configuration's own.
+ */
+export const engineDaemonEntry = (config: string): string => createHash('sha256').update(config).digest('hex').slice(0, 8);
+
+/**
+ * The run's entries in that directory: the new ones since its start named for one of its configuration's paths (`ours`),
+ * and the other new ones, which it cannot show are its own and leaves alone (`unproven`).
+ */
+export function newDaemonEntries(before: readonly string[], after: readonly string[], configs: readonly string[]): { ours: string[]; unproven: string[] } {
+  const had = new Set(before);
+  const names = new Set(configs.map(engineDaemonEntry));
+  const fresh = after.filter((name) => !had.has(name));
+  return { ours: fresh.filter((name) => names.has(name)), unproven: fresh.filter((name) => !names.has(name)) };
 }
 
 /**
