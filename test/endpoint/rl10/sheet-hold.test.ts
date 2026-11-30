@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionReport } from '../../../src/endpoint/listings';
 import { Members } from '../../../src/endpoint/rl10/members';
+import { counting } from '../sheet-notifier';
 
 const P = '7d2b9c40-1f3e-4a6b-8c5d-9e0f1a2b3c4d';
 const S1 = 'e0ad139c-18bc-45bd-9489-be8653145f80';
@@ -33,7 +34,21 @@ const memberFrame = (session: string, fields: Record<string, unknown> = {}): Rec
  * (`before`, each `listings.json`'s entry as `Listings` holds it), and `kept`: the listing id `sheet-counted.json` keeps
  * for an engine session with a number above zero. Every request asked of the services, every report and withdrawal.
  */
-function machine({ before = {}, kept = {}, live = {} }: { before?: Record<string, { project: string; owners: string[] }>; kept?: Record<string, string>; live?: Record<string, string> } = {}) {
+function machine({
+  before = {},
+  kept = {},
+  live = {},
+  keptListing,
+  owning,
+}: {
+  before?: Record<string, { project: string; owners: string[] }>;
+  kept?: Record<string, string>;
+  live?: Record<string, string>;
+  /** In place of `kept`: the notifier's answer. */
+  keptListing?: (session: string) => string | null;
+  /** Awaited inside `Listings.holds`, the owners check, before it answers. */
+  owning?: () => Promise<void>;
+} = {}) {
   const listed = new Map(Object.entries(before));
   const asked: string[] = [];
   const reports: SessionReport[] = [];
@@ -54,13 +69,14 @@ function machine({ before = {}, kept = {}, live = {} }: { before?: Record<string
         if (listed.delete(session)) withdrawn.push(session);
       },
       holds: async (listing, report) => {
+        await owning?.();
         const held = listed.get(listing);
         return held !== undefined && report.access !== 'private' && held.project === report.project && JSON.stringify(held.owners) === JSON.stringify(report.owners);
       },
     },
     listed: () => [...listed.keys()],
     forget: () => {},
-    keptListing: (session) => kept[session] ?? null,
+    keptListing: keptListing ?? ((session) => kept[session] ?? null),
     log: () => {},
     now: Date.now,
   });
@@ -151,4 +167,38 @@ describe('a stopped MAWS-run session’s listing across a restart (V21)', () => 
     expect([...p.listed.keys()]).toEqual([]);
     expect(p.withdrawn).toEqual([APP]);
   });
+
+  it('is not held when its sheet was found gone before `restated`, nor when it is found gone during the owners check (M3’s re-review, finding 4)', async () => {
+    // the notifier as a new process restores it: S1's sheet confirmed under APP with one question; APP has no current
+    // report, so the settlement of a sheet found gone cannot be sent yet
+    const confirmed = () => {
+      const w = counting();
+      w.notifier.sheet(S1, APP, ['q1'], ['q1'], 's1');
+      w.confirmAll();
+      const again = w.restart();
+      again.unlisted.add(APP);
+      return again;
+    };
+    // its record deleted while the endpoint was down: the first complete inventory finds it gone before sminos restates
+    const before = confirmed();
+    before.notifier.sheetGone(S1);
+    const m = machine({ before: { [APP]: { project: P, owners: ['m-owner'] } }, keptListing: (session) => before.notifier.sheetListing(session) });
+    m.members.welcome();
+    await m.members.member(memberFrame(S1));
+    await m.members.restated();
+    expect(m.withdrawn).toEqual([APP]);
+    // found gone while the restatement's owners check is out
+    const during = confirmed();
+    let check: () => void = () => {};
+    const d = machine({ before: { [APP]: { project: P, owners: ['m-owner'] } }, keptListing: (session) => during.notifier.sheetListing(session), owning: () => new Promise<void>((resolve) => (check = resolve)) });
+    d.members.welcome();
+    await d.members.member(memberFrame(S1));
+    const restating = d.members.restated();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    during.notifier.sheetGone(S1);
+    check();
+    await restating;
+    expect(d.withdrawn).toEqual([APP]);
+  });
 });
+

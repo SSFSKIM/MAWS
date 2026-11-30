@@ -852,7 +852,7 @@ export class Members implements RecordSource, CheckoutSource {
     for (const [session, member] of this.#members) {
       if (member.lane !== 'B' || this.#apps.has(session) || kept(session) !== listing) continue;
       if (!(await holds(listing, { project: member.project, owners: member.owners, ...(member.access === undefined ? {} : { access: member.access }) }))) continue;
-      if (this.#members.get(session) !== member || this.#apps.has(session)) continue; // gone, changed or joined meanwhile
+      if (this.#members.get(session) !== member || this.#apps.has(session) || kept(session) !== listing) continue; // gone, changed, joined or its sheet gone meanwhile
       this.#kept.set(listing, session);
       this.#ctx.log(`endpoint: a stopped session's listing ${listing.slice(0, 8)} is held for its sheet's waiting questions`);
       return true;

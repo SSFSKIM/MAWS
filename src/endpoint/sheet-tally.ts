@@ -321,10 +321,11 @@ export class SheetTally {
     return stamps;
   }
 
-  /** The listing id confirmed for an engine session with a part above zero (V21's hold); null otherwise. */
+  /** The listing id confirmed for an engine session with a part above zero (V21's hold); null otherwise, and for a sheet known gone. */
   listingOf(session: string): string | null {
-    const kept = this.#sheets.get(session)?.kept ?? null;
-    return kept !== null && kept.told > 0 ? kept.listing : null;
+    const hold = this.#sheets.get(session);
+    if (hold === undefined || hold.gone || hold.kept === null) return null;
+    return hold.kept.told > 0 ? hold.kept.listing : null;
   }
 
   #hold(session: string): SheetHold {

@@ -376,9 +376,10 @@ export class Notifier {
     if (listed === null) return;
     const known = this.#counts.has(session);
     const mark = this.#again.get(session);
-    // a listing whose two files were found apart (a frame sent and never confirmed) is told once its requests restated:
-    // its requests' part is unknown until then, and a guess would be sent as a number
-    if (mark === 'restore' && !known) return;
+    // a listing whose two files were found apart (a frame sent and never confirmed) is told once its requests restated or
+    // a sheet of it was read in this process: until then its number would be a guess. (A source's set may never name it
+    // again: a `settled 0` removed its row from `notified.json`.)
+    if (mark === 'restore' && !known && !this.#tally.bears(session)) return;
     const again = mark !== undefined;
     if (!known && !again && !this.#tally.bears(session)) return;
     const sum = this.#sumOf(session);

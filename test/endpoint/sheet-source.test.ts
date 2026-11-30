@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { SheetCount, type SheetHoldings, type SheetRetry, type SheetWaiting, type SheetWaitingSource } from '../../src/endpoint/sheet-count';
 import type { SessionTarget } from '../../src/endpoint/sources';
-import { APP, T1, T2, world, type Files } from './sheet-notifier';
+import { APP, APP2, T1, T2, world, type Files } from './sheet-notifier';
 
 /** A seam in the test's hands: what the service holds (`all`, null while the spine is cold), its inventories and the watch. */
 function seam() {
@@ -48,6 +48,7 @@ function counted(files?: Files) {
   const recordListeners = new Set<(target: SessionTarget) => void>();
   const joined: Array<[string, string]> = [];
   const members = new Set<string>([T1, T2]); // the engine sessions sminos holds a member of
+  const joinedTo = new Map<string, string>(); // each member's join, as Members keeps the first
   const released: string[] = [];
   const count = new SheetCount({
     sheets: s.source,
@@ -67,7 +68,9 @@ function counted(files?: Files) {
     members: {
       joinPlaced: async (engine, app) => {
         joined.push([engine, app]);
-        return members.has(engine);
+        if (!members.has(engine)) return false;
+        if (!joinedTo.has(engine)) joinedTo.set(engine, app);
+        return true;
       },
       releaseKept: async (engine) => void released.push(engine),
     },
@@ -82,6 +85,7 @@ function counted(files?: Files) {
     bindings,
     laneA,
     joined,
+    joinedTo,
     members,
     released,
     setReady: (on: boolean) => void (ready = on),
@@ -206,16 +210,17 @@ describe('the sheet source (§Q5)', () => {
     c.s.load({ [T2]: waiting(['q2'], 's2') });
     await tick();
     expect(c.joined).toEqual([[T2, APP]]);
-    c.recordChanged({ lane: 'A', session: T1 }); // another record moved: still no member to join
+    c.recordChanged({ lane: 'A', session: T1 }); // another session's record moved: nothing asked of T2
     await tick();
-    expect(c.joined).toHaveLength(2);
+    expect(c.joined).toHaveLength(1);
     c.members.add(T2);
     c.recordChanged({ lane: 'B', session: T2, appSessionId: '' }); // its member arrives
     await tick();
-    expect(c.joined).toHaveLength(3);
-    c.recordChanged({ lane: 'A', session: T1 });
+    expect(c.joined).toHaveLength(2);
+    expect(c.joinedTo.get(T2)).toBe(APP);
+    c.recordChanged({ lane: 'B', session: T2, appSessionId: APP });
     await tick();
-    expect(c.joined).toHaveLength(3);
+    expect(c.joined).toHaveLength(2);
     c.count.stop();
   });
 
@@ -247,4 +252,44 @@ describe('the sheet source (§Q5)', () => {
     expect(c.s.loads()).toBe(1);
     c.count.stop();
   });
+
+  it('a MAWS-run sheet placed under app A whose binding moves to B before its member arrives is joined under B, never A (M3’s re-review, finding 3)', async () => {
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+    for (const cold of [false, true]) {
+      const c = counted();
+      c.members.delete(T2); // sminos has not restated the stopped session yet
+      c.bindings.set(T2, { appSessionId: APP });
+      c.count.start();
+      c.s.load({ [T2]: waiting(['q2'], 's2') });
+      await tick();
+      expect(c.joinedTo.size, `cold ${cold}`).toBe(0);
+      if (cold) c.s.release(); // the spine released before the member arrives
+      c.bindings.set(T2, { appSessionId: APP2 }); // a /clear: the index names B now
+      c.members.add(T2);
+      c.recordChanged({ lane: 'B', session: T2, appSessionId: '' }); // its member arrives
+      await tick();
+      if (cold) {
+        expect(c.s.loads()).toBe(1); // the inventory places it, by the binding as it is then
+        expect(c.joinedTo.size).toBe(0);
+        c.s.load({ [T2]: waiting(['q2'], 's2') });
+        await tick();
+      }
+      expect(c.joinedTo.get(T2), `cold ${cold}`).toBe(APP2);
+      expect(c.joined.filter(([, app]) => app === APP)).toHaveLength(1); // the one asked before the member was held
+      c.count.stop();
+    }
+  });
+
+  it('a record busy at the baseline that is gone at a later complete scan leaves no sheet placed nowhere behind', () => {
+    const c = counted();
+    c.count.start();
+    c.s.load({ [T1]: { ids: null, live: null, stamp: null } }); // busy at the load's first scan, placed nowhere
+    c.s.load({}); // complete, and T1 is gone
+    c.s.release();
+    c.laneA.add(T1);
+    c.recordChanged({ lane: 'A', session: T1 });
+    expect(c.s.loads()).toBe(0);
+    c.count.stop();
+  });
 });
+

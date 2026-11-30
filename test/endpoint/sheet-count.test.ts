@@ -371,10 +371,12 @@ describe('the hub’s word (V16)', () => {
     expect(w.files.notified[T1]?.pending).toBe(3);
     expect(kept(w, T1)).toMatchObject({ sum: 2, ids: ['q1'] });
     const again = w.restart();
-    again.notifier.sheet(T1, T1, ['q1', 'q2'], ['q1', 'q2'], 's2');
-    expect(again.take()).toEqual([]); // the files apart: told once the requests restate
-    again.notifier.pendingSet('p1', [{ session: T1, request: 'r1' }]);
+    again.notifier.pendingSet('p2', []); // another project's set: the files apart, nothing told of T1 yet
+    expect(again.take()).toEqual([]);
+    again.notifier.sheet(T1, T1, ['q1', 'q2'], ['q1', 'q2'], 's2'); // its sheet read: told, the requests' part the confirmed one
     expect(again.take()).toEqual([['waiting', 3]]);
+    again.notifier.pendingSet('p1', [{ session: T1, request: 'r1' }]);
+    expect(again.take()).toEqual([]);
     // a `settled` in flight: the hub ends with the true number once the requests restate
     const s = counting();
     s.notifier.pendingSet('p1', [{ session: T2, request: 'r1' }]);
@@ -457,6 +459,27 @@ describe('a stamp is confirmed only where the hub holds what was observed (V16, 
     w.notifier.welcome();
     expect(w.take()).toEqual([]);
     expect(kept(w, T1)).toMatchObject({ told: 0, stamp: 's1' }); // nothing to tell: what the hub holds of it
+  });
+});
+
+describe('a `settled 0` never confirmed at a stop (M3’s re-review, finding 1)', () => {
+  it('a terminal session’s one question answered, stopped before the hub confirmed the zero: sminos’s set never names it, its sheet read settles it, and its next question pushes', () => {
+    const w = counting();
+    w.notifier.sheet(T1, T1, ['q1'], ['q1'], 's1');
+    w.confirmAll();
+    w.take();
+    w.notifier.sheet(T1, T1, [], ['q1'], 's2'); // q1 answered: `settled 0`, its row gone from notified.json
+    expect(w.take()).toEqual([['settled', 0]]);
+    expect(w.files.notified[T1]).toBeUndefined();
+    const again = w.restart();
+    again.notifier.pendingSet('p1', []); // sminos's set after the restart: it never names T1
+    again.notifier.welcome();
+    expect(again.take()).toEqual([]);
+    expect(again.notifier.sheetStamps()).toEqual(new Map([[T1, 's1']])); // behind the disk: its watch loads
+    again.notifier.sheet(T1, T1, [], ['q1'], 's2');
+    expect(again.take()).toEqual([['settled', 0]]);
+    again.notifier.sheet(T1, T1, ['q2'], ['q1', 'q2'], 's3'); // the next question
+    expect(again.take()).toEqual([['waiting', 1]]);
   });
 });
 

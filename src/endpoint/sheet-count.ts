@@ -13,7 +13,8 @@
 //
 // A MAWS-run session's member is joined to the app session the resolver places its sheet under where `Members` holds it
 // unjoined (`joinPlaced`), so a stopped session with waiting questions is listed; where no member is held yet, the join
-// is asked again at each change of the records, until a member is joined or the sheet is placed elsewhere or gone. A
+// is asked again when that engine session's record moves, through the resolver as it places the sheet then (a load
+// asked while the spine is released), until a member is joined or the sheet is placed elsewhere or gone. A
 // listing `Members` held across a restart for an engine session's kept listing id is let go where its sheet is gone
 // (announced, or absent from a whole set that listed the root), has nothing waiting or is placed under another listing
 // id (`releaseKept`, V21).
@@ -136,7 +137,8 @@ export class SheetCount {
     if (all === null) return;
     for (const [session, waiting] of all.records) this.#take(session, waiting);
     if (!all.complete) return;
-    for (const session of this.#ctx.notifier.sheetSessions()) if (!all.records.has(session)) this.#gone(session);
+    const held = new Set([...this.#ctx.notifier.sheetSessions(), ...this.#placed.keys(), ...this.#nowhere, ...this.#unjoined.keys(), ...this.#notNow]);
+    for (const session of held) if (!all.records.has(session)) this.#gone(session);
     this.#ctx.notifier.sheetSet(new Set(all.records.keys()));
   }
 
@@ -170,15 +172,22 @@ export class SheetCount {
   }
 
   /**
-   * A record moved (a member arrived, changed or left): the joins still to make asked again; while the spine is released,
-   * a load asked where sminos now holds a lane A record of a sheet placed nowhere; and every sheet placed again.
+   * A record moved (a member arrived, changed or left). Where it is the engine session of a join still to make, or of a
+   * sheet placed nowhere that sminos now holds a lane A record of: placed again by the resolver now (a join only ever
+   * under the app session it names now, never one remembered), or, while the spine is released, a load asked whose
+   * inventory places it. Then every sheet placed again.
    */
   #recordChanged(target: SessionTarget): void {
     if (!this.#running) return;
-    for (const [session, app] of [...this.#unjoined]) this.#join(session, app);
-    if (this.#ctx.sheets.all() === null && target.lane === 'A' && this.#nowhere.has(target.session) && this.#ctx.records.record({ lane: 'A', session: target.session }) !== null) {
-      this.#ctx.log(`endpoint: a sheet placed nowhere has a session now (${target.session.slice(0, 8)}); loading the spine to place it`);
+    const session = target.session;
+    const waits = this.#unjoined.has(session) || (target.lane === 'A' && this.#nowhere.has(session) && this.#ctx.records.record({ lane: 'A', session }) !== null);
+    if (waits && this.#ctx.sheets.all() === null) {
+      this.#ctx.log(`endpoint: a sheet's session moved while the spine is released (${session.slice(0, 8)}); loading the spine to place it`);
       this.#ctx.sheets.load();
+    } else if (this.#unjoined.has(session)) {
+      const place = this.#place(session);
+      if (place !== 'not-now' && place.app === this.#unjoined.get(session)) this.#join(session, place.app); // the same app session: the join asked again
+      else if (place !== 'not-now' && place.app === null) this.#unjoined.delete(session); // moved elsewhere: placed again below
     }
     this.#placeAgain();
   }
