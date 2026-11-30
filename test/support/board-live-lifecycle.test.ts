@@ -3,7 +3,8 @@
 // and sees it exit, the sweep, and when the scratch may go, each failure path driven with a fake account of processes
 // and a clock that moves only when the code under test sleeps.
 import { describe, expect, it } from 'vitest';
-import { end, exited, killMarked, marked, quiesce, removal, sweep, takeWoken, type ProcessOps } from './board-live-lifecycle';
+import { spawn, spawnSync } from 'node:child_process';
+import { end, exited, killMarked, marked, processOps, quiesce, removal, sweep, takeWoken, type ProcessOps } from './board-live-lifecycle';
 
 const CONFIG = '/tmp/b2l.x/home/.claude';
 const SMINOS = '/tmp/b2l.x/s';
@@ -146,6 +147,33 @@ describe('the held acts, released', () => {
   });
 });
 
+describe('a process’s identity across an exec', () => {
+  it('holds a released act that execs into the real command as the same process, until it exits', async () => {
+    const act = account({ 30: { line: `sh sminos-board-barrier.sh task act SMINOS_HOME=${SMINOS}`, identity: 'Mon 10:00', exitsAt: 3_000 } });
+    const waiting = quiesce(act.ops, [30], MARKS, 10_000);
+    act.running.get(30)!.line = `python3 sminos task act SMINOS_HOME=${SMINOS}`; // the barrier's exec: same pid, same start
+    expect(await waiting).toEqual([]);
+    expect(act.ops.now()).toBeGreaterThanOrEqual(3_000); // seen to exit, not taken as gone at the exec
+  });
+
+  it('is the start time alone in the account’s own ps, which an exec leaves as it was', async () => {
+    const child = spawn('/bin/sh', ['-c', 'sleep 0.4; exec sleep 30'], { stdio: 'ignore' });
+    try {
+      const pid = child.pid!;
+      const before = processOps.identity(pid);
+      const args = () => spawnSync('/bin/ps', ['-o', 'args=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim();
+      const was = args();
+      for (const end = Date.now() + 5_000; args() === was && Date.now() < end; ) await new Promise((wake) => setTimeout(wake, 50));
+      expect(args()).not.toBe(was); // the exec happened
+      expect(before).not.toBeNull();
+      expect(processOps.identity(pid)).toBe(before);
+      expect(exited(processOps, { pid, identity: before!, command: 'sh' })).toBe(false);
+    } finally {
+      child.kill('SIGKILL');
+    }
+  });
+});
+
 describe('the scratch, removed', () => {
   it('only once the woken session is seen to exit and a sweep that scanned leaves nothing', () => {
     const clean = { scanned: true, ended: ['20 claude'], left: [] };
@@ -156,5 +184,6 @@ describe('the scratch, removed', () => {
     expect(removal({ scanned: false, ended: [], left: [] }, 'exited')).toMatchObject({ remove: false, why: expect.stringMatching(/could not be scanned/) });
     expect(removal({ scanned: true, ended: [], left: ['21 tmux'] }, 'exited')).toMatchObject({ remove: false, why: expect.stringMatching(/21 tmux/) });
     expect(removal(clean, 'exited', false)).toMatchObject({ remove: false, why: expect.stringMatching(/did not settle/) });
+    expect(removal(clean, 'exited', true, [30])).toMatchObject({ remove: false, why: expect.stringMatching(/acts released at the barrier was not seen: 30/) });
   });
 });
