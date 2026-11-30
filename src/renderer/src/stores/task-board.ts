@@ -11,9 +11,9 @@
 // A change whose `seq` is the one already applied reads nothing: every write moves the `seq` (a `shown`, a `seen` and a
 // comment among them), and such a change is a read failing or recovering, or the wake's word. With the page closed
 // nothing but the state is read. The state, the snapshot and the closed tasks each keep one read in flight and one
-// queued. The task reads share one lane for the window, one in flight and one queued, since each is its own `task show`:
-// a queued read for the page's task gives way to a newer choice and goes only while its task is still the page's, and an
-// act's read back is kept over it. An answer is applied only where no read of the same kind (of the same task) started
+// queued. The task reads share one lane for the window, one in flight, since each is its own `task show`; behind it wait
+// at most an act's read back and the latest choice of the page's task. When the read out lands the act's goes first,
+// then the choice, only while its task is still the page's and the snapshot does not hold it. An answer is applied only where no read of the same kind (of the same task) started
 // after it has been. A hidden window lets the interval pass and reads once when shown again; what a change asks for it
 // reads at once, since a window behind another is still on screen.
 //
@@ -160,7 +160,7 @@ const documentVisibility = (listener: () => void) => {
 // daemon's welcome on that link and drops when it closes
 const daemonLinked = (machines: readonly MachineState[]) => machines.find((machine) => machine.local)?.capabilities !== undefined;
 
-// The window's one lane of task reads: the read out, and the one queued, a choice of the page's task or an act's read back
+// A read in the window's one lane of task reads: a choice of the page's task, or an act's read back
 type TaskAsk = { task: string; by: 'choice' | 'act' };
 
 export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): () => void {
@@ -175,7 +175,7 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
   let heard = 0; // the state changes heard, so a state read answered after one is not applied over it
   let machinesHeard = 0; // likewise for the machines' states, which say the link's
   const reads = { state: serial(), board: serial(), closed: serial() };
-  const tasks = { out: null as number | null, queued: null as TaskAsk | null, applied: new Map<string, number>() };
+  const tasks = { out: null as number | null, act: null as string | null, choice: null as string | null, applied: new Map<string, number>() };
   let timer: ReturnType<typeof setInterval> | null = null;
 
   // A read the wire did not answer: the machine's services away, or anything else
@@ -266,12 +266,13 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
     });
   }
 
-  // One task's read in the window's lane: now, or queued behind the one out. A choice queued gives way to a newer one,
-  // and never to an act's read back, which is kept over it
+  // One task's read in the window's lane: now, or waiting behind the one out. A newer choice takes a waiting choice's
+  // place; the first act's read back waits until it goes, a later one's left to the read the act's write brings
   function readTask(ask: TaskAsk): void {
     if (!onScreen()) return;
     if (tasks.out !== null) {
-      if (tasks.queued?.by !== 'act') tasks.queued = ask;
+      if (ask.by === 'choice') tasks.choice = ask.task;
+      else tasks.act ??= ask.task;
       return;
     }
     started += 1;
@@ -291,9 +292,15 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
       }
       if (tasks.out !== at.started) return; // let go of at the link's return: a later read is the one out
       tasks.out = null;
-      const next = tasks.queued;
-      tasks.queued = null;
-      if (next !== null && (next.by === 'act' || placedUnread() === next.task)) readTask(next);
+      const act = tasks.act;
+      if (act !== null) {
+        tasks.act = null;
+        readTask({ task: act, by: 'act' }); // the choice waits behind it
+      } else {
+        const choice = tasks.choice;
+        tasks.choice = null;
+        if (choice !== null && placedUnread() === choice) readTask({ task: choice, by: 'choice' });
+      }
     });
   }
 
@@ -316,7 +323,7 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
       reader.queued = false;
     }
     tasks.out = null;
-    tasks.queued = null;
+    tasks.act = tasks.choice = null;
   };
 
   // Main's link to this machine's daemon: ready starts a generation and reads what is shown; leaving ready ends it,

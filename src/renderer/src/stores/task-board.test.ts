@@ -206,7 +206,7 @@ describe('the page’s reads', () => {
     expect(chosenOf(s(), 't9')).toBe('none');
   });
 
-  it('keeps one task read out and one queued for the window: a newer choice takes a queued one’s place, a choice no longer the page’s goes unread, and an act’s read back is kept', async () => {
+  it('keeps one task read out for the window: a newer choice takes a waiting one’s place, a choice no longer the page’s goes unread, and an act’s read back goes first, then the choice', async () => {
     const asked = () => (fake.invoked('taskBoard.task') as { task: string }[]).map((input) => input.task);
     const answerTask = (id: string) => fake.reply('taskBoard.task', taskRead(pinTask({ state: 'done', id }), 3)); // the pin's t1 under another id
     await linked();
@@ -225,11 +225,13 @@ describe('the page’s reads', () => {
     expect(fake.pending('taskBoard.task')).toBe(0);
 
     taskBoard.show({ task: 't8' });
-    taskBoard.acted('t2'); // an act on t2 answered, queued behind t8
-    taskBoard.show({ task: 't9' }); // a newer choice does not take an act's read back's place
+    taskBoard.acted('t2'); // an act on t2 answered, waiting behind t8
+    taskBoard.show({ task: 't9' }); // a choice made meanwhile waits behind the act's read back
     await answerTask('t8');
-    expect(asked()).toEqual(['t3', 't6', 't8', 't2']);
+    expect(asked(), 'the act’s read back first').toEqual(['t3', 't6', 't8', 't2']);
     await answerTask('t2');
+    expect(asked(), 'then the choice, with no timer and no change of the store').toEqual(['t3', 't6', 't8', 't2', 't9']);
+    await answerTask('t9');
     expect(fake.pending('taskBoard.task')).toBe(0);
   });
 
