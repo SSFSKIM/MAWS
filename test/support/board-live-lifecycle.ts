@@ -6,10 +6,11 @@
 // failure path with a fake (board-live-lifecycle.test.ts); processOps, at the end, is the account's own `ps` and signals.
 import { spawnSync } from 'node:child_process';
 
-/** A process as `ps -E -ww -o pid=,command=` shows it: its pid, and its command followed by its environment. */
+/** A process as `ps -E -ww -o pid=,lstart=,command=` shows it: its pid, its start, and its command followed by its environment. */
 export interface Proc {
   pid: number;
   line: string;
+  start?: string; // `lstart`, read with the line: with the pid, this process and no later one of that pid
 }
 
 export interface ProcessOps {
@@ -106,7 +107,7 @@ export async function sweep(ops: ProcessOps, marks: string[], times: { termMs?: 
   const first = ops.scan();
   if (first === null) return { scanned: false, ended: [], left: [] };
   const held = first.filter((p) => marked(p.line, marks)).flatMap((p): Held[] => {
-    const identity = ops.identity(p.pid);
+    const identity = p.start ?? ops.identity(p.pid); // the start read with its marks, when the scan gave one
     return identity === null ? [] : [{ pid: p.pid, identity, command: commandOf(p.line) }]; // gone since, or unread: the scan after says which
   });
   const ends = await Promise.all(held.map((h) => end(ops, h, times)));
@@ -164,14 +165,30 @@ export function removal(swept: Swept, woken: 'exited' | 'none' | 'running' | 'fo
 }
 
 /** The account's own processes, for the rig: `ps` (macOS's, `-E` for a process's environment) and signals. */
+/** `ps -o pid=,lstart=,command=` output read (LC_ALL=C: `lstart` is `Mon Nov 30 10:00:00 2026`, its day space-padded), the reader's own pid left out. */
+export function parseScan(stdout: string, self: number): Proc[] {
+  return stdout.split('\n').flatMap((row) => {
+    const m = /^\s*(\d+)\s+([A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2} \d{4})\s+(.*)$/.exec(row);
+    return m && Number(m[1]) !== self ? [{ pid: Number(m[1]), start: m[2]!, line: m[3]! }] : [];
+  });
+}
+
+/**
+ * The scratch configuration's engine daemon in one scan: a process whose argv is the engine's `daemon run` (its first
+ * word the engine, then `daemon run`), of the run's marks, whose environment names the scratch configuration, held with
+ * the start the same read gave, so `end` signals it only while that pid is still this process. Null: none so proven.
+ */
+export function scratchDaemon(procs: readonly Proc[], config: string, marks: string[]): { held: Held; line: string } | null {
+  const p = procs.find((q) => q.start !== undefined && /^\S+ daemon run(\s|$)/.test(q.line) && marked(q.line, marks) && marked(q.line, [`CLAUDE_CONFIG_DIR=${config}`]));
+  return p === undefined ? null : { held: { pid: p.pid, identity: p.start!, command: 'claude daemon run' }, line: p.line };
+}
+
 export const processOps: ProcessOps = {
   scan(): Proc[] | null {
-    const ps = spawnSync('/bin/ps', ['-E', '-ww', '-A', '-o', 'pid=,command='], { encoding: 'utf8', env: { LC_ALL: 'C' }, maxBuffer: 64 * 1024 * 1024, timeout: 15_000 });
+    // TZ as identity's, so a start read here is the string identity reads for the same process
+    const ps = spawnSync('/bin/ps', ['-E', '-ww', '-A', '-o', 'pid=,lstart=,command='], { encoding: 'utf8', env: { LC_ALL: 'C', TZ: 'UTC' }, maxBuffer: 64 * 1024 * 1024, timeout: 15_000 });
     if (ps.status !== 0 || ps.error || !ps.stdout) return null;
-    return ps.stdout.split('\n').flatMap((line) => {
-      const m = /^\s*(\d+)\s+(.*)$/.exec(line);
-      return m && Number(m[1]) !== process.pid ? [{ pid: Number(m[1]), line: m[2]! }] : [];
-    });
+    return parseScan(ps.stdout, process.pid);
   },
   line(pid: number): string | null {
     const ps = spawnSync('/bin/ps', ['-E', '-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8', env: { LC_ALL: 'C' }, timeout: 10_000 });

@@ -56,9 +56,9 @@
 // daemon's environments are checked before the wake (doorEnvProblems), the daemon's again after it.
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { loadavg } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { basename, delimiter, dirname, join } from 'node:path';
 import { expect, test, type BrowserContext, type Locator, type Page, type Request, type Route } from '@playwright/test';
 import { BOARD_WORDS } from '../../../src/renderer/src/task-board/copy';
 import { RELAY_URL } from '../../../src/engine-host/relay-url';
@@ -101,6 +101,13 @@ const whoOf = (t: StoreTask) => t.askers[0]?.alias ?? BOARD_WORDS.session(t.aske
 const heldPids = (s: BoardScratch) => (existsSync(`${s.barrier}.held`) ? readFileSync(`${s.barrier}.held`, 'utf8').split('\n').filter(Boolean).map(Number) : []);
 const dueIn = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 const sleep = (ms: number) => new Promise<void>((wake) => setTimeout(wake, ms));
+/** The door's environment record and any temporary copy a barrier was writing (`door-env.<pid>`): they hold the run's credentials. */
+function removeDoorRecords(s: BoardScratch): void {
+  const dir = dirname(s.doorEnv);
+  const name = basename(s.doorEnv);
+  for (const entry of existsSync(dir) ? readdirSync(dir) : []) if (entry === name || entry.startsWith(`${name}.`)) rmSync(join(dir, entry), { force: true });
+}
+
 /** `work`, or a failure once `ms` have passed without it. */
 async function bounded<T>(what: string, ms: number, work: Promise<T>): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
@@ -810,7 +817,7 @@ async function teardown(made: { s: BoardScratch | null; daemon: Daemon | null; t
   if (acts.length > 0) faults.push(`acts released at the barrier still run: ${acts.join(', ')}`);
   if (made.daemon) await attempt('the daemon', 40_000, () => made.daemon!.stop());
   // the door's environment record holds the run's credentials: gone once its writer, D, has stopped, kept scratch or not
-  await attempt('removing the door’s environment record', 5_000, () => rmSync(s.doorEnv, { force: true }));
+  await attempt('removing the door’s environment record', 5_000, () => removeDoorRecords(s));
   if (made.terminals) await attempt('the terminals', 45_000, () => made.terminals!.closeAll());
   // the woken session: the one step 9 took, else whatever process now holds the session, taken only when it is the scratch's
   let woken: 'exited' | 'none' | 'running' | 'foreign' = 'none';
@@ -842,14 +849,11 @@ async function teardown(made: { s: BoardScratch | null; daemon: Daemon | null; t
   const engine = engineDaemonProcess(s);
   if (engine === undefined) engineEnd = 'unscanned';
   else if (engine !== null) {
-    const identity = processOps.identity(engine.pid);
-    if (identity !== null) {
-      engineEnd = await end(processOps, { pid: engine.pid, identity, command: 'claude daemon run' }, { termMs: 15_000, killMs: 5_000 });
-      if (engineEnd === 'running') faults.push(`the scratch’s engine daemon ${engine.pid} did not exit after SIGKILL`);
-    }
+    engineEnd = await end(processOps, engine.held, { termMs: 15_000, killMs: 5_000 });
+    if (engineEnd === 'running') faults.push(`the scratch’s engine daemon ${engine.held.pid} did not exit after SIGKILL`);
   }
   const swept = await sweep(processOps, s.marks);
-  await attempt('removing the door’s environment record', 5_000, () => rmSync(s.doorEnv, { force: true })); // nothing writes it now
+  await attempt('removing the door’s environment record', 5_000, () => removeDoorRecords(s)); // nothing writes it now
   made.guard?.stop();
   record({ step: 'sweep', ...swept, woken, settled });
   // containment outside the scratch: the engine daemon's directory as at the run's start, but for the run's own entry,

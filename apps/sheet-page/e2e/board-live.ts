@@ -10,7 +10,7 @@ import { homedir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { chromium, type BrowserContext } from '@playwright/test';
 import { boardLiveConfig, CAPTURE_SHELL, CREDENTIAL_KEYS, daemonEnvProblems, doorEnvProblems, envHas, redacted, type DoorEnvDeps, type DoorEnvWant, installPathOf, jsonLines, MARKETPLACE, parseEnv0, pinnedCommit, pluginDirs, pluginProblems, PLUGINS, scratchRefusal, spendBreach, spendOf, transcriptRows, within, type BoardLiveConfig, type LogEvent, type Row, type Spend } from '../../../test/support/board-live';
-import { killMarked, marked, processOps } from '../../../test/support/board-live-lifecycle';
+import { killMarked, processOps, scratchDaemon, type Held } from '../../../test/support/board-live-lifecycle';
 import { BASE_KEYS, onPath, quote, refuseOnceHalted, ROOT, TEMP_ROOTS, type Scratch } from './live';
 
 export const BOARD_BARRIER = join(ROOT, 'test/support/sminos-board-barrier.sh');
@@ -271,14 +271,13 @@ const doorWant = (s: BoardScratch, modelEnv: Record<string, string>): DoorEnvWan
 const checkDeps: DoorEnvDeps = { real: (path) => (existsSync(path) ? realpathSync(path) : path), exists: existsSync, firstOnPath: (name, path) => onPath(name, path) };
 
 /**
- * The scratch configuration's engine daemon, proven so: a `daemon run` process of the run's (it carries the scratch's
- * marks) whose own environment names the scratch configuration. Its pid and `ps -E` line; null: none runs; undefined:
- * the scan failed. The only process the run signals as that daemon.
+ * The scratch configuration's engine daemon, proven so in one `ps` read (scratchDaemon): held by its pid and the start
+ * read with its argv and environment, and its `ps -E` line; null: none runs; undefined: the scan failed. The only
+ * process the run signals as that daemon, through `end`, which rechecks that start before each signal.
  */
-export function engineDaemonProcess(s: BoardScratch): { pid: number; line: string } | null | undefined {
+export function engineDaemonProcess(s: BoardScratch): { held: Held; line: string } | null | undefined {
   const all = processOps.scan();
-  if (all === null) return undefined;
-  return all.find((p) => / daemon run( |$)/.test(p.line.split(' CLAUDE_CONFIG_DIR=')[0]!) && marked(p.line, s.marks) && envHas(p.line, 'CLAUDE_CONFIG_DIR', s.config)) ?? null;
+  return all === null ? undefined : scratchDaemon(all, s.config, s.marks);
 }
 
 /**
