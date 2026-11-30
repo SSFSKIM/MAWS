@@ -95,7 +95,8 @@ export type Resolved =
    * one of them makes stale: artifacts.ts).
    */
   | { kind: 'artifact'; artifactId: string | null; sessions: PlacedSession[]; orphan: boolean; linked: string[] }
-  | { kind: 'refused'; reason: 'no-target' | 'malformed' | 'unavailable' };
+  /** `named` (the question sheet's C6.3, V1): `sheet.session` failed for the session the input names, not the readiness asked of it. */
+  | { kind: 'refused'; reason: 'no-target' | 'malformed' | 'unavailable'; named?: true };
 
 /** A lane B session as `laneB` placed it: the target and the spawner its record names (O12 M11). */
 export type PlacedSession = { target: Extract<SessionTarget, { lane: 'B' }>; launchedBy?: Spawner };
@@ -197,8 +198,19 @@ export interface SheetBindingSource {
 }
 /** The bindings of an endpoint made with none (a suite that gives none): never ready, so every sheet request is `unavailable`. */
 export const NO_SHEET_BINDINGS: SheetBindingSource = { ready: () => false, of: () => null };
-/** The spine or its index cannot say which app session names an engine session now. */
-export class SheetUnavailable extends Error {}
+/**
+ * The spine or its index cannot say which app session names an engine session now. `named` (C6.3, V1): the command failed
+ * for a named session, which the bindings' readiness asked alone may yet answer (`sheetReady`); an answer this build does
+ * not read is never `named`.
+ */
+export class SheetUnavailable extends Error {
+  constructor(
+    message: string,
+    readonly named = false,
+  ) {
+    super(message);
+  }
+}
 
 /**
  * `sheet.session` for one session, or for none: the binding the spine answers (null for none). It loads a cold spine.
@@ -207,13 +219,27 @@ export class SheetUnavailable extends Error {}
  */
 export async function askSheetSession(session: string | undefined, dispatch: EndpointServices['dispatch']): Promise<SheetIndexed> {
   const answer = await dispatch('machine', 'sheet.session', session === undefined ? {} : { session }).catch((error: unknown) => ({ ok: false as const, error: { code: 'internal', message: (error as Error).message } }));
-  if (!answer.ok) throw new SheetUnavailable(`the spine answered ${answer.error.code} (${answer.error.message})`);
+  if (!answer.ok) throw new SheetUnavailable(`the spine answered ${answer.error.code} (${answer.error.message})`, session !== undefined);
   const placement = field(answer.value, 'placement');
   if (placement === null) return null;
   const appSessionId = field(placement, 'appSessionId');
   if (!isId(appSessionId)) throw new SheetUnavailable('the spine answered a binding this build does not read');
   const spawner = field(field(placement, 'launchedBy'), 'member');
   return { appSessionId, ...(isId(spawner) ? { launchedBy: { member: spawner } } : {}) };
+}
+
+/**
+ * C6.3 (V1): whether the bindings can be read now, asked as `sheet.session` with no session (which fails alike for every
+ * session while they cannot). What tells a named session's own failure from the machine's condition.
+ */
+export async function sheetReady(dispatch: EndpointServices['dispatch']): Promise<boolean> {
+  try {
+    await askSheetSession(undefined, dispatch);
+    return true;
+  } catch (error) {
+    if (!(error instanceof SheetUnavailable)) throw error;
+    return false;
+  }
 }
 
 /** The resolver's answer: the target a rank is read on, or null (nobody holds a rank). */
@@ -245,7 +271,7 @@ async function sheetTarget(input: unknown, action: Action | undefined, placing: 
   } catch (error) {
     if (!(error instanceof SheetUnavailable)) throw error;
     placing.log(`endpoint: a sheet's session not placed: ${error.message}`);
-    return { kind: 'refused', reason: 'unavailable' };
+    return { kind: 'refused', reason: 'unavailable', ...(error.named ? { named: true as const } : {}) };
   }
   const placed = sheetPlacement(session, indexed, placing.records ?? { record: () => null });
   if (placed === null) return { kind: 'unknown' };

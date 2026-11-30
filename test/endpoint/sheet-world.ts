@@ -76,6 +76,8 @@ export class IndexTable {
   endpointReads = 0;
   /** The endpoint's read fails (a SQLite error) while still `ready`, as the index's synchronous read can. */
   endpointFails = false;
+  /** C6.3: the spine's named read (`sheet.session` for a session) fails while still `ready`, as it can there too. */
+  spineFails = false;
   bind(session: string, appSessionId: string, launchedBy?: string): void {
     this.rows.set(session, { appSessionId, ...(launchedBy === undefined ? {} : { launchedBy }) });
   }
@@ -83,6 +85,7 @@ export class IndexTable {
   readonly spine: SheetBindings = {
     ready: () => this.ready,
     of: (session) => {
+      if (this.spineFails) throw new Error('SQLITE_IOERR: disk I/O error');
       const row = this.rows.get(session);
       return row === undefined ? null : { appSessionId: row.appSessionId, launchedBy: row.launchedBy ?? null };
     },

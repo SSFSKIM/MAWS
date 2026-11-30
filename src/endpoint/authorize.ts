@@ -112,9 +112,10 @@ import { OFFERS, type OfferRow, type Offers } from './offers';
 import { aboveCeiling, MachineSetup, SETUP_DIRECTORY_COMMANDS, spawnRefusal, type Policy } from './policy';
 import { readerOf } from './readers';
 import { dispatchAs, type EndpointServices } from './services';
+import { refusedAs, UNREAD } from './sheet-standing';
 import type { CheckoutSource, RecordSource, SessionRecord, SessionTarget } from './sources';
 import { Assertions, deviceOf, stepUpRequired, verifyDeviceStepUp } from './step-up';
-import { artifactShortCut, CheckoutBounds, ownTaskList, placeArtifact, resolveSubscription, resolveTarget, withinCheckout, type HeldNames, type Placement, type Placing, type RecordMembers, type Resolved, type SheetPlacement, type Spawner } from './targets';
+import { artifactShortCut, CheckoutBounds, ownTaskList, placeArtifact, resolveSubscription, resolveTarget, sheetReady, withinCheckout, type HeldNames, type Placement, type Placing, type RecordMembers, type Resolved, type SheetPlacement, type Spawner } from './targets';
 
 /**
  * `session`: a call's own (P5 O7 M4, RL2's `call.session`), which the `checkout` target rule reads. A `stream` (P5 O7 M3)
@@ -527,7 +528,11 @@ export class Authorizer {
     // P5 O7 M5a: a machine owner stands on every artifact, read before any link is placed; a listing by a session is
     // the session's, which they view as anyone does (the short cut admits artifacts, never a session).
     const shortCut = row.target === 'artifact' && (await reads.owners()).includes(who.member) ? artifactShortCut(name, input, action, reads.held()) : null;
-    const resolved = shortCut ?? (await resolveTarget(row.target, input, action, placing, request.session, name));
+    let resolved: Resolved = shortCut ?? (await resolveTarget(row.target, input, action, placing, request.session, name));
+    // C6.3 (V1): to the class, a named `sheet.session` that failed while the bindings' readiness holds is a session whose
+    // ownership could not be established (`refusedAs`), refused as one placed nowhere is; the readiness failing is the
+    // machine's condition, `unavailable` to every class, as it is to a native device whatever failed
+    if (ownFloor && resolved.kind === 'refused' && resolved.named === true && refusedAs(who.clientClass, UNREAD) === 'class' && (await sheetReady(reads.dispatch))) resolved = { kind: 'unknown' };
     if (resolved.kind === 'refused') return no(resolved.reason);
     // The question sheet's C6.1 (N23): an id the sheet's resolver places nowhere is refused only after the inputs the
     // floor reads of a placed one (the machine's owners, which a certificate-enrolled machine authenticates), so a caller

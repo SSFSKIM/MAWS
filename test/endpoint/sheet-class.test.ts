@@ -246,6 +246,32 @@ describe.each(KINDS)('every answer short of ownership on a $kind session is `cla
     expect(w.inbox(S).map((line) => line.key)).toEqual(['desk-00000880']);
   });
 
+  it('is `class` to an owner for a body, a put and a query once the machine cannot read its session’s binding, its readiness holding; `unavailable` once the readiness fails, and to a native device', async () => {
+    const w = await sheetWorld();
+    const { B, b1, bw } = w.org;
+    const S = session(0x816);
+    seed(w, S);
+    place(w, S, { owners: [B] });
+    const [phone, mac] = [await w.open(bw, B), await w.open(b1, B)];
+    const lines = [answer('desk-00000890')];
+    const put = await phone.put(S, lines, await bound(w, S, lines));
+    expect(put.outcome).toMatchObject({ state: 'done', result: { ok: true } });
+    w.index.spineFails = true; // `sheet.session` for a session fails at the machine while it still says it is ready
+    expect(await phone.body(S, { ref: README })).toEqual({ ok: false, code: 'class' });
+    const more = [answer('desk-00000891', 'q2')];
+    expect((await phone.put(S, more, await bound(w, S, more))).ack).toEqual({ state: 'refused', reason: 'class' });
+    expect(await phone.query(put.action)).toEqual({ state: 'refused', reason: 'class' });
+    // a native device's paths stay C6.1's
+    expect(await mac.body(S, { ref: README })).toEqual({ ok: false, code: 'unavailable' });
+    expect(await mac.query(put.action)).toEqual({ state: 'unavailable' });
+    // the readiness itself failing is the machine's condition, to the class too
+    w.index.ready = false;
+    expect(await phone.body(S, { ref: README })).toEqual({ ok: false, code: 'unavailable' });
+    expect((await phone.put(S, more, await bound(w, S, more))).ack).toEqual({ state: 'refused', reason: 'unavailable' });
+    expect(await phone.query(put.action)).toEqual({ state: 'unavailable' });
+    expect(w.inbox(S).map((line) => line.key)).toEqual(['desk-00000890']);
+  });
+
   it('judges a refusal reached past the floor again at ownership as it is sent', async () => {
     const w = await sheetWorld();
     const { A, B, bw } = w.org;

@@ -44,6 +44,9 @@ export function lostAs(clientClass: DeviceClass): 'class' | 'grade' {
   return clientClass === 'web-cards' ? 'class' : 'grade';
 }
 
+/** C6.3 (V1): the verdict of a session whose own binding could not be read while the bindings were ready. */
+export const UNREAD = { is: 'unavailable', unread: true } as const;
+
 /**
  * C6.3 (V1, V12): what a caller of `clientClass` is told for a verdict that is neither `holds` nor `moved`. `lost` is
  * `lostAs`. `unavailable` is the bindings not readable, said as such to every caller; but where they were ready and this

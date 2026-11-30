@@ -10,7 +10,8 @@ import { join } from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { endableClientRef } from '@shared/ipc/client';
 import type { HostResponse } from '@shared/ipc/host-protocol';
-import type { SheetCardsBody } from '@shared/sheet/cards';
+import { SheetCardsBodySchema, type SheetCardsBody } from '@shared/sheet/cards';
+import { SheetViewPageSchema } from '@shared/sheet/view';
 import type { SessionRanks } from '../../src/endpoint/authorize';
 import type { RemoteChannel } from '../../src/endpoint/channels';
 import { Interest } from '../../src/endpoint/interest';
@@ -18,6 +19,7 @@ import { SheetCards } from '../../src/endpoint/sheet-cards';
 import type { SessionRecord } from '../../src/endpoint/sources';
 import { Subscriptions, type Plane, type SessionSubscription } from '../../src/endpoint/subscriptions';
 import { asked, rewriteState, seedRecord } from '../support/sheet-records';
+import { BIND_VECTORS } from '../support/sheet-bind-vectors';
 import type { SheetDevice } from '../support/sheet-device';
 import { sheetWorld, stopSheetWorlds, type SheetWorld } from './sheet-world';
 import { act, done, evs, HUB, laneAMember, makeOrg, of, openRemote, plane, PROJECT, sminos, snapshots, startEndpoint, stopAll, subscribe, until as eventually, type Fixture, type Org, type Remote } from './sub-harness';
@@ -124,6 +126,50 @@ describe('a stopped MAWS-run session’s cards (V13; the first test: `ended unav
     expect(phone.cardSets('c')).toHaveLength(1);
     expect(phone.ended('c')).toBeNull();
   });
+
+  for (const heard of ['that it holds no such session', 'the launch’s status'] as const) {
+    it(`gives way to a launch’s opening still reading its cards when the probe hears ${heard}`, async () => {
+      const w = await sheetWorld();
+      const { B, bw } = w.org;
+      const S = session(heard.startsWith('that') ? 0x903 : 0x904);
+      seed(w, S);
+      await MAWS_STOPPED.place(w, S, { owners: [B] });
+      const launch = () => {
+        w.engine.set(app(S), { launchId: 'launch-2', engineSessionId: S });
+        w.emit('session.status', { appSessionId: app(S), status: { launchId: 'launch-2', engineSessionId: S } }, 'engine-host');
+      };
+      const phone = await w.open(bw, B, CARDS);
+      let probe: ReturnType<SheetWorld['hold']>;
+      let opening: ReturnType<SheetDevice['cards']>;
+      if (heard.startsWith('that')) {
+        // the status read by the subscription's placement, then by its stream, then by the probe: its answer made, held
+        probe = w.hold('session.status', 3);
+        opening = phone.cards('c', MAWS_STOPPED.sub(S));
+        await probe.reached;
+      } else {
+        // the stream's own status held (no such session), the launch shown, then the probe asks and hears the launch
+        const own = w.hold('session.status', 2);
+        opening = phone.cards('c', MAWS_STOPPED.sub(S));
+        await own.reached;
+        probe = w.hold('session.status', 1);
+        w.engine.set(app(S), { launchId: 'launch-2', engineSessionId: S });
+        own.release();
+        await probe.reached;
+      }
+      const items = w.hold('session.pendingItems', 1); // the launch's opening, reading its cards
+      launch();
+      await items.reached;
+      probe.release();
+      await sleep(300);
+      expect(phone.feed('c').filter((m) => m.t === 'subbed' || m.t === 'ended')).toEqual([]);
+      items.release();
+      expect(await opening).toMatchObject({ t: 'subbed', epoch: 'launch-2' });
+      await until(() => phone.cardSets('c').length === 1, 'the launch’s set');
+      await sleep(200);
+      expect(phone.feed('c').flatMap((m) => (m.t === 'subbed' ? [(m as unknown as { epoch: string }).epoch] : []))).toEqual(['launch-2']);
+      expect(phone.ended('c')).toBeNull();
+    });
+  }
 });
 
 describe.each(KINDS)('the sheet part of a $kind session’s cards (B1, B7)', (k) => {
@@ -527,18 +573,21 @@ describe('today’s cards beside the sheet part (B16)', () => {
 
   const RUN = session(0x9b1);
   const TERMINAL = session(0x9b2);
-  /** A sheet with an open question, one page, as the machine's `sheet.cards` answers it. */
-  const sheetCut = (id: string) => ({ page: { v: 1, session: id, exists: true, seq: 1, cut: 'b16'.padEnd(32, '0'), page: 0, pages: 1, items: [{ part: 'open', question: { id: 'q1', revision: 1, question: 'Which way?' } }], door: { known: false } }, unreadable: false });
+  /** A sheet with an open question (the binding's least vector), one page, as the machine's `sheet.cards` answers it. */
+  const sheetCut = (id: string) => ({ page: { v: 1, session: id, exists: true, seq: 1, cut: 'b16'.padEnd(32, '0'), page: 0, pages: 1, items: [{ part: 'open', question: BIND_VECTORS[0]!.question }], door: { known: false } }, unreadable: false });
   const isPart = (body: Record<string, unknown>) => 'sheet' in body;
   const cardSets = (r: Remote, sub: string) => snapshots(r, sub).filter((body) => !isPart(body));
-  /** What the plane sent on `sub`: its first and last card sets and its events, their clocks and digests aside. */
+  /** Card sets and events as compared: their clocks and digests aside. */
+  const compared = (value: unknown) => JSON.stringify(value, (key, v: unknown) => (key === 'requestDigest' ? 'digest' : typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v) ? 'at' : v));
+  /** What the plane sent on `sub`: its first and last card sets and its events. */
   const cardsOf = (r: Remote, sub: string) => {
     const sets = cardSets(r, sub);
-    return JSON.stringify([sets[0], sets.at(-1), evs(r, sub).map((e) => e.body)], (key, value: unknown) => (key === 'requestDigest' ? 'digest' : typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value) ? 'at' : value));
+    return compared([sets[0], sets.at(-1), evs(r, sub).map((e) => e.body)]);
   };
 
   it('answers a MAWS-run session’s question and permission by `session.answer` and a terminal session’s question by `sminos.answer`, its card sets the same with and without the part', async () => {
     const seen: string[] = [];
+    expect(SheetViewPageSchema.safeParse(sheetCut(RUN).page).success).toBe(true);
     for (const capabilities of [['rl2.sheet', 'rl2.sheet-cards'], ['rl2.sheet']]) {
       const index = new Map([[RUN, { appSessionId: 'app-r' }]]);
       const f = await startEndpoint(org, started, { sheetBindings: { ready: () => true, of: (id) => index.get(id) ?? null } });
@@ -557,13 +606,16 @@ describe('today’s cards beside the sheet part (B16)', () => {
       expect(await subscribe(phone, 'a', { lane: 'A', id: TERMINAL }, { view: 'cards' })).toMatchObject({ t: 'subbed' });
       const part = capabilities.includes('rl2.sheet-cards');
       await eventually(() => ['a', 'b'].every((sub) => snapshots(phone, sub).some(isPart) === part && cardSets(phone, sub).length > 0), 'the card sets, and the part beside them where listed');
+      // the part, as the page reads it
+      for (const sub of ['a', 'b']) for (const body of snapshots(phone, sub).filter(isPart)) expect(SheetCardsBodySchema.safeParse(body).success).toBe(true);
 
       // the MAWS-run session's two, answered from their cards as the page answers them
       type Card = { item: { kind: 'question' | 'permission'; request: { requestId: string } }; context: { launchId: string; engineSessionId: string }; requestDigest: unknown };
       const cards = cardSets(phone, 'b').at(-1)!.pendingItems as Card[];
       expect(cards.map((card) => card.item.kind).sort()).toEqual(['permission', 'question']);
       const given = { question: { kind: 'question', answers: { 'Which way?': 'left' } }, permission: { kind: 'permission', decision: 'allow', scope: 'once' } };
-      for (const card of cards) {
+      let middle = '';
+      for (const [n, card] of cards.entries()) {
         const action = await phone.device.webauthn(
           phone.device.action({ machine: f.ref, action: 'session.answer', session: 'app-r', context: { lane: 'B', ...card.context }, requestDigest: card.requestDigest as never, args: { appSessionId: 'app-r', requestId: card.item.request.requestId, answer: given[card.item.kind] } }),
           HUB,
@@ -571,6 +623,8 @@ describe('today’s cards beside the sheet part (B16)', () => {
         const from = phone.inbox.length;
         expect(await act(phone, action)).toBe('ok');
         expect(await done(phone, action, from)).toEqual({ state: 'done', result: { outcome: 'delivered' } });
+        // the set between the two answers: the other card alone
+        if (n === 0) middle = compared(await eventually(() => cardSets(phone, 'b').find((set) => (set.pendingItems as unknown[]).length === 1), 'the one-card set'));
       }
       expect([...f.host.answered].sort()).toEqual(['app-r rq-p', 'app-r rq-q']);
       await eventually(() => (cardSets(phone, 'b').at(-1)?.pendingItems as unknown[] | undefined)?.length === 0, 'the cards settled');
@@ -593,7 +647,7 @@ describe('today’s cards beside the sheet part (B16)', () => {
       await eventually(() => evs(phone, 'a').length > 0, 'the settlement');
       await sleep(200);
       expect(of(phone, 'a').concat(of(phone, 'b')).some((m) => m.t === 'ended')).toBe(false);
-      seen.push(cardsOf(phone, 'b') + cardsOf(phone, 'a'));
+      seen.push(cardsOf(phone, 'b') + middle + cardsOf(phone, 'a'));
       await stopAll(started);
     }
     expect(seen[0]).toEqual(seen[1]);
