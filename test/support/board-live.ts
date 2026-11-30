@@ -388,7 +388,7 @@ export function textsOf(value: unknown): string[] {
 export interface Row {
   type?: string;
   timestamp?: string;
-  attachment?: { type?: string; hookName?: string; content?: unknown };
+  attachment?: { type?: string; hookName?: string; hookEvent?: string; content?: unknown; stdout?: unknown };
   message?: { id?: string; role?: string; model?: string; content?: unknown; usage?: Record<string, number | undefined> };
 }
 
@@ -408,13 +408,29 @@ export function firstMessageFrom(rows: Row[], from: number): { index: number; te
   return null;
 }
 
-/** The context hooks added at or after row `from`, each attachment's text. */
-export function hookContextFrom(rows: Row[], from: number): { hook: string; text: string }[] {
+/**
+ * The context hooks added at or after row `from`: a SessionStart hook's plain output, which the engine records as a
+ * `hook_success` attachment (its `content`, else its `stdout`), and a hook's JSON `additionalContext`
+ * (`hook_additional_context`). `saved`: the engine kept an output too large for the row in a file, the row holding only
+ * a "saved to:" pointer to it.
+ */
+export function hookContextFrom(rows: Row[], from: number): { hook: string; text: string; saved: boolean }[] {
   return rows.slice(from).flatMap((row) => {
-    if (row.type !== 'attachment' || row.attachment?.type !== 'hook_additional_context') return [];
-    const content = row.attachment.content;
-    return (Array.isArray(content) ? content : [content]).flatMap((text) => (typeof text === 'string' ? [{ hook: row.attachment!.hookName ?? '', text }] : []));
+    const a = row.type === 'attachment' ? row.attachment : undefined;
+    if (a === undefined) return [];
+    const content = a.type === 'hook_additional_context' ? a.content : a.type === 'hook_success' && a.hookEvent === 'SessionStart' ? (a.content ?? a.stdout) : undefined;
+    return (Array.isArray(content) ? content : [content]).flatMap((text) => (typeof text === 'string' ? [{ hook: a.hookName ?? '', text: text.trim(), saved: /\bsaved to: /.test(text) }] : []));
   });
+}
+
+/** The rows after `from`, one JSON line each: its type, its attachment's type, hook and event, and the first 300 characters of its text, `secrets` redacted. */
+export function rowsDiagnostic(rows: Row[], from: number, secrets: readonly string[]): string {
+  return rows.slice(from).map((row) => {
+    const a = row.attachment;
+    const content = a ? (a.content ?? a.stdout) : row.message?.content;
+    const text = a ? (Array.isArray(content) ? content.filter((t) => typeof t === 'string').join('\n') : typeof content === 'string' ? content : '') : textOf(content);
+    return JSON.stringify({ type: row.type ?? null, attachment: a?.type ?? null, hookName: a?.hookName ?? null, hookEvent: a?.hookEvent ?? null, text: redacted(text, secrets).slice(0, 300) });
+  }).join('\n');
 }
 
 /** The Bash calls at or after row `from`: each command and its result's text (null while it runs). */

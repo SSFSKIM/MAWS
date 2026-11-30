@@ -64,7 +64,7 @@ import { BOARD_WORDS } from '../../../src/renderer/src/task-board/copy';
 import { RELAY_URL } from '../../../src/engine-host/relay-url';
 import { relayDown } from '../../../test/support/board-live-relay';
 import {
-  bashCallsFrom, boundFrom, commandProblems, daemonEntryChanges, daemonLogNames, doneNoticeProblems, engineDaemonEntry, pinnedModelProblems, preWakeDaemonProblems, firstMessageFrom, hookContextFrom, inertProblems, isNoticeTo, LAST_STEP, modelCalls, newEvents, outcomeProblems, spendBreach, taskLine, textsOf, type BoardLiveConfig, type LogEvent,
+  bashCallsFrom, boundFrom, commandProblems, CREDENTIAL_KEYS, rowsDiagnostic, daemonEntryChanges, daemonLogNames, doneNoticeProblems, engineDaemonEntry, pinnedModelProblems, preWakeDaemonProblems, firstMessageFrom, hookContextFrom, inertProblems, isNoticeTo, LAST_STEP, modelCalls, newEvents, outcomeProblems, spendBreach, taskLine, textsOf, type BoardLiveConfig, type LogEvent,
 } from '../../../test/support/board-live';
 import { end, exited, quiesce, removal, sweep, takeWoken, type Held } from '../../../test/support/board-live-lifecycle';
 import { PAIRING } from '../src/copy';
@@ -636,75 +636,88 @@ test('the board live: a terminal session assigns the human tasks and is answered
       const baseline = await chatSince(scratch, started);
       expect(baseline.filter((e) => isNoticeTo(e, sid)), 'the baseline: step 6’s comment’s notice, and none for step 8’s decline').toHaveLength(1);
       const rowsBefore = rows().length;
-      // the session the door wakes is the run's to end: the teardown takes it (made.woken, else found by the session's id)
-      await field(page, ids.console).fill(TYPED.done);
-      const request = page.waitForRequest(isAct, WAIT);
-      const response = page.waitForResponse((r) => isAct(r.request()), WAIT);
-      await act(press(page, ids.console, BOARD_WORDS.done));
-      const line = JSON.parse((await request).postData()!.trim()) as Record<string, unknown>;
-      expect(line, 'the box untouched: a wake').toMatchObject({ act: 'done', task: ids.console, text: TYPED.done, wake: true });
-      const answer = (await (await response).json()) as { verdicts?: { verdict: string; told?: string; outcome?: string }[] };
-      expect(answer.verdicts?.[0], 'applied by the door, inside a session’s variable (B.j)').toMatchObject({ verdict: 'applied', told: 'wake' });
-      const doneKey = answer.verdicts![0]!.outcome!;
-      await expect(card(page, ids.console).locator('[data-task-closing="done"] [data-task-sent]')).toHaveText(BOARD_WORDS.woken(who), { timeout: 15_000 });
-      await picture(page, '9a-done');
-      // the setup's check on the woken process, before anything of A4 counts
-      const pid = await until('the woken session’s process', 120_000, () => wokenPid() ?? null).catch(() => null);
-      if (pid === null) throw new SetupFault('the Done’s wake started no process of the session inside the scratch within two minutes');
-      const taken = takeWoken(processOps, pid, scratch.marks); // ended by the teardown whatever its evidence: it carries the scratch
-      if (taken.state === 'held') made.woken = taken.held;
-      // the session's process shows its spare worker's start-up environment (the session's own arrives over the engine
-      // daemon's socket), so it is held to the scratch's homes alone; the route is the daemon's, judged on the daemon
-      const problems = taken.state === 'foreign' ? [taken.why] : wokenSessionProblems(processOps.line(pid), scratch);
-      if (processOps.line(pid)?.includes(` CLAUDE_CODE_SESSION_ID=${STAND_IN}`)) problems.push('it carries the daemon’s stand-in session id');
-      const engine = daemonVerdict(scratch, config.modelEnv);
-      if (!engine.running && engine.problems.length === 0) problems.push('no engine daemon of the scratch configuration runs');
-      problems.push(...engine.problems.map((problem) => `its engine daemon: ${problem}`));
-      if (problems.length > 0) throw new SetupFault(`the woken session did not run inside the scratch: ${problems.join('; ')}`);
-      const job = await until('the engine daemon’s log naming the session’s job', 30_000, () => daemonLogNames(daemonLogOf(scratch, config.modelEnv) ?? '', sid)).catch(() => false);
-      if (!job) throw new SetupFault(`the scratch’s daemon.log names no bg job of ${sid.slice(0, 8)}`);
-      await until('the woken session’s transcript under the scratch configuration', 60_000, () => rows().length > rowsBefore);
-      // its bridge, a function hook: the background session loaded the installed plugin with function hooks on
-      const bridge = await until('the woken session’s bridge', 90_000, () => ping(scratch, sid)).catch(() => null);
-      if (bridge === null) throw new SetupFault('the woken session’s bridge never answered: it did not load the installed plugin with function hooks on');
-      // A4's effects, each seen
-      const member = (await membersOf(scratch)).find((m) => m.session === sid);
-      expect(member?.engine?.kind, 'sminos lists the session running in the background').toBe('bg');
-      const notice = `[tasks v1] The human marked ${ids.console} done, a task you assigned. Read it: sminos task show ${ids.console}`;
-      const first = await until('the woken session’s first message', TURN_MS, () => firstMessageFrom(rows(), rowsBefore));
-      expect(first.text, 'its first message is the notice').toContain(notice);
-      const context = hookContextFrom(rows(), rowsBefore).map((c) => c.text).join('\n');
-      expect(context, 'its start context names the act').toContain(`marked ${ids.console} done`);
-      expect(context, 'and step 8’s decline').toContain(`declined ${ids.invoice}`);
-      for (const title of [...Object.values(TITLES), REVISED]) expect(context, 'with no title').not.toContain(title);
-      const showCall = await until('the woken session’s `task show`', TURN_MS, () => bashCallsFrom(rows(), rowsBefore).find((c) => new RegExp(`task show ${ids.console}\\b`).test(c.command) && c.result !== null));
-      expect(showCall.result, 'the note, read in the session').toContain(TYPED.done);
-      await idle(scratch, sid);
-      const pinned = pinnedModelProblems(rows().slice(rowsBefore), config.model);
-      if (pinned.length > 0) throw new SetupFault(`the woken session’s calls: ${pinned.join('; ')}`);
-      // both outcomes by the keys their verdicts named: the Done sent as a notice that woke the asker, both shown to it
-      const outcomes = await until('the Done shown to the session', 60_000, async () => {
-        const done = ((await taskOf(scratch, ids.console)).outcomes ?? []).find((o) => o.key === doneKey);
-        return done?.shown ? done : null;
-      });
-      expect(outcomeProblems(outcomes, { key: doneKey, kind: 'done', text: TYPED.done, session: sid, woke: true }), 'the Done’s outcome').toEqual([]);
-      const decline = ((await taskOf(scratch, ids.invoice)).outcomes ?? []).find((o) => o.key === declined);
-      expect(outcomeProblems(decline, { key: declined, kind: 'declined', text: TYPED.decline, session: sid, woke: false }), 'step 8’s decline, shown at the start').toEqual([]);
-      const after = await chatSince(scratch, started);
-      const fresh = newEvents(baseline, after);
-      expect(doneNoticeProblems(fresh, { text: notice, session: sid }), 'exactly one new event: the Done’s notice, to the asker').toEqual([]);
-      const everything = logFileEvents(scratch);
-      expect(everything.length, 'the log’s files read').toBeGreaterThanOrEqual(after.length);
-      expect(everything.filter((e) => textsOf(e).some((text) => text.includes(TYPED.done))), 'the note in no event of the log, of any kind').toEqual([]);
-      const byHand = await boardSminos(scratch, ['task', 'done', ids.rotate, '--note', 'by hand'], { CLAUDE_CODE_SESSION_ID: STAND_IN });
-      expect(byHand.status, 'the command inside a session refuses (exit 3)').toBe(3);
-      writeFileSync(join(config.out, '9-transcript-tail.txt'), rows().slice(rowsBefore).map((r) => JSON.stringify({ type: r.type, content: r.message?.content ?? r.attachment?.content }).slice(0, 2_000)).join('\n'));
-      if (made.woken !== null) {
-        const ended = await end(processOps, made.woken);
-        if (ended === 'exited') made.woken = null;
-        else throw new Error(`the woken session ${pid} did not exit when ended`);
+      // from here on a failure keeps the woken session's rows, as kinds and text starts, redacted: what step 9 read
+      try {
+        // the session the door wakes is the run's to end: the teardown takes it (made.woken, else found by the session's id)
+        await field(page, ids.console).fill(TYPED.done);
+        const request = page.waitForRequest(isAct, WAIT);
+        const response = page.waitForResponse((r) => isAct(r.request()), WAIT);
+        await act(press(page, ids.console, BOARD_WORDS.done));
+        const line = JSON.parse((await request).postData()!.trim()) as Record<string, unknown>;
+        expect(line, 'the box untouched: a wake').toMatchObject({ act: 'done', task: ids.console, text: TYPED.done, wake: true });
+        const answer = (await (await response).json()) as { verdicts?: { verdict: string; told?: string; outcome?: string }[] };
+        expect(answer.verdicts?.[0], 'applied by the door, inside a session’s variable (B.j)').toMatchObject({ verdict: 'applied', told: 'wake' });
+        const doneKey = answer.verdicts![0]!.outcome!;
+        await expect(card(page, ids.console).locator('[data-task-closing="done"] [data-task-sent]')).toHaveText(BOARD_WORDS.woken(who), { timeout: 15_000 });
+        await picture(page, '9a-done');
+        // the setup's check on the woken process, before anything of A4 counts
+        const pid = await until('the woken session’s process', 120_000, () => wokenPid() ?? null).catch(() => null);
+        if (pid === null) throw new SetupFault('the Done’s wake started no process of the session inside the scratch within two minutes');
+        const taken = takeWoken(processOps, pid, scratch.marks); // ended by the teardown whatever its evidence: it carries the scratch
+        if (taken.state === 'held') made.woken = taken.held;
+        // the session's process shows its spare worker's start-up environment (the session's own arrives over the engine
+        // daemon's socket), so it is held to the scratch's homes alone; the route is the daemon's, judged on the daemon
+        const problems = taken.state === 'foreign' ? [taken.why] : wokenSessionProblems(processOps.line(pid), scratch);
+        if (processOps.line(pid)?.includes(` CLAUDE_CODE_SESSION_ID=${STAND_IN}`)) problems.push('it carries the daemon’s stand-in session id');
+        const engine = daemonVerdict(scratch, config.modelEnv);
+        if (!engine.running && engine.problems.length === 0) problems.push('no engine daemon of the scratch configuration runs');
+        problems.push(...engine.problems.map((problem) => `its engine daemon: ${problem}`));
+        if (problems.length > 0) throw new SetupFault(`the woken session did not run inside the scratch: ${problems.join('; ')}`);
+        const job = await until('the engine daemon’s log naming the session’s job', 30_000, () => daemonLogNames(daemonLogOf(scratch, config.modelEnv) ?? '', sid)).catch(() => false);
+        if (!job) throw new SetupFault(`the scratch’s daemon.log names no bg job of ${sid.slice(0, 8)}`);
+        await until('the woken session’s transcript under the scratch configuration', 60_000, () => rows().length > rowsBefore);
+        // its bridge, a function hook: the background session loaded the installed plugin with function hooks on
+        const bridge = await until('the woken session’s bridge', 90_000, () => ping(scratch, sid)).catch(() => null);
+        if (bridge === null) throw new SetupFault('the woken session’s bridge never answered: it did not load the installed plugin with function hooks on');
+        // A4's effects, each seen
+        const member = (await membersOf(scratch)).find((m) => m.session === sid);
+        expect(member?.engine?.kind, 'sminos lists the session running in the background').toBe('bg');
+        const notice = `[tasks v1] The human marked ${ids.console} done, a task you assigned. Read it: sminos task show ${ids.console}`;
+        const first = await until('the woken session’s first message', TURN_MS, () => firstMessageFrom(rows(), rowsBefore));
+        expect(first.text, 'its first message is the notice').toContain(notice);
+        // the start context: a SessionStart hook's output, recorded after the transcript as the session resumes, on some
+        // paths after the notice's row, so waited for; one the engine kept in a file is a failure with that reason
+        const context = await until('the woken session’s start context naming the act', TURN_MS, () => {
+          const got = hookContextFrom(rows(), rowsBefore);
+          const saved = got.find((c) => c.saved);
+          if (saved !== undefined) throw new Error(`the start context was kept in a file, not in the transcript: ${saved.text.slice(0, 300)}`);
+          const text = got.map((c) => c.text).join('\n');
+          return text.includes(`marked ${ids.console} done`) ? text : null;
+        });
+        expect(context, 'and step 8’s decline').toContain(`declined ${ids.invoice}`);
+        for (const title of [...Object.values(TITLES), REVISED]) expect(context, 'with no title').not.toContain(title);
+        const showCall = await until('the woken session’s `task show`', TURN_MS, () => bashCallsFrom(rows(), rowsBefore).find((c) => new RegExp(`task show ${ids.console}\\b`).test(c.command) && c.result !== null));
+        expect(showCall.result, 'the note, read in the session').toContain(TYPED.done);
+        await idle(scratch, sid);
+        const pinned = pinnedModelProblems(rows().slice(rowsBefore), config.model);
+        if (pinned.length > 0) throw new SetupFault(`the woken session’s calls: ${pinned.join('; ')}`);
+        // both outcomes by the keys their verdicts named: the Done sent as a notice that woke the asker, both shown to it
+        const outcomes = await until('the Done shown to the session', 60_000, async () => {
+          const done = ((await taskOf(scratch, ids.console)).outcomes ?? []).find((o) => o.key === doneKey);
+          return done?.shown ? done : null;
+        });
+        expect(outcomeProblems(outcomes, { key: doneKey, kind: 'done', text: TYPED.done, session: sid, woke: true }), 'the Done’s outcome').toEqual([]);
+        const decline = ((await taskOf(scratch, ids.invoice)).outcomes ?? []).find((o) => o.key === declined);
+        expect(outcomeProblems(decline, { key: declined, kind: 'declined', text: TYPED.decline, session: sid, woke: false }), 'step 8’s decline, shown at the start').toEqual([]);
+        const after = await chatSince(scratch, started);
+        const fresh = newEvents(baseline, after);
+        expect(doneNoticeProblems(fresh, { text: notice, session: sid }), 'exactly one new event: the Done’s notice, to the asker').toEqual([]);
+        const everything = logFileEvents(scratch);
+        expect(everything.length, 'the log’s files read').toBeGreaterThanOrEqual(after.length);
+        expect(everything.filter((e) => textsOf(e).some((text) => text.includes(TYPED.done))), 'the note in no event of the log, of any kind').toEqual([]);
+        const byHand = await boardSminos(scratch, ['task', 'done', ids.rotate, '--note', 'by hand'], { CLAUDE_CODE_SESSION_ID: STAND_IN });
+        expect(byHand.status, 'the command inside a session refuses (exit 3)').toBe(3);
+        writeFileSync(join(config.out, '9-transcript-tail.txt'), rows().slice(rowsBefore).map((r) => JSON.stringify({ type: r.type, content: r.message?.content ?? r.attachment?.content }).slice(0, 2_000)).join('\n'));
+        if (made.woken !== null) {
+          const ended = await end(processOps, made.woken);
+          if (ended === 'exited') made.woken = null;
+          else throw new Error(`the woken session ${pid} did not exit when ended`);
+        }
+        return { line, answer, woken: { pid, engine: member?.engine, proven: 'the session carries the scratch configuration and sminos home; its engine daemon the scratch’s homes, the run’s model variables, function hooks and the engine first on PATH; the daemon’s log names its job; its calls are on the pinned model' }, notice: first.text.slice(0, 600), fresh: fresh as LogEvent[], byHand: byHand.status };
+      } catch (error) {
+        await bounded('the woken session’s rows', 15_000, Promise.resolve().then(() => writeFileSync(join(config.out, '9-woken-rows.jsonl'), `${rowsDiagnostic(rows(), rowsBefore, CREDENTIAL_KEYS.map((key) => config.modelEnv[key] ?? ''))}\n`))).catch(() => undefined);
+        throw error;
       }
-      return { line, answer, woken: { pid, engine: member?.engine, proven: 'the session carries the scratch configuration and sminos home; its engine daemon the scratch’s homes, the run’s model variables, function hooks and the engine first on PATH; the daemon’s log names its job; its calls are on the pinned model' }, notice: first.text.slice(0, 600), fresh: fresh as LogEvent[], byHand: byHand.status };
     }, { model: true });
 
     // ---- 10. last, since it ends the daemon: stopped, started, killed (B.k) ------------------------------------
