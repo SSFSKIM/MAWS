@@ -25,7 +25,7 @@ How to see each of these is Concrete Steps. What closes the child is its accepta
 - [x] (2026-11-29) M3 — The page's place for the board: its reads, its acts, its memory. Reviewed clean after two fix rounds (a card's currency judged by its id rather than the read it draws, then a tie at one `seq` won by the later answer; the host's kept lines outliving their verdict and their pairing; a second `seen` in one viewing; reads outliving the Closed tab and a hidden tab). Gate run 46237188522 on the last fix. The holder's tests stand unedited: the board's requests are a `BoardApi` beside `Api`, and `Workspace`'s board is one optional prop.
 - [x] (2026-11-30) M4 — The board drawn: the list and the card. Reviewed clean after two fix rounds (K13 claiming a wake the record did not establish; a closed card losing an unanswered act's retry; `seen` acknowledging the wrong read and outliving its viewing and pairing; a narrow deep link left blank on a failed read). H7 (the rig ends its daemon's engine host) and H8 (the Markdown's actions replaced, not merged) landed in it at the holder's request. Gate run 46326444082 on the last fix (`--class1a linux`, the pool having stopped starting jobs); `e2e:lane-a` and `e2e:supervisor-daemon` green on ec5c49546 in run 46298691768.
 - [x] (2026-11-30) Landing B2a (M1 to M4): landed as #918, master a1fbca71d (the architect's merged-tree gate, run 46343850697, green). The report is `2026-11-28-task-board-b2-local-page.report.md` beside this document.
-- [ ] M5 — Live on the Mac runner with a real terminal session; the default turned on.
+- [x] (2026-11-30) M5 — Live on the Mac runner with a real terminal session; the default turned on. Accepted by paid run 4 (CI-opt `0115a0f0bb12-20261130T153136Z`, at 0115a0f0b): steps 0 to 11 live on Haiku through the relay, US$0.0059 over 12 calls, containment held (the door's and the engine daemon's environments the scratch's, the daemon's `/tmp` entry the run's alone and gone at the end, nothing left running). Runs 1 to 3 stopped on faults of the rig, each fixed and reviewed (below, Outcomes); six dry runs, the last green on the same head. `TASK_BOARD_DEFAULT_ON` is true in 4102c10dc, after master (B3a, 65c0b72f7) was merged in.
 - [ ] Landing B2b (M5).
 
 ## Words this document adds
@@ -334,7 +334,7 @@ It carries nothing of any task: it tells a tab to read. As built, a connection t
 ### §11 · What turns the board on (M2)
 
     // src/services/task-board/on.ts
-    export const TASK_BOARD_DEFAULT_ON = false                    // true from M5, once its live steps pass (P3)
+    export const TASK_BOARD_DEFAULT_ON = true                     // on since M5's live steps passed (P3)
     export function boardOn(env: NodeJS.ProcessEnv, login: () => Promise<Record<string, string>>): Promise<boolean>
       env.MAWS_TASK_BOARD '1' or '0' decides; else the login shell's, when it is '1' or '0'; else the constant
 
@@ -680,6 +680,17 @@ What the work changed of the plan:
 - **The gates.** Nothing ran on the MacBook. The ci-kit pool stopped starting jobs on 2026-11-29; from then the gates ran on hosted Linux with `--class1a linux`, where `e2e:sheet-page` and `e2e:desk-web` also run, and the Mac groups on the mini. A pre-existing order flake (`artifact-tools.test.ts:425`, a tie of two creation times) reads red on most hosted unit runs of this branch; it is logged in the tracker.
 
 B2a landed on 2026-11-30 as #918, master a1fbca71d. Left for B2b (M5) and later: the live run, the owner's look at the built board, the default turned on; the rows this landing added to `docs/tech-debt-tracker.md`.
+
+**B2b (M5, 2026-11-30).** The board was seen working with a real terminal session: assigned by the session, listed and updated on the page within half a second, refused to strangers, a comment applied once and told now, a stale done refused with the new text, a decline told at next start, a Done that woke the stopped asker in the background with the notice and a start line naming the act, the registration through stop, start and kill, and the pictures (in the owner's folder, not the repository). It took four paid runs (US$0.0028, 0.0051, 0.0052 and 0.0059) and six dry ones. What the failed runs taught, each now in the rig and its tests:
+
+- **The engine runs a directory marketplace's plugin commands from the marketplace's source**, while `claude plugin list` names the cache copy: step 0 accepts either, checked inside the scratch by real path.
+- **A wake is not the waker's process.** `claude --bg` hands the session to a per-configuration engine daemon (a transient one whenever `CLAUDE_CONFIG_DIR` is set) whose own environment, its first launcher's, carries the model route; the session runs in a pre-started worker that receives its environment over a socket, so `ps -E` on it shows only the worker's start. The rig judges the daemon's environment, and the door's before any wake, failing closed.
+- **MAWS runs the door under its login-shell capture**, not the daemon's environment: a rig's `SHELL` must reproduce the scratch, since macOS's `/etc/profile` reorders PATH.
+- **The engine daemon's directory is `/tmp/cc-daemon-<uid>/<hash of the configuration path>`**, outside any scratch and not relocatable; the rig accounts for it before and after, ends the daemon by its proven identity (never `claude daemon stop`, which also stops an installed service), and removes only the run's entry.
+- **A SessionStart hook's plain output is recorded as a `hook_success` attachment** (`hookName` `SessionStart:resume`), appended at the tail on a resume; `hook_additional_context` is JSON `additionalContext` only.
+- **A dry run (`BOARD_LIVE_DRY=1`, the plan's one `DRY_E2E` group)** runs every model-free step, the terminal's launch with an inert command included, and spends nothing; one went green before each paid run that followed a setup or teardown change.
+
+B2b's head turns the board on by default (`TASK_BOARD_DEFAULT_ON`); `MAWS_TASK_BOARD=0` turns it off in any `mawsd`.
 
 ## For the composite's writer
 
