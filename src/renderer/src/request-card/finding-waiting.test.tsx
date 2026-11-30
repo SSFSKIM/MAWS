@@ -309,6 +309,23 @@ describe('a task in Waiting for you', () => {
     expect(all[1]!.textContent).toMatch(/^□Title of t7waiting /);
   });
 
+  // The branch review of B3a: the count holds the session's tasks with its requests, so it is named by both
+  it('names its count by what waits: tasks where only tasks do, requests and tasks where both do; the compact composer’s line the same', async () => {
+    const WaitingCard = await waitingCard();
+    const { prompt } = scene();
+    act(() => useAttention.getState().applySnapshot([taskItem('t7', 0), taskItem('t8', 1)], TEST_MACHINE));
+    const view = render(<WaitingCard appSessionId={APP} />);
+    const heading = () => within(card()!).getByRole('heading');
+    expect(within(heading()).getByRole('img', { name: '2 tasks' })).toBeTruthy();
+    list([prompt, taskItem('t7', 0)]);
+    expect(within(heading()).getByRole('img', { name: '1 request and 1 task' })).toBeTruthy();
+    view.unmount();
+    act(() => useSessions.setState({ records: new Map([[APP, record(APP)]]) }));
+    act(() => useFloatingCard.setState({ closed: true }));
+    const compact = render(<SessionPane appSessionId={APP} paneIndex={0} compact />);
+    expect(compact.getByRole('button', { name: 'Waiting for you 1 request and 1 task' }).textContent).toBe('Waiting for you 2');
+  });
+
   it('shows the board at its task when chosen, and nothing in the transcript: no form, no end card, no toast', async () => {
     const WaitingCard = await waitingCard();
     const { prompt } = scene();

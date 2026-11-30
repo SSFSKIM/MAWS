@@ -51,6 +51,40 @@ describe('appTaskBoardHost', () => {
     expect(await host.act(line()), 'answered: a new line again, which is not current').toMatchObject({ ok: false, message: TASKS.notRead });
   });
 
+  // Q5's gap: main lost its link to the daemon before the window heard it, so a card still current was pressed. Main
+  // refuses the act there (host_unavailable) rather than hold it for the next connection; the door never saw it, so the
+  // line is not kept as let go: pressed again before a read of the new link, it makes no call, and after one the card's
+  // same line goes as the same bytes.
+  it('keeps no line main refused before sending it: pressed again it waits for a read of the new link, then goes as the same bytes', async () => {
+    const { fake, store, host } = setup();
+    const pressed = host.act(line());
+    await fake.fail('taskBoard.act', "taskBoard.act: This Mac's daemon is not connected now", 'host_unavailable');
+    expect(await pressed).toMatchObject({ ok: false, why: 'failed' });
+    store.current = () => false; // the window has heard the link go, and come back unread
+    expect(await host.act(line())).toEqual({ ok: false, why: 'failed', message: TASKS.notRead });
+    expect(fake.invoked('taskBoard.act')).toHaveLength(1);
+    store.current = () => true; // a read of the new link landed
+    const again = host.act(line());
+    await fake.reply('taskBoard.act', applied());
+    expect(await again).toEqual(applied());
+    expect((fake.invoked('taskBoard.act') as { lines: string[] }[]).map((call) => call.lines)).toEqual([[lineText(line())], [lineText(line())]]);
+  });
+
+  it('keeps a line let go before when main refuses its resend: the door may hold the first sending', async () => {
+    const { fake, store, host } = setup();
+    const first = host.act(line());
+    await fake.fail('taskBoard.act', 'taskBoard.act did not answer within its budget', 'timeout');
+    await first;
+    store.current = () => false;
+    const second = host.act(line());
+    await fake.fail('taskBoard.act', "taskBoard.act: This Mac's daemon is not connected now", 'host_unavailable');
+    await second;
+    const third = host.act(line()); // still not current: the kept line goes as it was
+    await fake.reply('taskBoard.act', applied());
+    expect(await third).toEqual(applied());
+    expect(fake.invoked('taskBoard.act')).toHaveLength(3);
+  });
+
   it('lets a line go when the call was refused whole', async () => {
     const { fake, store, host } = setup();
     const refused = host.act(line());

@@ -1,12 +1,15 @@
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AttentionItemSchema, type AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';
-import type { AppSessionId } from '@shared/graph/ids';
+import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { CommandName, EventName, HostState } from '@shared/ipc/schema';
 import { validateEventPayload } from '@shared/ipc/validate';
 import { interruptedSummary, PERSIST_RETRY_MS, startAttentionService, type AttentionServiceDeps } from './service';
 import type { AttentionStore } from './store';
+import { summary, tempDir } from '../../../test/support/index-fixture';
+import { Index } from '../index/index';
 import { laneAAttention } from '../lane-a/attention';
 import type { LaneAView } from '../lane-a/driver';
 
@@ -1094,6 +1097,33 @@ describe('sheet items', () => {
     service.setSheetItems(APP, [q2], []);
     expect(await handlers.get('attention.snapshot')!({})).toEqual({ items: [permission, q2], silent: [] });
     service.stop();
+  });
+
+  // HR5, the sheet's holder's request: published and never persisted, as the board's items are. Their kind is one the
+  // load's merge skips and the sheet's feed re-projects them at start, so a stored row serves nothing, and it would make
+  // a discovered record non-bare, refusing it a bind. A row an earlier build stored is dropped at the first load.
+  it('sheet items neither persisted nor restored; a discovered record carrying one yields to a bind', async () => {
+    const dir = tempDir();
+    const index = new Index(join(dir.path, 'index.sqlite'));
+    try {
+      const discovered = index.sessions.upsertFromSummary(summary({ sessionId: SID as SessionId })).record.appId; // bare
+      await index.attention.replaceForSession(discovered, [{ ...sheetItem('q0'), appSessionId: discovered }]); // an earlier build's row
+      const { service } = setup({ store: index.attention as unknown as FakeStore });
+      await service.ready;
+      expect(service.list(), 'not restored').toEqual([]);
+      const q1 = { ...sheetItem('q1'), appSessionId: discovered };
+      service.setSheetItems(discovered, [q1], []);
+      expect(service.list(), 'published').toEqual([q1]);
+      await service.settled();
+      expect(await index.attention.list(), 'the earlier row dropped, the live one never written').toEqual([]);
+      const launched = index.sessions.createForLaunch({ directory: '/w', additionalDirectories: [], worktree: null, model: { requested: null, resolved: null }, effort: null, permissionMode: { requested: 'default', effective: 'default', refusal: null } }).record.appId;
+      expect(index.sessions.bindEngineId(launched, SID as SessionId).appId).toBe(launched);
+      expect(index.sessions.get(discovered), 'yielded as bare').toBeNull();
+      service.stop();
+    } finally {
+      index.close();
+      dir.dispose();
+    }
   });
 
   it('is not restored from the store: the sheet service re-projects its records at start', async () => {

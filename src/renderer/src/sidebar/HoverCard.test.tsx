@@ -373,6 +373,33 @@ describe('a session row’s hover card', () => {
     expect(within(clicked).getByTestId('hover-meta').textContent).toMatch(/^Failed · /);
   });
 
+  // The Task Board's B3 (§19; Q12): another machine's session known by its listing alone, whose row draws the task's mark,
+  // shows the task on its card too: the mark, "Task for you" and the title, with no Open, there being no board of its
+  // machine here
+  it('a listed card whose session’s shown item is a task: its mark, Task for you and the title, and no Open', async () => {
+    const b1 = addressOf(OTHER_MACHINE, 'b1' as AppSessionId);
+    useSessions.setState({ listed: new Map([[b1, { ...remoteRow(OTHER_MACHINE, 'b1', { state: 'idle', title: 'Studio build' }), appId: b1 }]]) });
+    const task = item(b1, 'async_input', '2026-09-01T00:00:00.000Z', { id: addressOf(OTHER_MACHINE, 'board:t7') as never, request: { requestId: 't7' as RequestId, toolUseId: null, taskId: null, agentId: null }, summary: 'Log in to the cloud console' });
+    useAttention.setState({ bySession: new Map([[b1, [task]]]) });
+    const off = registerTranscriptActions({ openTaskBoard: () => {} });
+    try {
+      render(
+        <ListedHoverCard appId={b1} title="Studio build" open onOpenChange={() => {}}>
+          <div role="treeitem" aria-selected={false} tabIndex={0}>
+            Studio build
+          </div>
+        </ListedHoverCard>,
+      );
+      const card = await screen.findByRole('dialog', { name: 'Studio build' });
+      expect(within(card).getAllByRole('img', { name: 'Task for you' }).length, 'the row’s glyph').toBeGreaterThan(0);
+      const shown = within(card).getByRole('group', { name: 'Task for you: Log in to the cloud console' });
+      expect(within(shown).getByRole('heading', { name: 'Log in to the cloud console' })).toBeTruthy();
+      expect(within(shown).queryByRole('button'), 'another machine’s task: no board here').toBeNull();
+    } finally {
+      off();
+    }
+  });
+
   // The word cut's fix wave for M4: one card shows at a time. A card its row's keyboard focus holds open (which the pointer
   // leaving never closes) gives way to the card the pointer opens on another row
   it('closes a card the keyboard holds open when the pointer opens another row’s', async () => {

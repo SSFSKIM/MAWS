@@ -9,6 +9,7 @@ import { TASK_MARK } from '@shared/task-board/counts';
 import { openTaskBoard } from '../main/task-board';
 import { useLayout } from '../stores/layout';
 import { resetTaskBoardStore, useTaskBoard } from '../stores/task-board';
+import { accessibleText } from '../test-support/accessible-text';
 import { resetShellStores } from '../test-support/shell-stores';
 import { rowCount, TasksRow } from './TasksRow';
 
@@ -57,6 +58,16 @@ describe('the Tasks row', () => {
     told(on(null));
     expect(count(), 'the board unreadable: the row with no count').toBeNull();
     expect(row()).not.toBeNull();
+  });
+
+  // The branch review of B3a asked that the count be announced once: the mark is hidden from the tree, and the number is
+  // said once, with what it counts after it
+  it('is announced once: the row’s word, the number and what it counts', () => {
+    render(<TasksRow />);
+    told(on({ open: 9, blocking: 3 }));
+    expect(accessibleText(row()!)).toBe('Tasks3 blocking tasks');
+    told(on({ open: 2, blocking: 0 }));
+    expect(accessibleText(row()!)).toBe('Tasks2 open tasks');
   });
 
   it('opens the board’s page at the list, and reads as current while it is open', () => {

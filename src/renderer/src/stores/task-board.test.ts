@@ -177,6 +177,25 @@ describe('the page’s reads', () => {
     expect(fake.pending('taskBoard.closed')).toBe(0);
   });
 
+  it('reads the closed tasks again every BOARD_SHOWN_MS while their tab shows and they were not listed, by the wire or by sminos', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] }); // the fake client settles on a real timeout
+    await linked();
+    taskBoard.show({ task: null });
+    await fake.reply('taskBoard.board', read([T2], 3));
+    taskBoard.showClosed(true);
+    await fake.fail('taskBoard.closed', 'no answer in time', 'timeout');
+    vi.advanceTimersByTime(BOARD_SHOWN_MS);
+    expect(fake.pending('taskBoard.closed'), 'the wire did not answer').toBe(1);
+    await fake.reply('taskBoard.board', read([T2], 3));
+    await fake.reply('taskBoard.closed', { ok: false, why: 'failed', detail: 'The closed tasks were too many to read.' });
+    vi.advanceTimersByTime(BOARD_SHOWN_MS);
+    expect(fake.pending('taskBoard.closed'), 'sminos could not list them').toBe(1);
+    await fake.reply('taskBoard.board', read([T2], 3));
+    await fake.reply('taskBoard.closed', read([DONE], 3));
+    vi.advanceTimersByTime(BOARD_SHOWN_MS);
+    expect(fake.pending('taskBoard.closed'), 'listed: read again at a change, not at the interval').toBe(0);
+  });
+
   it('reads the page’s task where the snapshot does not hold it, after each snapshot read, and a task after an act on it', async () => {
     await linked();
     taskBoard.show({ task: 't2' });
@@ -193,6 +212,32 @@ describe('the page’s reads', () => {
     expect(chosenOf(s(), 't1')).toMatchObject({ seq: 4, task: { title: 'shown since' } });
     taskBoard.acted('t2');
     expect(fake.invoked('taskBoard.task').at(-1)).toEqual({ task: 't2' });
+  });
+
+  // A snapshot that did not read (sminos's own word that it could not list, a list past the command's output bound among
+  // them, or a read the wire did not answer) holds no task: the page's task is read through the task lane, as a closed
+  // task's is
+  it('reads the page’s task through its lane where the snapshot could not be read, and not before the first snapshot is in', async () => {
+    const asked = () => (fake.invoked('taskBoard.task') as { task: string }[]).map((input) => input.task);
+    await linked();
+    taskBoard.show({ task: 't1' });
+    expect(fake.pending('taskBoard.task'), 'the opening’s snapshot is out: it may hold it').toBe(0);
+    await fake.reply('taskBoard.board', { ok: false, why: 'failed', detail: 'The board’s list was too long to read.' });
+    expect(asked()).toEqual(['t1']);
+    await fake.reply('taskBoard.task', taskRead(T1, 3));
+    expect(chosenOf(s(), 't1')).toEqual({ task: T1, seq: 3 });
+    expect(taskBoard.current('t1'), 'read in this generation: it offers its acts').toBe(true);
+    taskBoard.show({ task: 't2' }); // chosen from Needs you, the Overview or a saved page
+    expect(asked()).toEqual(['t1', 't2']);
+    await fake.reply('taskBoard.task', taskRead(T2, 3));
+    expect(chosenOf(s(), 't2')).toEqual({ task: T2, seq: 3 });
+  });
+
+  it('reads the page’s task through its lane where the wire did not answer the snapshot', async () => {
+    await linked();
+    taskBoard.show({ task: 't1' });
+    await fake.fail('taskBoard.board', 'the services are away', 'host_unavailable');
+    expect(fake.invoked('taskBoard.task')).toEqual([{ task: 't1' }]);
   });
 
   it('says why a task could not be read, and that the store holds none', async () => {
