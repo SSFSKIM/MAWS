@@ -507,7 +507,7 @@ test('E8 live: marketplaces and plugins managed from /plugins and the panel thro
       const detail = await openDetail(w);
       const result = await action({ name: 'update', action: 'update', scope: 'user', source: null, fill: { marketplace: 'e8-scratch', plugin: 'e8-probe', id: PLUGIN }, sheet: 'update', submit: 'Update', line: () => opLineOf(detail) }, () => detail.getByRole('button', { name: 'Update', exact: true }).click());
       expect(result.text).toContain('0.1.0 → 0.2.0');
-      await expect(detail.locator('h3 + p')).toContainText('0.2.0');
+      await expect(detail.locator('h3 ~ p')).toContainText('0.2.0'); // the byline; the name's Tip puts its hidden description between them
       await backToList(w);
       await expect(installedRow(w).locator('[data-plugin-version]')).toHaveText('0.2.0'); // the version alone; the date is the row note's (G218)
       scratch.log(`loaded after the update's reload: ${(await loadedIds(w)).join(' · ')}`);
