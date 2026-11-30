@@ -169,6 +169,7 @@ import type { BrowserFeedService } from './browser-feed'; // P5 O17 M6: types al
 import { loadPeerAddon, peerAddonPath, type PeerAddon } from '../main/browser/cua/peer'; // P5 O5 M5: the app's policy, loaded here too
 import { createSheetPage, loadSheetPageChunk, type SheetPage, type SheetPageOptions } from './sheet-page/serve'; // the question sheet's C4
 import { sheetsOf } from './sheet-page/sheets'; // the question sheet's C4 M3: C3's service through the spine
+import { boardOf } from './sheet-page/board-access'; // the Task Board's B2 M2: the board's service through the spine
 
 export const EXIT_RESTART = 75; // a requested restart: the units restart on it
 // P5 O3-D D38 (the owner's ruling on D5): re-executing a unit daemon after its spine's release is built and off; a later
@@ -432,6 +433,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     // client that is not the app makes; the spine's events and the daemon's holds. Each is read when it is used, after
     // the start, so the parts declared below are there.
     sheets: sheetsOf({ ensure: (reason) => spine.ensure(reason) }),
+    board: boardOf({ ensure: (reason) => spine.ensure(reason) }), // the Task Board's B2 M2 (§9), beside the sheets
     discovery: () => wakeForDiscovery('session.list', false, Date.now()),
     onEvent: (listener) => services.onEvent(listener),
     hold: (reason, standing) => services.hold(reason, standing),

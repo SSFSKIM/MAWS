@@ -636,6 +636,32 @@ describe('a followed session backfills, then tails its transcript', () => {
     expect(delivered().length).toBeGreaterThan(5);
   });
 
+  // #913: a fresh host binds main's scan at once, but locates transcripts only as its first listing completes; a read in
+  // between would follow no file and answer a complete, empty page its reader takes as final
+  it('refuses a session\'s own read between main\'s scan binding it and the first listing locating it, then answers it', async () => {
+    const path = await fixture.addTranscript(REWIND_DIR, REWIND, rewindLines);
+    let release!: () => void;
+    const listing = new Promise<void>((resolve) => (release = resolve));
+    service = new FsService({ paths: fixture.paths, emit: () => true, hooks: { at: (point) => (point === 'listing' ? listing : Promise.resolve()) }, log: (line) => void logged.push(line) });
+    const started = service.start();
+    const { size, mtimeMs } = statSync(path);
+    const scanned = service.scan([{ sessionId: REWIND, appSessionId: APP, size, mtimeMs }]);
+    await expect(service.eventsSnapshot(APP, null, { provisional: true })).rejects.toThrow(`unknown app session: ${APP}`);
+    expect(service.state().followed).toEqual([]);
+    release();
+    await Promise.all([started, scanned]);
+    const page = await service.eventsSnapshot(APP, null, { provisional: true });
+    expect(page.events.some((event) => event.kind === 'user.message')).toBe(true);
+  });
+
+  it('after a first listing that failed, a bound session reads as before: a bare binding answers an empty page (#913)', async () => {
+    service = new FsService({ paths: fixture.paths, emit: () => true, hooks: { at: (point) => (point === 'listing' ? Promise.reject(new Error('EIO')) : Promise.resolve()) }, log: (line) => void logged.push(line) });
+    await fixture.addTranscript('/work/unrelated', S1, ['{"a":1}']); // a project folder, so the listing visits one
+    await service.start().catch(() => undefined);
+    service.bind([{ sessionId: REWIND, appSessionId: APP }]);
+    await expect(service.eventsSnapshot(APP, null, { provisional: true })).resolves.toEqual({ events: [], complete: true });
+  });
+
   it('refuses every fs.* command for an app session id main has not bound', async () => {
     const fs = await start();
     const unknown = 'app-unbound' as AppSessionId;
@@ -645,6 +671,8 @@ describe('a followed session backfills, then tails its transcript', () => {
     await expect(fs.subagents(unknown)).rejects.toThrow(message);
     await expect(fs.agentEvents(unknown, 'a1' as AgentId)).rejects.toThrow(message);
     await expect(fs.workflows(unknown)).rejects.toThrow(message);
+    // #913: the refusal is logged once per app id
+    expect(logged.filter((line) => line.includes('refused app-unbound as an unknown app session'))).toEqual(["[fs] refused app-unbound as an unknown app session (0 bound; main's first scan not yet arrived)"]);
   });
 
   it('lists subagents as their sidecars appear, parses a meta written late, and follows an agent with its attribution', async () => {

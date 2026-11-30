@@ -19,7 +19,8 @@
 // After `paired` (§N) the server sends a snapshot, `ready`, and then one `changed` a change; each is handed on once it
 // holds to its shape, and anything else is passed over. `unavailable` (the spine refused, yielded or left `loaded`)
 // reads so, keeps the socket, which is still the tab's proof, and asks for the snapshot again after 5 and then every 10
-// seconds until one comes.
+// seconds until one comes. The Task Board's one message (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md
+// §9), `board`, tells the tab to read the board, and is handed on, in this open step only, to a page that reads it.
 import { DoorStateSchema, type DoorState } from '@shared/ipc/schema/sheet';
 import { SheetSummarySchema, type SheetSummary } from '@shared/sheet/model';
 import type { StoredPairing } from './credential';
@@ -60,6 +61,7 @@ export interface LiveDeps {
   onPaired(): void;
   onReady?(sessions: SheetSummary[], door: DoorState): void; // a snapshot
   onChanged?(session: string, summary: SheetSummary | null): void; // one change, after a snapshot
+  onBoard?(stamp: string): void; // the board's store moved, or the board is on: the tab reads it (§9)
   onState(state: Connection): void;
   // the server this socket proved refused or unpaired the browser (4401 or 4403 after the proof matched): an authenticated
   // end of the pairing, unlike a refusal before any proof, which says nothing of who refused
@@ -137,6 +139,8 @@ export function connect(deps: LiveDeps): Live {
       } else if (message.t === 'changed') {
         const summary = SummarySchema.safeParse(message.summary);
         if (typeof message.session === 'string' && summary.success) deps.onChanged?.(message.session, summary.data);
+      } else if (message.t === 'board') {
+        if (typeof message.stamp === 'string') deps.onBoard?.(message.stamp);
       } else if (message.t === 'unavailable') {
         become('unavailable');
         if (asking !== null) return;

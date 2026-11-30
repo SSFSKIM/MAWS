@@ -1,7 +1,9 @@
 // The page's requests (§P): the exchange carries no credential; every request that does is made only while the tab's
 // own connection is proven at that moment (T28), and otherwise is not made and its caller is told so.
 import { describe, expect, it, vi } from 'vitest';
-import { createApi, UNPAIR_WAIT_MS } from './api';
+import { commentLine, doneLine, lineText, seenLine } from '@shared/task-board/lines';
+import { PIN_LIST } from '../../../src/renderer/src/task-board/test-support/pin';
+import { ACT_WAIT_MS, createApi, UNPAIR_WAIT_MS } from './api';
 
 const CREDENTIAL = Buffer.alloc(32, 7).toString('base64url');
 
@@ -224,5 +226,113 @@ describe('the sheet’s requests (§N)', () => {
     expect(new Uint8Array(calls[0]!.init.body as ArrayBuffer)).toEqual(new Uint8Array([1, 2, 3]));
     expect(await proven(json(200, { ok: false, why: 'not an image' })).api.upload(S, { mediaType: 'image/png', bytes: new Uint8Array([1]) })).toEqual({ ok: false, why: 'not an image' });
     expect(await proven(json(413, {})).api.upload(S, { mediaType: 'image/png', bytes: new Uint8Array([1]) })).toEqual({ ok: false, why: expect.any(String) });
+  });
+});
+
+describe('the board’s requests (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §9, §12)', () => {
+  const KEY = '5eed0000-0000-4000-8000-00000000c001';
+  const READ = { ok: true, board: PIN_LIST };
+  const proven = (answer: () => Promise<Response>) => {
+    const made = harness(answer);
+    made.prove(PAIRING);
+    return made;
+  };
+  const LINES = [
+    doneLine({ key: KEY, task: 't1', revision: 2, text: 'logged in with account B', wake: null }),
+    commentLine({ key: '5eed0000-0000-4000-8000-00000000c004', task: 't1', text: 'which account? 계정 ☃', wake: true }),
+    seenLine({ key: '5eed0000-0000-4000-8000-00000000c005', task: 't1', seq: 2 }),
+  ];
+
+  it('makes none of them while the connection is not proven', async () => {
+    const { api, calls } = harness(json(200, READ));
+    expect(await api.board()).toEqual({ ok: false, why: 'unproven' });
+    expect(await api.closed()).toEqual({ ok: false, why: 'unproven' });
+    expect(await api.task('t1')).toEqual({ ok: false, why: 'unproven' });
+    expect(await api.act(LINES)).toEqual({ ok: false, why: 'failed', message: expect.any(String) });
+    expect(calls).toEqual([]);
+  });
+
+  it('reads the snapshot, the closed tasks and one task with the credential, and passes on what the service answered', async () => {
+    const board = proven(json(200, READ));
+    expect(await board.api.board()).toEqual({ ok: true, read: READ });
+    expect(board.calls[0]!.url).toBe('/api/tasks');
+    expect(board.calls[0]!.init.method ?? 'GET').toBe('GET');
+    expect(board.calls[0]!.init.credentials).toBe('omit');
+    expect(board.calls[0]!.init.cache).toBe('no-store');
+    expect(headersOf(board.calls[0]!.init).get('authorization')).toBe(`Bearer ${CREDENTIAL}`);
+    const closed = proven(json(200, { ok: true, board: { v: 1, seq: 3, tasks: [] }, wakesMaws: true }));
+    expect(await closed.api.closed()).toEqual({ ok: true, read: { ok: true, board: { v: 1, seq: 3, tasks: [] }, wakesMaws: true } });
+    expect(closed.calls[0]!.url).toBe('/api/tasks/closed');
+    const one = proven(json(200, { ok: true, seq: 3, task: PIN_LIST.tasks[0] }));
+    expect(await one.api.task('t1')).toEqual({ ok: true, read: { ok: true, seq: 3, task: PIN_LIST.tasks[0] } });
+    expect(one.calls[0]!.url).toBe('/api/tasks/t1');
+    expect(await proven(json(200, { ok: true, task: null })).api.task('t9')).toEqual({ ok: true, read: { ok: true, task: null } });
+    const unreadable = { ok: false, why: 'old-sminos', detail: 'The sminos on this Mac is older than the task board.' };
+    expect(await proven(json(200, unreadable)).api.board()).toEqual({ ok: true, read: unreadable });
+  });
+
+  it('asks nothing for a task the address names that is no task’s id: no such task', async () => {
+    const { api, calls } = proven(json(200, READ));
+    for (const id of ['', 't0', 't07', 'T1', 't1 ', '../closed', 'closed']) expect(await api.task(id), id).toEqual({ ok: true, read: { ok: true, task: null } });
+    expect(calls).toEqual([]);
+  });
+
+  it('answers a spine that cannot be had as unavailable, and anything else not of its shape as failed', async () => {
+    expect(await proven(json(503, { why: 'refused' })).api.board()).toEqual({ ok: false, why: 'unavailable' });
+    expect(await proven(json(503, { why: 'refused' })).api.task('t1')).toEqual({ ok: false, why: 'unavailable' });
+    expect(await proven(async () => new Response('Not found.', { status: 404 })).api.board()).toEqual({ ok: false, why: 'failed' });
+    expect(await proven(json(200, { ok: true, board: { v: 2 } })).api.closed()).toEqual({ ok: false, why: 'failed' });
+    expect(await proven(json(200, { ok: true, seq: 1, task: { id: 't1' } })).api.task('t1')).toEqual({ ok: false, why: 'failed' });
+    expect(await proven(async () => Promise.reject(new TypeError('Failed to fetch'))).api.board()).toEqual({ ok: false, why: 'failed' });
+  });
+
+  it('posts each line as lineText writes it, one a line, as text, and answers the door’s result as it stands', async () => {
+    const result = { ok: true, verdicts: [{ v: 1, key: KEY, act: 'done', verdict: 'applied', task: 't1', revision: 2, state: 'done', outcome: 't1.1', told: 'next-start' }] };
+    const { api, calls } = proven(json(200, result));
+    expect(await api.act(LINES)).toEqual(result);
+    expect(calls[0]!.url).toBe('/api/tasks/act');
+    expect(calls[0]!.init.method).toBe('POST');
+    expect(calls[0]!.init.body).toBe(LINES.map(lineText).join('\n'));
+    expect(headersOf(calls[0]!.init).get('content-type')).toBe('text/plain; charset=utf-8');
+    expect(headersOf(calls[0]!.init).get('authorization')).toBe(`Bearer ${CREDENTIAL}`);
+    const refused = { ok: false, why: 'refused', message: 'The door took none of these.' };
+    expect(await proven(json(200, refused)).api.act(LINES)).toEqual(refused);
+  });
+
+  it('sends the same line again as the same bytes', async () => {
+    const { api, calls } = proven(json(200, { ok: true, verdicts: [] }));
+    await api.act([LINES[1]!]);
+    await api.act([{ ...LINES[1]! }]);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.init.body).toBe(calls[0]!.init.body);
+    expect(calls[0]!.init.body).toBe(lineText(LINES[1]!));
+  });
+
+  it('answers an act that failed, a 5xx, a refusal in text or an answer not of its shape as failed', async () => {
+    const failed = { ok: false, why: 'failed', message: expect.any(String) };
+    expect(await proven(json(503, { why: 'refused' })).api.act(LINES)).toEqual(failed);
+    expect(await proven(async () => new Response('Not paired.', { status: 401 })).api.act(LINES)).toEqual(failed);
+    expect(await proven(async () => Promise.reject(new TypeError('Failed to fetch'))).api.act(LINES)).toEqual(failed);
+    expect(await proven(json(200, { ok: 'maybe' })).api.act(LINES)).toEqual(failed);
+  });
+
+  it('gives up waiting for an act after ACT_WAIT_MS, as an answer that did not come', async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createApi({
+        proven: () => PAIRING,
+        fetch: vi.fn((_url: string | URL | Request, init?: RequestInit) => new Promise<Response>((_done, failed) => init?.signal?.addEventListener('abort', () => failed(new DOMException('aborted', 'AbortError'))))),
+      });
+      const answer = api.act(LINES);
+      await vi.advanceTimersByTimeAsync(ACT_WAIT_MS - 1);
+      let settled = false;
+      void answer.then(() => void (settled = true));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await answer).toEqual({ ok: false, why: 'failed', message: expect.any(String) });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -1,0 +1,156 @@
+// The Task Board's pin (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §7, M1): the published set,
+// copied whole from doperpowers' merge commit, is the set its provenance names and no byte of it has moved; every
+// example and every door step of it reads under MAWS's model; and the check a line passes before the door is handed it
+// refuses every line the pin says the door refuses, and takes every line a surface may send.
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { lineText, readLine } from './lines';
+import { BoardActLineSchema, BoardShownSchema, BoardSnapshotSchema, BoardTaskSchema, BoardVerdictSchema, BoardWaitingSchema } from './model';
+
+const PIN = join(__dirname, '../../../test/fixtures/task-board');
+const SET = join(PIN, 'set');
+
+function filesOf(root: string): string[] {
+  const out: string[] = [];
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else out.push(relative(root, path).split(sep).join('/'));
+    }
+  };
+  walk(root);
+  return out.sort();
+}
+
+const sha256 = (data: Buffer | string): string => createHash('sha256').update(data).digest('hex');
+const readJson = (path: string): unknown => JSON.parse(readFileSync(join(SET, path), 'utf8'));
+
+// The set's README: the SHA-256 of the lines `<sha256>  <path>\n` of every file but MANIFEST.json, sorted by path.
+function digestOf(root: string): string {
+  const lines = filesOf(root)
+    .filter((path) => path !== 'MANIFEST.json')
+    .map((path) => `${sha256(readFileSync(join(root, path)))}  ${path}\n`);
+  return sha256(lines.join(''));
+}
+
+interface Case {
+  name: string;
+  argv: string[];
+  stdin: string | null;
+  stdout: string;
+}
+const cases: Case[] = readdirSync(join(SET, 'fixtures'))
+  .sort()
+  .map((name) => readJson(`fixtures/${name}/case.json`) as Case);
+const doorSteps = cases.filter((step) => step.argv.join(' ') === 'task act');
+const linesOf = (text: string): string[] => text.split('\n').filter((line) => line !== '');
+
+describe('the pin of the Task Board’s set', () => {
+  const manifest = readJson('MANIFEST.json') as { version: number; digest: string; files: Record<string, string> };
+  const digest = digestOf(SET);
+  const provenance = readFileSync(join(PIN, 'PROVENANCE.md'), 'utf8');
+
+  it('recomputes to the manifest’s digest', () => {
+    expect(digest).toBe(manifest.digest);
+  });
+
+  it('is the copy its provenance names, of the set version it names', () => {
+    expect({ provenance: provenance.match(/\b[0-9a-f]{64}\b/g) }).toEqual({ provenance: [digest] });
+    // The provenance's row names the set's version in the cell before the digest's.
+    const row = /\|\s*(\d+)\s*\|\s*`[0-9a-f]{64}`\s*\|/.exec(provenance);
+    expect(Number(row?.[1])).toBe(manifest.version);
+  });
+
+  it('holds exactly the files its manifest lists, each with its listed hash', () => {
+    const held = filesOf(SET).filter((path) => path !== 'MANIFEST.json');
+    expect(held).toEqual(Object.keys(manifest.files).sort());
+    for (const path of held) expect(sha256(readFileSync(join(SET, path))), path).toBe(manifest.files[path]);
+  });
+});
+
+describe('the pin’s examples under the model', () => {
+  it('reads the readers’ examples: list, show and waiting', () => {
+    expect(BoardSnapshotSchema.safeParse(readJson('examples/list.json')).error).toBeUndefined();
+    expect(BoardShownSchema.safeParse(readJson('examples/show.json')).error).toBeUndefined();
+    expect(BoardWaitingSchema.safeParse(readJson('examples/waiting.json')).error).toBeUndefined();
+  });
+
+  it('keeps the project’s name the reader gives, on a task and on its target', () => {
+    const list = BoardSnapshotSchema.parse(readJson('examples/list.json'));
+    expect(list.tasks.map((task) => [task.id, task.project_name, task.target.project_name])).toEqual([
+      ['t1', 'web-console', 'web-console'],
+      ['t2', null, 'web-console'],
+    ]);
+  });
+
+  it('reads the example store’s tasks and outcomes under the model’s fields, every value of `send` among them, and its kept verdicts', () => {
+    // The store is what the readers print a task from, less the reader's own fields; MAWS reads no store itself.
+    const StoredTask = BoardTaskSchema.omit({ target: true, updated: true, project_name: true });
+    const state = readJson('examples/state.json') as { tasks: Record<string, unknown>; applied: Record<string, { verdict: unknown }> };
+    const sends = new Set<string | null>();
+    for (const [id, stored] of Object.entries(state.tasks)) {
+      const task = StoredTask.safeParse(stored);
+      expect(task.error, id).toBeUndefined();
+      for (const outcome of task.data?.outcomes ?? []) sends.add(outcome.send?.state ?? null);
+    }
+    expect([...sends].sort()).toEqual(['due', 'none', 'sent', null].sort());
+    for (const [key, kept] of Object.entries(state.applied)) expect(BoardVerdictSchema.safeParse(kept.verdict).error, key).toBeUndefined();
+  });
+
+  it('reads every verdict of the examples', () => {
+    for (const verdict of readJson('examples/verdicts.json') as unknown[]) expect(BoardVerdictSchema.safeParse(verdict).error, JSON.stringify(verdict)).toBeUndefined();
+  });
+
+  it('takes every line of the examples a surface may send, and not the `shown` or the `tell`, which are a deliverer’s', () => {
+    const acts = new Set<string>();
+    for (const line of readJson('examples/lines.json') as { act: string }[]) {
+      const text = JSON.stringify(line);
+      const deliverers = line.act === 'shown' || line.act === 'tell';
+      acts.add(line.act);
+      expect(BoardActLineSchema.safeParse(line).success, text).toBe(!deliverers);
+      if (deliverers) expect(readLine(text), text).toBeNull();
+      // The example is written with its members sorted; the line a surface sends is §3's order.
+      else expect(readLine(lineText(BoardActLineSchema.parse(line))), text).toEqual(line);
+    }
+    expect([...acts].sort()).toEqual(['comment', 'decline', 'done', 'seen', 'shown', 'tell']);
+  });
+
+  it('keeps the fields of the set’s later versions where MAWS reads them: `retold`, a due sending’s `seq`, a waiting row’s `shown`, a `tell`’s verdicts', () => {
+    const shown = BoardShownSchema.parse(readJson('examples/show.json'));
+    expect(shown.task.outcomes.map((outcome) => outcome.retold)).toEqual([null]);
+    const waiting = BoardWaitingSchema.parse(readJson('examples/waiting.json'));
+    expect(waiting.waiting.every((row) => row.shown !== undefined && row.retold !== undefined)).toBe(true);
+    expect(waiting.waiting.flatMap((row) => (row.send?.state === 'due' ? [row.send.seq] : []))).toEqual([20]);
+    const tells = (readJson('examples/verdicts.json') as { act: string }[]).filter((verdict) => verdict.act === 'tell');
+    expect(tells.map((verdict) => BoardVerdictSchema.parse(verdict))).toEqual(tells); // nothing of a `tell`'s verdict is dropped
+    expect(tells.map((verdict) => ('reason' in verdict ? verdict.reason : 'applied')).sort()).toEqual(['applied', 'applied', 'not-addressable', 'not-running', 'not-target']);
+  });
+
+  it('refuses every line of examples/rejected.json as the text it is: a fraction, an exponent, a lone surrogate', () => {
+    const rejected = readJson('examples/rejected.json') as { line: string; why: string }[];
+    expect(rejected.length).toBeGreaterThan(0);
+    for (const { line, why } of rejected) expect(readLine(line), why).toBeNull();
+  });
+});
+
+describe('the pin’s door steps under the model', () => {
+  it('holds door steps to read, a deliverer’s `shown` and `tell` and an explicit `wake` among them', () => {
+    expect(doorSteps.map((step) => step.name)).toEqual(expect.arrayContaining(['shown-by-a-deliverer', 'tell-sends-now', 'tell-not-running', 'decline-needed-wake', 'done-blocking-no-wake']));
+    expect(doorSteps.length).toBeGreaterThanOrEqual(20);
+  });
+
+  it.each(doorSteps)('$name: its lines and its verdicts read, and a line a surface may send is its own text again', (step) => {
+    for (const text of linesOf(step.stdin ?? '')) {
+      const line = readLine(text);
+      if (text.includes('"act":"shown"') || text.includes('"act":"tell"')) expect(line).toBeNull(); // a deliverer's line
+      else {
+        expect(line, text).not.toBeNull();
+        expect(lineText(line!)).toBe(text); // the pin's line is §3's compact form: a surface writes it byte for byte
+      }
+    }
+    for (const verdict of linesOf(step.stdout)) expect(BoardVerdictSchema.safeParse(JSON.parse(verdict)).error, verdict).toBeUndefined();
+  });
+});

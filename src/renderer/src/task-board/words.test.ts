@@ -1,0 +1,152 @@
+// What the list and the card say of a task (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md, "The look",
+// K4 to K14), from the pin's own examples changed only where a case needs it.
+import { formatClock, formatDayTime, formatShortDate } from '@shared/app/date-format';
+import type { BoardOutcome } from '@shared/task-board/model';
+import { describe, expect, it } from 'vitest';
+import { pinTask } from './test-support/pin';
+import { askerName, askerSentence, closedOrder, closingOf, cutTo, dayOf, dueOf, historyOf, sentLine, stateWord, subagentOf, whenOf } from './words';
+
+const AGENT = { session: '5eed0000-0000-4000-8000-0000000000a1', alias: 'importer', agent: null };
+const outcome = (changes: Partial<BoardOutcome> = {}): BoardOutcome => ({ key: 't1.1', seq: 4, kind: 'done', at: '2026-11-27T16:15:00.000Z', revision: 2, text: 'logged in', wake: false, shown: null, send: null, endedLine: null, ...changes });
+
+describe('who asked, and in what state (K5)', () => {
+  it('names the asker by its alias, else "session" and the first eight of its id, and a subagent by its name, else its id', () => {
+    expect(askerName(pinTask())).toBe('session 5eed0000');
+    expect(askerName(pinTask({ askers: [{ ...pinTask().askers[0]!, alias: 'importer' }] }))).toBe('importer');
+    expect(subagentOf(pinTask())).toBeNull();
+    expect(subagentOf(pinTask({ askers: [{ ...pinTask().askers[0]!, agent: { id: 'a1b2', name: 'reviewer' } }] }))).toBe('reviewer');
+    expect(subagentOf(pinTask({ askers: [{ ...pinTask().askers[0]!, agent: { id: 'a1b2', name: null } }] }))).toBe('a1b2');
+  });
+
+  it('reads running, ended, and stopped for a stopped, a gone and an unknown target alike', () => {
+    expect(['running', 'stopped', 'ended', 'gone', 'unknown'].map((state) => stateWord({ ...pinTask().target, state: state as never }))).toEqual(['running', 'stopped', 'ended', 'stopped', 'stopped']);
+    expect(stateWord({ ...pinTask().target, state: 'gone', runner: 'maws' })).toBe('stopped');
+  });
+});
+
+describe('what the card says of its asker (K10)', () => {
+  const named = { askers: [{ ...pinTask().askers[0]!, alias: 'proof-layout' }] };
+  const stopped = (target: object) => pinTask({ ...named, target: { state: 'stopped', wake: 'woken', thread: '7d000000-0000-4000-8000-0000000000b9', ...target } });
+
+  it('running', () => {
+    expect(askerSentence(pinTask(named), null)).toBe('proof-layout is running and hears of a Done or a comment at once.');
+  });
+
+  it('stopped, with the box as it stands', () => {
+    expect(askerSentence(stopped({}), true)).toBe('proof-layout is stopped. It is started in the background to read what you did.');
+    expect(askerSentence(stopped({}), false)).toBe('proof-layout is stopped. It reads what you did when it next resumes.');
+  });
+
+  it('a held wake with sminos’s reason, and no box', () => {
+    expect(askerSentence(stopped({ wake: 'held', why: 'its permission mode asks for approval' }), null)).toBe('proof-layout is stopped, and this Mac holds its wake: its permission mode asks for approval. It reads what you did when it is next resumed.');
+  });
+
+  it('an ended asker, naming the project’s log', () => {
+    expect(askerSentence(pinTask({ target: { state: 'ended' } }), null)).toBe('The conversation that asked has ended, so nobody is told. The task is still yours to close; one line goes to web-console’s log.');
+    expect(askerSentence(pinTask({ project_name: null, target: { state: 'ended', project_name: null } }), null)).toContain('one line goes to its project’s log.');
+  });
+
+  it('a MAWS-run asker that is gone: the sentence alone where no box is drawn', () => {
+    const maws = pinTask({ ...named, target: { state: 'gone', runner: 'maws' } });
+    expect(askerSentence(maws, null)).toBe('MAWS runs proof-layout, and it is not running. It reads what you did when it is next opened.');
+    expect(askerSentence(maws, false)).toBe('MAWS runs proof-layout, and it is not running. It reads what you did when it is next opened.');
+  });
+
+  it('a stopped asker in no project says why it is not woken', () => {
+    expect(askerSentence(stopped({ project: null }), null)).toBe('proof-layout is stopped and in no project, so it cannot be woken. It reads what you did when it next resumes.');
+  });
+});
+
+describe('what was sent, under a person’s act (K13)', () => {
+  const task = pinTask({ askers: [{ ...pinTask().askers[0]!, alias: 'importer' }] });
+  const sent = { state: 'sent' as const, at: '2026-11-27T16:15:01.000Z', session: AGENT.session, agent: null, project: null, answer: 'sent' };
+
+  it('reads the outcome’s `send`, and says "woken" only where sminos answered the notice’s delivery so', () => {
+    expect(sentLine(task, outcome({ send: { ...sent, how: 'notice', liveOnly: true } }))).toBe('Sent to importer');
+    expect(sentLine(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false } }))).toBe('Sent to importer');
+    expect(sentLine(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false, answer: 'woken' } }))).toBe('importer was woken for it');
+    expect(sentLine(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false, answer: 'woken?' } }))).toBe('Sent to importer');
+    expect(sentLine(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false, answer: 'owed' } }))).toBe('A notice to importer was recorded; its delivery was not confirmed then');
+  });
+
+  it('names the session the notice went to: the successor a /clear moved the task to, not the asker', () => {
+    const successor = '7c1e0000-0000-4000-8000-0000000000c3';
+    expect(sentLine(task, outcome({ send: { ...sent, how: 'notice', liveOnly: true, session: successor } }))).toBe('Sent to session 7c1e0000');
+    expect(sentLine(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false, session: successor, answer: 'woken' } }))).toBe('session 7c1e0000 was woken for it');
+    expect(sentLine(task, outcome({ send: { ...sent, how: 'tell', liveOnly: true, agent: 'reviewer' } }))).toBe('Sent to reviewer');
+    expect(sentLine(task, outcome({ send: { state: 'due', since: '2026-11-27T16:15:00.000Z' } }))).toBe('Being sent to importer');
+    expect(sentLine(task, outcome({ send: { state: 'none', at: '2026-11-27T16:15:00.000Z', why: 'no-writer' } }))).toBe('Nothing could be sent; importer reads it at its next start');
+  });
+
+  it('with nothing sent: at its next start, shown at a start, or a line to the log of an ended asker', () => {
+    expect(sentLine(task, outcome())).toBe('importer reads it at its next start');
+    expect(sentLine(task, outcome({ shown: { at: '2026-11-27T17:00:00.000Z', session: AGENT.session } }))).toBe('Shown to importer at its start');
+    expect(sentLine(task, outcome({ endedLine: '2026-11-27T16:15:01.000Z' }))).toBe('One line was written to the log of the project the conversation ended in');
+  });
+
+  it('a start that showed it names the session it showed it to: the successor a /clear moved the task to, the alias only for the asker', () => {
+    expect(sentLine(task, outcome({ shown: { at: '2026-11-27T17:00:00.000Z', session: '7c1e0000-0000-4000-8000-0000000000c3' } }))).toBe('Shown to session 7c1e0000 at its start');
+  });
+
+  it('a sending that resolved to `none` still says what else the outcome records: the ended line, or the start that showed it', () => {
+    const none = { state: 'none' as const, at: '2026-11-27T16:16:00.000Z', why: 'not-addressable' as const };
+    expect(sentLine(task, outcome({ send: none, endedLine: '2026-11-27T16:16:01.000Z' }))).toBe('One line was written to the log of the project the conversation ended in');
+    expect(sentLine(task, outcome({ send: none, shown: { at: '2026-11-27T17:00:00.000Z', session: AGENT.session } }))).toBe('Shown to importer at its start');
+  });
+});
+
+describe('the history and what closed the task (K7, K11, K14)', () => {
+  const comments = [
+    { n: 1, seq: 4, by: 'human' as const, at: '2026-11-27T16:10:00.000Z', text: 'which account?', outcome: 't1.1' },
+    { n: 2, seq: 6, by: AGENT, at: '2026-11-27T16:20:00.000Z', text: 'the Work one', outcome: null },
+  ];
+
+  it('orders agents’ comments and the person’s acts by seq, marking an agent’s comment after the viewing’s start new', () => {
+    const task = pinTask({ comments, outcomes: [outcome({ key: 't1.1', seq: 4, kind: 'comment', text: 'which account?' }), outcome({ key: 't1.2', seq: 5, kind: 'done', text: 'done it' })], state: 'open', closed: null });
+    expect(historyOf(task, 5).map((entry) => [entry.kind, entry.seq, entry.text, entry.kind === 'agent' ? entry.isNew : entry.outcome?.key])).toEqual([
+      ['person', 4, 'which account?', 't1.1'],
+      ['person', 5, 'done it', 't1.2'],
+      ['agent', 6, 'the Work one', true],
+    ]);
+    expect(historyOf(task, 6).find((entry) => entry.kind === 'agent')).toMatchObject({ isNew: false, who: 'importer' });
+  });
+
+  it('leaves the act that closed the task to the closing, and reads a withdrawal with its reason', () => {
+    const done = pinTask({ state: 'done', outcomes: [outcome()], closed: { how: 'done', seq: 4, at: '2026-11-27T16:15:00.000Z', text: 'logged in' } });
+    expect(historyOf(done, 0)).toEqual([]);
+    expect(closingOf(done)).toMatchObject({ how: 'done', text: 'logged in', outcome: { key: 't1.1' } });
+    const withdrawn = pinTask({ state: 'withdrawn', closed: { how: 'withdrawn', seq: 4, at: '2026-11-27T16:15:00.000Z', text: 'not needed' } });
+    expect(closingOf(withdrawn)).toMatchObject({ how: 'withdrawn', text: 'not needed', outcome: null });
+    expect(closingOf(pinTask())).toBeNull();
+  });
+
+  it('lists the closed tasks newest first', () => {
+    const closed = (id: string, seq: number) => pinTask({ id, state: 'done', closed: { how: 'done', seq, at: '2026-11-27T16:15:00.000Z', text: '' } });
+    expect(closedOrder([closed('t2', 5), closed('t8', 9), closed('t6', 7)]).map((task) => task.id)).toEqual(['t8', 't6', 't2']);
+  });
+});
+
+describe('days and times, in the one display locale', () => {
+  const now = new Date(2026, 10, 28, 15, 0).getTime();
+
+  it('a due date, in the warning tone once its day has passed', () => {
+    expect(dueOf(null, now)).toBeNull();
+    expect(dueOf('2026-11-21', now)).toEqual({ text: `due ${formatShortDate(new Date(2026, 10, 21).getTime(), now)}`, over: true });
+    expect(dueOf('2026-11-28', now)).toMatchObject({ over: false });
+    expect(dueOf('2027-01-05', now)).toEqual({ text: `due ${formatShortDate(new Date(2027, 0, 5).getTime(), now)}`, over: false });
+  });
+
+  it('an event today by its clock time, and on another day by its day', () => {
+    const today = new Date(2026, 10, 28, 14, 20).toISOString();
+    const earlier = new Date(2026, 10, 26, 9, 12).toISOString();
+    expect(whenOf(today, now)).toBe(`today ${formatClock(Date.parse(today))}`);
+    expect(whenOf(earlier, now)).toBe(formatDayTime(Date.parse(earlier)));
+    expect(dayOf(today, now)).toBe('today');
+    expect(dayOf(earlier, now)).toBe(formatShortDate(Date.parse(earlier), now));
+  });
+});
+
+it('holds a note to the door’s length in code points, never cutting a pair', () => {
+  expect(cutTo('ab😀c', 3)).toBe('ab😀');
+  expect(cutTo('abc', 5)).toBe('abc');
+});

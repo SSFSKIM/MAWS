@@ -4,11 +4,16 @@
 // network failure. The credential goes in an
 // `Authorization: Bearer` header, never a cookie (`credentials: 'omit'`) and never in the address. The sheet's own (§N):
 // a session's model and the door's state, a Send's inbox lines, a body as text or an image's bytes, and a pasted
-// image's bytes; each answer is held to its shape before the page uses it.
+// image's bytes; each answer is held to its shape before the page uses it. The Task Board's (docs/doperpowers/plans/
+// 2026-11-28-task-board-b2-local-page.md §9, §12): the snapshot, the closed tasks, one task, and an act, whose body is
+// each line as `lineText` writes it, one a line, so the same line sent again is the same bytes (P10, P11).
 import { DoorStateSchema, type DoorState } from '@shared/ipc/schema/sheet';
 import { SheetImageTypeSchema, SheetModelSchema, SheetPutResultSchema, type SheetBody, type SheetBodyRequest, type SheetImageType, type SheetLine, type SheetModel, type SheetPutResult } from '@shared/sheet/model';
+import type * as z from 'zod';
+import { lineText } from '@shared/task-board/lines';
+import { BoardActResultSchema, BoardReadSchema, isTaskId, TaskReadSchema, type BoardActLine, type BoardActResult, type BoardRead, type TaskRead } from '@shared/task-board/model';
 import { isPairing, type StoredPairing } from './credential';
-import { SEND } from './copy';
+import { BOARD, SEND } from './copy';
 
 export type PairAnswer =
   | { ok: true; id: string; credential: string }
@@ -19,6 +24,10 @@ export type Done = { ok: true } | { ok: false; why: 'unproven' | 'not-saved' | '
 
 export type ReadAnswer = { ok: true; model: SheetModel | null; door: DoorState } | { ok: false; why: 'unproven' | 'unavailable' | 'failed' };
 export type UploadAnswer = { ok: true; path: string } | { ok: false; why: string };
+// The board's reads: what the service answered (its own negative values among them), or why it was not had: no proven
+// connection, a spine that could not be had (503), or anything else
+export type BoardAnswer = { ok: true; read: BoardRead } | { ok: false; why: 'unproven' | 'unavailable' | 'failed' };
+export type TaskAnswer = { ok: true; read: TaskRead } | { ok: false; why: 'unproven' | 'unavailable' | 'failed' };
 
 export interface Api {
   pair(code: string): Promise<PairAnswer>;
@@ -29,8 +38,17 @@ export interface Api {
   upload(session: string, image: { mediaType: SheetImageType; bytes: Uint8Array }): Promise<UploadAnswer>;
 }
 
+// The Task Board's requests, made by the same createApi
+export interface BoardApi {
+  board(): Promise<BoardAnswer>; // the open tasks
+  closed(): Promise<BoardAnswer>; // the tasks closed within their 30 days
+  task(id: string): Promise<TaskAnswer>; // one task; an id that is no task's id is no such task, and nothing is asked
+  act(lines: readonly BoardActLine[]): Promise<BoardActResult>; // not made, a failure, a 5xx or no answer in time: `failed`
+}
+
 export const PUT_WAIT_MS = 30_000; // a Send with no answer by then failed, and is offered again under the same keys
 export const UNPAIR_WAIT_MS = 10_000; // an Unpair with no answer by then is not confirmed (the pairing is forgotten already)
+export const ACT_WAIT_MS = 30_000; // an act with no answer by then failed, and is offered again under the same key (P11)
 const sheetPath = (session: string) => `/api/sheets/${encodeURIComponent(session)}`;
 const bodyQuery = (of: SheetBodyRequest) => ('ref' in of ? `ref=${of.ref}` : 'text' in of ? `text=${of.text}` : `upload=${encodeURIComponent(of.upload.slice('uploads/'.length))}`);
 const failed = (message: string): SheetPutResult => ({ ok: false, why: 'failed', message });
@@ -49,7 +67,7 @@ export interface ApiDeps {
 
 const REFUSED_CODE = new Set(['expired', 'none']);
 
-export function createApi(deps: ApiDeps): Api {
+export function createApi(deps: ApiDeps): Api & BoardApi {
   const send = (url: string, init: RequestInit) => (deps.fetch ?? fetch)(url, { ...init, credentials: 'omit', cache: 'no-store' });
   const read = async (response: Response): Promise<Record<string, unknown>> => {
     try {
@@ -66,6 +84,21 @@ export function createApi(deps: ApiDeps): Api {
     const pairing = deps.proven();
     if (pairing === null || (expected !== undefined && (expected.id !== pairing.id || expected.credential !== pairing.credential))) return 'unproven';
     return send(url, { ...init, headers: { ...init.headers, Authorization: `Bearer ${pairing.credential}` } });
+  }
+
+  // A board read: the service's answer held to its schema
+  async function boardGet<T>(url: string, schema: z.ZodType<T>): Promise<{ ok: true; read: T } | { ok: false; why: 'unproven' | 'unavailable' | 'failed' }> {
+    let response: Response | 'unproven';
+    try {
+      response = await authorized(url, { method: 'GET' });
+    } catch {
+      return { ok: false, why: 'failed' };
+    }
+    if (response === 'unproven') return { ok: false, why: 'unproven' };
+    if (response.status === 503) return { ok: false, why: 'unavailable' };
+    if (response.status !== 200) return { ok: false, why: 'failed' };
+    const parsed = schema.safeParse(await read(response));
+    return parsed.success ? { ok: true, read: parsed.data } : { ok: false, why: 'failed' };
   }
 
   return {
@@ -160,6 +193,27 @@ export function createApi(deps: ApiDeps): Api {
       const body = await read(response);
       if (body.ok === true && typeof body.path === 'string') return { ok: true, path: body.path };
       return { ok: false, why: typeof body.why === 'string' ? body.why : SEND.imageNotSaved };
+    },
+
+    board: () => boardGet('/api/tasks', BoardReadSchema),
+    closed: () => boardGet('/api/tasks/closed', BoardReadSchema),
+    task: (id) => (isTaskId(id) ? boardGet(`/api/tasks/${id}`, TaskReadSchema) : Promise.resolve({ ok: true, read: { ok: true, task: null } })),
+
+    async act(lines) {
+      // one deadline for the whole of it, the answer's body included
+      const gave = new AbortController();
+      const timer = setTimeout(() => gave.abort(), ACT_WAIT_MS);
+      try {
+        const response = await authorized('/api/tasks/act', { method: 'POST', headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body: lines.map(lineText).join('\n'), signal: gave.signal });
+        if (response === 'unproven') return { ok: false, why: 'failed', message: BOARD.notConnected };
+        if (response.status !== 200) return { ok: false, why: 'failed', message: BOARD.noAnswer };
+        const result = BoardActResultSchema.safeParse(await read(response));
+        return result.success ? result.data : { ok: false, why: 'failed', message: BOARD.noAnswer };
+      } catch {
+        return { ok: false, why: 'failed', message: BOARD.noAnswer };
+      } finally {
+        clearTimeout(timer);
+      }
     },
   };
 }

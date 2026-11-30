@@ -2,7 +2,9 @@
 // SHEET_SHOTS names a directory to write them to: a hand run on a Mac. The gate leaves it unset, so it writes none and
 // this spec is skipped there. The screens: the pairing screen; the overview; a sheet of eight questions at 1440 px with
 // the outline closed, then open; the drawer at 480 px; the band when MAWS is not reachable; and "Your answers are
-// being sent." after a reload while a Send is held.
+// being sent." after a reload while a Send is held. The Task Board's (docs/doperpowers/plans/2026-11-28-task-board-b2-
+// local-page.md M4, K1): the list beside a card at 1280 px, the list alone and a task at its own address at 480 px, a
+// stopped asker's wake, and the closed tab.
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
@@ -65,6 +67,35 @@ test('the page’s screens, pictured', async ({ page }) => {
     await mawsd.stop();
     await expect(page.locator('[data-sheet-band]')).toBeVisible({ timeout: 20_000 });
     await shot(page, 'band-not-connected');
+  } finally {
+    await mawsd.dispose();
+  }
+});
+
+test('the board’s screens, pictured', async ({ page }) => {
+  mkdirSync(OUT!, { recursive: true });
+  const asker = '5eed0000-0000-4000-8000-0000000000a1';
+  const mawsd = await startMawsd({ board: { store: 'done-current', side: 'before', targets: { [asker]: { state: 'running', project_name: 'quayside' } } } });
+  try {
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await page.goto(`${mawsd.url}/tasks/t1`);
+    await mawsd.pair(page);
+    await expect(page.locator('[data-task-card="t1"]')).toBeVisible({ timeout: 20_000 });
+    await shot(page, 'board-1280');
+    mawsd.board.targets({ [asker]: { state: 'stopped', wake: 'woken', thread: '7d000000-0000-4000-8000-0000000000b9', project: 'harbour', project_name: 'quayside' } });
+    await expect(page.locator('[data-task-card="t1"]').getByRole('checkbox')).toBeVisible({ timeout: 10_000 });
+    await shot(page, 'board-1280-wake');
+    mawsd.board.replace('done-current', 'after'); // t1 done: a closed row to picture
+    await page.getByRole('tab', { name: 'Closed' }).click();
+    await expect(page.locator('[data-task-row="t1"]')).toBeVisible({ timeout: 10_000 });
+    await shot(page, 'board-1280-closed');
+    await page.setViewportSize({ width: 480, height: 860 });
+    await page.goto(`${mawsd.url}/tasks`);
+    await expect(page.locator('[data-task-row="t2"]')).toBeVisible({ timeout: 20_000 });
+    await shot(page, 'board-480-list');
+    await page.locator('[data-task-row="t2"]').click();
+    await expect(page.locator('[data-task-card="t2"]')).toBeVisible();
+    await shot(page, 'board-480-task');
   } finally {
     await mawsd.dispose();
   }

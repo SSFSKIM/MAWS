@@ -24,6 +24,16 @@ describe('the tab’s title', () => {
   });
 });
 
+describe('the tab’s title on the board (K18)', () => {
+  it('is "Tasks", with the count of open blocking tasks before it, whatever the sessions say', () => {
+    const sessions = [summary(S, { open: 4 })];
+    expect(titleOf({ at: 'board', task: null }, sessions, 2)).toBe('(2) Tasks');
+    expect(titleOf({ at: 'board', task: 't7' }, null, 1)).toBe('(1) Tasks');
+    expect(titleOf({ at: 'board', task: null }, sessions, 0)).toBe('Tasks');
+    expect(titleOf({ at: 'board', task: null }, sessions, null)).toBe('Tasks'); // no board read yet
+  });
+});
+
 describe('the overview’s list', () => {
   it('holds a session with anything open, queued, accepted or hidden, or one it cannot read, as C3’s overview does', () => {
     expect(listed(summary(S))).toBe(false);

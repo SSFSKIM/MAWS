@@ -24,11 +24,21 @@
 // wake's own freshness) each ready connection is given a quiet snapshot: the same steps, discovery brought up to date
 // again, and the snapshot sent only when it differs from what that connection was last told; nothing runs with no paired
 // connection open.
+//
+// The Task Board (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §9, §11; the holder's H2): its data
+// routes are board-routes.ts's, handed over after the credential's check as the sheet's are, and `/tasks` is the shell;
+// while the board is off, or its switch not yet decided, every one of them is 404 once the checks have let it through.
+// Whether it is on and where the sminos home is are read through accessors at each use, since a pairing command can
+// load this chunk before the bind and the switch is asked after it. Its live message is board-live.ts's: a connection joins once its `paired` was written and leaves
+// where it ends, and nothing of the board touches the sheet's snapshot state or the connection's `heard`.
 import { randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
 import type { SpineState } from '../spine-seam';
+import type { BoardAccess } from './board-access';
+import { createBoardLive } from './board-live';
+import { createBoardRoutes, isBoardRoute } from './board-routes';
 import { admit } from './checks';
 import { isRefusal, pageOrigin, refusal, refusalBytes, refusalHeaders, STANDING_HEADERS, type Refusal } from './headers';
 import { createPairing, type BrowserList } from './pairing';
@@ -52,6 +62,9 @@ export interface HandlerDeps {
   bundleDir: string;
   file: string; // <profile>/mawsd/sheet-page.json
   sheets: SheetAccess;
+  board: BoardAccess; // the Task Board's service through the spine (board-access.ts)
+  boardOn(): boolean | null; // the board's switch: false until the page listens, null while it is being asked (§11)
+  home(): string | null; // the sminos home the page found, null until it listens or where there is none
   discovery(): Promise<void>; // T29: the daemon's discovery brought up to date, as for a session.list that is not the app's
   onEvent(listener: (owner: 'engine-host' | 'pty-host' | 'machine', message: { name: string; payload: unknown }) => void): () => void; // the spine's events, owner `machine`, across loads
   hold(reason: string, standing?: boolean): () => void; // T15: the daemon is not quiet while one is out
@@ -115,6 +128,8 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
   const live = new Set<Live>();
   let spine = deps.spine;
   const sheetRoutes = createSheetRoutes({ port: deps.port, sheets: deps.sheets, hold: deps.hold, readBody: (req, max) => readBody(req, max), json: (res, status, value) => json(res, status, value), refuse: (res, refused) => refuse(res, refused) });
+  const boardRoutes = createBoardRoutes({ board: deps.board, hold: deps.hold, readBody: (req, max) => readBody(req, max), json: (res, status, value) => json(res, status, value), refuse: (res, refused) => refuse(res, refused) });
+  const boardLive = createBoardLive({ boardOn: deps.boardOn, home: deps.home });
   const wss = new WebSocketServer({ noServer: true, maxPayload: FRAME_MAX, perMessageDeflate: false, clientTracking: false });
   wss.on('headers', (headers: string[]) => {
     for (const [name, value] of Object.entries(STANDING_HEADERS(deps.port()))) headers.push(`${name}: ${value}`); // the 101 too
@@ -285,6 +300,7 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
     connection.unsubscribe?.();
     connection.release?.();
     connection.unsubscribe = connection.release = null;
+    boardLive.leave(connection);
     refreshing();
   };
 
@@ -328,6 +344,7 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
         connection.step = 'paired';
         connection.listed = Date.now();
         send(connection, { t: 'paired' });
+        boardLive.join(connection, (board) => send(connection, board)); // after `paired` is written, never before (H2)
         refreshing();
         return void snapshot(connection);
       }
@@ -352,9 +369,11 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
       switch (route.kind) {
         case 'shell':
         case 'file':
+        case 'boardShell': // the board's addresses are answered the shell's bytes (P2), and nothing while it is off
+          if (route.kind === 'boardShell' && deps.boardOn() !== true) return refuse(res, refusal(404));
           return void bundle().then(
             (read) => {
-              const file = route.kind === 'shell' ? read.shell : read.get(route.path);
+              const file = route.kind === 'file' ? read.get(route.path) : read.shell;
               return file === null ? refuse(res, refusal(404)) : sendFile(req, res, file);
             },
             () => refuse(res, refusal(503)),
@@ -365,6 +384,12 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
           return void unpair(req, res, credential!).catch(failed);
         case 'live':
           return refuse(res, refusal(400)); // admit refuses it first: a live connection arrives as an upgrade
+      }
+      if (isBoardRoute(route)) {
+        if (deps.boardOn() !== true) return refuse(res, refusal(404));
+        // rule 1, as for a sheet: nothing of the board is asked before the credential is checked
+        if (pairing.check(credential!) === null) return refuse(res, refusal(401));
+        return void boardRoutes(route, req, res, () => pairing.check(credential!) !== null).catch(failed); // the act asks again before the door
       }
       if (!isSheetRoute(route)) return;
       // rule 1: everything that reads or changes a sheet requires a credential this server knows, and nothing of the
@@ -406,6 +431,7 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
     close() {
       closing = true;
       refreshing();
+      boardLive.close();
       for (const connection of live) closeWith(connection.ws, CLOSE.stopping, 'mawsd is stopping');
     },
   };

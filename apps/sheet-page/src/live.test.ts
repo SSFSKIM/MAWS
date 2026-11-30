@@ -369,3 +369,52 @@ describe('after paired: the snapshot and the changes (§N)', () => {
     expect(asked(first)).toBe(0);
   });
 });
+
+describe('after paired: the board’s message (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §9, §12)', () => {
+  const boardLive = (withBoard = true) => {
+    const told: string[] = [];
+    const connection = connect({
+      url: 'ws://sheet.localhost:47590/live',
+      origin: ORIGIN,
+      pairing: () => stored,
+      onPaired: () => void (paired += 1),
+      onState: (state) => void states.push(state),
+      ...(withBoard && { onBoard: (stamp: string) => void told.push(stamp) }),
+      open: (url) => {
+        const socket = new Scripted(url);
+        sockets.push(socket);
+        return socket;
+      },
+    });
+    last().open();
+    last().say(proofFor(last()));
+    return { connection, told };
+  };
+
+  it('hands on each `board` message’s stamp once paired, and passes over one that carries none', () => {
+    const { told } = boardLive();
+    last().say({ t: 'paired' });
+    last().say({ t: 'board', stamp: '-' });
+    last().say({ t: 'board', stamp: '1234:56:7890' });
+    last().say({ t: 'board' });
+    last().say({ t: 'board', stamp: 7 });
+    expect(told).toEqual(['-', '1234:56:7890']);
+    expect(last().closedBy).toBeNull();
+    expect(states.at(-1)).toBe('connected');
+  });
+
+  it('gives the connection up on a `board` message before `paired`, as on any other kind', () => {
+    const { told } = boardLive();
+    last().say({ t: 'board', stamp: '-' });
+    expect(last().closedBy).toBe('tab');
+    expect(told).toEqual([]);
+    expect(paired).toBe(0);
+  });
+
+  it('is passed over by a page that does not read the board', () => {
+    boardLive(false);
+    last().say({ t: 'paired' });
+    last().say({ t: 'board', stamp: '-' });
+    expect(last().closedBy).toBeNull();
+  });
+});

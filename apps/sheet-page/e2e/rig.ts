@@ -8,10 +8,15 @@
 // listens on the real port or writes under a real home. From M4 its daemon names C3's stand-in door (MAWS_SMINOS_CLI),
 // its sminos home can hold records of the pin (records.ts), and its engine's store can hold terminal sessions, one a
 // live stand-in process holds and one nobody holds, which the daemon's own discovery brings into its index (T29), so a
-// session reads running or stopped with no app attached.
+// session reads running or stopped with no app attached. For the Task Board's specs (docs/doperpowers/plans/
+// 2026-11-28-task-board-b2-local-page.md §14) a daemon can be started with the board's switch set, the board's stand-in
+// (test/support/fake-sminos-board.mjs) named in place of C3's, which it hands every other verb, and a store seeded
+// from a side of the board's pin; the spec then moves an asker's state through the stand-in's targets, replaces the
+// store as the door does, stages a step of the pin, arms one failure of the stand-in's door, and reads what the
+// stand-in was handed, what its readers print and the store's bytes.
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -20,7 +25,9 @@ import WebSocket, { WebSocketServer } from 'ws';
 // the page's origin and Host come from the server's own module (it imports nothing), so a change there reaches this suite
 import { pageOrigin, SHEET_HOST } from '../../../src/mawsd/sheet-page/headers';
 import { slugOf } from '../../../src/engine-host/fs/paths';
+import { procStartOf, readLock } from '../../../src/engine-host/supervisor-files';
 import { FAKE_SMINOS, seedRecord } from '../../../test/support/sheet-records';
+import { FAKE_SMINOS_BOARD, heardCalls, seedStore, stageStep, storeOf } from '../../../test/support/task-board-records';
 import { closeAll, listenLoopback } from './second-origin.mjs';
 
 export { secondOrigin } from './second-origin.mjs';
@@ -37,20 +44,34 @@ export interface SeededSession {
   held: boolean;
 }
 
+// The Task Board's stand-in as a spec drives it (§14): the knobs it reads from the daemon's environment, which the
+// daemon's captured login shell hands on to every `sminos` it runs
+export interface BoardRig {
+  heard(): { argv: string[]; stdin: string }[]; // every call the stand-in was handed, in order
+  acts(): { argv: string[]; stdin: string }[]; // those of the door, `task act`
+  store(): string | null; // the bytes of <home>/tasks/state.json, null where there is none
+  targets(given: Record<string, Record<string, unknown>>): void; // FAKE_SMINOS_TARGETS, replaced whole
+  replace(fixture: string, side?: 'before' | 'after'): void; // the store replaced whole by a pin's side, as the door replaces it
+  stage(fixture: string): void; // a step of the pin, after any staged before it, for the stand-in's door to replay
+  fail(code: number): void; // the stand-in's next `task act` exits with `code` and applies nothing (FAKE_SMINOS_BOARD_EXIT)
+  read(...args: string[]): unknown; // the stand-in's reader (`task <args> --json`) over the store as it stands, its targets with it
+}
+
 export interface Mawsd {
   url: string; // the page's origin, http://sheet.localhost:<port>
   port: number;
   home: string; // the scratch sminos home
   profile: string; // the scratch profile
   scratch: string; // the scratch root, for a test's own files
+  board: BoardRig; // with `board`: the board's stand-in (a daemon started without it has nothing there to drive)
   release(): void; // with `barrier`: the stand-in door's held puts go on (C3's §E, FAKE_SMINOS_BARRIER)
   cli(...args: string[]): Promise<{ code: number; out: string }>;
   pair(page: Page): Promise<void>; // `mawsd sheet pair`, its code typed into the page's pairing screen, and the frame shown
   browsers(): Promise<{ id: string; label: string }[]>; // `mawsd sheet browsers --json`
   connections(): Promise<number>; // the live connections paired on the connection, as `mawsd status --json` counts them
   proofFor(id: string): Promise<string>; // a proof the daemon makes now, for that browser and a nonce of the rig's (the impostor's `replay`)
-  stop(): Promise<void>;
-  kill(): void;
+  stop(): Promise<void>; // the daemon, and the engine host it started (endHost)
+  kill(): void; // SIGKILL, as a death; its engine host is sent its stop, which the next stop() waits out
   restart(): Promise<void>; // the same scratch home and profile, and the port it had: the page's origin does not move
   dispose(): Promise<void>; // stopped, and its scratch removed
 }
@@ -60,7 +81,15 @@ export const until = async (check: () => boolean | Promise<boolean>, ms: number,
   throw new Error(`timed out waiting for ${what}`);
 };
 
-export async function startMawsd(options: { records?: string[]; sessions?: SeededSession[]; barrier?: boolean; env?: Record<string, string> } = {}): Promise<Mawsd> {
+// `board`: the Task Board served (`on`, true unless told) over its stand-in, its store seeded from a side of a pin's step
+export interface BoardOptions {
+  on?: boolean;
+  store?: string;
+  side?: 'before' | 'after';
+  targets?: Record<string, Record<string, unknown>>;
+}
+
+export async function startMawsd(options: { records?: string[]; sessions?: SeededSession[]; barrier?: boolean; env?: Record<string, string>; board?: BoardOptions } = {}): Promise<Mawsd> {
   if (!existsSync(MAWSD)) throw new Error(`${MAWSD} is not built (pnpm -w run build:main-preload)`);
   if (!existsSync(join(ROOT, 'out/sheet-page/index.html'))) throw new Error('out/sheet-page is not built (vite build)');
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'sheet-rig-'))); // the index keeps a project's real directory
@@ -78,9 +107,36 @@ export async function startMawsd(options: { records?: string[]; sessions?: Seede
     MAWS_SHEET_PAGE: '1',
     MAWS_E2E: '1', // under which sminosHome refuses the real home, and the door's locator reads MAWS_SMINOS_CLI alone
     MAWS_ENGINE_REPLAY: '1', // no engine runs
-    MAWS_SMINOS_CLI: FAKE_SMINOS, // C3's stand-in door (§E): no test reaches an installed sminos
+    MAWS_SMINOS_CLI: options.board ? FAKE_SMINOS_BOARD : FAKE_SMINOS, // C3's stand-in door (§E), or the board's in front of it: no test reaches an installed sminos
     ...(options.barrier && { FAKE_SMINOS_BARRIER: join(scratch, 'barrier') }), // a put waits until the file exists
+    ...(options.board && {
+      MAWS_TASK_BOARD: options.board.on === false ? '0' : '1',
+      FAKE_SMINOS_BOARD_HEARD: join(scratch, 'board-heard.jsonl'),
+      FAKE_SMINOS_TARGETS: join(scratch, 'board-targets.json'),
+      FAKE_SMINOS_BOARD_EXIT: join(scratch, 'board-exit'),
+    }),
   };
+  const replaced = (file: string, text: string) => {
+    writeFileSync(`${file}.next`, text);
+    renameSync(`${file}.next`, file); // whole, so a reader never sees half of it
+  };
+  const board: BoardRig = {
+    heard: () => heardCalls(join(scratch, 'board-heard.jsonl')),
+    acts: () => board.heard().filter((call) => call.argv.join(' ') === 'task act'),
+    store: () => (existsSync(join(dirs.sminos, 'tasks', 'state.json')) ? readFileSync(join(dirs.sminos, 'tasks', 'state.json'), 'utf8') : null),
+    targets: (given) => replaced(join(scratch, 'board-targets.json'), JSON.stringify(given)),
+    replace(fixture, side = 'after') {
+      const text = storeOf(fixture, side);
+      if (text === null) throw new Error(`${fixture} has no store ${side}`);
+      mkdirSync(join(dirs.sminos, 'tasks'), { recursive: true });
+      replaced(join(dirs.sminos, 'tasks', 'state.json'), text);
+    },
+    stage: (fixture) => stageStep(dirs.sminos, fixture),
+    fail: (code) => writeFileSync(join(scratch, 'board-exit'), String(code)),
+    read: (...args) => JSON.parse(execFileSync(process.execPath, [FAKE_SMINOS_BOARD, 'task', ...args, '--json'], { env: { PATH: base.PATH!, SMINOS_HOME: dirs.sminos, FAKE_SMINOS_TARGETS: join(scratch, 'board-targets.json') }, encoding: 'utf8' })) as unknown,
+  };
+  if (options.board?.store) seedStore(dirs.sminos, options.board.store, options.board.side);
+  if (options.board?.targets) board.targets(options.board.targets);
   for (const name of options.records ?? []) seedRecord(dirs.sminos, name);
   const holders: ChildProcess[] = [];
   for (const seeded of options.sessions ?? []) holders.push(...seedSession(dirs.config, dirs.project, seeded));
@@ -126,14 +182,53 @@ export async function startMawsd(options: { records?: string[]; sessions?: Seede
   }
 
   async function stop(): Promise<void> {
-    const running = child;
-    child = null;
-    if (running === null || running.exitCode !== null || running.signalCode !== null) return;
-    const exited = new Promise<void>((done) => running.once('exit', () => done()));
-    running.kill('SIGTERM');
-    const late = setTimeout(() => running.kill('SIGKILL'), 10_000);
-    await exited;
-    clearTimeout(late);
+    try {
+      const running = child;
+      child = null;
+      if (running === null || running.exitCode !== null || running.signalCode !== null) return;
+      const exited = new Promise<void>((done) => running.once('exit', () => done()));
+      running.kill('SIGTERM');
+      const late = setTimeout(() => running.kill('SIGKILL'), 10_000);
+      await exited;
+      clearTimeout(late);
+    } finally {
+      await endHost();
+    }
+  }
+
+  // The daemon's detached engine host outlives its stop by design (sessions survive a daemon's restart), about 100 MB
+  // a case on the Linux pool left running. It is the one this daemon started, found by its record of it, the lock under
+  // this scratch profile, and signalled only while the lock's pid is still that process: its start time the lock's and
+  // its arguments naming this profile's directory, never a process's name (the Mac lanes run other daemons beside this
+  // one, and a pid can be recycled). A host already gone, or no lock, is nothing to do.
+  const hostDir = join(dirs.profile, 'supervisor');
+  const hostOf = (): number | null => {
+    const lock = readLock(hostDir);
+    if (lock === null || lock.procStart === '' || procStartOf(lock.pid) !== lock.procStart) return null;
+    try {
+      const args = execFileSync('/bin/ps', ['-ww', '-o', 'args=', '-p', String(lock.pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      return args.endsWith(` --detached ${hostDir}`) ? lock.pid : null;
+    } catch {
+      return null; // gone meanwhile
+    }
+  };
+  const signalHost = (name: NodeJS.Signals): boolean => {
+    const pid = hostOf();
+    if (pid === null) return false;
+    try {
+      process.kill(pid, name);
+    } catch {
+      return false; // gone meanwhile
+    }
+    return true;
+  };
+  async function endHost(): Promise<void> {
+    if (!signalHost('SIGTERM')) return;
+    try {
+      await until(() => hostOf() === null, 5_000, 'the engine host to end');
+    } catch {
+      signalHost('SIGKILL');
+    }
   }
 
   const endHolders = () => {
@@ -157,6 +252,7 @@ export async function startMawsd(options: { records?: string[]; sessions?: Seede
     home: dirs.sminos,
     profile: dirs.profile,
     scratch,
+    board,
     release: () => writeFileSync(join(scratch, 'barrier'), ''),
     cli,
     async pair(page) {
@@ -186,15 +282,19 @@ export async function startMawsd(options: { records?: string[]; sessions?: Seede
     kill() {
       child?.kill('SIGKILL');
       child = null;
+      signalHost('SIGTERM'); // as far as a synchronous kill goes: the wait is the next stop()'s
     },
     async restart() {
       await stop();
       await start();
     },
     async dispose() {
-      await stop();
-      endHolders();
-      rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      try {
+        await stop();
+      } finally {
+        endHolders();
+        rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      }
     },
   };
 }
