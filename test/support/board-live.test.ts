@@ -4,6 +4,7 @@
 // prompt, the project's log by identity, what the run reads of a transcript, the spend its cap watches, the bounds its
 // timed steps hold and step 9's evidence.
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -11,7 +12,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { GATEWAY_AUTH_TOKEN, RELAY_URL } from '../../src/engine-host/launch';
 import {
   bashCallsFrom, boardLiveConfig, boundFrom, commandProblems, DEFAULT_PORT, doneNoticeProblems, DOPERPOWERS_SOURCE, envHas, envValue, firstMessageFrom, hookContextFrom, inertProblems, installPathOf, isNoticeTo, jsonLines, LAST_STEP, modelCalls,
-  newEvents, outcomeProblems, pinnedCommit, pluginDirs, pluginProblems, RELAY_TOKEN, runKind, scratchRefusal, CAPTURE_SHELL, doorEnvProblems, engineDaemonEntry, newDaemonEntries, parseEnv0, type DoorEnvDeps, spendBreach, spendOf, taskLine, textsOf, transcriptRows, within, type ConfigDeps, type LogEvent, type Row,
+  newEvents, outcomeProblems, pinnedCommit, pluginDirs, pluginProblems, RELAY_TOKEN, runKind, scratchRefusal, CAPTURE_SHELL, daemonEntryChanges, daemonEnvProblems, daemonLogNames, doorEnvProblems, engineDaemonEntry, parseEnv0, pinnedModelProblems, redacted, type DoorEnvDeps, spendBreach, spendOf, taskLine, textsOf, transcriptRows, within, type ConfigDeps, type LogEvent, type Row,
 } from './board-live';
 
 const deps = (over: Partial<ConfigDeps> = {}): ConfigDeps => ({
@@ -335,17 +336,54 @@ describe('the door’s environment, as the barrier records it', () => {
 });
 
 describe('the engine daemon’s directory outside the scratch', () => {
-  it('names a configuration’s entry as the engine does: the first 8 hex of the sha256 of its path', () => {
-    expect(engineDaemonEntry('/private/tmp/b2l.VI4yVO/home/.claude')).toBe('6a6876c4'); // paid run 2's, as the mini showed it
+  const config = '/private/tmp/b2l.VI4yVO/home/.claude';
+
+  it('names a configuration’s entry as the engine does: the first 8 hex of the sha256 of its resolved path, NFC', () => {
+    expect(engineDaemonEntry(config)).toBe('6a6876c4'); // paid run 2's, as the mini showed it
+    expect(engineDaemonEntry('/Users/x/.claude')).toBe(createHash('sha256').update('/Users/x/.claude').digest('hex').slice(0, 8));
+    expect(engineDaemonEntry('/Users/x/./y/../.claude')).toBe(engineDaemonEntry('/Users/x/.claude'));
+    expect(engineDaemonEntry('/tmp/cafe\u0301/.claude')).toBe(engineDaemonEntry('/tmp/caf\u00e9/.claude'));
   });
 
-  it('takes as the run’s only the new entries named for its configuration, and names the other new ones', () => {
-    const config = '/private/tmp/b2l.VI4yVO/home/.claude';
+  it('tells the run’s own new entry from any other new one, and names a sibling that went', () => {
     const before = ['eb93d233', '0f0f170c'];
-    expect(newDaemonEntries(before, [...before, '6a6876c4', 'c0ffee00'], [config, config.replace(/^\/private/, '')])).toEqual({ ours: ['6a6876c4'], unproven: ['c0ffee00'] });
-    // an entry there before the run is never the run's, whatever its name
-    expect(newDaemonEntries(['6a6876c4'], ['6a6876c4'], [config])).toEqual({ ours: [], unproven: [] });
-    expect(newDaemonEntries([], [], [config])).toEqual({ ours: [], unproven: [] });
+    expect(daemonEntryChanges(before, ['eb93d233', '6a6876c4', 'c0ffee00'], '6a6876c4')).toEqual({ ours: true, foreign: ['c0ffee00'], gone: ['0f0f170c'] });
+    expect(daemonEntryChanges(before, before, '6a6876c4')).toEqual({ ours: false, foreign: [], gone: [] });
+    // an entry there before the run is never the run's new one, whatever its name
+    expect(daemonEntryChanges(['6a6876c4'], ['6a6876c4'], '6a6876c4')).toEqual({ ours: false, foreign: [], gone: [] });
+  });
+});
+
+describe('the engine daemon the wake goes through', () => {
+  const want = {
+    home: '/tmp/b2l.x/home', config: '/tmp/b2l.x/home/.claude', sminosHome: '/tmp/b2l.x/s', bin: '/tmp/b2l.x/bin', claude: '/tmp/b2l.x/bin/claude',
+    modelEnv: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:8641', ANTHROPIC_AUTH_TOKEN: 'marker', ANTHROPIC_MODEL: 'haiku' },
+  };
+  const deps: DoorEnvDeps = { real: (path) => path, exists: () => false, firstOnPath: (_name, path) => (path.startsWith(want.bin) ? want.claude : '/usr/local/bin/claude') };
+  const good = `claude daemon run --origin transient HOME=${want.home} CLAUDE_CONFIG_DIR=${want.config} SMINOS_HOME=${want.sminosHome} CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 PATH=${want.bin}:/usr/bin:/bin ANTHROPIC_BASE_URL=http://127.0.0.1:8641 ANTHROPIC_AUTH_TOKEN=marker ANTHROPIC_MODEL=haiku`;
+
+  it('reads a daemon’s `ps -E` line as the door’s environment is read, by the same check', () => {
+    expect(daemonEnvProblems(good, want, deps)).toEqual([]);
+    const pathHelper = good.replace(`PATH=${want.bin}:`, `PATH=/usr/local/bin:${want.bin}:`).replace(' ANTHROPIC_BASE_URL=http://127.0.0.1:8641', '');
+    expect(daemonEnvProblems(pathHelper, want, deps)).toEqual(['ANTHROPIC_BASE_URL is not the run’s', 'PATH’s first entry is not the scratch’s engine directory', 'the first claude on PATH is not the scratch’s']);
+  });
+
+  it('finds the session’s bg job in the daemon’s log, by the first 8 of its id', () => {
+    const sid = '35914299-72e2-403a-ae99-96591a5f7609';
+    expect(daemonLogNames('[2026-11-30T09:54:00.000Z] [bg] bg claimed-spare 35914299 (spare)\n', sid)).toBe(true);
+    expect(daemonLogNames('[t] [bg] bg spawned 35914299 (slash)\n', sid)).toBe(true);
+    expect(daemonLogNames('[t] [bg] bg refused 35914299 (spare): gone\n[t] [bg] bg claimed-spare 359142990 (spare)\n', sid)).toBe(false);
+  });
+
+  it('keeps no credential the run holds out of a copied log', () => {
+    expect(redacted('auth marker-long-token ok; key sk-123', ['marker-long-token', 'sk-123', ''])).toBe('auth [redacted] ok; key [redacted]');
+  });
+
+  it('wants every model call of the woken session’s rows on the pinned model', () => {
+    const call = (id: string, model: string): Row => ({ type: 'assistant', message: { id, model, usage: { input_tokens: 1, output_tokens: 1 } } }) as Row;
+    expect(pinnedModelProblems([call('a', 'claude-haiku-5-5')], 'haiku')).toEqual([]);
+    expect(pinnedModelProblems([call('a', 'claude-haiku-5-5'), call('b', 'claude-opus-5-5')], 'haiku')).toEqual(['a call on claude-opus-5-5, not the pinned haiku']);
+    expect(pinnedModelProblems([], 'haiku')).toEqual(['no model call in the woken session’s rows']);
   });
 });
 
