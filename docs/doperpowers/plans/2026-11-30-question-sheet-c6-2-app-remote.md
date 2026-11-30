@@ -326,6 +326,16 @@ Four milestones. M1 makes the app a device that lists `rl2.sheet` and reads what
 
 **Gate.** Class 1a, `e2e:remote`, `e2e:lane-a`; and `e2e:cross-build` against the peer `ad9b85fb6`.
 
+**As built (M1).**
+
+- The silence rule is one predicate, `metQuietly(held, item, restoring)` in `startNotifier` (`src/main/attention/notifier.ts`): `restoring || held.silent.has(item.id)`. It is called for the placed items and for the unplaced ones, and nothing else decides that an unmet remote item raises no notice. A change of Z8's rule (an owner's ruling is pending on whether the app notifies once per question, remembered across its restarts) is that predicate and a persisted store beside it.
+- `holds(machine, app)` is "lane B holds a lane for that app session" (`lanes.has(app)`), so a lane kept after its tab closed while a send is out still places its items; `rowsChanged()` is called from `refresh()`, when a lane is made and when one is let go.
+- `rowOfItem` returns the wire group for an item that is not a sheet item, so one derivation treats every item alike; `null` still means held back.
+- A change in the listed shape is said only for the rows whose list moved; a change in today's shape is said every time, as before. A change that moves only held items tells the notifier nothing: their silence stays beside them and is read when they are placed.
+- The window store's partition keeps the feed's part for every session (`Partition.feed`), not only mirrored ones, so a session mirrored later keeps what the feed wrote.
+- **A device that lists `rl2.sheet` is fed from `attention.snapshot`, not `attention.list`.** Where both sides list, the endpoint reads the machine's `attention.snapshot`; a stand-in machine that registers `attention.list` alone starves a listing device's feed. `test/lane-b/remote.test.ts`'s stand-in (`machineAttention`) now answers both, no case edited. Every e2e scene's B is a real `mawsd`, whose attention service registers both.
+- The two-build case is `e2e/cross-build.spec.ts` "(the sheet's capability, the peer as that machine)". The peer's endpoint logs nothing when a channel closes, so the case reads A's main log for B's ref beside B's log; the generation held for 20 s is its main evidence. Run against `ad9b85fb6` it ran and passed (run 46350169205).
+
 ### M2 — The sheet over a machine link
 
 **At its end.** The window's five commands, invoked at another machine, are answered through that machine's endpoint: a page of a view, a lookup, a body, a put with its fate, and the list. Main follows the machine's `sheet` feed and says each change to the window. An endpoint that does not list `rl2.sheet` is sent none of it on any channel. Nothing in the window asks yet, and the window's store, which is still this Mac's alone, takes nothing from another machine's `sheet.changed`.
