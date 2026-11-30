@@ -22,6 +22,7 @@ What closes the child is its acceptance in the composite, cut into clauses under
 - [x] (2026-11-30) M2 — The sheet over a machine link: main's adapter, the link's gate, the feed.
 - [x] (2026-11-30) Before M3: `origin/master` at `9cb69b77b` merged (`d212fa1ef`); the composite re-pinned to `758fe96ac`, its four absorbed entries dropped from the last section.
 - [x] (2026-11-30) M3 — The window: sheets per machine, the side sheet, the row and the waiting card.
+- [x] (2026-11-30) Before M4: `origin/master` at `99caf19e2` merged (`cb4eb9289`): C5 (WIRE_MINOR 68; its `post` rule for a sheet item MAWS holds, which the merge keeps in-app only for another machine's item) and the pool-outage fix (`e2e-build` follows `--class1a`). The composite's pin is unchanged.
 - [ ] M4 — The remote e2e group: the acceptance as written.
 - [ ] The branch review (medium rung).
 - [ ] The landing (M1 to M4, one pull request).
