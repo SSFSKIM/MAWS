@@ -125,7 +125,8 @@ const scenarios = [
   ['an affected fallback still counts all unit shards', 'Gates: unit\nSelection: affected\nAffected-Count: 1\nAffected: M\tpackage.json', '8x4'],
   // A guest mini copy (gate-plan.mjs) restores the out/ e2e-build makes, beside its hosted original's waiter.
   ['a guest mini copy adds its e2e-build box beside the hosted waiter', 'Gates: e2e:to-human\nRunner: macos\nMiniCopy: to-human e2e/to-human.spec.ts', '4x1 2x1'],
-  ['the VM lane needs one e2e-build box per variant, not one per guest group', 'Gates: e2e:document-app,e2e:widgets,e2e:to-human\nClass1a: linux\nRunner: macos\nLane: vm', '4x2'],
+  ['the VM lane needs one e2e-build box per variant, not one per guest group', 'Gates: e2e:document-app,e2e:widgets,e2e:to-human\nClass1a: pool\nRunner: macos\nLane: vm', '4x2'],
+  ['off the pool, e2e-build takes hosted Linux and no box', 'Gates: e2e:document-app,e2e:widgets,e2e:to-human\nClass1a: linux\nRunner: macos\nLane: vm', 'none'],
   ['hosted jobs and a hosted POOL_E2E group ask for no boxes', 'Gates: static,unit,probes,e2e:desk-web\nClass1a: linux\nRunner: linux', 'none'],
   // ci-kit's hosted-Mac spec: a hosted group's job is a waiter on one cpus-2 box, the code's own count of e2e entries.
   ['each group on a hosted Mac is one cpus-2 waiter box', 'Gates: e2e:document-app,e2e:transcript\nClass1a: linux\nRunner: macos\nLane: hosted', '2x2'],

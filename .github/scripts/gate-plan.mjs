@@ -208,9 +208,6 @@ export function planOf(env, scripts, now, { docsOnly = false } = {}) {
   // former limit (`test_timeout`), so a hung test is caught as soon as before. Back to 0 once the Mac's uplink is fixed
   // (CI-opt's lesson 130, the uplink's friction entry).
   const UPLINK_MARGIN_MINUTES = 35;
-  // e2e-build's box: one `electron-vite build`, which exhausted V8's default heap (about 1 GB) in the 4 GB guest (widgets);
-  // the workflow's NODE_OPTIONS lifts that limit to 5 GB, which cpus-4's c3d-highcpu-4, with 8 GB, holds.
-  const E2E_BUILD_BOX = poolBox(4);
   // On the pool the whole unit suite runs as UNIT_SHARDS jobs, `unit <k>/<n>`, each vitest's --shard=<k>/<n> on a box of
   // UNIT_CPUS. One vitest process keeps its box's cores only 55-70% busy (its main process transforms for every worker),
   // so more processes on more boxes end the suite sooner than more cores on one. Five or more shards, or 16-core shards,
@@ -230,6 +227,13 @@ export function planOf(env, scripts, now, { docsOnly = false } = {}) {
   const gateRunner = (env.GATE_RUNNER ?? '').toLowerCase();
   const class1a = ((dispatched ? env.INPUT_CLASS1A : trailer('Class1a')) || gateRunner || 'linux').toLowerCase();
   if (!Object.hasOwn(CLASS1A_RUNNERS, class1a)) refuse(`no such class-1a runner: ${class1a} (linux, macos or pool)`);
+  // e2e-build's box: one `electron-vite build`, which exhausted V8's default heap (about 1 GB) in the 4 GB guest (widgets);
+  // the workflow's NODE_OPTIONS lifts that limit to 5 GB. It follows class 1a onto the pool, where cpus-4's
+  // c3d-highcpu-4, with 8 GB, holds that heap; off the pool it takes hosted Linux, whose 4 vCPU and 16 GB hold it too, so
+  // a run routed off a pool that is down (ci-gate.sh --class1a linux) does not wait on e2e-build's box (run 46339693096
+  // waited 8 h). The mirror route's hosted-Mac waiters still take the pool: such a run also needs --lane no-hosted, or the
+  // direct route (HOSTED_MAC_ROUTE). Class 1a on macos builds there as well: out/ is a Linux-built artifact either way.
+  const E2E_BUILD_BOX = class1a === 'pool' ? poolBox(4) : RUNNERS.linux;
 
   const lane = ((dispatched ? env.INPUT_RUNNER : trailer('Runner')) || env.GATE_E2E_RUNNER || (gateRunner === 'pool' ? '' : gateRunner) || 'linux').toLowerCase();
   if (lane !== 'linux' && lane !== 'macos') refuse(`no such runner: ${lane} (linux or macos; the pool takes class 1a and the POOL_E2E groups, through Class1a: pool)`);
@@ -538,7 +542,7 @@ export function planOf(env, scripts, now, { docsOnly = false } = {}) {
   // This fact comes from the workflow checkout, not a caller-controlled trailer or input. Other gates stay selected.
   if (docsOnly && gates.delete('static')) gates.add('docs');
   const runners = CLASS1A_RUNNERS[class1a];
-  const pool = (class1a === 'pool' && (['static', 'unit', 'probes'].some((gate) => gates.has(gate)) || e2e.some((entry) => offMac.has(entry.group)))) || e2eBuild.length > 0 || e2eHosted.length > 0;
+  const pool = (class1a === 'pool' && (['static', 'unit', 'probes'].some((gate) => gates.has(gate)) || e2e.some((entry) => offMac.has(entry.group)) || e2eBuild.length > 0)) || e2eHosted.length > 0;
   // The unit job's matrix: its shards, each with the `--shard` value and the suffix of its JUnit artifact's name
   // (test-results-unit-<k>of<n>-<attempt>, which ci-kit's test-history collector reads as one `unit` report), or the one
   // unsharded job.
@@ -603,7 +607,7 @@ export function planOf(env, scripts, now, { docsOnly = false } = {}) {
     said('On MAC_VM_E2E but measured, so on the exclusive instance', inRun(keptOffVm)) +
     said('On MAC_VM_E2E but the bare set (no other e2e group, no DefaultBeside), so on the exclusive instance', lane === 'macos' ? inRun(bareDefault) : []) +
     said('On MAC_VM_E2E but not built through scripts/e2e-build.sh, so off the guest', lane === 'macos' ? inRun(unbuilt.filter((group) => !offMac.has(group))) : []) +
-    said('Out/ built on the pool (e2e-build) for the guest-eligible jobs', e2eBuild) +
+    said(`Out/ built ${class1a === 'pool' ? 'on the pool' : 'on the hosted Linux runner'} (e2e-build) for the guest-eligible jobs`, e2eBuild) +
     hostedNote;
   // The peer, when a trailer names one, and the groups its minor brought in.
   const peerLine = peer === '' ? '' : `Peer: ${peer.slice(0, 8)}${peerWire ? `, wire ${peerWire.text}` : ''}${treeWire ? `; this tree's ${treeWire.text}` : ''}${minorApart ? ', a minor apart' : ''}${heldBy && peerAdditions.length > 0 ? `; ${peerAdditions.map((group) => `e2e:${group}`).join(', ')} ${peerAdditions.length === 1 ? 'is' : 'are'} checked in run ${heldBy[1]} (${heldBy[2]}), so not here` : peerJoined.length > 0 ? `, so ${peerJoined.map((group) => `e2e:${group}`).join(', ')} joined` : minorApart && !testsCode ? ', but the peer groups join only a run with unit or an e2e group' : ''}.`;
