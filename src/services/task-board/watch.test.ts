@@ -1,8 +1,8 @@
 // The spine's watch of the board (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §17, Q2, Q4; M1's
-// Proves): it follows the store's stamp by a poll on the tests' clock, reads the board through B2's real service over
-// the board's stand-in (test/support/fake-sminos-board.mjs) when the stamp moves and at each idle interval, keeps the
-// last snapshot, and tells the windows once for every state that differs from the last it told, the store's `seq`
-// included. No file event is waited on: nothing moves here but the clock this suite advances.
+// Proves): it follows the store's stamp by a poll on the tests' clock whatever read is under way, reads the board through
+// B2's real service over the board's stand-in (test/support/fake-sminos-board.mjs) when the stamp moves and at each idle
+// interval, keeps the last snapshot, and tells the windows once for every state that differs from the last it told, the
+// store's `seq` included. No file event is waited on: nothing moves here but the clock this suite advances.
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -269,6 +269,47 @@ describe('the watch, on', { timeout: 30_000 }, () => {
     at.clock.advance(BOARD_WATCH.stampMs);
     await readsReach(at, 3);
     expect(at.stamps).toBe(2);
+  });
+
+  it('reads the stamp on its clock while a read is held: a move calls the stamp listeners at once and owes one read after the one under way', async () => {
+    // A service whose second read is held until the test lets it answer
+    const at = scene({ seed: (home) => seedStore(home, 'done-current', 'before') });
+    await readsReach(at, 1);
+    const clock = manualClock();
+    let release: (read: BoardRead) => void = () => {};
+    let asked = 0;
+    const board = (): Promise<BoardRead> => {
+      asked += 1;
+      if (asked === 2) return new Promise<BoardRead>((resolve) => (release = resolve));
+      return at.service.board();
+    };
+    const reads: (BoardSnapshot | null)[] = [];
+    let stamps = 0;
+    const watch = watchBoard({ service: { board }, home: Promise.resolve(at.home), on: Promise.resolve(true), wakes: () => false, emit: () => {}, clock });
+    watches.push(watch);
+    watch.onRead((snapshot) => void reads.push(snapshot));
+    watch.onStamp(() => void (stamps += 1));
+    await vi.waitFor(() => expect(reads).toHaveLength(1), { timeout: 10_000 });
+    expect(stamps).toBe(1);
+
+    replaceStore(at, 'done-current'); // seq 4
+    clock.advance(BOARD_WATCH.stampMs);
+    await vi.waitFor(() => expect(asked).toBe(2)); // the second read, held
+    expect(stamps).toBe(2);
+    replaceStore(at, 'assign-a-second'); // seq 2
+    clock.advance(BOARD_WATCH.stampMs);
+    await vi.waitFor(() => expect(stamps).toBe(3)); // seen while the read is held
+    replaceStore(at, 'done-current'); // seq 4 again: a second write during the same read
+    clock.advance(BOARD_WATCH.stampMs);
+    await vi.waitFor(() => expect(stamps).toBe(4));
+    await sleep(100);
+    expect(asked).toBe(2); // no read beside the held one
+    expect(reads).toHaveLength(1);
+
+    release({ ok: true, board: { v: 1, seq: 4, tasks: [] } });
+    await vi.waitFor(() => expect(reads).toHaveLength(3), { timeout: 10_000 }); // the held read, then the one owed
+    expect(asked).toBe(3); // two writes during it are one read more
+    expect(watch.state()).toEqual(state(4, { open: 1, blocking: 0 })); // the owed read is of the store as the last stamp found it
   });
 
   it('stops: no timer is left, and a read that answers after the stop tells nothing', async () => {

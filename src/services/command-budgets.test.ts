@@ -54,10 +54,12 @@ describe('the spine’s command budgets', () => {
     expect(COMMAND_BUDGETS_MS['laneA.media']).toBeGreaterThan(4 * (LANE_A_TIMING.commandWaitMs + BRIDGE_SLACK_MS) + GIT_TIMEOUT_MS + 1_000 + 3_000);
   });
 
-  // The Task Board's B3 M1 (§16): the board's service answers within its own bound, so main is answered what it said
-  it('the board’s act and reads cover the service’s own bounds', () => {
+  // The Task Board's B3 M1 (§16): the board's service answers within its own bounds, so main is answered what it said; a
+  // coalesced read (the open board, the closed tasks) can wait out a run under way before its own (B2's P9)
+  it('the board’s act and reads cover the service’s own bounds, a coalesced read two of them', () => {
     expect(COMMAND_BUDGETS_MS['taskBoard.act']).toBe(BOARD_TIMING.actMs + 5_000);
-    for (const name of ['taskBoard.board', 'taskBoard.closed', 'taskBoard.task'] as const) expect(COMMAND_BUDGETS_MS[name], name).toBe(BOARD_TIMING.readMs + 5_000);
+    for (const name of ['taskBoard.board', 'taskBoard.closed'] as const) expect(COMMAND_BUDGETS_MS[name], name).toBe(2 * BOARD_TIMING.readMs + 5_000);
+    expect(COMMAND_BUDGETS_MS['taskBoard.task']).toBe(BOARD_TIMING.readMs + 5_000);
   });
 
   it('names only machine-owned commands, each budgeted past the default it replaces', () => {

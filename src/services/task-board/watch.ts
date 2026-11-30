@@ -3,12 +3,14 @@
 // `taskBoard.changed`), the marks of the sessions (M3) and the waker (M4).
 //
 // The stamp is B2's `boardStamp`, a `stat` every BOARD_WATCH.stampMs, never a file watch: no bound rests on a file
-// event (MAWS #891). A stamp that moved is one `sminos task list --json` through B2's service; a stamp that says there
-// is no store is the empty board, and no command runs for it. Every idleMs the board is read again whatever the stamp
-// says, for what changes with no write (a session stopping, a thread ending). One poll is out at a time, and a tick
-// during it owes one more, so two writes between two polls are one read. A read the service could not answer keeps no
-// snapshot and says why, and is tried again at the next stamp that moves or the next interval: never at a tick that
-// saw nothing move, so a sminos that cannot answer is not started twice a second.
+// event (MAWS #891). The stamp is read on that clock whatever else runs: a read under way never delays it, so a write
+// is seen, and `onStamp` called, within one tick of it. A stamp that moved asks for one `sminos task list --json`
+// through B2's service; a stamp that says there is no store is the empty board, and no command runs for it. Every
+// idleMs the board is read again whatever the stamp says, for what changes with no write (a session stopping, a thread
+// ending). The reads are what is coalesced: one is out at a time, and whatever asks for one while it runs (a move of the
+// stamp, the interval) owes one more after it, so two writes during a read are one read more. A read the service could
+// not answer keeps no snapshot and says why, and is tried again at the next stamp that moves or the next interval:
+// never at a tick that saw nothing move, so a sminos that cannot answer is not started twice a second.
 //
 // Every read the watch takes, its own and one a window made (`feed`), sets the snapshot and the state, calls the read
 // listeners, and tells the windows only a state that differs from the last told, its `seq` included: every write to the
@@ -64,19 +66,20 @@ export function watchBoard(deps: BoardWatchDeps): BoardWatch {
   let state: BoardState = { on: false };
   let told = JSON.stringify(state); // the state the windows were last told; they read `{ on: false }` before the switch answers
   let snapshot: BoardSnapshot | null = null;
-  let stamp: string | null = null; // the stamp the last read was taken at
-  let polling = false;
-  let owed: { idle: boolean } | null = null; // a tick during a poll: one more, and whether it was the interval's
+  let stamp: string | null = null; // the stamp last seen
+  let statting = false; // a stamp's stat under way: a tick meanwhile has nothing to add
+  let reading = false; // a read under way
+  let owed = false; // a read asked for while one was under way
 
-  function take(read: BoardRead): void {
+  function take(answer: BoardRead): void {
     if (!on || stopped) return;
     const wakesMaws = deps.wakes();
-    if (read.ok) {
-      snapshot = read.board;
-      state = { on: true, seq: read.board.seq, counts: boardCounts(read.board.tasks), why: null, wakesMaws };
+    if (answer.ok) {
+      snapshot = answer.board;
+      state = { on: true, seq: answer.board.seq, counts: boardCounts(answer.board.tasks), why: null, wakesMaws };
     } else {
       snapshot = null;
-      state = { on: true, seq: state.on ? state.seq : null, counts: null, why: read.why, wakesMaws }; // the `seq` of the last snapshot read stands
+      state = { on: true, seq: state.on ? state.seq : null, counts: null, why: answer.why, wakesMaws }; // the `seq` of the last snapshot read stands
     }
     for (const listener of [...readListeners]) listener(snapshot);
     const now = JSON.stringify(state);
@@ -85,33 +88,50 @@ export function watchBoard(deps: BoardWatchDeps): BoardWatch {
     deps.emit(state);
   }
 
-  async function poll(idle: boolean): Promise<void> {
-    if (!on || stopped) return;
-    if (polling) {
-      owed = { idle: idle || (owed?.idle ?? false) };
+  // A tick of the stamp's clock: the stat, and at a move the stamp listeners and a read, never waiting on a read
+  async function check(): Promise<void> {
+    if (!on || stopped || statting) return;
+    statting = true;
+    try {
+      const now = home === null ? NO_HOME : await boardStamp(home);
+      if (stopped || now === stamp) return;
+      stamp = now;
+      for (const listener of [...stampListeners]) listener();
+      refresh();
+    } finally {
+      statting = false;
+    }
+  }
+
+  // A tick of the interval: a read, but for no store, which has nothing to read
+  function interval(): void {
+    if (!on || stopped || stamp === null || stamp === NO_STORE) return;
+    refresh();
+  }
+
+  function refresh(): void {
+    if (reading) {
+      owed = true;
       return;
     }
-    polling = true;
+    void read();
+  }
+
+  // The reads, one at a time, each of the store as the last stamp found it
+  async function read(): Promise<void> {
+    reading = true;
     try {
-      for (let force = idle; ; ) {
-        const now = home === null ? NO_HOME : await boardStamp(home);
-        if (stopped) return;
-        const moved = now !== stamp;
-        stamp = now;
-        if (moved) for (const listener of [...stampListeners]) listener();
-        if (now === NO_STORE) {
-          if (moved) take({ ok: true, board: EMPTY });
-        } else if (moved || force) {
-          const read = await deps.service.board();
+      do {
+        owed = false;
+        if (stamp === NO_STORE) take({ ok: true, board: EMPTY });
+        else {
+          const answer = await deps.service.board();
           if (stopped) return;
-          take(read);
+          take(answer);
         }
-        if (owed === null) return;
-        force = owed.idle;
-        owed = null;
-      }
+      } while (owed && !stopped);
     } finally {
-      polling = false;
+      reading = false;
     }
   }
 
@@ -120,8 +140,8 @@ export function watchBoard(deps: BoardWatchDeps): BoardWatch {
     on = true;
     home = path;
     state = { on: true, seq: null, counts: null, why: null, wakesMaws: deps.wakes() };
-    timers.push(clock.every(BOARD_WATCH.stampMs, () => void poll(false)), clock.every(BOARD_WATCH.idleMs, () => void poll(true)));
-    void poll(false); // the first read, at the start
+    timers.push(clock.every(BOARD_WATCH.stampMs, () => void check()), clock.every(BOARD_WATCH.idleMs, interval));
+    void check(); // the first stamp, and so the first read, at the start
   });
 
   return {

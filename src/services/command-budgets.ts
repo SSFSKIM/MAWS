@@ -154,11 +154,13 @@ export const COMMAND_BUDGETS_MS: Readonly<Partial<Record<CommandName, number>>> 
   // the question sheet's C3 M2: one put, the locator's probe and one call of `sminos sheet put` under one bound; the door
   // can wait on the record's lock and on the session's bridge, ten seconds each
   'sheet.put': SHEET_PUT_BUDGET_MS,
-  // the Task Board's B3 M1 (§16): the board's service bounds each call, finding the command and running it, by its own
-  // timing; five seconds over it for the answer's way back, so main is answered what the service answered (a read past
-  // its bound is `failed`, with the service's words) rather than `timeout`
+  // the Task Board's B3 M1 (§16): the board's service bounds each run, finding the command and running it, by its own
+  // timing, with five seconds over it for the answer's way back, so main is answered what the service answered (a run
+  // past its bound is `failed`, with the service's words) rather than `timeout`. The open board and the closed tasks are
+  // coalesced (B2's P9): a caller is answered by a run started after it asked, so one can wait out a run under way (the
+  // watch's, another window's) before its own, two reads in all. One task's read and the door run at once, each alone.
   'taskBoard.act': BOARD_TIMING.actMs + 5_000,
-  'taskBoard.board': BOARD_TIMING.readMs + 5_000,
-  'taskBoard.closed': BOARD_TIMING.readMs + 5_000,
+  'taskBoard.board': 2 * BOARD_TIMING.readMs + 5_000,
+  'taskBoard.closed': 2 * BOARD_TIMING.readMs + 5_000,
   'taskBoard.task': BOARD_TIMING.readMs + 5_000,
 };
