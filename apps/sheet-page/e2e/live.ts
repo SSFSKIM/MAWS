@@ -274,19 +274,45 @@ export class Terminals {
     return execFileSync('tmux', [...this.tmux, ...args], { env: this.env, encoding: 'utf8', timeout: 10_000 });
   }
 
+  /** A pane that starts from the env file alone (`env -i`, no startup file) in the project, then execs `command`. */
+  private launch(name: string, command: string): void {
+    refuseOnceHalted(`the terminal ${name}`);
+    const inner = `set -e; . ${quote(this.s.envFile)}; cd ${quote(this.s.work)}; exec ${command}`;
+    // the pane's command as an argv, which tmux runs without a shell; the server's own default shell is /bin/sh besides
+    this.tmuxSync(['new-session', '-d', '-s', name, '-x', '200', '-y', '50', '/usr/bin/env', '-i', '/bin/bash', '--noprofile', '--norc', '-c', inner]);
+  }
+
   /** A pane running `claude` in the project with the checkout's plugin; its session id once its bridge answers. */
   async open(name: string, args: string[] = []): Promise<{ sid: string; pid: number }> {
     refuseOnceHalted(`the terminal ${name}`);
     const known = new Set(presences(this.s).map((p) => p.pid));
     const plugin = this.s.plugin === null ? '' : ` --plugin-dir ${quote(this.s.plugin)}`;
-    const inner = `set -e; . ${quote(this.s.envFile)}; cd ${quote(this.s.work)}; exec ${quote(this.cfg.claude)}${plugin} --model ${quote(this.cfg.model)} --permission-mode ${quote(this.permissionMode)} ${args.map(quote).join(' ')}`;
-    // the pane's command as an argv, which tmux runs without a shell; the server's own default shell is /bin/sh besides
-    this.tmuxSync(['new-session', '-d', '-s', name, '-x', '200', '-y', '50', '/usr/bin/env', '-i', '/bin/bash', '--noprofile', '--norc', '-c', inner]);
+    this.launch(name, `${quote(this.cfg.claude)}${plugin} --model ${quote(this.cfg.model)} --permission-mode ${quote(this.permissionMode)} ${args.map(quote).join(' ')}`);
     const { pid, sid } = await until(`${name}'s session`, 120_000, () => presences(this.s).find((p) => !known.has(p.pid)) ?? null, () => this.pane(name));
     const identity = processIdentity(pid);
     if (identity !== null) this.engines.set(pid, identity);
     await until(`${name}'s bridge`, 90_000, () => ping(this.s, sid), () => this.pane(name));
     return { sid, pid };
+  }
+
+  /**
+   * The same launch with an inert command in the engine's place (a run that starts no session: the board's dry run): it
+   * writes what its environment holds to `out` (`key=value` lines) and stays, as `sleep`, until closeAll ends it.
+   */
+  async openInert(name: string, out: string): Promise<Record<string, string>> {
+    const facts = ['pid=$$', 'home=$HOME', 'config=$CLAUDE_CONFIG_DIR', 'sminos_home=$SMINOS_HOME', 'tmpdir=$TMPDIR', 'path0=$(printf %s "$PATH" | cut -d: -f1)', 'pwd=$(pwd)']
+      .concat(['claude', 'sminos', 'task'].map((c) => `${c}=$(command -v ${c} || true)`));
+    const script = `{ ${facts.map((f) => `echo "${f}";`).join(' ')} } > ${quote(`${out}.part`)} && mv ${quote(`${out}.part`)} ${quote(out)} && exec sleep 3600`;
+    this.launch(name, `/bin/sh -c ${quote(script)}`);
+    const seen = await until(`${name}'s inert command`, 30_000, () => (existsSync(out) ? Object.fromEntries(readFileSync(out, 'utf8').split('\n').filter(Boolean).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)])) : null), () => this.pane(name));
+    const pid = Number(seen.pid);
+    // held once it is the sleep, whose command no later exec changes: closeAll waits for this process's exit
+    const identity = await until(`${name}'s inert command waiting`, 10_000, () => {
+      const id = processIdentity(pid);
+      return id !== null && / sleep 3600$/.test(id) ? id : null;
+    });
+    this.engines.set(pid, identity);
+    return seen;
   }
 
   /** Text typed into the pane and sent, as a person types a prompt. */

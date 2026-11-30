@@ -9,7 +9,7 @@ import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, rea
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { chromium, type BrowserContext } from '@playwright/test';
-import { boardLiveConfig, envHas, envValue, installPathOf, jsonLines, MARKETPLACE, pinnedCommit, pluginDirs, pluginProblems, PLUGINS, scratchRefusal, spendBreach, spendOf, transcriptRows, type BoardLiveConfig, type LogEvent, type Row, type Spend } from '../../../test/support/board-live';
+import { boardLiveConfig, envHas, envValue, installPathOf, jsonLines, MARKETPLACE, pinnedCommit, pluginDirs, pluginProblems, PLUGINS, scratchRefusal, spendBreach, spendOf, transcriptRows, within, type BoardLiveConfig, type LogEvent, type Row, type Spend } from '../../../test/support/board-live';
 import { killMarked, processOps } from '../../../test/support/board-live-lifecycle';
 import { BASE_KEYS, onPath, quote, refuseOnceHalted, ROOT, TEMP_ROOTS, type Scratch } from './live';
 
@@ -128,7 +128,8 @@ function boardScratchIn(root: string, cfg: BoardLiveConfig): BoardScratch {
   if (problems.length > 0) throw new SetupFault(`the scratch configuration’s plugins: ${problems.join('; ')}`);
   const sminosBin = join(installPathOf(listing, `sminos@${MARKETPLACE}`), 'bin/sminos');
   const taskBin = join(installPathOf(listing, `task@${MARKETPLACE}`), 'bin/task');
-  for (const bin of [sminosBin, taskBin]) if (!existsSync(bin) || !bin.startsWith(config)) throw new SetupFault(`the installed command ${bin} is missing or outside the scratch configuration`);
+  // each under the configuration as installed, and inside the scratch by its real path, every link resolved
+  for (const bin of [sminosBin, taskBin]) if (!existsSync(bin) || !within(bin, config, false) || !within(realpathSync(bin), realpathSync(s.root), false)) throw new SetupFault(`the installed command ${bin} is missing, not under the scratch configuration, or a link out of the scratch`);
   const marketplace = JSON.parse(readFileSync(join(s.clone, '.claude-plugin', 'marketplace.json'), 'utf8')) as unknown;
   const commandDirs = { sminos: pluginDirs(listing, marketplace, s.clone, `sminos@${MARKETPLACE}`), task: pluginDirs(listing, marketplace, s.clone, `task@${MARKETPLACE}`) };
 

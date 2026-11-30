@@ -11,11 +11,12 @@
 // `--gates e2e:board-live --e2e-script e2e:board-live --e2e-env 'BOARD_LIVE_DRY=1'`, without --live); a run with neither
 // variable is refused by board-live.config.ts, since it would pass having run nothing.
 //
-// It does everything here that calls no model, and starts no terminal session: the setup with its checks but the
-// session's own (step 0), the registration and sminos's reader of it (1), the pairing and the empty board (3), the
+// It does everything here that calls no model, and starts no session: the setup with its checks but the session's own
+// (step 0, where the terminal's launch runs an inert command in the engine's place and shows it ran in the scratch; the
+// teardown closes it), the registration and sminos's reader of it (1), the pairing and the empty board (3), the
 // strangers (5), the daemon's stop, start and kill (10), the pictures of the empty board (11), and the whole teardown
-// and sweep; the session's steps (2, 4, 6 to 9) are logged as skipped. Its evidence says DRY in each step's line, in a file of
-// its own and in its acceptance line, which never accepts: it proves the run's plumbing, not the board.
+// and sweep; the session's steps (2, 4, 6 to 9) are logged as skipped. Its evidence says DRY in each step's line, in a
+// file of its own and in its acceptance line, which never accepts: it proves the run's plumbing, not the board.
 //
 // This file is no *.spec.ts, so the page's suite never collects it; its own config,
 // board-live.config.ts, is its whole selection. Every variable has a default (test/support/board-live.ts,
@@ -54,7 +55,7 @@ import { BOARD_WORDS } from '../../../src/renderer/src/task-board/copy';
 import { RELAY_URL } from '../../../src/engine-host/relay-url';
 import { relayDown } from '../../../test/support/board-live-relay';
 import {
-  bashCallsFrom, boundFrom, commandProblems, doneNoticeProblems, firstMessageFrom, hookContextFrom, isNoticeTo, LAST_STEP, modelCalls, newEvents, outcomeProblems, spendBreach, taskLine, textsOf, type BoardLiveConfig, type LogEvent,
+  bashCallsFrom, boundFrom, commandProblems, doneNoticeProblems, firstMessageFrom, hookContextFrom, inertProblems, isNoticeTo, LAST_STEP, modelCalls, newEvents, outcomeProblems, spendBreach, taskLine, textsOf, type BoardLiveConfig, type LogEvent,
 } from '../../../test/support/board-live';
 import { end, exited, quiesce, removal, sweep, takeWoken, type Held } from '../../../test/support/board-live-lifecycle';
 import { PAIRING } from '../src/copy';
@@ -243,12 +244,19 @@ test('the board live: a terminal session assigns the human tasks and is answered
       guard.start();
       made.daemon = new Daemon(config, scratch);
       writeFileSync(scratch.barrier, ''); // open: the barrier holds an act only while a step removes this file
-      // a dry run starts no session: what the session's shell finds, its membership and its bridge are the live run's to see
+      const real = (path: string) => (existsSync(path) ? realpathSync(path) : path);
+      const t = (made.terminals = new Terminals({ ...config, claude: scratch.claude }, scratch, PERMISSION_MODE));
+      // a dry run starts no session: the terminal's own launch (tmux, `env -i`, the env file) runs an inert command in the
+      // engine's place, which the teardown closes as it closes the session's; the session's membership, its bridge and
+      // the commands its shell finds (the engine puts the plugins' bin first on its PATH) are the live run's to see
       if (dry) {
         made.sid = DRY_SESSION;
-        return { route: config.route, commit: scratch.commit, commandDirs: scratch.commandDirs, engine: realpathSync(scratch.claude), session: null };
+        const seen = await t.openInert(pane, join(scratch.root, 'inert.txt'));
+        const off = inertProblems(seen, { home: scratch.home, config: scratch.config, sminosHome: scratch.sminosHome, tmp: scratch.tmp, work: scratch.work, bin: scratch.bin, claude: scratch.claude }, real);
+        if (off.length > 0) throw new SetupFault(`the terminal’s launch did not run in the scratch: ${off.join('; ')}`);
+        keepPane('0-setup');
+        return { route: config.route, commit: scratch.commit, commandDirs: scratch.commandDirs, engine: real(scratch.claude), session: null, terminal: seen };
       }
-      const t = (made.terminals = new Terminals({ ...config, claude: scratch.claude }, scratch, PERMISSION_MODE));
       const opened = await t.open(pane); // its presence under the scratch configuration, its bridge under the scratch sminos home
       made.sid = opened.sid;
       const identity = processOps.identity(opened.pid);
@@ -264,18 +272,17 @@ test('the board live: a terminal session assigns the human tasks and is answered
       if (bridge === null) throw new SetupFault('the session’s bridge under the scratch sminos home does not answer');
       // each command the session's shell finds is the installed plugin's own, under the scratch configuration
       const found = call.result!.split('\n').map((l) => l.trim()).filter(Boolean);
-      const real = (path: string) => (existsSync(path) ? realpathSync(path) : path);
-      const wrong = commandProblems(found, [{ command: 'sminos', dirs: scratch.commandDirs.sminos }, { command: 'task', dirs: scratch.commandDirs.task }], real);
+      const wrong = commandProblems(found, [{ command: 'sminos', dirs: scratch.commandDirs.sminos }, { command: 'task', dirs: scratch.commandDirs.task }], real, scratch.root);
       if (wrong.length > 0) throw new SetupFault(`the session’s shell does not run the installed plugins’ commands: ${wrong.join('; ')}`);
       keepPane('0-setup');
       return { route: config.route, commit: scratch.commit, session: made.sid, member: { alias: member.alias, state: member.state, engine: member.engine?.kind ?? null }, bridge: true, found, engine: real(scratch.claude), permissionMode: PERMISSION_MODE };
     }, { model: true, session: false });
-    if (made.s === null || made.daemon === null || (!dry && (made.terminals === null || made.asker === null))) return;
+    if (made.s === null || made.daemon === null || made.terminals === null || (!dry && made.asker === null)) return;
     const scratch: BoardScratch = made.s;
     const d: Daemon = made.daemon;
-    const t = made.terminals as Terminals; // null in a dry run, whose steps that use it are skipped
+    const t: Terminals = made.terminals;
     const sid = made.sid;
-    const asker = made.asker as Held; // likewise
+    const asker = made.asker as Held; // null in a dry run, whose steps that use it are skipped
     const rows = () => rowsOf(scratch, sid);
     // the session's process once its terminal has closed: its presence record under the scratch configuration, else a
     // process whose environment names that configuration and whose arguments name the session; undefined: the scan failed

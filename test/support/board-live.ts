@@ -80,13 +80,16 @@ export function boardLiveConfig(env: Record<string, string | undefined>, deps: C
 }
 
 /**
- * Which run this is: a dry one under BOARD_LIVE_DRY=1 (whether or not a live gate set MAWS_LIVE), else a live gate's
- * under MAWS_LIVE=1. Neither is refused: the run's one test would skip, and its job pass having run nothing, in a run
- * the plan admits the group to without --live (gate.yml's DRY_E2E).
+ * Which run this is: a live gate's under MAWS_LIVE=1, or a dry one under BOARD_LIVE_DRY=1. Neither is refused: the run's
+ * one test would skip, and its job pass having run nothing, in a run the plan admits the group to without --live
+ * (gate.yml's DRY_E2E). Both are refused too: a job its launcher calls live would pass as a dry one, having proved nothing.
  */
 export function runKind(env: Record<string, string | undefined>): 'live' | 'dry' {
-  if (env.BOARD_LIVE_DRY === '1') return 'dry';
-  if (env.MAWS_LIVE === '1') return 'live';
+  const live = env.MAWS_LIVE === '1';
+  const dry = env.BOARD_LIVE_DRY === '1';
+  if (live && dry) throw new Error('MAWS_LIVE=1 (a live gate) and BOARD_LIVE_DRY=1 (a dry run) are both set: a run is one or the other');
+  if (dry) return 'dry';
+  if (live) return 'live';
   throw new Error('the board’s live run runs under MAWS_LIVE=1 (a live gate: ci-gate.sh --live) or BOARD_LIVE_DRY=1 (a dry run, which spends nothing): neither is set');
 }
 
@@ -157,17 +160,38 @@ export function pluginDirs(listing: unknown, marketplace: unknown, clone: string
 }
 
 /**
- * What is wrong with the paths a session's `command -v` found for the run's commands: each command must be one of the
- * installed plugins' own, `<dir>/bin/<command>` for one of that plugin's directories (pluginDirs), compared by real
- * path; any other path, a binary outside the scratch above all, is a problem.
+ * What is wrong with the lines a session's `command -v` printed for the run's commands: exactly one line per command and
+ * no other line, each the installed plugin's own, `<dir>/bin/<command>` for one of that plugin's directories
+ * (pluginDirs). Both that path and the one found are taken by their real paths (`real` resolves every link), and each
+ * must lie inside the scratch's root: a link out of it, on either side, is a problem, as is any other path.
  */
-export function commandProblems(found: string[], wanted: { command: string; dirs: string[] }[], real: (path: string) => string): string[] {
-  return wanted.flatMap(({ command, dirs }) => {
-    const allowed = new Set(dirs.map((dir) => real(`${dir}/bin/${command}`)));
-    const mine = found.filter((path) => path.endsWith(`/${command}`));
-    if (mine.length === 0) return [`the session's shell found no ${command}`];
-    return mine.filter((path) => !allowed.has(real(path))).map((path) => `${command} at ${path} is no installed plugin's own (${[...allowed].join(' or ')})`);
-  });
+export function commandProblems(found: string[], wanted: { command: string; dirs: string[] }[], real: (path: string) => string, root: string): string[] {
+  const top = real(root);
+  const inside = (path: string) => isAbsolute(path) && within(real(path), top, false);
+  const ours = (line: string, command: string) => line.endsWith(`/${command}`);
+  const problems = found.filter((line) => !wanted.some(({ command }) => ours(line, command))).map((line) => `the session's shell printed a line that is none of the commands: ${line}`);
+  for (const { command, dirs } of wanted) {
+    const allowed = new Set(dirs.map((dir) => `${dir}/bin/${command}`).filter(inside).map(real));
+    const mine = found.filter((line) => ours(line, command));
+    if (mine.length === 0) problems.push(`the session's shell found no ${command}`);
+    else if (mine.length > 1) problems.push(`the session's shell found ${command} ${mine.length} times: ${mine.join(', ')}`);
+    else if (!inside(mine[0]!)) problems.push(`${command} at ${mine[0]} is outside the scratch (${real(mine[0]!)})`);
+    else if (!allowed.has(real(mine[0]!))) problems.push(`${command} at ${mine[0]} is no installed plugin's own (${[...allowed].join(' or ') || 'none of its directories lies inside the scratch'})`);
+  }
+  return problems;
+}
+
+/**
+ * What is wrong with what a terminal's inert command saw (Terminals.openInert's `key=value` lines): it ran with the
+ * scratch's HOME, configuration, sminos home and temporary directory, in the project, with the scratch's own engine
+ * directory first on PATH and its `claude` the one PATH finds. Paths are compared by their real paths.
+ */
+export function inertProblems(seen: Record<string, string>, want: { home: string; config: string; sminosHome: string; tmp: string; work: string; bin: string; claude: string }, real: (path: string) => string): string[] {
+  const same = (key: string, path: string) => (seen[key] && real(seen[key]) === real(path) ? [] : [`${key} is ${JSON.stringify(seen[key] ?? null)}, not ${path}`]);
+  return [
+    ...(/^[1-9][0-9]*$/.test(seen.pid ?? '') ? [] : [`no pid: ${JSON.stringify(seen.pid ?? null)}`]),
+    ...same('home', want.home), ...same('config', want.config), ...same('sminos_home', want.sminosHome), ...same('tmpdir', want.tmp), ...same('pwd', want.work), ...same('path0', want.bin), ...same('claude', want.claude),
+  ];
 }
 
 /** The install path of a plugin in that listing (pluginProblems found none). */
