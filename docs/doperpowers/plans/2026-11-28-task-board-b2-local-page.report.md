@@ -53,3 +53,52 @@ None.
 ## Pictures
 
 The built board's pictures (12 PNGs, from `shots.spec.ts` on a hosted Linux runner, run 46339085729 of a throwaway commit on no branch) are outside the repository with the coordinator, for the owner.
+
+# Landing B2b (M5): the execution report
+
+M5 was built by one executor and task-reviewed at every fix round, from the rig's first build (three rounds, converged at a51651c06) to its last fix (0115a0f0b). It was accepted by paid run 4 on the Mac. The default was then turned on, master was merged in (B3a, 65c0b72f7), and the branch was reviewed at high.
+
+## The live runs
+
+All runs went through CI-opt's gate tool on the mini. Each paid run had the owner's yes and a cap.
+
+| Run | Head | Result | Spend |
+|---|---|---|---|
+| paid 1 `2f7d2cff367e-20261130T080727Z` | 2f7d2cff3 | red at step 0: the plugins' commands ran from the clone's own directories, while the check expected the cache copy | US$0.0028 |
+| paid 2 `6580611d95fe-20261130T095148Z` | 6580611d9 | red at step 9: the wake's environment was judged from a pre-started worker's `ps -E`; MAWS's login-shell capture of `SHELL=/bin/sh` had reordered PATH; a `/tmp/cc-daemon` entry was left | US$0.0051 |
+| paid 3 `f8fe95d60f50-20261130T123600Z` | f8fe95d60 | red at step 9: the start line was read as `hook_additional_context`, while the engine records plain hook stdout as `hook_success`; it was read once, with no wait | US$0.0052 |
+| paid 4 `0115a0f0bb12-20261130T153136Z` | 0115a0f0b | **green, accepted**: steps 0 to 11, containment held | US$0.0059 |
+
+Six dry runs (`BOARD_LIVE_DRY=1`, no `--live`) went green, one before each paid run that followed a setup or teardown change. Each spent US$0.
+
+The engine facts behind the fixes were read from the engine's own code (2.1.332), and the spec's Outcomes "B2b" states them:
+- a directory marketplace's commands run from its source;
+- `claude --bg` goes through a per-configuration transient daemon whose environment carries the route;
+- the session runs in a spare that receives its environment over a socket;
+- the daemon's directory is `/tmp/cc-daemon-<uid>/<hash>`;
+- `claude daemon stop` also stops an installed launchd service;
+- SessionStart stdout is recorded as a `hook_success` row.
+
+## Reviews
+
+- Every fix round of the rig was task-reviewed until clean. One round found a critical issue, the teardown's `claude daemon stop --any`, and it was fixed (the daemon is now ended by its proven identity) before any paid run reached it.
+- Dismissed with reasons: socket ownership at the computed daemon entry, where only a hash collision is left; and the engine's own deletion of stale sibling daemon directories, which the run records.
+- The branch review at high found one regression from the flip: the spine's no-read case now runs with the switch off. It also found five rig limits, logged in the tracker.
+- The landing gate then found four process suites reading the board's first message where they expected the sheet's. Those tests now read past it. One new case, with the switch unset, shows a sheet-only page served one `board` message while its own frames and flow are unchanged. Product code is unchanged: the page's client passes a `board` message to its board and nothing else.
+
+## Gates
+
+The ci-kit pool is down, so class 1a ran on hosted Linux with `--class1a linux`, and the Mac lines on the mini.
+- 3495cb1ab: run 46459416784 green (static, unit 1 to 4, probes, e2e:sheet-page, e2e:desk-web).
+- 226859cb5: e2e:lane-a on the mini, 41/41 (`226859cb5e2d-20261130T160238Z`).
+- One flake: `src/services/index/source.test.ts` read red once in run 46454952078. It is a 20 ms settle, in code the branch doesn't touch.
+
+## Environmental friction
+
+- The pool outage.
+- A launcher bug in CI-opt's `--e2e-env` fix (`apply_e2e_env`), which CI-opt fixed.
+- A system dialog on the mini that refused one dry attempt; the owner dismissed it.
+
+## Pictures
+
+The 19 files of paid run 4 (pictures, panes, steps.jsonl) were handed to the owner outside the repository.
