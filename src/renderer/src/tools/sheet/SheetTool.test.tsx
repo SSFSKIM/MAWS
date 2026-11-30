@@ -2,10 +2,13 @@
 // side-column tool, shown only by a person's act (`openSheet`) at the question named, its tab titled with the count of
 // open questions, its Send through the app's host to `sheet.put`. O-17, kept: a record appearing, a question added and
 // a `sheet.changed` leave the side column as it was. Every id, name and sentence is invented.
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AppSessionId } from '@shared/graph/ids';
+import type { MachineState } from '@shared/ipc/schema/machines';
 import { addressOf } from '@shared/machine/address';
 import type { SheetModel, SheetSummary } from '@shared/sheet/model';
+import { NEUTRAL_DOOR, type SheetViewItem, type SheetViewPage } from '@shared/sheet/view';
 import { fakeClient, type FakeClient } from '../../../../../test/support/fake-client';
 import { record } from '../../../../../test/support/builders';
 import { OTHER_MACHINE } from '../../../../../test/support/machine';
@@ -14,7 +17,9 @@ import type { PanelToolContext } from '../../panel/tool';
 import { surfaceTabs } from '../../panel/surface-model';
 import { CLASH, FIXTURE, NOTICES, sheetOf } from '../../sheet/test-support/questions';
 import { useLayout } from '../../stores/layout';
-import { connectSheets, resetSheetStore, updateSheetMemory, watchSheet } from '../../stores/sheet';
+import { useMachines } from '../../stores/machines';
+import { useSessions } from '../../stores/sessions';
+import { connectSheets, forgetSheets, listSheets, resetSheetStore, updateSheetMemory, watchSheet } from '../../stores/sheet';
 import { A as SHOWN, B, mainShowing, resetPanelStores } from '../../test-support/panel';
 import { appSheetHost } from './host';
 import { openSheet, SHEET_TOOL_ID, sheetTool, type SheetToolParams } from './SheetTool';
@@ -42,9 +47,14 @@ afterEach(() => {
   cleanup();
   resetPanelStores();
   resetSheetStore();
+  useMachines.setState({ machines: new Map() });
+  useSessions.setState({ listed: new Map() });
 });
 
 const sideTools = () => surfaceTabs(useLayout.getState(), SHOWN).map((tab) => tab.toolId);
+
+// The question sheet's C6.2: another machine in the roster, up, its endpoint listing `capabilities`.
+const studio = (capabilities: string[]): MachineState => ({ ref: OTHER_MACHINE, name: 'Studio', local: false, state: 'up', since: '2026-11-30T09:00:00.000Z', generation: 1, capabilities });
 
 function ctx(over: Partial<PanelToolContext> = {}): PanelToolContext {
   return {
@@ -53,10 +63,10 @@ function ctx(over: Partial<PanelToolContext> = {}): PanelToolContext {
   };
 }
 
-function mount(params?: SheetToolParams, instanceId = 'sheet:test') {
-  const state = sheetTool.createState({ appSessionId: SHOWN, session: record(SHOWN), instanceId, params: params as SheetToolParams });
+function mount(params?: SheetToolParams, instanceId = 'sheet:test', appSessionId: AppSessionId = SHOWN) {
+  const state = sheetTool.createState({ appSessionId, session: record(appSessionId), instanceId, params: params as SheetToolParams });
   const Body = sheetTool.render;
-  const view = render(<Body state={state} ctx={ctx()} />);
+  const view = render(<Body state={state} ctx={ctx({ appSessionId, session: record(appSessionId) })} />);
   return { state, view };
 }
 
@@ -84,9 +94,21 @@ describe('opening the side sheet', () => {
     expect(sideTools()).toEqual([SHEET_TOOL_ID]);
   });
 
-  it('opens nothing for another machine’s session, which has no sheet this window can read', () => {
+  // The question sheet's C6.2 (Z16): another machine's session has its sheet where that machine serves it
+  it('opens another machine’s session’s sheet at the question where that machine’s roster entry lists rl2.sheet', () => {
     registerPanelTool(sheetTool);
-    act(() => openSheet(addressOf(OTHER_MACHINE, 'app-elsewhere') as typeof SHOWN, 'q1'));
+    const elsewhere = addressOf(OTHER_MACHINE, 'app-elsewhere') as typeof SHOWN;
+    useMachines.getState().applyRoster([studio(['rl2.sheet'])]);
+    act(() => openSheet(elsewhere, 'q1'));
+    expect(useLayout.getState().panelBySession.get(elsewhere)?.tabs.map((tab) => tab.toolId)).toEqual([SHEET_TOOL_ID]);
+  });
+
+  it('opens nothing for another machine’s session where that machine does not serve the sheet, or the roster does not name it', () => {
+    registerPanelTool(sheetTool);
+    const elsewhere = addressOf(OTHER_MACHINE, 'app-elsewhere') as typeof SHOWN;
+    act(() => openSheet(elsewhere, 'q1'));
+    useMachines.getState().applyRoster([studio(['rl2.project-acts'])]);
+    act(() => openSheet(elsewhere, 'q1'));
     expect(useLayout.getState().panelBySession.size).toBe(0);
   });
 });
@@ -289,3 +311,152 @@ describe('the app’s host', () => {
   });
 });
 
+
+// The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md §Q5, Z13, Z15, Z17): the
+// side sheet of a session on another machine, read from that machine's view, sent through its host.
+describe('the side sheet of a session on another machine', () => {
+  const REMOTE = addressOf(OTHER_MACHINE, 'app-elsewhere') as AppSessionId;
+  const ENGINE = '5eed0000-0000-4000-8000-0000000000d4';
+  const TERMINAL = '5eed0000-0000-4000-8000-0000000000e5';
+  const AT = '2026-11-30T09:00:00.000Z';
+  const remoteSummary = (extra: Partial<SheetSummary> = {}): SheetSummary => ({
+    session: ENGINE, appSessionId: REMOTE, title: null, live: null, seq: 1, open: 2, queued: 0, pending: 0, hidden: 0, oldestAskedAt: AT, unreadable: false, ...extra,
+  });
+  const stub: SheetViewItem = { part: 'stub', of: 'open', id: 'q4', revision: 1, handle: 'q4', header: 'Imported', asker: 'main', askedAt: AT, callId: 'toolu_remote', multiSelect: false };
+  const page = (session: string, items: SheetViewItem[], over: Partial<SheetViewPage> = {}): SheetViewPage => ({ v: 1, session, exists: true, seq: 1, cut: '0'.repeat(31) + '1', page: 0, pages: 1, items, door: NEUTRAL_DOOR, ...over });
+  const openItem = (question: SheetModel['open'][number]): SheetViewItem => ({ part: 'open', question });
+  const draft = (picks: string[]) => ({ revision: 1, picks, text: '', images: [] });
+  const cards = () => [...document.querySelectorAll('[data-sheet-question]')].map((card) => card.getAttribute('data-sheet-question'));
+
+  async function serving(...summaries: SheetSummary[]) {
+    await listed();
+    useMachines.getState().applyRoster([studio(['rl2.sheet'])]);
+    act(() => listSheets(OTHER_MACHINE));
+    await act(() => fake.reply('sheet.list', { sessions: summaries, door: NEUTRAL_DOOR }));
+  }
+
+  it('reads the view at the machine and draws a stub as too large, which Send leaves out though a draft stands on it', async () => {
+    await serving(remoteSummary());
+    act(() => updateSheetMemory(addressOf(OTHER_MACHINE, ENGINE), (current) => ({ ...current, drafts: new Map([['q4', draft(['Yes'])], ['q5', draft([NOTICES.options[0]!.label])]]) })));
+    mount(undefined, 'sheet:remote', REMOTE);
+    expect(fake.invoked('sheet.view')).toEqual([{ session: ENGINE, page: 0 }]);
+    expect(fake.machines('sheet.view')).toEqual([OTHER_MACHINE]);
+    expect(fake.invoked('sheet.read')).toEqual([]);
+    await act(() => fake.reply('sheet.view', page(ENGINE, [stub, openItem(NOTICES)])));
+    expect(cards()).toEqual(['q4', 'q5']);
+    expect(screen.getByText('Too large to show on this device.')).toBeTruthy();
+    const send = screen.getByRole('button', { name: 'Send 1 answer' });
+    await act(async () => fireEvent.click(send));
+    expect(fake.machines('sheet.put')).toEqual([OTHER_MACHINE]);
+    expect((fake.invoked('sheet.put')[0] as { lines: { id: string }[] }).lines.map((line) => line.id)).toEqual(['q5']);
+  });
+
+  it('names the machine where its door is known not to run, and reads unreadable from its summary', async () => {
+    await serving(remoteSummary());
+    const first = mount(undefined, 'sheet:remote', REMOTE);
+    await act(() => fake.reply('sheet.view', page(ENGINE, [openItem(NOTICES)], { door: { known: true, available: false, reason: 'No sminos is installed.' } })));
+    expect(screen.getByText('Answers cannot be sent from here: sminos was not found on Studio.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Send/ })).toBeNull();
+    first.view.unmount();
+    act(() => fake.event('sheet.changed', { session: ENGINE, summary: remoteSummary({ unreadable: true, open: 0 }) }, OTHER_MACHINE));
+    mount(undefined, 'sheet:remote', REMOTE);
+    expect(screen.getByText('This sheet was written by a newer sminos.')).toBeTruthy();
+  });
+
+  it('finds a terminal session’s sheet by its row with no summary, and a MAWS-run session’s by its record’s engine session', async () => {
+    await serving();
+    const terminal = addressOf(OTHER_MACHINE, TERMINAL) as AppSessionId;
+    useSessions.setState({ listed: new Map([[terminal, { lane: 'A' } as never]]) });
+    const first = mount(undefined, 'sheet:terminal', terminal);
+    expect(fake.invoked('sheet.view')).toEqual([{ session: TERMINAL, page: 0 }]);
+    await act(() => fake.reply('sheet.view', page(TERMINAL, [openItem(CLASH)])));
+    expect(cards()).toEqual(['q4']);
+    first.view.unmount();
+    useSessions.setState({ records: new Map([[REMOTE, record(REMOTE, { engineSessionId: ENGINE as never })]]) });
+    mount(undefined, 'sheet:run', REMOTE);
+    expect(fake.invoked('sheet.view')).toEqual([{ session: TERMINAL, page: 0 }, { session: ENGINE, page: 0 }]);
+  });
+
+  // §Q4's table, row by row, with the sheet mounted and a draft typed
+  it('keeps the sheet drawn while the link is down, reads it again with the draft when the machine serves again, and draws no sheet while it does not', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await serving(remoteSummary());
+    act(() => updateSheetMemory(addressOf(OTHER_MACHINE, ENGINE), (current) => ({ ...current, drafts: new Map([['q5', { revision: 1, picks: [], text: 'Print them last.', images: [] }]]) })));
+    mount(undefined, 'sheet:remote', REMOTE);
+    await act(() => fake.reply('sheet.view', page(ENGINE, [openItem(NOTICES)])));
+    expect(screen.getByDisplayValue('Print them last.')).toBeTruthy();
+    // the link down: a read fails for want of an answer, and what is shown stands
+    act(() => fake.event('sheet.changed', { session: ENGINE, summary: remoteSummary({ seq: 2 }) }, OTHER_MACHINE));
+    await act(() => fake.fail('sheet.view', 'sheet.view: machine Studio is not reachable', 'host_unavailable'));
+    expect(cards()).toEqual(['q5']);
+    // up again, serving: listed and read again, the draft kept
+    act(() => listSheets(OTHER_MACHINE));
+    await act(() => fake.reply('sheet.list', { sessions: [remoteSummary({ seq: 2 })], door: NEUTRAL_DOOR }));
+    await act(() => fake.reply('sheet.view', page(ENGINE, [openItem(NOTICES)], { cut: '0'.repeat(31) + '2' })));
+    expect(screen.getByDisplayValue('Print them last.')).toBeTruthy();
+    // up without the name, main's null for its session: no sheet, no Send, and a view answer after lands nowhere
+    act(() => fake.event('sheet.changed', { session: ENGINE, summary: remoteSummary({ seq: 3 }) }, OTHER_MACHINE));
+    act(() => forgetSheets(OTHER_MACHINE));
+    act(() => fake.event('sheet.changed', { session: ENGINE, summary: null }, OTHER_MACHINE));
+    expect(cards()).toEqual([]);
+    expect(screen.queryByRole('button', { name: /^Send/ })).toBeNull();
+    expect(screen.getByText('No open questions')).toBeTruthy();
+    await act(() => fake.reply('sheet.view', page(ENGINE, [openItem(NOTICES)], { cut: '0'.repeat(31) + '3' })));
+    expect(cards()).toEqual([]);
+    // serving again: listed and read afresh
+    act(() => listSheets(OTHER_MACHINE));
+    await act(() => fake.reply('sheet.list', { sessions: [remoteSummary({ seq: 4 })], door: NEUTRAL_DOOR }));
+    await act(() => fake.reply('sheet.view', page(ENGINE, [openItem(NOTICES)], { cut: '0'.repeat(31) + '4' })));
+    expect(cards()).toEqual(['q5']);
+    warn.mockRestore();
+  });
+
+  it('counts the open questions of the machine’s summary on its tab', async () => {
+    await serving(remoteSummary({ open: 2 }));
+    mount(undefined, 'sheet:remote-count', REMOTE);
+    await act(() => Promise.resolve());
+    expect(usePanelHost.getState().titles['sheet:remote-count']).toBe('2');
+  });
+});
+
+describe('the host of a session on another machine', () => {
+  const REMOTE = addressOf(OTHER_MACHINE, 'app-elsewhere') as AppSessionId;
+
+  it('sends at the machine and answers its result as it is; an invoke that failed is a failed Send', async () => {
+    const host = appSheetHost(REMOTE, fake.client);
+    expect(host.by).toBe('maws');
+    const lines = [{ v: 1 as const, key: host.newKey(), kind: 'dismiss' as const, id: 'q4', by: 'maws' as const }];
+    const sent = host.send(SESSION, lines);
+    expect(fake.invoked('sheet.put')).toEqual([{ session: SESSION, lines }]);
+    expect(fake.machines('sheet.put')).toEqual([OTHER_MACHINE]);
+    await fake.reply('sheet.put', { ok: false, why: 'refused', message: 'the session is not one you may answer' });
+    expect(await sent).toEqual({ ok: false, why: 'refused', message: 'the session is not one you may answer' });
+    const lost = host.send(SESSION, lines);
+    await fake.fail('sheet.put', 'the link closed', 'host_unavailable');
+    expect(await lost).toEqual({ ok: false, why: 'failed', message: 'the link closed' });
+  });
+
+  it('reads a body at the machine: too large where the machine refused it so, gone for any other failure', async () => {
+    const host = appSheetHost(REMOTE, fake.client);
+    const read = host.body(SESSION, { ref: 'a'.repeat(64) });
+    expect(fake.machines('sheet.body')).toEqual([OTHER_MACHINE]);
+    await fake.reply('sheet.body', { kind: 'text', text: 'line one' });
+    expect(await read).toEqual({ kind: 'text', text: 'line one' });
+    const large = host.body(SESSION, { ref: 'a'.repeat(64) });
+    await fake.fail('sheet.body', 'sheet.body: too large to send to this device from Studio', 'internal', { refusal: 'too-large' });
+    expect(await large).toEqual({ kind: 'too-large' });
+    const refused = host.body(SESSION, { ref: 'a'.repeat(64) });
+    await fake.fail('sheet.body', 'sheet.body: refused grade by machine Studio', 'internal', { refusal: 'grade' });
+    expect(await refused).toEqual({ kind: 'gone' });
+    const lost = host.body(SESSION, { ref: 'a'.repeat(64) });
+    await fake.fail('sheet.body', 'sheet.body: machine Studio is not reachable', 'host_unavailable');
+    expect(await lost).toEqual({ kind: 'gone' });
+  });
+
+  it('offers no paste and no file control: a reference’s file lives on the other Mac', () => {
+    const host = appSheetHost(REMOTE, fake.client);
+    expect(host.saveImage).toBeUndefined();
+    expect(host.openFile).toBeUndefined();
+    expect(appSheetHost(SHOWN, fake.client).saveImage).toBeDefined(); // this Mac's host as before
+  });
+});

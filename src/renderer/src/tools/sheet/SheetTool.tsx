@@ -7,6 +7,10 @@
 // O-17, kept: nothing but a person's act adds or activates it. `openSheet` is the one way in (a row's Open, a line of
 // the "Waiting for you" card, a notice's button, Needs you, all through the transcript actions' `openSheet`), and "+".
 // A record that appears, a question added and a `sheet.changed` leave the side column as it was.
+//
+// The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md Z16): a session of
+// another machine opens its sheet where that machine's roster entry lists `rl2.sheet`, and opens nothing where it does
+// not, as before; its tab counts the open questions of the sheet Z13 finds.
 import { useCallback, useEffect, useRef } from 'react';
 import { useStore } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
@@ -19,7 +23,10 @@ import type { PanelTool, PanelToolContext, PanelToolInit } from '../../panel/too
 import { sideGroups, surfaceSession } from '../../panel/surface-model';
 import { useLayout } from '../../stores/layout';
 import { SessionSheet, SHEET_WORDS } from '../../sheet';
-import { selectSheetSession, useSheets } from '../../stores/sheet';
+import { useMachines } from '../../stores/machines';
+import { selectSheetSession, selectSheetSummary, useSheets } from '../../stores/sheet';
+import { SHEET_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import { sheetKnownOf } from './known';
 import { useSessionSheet } from './use-session-sheet';
 
 export const SHEET_TOOL_ID = 'sheet';
@@ -57,8 +64,8 @@ function followCount(appSessionId: AppSessionId | null, instanceId: string): () 
   let told: string | null | undefined;
   const tell = () => {
     const state = useSheets.getState();
-    const session = appSessionId === null ? null : selectSheetSession(state, appSessionId);
-    const open = session === null ? 0 : (state.summaries.get(session)?.open ?? 0);
+    const session = appSessionId === null ? null : selectSheetSession(state, appSessionId, sheetKnownOf(appSessionId));
+    const open = selectSheetSummary(state, session)?.open ?? 0;
     const next = open > 0 ? String(open) : null;
     if (next === told) return;
     told = next;
@@ -111,7 +118,7 @@ function SheetBody({ appSessionId, tabId, state, visible }: { appSessionId: AppS
     [appSessionId, tabId, spend],
   );
   if (sheet.shown === 'sheet') {
-    return <SessionSheet model={sheet.model} memory={sheet.memory} onMemory={sheet.onMemory} host={sheet.host} focus={pending} unavailable={sheet.unavailable} live={sheet.live} />;
+    return <SessionSheet model={sheet.model} memory={sheet.memory} onMemory={sheet.onMemory} host={sheet.host} focus={pending} unavailable={sheet.unavailable} live={sheet.live} tooLarge={sheet.tooLarge} />;
   }
   if (sheet.shown === 'reading') return null;
   return <Centered words={sheet.shown === 'unreadable' ? SHEET_WORDS.unreadable : SHEET_WORDS.empty} />;
@@ -144,12 +151,16 @@ export const sheetTool: PanelTool<SheetToolState, SheetToolParams> = {
   render: SheetToolBody,
 };
 
+// Z16: whether the machine of another machine's session lists the sheet's capability in its roster entry now.
+const servesSheet = (appSessionId: AppSessionId): boolean => useMachines.getState().machines.get(machineOf(appSessionId))?.capabilities?.includes(SHEET_CAPABILITY) ?? false;
+
 /**
  * The session's sheet in the side column, at `questionId` when one is named: the app's `openSheet`. Another machine's
- * session has no sheet this window can read until C6, so its open shows nothing more than the session it already shows.
+ * session has its sheet where that machine's endpoint serves it (its roster entry lists `rl2.sheet`, Z16); elsewhere its
+ * open shows nothing more than the session it already shows.
  */
 export function openSheet(appSessionId: AppSessionId, questionId: string | null): void {
   if (!usePanelHost.getState().tools.has(SHEET_TOOL_ID)) return;
-  if (isAddress(appSessionId) && machineOf(appSessionId) !== ipc.localMachine) return;
+  if (isAddress(appSessionId) && machineOf(appSessionId) !== ipc.localMachine && !servesSheet(appSessionId)) return;
   panelHost.addTool<SheetToolParams>(SHEET_TOOL_ID, { appSessionId, params: questionId === null ? {} : { at: questionId }, activate: true });
 }

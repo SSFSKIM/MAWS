@@ -4,10 +4,13 @@
 // transcript does not hold yet. Rows are written in the model's shapes; every question and word is invented.
 import type { AppSessionId, ToolUseId } from '@shared/graph/ids';
 import type { SheetModel, SheetQuestion, SheetSummary } from '@shared/sheet/model';
-import { cleanup, fireEvent, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { at } from '../../../../../../test/support/machine';
-import { resetSheetStore, useSheets } from '../../../stores/sheet';
+import { addressOf } from '@shared/machine/address';
+import { NEUTRAL_DOOR, type SheetViewPage } from '@shared/sheet/view';
+import { fakeClient } from '../../../../../../test/support/fake-client';
+import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../../../test/support/machine';
+import { connectSheets, listSheets, resetSheetStore, useSheets } from '../../../stores/sheet';
 import type { Row, SheetRowLine } from '../../model/rows';
 import { NO_ACTIONS } from '../context';
 import { renderRow, spyActions } from './test-support';
@@ -136,5 +139,66 @@ describe('a sheet call’s row', () => {
     draw(row([line(null, 'Clash rule', 'Which one?')], { state: 'error', error: 'InputValidationError: ask[0].options is too long' }));
     expect(head().textContent).toBe('Did not change the sheet');
     expect(within(document.querySelector<HTMLElement>('[data-sheet-call]')!).getByText('InputValidationError: ask[0].options is too long')).toBeTruthy();
+  });
+});
+
+// The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md §Q5, Z13, Z14): the row of
+// a session on another machine, its sheet found by what the app's panes say of the session, its closings by lookup.
+describe('a sheet call’s row of a session on another machine', () => {
+  const ROW = addressOf(OTHER_MACHINE, SESSION) as AppSessionId; // a terminal session's row is its engine session id
+  const KEY = addressOf(OTHER_MACHINE, SESSION);
+  const TERMINAL = { terminal: true, engineSession: null };
+  const closedAnswered = { how: 'answered' as const, receipt: 'Keep the earlier sailing', places: [1], at: '2026-11-23T09:05:00.000Z', revision: 1, asker: 'main' as const };
+  const remote = (m: SheetModel, closedTooLarge: string[] = []) =>
+    useSheets.setState({ local: TEST_MACHINE, models: new Map([[KEY, m]]), views: new Map([[KEY, { tooLarge: { questions: new Set(), outcomes: new Set() }, door: NEUTRAL_DOOR, closedTooLarge: new Set(closedTooLarge) }]]) });
+
+  it('reads a listed line as today, a closed one known only through the lookup by its receipt, and one whose closing was too large by the sentence alone', () => {
+    remote(model({ open: [question('q4')], closed: { q5: closedAnswered } }), ['q6', 'q7']);
+    const four = [...THREE, line('q7', 'Berth map', 'Should the berth map go on the back?', { entry: 4 })];
+    draw(row(four), { storeKey: ROW, sheetSession: TERMINAL });
+    expect(lineTexts()).toEqual([
+      'q4 | Clash rule | Which one should the import keep? | Open',
+      'q5 | Notices | → Keep the earlier sailing',
+      'q6 | Season dates | Too large to show on this device.', // a large answered entry: no kind of closing said
+      'q7 | Berth map | Too large to show on this device.', // a large withdrawn one: the same
+    ]);
+    expect(screen.queryByText('Withdrawn')).toBeNull();
+    expect(screen.queryByText('Dismissed')).toBeNull();
+  });
+
+  it('finds nothing of another machine’s sheet without what the panes say of the session, and draws the row’s own lines', () => {
+    remote(model({ closed: { q5: closedAnswered } }));
+    draw(row(THREE), { storeKey: ROW });
+    expect(lineTexts()[1]).toBe('q5 | Notices | Which notices should the printed sheet carry?');
+  });
+
+  it('watches with the ids of its lines that are in place and hold no outcome of their own, which the machine is asked by lookup', async () => {
+    const fake = fakeClient();
+    const off = connectSheets(fake.client);
+    await fake.reply('sheet.list', { sessions: [], door: { known: false } });
+    listSheets(OTHER_MACHINE);
+    await fake.reply('sheet.list', { sessions: [], door: NEUTRAL_DOOR });
+    const lines = [line('q4', 'Clash rule', 'Which one?', { outcome: { how: 'withdrawn' } }), line('q5', 'Notices', 'Which notices?', { entry: 2 }), line('q6', 'Season dates', 'Which days?', { entry: 3, place: 'revised_below' }), line('q8', 'Paper', 'A4 or A5?', { entry: 4 })];
+    draw(row(lines), { storeKey: ROW, sheetSession: TERMINAL });
+    const page: SheetViewPage = { v: 1, session: SESSION, exists: true, seq: 1, cut: '0'.repeat(32), page: 0, pages: 1, items: [], door: NEUTRAL_DOOR };
+    await act(() => fake.reply('sheet.view', page));
+    expect(fake.invoked('sheet.lookup')).toEqual([{ session: SESSION, ids: ['q5', 'q8'] }]);
+    await act(() => fake.reply('sheet.lookup', { seq: 1, sent: [], closed: { q5: closedAnswered }, tooLarge: { keys: [], ids: ['q8'] } }));
+    expect(lineTexts()[1]).toBe('q5 | Notices | → Keep the earlier sailing');
+    expect(lineTexts()[3]).toBe('q8 | Paper | Too large to show on this device.');
+    off();
+  });
+
+  it('asks no lookup for a session of this Mac, whose model holds every closing', async () => {
+    const fake = fakeClient();
+    const off = connectSheets(fake.client);
+    await fake.reply('sheet.list', { sessions: [summary], door: { known: false } });
+    draw(row(THREE));
+    expect(fake.invoked('sheet.read')).toEqual([{ session: SESSION }]);
+    await act(() => fake.reply('sheet.read', { model: model({ closed: { q5: closedAnswered } }), door: { known: false } }));
+    expect(fake.invoked('sheet.lookup')).toEqual([]);
+    expect(fake.invoked('sheet.view')).toEqual([]);
+    expect(lineTexts()[1]).toBe('q5 | Notices | → Keep the earlier sailing');
+    off();
   });
 });

@@ -9,6 +9,7 @@
 // frame 4): a sheet question's line is its calm mark, the question's sentence, "from <agent>" when a subagent asked
 // (named by the transcript's rows, else by the sheet), and its age; where the card is too narrow for all four, "from
 // <agent>" gives way before the question does, whole or not at all (SheetLine). Choosing it opens the session's sheet at the question.
+// The question sheet's C6.2 (Z13): a session of another machine's sheet is found by its sheet key, as the side sheet finds it.
 import { useEffect } from 'react';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AgentId, AppSessionId } from '@shared/graph/ids';
@@ -18,7 +19,8 @@ import type { SheetModel } from '@shared/sheet/model';
 import { useNow } from '../app/use-now';
 import { itemAge } from '../sidebar/derive';
 import { selectWaitingRequests, useAttention } from '../stores/attention';
-import { selectSheetModel, selectSheetSession, useSheets, watchSheet } from '../stores/sheet';
+import { selectSheetModel, useSheets, watchSheet } from '../stores/sheet';
+import { useSheetKey } from '../tools/sheet/known';
 import { useTranscriptStore } from '../transcript';
 import { registeredActions } from '../transcript/view/registry';
 import { BareCount } from '../ui/count';
@@ -41,7 +43,7 @@ export function WaitingCard({ appSessionId }: { appSessionId: AppSessionId }) {
   const rows = useTranscriptStore((s) => s.entries[appSessionId]?.rows);
   const now = useNow();
   // A subagent's sheet question is named by its sheet where the rows do not know the subagent: the sheet is read while a line needs it
-  const sheet = useSheets((s) => selectSheetSession(s, appSessionId));
+  const sheet = useSheetKey(appSessionId);
   const model = useSheets((s) => selectSheetModel(s, sheet));
   const asksByAgent = items.some((item) => item.request.agentId !== null && questionOfItem(item.id) !== null && agentNameIn(rows ?? [], item.request.agentId as AgentId) === null);
   useEffect(() => (sheet !== null && asksByAgent ? watchSheet(sheet) : undefined), [sheet, asksByAgent]);

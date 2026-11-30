@@ -4,6 +4,7 @@
 // scrolling out of the virtualised list and back.
 import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
+import type { SheetSessionKnown } from '../../stores/sheet'; // the question sheet's C6.2
 import type { ArtifactLocation } from '@shared/artifacts/link'; // P4-B4
 import type { MachineRef } from '@shared/machine/ref';
 import type { ArtifactOpenAt } from '../../artifacts/open-at';
@@ -265,6 +266,11 @@ export interface TranscriptContextValue {
   // additive (board ticket 789): keep a row where it is on screen for the given time while rows above it open or close;
   // the mounted list's, absent outside one
   keepInPlace?: (rowId: RowId, ms: number) => void;
+  // additive (the question sheet's C6.2, Z13): what a sheet row hands the sheet store's selector beside its session, so a
+  // session of another machine finds its sheet with no summary: whether it is a terminal session, and the engine session
+  // its record names. Filled by the app's panes; absent elsewhere (the desk, a row test), where a row finds its sheet by
+  // its summary alone
+  sheetSession?: SheetSessionKnown;
 }
 
 const TranscriptContext = createContext<TranscriptContextValue>({

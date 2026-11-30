@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { vi } from 'vitest';
 import { at } from '../../../../../../test/support/machine';
 import { useTranscriptStore } from '../../../stores/transcript';
+import type { SheetSessionKnown } from '../../../stores/sheet';
 import type { Row, RowId } from '../../model/rows';
 import type { TranscriptSource } from '../../source/types';
 import { Disclosures, NO_ACTIONS, TranscriptProvider, type AnswerActionsSource, type RewindInterface, type TranscriptActions } from '../context';
@@ -59,6 +60,7 @@ export function renderRow(
     variant?: 'session' | 'child';
     answerActions?: AnswerActionsSource; // UX wave U3b: the mount's placement of the answers' action rows
     keepInPlace?: (rowId: RowId, ms: number) => void; // board ticket 789: the mounted list's anchor
+    sheetSession?: SheetSessionKnown; // the question sheet's C6.2: what the app's panes say of the session for its sheet
   } = {},
 ) {
   const actions = options.actions ?? spyActions();
@@ -68,6 +70,7 @@ export function renderRow(
     ...(options.sessionCwd !== undefined && { sessionCwd: options.sessionCwd }),
     ...(options.answerActions !== undefined && { answerActions: options.answerActions }),
     ...(options.keepInPlace !== undefined && { keepInPlace: options.keepInPlace }),
+    ...(options.sheetSession !== undefined && { sheetSession: options.sheetSession }),
   };
   const view = render(
     <TranscriptProvider value={value}>
