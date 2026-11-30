@@ -63,7 +63,8 @@ export type Taken = { state: 'held'; held: Held } | { state: 'gone' } | { state:
  * The woken session's process taken for the run's to end, or why not: it must run, its start and its environment must
  * be readable, and its environment must carry one of the run's scratch paths (`marks`, unique to the run: whatever
  * carries one, the run started, and nothing of it may be left running). Whether it ran with both scratch homes and the
- * run's model is the evidence's question (provenRun), a fault of the setup when it did not, and it is ended all the same.
+ * run's model is the evidence's question (wokenSessionProblems, daemonVerdict), a fault of the setup when it did not,
+ * and it is ended all the same.
  */
 export function takeWoken(ops: ProcessOps, pid: number, marks: string[]): Taken {
   if (!ops.alive(pid)) return { state: 'gone' };

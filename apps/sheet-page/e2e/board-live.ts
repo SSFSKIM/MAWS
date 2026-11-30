@@ -9,7 +9,7 @@ import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, rea
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { chromium, type BrowserContext } from '@playwright/test';
-import { boardLiveConfig, CAPTURE_SHELL, doorEnvProblems, envHas, envValue, installPathOf, jsonLines, MARKETPLACE, parseEnv0, pinnedCommit, pluginDirs, pluginProblems, PLUGINS, scratchRefusal, spendBreach, spendOf, transcriptRows, within, type BoardLiveConfig, type LogEvent, type Row, type Spend } from '../../../test/support/board-live';
+import { boardLiveConfig, CAPTURE_SHELL, CREDENTIAL_KEYS, daemonEnvProblems, doorEnvProblems, envHas, redacted, type DoorEnvDeps, type DoorEnvWant, installPathOf, jsonLines, MARKETPLACE, parseEnv0, pinnedCommit, pluginDirs, pluginProblems, PLUGINS, scratchRefusal, spendBreach, spendOf, transcriptRows, within, type BoardLiveConfig, type LogEvent, type Row, type Spend } from '../../../test/support/board-live';
 import { killMarked, processOps } from '../../../test/support/board-live-lifecycle';
 import { BASE_KEYS, onPath, quote, refuseOnceHalted, ROOT, TEMP_ROOTS, type Scratch } from './live';
 
@@ -249,17 +249,13 @@ export function sessionsOf(s: BoardScratch): string[] {
 }
 
 /**
- * Whether a process is the run's (M5's Decisions: a wake counts only once shown to have run inside the scratch, and the
- * woken session is ended only when shown to be the run's): its own environment, as `ps -E` reads it, holds the scratch
- * configuration home, the scratch sminos home and each of the run's model variables. Answers which of those failed;
- * the values themselves are never put in the answer, since one of them may be a credential.
+ * What is wrong with a woken session's process, as its `ps -E` line shows it: it carries the scratch configuration and
+ * sminos home. That line is the spare worker's start-up environment, before the session's own arrives over the daemon's
+ * socket, so the model's route and PATH are judged on the daemon (daemonVerdict), never here. Names keys, never values.
  */
-export function provenRun(line: string | null, s: BoardScratch, modelEnv: Record<string, string>): string[] {
+export function wokenSessionProblems(line: string | null, s: BoardScratch): string[] {
   if (line === null) return ['the process does not run, or its environment cannot be read'];
-  const expected: [string, string][] = [['HOME', s.home], ['CLAUDE_CONFIG_DIR', s.config], ['SMINOS_HOME', s.sminosHome], ['CLAUDE_CODE_ENABLE_FUNCTION_HOOKS', '1'], ...Object.entries(modelEnv)];
-  const problems = expected.filter(([key, value]) => !envHas(line, key, value)).map(([key]) => `${key} is not the run’s`);
-  if (envValue(line, 'PATH')?.split(delimiter)[0] !== s.bin) problems.push('its PATH does not find the run’s engine first');
-  return problems;
+  return ([['CLAUDE_CONFIG_DIR', s.config], ['SMINOS_HOME', s.sminosHome]] as const).filter(([key, value]) => !envHas(line, key, value)).map(([key]) => `${key} is not the run’s`);
 }
 
 /**
@@ -268,9 +264,44 @@ export function provenRun(line: string | null, s: BoardScratch, modelEnv: Record
  */
 export function doorEnvVerdict(s: BoardScratch, modelEnv: Record<string, string>): { problems: string[] } {
   if (!existsSync(s.doorEnv)) return { problems: ['no door call recorded its environment'] };
-  const env = parseEnv0(readFileSync(s.doorEnv, 'utf8'));
-  const real = (path: string) => (existsSync(path) ? realpathSync(path) : path);
-  return { problems: doorEnvProblems(env, { home: s.home, config: s.config, sminosHome: s.sminosHome, bin: s.bin, claude: s.claude, modelEnv }, { real, exists: existsSync, firstOnPath: (name, path) => onPath(name, path) }) };
+  return { problems: doorEnvProblems(parseEnv0(readFileSync(s.doorEnv, 'utf8')), doorWant(s, modelEnv), checkDeps) };
+}
+
+const doorWant = (s: BoardScratch, modelEnv: Record<string, string>): DoorEnvWant => ({ home: s.home, config: s.config, sminosHome: s.sminosHome, bin: s.bin, claude: s.claude, modelEnv });
+const checkDeps: DoorEnvDeps = { real: (path) => (existsSync(path) ? realpathSync(path) : path), exists: existsSync, firstOnPath: (name, path) => onPath(name, path) };
+
+/** The scratch configuration's engine daemon (`claude daemon run`): its pid and `ps -E` line; null: none runs; undefined: the scan failed. */
+export function engineDaemonProcess(s: BoardScratch): { pid: number; line: string } | null | undefined {
+  const all = processOps.scan();
+  if (all === null) return undefined;
+  return all.find((p) => / daemon run( |$)/.test(p.line.split(' CLAUDE_CONFIG_DIR=')[0]!) && envHas(p.line, 'CLAUDE_CONFIG_DIR', s.config)) ?? null;
+}
+
+/**
+ * The scratch configuration's engine daemon checked as the door's environment is (daemonEnvProblems): whether one runs,
+ * and what is wrong with its environment, keys only. A scan that failed is a problem, never "none runs".
+ */
+export function daemonVerdict(s: BoardScratch, modelEnv: Record<string, string>): { running: boolean; problems: string[] } {
+  const daemon = engineDaemonProcess(s);
+  if (daemon === undefined) return { running: false, problems: ['the account’s processes could not be scanned for the engine daemon'] };
+  if (daemon === null) return { running: false, problems: [] };
+  return { running: true, problems: daemonEnvProblems(daemon.line, doorWant(s, modelEnv), checkDeps) };
+}
+
+/** The scratch's engine daemon asked to stop (`claude daemon stop --any`, under the scratch configuration alone), so it removes its own directory: its exit status, null when it did not end in time. */
+export function stopEngineDaemon(s: BoardScratch): Promise<number | null> {
+  const env = { PATH: [s.bin, process.env.PATH ?? '/usr/bin:/bin'].join(delimiter), HOME: s.home, CLAUDE_CONFIG_DIR: s.config, TMPDIR: s.tmp, DISABLE_AUTOUPDATER: '1', LANG: process.env.LANG ?? 'en_US.UTF-8' };
+  return new Promise((done) => execFile(s.claude, ['daemon', 'stop', '--any'], { cwd: s.work, env, timeout: 30_000 }, (error) => {
+    const code = (error as { code?: unknown } | null)?.code;
+    done(error === null ? 0 : typeof code === 'number' ? code : null);
+  }));
+}
+
+/** The scratch configuration's daemon log, its credentials redacted, for the evidence; null when there is none. */
+export function daemonLogOf(s: BoardScratch, modelEnv: Record<string, string>): string | null {
+  const path = join(s.config, 'daemon.log');
+  if (!existsSync(path)) return null;
+  return redacted(readFileSync(path, 'utf8'), CREDENTIAL_KEYS.map((key) => modelEnv[key] ?? ''));
 }
 
 /** The engine daemon's directory for this account (engineDaemonEntry), outside the scratch: /tmp's, whatever TMPDIR says. */

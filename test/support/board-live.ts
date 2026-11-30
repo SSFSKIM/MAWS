@@ -20,7 +20,7 @@ export const RELAY_TOKEN = 'claudeusage-local-gateway';
 
 /** The engine's variables that choose and authorize its model: what of the run's environment the sessions get. */
 export const MODEL_KEYS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY', 'ENABLE_TOOL_SEARCH'] as const;
-const CREDENTIAL_KEYS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'];
+export const CREDENTIAL_KEYS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'];
 
 /** The run's last step: a run that stops before it (BOARD_LIVE_UNTIL) is partial, and no acceptance. */
 export const LAST_STEP = 11;
@@ -183,21 +183,54 @@ export function commandProblems(found: string[], wanted: { command: string; dirs
 }
 
 /**
- * The engine's background daemon keeps a directory per configuration under `/tmp/cc-daemon-<uid>/`, outside any HOME or
- * TMPDIR, named by the first 8 hex of the sha256 of the configuration directory's path (paid run 2's woken session made
- * `6a6876c4`, its scratch configuration's). The name is the proof an entry is a configuration's own.
+ * `claude --bg` hands a session to a background engine daemon of its configuration, which keeps a directory under
+ * `/tmp/cc-daemon-<uid>/` (by uid, outside any HOME or TMPDIR, with no variable to move it) named by the first 8 hex of
+ * the sha256 of the configuration directory's resolved path, NFC (paid run 2's woken session made `6a6876c4`, its
+ * scratch configuration's). That name makes an entry the run's by construction.
  */
-export const engineDaemonEntry = (config: string): string => createHash('sha256').update(config).digest('hex').slice(0, 8);
+export const engineDaemonEntry = (config: string): string => createHash('sha256').update(resolve(config).normalize('NFC')).digest('hex').slice(0, 8);
 
 /**
- * The run's entries in that directory: the new ones since its start named for one of its configuration's paths (`ours`),
- * and the other new ones, which it cannot show are its own and leaves alone (`unproven`).
+ * What changed in that directory between the run's start and now: whether the run's own entry (`ours`) is new, the
+ * other new entries (`foreign`, never the run's to delete), and the entries that went (`gone`: a starting daemon removes
+ * a stale sibling whose socket is dead).
  */
-export function newDaemonEntries(before: readonly string[], after: readonly string[], configs: readonly string[]): { ours: string[]; unproven: string[] } {
+export function daemonEntryChanges(before: readonly string[], after: readonly string[], ours: string): { ours: boolean; foreign: string[]; gone: string[] } {
   const had = new Set(before);
-  const names = new Set(configs.map(engineDaemonEntry));
-  const fresh = after.filter((name) => !had.has(name));
-  return { ours: fresh.filter((name) => names.has(name)), unproven: fresh.filter((name) => !names.has(name)) };
+  const has = new Set(after);
+  return { ours: has.has(ours) && !had.has(ours), foreign: after.filter((name) => !had.has(name) && name !== ours), gone: before.filter((name) => !has.has(name)) };
+}
+
+/**
+ * What is wrong with an engine daemon's environment, read from its `ps -E` line: the door's check (doorEnvProblems). A
+ * daemon's environment is its first launcher's, here the door's, and its sessions take the model's route from it (a
+ * session process's own `ps -E` shows only the spare worker's start, without the model's variables).
+ */
+export function daemonEnvProblems(line: string, want: DoorEnvWant, deps: DoorEnvDeps): string[] {
+  const keys = ['HOME', 'CLAUDE_CONFIG_DIR', 'SMINOS_HOME', 'CLAUDE_CODE_ENABLE_FUNCTION_HOOKS', 'PATH', 'CLODEX_SETTINGS', 'CLAUDE_CODE_SESSION_ID', ...Object.keys(want.modelEnv)];
+  const env = Object.fromEntries(keys.flatMap((key) => {
+    const value = envValue(line, key);
+    return value === null ? [] : [[key, value]];
+  }));
+  return doorEnvProblems(env, want, deps);
+}
+
+/** Whether an engine daemon's log names the session's bg job (`bg claimed-spare <short>`, `bg spawned <short>`), its short the id's first 8. */
+export function daemonLogNames(log: string, sid: string): boolean {
+  const short = sid.slice(0, 8);
+  return log.split('\n').some((line) => new RegExp(`\\bbg (claimed-spare|spawned) ${short} `).test(line));
+}
+
+/** `text` with each of `secrets` (the non-empty ones) replaced, for a log copied into the evidence. */
+export function redacted(text: string, secrets: readonly string[]): string {
+  return secrets.filter((secret) => secret !== '').reduce((out, secret) => out.split(secret).join('[redacted]'), text);
+}
+
+/** What is wrong with the woken session's model calls: none at all, or one on a model other than the pinned one. */
+export function pinnedModelProblems(rows: Row[], pinned: string): string[] {
+  const { calls, models } = modelCalls(rows);
+  if (calls === 0) return ['no model call in the woken session’s rows'];
+  return models.filter((model) => !model.includes(pinned)).map((model) => `a call on ${model}, not the pinned ${pinned}`);
 }
 
 /**
@@ -231,6 +264,16 @@ export interface DoorEnvDeps {
   firstOnPath(name: string, path: string): string | null; // the first `name` a PATH finds
 }
 
+/** The scratch's and the run's, as the door's environment must name them. */
+export interface DoorEnvWant {
+  home: string;
+  config: string;
+  sminosHome: string;
+  bin: string;
+  claude: string;
+  modelEnv: Record<string, string>;
+}
+
 /**
  * What is wrong with the environment the door ran with (the barrier's record of it), which a session the door wakes
  * inherits: the scratch's HOME, configuration and sminos home; every model variable the run's; function hooks on; the
@@ -238,7 +281,7 @@ export interface DoorEnvDeps {
  * drop the model's variables by (CLODEX_SETTINGS, or `.claude/clodex-settings.json` under HOME); no session's id. Names
  * keys, never values, since a value may be a credential.
  */
-export function doorEnvProblems(env: Record<string, string>, want: { home: string; config: string; sminosHome: string; bin: string; claude: string; modelEnv: Record<string, string> }, deps: DoorEnvDeps): string[] {
+export function doorEnvProblems(env: Record<string, string>, want: DoorEnvWant, deps: DoorEnvDeps): string[] {
   const problems: string[] = [];
   const same = (value: string | undefined, path: string) => value !== undefined && value !== '' && deps.real(value) === deps.real(path);
   for (const [key, path] of [['HOME', want.home], ['CLAUDE_CONFIG_DIR', want.config], ['SMINOS_HOME', want.sminosHome]] as const) if (!same(env[key], path)) problems.push(`${key} is not the scratch’s`);
