@@ -86,7 +86,7 @@ export interface Plane<S extends Subscription = Subscription> {
 
 /**
  * A queued stream message: its credit cost (`subbed` costs none) and size; a snapshot page, its snapshot and kind; an
- * `ev` true only while a condition stands, that condition.
+ * `ev` (or, the question sheet's C6.1, a snapshot's page) true only while a condition stands, that condition.
  */
 type Out = { message: EndpointMessage; cost: number; bytes: number; group?: number; key?: string; stands?: () => boolean };
 
@@ -177,16 +177,18 @@ export class Subscription implements StreamSource {
 
   /**
    * Replace-whole state at `at`, in pages. One of a `key` (a kind of state, which each one replaces whole) replaces any of
-   * that key still wholly unsent: only the latest of each kind waits for the device's credit.
+   * that key still wholly unsent: only the latest of each kind waits for the device's credit. With `stands` (the question
+   * sheet's C6.1, §P6), every page may go only while it holds, as an `ev`'s: one taken when it no longer does ends the
+   * stream `behind`.
    */
-  snap(at: Position, value: unknown, key?: string): void {
+  snap(at: Position, value: unknown, key?: string, stands?: () => boolean): void {
     if (this.ended) return;
     if (key !== undefined) this.#unqueue((out) => out.key === key && out.group !== this.#started);
     const group = ++this.#groups;
     const text = JSON.stringify(value);
     for (const page of pagesOf(text, (body, n, last): EndpointMessage => ({ t: 'snap', sub: this.id, ...at, page: n, last, body }))) {
       const bytes = byteLength(page);
-      this.#push({ message: page, cost: bytes, bytes, group, ...(key === undefined ? {} : { key }) });
+      this.#push({ message: page, cost: bytes, bytes, group, ...(key === undefined ? {} : { key }), ...(stands === undefined ? {} : { stands }) });
     }
   }
 

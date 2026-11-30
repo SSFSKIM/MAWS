@@ -9,9 +9,12 @@
 // when it was pasted, which carries the session and question it was pasted on. Its own state is what rightly dies with it: which option has the pointer or the focus, which reference
 // is open, a compact card's fold. Its root carries `data-sheet-question`, by which C4's page finds a card to scroll to,
 // and is the preview's size container, with no padding or border of its own, so its breakpoint is the card's width.
+// The question sheet's C6.1 (N16, Y2): a question a remote view sent as too large to show is its header and the sentence
+// that says so, with no option, text field, attachment, Dismiss or queued state; its draft, if any, is the memory's.
 import { Checkbox, RadioGroup } from 'radix-ui';
 import { useEffect, useRef, useState, type ClipboardEvent, type FocusEvent, type ReactNode } from 'react';
-import type { SheetBody, SheetImageType, SheetOption, SheetQuestion, SheetReference } from '@shared/sheet/model';
+import type { SheetImageType, SheetOption, SheetQuestion, SheetReference } from '@shared/sheet/model';
+import type { RemoteSheetBody } from '@shared/sheet/view';
 import { confirmDraft, draftConflict, isConfirmed, isTooLong, questionSentence, type QuestionDraft } from '@shared/sheet/words';
 import { CardButton } from '../request-card/controls';
 import { NamedGlyph } from '../ui/glyph';
@@ -31,6 +34,7 @@ export interface QuestionCardProps {
   density?: 'full' | 'compact'; // compact: folded to its row line until chosen
   queuedHere?: boolean; // the queued answer on the question is one this surface sent: a compact card mounted over it starts open
   live?: boolean | null; // whether a process holds the session (its summary's `live`); absent or null: not known. A queued answer reads stopped only when false
+  tooLarge?: boolean; // a remote view's stub: its header and the sentence, nothing to act on
   // The person's act, as an update of the draft as it stands when applied (undefined: none; null: none after it): a
   // field's edit changes that field of it, so an image or another edit applied first stays.
   onDraft(update: (current: QuestionDraft | undefined) => QuestionDraft | null): void;
@@ -72,7 +76,7 @@ function previewOf(question: SheetQuestion, picks: readonly string[], pointed: s
 }
 
 function Upload({ session, path, n, host, onRemove, disabled }: { session: string; path: string; n: number; host: SheetHost; onRemove(): void; disabled: boolean }) {
-  const [body, setBody] = useState<SheetBody | null>(null);
+  const [body, setBody] = useState<RemoteSheetBody | null>(null);
   useEffect(() => {
     let live = true;
     host.body(session, { upload: path }).then(
@@ -153,7 +157,7 @@ function useRootRing(onRootFocus?: () => void) {
   };
 }
 
-export function QuestionCard({ session, question, draft, mark, busy, host, density = 'full', queuedHere = false, live = null, onDraft, onDismiss, onRetract, onAttach }: QuestionCardProps) {
+export function QuestionCard({ session, question, draft, mark, busy, host, density = 'full', queuedHere = false, live = null, tooLarge = false, onDraft, onDismiss, onRetract, onAttach }: QuestionCardProps) {
   const [pointed, setPointed] = useState<string | null>(null);
   const [focused, setFocused] = useState<string | null>(null);
   const [opened, setOpened] = useState<ReadonlySet<number>>(new Set()); // references open, by their place in the list (two may share a hash)
@@ -373,6 +377,28 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
       )}
     </>
   );
+
+  if (tooLarge) {
+    if (density === 'compact') {
+      return (
+        <article data-sheet-question={question.id} data-sheet-too-large="" tabIndex={-1} {...ring} className={`@container flex min-w-0 flex-col rounded-sm ${RING} data-[focus-ring]:-outline-offset-2 [&+&]:border-t [&+&]:border-border`}>
+          <div className="flex w-full min-w-0 items-baseline gap-1.5 py-1.5 pl-[18px] text-fg-muted">
+            <span className="shrink-0 text-fg-faint tabular-nums">{question.id}</span>
+            {question.header && <span className="max-w-[40%] shrink-0 truncate font-medium text-fg">{question.header}</span>}
+            <span className="min-w-0 flex-1 truncate">{SHEET_WORDS.tooLarge}</span>
+          </div>
+        </article>
+      );
+    }
+    return (
+      <article data-sheet-question={question.id} data-sheet-too-large="" tabIndex={-1} {...ring} className={`@container min-w-0 rounded-md ${RING}`}>
+        <div className="flex min-w-0 flex-col gap-1 rounded-md border border-border bg-bg-raised p-3 text-ui text-fg">
+          {head}
+          <p className="m-0 text-fg-muted">{SHEET_WORDS.tooLarge}</p>
+        </div>
+      </article>
+    );
+  }
 
   if (density === 'compact') {
     return (

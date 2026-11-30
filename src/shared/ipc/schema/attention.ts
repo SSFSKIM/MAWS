@@ -51,10 +51,18 @@ const e11Commands = {
   'attention.acknowledge': { input: z.strictObject({ appSessionId: AppSessionIdSchema, attentionId: AttentionIdSchema, how: z.enum(['seen', 'dismissed']) }), output: z.void(), owner: 'machine' },
 } as const satisfies Record<`attention.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
+// The question sheet's C6.1 (docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md §P2): the endpoint's
+// read for its attention feed, main-only: the items `attention.list` answers and, of them, the ids the service holds
+// silent, so a device that subscribes after the first scan learns which were there all along.
+const c61Commands = {
+  'attention.snapshot': { input: z.strictObject({}), output: z.strictObject({ items: z.array(AttentionItemSchema), silent: z.array(AttentionIdSchema) }), owner: 'machine' },
+} as const satisfies Record<`attention.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
+
 export const commands = {
   ...c3Commands, // C3
   ...c5Commands, // C5
   ...e11Commands, // E11 F2b
+  ...c61Commands, // the question sheet's C6.1
 } as const satisfies Record<`attention.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 export const events = {

@@ -5,7 +5,9 @@
 // { [engineSessionId]: { accountUUID, lastUsed } } }`) and `history/<accountUuid>.jsonl` (`{ limitKey, percent,
 // recordedAt, resetsAt }` per line; `session` is the 5-hour window, `weekly_all` the week, `weekly_scoped#<Model>` a
 // model's week), of which the newest row per key in the last 64 KiB counts, as ClaudeUsage's own HistoryStore keeps it.
-// The directory and `history/` are watched (non-recursive, 500 ms trailing debounce) with a 60 s re-read floor.
+// The directory and `history/` are watched (non-recursive, 500 ms trailing debounce) with a 60 s re-read floor; under
+// the watch, the files a read reads are stat'ed every 2 s and re-read when that differs from what the last read stat'ed,
+// so an event FSEvents delayed or dropped (an overloaded fseventsd loses some outright) costs seconds, not the floor.
 // W6 (E1): the top bar's copy of ClaudeUsage's panel also reads `gateway.json` (the routing toggle's state and the port),
 // `codex-accounts.json` with the per-model `codex-pins.<model>.json` (the Codex accounts and their drain target), and
 // follows `gateway-requests.jsonl` for the last ten minutes of requests (`request-ledger.ts`). Still read only.
@@ -20,6 +22,10 @@ import { RequestLedger } from './request-ledger';
 export const HISTORY_TAIL_BYTES = 64 * 1024;
 export const DEBOUNCE_MS = 500;
 export const FLOOR_MS = 60_000;
+// The stat tick's period: a readdir of the directory and of `history/` and a stat per file a read reads (a dozen or so).
+export const STAT_MS = 2_000;
+// The directory's files a read reads; every `history/*.jsonl` is stat'ed beside them.
+const READ_FILE = /^(accounts|pins|gateway|codex-accounts|codex-pins(\..+)?)\.json$|^gateway-requests\.jsonl$/;
 
 export function claudeUsageDir(env: NodeJS.ProcessEnv, home: string): string {
   return env.MAWS_CLAUDE_USAGE_DIR || join(home, 'Library', 'Application Support', 'ClaudeUsage');
@@ -31,6 +37,7 @@ export interface ClaudeUsageReaderOptions {
   log?: (message: string) => void;
   debounceMs?: number;
   floorMs?: number;
+  statMs?: number; // STAT_MS
   now?: () => number; // W6: the clock of `readAt` and of the requests' ten-minute window
 }
 
@@ -61,6 +68,8 @@ export class ClaudeUsageReader {
   private watchers: FSWatcher[] = [];
   private debounce: ReturnType<typeof setTimeout> | null = null;
   private floor: ReturnType<typeof setInterval> | null = null;
+  private statTick: ReturnType<typeof setInterval> | null = null; // null: not started, or stopped
+  private stamped: string | null = null; // the files as the last read stat'ed them before reading (stampOf)
   private readonly log: (message: string) => void;
   private readonly now: () => number;
   private readonly requests: RequestLedger;
@@ -80,6 +89,8 @@ export class ClaudeUsageReader {
       void this.refresh();
     }, this.opts.floorMs ?? FLOOR_MS);
     (this.floor as { unref?: () => void }).unref?.();
+    this.statTick = setInterval(() => void this.statFiles(), this.opts.statMs ?? STAT_MS);
+    (this.statTick as { unref?: () => void }).unref?.();
   }
 
   stop(): void {
@@ -87,8 +98,10 @@ export class ClaudeUsageReader {
     this.watchers = [];
     if (this.debounce) clearTimeout(this.debounce);
     if (this.floor) clearInterval(this.floor);
+    if (this.statTick) clearInterval(this.statTick);
     this.debounce = null;
     this.floor = null;
+    this.statTick = null;
     void this.requests.close().catch((error: unknown) => this.log(`gateway-requests.jsonl not closed: ${messageOf(error)}`)); // debt wave 7: the ledger holds it open
   }
 
@@ -148,6 +161,45 @@ export class ClaudeUsageReader {
     }
   }
 
+  // One STAT_MS period: a refresh when the files differ from what the last read stat'ed. A read in flight is left to
+  // finish; its stamp, taken before it read, is the next tick's to compare.
+  private async statFiles(): Promise<void> {
+    if (this.reading !== null || this.stamped === null) return;
+    const stamp = await this.stampOf();
+    if (this.statTick !== null && this.reading === null && stamp !== this.stamped) await this.refresh(); // a stop meanwhile reads nothing
+  }
+
+  // The files a read reads, each as its name, inode, size, mtime and ctime: a write in place (ctime too, which no writer
+  // can set back), a replacement and a file added or removed each change it. A directory that cannot be listed is its
+  // errno.
+  private async stampOf(): Promise<string> {
+    const dirs = [
+      { dir: this.opts.dir, wanted: (name: string) => READ_FILE.test(name) },
+      { dir: join(this.opts.dir, 'history'), wanted: (name: string) => name.endsWith('.jsonl') },
+    ];
+    const parts = await Promise.all(
+      dirs.map(async ({ dir, wanted }) => {
+        let names: string[];
+        try {
+          names = (await readdir(dir)).filter(wanted).sort();
+        } catch (error) {
+          return [`${dir}:${codeOf(error)}`];
+        }
+        return Promise.all(
+          names.map(async (name) => {
+            try {
+              const { ino, size, mtimeMs, ctimeMs } = await stat(join(dir, name));
+              return `${dir}/${name}:${ino}:${size}:${mtimeMs}:${ctimeMs}`;
+            } catch (error) {
+              return `${dir}/${name}:${codeOf(error)}`;
+            }
+          }),
+        );
+      }),
+    );
+    return parts.flat().join('\n');
+  }
+
   private schedule(): void {
     if (this.debounce) clearTimeout(this.debounce);
     this.debounce = setTimeout(() => {
@@ -177,7 +229,17 @@ export class ClaudeUsageReader {
     return this.reading;
   }
 
+  // Stamped before it reads, so a write made while it reads differs at the next stat tick.
   private async readFiles(): Promise<Read> {
+    const stamp = await this.stampOf();
+    try {
+      return await this.readAll();
+    } finally {
+      this.stamped = stamp;
+    }
+  }
+
+  private async readAll(): Promise<Read> {
     const now = this.now();
     const readAt = new Date(now).toISOString();
     const previous = this.last;
@@ -331,6 +393,10 @@ function parseCodexAccounts(value: unknown): Omit<UsageCodex['accounts'][number]
 
 function signature(snapshot: UsageSnapshot): string {
   return JSON.stringify({ ...snapshot, readAt: null });
+}
+
+function codeOf(error: unknown): string {
+  return (error as NodeJS.ErrnoException).code ?? messageOf(error);
 }
 
 function messageOf(error: unknown): string {

@@ -1080,6 +1080,22 @@ describe('sheet items', () => {
     service.stop();
   });
 
+  // The question sheet's C6.1 (§P2): the endpoint's read for its feed, the list and which of its items are silent, so a
+  // device that subscribes after the first scan learns the questions that were there all along
+  it('answers attention.snapshot with the list’s items and, of them, the ids it was told were silent', async () => {
+    const { service, handlers, fire } = setup();
+    await service.ready;
+    const permission = item({ kind: 'permission', state: 'pending' });
+    fire('session.brokerItems', { appSessionId: APP, items: [permission] });
+    const [q1, q2] = [sheetItem('q1'), sheetItem('q2')];
+    service.setSheetItems(APP, [q1, q2], [q1.id]);
+    expect(await handlers.get('attention.snapshot')!({})).toEqual({ items: await handlers.get('attention.list')!(undefined), silent: [q1.id] });
+    expect(await handlers.get('attention.snapshot')!({})).toEqual({ items: [permission, q1, q2], silent: [q1.id] });
+    service.setSheetItems(APP, [q2], []);
+    expect(await handlers.get('attention.snapshot')!({})).toEqual({ items: [permission, q2], silent: [] });
+    service.stop();
+  });
+
   it('is not restored from the store: the sheet service re-projects its records at start', async () => {
     const { service, last } = setup({ store: new FakeStore([sheetItem('q1')]) });
     await service.ready;

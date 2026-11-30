@@ -9,7 +9,7 @@ import type { CommandResult, HostState } from '@shared/ipc/schema';
 import type { WirePeer } from '@shared/ipc/wire';
 import { SpineEvents, SpineHostsAdapter, type EngineLink } from './spine-hosts';
 
-const PEER: WirePeer = { major: 3, minor: 67, build: 'want-test', capabilities: ['engine.questionSheet'] };
+const PEER: WirePeer = { major: 3, minor: 68, build: 'want-test', capabilities: ['engine.questionSheet'] };
 
 class FakeLink {
   state: HostState = { state: 'starting', pid: null, restarts: 0, revision: 1 };

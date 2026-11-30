@@ -116,7 +116,7 @@ describe('a call’s ask never changes kind over its row’s life', () => {
   it('a call that never joins a run asks ToolUse, live and closed', async () => {
     const b = builder();
     b.turn('u1', 'Look at the screen');
-    b.toolUse('c1', 'mcp__cua_repl__js', { code: 'screenshot()' });
+    b.toolUse('c1', 'mcp__maws__show_pane', { code: 'screenshot()' });
     b.result('c1', 'ok');
     const s = await mount([...b.events]);
     expect(s.rows().find((row) => row.kind === 'cell' && row.toolUseId === 'c1')).toBeDefined();
@@ -215,7 +215,7 @@ describe('the ask’s kind is the tool’s own table row: a result never moves i
   it('a call whose table row is standalone asks ToolUse throughout: pending, at its result, closed, and from the file', async () => {
     const b = builder();
     b.turn('u1', 'Look at the screen');
-    b.toolUse('c1', 'mcp__cua_repl__js', { code: 'screenshot()' });
+    b.toolUse('c1', 'mcp__maws__show_pane', { code: 'screenshot()' });
     const s = await mount([...b.events]);
     await waitFor(() => expect(callAsks('c1')).toEqual(['ToolUse c1']));
     const sent = b.events.length;
@@ -229,7 +229,7 @@ describe('the ask’s kind is the tool’s own table row: a result never moves i
     cleanup();
     holder.calls = [];
     resetSurfaceRegistry();
-    await mount(await seedEvents(oneCallTranscript('mcp__cua_repl__js', { code: 'screenshot()' })));
+    await mount(await seedEvents(oneCallTranscript('mcp__maws__show_pane', { code: 'screenshot()' })));
     await waitFor(() => expect(callAsks(ONE_CALL)).toEqual([`ToolUse ${ONE_CALL}`]));
   });
 });

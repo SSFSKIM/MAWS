@@ -13,9 +13,10 @@ const SESSION = '5eed0000-0000-4000-8000-000000000004';
 const summary = { session: SESSION, appSessionId: null, title: null, live: null, seq: 2, open: 1, queued: 0, pending: 0, hidden: 0, oldestAskedAt: '2026-11-23T09:59:00.000Z', unreadable: false };
 
 describe('the sheet namespace on the wire', () => {
-  it('is the machine’s, five commands and one event, and the event is among the machine host’s', () => {
+  it('is the machine’s, eight commands and one event, and the event is among the machine host’s', () => {
     expect(Object.fromEntries(Object.entries(commands).map(([name, spec]) => [name, spec.owner]))).toEqual({
       'sheet.list': 'machine', 'sheet.read': 'machine', 'sheet.put': 'machine', 'sheet.body': 'machine', 'sheet.upload': 'machine',
+      'sheet.view': 'machine', 'sheet.lookup': 'machine', 'sheet.session': 'machine', // the question sheet's C6.1
     });
     expect(Object.keys(events)).toEqual(['sheet.changed']);
     expect(MACHINE_EVENTS).toContain('sheet.changed');

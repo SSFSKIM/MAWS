@@ -1,6 +1,7 @@
 // The surface's memory meeting a new model (S13 to S15; the C3 plan's §G, `reconcile`), and the acts that change it.
 import { describe, expect, it } from 'vitest';
 import type { SheetModel, SheetQuestion } from '@shared/sheet/model';
+import { modelOfView, viewItems, type SheetViewWhole } from '@shared/sheet/view';
 import type { QuestionDraft } from '@shared/sheet/words';
 import { EMPTY_MEMORY, attach, closeNote, editDraft, reconcile, settle, startSend, type SheetMemory } from './memory';
 import { pinModel } from './test-support/pin';
@@ -230,5 +231,35 @@ describe('a late image', () => {
     const held = startSend(withDrafts([['q4', kept]]), [{ v: 1, key: 'maws-k-0006', kind: 'answer', id: 'q4', revision: 1, text: 'kept words', by: 'maws' }], 0, 'a', { drafts: new Map([['q4', kept]]) });
     const released = settle(held, 'a', { ok: false, why: 'no-sheet', message: 'no' });
     expect(attach(released, CLASH, path).drafts.get('q4')).toEqual({ ...kept, images: [path] });
+  });
+});
+
+// The question sheet's C6.1 (M1): a remote surface's model is a view's and what lookups said (`modelOfView`). A view
+// holds no verdict, so an act the surface sent resolves only once a lookup answers its key.
+describe('reconcile, over a model made from a remote view', () => {
+  const viewOf = (m: SheetModel, items = viewItems(m)): SheetViewWhole => ({ session: m.session, exists: true, seq: m.seq, cut: '0'.repeat(32), items, door: { known: false } });
+  const sent = draft(1, { picks: ['OAuth'] });
+  const act = { key: 'page-0201a001', kind: 'answer' as const, id: 'q1', draft: sent, sentAt: 0, state: 'sending' as const, note: null };
+  const after = model('answer-applied', 'after');
+  const lookedUp = { sent: after.sent.filter((entry) => entry.key === act.key), closed: after.closed };
+
+  it('holds an act the view says nothing of, and reads it accepted, kept while it awaits delivery, once a lookup names its key', () => {
+    const memory = withDrafts([['q1', sent]], { acts: [act] });
+    expect(reconcile(memory, modelOfView(viewOf(after))!.model).acts).toEqual([act]);
+    const told = reconcile(memory, modelOfView(viewOf(after), lookedUp)!.model);
+    expect(told.acts).toEqual([{ ...act, state: 'accepted' }]);
+    expect(told.drafts.has('q1')).toBe(false);
+  });
+
+  it('retires the draft the act carried on the lookup’s verdict alone, while a view read before the line was queued still lists its question', () => {
+    const before = model('answer-applied', 'before');
+    const unqueued = viewOf(before, viewItems(before).filter((item) => item.part !== 'sent')); // q1 and q2 open, no line queued yet
+    const memory = withDrafts([['q1', sent]], { acts: [act] });
+    const alone = reconcile(memory, modelOfView(unqueued)!.model);
+    expect(alone.drafts.get('q1')).toBe(sent);
+    expect(alone.acts).toEqual([act]);
+    const told = reconcile(memory, modelOfView(unqueued, lookedUp)!.model);
+    expect(told.drafts.has('q1')).toBe(false);
+    expect(told.acts).toEqual([{ ...act, state: 'accepted' }]);
   });
 });

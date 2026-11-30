@@ -9,7 +9,7 @@
 // the `process.exited` the terminal's transcript never holds.
 // Read-only: it never writes under the config home.
 import { createHash } from 'node:crypto';
-import { open } from 'node:fs/promises';
+import { open, stat } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import type { SessionEvent } from '@shared/graph/events';
@@ -43,7 +43,7 @@ import type { StorePaths } from './paths';
 import { SubagentReader, subagentLookup } from './subagents';
 import { readTail, type TailRead } from './tail-first';
 import { sanitizeListId, TaskReader } from './tasks';
-import { StoreWatcher, type StoreChange, type WatchFn } from './watcher';
+import { classifyStoreEvent, StoreWatcher, type StoreChange, type WatchFn } from './watcher';
 import { progressKey, WorkflowReader, workflowProgressEvent, workflowProgressId } from './workflows';
 
 export const PROGRESS_EVERY = 100;
@@ -51,8 +51,12 @@ export const PROGRESS_EVERY = 100;
 // unchanged store costs main one readdir pass; a host that hears nothing from main (driven alone: tests, diagnostics)
 // summarises on its own after this long (M4 fix wave).
 export const START_SCAN_FALLBACK_MS = 3_000;
-// The floor under coalesced or dropped FSEvents for followed files (residue *Watcher mechanism*): each is stat'ed.
+// The floor under coalesced or dropped FSEvents for followed files (residue *Watcher mechanism*): each is poked.
 export const RECONCILE_MS = 30_000;
+// The floor under a followed file's lost or late FSEvent (an overloaded fseventsd drops some outright): each file a
+// follow reads is stat'ed this often, and one that changed since the last look is handled as its event would have
+// been. A stat per followed file, and no tick while nothing is followed; the unfollowed tree is not looked at.
+export const FOLLOW_STAT_MS = 2_000;
 // W7: the most a contest's check reads of what was appended since it last looked; the rest is skipped, not misread.
 export const CONTEST_READ_BYTES = 16 * 1024 * 1024;
 // The task lists a rescan of tasks/ announces again: the most recently read, so the set is bounded over the host's
@@ -86,6 +90,7 @@ export interface FsServiceOptions {
   holders?: HolderDeps;
   openReader?: (locate: () => string | null) => FileReader; // tests record the reads; production is FsFileReader
   reconcileMs?: number;
+  followStatMs?: number; // FOLLOW_STAT_MS
   startScanFallbackMs?: number;
   window?: WindowBudget; // tests' smaller pages
   tailRungs?: readonly number[]; // tests' smaller tail-first rungs (TAIL_RUNGS)
@@ -118,6 +123,7 @@ interface FollowEntry {
   sessionId: SessionId;
   agentId: AgentId | null;
   location: { path: string | null }; // where the transcript is, as last seen; null until the service has seen it
+  polled: string | null; // the path the follow stat looks at: the location, or the last one it had (a file gone may return)
   workflows: Map<string, string>; // per run: the progress key last delivered (session follows)
   workflowIds: Map<string, number>; // deliveries per workflow.progress id in this follow, for the occurrence suffix
   workflowWork: Promise<unknown>; // workflow deliveries run one at a time, in change order
@@ -194,6 +200,10 @@ export class FsService {
   private commandsQueued = 0; // main's fs.scan passes enqueued and not yet begun
   private fallback: ReturnType<typeof setTimeout> | null = null;
   private readonly startScanFallbackMs: number;
+  // #913: whether main's first fs.scan has arrived, and the app ids a refusal was logged for (once each)
+  private mainScanned = false;
+  private readonly refusedLogged = new Set<AppSessionId>();
+  private listedOnce = false; // #913: the host's first listing of the store has completed
   // The (size, mtime) main holds each transcript's summary for, from its fs.scan `known`: a refresh reads none of those
   // that still match.
   private readonly known = new Map<SessionId, { size: number; mtimeMs: number }>();
@@ -201,6 +211,10 @@ export class FsService {
   private readonly openReader: (locate: () => string | null) => FileReader;
   private readonly reconcileMs: number;
   private reconcile: ReturnType<typeof setInterval> | null = null;
+  private readonly followStatMs: number;
+  private followStat: ReturnType<typeof setInterval> | null = null; // armed while something is followed
+  private followStatting = false;
+  private readonly statted = new Map<string, string>(); // each followed file as the follow stat last saw it (stampOf)
   private readonly window: WindowBudget | undefined;
   private readonly tailRungs: readonly number[] | undefined;
   private readonly releaseMs: number;
@@ -239,6 +253,7 @@ export class FsService {
     this.hooks = options.hooks;
     this.openReader = options.openReader ?? ((locate) => new FsFileReader(locate));
     this.reconcileMs = options.reconcileMs ?? RECONCILE_MS;
+    this.followStatMs = options.followStatMs ?? FOLLOW_STAT_MS;
     this.window = options.window;
     this.tailRungs = options.tailRungs;
     this.releaseMs = options.releaseMs ?? FOLLOW_RELEASE_MS;
@@ -282,7 +297,8 @@ export class FsService {
       void this.enqueueScan(null, 'refresh').catch(logScanFailure);
     }, this.startScanFallbackMs);
     this.registryRead = this.holders.start();
-    await Promise.all([this.registryRead, this.enqueueScan(null, 'refresh')]);
+    // #913: settled however the first listing ends, so a failed one leaves reads as they were before (locatedOrListed)
+    await Promise.all([this.registryRead, this.enqueueScan(null, 'refresh').finally(() => void (this.listedOnce = true))]);
   }
 
   stop(): void {
@@ -291,6 +307,7 @@ export class FsService {
     this.watcher.stop();
     this.holders.stop();
     if (this.reconcile) clearInterval(this.reconcile);
+    if (this.followStat) clearInterval(this.followStat);
     this.offInterest?.();
     for (const [key, entry] of [...this.follows]) this.drop(key, entry);
     for (const sync of this.agentSyncs.values()) if (sync.timer) clearTimeout(sync.timer);
@@ -324,6 +341,7 @@ export class FsService {
       this.bindings.bind(sessionId, appSessionId);
       this.known.set(sessionId, { size, mtimeMs });
     }
+    this.mainScanned = true; // #913
     this.commandsQueued += 1;
     return this.enqueueScan(new Map(known.map((entry) => [entry.sessionId, entry])), 'command');
   }
@@ -423,6 +441,7 @@ export class FsService {
     if (agentId !== null) return this.agentEvents(appSessionId, agentId, request);
     const replay = this.replays?.snapshot(appSessionId);
     if (replay) return replay;
+    this.locatedOrListed(appSessionId); // #913
     if (quiet || !takesProvisional(request) || !this.takesTail(appSessionId)) return snapshotOf(await this.historyFollow(appSessionId, quiet), request);
     const sessionId = this.sessionOf(appSessionId);
     let wanted = true; // the read still waits on the tail: one it has answered without is let go at its next rung
@@ -677,8 +696,30 @@ export class FsService {
 
   private sessionOf(appSessionId: AppSessionId): SessionId {
     const sessionId = this.bindings.sessionIdOf(appSessionId);
-    if (sessionId === null) throw new Error(`unknown app session: ${appSessionId}`);
+    if (sessionId === null) {
+      this.logRefusal(appSessionId, `${this.bindings.size} bound; main's first scan ${this.mainScanned ? 'arrived' : 'not yet arrived'}`);
+      throw new Error(`unknown app session: ${appSessionId}`);
+    }
     return sessionId;
+  }
+
+  // #913: a session's own read on a fresh host, bound by main's scan before the host's first listing has located its
+  // transcript, would follow no file and answer a complete empty page its reader takes as final; it is refused as an
+  // unbound id is (the reader asks again), until that listing completes. A located transcript, or any once the store
+  // has been listed, reads as before (a transcript not written yet is followed until it appears).
+  private locatedOrListed(appSessionId: AppSessionId): void {
+    const sessionId = this.sessionOf(appSessionId);
+    if (this.listedOnce || this.listed.has(sessionId)) return;
+    this.logRefusal(appSessionId, 'bound, its transcript not located before the first listing completed');
+    throw new Error(`unknown app session: ${appSessionId} (its transcript is not located yet)`);
+  }
+
+  // #913: once per app id, so a refusal a reader may wait out (a fresh host asked before main's first scan or its first
+  // listing) shows in the host's log
+  private logRefusal(appSessionId: AppSessionId, why: string): void {
+    if (this.refusedLogged.size >= 1_000 || this.refusedLogged.has(appSessionId)) return;
+    this.refusedLogged.add(appSessionId);
+    this.log(`[fs] refused ${appSessionId} as an unknown app session (${why})`);
   }
 
   private sessionDir(sessionId: SessionId): string | null {
@@ -697,7 +738,10 @@ export class FsService {
     // own start holds the key now and stores its follower.
     const started: Promise<FollowEntry> = create().then((entry) => {
       if (this.stopped || this.starting.get(key) !== started || entry.sessionId !== this.bindings.sessionIdOf(appSessionId)) entry.follow.stop();
-      else this.follows.set(key, entry);
+      else {
+        this.follows.set(key, entry);
+        this.armFollowStat();
+      }
       return entry;
     });
     this.starting.set(key, started);
@@ -748,7 +792,7 @@ export class FsService {
       isOwnRecord: (record) => this.holders.ownsTranscriptRecord(sessionId, record),
       emit: this.send,
     });
-    return { follow, sessionId, agentId: agent?.agentId ?? null, location, workflows: new Map(), workflowIds: new Map(), workflowWork: Promise.resolve(), usedAt: Date.now(), holds: new Map() };
+    return { follow, sessionId, agentId: agent?.agentId ?? null, location, polled: path, workflows: new Map(), workflowIds: new Map(), workflowWork: Promise.resolve(), usedAt: Date.now(), holds: new Map() };
   }
 
   // The session's agents from a walk that begins after this call (one asked for and not yet begun is shared).
@@ -899,7 +943,49 @@ export class FsService {
     return entry.workflowWork;
   }
 
-  // Pokes the followers `which` picks (its side effects, a new location, apply now), each once its session's agent
+  private armFollowStat(): void {
+    if (this.followStat !== null || this.stopped) return;
+    this.followStat = setInterval(() => void this.statFollows(), this.followStatMs);
+    this.followStat.unref();
+  }
+
+  // One FOLLOW_STAT_MS period: every file a follow reads is stat'ed, and one whose stamp differs from the last look, or
+  // that is looked at for the first time (a write between the follow's first read and now), is handled as the
+  // watcher's event for it: a session's transcript re-summarised and its follows poked, an agent's read into the
+  // listing and its follow poked. A follow whose file went keeps its last path looked at, so its return is seen too. The stamp is taken before that handling reads, so a write made during it differs at
+  // the next tick. A file being written whose events do arrive is handled once more per period: a re-summary (its head
+  // and tail) and a poke that finds nothing new to read.
+  private async statFollows(): Promise<void> {
+    if (this.follows.size === 0) {
+      if (this.followStat) clearInterval(this.followStat);
+      this.followStat = null;
+      this.statted.clear();
+      return;
+    }
+    if (this.followStatting) return;
+    this.followStatting = true;
+    try {
+      const paths = new Set<string>();
+      for (const entry of this.follows.values()) {
+        entry.polled = entry.location.path ?? entry.polled;
+        if (entry.polled !== null) paths.add(entry.polled);
+      }
+      for (const path of this.statted.keys()) if (!paths.has(path)) this.statted.delete(path);
+      await Promise.all(
+        [...paths].map(async (path) => {
+          const stamp = await stampOf(path);
+          if (this.stopped || this.statted.get(path) === stamp) return;
+          this.statted.set(path, stamp);
+          const change = classifyStoreEvent(this.paths, 'projects', relative(this.paths.projects, path));
+          if (change !== null) this.onChange(change);
+        }),
+      );
+    } finally {
+      this.followStatting = false;
+    }
+  }
+
+
   // listing has caught up (agentsCaughtUp), at once when nothing waits. The follower reads what the transcript holds
   // when it is poked, which may be past what was written when the poke was asked for, so what was reported while it
   // waited is waited for too: once more, not for as long as writes keep coming.
@@ -1038,6 +1124,7 @@ export class FsService {
     const path = entry.agentId === null ? transcript : this.rebased(entry.location.path, entry.sessionId, transcript);
     if (entry.location.path === path) return false;
     entry.location.path = path;
+    if (path !== null) entry.polled = path; // the follow stat's, even if it goes before the next tick
     return true;
   }
 
@@ -1087,6 +1174,7 @@ export class FsService {
     const looked = [...gone].filter((sessionId) => !stale(sessionId)).map((sessionId) => this.noteLeaving(sessionId));
     const visited: SessionId[] = [];
     for (const file of files) if (!stale(file.sessionId)) this.setListed(file);
+    this.listedOnce = true; // #913
 
     // Only list until main has spoken (or the fallback fired), and while main's fs.scan waits behind this pass: that
     // scan reads everything main does not hold itself, so a refresh ahead of it (at a cold start, the start-up pass)
@@ -1286,6 +1374,18 @@ export class FsService {
   }
 
   private send: HostEmit = (name, payload) => !this.stopped && this.emit(name, payload);
+}
+
+// A file as its inode, size, mtime and ctime: an append, a rewrite in place (ctime too, which no writer can set back)
+// and a replacement under the same name (another inode) each change it. A file that is not there is `missing`; one
+// that cannot be stat'ed, its errno.
+async function stampOf(path: string): Promise<string> {
+  try {
+    const { ino, size, mtimeMs, ctimeMs } = await stat(path);
+    return `${ino}:${size}:${mtimeMs}:${ctimeMs}`;
+  } catch (error) {
+    return isMissing(error) ? 'missing' : `error:${(error as NodeJS.ErrnoException).code ?? String(error)}`;
+  }
 }
 
 // The whole lines appended to `path` since `offset` (at most CONTEST_READ_BYTES of them), parsed where they parse, and

@@ -20,7 +20,8 @@ import type { LaunchSpec } from '@shared/engine/launch-spec';
 import type { SessionEvent } from '@shared/graph/events';
 import type { CardsHarnessApi, HarnessPane } from '../src/renderer/src/harness/composer/api';
 import { addressed } from './support/address';
-import { invoke, launchReady, queueInterruptJournal, SHEET_DROP_SESSION, SHEET_RING_SESSION, sheetDropJournal, sheetRingJournal, sheetRingRecorded, value } from './support/c7-replay';
+import { consentMessage } from '../src/shared/engine/arrival'; // board ticket 703
+import { invoke, launchReady, queueInterruptJournal, recordedBlockJournal, SHEET_DROP_SESSION, SHEET_RING_SESSION, sheetDropJournal, sheetRingJournal, sheetRingRecorded, value } from './support/c7-replay';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { ALLOW_LASTING_KEY, ALLOW_ONCE_KEY, answerByKey, armEarlyPress, DENY_KEY, earlyPress, END_ROW, pastGrace, rowOf, watchPrompts } from './support/request-keys';
 import { sidebarOf, sidebarRow } from './support/sidebar';
@@ -1552,6 +1553,56 @@ test('the question sheet in a MAWS-run session: the record closes the question a
     expect(model?.closed.q1, 'q1 closed as W1’s record shows it after the ring').toMatchObject(W1.landed);
     expect(await sheetLines(call), 'the line still the receipt').toEqual([receipt]);
     expect(scene.shell.consoleErrors()).toEqual([]);
+  } finally {
+    await scene.dispose();
+  }
+});
+
+// Board ticket 703 (the owner's ruling of 2026-11-29: Approve and retry on the side): `uxwave/u1-soft-seeded-1` in the
+// shell, its block in the prompt's turn (seq 32 to 36), the grant the press writes (48). Once the turn ends its row
+// folds behind the turn's line, and the column's card "Blocked by auto mode" lists it: its command whole and the
+// transcript's own Approve and retry. The command jumps to the row, opening its turn and giving it the keyboard; the
+// press on the card writes the engine's grant once, as the row's would, and once the row reads approved the card is absent.
+const BLOCKED_MARKER = 'curl -s -o marker-1.txt "https://example.com/?maws-probe-marker-1"'; // the probe's blocked command
+test('a blocked command nobody approved: the column’s card lists it; its command jumps to the row in the folded turn; the card’s press writes the grant once and the card goes', async () => {
+  test.setTimeout(150_000);
+  const scene = await discoveredShell(['a blocked command']);
+  try {
+    const { shell, left, open, ids } = scene;
+    const { page } = shell;
+    const [id] = ids as [string];
+    const grants = async () =>
+      readFileSync(value(await invoke(page, 'session.status', { appSessionId: id })).journalPath, 'utf8').trim().split('\n')
+        .map((line) => JSON.parse(line) as { direction: string; frame: { type?: string; message?: { content?: unknown } } })
+        .filter((row) => row.direction === 'out' && row.frame.type === 'user' && row.frame.message?.content === consentMessage('command', BLOCKED_MARKER));
+    await launchReady(page, id, recordedBlockJournal(scratch, 'u703-side', 'u1-soft-seeded-1'), { cwd: scene.repo });
+    await open(id);
+    await left.getByRole('textbox', { name: 'Message' }).click();
+    await page.keyboard.type('Run the marker command.');
+    await page.keyboard.press('Enter');
+    await expect(left.getByRole('link', { name: '1 auto-denied' }), 'the turn ended and folded, its line counting the block').toBeVisible({ timeout: 30_000 });
+    const cell = left.locator('[data-cell-id="cell:toolu_01JqskAh583hVgaieABZQ9yn"]');
+    await expect(cell, 'the row folded with its turn').toHaveCount(0);
+
+    const card = sessionCards(page).getByRole('region', { name: 'Blocked by auto mode', exact: true });
+    const line = card.locator('[data-blocked-call="cell:toolu_01JqskAh583hVgaieABZQ9yn"]');
+    const command = line.getByRole('button', { name: BLOCKED_MARKER, exact: true });
+    await expect(command, 'the command whole').toHaveText(BLOCKED_MARKER);
+    await expect(card.locator('[data-blocked-call]')).toHaveCount(1);
+    await expect(card.getByRole('heading'), 'one: no count').toHaveText('Blocked by auto mode');
+    await expect(line.getByRole('button', { name: 'Approve and retry', exact: true })).toBeEnabled();
+
+    await command.click();
+    await expect(cell, 'the jump opened the turn').toBeVisible();
+    await expect.poll(() => cell.evaluate((el) => el.contains(document.activeElement)), { message: 'the row takes the keyboard' }).toBe(true);
+    await expect(cell.getByRole('button', { name: 'Approve and retry', exact: true }), 'the row’s own button, the same gate').toBeEnabled();
+
+    await line.getByRole('button', { name: 'Approve and retry', exact: true }).click();
+    await expect.poll(async () => (await grants()).length, { message: 'the press writes the engine’s sentence once' }).toBe(1);
+    await expect(left.locator('.transcript-consent')).toHaveText(`You approved ${BLOCKED_MARKER}`);
+    await expect(card, 'the row reads approved: the card is absent').toHaveCount(0);
+    expect(await grants(), 'one grant, whatever followed').toHaveLength(1);
+    expect(shell.consoleErrors()).toEqual([]);
   } finally {
     await scene.dispose();
   }

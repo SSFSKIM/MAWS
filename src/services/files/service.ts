@@ -1049,7 +1049,10 @@ export function createFilesService({ records, hooks, emit = () => {}, port, env 
     try {
       const identity: Identity = { dev: stat.dev, ino: stat.ino };
       const existing = watches.identityOf(real);
-      if (existing && sameIdentity(existing, identity)) return watches.join(real, holder);
+      if (existing && sameIdentity(existing, identity)) {
+        if (!(await watches.join(real, holder))) throw new Refusal();
+        return;
+      }
       if (existing) watches.invalidateReal(real); // the directory at this realpath is not the one being watched
       let installation: Installation;
       try {
@@ -1068,10 +1071,12 @@ export function createFilesService({ records, hooks, emit = () => {}, port, env 
       const raced = watches.identityOf(real);
       if (raced && sameIdentity(raced, identity)) {
         installation.close();
-        return watches.join(real, holder);
+        if (!(await watches.join(real, holder))) throw new Refusal();
+        return;
       }
       if (raced) watches.invalidateReal(real);
-      if (!installation.adopt(holder)) throw new Refusal();
+      // #891: what the caller reads next is after the listing's baseline, and a watch that baseline invalidated is none
+      if (!installation.adopt(holder) || !(await installation.listed())) throw new Refusal();
     } finally {
       await handle.close();
     }

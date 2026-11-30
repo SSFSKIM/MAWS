@@ -25,9 +25,14 @@
 //
 // P5 O8 M6b: a record act goes to sminos on either lane, so sminos's binding names a session that may be a lane B one,
 // which is checked as the lane B session RL10's members join holds it (`placeSminos`).
+//
+// The question sheet's C6.1 (docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md §P5; N8, N22): a sheet
+// act's stored target is `sheet:<engine session id>`, placed again through the sheet's resolver (`sheet.session`, then
+// `sheetPlacement`): an index that cannot answer is `unavailable`, an id no record names now is no binding (`grade`).
+// The reply is a publication of the sheet: once authorized, the standing check is prepared and the reply made in the step
+// it is sent, its state and outcome only while the asker views the session then, else `refused {reason: 'grade'}`.
 import { OP_HORIZON_S, type DeviceClass, type QueriedMessage, type QueryMessage } from 'org-protocol';
-import type { ClientRef } from '@shared/ipc/client';
-import { ARTIFACT_TARGET, closedLedgerOf, outcomeOf } from './actions';
+import { ARTIFACT_TARGET, closedLedgerOf, outcomeOf, SHEET_TARGET } from './actions';
 import type { ArtifactTarget, AuthorizeRequest, Decision, QueryBinding, Who } from './authorize';
 import { writeOutcome } from './bytes';
 import type { RemoteChannel } from './channels';
@@ -35,8 +40,9 @@ import type { EndpointActions } from './endpoint-actions';
 import type { QueryAnswer, Rl10 } from './rl10/link';
 import { dispatchAs, type EndpointServices } from './services';
 import type { SessionSafe } from './session-safe';
+import { judgedOnce, prepareSheetStanding, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import type { SessionTarget } from './sources';
-import { resolveTarget, type Spawner } from './targets';
+import { askSheetSession, NO_SHEET_BINDINGS, resolveTarget, sheetPlacement, SheetUnavailable, type SheetIndexed, type Spawner } from './targets';
 
 export type QueriesContext = {
   authorize(request: AuthorizeRequest, who: Who, now: number): Promise<Decision>;
@@ -54,10 +60,22 @@ export type QueriesContext = {
    * as that lane B session, anything else as lane A's. Absent, lane A's.
    */
   placeSminos?(session: string): SessionTarget;
+  /**
+   * The question sheet's C6.1: what a sheet act's query reads for its placement and its standing check (sheet-standing.ts),
+   * beside the dispatch. Absent (a suite that gives none), a sheet act's query is `unavailable`.
+   */
+  ranks?: SheetStandingContext['ranks'];
+  bindings?: SheetStandingContext['bindings'];
+  records?: SheetStandingContext['records'];
 };
 
-/** An executor's answer, as read here: its state, the op's outcome, and the binding it stored (absent: none). */
-type Answer = { state: string; outcome?: unknown; binding: { member: string; target: SessionTarget | null; launchedBy?: Spawner; artifact?: ArtifactTarget; name: string } | null | 'unplaceable' };
+/**
+ * An executor's answer, as read here: its state, the op's outcome, and the binding it stored (absent: none). `sheet`: the
+ * engine session a sheet act's stored target names.
+ */
+type Answer = { state: string; outcome?: unknown; binding: { member: string; target: SessionTarget | null; launchedBy?: Spawner; artifact?: ArtifactTarget; sheet?: string; name: string } | null | 'unplaceable' | 'class' };
+/** A reply, or (a sheet act's) the step that makes it as it is sent, which may hand back a later step. */
+type Reply = QueriedMessage | (() => QueriedMessage | Promise<Reply>);
 
 const REVEALING: ReadonlySet<string> = new Set(['done', 'refused', 'in-progress']);
 const SILENT: ReadonlySet<string> = new Set(['not-received', 'expired', 'unavailable']);
@@ -69,15 +87,24 @@ export class Queries {
 
   /** The channel's `query` route. */
   route(channel: RemoteChannel, m: QueryMessage): void {
-    this.#answer(channel, m)
-      .then((answer) => void channel.send(answer))
-      .catch((error: unknown) => {
-        this.ctx.log(`endpoint: a query on channel ${channel.key} could not be answered: ${(error as Error).message}`);
-        channel.send({ t: 'queried', opId: m.opId, state: 'unavailable' });
-      });
+    const failed = (error: unknown) => {
+      this.ctx.log(`endpoint: a query on channel ${channel.key} could not be answered: ${(error as Error).message}`);
+      channel.send({ t: 'queried', opId: m.opId, state: 'unavailable' });
+    };
+    // A step is taken in the step its reply is sent; one that hands back a later step is taken again when that is ready.
+    const settle = (reply: Reply): void => {
+      try {
+        const made = typeof reply === 'function' ? reply() : reply;
+        if (made instanceof Promise) return void made.then(settle, failed);
+        channel.send(made);
+      } catch (error) {
+        failed(error);
+      }
+    };
+    this.#answer(channel, m).then(settle, failed);
   }
 
-  async #answer(channel: RemoteChannel, m: QueryMessage): Promise<QueriedMessage> {
+  async #answer(channel: RemoteChannel, m: QueryMessage): Promise<Reply> {
     const { opId, opCreated } = m;
     const queried = (fields: Omit<QueriedMessage, 't' | 'opId'>): QueriedMessage => ({ t: 'queried', opId, ...fields });
     if (this.ctx.now() - Date.parse(opCreated) > OP_HORIZON_S * 1000) return queried({ state: 'expired' });
@@ -86,14 +113,15 @@ export class Queries {
     // host's, `pty.opQuery`) since 1.3, behind `rl2.executor.pty-host`
     const { executor } = m;
     const answer =
-      executor === 'engine-host' ? await this.#ledger('engine-host', 'host.opQuery', opId, opCreated, channel.client)
-      : executor === 'machine' ? await this.#ledger('machine', 'machine.opQuery', opId, opCreated, channel.client)
-      : executor === 'pty-host' ? await this.#ledger('pty-host', 'pty.opQuery', opId, opCreated, channel.client)
+      executor === 'engine-host' ? await this.#ledger('engine-host', 'host.opQuery', opId, opCreated, who)
+      : executor === 'machine' ? await this.#ledger('machine', 'machine.opQuery', opId, opCreated, who)
+      : executor === 'pty-host' ? await this.#ledger('pty-host', 'pty.opQuery', opId, opCreated, who)
       : executor === 'endpoint' ? this.#own(opId, opCreated)
       : await this.#sminos(opId, opCreated, who.clientClass);
     if (SILENT.has(answer.state)) return queried({ state: answer.state as QueriedMessage['state'] });
     if (!REVEALING.has(answer.state)) return queried({ state: 'unavailable' });
     if (answer.binding === 'unplaceable') return queried({ state: 'unavailable' });
+    if (answer.binding === 'class') return queried({ state: 'refused', reason: 'class' });
     if (answer.binding === null) return queried({ state: 'refused', reason: 'grade' });
     const { member, target, launchedBy, artifact } = answer.binding;
     // P5 O12 M11: the placement's spawner; P5 O7 M5a: the artifact, placed by authorization
@@ -110,7 +138,37 @@ export class Queries {
     }
     if (!decision.ok) return artifact !== undefined && decision.reason === 'unavailable' ? queried({ state: 'unavailable' }) : queried({ state: 'refused', reason: decision.reason });
     if (outcome === null) return queried({ state: 'unavailable' });
-    return queried({ state: answer.state as QueriedMessage['state'], ...(outcome === undefined ? {} : { outcome: writeOutcome(channel, outcome) }) });
+    const reply = queried({ state: answer.state as QueriedMessage['state'], ...(outcome === undefined ? {} : { outcome: writeOutcome(channel, outcome) }) });
+    const { sheet } = answer.binding;
+    return sheet === undefined ? reply : this.#sheetReply(channel, sheet, reply, queried);
+  }
+
+  /**
+   * The question sheet's C6.1 (N22): a sheet act's reply, made in the step it is sent: the ledger's state and outcome
+   * while the asker views the session then (its standing check, prepared after the decision: the query's second
+   * `sheet.session`), `refused {reason: 'grade'}` with no outcome once they don't, `unavailable` while the bindings
+   * cannot be read.
+   */
+  async #sheetReply(channel: RemoteChannel, session: string, reply: QueriedMessage, queried: (fields: Omit<QueriedMessage, 't' | 'opId'>) => QueriedMessage): Promise<Reply> {
+    const unavailable = () => queried({ state: 'unavailable' });
+    const { ranks, records } = this.ctx;
+    if (ranks === undefined || records === undefined) return unavailable();
+    const dispatch = dispatchAs(this.ctx.dispatch, channel.client);
+    const prepare = () => prepareSheetStanding(channel.member, { ranks, dispatch, bindings: this.ctx.bindings ?? NO_SHEET_BINDINGS, records });
+    let standing: SheetStanding;
+    try {
+      standing = await prepare();
+    } catch (error) {
+      if (!(error instanceof SheetUnavailable)) throw error;
+      return unavailable();
+    }
+    const judge = (step: SheetStanding): QueriedMessage | null => {
+      const verdict = step(session, 'view');
+      if (verdict.is === 'moved') return null;
+      if (verdict.is === 'unavailable') return unavailable();
+      return verdict.is === 'holds' ? reply : queried({ state: 'refused', reason: 'grade' });
+    };
+    return judgedOnce(standing, prepare, judge, unavailable);
   }
 
   /** An artifact op's outcome as the asker may be told it, made as the answer goes; null when it can't be (`unavailable`). */
@@ -132,8 +190,8 @@ export class Queries {
    * The engine host's ledger (lane B), the services' (`machine.opQuery`, P5 O3-D M4) or the pty host's (`pty.opQuery`, P5
    * O7 M3), looked up and tombstoned in one turn. Its target is an appSessionId, or none (the machine; always a pty op's).
    */
-  async #ledger(owner: 'engine-host' | 'machine' | 'pty-host', name: 'host.opQuery' | 'machine.opQuery' | 'pty.opQuery', opId: string, opCreated: string, client: ClientRef | undefined): Promise<Answer> {
-    const dispatch = dispatchAs(this.ctx.dispatch, client);
+  async #ledger(owner: 'engine-host' | 'machine' | 'pty-host', name: 'host.opQuery' | 'machine.opQuery' | 'pty.opQuery', opId: string, opCreated: string, asker: Who): Promise<Answer> {
+    const dispatch = dispatchAs(this.ctx.dispatch, asker.client);
     const response = await dispatch(owner, name, { opId, opCreated, tombstoneIfAbsent: true });
     if (response.ok && owner === 'engine-host') this.ctx.engineHostLedger?.(closedLedgerOf(response.value));
     if (!response.ok || !isObject(response.value) || !isText(response.value.state)) return { state: 'unavailable', binding: null };
@@ -145,6 +203,28 @@ export class Queries {
     let target: SessionTarget | null = null;
     let launchedBy: Spawner | undefined; // P5 O12 M11
     const done = value.state === 'done' ? { outcome: outcomeOf(value.outcome) } : {};
+    // The question sheet's C6.1: a sheet act's target, placed again by the sheet's resolver (an id no record names now
+    // places nowhere: no binding). Who may hear of it at all is judged first, from what the ledger stored and the asker's
+    // own class, as authorization's `#query` would judge it: another member's op is `grade` and a web-cards asker's
+    // `class` whatever the session's binding now is, so neither answer, nor its time, depends on the index.
+    if (owner === 'machine' && isText(value.target) && value.target.startsWith(SHEET_TARGET)) {
+      if (value.member !== asker.member) return { state: value.state as string, binding: null };
+      if (asker.clientClass === 'web-cards') return { state: value.state as string, binding: 'class' };
+      const sheet = value.target.slice(SHEET_TARGET.length);
+      const records = this.ctx.records;
+      if (records === undefined) return { state: value.state as string, binding: 'unplaceable' };
+      let indexed: SheetIndexed;
+      try {
+        indexed = await askSheetSession(sheet, dispatch);
+      } catch (error) {
+        if (!(error instanceof SheetUnavailable)) throw error;
+        this.ctx.log(`endpoint: a sheet act's query not placed: ${error.message}`);
+        return { state: value.state as string, binding: 'unplaceable' };
+      }
+      const placed = sheetPlacement(sheet, indexed, records);
+      if (placed === null) return { state: value.state as string, binding: null };
+      return { state: value.state as string, ...done, binding: { member: value.member, target: placed.target, ...(placed.launchedBy === undefined ? {} : { launchedBy: placed.launchedBy }), sheet, name: value.name } };
+    }
     // P5 O7 M5a: an artifact act's target, re-placed by authorization through the `artifact` rule.
     if (owner !== 'pty-host' && isText(value.target) && value.target.startsWith(ARTIFACT_TARGET)) {
       const artifactId = value.target.slice(ARTIFACT_TARGET.length);

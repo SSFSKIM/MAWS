@@ -52,23 +52,25 @@ export function OptionText({ label, description, descriptionId }: { label: strin
   );
 }
 
+// A long answer wraps and the field grows with it (up to six lines, then scrolls); Enter keeps its newline, as in the
+// text question and the note, because the sheet is sent by its own button.
 function OtherInput({ question, value, onChange, disabled }: { question: string; value: string; onChange(value: string): void; disabled: boolean }) {
-  const input = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     // Shared drafts can mount this field in several surfaces. Only the choice whose control holds focus initiated it.
     const field = input.current;
     if (!disabled && field?.parentElement?.contains(document.activeElement)) field.focus();
   }, [disabled]);
   return (
-    <input
+    <textarea
       ref={input}
-      type="text"
+      rows={1}
       aria-label={SHEET.otherLabel(question)}
       placeholder={SHEET.otherPlaceholder}
       value={value}
       disabled={disabled}
       onChange={(event) => onChange(event.target.value)}
-      className="w-full rounded-sm border border-border-strong bg-bg px-2 py-1 text-ui text-fg outline-accent focus-visible:outline-2"
+      className="max-h-[calc(6lh+0.5rem)] w-full resize-none rounded-sm border border-border-strong bg-bg px-2 py-1 text-ui text-fg outline-accent field-sizing-content focus-visible:outline-2"
     />
   );
 }

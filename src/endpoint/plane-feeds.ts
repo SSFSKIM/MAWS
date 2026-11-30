@@ -43,6 +43,10 @@
 // an owner as it is only in a step where the head that made them one still stands (else the owners are read again,
 // once, and then it is the member's own); the changes waiting to be told count in the feed's backlog (past it, the feed
 // ends `behind`), and one whose feed closed or ended asks the machine nothing.
+//
+// The question sheet's C6.1 (docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md §P6): so is the machine's
+// `sheet` feed, run by sheet-feed.ts (the sheets the member views, cut by the sheet's resolver), served only where both
+// sides listed `rl2.sheet`; and the `attention` feed's sheet items are admitted by the same resolver (§P7).
 import { randomBytes } from 'node:crypto';
 import { BACKLOG_BYTES } from '@shared/host/stream-catchup';
 import type { ArtifactRanks } from './artifacts';
@@ -50,10 +54,13 @@ import { ArtifactsFeeds, type ArtifactsFeedsContext } from './artifacts-feed';
 import { AttentionFeeds, type AttentionFeedsContext } from './attention-feed';
 import { ChannelFeeds, type ChannelFeedsContext } from './channel-feed';
 import { InventoryFeeds, type InventoryFeedsContext } from './inventory-feed';
+import type { RemoteChannel } from './channels';
 import { readerOf, withReading } from './readers';
 import { dispatchAs, type EndpointServices } from './services';
+import { SheetFeeds } from './sheet-feed';
+import { NO_RECORDS, type RecordSource } from './sources';
 import { namesSession, type Plane, type SessionSubscription, type Subscription } from './subscriptions';
-import { withinBounds, type Bounds, type CheckoutBounds } from './targets';
+import { NO_SHEET_BINDINGS, withinBounds, type Bounds, type CheckoutBounds, type SheetBindingSource } from './targets';
 
 export type PlaneFeedsContext = {
   dispatch: EndpointServices['dispatch'];
@@ -77,6 +84,15 @@ export type PlaneFeedsContext = {
   log(line: string): void;
   /** The most a feed's unread stream may hold before it ends `behind`. */
   backlogBytes?: number;
+  /**
+   * The question sheet's C6.1: whether both sides listed `rl2.sheet` on a channel (`Endpoint.sheetListed`), the index's
+   * bindings and sminos's records (the sheet's resolver), and the backoff a withheld sheet is worked out again on;
+   * absent, no channel listed it, and the index binds nothing.
+   */
+  sheetListed?(channel: RemoteChannel): boolean;
+  bindings?: SheetBindingSource;
+  records?: Pick<RecordSource, 'record'>;
+  recheckRetryMs?: readonly number[];
 };
 
 /** How many repositories' latest `git.changed` a feed holds while its bounds are read. */
@@ -134,12 +150,16 @@ export class PlaneFeeds implements Plane {
   readonly #artifacts: ArtifactsFeeds;
   readonly #inventory: InventoryFeeds;
   readonly #channel: ChannelFeeds;
+  readonly #sheet: SheetFeeds;
   /** P5 O8 M6a: the index's revision the latest `session.changed` carried, which a member's own update doesn't move. */
   #revision = 0;
 
   constructor(ctx: PlaneFeedsContext) {
     this.#ctx = ctx;
-    this.#attention = new AttentionFeeds({ dispatch: ctx.dispatch, ranks: ctx.ranks, log: ctx.log, backlogBytes: ctx.backlogBytes });
+    // the question sheet's C6.1: the sheet's resolver, one each, for both feeds that carry a sheet
+    const sheet = { sheetListed: (channel: RemoteChannel) => ctx.sheetListed?.(channel) === true, bindings: ctx.bindings ?? NO_SHEET_BINDINGS, records: ctx.records ?? NO_RECORDS, recheckRetryMs: ctx.recheckRetryMs };
+    this.#attention = new AttentionFeeds({ dispatch: ctx.dispatch, ranks: ctx.ranks, log: ctx.log, backlogBytes: ctx.backlogBytes, ...sheet });
+    this.#sheet = new SheetFeeds({ dispatch: ctx.dispatch, ranks: ctx.ranks, log: ctx.log, backlogBytes: ctx.backlogBytes, ...sheet });
     this.#artifacts = new ArtifactsFeeds({ dispatch: ctx.dispatch, ranks: ctx.ranks, artifacts: ctx.artifacts, leases: ctx.leases, log: ctx.log, backlogBytes: ctx.backlogBytes });
     this.#inventory = new InventoryFeeds({ browser: ctx.browser, backlogBytes: ctx.backlogBytes });
     this.#channel = new ChannelFeeds({ dispatch: ctx.dispatch, ranks: ctx.ranks, cursors: ctx.cursors, log: ctx.log, backlogBytes: ctx.backlogBytes });
@@ -149,6 +169,7 @@ export class PlaneFeeds implements Plane {
     if (sub.message.feed === 'artifacts') return this.#artifacts.open(sub);
     if (sub.message.feed === 'channel') return this.#channel.open(sub);
     if (sub.message.feed === 'browser.inventory' && namesSession(sub)) return this.#inventory.open(sub);
+    if (sub.message.feed === 'sheet') return this.#sheet.open(sub);
     if (sub.message.feed === 'attention' || !namesSession(sub)) return this.#attention.open(sub);
     const open: Open = { sub, seq: 0, bounds: null, held: new Map(), files: null, heldFiles: [], reads: 0, told: Promise.resolve(), telling: 0 };
     this.#open.set(sub, open);
@@ -162,6 +183,7 @@ export class PlaneFeeds implements Plane {
     this.#artifacts.close(sub);
     this.#inventory.close(sub);
     this.#channel.close(sub);
+    this.#sheet.close(sub);
   }
 
   stop(): void {
@@ -170,6 +192,7 @@ export class PlaneFeeds implements Plane {
     this.#artifacts.stop();
     this.#inventory.stop();
     this.#channel.stop();
+    this.#sheet.stop();
   }
 
   /** P5 O7 M5c: the members' rights were read again (a `caps` refresh): the `artifacts` feeds' ranks read again. */
@@ -182,6 +205,7 @@ export class PlaneFeeds implements Plane {
     this.#attention.accessChanged();
     this.#artifacts.accessChanged();
     this.#channel.accessChanged();
+    this.#sheet.accessChanged();
   }
 
   /** A machine event (`onEvent`; the engine host's `artifacts.changed` too, P5 O7 M5a): to every feed it concerns. */
@@ -189,6 +213,7 @@ export class PlaneFeeds implements Plane {
     this.#attention.event(owner, message);
     this.#artifacts.event(owner, message);
     this.#channel.event(owner, message);
+    this.#sheet.event(owner, message);
     if (owner !== 'machine' || this.#open.size === 0) return;
     const { name, payload } = message;
     if (!isObject(payload)) return;

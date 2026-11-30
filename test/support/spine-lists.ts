@@ -5,7 +5,7 @@ export const SPINE_COMMANDS = [
   // P5 O4 M2 (docs/doperpowers/plans/2026-10-31-p5-o4-services.md, Interfaces §C): the connectors, their sign-in and
   // delivery, composed after the checkouts (CONNECTORS_COMMANDS below), interleaved here in sorted order
   'artifacts.connectorGrants', 'artifacts.grantConnectorTool', 'artifacts.revokeConnectorTool',
-  'attention.acknowledge', 'attention.list', 'attention.request',
+  'attention.acknowledge', 'attention.list', 'attention.request', 'attention.snapshot' /* the question sheet's C6.1: the endpoint's */,
   'catalog.engine', 'catalog.engineRefresh', // P5 O4 M3: the catalog's machine half (LIBRARY_CATALOG_COMMANDS below)
   'channel.history', // P5 O8 M7b: the project channel's journal, composed with the owner channel while the run holds spine.lock
   'connectors.adoptGrant', 'connectors.call', 'connectors.callback' /* P5 O7 M5c */, 'connectors.close', 'connectors.connect', 'connectors.declare', 'connectors.disconnect', 'connectors.open',
@@ -43,7 +43,7 @@ export const SPINE_COMMANDS = [
   'session.setVisible', 'session.spawn', 'session.start', 'session.takeOver', 'session.takeOverPane', 'session.trust.check', 'session.update',
   'session.visible', // P5 O3-D M5b: the visible set, for main's mirror
   'settings.engineApplied', 'settings.userEngineDefaults',
-  'sheet.body', 'sheet.list', 'sheet.put', 'sheet.read', 'sheet.upload', // the question sheet's C3 M2: composed beside lane A, only while the run holds spine.lock
+  'sheet.body', 'sheet.list', 'sheet.lookup', 'sheet.put', 'sheet.read', 'sheet.session', 'sheet.upload', 'sheet.view', // the question sheet's C3 M2: composed beside lane A, only while the run holds spine.lock; C6.1: the view, the lookup and the endpoint's binding read
   'side.screenshot.preview', 'side.sendToMain', 'side.thread.open',
 ];
 
