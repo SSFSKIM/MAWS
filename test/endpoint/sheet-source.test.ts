@@ -280,6 +280,40 @@ describe('the sheet source (§Q5)', () => {
     }
   });
 
+  it('joins a MAWS-run member on its sheet’s account only while a question waits on it: a listing tells every member who may list the session no more than the count (M4’s walk)', async () => {
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const c = counted();
+    c.bindings.set(T2, { appSessionId: APP });
+    c.count.start();
+    // nothing waits (every question closed or answered), then the record not read now: no join, nothing listed for it
+    c.s.load({ [T2]: waiting([], 's1', ['q1']) });
+    await tick();
+    c.s.set(T2, { ids: null, live: null, stamp: 's2' });
+    c.changed(T2, SUMMARY);
+    await tick();
+    expect(c.joined).toEqual([]);
+    // a question waits: joined, as a live row would join it
+    c.s.set(T2, waiting(['q2'], 's3'));
+    c.changed(T2, SUMMARY);
+    await tick();
+    expect(c.joined).toEqual([[T2, APP]]);
+    // a join still to make (no member held yet) is dropped once nothing waits, and not asked when the member arrives
+    c.members.delete(T1);
+    c.bindings.set(T1, { appSessionId: APP2 });
+    c.s.set(T1, waiting(['q3'], 's4'));
+    c.changed(T1, SUMMARY);
+    await tick();
+    expect(c.joined).toEqual([[T2, APP], [T1, APP2]]);
+    c.s.set(T1, waiting([], 's5', ['q3']));
+    c.changed(T1, SUMMARY);
+    c.members.add(T1);
+    c.recordChanged({ lane: 'B', session: T1, appSessionId: '' });
+    await tick();
+    expect(c.joined).toEqual([[T2, APP], [T1, APP2]]);
+    expect(c.joinedTo.has(T1)).toBe(false);
+    c.count.stop();
+  });
+
   it('a record busy at the baseline that is gone at a later complete scan leaves no sheet placed nowhere behind', () => {
     const c = counted();
     c.count.start();

@@ -12,9 +12,12 @@
 // sheet service's first scan then tells this what each sheet holds.
 //
 // A MAWS-run session's member is joined to the app session the resolver places its sheet under where `Members` holds it
-// unjoined (`joinPlaced`), so a stopped session with waiting questions is listed; where no member is held yet, the join
-// is asked again when that engine session's record moves, through the resolver as it places the sheet then (a load
-// asked while the spine is released), until a member is joined or the sheet is placed elsewhere or gone. A
+// unjoined (`joinPlaced`), so a stopped session with waiting questions is listed. Only a sheet with a question waiting is
+// joined (M4's walk): a listing is what every member who may list the session is sent, so one made for a sheet with
+// nothing waiting would tell them that a sheet they may not view exists, where one made for a waiting question tells
+// them no more than the count it carries, which every member is sent (the composite's §6). Where no member is held yet,
+// the join is asked again when that engine session's record moves, through the resolver as it places the sheet then (a
+// load asked while the spine is released), until a member is joined or the sheet is placed elsewhere or gone. A
 // listing `Members` held across a restart for an engine session's kept listing id is let go where its sheet is gone
 // (announced, or absent from a whole set that listed the root), has nothing waiting or is placed under another listing
 // id (`releaseKept`, V21).
@@ -154,8 +157,11 @@ export class SheetCount {
     const { listing, app } = place;
     if (listing === null) this.#nowhere.add(session);
     else this.#nowhere.delete(session);
-    if (app !== null) this.#join(session, app);
-    else this.#unjoined.delete(session);
+    // C6.3's walk (M4): a member is joined on its sheet's account only while the sheet holds a waiting question, the one
+    // thing of it every member may know (the count); a sheet read as holding nothing drops a join still to be made, and one
+    // not read now (V20) leaves it as it stands
+    if (app === null || waiting.ids?.length === 0) this.#unjoined.delete(session);
+    else if (waiting.ids !== null) this.#join(session, app);
     const kept = this.#ctx.notifier.sheetListing(session);
     if (kept !== null && (kept !== listing || (waiting.ids !== null && waiting.ids.length === 0))) this.#call('a held listing’s release', this.#ctx.members.releaseKept(session));
     this.#placed.set(session, listing);
