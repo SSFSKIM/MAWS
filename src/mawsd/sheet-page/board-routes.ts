@@ -2,7 +2,8 @@
 // handler.ts, sheet-routes.ts's sibling with its three habits: a request comes here only after handler.ts passed it
 // through the three checks, found the board on and checked its credential; each answer holds the daemon while it is
 // made (an operation's hold); and the act asks `paired()` once more after its body is read and its service is had,
-// immediately before the door, since a body can finish after an unpair.
+// and the service asks it again immediately before it starts the door, since a body, and then finding the command, can
+// finish after an unpair.
 //
 // The service never refuses by throwing: its negative value is passed on with 200. A spine that cannot be had is 503
 // with its reason. The board has no body route (P15): its four data routes answer JSON alone.
@@ -68,7 +69,16 @@ export function createBoardRoutes(deps: BoardRoutesDeps): (route: BoardRoute, re
         if (lines === null) return refuse(res, refusal(400));
         const service = await deps.board.service();
         if (!paired()) return refuse(res, refusal(401)); // unpaired while its body came
-        return json(res, 200, await service.act(lines));
+        // asked again immediately before the door starts: finding the command can take seconds, and an unpair meanwhile
+        // starts nothing
+        let unpaired = false;
+        const result = await service.act(lines, () => {
+          if (paired()) return true;
+          unpaired = true;
+          return false;
+        });
+        if (unpaired) return refuse(res, refusal(401));
+        return json(res, 200, result);
       }
     }
   }

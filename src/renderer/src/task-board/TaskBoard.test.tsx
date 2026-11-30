@@ -378,11 +378,21 @@ describe('the acts (K8 to K12; P11, P12, P21)', () => {
     type('t7', 'done it');
     fireEvent.click(button('Done'));
     await settle();
-    expect(screen.getByText(/Not sent\./).textContent).toContain('MAWS did not answer.');
+    // no verdict came, so the card says the answer was lost, never that nothing was sent
+    expect(cardOf('t7').querySelector('[data-task-not-sent]')!.textContent).toContain('The answer to what you sent was not received. MAWS did not answer.');
     fireEvent.click(button('Send again'));
     await settle();
     expect(host.lines).toHaveLength(2);
     expect(host.lines[1]).toEqual(host.lines[0]); // the same line, its key with it
+  });
+
+  it('an act the door answered busy reads "Not sent.", since the door said it applied nothing', async () => {
+    const host = recordingHost();
+    host.answer(() => ({ ok: false, why: 'busy', message: 'The board was busy; send again.' }));
+    await open(host, 't7');
+    fireEvent.click(button('Done'));
+    await settle();
+    expect(cardOf('t7').querySelector('[data-task-not-sent]')!.textContent).toContain('Not sent. The board was busy; send again.');
   });
 
   it('an act whose answer was lost keeps its Send again when the card reads closed, and offers no new act', async () => {
@@ -499,6 +509,21 @@ describe('the card (K7, K11, K13, K14) and the tags (K17)', () => {
     expect(document.querySelector('[data-task-row="t6"] [data-task-who]')!.textContent).toMatch(/^Declined by you · web-console · session 5eed0000$/);
     expect(screen.getByText('A closed task is kept for 30 days.')).toBeTruthy();
   });
+});
+
+it('the Closed tab: a tag no closed task carries says so; a read not had says why, beside the rows as they were', () => {
+  wide();
+  const closed = (id: string, tags: string[] = []) => pinTask({ id, tags, state: 'done', updated: false, closed: { how: 'done', seq: 5, at: '2026-11-27T16:40:00.000Z', text: '' } });
+  const view = (more: Partial<TaskBoardProps>) => <Surface host={recordingHost()} board={snapshot(TASKS)} closed={snapshot([closed('t2')], 8)} chosen="t4" {...more} />;
+  const { rerender } = render(view({}));
+  fireEvent.click(within(cardOf('t4')).getByRole('button', { name: 'keys' })); // the tag chosen, then the Closed tab
+  fireEvent.mouseDown(screen.getByRole('tab', { name: 'Closed' }));
+  expect(screen.getByText('No closed task is tagged keys.')).toBeTruthy();
+  rerender(view({ closed: null, closedTrouble: 'unavailable' }));
+  expect(document.querySelector('[data-task-list-note="unavailable"]')!.textContent).toContain('MAWS’s session services are not available right now.');
+  rerender(view({ closed: snapshot([closed('t2', ['keys'])], 8), closedTrouble: 'failed' }));
+  expect(document.querySelector('[data-task-trouble="failed"]')!.textContent).toBe('MAWS did not answer. Trying again.');
+  expect(document.querySelector('[data-task-row="t2"]')).not.toBeNull();
 });
 
 it('the tabs are tabs: arrow keys move between them, and the list is the panel each names', async () => {

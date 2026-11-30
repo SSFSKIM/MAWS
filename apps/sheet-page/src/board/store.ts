@@ -40,6 +40,7 @@ export interface BoardState {
   board: BoardRead | null; // the last snapshot read applied under this pairing, the service's own word where it could not read
   trouble: 'unavailable' | 'failed' | null; // the last snapshot read was not had (the spine away, or no answer); `board` stays
   closed: BoardRead | null; // the closed tasks, once their tab has shown
+  closedTrouble: 'unavailable' | 'failed' | null; // the last read of the closed tasks was not had; `closed` stays, and it is read again at the interval while its tab shows
   tasks: Readonly<Record<string, TaskRead>>; // one task's reads, by the id asked
   taskTrouble: Readonly<Record<string, 'unavailable' | 'failed'>>; // a task's last read not had (the spine away, or no answer), until one is
   memory: BoardMemory;
@@ -113,7 +114,7 @@ const NO_MARKS: BoardState['marks'] = { board: null, closed: null, tasks: {} };
 export function createBoardStore(deps: BoardStoreDeps): BoardStore {
   const visible = deps.visible ?? (() => document.visibilityState === 'visible');
   const listeners = new Set<() => void>();
-  let state: BoardState = { on: false, board: null, trouble: null, closed: null, tasks: {}, taskTrouble: {}, memory: EMPTY_BOARD_MEMORY, live: null, marks: NO_MARKS };
+  let state: BoardState = { on: false, board: null, trouble: null, closed: null, closedTrouble: null, tasks: {}, taskTrouble: {}, memory: EMPTY_BOARD_MEMORY, live: null, marks: NO_MARKS };
   let place: { task: string | null } | null = null;
   let closedShown = false;
   let generation = 0;
@@ -132,7 +133,11 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
 
   // The interval runs while the board is on screen; a tick reads only while the document is visible
   function tick(): void {
-    if (onScreen() && timer === null) timer = setInterval(() => readBoard(), BOARD_EVERY_MS);
+    if (onScreen() && timer === null)
+      timer = setInterval(() => {
+        readBoard();
+        if (state.closedTrouble !== null) readClosed(); // a Closed read not had is tried again while its tab shows
+      }, BOARD_EVERY_MS);
     else if (!onScreen() && timer !== null) {
       clearInterval(timer);
       timer = null;
@@ -177,7 +182,11 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
 
   function readClosed(): void {
     run(reads.closed, () => closedShown && reading(), deps.api.closed, (answer: BoardAnswer, mark) => {
-      if (answer.ok) set({ closed: answer.read, marks: { ...state.marks, closed: mark } });
+      if (!answer.ok) {
+        if (answer.why !== 'unproven') set({ closedTrouble: answer.why });
+        return;
+      }
+      set({ closed: answer.read, closedTrouble: null, marks: { ...state.marks, closed: mark } });
     });
   }
 
@@ -253,7 +262,7 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
       pairing += 1;
       generation += 1;
       freshReads();
-      set({ on: false, board: null, trouble: null, closed: null, tasks: {}, taskTrouble: {}, memory: EMPTY_BOARD_MEMORY, live: state.live === null ? null : generation, marks: NO_MARKS });
+      set({ on: false, board: null, trouble: null, closed: null, closedTrouble: null, tasks: {}, taskTrouble: {}, memory: EMPTY_BOARD_MEMORY, live: state.live === null ? null : generation, marks: NO_MARKS });
       tick();
     },
     pairing: () => pairing,

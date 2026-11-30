@@ -119,7 +119,10 @@ export type BoardSnapshot = z.infer<typeof BoardSnapshotSchema>;
 export const BoardShownSchema = z.object({ v: z.literal(1), seq: Int0, task: BoardTaskSchema });
 export type BoardShown = z.infer<typeof BoardShownSchema>;
 
-/** `sminos task waiting --json`: every outcome no start has shown. B3 reads it; nothing of B2 does. */
+/**
+ * `sminos task waiting --json`: every outcome no start has shown, and from the set's version 5 every shown one still owed
+ * a telling. B3 reads it; nothing of B2 does.
+ */
 export const BoardWaitingSchema = z.object({
   v: z.literal(1),
   seq: Int0,

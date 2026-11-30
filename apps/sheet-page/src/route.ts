@@ -18,7 +18,7 @@ const decoded = (segment: string): string => {
 };
 
 export function placeOf(pathname: string): Place {
-  if (pathname === BOARD) return { at: 'board', task: null };
+  if (pathname === BOARD || pathname === `${BOARD}/`) return { at: 'board', task: null }; // `/tasks/` names no task: the board
   if (pathname.startsWith(`${BOARD}/`)) return { at: 'board', task: decoded(pathname.slice(BOARD.length + 1)) };
   if (!pathname.startsWith('/s/')) return { at: 'overview' };
   return { at: 'sheet', session: decoded(pathname.slice('/s/'.length)) };

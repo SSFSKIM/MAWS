@@ -20,6 +20,7 @@ export interface TaskListProps {
   board: BoardRead | null; // the open tasks as last read, or why they could not be; null before the first read
   trouble?: 'unavailable' | 'failed' | null; // the last read was not had (the surface's services, or no answer); the board as it was stays
   closed: BoardRead | null; // the closed tasks, once their tab has shown
+  closedTrouble?: 'unavailable' | 'failed' | null; // the last read of the closed tasks was not had; the closed tasks as they were stay
   tab: BoardTab;
   onTab(tab: BoardTab): void;
   tag: string | null; // the tag the list is filtered to
@@ -131,7 +132,7 @@ export function ReadNote(props: { read: BoardUnreadableRead } | { trouble: 'unav
 }
 
 export function TaskList(props: TaskListProps) {
-  const { board, trouble = null, closed, tab, onTab, tag, onTag, chosen, onRow, hrefOf, second, onCloseNote, now } = props;
+  const { board, trouble = null, closed, closedTrouble = null, tab, onTab, tag, onTag, chosen, onRow, hrefOf, second, onCloseNote, now } = props;
   const open = board?.ok ? board.board.tasks.filter((task) => task.state === 'open') : [];
   const shown = (tasks: BoardTask[]) => (tag === null ? tasks : tasks.filter((task) => task.tags.includes(tag)));
 
@@ -165,13 +166,19 @@ export function TaskList(props: TaskListProps) {
   };
 
   const closedList = () => {
-    if (closed === null) return null;
+    if (closed === null) return closedTrouble === null ? null : <ReadNote trouble={closedTrouble} />;
     if (!closed.ok) return <ReadNote read={closed} />;
-    const rows = closedOrder(shown(closed.board.tasks.filter((task) => task.state !== 'open')));
+    const every = closed.board.tasks.filter((task) => task.state !== 'open');
+    const rows = closedOrder(shown(every));
     return (
       <>
+        {closedTrouble !== null && (
+          <p role="status" data-task-trouble={closedTrouble} className="m-0 mx-1 mb-2 rounded-sm border border-border-strong px-2.5 py-1.5 text-ui-sm text-fg-muted">
+            {closedTrouble === 'unavailable' ? W.servicesDown : W.noAnswer}
+          </p>
+        )}
         {rows.length === 0 ? (
-          <InPlace note="no-closed" first={W.noClosed} />
+          every.length > 0 && tag !== null ? <InPlace note="no-tag" first={W.noClosedTag(tag)} /> : <InPlace note="no-closed" first={W.noClosed} />
         ) : (
           <ul aria-label={W.closed} className="m-0 flex list-none flex-col gap-px p-0">
             {rows.map((task) => (

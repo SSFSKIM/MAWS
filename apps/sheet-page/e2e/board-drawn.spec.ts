@@ -250,7 +250,7 @@ test.describe('the acts', () => {
     board.board.fail(1);
     await field(page, 't2').fill('the key is not mine to rotate');
     await press(page, 't2', 'Decline').click();
-    await expect(card(page, 't2').locator('[data-task-not-sent]')).toContainText('Not sent.', { timeout: 10_000 });
+    await expect(card(page, 't2').locator('[data-task-not-sent]')).toContainText('The answer to what you sent was not received.', { timeout: 10_000 });
     await press(page, 't2', 'Send again').click();
     await expect.poll(() => board.board.acts().length).toBe(2);
     const [first, second] = board.board.acts();

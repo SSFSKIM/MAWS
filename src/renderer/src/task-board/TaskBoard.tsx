@@ -25,6 +25,7 @@ export interface TaskBoardProps {
   board: BoardRead | null; // the open tasks as last read, or why they could not be; null before the first read
   trouble?: 'unavailable' | 'failed' | null; // the last read was not had; the board as it was stays
   closed: BoardRead | null; // the closed tasks, once their tab has shown
+  closedTrouble?: 'unavailable' | 'failed' | null; // the last read of the closed tasks was not had; those as they were stay
   // the task as the surface last read it; 'none': the store holds no such task; a read's failure: why sminos could not
   // read it, or `trouble`, the surface's request for it not answered; null: not read yet
   card(task: string): { task: BoardTask; seq: number } | 'none' | BoardUnreadableRead | { trouble: 'unavailable' | 'failed' } | null;
@@ -73,7 +74,7 @@ function useNow(): number {
 }
 
 export function TaskBoard(props: TaskBoardProps) {
-  const { board, trouble = null, closed, card, chosen, onChoose, hrefOf, host, memory, onMemory, onClosedShown, onActed, pairing } = props;
+  const { board, trouble = null, closed, closedTrouble = null, card, chosen, onChoose, hrefOf, host, memory, onMemory, onClosedShown, onActed, pairing } = props;
   const [ref, wide] = useWide();
   const now = useNow();
   // the tab as the person last picked it, and the chosen task it was picked with: a task chosen by an address and not
@@ -81,8 +82,9 @@ export function TaskBoard(props: TaskBoardProps) {
   // under
   const [picked, setPicked] = useState<{ tab: BoardTab; chosen: string | null } | null>(null);
   const [tag, setTag] = useState<string | null>(null);
-  // what the door last said of an act that it did not apply, by task: why it was not sent, and whether no act can be
-  const [troubles, setTroubles] = useState<Readonly<Record<string, { message: string; cannot: boolean }>>>({});
+  // the door last said of an act that it did not apply, by task: why, whether no act can be sent, and whether the door
+  // answered at all (a `failed` act's answer may have been lost after the door applied it)
+  const [troubles, setTroubles] = useState<Readonly<Record<string, { message: string; cannot: boolean; answered: boolean }>>>({});
   // the seenSeq a viewing began from, by task, where this viewing sent a `seen`: its new comments stay marked (K11)
   const [seenFrom, setSeenFrom] = useState<Readonly<Record<string, number>>>({});
   const viewed = useRef<string | null>(null); // the task whose viewing is the present one
@@ -165,7 +167,7 @@ export function TaskBoard(props: TaskBoardProps) {
     const result = await host.act(line);
     if (epoch() !== pairedAt) return; // the memory the line was pressed in is let go
     onMemory((current) => answered(current, line.key, result));
-    setTroubles((current) => (result.ok ? without(current, line.task) : { ...current, [line.task]: { message: result.message, cannot: CANNOT.has(result.why) } }));
+    setTroubles((current) => (result.ok ? without(current, line.task) : { ...current, [line.task]: { message: result.message, cannot: CANNOT.has(result.why), answered: result.why !== 'failed' } }));
     if (result.ok) onActed?.(line.task);
   }
 
@@ -215,6 +217,7 @@ export function TaskBoard(props: TaskBoardProps) {
           since={kept.seen !== null ? (seenFrom[task.id] ?? task.seenSeq) : task.seenSeq}
           cannot={failed?.cannot ? failed.message : boardCannot}
           trouble={failed !== undefined && !failed.cannot ? failed.message : null}
+          unanswered={failed === undefined || !failed.answered}
           now={now}
           onNote={(note) => onMemory((current) => ({ ...current, tasks: { ...current.tasks, [task.id]: { ...taskMemory(current, task.id), note: cutTo(note, NOTE_MAX) } } }))}
           onWake={(wake) => onMemory((current) => ({ ...current, tasks: { ...current.tasks, [task.id]: { ...taskMemory(current, task.id), wake } } }))}
@@ -234,6 +237,7 @@ export function TaskBoard(props: TaskBoardProps) {
       board={board}
       trouble={trouble}
       closed={closed}
+      closedTrouble={closedTrouble}
       tab={tab}
       onTab={showTab}
       tag={tag}

@@ -285,6 +285,30 @@ describe('the closed tasks (P17)', () => {
     expect(counts().closed).toBe(2);
   });
 
+  it('a read of them not had is kept as their trouble, the rows as they were kept, and read again at the interval while their tab shows, until one is had', async () => {
+    onBoard();
+    reads.board[0]!.done(snapshot(3));
+    await flush();
+    store.showClosed(true);
+    reads.closed[0]!.done({ ok: false, why: 'unavailable' }); // the first opening's read, not had
+    await flush();
+    expect(store.state()).toMatchObject({ closed: null, closedTrouble: 'unavailable' });
+    vi.advanceTimersByTime(BOARD_EVERY_MS);
+    expect(counts().closed).toBe(2); // tried again at the interval
+    reads.closed[1]!.done(snapshot(4, []));
+    await flush();
+    expect(store.state()).toMatchObject({ closed: { ok: true }, closedTrouble: null });
+    vi.advanceTimersByTime(BOARD_EVERY_MS);
+    expect(counts().closed).toBe(2); // had: no interval read again
+    store.board('a');
+    reads.closed[2]!.done({ ok: false, why: 'failed' });
+    await flush();
+    expect(store.state()).toMatchObject({ closed: { ok: true, board: { seq: 4 } }, closedTrouble: 'failed' }); // the rows as they were stay
+    store.showClosed(false);
+    vi.advanceTimersByTime(BOARD_EVERY_MS);
+    expect(counts().closed).toBe(3); // the tab gone: not read again
+  });
+
   it('does not start a queued read of them once their tab has gone', async () => {
     onBoard();
     store.showClosed(true);

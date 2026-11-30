@@ -19,7 +19,7 @@ describe('placeOf', () => {
     expect(placeOf('/tasks/t7')).toEqual({ at: 'board', task: 't7' });
     expect(placeOf('/tasks/t%207')).toEqual({ at: 'board', task: 't 7' });
     expect(placeOf('/tasks/%E0%A4%A')).toEqual({ at: 'board', task: '%E0%A4%A' });
-    expect(placeOf('/tasks/')).toEqual({ at: 'board', task: '' });
+    expect(placeOf('/tasks/')).toEqual({ at: 'board', task: null }); // the board, never a task of no id
     expect(placeOf('/tasks/t7/more')).toEqual({ at: 'board', task: 't7/more' });
     expect(placeOf(new URL('http://sheet.localhost:47590/tasks/t7?seen=1#card').pathname)).toEqual({ at: 'board', task: 't7' });
   });

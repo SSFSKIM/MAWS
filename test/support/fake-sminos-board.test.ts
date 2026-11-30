@@ -258,6 +258,7 @@ describe('the board’s stand-in, its readers', { timeout: 30_000 }, () => {
     const step = boardStep('waiting-owed-after-shown');
     expect(step.argv).toEqual(['task', 'waiting', '--json']);
     expect(standIn(home, step.argv, '', { FAKE_SMINOS_TARGETS: file })).toMatchObject({ code: step.exit, stdout: step.stdout });
+    expect(store(home)).toBe(storeOf('waiting-owed-after-shown', 'after')); // a reader leaves the store as the pin's step does
     expect(BoardWaitingSchema.parse(json(step.stdout)).waiting.map((row) => [row.key, row.shown?.session, row.retold])).toEqual([['t1.1', '5eed0000-0000-4000-8000-0000000000a3', null]]);
   });
 

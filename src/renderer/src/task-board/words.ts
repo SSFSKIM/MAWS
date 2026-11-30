@@ -49,26 +49,30 @@ export function askerSentence(task: BoardTask, box: boolean | null): string {
 }
 
 /**
- * The one faint line under a person's act on what was sent (K13), from the outcome's `send` as `show --json` gives it:
- * a report of the stored sending, to the session it went to (the asker, or the successor a /clear moved it to). "Woken"
- * is said only where sminos answered the notice's delivery `woken`; the door's `told` is its decision before the
- * sending and proves no wake, and `owed` is a notice appended that its delivery has not answered yet (D9).
+ * The one faint line under a person's act on what was sent (K13), from what the outcome records as `show --json` gives
+ * it: a report of the stored sending, to the session it went to (the asker, or the successor a /clear moved it to,
+ * named by its alias only where it is the asker). "Woken" is said only where sminos answered the notice's delivery
+ * `woken`; the door's `told` is its decision before the sending and proves no wake, and `owed` is a notice appended
+ * whose delivery was not confirmed then (D9). Where nothing was sent, or the sending resolved to `none`, what else the
+ * outcome records is said: the ended line (written to the log of the project the conversation ended in, which the
+ * outcome does not name), or the start that showed it.
  */
 export function sentLine(task: BoardTask, outcome: BoardOutcome): string {
   const asker = askerName(task);
+  const nameOf = (session: string): string => (session === task.askers[0]!.session ? asker : W.session(session));
   const { send } = outcome;
-  if (send === null) {
-    if (outcome.endedLine !== null) return W.endedLine(projectOf(task) ?? task.target.project_name ?? null);
-    if (outcome.shown !== null) return W.shownAtStart(asker);
-    return W.nextStart(asker);
+  if (send !== null && send.state === 'sent') {
+    if (send.how === 'tell') return W.sentTo(send.agent ?? W.subagent);
+    const recipient = nameOf(send.session);
+    if (send.answer === 'woken') return W.woken(recipient);
+    if (send.answer === 'owed') return W.owed(recipient);
+    return W.sentTo(recipient);
   }
-  if (send.state === 'due') return W.sending(asker);
-  if (send.state === 'none') return W.nothingSent(asker);
-  if (send.how === 'tell') return W.sentTo(send.agent ?? W.subagent);
-  const recipient = send.session === task.askers[0]!.session ? asker : W.session(send.session);
-  if (send.answer === 'woken') return W.woken(recipient);
-  if (send.answer === 'owed') return W.owed(recipient);
-  return W.sentTo(recipient);
+  if (send !== null && send.state === 'due') return W.sending(asker);
+  if (outcome.endedLine !== null) return W.endedLine;
+  if (outcome.shown !== null) return W.shownAtStart(nameOf(outcome.shown.session));
+  if (send !== null) return W.nothingSent(asker); // `none`, and nothing else recorded
+  return W.nextStart(asker);
 }
 
 /** One entry of a card's history (K7): an agent's comment, or one of the person's acts with its outcome. */

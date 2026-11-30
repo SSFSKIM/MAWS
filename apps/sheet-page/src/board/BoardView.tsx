@@ -24,6 +24,7 @@ export function BoardView({ board, task, host, navigate }: BoardViewProps) {
       board={state.board}
       trouble={state.trouble}
       closed={state.closed}
+      closedTrouble={state.closedTrouble}
       card={(id) => chosenOf(state, id)}
       chosen={task}
       onChoose={(chosen) => navigate({ at: 'board', task: chosen })}

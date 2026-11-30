@@ -26,6 +26,7 @@ export const BOARD_WORDS = {
   empty: 'No open tasks on this Mac',
   emptyNote: 'A session’s tasks for you appear here when it assigns one.',
   noTag: (tag: string) => `No open task is tagged ${tag}.`, // own: a tag's filter that leaves nothing open
+  noClosedTag: (tag: string) => `No closed task is tagged ${tag}.`, // own: a tag's filter that leaves nothing closed
   removeTag: (tag: string) => `Show every task, not only ${tag}`, // own: the filter chip's accessible name (K17)
   // K15: an act that came second, a note at the list's head until the person closes it
   second: {
@@ -59,7 +60,7 @@ export const BOARD_WORDS = {
   keyReused: 'Nothing was applied. Press it again to send it anew.', // own: a verdict `refused` (a key used before)
   // An act that did not reach the door, or that it never answered (P11): the same line is offered again
   notSent: 'Not sent.', // own
-  answerLost: 'The answer to what you sent was not received.', // own: on a card that reads closed, where the act not answered may be the one that closed it
+  answerLost: 'The answer to what you sent was not received.', // own: no verdict came for the act, which may have been applied (on a closed card, the act that closed it)
   sendAgain: 'Send again', // own
   refused: (why: string) => `Not sent: ${why}`, // own: a call the board refused whole; the note stays for a new press
   notRead: 'Reading this task again before it can be sent.', // own (P21): a card not yet read on the present connection
@@ -86,11 +87,11 @@ export const BOARD_WORDS = {
   acted: { done: 'marked it done', declined: 'declined it', comment: 'commented' },
   sentTo: (who: string) => `Sent to ${who}`, // K13
   woken: (asker: string) => `${asker} was woken for it`, // K13
-  owed: (who: string) => `A notice to ${who}, not delivered yet`, // own: sminos appended it, and its delivery has not answered
+  owed: (who: string) => `A notice to ${who} was recorded; its delivery was not confirmed then`, // own: sminos appended it, and its delivery had not answered when the sending was recorded
   nextStart: (asker: string) => `${asker} reads it at its next start`, // K13
   sending: (asker: string) => `Being sent to ${asker}`, // own: the sending still due
   nothingSent: (asker: string) => `Nothing could be sent; ${asker} reads it at its next start`, // own
   shownAtStart: (asker: string) => `Shown to ${asker} at its start`, // own: the start line printed it
-  endedLine: (project: string | null) => `One line went to ${project === null ? 'its project’s' : `${project}’s`} log`, // own: an ended asker
+  endedLine: 'One line was written to the log of the project the conversation ended in', // own: an ended asker; the outcome records the append's time, not its project
   subagent: 'its subagent', // own: a subagent told whose name sminos did not give
 } as const;

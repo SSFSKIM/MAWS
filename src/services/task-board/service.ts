@@ -28,7 +28,10 @@ export interface TaskBoardService {
   board(): Promise<BoardRead>; // sminos task list --json (P9)
   closed(): Promise<BoardRead>; // sminos task list --closed --json (P17; P9's rule, a run of its own)
   task(id: string): Promise<TaskRead>; // sminos task show <id> --json; an id not whole t[1-9][0-9]* is no task, and runs nothing
-  act(lines: readonly string[]): Promise<BoardActResult>; // sminos task act: each line's own text, one a line (P10)
+  // sminos task act: each line's own text, one a line (P10). `allowed`, where given, is asked immediately before the
+  // door is started, each start included: false there and nothing runs, answered refused (the page's route: the browser
+  // still paired, since finding the command can take seconds and an unpair meanwhile must start nothing)
+  act(lines: readonly string[], allowed?: () => boolean): Promise<BoardActResult>;
   stop(): void;
 }
 
@@ -55,6 +58,7 @@ const MESSAGE = {
   noAnswer: 'sminos did not answer in time; send again.',
   answer: 'sminos answered in a form MAWS does not read; send again.',
   failed: 'sminos could not apply the act; send again.',
+  notAllowed: 'The act is no longer allowed from here; nothing was applied.',
 } as const;
 
 // A location that failed, as the board says it: a sminos older than the sheet is older than the Task Board too.
@@ -124,7 +128,7 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
   // reaches the command afterwards, whatever an input or a probe still pending does later. A command that could not be
   // started empties the proof cache (a plugin update removes the old version's directory) and is found once more
   // before it is `not-runnable`.
-  async function run(args: readonly string[], input: string, ms: number): Promise<Extract<BoardRun, { started: true }> | Cannot> {
+  async function run(args: readonly string[], input: string, ms: number, allowed: () => boolean = () => true): Promise<Extract<BoardRun, { started: true }> | Cannot | 'not-allowed'> {
     const deadline = Date.now() + ms;
     const late: Cannot = { ok: false, why: 'failed', detail: DETAIL.noAnswer };
     for (let attempt = 1; ; attempt += 1) {
@@ -139,6 +143,7 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
       if (located === null) return { ok: false, why: 'failed', detail: DETAIL.failed };
       if (!located.ok) return cannotOf(located);
       if (stopped) return { ok: false, why: 'failed', detail: DETAIL.stopped };
+      if (!allowed()) return 'not-allowed';
       const ran = await runBoard(located.cli, args, input, deadline - Date.now());
       if (ran.started) return ran;
       proofs.clear();
@@ -151,6 +156,7 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
   async function read<T>(args: readonly string[], answer: (printed: unknown) => T | null, also?: { 3: T }): Promise<T | Cannot> {
     if (stopped) return { ok: false, why: 'failed', detail: DETAIL.stopped };
     const ran = await run(args, '', timing.readMs);
+    if (ran === 'not-allowed') return { ok: false, why: 'failed', detail: DETAIL.failed }; // a reader is always allowed
     if ('ok' in ran) return ran;
     if (ran.overflowed) return { ok: false, why: 'unreadable', detail: DETAIL.tooLarge };
     if (ran.timedOut) return { ok: false, why: 'failed', detail: DETAIL.noAnswer };
@@ -213,7 +219,7 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
       );
     },
 
-    async act(lines) {
+    async act(lines, allowed) {
       if (lines.length === 0) return { ok: false, why: 'refused', message: MESSAGE.none };
       if (lines.length > BOARD_ACT_MAX) return { ok: false, why: 'refused', message: MESSAGE.tooMany };
       // Each line read as it came, before anything runs; the keys are what the verdicts are matched by. A copy of the
@@ -226,7 +232,8 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
         keys.push(line.key);
       }
       if (stopped) return { ok: false, why: 'failed', message: DETAIL.stopped };
-      const ran = await run(['task', 'act'], texts.map((text) => `${text}\n`).join(''), timing.actMs);
+      const ran = await run(['task', 'act'], texts.map((text) => `${text}\n`).join(''), timing.actMs, allowed);
+      if (ran === 'not-allowed') return { ok: false, why: 'refused', message: MESSAGE.notAllowed };
       if ('ok' in ran) return { ok: false, why: ran.why === 'unreadable' ? 'failed' : ran.why, message: ran.detail };
       if (ran.timedOut) return { ok: false, why: 'failed', message: MESSAGE.noAnswer };
       switch (ran.code) {

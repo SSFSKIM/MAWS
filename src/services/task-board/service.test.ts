@@ -303,6 +303,21 @@ describe('the board’s service reads one list at a time (P9)', { timeout: 30_00
     expect(readFileSync(log, 'utf8')).toBe('sheet\n'); // the probe, and no `task act`
   });
 
+  it('asks `allowed` immediately before the door: a browser unpaired while the probe is held starts nothing', async () => {
+    const log = join(tempDir(), 'ran');
+    const cli = join(tempDir(), 'sminos');
+    writeFileSync(cli, `#!/bin/sh\necho "$1" >> "${log}"\nif [ "$1" = sheet ]; then sleep 1; exit 3; fi\necho '${EMPTY_BOARD}'\n`);
+    chmodSync(cli, 0o755);
+    const { board } = service(cli);
+    let paired = true;
+    const asked: boolean[] = [];
+    setTimeout(() => (paired = false), 300); // the unpair, while the probe is out
+    const answer = await board.act([`{"v":1,"key":"${KEY}","act":"seen","task":"t1","seq":1}`], () => (asked.push(paired), paired));
+    expect(answer).toMatchObject({ ok: false, why: 'refused' });
+    expect(asked).toEqual([false]); // asked once, after the probe and before the door
+    expect(readFileSync(log, 'utf8')).toBe('sheet\n'); // the probe, and no `task act`
+  });
+
   it('answers nothing from a stopped service, and runs nothing for it', async () => {
     const log = join(tempDir(), 'ran');
     const { board } = service(shellStandIn(`echo "$@" >> "${log}"; echo '${EMPTY_BOARD}'`));

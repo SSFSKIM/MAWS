@@ -34,12 +34,22 @@ let calls: string[]; // what reached the board's service, in order
 let acts: string[][]; // the lines each act was handed
 let holds: { reason: string; released: boolean }[];
 let unavailable: SheetsUnavailable | null;
+let locating: Promise<void>; // the service finding the command, before its door
 
 const service: TaskBoardService = {
   board: async () => (calls.push('board'), READ),
   closed: async () => (calls.push('closed'), CLOSED),
   task: async (id): Promise<TaskRead> => (calls.push(`task ${id}`), { ok: true, task: null }),
-  act: async (lines) => (calls.push('act'), acts.push([...lines]), VERDICTS),
+  // as the real service, it finds the command (`locating`, which a test may hold) and asks `allowed` immediately before
+  // the door, which it marks as reached
+  act: async (lines, allowed) => {
+    calls.push('act');
+    acts.push([...lines]);
+    await locating;
+    if (allowed !== undefined && !allowed()) return { ok: false, why: 'refused', message: 'The act is no longer allowed from here; nothing was applied.' };
+    calls.push('door');
+    return VERDICTS;
+  },
   stop: () => {},
 };
 const board: BoardAccess = {
@@ -62,6 +72,7 @@ beforeEach(() => {
   acts = [];
   holds = [];
   unavailable = null;
+  locating = Promise.resolve();
 });
 afterEach(async () => {
   for (const tab of tabs) tab.ws.terminate();
@@ -336,6 +347,25 @@ describe('the board’s routes, on (§9)', () => {
     standing(answer, port);
     expect(answer.headers['content-type']).toEqual(['text/plain; charset=utf-8']);
     expect(calls).not.toContain('act');
+    expect(unreleased()).toBe(0);
+  });
+});
+
+describe('the board’s act and an unpair while the command is found', () => {
+  it('refuses with 401 an act whose browser was unpaired after its body came, while the service was finding the command, and the door is not run', async () => {
+    const made = page();
+    const port = await listening(made);
+    const browser = await paired(made, port);
+    let found!: () => void;
+    locating = new Promise<void>((done) => (found = done));
+    const body = '{"v":1,"key":"5eed0000-0000-4000-8000-00000000c001","act":"comment","task":"t1","text":"x","wake":null}\n';
+    const answering = boardAct(port, body, [ORIGIN(port), bearer(browser.credential)]);
+    await until(() => calls.includes('act'), 'the act handed to the service');
+    expect(await made.unpair(browser.id)).toMatchObject({ removed: 1, saved: true });
+    found(); // the probe answers after the unpair
+    const answer = await answering;
+    expect(answer.status).toBe(401);
+    expect(calls).not.toContain('door');
     expect(unreleased()).toBe(0);
   });
 });

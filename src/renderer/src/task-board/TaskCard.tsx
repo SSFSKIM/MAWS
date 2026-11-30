@@ -30,6 +30,7 @@ export interface TaskCardProps {
   since: number; // an agent's comment after this seq is new (K11)
   cannot: string | null; // why no act can be sent from here (K16), or null
   trouble: string | null; // why the last act was not sent, where it was not
+  unanswered?: boolean; // no verdict came for the act not sent (its answer may be lost after the door applied it)
   now: number;
   onNote(note: string): void;
   onWake(wake: boolean): void;
@@ -181,7 +182,7 @@ function refusalOf(memory: TaskMemory): string | null {
   return null;
 }
 
-function Acts({ task, memory, host, current, cannot, trouble, onNote, onWake, onAct, onAgain }: Omit<TaskCardProps, 'updated' | 'since' | 'now' | 'onTag'>) {
+function Acts({ task, memory, host, current, cannot, trouble, unanswered = true, onNote, onWake, onAct, onAgain }: Omit<TaskCardProps, 'updated' | 'since' | 'now' | 'onTag'>) {
   const choice = wakeChoice(task, memory, host.wakesMawsSessions);
   const pending = memory.pending;
   const busy = pending !== null || !current;
@@ -228,7 +229,7 @@ function Acts({ task, memory, host, current, cannot, trouble, onNote, onWake, on
         )}
       </div>
       {pending?.state === 'not-sent' ? (
-        <NotSent why={cannot ?? trouble} onAgain={onAgain} />
+        <NotSent lead={unanswered && cannot === null ? W.answerLost : W.notSent} why={cannot ?? trouble} onAgain={onAgain} />
       ) : cannot !== null ? (
         <p data-task-cannot="" className="m-0 text-ui-sm text-fg-muted">
           {cannot}

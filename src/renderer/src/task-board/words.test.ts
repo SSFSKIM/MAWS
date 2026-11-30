@@ -66,7 +66,7 @@ describe('what was sent, under a person’s act (K13)', () => {
     expect(sentLine(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false } }))).toBe('Sent to importer');
     expect(sentLine(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false, answer: 'woken' } }))).toBe('importer was woken for it');
     expect(sentLine(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false, answer: 'woken?' } }))).toBe('Sent to importer');
-    expect(sentLine(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false, answer: 'owed' } }))).toBe('A notice to importer, not delivered yet');
+    expect(sentLine(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false, answer: 'owed' } }))).toBe('A notice to importer was recorded; its delivery was not confirmed then');
   });
 
   it('names the session the notice went to: the successor a /clear moved the task to, not the asker', () => {
@@ -81,7 +81,17 @@ describe('what was sent, under a person’s act (K13)', () => {
   it('with nothing sent: at its next start, shown at a start, or a line to the log of an ended asker', () => {
     expect(sentLine(task, outcome())).toBe('importer reads it at its next start');
     expect(sentLine(task, outcome({ shown: { at: '2026-11-27T17:00:00.000Z', session: AGENT.session } }))).toBe('Shown to importer at its start');
-    expect(sentLine(task, outcome({ endedLine: '2026-11-27T16:15:01.000Z' }))).toBe('One line went to web-console’s log');
+    expect(sentLine(task, outcome({ endedLine: '2026-11-27T16:15:01.000Z' }))).toBe('One line was written to the log of the project the conversation ended in');
+  });
+
+  it('a start that showed it names the session it showed it to: the successor a /clear moved the task to, the alias only for the asker', () => {
+    expect(sentLine(task, outcome({ shown: { at: '2026-11-27T17:00:00.000Z', session: '7c1e0000-0000-4000-8000-0000000000c3' } }))).toBe('Shown to session 7c1e0000 at its start');
+  });
+
+  it('a sending that resolved to `none` still says what else the outcome records: the ended line, or the start that showed it', () => {
+    const none = { state: 'none' as const, at: '2026-11-27T16:16:00.000Z', why: 'not-addressable' as const };
+    expect(sentLine(task, outcome({ send: none, endedLine: '2026-11-27T16:16:01.000Z' }))).toBe('One line was written to the log of the project the conversation ended in');
+    expect(sentLine(task, outcome({ send: none, shown: { at: '2026-11-27T17:00:00.000Z', session: AGENT.session } }))).toBe('Shown to importer at its start');
   });
 });
 
