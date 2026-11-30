@@ -56,6 +56,14 @@
 // sending nothing (rl10/link.ts); anyone else hears `grade`, as for a session that doesn't exist. Neither read wakes the
 // engine host: a record act runs against sminos's record, never a live engine session. The act carries no `session`,
 // `context` or `requestDigest` (`malformed`).
+//
+// The question sheet's C6.1 (docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md §P4; the composite's §2):
+// `sheet`, a session's sheet, named by its engine session id (`session`), placed by the one resolver every sheet path
+// calls (`sheetPlacement`): a terminal session's where sminos holds a lane A record of it, else the app session whose
+// index record names it now (`sheet.session`, which loads a cold spine), else nowhere. The rule asks the index for every
+// id it is given (N4), so nothing below the floor tells a kind or an existing sheet apart; a decision is never the proof
+// at a hand-over, which takes the standing check (sheet-standing.ts). An act carries no `context` or `requestDigest`,
+// and names no other session (`malformed`).
 import { realpath, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, sep } from 'node:path';
 import type { Action, SessionRef } from 'org-protocol';
@@ -64,9 +72,10 @@ import { sanitiseListId } from '@shared/engine/task-list';
 import type { LaunchedBy, SessionRecord } from '@shared/graph/session';
 import { coversHome, machineHomes } from '@shared/machine/machine-home';
 import { workingFolder } from '@shared/sessions/working-folder';
+import { isSheetSession } from '@shared/sheet/model';
 import type { TargetRule } from './offers';
 import type { EndpointServices } from './services';
-import type { SessionTarget } from './sources';
+import type { RecordSource, SessionTarget } from './sources';
 
 export type Resolved =
   /**
@@ -122,7 +131,8 @@ export type Spawner = Pick<LaunchedBy, 'member'>;
  */
 // UX wave U9 (M1): `byRecord`, a lane B session with a recorded engine session is placed by its record alone, no status
 // read: a completion's act (a pane's answer), which a handover's drain must not hold for the successor (actions.ts).
-export type Placing = { dispatch: EndpointServices['dispatch']; log(line: string): void; live?: boolean; byRecord?: boolean; artifact?(artifactId: string): Promise<Resolved>; held?: HeldNames; members?: RecordMembers };
+// The question sheet's C6.1: `records`, the record source the `sheet` rule reads a session's kind from (the authorizer's).
+export type Placing = { dispatch: EndpointServices['dispatch']; log(line: string): void; live?: boolean; byRecord?: boolean; artifact?(artifactId: string): Promise<Resolved>; held?: HeldNames; members?: RecordMembers; records?: Pick<RecordSource, 'record'> };
 
 /**
  * P5 O8 M6b: the member a lane B app session's record acts go to, as RL10's members join places it (rl10/members.ts'
@@ -153,6 +163,7 @@ export async function resolveTarget(rule: TargetRule, input: unknown, action: Ac
   // A checkout is a lane B session's, named by the call (its rows are calls); lane A's checkouts are sminos's.
   if (rule === 'checkout') return action === undefined && session?.lane === 'B' && isId(session.id) ? laneB(session.id, placing) : { kind: 'refused', reason: 'no-target' };
   if (rule === 'record') return recordTarget(input, action, placing);
+  if (rule === 'sheet') return sheetTarget(input, action, placing);
   // P5 O7 M8: a task list's read names its session as an `appSessionId` (its list is checked after the rank: `ownTaskList`).
   const id = field(input, rule === 'task-list' ? 'appSessionId' : rule);
   if (!isId(id)) return { kind: 'refused', reason: 'no-target' };
@@ -171,6 +182,73 @@ async function recordTarget(input: unknown, action: Action | undefined, placing:
   const placed = await placeRecord(app, placing);
   if (placed.kind === 'unavailable') return { kind: 'refused', reason: 'unavailable' };
   if (placed.kind === 'unknown') return { kind: 'unknown' };
+  return { kind: 'session', target: placed.target, ...(placed.launchedBy === undefined ? {} : { launchedBy: placed.launchedBy }) };
+}
+
+/** The index's binding of an engine session id: the app session whose record names it now and that record's spawner; null: no record names it. */
+export type SheetIndexed = { appSessionId: string; launchedBy?: Spawner } | null;
+/**
+ * The bindings as the endpoint reads them in a hand-over's step. `ready` false: they cannot be read now (the spine is not
+ * loaded in this process, or its index is unavailable). `of` is asked only while ready.
+ */
+export interface SheetBindingSource {
+  ready(): boolean;
+  of(session: string): SheetIndexed;
+}
+/** The bindings of an endpoint made with none (a suite that gives none): never ready, so every sheet request is `unavailable`. */
+export const NO_SHEET_BINDINGS: SheetBindingSource = { ready: () => false, of: () => null };
+/** The spine or its index cannot say which app session names an engine session now. */
+export class SheetUnavailable extends Error {}
+
+/**
+ * `sheet.session` for one session, or for none: the binding the spine answers (null for none). It loads a cold spine.
+ * Throws SheetUnavailable when the spine or its index cannot answer: any failure of the command, which fails as a plain
+ * error while the index is unavailable, and an answer this build does not read.
+ */
+export async function askSheetSession(session: string | undefined, dispatch: EndpointServices['dispatch']): Promise<SheetIndexed> {
+  const answer = await dispatch('machine', 'sheet.session', session === undefined ? {} : { session }).catch((error: unknown) => ({ ok: false as const, error: { code: 'internal', message: (error as Error).message } }));
+  if (!answer.ok) throw new SheetUnavailable(`the spine answered ${answer.error.code} (${answer.error.message})`);
+  const placement = field(answer.value, 'placement');
+  if (placement === null) return null;
+  const appSessionId = field(placement, 'appSessionId');
+  if (!isId(appSessionId)) throw new SheetUnavailable('the spine answered a binding this build does not read');
+  const spawner = field(field(placement, 'launchedBy'), 'member');
+  return { appSessionId, ...(isId(spawner) ? { launchedBy: { member: spawner } } : {}) };
+}
+
+/** The resolver's answer: the target a rank is read on, or null (nobody holds a rank). */
+export type SheetPlacement = { target: SessionTarget; launchedBy?: Spawner } | null;
+
+/**
+ * The resolver (§P4), synchronous over the binding it is given and the record source as it is when called: no sheet id,
+ * nobody's; a terminal session's where sminos holds a lane A record of the id, ranked on that record; else no record
+ * naming it, nobody's; else a MAWS-run session's, on this engine session and the app session whose record names it now,
+ * with that record's spawner (ranked as the `appSessionId` rule ranks a placed session: authorize.ts' `recordOf`). It
+ * never ranks a caller by another engine session's placement.
+ */
+export function sheetPlacement(session: string, indexed: SheetIndexed, records: Pick<RecordSource, 'record'>): SheetPlacement {
+  if (!isSheetSession(session)) return null;
+  if (records.record({ lane: 'A', session }) !== null) return { target: { lane: 'A', session } };
+  if (indexed === null) return null;
+  return { target: { lane: 'B', session, appSessionId: indexed.appSessionId }, ...(indexed.launchedBy === undefined ? {} : { launchedBy: indexed.launchedBy }) };
+}
+
+/** The `sheet` rule (above): the input's `session`, placed by the resolver over `sheet.session`'s binding. */
+async function sheetTarget(input: unknown, action: Action | undefined, placing: Placing): Promise<Resolved> {
+  const session = field(input, 'session');
+  if (typeof session !== 'string' || !isSheetSession(session)) return { kind: 'refused', reason: 'no-target' };
+  // The machine's ledger claims no launch: an act is about its args' session alone, sealed with no context.
+  if (action !== undefined && ((action.session !== undefined && action.session !== session) || action.context !== undefined || action.requestDigest !== undefined)) return { kind: 'refused', reason: 'malformed' };
+  let indexed: SheetIndexed;
+  try {
+    indexed = await askSheetSession(session, placing.dispatch);
+  } catch (error) {
+    if (!(error instanceof SheetUnavailable)) throw error;
+    placing.log(`endpoint: a sheet's session not placed: ${error.message}`);
+    return { kind: 'refused', reason: 'unavailable' };
+  }
+  const placed = sheetPlacement(session, indexed, placing.records ?? { record: () => null });
+  if (placed === null) return { kind: 'unknown' };
   return { kind: 'session', target: placed.target, ...(placed.launchedBy === undefined ? {} : { launchedBy: placed.launchedBy }) };
 }
 

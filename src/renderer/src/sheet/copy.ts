@@ -45,6 +45,9 @@ export const SHEET_WORDS = {
   openFile: 'Open file', // a reference's file as it is now
   loading: 'Loading…',
   gone: 'No longer available', // a body the record no longer holds
+  // The question sheet's C6.1 (the composite's §4, Y2): a body, a question or an outcome a remote view could not send to
+  // this device, drawn in its place with nothing to act on
+  tooLarge: 'Too large to show on this device.',
   image: (n: number) => `Image ${n}`,
   removeImage: (n: number) => `Remove image ${n}`,
   imagesFull: 'An answer holds at most 8 images',

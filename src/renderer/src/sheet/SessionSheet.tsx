@@ -8,8 +8,12 @@
 // with, in that session's memory, whether or not a mount still shows it. A late image does the same. A Send that
 // failed, or whose call this window no longer has in the air (a reload), is offered again as the same lines; one in the
 // air is waited for, whichever mount made it. While lines are held no other act is built, so every card waits.
+// The question sheet's C6.1 (N16, Y2): a remote surface passes `tooLarge`, the questions and outcomes its view sent as
+// stubs: each card draws as one, and Send leaves such a question out and does not count it; its draft stays in the
+// memory, where `reconcile` keeps it while the question is listed, and is offered again when it is drawable again.
 import { useEffect, useRef } from 'react';
 import type { SheetLine, SheetModel, SheetQuestion } from '@shared/sheet/model';
+import type { SheetTooLarge } from '@shared/sheet/view';
 import { sendOf, type QuestionDraft } from '@shared/sheet/words';
 import { CardButton } from '../request-card/controls';
 import { NamedGlyph } from '../ui/glyph';
@@ -30,13 +34,15 @@ export interface SessionSheetProps {
   density?: 'full' | 'compact';
   unavailable?: string | null; // why this surface cannot send now; drawn in place of Send
   live?: boolean | null; // whether a process holds the session (the consumer's summary's `live`; the model does not carry it); absent or null: not known
+  tooLarge?: SheetTooLarge; // a remote view's stubs; absent: none (every local surface)
 }
 
 const COUNTING = () => 'counting';
 const clock = () => Date.now(); // read when a Send is pressed, never while drawing // `sendOf` asked only for its count makes no key worth keeping
+const NONE_TOO_LARGE: SheetTooLarge = { questions: new Set(), outcomes: new Set() };
 const QUIET = 'shrink-0 rounded-sm text-ui-sm text-fg-muted outline-accent hover:text-fg focus-visible:outline-2 disabled:text-fg-faint disabled:hover:text-fg-faint';
 
-export function SessionSheet({ model, memory, onMemory, host, focus = null, density = 'full', unavailable = null, live = null }: SessionSheetProps) {
+export function SessionSheet({ model, memory, onMemory, host, focus = null, density = 'full', unavailable = null, live = null, tooLarge = NONE_TOO_LARGE }: SessionSheetProps) {
   const root = useRef<HTMLElement>(null);
   useEffect(() => {
     if (reconcile(memory, model) !== memory) onMemory((current) => reconcile(current, model));
@@ -66,7 +72,7 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
   }, [heldAttempt]);
   const awaiting = new Set(memory.acts.filter((act) => act.state === 'sending').map((act) => act.id));
   const sendable = new Map([...memory.drafts].filter(([id]) => !awaiting.has(id)));
-  const plan = sendOf(model.open, sendable, host.by, COUNTING);
+  const plan = sendOf(model.open, sendable, host.by, COUNTING, tooLarge.questions);
 
   // A Send takes the slot through the update (`startSend`), against the memory as it is when applied: a new one only
   // where none is held, one sent again only over the hold it was drawn for (`over`) while that hold failed or will get
@@ -82,7 +88,7 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
     land((current) => (over !== null && current.sending?.state === 'sending' && isKnown(over) ? current : startSend(current, lines, now, attempt, { drafts, over, targets })));
   };
   const free = held === null;
-  const send = () => free && plan.ids.length > 0 && run(sendOf(model.open, sendable, host.by, () => host.newKey()).lines);
+  const send = () => free && plan.ids.length > 0 && run(sendOf(model.open, sendable, host.by, () => host.newKey(), tooLarge.questions).lines);
   const sendAgain = () => held !== null && (held.state === 'failed' || lost) && run(held.lines, held.attempt);
   const dismiss = (question: SheetQuestion) => free && run([{ v: 1, key: host.newKey(), kind: 'dismiss', id: question.id, by: host.by }]);
   const retract = (target: string) => free && run([{ v: 1, key: host.newKey(), kind: 'retract', target, by: host.by }]);
@@ -162,6 +168,7 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
               host={host}
               density={density}
               live={live}
+              tooLarge={tooLarge.questions.has(question.id)}
               queuedHere={question.queued !== undefined && memory.acts.some((act) => act.key === question.queued?.key)}
               onDraft={(update) => draft(question, update)}
               onDismiss={() => dismiss(question)}
@@ -170,7 +177,7 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
             />
           ))}
           {model.pending.map((outcome) => (
-            <OutcomeCard key={outcome.key} outcome={outcome} />
+            <OutcomeCard key={outcome.key} outcome={outcome} tooLarge={tooLarge.outcomes.has(outcome.key)} />
           ))}
           {model.hidden.map((hidden) => (
             <div key={hidden.key} data-sheet-hidden={hidden.id} className={`flex min-w-0 items-baseline gap-1.5 text-fg-muted ${compact ? 'py-1' : 'px-3 py-1'}`}>

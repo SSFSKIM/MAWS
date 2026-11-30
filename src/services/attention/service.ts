@@ -392,6 +392,11 @@ export function startAttentionService(deps: AttentionServiceDeps): AttentionServ
   const list = () => [...sessions.values()].flatMap(merged);
 
   deps.register('attention.list', () => list());
+  // The question sheet's C6.1 (§P2): the same list and, of its items, the ids held silent, for the endpoint's feed
+  deps.register('attention.snapshot', () => {
+    const items = list();
+    return { items, silent: silentOf(items) };
+  });
   // An error seen in its opened session (the composer's dwell, E11 F2b) or dismissed: retired either way (the ruling of
   // 2026-10-30: no "ended with an error" stays behind), and never back.
   deps.register('attention.acknowledge', ({ appSessionId, attentionId }) => {

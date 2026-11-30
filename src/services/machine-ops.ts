@@ -18,6 +18,9 @@
 // P5 O7 M5a (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, Interfaces §O): the claim's `target`, the artifact
 // the endpoint resolved an artifact-targeted act to, is the binding's (else the session its input names, or none), and the
 // input's bytes crossed in json-bytes' tagged form: a decoded copy is validated and run, the claim and action kept as sent.
+// The question sheet's C6.1 (docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md §P3): the claim's `sheet`,
+// the engine session a sheet act was resolved to, is the binding's target as `sheet:<id>` (after an artifact's, before
+// the input's session); its `clientClass` reaches the handler (`HandlerOp.clientClass`) and is not kept.
 import { NOT_KEPT_REFUSAL } from '@shared/files/outside';
 import { fromWire } from '@shared/host/json-bytes';
 import { thrownError } from '@shared/host/runtime';
@@ -63,12 +66,14 @@ export function machineOps(deps: MachineOpsDeps): { op(input: OpInput, context: 
 
   async function op(input: OpInput, context: HandlerContext): Promise<OpOutput> {
     const { opId, opCreated, name } = input;
-    const { target: claimed, ...claim } = input.claim;
+    // The question sheet's C6.1 (N8, N9): a sheet act's session is the target the ledger keeps, `sheet:<id>`; the device
+    // class goes to the handler and into nothing kept
+    const { target: claimed, clientClass, sheet, ...claim } = input.claim;
     if (!claimable(name)) return refused('unavailable');
     const checked = validateCommandInput(name, fromWire(input.input)); // P5 O7 M5a: a decoded copy
     if (!checked.ok) return refused('malformed');
     const appSessionId = (checked.value as { appSessionId?: unknown } | undefined)?.appSessionId;
-    const target = claimed ?? (typeof appSessionId === 'string' ? appSessionId : null);
+    const target = claimed ?? (sheet !== undefined ? `sheet:${sheet}` : typeof appSessionId === 'string' ? appSessionId : null);
 
     // P5 O7 M4: the sealed action, when the endpoint sent it, is kept with the claim (a query never says it) and handed to
     // the handler with the claim, so a handler can record who asked and keep the proof (`session.spawn`'s `launchedBy`)
@@ -78,7 +83,7 @@ export function machineOps(deps: MachineOpsDeps): { op(input: OpInput, context: 
 
     let result: { ok: true; value: unknown } | { ok: false; error: ReturnType<typeof thrownError> };
     try {
-      const op: HandlerOp = { opId, opCreated, ...claim, ...(action !== undefined && { action }) };
+      const op: HandlerOp = { opId, opCreated, ...claim, ...(action !== undefined && { action }), ...(clientClass !== undefined && { clientClass }) };
       const answer = await deps.invoke(name, checked.value, { ...context, op });
       result = answer.ok ? { ok: true, value: answer.value } : { ok: false, error: answer.error };
     } catch (error) {
