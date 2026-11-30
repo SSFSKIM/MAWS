@@ -6,6 +6,7 @@ import type { AttentionItem } from '../graph/attention';
 import type { ToolUseId } from '../graph/ids';
 import { waitsOnAnswer } from './kinds';
 import { isSheetItem } from './sheet-item';
+import { isBoardItem } from './board-item';
 
 const at = (item: AttentionItem) => Date.parse(item.createdAt);
 
@@ -21,11 +22,13 @@ export const FORM_KINDS: ReadonlySet<AttentionItem['kind']> = new Set<AttentionI
 // §8.1): a sheet question's item is in the list, so the "Waiting for you" card lists it, and is placed nowhere in a
 // transcript: its call's row draws no form, the end no card, and the jump button, which reads the placed list, is not
 // raised by it (the look's L4).
+// The Task Board's B3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §19, Q12): a board item likewise, listed
+// and placed nowhere: it names no call, and every way to it opens the board at its task.
 
-/** The calls a transcript marks as waiting rows: the call each form-kind request of the list names, a sheet question's none. */
+/** The calls a transcript marks as waiting rows: the call each form-kind request of the list names, a sheet question's and a board item's none. */
 export function waitingForms(items: readonly AttentionItem[]): ReadonlySet<ToolUseId> {
   const calls = new Set<ToolUseId>();
-  for (const item of items) if (FORM_KINDS.has(item.kind) && item.request.toolUseId !== null && waitsOnAnswer(item) && !isSheetItem(item.id)) calls.add(item.request.toolUseId);
+  for (const item of items) if (FORM_KINDS.has(item.kind) && item.request.toolUseId !== null && waitsOnAnswer(item) && !isSheetItem(item.id) && !isBoardItem(item.id)) calls.add(item.request.toolUseId);
   return calls;
 }
 
@@ -36,10 +39,10 @@ export interface Placed { item: AttentionItem; place: 'row' | 'end' }
  * `agent`: null for a session's own transcript, which lists every request of the session; an agent's id for that
  * agent's transcript, which lists only the requests whose `request.agentId` is the id.
  * A form-kind request is at `row` when `drawn` has its call, else at `end`; every other kind is at `end`. A sheet
- * question's item is not placed.
+ * question's item and a board item are not placed.
  */
 export function placeWaiting(items: readonly AttentionItem[], drawn: ReadonlySet<ToolUseId>, agent: string | null): Placed[] {
   return waitingRequests(items)
-    .filter((item) => !isSheetItem(item.id) && (agent === null || item.request.agentId === agent))
+    .filter((item) => !isSheetItem(item.id) && !isBoardItem(item.id) && (agent === null || item.request.agentId === agent))
     .map((item) => ({ item, place: FORM_KINDS.has(item.kind) && item.request.toolUseId !== null && drawn.has(item.request.toolUseId) ? 'row' : 'end' }));
 }

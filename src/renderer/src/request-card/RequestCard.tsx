@@ -28,7 +28,7 @@
 // UX wave U1a (M2, §E): a question's stepper has Dismiss (the decline Esc sends; on a terminal's asynchronous question,
 // the bridge's dismissal, which no key sends) and a double-click that picks a single choice and goes on.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type MouseEvent, type PointerEvent, type RefObject } from 'react';
-import { ATTENTION_HEADINGS, type AttentionTone } from '@shared/attention/headings';
+import { ATTENTION_HEADINGS, headingOf, type AttentionTone } from '@shared/attention/headings';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { SessionEvent } from '@shared/graph/events';
@@ -369,7 +369,7 @@ function NativeRequestCard({ item, request, placement, onAnswered, loading, unre
 
   if (phase === 'closed' && race.settled === null) return null; // M6: a settlement stays said while its placement shows it
 
-  const heading = HEADINGS[item.kind];
+  const heading = headingOf(item);
   const sent = phase === 'sent';
   const busy = phase === 'answering' || sent; // sent: disabled until the list lets the item go
   const requester = requesterName(rows ?? [], request?.agentId ?? item.request.agentId);

@@ -20,9 +20,13 @@ export const CARD_WORDS = {
 // C99: every long preview of a card (a command, a diff, a plan) opens and folds with the same two words.
 export const SHOW = { all: 'Show all', less: 'Show less' } as const;
 
-// N111, N113: "Waiting for you" and a bare count, the number's meaning its name and its tooltip.
+const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+// N111, N113: "Waiting for you" and a bare count, the number's meaning its name and its tooltip. The Task Board's B3: the
+// count holds the session's tasks too, and `tasks` of the `n` are named so ("2 tasks", "1 request and 1 task"; own).
 export const WAITING = {
   title: 'Waiting for you',
-  countName: (n: number) => `${n} ${n === 1 ? 'request' : 'requests'}`,
+  countName: (n: number, tasks = 0) =>
+    tasks === 0 ? counted(n, 'request', 'requests') : tasks === n ? counted(n, 'task', 'tasks') : `${counted(n - tasks, 'request', 'requests')} and ${counted(tasks, 'task', 'tasks')}`,
   from: (agent: string) => `from ${agent}`, // the question sheet's C3 M4: a subagent's sheet question (the composite's §8.1)
 } as const;

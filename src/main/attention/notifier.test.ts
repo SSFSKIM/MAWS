@@ -722,3 +722,52 @@ describe('another machine’s items', () => {
   });
 });
 
+
+// The Task Board's B3 M3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §19, Q10): a board item is told by
+// no notice of MAWS's, this Mac's or another machine's, focused or not: the asker's mod announces a new blocking task. Its
+// session counts in the dock's badge as any waiting session does. The spine gives every board item as silent; these cases
+// give them aloud, so the notifier's own pass is what they hold.
+describe('a session’s board items', () => {
+  const task = (app: string, id: string) =>
+    item(app, 'async_input', T, { id: `board:${id}` as AttentionItem['id'], summary: 'Log in to the cloud console', request: { requestId: id as never, toolUseId: null, taskId: null, agentId: null } });
+
+  it.each([false, true])('one arriving makes no notification and no attention.notified (focused %s); its session counts in the badge until it goes', (focused) => {
+    const h = harness({ focused });
+    h.set(CHARTER, [task(CHARTER, 't1')]);
+    h.set(CHARTER, [task(CHARTER, 't1'), task(CHARTER, 't4')]);
+    expect(posted()).toHaveLength(0);
+    expect(bounces()).toHaveLength(0);
+    expect(emitted(h.emit, 'attention.notified')).toEqual([]);
+    expect(os.badge).toHaveBeenLastCalledWith(null, 1);
+    h.set(CHARTER, []);
+    expect(os.badge).toHaveBeenLastCalledWith(null, 0);
+  });
+
+  it('one already there at the start makes none either', () => {
+    const h = harness({ focused: true, before: (v) => v.setAttention(CHARTER, [task(CHARTER, 't1')], []) });
+    h.set(CHARTER, [task(CHARTER, 't1')]);
+    expect(posted()).toHaveLength(0);
+    expect(emitted(h.emit, 'attention.notified')).toEqual([]);
+    expect(os.badge).toHaveBeenLastCalledWith(null, 1);
+  });
+
+  it('another machine’s makes none: in a live update after its first snapshot, and in a first snapshot past the startup silence; its session counts in the badge', async () => {
+    const { REMOTE_STARTUP_SILENCE_MS } = await import('./notifier');
+    const r = fakeRemote();
+    const h = harness({ remote: r });
+    r.snapshot([]);
+    r.session('app-mini', [task('app-mini', 't7')]);
+    expect(posted()).toHaveLength(0);
+    expect(os.badge).toHaveBeenLastCalledWith(null, 1);
+    h.state.focused = true;
+    r.session('app-mini', [task('app-mini', 't7'), task('app-mini', 't8')]);
+    expect(emitted(h.emitFrom, 'attention.notified')).toEqual([]);
+    expect(h.emitFrom).not.toHaveBeenCalled();
+    h.state.focused = false;
+    h.state.clock += REMOTE_STARTUP_SILENCE_MS + 1;
+    const other = 'OtherMachineRef0000000' as MachineRef;
+    r.snapshot([task('app-other', 't7')], other);
+    expect(posted()).toHaveLength(0);
+    expect(os.badge).toHaveBeenLastCalledWith(null, 2);
+  });
+});
