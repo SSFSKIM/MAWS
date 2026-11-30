@@ -58,6 +58,8 @@ export interface RemoteSheetsDeps {
   /** Lane B's pending bound: the act's outcome, or `pending` once past `deadline` with a copy out. */
   bounded(handle: ActHandle, deadline: number): Promise<ActOutcome | 'pending'>;
   timing: { sendPendingMs: number } & Partial<Pick<RemoteCheckoutTiming, 'feedRetryMs'>>;
+  /** Lane B's clock, which `bounded` measures the put's deadline by; Date.now by default. */
+  now?(): number;
   log(line: string): void;
 }
 
@@ -89,15 +91,20 @@ const failed = (message: string): SheetPutResult => ({ ok: false, why: 'failed',
 
 /**
  * A put's outcome in the sheet's own terms (§Q3's table): the door's answer where it ran; a refusal the same lines would
- * meet again as `refused`, its message the reason alone (Z17: the sheet's note says "Not sent: " itself); anything else,
- * and the pending bound (`null`), as `failed`, so the lines are held to be sent again under the same keys.
+ * meet again as `refused`; anything else, and the pending bound (`null`), as `failed`, so the lines are held to be sent
+ * again under the same keys. Every message is the reason alone (Z17), never beginning "Not sent": the window draws a
+ * refused Send's note as "Not sent: <message>" and a failed one's message under its own "Not sent." (memory.ts `settle`).
  */
 export function putResultOf(machine: string, outcome: ActOutcome | null): SheetPutResult {
   if (outcome === null) {
     const pending = pendingResult('sheet.put', machine);
     return failed(pending.ok ? '' : pending.error.message);
   }
-  if (outcome.state === 'refused' && FINAL_REFUSALS.has(outcome.reason)) return { ok: false, why: 'refused', message: refusalReason('sheet.put', machine, outcome.reason) };
+  if (outcome.state === 'refused') {
+    const message = refusalReason('sheet.put', machine, outcome.reason);
+    return FINAL_REFUSALS.has(outcome.reason) ? { ok: false, why: 'refused', message } : failed(message);
+  }
+  if (outcome.state === 'not-sent') return failed(`${machine} never received it`);
   if (outcome.state === 'done') {
     const read = SheetPutResultSchema.safeParse(outcome.result);
     return read.success ? read.data : failed(`${machine} answered the Send in a form this build doesn’t read`);
@@ -135,6 +142,7 @@ const omitted = (value: unknown) => isObject(value) && value.omitted !== undefin
 
 export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
   const retryMs = deps.timing.feedRetryMs ?? [1000, 30_000];
+  const now = deps.now ?? Date.now;
   const feeds = new Map<MachineRef, Feed>();
   /** What each machine's feed said, by engine session id, in the order it said them; kept across a link made again. */
   const held = new Map<MachineRef, Map<string, SheetSummary>>();
@@ -285,7 +293,7 @@ export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
     const peers = link.peerCapabilities();
     // a channel whose endpoint does not serve the sheet is sent no act; with none current the act waits for the one that judges it
     if (peers !== null && !sheetOffered(peers)) return { ok: false, why: 'refused', message: refusalReason('sheet.put', link.name, 'not-offered') };
-    const deadline = Date.now() + deps.timing.sendPendingMs;
+    const deadline = now() + deps.timing.sendPendingMs;
     const handle = link.act(putActOf(input, deadline));
     const outcome = await deps.bounded(handle, deadline);
     if (outcome !== 'pending') return putResultOf(link.name, outcome);

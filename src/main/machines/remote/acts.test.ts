@@ -665,6 +665,21 @@ describe('a sheet’s put', () => {
     expect(held.sent).toEqual([]);
   });
 
+  it('is held while no channel is current and transmitted on its first channel whose endpoint lists `rl2.sheet`', async () => {
+    const h = await harness();
+    h.drop();
+    const handle = h.table.act(put(), null); // made with no channel: held, nothing on the wire
+    expect(h.sent).toEqual([]);
+    expect(handle.progress()).toBe('waiting');
+    h.channel.peer = SHEET_PEER;
+    h.reconnect();
+    expect(h.acts().map((m) => [m.action.opId, m.action.action, m.action.args])).toEqual([[handle.opId, 'sheet.put', { session: '5eed0000-0000-4000-8000-000000000001', lines: [line] }]]);
+    expect(handle.progress()).toBe('sent');
+    h.answer({ t: 'ack', opId: handle.opId, state: 'accepted' });
+    h.answer({ t: 'done', opId: handle.opId, outcome: { state: 'done', result: { ok: true, results: [{ key: 'maws-00000001', state: 'queued' }] } } });
+    expect(await settled(handle.outcome)).toEqual({ state: 'done', result: { ok: true, results: [{ key: 'maws-00000001', state: 'queued' }] } });
+  });
+
   it('is asked about on the next channel, and not sent again, when it was acknowledged before the loss', async () => {
     const h = await harness();
     h.channel.peer = SHEET_PEER;

@@ -159,7 +159,7 @@ describe('the gate (Z3)', () => {
     l.link.onAct = (act) => act.move('waiting');
     const answer = l.cmd('sheet.put', { session: S1, lines: [line('maws-00000001')] });
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(await answer).toEqual({ ok: true, value: { ok: false, why: 'failed', message: 'Not sent: mini is offline' } });
+    expect(await answer).toEqual({ ok: true, value: { ok: false, why: 'failed', message: 'mini is offline' } });
   });
 
   it('refuses `sheet.read`, `sheet.upload` and `sheet.session` before the link, whatever the listing: the adapter takes none of them', async () => {
@@ -193,16 +193,17 @@ describe('the reads', () => {
     expect(await l.cmd('sheet.view', { session: S1, page: 0 })).toMatchObject({ ok: false, error: { code: 'internal' } });
   });
 
-  it('fails a call whose channel ends under it and carries it to no next channel', async () => {
+  it.each(READS)('fails %s when its channel ends under it, and carries it to no next channel', async (name, input) => {
     const l = await opened();
-    l.link.answers.set('sheet.view', () => new Promise<CallResult>(() => {}));
-    const answer = l.cmd('sheet.view', { session: S1, page: 0 });
+    l.link.answers.set(name, () => new Promise<CallResult>(() => {}));
+    const answer = l.cmd(name, input);
     await vi.advanceTimersByTimeAsync(0);
+    expect(l.link.calls.map((call) => call.name)).toEqual([name]);
     l.link.lose();
     expect(await answer).toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
     l.link.relink([...SERVES]);
     await vi.advanceTimersByTimeAsync(1000);
-    expect(l.link.calls.filter((call) => call.name === 'sheet.view')).toHaveLength(1);
+    expect(l.link.calls.filter((call) => call.name === name)).toHaveLength(1);
   });
 
   it('answers a body as the value, a body over the bound as the refusal `too-large`, and a machine’s refusal by its code', async () => {
@@ -296,15 +297,30 @@ describe('putResultOf (§Q3)', () => {
     for (const reason of ['class', 'malformed', 'too-large']) expect(putResultOf('mini', { state: 'refused', reason }), reason).toEqual({ ok: false, why: 'refused', message: `mini refused it (${reason})` });
   });
 
-  it('holds the lines to be sent again for every other end, in the words the act’s outcome or the pending bound has', () => {
+  it('holds the lines to be sent again for every other end, its message the reason alone, never beginning "Not sent"', () => {
     const failedWith = (message: string) => ({ ok: false, why: 'failed', message });
-    expect(putResultOf('mini', { state: 'refused', reason: 'offline' })).toEqual(failedWith('Not sent: mini is offline'));
-    expect(putResultOf('mini', { state: 'not-sent' })).toEqual(failedWith('Not sent: mini never received it'));
+    expect(putResultOf('mini', { state: 'refused', reason: 'offline' })).toEqual(failedWith('mini is offline'));
+    expect(putResultOf('mini', { state: 'refused', reason: 'unavailable' })).toEqual(failedWith('mini is busy; try again in a moment'));
+    expect(putResultOf('mini', { state: 'refused', reason: 'stale' })).toEqual(failedWith('mini refused it (stale)'));
+    expect(putResultOf('mini', { state: 'refused', reason: 'step-up-cancelled' })).toEqual(failedWith('mini refused it (step-up-cancelled)'));
+    expect(putResultOf('mini', { state: 'not-sent' })).toEqual(failedWith('mini never received it'));
     expect(putResultOf('mini', { state: 'unknown', reason: 'expired' })).toEqual(failedWith('mini took the request but its answer was lost'));
     expect(putResultOf('mini', { state: 'failed', error: { code: 'internal', message: 'the door went away' } })).toEqual(failedWith('the door went away'));
     expect(putResultOf('mini', null)).toEqual(failedWith('mini took the request but hasn’t confirmed it'));
-    for (const reason of ['step-up-cancelled', 'stale', 'unavailable', 'busy']) expect(putResultOf('mini', { state: 'refused', reason }).ok, reason).toBe(false);
-    for (const reason of ['step-up-cancelled', 'stale', 'unavailable', 'busy']) expect((putResultOf('mini', { state: 'refused', reason }) as { why: string }).why, reason).toBe('failed');
+    // the window draws a failed Send's message under its own "Not sent." (memory.ts `settle`), so none may say it again
+    const outcomes = [
+      ...['offline', 'unavailable', 'stale', 'step-up-cancelled', 'busy', 'restart', 'expired'].map((reason) => ({ state: 'refused' as const, reason })),
+      { state: 'not-sent' as const },
+      { state: 'unknown' as const, reason: 'expired' },
+      { state: 'unknown' as const, reason: 'channel-lost' },
+      { state: 'failed' as const, error: { code: 'busy' } },
+      null,
+    ];
+    for (const outcome of outcomes) {
+      const result = putResultOf('mini', outcome);
+      expect([JSON.stringify(outcome), result.ok ? 'ok' : result.why], JSON.stringify(outcome)).toEqual([JSON.stringify(outcome), 'failed']);
+      if (!result.ok) expect(result.message, JSON.stringify(outcome)).not.toMatch(/^Not sent/);
+    }
   });
 });
 

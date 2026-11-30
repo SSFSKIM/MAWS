@@ -506,7 +506,7 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
     log: deps.log,
   });
   // the question sheet's C6.2 (§Q3): a session's sheet on the machine, and the machine's `sheet` feed
-  const sheets = createRemoteSheets({ remote: deps.remote, onRemote: deps.onRemote, emit: deps.emit, bounded: (handle, deadline) => bounded(handle, deadline), timing, log: deps.log });
+  const sheets = createRemoteSheets({ remote: deps.remote, onRemote: deps.onRemote, emit: deps.emit, bounded: (handle, deadline) => bounded(handle, deadline), timing, now, log: deps.log });
   // P5 O7 M5a: artifacts
   const artifacts = createRemoteArtifacts({
     remote: deps.remote,
