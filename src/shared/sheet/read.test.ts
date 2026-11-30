@@ -4,8 +4,8 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { SheetModelSchema, SheetStateSchema, type SheetState } from './model';
-import { lineError, modelOf, summaryOf } from './read';
+import { SheetModelSchema, SheetStateSchema, type SheetModel, type SheetState } from './model';
+import { lineError, modelOf, sheetHolds, summaryOf } from './read';
 import { codePoints } from './text';
 
 const FIXTURES = join(__dirname, '../../../test/fixtures/sheet/set/fixtures');
@@ -273,5 +273,27 @@ describe('summaryOf', () => {
       unreadable: false,
     });
     expect(summary.queued + summary.hidden).toBeGreaterThan(0);
+  });
+});
+
+// The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F5): what makes a resume a sheet
+// launch: an open or hidden question, a pending outcome, or a line still queued; a record that has only closed questions,
+// and no record, hold nothing.
+describe('sheetHolds', () => {
+  const empty: SheetModel = { v: 1, session: 'e0000000-0000-4000-8000-0000000000c5', seq: 3, open: [], hidden: [], sent: [], pending: [], closed: {} };
+  const one = <K extends 'open' | 'hidden' | 'pending' | 'sent'>(key: K, entry: unknown): SheetModel => ({ ...empty, [key]: [entry] }) as SheetModel;
+
+  it('holds for an open question, a hidden one, a pending outcome or a queued line of any kind', () => {
+    expect(sheetHolds(one('open', { id: 'q1' }))).toBe(true);
+    expect(sheetHolds(one('hidden', { id: 'q1', key: 'k-dismiss-1' }))).toBe(true);
+    expect(sheetHolds(one('pending', { id: 'q1', key: 'k-answer-1' }))).toBe(true);
+    for (const queued of [{ key: 'k-answer-1', state: 'queued', kind: 'answer', id: 'q1' }, { key: 'k-retract-1', state: 'queued', kind: 'retract', target: 'k-answer-1' }]) expect(sheetHolds(one('sent', queued))).toBe(true);
+  });
+
+  it('holds nothing for no record, an empty one, closed questions alone, or lines no longer queued', () => {
+    expect(sheetHolds(null)).toBe(false);
+    expect(sheetHolds(empty)).toBe(false);
+    expect(sheetHolds({ ...empty, closed: { q1: { at: '2026-11-27T10:00:00.000Z', how: 'answered' } } } as unknown as SheetModel)).toBe(false);
+    expect(sheetHolds(one('sent', { key: 'k-answer-1', state: 'delivered', verdict: 'applied', kind: 'answer', at: '2026-11-27T10:00:00.000Z', id: 'q1' }))).toBe(false);
   });
 });

@@ -17,6 +17,7 @@ import { AbsolutePathSchema } from './settings';
 // C11 end
 import { ObservedFactsAnswerSchema } from '../../engine/observed-facts'; // P2-A
 import { RouteSchema } from '../../engine/route'; // P5 O7 M9
+import { SHEET_OWED_MAX } from '../../maws/sheet-ring'; // the question sheet's C5, M4
 
 // C3 start: the engine host level (C3 execution document, Interfaces "X2 — commands and events"): the binary, the
 // relay, the process table and shutdown. Owner engine-host.
@@ -123,6 +124,20 @@ const prestartCommands = {
   'engine.relayHealth.cached': { input: z.void(), output: RelayHealthSchema.nullable(), owner: 'engine-host' },
 } as const;
 
+// The question sheet's C5, M4 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, §V): the table of what
+// each session's sheet shows owed, the spine's teller's (src/services/sheet/owed.ts), told whole each time it changes
+// and at each welcome, as `host.interest` is told: a level, replacing the last; a session it does not name owes
+// nothing. `main`: the keys of the answers pending for the main conversation, which a ring is for; `rest`: the other
+// answers a start would hand it. `held`: each named session whose keys, both lists together, are not empty and are all
+// in its Stop's hold; `unknown`: each named session with keys whose hold could not be read (it may or may not hold them, so
+// the teller spends nothing and tries again; never in `held`; optional, read as empty when absent). It asks nothing about a ring and starts nothing. Internal: the spine's, never a window's.
+const SheetKeySchema = z.string().min(1).max(128);
+export const SheetOwedSessionSchema = z.strictObject({ appSessionId: AppSessionIdSchema, main: z.array(SheetKeySchema).max(SHEET_OWED_MAX), rest: z.array(SheetKeySchema).max(SHEET_OWED_MAX) });
+export type SheetOwedSession = z.infer<typeof SheetOwedSessionSchema>;
+const sheetCommands = {
+  'engine.sheetOwed': { input: z.strictObject({ sessions: z.array(SheetOwedSessionSchema).max(SHEET_OWED_MAX) }), output: z.strictObject({ held: z.array(AppSessionIdSchema), unknown: z.array(AppSessionIdSchema).optional() }), owner: 'engine-host' },
+} as const;
+
 export const commands = {
   'engine.ping': { input: z.void(), output: HostPingSchema, owner: 'engine-host' },
   // Snapshot command, answered by the supervisor in main so a crashed host still reports; same name as the event.
@@ -134,6 +149,7 @@ export const commands = {
   ...p2aCommands, // P2-A
   ...o10Commands, // P5 O10
   ...prestartCommands, // ticket 851, M2
+  ...sheetCommands, // the question sheet's C5, M4
 } as const satisfies Record<`engine.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 export const events = {

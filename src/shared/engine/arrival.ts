@@ -32,7 +32,7 @@ import { BRIDGE_PLUGINS, BRIDGE_WAKE_LINE, deliveredPrompts, deliveredText, firs
 import { sheetCarried, withoutSheetEnvelopes } from './sheet-carrier';
 import { notificationText, taskNotificationBlocks } from './task-notification';
 
-export { ArrivalEntrySchema, CarriedArrivalSchema, carriedOf, commandEntry, commandOf, sheetDeliveriesOf, sheetEntry, sheetFactsOf, type Arrival, type ArrivalEntry, type CarriedArrival, type CommandFacts } from './arrival-schema';
+export { ArrivalEntrySchema, CarriedArrivalSchema, carriedOf, commandEntry, commandOf, isSheetRing, ringEntry, sheetDeliveriesOf, sheetEntry, sheetFactsOf, type Arrival, type ArrivalEntry, type CarriedArrival, type CommandFacts } from './arrival-schema';
 
 type Json = Record<string, unknown>;
 type Answer = Extract<Arrival, { class: 'answer' }>;

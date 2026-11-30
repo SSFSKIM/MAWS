@@ -276,3 +276,13 @@ export function summaryOf(model: SheetModel, facts: Pick<SheetSummary, 'appSessi
     unreadable: false,
   };
 }
+
+/**
+ * Whether a record holds anything a launch of its session would leave unanswered without the sheet (the question sheet's
+ * C5, F5): an open or hidden question, a pending outcome, or a line still queued in the inbox. No record (or one this
+ * build cannot read) holds nothing.
+ */
+export function sheetHolds(model: SheetModel | null): boolean {
+  if (model === null) return false;
+  return model.open.length > 0 || model.hidden.length > 0 || model.pending.length > 0 || model.sent.some((sent) => sent.state === 'queued');
+}

@@ -41,9 +41,9 @@ import { localCommandParts } from '@shared/engine/engine-markers'; // UX wave U3
 import { isWebFetch, webFetchUrl } from '@shared/engine/web-fetch'; // UX wave U3b
 import { headRole, opensTurn } from './head'; // UX wave U3; U4a
 import { NOTICE } from './copy'; // UX wave U3
-import { sheetDeliveryWords } from './copy'; // the question sheet's C3 M5
+import { SHEET_ROW, sheetDeliveryWords } from './copy'; // the question sheet's C3 M5; C5, the ring's words
 import { isSheetUse, sheetRowOf } from './sheet'; // the question sheet's C3 M5
-import { sheetDeliveriesOf } from '@shared/engine/arrival-schema'; // the question sheet's C3 M5
+import { isSheetRing, sheetDeliveriesOf } from '@shared/engine/arrival-schema'; // the question sheet's C3 M5; C5, the ring
 import { answeredWords } from './answered'; // UX wave U3
 import { INTERRUPT_CUT, parseInterruptCut } from '@shared/lane-a/interrupt-cut'; // P5 O9
 import { parseListing } from './agent-listing'; // E7
@@ -593,7 +593,7 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
           event.arrival.forEach((entry, n) => {
             const known = carriedOf([entry])[0];
             const sheet = known === undefined ? sheetDeliveriesOf([entry]) : [];
-            if (sheet.length > 0) return arrive({ kind: 'later', row: () => sheetNotice(event, sheet, n, turn.id) }, 'answer'); // the question sheet's C3 M5: as today's answer draws
+            if (sheet.length > 0 || (known === undefined && isSheetRing([entry]))) return arrive({ kind: 'later', row: () => sheetNotice(event, sheet, n, turn.id) }, 'answer'); // the question sheet's C3 M5: as today's answer draws; C5, MAWS's ring too
             if (known === undefined || known.class === 'consent') return; // a class this build does not know; consent is the person's prompt
             arrive({ kind: 'later', row: () => noticeOf(event, known, n, turn.id, questionsOf) }, known.class);
           });
@@ -1646,12 +1646,13 @@ function noticeOf(event: Event<'user.message'>, arrival: Exclude<CarriedArrival,
 
 // The question sheet's C3 M5 (§I): a delivery of the sheet, as today's answer is drawn: a notice of the turn it reached,
 // worded from its blocks' ids, naming no call (one delivery answers questions of several); the carrier is no bubble.
+// C5 (F39): MAWS's ring where the history holds no block of it (the live route) is the same line, in its own words.
 function sheetNotice(event: Event<'user.message'>, deliveries: readonly SheetDeliveryBlock[], index: number, turnId: TurnId | null): RowOf<'notice'> {
   const answered = deliveries.flatMap((delivery) => delivery.answered.map((answer) => answer.id));
   const dismissed = deliveries.flatMap((delivery) => delivery.dismissed);
   return {
     id: rowId.notice(null, event.messageUuid ?? event.id, index), turnId, at: event.at, kind: 'notice', class: 'answer', outcome: null,
-    text: sheetDeliveryWords(answered, dismissed), durationMs: null, detail: null, taskId: null, toolUseId: null, outputFile: null,
+    text: deliveries.length === 0 ? SHEET_ROW.ring : sheetDeliveryWords(answered, dismissed), durationMs: null, detail: null, taskId: null, toolUseId: null, outputFile: null,
   };
 }
 type SheetDeliveryBlock = ReturnType<typeof sheetDeliveriesOf>[number];
@@ -1976,7 +1977,7 @@ function looseRows(state: TranscriptState, events: SessionEvent[], after: TurnId
           for (const [n, entry] of event.arrival.entries()) {
             const known = carriedOf([entry])[0];
             const sheet = known === undefined ? sheetDeliveriesOf([entry]) : [];
-            if (sheet.length > 0) rows.push(sheetNotice(event, sheet, n, null)); // the question sheet's C3 M5
+            if (sheet.length > 0 || (known === undefined && isSheetRing([entry]))) rows.push(sheetNotice(event, sheet, n, null)); // the question sheet's C3 M5; C5, MAWS's ring
             if (known !== undefined && known.class !== 'consent') rows.push(noticeOf(event, known, n, null, (call) => callQuestions(null, state, call as ToolUseId)));
           }
         } else if (event.origin === INTERRUPT_CUT) { // P5 O9: a recorded cut whose turn is not loaded (a page starting at its marker)

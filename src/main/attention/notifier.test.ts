@@ -586,6 +586,35 @@ describe('a session’s sheet questions', () => {
   });
 });
 
+// The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F24): a MAWS-run session's
+// sheet item, its session held by MAWS, is told as an asynchronous `ask`'s is: once per call, in the app while MAWS is
+// focused, and by a system notification while it is not. A terminal's stays in-app only (above).
+describe('a MAWS-run session’s sheet questions', () => {
+  const RUN = 'app-maws-run' as AppSessionId;
+  const SESSION = '5eed0000-0000-4000-8000-0000000000c5';
+  const held = (v: FakeSpineView) => v.putRecord(record(RUN, { title: { text: 'Run by MAWS', source: 'user' } })); // holder `self`, the builder's
+  const asked = (question: string, call: string) =>
+    item(RUN, 'async_input', T, { id: `sheet:${SESSION}:${question}` as AttentionItem['id'], request: { requestId: question as never, toolUseId: call as never, taskId: null, agentId: null } });
+
+  it('unfocused: one system notification per call, as an ask’s, counted in the badge; a revise none', () => {
+    const h = harness({ before: held });
+    h.set(RUN, [asked('q1', 'toolu_call_1'), asked('q2', 'toolu_call_1'), asked('q3', 'toolu_call_1')]);
+    expect(posted().map((n) => n.options)).toEqual([{ title: 'Run by MAWS', body: `async_input for ${RUN}`, silent: true }]);
+    expect(os.badge).toHaveBeenLastCalledWith(null, 1);
+    h.set(RUN, [asked('q1', 'toolu_call_1'), asked('q2', 'toolu_call_1'), asked('q3', 'toolu_call_2')]); // q3 revised by a second call
+    expect(posted()).toHaveLength(1);
+    h.set(RUN, [asked('q1', 'toolu_call_1'), asked('q2', 'toolu_call_1'), asked('q3', 'toolu_call_2'), asked('q4', 'toolu_call_3')]);
+    expect(posted()).toHaveLength(2);
+  });
+
+  it('focused: in the app, once per call, and never to the system', () => {
+    const h = harness({ focused: true, before: held });
+    h.set(RUN, [asked('q1', 'toolu_call_1'), asked('q2', 'toolu_call_1')]);
+    expect(posted()).toHaveLength(0);
+    expect(emitted(h.emit, 'attention.notified')).toMatchObject([{ appSessionId: RUN, delivery: 'in-app' }]);
+  });
+});
+
 // P5 O7 M6 ("Counting without a record"): an item of a session on another machine is raised as a local one is, once per
 // item for the whole app (main raises it, not a window), keyed by its address; a greyed machine raises none and counts
 // in no badge; a click opens the session on its machine.

@@ -11,6 +11,7 @@
 // interleave.
 import type { SessionEvent } from '@shared/graph/events';
 import type { AgentId, EventId, MessageUuid, ParentToolUseId, SessionId } from '@shared/graph/ids';
+import { isRingDropRecord } from '@shared/maws/sheet-ring'; // the question sheet's C5 (F39)
 import { branchName } from '@shared/sessions/branch';
 import type { TranscriptSummary } from '@shared/wire/store';
 import { TranscriptRecordSchema, type TranscriptRecord } from '@shared/wire/transcript';
@@ -231,7 +232,7 @@ class FollowerCore {
     this.skeletons.set(uuid, skeleton);
     if (typeof record.gitBranch === 'string') this.facts.gitBranch = branchName(record.gitBranch); // W9 (H2): HEAD is no branch
     if (typeof record.version === 'string') this.facts.engineVersion = record.version;
-    if (skeleton.timestamp !== null) this.facts.lastRecordAt = skeleton.timestamp;
+    if (skeleton.timestamp !== null && !isRingDropRecord(record)) this.facts.lastRecordAt = skeleton.timestamp; // the question sheet's C5 (F39): a dropped ring is no activity
     if (skeleton.isProgress) return; // never the leaf, no event; a child naming it as parent walks through it
     await this.handleRecord(record, skeleton);
   }

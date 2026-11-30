@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   carriesPluginMessageTool, CONTRACT_HEADER, LEGACY_CONTRACT_1, LEGACY_CONTRACT_5, LEGACY_CONTRACT_7, LEGACY_MESSAGE_TOOL_ALIAS, LEGACY_SUPPLEMENT_1, LEGACY_SUPPLEMENT_2, NATIVE_TO_HUMAN_ENV, PLUGIN_MESSAGE_TOOL_FROM,
   STYLE_CONTRACT_KEY, styleShape, SUPPLEMENT, SUPPLEMENT_HEADER, TO_HUMAN_CONTRACT_VERSION, TO_HUMAN_MIRROR_VERSION, TO_HUMAN_SUPPLEMENT, TO_HUMAN_SUPPLEMENT_VERSION,
-  TO_HUMAN_SUPPLEMENT_ENGINE, TO_HUMAN_SUPPLEMENT_ENGINE_VERSION,
+  TO_HUMAN_SUPPLEMENT_ENGINE, TO_HUMAN_SUPPLEMENT_ENGINE_VERSION, TO_HUMAN_SUPPLEMENT_SHEET, TO_HUMAN_SUPPLEMENT_SHEET_VERSION,
 } from './contract';
 import { MAWS_MESSAGE_TOOL, PLUGIN_MESSAGE_TOOL } from './message-call';
 import type { MessageUuid } from '../graph/ids';
@@ -145,6 +145,19 @@ describe('supplement 4: the engine’s question tool (board ticket 421)', () => 
     );
     expect(TO_HUMAN_SUPPLEMENT_ENGINE).not.toContain('mcp__maws__ask');
     expect(marksOf(TO_HUMAN_SUPPLEMENT_ENGINE, { messageUuid: 'u' as MessageUuid, blockIndex: 0 })).toEqual([]);
+  });
+});
+
+// The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F6, §R; X18 as amended): the
+// supplement of a sheet launch, which names sminos's tool where it is listed and the engine's own where it is not.
+describe('supplement 5: a sheet launch (the question sheet’s C5)', () => {
+  it('is version 5, opens with its header, and is §R’s text word for word', () => {
+    expect(TO_HUMAN_SUPPLEMENT_SHEET_VERSION).toBe(5);
+    expect(TO_HUMAN_SUPPLEMENT_SHEET).toBe(
+      "# Messages to the human (MAWS to-human supplement 5)\n\nThis session runs in MAWS. Ask the human with `mcp__sminos__AskUserQuestion` where it is listed: it puts your questions on this session's sheet and returns at once, and their answers reach you later, each naming its question by id and the options they picked by label. Where it is not listed, ask with the native AskUserQuestion, which waits for their answer. `mcp__doperpowers__AskUserQuestion` is not available here.",
+    );
+    expect(TO_HUMAN_SUPPLEMENT_SHEET).not.toContain('mcp__maws__ask');
+    expect(marksOf(TO_HUMAN_SUPPLEMENT_SHEET, { messageUuid: 'u' as MessageUuid, blockIndex: 0 })).toEqual([]);
   });
 });
 

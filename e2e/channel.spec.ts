@@ -5,7 +5,8 @@
 // before the move; an earlier question from the log; a refused word and a not-sent one; the channel offline "as of" its
 // last catch-up; and, under "Waiting on you", a permission and a question of the project's own sessions. M7b (Task 4): the
 // sessions' to-human entries from three machines, by time among the log's: this Mac's (a long-titled session's message,
-// and a MAWS ask of two questions with their answers), `studio-mini`'s offline "as of" its last live time (a lane A
+// a MAWS ask of two questions with their answers, and a sheet question lane B told with the outcome lane A told, one
+// entry: the question sheet's C5, §Z), `studio-mini`'s offline "as of" its last live time (a lane A
 // question with its choices, its answer on its own, a message), and `render-farm-03…`'s greyed, its MAWS older, with the
 // line that says so. The window, the stream's head and foot, its to-human entries and the opened exchange's head and foot
 // are attached as PNGs for the architect's look; the case asserts structure only: nothing in the tab is wider than its
@@ -31,6 +32,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { sheetSrc } from '../src/shared/ipc/schema/channel';
 import type { ChannelAnswer, ChannelEvent, ChannelHost, ChannelMachine, ChannelSession, OrgMember, OrgStatus } from '../src/shared/ipc/schema/org';
 import { readOrMintMachineRef } from '../src/shared/machine/identity-file';
 import type { MachineRef } from '../src/shared/machine/ref';
@@ -52,6 +54,11 @@ const S1 = 'e0ad139c-18bc-45bd-9489-be8653145f80';
 const S2 = 'f1be24ad-29cd-46ce-a59a-cf9764256091';
 const S3 = 'a2cf35be-3ade-46ce-a59a-df0875367102';
 const S4 = 'b3d046cf-4bef-47df-b6ab-e01986478213';
+// The question sheet's C5 (§Z): a MAWS-run session's sheet question on this Mac, told by lane B, and its outcome told by
+// lane A (sminos's projection), both under the sheet's src (`sheetSrc`); drawn as one question with its answer.
+const SHEET_ENGINE = 'c4e157d0-5cf0-48e0-87bc-f12a97589324';
+const SHEET_QUESTION = 'Which reviewers should sign off the shard migration?';
+const SHEET_ANSWER = '"Which reviewers should sign off the shard migration?" → The clinical leads.';
 const WAITING = ['app-3eb04b84', 'app-d095dc75']; // the scenario's permission and question sessions
 const TITLES = ['Approve the shard rerun on the clinical research operations cluster before the nightly window', 'Choose the colours for the migration dashboard']; // theirs, in that order
 const EXCHANGE = 40;
@@ -103,6 +110,8 @@ function seededHosts(local: MachineRef, at: (minutesAgo: number) => string): { h
   add(local, { lane: 'B', session: question, kind: 'question', text: 'Should the dashboard show retried shards?', choices: ['Yes', 'No'], at: at(45), src: laneB(question, 'ask', ASK, 'q2') });
   add(local, { lane: 'B', session: question, kind: 'answered', text: 'High contrast', at: at(43), src: laneB(question, 'ask', ASK, 'q1', 'answered') });
   add(local, { lane: 'B', session: question, kind: 'answered', text: 'Yes', at: at(43), src: laneB(question, 'ask', ASK, 'q2', 'answered') });
+  add(local, { lane: 'B', session: question, kind: 'question', text: SHEET_QUESTION, choices: ['The clinical leads', 'The platform team'], at: at(40), src: sheetSrc(PROJECT, SHEET_ENGINE, 'q1', 'question') });
+  add(local, { lane: 'A', session: SHEET_ENGINE, kind: 'answered', text: SHEET_ANSWER, at: at(38), src: sheetSrc(PROJECT, SHEET_ENGINE, 'q1', 'answered') });
   add(RENDER, { lane: 'A', session: S2, kind: 'message', text: 'Shards 1 to 8 are queued on the render farm; the first finishes in about twenty minutes.', at: at(30), src: laneA(S2, RENDER_NAME, 7) });
   add(STUDIO, { lane: 'A', session: S4, kind: 'message', text: 'Migration notes are in docs/migrations/channel-cache-bound.md, with the eviction table.', at: at(12), src: laneA(S4, 'studio-mini', 9) });
   const machines: ChannelMachine[] = [
@@ -366,10 +375,17 @@ test('channel: a seeded project channel offline, its exchange of 40 opened, its 
       await expect(waiting.locator('[data-channel-card$="/att-3eb04b84-permission"]')).toBeVisible();
       await expect(waiting.locator('[data-channel-card$="/att-d095dc75-question"]')).toBeVisible();
 
-      // M7b: the machines' to-human entries, one ask's two questions together with their answers, lane A's answer on its own.
+      // M7b: the machines' to-human entries, one ask's two questions together with their answers, lane A's answer on its own;
+      // the question sheet's C5 (§Z): a sheet question lane B told, with the outcome lane A told, as one entry.
       const toHuman = channel.locator('[data-channel-entry="to-human"]');
-      await expect(toHuman).toHaveCount(6);
-      const ask = toHuman.filter({ has: page.locator('[data-to-human-answer]') });
+      await expect(toHuman).toHaveCount(7);
+      const answered = toHuman.filter({ has: page.locator('[data-to-human-answer]') });
+      await expect(answered).toHaveCount(2);
+      const sheet = answered.filter({ hasText: SHEET_QUESTION });
+      await expect(sheet.locator('[data-to-human-question]')).toHaveCount(1);
+      await expect(sheet.locator('[data-to-human-answer]')).toContainText(SHEET_ANSWER);
+      await expect(toHuman.filter({ hasText: SHEET_ANSWER })).toHaveCount(1); // the outcome is not drawn on its own too
+      const ask = answered.filter({ hasNot: page.getByText(SHEET_QUESTION) });
       await expect(ask).toHaveCount(1);
       await expect(ask.locator('[data-to-human-question]')).toHaveCount(2);
       await expect(ask.locator('[data-to-human-answer]')).toHaveCount(2);
@@ -383,7 +399,7 @@ test('channel: a seeded project channel offline, its exchange of 40 opened, its 
       await expect(render).toHaveAttribute('data-greyed', 'true');
       await expect(render.locator(`[data-channel-as-of="${hostsAsOf.render}"]`)).toHaveCount(1);
       await expect(channel.locator(`[data-channel-unavailable="${RENDER}"]`)).toHaveText(CHANNEL.toHuman.unavailable(RENDER_NAME));
-      await expect(toHuman.and(page.locator(`[data-machine="${local}"]`))).toHaveCount(2);
+      await expect(toHuman.and(page.locator(`[data-machine="${local}"]`))).toHaveCount(3);
 
       await expect.poll(() => log.evaluate((el) => (el as HTMLElement).offsetWidth - el.clientWidth), { message: "the stream's scrollbar takes width (classic scrollbars)" }).toBeGreaterThan(0);
       // board 505: the footer reserves the stream's gutter too, so its column is the rows'.

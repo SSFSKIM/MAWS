@@ -253,7 +253,7 @@ describe('the "+" menu’s Tools submenu', () => {
       ['Documents', 'Edit documents and dashboard blocks. Answer comments on any artifact.'],
       ['Dashboards', "Bind a dashboard's data"],
       ['Auxiliary', 'Open panes for you'],
-      ['Default', "Claude Code's own question"],
+      ['Default', "The question sheet, or Claude Code's own"],
       ['MAWS', "MAWS's question"],
     ];
     const items = [...screen.getAllByRole('menuitemcheckbox'), ...screen.getAllByRole('menuitemradio')];

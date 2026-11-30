@@ -45,6 +45,9 @@ export const WAKE_EVENTS: ReadonlySet<string> = new Set(['session.eventBatch', '
 // (spine-seam.ts, `wanted`); a batch alone wakes none.
 export const NEED_EVENTS: ReadonlySet<string> = new Set(['maws.artifact.datasetRefresh']);
 export const HOLD_LIMIT_BYTES = 256 * 1024 * 1024; // a last resort no load reaches: a fault to report, not a design loss
+// The question sheet's C5 (M4, F38): how long `want` waits for a welcome before it rejects, when the link neither
+// crashes nor closes first; a parked host's launch takes seconds
+export const WANT_WAIT_MS = 60_000;
 
 type Mode = 'cold' | 'holding' | 'live' | 'off';
 type Listener = (payload: unknown) => void;
@@ -234,6 +237,8 @@ export interface SpineHostsAdapterOptions {
   events: SpineEvents;
   intercept: EngineIntercept;
   wanted(): boolean; // the seam's: whether this load may wake the engine host (spine-seam.ts, `wanted`)
+  markWanted(): void; // the seam's: a need reached this load, which is wanted from here (the callback SpineEvents' need runs)
+  wantWaitMs?: number; // `want`'s bound on the wait for a welcome (WANT_WAIT_MS)
   need(): void; // the seam's: a command waits on the engine host; the daemon wakes it
   log(line: string): void;
   resyncBoundMs?: number;
@@ -254,6 +259,7 @@ export class SpineHostsAdapter implements SpineHosts {
   private loadPassed = false; // the load's barrier began: a later streaming runs its own
   private needed = false; // a command waits on the engine host and this load has not streamed since: told again as the host goes
   private closed = false;
+  private readonly wantEnds = new Set<(error: Error | null) => void>(); // the waits of `want` under way, ended at close
 
   readonly replay = {
     barrier: () => this.atBarrier,
@@ -299,6 +305,51 @@ export class SpineHostsAdapter implements SpineHosts {
     if (this.closed || this.streamed || !this.options.wanted()) return;
     this.needed = true;
     this.options.need();
+  }
+
+  // The question sheet's C5 (M4, F38): the sheet's statement of need, made only for a session with no process that
+  // passed every test needing no host. In this order: the load is marked wanted; with the link ready and holding a
+  // welcome (a host running for another session is the common case) it resolves, calling nothing else; otherwise it
+  // subscribes to the link's state and streaming first, then asks the daemon for an engine host (`need`, which now passes
+  // its `wanted` test), and resolves once the link is ready with a welcome, whether that came during the ask or after
+  // it. It rejects when the link crashes, when this load closes, or past WANT_WAIT_MS.
+  want(reason: 'sheet'): Promise<void> {
+    if (this.closed) return Promise.reject(new Error('the spine is stopping'));
+    this.options.markWanted();
+    if (this.welcomed()) return Promise.resolve();
+    return new Promise<void>((resolve, reject) => {
+      const offs: (() => void)[] = [];
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      let settled = false;
+      const end = (error: Error | null) => {
+        if (settled) return;
+        settled = true;
+        if (timer !== null) clearTimeout(timer);
+        for (const off of offs.splice(0)) off();
+        this.wantEnds.delete(end);
+        if (error === null) resolve();
+        else reject(error);
+      };
+      const check = () => {
+        if (this.welcomed()) end(null);
+      };
+      offs.push(
+        this.options.link.onState('engine-host', (state) => (state.state === 'crashed' ? end(new Error('the engine host crashed')) : check())),
+        this.options.link.onStreaming('engine-host', check),
+      );
+      this.wantEnds.add(end);
+      const waitMs = this.options.wantWaitMs ?? WANT_WAIT_MS;
+      timer = setTimeout(() => end(new Error(`no engine host was welcomed within ${waitMs / 1000} s`)), waitMs);
+      timer.unref?.();
+      this.options.log(`[spine] the ${reason} wants the engine host, which is ${this.options.link.snapshot('engine-host').state}`);
+      this.need();
+      check(); // a welcome that came during the ask
+    });
+  }
+
+  // The link is ready and holds a welcome
+  private welcomed(): boolean {
+    return this.options.link.snapshot('engine-host').state === 'ready' && (this.options.link.peer?.('engine-host') ?? null) !== null;
   }
 
   onEvent<N extends EventName>(name: N, listener: (payload: EventPayload<N>) => void): () => void {
@@ -410,6 +461,7 @@ export class SpineHostsAdapter implements SpineHosts {
   // The parts stopped: nothing the root subscribed stays on the link or the core.
   close(): void {
     this.closed = true;
+    for (const end of [...this.wantEnds]) end(new Error('the spine is stopping'));
     this.cancel('closed');
     for (const off of this.offs.splice(0)) off();
     this.streamingListeners.clear();

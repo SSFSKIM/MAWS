@@ -324,6 +324,9 @@ export const SHEET_ROW = {
   running: 'Changing the sheet',
   unknown: 'Outcome not known yet', // the result's own first line (X7), without its stop
   refused: 'Did not change the sheet',
+  // The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F39): the line MAWS's ring
+  // draws where the history holds the ring alone (the live route), naming no question; it stands until the owner reads it
+  ring: 'Answers from your sheet',
 } as const;
 const asked = (n: number) => (n === 1 ? 'Asked a question' : `Asked ${n} questions`);
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);

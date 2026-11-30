@@ -57,6 +57,11 @@
 //        for sessions some client holds open, which the successor hears again);
 //   (f) and (g) branch on `host.holder` (above): the older host's form is kept with an engine host that stands in for
 //        one before O16 (MAWS_E2E_HOST_WITHOUT_HOLDER, detached.ts).
+// The question sheet's C5, M4 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md): the ring on the stub
+// engine, whose recording withholds the ring's `started` (the comment at the cases says how):
+//   (q)  a Stop that finds the ring unstarted withdraws it, draws no row of it (M5), puts nothing of it in the queue and holds nothing of it
+//        but the hold; no ring follows while the table is unchanged, nor after a handover while the hold stands;
+//   (q′) after a handover with the ring unstarted, the adopter writes no second ring beside it, and a Stop withdraws it.
 import { addressed } from './support/address';
 import { unfoldInfoGroup } from './support/session-info';
 import { openSurface, settingsDialog, sideColumn, surface } from './support/shell';
@@ -84,6 +89,8 @@ import { FakeObserver } from '../src/engine-host/holder/fake-observer'; // O16 M
 // the case's scratch profile, its supervisors and the kept session's fixtures (moved there for e2e/cross-build.spec.ts)
 import { adoptedOf, attentionOf, eventsOf, firstPrompt, isRequestRow, isTailItemRow, keptQuitLine, pendingPermissions, PERMISSION, PROMPT, startTurn, statusOf, suffix, TAIL_ITEM, TAIL_TOOL_USE, tailFixture, untilRequested, withScratch, type JournalRow, type Run, type Scratch } from './support/supervisor-scratch';
 import { CLOCK } from './support/clock'; // L129
+import { FULL_MAWS_TOOL_SET } from '@shared/maws/tool-set'; // the question sheet's C5, M4
+import { SHEET_RING } from '@shared/maws/sheet-ring'; // the question sheet's C5, M4
 // P5 O17 M8 start
 import { connectorControl, writeCuaEngine, type ConnectorControl } from '../test/support/cua-engine';
 import { answered, BEFORE_M7, ENGINE_HOST_BROWSER_WORK, startPages as startHeadlessPages } from './support/headless-browser';
@@ -1695,3 +1702,182 @@ test('(o17) the idle close: a session holding a headless tab with no turn and no
   }
 });
 // P5 O17 M8 end
+
+// The question sheet's C5, M4 start (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, §V and M4's
+// `e2e:supervisor-daemon` cases; regression rows A2 and B7a): the ring on the stub engine under a real session host. A
+// sheet launch (its set's question tool the engine's, its settings naming a sminos home) whose stub answers every
+// `mcp_status` with sminos's tool (M2's P8), told what is owed over machine.sock as the spine's teller tells it
+// (`engine.sheetOwed`, a level; the spine's own table is empty, no record being seeded, so a case tells its table again
+// across each wait, which also covers the teller's telling of that empty table at a successor's welcome). The engine
+// admits an idle frame at once (B7a), so the recording withholds the ring's `started`: its rows after the ring are its
+// `queued` and then the Stop's `cancel_async_message`, at which the replay waits until a Stop writes it, across a
+// handover too, since the engine process lives on. Each case ends with a new answer, which the same recording takes as a
+// second ring: the ringer that wrote nothing meanwhile could ring.
+const SHEET_TOOL_SHOWN = { mcpServers: [{ name: 'sminos', status: 'connected', source: 'plugin', tools: [{ name: 'AskUserQuestion' }] }] };
+
+function ringJournal(dir: string): string {
+  const rows = readFileSync(join(REPO_ROOT, 'test/fixtures/engine/replay-handshake.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as JournalRow);
+  let seq = rows.at(-1)!.seq;
+  const push = (direction: 'in' | 'out', frame: Record<string, unknown>) => rows.push({ seq: ++seq, direction, at: '2026-11-28T12:00:00.000Z', frame });
+  const sid = { session_id: '5e5e0000-0000-4000-8000-000000000001' };
+  const id = (kind: number, k: number) => `5e5e${kind}000-0000-4000-8000-${String(k).padStart(12, '0')}`;
+  let lifecycles = 0;
+  const lifecycle = (uuid: string, state: string) => ({ type: 'command_lifecycle', command_uuid: uuid, state, uuid: id(1, ++lifecycles), ...sid });
+  const ring = (uuid: string) => ({ type: 'user', uuid, message: { role: 'user', content: SHEET_RING }, parent_tool_use_id: null, origin: { kind: 'human' }, priority: 'next' });
+  const [first, second, cancel, stop] = [id(2, 1), id(2, 2), id(3, 1), id(3, 2)];
+  push('out', ring(first));
+  push('in', lifecycle(first, 'queued'));
+  push('out', { type: 'control_request', request_id: cancel, request: { subtype: 'cancel_async_message', message_uuid: first } });
+  push('in', lifecycle(first, 'cancelled')); // the engine's order (uxwave/u4p2-stop-after-hold-1 seq 43 to 45)
+  push('in', { type: 'control_response', response: { subtype: 'success', request_id: cancel, response: { cancelled: true } } });
+  push('out', { type: 'control_request', request_id: stop, request: { subtype: 'interrupt', reason: 'user-cancel', cancel_queued: false } });
+  push('in', { type: 'control_response', response: { subtype: 'success', request_id: stop, response: { still_queued: [] } } });
+  push('out', ring(second));
+  push('in', lifecycle(second, 'queued'));
+  const path = join(dir, 'sheet-ring.jsonl');
+  writeFileSync(path, `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`);
+  return path;
+}
+
+const sheetLaunchOf = (s: Scratch) => ({ cwd: s.repo, mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' as const }, extraSettings: { env: { SMINOS_HOME: join(s.root, 'sminos') } } });
+type OwedTable = { appSessionId: AppSessionId; main: string[]; rest: string[] }[];
+
+// `engine.sheetOwed` as the teller dispatches it, from a client of machine.sock (which serves many at once; a second
+// client of engine-host.sock would take the app's place); answers `held`
+async function tellOwed(s: Scratch, sessions: OwedTable): Promise<AppSessionId[]> {
+  const reached = await reachMachine(daemonPaths(s.userData), { build: 'e2e-sheet-teller' });
+  if (!reached.ok) throw new Error(`machine.sock: ${reached.state}: ${reached.why}`);
+  try {
+    const answer = await reached.link.request('engine.sheetOwed', { sessions });
+    if (!answer.ok) throw new Error(`engine.sheetOwed: ${answer.error.code}: ${answer.error.message}`);
+    return (answer.value as { held: AppSessionId[] }).held;
+  } finally {
+    reached.link.close();
+  }
+}
+
+const ringsOf = (s: Scratch, id: AppSessionId) => s.journal(id).filter((r) => r.direction === 'out' && r.frame.type === 'user' && (r.frame.message as { content?: unknown }).content === SHEET_RING).map((r) => r.frame.uuid as string);
+const metaOf = (s: Scratch, id: AppSessionId, event: string) => s.journal(id).filter((r) => r.direction === 'meta' && r.frame.event === event).map((r) => r.frame);
+const sheetStateOf = (s: Scratch, id: AppSessionId) => JSON.parse(readFileSync(join(s.userData, 'engine-host', 'state', `${id}.json`), 'utf8')) as { sheetHold?: string[]; queue: { entries: unknown[]; steers?: unknown[] } };
+
+// The `count`th ring written for `table` (told again as the poll waits), each after its `sheet_ring` row; answers its uuid
+async function rung(s: Scratch, id: AppSessionId, table: OwedTable, count: number): Promise<string> {
+  await expect.poll(async () => {
+    await tellOwed(s, table);
+    return ringsOf(s, id).length;
+  }, { timeout: 30_000, message: `ring ${count} written` }).toBe(count);
+  const rings = ringsOf(s, id);
+  expect(metaOf(s, id, 'sheet_ring').map((f) => f.messageUuid), 'a sheet_ring row for each ring').toEqual(rings);
+  return rings.at(-1)!;
+}
+
+// For `ms`, the table told again every second and a half, unchanged, each answered `held`: no ring meanwhile, past the
+// first ring's wait and two of row 7's rechecks
+async function noRingWhile(s: Scratch, id: AppSessionId, table: OwedTable, held: AppSessionId[], why: string, ms = 6_000): Promise<void> {
+  const before = ringsOf(s, id).length;
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    expect(await tellOwed(s, table), `${why}: held`).toEqual(held);
+    await new Promise((r) => setTimeout(r, 1_500));
+  }
+  expect(ringsOf(s, id), `${why}: no ring`).toHaveLength(before);
+  expect(metaOf(s, id, 'sheet_ring'), `${why}: no sheet_ring row`).toHaveLength(before);
+}
+
+// The plain Stop (the composer's), and its withdrawal of `ring` as the journal shows it: `cancel_async_message` between
+// the pause and the interrupt, the engine's `cancelled`, the queue's `cancel` row, and no `hold` row (it is no person's
+// steer to keep); answers the cancel's index among the journal's rows
+async function stopWithdraws(s: Scratch, page: Page, id: AppSessionId, ring: string): Promise<number> {
+  value(await invoke(page, 'session.interrupt', { appSessionId: id, cancelEngineQueued: false, holdEngineQueued: true }));
+  await expect.poll(() => metaOf(s, id, 'queue').filter((f) => f.action === 'cancel').map((f) => f.messageUuid), { message: 'the queue journaled the withdrawal' }).toEqual([ring]);
+  const rows = s.journal(id);
+  const at = (match: (r: JournalRow) => boolean) => rows.findIndex(match);
+  const asked = (subtype: string) => (r: JournalRow) => r.direction === 'out' && r.frame.type === 'control_request' && (r.frame.request as { subtype?: string }).subtype === subtype;
+  expect(rows.filter(asked('cancel_async_message')).map((r) => (r.frame.request as { message_uuid?: string }).message_uuid), 'one cancel, of the ring').toEqual([ring]);
+  const cancelAt = at(asked('cancel_async_message'));
+  expect(at(asked('interrupt')), 'the interrupt after the withdrawal').toBeGreaterThan(cancelAt);
+  expect(at((r) => r.direction === 'in' && r.frame.type === 'command_lifecycle' && r.frame.command_uuid === ring && r.frame.state === 'cancelled'), 'the engine’s cancelled').toBeGreaterThan(cancelAt);
+  expect(metaOf(s, id, 'queue').filter((f) => f.action === 'hold' && f.messageUuid === ring), 'nothing held of it in the queue').toEqual([]);
+  return cancelAt;
+}
+
+// `mawsd restart --engine-host` (case (o)'s form): the successor adopts the session, ready
+async function handOver(s: Scratch, page: Page, old: number, id: AppSessionId): Promise<void> {
+  let restarted = await s.mawsd(['restart', '--engine-host']);
+  for (let tries = 1; tries < 3 && restarted.status !== 0 && restarted.stderr.includes('cannot hand over'); tries++) {
+    await new Promise((r) => setTimeout(r, 2_000));
+    restarted = await s.mawsd(['restart', '--engine-host']);
+  }
+  expect(restarted, 'mawsd restart --engine-host').toMatchObject({ status: 0 });
+  expect(restarted.stdout, 'the CLI’s answer').toMatch(/^engine host restarted: pid \d+, 1 sessions adopted$/m);
+  await s.ready(page, (st) => st.supervisor!.pid !== old);
+  await expect.poll(() => adoptedOf(page, id), { timeout: 30_000, message: 'the session adopted' }).toBe(true);
+  await expect.poll(async () => (await statusOf(page, id)).process, { timeout: 30_000, message: 'the adopted session ready' }).toBe('ready');
+}
+
+// A sheet launch on the stub, its table told, its first ring written and unstarted
+async function ringing(s: Scratch, page: Page, table: OwedTable): Promise<{ id: AppSessionId; ring: string }> {
+  const id = table[0]!.appSessionId;
+  await s.launchSession(page, id, ringJournal(s.root), sheetLaunchOf(s));
+  expect(metaOf(s, id, 'spawn')[0]!.envKeys, 'a sheet launch').toContain('MAWS_QUESTION_SHEET');
+  expect(await tellOwed(s, table), 'nothing held yet').toEqual([]);
+  return { id, ring: await rung(s, id, table, 1) };
+}
+
+test('(q) the question sheet’s C5, M4 (A2, B7a): a Stop that finds the ring unstarted withdraws it, queues and holds nothing of it, and no ring follows while the table is unchanged, nor after a handover while the hold stands', async () => {
+  await withScratch('sheet-ring-stop', async (s) => {
+    s.useStub({ mcpStatus: SHEET_TOOL_SHOWN });
+    const run = await s.launch();
+    const { page } = run;
+    const old = (await s.ready(page)).supervisor!.pid;
+    const table: OwedTable = [{ appSessionId: `a-sheet-stop-${Date.now()}` as AppSessionId, main: ['k-main-0001'], rest: ['k-rest-0001'] }];
+    const { id, ring } = await ringing(s, page, table);
+    await stopWithdraws(s, page, id, ring);
+    // nothing of it published: no transcript row (M5, §Y: a ring is drawn at the engine's echo, which this recording never
+    // plays), no queue entry, no steer in the published queue state
+    const messages = (await eventsOf(page, id)).filter((e): e is Extract<SessionEvent, { kind: 'user.message' }> => e.kind === 'user.message');
+    expect(messages.filter((e) => e.messageUuid === ring || JSON.stringify(e.content).includes(SHEET_RING)), 'no transcript row of the ring').toEqual([]);
+    const queue = value(await invoke(page, 'session.queue.list', { appSessionId: id }));
+    expect(queue.entries, 'no queue entry').toEqual([]);
+    expect(queue.steers ?? [], 'no steer in the published queue state').toEqual([]);
+    // nothing of it held but the hold: the table's keys in the state file, beside a queue that holds nothing
+    await expect.poll(() => [...(sheetStateOf(s, id).sheetHold ?? [])].sort(), { message: 'the hold saved' }).toEqual(['k-main-0001', 'k-rest-0001']);
+    expect(sheetStateOf(s, id).queue.entries, 'the saved queue holds no entry').toEqual([]);
+    expect(sheetStateOf(s, id).queue.steers ?? [], 'nor a steer').toEqual([]);
+    await noRingWhile(s, id, table, [id], 'the table unchanged after the Stop');
+
+    // a handover with the hold standing: the successor reads it from the state file and rings nothing for it
+    await handOver(s, page, old, id);
+    expect(await tellOwed(s, table), 'the successor holds what the Stop held').toEqual([id]);
+    await noRingWhile(s, id, table, [id], 'after the handover');
+    // a new answer is not held: the adopter rings
+    const answered: OwedTable = [{ ...table[0]!, main: ['k-main-0001', 'k-main-0002'] }];
+    expect(await tellOwed(s, answered), 'the new answer is not held').toEqual([]);
+    await rung(s, id, answered, 2);
+    expect(run.maws.consoleErrors()).toEqual([]);
+  });
+});
+
+test('(q′) the question sheet’s C5, M4: after a handover with the ring unstarted, the adopter writes no second ring beside it, and a Stop withdraws it', async () => {
+  await withScratch('sheet-ring-adopted', async (s) => {
+    s.useStub({ mcpStatus: SHEET_TOOL_SHOWN });
+    const run = await s.launch();
+    const { page } = run;
+    const old = (await s.ready(page)).supervisor!.pid;
+    const table: OwedTable = [{ appSessionId: `a-sheet-adopted-${Date.now()}` as AppSessionId, main: ['k-main-0001'], rest: [] }];
+    const { id, ring } = await ringing(s, page, table);
+    await handOver(s, page, old, id);
+    await noRingWhile(s, id, table, [], 'the adopter, its ring unstarted');
+    // the successor's Stop withdraws the ring the journal named, and the table was in force when it was accepted
+    const cancelAt = await stopWithdraws(s, page, id, ring);
+    const detachAt = s.journal(id).findIndex((r) => r.direction === 'meta' && r.frame.event === 'host_detach');
+    expect(detachAt, 'the old host detached the session').toBeGreaterThanOrEqual(0);
+    expect(cancelAt, 'the cancel is the successor’s').toBeGreaterThan(detachAt);
+    expect(await tellOwed(s, table), 'the Stop held the table’s keys').toEqual([id]);
+    const answered: OwedTable = [{ ...table[0]!, main: ['k-main-0001', 'k-main-0002'] }];
+    expect(await tellOwed(s, answered), 'the new answer is not held').toEqual([]);
+    await rung(s, id, answered, 2);
+    expect(run.maws.consoleErrors()).toEqual([]);
+  });
+});
+// The question sheet's C5, M4 end

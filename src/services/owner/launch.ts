@@ -28,11 +28,15 @@
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, Interfaces §F, D12): the supplement names the
 // session's question tool, supplement 3 for MAWS's ask and 4 for the engine's own, read off the set the launch serves
 // (`spec.mawsTools`); a session's question tool never changes, so the recorded state never differs on that alone.
+// The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F6, §R; X18 as amended): a
+// third question, `sheet`, taken where the spec's question tool is the engine's and the host lists engine.questionSheet
+// (a sheet launch), appends supplement 5; a prompt recorded under 4 renders anew at such a launch.
 import { homedir } from 'node:os';
 import type { LaunchSpec } from '@shared/engine/launch-spec';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId } from '@shared/graph/ids';
-import { TO_HUMAN_MOD_ROUTE, TO_HUMAN_SUPPLEMENT_ENGINE_VERSION, TO_HUMAN_SUPPLEMENT_VERSION } from '@shared/owner/contract';
+import { TO_HUMAN_MOD_ROUTE, TO_HUMAN_SUPPLEMENT_ENGINE_VERSION, TO_HUMAN_SUPPLEMENT_SHEET_VERSION, TO_HUMAN_SUPPLEMENT_VERSION } from '@shared/owner/contract';
+import { ENGINE_QUESTION_SHEET_CAPABILITY } from '@shared/host/socket-protocol'; // the question sheet's C5
 import type { MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
 import { advertisementFor, type Advertisement } from '@shared/owner/draws';
 import type { ContractSource, LaneOverride } from '@shared/owner/state';
@@ -76,12 +80,14 @@ export const desiredSource = (on: boolean, style: { messageTool: boolean }): Con
 
 // The text a desired state appends and the recorded state it leaves in a snapshot; a state without one records none.
 // Board ticket 421 (Interfaces §F, D12): the supplement names the session's question tool, MAWS's ask (3) or the engine's
-// own (4); a session's question tool never changes, so the table has no row for one recorded under the other's.
-type Question = MawsToolSet['question'];
+// own (4); a session's question tool never changes, so the table has no row for one recorded under the other's. The
+// question sheet's C5 (F6): `sheet`, the engine's own on a host that makes the launch a sheet launch, appends 5.
+type Question = MawsToolSet['question'] | 'sheet';
 const APPENDS: Partial<Record<ContractSource, Record<Question, { text: AppendedText; records: RecordedState }>>> = {
   'external-style-plus-supplement': {
     maws: { text: 'supplement', records: `supplement:${TO_HUMAN_SUPPLEMENT_VERSION}` }, // P2-C2
     engine: { text: 'supplement-engine', records: `supplement:${TO_HUMAN_SUPPLEMENT_ENGINE_VERSION}` }, // board ticket 421
+    sheet: { text: 'supplement-sheet', records: `supplement:${TO_HUMAN_SUPPLEMENT_SHEET_VERSION}` }, // the question sheet's C5
   },
 };
 
@@ -113,6 +119,8 @@ export interface OwnerLaunchSetup {
   sessions: Pick<SessionStore, 'get'>;
   log: (message: string) => void;
   owner: OwnerChannelLaunches | null; // null: no owner channel (no index); the launch goes as it is
+  // the question sheet's C5: whether the engine host's welcome lists `capability` (the session service's); absent, none
+  hostLists?(capability: string): Promise<boolean>;
 }
 
 export interface OwnerChannelLaunchDeps {
@@ -226,7 +234,7 @@ export async function ownerChannelLaunch(
   const style: ResolvedStyle = row?.styleMismatch && row.observedStyle !== null ? await lookupStyle(row.observedStyle, styleContext) : resolved;
   const desired = desiredSource(on, style);
   const recorded = await recordedOf(s, spec, ctx);
-  const question = spec.mawsTools?.question ?? 'maws'; // board ticket 421: the set this attempt serves (D8), absent the full set
+  const question = await questionOf(s, spec); // board ticket 421: the set this attempt serves (D8); the question sheet's C5: a sheet launch's
   let flags = decideFlags(desired, recorded, true, question);
   if (flags.off) flags = decideFlags(desired, recorded, await declaresSnapshotFlag(s), question); // the binary is asked only when "off" is wanted
   if (on && style.unresolved !== null) s.log(`${appSessionId}: ${style.unresolved}; the to-human lane is off`);
@@ -252,6 +260,15 @@ export async function ownerChannelLaunch(
     advertised, plugin, reserved, summariesOff,
   };
   return { spec: withOwnerChannel(spec, { advertisement: advertised, append: flags.append, snapshotOff: flags.off, summariesOff }), record };
+}
+
+// The question tool the supplement names: the set's (board ticket 421, D8; absent, the full set's, MAWS's), and `sheet`
+// for the engine's own on a host that lists engine.questionSheet (the question sheet's C5, F6). The host is asked only
+// for the engine's own question tool.
+async function questionOf(s: OwnerLaunchSetup, spec: LaunchSpec): Promise<Question> {
+  const question = spec.mawsTools?.question ?? 'maws';
+  if (question !== 'engine' || s.hostLists === undefined) return question;
+  return (await s.hostLists(ENGINE_QUESTION_SHEET_CAPABILITY)) ? 'sheet' : 'engine';
 }
 
 // U2b: each applicable installation's declaration, read at its install path

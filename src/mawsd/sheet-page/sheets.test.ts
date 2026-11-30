@@ -41,6 +41,7 @@ const service = (): SheetService => ({
     return sessions;
   },
   read: async (session) => (steps.push(`read ${session}`), null),
+  readStatus: async () => ({ status: 'none' }), // a launch's read; the page makes none
   put: async () => (steps.push('put'), { ok: true, results: [] }),
   body: async () => ({ kind: 'gone' }),
   upload: async () => (steps.push('upload'), { ok: false, why: 'stand-in' }),
