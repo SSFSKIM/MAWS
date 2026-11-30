@@ -1,7 +1,7 @@
 // The window's store of the machine's question sheets (docs/doperpowers/plans/2026-11-23-question-sheet-c3-maws-app.md
 // §F, M2): the summaries, connected in lane A's order (subscribe, list, then what raced the list), and the models of the
 // sessions something shows, each read applied only when no later read of that session was.
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { addressOf } from '@shared/machine/address';
 import type { SheetClosed, SheetModel, SheetQuestion, SheetSent, SheetSummary } from '@shared/sheet/model';
@@ -22,6 +22,7 @@ import {
   selectSheetSession,
   selectSheetSummary,
   SHEET_READ_RESTARTS,
+  SHEET_RETRY_MS,
   sheetKey,
   updateSheetMemory,
   useSheets,
@@ -39,6 +40,7 @@ const model = (session: string, seq: number): SheetModel => ({ v: 1, session, se
 const KNOWN = { known: true, available: true } as const;
 
 beforeEach(() => resetSheetStore());
+afterEach(() => void vi.useRealTimers());
 
 describe('connectSheets', () => {
   it('subscribes before it lists, and applies a change that raced the list after it', async () => {
@@ -730,6 +732,104 @@ describe('another machine’s sheets', () => {
     expect(useSheets.getState().views.has(KEY)).toBe(false);
     row();
     sheet();
+    off();
+    warn.mockRestore();
+  });
+
+  // The branch review: a read that fails in transport is tried again while its sheet is watched and its machine serves,
+  // since nothing else may tell the window to (a reconnect within the link's grace says nothing, and a sheet with no
+  // summary hears no change)
+  const unreachable = (fake: FakeClient, name: 'sheet.view' | 'sheet.lookup') => void fake.fail(name, `${name}: machine Studio is not reachable`, 'host_unavailable');
+
+  it('reads a watched sheet with no summary again after a backoff when its view fails in transport, the wait doubling, and draws its receipts', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const fake = fakeClient();
+    const off = await serving(fake);
+    const key = elsewhere(T);
+    const sheet = watchSheet(key);
+    const row = watchSheet(key, ['q1']);
+    vi.useFakeTimers();
+    unreachable(fake, 'sheet.view');
+    await vi.advanceTimersByTimeAsync(SHEET_RETRY_MS.first - 1);
+    expect(fake.invoked('sheet.view')).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fake.invoked('sheet.view')).toHaveLength(2);
+    unreachable(fake, 'sheet.view'); // still down: the next try waits twice as long
+    await vi.advanceTimersByTimeAsync(2 * SHEET_RETRY_MS.first - 1);
+    expect(fake.invoked('sheet.view')).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fake.invoked('sheet.view')).toEqual([{ session: T, page: 0 }, { session: T, page: 0 }, { session: T, page: 0 }]);
+    void fake.reply('sheet.view', page(T, [])); // back: every question closed
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.invoked('sheet.lookup')).toEqual([{ session: T, ids: ['q1'] }]);
+    void fake.reply('sheet.lookup', { seq: 2, sent: [], closed: { q1: answered('Yes') }, tooLarge: nothingLarge });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(selectSheetModel(useSheets.getState(), key)?.closed.q1).toMatchObject({ receipt: 'Yes' });
+    await vi.advanceTimersByTimeAsync(2 * SHEET_RETRY_MS.max); // a read that landed tries nothing more
+    expect(fake.invoked('sheet.view')).toHaveLength(3);
+    row();
+    sheet();
+    off();
+    warn.mockRestore();
+  });
+
+  it('asks again a lookup that failed in transport: at the row’s next mount, and in the read the backoff makes', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const fake = fakeClient();
+    const off = await serving(fake, summary(S));
+    const sheet = watchSheet(KEY);
+    await fake.reply('sheet.view', page(S, [open('q1')]));
+    const row = watchSheet(KEY, ['q4']);
+    expect(fake.invoked('sheet.lookup')).toEqual([{ session: S, ids: ['q4'] }]);
+    vi.useFakeTimers();
+    unreachable(fake, 'sheet.lookup');
+    await vi.advanceTimersByTimeAsync(0);
+    row();
+    const again = watchSheet(KEY, ['q4']); // the row mounted again
+    expect(fake.invoked('sheet.lookup')).toEqual([{ session: S, ids: ['q4'] }, { session: S, ids: ['q4'] }]);
+    unreachable(fake, 'sheet.lookup');
+    await vi.advanceTimersByTimeAsync(SHEET_RETRY_MS.first);
+    expect(fake.invoked('sheet.view')).toHaveLength(2);
+    void fake.reply('sheet.view', page(S, [open('q1')]));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.invoked('sheet.lookup')).toHaveLength(3);
+    expect(fake.invoked('sheet.lookup')[2]).toEqual({ session: S, ids: ['q4'] });
+    void fake.reply('sheet.lookup', { seq: 1, sent: [], closed: { q4: answered('Later') }, tooLarge: nothingLarge });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(selectSheetModel(useSheets.getState(), KEY)?.closed.q4).toMatchObject({ receipt: 'Later' });
+    again();
+    sheet();
+    off();
+    warn.mockRestore();
+  });
+
+  it('tries nothing again after a refusal, the last unwatch or the machine forgotten', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const fake = fakeClient();
+    const off = await serving(fake, summary(S));
+    vi.useFakeTimers();
+    let unwatch = watchSheet(KEY);
+    unreachable(fake, 'sheet.view');
+    await vi.advanceTimersByTimeAsync(0);
+    unwatch();
+    await vi.advanceTimersByTimeAsync(2 * SHEET_RETRY_MS.max);
+    expect(fake.invoked('sheet.view')).toHaveLength(1);
+    unwatch = watchSheet(KEY);
+    unreachable(fake, 'sheet.view');
+    await vi.advanceTimersByTimeAsync(SHEET_RETRY_MS.first);
+    expect(fake.invoked('sheet.view')).toHaveLength(3);
+    void fake.fail('sheet.view', 'sheet.view: refused grade by machine Studio', 'internal', { refusal: 'grade' });
+    await vi.advanceTimersByTimeAsync(2 * SHEET_RETRY_MS.max);
+    expect(selectSheetModel(useSheets.getState(), KEY)).toBeNull();
+    expect(fake.invoked('sheet.view')).toHaveLength(3);
+    unwatch();
+    unwatch = watchSheet(KEY);
+    unreachable(fake, 'sheet.view');
+    await vi.advanceTimersByTimeAsync(0);
+    forgetSheets(OTHER_MACHINE);
+    await vi.advanceTimersByTimeAsync(2 * SHEET_RETRY_MS.max);
+    expect(fake.invoked('sheet.view')).toHaveLength(4);
+    unwatch();
     off();
     warn.mockRestore();
   });

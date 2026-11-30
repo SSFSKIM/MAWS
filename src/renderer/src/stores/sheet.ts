@@ -105,6 +105,9 @@ const lookupsOf = (key: string): Lookups => {
 /** A view read restarts from page 0 at most this many times when its pages name another cut (Z14). */
 export const SHEET_READ_RESTARTS = 3;
 
+/** A watched remote read that fails in transport is tried again after `first`, the wait doubling up to `max`. */
+export const SHEET_RETRY_MS = { first: 2_000, max: 60_000 } as const;
+
 function applySummary(session: string, summary: SheetSummary | null): void {
   const summaries = new Map(useSheets.getState().summaries);
   if (summary === null) summaries.delete(session);

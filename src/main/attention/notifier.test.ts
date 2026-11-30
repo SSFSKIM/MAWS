@@ -107,8 +107,10 @@ function fakeRemote() {
       for (const i of items) m.sessions.set(i.appSessionId, [...(m.sessions.get(i.appSessionId) ?? []), i]);
       tell({ machine, kind: 'snapshot' });
     },
-    session(app: string, items: AttentionItem[], machine = MINI) {
+    /** A feed's change of one session; C6.2: `silent`, the ids of it the machine holds silent. */
+    session(app: string, items: AttentionItem[], machine = MINI, silent: readonly string[] = []) {
       const m = held(machine);
+      for (const id of silent) m.silent.add(id);
       if (items.length > 0) m.sessions.set(app, items);
       else m.sessions.delete(app);
       tell({ machine, kind: 'session', app });
@@ -741,9 +743,9 @@ describe('another machine’s sheet questions', () => {
     item(app, 'async_input', T, { id: `sheet:${ENGINE}:${question}` as AttentionItem['id'], sessionId: ENGINE as never, request: { requestId: question as never, toolUseId: call as never, taskId: null, agentId: null } });
 
   /** A store kept on a disk in memory, so a fresh notifier over it is the app started again (C6.2, Z8). */
-  const disk = () => {
+  const disk = (max?: number) => {
     let held: unknown;
-    return { open: () => createRemoteQuestions({ load: () => held, save: (value) => ((held = structuredClone(value)), true) }), read: () => held };
+    return { open: () => createRemoteQuestions({ load: () => held, save: (value) => ((held = structuredClone(value)), true) }, max), read: () => held };
   };
   /** The app started (again) over `d`'s store, past the quiet period, its window in front. */
   const run = async (d: ReturnType<typeof disk>) => {
@@ -809,28 +811,45 @@ describe('another machine’s sheet questions', () => {
     expect(told(again.h.emitFrom)).toEqual([]);
   });
 
-  it('a question pruned by a listed body is told when it is back; today’s shape prunes nothing', async () => {
-    const d = disk();
-    const first = await run(d);
-    first.r.snapshot([q(1), q(2)], MINI, [q(1).id, q(2).id]); // first contact: accounted for
-    first.r.snapshot([q(2)], MINI, [q(2).id]); // listed: q1 no longer open, out of the set
-    first.r.snapshot([]); // today's shape: q2 stays in the set
-    first.h.stop();
-    const again = await run(d);
-    again.r.snapshot([q(1), q(2)], MINI, [q(1).id, q(2).id]);
-    expect(told(again.h.emitFrom)).toEqual([q(1).id]);
-  });
-
-  it('accounts again for a question told, pruned and back: the app started after that raises no second notice', async () => {
+  // The branch review (Z8 as ruled again): absence proves nothing, so the set prunes nothing on it
+  it('B6 (a snapshot before the first scan): a question told before the app started again is not told when the daemon’s scan publishes it after an empty snapshot', async () => {
     const d = disk();
     const first = await run(d);
     first.r.snapshot([q(1)], MINI, []); // first contact, not silent: told
-    first.r.snapshot([], MINI, []); // a listed body without it (answered elsewhere): out of the set
-    first.r.snapshot([q(1)], MINI, []); // taken back: open again, met already, so untold and accounted for again
     expect(told(first.h.emitFrom)).toEqual([q(1).id]);
     first.h.stop();
     const again = await run(d);
-    again.r.snapshot([q(1)], MINI, [q(1).id]);
+    again.r.snapshot([], MINI, []); // the daemon's snapshot, answered before its sheet service's first scan: no question in it
+    again.r.session('app-b6', [q(1)], MINI, [q(1).id]); // the scan publishes it, silent
+    expect(told(again.h.emitFrom)).toEqual([]);
+  });
+
+  it('B6 (a take-back after a restart): a question whose answer was queued is not told again when it is taken back after the app started again; a fresh question of the session is', async () => {
+    const d = disk();
+    const first = await run(d);
+    first.r.snapshot([q(1)], MINI, []);
+    expect(told(first.h.emitFrom)).toEqual([q(1).id]);
+    first.r.session('app-b6', []); // an answer queued: its item goes
+    first.h.stop();
+    const again = await run(d);
+    again.r.snapshot([], MINI, []);
+    again.r.session('app-b6', [q(1)]); // taken back on another surface: open again
+    expect(told(again.h.emitFrom)).toEqual([]);
+    again.r.session('app-b6', [q(1), q(2)]); // a new question, a fresh id
+    expect(told(again.h.emitFrom)).toEqual([q(2).id]);
+  });
+
+  it('accounts again, untold, for a question the cap let go that is open again: the app started after that raises no second notice', async () => {
+    const d = disk(2);
+    const first = await run(d);
+    first.r.snapshot([q(1)], MINI, []);
+    first.r.session('app-b6', [q(2)]); // q1 answered, q2 asked
+    first.r.session('app-b6', [q(3)]); // q3 accounted for: q1, the oldest, goes past the cap
+    first.r.session('app-b6', [q(1)]); // q1 taken back: met already, untold, accounted for again
+    expect(told(first.h.emitFrom)).toEqual([q(1).id, q(2).id, q(3).id]);
+    first.h.stop();
+    const again = await run(d);
+    again.r.snapshot([q(1)], MINI, []);
     expect(told(again.h.emitFrom)).toEqual([]);
   });
 
@@ -846,7 +865,7 @@ describe('another machine’s sheet questions', () => {
     expect(d.read()).toBeUndefined();
   });
 
-  it('reads the set of a machine that has a record and later sends today’s shape, and prunes nothing from it', async () => {
+  it('reads the set of a machine that has a record and later sends today’s shape', async () => {
     const d = disk();
     const first = await run(d);
     first.r.snapshot([q(1)], MINI, [q(1).id]); // first contact: accounted for

@@ -1,6 +1,6 @@
 // The sheet questions of other machines accounted for (the question sheet's C6.2, Z8): kept per machine across the app's
-// restarts in one small file, capped per machine with the oldest out first, pruned to what is open, a machine's record
-// dropped when it leaves.
+// restarts in one small file, bounded per machine by its cap alone with the oldest accounted out first, a machine's
+// record dropped when it leaves.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -40,12 +40,13 @@ describe('the questions of other machines accounted for', () => {
     expect(store.known(STUDIO)).toBe(false);
   });
 
-  it('holds at most its cap per machine, the oldest out first, and keeps only what is still open', () => {
+  it('holds at most its cap per machine, the oldest accounted out first; one added again keeps its place', () => {
     const store = createRemoteQuestions({}, 3);
     for (const n of [1, 2, 3, 4]) store.add(MINI, `a:q${n}`);
     expect([1, 2, 3, 4].map((n) => store.has(MINI, `a:q${n}`))).toEqual([false, true, true, true]);
-    store.retain(MINI, new Set(['a:q3']));
-    expect([2, 3, 4].map((n) => store.has(MINI, `a:q${n}`))).toEqual([false, true, false]);
+    store.add(MINI, 'a:q2');
+    store.add(MINI, 'a:q5');
+    expect([2, 3, 4, 5].map((n) => store.has(MINI, `a:q${n}`))).toEqual([false, true, true, true]);
   });
 
   it('is written at a commit with a change and read back by the next app; a file it cannot read starts it empty', () => {
