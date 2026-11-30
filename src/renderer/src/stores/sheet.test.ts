@@ -447,12 +447,10 @@ describe('another machine’s sheets', () => {
     const row = watchSheet(KEY, ['q1', 'q5', 'q7']);
     await fake.reply('sheet.view', page(S, [open('q1')]));
     const keys = [...acts.map((act) => act.key), 'maws-held-1'];
-    expect(fake.invoked('sheet.lookup')).toEqual([
-      { session: S, keys: keys.slice(0, SHEET_LOOKUP_MAX), ids: ['q5', 'q7'] },
-      { session: S, keys: keys.slice(SHEET_LOOKUP_MAX) },
-    ]);
+    expect(fake.invoked('sheet.lookup')).toEqual([{ session: S, keys: keys.slice(0, SHEET_LOOKUP_MAX), ids: ['q5', 'q7'] }]); // one chunk at a time
     const accepted: SheetSent = { key: 'maws-key-0', state: 'accepted', verdict: 'applied', kind: 'answer', at: AT, id: 'q1' };
     await fake.reply('sheet.lookup', { seq: 2, sent: [accepted], closed: { q5: answered('No') }, tooLarge: { keys: ['maws-key-1'], ids: ['q7'] } });
+    expect(fake.invoked('sheet.lookup')[1]).toEqual({ session: S, keys: keys.slice(SHEET_LOOKUP_MAX) });
     expect(useSheets.getState().models.has(KEY)).toBe(false); // the read is whole only with every chunk
     await fake.reply('sheet.lookup', { seq: 2, sent: [], closed: {}, tooLarge: nothingLarge });
     const read = selectSheetModel(useSheets.getState(), KEY)!;

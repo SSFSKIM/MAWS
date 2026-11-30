@@ -2,7 +2,7 @@
 // side-column tool, shown only by a person's act (`openSheet`) at the question named, its tab titled with the count of
 // open questions, its Send through the app's host to `sheet.put`. O-17, kept: a record appearing, a question added and
 // a `sheet.changed` leave the side column as it was. Every id, name and sentence is invented.
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MachineState } from '@shared/ipc/schema/machines';
@@ -346,8 +346,8 @@ describe('the side sheet of a session on another machine', () => {
     expect(cards()).toEqual(['q4', 'q5']);
     expect(screen.getByText('Too large to show on this device.')).toBeTruthy();
     const send = screen.getByRole('button', { name: 'Send 1 answer' });
-    await act(async () => fireEvent.click(send));
-    expect(fake.machines('sheet.put')).toEqual([OTHER_MACHINE]);
+    fireEvent.click(send);
+    await waitFor(() => expect(fake.machines('sheet.put')).toEqual([OTHER_MACHINE]));
     expect((fake.invoked('sheet.put')[0] as { lines: { id: string }[] }).lines.map((line) => line.id)).toEqual(['q5']);
   });
 

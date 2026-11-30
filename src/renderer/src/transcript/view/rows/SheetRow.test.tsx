@@ -149,8 +149,11 @@ describe('a sheet call’s row of a session on another machine', () => {
   const KEY = addressOf(OTHER_MACHINE, SESSION);
   const TERMINAL = { terminal: true, engineSession: null };
   const closedAnswered = { how: 'answered' as const, receipt: 'Keep the earlier sailing', places: [1], at: '2026-11-23T09:05:00.000Z', revision: 1, asker: 'main' as const };
-  const remote = (m: SheetModel, closedTooLarge: string[] = []) =>
+  // the machine marked serving (no client is connected: nothing is asked), and what its reads would have held
+  const remote = (m: SheetModel, closedTooLarge: string[] = []) => {
+    listSheets(OTHER_MACHINE);
     useSheets.setState({ local: TEST_MACHINE, models: new Map([[KEY, m]]), views: new Map([[KEY, { tooLarge: { questions: new Set(), outcomes: new Set() }, door: NEUTRAL_DOOR, closedTooLarge: new Set(closedTooLarge) }]]) });
+  };
 
   it('reads a listed line as today, a closed one known only through the lookup by its receipt, and one whose closing was too large by the sentence alone', () => {
     remote(model({ open: [question('q4')], closed: { q5: closedAnswered } }), ['q6', 'q7']);
