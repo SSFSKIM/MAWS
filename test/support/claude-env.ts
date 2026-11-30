@@ -5,6 +5,8 @@
 // scratch CLAUDE_CONFIG_DIR alone does not isolate it. Every live harness and e2e launch starts from an environment with
 // all of them dropped, and sets back only the ones it means (CLAUDE_CONFIG_DIR, and what MAWS's launch adds itself).
 
+import { TELL_MOD } from '@shared/maws/tell';
+
 // The environment without any CLAUDE* variable (CLAUDE_* and CLAUDECODE), and without unset values.
 export function withoutClaudeVariables(env: Record<string, string | undefined>): Record<string, string> {
   const out: Record<string, string> = {};
@@ -25,8 +27,10 @@ export function underAny(path: string, roots: readonly string[]): boolean {
 // The `system/init` plugins that are neither the engine's own builtins (`<name>@builtin`) nor installed by the sitting
 // itself (a `path` under one of `scratch`, the directories the sitting made: its config home, a scratch market), by
 // source: what an owner's plugin reaching a scratch-home engine shows as. A recording's list should hold none. A plugin
-// without a `path` (the normalized `session.init` event keeps only name and source) counts as the owner's.
+// without a `path` (the normalized `session.init` event keeps only name and source) counts as the owner's, except MAWS's
+// own mod, which every MAWS launch loads as a --plugin-dir folder (`maws-tell@inline`, the subagent tell).
 export function ownerPlugins(plugins: readonly { source: string; path?: string }[], scratch: readonly string[]): string[] {
   const installedBySitting = (path: string | undefined) => path !== undefined && underAny(path, scratch);
-  return plugins.filter((plugin) => !plugin.source.endsWith('@builtin') && !installedBySitting(plugin.path)).map((plugin) => plugin.source);
+  const maws = (source: string) => source === `${TELL_MOD}@inline`;
+  return plugins.filter((plugin) => !plugin.source.endsWith('@builtin') && !maws(plugin.source) && !installedBySitting(plugin.path)).map((plugin) => plugin.source);
 }
