@@ -160,8 +160,9 @@ describe('the `sheet` rule at a decision', () => {
     expect(await resolveTarget('sheet', { session: session(0x203) }, undefined, placing(state, terminal))).toEqual({ kind: 'session', target: { lane: 'A', session: session(0x203) } });
     expect(state.asked).toEqual(['machine sheet.session', 'machine sheet.session']);
     state.ready = false;
-    expect(await resolveTarget('sheet', { session: session(0x203) }, undefined, placing(state, terminal))).toEqual({ kind: 'refused', reason: 'unavailable' });
-    expect(await resolveTarget('sheet', { session: S }, undefined, placing(state))).toEqual({ kind: 'refused', reason: 'unavailable' });
+    // C6.3 (V1): the command failed for the session it named; the readiness asked alone tells the machine's condition apart
+    expect(await resolveTarget('sheet', { session: session(0x203) }, undefined, placing(state, terminal))).toEqual({ kind: 'refused', reason: 'unavailable', named: true });
+    expect(await resolveTarget('sheet', { session: S }, undefined, placing(state))).toEqual({ kind: 'refused', reason: 'unavailable', named: true });
   });
 
   it('decides a call through the eight steps over its answer: `view` read, `grade` below it, the spawner by the bridge', async () => {
