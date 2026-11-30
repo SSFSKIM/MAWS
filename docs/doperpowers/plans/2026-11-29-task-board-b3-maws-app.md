@@ -631,7 +631,7 @@ Five milestones in two landings (Q21). M1 is the wire and the watch; B2's first 
 - C.b: a line handed to `taskBoard.act` reaches the stand-in as the bytes the caller sent; each line of the pin's `examples/rejected.json` and a `shown` line answer `refused` and no command runs; with `CLAUDE_CODE_SESSION_ID` in the daemon's environment and its login shell an act is applied (the stand-in exits 3 on seeing it).
 - Within a second of the store's replace, on the tests' clock and by the poll alone, one `taskBoard.changed` with the new counts; two replaces between two polls are one event; **a write that moves no count** (the stand-in applies a `seen`, and a `shown`) is one event whose `seq` is the new one and whose counts are the old; a read every `idleMs` with nothing written emits none; a target that changes in the stand-in's targets with no write is in the snapshot after the next interval.
 - With no store: `{ on: true, seq: 0, counts: { open: 0, blocking: 0 }, … }` and the stand-in was never run. With the board off: `{ on: false }`, no timer, no command. A read that fails: `counts: null` with its `why`, and the next stamp reads again.
-- Each of the five commands is refused to a caller of the endpoint (`no-rule`), and `gradeOf` gives the floors of §16.
+- Each of the five commands is refused to a caller of the endpoint, and `gradeOf` gives the floors of §16. The refusal a remote caller meets is `not-offered`, since the holder's offer table offers none of the five; the `NO_RULE` rows (HR1) stand behind it for when B4 offers them.
 
 **Gate.** Class 1a; `e2e:lane-a` and `e2e:supervisor-daemon`, unchanged and green; `e2e:cross-build`, since the wire moved.
 
