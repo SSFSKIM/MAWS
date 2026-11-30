@@ -9,7 +9,7 @@
 import { createContext, useContext, useMemo, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
 import type { SheetReference } from '@shared/sheet/model';
 import { Markdown } from '../transcript/view/markdown/Markdown';
-import { NO_ACTIONS, TranscriptActionsProvider, type TranscriptActions } from '../transcript/view/context';
+import { OwnTranscriptActionsProvider } from '../transcript/view/context';
 import type { SheetHost } from './host';
 import { Tip } from '../ui/tip';
 
@@ -101,28 +101,14 @@ export interface SheetMarkdownProps {
   onReference(reference: SheetReference): void;
 }
 
-// Every action a part of the transcript's Markdown could reach, none of the app's: links are the sheet's own above.
-const NO_APP_ACTIONS: TranscriptActions = {
-  ...NO_ACTIONS,
-  openArtifactTab: undefined,
-  showOpenArtifactTab: undefined,
-  openCommit: undefined,
-  undeleteArtifact: undefined,
-  userRowMark: undefined,
-  droppedRowMark: undefined,
-  outputAction: undefined,
-  renderBlockedCall: undefined,
-  forkFrom: undefined,
-};
-
 export function SheetMarkdown({ markdown, references, host, onReference }: SheetMarkdownProps) {
   const scope = useMemo((): LinkScope => ({ references, host, onReference }), [references, host, onReference]);
   return (
     <div className="min-w-0" data-sheet-markdown="">
       <LinkScopeContext.Provider value={scope}>
-        <TranscriptActionsProvider actions={NO_APP_ACTIONS}>
+        <OwnTranscriptActionsProvider>
           <Markdown markdown={markdown} live={false} link={SheetLink} />
-        </TranscriptActionsProvider>
+        </OwnTranscriptActionsProvider>
       </LinkScopeContext.Provider>
     </div>
   );

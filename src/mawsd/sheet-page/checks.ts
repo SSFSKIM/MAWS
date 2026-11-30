@@ -14,7 +14,13 @@
 // The sheet's routes (M3, §N) pass a session on as the path gave it, decoded once: C3's service is the boundary that
 // holds it to the engine's id form. A body is asked by exactly one of `ref`, `upload` or `text`, an upload by its name
 // under the record's `uploads/`; anything else asks nothing, which the handler answers as a body that is gone.
+//
+// The Task Board's routes (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §9) meet the same checks in the
+// same order: `/tasks` and anything under `/tasks/` are the shell, as `/` and `/s/` are; the board's three reads refuse
+// another's Origin, its act requires the page's, and all four require the credential. A task is named by a segment
+// that is a whole `t[1-9][0-9]*`, and any other path under `/api/tasks/` is 404.
 import type { SheetBodyRequest } from '@shared/sheet/model';
+import { isTaskId } from '@shared/task-board/model';
 import { HEADERS_MAX, pageOrigin, refusal, SHEET_HOST, type Refusal } from './headers';
 
 export { HEADERS_MAX, pageOrigin, type Refusal };
@@ -28,7 +34,12 @@ export type Route =
   | { kind: 'read'; session: string }
   | { kind: 'body'; session: string; of: SheetBodyRequest | null }
   | { kind: 'put'; session: string }
-  | { kind: 'upload'; session: string };
+  | { kind: 'upload'; session: string }
+  | { kind: 'boardShell' }
+  | { kind: 'board' }
+  | { kind: 'boardClosed' }
+  | { kind: 'boardTask'; task: string }
+  | { kind: 'boardAct' };
 
 export interface Asked {
   method: string;
@@ -80,10 +91,12 @@ export function routeOf(method: string, target: string): Route | Refusal {
   const only = (allowed: string, route: Route): Route | Refusal => (method === allowed ? route : refusal(405));
   if (method !== 'GET' && method !== 'POST') return refusal(405); // OPTIONS among them: no preflight is ever allowed
   if (path === '/' || path.startsWith('/s/')) return only('GET', { kind: 'shell' });
+  if (path === '/tasks' || path.startsWith('/tasks/')) return only('GET', { kind: 'boardShell' });
   if (path === '/api/pair') return only('POST', { kind: 'pair' });
   if (path === '/api/unpair') return only('POST', { kind: 'unpair' });
   if (path === '/live') return only('GET', { kind: 'live' });
   if (path.startsWith('/api/sheets/')) return sheetRouteOf(method, path.slice('/api/sheets/'.length), target);
+  if (path === '/api/tasks' || path.startsWith('/api/tasks/')) return boardRouteOf(method, path.slice('/api/tasks'.length));
   if (path.startsWith('/api/')) return refusal(404);
   return only('GET', { kind: 'file', path });
 }
@@ -106,6 +119,16 @@ function sheetRouteOf(method: string, rest: string, target: string): Route | Ref
   return refusal(404);
 }
 
+// `/api/tasks`, `/api/tasks/closed`, `/api/tasks/act` and `/api/tasks/<id>`, `rest` being what follows `/api/tasks`
+function boardRouteOf(method: string, rest: string): Route | Refusal {
+  const only = (allowed: string, route: Route): Route | Refusal => (method === allowed ? route : refusal(405));
+  if (rest === '') return only('GET', { kind: 'board' });
+  if (rest === '/closed') return only('GET', { kind: 'boardClosed' });
+  if (rest === '/act') return only('POST', { kind: 'boardAct' });
+  const task = rest.slice(1);
+  return isTaskId(task) ? only('GET', { kind: 'boardTask', task }) : refusal(404);
+}
+
 // The one body a query asks for, or null
 function bodyOf(target: string): SheetBodyRequest | null {
   const at = target.indexOf('?');
@@ -119,9 +142,9 @@ function bodyOf(target: string): SheetBodyRequest | null {
   return null;
 }
 
-const ORIGIN_REQUIRED: ReadonlySet<Route['kind']> = new Set(['pair', 'unpair', 'live', 'put', 'upload']);
-const ORIGIN_REFUSED_IF_OTHER: ReadonlySet<Route['kind']> = new Set(['read', 'body']); // a browser sends none on a same-origin GET
-const CREDENTIAL_REQUIRED: ReadonlySet<Route['kind']> = new Set(['unpair', 'read', 'body', 'put', 'upload']);
+const ORIGIN_REQUIRED: ReadonlySet<Route['kind']> = new Set(['pair', 'unpair', 'live', 'put', 'upload', 'boardAct']);
+const ORIGIN_REFUSED_IF_OTHER: ReadonlySet<Route['kind']> = new Set(['read', 'body', 'board', 'boardClosed', 'boardTask']); // a browser sends none on a same-origin GET
+const CREDENTIAL_REQUIRED: ReadonlySet<Route['kind']> = new Set(['unpair', 'read', 'body', 'put', 'upload', 'board', 'boardClosed', 'boardTask', 'boardAct']);
 
 export function admit(asked: Asked, port: number): Admitted | Refusal {
   if (asked.rawHeaders.length / 2 > HEADERS_MAX) return refusal(431);

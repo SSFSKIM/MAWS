@@ -10,6 +10,7 @@
 @source "../";
 @source "../../../../src/renderer/src/ui";
 @source "../../../../src/renderer/src/sheet";
+@source "../../../../src/renderer/src/task-board";
 @source "../../../../src/renderer/src/request-card";
 @source "../../../../src/renderer/src/transcript/view/markdown";
 

@@ -63,6 +63,7 @@ import { createLaneADriver, registerLaneA, type LaneAView } from './lane-a/drive
 import { createSheetService, registerSheet, type SheetService } from './sheet/service'; // the question sheet's C3 M2
 import { registerSheetRemote, type SheetBindings } from './sheet/remote'; // the question sheet's C6.1
 import { feedSheetItems } from './sheet/attention'; // the question sheet's C3 M4
+import { createTaskBoardService, type TaskBoardService } from './task-board/service'; // the Task Board's B2 M1
 import { startLibrary } from './library';
 import { registerLibraryReads } from './library/files';
 import { registerMachineOps } from './machine-ops';
@@ -198,6 +199,10 @@ export interface SpineRoot {
   // which C4's page server calls in process (the wire's `sheet.put` stamps `by: 'maws'`, and the page's lines are not the
   // app's); absent in a run refused the spine.
   sheet?: SheetService;
+  // The Task Board's B2 M1 (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §8): the board's service, the
+  // `sminos task` readers and door, which B2's page server calls in process and B3 puts the wire over; absent in a run
+  // refused the spine.
+  taskBoard?: TaskBoardService;
   // The question sheet's C6.1 (docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md §P3, N5): the index's
   // bindings of engine sessions, read synchronously, which `sheet.session` answers and mawsd's seam hands the endpoint for
   // every hand-over of a sheet; absent in a run refused the spine.
@@ -364,6 +369,21 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       service.stop();
     }]);
     sheet = service;
+  }
+
+  // The Task Board's B2 M1 (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §8, P4): the board's service,
+  // from the sheet's inputs, in every run that holds the spine. It reads nothing of the index, so lane A's condition is not
+  // its own, and making it starts nothing: the command is found and run only when a board is asked for.
+  let taskBoard: TaskBoardService | undefined;
+  if (spineRuns) {
+    const service = createTaskBoardService({
+      home: engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv)),
+      shell: engineEnv,
+      env: deps.env,
+      configHome: engineEnv.then((env) => claudeConfigDir(env, env.HOME || deps.home)),
+    });
+    parts.push(['task board', () => service.stop()]);
+    taskBoard = service;
   }
 
   // C5: the read side (launch mode, read model, the stub source in launch mode scenario). A relative scenario path is
@@ -731,6 +751,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     ...(channel === undefined ? {} : { channel }), // P5 O8 M7b
     projects: () => index.projectsSource(), // the project registry: asked by mawsd alone
     ...(sheet === undefined ? {} : { sheet }), // the question sheet's C3 M2
+    ...(taskBoard === undefined ? {} : { taskBoard }), // the Task Board's B2 M1
     ...(sheetBindings === undefined ? {} : { sheetBindings }), // the question sheet's C6.1
   };
 }

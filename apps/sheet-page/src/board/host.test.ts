@@ -1,0 +1,108 @@
+// The page's TaskBoardHost (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §12, §13; P11, P12, P21):
+// a new line goes out only for a task read on the present connection, a line sent before goes again as it was, the
+// wake word is the board's last read's, and a key is a lower-case UUID made without a secure context's API (T21).
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { commentLine, doneLine } from '@shared/task-board/lines';
+import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
+import { pageBoardHost } from './host';
+
+const KEY = '5eed0000-0000-4000-8000-00000000c001';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const APPLIED: BoardActResult = { ok: true, verdicts: [{ v: 1, key: KEY, act: 'done', verdict: 'applied', task: 't1', revision: 2, state: 'done', outcome: 't1.1', told: 'next-start' }] };
+
+const BUSY: BoardActResult = { ok: false, why: 'busy', message: 'The board is busy.' };
+
+function harness(current: (task: string) => boolean = () => true, wakesMaws = () => false, answer: () => BoardActResult = () => APPLIED) {
+  const sent: BoardActLine[][] = [];
+  let pairing = 0;
+  const api = { act: vi.fn(async (lines: readonly BoardActLine[]) => (sent.push([...lines]), answer())) };
+  return { host: pageBoardHost({ api, current, pairing: () => pairing, wakesMaws }), api, sent, repair: () => void (pairing += 1) };
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+describe('the page’s board host', () => {
+  it('hands the door one line a press and answers what the door answered', async () => {
+    const { host, sent } = harness();
+    const line = doneLine({ key: KEY, task: 't1', revision: 2, text: 'logged in', wake: null });
+    expect(await host.act(line)).toEqual(APPLIED);
+    expect(sent).toEqual([[line]]);
+  });
+
+  it('sends no new line for a task not read on the present connection, and answers it failed (P21)', async () => {
+    const { host, api } = harness(() => false);
+    expect(await host.act(doneLine({ key: KEY, task: 't1', revision: 2, text: '', wake: true }))).toEqual({ ok: false, why: 'failed', message: expect.any(String) });
+    expect(api.act).not.toHaveBeenCalled();
+  });
+
+  it('sends a line it sent before and not yet answered again as it was, current or not, whatever line it is handed under that key (P11)', async () => {
+    let current = true;
+    const { host, sent } = harness(() => current, undefined, () => BUSY);
+    const first = commentLine({ key: KEY, task: 't1', text: 'which account?', wake: true });
+    await host.act(first);
+    current = false;
+    await host.act({ ...first, text: 'something else' });
+    expect(sent).toEqual([[first], [first]]);
+  });
+
+  it('keeps a line only until the door answered its act with a verdict, or refused it whole', async () => {
+    let answer: BoardActResult = APPLIED;
+    let current = true;
+    const { host, api } = harness(() => current, undefined, () => answer);
+    const line = doneLine({ key: KEY, task: 't1', revision: 2, text: '', wake: null });
+    await host.act(line);
+    current = false;
+    expect(await host.act(line)).toMatchObject({ ok: false, why: 'failed' }); // answered: a new line, on a task not current
+    expect(api.act).toHaveBeenCalledTimes(1);
+    current = true;
+    answer = { ok: false, why: 'refused', message: 'The door took none of these.' };
+    const other = { ...line, key: '5eed0000-0000-4000-8000-00000000c009' };
+    await host.act(other);
+    current = false;
+    await host.act(other);
+    expect(api.act).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps no line under another pairing', async () => {
+    let current = true;
+    const { host, api, repair } = harness(() => current, undefined, () => BUSY);
+    const line = commentLine({ key: KEY, task: 't1', text: 'which account?', wake: null });
+    await host.act(line);
+    current = false;
+    repair();
+    expect(await host.act(line)).toMatchObject({ ok: false, why: 'failed' });
+    expect(api.act).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks whether a task is current of the surface, at the moment it is asked', () => {
+    const asked: string[] = [];
+    const { host } = harness((task) => (asked.push(task), task === 't1'));
+    expect(host.current('t1')).toBe(true);
+    expect(host.current('t2')).toBe(false);
+    expect(asked).toEqual(['t1', 't2']);
+  });
+
+  it('reads whether MAWS wakes a MAWS-run session from the board’s last read, each time it is asked (P12)', () => {
+    let wakes = false;
+    const { host } = harness(undefined, () => wakes);
+    expect(host.wakesMawsSessions).toBe(false);
+    wakes = true;
+    expect(host.wakesMawsSessions).toBe(true);
+  });
+
+  it('makes a key a lower-case UUID from getRandomValues, never randomUUID (T21)', () => {
+    const randomUUID = vi.spyOn(crypto, 'randomUUID');
+    const { host } = harness();
+    const keys = new Set(Array.from({ length: 50 }, () => host.newKey()));
+    expect(keys.size).toBe(50);
+    for (const key of keys) expect(key).toMatch(UUID);
+    expect(randomUUID).not.toHaveBeenCalled();
+  });
+
+  it('opens a link in a new tab with no opener and no referrer', () => {
+    const open = vi.fn();
+    const host = pageBoardHost({ api: { act: vi.fn() }, current: () => true, pairing: () => 0, wakesMaws: () => false, open });
+    host.openLink('https://console.example.com/login');
+    expect(open).toHaveBeenCalledWith('https://console.example.com/login', '_blank', 'noopener,noreferrer');
+  });
+});
