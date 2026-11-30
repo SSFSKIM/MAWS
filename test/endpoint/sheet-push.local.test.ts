@@ -113,17 +113,23 @@ async function scene(name: string, options: EndpointOptions = {}, session: strin
  * the ref's machine already listed, its key replaced (an enrollment after an unenrollment).
  */
 async function enroll(endpoint: Endpoint, ref: string, name: string, again: boolean): Promise<void> {
-  const issued = (await (await hub.fetchAs(ADMIN, '/api/enrollments', { body: {} })).json()) as EnrollmentIssued;
+  // a code for a machine the org lists already names it
+  const issued = (await (await hub.fetchAs(ADMIN, '/api/enrollments', { body: again ? { machine: name } : {} })).json()) as EnrollmentIssued;
   const code = encodeEnrollmentCodeV2({ hub: hub.url, token: issued.token, roots: [await keyId(a1.stepUp.pub)], recoveryPub: recovery.pub, k: base64urlEncode(crypto.getRandomValues(new Uint8Array(32))) });
   const enrolling = endpoint.cli('enroll', ['--name', name, '--wait', '30', '--json'], code);
   const key = await until(async () => {
     const response = await hub.fetchAs(ADMIN, `/api/enrollments/${issued.enrollment.id}/key`);
     return response.status === 200 ? ((await response.json()) as EnrollmentKey) : (await response.body?.cancel(), null);
   }, 'the posted key');
+  // a machine listed already takes its new key, the old one retiring in the same step
+  const before = head.state.machines.find((machine) => machine.ref === ref);
+  const retired = again && before !== undefined ? { keyId: await keyId(before.pub), pub: before.pub, notAfter: new Date().toISOString(), holder: { machine: ref } } : null;
   await accept((s) => {
     const listed = s.machines.find((machine) => machine.ref === ref);
-    if (again && listed !== undefined) listed.pub = key.pub;
-    else {
+    if (again && listed !== undefined) {
+      listed.pub = key.pub;
+      if (retired !== null) s.retired.push(retired);
+    } else {
       s.machines.push({ name, ref, pub: key.pub, owners: [A] });
       s.machineNames.push({ name, ref });
     }
