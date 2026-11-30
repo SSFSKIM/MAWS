@@ -419,6 +419,14 @@ Four milestones. M1 makes the app a device that lists `rl2.sheet` and reads what
 
 **Gate.** Class 1a, `e2e:lane-a`, `e2e:transcript`, `e2e:remote`.
 
+**As built (M3)** (what M4 reads):
+
+- The store holds `local`, this Mac's ref, set at connect, so `selectSheetSession` tells another machine's address from this Mac's. `watchSheet(key, ids?, client?)`: `ids` is second, the client third.
+- A `sheet.changed` from a machine the store does not hold as serving is ignored, and a watched sheet of such a machine has a null model, so `SheetInPlace` draws its fallback, today's card.
+- `listSheets` keeps memories; only main's null for a session (or `forgetSheets`) drops them. A failed lookup keeps what the lookups held before; a lookup alone is laid over the latest view held. A read gives up after three restarts (four passes).
+- The ids whose closing a lookup answered too large are held in the view's entry (`closedTooLarge`). The transcript's row watches twice, once plainly and once with its ids, so a change of ids asks a lookup alone and never drops the model.
+- `unavailableOn` names the machine by its roster name. No panel guard kept the Sheet tool out of another machine's terminal session's side column; `openSheet` was the only guard.
+
 ### M4 — The remote e2e group: the acceptance as written
 
 **At its end.** `e2e:remote` holds the child's acceptance as cases, for a terminal session and for a MAWS-run session of machine B, and every clause of the table has its evidence named in this document.
