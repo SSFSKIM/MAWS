@@ -1,0 +1,144 @@
+// The Task Board's live run's processes (test/support/board-live-lifecycle.ts; docs/doperpowers/plans/
+// 2026-11-28-task-board-b2-local-page.md, M5's Decisions): what the teardown takes for the run's, how it ends a process
+// and sees it exit, the sweep, and when the scratch may go, each failure path driven with a fake account of processes
+// and a clock that moves only when the code under test sleeps.
+import { describe, expect, it } from 'vitest';
+import { end, exited, killMarked, marked, quiesce, removal, sweep, takeWoken, type ProcessOps } from './board-live-lifecycle';
+
+const CONFIG = '/tmp/b2l.x/home/.claude';
+const SMINOS = '/tmp/b2l.x/s';
+const MARKS = [`CLAUDE_CONFIG_DIR=${CONFIG}`, `SMINOS_HOME=${SMINOS}`];
+
+interface Fake {
+  line: string;
+  identity: string | null; // null: its start cannot be read
+  onTerm?: 'exit' | 'stay';
+  onKill?: 'exit' | 'stay';
+  exitsAt?: number; // exits by itself once the fake's clock reaches this
+}
+
+/** An account of processes: each ends on the signals it is told to, a scan fails while `scanFails`, and time is the fake's. */
+function account(procs: Record<number, Fake>, { scanFails = false } = {}) {
+  let clock = 0;
+  const signals: string[] = [];
+  const running = new Map(Object.entries(procs).map(([pid, p]) => [Number(pid), { ...p }]));
+  const fails = { scan: scanFails };
+  const now = () => {
+    for (const [pid, p] of running) if (p.exitsAt !== undefined && clock >= p.exitsAt) running.delete(pid);
+    return running;
+  };
+  const ops: ProcessOps = {
+    scan: () => (fails.scan ? null : [...now()].map(([pid, p]) => ({ pid, line: p.line }))),
+    line: (pid) => now().get(pid)?.line ?? null,
+    alive: (pid) => now().has(pid),
+    identity: (pid) => (now().has(pid) ? running.get(pid)!.identity : null),
+    signal: (pid, name) => {
+      signals.push(`${pid} ${name}`);
+      const p = running.get(pid);
+      if (p && (name === 'SIGTERM' ? (p.onTerm ?? 'exit') : (p.onKill ?? 'exit')) === 'exit') running.delete(pid);
+    },
+    sleep: async (ms) => void (clock += ms),
+    now: () => clock,
+  };
+  return { ops, signals, running, fails, reuse: (pid: number, p: Fake) => running.set(pid, p) };
+}
+
+const ours = (extra = '') => `claude --bg --resume s1 HOME=/tmp/b2l.x/home CLAUDE_CONFIG_DIR=${CONFIG} SMINOS_HOME=${SMINOS}${extra}`;
+
+describe('the woken session, taken for the run’s', () => {
+  it('only with both scratch homes in its environment and its start readable', () => {
+    const { ops } = account({
+      10: { line: ours(), identity: 'Mon 10:00 claude' },
+      11: { line: `claude --bg --resume s1 CLAUDE_CONFIG_DIR=${CONFIG} SMINOS_HOME=/home/someone/.sminos`, identity: 'Mon 10:00 claude' },
+      12: { line: ours(), identity: null },
+    });
+    expect(takeWoken(ops, 10, { config: CONFIG, sminosHome: SMINOS })).toEqual({ state: 'held', held: { pid: 10, identity: 'Mon 10:00 claude', command: 'claude' } });
+    expect(takeWoken(ops, 11, { config: CONFIG, sminosHome: SMINOS })).toEqual({ state: 'foreign', why: 'its SMINOS_HOME is not the scratch\'s' });
+    expect(takeWoken(ops, 12, { config: CONFIG, sminosHome: SMINOS })).toMatchObject({ state: 'foreign' });
+    expect(takeWoken(ops, 13, { config: CONFIG, sminosHome: SMINOS })).toEqual({ state: 'gone' });
+  });
+
+  it('is let go only once its exit is seen: SIGTERM, then SIGKILL, then "running" when neither ends it', async () => {
+    const polite = account({ 10: { line: ours(), identity: 'A' } });
+    expect(await end(polite.ops, { pid: 10, identity: 'A', command: 'claude' })).toBe('exited');
+    expect(polite.signals).toEqual(['10 SIGTERM']);
+
+    const stubborn = account({ 10: { line: ours(), identity: 'A', onTerm: 'stay' } });
+    expect(await end(stubborn.ops, { pid: 10, identity: 'A', command: 'claude' })).toBe('exited');
+    expect(stubborn.signals).toEqual(['10 SIGTERM', '10 SIGKILL']);
+
+    const stuck = account({ 10: { line: ours(), identity: 'A', onTerm: 'stay', onKill: 'stay' } });
+    expect(await end(stuck.ops, { pid: 10, identity: 'A', command: 'claude' }, { termMs: 1_000, killMs: 1_000 })).toBe('running');
+    expect(stuck.ops.now()).toBeLessThanOrEqual(2_200); // bounded
+  });
+
+  it('reads a pid held by a later process as the run’s one exited, and signals nothing to it', async () => {
+    const { ops, signals, reuse } = account({});
+    reuse(10, { line: 'vim notes.txt', identity: 'B' });
+    expect(exited(ops, { pid: 10, identity: 'A', command: 'claude' })).toBe(true);
+    expect(await end(ops, { pid: 10, identity: 'A', command: 'claude' })).toBe('exited');
+    expect(signals).toEqual([]);
+  });
+
+  it('signals nothing while its start cannot be read, and does not let it go', async () => {
+    const { ops, signals } = account({ 10: { line: ours(), identity: null } });
+    expect(await end(ops, { pid: 10, identity: 'A', command: 'claude' }, { termMs: 500, killMs: 500 })).toBe('running');
+    expect(signals).toEqual([]);
+  });
+});
+
+describe('the sweep of the scratch’s processes', () => {
+  it('ends every process that carries a mark, and none that does not', async () => {
+    const { ops, signals, running } = account({
+      20: { line: ours(), identity: 'A' },
+      21: { line: `tmux -L qs4-1 HOME=/tmp/b2l.x/home SMINOS_HOME=${SMINOS}`, identity: 'B', onTerm: 'stay' },
+      22: { line: `claude HOME=/home/someone CLAUDE_CONFIG_DIR=${CONFIG}x`, identity: 'C' },
+    });
+    expect(await sweep(ops, MARKS)).toEqual({ scanned: true, ended: ['20 claude', '21 tmux'], left: [] });
+    expect(signals).toEqual(['20 SIGTERM', '21 SIGTERM', '21 SIGKILL']);
+    expect([...running.keys()]).toEqual([22]);
+  });
+
+  it('tells a failed scan from an empty one, and names what still runs', async () => {
+    expect(await sweep(account({}, { scanFails: true }).ops, MARKS)).toEqual({ scanned: false, ended: [], left: [] });
+    expect(await sweep(account({}).ops, MARKS)).toEqual({ scanned: true, ended: [], left: [] });
+    const stuck = account({ 20: { line: ours(), identity: 'A', onTerm: 'stay', onKill: 'stay' } });
+    expect(await sweep(stuck.ops, MARKS, { termMs: 500, killMs: 500 })).toEqual({ scanned: true, ended: [], left: ['20 claude'] });
+  });
+
+  it('kills every marked process at once when the cap is passed, and says when it could not look', () => {
+    const { ops, signals } = account({ 20: { line: ours(), identity: 'A' }, 22: { line: 'zsh HOME=/home/someone', identity: 'C' } });
+    expect(killMarked(ops, MARKS)).toEqual(['20 claude']);
+    expect(signals).toEqual(['20 SIGKILL']);
+    expect(killMarked(account({}, { scanFails: true }).ops, MARKS)).toBeNull();
+  });
+
+  it('reads a marked process as a mark on its environment’s words, not on a prefix of one', () => {
+    expect(marked(`x SMINOS_HOME=${SMINOS}`, MARKS)).toBe(true);
+    expect(marked(`x SMINOS_HOME=${SMINOS}2 PATH=/bin`, MARKS)).toBe(false);
+  });
+});
+
+describe('the held acts, released', () => {
+  it('are waited for until they exit, a pid now another process’s counted as done', async () => {
+    const act = `python3 sminos task act SMINOS_HOME=${SMINOS}`;
+    const finishing = account({ 30: { line: act, identity: 'A', exitsAt: 1_000 }, 31: { line: 'unrelated', identity: 'Z' } });
+    expect(await quiesce(finishing.ops, [30, 31], MARKS, 5_000)).toEqual([]);
+    expect(finishing.ops.now()).toBeLessThan(5_000);
+    const stuck = account({ 30: { line: act, identity: 'A' } });
+    expect(await quiesce(stuck.ops, [30], MARKS, 5_000)).toEqual([30]);
+    expect(stuck.ops.now()).toBeLessThanOrEqual(5_200);
+  });
+});
+
+describe('the scratch, removed', () => {
+  it('only once the woken session is seen to exit and a sweep that scanned leaves nothing', () => {
+    const clean = { scanned: true, ended: ['20 claude'], left: [] };
+    expect(removal(clean, 'exited')).toEqual({ remove: true });
+    expect(removal(clean, 'none')).toEqual({ remove: true });
+    expect(removal(clean, 'running')).toMatchObject({ remove: false, why: expect.stringMatching(/exit was not seen/) });
+    expect(removal(clean, 'foreign')).toMatchObject({ remove: false });
+    expect(removal({ scanned: false, ended: [], left: [] }, 'exited')).toMatchObject({ remove: false, why: expect.stringMatching(/could not be scanned/) });
+    expect(removal({ scanned: true, ended: [], left: ['21 tmux'] }, 'exited')).toMatchObject({ remove: false, why: expect.stringMatching(/21 tmux/) });
+  });
+});

@@ -1,14 +1,15 @@
 // The Task Board's live run, what it decides without running anything (test/support/board-live.ts; docs/doperpowers/
 // plans/2026-11-28-task-board-b2-local-page.md, M5's Decisions): its variables and their defaults, the refusal of a
 // real home, a process's environment read from `ps -E`, the plugins' listing, the pinned commit, the line above the
-// prompt, the project's log by identity and what the run reads of a transcript.
+// prompt, the project's log by identity, what the run reads of a transcript, the spend its cap watches, the bounds its
+// timed steps hold and step 9's evidence.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { GATEWAY_AUTH_TOKEN, RELAY_URL } from '../../src/engine-host/launch';
 import {
-  bashCallsFrom, boardLiveConfig, DEFAULT_PORT, DOPERPOWERS_SOURCE, envHas, envValue, firstMessageFrom, hookContextFrom, installPathOf, isNoticeTo, jsonLines, modelCalls, newEvents, pinnedCommit,
-  pluginProblems, RELAY_TOKEN, scratchRefusal, taskLine, textsOf, within, type ConfigDeps, type LogEvent, type Row,
+  bashCallsFrom, boardLiveConfig, boundFrom, DEFAULT_PORT, doneNoticeProblems, DOPERPOWERS_SOURCE, envHas, envValue, firstMessageFrom, hookContextFrom, installPathOf, isNoticeTo, jsonLines, LAST_STEP, modelCalls,
+  newEvents, outcomeProblems, pinnedCommit, pluginProblems, RELAY_TOKEN, scratchRefusal, spendBreach, spendOf, taskLine, textsOf, within, type ConfigDeps, type LogEvent, type Row,
 } from './board-live';
 
 const deps = (over: Partial<ConfigDeps> = {}): ConfigDeps => ({
@@ -31,9 +32,10 @@ describe('the run’s variables', () => {
       model: 'haiku',
       budget: 1,
       port: DEFAULT_PORT,
-      until: 99,
+      until: LAST_STEP,
+      partial: false,
       route: 'relay',
-      modelEnv: { ANTHROPIC_BASE_URL: RELAY_URL, ANTHROPIC_AUTH_TOKEN: RELAY_TOKEN, ENABLE_TOOL_SEARCH: 'true' },
+      modelEnv: { ANTHROPIC_BASE_URL: RELAY_URL, ANTHROPIC_AUTH_TOKEN: RELAY_TOKEN, ENABLE_TOOL_SEARCH: 'true', ANTHROPIC_MODEL: 'haiku', CLAUDE_CODE_SUBAGENT_MODEL: 'haiku' },
     });
     expect(RELAY_TOKEN).toBe(GATEWAY_AUTH_TOKEN);
   });
@@ -46,6 +48,7 @@ describe('the run’s variables', () => {
         BOARD_LIVE_OUT: '/tmp/board-evidence',
         BOARD_LIVE_CLAUDE: '/opt/claude',
         BOARD_LIVE_MODEL: 'claude-haiku-4-5',
+        BOARD_LIVE_PAID_MODEL: 'claude-haiku-4-5',
         BOARD_LIVE_BUDGET: '0.5',
         BOARD_LIVE_PORT: '47600',
         BOARD_LIVE_UNTIL: '4',
@@ -55,12 +58,28 @@ describe('the run’s variables', () => {
       },
       deps(),
     );
-    expect(config).toEqual({ doperpowers: '/src/doperpowers', ref: 'abc123', out: '/tmp/board-evidence', claude: '/opt/claude', model: 'claude-haiku-4-5', budget: 0.5, port: 47600, until: 4, route: 'environment', modelEnv: { ANTHROPIC_API_KEY: 'key', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-haiku-4-5' } });
+    expect(config).toEqual({
+      doperpowers: '/src/doperpowers', ref: 'abc123', out: '/tmp/board-evidence', claude: '/opt/claude', model: 'claude-haiku-4-5', budget: 0.5, port: 47600, until: 4, partial: true, route: 'environment',
+      modelEnv: { ANTHROPIC_API_KEY: 'key', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-haiku-4-5', ANTHROPIC_MODEL: 'claude-haiku-4-5', CLAUDE_CODE_SUBAGENT_MODEL: 'claude-haiku-4-5' },
+    });
+  });
+
+  it('pins Haiku: another model only when BOARD_LIVE_PAID_MODEL names it word for word', () => {
+    expect(() => boardLiveConfig({ BOARD_LIVE_MODEL: 'sonnet' }, deps())).toThrow(/BOARD_LIVE_PAID_MODEL names it too/);
+    expect(() => boardLiveConfig({ BOARD_LIVE_MODEL: 'sonnet', BOARD_LIVE_PAID_MODEL: 'opus' }, deps())).toThrow(/BOARD_LIVE_PAID_MODEL/);
+    expect(boardLiveConfig({ BOARD_LIVE_MODEL: 'sonnet', BOARD_LIVE_PAID_MODEL: 'sonnet' }, deps()).modelEnv.ANTHROPIC_MODEL).toBe('sonnet');
+    expect(boardLiveConfig({ BOARD_LIVE_PAID_MODEL: 'sonnet' }, deps()).model).toBe('haiku');
+    expect(boardLiveConfig({ ANTHROPIC_API_KEY: 'k', ANTHROPIC_MODEL: 'opus' }, deps()).modelEnv.ANTHROPIC_MODEL).toBe('haiku');
+  });
+
+  it('reads a run that stops before the last step as partial', () => {
+    expect(boardLiveConfig({ BOARD_LIVE_UNTIL: String(LAST_STEP - 1) }, deps()).partial).toBe(true);
+    expect(boardLiveConfig({ BOARD_LIVE_UNTIL: String(LAST_STEP) }, deps()).partial).toBe(false);
   });
 
   it('reads a model variable that names no credential as no route of its own: the relay', () => {
     expect(boardLiveConfig({ ANTHROPIC_DEFAULT_HAIKU_MODEL: 'x' }, deps()).route).toBe('relay');
-    expect(boardLiveConfig({ ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', ANTHROPIC_AUTH_TOKEN: 't' }, deps()).modelEnv).toEqual({ ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', ANTHROPIC_AUTH_TOKEN: 't' });
+    expect(boardLiveConfig({ ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', ANTHROPIC_AUTH_TOKEN: 't' }, deps()).modelEnv).toEqual({ ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', ANTHROPIC_AUTH_TOKEN: 't', ANTHROPIC_MODEL: 'haiku', CLAUDE_CODE_SUBAGENT_MODEL: 'haiku' });
   });
 
   it('finds the engine on PATH, else in ~/.local/bin, else refuses', () => {
@@ -74,6 +93,7 @@ describe('the run’s variables', () => {
     [{ BOARD_LIVE_BUDGET: '0' }, /positive/],
     [{ BOARD_LIVE_BUDGET: 'lots' }, /positive/],
     [{ BOARD_LIVE_UNTIL: '2.5' }, /whole number/],
+    [{ BOARD_LIVE_UNTIL: '99' }, /from 0 to 11/],
     [{ BOARD_LIVE_OUT: '/home/someone/evidence' }, /test-results\/ \(ignored by git\) or a temporary directory/],
     [{ BOARD_LIVE_OUT: 'docs/evidence' }, /test-results/],
     [{ BOARD_LIVE_OUT: '/tmp' }, /test-results/],
@@ -198,5 +218,72 @@ describe('a transcript', () => {
 
   it('counts each model call once, at its last row', () => {
     expect(modelCalls(rows)).toEqual({ calls: 2, models: ['claude-haiku-4-5'], usage: { input_tokens: 30, output_tokens: 7, cache_creation_input_tokens: 0, cache_read_input_tokens: 7 } });
+  });
+});
+
+describe('the spend, watched against the cap', () => {
+  const call = (id: string, model: string | undefined, usage: Record<string, number>): Row => ({ type: 'assistant', message: { id, model, content: [], usage } });
+
+  it('prices each call by its own model, once at its last row, a long Haiku 5.5 prompt at its longer rate', () => {
+    const spend = spendOf([
+      call('a', 'claude-haiku-4-5-20251001', { input_tokens: 1_000_000, output_tokens: 0 }),
+      call('a', 'claude-haiku-4-5-20251001', { input_tokens: 1_000_000, output_tokens: 1_000_000 }), // its last row: US$1 + US$5
+      call('b', 'claude-haiku-5-5', { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 100_000, cache_read_input_tokens: 0 }), // a prompt of 100,000: US$0.0125
+      call('c', 'claude-haiku-5-5', { input_tokens: 0, output_tokens: 1_000_000, cache_read_input_tokens: 200_000 }), // a long prompt: 0.2 x 0.05 + 2.5
+      call('d', '<synthetic>', { input_tokens: 0, output_tokens: 0 }),
+    ]);
+    expect(spend.calls).toBe(3);
+    expect(spend.unpriced).toEqual([]);
+    expect(spend.usd).toBeCloseTo(6 + 0.0125 + 0.01 + 2.5, 6);
+    expect(spendBreach(spend, 10)).toBeNull();
+    expect(spendBreach(spend, 5)).toMatch(/passed the run's cap of US\$5/);
+  });
+
+  it('fails closed: a call it cannot price stops the run whatever its size', () => {
+    const spend = spendOf([call('a', 'claude-mystery-9', { input_tokens: 1, output_tokens: 1 }), call('b', undefined, { input_tokens: 1, output_tokens: 0 }), call('c', '<synthetic>', { input_tokens: 3, output_tokens: 0 })]);
+    expect(spend.unpriced.sort()).toEqual(['(no model named)', '<synthetic>', 'claude-mystery-9']);
+    expect(spendBreach(spend, 100)).toMatch(/cannot price/);
+  });
+});
+
+describe('the timed steps', () => {
+  it('times a bound from the moment the run saw, and leaves at least a millisecond to a wait', () => {
+    let now = 1_000;
+    const bound = boundFrom(1_000, 5_000, () => now);
+    now = 3_500;
+    expect(bound.elapsed()).toBe(2_500);
+    expect(bound.left()).toBe(2_500);
+    now = 7_000;
+    expect(bound.left()).toBe(1);
+    expect(bound.elapsed()).toBe(6_000);
+  });
+});
+
+describe('step 9’s evidence', () => {
+  const text = '[tasks v1] The human marked t1 done, a task you assigned. Read it: sminos task show t1';
+  const notice: LogEvent = { writer: 'm/1', seq: 4, kind: 'human', notice: 'tasks', to: [{ session: 'S', alias: 'a' }], text };
+
+  it('takes as the Done’s notice exactly one new event, its text word for word, to the asker alone', () => {
+    expect(doneNoticeProblems([notice], { text, session: 'S' })).toEqual([]);
+    expect(doneNoticeProblems([], { text, session: 'S' })).toEqual(['the log holds 0 new events, not one: none']);
+    expect(doneNoticeProblems([notice, { ...notice, seq: 5, kind: 'say' }], { text, session: 'S' })[0]).toMatch(/2 new events/);
+    expect(doneNoticeProblems([{ ...notice, text: `${text}!` }], { text, session: 'S' })[0]).toMatch(/its text is/);
+    expect(doneNoticeProblems([{ ...notice, to: [{ session: 'S' }, { session: 'T' }] }], { text, session: 'S' })[0]).toMatch(/not the asker S alone/);
+    expect(doneNoticeProblems([{ ...notice, notice: undefined }], { text, session: 'S' })[0]).toMatch(/not the board's notice/);
+  });
+
+  it('holds the outcome a verdict named to its act, its showing and, for a wake, its sending', () => {
+    const send = { state: 'sent', how: 'notice', at: 'x', session: 'S', agent: null, liveOnly: false, project: 'p', answer: 'woken' };
+    const done = { key: 't1.2', kind: 'done', text: 'note', wake: true, shown: { session: 'S' }, send };
+    const want = { key: 't1.2', kind: 'done', text: 'note', session: 'S', woke: true };
+    expect(outcomeProblems(done, want)).toEqual([]);
+    expect(outcomeProblems({ ...done, send: { ...send, answer: 'woken?' } }, want)).toEqual([]);
+    expect(outcomeProblems(undefined, want)).toEqual(['no outcome t1.2']);
+    expect(outcomeProblems({ ...done, send: { ...send, answer: 'owed' } }, want)).toEqual(['t1.2\'s send was answered "owed", not a wake (woken or woken?)']);
+    expect(outcomeProblems({ ...done, send: { ...send, liveOnly: true, session: 'T' } }, want)).toHaveLength(2);
+    expect(outcomeProblems({ ...done, shown: null }, want)).toEqual(['t1.2 is shown to null, not S']);
+    const declined = { key: 't3.1', kind: 'declined', text: 'not mine', wake: false, shown: { session: 'S' }, send: null };
+    expect(outcomeProblems(declined, { key: 't3.1', kind: 'declined', text: 'not mine', session: 'S', woke: false })).toEqual([]);
+    expect(outcomeProblems(declined, { key: 't3.1', kind: 'done', text: 'not mine', session: 'S', woke: false })).toHaveLength(1);
   });
 });

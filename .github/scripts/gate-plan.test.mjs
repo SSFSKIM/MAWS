@@ -226,6 +226,21 @@ test('a live run refuses any gate that is not a live group: e2e:default, a fake 
   assert.match(dispatched.stderr, /not e2e:default:/);
 });
 
+// The Task Board's B2 M5: its live run is one of gate.yml's live groups, so a live run naming it alone is admitted, on
+// the home Mac, and any other run refuses it.
+test('a live run takes e2e:board-live alone, as gate.yml lists it; a run that is not live refuses it', () => {
+  const own = ownLists();
+  assert.ok(own.LIVE_E2E.split(/\s+/).includes('board-live'));
+  const admitted = plan({ ...own, GATE_RUNNER: 'pool', GATE_E2E_RUNNER: 'macos', HEAD_MESSAGE: livePush('e2e:board-live', '\nRunner: macos\nLive: yes') }).outputs;
+  assert.equal(admitted.live, 'true');
+  assert.deepEqual(placement(admitted), { 'board-live': [homeMac, 80] });
+  const dispatched = plan({ ...own, GATE_RUNNER: 'pool', EVENT: 'workflow_dispatch', INPUT_GATES: 'e2e:board-live', INPUT_RUNNER: 'macos', INPUT_LIVE: 'true' }).outputs;
+  assert.equal(dispatched.live, 'true');
+  const { status, stderr } = refusal({ ...own, GATE_RUNNER: 'pool', GATE_E2E_RUNNER: 'macos', HEAD_MESSAGE: livePush('e2e:board-live', '\nRunner: macos') });
+  assert.equal(status, 1);
+  assert.equal(stderr, 'gate-plan: e2e:board-live run only in a live run, a paid one: ask with Live: yes (ci-gate.sh --live)\n');
+});
+
 // design-live and dashboard-live set MAWS_LIVE=1 in their own scripts, so outside a live run they would spend.
 test('a run that is not live refuses a live group, whether a trailer or a dispatch asks for it', () => {
   for (const scenario of [
@@ -267,9 +282,15 @@ test("every LIVE_E2E group's spec skips on a flag the e2e job sets under live", 
   for (const group of groups) {
     const script = scripts[`e2e:${group}`];
     assert.ok(script, `e2e:${group} has a package script`);
-    const specs = script.split(/\s+/).filter((word) => /^(e2e\/.*\.spec\.ts|test\/live\/.*\.live\.test\.ts)$/.test(word));
+    // A root script that is a workspace package's own (`pnpm --filter <package> <script>`, board-live's) is read in that
+    // package, its spec's path under the package's directory; a driver there is a *.rig.ts, which no suite collects.
+    const filtered = /^pnpm --filter ([\w-]+) ([\w:-]+)$/.exec(script);
+    const dir = filtered ? join('apps', filtered[1]) : '.';
+    const words = filtered ? JSON.parse(readFileSync(join(root, dir, 'package.json'), 'utf8')).scripts[filtered[2]] : script;
+    assert.ok(words, `${script} names a script of its package`);
+    const specs = words.split(/\s+/).filter((word) => /^(e2e\/.*\.(spec|rig)\.ts|test\/live\/.*\.live\.test\.ts)$/.test(word));
     assert.equal(specs.length, 1, `e2e:${group} runs one spec`);
-    const flags = [...readFileSync(join(root, specs[0]), 'utf8').matchAll(/(?:test\.skip|describe\.skipIf)\(process\.env\.(MAWS_\w+) !== '1'/g)].map((match) => match[1]);
+    const flags = [...readFileSync(join(root, dir, specs[0]), 'utf8').matchAll(/(?:test\.skip|describe\.skipIf)\(process\.env\.(MAWS_\w+) !== '1'/g)].map((match) => match[1]);
     assert.equal(flags.length, 1, `${specs[0]} skips on one flag`);
     assert.ok(exported.includes(flags[0]), `${specs[0]} skips without ${flags[0]}, which the e2e job does not set under live`);
   }
@@ -385,13 +406,14 @@ test("gate.yml's proven-VM groups run on Solo Mac, or the named VM lane alone; e
   // The measured groups, which only a run naming them takes; class 1a on the Mac carries the wait too.
   const measured = plan({ ...own, HEAD_MESSAGE: `ci-gate: test\n\nGates: ${own.MEASURED_E2E.split(/\s+/).filter((group) => !own.LIVE_E2E.includes(group)).map((group) => `e2e:${group}`).join(',')}\nRunner: macos\nClass1a: macos` }).outputs;
   // daemon-idle-render's three windows take its own 90 minutes (E2E_MINUTES, P5 O17 M7), the home Mac's wait on top.
-  assert.equal(own.E2E_MINUTES, 'daemon-idle-render=90 p1-live=45 default=45');
+  assert.equal(own.E2E_MINUTES, 'daemon-idle-render=90 p1-live=45 default=45 board-live=70');
   for (const [group, where] of Object.entries(placement(measured))) assert.deepEqual(where, [homeMac, group === 'daemon-idle-render' ? 100 : UNBUILT_MEASURED.has(group) ? 55 : 70], group);
   assert.deepEqual(JSON.parse(measured.timeouts), { static: 40, unit: 40, probes: 40, unit_darwin: 40 });
   // A live run of every live group: all on the home Mac; p1-live, every sitting in one invocation, its own 45 minutes.
   const live = plan({ ...own, HEAD_MESSAGE: `ci-gate: test\n\nGates: ${own.LIVE_E2E.split(/\s+/).map((group) => `e2e:${group}`).join(',')}\nRunner: macos\nLive: yes` }).outputs;
   assert.equal(live.live, 'true');
-  for (const [group, where] of Object.entries(placement(live))) assert.deepEqual(where, [homeMac, group === 'p1-live' ? 55 : UNBUILT_MEASURED.has(group) ? 55 : 40], group);
+  // board-live (the Task Board's B2 M5) its own 70.
+  for (const [group, where] of Object.entries(placement(live))) assert.deepEqual(where, [homeMac, group === 'p1-live' ? 55 : group === 'board-live' ? 80 : UNBUILT_MEASURED.has(group) ? 55 : 40], group);
 });
 
 test('only measured, MAC_HOME_E2E and live e2e jobs ask for the home Mac; other placements keep their labels', () => {
