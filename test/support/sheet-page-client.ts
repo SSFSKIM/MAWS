@@ -132,16 +132,32 @@ export class Tab {
   }
 
   // The next frame after `seen` of them, or the close
-  async next(seen = this.frames.length, ms = 3_000): Promise<Record<string, unknown> | { closed: number }> {
+  next(seen = this.frames.length, ms = 3_000): Promise<Record<string, unknown> | { closed: number }> {
+    return this.nth(() => this.frames, seen, ms);
+  }
+
+  // The sheet's own frames: every one but the Task Board's `board` messages, which a paired tab is sent too while the
+  // board is on (its default since the board's B2 M5), at a time of their own beside the sheet's
+  sheetFrames(): Record<string, unknown>[] {
+    return this.frames.filter((frame) => frame.t !== 'board');
+  }
+
+  // The next of the sheet's own frames after `seen` of them, or the close
+  sheetNext(seen = this.sheetFrames().length, ms = 3_000): Promise<Record<string, unknown> | { closed: number }> {
+    return this.nth(() => this.sheetFrames(), seen, ms);
+  }
+
+  private async nth(frames: () => Record<string, unknown>[], seen: number, ms: number): Promise<Record<string, unknown> | { closed: number }> {
     const until = Date.now() + ms;
-    while (this.frames.length <= seen && this.closed === null) {
+    while (frames().length <= seen && this.closed === null) {
       if (Date.now() > until) throw new Error('no frame and no close in time');
       await new Promise<void>((done) => {
         this.waiters.push(done);
         setTimeout(done, 50);
       });
     }
-    return this.frames.length > seen ? this.frames[seen]! : { closed: this.closed! };
+    const got = frames();
+    return got.length > seen ? got[seen]! : { closed: this.closed! };
   }
 
   async closedWith(ms = 3_000): Promise<number> {
