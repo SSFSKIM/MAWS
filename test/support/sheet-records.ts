@@ -17,34 +17,43 @@ export const fixtureSession = (name: string): string => (readJson(join(SHEET_FIX
  * already stand queued. `as` seeds it as another session's record (its directory and its `state.json`'s `session`), so
  * one fixture can stand for two sessions of a launch. Answers the record's session.
  */
-export function seedRecord(home: string, name: string, side: 'before' | 'after' = 'before', as?: string): string {
+export function seedRecord(home: string, name: string, side: 'before' | 'after' = 'before', as?: string, edit?: (state: StoredState) => StoredState): string {
   const fixture = fixtureSession(name);
   const session = as ?? fixture;
   const from = join(SHEET_FIXTURES, name, side, 'sheet', fixture);
   const record = join(home, 'sheet', session);
   mkdirSync(join(home, 'sheet'), { recursive: true });
-  cpSync(from, record, { recursive: true });
-  const state = readJson(join(record, 'state.json')) as { inbox: { offset: number }; session: string };
-  if (as !== undefined) writeFileSync(join(record, 'state.json'), JSON.stringify({ ...state, session }));
+  // `edit` (the question sheet's C5, M5): the record is made whole beside its place, its `state.json` the edit's, and
+  // moved there in one rename, so no reader sees the fixture's own state first
+  const made = edit === undefined ? record : join(home, 'sheet', `${session}.seed`);
+  cpSync(from, made, { recursive: true });
+  const state = readJson(join(made, 'state.json')) as StoredState & { inbox: { offset: number } };
+  if (as !== undefined || edit !== undefined) writeFileSync(join(made, 'state.json'), JSON.stringify((edit ?? ((same: StoredState) => same))({ ...state, session })));
   const { inbox } = state;
   try {
-    truncateSync(join(record, 'inbox.jsonl'), inbox.offset);
+    truncateSync(join(made, 'inbox.jsonl'), inbox.offset);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
+  if (made !== record) renameSync(made, record);
   return session;
 }
 
-/** A fixture's `after` staged for the stand-in door: its `state.json`, and its own keys in inbox order (`keys.json`). */
-export function stageOutcome(home: string, name: string, keys: readonly string[]): void {
-  const session = fixtureSession(name);
-  const next = join(home, 'sheet', `${session}.next`);
+/**
+ * A fixture's `after` staged for the stand-in door: its `state.json`, and its own keys in inbox order (`keys.json`).
+ * `as` stages it for a record `seedRecord` seeded as another session's (its `state.json`'s `session` that one's).
+ */
+export function stageOutcome(home: string, name: string, keys: readonly string[], as?: string): void {
+  const fixture = fixtureSession(name);
+  const next = join(home, 'sheet', `${as ?? fixture}.next`);
   mkdirSync(next, { recursive: true });
-  copyFileSync(join(SHEET_FIXTURES, name, 'after', 'sheet', session, 'state.json'), join(next, 'state.json'));
+  const after = join(SHEET_FIXTURES, name, 'after', 'sheet', fixture, 'state.json');
+  if (as === undefined) copyFileSync(after, join(next, 'state.json'));
+  else writeFileSync(join(next, 'state.json'), JSON.stringify({ ...(readJson(after) as Record<string, unknown>), session: as }));
   writeFileSync(join(next, 'keys.json'), JSON.stringify(keys));
 }
 
-type StoredState = { seq: number; nextId: number; questions: Record<string, unknown>[]; closed: Record<string, unknown> } & Record<string, unknown>;
+export type StoredState = { seq: number; nextId: number; questions: Record<string, unknown>[]; closed: Record<string, unknown> } & Record<string, unknown>;
 
 /**
  * A step of the tool's own, done to a seeded record by a test: `edit` gives the record's next `state.json` (its `seq`
@@ -95,6 +104,28 @@ export const closedAnswered = (id: string, picks: string[], key: string, at: str
   const { options } = take(state, id);
   const places = picks.map((pick) => options.findIndex((option) => option.label === pick) + 1);
   return closing(state, id, { how: 'answered', at, key, places, receipt: picks.join(', ') });
+};
+
+/**
+ * An open question answered with `picks` and applied by the tool (the question sheet's C5, M5), not yet delivered: closed
+ * with its receipt as `closedAnswered` closes it, and its outcome pending for the main conversation, in the record's
+ * shape (the pinned set's `two-surfaces` `after`), by `by` and accepted at `at`.
+ */
+export const applied = (id: string, picks: string[], key: string, at: string, by: 'page' | 'maws' | 'desk' | 'cli') => (state: StoredState): StoredState => {
+  const { asker, header, question, revision, options, askedAt, multiSelect } = take(state, id) as Stored & { askedAt: string; multiSelect: boolean };
+  const snapshot = { askedAt, asker, ...(header !== undefined && { header }), multiSelect, options: options.map((option) => option.label), question };
+  const outcome = { key, id, kind: 'answer', revision, by, at, acceptedAt: at, recipient: 'main', taken: false, acrossStop: false, images: [], picks, text: '', question: snapshot };
+  return { ...closedAnswered(id, picks, key, at)(state), pending: [...(state.pending as unknown[]), outcome] };
+};
+
+/**
+ * A pending outcome delivered by the tool (the question sheet's C5: its envelope landed in the main conversation): out
+ * of `pending`, its question's `closed` entry stamped `deliveredAt`, as the pinned set's `delivered-mixed` shows.
+ */
+export const delivered = (key: string, at: string) => (state: StoredState): StoredState => {
+  const pending = state.pending as { key: string; id: string }[];
+  const { id } = pending.find((outcome) => outcome.key === key)!;
+  return { ...state, pending: pending.filter((outcome) => outcome.key !== key), closed: { ...state.closed, [id]: { ...(state.closed[id] as Record<string, unknown>), deliveredAt: at } } };
 };
 
 /** An open question dismissed by the person and delivered: into `closed` as `dismissed`. */

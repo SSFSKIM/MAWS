@@ -168,6 +168,12 @@ export function createLazySpine(options: LazySpineOptions): LazySpine {
   const provisionallyYielded = () => yieldTo?.provisional != null; // read through a call: `ensure` yields as it runs
   const wantsOf = (reason: SpineTrigger) => reason !== 'event';
 
+  // A need reaching the seam (an agent's, NEED_EVENTS; the question sheet's C5: the sheet's statement of need, through
+  // the adapter's `want`): the load it reaches is wanted
+  const markNeed = () => {
+    if (loading || loaded) wanted = true;
+    else if (yieldTo?.provisional) heldNeed = true; // held with the announcement; a cold seam's is the wake's, below
+  };
   const events = new SpineEvents(options.hosts, {
     log,
     wake: (name) => {
@@ -175,10 +181,7 @@ export function createLazySpine(options: LazySpineOptions): LazySpine {
       void ensure('event', NEED_EVENTS.has(name)).catch(() => {}); // a refusal is logged and kept by the load
       return true;
     },
-    need: () => {
-      if (loading || loaded) wanted = true;
-      else if (yieldTo?.provisional) heldNeed = true; // held with the announcement; a cold seam's is the wake's, above
-    },
+    need: markNeed,
   });
 
   function set(next: SpineState, detail: string | null = null): void {
@@ -241,7 +244,7 @@ export function createLazySpine(options: LazySpineOptions): LazySpine {
       throwIfExiting();
       const data = await entry.openSpineData(options.profileDir, { build: options.build, lock });
       throwIfExiting(); // no composition once the exit began
-      adapter = new SpineHostsAdapter({ link: options.hosts, events, intercept: options.intercept, wanted: () => wanted, need: () => options.needEngine?.(), log });
+      adapter = new SpineHostsAdapter({ link: options.hosts, events, intercept: options.intercept, wanted: () => wanted, markWanted: markNeed, need: () => options.needEngine?.(), log });
       root = entry.startSpine({ ...options.deps(), data, hosts: adapter, prestartOwner });
       await adapter.load();
       throwIfYielded();

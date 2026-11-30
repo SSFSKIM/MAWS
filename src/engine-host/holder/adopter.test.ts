@@ -166,6 +166,24 @@ describe('the launcher’s adoption', () => {
     });
   });
 
+  // The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, §R): a prestarted sheet
+  // launch's spec pins no id, so the rebuilt plan is made under the spawn row's, and its MAWS_QUESTION_SHEET names the
+  // session the engine runs as, never an id minted for the rebuild
+  it('rebuilds a sheet launch’s plan under the spawn row’s id: MAWS_QUESTION_SHEET names the session the engine runs', async () => {
+    const sheetSpec = { ...SPEC, sessionId: null, mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' as const }, extraSettings: { env: { SMINOS_HOME: '/tmp/maws-adopter-sminos' } } };
+    const { entry } = launched(sheetSpec);
+    let plan: Parameters<LauncherDeps['wire']>[1] | undefined;
+    const a = await adopter({ spec: sheetSpec, deps: { wire: (_session, built) => void (plan = built) } });
+    const adopting = a.adopt(entry);
+    await until(() => a.transports.length === 1 && a.table.get(ID) !== undefined, 'the reservation');
+    caughtUp(a.transports[0]!);
+    await adopting;
+    expect(plan!.sessionId).toBe(entry.engineSessionId);
+    expect(plan!.env.MAWS_QUESTION_SHEET).toBe(`2:${entry.engineSessionId}`);
+    a.transports[0]!.exit(0);
+    await a.table.get(ID)!.exited;
+  });
+
   // P5 O16 M3c: the stream begins at the adoption; what the launch journaled before it is the journal's to answer
   it('wires the adopted session with its journal’s last seq, through which its stream answers from the journal', async () => {
     const { entry } = launched();

@@ -19,7 +19,9 @@
 // The question sheet's C3 M4 (docs/doperpowers/plans/2026-11-23-question-sheet-c3-maws-app.md §H, S11): a sheet
 // question's item is told in-app only, as a terminal's prompts are (O-22), and once per call: an item is told when it is
 // new and no item of its call was told before (or was open at the start, or arrived silent), so a call of eight
-// questions makes one notice and a revise none. What a MAWS-run session's sheet item does with macOS notifications is C5's.
+// questions makes one notice and a revise none. The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-
+// c5-maws-run.md, F24): a MAWS-run session's sheet item, its session held by MAWS (`self`), is told as an asynchronous
+// `ask`'s is, also by a system notification while MAWS is not focused; a terminal's stays in-app only.
 import type { AttentionItem } from '@shared/graph/attention';
 import { isNoClient, type ClientPort, type NotificationHandle, type NotifyEvent, type NotifyRequest } from '@shared/client/port';
 import type { AttentionKind } from '@shared/graph/enums';
@@ -103,7 +105,7 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
   const post = (notice: Notice, offer: NotificationOffer | null = null, checked = false) => {
     if (notice.remote === undefined && deps.isViewing(notice.appSessionId)) return; // a page viewing a remote session reports none
     if (deps.isFocused()) { notified(notice, 'in-app'); return; }
-    if (notice.attentionId !== null && (isLaneAItem(notice.attentionId) || isSheetItem(notice.attentionId))) return; // P5 O9 M6, and a sheet question (C3 M4): in-app only
+    if (notice.attentionId !== null && (isLaneAItem(notice.attentionId) || (isSheetItem(notice.attentionId) && view.record(notice.appSessionId)?.holder.kind !== 'self'))) return; // P5 O9 M6, and a sheet question of a session MAWS does not hold (C3 M4; C5's F24): in-app only
     if (fallback !== null) { fallBack(notice); return; }
     let request: NotifyRequest;
     let item: AttentionItem | undefined;

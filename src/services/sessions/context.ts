@@ -23,6 +23,7 @@ import type { C10Settings } from './launch-mapping';
 import type { BootstrapNotes, IntentStore } from './intents';
 import type { ReplaySeam } from './replay-seam';
 import type { OwnerChannelLaunches } from '../owner/launch'; // P2-C (2026-10-09)
+import type { Setup } from './setup-steps'; // the question sheet's C5
 
 // C12: main's launch gate (C12 execution document, Interfaces "Engine custody"; W13: custody retired): null, or the
 // refusal the setup fails with (a host that does not hold the configured binary, or a bounded wait's)
@@ -76,6 +77,8 @@ export interface SessionServiceDeps {
   // ready (the link would hold it for a successor); `browserSocketPath`, the session's cua socket path, looked up with
   // nothing set up (the launch's own `browserBackend` sets it up)
   prestart?: { owner: string; link(): object | null; browserSocketPath(appSessionId: AppSessionId): string | null };
+  // The question sheet's C5 (§R): the sheet's facts a launch is made from (Setup's `sheet`); absent, no sheet service
+  sheet?: Setup['sheet'];
 }
 
 export const WATCHDOG_MS = 150_000; // a launch with no status for this long fails (C3's own initialize deadline is 120 s, and 30 s for an engine that writes nothing at all)

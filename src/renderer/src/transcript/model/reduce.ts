@@ -15,7 +15,7 @@ import { isInterruptionMarker, isLocalCommand } from './user-text';
 import { INTERRUPT_CUT } from '@shared/lane-a/interrupt-cut'; // P5 O9
 import { continuedAfter, presentationOf } from './classify'; // P5 O9; UX wave U2: continuedAfter
 import { isUnseenTurnEnd } from './gap'; // P5 O7 M8
-import { carriedOf, sheetDeliveriesOf } from '@shared/engine/arrival-schema'; // UX wave U3; the question sheet's C3 M5
+import { carriedOf, isSheetRing, sheetDeliveriesOf } from '@shared/engine/arrival-schema'; // UX wave U3; the question sheet's C3 M5; C5, the ring
 import { emptySheetIndex, noteSheetCall, noteSheetDeliveries, noteSheetResult, type SheetIndex } from './sheet'; // the question sheet's C3 M5
 import { answerEnvelopeOf, splitPersonsMessage } from '@shared/engine/persons-message'; // UX wave, ticket 704; E1's steer read as the split reads it
 import { headRole } from './head'; // UX wave U3
@@ -1038,7 +1038,7 @@ function recordAskSteer(batch: Batch, event: Event<'user.message'>): void {
 // older page rebuilds the view from the whole history, where it joins its turn.
 function placeArrival(batch: Batch, event: Event<'user.message'>): void {
   const arrival = event.arrival ?? [];
-  const known = carriedOf(arrival).length > 0 || sheetDeliveriesOf(arrival).length > 0; // the question sheet's C3 M5: a delivery is a notice's line too
+  const known = carriedOf(arrival).length > 0 || sheetDeliveriesOf(arrival).length > 0 || isSheetRing(arrival); // the question sheet's C3 M5: a delivery is a notice's line too; C5, MAWS's ring
   if (!known && arrival.length > 0) {
     const turn = batch.current();
     if (turn) batch.push(turn, event, false);

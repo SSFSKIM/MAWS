@@ -8,6 +8,7 @@ import { asTyped } from '@shared/engine/grant';
 import type { MessageUuid, SessionId } from '@shared/graph/ids';
 import { isMadeUpFinalAnswer, isMessageTool, messageCallText } from '@shared/owner/message-call'; // P4-R7
 import { messageLine, previewLine } from '@shared/owner/preview';
+import { isRingDropRecord } from '@shared/maws/sheet-ring'; // the question sheet's C5 (F39)
 import { branchName } from '@shared/sessions/branch';
 import { flatPersonsWords, personsWords } from '@shared/engine/persons-message'; // ticket 704
 import type { TranscriptSummary } from '@shared/wire/store';
@@ -37,7 +38,9 @@ export function summarize(
   // E3 (A-16): the conversation's root, which a `--fork-session` copy repeats under its own session id. A parsed head
   // record only: a cut fragment carries no `parentUuid` to tell a root by.
   const root = headRecords.find((r) => isUuidRecord(r) && r.parentUuid === null) ?? null;
-  const lastUuid = tailReversed.find(isUuidRecord) ?? headReversed.find(isUuidRecord) ?? null;
+  // the question sheet's C5 (F39): the engine's warning for a ring the tool dropped is no activity of the session's
+  const isActivity = (r: TranscriptRecord) => isUuidRecord(r) && !isRingDropRecord(r);
+  const lastUuid = tailReversed.find(isActivity) ?? headReversed.find(isActivity) ?? null;
   const leaf = tailReversed.find((r) => isUuidRecord(r) && r.type !== 'progress') ?? headReversed.find((r) => isUuidRecord(r) && r.type !== 'progress') ?? null;
   const lastAssistant = lastAssistantLine(tailReversed) ?? lastAssistantLine(headReversed);
 

@@ -154,4 +154,9 @@ export interface SessionStateStore {
   // answer or a failed write), which an adopter sends first; false when never set
   loadOwedInterrupt(appSessionId: AppSessionId): Promise<boolean>;
   saveOwedInterrupt(appSessionId: AppSessionId, owed: boolean): Promise<void>;
+  // The question sheet's C5, M4 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, §V): the Stop's hold,
+  // the sheet's keys owed where the session's last Stop was accepted, kept until a person's message is written to the
+  // engine (src/engine-host/sheet-ring.ts), so it outlasts the process, the engine host and mawsd; empty when never set
+  loadSheetHold(appSessionId: AppSessionId): Promise<string[]>;
+  saveSheetHold(appSessionId: AppSessionId, keys: string[]): Promise<void>;
 }

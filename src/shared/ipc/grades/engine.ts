@@ -17,4 +17,5 @@ export const grades = {
   'engine.pendingItems': 'internal', // P5 O10: the endpoint's, from mawsd
   'engine.prestarts': 'internal', // ticket 851, M2: the endpoint's hidden set (M4)
   'engine.relayHealth.cached': 'internal', // ticket 851, the xhigh panel: the spine's prestart reads the relay without a probe
+  'engine.sheetOwed': 'internal', // the question sheet's C5 (M4): the spine's teller tells the host what is owed, as host.interest is told
 } as const satisfies CommandGrades<'engine'>;

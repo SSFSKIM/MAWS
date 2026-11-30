@@ -16,13 +16,14 @@ import { directRouteRefusal } from './start-guards';
 import { RETRY_DETAIL, RETRY_REASON } from './resume'; // C3 corrective
 import { ScratchRepo } from '../../../test/support/scratch-repo'; // C12
 import { OwnerChannelLaunches } from '../owner/launch'; // P2-C
-import { LEGACY_CONTRACT_7, NATIVE_TO_HUMAN_ENV, TO_HUMAN_MIRROR_VERSION, TO_HUMAN_SUPPLEMENT, TO_HUMAN_SUPPLEMENT_ENGINE } from '@shared/owner/contract'; // P2-C; U2b: the mirror's number by name; board ticket 421: supplement 4
+import { LEGACY_CONTRACT_7, NATIVE_TO_HUMAN_ENV, TO_HUMAN_MIRROR_VERSION, TO_HUMAN_SUPPLEMENT, TO_HUMAN_SUPPLEMENT_ENGINE, TO_HUMAN_SUPPLEMENT_SHEET } from '@shared/owner/contract'; // P2-C; U2b: the mirror's number by name; board ticket 421: supplement 4; the question sheet's C5: supplement 5
 import { userScopeProfile } from '@shared/engine/launch-profile'; // P4-A2
 import type { StartOptions } from '@shared/ipc/schema/session'; // P5 O7 M9
-import { ENGINE_MAWS_TOOLS_CAPABILITY, ENGINE_ROUTE_MACHINE_CAPABILITY, PEER_CAPABILITIES } from '@shared/host/socket-protocol'; // P5 O7 M9; board ticket 421
+import { ENGINE_MAWS_TOOLS_CAPABILITY, ENGINE_QUESTION_SHEET_CAPABILITY, ENGINE_ROUTE_MACHINE_CAPABILITY, PEER_CAPABILITIES } from '@shared/host/socket-protocol'; // P5 O7 M9; board ticket 421; the question sheet's C5
 import { C10_SETTING_DEFAULTS, type C10Settings } from './launch-mapping'; // P5 O7 M9; board ticket 421: the defaults
 import { FULL_MAWS_TOOL_SET, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
 import type { SessionRecord } from '@shared/graph/session'; // board ticket 421
+import type { SheetModel } from '@shared/sheet/model'; // the question sheet's C5
 import { MAWS_TOOLS_UNSUPPORTED } from './served-set'; // board ticket 421
 import { machineRouteRefusal, ROUTE_RELAY_UNSUPPORTED, ROUTE_UNSUPPORTED } from './machine-route'; // P5 O7 M9
 
@@ -1163,8 +1164,9 @@ describe('P2-C: the to-human lane on the session service’s launches', () => {
     expect(h.index.ownerChannel.session(outcome.appSessionId)).toMatchObject({ recorded: 'contract:7', applied: 'off' });
   });
 
-  // Board ticket 421 (Interfaces §F, D8, D12): the supplement is chosen from the set the attempt serves
-  it('board ticket 421: a new session asking with the engine’s question tool appends supplement 4; on an older host it is served the full set, with supplement 3', async () => {
+  // Board ticket 421 (Interfaces §F, D8, D12): the supplement is chosen from the set the attempt serves. The question sheet's
+  // C5 (F6): on a host that lists engine.questionSheet the engine's question tool is a sheet launch's, supplement 5
+  it('board ticket 421: a new session asking with the engine’s question tool appends supplement 5 on this host, 4 on one without engine.questionSheet; on an older host it is served the full set, with supplement 3', async () => {
     pluginStyle();
     h.trustDirectory(h.work);
     const engineSet: MawsToolSet = { ...FULL_MAWS_TOOL_SET, question: 'engine' };
@@ -1175,8 +1177,10 @@ describe('P2-C: the to-human lane on the session service’s launches', () => {
       expect(await h.settled(id)).toMatchObject({ phase: 'ready' });
       return h.host.launches.find((l) => l.appSessionId === id)!;
     };
+    expect(await started()).toMatchObject({ appendSystemPrompt: TO_HUMAN_SUPPLEMENT_SHEET, mawsTools: engineSet });
+    h.host.capabilities = PEER_CAPABILITIES.engineHost.filter((c) => c !== ENGINE_QUESTION_SHEET_CAPABILITY);
     expect(await started()).toMatchObject({ appendSystemPrompt: TO_HUMAN_SUPPLEMENT_ENGINE, mawsTools: engineSet });
-    h.host.capabilities = PEER_CAPABILITIES.engineHost.filter((c) => c !== ENGINE_MAWS_TOOLS_CAPABILITY);
+    h.host.capabilities = PEER_CAPABILITIES.engineHost.filter((c) => c !== ENGINE_MAWS_TOOLS_CAPABILITY && c !== ENGINE_QUESTION_SHEET_CAPABILITY);
     const older = await started();
     expect(older.appendSystemPrompt).toBe(TO_HUMAN_SUPPLEMENT);
     expect(older).not.toHaveProperty('mawsTools');
@@ -1319,6 +1323,104 @@ describe('board ticket 421: the set of MAWS’s tools kept with the session', ()
   });
 });
 
+// The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F4, F5, §R; A.h's launch): a
+// session whose record holds a sheet is resumed as a sheet launch, whatever its stored question tool, and its record keeps
+// its set; a session with no sheet, a fork of one that has a sheet, and a host without engine.questionSheet launch as
+// before. A launch of the engine's question tool names the sheet's home in its settings, the same at every start.
+describe('the question sheet’s C5: a launch with the sheet', () => {
+  const SHEET_HOME = '/tmp/maws-c5-sheet-home';
+  const holding = new Set<string>();
+  const asked: string[] = [];
+  let h: SessionHarness;
+  beforeEach(async () => {
+    holding.clear();
+    asked.length = 0;
+    // a record that holds a sheet: one pending answer; any other, none
+    const pending = (session: string) => ({ v: 1, session, seq: 2, open: [], hidden: [], sent: [], pending: [{ id: 'q1', key: 'k-answer-1' }], closed: {} }) as unknown as SheetModel;
+    const read = async (id: string) => (asked.push(id), holding.has(id) ? { status: 'ok' as const, model: pending(id) } : { status: 'none' as const });
+    h = await new SessionHarness({ sheet: { home: async () => SHEET_HOME, read } }).start();
+    h.trustDirectory(h.work);
+  });
+  afterEach(() => h.dispose());
+
+  const launchesOf = (id: string) => h.host.launches.filter((l) => l.appSessionId === id);
+  const launchedRecord = (set: MawsToolSet | null, n: number): SessionRecord => {
+    const appSessionId = randomUUID() as AppSessionId;
+    const sessionId = sessionIdFor(0xc500 + n);
+    h.index.sessions.createForLaunch({
+      appSessionId, directory: h.work, additionalDirectories: [], worktree: null, model: { requested: null, resolved: null }, effort: null,
+      permissionMode: { requested: 'default', effective: 'default', refusal: null }, ...(set !== null && { mawsTools: set }),
+    });
+    h.index.sessions.bindEngineId(appSessionId, sessionId);
+    h.writeTranscript(h.work, sessionId);
+    return h.index.sessions.get(appSessionId)!;
+  };
+  const start = async (id: AppSessionId, nth = 1) => {
+    await h.service.startSession(id, { message: null, options: {} });
+    return h.settled(id, nth);
+  };
+  const homeOf = (spec: { extraSettings: Record<string, unknown> | null }) => (spec.extraSettings?.env as Record<string, unknown> | undefined)?.SMINOS_HOME;
+
+  it('a resume of a session set to MAWS whose record holds a sheet: the engine’s question tool and the home for that launch, its record’s set unchanged', async () => {
+    const kept = launchedRecord(null, 1); // a discovered or MAWS session at the full set: its question tool `maws`
+    holding.add(kept.engineSessionId!);
+    expect(await start(kept.appId)).toMatchObject({ phase: 'ready' });
+    const [launch] = launchesOf(kept.appId);
+    expect(launch!.mawsTools).toEqual({ ...FULL_MAWS_TOOL_SET, question: 'engine' });
+    expect(homeOf(launch!)).toBe(SHEET_HOME);
+    expect(asked).toEqual([kept.engineSessionId]); // read once for the attempt
+    expect(h.index.sessions.get(kept.appId)).not.toHaveProperty('mawsTools'); // nothing written back
+    // a set of its own keeps every group but the question tool
+    const partial: MawsToolSet = { artifacts: false, documents: false, dashboards: false, auxiliary: true, question: 'maws' };
+    const own = launchedRecord(partial, 2);
+    holding.add(own.engineSessionId!);
+    expect(await start(own.appId)).toMatchObject({ phase: 'ready' });
+    expect(launchesOf(own.appId)[0]!.mawsTools).toEqual({ ...partial, question: 'engine' });
+    expect(h.index.sessions.get(own.appId)!.mawsTools).toEqual(partial);
+  });
+
+  it('a resume whose record holds nothing, or on a host without engine.questionSheet, launches with its stored tool and no home', async () => {
+    const plain = launchedRecord(null, 3);
+    expect(await start(plain.appId)).toMatchObject({ phase: 'ready' });
+    expect(launchesOf(plain.appId)[0]).not.toHaveProperty('mawsTools');
+    expect(homeOf(launchesOf(plain.appId)[0]!)).toBeUndefined();
+    h.host.capabilities = PEER_CAPABILITIES.engineHost.filter((c) => c !== ENGINE_QUESTION_SHEET_CAPABILITY);
+    const held = launchedRecord(null, 4);
+    holding.add(held.engineSessionId!);
+    expect(await start(held.appId)).toMatchObject({ phase: 'ready' });
+    expect(launchesOf(held.appId)[0]).not.toHaveProperty('mawsTools');
+  });
+
+  it('a fork of a session whose record holds a sheet keeps its source’s tool: its new conversation has no sheet', async () => {
+    const src = launchedRecord(null, 5);
+    holding.add(src.engineSessionId!);
+    const fork = await h.service.fork(src.appId, { kind: 'inPlace' }, { message: null, rewindTo: null });
+    expect(await h.settled(fork.appSessionId)).toMatchObject({ phase: 'ready' });
+    expect(launchesOf(fork.appSessionId)[0]).not.toHaveProperty('mawsTools');
+    expect(asked).toEqual([]);
+  });
+
+  it('a new session whose question tool is Default names the home; one set to MAWS names none', async () => {
+    const create = async () => (await h.service.create({ projectId: null, location: { kind: 'directory', path: h.work } })).appSessionId;
+    const engine = await create();
+    await h.service.patch(engine, { mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' } });
+    expect(await start(engine)).toMatchObject({ phase: 'ready' });
+    expect(homeOf(launchesOf(engine)[0]!)).toBe(SHEET_HOME);
+    const maws = await create();
+    expect(await start(maws)).toMatchObject({ phase: 'ready' });
+    expect(homeOf(launchesOf(maws)[0]!)).toBeUndefined();
+  });
+
+  it('a new Default session on a host without engine.questionSheet names no home: it launches as today (F3, F40)', async () => {
+    h.host.capabilities = PEER_CAPABILITIES.engineHost.filter((c) => c !== ENGINE_QUESTION_SHEET_CAPABILITY);
+    const engine = (await h.service.create({ projectId: null, location: { kind: 'directory', path: h.work } })).appSessionId;
+    await h.service.patch(engine, { mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' } });
+    expect(await start(engine)).toMatchObject({ phase: 'ready' });
+    expect(launchesOf(engine)[0]!.mawsTools).toEqual({ ...FULL_MAWS_TOOL_SET, question: 'engine' });
+    expect(homeOf(launchesOf(engine)[0]!)).toBeUndefined();
+  });
+});
+
 // P3-H (P3 Decision Log 88): `requireEmptyMessage` marks a start that must run no model turn (a connector's owner Start).
 // Main refuses it while a first message is in the request or retained for the session (an intent's, or a resume's
 // behind a card), changing nothing: the message stays where it was, for the owner to send or discard. Without the
@@ -1378,6 +1480,30 @@ describe('a start that requires no message (P3-H, Decision Log 88)', () => {
     expect(await h.service.release(record.appId)).toBeNull();
     expect(await h.service.acquire(record.appId, 'read', { ...EMPTY, trust: 'accepted' })).toMatchObject({ status: 'ready', launched: true });
     expect(h.host.calledWith('session.send')).toEqual([]);
+  });
+
+  // The question sheet's C5 (the branch review, finding 5): the sheet's teller, refused while a message was retained, is
+  // told when it is let go with no change to the session's record, and starts the session for an answer owed then
+  it('tells its listeners when a retained message is let go: by release, by a discard, by a guard that hands it back', async () => {
+    const cleared: AppSessionId[] = [];
+    const off = h.service.onMessageCleared((id) => cleared.push(id));
+    const record = recordAt();
+    expect(await h.service.startSession(record.appId, { message: OK_MESSAGE, options: {} })).toMatchObject({ status: 'needs_trust' });
+    expect(cleared).toEqual([]);
+    expect(await h.service.release(record.appId)).toBeNull(); // Back to editing
+    expect(cleared).toEqual([record.appId]);
+    expect(await h.service.startSession(record.appId, { message: OK_MESSAGE, options: {} })).toMatchObject({ status: 'needs_trust' });
+    h.host.registryError = 'holder registry unreadable: EACCES';
+    await expect(h.service.startSession(record.appId, { message: null, options: { trust: 'accepted' } })).rejects.toThrow('EACCES'); // the guard hands it back
+    h.host.registryError = null;
+    expect(cleared).toEqual([record.appId, record.appId]);
+    const id = await create();
+    expect(await h.service.startSession(id, { message: OK_MESSAGE, options: {} })).toMatchObject({ status: 'needs_trust' });
+    expect(await h.service.discard(id)).toEqual({ leftover: null });
+    expect(cleared).toEqual([record.appId, record.appId, id]);
+    off();
+    expect(await h.service.release(record.appId)).toBeNull();
+    expect(cleared).toHaveLength(3);
   });
 
   // Send to's acquisition for its own send (the human prompt path's fallback when the session went cold): the retained

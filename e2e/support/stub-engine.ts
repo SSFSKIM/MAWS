@@ -21,9 +21,10 @@ export interface StubEngine {
   fixtures: string; // `<engine session id>.jsonl`, one per launch
 }
 
-// The stub's options a scene picks (test/support/stub-engine-bin.ts): the pace of its `in` rows, and P5 O16 M3c's
-// directives, a `sleep` it parents (its pid a stderr line) and the frames it read (a stderr line at its exit)
-export type StubSceneOptions = Pick<StubEngineOptions, 'rowMs' | 'spawnChild' | 'countStdin'>;
+// The stub's options a scene picks (test/support/stub-engine-bin.ts): the pace of its `in` rows, P5 O16 M3c's
+// directives, a `sleep` it parents (its pid a stderr line) and the frames it read (a stderr line at its exit), and the
+// question sheet's C5, M4: the `mcp_status` answer every read of it gets
+export type StubSceneOptions = Pick<StubEngineOptions, 'rowMs' | 'spawnChild' | 'countStdin' | 'mcpStatus'>;
 
 // The stub under `dir` (a case's scratch root, so the scratch's cleanup finds its processes by path).
 export function writeStubEngine(dir: string, opts: StubSceneOptions = {}): StubEngine {
