@@ -352,6 +352,8 @@ What the page defends against is web content and other hosts: a page open in any
 
 The page has authority over every session on the machine and renders text agents wrote, which is why these four rules bind.
 
+The same page server also serves the Task Board, at `/tasks`, behind its own switch (the Task Board's B2, `docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md`): views in the same page, under the same pairing and the same live connection, its routes held to the same three checks in the same order and to the four rules above. That document owns the board's rules; nothing of this section changes for the sheet, and the outline remains the sheet's one way to a card.
+
 The page's memory (§8's drafts, and what was seen) is the browser's storage for the page's origin: a draft survives a reload and shows in a second tab, and is dropped after 30 days untouched.
 
 #### 8.3 The terminal
@@ -586,7 +588,7 @@ Tickets are on MAWS's board, children of #600.
 | C3 the sheet in the MAWS app (#868) | execution document `docs/doperpowers/plans/2026-11-23-question-sheet-c3-maws-app.md` and its report beside it | landed: master `386028383` (#879) and `1844b56a4` (#890); live gate G2 passed on the slower Mac; two medium branch reviews (seven findings each, all fixed); the owner let the built look stand; ticket closed. Retrospective: the plan's Outcomes |
 | C4 the local page (#869) | execution document `docs/doperpowers/plans/2026-11-24-question-sheet-c4-local-page.md` and its report beside it | landed: master `6762ba838` (#886; two high-rung reviews, fifteen findings then five) and `f456677b2` (#894; live run of twelve steps on a Mac, one high-rung review, six findings, five fixed); the owner let the built page's look stand and ruled the other-account limit (ticket 887); served by default; ticket closed. Retrospective: the plan's Outcomes |
 | C5 MAWS-run sessions (#870) | execution document `docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md` (branch `question-sheet-c5`); the carriers round's and the wire sitting's findings `spikes/protocol-probe/findings-qsheet-c5-carriers.txt` on the same branch; doperpowers #642 | in-flight: M1 landed (doperpowers `f89c328d9`, sminos 1.64.0; high-rung review, six findings fixed, one re-check); M2 done (25 recordings on the merged head); M3 to M6 dispatched on master `1844b56a4` |
-| C6 the phone and other machines (#871) | its composite `docs/doperpowers/specs/2026-11-28-question-sheet-c6-remote-design.md`; children #899 to #902 | in-flight: cut into four children, approved by the owner on 2026-11-28; C6.1 dispatched |
+| C6 the phone and other machines (#871) | its composite `docs/doperpowers/specs/2026-11-28-question-sheet-c6-remote-design.md`; children #899 to #902 | in-flight: cut into four children, approved by the owner on 2026-11-28; C6.1 landed (master `ae747ca8f`, #915, and `95f3cbf42`, #916); C6.2 and C6.3 being planned |
 | C7 the flip (#872) | ledgers in both repositories' `docs/doperpowers/ledgers/` | not-dispatched (deliberately late) |
 
 ## Outcomes & Retrospective
