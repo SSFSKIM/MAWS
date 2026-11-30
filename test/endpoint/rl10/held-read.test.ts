@@ -77,6 +77,8 @@ async function world(options: { certified?: string[] } = {}) {
   const reads: number[] = [];
   /** How many reads to come the hub answers `503`, as a Registry busy or unreachable does. */
   const failing = { reads: 0 };
+  /** While `gate` is set, a read's answer (the view as the read arrived) waits for it: a read in flight across a change. */
+  const holding: { gate: Promise<void> | null } = { gate: null };
   const fetch = (async (input: string | URL | Request) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     if (url.pathname !== MACHINE_ORG_STATE_PATH) return new Response(JSON.stringify({ error: 'not-found' }), { status: 404 });
@@ -87,6 +89,7 @@ async function world(options: { certified?: string[] } = {}) {
       return new Response(JSON.stringify({ error: 'busy', message: 'the stand-in hub is busy' }), { status: 503, headers: { 'content-type': 'application/json' } });
     }
     const body: OrgStateView = { head: view.chain[view.chain.length - 1], chain: view.chain.filter((s) => s.state.version > since), transitions: [], certificates: view.certificates, more: false };
+    if (holding.gate !== null) await holding.gate;
     return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
   }) as typeof globalThis.fetch;
 
@@ -117,7 +120,7 @@ async function world(options: { certified?: string[] } = {}) {
   /** The seqs sminos was handed for `writer`, in the order it got them. */
   const delivered = (writer: string) =>
     sminos.received.flatMap((f) => (f.t === 'events' && f.project === P ? (f.events as Array<{ event: { writer: string; seq: number } }>).filter((w) => w.event.writer === writer).map((w) => w.event.seq) : []));
-  return { endpoint, services, hub, sminos, view, reads, failing, certify, machines, down, delivered, a1, b1, b2, A, B, delegation, s2 };
+  return { endpoint, services, hub, sminos, view, reads, failing, holding, certify, machines, down, delivered, a1, b1, b2, A, B, delegation, s2 };
 }
 
 /** A machine's event at `seq`, signed by its key as sminos's endpoint signs it. */
@@ -374,5 +377,35 @@ describe('a state notice whose read fails', () => {
     w.view.chain.push(s4);
     await until(() => head(w) === 4, 'version 4 adopted on a later retry', 8000);
     expect(w.reads.length).toBeGreaterThan(at3);
+  });
+});
+
+describe('a state notice at the head’s own version', () => {
+  it('is answered by a read begun after it, not by one in flight from before: the hub’s sibling of a delivered head is a fork', async () => {
+    const w = await world();
+    // An admin delivers version 3 straight to the machine; the hub never has it.
+    const direct = await successor(w.s2, [w.a1], (s) => void s.projects.push({ id: crypto.randomUUID(), name: 'delivered' }));
+    const answer = await w.endpoint.cli('revoke', ['-'], JSON.stringify(direct));
+    expect(answer.code, answer.out).toBe(0);
+    // A read begins (a welcome's, the periodic one) while the hub's head is still version 2, and its answer is slow.
+    let release = () => {};
+    w.holding.gate = new Promise<void>((resolve) => (release = resolve));
+    const before = w.reads.length;
+    void w.endpoint.syncNow();
+    await until(() => w.reads.length === before + 1, 'the read in flight');
+    w.holding.gate = null;
+    // The hub's line goes on from version 2 with a state of its own at 3, and the hub announces it; the frame after the
+    // notice is logged once the link has handed the notice on (frames are read in order).
+    const sibling = await successor(w.s2, [w.a1], (s) => void s.projects.push({ id: crypto.randomUUID(), name: 'the hub’s' }));
+    w.view.chain.push(sibling);
+    w.hub.current.send(JSON.stringify({ t: 'state', version: 3 }));
+    w.hub.current.send(JSON.stringify({ t: 'after-the-notice' }));
+    await until(() => w.services.lines.some((l) => l.includes('`after-the-notice`')), 'the notice handed on');
+    release();
+    const forks = () => w.services.lines.filter((l) => l.startsWith('endpoint: org state refused: fork'));
+    await until(() => forks().length > 0, 'the fork refused', 3000);
+    expect(forks()).toEqual(["endpoint: org state refused: fork (the hub's head at version 3 is not the endpoint's)"]);
+    expect(w.reads.length).toBe(before + 2);
+    expect(w.endpoint.parts!.org.head()).toEqual(direct);
   });
 });
