@@ -1,0 +1,289 @@
+// One task's card (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md, "The look", K7 to K14, K16; P12,
+// P21). From its top: the id, the class (a blocking one in the warning tone), the due date, "Updated"; the title; who
+// asked, the subagent, the project and the tags as chips; a stale refusal's note (K12); the body as Markdown with each
+// web link's host beside it; the history, each of the person's acts with one faint line on what was sent (K13); then,
+// on an open task, the one field, what the card says of the asker with the wake's box where there is a choice, and the
+// three acts. A closed task's card is read-only: what became of it, by whom and when, and how long it is kept (K14), and an
+// act of the person's that was not sent, which may be the act that closed it, offered again under its key.
+//
+// The card draws what the door answered and never a verdict of its own. Its three acts cannot be pressed while the
+// task is not current (P21: not yet read on the connection a line would go out on) or while a line is out; a line that
+// was not sent is offered again as it was (P11). Where no act can be sent the reason stands in the buttons' place (K16).
+// Its state is the surface's (the memory, and what the door last said of an act), so a remount forgets nothing.
+import { Checkbox } from 'radix-ui';
+import type { BoardTask } from '@shared/task-board/model';
+import { BOARD_WORDS as W } from './copy';
+import type { TaskBoardHost } from './host';
+import { type TaskMemory, wakeChoice } from './memory';
+import { TaskMarkdown } from './TaskMarkdown';
+import { askerName, askerSentence, closingOf, dueOf, historyOf, projectOf, sentLine, subagentOf, whenOf } from './words';
+
+export type TaskAct = 'done' | 'decline' | 'comment';
+export const NOTE_MAX = 10_000; // the door's bound on a line's text, in code points
+
+export interface TaskCardProps {
+  task: BoardTask;
+  memory: TaskMemory;
+  host: TaskBoardHost;
+  current: boolean; // P21: read on the connection a line would go out on
+  updated: boolean; // "Updated" stands on the card for this viewing (K11)
+  since: number; // an agent's comment after this seq is new (K11)
+  cannot: string | null; // why no act can be sent from here (K16), or null
+  trouble: string | null; // why the last act was not sent, where it was not
+  unanswered?: boolean; // no verdict came for the act not sent (its answer may be lost after the door applied it)
+  now: number;
+  onNote(note: string): void;
+  onWake(wake: boolean): void;
+  onAct(act: TaskAct): void;
+  onAgain(): void;
+  onTag(tag: string): void;
+}
+
+const BUTTON = 'rounded-sm border px-2.5 py-1 whitespace-nowrap outline-accent focus-visible:outline-2';
+const PRIMARY = `${BUTTON} border-fg bg-fg text-bg hover:bg-fg-muted disabled:border-fg-faint disabled:bg-fg-faint`;
+const SECONDARY = `${BUTTON} border-border-strong text-fg hover:bg-bg-hover disabled:text-fg-faint disabled:hover:bg-transparent`;
+const QUIET = 'mr-auto rounded-sm text-ui-sm text-fg-muted outline-accent hover:text-fg focus-visible:outline-2 disabled:text-fg-faint disabled:hover:text-fg-faint';
+const TAG = 'rounded-sm border border-border px-1.5 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2';
+
+function Head({ task, updated, now }: { task: BoardTask; updated: boolean; now: number }) {
+  const due = dueOf(task.due, now);
+  return (
+    <div className="flex min-h-5 min-w-0 items-baseline gap-1.5 text-ui-sm text-fg-muted">
+      <span className="flex-none text-fg-faint tabular-nums">{task.id}</span>
+      <span data-task-class={task.class} className={task.class === 'blocking' && task.state === 'open' ? 'font-medium text-warning' : ''}>
+        {W.classes[task.class]}
+      </span>
+      {due !== null && (
+        <>
+          <span aria-hidden="true" className="text-fg-faint">
+            ·
+          </span>
+          <span data-over={due.over ? '' : undefined} className={due.over ? 'text-warning' : ''}>
+            {due.text}
+          </span>
+        </>
+      )}
+      {updated && <span className="transcript-badge ml-auto flex-none">{W.updated}</span>}
+    </div>
+  );
+}
+
+function Who({ task, onTag }: { task: BoardTask; onTag(tag: string): void }) {
+  const from = subagentOf(task);
+  const project = projectOf(task);
+  const dot = (
+    <span aria-hidden="true" className="text-fg-faint">
+      ·
+    </span>
+  );
+  return (
+    <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1 text-ui-sm text-fg-muted" data-task-asker="">
+      <span>
+        {W.askedBy} <span className="font-medium text-fg">{askerName(task)}</span>
+      </span>
+      {from !== null && (
+        <>
+          {dot}
+          <span>{W.from(from)}</span>
+        </>
+      )}
+      {project !== null && (
+        <>
+          {dot}
+          <span>{project}</span>
+        </>
+      )}
+      {task.tags.map((tag) => (
+        <button key={tag} type="button" data-task-tag={tag} onClick={() => onTag(tag)} className={`${TAG} ml-0.5`}>
+          {tag}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function History({ task, since, now }: { task: BoardTask; since: number; now: number }) {
+  const entries = historyOf(task, since);
+  if (entries.length === 0) return null;
+  return (
+    <ol className="m-0 flex list-none flex-col gap-3 border-t border-border p-0 pt-3" aria-label={W.history}>
+      {entries.map((entry) => (
+        <li key={`${entry.kind}-${entry.seq}`} data-task-event={entry.kind} className="flex min-w-0 flex-col gap-0.5">
+          <div className="flex items-baseline gap-1.5 text-ui-sm text-fg-muted">
+            {entry.kind === 'agent' ? (
+              <>
+                <span className="font-medium text-fg">{entry.who}</span>
+                {entry.isNew && <span data-task-new="" className="font-medium text-accent">{W.new}</span>}
+              </>
+            ) : (
+              <>
+                <span className="font-medium text-fg">{W.you}</span>
+                <span>{W.acted[entry.act]}</span>
+              </>
+            )}
+            <span className="ml-auto tabular-nums">{whenOf(entry.at, now)}</span>
+          </div>
+          {entry.text !== '' && <p className="m-0 whitespace-pre-wrap text-fg [overflow-wrap:anywhere]">{entry.text}</p>}
+          {entry.kind === 'person' && entry.outcome !== null && (
+            <p data-task-sent="" className="m-0 text-ui-sm text-fg-faint">
+              {sentLine(task, entry.outcome)}
+            </p>
+          )}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function Closing({ task, now }: { task: BoardTask; now: number }) {
+  const closing = closingOf(task);
+  if (closing === null) return null;
+  return (
+    <>
+      <div data-task-closing={closing.how} className="flex flex-col gap-0.5 rounded-sm bg-bg px-2.5 py-2">
+        <div className="flex items-baseline gap-1.5">
+          <span className="font-medium">{W.closedHow[closing.how]}</span>
+          <span className="ml-auto text-ui-sm text-fg-muted tabular-nums">{whenOf(closing.at, now)}</span>
+        </div>
+        {closing.text !== '' && <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{closing.text}</p>}
+        {closing.outcome !== null && (
+          <p data-task-sent="" className="m-0 text-ui-sm text-fg-faint">
+            {sentLine(task, closing.outcome)}
+          </p>
+        )}
+      </div>
+      <p className="m-0 text-ui-sm text-fg-muted">{closing.how === 'done' ? W.keptDone : W.kept}</p>
+    </>
+  );
+}
+
+// An act not sent, offered again as it was under its own key: on an open card in the acts' place, and on a card that
+// reads closed, where the act may have been the one that closed it and its answer was lost, so it says so
+function NotSent({ lead = W.notSent, why, onAgain }: { lead?: string; why: string | null; onAgain(): void }) {
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-2" data-task-not-sent="">
+      <p className="m-0 mr-auto text-ui-sm text-fg-muted">
+        {lead} {why ?? ''}
+      </p>
+      <button type="button" onClick={onAgain} className={PRIMARY}>
+        {W.sendAgain}
+      </button>
+    </div>
+  );
+}
+
+// What the door's last verdict on this card says, where it refused or found nothing to apply (K12)
+function refusalOf(memory: TaskMemory): string | null {
+  const verdict = memory.verdict;
+  if (verdict === null) return null;
+  if (verdict.verdict === 'stale') return W.stale[verdict.act];
+  if (verdict.verdict === 'unknown') return W.unknownTask;
+  if (verdict.verdict === 'refused') return W.keyReused;
+  return null;
+}
+
+function Acts({ task, memory, host, current, cannot, trouble, unanswered = true, onNote, onWake, onAct, onAgain }: Omit<TaskCardProps, 'updated' | 'since' | 'now' | 'onTag'>) {
+  const choice = wakeChoice(task, memory, host.wakesMawsSessions);
+  const pending = memory.pending;
+  const busy = pending !== null || !current;
+  const hasText = memory.note.length > 0; // whitespace is text, as the door reads it
+  const sentence = askerSentence(task, choice.box);
+  return (
+    <div className="flex flex-col gap-2.5 border-t border-border pt-3" data-task-acts="">
+      <textarea
+        aria-label={W.fieldName(task.id)}
+        placeholder={W.field}
+        value={memory.note}
+        rows={2}
+        disabled={pending !== null}
+        onChange={(event) => onNote(event.target.value)}
+        className="w-full resize-y rounded-sm border border-border-strong bg-bg px-2 py-1.5 text-fg outline-accent placeholder:text-fg-faint focus-visible:outline-2"
+      />
+      <div className="flex flex-col gap-0.5" data-task-tell="">
+        {choice.box !== null ? (
+          <>
+            <label className="flex items-center gap-2">
+              <Checkbox.Root
+                aria-label={W.wake(askerName(task))}
+                checked={choice.box}
+                disabled={pending !== null}
+                onCheckedChange={(checked) => onWake(checked === true)}
+                className="inline-flex size-3.5 flex-none items-center justify-center rounded-[4px] border border-border-strong bg-bg text-bg outline-accent focus-visible:outline-2 data-[state=checked]:border-fg data-[state=checked]:bg-fg"
+              >
+                <Checkbox.Indicator>
+                  <svg viewBox="0 0 12 12" className="size-2.5" aria-hidden="true">
+                    <path d="m2.5 6.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </Checkbox.Indicator>
+              </Checkbox.Root>
+              <span aria-hidden="true">{W.wake(askerName(task))}</span>
+            </label>
+            <p data-task-sentence="" className="m-0 pl-[22px] text-ui-sm text-fg-muted">
+              {sentence}
+            </p>
+          </>
+        ) : (
+          <p data-task-sentence="" className="m-0 text-ui-sm text-fg-muted">
+            {sentence}
+          </p>
+        )}
+      </div>
+      {pending?.state === 'not-sent' ? (
+        <NotSent lead={unanswered && cannot === null ? W.answerLost : W.notSent} why={cannot ?? trouble} onAgain={onAgain} />
+      ) : cannot !== null ? (
+        <p data-task-cannot="" className="m-0 text-ui-sm text-fg-muted">
+          {cannot}
+        </p>
+      ) : (
+        <>
+          {trouble !== null && <p className="m-0 text-ui-sm text-fg-muted">{W.refused(trouble)}</p>}
+          {!current && pending === null && (
+            <p data-task-not-current="" className="m-0 text-ui-sm text-fg-muted">
+              {W.notRead}
+            </p>
+          )}
+          <div className="flex items-center gap-2">
+            <button type="button" disabled={busy || !hasText} onClick={() => onAct('decline')} className={QUIET}>
+              {W.decline}
+            </button>
+            <button type="button" disabled={busy || !hasText} onClick={() => onAct('comment')} className={SECONDARY}>
+              {W.comment}
+            </button>
+            <button type="button" disabled={busy} onClick={() => onAct('done')} className={PRIMARY}>
+              {W.done}
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function TaskCard(props: TaskCardProps) {
+  const { task, memory, host, updated, since, now, onTag } = props;
+  const refusal = refusalOf(memory);
+  return (
+    <article data-task-card={task.id} className="@container flex min-w-0 flex-col gap-3 rounded-md border border-border bg-bg-raised p-3 text-ui text-fg">
+      <div className="flex min-w-0 flex-col gap-1">
+        <Head task={task} updated={updated} now={now} />
+        <h2 className="m-0 text-[15px] leading-[1.35] font-semibold [overflow-wrap:anywhere]">{task.title}</h2>
+        <Who task={task} onTag={onTag} />
+      </div>
+      {refusal !== null && task.state === 'open' && (
+        <p role="status" data-task-stale="" className="m-0 rounded-sm border border-warning px-2.5 py-1.5 text-fg">
+          {refusal}
+        </p>
+      )}
+      {task.body !== '' && <TaskMarkdown markdown={task.body} host={host} />}
+      <History task={task} since={since} now={now} />
+      {task.state === 'open' ? (
+        <Acts {...props} />
+      ) : (
+        <>
+          <Closing task={task} now={now} />
+          {memory.pending?.state === 'not-sent' && <NotSent lead={W.answerLost} why={props.cannot ?? props.trouble} onAgain={props.onAgain} />}
+        </>
+      )}
+    </article>
+  );
+}

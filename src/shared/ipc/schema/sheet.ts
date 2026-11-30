@@ -9,7 +9,14 @@
 // before any process starts, as `{ ok: false, why: 'refused' }` (so no count bound here: a refusal is an answer, not a
 // malformed input). No remote caller reaches these in this child: each is graded by effect with a `no-rule` row
 // (src/endpoint/by-effect.ts) until C6 reads what each does for one.
+//
+// The question sheet's C6.1 (docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md §P2): what a remote
+// caller reads in place of the model, `sheet.view` (a page of the view, `@shared/sheet/view`) and `sheet.lookup` (named
+// keys' fates and questions' closings), and the endpoint's own read of the index, `sheet.session` (main-only, `internal`:
+// which app session's record names an engine session now, and its spawner; it fails while the index is unavailable).
+// The door's state is defined beside the view's page, which carries it, and re-exported here.
 import * as z from 'zod';
+import { AppSessionIdSchema } from '../../graph/ids';
 import {
   SheetBodyRequestSchema,
   SheetBodySchema,
@@ -20,15 +27,10 @@ import {
   SheetSessionIdSchema,
   SheetSummarySchema,
 } from '../../sheet/model';
+import { DoorStateSchema, SheetLookupIdsSchema, SheetLookupKeysSchema, SheetLookupSchema, SheetViewPageSchema } from '../../sheet/view';
 import type { CommandSpec } from './common';
 
-/** What is known now of the command MAWS appends with: nothing yet (nothing was answerable), or whether it can. */
-export const DoorStateSchema = z.union([
-  z.strictObject({ known: z.literal(false) }),
-  z.strictObject({ known: z.literal(true), available: z.literal(true) }),
-  z.strictObject({ known: z.literal(true), available: z.literal(false), reason: z.string() }),
-]);
-export type DoorState = z.infer<typeof DoorStateSchema>;
+export { DoorStateSchema, type DoorState } from '../../sheet/view';
 
 /** An image a window pasted, as base64, for `uploads/` of a record. */
 export const SheetUploadOutputSchema = z.discriminatedUnion('ok', [
@@ -45,6 +47,14 @@ export const commands = {
   'sheet.put': { input: z.strictObject({ ...session, lines: z.array(SheetLineSchema) }), output: SheetPutResultSchema, owner: 'machine' },
   'sheet.body': { input: z.strictObject({ ...session, of: SheetBodyRequestSchema }), output: SheetBodySchema, owner: 'machine' },
   'sheet.upload': { input: z.strictObject({ ...session, mediaType: SheetImageTypeSchema, data: z.string() }), output: SheetUploadOutputSchema, owner: 'machine' },
+  // C6.1 (§P2): a page of the view (a page past the cut's end answers no items, with the cut and its count of pages)
+  'sheet.view': { input: z.strictObject({ ...session, page: z.number().int().min(0).optional() }), output: SheetViewPageSchema, owner: 'machine' },
+  'sheet.lookup': { input: z.strictObject({ ...session, keys: SheetLookupKeysSchema.optional(), ids: SheetLookupIdsSchema.optional() }), output: SheetLookupSchema, owner: 'machine' },
+  'sheet.session': {
+    input: z.strictObject({ session: SheetSessionIdSchema.optional() }),
+    output: z.strictObject({ placement: z.strictObject({ appSessionId: AppSessionIdSchema, launchedBy: z.strictObject({ member: z.string().min(1) }).optional() }).nullable() }),
+    owner: 'machine',
+  },
 } as const satisfies Record<`sheet.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 export const events = {

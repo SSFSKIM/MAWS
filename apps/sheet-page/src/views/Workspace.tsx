@@ -1,8 +1,13 @@
-// What the page draws in its frame once paired (§P): the overview at `/`, a session's sheet at `/s/<session>`. It
+// What the page draws in its frame once paired (§P): the overview at `/`, a session's sheet at `/s/<session>`, and the
+// Task Board at `/tasks` (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §12). It
 // reads the store, says the session's title and whether it is stopped to the bar and to the sheet (C3b's `live`), writes the browser tab's title (F8),
 // and sweeps the memory's old entries once when it first loads (T19).
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
+import { boardCounts } from '@shared/task-board/counts';
 import type { Api } from '../api';
+import type { TaskBoardHost } from '../../../../src/renderer/src/task-board';
+import { BoardView } from '../board/BoardView';
+import { chosenOf, type BoardStore } from '../board/store';
 import { pageSheetHost } from '../host';
 import type { Connection } from '../live';
 import { sweepMemory } from '../memory';
@@ -13,32 +18,40 @@ import { titleNameOf, titleOf } from '../summaries';
 import { Overview } from './Overview';
 import { SheetView } from './SheetView';
 
+const NO_BOARD = { subscribe: () => () => {}, state: () => null };
+
 export interface WorkspaceProps {
   place: Place;
   store: SheetStore;
+  // the Task Board's store and host, App's own, given together; a frame given none draws nothing at the board's place
+  board?: { store: BoardStore; host: TaskBoardHost };
   api: Api;
   connection: Connection;
   outline: Outline;
   navigate(place: Place): void;
-  setBar(bar: { title: string | null; stopped: boolean }): void;
+  setBar(bar: { title: string | null; stopped: boolean; tasks: boolean }): void; // the title: the session's, or on the board the chosen task's (K18); tasks: the board is on
 }
 
-export default function Workspace({ place, store, api, connection, outline, navigate, setBar }: WorkspaceProps) {
+export default function Workspace({ place, store, board, api, connection, outline, navigate, setBar }: WorkspaceProps) {
   const state = useSyncExternalStore(store.subscribe, store.state);
+  const boardState = useSyncExternalStore(board?.store.subscribe ?? NO_BOARD.subscribe, board?.store.state ?? NO_BOARD.state);
   // every write is held while the model on screen is not fresh (B3): the store is read when the write is asked
   const host = useMemo(() => pageSheetHost({ api, writable: (session) => store.state().shown?.session === session && store.state().shown?.fresh === true }), [api, store]);
   useEffect(() => sweepMemory(Date.now()), []);
 
   const session = place.at === 'sheet' ? place.session : null;
   const summary = session === null ? undefined : state.sessions?.find((entry) => entry.session === session);
-  const title = summary ? titleNameOf(summary) : null;
+  const chosen = place.at === 'board' && place.task !== null && boardState !== null ? chosenOf(boardState, place.task) : null;
+  const title = summary ? titleNameOf(summary) : chosen !== null && chosen !== 'none' && 'task' in chosen ? chosen.task.title : null;
   const stopped = summary?.live === false;
-  useEffect(() => setBar({ title, stopped }), [setBar, title, stopped]);
-  const tab = titleOf(place, state.sessions);
+  const tasks = boardState?.on === true;
+  useEffect(() => setBar({ title, stopped, tasks }), [setBar, title, stopped, tasks]);
+  const tab = titleOf(place, state.sessions, boardState?.board?.ok ? boardCounts(boardState.board.board.tasks).blocking : null);
   useEffect(() => {
     document.title = tab;
   }, [tab]);
 
+  if (place.at === 'board') return board ? <BoardView board={board.store} task={place.task} host={board.host} navigate={navigate} /> : null;
   if (place.at === 'overview') return <Overview sessions={state.sessions} open={(next) => navigate({ at: 'sheet', session: next })} />;
   if (state.shown === null || state.shown.session !== place.session) return null;
   return <SheetView shown={state.shown} live={summary?.live ?? null} door={state.door} connection={connection} host={host} outline={outline} navigate={navigate} adopted={store.adopted} />;

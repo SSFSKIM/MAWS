@@ -1,8 +1,9 @@
 // The card column (UX wave U8b; UC-9 and its execution document, Interfaces §D). The shell owns its placement. A
-// scrolling list holds the waiting requests' card (U1b's slot) first, while a request of the session waits, then the
-// three cards a record feeds, each folded as `cards.open` says, then the two cards for running work (M8), each drawn
-// only while something runs; under the list, outside it, the foot (U4b's slot). The two come and go last, so their
-// coming and going moves no other card. The column watches the session's task graph while it is drawn.
+// scrolling list holds the waiting requests' card (U1b's slot) first, while a request of the session waits, and the
+// blocked calls' card under it, while a call auto mode blocked waits for a grant (board ticket 703); then the three
+// cards a record feeds, each folded as `cards.open` says, then the two cards for running work (M8), each drawn only
+// while something runs; under the list, outside it, the foot (U4b's slot). The two come and go last, so their coming
+// and going moves no other card. The column watches the session's task graph while it is drawn.
 import { useEffect, type FunctionComponent } from 'react';
 import { waitsOnAnswer } from '@shared/attention/kinds';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -10,6 +11,7 @@ import type { SessionRecord } from '@shared/graph/session';
 import type { CardId } from '@shared/ipc/schema/layout';
 import { workingFolder } from '@shared/sessions/working-folder';
 import { useSlot } from '../../app/slots';
+import { BlockedCard } from '../../blocked-call/BlockedCard'; // board ticket 703
 import { cardsSpeakOf } from '../../app/shell-view';
 import { machineFor } from '../../ipc/machine';
 import { selectPendingOf, useAttention } from '../../stores/attention';
@@ -51,6 +53,7 @@ function SessionCards({ appSessionId, record }: { appSessionId: AppSessionId; re
       <div aria-label="Session cards" className="flex min-h-0 flex-col gap-1.5 overflow-y-auto p-1">
         {/* eslint-disable-next-line react-hooks/static-components -- registered once at composition, not created in render */}
         {waiting && <CardBoundary name="Waiting requests"><Waiting appSessionId={appSessionId} /></CardBoundary>}
+        <CardBoundary name="Blocked calls"><BlockedCard appSessionId={appSessionId} /></CardBoundary>
         {record && <RecordCards appSessionId={appSessionId} record={record} />}
         <CardBoundary name="Agents"><SubagentsCard appSessionId={appSessionId} /></CardBoundary>
         <CardBoundary name="Background"><BackgroundTasksCard appSessionId={appSessionId} /></CardBoundary>

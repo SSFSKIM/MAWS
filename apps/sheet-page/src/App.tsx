@@ -11,10 +11,14 @@
 // on screen; what the frame holds is the workspace (views/Workspace.tsx). The band under the bar says
 // when the page is not connected, once a second has passed (availability.ts). A tab hidden for five minutes lets its
 // connection go and opens it again when it is shown (T15), so a forgotten tab costs nothing. The store is one pairing's:
-// a pairing that ends or changes resets it, so pairing again without a reload shows nothing of the one before.
+// a pairing that ends or changes resets it, so pairing again without a reload shows nothing of the one before. The
+// Task Board's store (board/store.ts) is made and fed beside it, under the same rules (docs/doperpowers/plans/
+// 2026-11-28-task-board-b2-local-page.md §12): it reads the board only at the board's place, `/tasks`.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createApi } from './api';
 import { BAND_AFTER_MS, bandOf } from './availability';
+import { pageBoardHost } from './board/host';
+import { createBoardStore, wakesMawsOf } from './board/store';
 import { createChunkGate, installChunkGate } from './chunk-gate';
 import { PAGE } from './copy';
 import { readPairing, writePairing, type StoredPairing } from './credential';
@@ -50,6 +54,11 @@ const api = createApi({ proven: () => current.live?.proven() ?? null, leaving: (
 const chunks = createChunkGate({ proven: () => (current.live?.proven() ?? null) !== null, importer: (url) => import(/* @vite-ignore */ url) });
 installChunkGate(chunks);
 const store = createStore({ read: api.read, onMemory, baseline: (session) => readBaseline(session) });
+const board = createBoardStore({ api });
+// the board's host, one for the page's life, so a line it sent goes again as it was whatever the frame did meanwhile
+// (P11), and a new line only for a task read on the present connection (P21)
+const boardHost = pageBoardHost({ api, current: board.current, pairing: board.pairing, wakesMaws: () => wakesMawsOf(board.state()) });
+const boarded = { store: board, host: boardHost };
 
 // Whether the tab may hold its connection: not once it has been hidden for five minutes
 function useAwake(): boolean {
@@ -89,7 +98,7 @@ export function App() {
   const [screen, setScreen] = useState<Screen>(() => (pairing === null ? 'pairing' : 'waiting'));
   const [unpaired, setUnpaired] = useState<Unpaired | null>(null);
   const [connection, setConnection] = useState<{ state: Connection; since: number }>(() => ({ state: 'connecting', since: Date.now() }));
-  const [bar, setBar] = useState<{ title: string | null; stopped: boolean }>({ title: null, stopped: false });
+  const [bar, setBar] = useState<{ title: string | null; stopped: boolean; tasks: boolean }>({ title: null, stopped: false, tasks: false });
   const awake = useAwake();
   const outline = useOutline();
   const band = useBand(connection);
@@ -101,6 +110,7 @@ export function App() {
   }, []);
   useEffect(() => {
     store.show(place.at === 'sheet' ? place.session : null);
+    board.show(place.at === 'board' ? { task: place.task } : null);
   }, [place]);
   useEffect(() => {
     if (screen !== 'frame') document.title = PAGE.name;
@@ -128,6 +138,7 @@ export function App() {
     if (key === storeFor.current) return;
     storeFor.current = key;
     store.reset();
+    board.reset();
   }, [pairing]);
 
   useEffect(() => {
@@ -138,6 +149,7 @@ export function App() {
       pairing: readPairing, // read as each socket opens: what is stored now
       ...pageLive({
         store,
+        board,
         chunks,
         paired: () => {
           setUnpaired(null);
@@ -155,6 +167,7 @@ export function App() {
     return () => {
       live.close();
       store.stale(); // a connection let go (the tab slept, or the pairing changed): not fresh until the next one's read
+      board.ended(); // and no task current until the next one's read of it (P21)
       if (current.live === live) current.live = null;
       setConnection({ state: 'connecting', since: Date.now() }); // the next connection, or none while the tab sleeps
     };
@@ -197,14 +210,15 @@ export function App() {
   return (
     <Frame
       place={place}
-      title={onSheet ? bar.title : null}
+      title={onSheet || place.at === 'board' ? bar.title : null}
       stopped={onSheet && bar.stopped}
+      tasks={bar.tasks}
       outline={{ open: outline.open, toggle: outline.toggle }}
       band={band}
       navigate={navigate}
       unpair={unpair}
     >
-      {screen === 'frame' && <Workspace place={place} store={store} api={api} connection={connection.state} outline={outline} navigate={navigate} setBar={setBar} />}
+      {screen === 'frame' && <Workspace place={place} store={store} board={boarded} api={api} connection={connection.state} outline={outline} navigate={navigate} setBar={setBar} />}
     </Frame>
   );
 }

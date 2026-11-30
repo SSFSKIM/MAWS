@@ -72,7 +72,7 @@ import { ClientPorts } from './client-port';
 import { AssetHolds } from './asset-holds';
 import { Leases } from './leases';
 import { ENDPOINT_CAPABILITIES } from './capabilities';
-import { Channels } from './channels';
+import { Channels, type RemoteChannel } from './channels';
 import { ChannelCursors } from './channel-cursors';
 import { DirectListener, type DirectListenerOptions } from './direct-listener';
 import { Actions } from './actions';
@@ -88,6 +88,7 @@ import { HubLink } from './hub-link';
 import { Interest } from './interest';
 import { LaneBPending } from './lane-b-pending';
 import { LocalDoor, type DoorCallAnswer } from './local-door';
+import { OFFERS, withoutSheet } from './offers';
 import { EndpointRecords, Listings, RecordRetries, type RecordsContext } from './listings';
 import { Notifier } from './notify';
 import { EndpointOrg, type OrgChange } from './org-sync';
@@ -109,7 +110,7 @@ import { anyCheckout, type CheckoutSource, type RecordSource, type SessionTarget
 import { EndpointState } from './state/store';
 import { Streams } from './streams';
 import { Subscriptions } from './subscriptions';
-import { CheckoutBounds, placeRecord, type RecordPlacement } from './targets';
+import { CheckoutBounds, NO_SHEET_BINDINGS, placeRecord, type RecordPlacement, type SheetBindingSource } from './targets';
 import { endpointStatus, NO_LINKS, type EndpointLinks, type EndpointStatus } from './status';
 import { directPort, type InterfaceTable } from './tailnet';
 
@@ -142,6 +143,11 @@ export type EndpointOptions = {
   uplink?: RelayContext['uplink'];
   /** The project registry: what the endpoint reads of the index (`mawsd` injects it); none, no record is signed. */
   projectsSource?: ProjectsSource;
+  /**
+   * The question sheet's C6.1 (§P4): the index's bindings of engine sessions, read synchronously in a hand-over's step
+   * (`mawsd` injects them: sheet-seam.ts). None, every sheet request is `unavailable`.
+   */
+  sheetBindings?: SheetBindingSource;
 };
 
 /** The whole handshake of a direct connection is this long at most (M4). */
@@ -221,6 +227,14 @@ export class Endpoint implements EndpointModule {
    */
   aboveCeiling(mode: string): boolean {
     return aboveCeiling(mode, this.policy.current(), this.#settingsMode);
+  }
+  /**
+   * The question sheet's C6.1 (§P8): both sides listed `rl2.sheet` on this channel: the device in its `h1`, this endpoint
+   * in the `h2` it sent (so not while the name is withheld). The `sheet` feed is served, and the `attention` feed's
+   * bodies and a terminal session's sheet items are sent, only where it holds.
+   */
+  sheetListed(channel: RemoteChannel): boolean {
+    return !this.#withheld.has('rl2.sheet') && channel.capabilities.includes('rl2.sheet');
   }
   /** P5 O8 M6b: the local door, this machine's own app's record acts and policy read, served by `mawsd` (local-door.ts). */
   readonly local: LocalDoor;
@@ -415,6 +429,14 @@ export class Endpoint implements EndpointModule {
     const setupHome = authorization.setup;
     const setup = new MachineSetup(setupHome === undefined ? undefined : () => setupHome); // P5 O7 M9: the authorizer's and the folder list's
     this.#settingsMode = authorization.settingsMode ?? (() => settingsDefaultMode(homedir()));
+    // The record source every decision, cut and standing check reads, and (the question sheet's C6.1) the index's bindings:
+    // one each, so a suite's fakes govern every path
+    const recordSource = authorization.records ?? this.rl10.members;
+    const sheetBindings = options.sheetBindings ?? NO_SHEET_BINDINGS;
+    const ranks = (member: string) => this.authorizer.ranks(member, this.deps.now());
+    // N20: an endpoint whose `rl2.sheet` is withheld offers none of the sheet's rows and not its feed, as a build without it
+    const offers = this.#withheld.has('rl2.sheet') ? withoutSheet(authorization.offers ?? OFFERS) : authorization.offers;
+    const sheetListed = (channel: RemoteChannel) => this.sheetListed(channel);
     this.authorizer = new Authorizer({
       ref: () => this.#services?.machine.ref ?? null,
       org: () => {
@@ -424,7 +446,7 @@ export class Endpoint implements EndpointModule {
       rights: (member) => this.#rights(member),
       policy: () => this.policy.current(),
       settingsMode: this.#settingsMode,
-      records: authorization.records ?? this.rl10.members,
+      records: recordSource,
       checkouts: this.checkouts,
       checkoutBounds: this.checkoutBounds,
       artifacts: this.artifactRanks,
@@ -443,7 +465,7 @@ export class Endpoint implements EndpointModule {
       setup,
       sminos: () => this.rl10.sminosCapabilities(), // P5 O8 M6b: the record acts, while sminos advertises `record`
       members: this.rl10.members, // P5 O8 M6b: the `record` rule's lane B placement
-      offers: authorization.offers,
+      offers,
       gradeOf: authorization.gradeOf,
       registry: authorization.registry,
     });
@@ -503,8 +525,11 @@ export class Endpoint implements EndpointModule {
       dispatch,
       hold: (reason, standing?: boolean) => this.#services?.hold(reason, standing) ?? (() => {}),
       engineHostLedger: (closed) => (this.#engineHostLedger = closed),
-      offers: authorization.offers,
+      offers,
       leases: this.leases, // P5 O7 M5c
+      ranks, // the question sheet's C6.1: a sheet act's standing check
+      bindings: sheetBindings,
+      records: recordSource,
       now: this.deps.now,
       log,
     });
@@ -520,6 +545,9 @@ export class Endpoint implements EndpointModule {
         const app = this.rl10.members.get(session)?.lane === 'B' ? this.rl10.members.appSessionId(session) : null;
         return app === null ? { lane: 'A', session } : { lane: 'B', session, appSessionId: app };
       },
+      ranks, // the question sheet's C6.1: a sheet act's placement and its reply's standing check
+      bindings: sheetBindings,
+      records: recordSource,
       now: this.deps.now,
       log,
     });
@@ -552,7 +580,6 @@ export class Endpoint implements EndpointModule {
       recheckRetryMs: seams.recheckRetryMs,
       transmitDeadlineMs: seams.transmitDeadlineMs,
     });
-    const recordSource = authorization.records ?? this.rl10.members;
     // P5 O7 M5a: before the subscriptions' re-check (registered below), so a feed re-checked on the change reads afresh.
     // P5 O7 M5b: then every read stream whose decision the change moved is authorized again.
     this.#unseam.push(
@@ -591,6 +618,11 @@ export class Endpoint implements EndpointModule {
       owners: () => this.#ownersRead(), // P5 O8 M6a: whose reading a `session.changed` carries as it is
       log,
       backlogBytes: seams.backlogBytes,
+      // the question sheet's C6.1: the `sheet` feed and the `attention` feed's sheet items, by the one resolver
+      sheetListed,
+      bindings: sheetBindings,
+      records: recordSource,
+      recheckRetryMs: seams.recheckRetryMs,
     });
     this.rl10.onSession((message) => this.planeA.message(message));
     this.rl10.onPending((project, raised) => this.planeA.pendingSet(project, raised));
@@ -620,7 +652,7 @@ export class Endpoint implements EndpointModule {
       leases: this.leases, // P5 O7 M5c
       artifacts: this.artifactRanks,
       assetHolds: this.assetHolds, // P5 O7 M5c round 3
-      offers: authorization.offers,
+      offers,
       now: this.deps.now, // P5 O7 M5c review 1: an acquisition's bound, on the gate's clock
       ...(options.acquireWithinMs === undefined ? {} : { acquireWithinMs: options.acquireWithinMs }),
       engineHostLists: (capability) => this.#services?.engineHostLists(capability) ?? false, // P5 O7 M8
@@ -630,6 +662,8 @@ export class Endpoint implements EndpointModule {
       sminos: () => this.rl10.sminosCapabilities(), // P5 O8 M6b: `record.policy`
       placeRecord: placeListingRecord, // the record acts' placement (desk 632 P2)
       grants: (member) => this.#grants({ member }), // P5 O8 M4b
+      sheetBindings, // the question sheet's C6.1
+      sheetListed, // the question sheet's C6.1: `attention.list`'s terminal sheet items
       log,
     });
     this.gate.setExecutors({
@@ -637,7 +671,7 @@ export class Endpoint implements EndpointModule {
       call: (channel, m, decision) => this.calls.execute(channel, m, decision),
       sub: (channel, m, decision) => this.subscriptions.start(channel, m, decision),
       subRefused: (channel, m, reason) => this.subscriptions.refused(channel, m, reason),
-      actRefused: (channel, m, reason) => this.actions.refused(channel, m, reason), // P5 O7 M5c review 1
+      actRefused: (channel, m, reason, pastFloor) => (pastFloor === undefined ? this.actions.refused(channel, m, reason) : this.actions.refusedPastFloor(channel, m, reason, pastFloor)), // P5 O7 M5c review 1; the question sheet's C6.1
     });
     const { sub: gatedSub, ...gated } = this.gate.routes();
     this.channels.setRoutes({

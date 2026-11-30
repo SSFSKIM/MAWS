@@ -80,6 +80,15 @@ describe('call.session and sub.feed', () => {
     expect(readMessage('device', sub({ session: B, project: 'proj-1' })).kind).toBe('malformed');
   });
 
+  // The question sheet's C6.1 (`rl2.sheet`, RL2 1.19): the machine's `sheet` feed names no session and no project
+  it('reads a sheet feed with no session, and refuses one with a session, a project or a view', () => {
+    expect(readMessage('device', sub({ feed: 'sheet' })).kind).toBe('message');
+    expect(readMessage('device', sub({ feed: 'sheet', cursor: { epoch: 'sheet:boot', seq: 3 } })).kind).toBe('message');
+    expect(readMessage('device', sub({ feed: 'sheet', session: B })).kind).toBe('malformed');
+    expect(readMessage('device', sub({ feed: 'sheet', project: 'proj-1' })).kind).toBe('malformed');
+    expect(readMessage('device', sub({ feed: 'sheet', view: 'full' })).kind).toBe('malformed');
+  });
+
   it('refuses a feed it does not name, a checkout feed with no session, an attention feed with one, a feed with a view or an idx', () => {
     expect(readMessage('device', sub({ feed: 'git', session: B })).kind).toBe('malformed');
     expect(readMessage('device', sub({ feed: 'checkout' })).kind).toBe('malformed');
@@ -197,8 +206,8 @@ describe('the pong clock', () => {
     }
   });
 
-  it('is at minor 18 of major 1 (the UX wave’s U6f: `rl2.outside-files`, after U5b-2’s `rl2.git-reads` at 17)', () => {
-    expect(RL2_PROTOCOL).toEqual({ major: 1, minor: 18 });
+  it('is at minor 19 of major 1 (the question sheet’s C6.1: `rl2.sheet`, after the UX wave’s U6f `rl2.outside-files` at 18)', () => {
+    expect(RL2_PROTOCOL).toEqual({ major: 1, minor: 19 });
   });
 });
 

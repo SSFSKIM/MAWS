@@ -23,7 +23,7 @@ import type { HostResponse } from '@shared/ipc/host-protocol';
 import type { NewHostEntry } from '@shared/ipc/schema/channel';
 import type { MachineRef } from '@shared/machine/ref';
 import { enrollmentOnDisk, unloadedAnswer, UNENROLLED_STATUS } from '../endpoint/presence';
-import type { CheckoutSource } from '../endpoint/index';
+import type { CheckoutSource, SheetBindingSource } from '../endpoint/index';
 import type { ProjectsSource, RegistryRead, RegistrySeam } from '@shared/machine/registry';
 import type { PortTarget, RemotePortHandle } from './client-port';
 import { lazyRegistry } from './projects-seam';
@@ -150,10 +150,11 @@ export function loadEndpointModule(build: string, extras: EndpointExtras = {}, r
 }
 
 /**
- * What the daemon injects into the module besides its services: MAWS's own projects as checkouts, and (the project
- * registry) what the endpoint reads of the index.
+ * What the daemon injects into the module besides its services: MAWS's own projects as checkouts, (the project
+ * registry) what the endpoint reads of the index, and (the question sheet's C6.1) the index's bindings of engine sessions
+ * (sheet-seam.ts).
  */
-export type EndpointExtras = { projects?: CheckoutSource; projectsSource?: ProjectsSource };
+export type EndpointExtras = { projects?: CheckoutSource; projectsSource?: ProjectsSource; sheetBindings?: SheetBindingSource };
 export type { CheckoutSource };
 
 type Loaded = { createEndpoint(options: { build?: string } & EndpointExtras): EndpointModule };

@@ -147,6 +147,7 @@ import { engineRequests } from './engine-requests';
 import { createArtifactsEndpoint, loadEndpointChunk } from './artifacts-endpoint'; // P5 O5 M2
 import { ENDPOINT_CHANNEL_BASE, ENDPOINT_STOP_MS, loadEndpointModule, NO_ENDPOINT_MODULE, spineChannel, type CheckoutSource, type DaemonServices, type EndpointModule } from './endpoint-seam';
 import { spineProjects } from './projects-seam'; // the project registry
+import { sheetSeam } from './sheet-seam'; // the question sheet's C6.1
 import { createServicesFront, ENDPOINT_EVENTS, spineTakes } from './front';
 import { tellEngineHandover } from './engine-handover-event'; // P5 O16 M3c fix wave 2
 import { runE2eBrowserView, runE2eRender, runE2eSeam } from './e2e-seam'; // M5b fix round 2; P5 O5 M4
@@ -168,6 +169,7 @@ import type { BrowserFeedService } from './browser-feed'; // P5 O17 M6: types al
 import { loadPeerAddon, peerAddonPath, type PeerAddon } from '../main/browser/cua/peer'; // P5 O5 M5: the app's policy, loaded here too
 import { createSheetPage, loadSheetPageChunk, type SheetPage, type SheetPageOptions } from './sheet-page/serve'; // the question sheet's C4
 import { sheetsOf } from './sheet-page/sheets'; // the question sheet's C4 M3: C3's service through the spine
+import { boardOf } from './sheet-page/board-access'; // the Task Board's B2 M2: the board's service through the spine
 
 export const EXIT_RESTART = 75; // a requested restart: the units restart on it
 // P5 O3-D D38 (the owner's ruling on D5): re-executing a unit daemon after its spine's release is built and off; a later
@@ -376,7 +378,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   // The project registry (docs/doperpowers/plans/2026-11-10-project-registry.md, Interfaces §H; projects-seam.ts): the
   // endpoint reads the loaded spine's index, and the index asks the endpoint (`endpoint.registry`, given at each load)
   const projectsSource = spineProjects(() => spine.root());
-  const endpoint = options.endpoint === undefined ? loadEndpointModule(buildId, { projects, projectsSource }, deferredLoadRefused) : options.endpoint;
+  const endpoint = options.endpoint === undefined ? loadEndpointModule(buildId, { projects, projectsSource, sheetBindings: sheetSeam(() => spine.root()) }, deferredLoadRefused) : options.endpoint;
   // The machine's enrollment, the endpoint's in process (D16, D38): machine.identity's project and the spine's org projects
   const enrollment = () => machineEnrollment(() => endpoint?.enrollment() ?? null);
 
@@ -431,6 +433,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     // client that is not the app makes; the spine's events and the daemon's holds. Each is read when it is used, after
     // the start, so the parts declared below are there.
     sheets: sheetsOf({ ensure: (reason) => spine.ensure(reason) }),
+    board: boardOf({ ensure: (reason) => spine.ensure(reason) }), // the Task Board's B2 M2 (§9), beside the sheets
     discovery: () => wakeForDiscovery('session.list', false, Date.now()),
     onEvent: (listener) => services.onEvent(listener),
     hold: (reason, standing) => services.hold(reason, standing),

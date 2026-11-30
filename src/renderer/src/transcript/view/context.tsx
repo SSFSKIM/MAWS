@@ -326,3 +326,11 @@ export function TranscriptActionsProvider({ actions, children }: { actions: Part
   const context = useTranscriptContext();
   return <TranscriptProvider value={{ ...context, actions: { ...context.actions, ...actions } }}>{children}</TranscriptProvider>;
 }
+
+// A standalone Markdown surface that reaches none of the host's actions (the question sheet's, the Task Board's): its
+// actions are NO_ACTIONS and what it gives, never the ambient context's, so an action the host adds later does not reach
+// it; the rest of the context is kept.
+export function OwnTranscriptActionsProvider({ actions, children }: { actions?: Partial<TranscriptActions>; children: ReactNode }) {
+  const context = useTranscriptContext();
+  return <TranscriptProvider value={{ ...context, actions: { ...NO_ACTIONS, ...actions } }}>{children}</TranscriptProvider>;
+}

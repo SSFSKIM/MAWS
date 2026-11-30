@@ -13,7 +13,7 @@
 // `artifact`-rule decision names its artifact (`Granted.artifact`), which an act's claim records.
 import type { ActMessage, CallMessage, SubMessage } from 'org-protocol';
 import type { Reader } from '@shared/ipc/client';
-import type { ArtifactTarget, AuthorizeRequest, Decision, SetupTarget, Who } from './authorize';
+import type { ArtifactTarget, AuthorizeRequest, Decision, PastFloor, SetupTarget, Who } from './authorize';
 import { readBytes } from './bytes';
 import type { ChannelRoutes, RemoteChannel } from './channels';
 import type { SessionTarget } from './sources';
@@ -34,8 +34,11 @@ export type Executors = {
   sub(channel: RemoteChannel, message: SubMessage, decision: Granted): void;
   /** A refused `sub`, answered by its executor (M8 registers a subscription before it is decided); else `ended` here. */
   subRefused?(channel: RemoteChannel, message: SubMessage, reason: string): void;
-  /** P5 O7 M5c review 1: a refused `act`, answered by its executor (which settles what it noted at its receipt); else here. */
-  actRefused?(channel: RemoteChannel, message: ActMessage, reason: string): void;
+  /**
+   * P5 O7 M5c review 1: a refused `act`, answered by its executor (which settles what it noted at its receipt); else here.
+   * The question sheet's C6.1: `pastFloor`, a sheet row's refusal reached past the floor, judged again as it is sent.
+   */
+  actRefused?(channel: RemoteChannel, message: ActMessage, reason: string, pastFloor?: PastFloor): void;
 };
 
 const UNAVAILABLE: Executors = {
@@ -76,7 +79,7 @@ export class Gate {
       act: (channel, m) =>
         this.#decide(channel, { kind: 'act', name: m.action.action, input: readBytes(channel, m.action.args), action: m.action }, {
           granted: (decision) => this.#executors.act(channel, m, decision),
-          refused: (reason) => (this.#executors.actRefused === undefined ? void channel.send({ t: 'ack', opId: m.action.opId, state: 'refused', reason }) : this.#executors.actRefused(channel, m, reason)),
+          refused: (reason, pastFloor) => (this.#executors.actRefused === undefined ? void channel.send({ t: 'ack', opId: m.action.opId, state: 'refused', reason }) : this.#executors.actRefused(channel, m, reason, pastFloor)),
         }),
       sub: (channel, m) =>
         this.#decide(channel, { kind: 'sub', name: 'sub', input: m }, {
@@ -86,7 +89,7 @@ export class Gate {
     };
   }
 
-  #decide(channel: RemoteChannel, request: AuthorizeRequest, answer: { granted(decision: Granted): void; refused(reason: string): void }): void {
+  #decide(channel: RemoteChannel, request: AuthorizeRequest, answer: { granted(decision: Granted): void; refused(reason: string, pastFloor?: PastFloor): void }): void {
     const who: Who = { member: channel.member, device: channel.device, clientClass: channel.clientClass, client: channel.client };
     const askedAt = this.ctx.now();
     this.ctx
@@ -94,7 +97,7 @@ export class Gate {
       .then((decision) => {
         if (channel.closed) return;
         if (decision.ok) answer.granted({ ...(decision.target === undefined ? {} : { target: decision.target }), ...(decision.artifact === undefined ? {} : { artifact: decision.artifact }), ...(decision.setup === undefined ? {} : { setup: decision.setup }), ...(decision.opened === undefined ? {} : { opened: decision.opened }), ...(decision.reader === undefined ? {} : { reader: decision.reader }), ...(decision.stands === undefined ? {} : { stands: decision.stands }), askedAt });
-        else answer.refused(decision.reason);
+        else answer.refused(decision.reason, decision.pastFloor);
       })
       .catch((error: unknown) => {
         this.ctx.log(`endpoint: a \`${request.kind}\` on channel ${channel.key} could not be decided or handed on: ${(error as Error).message}`);

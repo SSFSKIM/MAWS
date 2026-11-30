@@ -1,10 +1,21 @@
 // Discovery (P5 O9 M2): where a terminal session's bridge listens, by sminos's own rule, and the guard that keeps every
 // test away from the owner's sminos (acceptance 10).
+import { EventEmitter } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bridgeSocket, sminosHome, SOCKET_PATH_MAX, watchBridgeDir } from './discovery';
+
+// While `deaf.on`, a directory watch opens and never reports anything, as one whose every FSEvent is lost; else it is
+// the real one.
+const deaf = vi.hoisted(() => ({ on: false }));
+vi.mock('node:fs', async (original) => {
+  const actual = await original<typeof import('node:fs')>();
+  const watch = ((...args: Parameters<typeof actual.watch>) =>
+    deaf.on ? Object.assign(new EventEmitter(), { close: () => {} }) : actual.watch(...args)) as typeof actual.watch;
+  return { ...actual, watch };
+});
 
 const scratch: string[] = [];
 const dir = () => {
@@ -63,6 +74,27 @@ describe('the bridge directory watch', () => {
       await expect.poll(() => seen.includes('sess-1.sock') || seen.includes(null), { timeout: 3000 }).toBe(true);
     } finally {
       watch.close();
+    }
+  });
+
+  it('with every event lost, still names a socket that appears, goes and comes back, within its period', async () => {
+    const home = dir();
+    mkdirSync(join(home, 'bridge'));
+    writeFileSync(join(home, 'bridge', 'sess-0.sock'), ''); // there before: no change
+    const seen: (string | null)[] = [];
+    deaf.on = true;
+    const watch = watchBridgeDir(home, (name) => seen.push(name), { pollMs: 50 });
+    try {
+      const socket = join(home, 'bridge', 'sess-1.sock');
+      writeFileSync(socket, '');
+      await expect.poll(() => seen, { timeout: 1000, interval: 10 }).toEqual(['sess-1.sock']);
+      rmSync(socket);
+      await expect.poll(() => seen, { timeout: 1000, interval: 10 }).toEqual(['sess-1.sock', 'sess-1.sock']);
+      writeFileSync(socket, ''); // the bridge back
+      await expect.poll(() => seen, { timeout: 1000, interval: 10 }).toEqual(['sess-1.sock', 'sess-1.sock', 'sess-1.sock']);
+    } finally {
+      watch.close();
+      deaf.on = false;
     }
   });
 });

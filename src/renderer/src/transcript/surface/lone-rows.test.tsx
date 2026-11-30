@@ -199,4 +199,33 @@ describe('what stands under a row the mod draws', () => {
     expect(new Set(asks().map((ask) => `${ask.component} ${ask.instanceId}`))).toEqual(new Set(['ToolGroup group:t1']));
     publishFollows('t', null);
   });
+
+  // obs23 (the medium review's finding 6): a js call's browser activity inside its opened run follows the call's own
+  // drawing: a mod that hides the call hides its activity, though the run stays in sight
+  it('a browser activity under a call inside an opened run is hidden while the mod hides that call, shown while it shows it', async () => {
+    const b = builder();
+    b.turn('u1', 'Open the page');
+    b.toolUse('r1', 'Read', { file_path: '/notes/a.md' });
+    b.result('r1', 'a');
+    b.toolUse('j1', 'mcp__plugin_cua_cua_repl__js', { code: "await page.goto('http://127.0.0.1:17391/notes.html')" });
+    b.result('j1', 'ok');
+    b.text('m2', 0, MARK);
+    b.end(['u1']);
+    const s = await session(b);
+    const run = s.rows().find((r): r is Extract<Row, { kind: 'group' }> => r.kind === 'group')!;
+    const activity = {
+      kind: 'browser_activity', id: 'browser:b_000000000001:1' as never, turnId: run.turnId, at: run.at, toolUseId: 'j1' as never, appSessionId: s.id, tabId: 'b_000000000001',
+      activity: { kind: 'navigated', url: 'http://127.0.0.1:17391/notes.html', title: 'Notes' },
+    } as Extract<Row, { kind: 'browser_activity' }>;
+    const opened = { ...run, expanded: true, activity: new Map([['j1' as never, [activity]]]) };
+    const isJs = (ask: Ask) => ask.component === 'ToolUse' && (ask.props as { tool_use_id?: string }).tool_use_id === 'j1';
+    answer = (ask) => (isJs(ask) ? EMPTY(ask.props) : ENGINE(ask.props)); // the mod hides the js call, and only it
+    const view = renderRow(opened, { storeKey: s.key });
+    await waitFor(() => expect(asks().some(isJs)).toBe(true));
+    await waitFor(() => expect(view.container.querySelector('[data-cell-id="cell:r1"]')).not.toBeNull());
+    await waitFor(() => expect(view.container.querySelector('[data-browser-activity]')).toBeNull());
+    answer = (ask) => ENGINE(ask.props);
+    act(() => invalidateSession(s.id));
+    await waitFor(() => expect(view.container.querySelector('[data-browser-activity]')).not.toBeNull());
+  });
 });

@@ -4,11 +4,14 @@
 // its left: on a session's sheet the outline's button (F9), the page's name, then where the person is: "This Mac" on the
 // overview; on a sheet the link back, "All sessions", then the session's title and "stopped" where no process holds it.
 // At its right a quiet menu whose one entry unpairs this browser. The bar says nothing of the connection (F4: the band
-// does).
+// does). On the Task Board (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md K18) the page's name is
+// "Tasks", then "This Mac"; below 900 px of window, on a task, the link back "All tasks" and the task's title in its
+// place, the list standing apart from the card there (K1). At its right, before the menu, a quiet link to the sheet's
+// overview, "Sheet", and on the overview the same link back, "Tasks", while the board is on (`tasks`).
 import { DropdownMenu } from 'radix-ui';
 import type { MouseEvent, ReactNode } from 'react';
 import { GLYPH_BUTTON, NamedGlyph } from '../../../../src/renderer/src/ui/glyph';
-import { PAGE } from '../copy';
+import { BOARD, PAGE } from '../copy';
 import { pathOf, type Place } from '../route';
 import { Band } from './Band';
 import { MenuIcon, OutlineIcon } from './icons';
@@ -19,6 +22,7 @@ export interface FrameProps {
   stopped?: boolean; // no process holds the session
   outline?: { open: boolean; toggle(): void }; // the outline's button, on a sheet (F9)
   band?: string | null; // what the band says; null: no band
+  tasks?: boolean; // the Task Board is on: the overview links to it (K18)
   navigate(place: Place): void;
   unpair(): void;
   children?: ReactNode;
@@ -30,8 +34,28 @@ const MENU_ITEM = 'flex h-(--row-h) cursor-default items-center rounded-sm px-2.
 // A plain click moves the page without a load; a modified or middle click is the browser's, as on any link
 const plainClick = (event: MouseEvent) => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 
-export function Frame({ place, title = null, stopped = false, outline, band = null, navigate, unpair, children }: FrameProps) {
+const QUIET_LINK = 'flex-none rounded-sm text-fg-muted underline decoration-border-strong underline-offset-[3px] outline-accent hover:text-fg focus-visible:outline-2';
+
+// An in-page link: a plain click moves the page without a load
+function PageLink({ to, navigate, className, children }: { to: Place; navigate(place: Place): void; className: string; children: ReactNode }) {
+  return (
+    <a
+      href={pathOf(to)}
+      onClick={(event) => {
+        if (!plainClick(event)) return;
+        event.preventDefault();
+        navigate(to);
+      }}
+      className={className}
+    >
+      {children}
+    </a>
+  );
+}
+
+export function Frame({ place, title = null, stopped = false, outline, band = null, tasks = false, navigate, unpair, children }: FrameProps) {
   const onSheet = place.at === 'sheet';
+  const onBoard = place.at === 'board';
   const overview: Place = { at: 'overview' };
   return (
     <div className="flex h-full flex-col bg-bg text-ui text-fg">
@@ -41,7 +65,7 @@ export function Frame({ place, title = null, stopped = false, outline, band = nu
             <OutlineIcon />
           </NamedGlyph>
         )}
-        <span className="flex-none font-medium">{PAGE.name}</span>
+        <span className="flex-none font-medium">{onBoard ? BOARD.name : PAGE.name}</span>
         <nav aria-label="Where you are" className="flex min-w-0 flex-1 items-baseline gap-1.5 whitespace-nowrap text-fg-muted">
           {onSheet ? (
             <>
@@ -66,10 +90,37 @@ export function Frame({ place, title = null, stopped = false, outline, band = nu
                 </>
               )}
             </>
+          ) : onBoard && place.task !== null ? (
+            <>
+              <span className="min-[900px]:hidden flex min-w-0 items-baseline gap-1.5" data-bar-task="">
+                <PageLink to={{ at: 'board', task: null }} navigate={navigate} className={QUIET_LINK}>
+                  {BOARD.allTasks}
+                </PageLink>
+                {title !== null && (
+                  <>
+                    <span aria-hidden className="flex-none text-fg-faint">
+                      /
+                    </span>
+                    <span className="min-w-0 truncate text-fg">{title}</span>
+                  </>
+                )}
+              </span>
+              <span className="max-[900px]:hidden">{PAGE.thisMac}</span>
+            </>
           ) : (
             <span>{PAGE.thisMac}</span>
           )}
         </nav>
+        {onBoard && (
+          <PageLink to={overview} navigate={navigate} className={QUIET_LINK}>
+            {BOARD.toSheet}
+          </PageLink>
+        )}
+        {place.at === 'overview' && tasks && (
+          <PageLink to={{ at: 'board', task: null }} navigate={navigate} className={QUIET_LINK}>
+            {BOARD.toBoard}
+          </PageLink>
+        )}
         <DropdownMenu.Root modal={false}>
           <DropdownMenu.Trigger asChild>
             <NamedGlyph label={PAGE.menu}>

@@ -30,7 +30,7 @@ import { NoticeRow } from '../view/rows/Notice'; // UX wave U3
 import { QuestionRow } from '../view/rows/Question';
 import { UserRow } from '../view/rows/User';
 import { arrivalInput, assistantInput, callInput, commandInput, groupInput, noticeFollows, questionInput, sentInput, thinkingInput, turnLineInput, userInput } from './adapters';
-import { drawsNothing } from './follow'; // UX wave U2b
+import { drawsNothing, SurfaceCallFollower } from './follow'; // UX wave U2b; obs23
 import { AnswerActions } from '../view/rows/AnswerActions'; // UX wave U3b; U2b
 import { ThinkingRow } from '../view/rows/Thinking'; // UX wave U2b
 import { setCarrierConcealed, useCarrierConcealed } from './carrier-drawing'; // UX wave U3
@@ -182,7 +182,7 @@ export function SurfaceGroupRow({ row }: { row: Extract<Row, { kind: 'group' }> 
   // UX wave U2b (§E): a full site. An answer with no engine slot replaces the run; one that keeps it draws MAWS's run there
   // The site stays mounted while the row asks nothing (a request waits on its call, the reader's jump reveals it), so
   // the run MAWS draws keeps its element and its open state through it.
-  const group = <GroupRow row={row} renderCell={(cell) => <SurfaceCellLine cell={cell} turnId={row.turnId} />} />;
+  const group = <GroupRow row={row} renderCell={(cell) => <SurfaceCellLine cell={cell} turnId={row.turnId} />} followCell={(cell, drawn) => <SurfaceCallFollower cell={cell} turnId={row.turnId}>{drawn}</SurfaceCallFollower>} />;
   return <SurfaceRow appSessionId={appSessionId} component="ToolGroup" {...idle(row, input)} onRewrite={expand} placeholder={<span className="text-fg-faint">…</span>}>{() => group}</SurfaceRow>;
 }
 

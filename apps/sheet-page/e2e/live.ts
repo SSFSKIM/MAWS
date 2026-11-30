@@ -174,7 +174,8 @@ export class Daemon {
     private readonly s: Scratch,
   ) {}
 
-  private env(extra: Record<string, string> = {}): Record<string, string> {
+  /** D's environment, `extra` over it: what its own command line runs under (the C6.1 rig's enrolment reads it too). */
+  env(extra: Record<string, string> = {}): Record<string, string> {
     return {
       PATH: process.env.PATH ?? '/usr/bin:/bin',
       LANG: process.env.LANG ?? 'en_US.UTF-8',

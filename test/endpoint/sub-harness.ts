@@ -688,6 +688,8 @@ export type StartOptions = {
   offers?: Offers;
   /** Ticket 851 (M4's review, finding 8): the index the project registry reads (`EndpointOptions.projectsSource`); none, no record is signed. */
   projectsSource?: EndpointOptions['projectsSource'];
+  /** The question sheet's C6.1: the index's bindings the endpoint reads (`EndpointOptions.sheetBindings`); none, never ready. */
+  sheetBindings?: EndpointOptions['sheetBindings'];
 };
 
 export async function startEndpoint(org: Org, started: Fixture[], options: StartOptions = {}): Promise<Fixture> {
@@ -744,6 +746,7 @@ export async function startEndpoint(org: Org, started: Fixture[], options: Start
     subscriptions: options.subscriptions,
     ...(options.acquireWithinMs === undefined ? {} : { acquireWithinMs: options.acquireWithinMs }),
     ...(options.projectsSource === undefined ? {} : { projectsSource: options.projectsSource }),
+    ...(options.sheetBindings === undefined ? {} : { sheetBindings: options.sheetBindings }),
   });
   records.bindLaneA(endpoint.rl10.members);
   await endpoint.start(services);
@@ -848,7 +851,7 @@ export async function subscribe(r: Remote, sub: string, session: { lane: 'A' | '
 }
 
 /** A snapshot's pages, from `from`, joined and read (the first complete one). */
-export async function snapshot(r: Remote, sub: string, from = 0): Promise<{ epoch: string; seq: number; idx?: number; body: Record<string, unknown> }> {
+export async function snapshot(r: Remote, sub: string, from = 0, ms?: number): Promise<{ epoch: string; seq: number; idx?: number; body: Record<string, unknown> }> {
   return until(() => {
     const pages = of(r, sub, from).filter((m) => m.t === 'snap');
     const last = pages.findIndex((m) => m.last === true);
@@ -856,7 +859,7 @@ export async function snapshot(r: Remote, sub: string, from = 0): Promise<{ epoc
     const mine = pages.slice(0, last + 1);
     const text = mine.map((m) => m.body as string).join('');
     return { epoch: mine[0].epoch as string, seq: mine[0].seq as number, ...(mine[0].idx === undefined ? {} : { idx: mine[0].idx as number }), body: JSON.parse(text) as Record<string, unknown> };
-  }, `a snapshot on ${sub}`);
+  }, `a snapshot on ${sub}`, ms);
 }
 
 /** Every complete snapshot of `sub`, in order, each its pages joined and read. */

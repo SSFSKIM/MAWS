@@ -1,0 +1,254 @@
+#!/usr/bin/env node
+// The stand-in for the Task Board's verbs (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §14): a test's
+// `sminos`, named in MAWS_SMINOS_CLI, so that no test reaches an installed sminos. It answers `task list|show|waiting
+// --json` from `<SMINOS_HOME>/tasks/state.json` and `task act` by replaying the pinned set's own door steps
+// (test/fixtures/task-board/set/fixtures); every other verb, the locator's probe (`sheet show`) among them, is handed to
+// C3's stand-in (./fake-sminos-cli.mjs) unchanged. It decides no verdict: D4's table has one implementation, the
+// command's.
+//
+// The readers. A task is printed as stored, with `updated` (its `agentSeq` above its `seenSeq`) and its `target`: what
+// the file FAKE_SMINOS_TARGETS names gives for its asker's session (`{ "<session>": { "state", "runner", "wake", "why",
+// "via", "thread", "project", "project_name" } }`, each optional), else `gone` in a terminal, so a test moves an asker's
+// state without writing the store. A `thread` given there stands for the thread sminos's records give the session (the
+// pin's door steps all assign from a session with none), so a card can offer a stopped asker's wake. A `project_name`
+// given there is printed on the task and on its target; none is printed where none is given, as a sminos before the
+// set's version 3 prints none. Every outcome a reader prints carries `retold`, null where the store has none (the set's
+// version 4). `list --json` gives the open tasks by their ids' numbers, `list --closed --json` the closed ones (all of
+// them: the stand-in keeps no clock), `waiting --json` the outcomes no start has shown and, from the set's version 5,
+// the shown ones still owed a telling, by `seq`, each row with its `shown`, its `retold` and its task's target. No store
+// is `{"v":1,"seq":0,"tasks":[]}`; a store that cannot be read is exit 1; `show` of an id the store does not hold is
+// exit 3.
+//
+// The door. A test stages one or more of the pin's steps, in order, under `<SMINOS_HOME>/tasks.next/<n>/` (each the
+// step's `case.json` and its `after/tasks/state.json`; test/support/task-board-records.ts). A call takes the first. The
+// lines it is handed must be the step's own `stdin` lines with nothing changed but two things: the `key`, which the
+// first staged step that names a key binds to the key received (`tasks.next/bindings.json`), every later step meeting
+// it again under the same binding; and a `wake` the step has as null, which may come as `true` or `false` and is then
+// written on the staged outcome, as the set's README reads it ("the line's when it is not null") and as its two steps
+// with an explicit `wake` show it (`done-blocking-no-wake`, `decline-needed-wake`). A later step whose line is an
+// earlier step's line again (`same-line-twice` after `done-current`) must be handed the very text that one was, wake and
+// all, since the door answers a line sent again only when it is the same line. A call that does not meet its step
+// prints nothing, exits 1 and changes nothing, so a test cannot pass on a line the pin did not describe. One that meets
+// it prints the step's `stdout` and puts the step's `after` in place of the store (each of the step's keys replaced by
+// its binding), and the step's staging is removed; where that `after` is the store as it stands, the store is not
+// written at all, as the door writes nothing for a line it answers from its kept verdict, so its stamp stays. A step's
+// `world` (the sessions and notices its door saw) is not read: the step's `stdout` and `after` already hold what the
+// door made of it. With nothing staged, a `seen` is applied as the README reads it (`seenSeq` raised to the line's
+// `seq`, never lowered and never past the store's; the verdict kept by its key), and any other line exits 1.
+//
+// Its knobs, read from its environment (the login shell's, as MAWS runs the command):
+// - FAKE_SMINOS_BOARD_HEARD: a file every call appends one JSON line to, `{"argv":[…],"stdin":"…"}`: its arguments,
+//   and for a `task act` its standard input as the UTF-8 text it read (`""` for any other verb, which reads none here).
+// - FAKE_SMINOS_BOARD_EXIT: a file; while it exists, the next `act` takes the exit code it holds, removes it, and
+//   exits with that code having applied nothing.
+// - FAKE_SMINOS_TARGETS: the targets above.
+// And it exits 3 from `act` whenever CLAUDE_CODE_SESSION_ID is in its environment, as the door does.
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import process from 'node:process';
+
+const env = process.env;
+const argv = process.argv.slice(2);
+const stdin = argv[0] === 'task' && argv[1] === 'act' ? readFileSync(0, 'utf8') : '';
+if (env.FAKE_SMINOS_BOARD_HEARD) appendFileSync(env.FAKE_SMINOS_BOARD_HEARD, `${JSON.stringify({ argv, stdin })}\n`);
+
+if (argv[0] !== 'task') {
+  const handed = spawnSync(process.execPath, [join(import.meta.dirname, 'fake-sminos-cli.mjs'), ...argv], { stdio: 'inherit' });
+  process.exit(handed.status ?? 1);
+}
+
+const die = (code, text) => {
+  process.stderr.write(`${text}\n`);
+  process.exit(code);
+};
+const home = env.SMINOS_HOME;
+if (!home) die(1, 'stand-in board: no SMINOS_HOME');
+const storePath = join(home, 'tasks', 'state.json');
+const next = join(home, 'tasks.next');
+
+const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
+// The set's serialization of a document: Python's json.dumps(sort_keys=True, indent=1, ensure_ascii=False) and a newline.
+const sorted = (value) => {
+  if (Array.isArray(value)) return value.map(sorted);
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.keys(value).sort().map((key) => [key, sorted(value[key])]));
+};
+const documentText = (value) => `${JSON.stringify(sorted(value), null, 1)}\n`;
+// The door's digest of a line: canonical JSON (sorted members, compact), as sminos_tasks.digest writes it.
+const digestOf = (line) => createHash('sha256').update(JSON.stringify(sorted(line))).digest('hex');
+const VERDICT_ORDER = ['v', 'key', 'act', 'verdict', 'task', 'revision', 'state', 'outcome', 'told', 'keys', 'reason'];
+const verdictText = (verdict) => JSON.stringify({ ...Object.fromEntries(VERDICT_ORDER.filter((name) => name in verdict).map((name) => [name, verdict[name]])), ...verdict });
+
+function readStore() {
+  if (!existsSync(storePath)) return null;
+  try {
+    const store = readJson(storePath);
+    if (store === null || typeof store !== 'object' || typeof store.tasks !== 'object') throw new Error('not a store');
+    return store;
+  } catch {
+    return die(1, 'stand-in board: the store could not be read');
+  }
+}
+const replaceStore = (text) => {
+  mkdirSync(join(home, 'tasks'), { recursive: true, mode: 0o700 });
+  const temporary = join(home, 'tasks', `.tmp-${process.pid}`);
+  writeFileSync(temporary, text, { mode: 0o600 });
+  renameSync(temporary, storePath);
+};
+
+const number = (id) => BigInt(id.slice(1));
+const byNumber = (a, b) => (number(a.id) < number(b.id) ? -1 : number(a.id) > number(b.id) ? 1 : 0);
+const targets = () => (env.FAKE_SMINOS_TARGETS && existsSync(env.FAKE_SMINOS_TARGETS) ? readJson(env.FAKE_SMINOS_TARGETS) : {});
+
+function targetOf(task, given) {
+  const asker = task.askers[0];
+  const set = given[asker.session] ?? {};
+  const target = { session: asker.session, thread: 'thread' in set ? set.thread : asker.thread, project: 'project' in set ? set.project : task.project, state: set.state ?? 'gone', runner: set.runner ?? 'terminal', wake: set.wake ?? null, why: set.why ?? '', via: set.via ?? 'self' };
+  return 'project_name' in set ? { ...target, project_name: set.project_name } : target;
+}
+function readerTask(task, given) {
+  const target = targetOf(task, given);
+  const named = 'project_name' in target ? { project_name: target.project_name } : {};
+  // Each outcome with its `retold`, null where the store has none, as the readers give it from the set's version 4.
+  const outcomes = (task.outcomes ?? []).map((outcome) => ({ ...outcome, retold: outcome.retold ?? null }));
+  return { ...task, outcomes, ...named, target, updated: task.agentSeq > task.seenSeq };
+}
+
+const [, verb, ...rest] = argv;
+if (verb === 'list' || verb === 'show' || verb === 'waiting') {
+  if (!rest.includes('--json')) die(2, 'stand-in board: only the readers’ --json forms are answered');
+  const store = readStore() ?? { seq: 0, tasks: {} };
+  const given = targets();
+  const tasks = Object.values(store.tasks).sort(byNumber);
+  if (verb === 'list') {
+    const listed = tasks.filter((task) => (rest.includes('--closed') ? task.state !== 'open' : task.state === 'open'));
+    process.stdout.write(`${JSON.stringify({ v: 1, seq: store.seq, tasks: listed.map((task) => readerTask(task, given)) })}\n`);
+  } else if (verb === 'show') {
+    const id = rest.find((word) => word !== '--json');
+    if (!/^t[1-9][0-9]*$/.test(id ?? '')) die(2, 'stand-in board: show takes a task id');
+    const task = store.tasks[id];
+    if (task === undefined) die(3, `no task ${id} on this machine's board`);
+    process.stdout.write(`${JSON.stringify({ v: 1, seq: store.seq, task: readerTask(task, given) })}\n`);
+  } else {
+    const rows = [];
+    for (const task of tasks) {
+      for (const outcome of task.outcomes ?? []) {
+        // Unshown, or shown and still owed a telling (the set's version 5): its act asked for a wake, no `tell` has
+        // reopened it, and nothing was sent for it
+        const retold = outcome.retold ?? null;
+        const owed = outcome.wake === true && retold === null && (outcome.send === null || outcome.send.state === 'none');
+        if (outcome.shown !== null && !owed) continue;
+        rows.push({ key: outcome.key, task: task.id, state: task.state, kind: outcome.kind, seq: outcome.seq, at: outcome.at, wake: outcome.wake, shown: outcome.shown, send: outcome.send, retold, target: targetOf(task, given) });
+      }
+    }
+    rows.sort((a, b) => a.seq - b.seq || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    process.stdout.write(`${JSON.stringify({ v: 1, seq: store.seq, waiting: rows })}\n`);
+  }
+  process.exit(0);
+}
+if (verb !== 'act') die(2, `stand-in board: no verb ${verb ?? ''}`);
+
+if (env.CLAUDE_CODE_SESSION_ID !== undefined) die(3, 'sminos: task act is the human’s door: a session may not act for them');
+if (env.FAKE_SMINOS_BOARD_EXIT && existsSync(env.FAKE_SMINOS_BOARD_EXIT)) {
+  const code = Number(readFileSync(env.FAKE_SMINOS_BOARD_EXIT, 'utf8').trim());
+  rmSync(env.FAKE_SMINOS_BOARD_EXIT);
+  die(code, `stand-in board: exit ${code}, as FAKE_SMINOS_BOARD_EXIT asks`);
+}
+
+const texts = stdin.split('\n').filter((line) => line !== '');
+const parse = (text) => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+
+const staged = existsSync(next)
+  ? readdirSync(next)
+      .filter((name) => /^[0-9]+$/.test(name))
+      .sort((a, b) => Number(a) - Number(b))
+  : [];
+if (staged.length > 0) replay(join(next, staged[0]));
+else applySeen();
+
+// The first staged step, met by the lines or refused with nothing changed.
+function replay(dir) {
+  const step = readJson(join(dir, 'case.json'));
+  const expected = (step.stdin ?? '').split('\n').filter((line) => line !== '');
+  const bindingsPath = join(next, 'bindings.json');
+  const bound = existsSync(bindingsPath) ? readJson(bindingsPath) : {};
+  const bindings = bound.keys ?? {}; // each step key → the key received for it
+  const sent = bound.lines ?? {}; // each step line's text → the text received for it
+  if (texts.length !== expected.length) die(1, `stand-in board: ${texts.length} lines where ${step.name} has ${expected.length}`);
+  const wakes = []; // [the line's key as received, its wake] for each line that carries a wake the step has as null
+  for (const [i, text] of texts.entries()) {
+    const want = JSON.parse(expected[i]);
+    const got = parse(text);
+    if (got === null || typeof got !== 'object' || typeof got.key !== 'string') die(1, `stand-in board: line ${i + 1} is not ${step.name}'s`);
+    if (sent[expected[i]] !== undefined && sent[expected[i]] !== text) die(1, `stand-in board: line ${i + 1} is ${step.name}'s line again, sent otherwise than it was`);
+    const boundKey = bindings[want.key];
+    const taken = Object.entries(bindings).some(([from, to]) => to === got.key && from !== want.key);
+    if ((boundKey !== undefined && boundKey !== got.key) || taken) die(1, `stand-in board: line ${i + 1}'s key is not the one ${step.name}'s key is bound to`);
+    const rewritten = { ...want, key: got.key };
+    if ('wake' in want && want.wake === null && typeof got.wake === 'boolean') {
+      rewritten.wake = got.wake;
+      wakes.push([got.key, got.wake]);
+    }
+    if (JSON.stringify(rewritten) !== text) die(1, `stand-in board: line ${i + 1} differs from ${step.name}'s in more than its key and its wake`);
+    bindings[want.key] = got.key;
+    sent[expected[i]] = text;
+  }
+  const swap = (text) => Object.entries(bindings).reduce((out, [from, to]) => out.replaceAll(from, to), text);
+  const stdout = swap(step.stdout);
+  let after = swap(readFileSync(join(dir, 'after', 'tasks', 'state.json'), 'utf8'));
+  if (wakes.length > 0) {
+    const store = JSON.parse(after);
+    const verdicts = stdout.split('\n').filter((line) => line !== '').map((line) => JSON.parse(line));
+    for (const [key, wake] of wakes) {
+      const verdict = verdicts.find((candidate) => candidate.key === key);
+      const outcome = verdict?.outcome === undefined ? undefined : store.tasks[verdict.task]?.outcomes.find((candidate) => candidate.key === verdict.outcome);
+      if (outcome !== undefined) outcome.wake = wake;
+    }
+    after = documentText(store);
+  }
+  writeFileSync(bindingsPath, JSON.stringify({ keys: bindings, lines: sent }));
+  if (!existsSync(storePath) || readFileSync(storePath, 'utf8') !== after) replaceStore(after);
+  rmSync(dir, { recursive: true });
+  process.stdout.write(stdout);
+  process.exit(0);
+}
+
+// With nothing staged: each line a `seen`, applied as the set's README reads it, which holds no decision.
+function applySeen() {
+  const lines = texts.map(parse);
+  if (!lines.every((line) => line !== null && typeof line === 'object' && line.act === 'seen')) die(1, 'stand-in board: nothing staged for a line that is not a seen');
+  const store = readStore() ?? { v: 1, version: 1, seq: 0, nextId: 1, tasks: {}, applied: {}, successors: {} };
+  const at = new Date().toISOString();
+  const out = [];
+  let changed = false;
+  for (const line of lines) {
+    const head = { v: 1, key: line.key, act: line.act };
+    const prior = store.applied[line.key];
+    if (prior !== undefined) {
+      out.push(prior.digest === digestOf(line) ? prior.verdict : { ...head, verdict: 'refused', reason: 'key-reused' });
+      continue;
+    }
+    const task = store.tasks[line.task];
+    let verdict;
+    if (task === undefined) verdict = { ...head, verdict: 'unknown', task: line.task };
+    else {
+      task.seenSeq = Math.max(task.seenSeq, Math.min(line.seq, store.seq));
+      verdict = { ...head, verdict: 'applied', task: line.task, revision: task.revision, state: task.state };
+    }
+    store.seq += 1;
+    store.applied[line.key] = { task: line.task, at, digest: digestOf(line), verdict };
+    changed = true;
+    out.push(verdict);
+  }
+  if (changed) replaceStore(documentText(store));
+  process.stdout.write(out.map((verdict) => `${verdictText(verdict)}\n`).join(''));
+  process.exit(0);
+}

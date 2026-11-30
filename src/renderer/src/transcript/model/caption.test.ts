@@ -56,7 +56,7 @@ describe('a run’s caption (acceptance 2)', () => {
       grep(t, 't7', 'TODO');
     });
     const group = runOf(b);
-    expect(group.summary).toBe('Read 2 files, edited a file, +4'); // the word cut (T2): four parts are capped
+    expect(group.summary).toBe('Read 2 files, edited a file, +4 (1 failed)'); // the word cut (T2): four parts are capped; obs23: the failure left out still shows
     expect(captionText(captionParts(stepsOfCells(group.cells)), false)).toBe('Read 2 files, edited a file, ran 3 commands (1 failed), searched code');
     expect(group.counts).toEqual({ added: 2, removed: 1 });
   });
@@ -130,7 +130,7 @@ describe('a run’s caption (acceptance 2)', () => {
     });
     expect(runOf(b).summary).toBe('Read and edited copy.ts');
     const steps = stepsOfCells(runOf(b).cells);
-    expect(captionParts(steps)).toEqual([{ text: 'read and edited copy.ts', calls: 3, count: 2, changed: true, agent: false, connectors: [], connected: false }]);
+    expect(captionParts(steps)).toEqual([{ text: 'read and edited copy.ts', calls: 3, count: 2, failed: 0, stopped: 0, changed: true, agent: false, connectors: [], connected: false }]);
   });
 
   it('a file whose edit failed and then succeeded has no mark; two failed edits of one file are one failed key', () => {
@@ -385,6 +385,25 @@ describe('the parts, by hand', () => {
     expect(caption(captionParts([step({ kind: 'edit', key: '/w/notes, +6', path: '/w/notes, +6' })]), true)).toEqual({ text: 'Edited notes, +6', fold: 0 });
     // uncapped, every part reads its own words
     expect(captionText(parts, false)).toBe('Edited a, ran a command, searched code, updated todos, ran /dataviz 2 times, used notion · search, used notion · create_page');
+  });
+
+  // obs23 (the owner's ruling "js + failed join", 2026-11-29): a run that holds a failure says so on its line. A capped
+  // caption that leaves a failed or stopped part out ends in that part's mark, in the caption's own words, so the cap
+  // never hides that something in the run failed
+  it('a capped caption ends in the marks of the parts it leaves out', () => {
+    const cua = (key: string, outcome: CaptionStep['outcome'] = 'succeeded') => step({ kind: null, key, words: 'used computer use', outcome, connector: 'computer use' });
+    // the failed part is named by its connector: its mark follows the rest
+    expect(caption(captionParts([step({ kind: 'web_search', key: 'w1' }), step({ key: 'c1' }), step({ kind: 'grep', key: 'g1' }), cua('j1', 'failed'), cua('j2', 'failed'), cua('j3')]), true))
+      .toEqual({ text: 'Searched the web, ran a command, used computer use, +1 (2 failed)', fold: 1 });
+    // the failed part is counted: the mark follows the count
+    expect(captionText(captionParts([step({ kind: 'edit', key: '/w/a', path: '/w/a' }), step({ key: 'c1' }), step({ kind: 'grep', key: 'g1' }), step({ kind: 'todos', key: 'd1', outcome: 'failed' })]), true))
+      .toBe('Edited a, ran a command, +2 (1 failed)');
+    // failed and stopped, as a part's own mark reads them
+    expect(captionText(captionParts([step({ kind: 'edit', key: '/w/a', path: '/w/a' }), step({ key: 'c1' }), step({ kind: 'grep', key: 'g1', outcome: 'stopped' }), step({ kind: 'todos', key: 'd1', outcome: 'failed' })]), true))
+      .toBe('Edited a, ran a command, +2 (1 failed, 1 stopped)');
+    // a kept part keeps its own mark, and the rest adds none when nothing left out failed
+    expect(captionText(captionParts([step({ kind: 'edit', key: '/w/a', path: '/w/a' }), step({ key: 'c1', outcome: 'failed' }), step({ kind: 'grep', key: 'g1' }), step({ kind: 'todos', key: 'd1' })]), true))
+      .toBe('Edited a, ran a command (1 failed), +2');
   });
 });
 

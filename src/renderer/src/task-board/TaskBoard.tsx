@@ -1,0 +1,276 @@
+// The board (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §13, "The look", K1; P11, P13, P17, P21):
+// the list and the chosen task's card. It measures its own box, never the window: at 900 px of its own width and more
+// the list stands at 340 px with the card beside it in a column of at most 640 px; below, the list stands alone and a
+// chosen task's card takes its place, so it lays out alike under the page's bar and beside the app's sidebar. The
+// chosen task is the surface's (`chosen`, and `onChoose` for a choice); the tab and a chosen tag are the view's own.
+//
+// What the person does goes through the surface's host and the memory's pure functions: a press builds its line from
+// the task as the card shows it under a key minted at the press, the door's answer is applied to the memory, and a
+// line not sent is offered again as it was. A `seen` goes only for a deliberate act of the person's (P13): the press of
+// a row, or a pointer press or a key inside a card; `opened` is called from those two places and from nowhere else, so
+// a surface that mounts the board at an address writes nothing by doing so. A viewing begins when the person chooses a
+// card, by a row or by an address, and writes nothing.
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import type { BoardActLine, BoardActResult, BoardRead, BoardTask } from '@shared/task-board/model';
+import { BOARD_WORDS as W } from './copy';
+import type { TaskBoardHost } from './host';
+import { again, answered, opened, press, taskMemory, viewing, wakeChoice, type BoardMemory } from './memory';
+import { NOTE_MAX, TaskCard, type TaskAct } from './TaskCard';
+import { ReadNote, TaskList, type BoardTab, type BoardUnreadableRead } from './TaskList';
+import { cutTo } from './words';
+
+export const BOARD_WIDE_PX = 900; // K1: the board's own width at which the card stands beside the list
+
+export interface TaskBoardProps {
+  board: BoardRead | null; // the open tasks as last read, or why they could not be; null before the first read
+  trouble?: 'unavailable' | 'failed' | null; // the last read was not had; the board as it was stays
+  closed: BoardRead | null; // the closed tasks, once their tab has shown
+  closedTrouble?: 'unavailable' | 'failed' | null; // the last read of the closed tasks was not had; those as they were stay
+  // the task as the surface last read it; 'none': the store holds no such task; a read's failure: why sminos could not
+  // read it, or `trouble`, the surface's request for it not answered; null: not read yet
+  card(task: string): { task: BoardTask; seq: number } | 'none' | BoardUnreadableRead | { trouble: 'unavailable' | 'failed' } | null;
+  chosen: string | null; // the chosen task (null: the list)
+  onChoose(task: string | null): void;
+  hrefOf?: (task: string) => string; // a row is an anchor where the surface has addresses
+  host: TaskBoardHost;
+  memory: BoardMemory;
+  onMemory(update: (memory: BoardMemory) => BoardMemory): void;
+  onClosedShown?(shown: boolean): void; // the Closed tab shows, or no longer does: the surface reads the closed tasks while it does
+  onActed?(task: string): void; // the door answered an act on the task: the surface reads it again
+  // what the surface keeps under one pairing, moved on when it lets that go (the page's store's `pairing()`): an answer
+  // that lands under another is written nowhere, since the memory it would change is no longer the one it was sent from
+  pairing?(): number;
+}
+
+const CANNOT = new Set(['not-installed', 'not-runnable', 'old-sminos']);
+// A record without one key
+const without = <T,>(record: Readonly<Record<string, T>>, key: string): Record<string, T> => Object.fromEntries(Object.entries(record).filter(([entry]) => entry !== key));
+const appliedFor = (result: BoardActResult, key: string) => result.ok && result.verdicts.some((verdict) => verdict.key === key && verdict.verdict === 'applied');
+
+// The board's own width, measured where it lays out; wide until measured
+function useWide(): [RefObject<HTMLDivElement | null>, boolean] {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [width, setWidth] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (element === null) return;
+    const measure = () => setWidth(element.getBoundingClientRect().width);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, width === null || width >= BOARD_WIDE_PX];
+}
+
+function useNow(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}
+
+export function TaskBoard(props: TaskBoardProps) {
+  const { board, trouble = null, closed, closedTrouble = null, card, chosen, onChoose, hrefOf, host, memory, onMemory, onClosedShown, onActed, pairing } = props;
+  const [ref, wide] = useWide();
+  const now = useNow();
+  // the tab as the person last picked it, and the chosen task it was picked with: a task chosen by an address and not
+  // open is shown under the Closed tab (P17), and a task that closes while its card is open keeps the tab it was chosen
+  // under
+  const [picked, setPicked] = useState<{ tab: BoardTab; chosen: string | null } | null>(null);
+  const [tag, setTag] = useState<string | null>(null);
+  // the door last said of an act that it did not apply, by task: why, whether no act can be sent, and whether the door
+  // answered at all, for the act's key (a `failed` act's answer may have been lost after the door applied it, and a retry
+  // of that key that the door answers `busy` says only that the retry applied nothing: the key's answer stays lost
+  // until a verdict comes)
+  const [troubles, setTroubles] = useState<Readonly<Record<string, { key: string; message: string; cannot: boolean; answered: boolean }>>>({});
+  // the seenSeq a viewing began from, by task, where this viewing sent a `seen`: its new comments stay marked (K11)
+  const [seenFrom, setSeenFrom] = useState<Readonly<Record<string, number>>>({});
+  const viewed = useRef<string | null>(null); // the task whose viewing is the present one
+  const seeing = useRef(new Set<string>()); // the tasks a `seen` is out for
+
+  const chosenCard = chosen === null ? null : card(chosen);
+  const chosenState = chosenCard !== null && chosenCard !== 'none' && 'task' in chosenCard ? chosenCard.task.state : null;
+  const tab: BoardTab = picked !== null && picked.chosen === chosen ? picked.tab : chosenState !== null && chosenState !== 'open' ? 'closed' : (picked?.tab ?? 'open');
+  const showTab = (next: BoardTab) => setPicked({ tab: next, chosen });
+
+  // The surface reads the closed tasks while their tab shows, and is told when it no longer does, the board let go included
+  const closedShown = useRef(onClosedShown);
+  useEffect(() => {
+    closedShown.current = onClosedShown;
+  });
+  useEffect(() => {
+    closedShown.current?.(tab === 'closed');
+  }, [tab]);
+  useEffect(() => () => closedShown.current?.(false), []);
+
+  // Each viewing's number, moved on at every end of one: another task chosen, none chosen (the list, Back), the board
+  // unmounted. A `seen` answered after its viewing ended is kept by none; nor is any answer that lands under another
+  // pairing than the one it was sent under, which a surface lets go of at once, before the board leaves the screen
+  const viewings = useRef(0);
+  const epoch = () => pairing?.() ?? 0;
+  useEffect(
+    () => () => {
+      viewings.current += 1;
+    },
+    [],
+  );
+  const begin = (task: string) => {
+    viewed.current = task;
+    viewings.current += 1;
+    onMemory((current) => viewing(current, task));
+  };
+
+  // A card chosen by an address begins its viewing too, and writes nothing (P13); the list chosen ends the one there was
+  useLayoutEffect(() => {
+    if (chosen === null) {
+      if (viewed.current !== null) viewings.current += 1;
+      viewed.current = null;
+    } else if (chosen !== viewed.current) begin(chosen);
+  });
+
+  // The `seen` for a task the person opened by an act of their own, naming the read the card draws (`card`, which may
+  // be newer than the list's row); kept in the memory once the door applied it, and only by the viewing it went for
+  function see(id: string, from: BoardMemory): void {
+    const drawn = card(id);
+    if (drawn === null || drawn === 'none' || !('task' in drawn) || seeing.current.has(id)) return;
+    const { task, seq } = drawn;
+    const key = host.newKey();
+    const { line } = opened(from, task, seq, key);
+    if (line === null) return;
+    const during = viewings.current;
+    const pairedAt = epoch();
+    seeing.current.add(id);
+    setSeenFrom((current) => ({ ...current, [id]: task.seenSeq }));
+    void host.act(line).then((result) => {
+      seeing.current.delete(id);
+      if (viewings.current !== during || epoch() !== pairedAt || !appliedFor(result, key)) return;
+      onMemory((current) => opened(current, task, seq, key).memory);
+      onActed?.(id);
+    });
+  }
+
+  function chooseRow(task: BoardTask): void {
+    let from = memory;
+    if (task.id !== chosen) {
+      begin(task.id);
+      from = viewing(memory, task.id);
+      setPicked({ tab, chosen: task.id }); // a row chosen under a tab keeps that tab
+    }
+    onChoose(task.id);
+    see(task.id, from);
+  }
+
+  async function send(line: BoardActLine): Promise<void> {
+    const pairedAt = epoch();
+    const result = await host.act(line);
+    if (epoch() !== pairedAt) return; // the memory the line was pressed in is let go
+    onMemory((current) => answered(current, line.key, result));
+    setTroubles((current) => {
+      if (result.ok) return without(current, line.task);
+      const lost = current[line.task]?.key === line.key && !current[line.task]!.answered; // this key's answer was lost before
+      return { ...current, [line.task]: { key: line.key, message: result.message, cannot: CANNOT.has(result.why), answered: result.why !== 'failed' && !lost } };
+    });
+    if (result.ok) onActed?.(line.task);
+  }
+
+  function act(task: BoardTask, kind: TaskAct): void {
+    const key = host.newKey();
+    const { wake } = wakeChoice(task, taskMemory(memory, task.id), host.wakesMawsSessions);
+    const { line } = press(memory, task, kind, key, wake);
+    onMemory((current) => press(current, task, kind, key, wake).memory);
+    void send(line);
+  }
+
+  function resend(task: string): void {
+    const offered = again(memory, task);
+    if (offered === null) return;
+    onMemory((current) => again(current, task)?.memory ?? current);
+    void send(offered.line);
+  }
+
+  const boardCannot = board !== null && !board.ok && CANNOT.has(board.why) ? W.cannot[board.why as keyof typeof W.cannot] : null;
+
+  const cardView = () => {
+    if (chosen === null) return null;
+    if (chosenCard === 'none') return <p className="m-0 p-6 text-center text-fg-muted">{W.noTask}</p>;
+    if (chosenCard !== null && 'trouble' in chosenCard) return <ReadNote trouble={chosenCard.trouble} />;
+    if (chosenCard !== null && !('task' in chosenCard)) return <ReadNote read={chosenCard} />;
+    if (chosenCard === null) {
+      // not read yet: where the list is not beside it, why the board could not be read stands in the card's place
+      if (wide) return null;
+      if (board !== null && !board.ok) return <ReadNote read={board} />;
+      return board === null && trouble !== null ? <ReadNote trouble={trouble} /> : null;
+    }
+    const { task } = chosenCard;
+    const kept = taskMemory(memory, task.id);
+    const failed = troubles[task.id];
+    return (
+      <div
+        className="min-w-0"
+        onPointerDownCapture={() => see(task.id, memory)}
+        onKeyDownCapture={() => see(task.id, memory)}
+      >
+        <TaskCard
+          task={task}
+          memory={kept}
+          host={host}
+          current={host.current(task.id)}
+          updated={task.updated || kept.seen !== null}
+          since={kept.seen !== null ? (seenFrom[task.id] ?? task.seenSeq) : task.seenSeq}
+          cannot={failed?.cannot ? failed.message : boardCannot}
+          trouble={failed !== undefined && !failed.cannot ? failed.message : null}
+          unanswered={failed === undefined || !failed.answered}
+          now={now}
+          onNote={(note) => onMemory((current) => ({ ...current, tasks: { ...current.tasks, [task.id]: { ...taskMemory(current, task.id), note: cutTo(note, NOTE_MAX) } } }))}
+          onWake={(wake) => onMemory((current) => ({ ...current, tasks: { ...current.tasks, [task.id]: { ...taskMemory(current, task.id), wake } } }))}
+          onAct={(kind) => act(task, kind)}
+          onAgain={() => resend(task.id)}
+          onTag={(chosenTag) => {
+            setTag(chosenTag);
+            showTab('open');
+          }}
+        />
+      </div>
+    );
+  };
+
+  const list = (
+    <TaskList
+      board={board}
+      trouble={trouble}
+      closed={closed}
+      closedTrouble={closedTrouble}
+      tab={tab}
+      onTab={showTab}
+      tag={tag}
+      onTag={setTag}
+      chosen={chosen}
+      onRow={chooseRow}
+      hrefOf={hrefOf}
+      second={memory.second}
+      onCloseNote={(task) => onMemory((current) => ({ ...current, second: current.second.filter((note) => note.task !== task) }))}
+      now={now}
+    />
+  );
+
+  return (
+    <div ref={ref} data-task-board={wide ? 'wide' : 'narrow'} className="flex min-h-0 min-w-0 flex-1 bg-bg text-ui text-fg">
+      {wide ? (
+        <>
+          <div className="flex min-h-0 w-[340px] flex-none flex-col border-r border-border">{list}</div>
+          <div className="flex min-h-0 min-w-0 flex-1 justify-center overflow-y-auto px-6 pt-4 pb-6">
+            <div className="w-full max-w-[640px] self-start">{cardView()}</div>
+          </div>
+        </>
+      ) : chosen === null ? (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">{list}</div>
+      ) : (
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-3">{cardView()}</div>
+      )}
+    </div>
+  );
+}
