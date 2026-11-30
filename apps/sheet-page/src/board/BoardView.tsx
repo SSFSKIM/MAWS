@@ -5,29 +5,15 @@
 // store has read as naming no task says so, and a task read that failed says why. Until this connection said the board
 // is on (its first `board` message) nothing is drawn (§12's `on`).
 import { useSyncExternalStore } from 'react';
-import type { TaskRead } from '@shared/task-board/model';
 import { TaskBoard, type TaskBoardHost } from '../../../../src/renderer/src/task-board';
 import { pathOf, type Place } from '../route';
-import { cardOf, type BoardState, type BoardStore } from './store';
+import { chosenOf, type BoardStore } from './store';
 
 export interface BoardViewProps {
   board: BoardStore;
   task: string | null; // the task the path names
   host: TaskBoardHost;
   navigate(place: Place): void;
-}
-
-/**
- * The task a card draws, 'none' where the store read that it holds no such task, the read's failure where the task's
- * own read was not had, null while it is not read.
- */
-export function chosenOf(state: BoardState, id: string): { task: NonNullable<ReturnType<typeof cardOf>>['task']; seq: number } | 'none' | Extract<TaskRead, { ok: false }> | null {
-  const card = cardOf(state, id);
-  if (card !== null) return { task: card.task, seq: card.seq };
-  const own = state.tasks[id];
-  if (own === undefined) return null;
-  if (!own.ok) return own;
-  return own.task === null ? 'none' : null;
 }
 
 export function BoardView({ board, task, host, navigate }: BoardViewProps) {
@@ -47,6 +33,7 @@ export function BoardView({ board, task, host, navigate }: BoardViewProps) {
       onMemory={board.remember}
       onClosedShown={board.showClosed}
       onActed={board.acted}
+      pairing={board.pairing}
     />
   );
 }

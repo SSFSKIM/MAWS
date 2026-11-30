@@ -41,6 +41,7 @@ export interface BoardState {
   trouble: 'unavailable' | 'failed' | null; // the last snapshot read was not had (the spine away, or no answer); `board` stays
   closed: BoardRead | null; // the closed tasks, once their tab has shown
   tasks: Readonly<Record<string, TaskRead>>; // one task's reads, by the id asked
+  taskTrouble: Readonly<Record<string, 'unavailable' | 'failed'>>; // a task's last read not had (the spine away, or no answer), until one is
   memory: BoardMemory;
   live: number | null; // the generation of the open connection, null while it is not open
   marks: { board: ReadMark | null; closed: ReadMark | null; tasks: Readonly<Record<string, ReadMark>> };
@@ -112,7 +113,7 @@ const NO_MARKS: BoardState['marks'] = { board: null, closed: null, tasks: {} };
 export function createBoardStore(deps: BoardStoreDeps): BoardStore {
   const visible = deps.visible ?? (() => document.visibilityState === 'visible');
   const listeners = new Set<() => void>();
-  let state: BoardState = { on: false, board: null, trouble: null, closed: null, tasks: {}, memory: EMPTY_BOARD_MEMORY, live: null, marks: NO_MARKS };
+  let state: BoardState = { on: false, board: null, trouble: null, closed: null, tasks: {}, taskTrouble: {}, memory: EMPTY_BOARD_MEMORY, live: null, marks: NO_MARKS };
   let place: { task: string | null } | null = null;
   let closedShown = false;
   let generation = 0;
@@ -184,8 +185,12 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
     let reader = reads.tasks.get(id);
     if (reader === undefined) reads.tasks.set(id, (reader = serial()));
     run(reader, reading, () => deps.api.task(id), (answer: TaskAnswer, mark) => {
-      if (!answer.ok) return;
-      set({ tasks: { ...state.tasks, [id]: answer.read }, marks: { ...state.marks, tasks: { ...state.marks.tasks, [id]: mark } } });
+      if (!answer.ok) {
+        if (answer.why !== 'unproven') set({ taskTrouble: { ...state.taskTrouble, [id]: answer.why } });
+        return;
+      }
+      const taskTrouble = Object.fromEntries(Object.entries(state.taskTrouble).filter(([task]) => task !== id));
+      set({ tasks: { ...state.tasks, [id]: answer.read }, taskTrouble, marks: { ...state.marks, tasks: { ...state.marks.tasks, [id]: mark } } });
     });
   }
 
@@ -248,7 +253,7 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
       pairing += 1;
       generation += 1;
       freshReads();
-      set({ on: false, board: null, trouble: null, closed: null, tasks: {}, memory: EMPTY_BOARD_MEMORY, live: state.live === null ? null : generation, marks: NO_MARKS });
+      set({ on: false, board: null, trouble: null, closed: null, tasks: {}, taskTrouble: {}, memory: EMPTY_BOARD_MEMORY, live: state.live === null ? null : generation, marks: NO_MARKS });
       tick();
     },
     pairing: () => pairing,
@@ -273,4 +278,22 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
       set({ memory: update(state.memory) });
     },
   };
+}
+
+/**
+ * The task a card draws, 'none' where the store read that it holds no such task, why it could not be read where the
+ * task's own last read was not had (sminos's word, or the request's trouble), null while it is not read.
+ */
+export function chosenOf(
+  state: BoardState,
+  id: string,
+): { task: BoardTask; seq: number } | 'none' | Extract<TaskRead, { ok: false }> | { trouble: 'unavailable' | 'failed' } | null {
+  const card = cardOf(state, id);
+  if (card !== null) return { task: card.task, seq: card.seq };
+  const trouble = state.taskTrouble[id];
+  if (trouble !== undefined) return { trouble };
+  const own = state.tasks[id];
+  if (own === undefined) return null;
+  if (!own.ok) return own;
+  return own.task === null ? 'none' : null;
 }

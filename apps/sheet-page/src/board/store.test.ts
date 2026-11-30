@@ -6,7 +6,7 @@ import type { BoardRead } from '@shared/task-board/model';
 import { EMPTY_BOARD_MEMORY } from '../../../../src/renderer/src/task-board';
 import { PIN_LIST, pinTask } from '../../../../src/renderer/src/task-board/test-support/pin';
 import type { BoardAnswer, TaskAnswer } from '../api';
-import { BOARD_EVERY_MS, cardOf, createBoardStore, wakesMawsOf, type BoardState, type BoardStore } from './store';
+import { BOARD_EVERY_MS, cardOf, chosenOf, createBoardStore, wakesMawsOf, type BoardState, type BoardStore } from './store';
 
 type Held<T> = { done(answer: T): void };
 let reads: { board: Held<BoardAnswer>[]; closed: Held<BoardAnswer>[]; task: (Held<TaskAnswer> & { id: string })[] };
@@ -201,6 +201,30 @@ describe('when one task is read (§12)', () => {
     reads.board[1]!.done(snapshot(4));
     await flush();
     expect(reads.task.map((read) => read.id)).toEqual(['t9', 't9']);
+  });
+
+  it('a read of it not had over the wire is kept as its trouble, which the card draws, until its next read is had', async () => {
+    onBoard('t9');
+    reads.board[0]!.done(snapshot(3));
+    await flush();
+    reads.task[0]!.done({ ok: false, why: 'unavailable' });
+    await flush();
+    expect(store.state().taskTrouble).toEqual({ t9: 'unavailable' });
+    expect(chosenOf(store.state(), 't9')).toEqual({ trouble: 'unavailable' });
+    store.board('a');
+    reads.board[1]!.done(snapshot(4));
+    await flush();
+    reads.task[1]!.done({ ok: false, why: 'failed' });
+    await flush();
+    expect(chosenOf(store.state(), 't9')).toEqual({ trouble: 'failed' });
+    store.board('b');
+    reads.board[2]!.done(snapshot(5));
+    await flush();
+    const read = pinTask({ id: 't9' });
+    reads.task[2]!.done(oneTask(5, read));
+    await flush();
+    expect(store.state().taskTrouble).toEqual({});
+    expect(chosenOf(store.state(), 't9')).toEqual({ task: read, seq: 5 });
   });
 
   it('not for a task the snapshot holds, nor where the path names none', async () => {

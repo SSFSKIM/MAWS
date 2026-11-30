@@ -113,6 +113,8 @@ describe('the layout (K1)', () => {
     expect(screen.getByText('sminos was not found on this Mac, so its tasks cannot be shown.')).toBeTruthy();
     rerender(<Surface host={recordingHost()} board={null} trouble="unavailable" chosen="t7" />);
     expect(screen.getByText('MAWS’s session services are not available right now. Trying again.')).toBeTruthy();
+    rerender(<Surface host={recordingHost()} board={snapshot(TASKS)} card={() => ({ trouble: 'failed' })} chosen="t99" />);
+    expect(screen.getByText('MAWS did not answer. Trying again.')).toBeTruthy();
     rerender(<Surface host={recordingHost()} board={snapshot(TASKS)} card={() => ({ ok: false, why: 'unreadable', detail: 'The board is too large to read.' })} chosen="t99" />);
     expect(screen.getByText('The task board on this Mac could not be read.')).toBeTruthy();
     expect(screen.getByText('The board is too large to read.')).toBeTruthy();
@@ -224,6 +226,44 @@ describe('seen, by a deliberate act and never by an address (P13)', () => {
     expect(sent.map((line) => line.act)).toEqual(['seen']);
     await act(async () => held[0]!({ ok: true, verdicts: [applied(sent[0]!)] }));
     expect(memory.tasks.t9?.seen ?? null).toBeNull();
+  });
+
+  // A board over a memory kept outside it, whose every line is held until the test answers it
+  function heldBoard() {
+    const held: { line: BoardActLine; answer(result: BoardActResult): void }[] = [];
+    const host = recordingHost({ act: (line) => new Promise((answer) => void held.push({ line, answer })) });
+    const kept = { memory: EMPTY_BOARD_MEMORY, pairing: 0 };
+    const card = (id: string) => ({ task: TASKS.find((task) => task.id === id)!, seq: 7 });
+    const board = (chosen: string | null) => (
+      <TaskBoard board={snapshot(TASKS, 7)} closed={null} card={card} chosen={chosen} onChoose={() => {}} host={host} memory={kept.memory} onMemory={(update) => void (kept.memory = update(kept.memory))} pairing={() => kept.pairing} />
+    );
+    return { held, kept, board };
+  }
+
+  it('an answer that arrives after Back to the list is kept by none', async () => {
+    wide();
+    const { held, kept, board } = heldBoard();
+    const { rerender } = render(board('t9'));
+    fireEvent.pointerDown(cardOf('t9'));
+    rerender(board(null)); // Back to /tasks: the viewing ends, the board still on screen
+    await act(async () => held[0]!.answer({ ok: true, verdicts: [applied(held[0]!.line)] }));
+    expect(kept.memory.tasks.t9?.seen ?? null).toBeNull();
+  });
+
+  it('a pairing’s reset that lands before the board leaves the screen: an answer after it writes nothing, a seen’s or an act’s', async () => {
+    wide();
+    const { held, kept, board } = heldBoard();
+    render(board('t9'));
+    fireEvent.pointerDown(cardOf('t9')); // the seen
+    fireEvent.click(screen.getByRole('button', { name: 'Done' })); // and a Done, the task's line held too
+    expect(held.map((entry) => entry.line.act)).toEqual(['seen', 'done']);
+    kept.pairing += 1; // the store's reset, synchronous: its memory let go before React unmounts anything
+    kept.memory = EMPTY_BOARD_MEMORY;
+    await act(async () => {
+      held[0]!.answer({ ok: true, verdicts: [applied(held[0]!.line)] });
+      held[1]!.answer({ ok: true, verdicts: [{ v: 1, key: held[1]!.line.key, act: 'done', verdict: 'closed', task: 't9', revision: 2, state: 'done' }] });
+    });
+    expect(kept.memory).toBe(EMPTY_BOARD_MEMORY);
   });
 });
 
@@ -359,6 +399,8 @@ describe('the acts (K8 to K12; P11, P12, P21)', () => {
     expect(cardOf('t7').querySelector('[data-task-closing="done"]')).not.toBeNull();
     expect(within(cardOf('t7')).queryByRole('button', { name: 'Done' })).toBeNull();
     expect(cardOf('t7').querySelector('textarea')).toBeNull();
+    expect(cardOf('t7').querySelector('[data-task-not-sent]')!.textContent).toContain('The answer to what you sent was not received.');
+    expect(cardOf('t7').textContent).not.toContain('Not sent.');
     fireEvent.click(within(cardOf('t7')).getByRole('button', { name: 'Send again' }));
     await settle();
     expect(host.lines).toHaveLength(2);

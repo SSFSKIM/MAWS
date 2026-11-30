@@ -267,10 +267,10 @@ test.describe('the acts', () => {
     await loseNextAnswer(page, board);
     await field(page, 't1').fill('logged in with account B');
     await press(page, 't1', 'Done').click();
-    await expect(card(page, 't1').locator('[data-task-not-sent]')).toContainText('Not sent.', { timeout: 10_000 });
+    await expect(card(page, 't1').locator('[data-task-not-sent]')).toBeVisible({ timeout: 10_000 });
     expect(storeTask(board, 't1').state).toBe('done'); // the door applied it
     await expect(card(page, 't1').locator('[data-task-closing="done"]')).toBeVisible({ timeout: 10_000 });
-    await expect(card(page, 't1').locator('[data-task-not-sent]')).toBeVisible();
+    await expect(card(page, 't1').locator('[data-task-not-sent]')).toContainText('The answer to what you sent was not received.');
     await expect(card(page, 't1').locator('textarea')).toHaveCount(0);
     for (const name of ['Decline', 'Comment', 'Done']) await expect(press(page, 't1', name)).toHaveCount(0);
     board.board.stage('same-line-twice');
@@ -532,7 +532,7 @@ test.describe('a board that is empty, cannot be read, or is away (K16)', () => {
     await expect(page.getByText('This task is not on this Mac’s board.')).toBeVisible({ timeout: 10_000 });
   });
 
-  test('at 480 px an address whose board or task cannot be read says why in the card’s place', async ({ page, board }) => {
+  test('at 480 px an address whose board or task cannot be read, or whose task read is not had, says why in the card’s place', async ({ page, board }) => {
     seedChanged(board, () => {});
     await page.setViewportSize({ width: 480, height: 860 });
     const unreadable = (url: URL) => url.pathname === '/api/tasks';
@@ -545,6 +545,9 @@ test.describe('a board that is empty, cannot be read, or is away (K16)', () => {
     await page.goto(`${board.url}/tasks/t9`);
     await expect(page.locator('[data-task-list-note="failed"]')).toContainText('sminos did not answer. Trying again.', { timeout: 20_000 });
     await expect(page.locator('[data-task-list-note="failed"]')).toContainText('sminos gave no answer in time.');
+    await page.route((url) => url.pathname === '/api/tasks/t8', (route) => route.fulfill({ status: 503, json: { why: 'spine-unavailable' } }));
+    await page.goto(`${board.url}/tasks/t8`); // the page's own request for the task not had
+    await expect(page.locator('[data-task-list-note="unavailable"]')).toContainText('MAWS’s session services are not available right now. Trying again.', { timeout: 20_000 });
   });
 
   test('a body’s links: a web link with its host beside it, every other link refused, raw HTML as text, no remote image', async ({ page, board }) => {

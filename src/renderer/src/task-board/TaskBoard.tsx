@@ -25,9 +25,9 @@ export interface TaskBoardProps {
   board: BoardRead | null; // the open tasks as last read, or why they could not be; null before the first read
   trouble?: 'unavailable' | 'failed' | null; // the last read was not had; the board as it was stays
   closed: BoardRead | null; // the closed tasks, once their tab has shown
-  // the task as the surface last read it; 'none': the store holds no such task; a read's failure: why it could not be
-  // read; null: not read yet
-  card(task: string): { task: BoardTask; seq: number } | 'none' | BoardUnreadableRead | null;
+  // the task as the surface last read it; 'none': the store holds no such task; a read's failure: why sminos could not
+  // read it, or `trouble`, the surface's request for it not answered; null: not read yet
+  card(task: string): { task: BoardTask; seq: number } | 'none' | BoardUnreadableRead | { trouble: 'unavailable' | 'failed' } | null;
   chosen: string | null; // the chosen task (null: the list)
   onChoose(task: string | null): void;
   hrefOf?: (task: string) => string; // a row is an anchor where the surface has addresses
@@ -36,6 +36,9 @@ export interface TaskBoardProps {
   onMemory(update: (memory: BoardMemory) => BoardMemory): void;
   onClosedShown?(shown: boolean): void; // the Closed tab shows, or no longer does: the surface reads the closed tasks while it does
   onActed?(task: string): void; // the door answered an act on the task: the surface reads it again
+  // what the surface keeps under one pairing, moved on when it lets that go (the page's store's `pairing()`): an answer
+  // that lands under another is written nowhere, since the memory it would change is no longer the one it was sent from
+  pairing?(): number;
 }
 
 const CANNOT = new Set(['not-installed', 'not-runnable', 'old-sminos']);
@@ -70,7 +73,7 @@ function useNow(): number {
 }
 
 export function TaskBoard(props: TaskBoardProps) {
-  const { board, trouble = null, closed, card, chosen, onChoose, hrefOf, host, memory, onMemory, onClosedShown, onActed } = props;
+  const { board, trouble = null, closed, card, chosen, onChoose, hrefOf, host, memory, onMemory, onClosedShown, onActed, pairing } = props;
   const [ref, wide] = useWide();
   const now = useNow();
   // the tab as the person last picked it, and the chosen task it was picked with: a task chosen by an address and not
@@ -100,9 +103,11 @@ export function TaskBoard(props: TaskBoardProps) {
   }, [tab]);
   useEffect(() => () => closedShown.current?.(false), []);
 
-  // Each viewing's number, moved on when one begins and when the board unmounts (a surface's connection ending takes
-  // the board off screen, a pairing's change with it): a `seen` answered after its viewing ended is kept by none
+  // Each viewing's number, moved on at every end of one: another task chosen, none chosen (the list, Back), the board
+  // unmounted. A `seen` answered after its viewing ended is kept by none; nor is any answer that lands under another
+  // pairing than the one it was sent under, which a surface lets go of at once, before the board leaves the screen
   const viewings = useRef(0);
+  const epoch = () => pairing?.() ?? 0;
   useEffect(
     () => () => {
       viewings.current += 1;
@@ -115,10 +120,12 @@ export function TaskBoard(props: TaskBoardProps) {
     onMemory((current) => viewing(current, task));
   };
 
-  // A card chosen by an address begins its viewing too, and writes nothing (P13)
-  useEffect(() => {
-    if (chosen === null) viewed.current = null;
-    else if (chosen !== viewed.current) begin(chosen);
+  // A card chosen by an address begins its viewing too, and writes nothing (P13); the list chosen ends the one there was
+  useLayoutEffect(() => {
+    if (chosen === null) {
+      if (viewed.current !== null) viewings.current += 1;
+      viewed.current = null;
+    } else if (chosen !== viewed.current) begin(chosen);
   });
 
   // The `seen` for a task the person opened by an act of their own, naming the read the card draws (`card`, which may
@@ -131,11 +138,12 @@ export function TaskBoard(props: TaskBoardProps) {
     const { line } = opened(from, task, seq, key);
     if (line === null) return;
     const during = viewings.current;
+    const pairedAt = epoch();
     seeing.current.add(id);
     setSeenFrom((current) => ({ ...current, [id]: task.seenSeq }));
     void host.act(line).then((result) => {
       seeing.current.delete(id);
-      if (viewings.current !== during || !appliedFor(result, key)) return;
+      if (viewings.current !== during || epoch() !== pairedAt || !appliedFor(result, key)) return;
       onMemory((current) => opened(current, task, seq, key).memory);
       onActed?.(id);
     });
@@ -153,7 +161,9 @@ export function TaskBoard(props: TaskBoardProps) {
   }
 
   async function send(line: BoardActLine): Promise<void> {
+    const pairedAt = epoch();
     const result = await host.act(line);
+    if (epoch() !== pairedAt) return; // the memory the line was pressed in is let go
     onMemory((current) => answered(current, line.key, result));
     setTroubles((current) => (result.ok ? without(current, line.task) : { ...current, [line.task]: { message: result.message, cannot: CANNOT.has(result.why) } }));
     if (result.ok) onActed?.(line.task);
@@ -179,6 +189,7 @@ export function TaskBoard(props: TaskBoardProps) {
   const cardView = () => {
     if (chosen === null) return null;
     if (chosenCard === 'none') return <p className="m-0 p-6 text-center text-fg-muted">{W.noTask}</p>;
+    if (chosenCard !== null && 'trouble' in chosenCard) return <ReadNote trouble={chosenCard.trouble} />;
     if (chosenCard !== null && !('task' in chosenCard)) return <ReadNote read={chosenCard} />;
     if (chosenCard === null) {
       // not read yet: where the list is not beside it, why the board could not be read stands in the card's place

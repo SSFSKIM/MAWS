@@ -157,12 +157,12 @@ function Closing({ task, now }: { task: BoardTask; now: number }) {
 }
 
 // An act not sent, offered again as it was under its own key: on an open card in the acts' place, and on a card that
-// reads closed, where the act may have been the one that closed it and its answer was lost
-function NotSent({ why, onAgain }: { why: string | null; onAgain(): void }) {
+// reads closed, where the act may have been the one that closed it and its answer was lost, so it says so
+function NotSent({ lead = W.notSent, why, onAgain }: { lead?: string; why: string | null; onAgain(): void }) {
   return (
     <div className="flex flex-wrap items-center justify-end gap-2" data-task-not-sent="">
       <p className="m-0 mr-auto text-ui-sm text-fg-muted">
-        {W.notSent} {why ?? ''}
+        {lead} {why ?? ''}
       </p>
       <button type="button" onClick={onAgain} className={PRIMARY}>
         {W.sendAgain}
@@ -280,7 +280,7 @@ export function TaskCard(props: TaskCardProps) {
       ) : (
         <>
           <Closing task={task} now={now} />
-          {memory.pending?.state === 'not-sent' && <NotSent why={props.cannot ?? props.trouble} onAgain={props.onAgain} />}
+          {memory.pending?.state === 'not-sent' && <NotSent lead={W.answerLost} why={props.cannot ?? props.trouble} onAgain={props.onAgain} />}
         </>
       )}
     </article>

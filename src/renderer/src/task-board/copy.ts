@@ -59,6 +59,7 @@ export const BOARD_WORDS = {
   keyReused: 'Nothing was applied. Press it again to send it anew.', // own: a verdict `refused` (a key used before)
   // An act that did not reach the door, or that it never answered (P11): the same line is offered again
   notSent: 'Not sent.', // own
+  answerLost: 'The answer to what you sent was not received.', // own: on a card that reads closed, where the act not answered may be the one that closed it
   sendAgain: 'Send again', // own
   refused: (why: string) => `Not sent: ${why}`, // own: a call the board refused whole; the note stays for a new press
   notRead: 'Reading this task again before it can be sent.', // own (P21): a card not yet read on the present connection
