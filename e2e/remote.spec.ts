@@ -5376,6 +5376,7 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
       const { page, b } = s;
       const SERVING = { MAWS_E2E_ENDPOINT_WITHOUT: '' };
       const first = (await machineOf(page, b.ref))!;
+      const channel = relayedChannelOnB(b);
       expect(first.capabilities ?? [], 'B’s endpoint lists no rl2.sheet').not.toContain(SHEET_CAPABILITY);
       await sheetOnB(b, terminal.engine, ['q1']);
       await sheetOnB(b, run.engine, ['q1']);
@@ -5391,7 +5392,7 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
         expect(await waitingAnywhere(page, terminal.engine), 'its question on no row').toEqual([]);
         await page.waitForTimeout(10_000);
         const now = (await machineOf(page, b.ref))!;
-        expect([now.state, now.generation], 'A’s link to B held on one channel').toEqual(['up', first.generation]);
+        expect([now.state, now.generation, relayedChannelOnB(b)], 'A’s link to B held on one channel').toEqual(['up', first.generation, channel]);
       });
 
       const sheet = sheetToolOf(page);
