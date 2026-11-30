@@ -622,4 +622,91 @@ describe('another machine’s sheets', () => {
     unwatch();
     off();
   });
+
+  // fix round 1 (the task review): a row mounted while the first lookup is out, a refused lookup, a read outdated between chunks
+  it('looks up the ids of a row mounted while the first lookup was out, once that read lands, with no second view read', async () => {
+    const fake = fakeClient();
+    const off = await serving(fake);
+    const sheet = watchSheet(KEY);
+    const first = watchSheet(KEY, ['q1']);
+    await fake.reply('sheet.view', page(S, []));
+    expect(fake.invoked('sheet.lookup')).toEqual([{ session: S, ids: ['q1'] }]);
+    const second = watchSheet(KEY, ['q2']); // a second row mounts while the lookup is out
+    expect(fake.invoked('sheet.lookup')).toHaveLength(1);
+    await fake.reply('sheet.lookup', { seq: 1, sent: [], closed: { q1: answered('Yes') }, tooLarge: nothingLarge });
+    expect(fake.invoked('sheet.lookup')).toEqual([{ session: S, ids: ['q1'] }, { session: S, ids: ['q2'] }]);
+    await fake.reply('sheet.lookup', { seq: 1, sent: [], closed: { q2: answered('No') }, tooLarge: nothingLarge });
+    const read = selectSheetModel(useSheets.getState(), KEY)!;
+    expect([read.closed.q1, read.closed.q2].map((closed) => (closed?.how === 'answered' ? closed.receipt : null))).toEqual(['Yes', 'No']);
+    expect(fake.invoked('sheet.view')).toHaveLength(1);
+    second();
+    first();
+    sheet();
+    off();
+  });
+
+  it('draws no sheet when the machine refuses the lookup after the view, and keeps what is shown when the lookup cannot be read', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const fake = fakeClient();
+    const off = await serving(fake, summary(S));
+    updateSheetMemory(KEY, (current) => ({ ...current, acts: [sending('maws-key-0')] }));
+    const unwatch = watchSheet(KEY);
+    await fake.reply('sheet.view', page(S, [open('q1')]));
+    await fake.reply('sheet.lookup', { seq: 1, sent: [], closed: {}, tooLarge: nothingLarge });
+    expect(ids(KEY)).toEqual(['q1']);
+    fake.event('sheet.changed', { session: S, summary: summary(S, { seq: 2 }) }, OTHER_MACHINE);
+    await fake.reply('sheet.view', page(S, [open('q1'), open('q2')], { cut: CUT(2) }));
+    await fake.fail('sheet.lookup', 'sheet.lookup: machine Studio is not reachable', 'host_unavailable'); // no answer: the view stands
+    expect(ids(KEY)).toEqual(['q1', 'q2']);
+    fake.event('sheet.changed', { session: S, summary: summary(S, { seq: 3 }) }, OTHER_MACHINE);
+    await fake.reply('sheet.view', page(S, [open('q1'), open('q2')], { cut: CUT(3) }));
+    await fake.fail('sheet.lookup', 'sheet.lookup: refused grade by machine Studio', 'internal', { refusal: 'grade' });
+    expect(selectSheetModel(useSheets.getState(), KEY)).toBeNull();
+    expect(useSheets.getState().models.has(KEY)).toBe(true);
+    expect(useSheets.getState().views.has(KEY)).toBe(false);
+    unwatch();
+    off();
+    warn.mockRestore();
+  });
+
+  it('draws no sheet when a lookup alone is refused, its old receipts with it', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const fake = fakeClient();
+    const off = await serving(fake, summary(S));
+    const sheet = watchSheet(KEY);
+    const row = watchSheet(KEY, ['q4']);
+    await fake.reply('sheet.view', page(S, [open('q1')]));
+    await fake.reply('sheet.lookup', { seq: 1, sent: [], closed: { q4: answered('Yes') }, tooLarge: nothingLarge });
+    const more = watchSheet(KEY, ['q5']);
+    await fake.fail('sheet.lookup', 'sheet.lookup: refused grade by machine Studio', 'internal', { refusal: 'grade' });
+    expect(selectSheetModel(useSheets.getState(), KEY)).toBeNull();
+    more();
+    row();
+    sheet();
+    off();
+    warn.mockRestore();
+  });
+
+  it('asks no further chunk of a read outdated by a null for its session, or by its machine forgotten', async () => {
+    const fake = fakeClient();
+    const off = await serving(fake, summary(S));
+    const acts = Array.from({ length: SHEET_LOOKUP_MAX + 1 }, (_, n) => sending(`maws-key-${n}`));
+    updateSheetMemory(KEY, (current) => ({ ...current, acts }));
+    const unwatch = watchSheet(KEY);
+    await fake.reply('sheet.view', page(S, [open('q1')]));
+    expect(fake.invoked('sheet.lookup')).toHaveLength(1);
+    fake.event('sheet.changed', { session: S, summary: null }, OTHER_MACHINE); // its memory goes: the fresh read asks no keys
+    await fake.reply('sheet.lookup', { seq: 1, sent: [], closed: {}, tooLarge: nothingLarge });
+    expect(fake.invoked('sheet.lookup')).toHaveLength(1); // the outdated read stopped before its second chunk
+    updateSheetMemory(KEY, (current) => ({ ...current, acts }));
+    fake.event('sheet.changed', { session: S, summary: summary(S, { seq: 2 }) }, OTHER_MACHINE);
+    await fake.reply('sheet.view', page(S, [open('q1')], { cut: CUT(2) })); // the read after the null
+    await fake.reply('sheet.view', page(S, [open('q1')], { cut: CUT(2) })); // the change's
+    const before = fake.invoked('sheet.lookup').length;
+    forgetSheets(OTHER_MACHINE);
+    await fake.reply('sheet.lookup', { seq: 2, sent: [], closed: {}, tooLarge: nothingLarge });
+    expect(fake.invoked('sheet.lookup')).toHaveLength(before);
+    unwatch();
+    off();
+  });
 });

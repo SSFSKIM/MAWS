@@ -419,6 +419,18 @@ describe('the side sheet of a session on another machine', () => {
     await act(() => Promise.resolve());
     expect(usePanelHost.getState().titles['sheet:remote-count']).toBe('2');
   });
+
+  // fix round 1: a restored terminal tab whose machine's summary arrives before its listed row
+  it('counts a terminal session’s open questions once its listed row arrives after its summary', async () => {
+    const terminal = addressOf(OTHER_MACHINE, TERMINAL) as AppSessionId;
+    await serving({ ...remoteSummary({ open: 4 }), session: TERMINAL, appSessionId: addressOf(OTHER_MACHINE, 'app-index') as AppSessionId });
+    const state = sheetTool.createState({ appSessionId: terminal, session: null, instanceId: 'sheet:restored', params: undefined as unknown as SheetToolParams });
+    await act(() => Promise.resolve());
+    expect(usePanelHost.getState().titles['sheet:restored'] ?? null).toBeNull();
+    act(() => useSessions.setState({ listed: new Map([[terminal, { lane: 'A' } as never]]) }));
+    expect(usePanelHost.getState().titles['sheet:restored']).toBe('4');
+    sheetTool.dispose(state);
+  });
 });
 
 describe('the host of a session on another machine', () => {

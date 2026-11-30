@@ -24,6 +24,7 @@ import { sideGroups, surfaceSession } from '../../panel/surface-model';
 import { useLayout } from '../../stores/layout';
 import { SessionSheet, SHEET_WORDS } from '../../sheet';
 import { useMachines } from '../../stores/machines';
+import { useSessions } from '../../stores/sessions';
 import { selectSheetSession, selectSheetSummary, useSheets } from '../../stores/sheet';
 import { SHEET_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import { sheetKnownOf } from './known';
@@ -72,7 +73,13 @@ function followCount(appSessionId: AppSessionId | null, instanceId: string): () 
     setTitle(instanceId, next);
   };
   queueMicrotask(tell); // the tab is the host's once createState returns
-  return useSheets.subscribe(tell);
+  // C6.2: the sheet's key turns on the session's listed lane and its record's engine session as well as the summaries
+  const offSheets = useSheets.subscribe(tell);
+  const offSessions = useSessions.subscribe(tell);
+  return () => {
+    offSheets();
+    offSessions();
+  };
 }
 
 const SCROLL = 'flex h-full min-h-0 flex-col bg-bg text-ui text-fg';

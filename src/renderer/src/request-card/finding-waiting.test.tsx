@@ -13,10 +13,10 @@ import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, AttentionId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
-import { bareOf } from '@shared/machine/address';
+import { addressOf, bareOf } from '@shared/machine/address';
 import { record } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
-import { at, TEST_MACHINE } from '../../../../test/support/machine';
+import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { connectAttention } from '../attention/navigation';
 import { resetSurfaceRegistry } from '../engine-surface/registry';
 import { ipc } from '../ipc/client';
@@ -39,7 +39,7 @@ import { connectRequestCard } from './index';
 import { itemFor, type RequestEvent } from './test-requests';
 import { accessibleText } from '../test-support/accessible-text';
 import { registerTranscriptActions } from '../transcript/view/registry'; // the question sheet's C3 M4
-import { connectSheets, resetSheetStore, useSheets } from '../stores/sheet';
+import { connectSheets, listSheets, resetSheetStore, useSheets } from '../stores/sheet';
 import { CLASH, FIXTURE, sheetOf } from '../sheet/test-support/questions';
 
 const APP = at('app-finding' as AppSessionId);
@@ -276,6 +276,33 @@ describe('a sheet question in Waiting for you', () => {
     act(() => showWaiting(APP, null)); // the session's oldest waiting
     expect(opened).toEqual([[APP, 'q4'], [APP, 'q4']]);
     expect(toasts()).toEqual([]);
+  });
+
+  // The question sheet's C6.2 (fix round 1): another machine's session, a subagent's question the transcript cannot name,
+  // the asker read from that machine's sheet through its key (its record's engine session, with no summary held)
+  it('names a subagent asker of another machine’s session from that machine’s sheet, found by its key', async () => {
+    const WaitingCard = await waitingCard();
+    const REMOTE = addressOf(OTHER_MACHINE, 'app-elsewhere' as AppSessionId);
+    const ENGINE = '5eed0000-0000-4000-8000-0000000000d4';
+    act(() => useSessions.setState({ records: new Map([[REMOTE, record(REMOTE, { engineSessionId: ENGINE as never })]]) }));
+    offs.push(connectSheets(ipc));
+    await act(() => fake.reply('sheet.list', { sessions: [], door: { known: false } })); // this Mac's
+    act(() => listSheets(OTHER_MACHINE));
+    await act(() => fake.reply('sheet.list', { sessions: [], door: { known: false } })); // the machine serves the sheet
+    const at0 = '2026-11-24T10:01:00.000Z';
+    const item: AttentionItem = {
+      id: addressOf(OTHER_MACHINE, `sheet:${ENGINE}:q7` as AttentionId), appSessionId: REMOTE, sessionId: ENGINE as AttentionItem['sessionId'], kind: 'async_input',
+      request: { requestId: 'q7' as AttentionItem['request']['requestId'], toolUseId: tool('q1'), taskId: null, agentId: 'a1b2c3' as AttentionItem['request']['agentId'] },
+      summary: 'Sentence of q7?', createdAt: at0, state: 'pending', stateChangedAt: at0, expiresAt: null,
+    };
+    act(() => useAttention.getState().applySnapshot([item], OTHER_MACHINE));
+    render(<WaitingCard appSessionId={REMOTE} />);
+    await waitFor(() => expect(fake.invoked('sheet.view')).toEqual([{ session: ENGINE, page: 0 }]));
+    expect(fake.machines('sheet.view')).toEqual([OTHER_MACHINE]);
+    expect(fake.invoked('sheet.read')).toEqual([]);
+    const view = { v: 1, session: ENGINE, exists: true, seq: 1, cut: '0'.repeat(32), page: 0, pages: 1, items: [{ part: 'open', question: FIXTURE }], door: { known: false } };
+    await act(() => fake.reply('sheet.view', view));
+    await waitFor(() => expect(card()!.querySelector('[data-waiting-from]')?.textContent).toBe('from reviewer'));
   });
 });
 

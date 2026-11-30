@@ -175,14 +175,19 @@ describe('a sheet call’s row of a session on another machine', () => {
     expect(lineTexts()[1]).toBe('q5 | Notices | Which notices should the printed sheet carry?');
   });
 
-  it('watches with the ids of its lines that are in place and hold no outcome of their own, which the machine is asked by lookup', async () => {
+  // fix round 1: both kinds, a MAWS-run session's found with no summary by its record's engine session, unlike its app id
+  it.each([
+    { kind: 'a terminal session', at: ROW, known: TERMINAL },
+    { kind: 'a MAWS-run session', at: addressOf(OTHER_MACHINE, 'app-run') as AppSessionId, known: { terminal: false, engineSession: SESSION } },
+  ])('watches, for $kind, with the ids of its lines that are in place and hold no outcome of their own, which the machine is asked by lookup', async ({ at: storeKey, known }) => {
     const fake = fakeClient();
     const off = connectSheets(fake.client);
     await fake.reply('sheet.list', { sessions: [], door: { known: false } });
     listSheets(OTHER_MACHINE);
     await fake.reply('sheet.list', { sessions: [], door: NEUTRAL_DOOR });
     const lines = [line('q4', 'Clash rule', 'Which one?', { outcome: { how: 'withdrawn' } }), line('q5', 'Notices', 'Which notices?', { entry: 2 }), line('q6', 'Season dates', 'Which days?', { entry: 3, place: 'revised_below' }), line('q8', 'Paper', 'A4 or A5?', { entry: 4 })];
-    draw(row(lines), { storeKey: ROW, sheetSession: TERMINAL });
+    draw(row(lines), { storeKey, sheetSession: known });
+    expect(fake.machines('sheet.view')).toEqual([OTHER_MACHINE]);
     const page: SheetViewPage = { v: 1, session: SESSION, exists: true, seq: 1, cut: '0'.repeat(32), page: 0, pages: 1, items: [], door: NEUTRAL_DOOR };
     await act(() => fake.reply('sheet.view', page));
     expect(fake.invoked('sheet.lookup')).toEqual([{ session: SESSION, ids: ['q5', 'q8'] }]);

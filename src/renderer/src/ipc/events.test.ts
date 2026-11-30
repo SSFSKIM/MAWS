@@ -1019,4 +1019,31 @@ describe('another machine’s sheets, by the roster', () => {
     off();
     disconnect();
   });
+
+  // fix round 1: a reconnect's grace reports the machine up with no listing, which is not a downgrade
+  it('keeps a machine’s sheets through an entry that omits its listing, and asks nothing then; forgets only a listing that lacks the name', async () => {
+    const { fake, disconnect } = setup(0, { machines: [LOCAL_ENTRY, serving(1, ['rl2.sheet'])] });
+    const off = connectSheets(pageClient(fake));
+    await fake.reply('sheet.list', { sessions: [], door: { known: false } }); // this Mac's
+    await fake.reply('sheet.list', { sessions: [], door: { known: false } }); // the machine's
+    const unwatch = watchSheet(KEY);
+    await fake.reply('sheet.view', page);
+    expect(selectSheetModel(useSheets.getState(), KEY)).not.toBeNull();
+
+    fake.event('machines.changed', { machines: [LOCAL_ENTRY, serving(1, undefined)] }); // the grace: up, listing omitted
+    expect(selectSheetModel(useSheets.getState(), KEY)).not.toBeNull();
+    expect(asked(fake, 'sheet.list')).toBe(1);
+    fake.event('machines.changed', { machines: [LOCAL_ENTRY, serving(1, ['rl2.sheet'])] }); // the channel back, the same generation
+    expect(asked(fake, 'sheet.list')).toBe(1); // listed at the last word it knew: nothing to ask again
+    expect(selectSheetModel(useSheets.getState(), KEY)).not.toBeNull();
+
+    fake.event('machines.changed', { machines: [LOCAL_ENTRY, serving(1, undefined)] });
+    expect(selectSheetModel(useSheets.getState(), KEY)).not.toBeNull();
+    fake.event('machines.changed', { machines: [LOCAL_ENTRY, serving(1, ['rl2.project-acts'])] }); // a listing that lacks it
+    expect(selectSheetModel(useSheets.getState(), KEY)).toBeNull();
+    expect(asked(fake, 'sheet.view')).toBe(1);
+    unwatch();
+    off();
+    disconnect();
+  });
 });
