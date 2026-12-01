@@ -14,23 +14,24 @@ A person works in a terminal session that MAWS shows and drives. They press ← 
 
 Today MAWS does not follow. The row the person was looking at goes quiet and reads idle, its transcript stops where the move happened, and a message sent from MAWS is refused ("Not sent: the session moved to the background…") or, a moment later, would resume the old conversation in a second process. When the person next types in the terminal, a second row appears under the first, drawn as its fork.
 
-After this work the app session follows the move. It stays one row, with the same open pane, draft and reading place. Its transcript carries on from where it was. Messages sent from MAWS reach the conversation in its new process, in the order they were sent, and a message that was on its way when the move happened is sent again there instead of being lost, and never twice. No second row appears.
+After this work the app session follows the move, on the machine the session runs on. It stays one row, with the same open pane, draft and reading place. Its transcript carries on from where it was. Messages sent from MAWS reach the conversation in its new process, in the order they were sent, and a message that was on its way when the move happened is sent again there instead of being lost, and never twice. No second row appears. A person watching from another machine still sees the old row replaced by a new one; keeping the row there is separate work (Design §7).
 
 To see it working: the `e2e:lane-a` group plays a recorded move against a running MAWS (M5), and the fixtures it plays were recorded from the real engine (M0). The owner's own check is to press ← in a terminal session shown in MAWS, send a message from MAWS, and see it answered in the same row.
 
 ## Progress
 
-- [x] (2026-12-01) The owner approved the design: proceed now, M0 to M5 first, and other machines' viewers (M6) as the last milestone.
+- [x] (2026-12-01) The owner approved the design: proceed now, M0 to M5 first, and other machines' viewers last and separately.
 - [x] (2026-12-01) This document written against master `03aef0053`, and reread by its author (step 2 of execspec).
 - [x] (2026-12-01) The owner ruled on the three open forks: the glyph stays, the three strings are used as written, the transcript gets no mark at the seam (Decision Log 4).
 - [x] (2026-12-01) The independent spec review and the adversarial buildability review of the execution section: both returned needs-attention, nineteen findings between them, every one taken (Decision Log 5). The document was rewritten for them and reread by its author.
-- [ ] M0 — The move on disk: the rig, fixtures and the open facts.
+- [x] (2026-12-01) The second round of both reviews: most of the first round confirmed resolved; eight items fixed here, and other machines' viewers moved out to a ticket of their own (Decision Log 7 and 8). Reread by its author.
+- [x] (2026-12-01) The probe rig committed under `spikes/protocol-probe/bg-move/` (`2ffd77d33`), the prerequisite of M0. Not yet run from the repository.
+- [ ] M0 — The move on disk: fixtures and the open facts.
 - [ ] M1 — The wire's shapes, and the engine host's facts.
 - [ ] M2 — The index: one record, re-pointed.
 - [ ] M3 — The transcript across the seam.
 - [ ] M4 — Lane A across the move.
 - [ ] M5 — The window, and the move end to end.
-- [ ] M6 — Other machines' viewers keep the row.
 - [ ] The whole-branch review (doperpowers:review-code, the xhigh panel), and the retrospective.
 
 ## Terms
@@ -46,6 +47,7 @@ To see it working: the `e2e:lane-a` group plays a recorded move against a runnin
 - **Send**: a message a person typed in MAWS for a lane A session, posted as the bridge's `deliver` op under a delivery key (`{writer, seq}`). Its states are in `src/services/lane-a/deliveries.ts`. **Strip**: the list above the composer of sends whose fate was not known when the send answered (`src/renderer/src/composer/PendingSends.tsx`).
 - **The move**: ← or `/background` in a terminal. **Old session** (X): the engine session before it. **Successor** (Y): the session the background host runs after it. **Parked**: the terminal's registry record after the move, which keeps X's id and gains `parkedJobId`.
 - **Continuation**: the fact "X continues in Y", held by the index. **Superseded**: X, once the index holds that fact. **Chain**: an app session's superseded ids, oldest first, then its current one.
+- **Seam**: the last conversation row (a row with a `uuid`) of X when it continued: the row its `continued-in` row follows. X's transcript has **advanced past the seam** when a later conversation row has been written to it. Bookkeeping rows (`last-prompt`, `cost-state`), which carry no `uuid`, are not an advance.
 - **Described transcript**: the transcript whose facts (path, size, title, last line) a record holds. It is normally the record's own engine session's. Between the move and the successor's first prompt it is still X's.
 - **Re-point**: to change which engine session an app session names, keeping the app session.
 
@@ -59,7 +61,7 @@ To see it working: the `e2e:lane-a` group plays a recorded move against a runnin
 
 ## What the engine does
 
-Recorded on engine 2.1.333 by the probe rig (seven runs; M0 commits the rig, the fixtures and the findings file). Times are after the ← keypress.
+Recorded on engine 2.1.333 by the probe rig (seven runs; the rig is in `spikes/protocol-probe/bg-move/`, and M0 commits the fixtures and the findings file). Times are after the ← keypress.
 
 | When | What happens |
 |---|---|
@@ -92,7 +94,7 @@ Read in the code, with the engine facts above.
 
 The index decides "X continues in Y" from the engine's own files, which MAWS already reads. There are two facts. Either names the successor; §3 says when a named successor is followed ("When a fact is applied").
 
-1. **X's `continued-in` row.** `summarize` reads it from the tail window into `TranscriptSummary.continuedIn`. It is on disk for good, so a MAWS that was not running at the move reads the same fact at its next scan. A row counts only when its `sessionId` is the file's own id and its `continuedInSessionId` is another id, so a row a future engine copies into another file names nothing. And it counts only while it is the transcript's last word: no row with a `uuid` follows it in the tail window. A transcript someone resumed and wrote to after the move no longer says it continued, so a scan made long after does not join a conversation that has since gone its own way.
+1. **X's `continued-in` row.** `summarize` reads it from the tail window into `TranscriptSummary.continuedIn`, with `continuedSeam` beside it: the transcript's leaf as it stood at that row. It is on disk for good, so a MAWS that was not running at the move reads the same fact at its next scan. A row counts only when its `sessionId` is the file's own id and its `continuedInSessionId` is another id, so a row a future engine copies into another file names nothing. And the fact holds only while the row is the transcript's last word: the summary's leaf is the seam. A transcript someone resumed and wrote to after the move has advanced past its seam and no longer says it continued, so a scan made long after does not join a conversation that has since gone its own way.
 2. **The parked registry record.** A live record with `parkedJobId: J` names its successor through `jobs/J/state.json`'s `sessionId`, or through a live record whose `jobId` is J. `HolderRegistry` reports it as `fs.continued {sessionId: X, successor: Y, jobId: J}`, and only while Y is held (§2). This is the fast path: it arrives with the holder change, in the order §2 fixes.
 
 The bridge's `moved` is **not** a trigger. It arrives about three seconds after both facts, only from sminos 1.71.1 or later, it is not durable, and it is the transport's word and not the engine's. It has two other jobs (§5): it closes the old bridge to sends, and its keyed `moved` refusals say a send certainly did not enter.
@@ -138,42 +140,49 @@ The app session is kept and its engine session id is changed. Everything the per
 **The store.** A table added through `ADDED_TABLES` (no `user_version` change, so an older build still opens the file):
 
     CREATE TABLE IF NOT EXISTS session_continuations (
-      engine_session_id TEXT PRIMARY KEY,          -- the superseded id, X
-      app_id TEXT NOT NULL REFERENCES sessions(app_id) ON DELETE CASCADE,
+      engine_session_id TEXT NOT NULL,             -- the superseded id, X
       successor TEXT NOT NULL,                     -- Y
+      app_id TEXT NOT NULL REFERENCES sessions(app_id) ON DELETE CASCADE,
       state TEXT NOT NULL,                         -- 'joined' | 'apart'
+      seam TEXT,                                   -- X's seam (a message uuid); null until a summary of X shows it
       summary TEXT,                                -- X's last summary (JSON), null when the index never held one
       source TEXT NOT NULL,                        -- 'transcript' | 'registry'
-      at TEXT NOT NULL
+      at TEXT NOT NULL,
+      PRIMARY KEY (engine_session_id, successor)
     );
 
-A `joined` entry is keyed to the row X is part of. An `apart` entry is keyed to X's own row; it resolves nothing and joins nothing, and only keeps the fact from being applied again.
+An entry is one **edge**, X → Y, not a mark on X. A `joined` entry is keyed to the row X is part of, and an id has at most one. An `apart` entry is keyed to X's own row; it resolves nothing and joins nothing, and only keeps that one edge from being applied again. X may later continue into another session: that is another edge.
 
-**`continueSession(X, Y, source)`** is one transaction, idempotent, and gives the same final state whatever order the facts arrive in. Write R(X) for the row whose engine id is exactly X. Write T(Y) for the row Y resolves to: the row whose engine id is exactly Y, or failing that the row a `joined` entry records Y against. T(Y) is what makes a chain independent of order: when Y was already joined to a later session's row, X joins that row, not a row at Y that no longer exists.
+**`continueSession(X, Y, source)`** is one transaction, idempotent, and gives the same final state whatever order the facts arrive in. Write R(X) for the row whose engine id is exactly X. Write T(Y) for the row Y resolves to: the row whose engine id is exactly Y, or failing that the row Y's `joined` entry is keyed to. T(Y) is what makes a chain independent of order: when Y was already joined to a later session's row, X joins that row, not a row at Y that no longer exists.
 
-Three guards come first:
+Four guards come first:
 
-- **An entry for X already exists** (`joined` or `apart`): nothing. The fact is already applied, or was refused for good.
+- **An entry for this edge already exists** (`joined` or `apart`): nothing. The fact is already applied, or this edge was refused for good. The refusal is the edge's, never X's: after X → Y is set apart, a fact X → Z is a new edge and is applied like any other.
+- **X is joined to another successor**: the fact waits. X's next summary shows that X advanced past the old seam and sets that edge apart ("A superseded session that runs again"), and the new one is applied then.
 - **A row MAWS itself holds is never re-pointed.** If R(X)'s holder is `self`, nothing happens and nothing is recorded; the fact stays in the row's stored summary and is met again at the next start. MAWS's own process is the session's live source, and re-pointing under it would aim its record at another process.
 - **X equal to Y** is nothing.
 
-| R(X) | T(Y) | What happens |
+**No row that was ever announced is deleted.** What a person does to a session is not all in the index: hiding a row is kept in the window's layout by app id (`src/renderer/src/stores/hidden.ts`), and nothing in SQLite can show that a row is safe to remove. So a continuation never merges two rows that both exist. It only decides where a transcript lands **before** a second row is made:
+
+| R(X), when the fact is applied | T(Y) | What happens |
 |---|---|---|
-| a row | none | R(X) is re-pointed to Y; X is recorded `joined` against it. |
-| none | a row | X is recorded `joined` against T(Y), so X never becomes a row. |
-| a row | another row | **Merged** if one of them may be absorbed (below); otherwise nothing is merged and nothing is recorded: both rows stay, drawn as today (E3's fork), logged once per pair per run. |
+| a row | none | R(X) is re-pointed to Y; the edge is recorded `joined` against it. When Y's summary comes, it lands on this row. |
+| none | a row | The edge is recorded `joined` against T(Y), so X never becomes a row. |
+| a row | another row | Nothing is joined and nothing is recorded: both rows stay, drawn as today (E3's fork). Logged once per pair per run. |
 | none | none | Nothing. |
 
-**A merge** keeps one row and deletes the other, in the one transaction:
+What either row holds does not enter into it. The third line, written out for the four cases a reader would ask about:
 
-- R(X) survives when T(Y) may be absorbed; else T(Y) survives when R(X) may be absorbed.
-- The survivor's engine id is T(Y)'s (the chain's latest), and it takes T(Y)'s transcript facts when T(Y) has them (its stored summary is applied as a summary is). When T(Y) has none, the survivor still describes X: phase 1.
-- Every continuation entry of the deleted row moves to the survivor, and X is recorded `joined` against it.
-- The family's root and birth time follow the rule below ("The family").
+| X's row | Y's row | Result |
+|---|---|---|
+| untouched | untouched | two rows |
+| carries the owner's state | untouched | two rows |
+| untouched | carries the owner's state | two rows |
+| carries the owner's state | carries the owner's state | two rows |
 
-**What may be absorbed.** `Sessions.bare` is not the test: it reads four tables, and a row it calls bare can still hold the person's choice of channel (`owner_channel_sessions`, which cascades away with the row) or an artifact's link (`library_links`, which is not a foreign key and would be left naming a row that is gone). A row may be absorbed only when it is bare **and** no table of the index that names an app session holds anything of the owner's for it. Each such table is classed once, with a reason: *derived* (rebuilt from the transcript or the registry, such as the search text state: dropped with the row) or *the owner's* (a choice, an answer, a link: its presence refuses the merge). A table not classed counts as the owner's. A test reads the schema itself, so a table added later fails it until it is classed. Nothing but continuation entries is moved between rows: a row with anything of the owner's is never deleted, and the two stay two.
+Two rows that both exist before the fact is known are, in practice, a move made under an older build: they were drawn as two then and stay two. Otherwise the second row is never made, because of two rules of the source ("When a fact is applied"): a transcript that a waiting fact names as its successor makes no row while the fact waits, and during a scan a background session's first row waits for the scan's end, when every continuation the scan read is known.
 
-A second move (Y continues in Z) re-points the same row again. `continuedFrom` is read by following `successor` links back from the record's engine id, so it does not depend on the order the entries were written in.
+A second move (Y continues in Z) re-points the same row again. `continuedFrom` is the ids of the row's `joined` entries, ordered so that an id comes before its successor where both are among them, and otherwise by when the entry was made.
 
 **The re-point itself** writes `engine_session_id = Y` and, in the same transaction, the successor's holder ("When a fact is applied"). The row keeps its transcript facts (path, size, mtime, summary, titles, last line), which are X's. This is phase 1.
 
@@ -187,42 +196,53 @@ A second move (Y continues in Z) re-points the same row again. `continuedFrom` i
 **Phase 2: Y's first summary arrives.**
 
 - `upsertFromSummary(Y)` finds the row by engine id and writes Y's facts, and X's last summary is kept in X's entry. The described transcript is now Y, and the binding moves to Y with no `runsAs`. `FsStateService.bind` already stops the followers of the old pair and follows the new transcript.
-- From then on a summary of X is **ignored**: `upsertFromSummary` answers that it was, and its caller does nothing more with it. Today `IndexSessionSource.discovered` queues the search text job, keyed by app id, before it reads the answer; an ignored summary of X would replace Y's queued job with X's and leave the continuation unsearchable.
+- From then on a summary of X is read for one thing only, whether X has advanced past its seam ("A superseded session that runs again"). If it has not, the summary is **ignored**: `upsertFromSummary` answers that it was, and its caller does nothing more with it. Today `IndexSessionSource.discovered` queues the search text job, keyed by app id, before it reads the answer; an ignored summary of X would replace Y's queued job with X's and leave the continuation unsearchable.
 
 **The first prompt and the titles are carried across, not overwritten**, on a row that has a `joined` entry: its first prompt is kept (continuing does not change how a conversation began, and Y's head window may hold only bookkeeping); an engine title (`custom_title`, `ai_title`) that Y's summary does not carry keeps the stored one. The cost is that a custom title cleared in the successor does not clear in MAWS; M0 says whether the fork copies title rows, which would make this moot.
 
-**The family.** E3's disk rule groups rows by `root_uuid` and takes the earliest-born (`transcript_birthtime_ms`) as the original (`refoldFamily`). Y's file is born at its first prompt, later than any fork made of X before the move, so writing Y's birth time on the row would make a real earlier fork the family's original and draw the continued session as its fork. On a row with a `joined` entry these two columns belong to the conversation, not to the current file: `root_uuid` keeps a known value (a later summary fills it only when it is null), and `transcript_birthtime_ms` keeps the earliest the chain has shown. A merge gives the survivor the same: a known root, the earlier birth.
+**The family.** E3's disk rule groups rows by `root_uuid` and takes the earliest-born (`transcript_birthtime_ms`) as the original (`refoldFamily`). Y's file is born at its first prompt, later than any fork made of X before the move, so writing Y's birth time on the row would make a real earlier fork the family's original and draw the continued session as its fork. On a row with a `joined` entry these two columns belong to the conversation, not to the current file: `root_uuid` keeps a known value (a later summary fills it only when it is null), and `transcript_birthtime_ms` keeps the earliest the chain has shown, X's own when X's summary is what brings the edge to a row that already describes Y.
 
-**The check.** Wherever a continuation would put X and Y on one row and both transcripts' root uuids are known and differ, Y does not repeat X's history. Then the two are kept apart, which is `/clear`'s outcome: the row that names Y keeps its app id and holds Y's facts, X's summary is upserted as a row of its own, and X's entry is `apart`. The check is weaker than it looks, and is stated for what it is: `rootUuid` is read from the head window only and is null for a transcript whose first 64 KiB are bookkeeping, which a fork's opening `file-history-snapshot` rows can make it. With either root unknown the continuation stands. The engine's own fact (`--fork-session --resume`) is the reason to trust it; the check guards a future engine that continues without copying.
+**The check.** Wherever a continuation would put X and Y on one row and both transcripts' root uuids are known and differ, Y does not repeat X's history. Then the two are kept apart, which is `/clear`'s outcome: the row that names Y keeps its app id and holds Y's facts, X's summary is upserted as a row of its own, and the edge is `apart`. The check is weaker than it looks, and is stated for what it is: `rootUuid` is read from the head window only and is null for a transcript whose first 64 KiB are bookkeeping, which a fork's opening `file-history-snapshot` rows can make it. With either root unknown the continuation stands. The engine's own fact (`--fork-session --resume`) is the reason to trust it; the check guards a future engine that continues without copying.
 
 **When a fact is applied.** A record must never name a successor that nothing runs and nothing wrote: it would offer a resume of a session id the engine cannot find. And a record whose old session is still held must never be re-pointed to a successor the registry has not yet spoken of: for a moment it would name Y with no holder, and lane A would drop a live session. The store does not know the registry, so `IndexSessionSource`, which remembers each id's holder, decides. Both triggers pass through the same rule.
 
 A fact "X continues in Y" is applied when either holds:
 
 - **(a)** the registry holds Y: a holder is remembered for Y (custody counts); or
-- **(b)** Y has a transcript in the index (T(Y) is a row), the registry has spoken since the engine host last started (the source's `folded`), and no holder is remembered for X.
+- **(b)** Y has a transcript (T(Y) is a row, or a summary of Y is in hand), the registry has spoken since the engine host last started (the source's `folded`), and no holder is remembered for X.
 
 Otherwise the fact **waits** in memory. (b)'s last clause is what tells "Y not checked yet" from "Y checked and not running": while X is still held the registry has not read the move, and its next read either reports Y held, which is (a), or ends X's holder, after which the absence of a holder for Y is its answer.
 
-- A waiting fact is tried again when a holder is first remembered for Y, when Y's transcript is first discovered, when X's holder ends, and when the registry is folded at a sync.
-- A scan does not summarise an unchanged transcript again, so at each start the waiting facts are read back from the index: every row whose stored summary carries `continuedIn` and whose engine id has no entry.
+- A waiting fact is tried again when a holder is first remembered for Y, when a summary of Y arrives, when X's holder ends, and when the registry is folded at a sync.
+- **A successor's summary waits with its fact.** A summary of a transcript that a waiting fact names as its successor is not applied, so no row is made for it; it is kept with the fact and lands on X's row when the fact is applied. It is kept for at most `SUCCESSOR_HOLD_MS` (10 s) past the later of its arrival and the registry's fold. After that it is applied as any summary is, a row is made, and the two stay two.
+- **A scan decides at its end.** A scan reads the store's transcripts in no useful order, and a successor read before its predecessor would be given a row before anything named it. A successor is always a background session: its rows carry `sessionKind: 'bg'`, which the summary already reads. So while a scan is in flight (from `fs.scan` to its answer, before which all of its discoveries arrive), a summary that would make a row for a `bg` transcript is kept, and at the scan's answer the kept summaries are applied, each after the summary of the session a fact says it continues. A rebuilt index, a first launch and a start after a move made while MAWS was closed then end the same whatever order the files were read in. Outside a scan a successor's summary does not come before its fact: the engine writes X's `continued-in` row before Y's file exists.
+- A scan does not summarise an unchanged transcript again, so at each start the waiting facts are read back from the index: every row whose stored summary carries a continuation in force (its leaf is its seam) with no entry for that edge.
 - `fs.continued` passes (a) by construction (§2's order), and is applied through the same rule, never apart from it.
 
-**The id and its holder are written together.** The re-point (or the merge) and the holder of the row's new engine id, as the registry last reported it or `none`, are one index transaction, and the index announces a record once per transaction. So nothing that observes records ever sees the successor's id with the old session's holder, or with `none` while the registry holds it. Today a remembered holder is applied only when discovery creates a row.
+**The id and its holder are written together.** The re-point and the holder of the row's new engine id, as the registry last reported it or `none`, are one index transaction, and the index announces a record once per transaction. So nothing that observes records ever sees the successor's id with the old session's holder, or with `none` while the registry holds it. Today a remembered holder is applied only when discovery creates a row.
 
 **A phase-1 continuation whose successor stops being held is undone.** When the holder of a row's engine id ends (by an event, or by the fold of the registry at a sync) while the row still describes another transcript, `withdrawContinuation` names the described transcript's session again, deletes that entry, and puts that session's remembered holder on the row; the fact goes back to waiting. The row is then the old session's, resumable as it was before the move, which is all that exists.
 
-**A superseded session that runs again is its own session again.** After the move the old transcript is still on disk, and `claude --resume X` in another terminal starts a live process on it, which then diverges from Y. A holder event that names a `joined` superseded id with a live process (a pid) says so. If the row still describes X (phase 1), the continuation is undone as above. Otherwise X's entry becomes `apart` and X's kept summary is upserted as a row of its own, which E3 draws as a fork of the continued one. Without this rule X's later turns would be ignored as a superseded transcript's, and deleting the continued session would trash a live session's file. A holder event that names a superseded id with `none`, or with custody, touches no row (`setHolder` matches the exact id).
+**A superseded session that runs again is its own session again.** After the move the old transcript is still on disk, and `claude --resume X` in another terminal starts a process on it, which then diverges from Y. Unless MAWS sees that, X's later turns are ignored as a superseded transcript's, and deleting the continued session trashes them. Two kinds of evidence show it, and either is enough:
+
+- **A live process.** A holder event that names a `joined` superseded id with a pid.
+- **The transcript, with nothing running.** X was resumed while MAWS was closed, wrote a turn, and exited. Every summary of a `joined` X is checked before it is ignored: X has advanced when the summary's leaf is not the entry's seam. The seam is written to the entry from the first summary of X that carries the `continued-in` row. Where none ever did (a join the registry made, whose row has since scrolled out of the tail window), X has advanced when the summary's leaf is not the leaf X's kept summary had. A superseded transcript is not among the pairs the index gives `fs.scan` as known, so the host summarises it at every start and this check always runs.
+
+What follows is the same for both. The edge becomes `apart`, keyed to X's own row, and it stays apart whatever the registry says afterwards: a terminal still parked on the old job reports the pair again, and the guard on the edge refuses it. If the row still describes X (phase 1), the row names X again and takes the summary. Otherwise X becomes a row of its own, from the summary at hand or the one kept in the entry, which E3 draws as a fork of the continued one.
+
+**A split takes only the id that split.** In a chain X → Y → Z on one row, a resume of Y sets Y → Z apart and gives Y a row of its own. X's entry stays where it is, joined to the row that now names Z: Z's transcript holds X's history, copied through Y. So after the split every id, and its file, belongs to exactly one row. Z's row resolves X and Z, its `continuedFrom` is `[X]`, and deleting it trashes X's and Z's files. Y's row resolves Y, has no `continuedFrom`, and deleting it trashes Y's file alone.
+
+A holder event that names a superseded id with `none`, or with custody, touches no row (`setHolder` matches the exact id).
 
 **A later `/clear` takes the old ids with the history.** After X continues in Y, MAWS may resume Y itself, and a `/clear` there re-binds the app session to a new id N: `bindRow` keeps the app id for N and makes Y's transcript a history row of its own. X belongs with Y. In the same transaction `bindRow` moves the row's continuation entries to that history row, or deletes them when no history row is made. So `getByEngineId(X)` answers the history row, its `continuedFrom` names X, deleting it trashes X's and Y's files, and deleting the app session that went on to N touches neither.
 
-**Lookups by engine id resolve superseded ids.** `Sessions.getByEngineId(X)` answers the row a `joined` entry records X against. Its callers (the sheet's `sessionOf` and `bindings.of`, the channel journal, the task board's `byEngineId`, `yield`) then keep an open question or a task that names X on the same session. The store's own writes (`upsertFromSummary`, `setHolder`, `markTranscriptRemoved`) match the exact id or the described transcript, never through this.
+**Lookups by engine id resolve superseded ids.** `Sessions.getByEngineId(X)` answers the row whose engine id is X, and failing that the row X's `joined` entry is keyed to. Its callers (the sheet's `sessionOf` and `bindings.of`, the channel journal, the task board's `byEngineId`, `yield`) then keep an open question or a task that names X on the same session. The store's own writes (`upsertFromSummary`, `setHolder`, `markTranscriptRemoved`) match the exact id or the described transcript, never through this.
 
 **What reads by engine id and must read the described transcript or the chain:**
 
 - the search index's joins (`src/services/index/session-search.ts`: `st.session_id = s.engine_session_id`) read the described transcript's id, so a row in phase 1 does not read as un-indexed;
 - `currentTranscriptOf` (`src/services/spine-root.ts`) and the driver's `transcript` dependency answer the described transcript's path while the record's own does not exist;
-- deletion and trash (`src/services/sessions/record-actions.ts`) enumerate every chain id's files. This one is load-bearing: a deleted session whose superseded transcript stayed on disk would be discovered again and come back;
+- deletion and trash (`src/services/sessions/record-actions.ts`) enumerate the files of the row's engine id and of each of its `joined` ids, and of no other. This one is load-bearing both ways: a deleted session whose superseded transcript stayed on disk would be discovered again and come back, and an id set apart has a row of its own whose file is not this row's to trash;
 - the owner's stored folds (`src/services/owner/folds.ts`) read the current id's file, then each earlier one's.
 
 **Guards.** A destructive action asks the registry afresh (`holderAuthority` in `src/services/sessions/holders.ts`, which calls `fs.holders`), and must ask about everything it will act on:
@@ -231,7 +251,7 @@ Otherwise the fact **waits** in memory. (b)'s last clause is what tells "Y not c
 - A session in custody is held: delete and archive refuse it as they refuse any foreign holder.
 - Take over (`releaseHolder` in `src/services/sessions/take-over.ts`) refuses a holder with no pid, with the existing reason `changed` and the words "The session is moving to the background; try again in a moment." It treats a missing registry row as "released" only when the fresh read holds no custody row either. Once the worker's record is live, Take over stops the job by its id as today; the holder's end then undoes a phase-1 continuation, so the resume that follows names X, and that resume must read the record after the holder ended.
 
-**One rescan.** A build before this one stored X's summary without `continuedIn`, and a scan skips a transcript whose size and mtime the index holds. So once per index, keyed in `index_meta` as `rescanFolderlessOnce` is, every engine row's stored mtime is set to -1, and the next scan summarises each transcript again (one head-and-tail read per transcript, once; migration 4 did the same). A move made under the older build is then followed, or left as two rows where either carries the owner's state.
+**One rescan.** A build before this one stored X's summary without `continuedIn`, and a scan skips a transcript whose size and mtime the index holds. So once per index, keyed in `index_meta` as `rescanFolderlessOnce` is, every engine row's stored mtime is set to -1, and the next scan summarises each transcript again (one head-and-tail read per transcript, once; migration 4 did the same). A move made under the older build whose successor already has a row stays two rows, as it has been drawn since; one whose successor has no row yet is followed. The rescan also fills the waiting facts.
 
 **X1 gains `continuedFrom?: SessionId[]`**: the record's superseded ids, oldest first, absent when there are none, `joined` entries only. It is what the driver reads to tell a continuation from a new conversation (§5), what the window reads for the keys that would go stale (§6), and what another machine's endpoint reads (§7). A change of it goes out under the cause `facts`: `SESSION_CHANGE_CAUSES` is a closed enum on the wire, so a new cause would be a wire major.
 
@@ -244,7 +264,8 @@ Y is read alone, from its start, once it exists. Event ids come from record uuid
 **A handoff is not an end.** A follower supplies `process.exited` at the transcript's leaf when no live process holds its session (`ChainFollower.supplyExit`, asked through its `holders` option, and again at `refold` when the registry says the holder went). At the move X's holder goes, so today the pane closes the open turn and ends its agents, though the conversation is running. The follower of a transcript must count the conversation as running while its successor is:
 
 - **from the registry itself**: while a parked record's pair X → Y is held (§2), or X is in custody, X counts as run. The host refolds X's follower the moment X's holder goes, before the index has heard anything, so this cannot wait for the binding;
-- **from the binding**: a follower bound with `runsAs: Y` asks about Y's processes as well as its own. This covers a fresh backfill in phase 1 when the parked terminal has since exited and only the worker remains, and the registry's change of Y's holder reaches that follower as its own session's does.
+- **from the binding**: a follower bound with `runsAs: Y` asks about Y's processes as well as its own. This covers a fresh backfill in phase 1 when the parked terminal has since exited and only the worker remains, and the registry's change of Y's holder reaches that follower as its own session's does;
+- **from its own transcript**: the registry's X → `none` can reach the host with no parked pair behind it (the terminal exited at once) and before the index has sent any binding. The follower has then read X to its end. Before it supplies an exit it looks at what it read: if the transcript's last word is a `continued-in` row naming Y, in force as §1 defines it, it asks the registry about Y, custody included, and supplies no exit while Y is run. It remembers Y, and a later end of Y's holder reaches it as the binding's `runsAs` would.
 
 When Y's holder ends in phase 1 the continuation is undone (§3), the binding loses `runsAs`, and the follower supplies the exit then, once.
 
@@ -275,7 +296,10 @@ The driver keeps one `Session` per app session. `SessionHold` gains `continuedFr
 3. A new delivery lane is made for the successor. It takes sends at once and **posts none until the successor's bridge is live**.
 4. The successor's bridge is probed.
 
-**Keys do not repeat across the move.** A key is `{writer, seq}`; the writer is the machine's (`maws/<machine>`), and seqs count per engine session (`fileSeqStore`). A successor counted from 1 would hand out keys the old session already used, and the strip, which finds a send's delivery by its key alone, could not tell a carried send from an older entry it still holds. So the successor's counter starts past the old session's last allocated seq. Its bridge holds no mark, so any starting number is accepted. No key is ever reused within an app session.
+**Keys neither repeat nor go backwards across the move.** A key is `{writer, seq}`; the writer is the machine's (`maws/<machine>`), and seqs count per engine session (`fileSeqStore`). Two things follow.
+
+- A successor counted from 1 would hand out keys the old session already used, and the strip, which finds a send's delivery by its key alone, could not tell a carried send from an older entry it still holds. So the successor's counter starts past the old session's last allocated seq. Its bridge holds no mark, so any starting number is accepted. No key is ever reused within an app session.
+- A bridge drops a key at or below the last it took from that writer (`deliveries.ts`'s header; the fake bridge does the same), so the successor must be **posted** keys in rising order. A send's key is allocated when the send is taken, not when it is posted, so a message typed during the move would be numbered before an older send whose fate comes later, and the older send, posted first under a later number, would make the typed one a dropped repeat. So **at the re-point, before any new send is taken, the successor's seqs are reserved for every unsettled send of the old lane, in arrival order, held ones included.** A send carried later is posted under the key reserved for it. A reserved key whose send turns out to have entered on the old bridge, or is left `unconfirmed`, is burned: never posted, never given to another send. A gap is harmless to the bridge.
 
 **The state reported during the move is never `null`, and says it is a move.** `stateOf` answers `null` today whenever it has no `/status`, and the renderer reads `null` as "the session left lane A" and marks open strip entries "May not have arrived". From the re-point until the successor's bridge is live, the driver reports a state with `bridge: 'starting'`, `moving: true`, the reason `MOVING_REASON`, no ops and no controls, and both lanes' deliveries. `moving` is a new optional field of `LaneAState`. It is needed because the window gives a held session a composer only while its bridge is `live` (`portFor` in `src/renderer/src/session/controls/controls-for.ts`) and otherwise draws the holder's read-only notice: without it the composer would be replaced by that notice for the seconds of every move. While `moving` is set, `laneA.send` takes words into the successor's lane; every other op is refused with `MOVING_REASON`.
 
@@ -285,7 +309,7 @@ If the successor's bridge is not live `MOVE_WINDOW_MS` after the re-point, `movi
 
 A place is in one of three conditions:
 
-- **carried**: the send certainly did not enter on the old bridge. It is a send of the successor's lane under a new key: the same text, the same `laneA.send` waiter if one is still open. Its old entry stays, settled `refused` with `code: 'moved'` and `resentAs: <the new key>`. It is never posted again under its old key: that key has its fate, refused, and one key has one fate.
+- **carried**: the send certainly did not enter on the old bridge. It is a send of the successor's lane under the key reserved for its place: the same text, the same `laneA.send` waiter if one is still open. Its old entry stays, settled `refused` with `code: 'moved'` and `resentAs: <the new key>`. It is never posted again under its old key: that key has its fate, refused, and one key has one fate.
 - **held**: what the old bridge did with the send is not known. Nothing is posted for it, and nothing behind it is posted, until the drain names its key or the window ends.
 - **released**: the send entered on the old bridge, was refused there for another reason, or is left `unconfirmed`. Nothing is posted for it and the places behind go on.
 
@@ -328,25 +352,19 @@ The glyph, the three strings and the absence of a mark are the owner's rulings (
 
 ### 7. Other machines
 
-A person viewing the session from another machine is served by sminos through the owning machine's endpoint, not by MAWS's driver. sminos keys a lane A member by its engine session id and its `member` frame carries no other id (`src/endpoint/rl10/members.ts`); after the move sminos says X is gone and sends a member for Y. The viewer's address for the session is the listing's id (`addressOf(row.machine, row.session)` in `src/renderer/src/stores/sessions.ts`), so today the viewer's row is withdrawn and another appears.
+This document does not change what a person on another machine sees. Their view of the session is served by sminos through the owning machine's endpoint, not by MAWS's driver. sminos keys a lane A member by its engine session id, and after the move it says X is gone and sends a member for Y. The viewer's address for a session is the listing's id (`addressOf(row.machine, row.session)` in `src/renderer/src/stores/sessions.ts`). So on a viewer **the old row is withdrawn and a row for the successor appears**, and everything the viewer does works on the new row. That is today's behaviour, and it is this document's acceptance for another machine (A10): nothing here may break it.
 
-Two facts in the code bound what can be done:
+Keeping the row on a viewer is its own ticket (Decision Log 8). It needs a design of the viewer's identity for a session, which this document does not make. What is known is written here as that work's input:
 
-- **The viewer signs the session id.** Every lane A act is sealed with the listing's id as `session`, `context.session` and `args.session`, and with the launch (`act` in `src/main/lane-a/remote.ts`). The endpoint reads those signed fields, requires them to agree, looks the member up by them and checks its launch (`draw` in `src/endpoint/rl10/link.ts`). So an endpoint that kept the listing under X while sminos serves Y could not deliver a viewer's act: the act names X, and the endpoint must not rewrite what a device signed.
-- **The listing is one record at the hub**, read by every viewer, older builds included.
+1. **The viewer signs the session id.** Every lane A act is sealed with the listing's id as `session`, `context.session` and `args.session`, and with the launch (`act` in `src/main/lane-a/remote.ts`). The endpoint reads those signed fields, requires them to agree, looks the member up by them and checks its launch (`draw` in `src/endpoint/rl10/link.ts`). An endpoint that kept a listing under X while sminos serves Y could not deliver a viewer's act, and it must not rewrite what a device signed. An act sealed before a move must never reach the successor.
+2. **The listing is one signed record at the hub**, read by every viewer, older builds included. sminos's `member` frame carries no earlier id.
+3. **The chain is known to the owning machine's spine.** `SessionRecord.continuedFrom` (this document's) is in `session.list`, which the endpoint already reads.
+4. **A pair set must reach the renderer, not only main.** The address a listing is filed under is made in the window (`applyRows` in `src/renderer/src/stores/sessions.ts`). Anything the endpoint tells a device about which session continues which has to cross from main's link to that store.
+5. **The withdrawal can arrive before the pair.** The hub's withdrawal of X's listing and the owning machine's word that Y continues X travel by different paths. A viewer can lose the row, and the tab on it, before it could know to keep it.
+6. **The old address can be taken again.** After X continues in Y, X can be resumed on its own (§3) and is then listed under its own id. A viewer that kept the continued session under X's address would have two sessions for one address.
+7. **Policy is signed against the listing's id.** A session's access and shares are signed for the id it is listed under, so an identity that outlives a listing has to say which id its policy stands for.
 
-So the listing changes as it does today, and a capable viewer keeps the address:
-
-- **The listing stays the engine's.** After the move the owning machine's listing for X is withdrawn and one for Y is made, as today. A viewer of an older build sees today's behaviour: the row is withdrawn and a new one appears, and everything it does works on the new row.
-- **A capability, `rl2.lane-a-continued`**, listed by the endpoint and by the device, with `RL2_PROTOCOL.minor` moved (`apps/org-protocol/src/channel.ts`).
-- **The endpoint tells a capable device which sessions continue which.** A new channel message, `continued {pairs: [{session, first}]}`, is sent after `caps` to a device that listed the capability, and again whenever the set changes. It holds, for each lane A member the endpoint holds whose spine record (read through `session.list`, as the endpoint already reads it) carries `continuedFrom`, the member's session and the chain's first id, cut to the sessions the device's member may list. It is the whole set each time.
-- **The stable address is the chain's first id.** The viewer files a listing whose session a pair names under `addressOf(machine, first)`: the UI's identity, and the identity of every watch a page holds, stay what they were before the move. A listing withdrawn while a pair names its id as `first` is kept until the successor's listing arrives, for at most `MOVE_LISTING_MS` (15 s).
-- **On the wire the viewer names the session that runs.** For an address a pair covers, the viewer's subscription and every act it seals name the pair's `session` (the current engine id) and that session's launch, which its subscription reports as today. A watch whose session changed subscribes again under the new id and gets a snapshot, which the watch already treats as a reset (`started` in `src/main/lane-a/remote.ts`), not as the session's end.
-- **The endpoint resolves nothing.** It never maps an id a device named to another. An act sealed for X before the move stays an act on X: after the move there is no member X, and it is refused `unavailable`. It can never reach Y.
-
-**Known limits.** A viewer whose link to the owning machine is down has no pairs: it sees today's behaviour until the link is up, when the pair arrives and the successor's row is filed under the old address again. And the successor's member can reach the endpoint before the owning machine's index has continued the session; for those seconds no pair names it.
-
-An owning machine whose endpoint is older sends no pairs, and its viewers see today's behaviour.
+Items 4 to 7 are findings of the second review of this document's earlier §7, which had the endpoint send a capable viewer the pairs and the viewer keep the address; they are recorded as found and are that ticket's to verify in the code.
 
 ### 8. When a fact or a build is missing
 
@@ -356,9 +374,11 @@ An owning machine whose endpoint is older sends no pairs, and its viewers see to
 | sminos older than 1.71.1 | The row follows from the engine's facts. A send the old bridge took at the move ends `unconfirmed`, or refused in that bridge's own words, with Send again, which reaches the successor. |
 | MAWS was not running at the move | The next scan reads `continued-in` and continues the session when the successor has a transcript or is running. Otherwise the session stays the old one, which is all that exists. |
 | The successor stops before anyone prompts it | The continuation is undone (§3): the row is the old session again. If the job later runs again, the waiting fact joins it then. |
+| The old session was resumed and written to while MAWS was closed | At the next start its summary shows it advanced past its seam: it is a session of its own again, with its new turns, and deleting the continued session leaves its file alone (§3). |
 | A job file appears long after the park, with no worker | Nothing: no holder, no event (§2). A worker's record, when one is live, continues the session. |
 | The old session is resumed in a terminal after the move | It is a session of its own again, drawn as a fork of the continued one (§3). |
-| Either row already carries the owner's state (a move made under an older build, the rows then used) | Two rows, as before. |
+| Both rows existed before the fact was known (a move made under an older build) | Two rows, as before, whatever either holds. |
+| The engine writes no `continued-in` row for some kind of move, and the successor's transcript is discovered before the registry reports the pair | Two rows: nothing named the successor when its row was made. M0's question 3 says whether such a move exists. |
 | An older build opens the index after a continuation | It ignores the table and `continuedFrom`; it sees X's transcript as a session of its own again. |
 
 ### 9. What this design leaves out
@@ -368,36 +388,38 @@ An owning machine whose endpoint is older sends no pairs, and its viewers see to
 - A request the old bridge had raised and not settled is dropped with the old fold. The successor raises its own.
 - Uploads made before the move stay under the old id's upload root and are swept after a day, as today.
 - Sessions MAWS runs itself are not moved by ← (there is no terminal), and a row MAWS holds is never re-pointed (§3).
-- A tab open on a row that a merge deletes closes, as a tab on any removed record does. Such a row is one discovery made moments before, with nothing of the owner's on it.
+- What a person on another machine sees (§7).
 
 ## Acceptance
 
-Each item is behaviour someone can check. A1 to A9, A12 and A13 are run by M5 and again by M6; A10 by M6. A11 has two halves: the fixtures' own assertions from M0 on, and the real parser on the same fixtures from M1 on.
+Each item is behaviour someone can check. M5, the last milestone, runs all of them as written. A11 has two halves: the fixtures' own assertions from M0 on, and the real parser on the same fixtures from M1 on.
 
 - **A1. One row.** In `e2e:lane-a`'s move case, after the staged move the sidebar lists one row for the conversation, with the app id it had before, nested under nothing, and the pane that was open on it is still open. No row with the successor's id as a separate session exists in `session.list`. With a real fork of the old session made before the move, the continued row is still the family's original and that fork is still drawn under it.
 - **A2. The transcript carries on.** A turn open at the move stays open and a running agent stays running: no "ended" is drawn at the seam. After the successor's transcript is written with a new prompt and its reply, both appear after the last row from before the move. No row is drawn twice, and the transcript was not reloaded (the first row's element is the same node).
 - **A3. Sends reach the successor.** A message typed in the composer after the move arrives at the successor's fake bridge as one `deliver`; the old bridge receives nothing after the re-point.
-- **A4. A send in flight is sent again, once, in order.** A message the old bridge had taken before the move, which it then settles `refused` with code `moved`, arrives at the successor's bridge exactly once under a new key, ahead of a message queued behind it and of one typed during the move. Its strip entry reads the carried line and leaves when the words enter. It never reads "May not have arrived", the composer's draft is never restored for it, and the composer stays on screen through the move. A message whose first post was lost and whose retry is answered `moved` is not sent again by itself: it reads "May not have arrived" with Send again.
+- **A4. A send in flight is sent again, once, in order.** A message the old bridge had taken before the move, which it then settles `refused` with code `moved`, arrives at the successor's bridge exactly once under a new key, ahead of a message queued behind it and of one typed during the move; the three keys rise in that order and all three enter. Its strip entry reads the carried line and leaves when the words enter. It never reads "May not have arrived", the composer's draft is never restored for it, and the composer stays on screen through the move. A message whose first post was lost and whose retry is answered `moved` is not sent again by itself: it reads "May not have arrived" with Send again.
 - **A5. Restart and rebuild.** After quitting and relaunching MAWS on the same profile there is still one row, naming the successor, and a drill-in into an agent from before the move still opens. With the index file deleted and the transcripts on disk, the scan makes one row, whichever transcript it reads first, for a chain of three as for a pair.
 - **A6. The old transcript makes no row and disturbs nothing.** Appending a `cost-state` row to the old transcript after phase 2 changes nothing in `session.list`, and a search for a word of the continuation still finds the session afterwards.
 - **A7. Never idle in between, never a dead successor.** From the parked record's appearance to the worker's registration the record's holder is never `none`, and the composer never offers a resume. No record the index announces names the successor with the old session's holder, or with `none` while the registry holds it. A record never names a successor that has no transcript and no holder. (Unit: the registry's table; the source's rule, with every order of one move's events.)
 - **A8. The old bridge cannot be driven.** With a bridge that says `moved` and no continuation fact, the pane shows the holder's notice with the moved reason under it in place of the composer, and `laneA.send` answers `refused` with code `moved` and no key. (Unit and `e2e:lane-a`.)
 - **A9. What named the old id still finds the session, and only it.** `getByEngineId(X)` answers the continued record; a board task recorded under X stays on the session's list. With one question open on X's sheet and one on Y's, both are listed and each opens its own sheet. After the session is resumed in MAWS and cleared (`/clear`), X resolves to the history row that holds Y, deleting that row trashes X's and Y's files, and deleting the app session that went on touches neither. A `/clear` in a session with no continuation behaves exactly as before (`bindRow`'s existing tests unchanged and green).
-- **A10. Another machine's viewer keeps the row.** In `e2e:remote`, a capable viewer with the session's pane open sees the same row after the owning machine's session moves, its transcript continuing after a reset, and a message sent from the viewer after the move reaches the successor. An act the viewer sealed before the move never reaches the successor. A viewer that does not list the capability sees the row withdrawn and a new one appear, as today.
+- **A10. Another machine's viewer sees what it sees today.** On a viewer the old row is withdrawn and a row for the successor appears, and a message sent from that row reaches the successor. The `e2e:remote` group passes on the branch's head with no case of it changed.
 - **A11. The recorded move is what the code reads.** From M0: `pnpm test:probes` passes with the bg-move fixtures, whose own test holds that X's tail has one `continued-in` row naming Y and that every uuid of X is in Y, in order, with equal `parentUuid` and `timestamp`. From M1: the unit suite runs `summarize` on the same fixture file and gets `continuedIn: Y`.
 - **A12. Nothing destructive acts on a session in custody, or on a chain something holds.** Take over, delete and archive are refused while the holder has no pid, and Take over signals no process then. Deleting a continued session is refused while a live process holds any id of its chain.
 - **A13. A fork before the successor's first prompt has the conversation.** A fork, and a side thread, made of a session in phase 1 launch from the described transcript and hold its history.
+- **A14. An old session that was resumed is found again.** With a continued session in the index and nothing running, a turn appended to the old transcript as a resume would write it makes the old session a row of its own at the next start, holding that turn, and deleting the continued session then leaves the old transcript on disk. After such a resume, a second move of the old session (X → Z) continues X's own row into Z and leaves Y's row as it is. A resume of the middle session of a chain leaves every id and its file with exactly one row.
+- **A15. No row a person has seen is ever removed by a continuation.** Two rows that both existed before the continuation was known stay two rows, whatever either holds, and a row hidden in the sidebar stays hidden.
 
 ## Execution
 
-**Verification** (Decision Log 1). This document got one independent spec review, and, having more than one milestone, an adversarial buildability review of this section by the `doperpowers:adversarial-reviewer` agent; Decision Log 5 says what they changed. The branch is reviewed at its end by doperpowers:review-code at the xhigh rung, the multi-lens panel with one binding verifier.
+**Verification** (Decision Log 1). This document got one independent spec review, and, having more than one milestone, an adversarial buildability review of this section by the `doperpowers:adversarial-reviewer` agent, each in two rounds; Decision Log 5 and 7 say what they changed. The branch is reviewed at its end by doperpowers:review-code at the xhigh rung, the multi-lens panel with one binding verifier.
 
 **Constraints that bind every milestone.**
 
 - **D-1.** The engine is never patched. Every claim about what it writes rests on a fixture under `spikes/protocol-probe/fixtures/` or on a new probe, never on this document alone. A milestone that needs an engine fact M0 did not record runs a probe and commits its fixture first.
-- **The contracts.** X1 and X2 change only additively. A new optional property and a new event are additive; a new member of a closed enum (`LaneADelivery.state`, `LaneAState.bridge`, `SESSION_CHANGE_CAUSES`, a take-over refusal's `reason`) is a wire major and is not made. Every shape this document adds to the wire is declared in M1, with one `WIRE_MINOR` bump and the regenerated manifest and fingerprint (`pnpm wire:manifest`): the manifest's gate wants a shape and its increment together, and one bump keeps the branch one minor past master, as `docs/doperpowers/plans/2026-11-23-tool-choice.md` did. The number is one past master's when the branch lands; if master took a minor meanwhile, the merge takes the next. A later milestone that finds it needs another shape adds it with a bump of its own and says so in Interfaces. A branch whose wire is a minor past its merge base's gets the cross-build e2e group added to its gate run by the gate plan. M6's capability and message are RL2's (`RL2_PROTOCOL.minor`), a separate count.
+- **The contracts.** X1 and X2 change only additively. A new optional property and a new event are additive; a new member of a closed enum (`LaneADelivery.state`, `LaneAState.bridge`, `SESSION_CHANGE_CAUSES`, a take-over refusal's `reason`) is a wire major and is not made. Every shape this document adds to the wire is declared in M1, with one `WIRE_MINOR` bump and the regenerated manifest and fingerprint (`pnpm wire:manifest`): the manifest's gate wants a shape and its increment together, and one bump keeps the branch one minor past master, as `docs/doperpowers/plans/2026-11-23-tool-choice.md` did. The number is one past master's when the branch lands; if master took a minor meanwhile, the merge takes the next. A later milestone that finds it needs another shape adds it with a bump of its own and says so in Interfaces. A branch whose wire is a minor past its merge base's gets the cross-build e2e group added to its gate run by the gate plan. RL2 (`RL2_PROTOCOL`, the endpoint's and the device's capabilities) is not touched.
 - **The index.** A new table goes through `ADDED_TABLES` and a new column through `ADDED_COLUMNS`, with no `user_version` change (X15 allocates migration numbers; none is taken here).
-- **The repository is public.** No path that names a person's account, no machine name, no email and no session text is committed. Fixtures are recorded with a scripted model stub under a scratch home, and every absolute path in them is rewritten to a neutral root before they are committed. Where the rig was first kept is in the executor's brief and nowhere in the repository.
+- **The repository is public.** No path that names a person's account, no machine name, no email and no session text is committed. Fixtures are recorded with a scripted model stub under a scratch home, and every absolute path in them is rewritten to a neutral root before they are committed. The rig is `spikes/protocol-probe/bg-move/`; no run's output is committed there.
 - **The tokens guard.** A bare `#940` in a renderer source file reads to the guard as a hex colour. Code comments say "board 940".
 - **Copy.** New words follow `docs/doperpowers/specs/2026-11-16-word-cut-design.md`, "The pattern". The three strings are the owner's, as Interfaces writes them.
 - **Light theme, tokens only**, for anything drawn.
@@ -406,22 +428,22 @@ Each item is behaviour someone can check. A1 to A9, A12 and A13 are run by M5 an
 
 ## Plan of Work
 
-### M0 — The move on disk: the rig, fixtures and the open facts
+### M0 — The move on disk: fixtures and the open facts
 
 A spike: its deliverable is knowledge and fixtures, no product code.
 
-**What exists at its end.** The rig is in the repository and runs from it. The recorded move is in the repository as fixtures, a findings file answers each question below, a probes test holds the fixtures to the facts this design rests on, and every section of this document that an answer changes has been rewritten.
+**What exists at its end.** The rig runs from the repository. The recorded move is in the repository as fixtures, a findings file answers each question below, a probes test holds the fixtures to the facts this design rests on, and every section of this document that an answer changes has been rewritten.
 
-**What it touches.** `spikes/protocol-probe/bg-move/` (new: the rig), `spikes/protocol-probe/fixtures/uxwave/bg-move/` (new), `spikes/protocol-probe/findings-uxwave-940-bg-move.txt` (new), `spikes/protocol-probe/bg-move.test.mjs` (new).
+**What it touches.** `spikes/protocol-probe/bg-move/` (the rig, already committed), `spikes/protocol-probe/fixtures/uxwave/bg-move/` (new), `spikes/protocol-probe/findings-uxwave-940-bg-move.txt` (new), `spikes/protocol-probe/bg-move.test.mjs` (new).
 
-**Its first act is to commit the rig.** The scripts that made the first seven runs live outside the repository, at the place the executor's brief names: a driver that runs the real engine in a tmux pty under a scratch home with a scripted model stub and the sminos plugin loaded from a checkout, a script that samples the registry, the jobs, the transcripts and each bridge's `/status`, and a small logging plugin. They are copied into `spikes/protocol-probe/bg-move/` with every machine path (the engine binary, the sminos plugin directory, the scratch root, the stub they import) taken from the environment or brought in beside them, and committed before anything is recorded. Every fixture M0 commits is made by the committed rig, so each can be made again at the next engine pin.
+**It starts from the committed rig.** `spikes/protocol-probe/bg-move/` holds `bgmove.py` (a real engine in a tmux pty under a scratch home, with the scripted model stub `stub.py` and the sminos plugin loaded from a checkout), `registry.py` (what the registry, the jobs, the transcripts and each bridge's `/status` hold at each sampled moment), and the logging plugin `probe-m` with its command pipe `cmdpipe.py`. Every machine path comes from the environment (Concrete Steps). The rig was copied in from outside the repository and has been compiled and imported there but not run against an engine since: M0's first act is one run of `registry.py` as Concrete Steps gives it, and a fix to the rig for whatever the copy broke, committed before anything is recorded. Every fixture M0 commits is made by the committed rig, so each can be made again at the next engine pin. The rig is extended in place for the questions below; no run's output is committed.
 
 **What to record** (each a fixture set: the old transcript, the successor's, the registry and job records at each sampled moment, each bridge's `/status`, and the old bridge's stream):
 
 1. The plain move (←, then a prompt to the successor, then the return): the baseline fixture M1 to M5 test against.
 2. The registry at 100 ms steps through the first five seconds: the order of `parkedJobId`, `jobs/J/state.json`, the worker's record and the `continued-in` row.
 3. `/background` instead of ←: does it write `continued-in` and park the terminal the same way?
-4. A turn running at the move: is the successor born at once; is `continued-in` still within X's last 64 KiB once the turn is over; and are X's later rows in Y? If rows with a `uuid` follow the `continued-in` row in X, §1's "last word" guard would hide such a move from a scan, and that answer goes to this document's author with the others that change Design. This is judged after a stated point of completion (the turn's end as the debug log shows it, then five seconds of no write to either file), over **transcript-bearing rows** only: rows with a `uuid`, compared by uuid. Trailing bookkeeping in X (`last-prompt`, `cost-state` and the like, which carry no uuid) is expected and is no finding.
+4. A turn running at the move: is the successor born at once; is `continued-in` still within X's last 64 KiB once the turn is over; and are X's later rows in Y? If a row with a `uuid` follows the `continued-in` row in X, the seam rule of §1 and §3 would read the move as a resume of X; that is one of the answers that stop the work. This is judged after a stated point of completion (the turn's end as the debug log shows it, then five seconds of no write to either file), over **transcript-bearing rows** only: rows with a `uuid`, compared by uuid. Trailing bookkeeping in X (`last-prompt`, `cost-state` and the like, which carry no uuid) is expected and is no finding.
 5. A lane A send queued in the old engine at the move: its fate on the old bridge's stream.
 6. Does the fork's directory hold copies of X's `subagents/`, tool-result spills and workflow files, and which `sessionId` do a copied subagent file's rows carry? Does Y carry X's `custom-title` and `ai-title` rows? (Give X a custom title, a subagent and a spilled tool result first.)
 7. A long session: does Y's first 64 KiB hold its root row, or only bookkeeping?
@@ -438,12 +460,12 @@ A spike: its deliverable is knowledge and fixtures, no product code.
 - Fixtures keep the engine's ids as recorded and the stub's text; paths are rewritten (constraints).
 - The findings file states, per question, the answer, the fixture that shows it and how it was judged. **A question the evidence does not settle is written "inconclusive", never as a pass**, with what a further run would need; a design statement that rests on an inconclusive answer goes back to this document's author.
 - An answer that contradicts a statement of Design is written into that section before M1 starts.
-- Three answers stop the work and go back to this document's author: neither trigger of §1 holds for `/background`; a transcript-bearing row written to X after `continued-in` is not in Y, judged as question 4 says (§4); a command other than the move writes `continued-in` (§1's guard would then need more than the row).
+- Four answers stop the work and go back to this document's author: neither trigger of §1 holds for `/background`; a transcript-bearing row written to X after `continued-in` is not in Y, judged as question 4 says (§4); a move leaves a row with a `uuid` in X after its `continued-in` row at all, since the seam rule would then read that move as a resume (§1, §3); a command other than the move writes `continued-in` (§1's guard would then need more than the row).
 - The probes test asserts on the fixture files alone. It imports nothing from `src/`: `summarize` does not read `continued-in` until M1, and M1's unit test is where the real parser meets the fixture (A11).
 
 **What it does not touch.** `src/`, `e2e/`, `test/`.
 
-**What it proves.** A11's first half. The verdict on each of the fourteen questions, written in the findings file and, where it decides something here (§2's order, §3's titles, check and run-again rule, §4's sidecars and late rows, §6's task list and sheet), in that section.
+**What it proves.** A11's first half. The verdict on each of the fourteen questions, written in the findings file and, where it decides something here (§2's order, §3's titles, check and seam, §4's sidecars and late rows, §6's task list and sheet, §8's last line), in that section.
 
 ### M1 — The wire's shapes, and the engine host's facts
 
@@ -451,11 +473,11 @@ A spike: its deliverable is knowledge and fixtures, no product code.
 
 **What it touches.** `src/engine-host/fs/summarize.ts`, `src/engine-host/fs/holders.ts`, `src/engine-host/fs/service.ts` (the registry's sink to the wire), `src/shared/wire/store.ts`, `src/shared/graph/session.ts`, `src/shared/ipc/schema/fs.ts` and `lane-a.ts`, the event name lists (`src/shared/ipc/names/fs.ts`, `src/shared/ipc/schema.ts`), `src/shared/ipc/wire.ts` with `wire-manifest.json` and `wire-fingerprint.json`, `docs/charter.md`, and their tests.
 
-**Interfaces.** Exposes every schema under Interfaces "M1", and, filled, `TranscriptSummary.continuedIn`, the event `fs.continued`, the holders of §2's table, and custody rows in `fs.holders`' answer. Consumes M0's fixtures and its answer 6 (whether a binding's `earlier` is declared).
+**Interfaces.** Exposes every schema under Interfaces "M1", and, filled, `TranscriptSummary.continuedIn` and `continuedSeam`, the event `fs.continued`, the holders of §2's table, and custody rows in `fs.holders`' answer. Consumes M0's fixtures and its answer 6 (whether a binding's `earlier` is declared).
 
 **Decisions.** Design §1 and §2 carry them. Local to this milestone:
 
-- `continuedIn` is read from the tail window alone, the last qualifying row.
+- `continuedIn` is read from the tail window alone, the last qualifying row, and `continuedSeam` is the leaf as `summarize` would read it for a file that ended at that row (the same rule as `leafUuid`: the last row with a `uuid` that is not a `progress` row).
 - The parked record's first-seen time, which starts `PARK_RESOLVE_MS`, is kept per pid and dropped when the record goes or stops being parked.
 - `liveNow` answers a custody row with the parked record's `cwd` and `entrypoint`, under the session custody is on.
 - `liveCount` is unchanged: it still counts live records of a session, which a parked record is not. What a follower asks at the seam is M3's.
@@ -468,7 +490,7 @@ A spike: its deliverable is knowledge and fixtures, no product code.
 **What it proves.** A11's second half, A7's registry half, and:
 
 - The wire's gate (`src/shared/ipc/wire.test.ts`) holds the new minor and every new shape; a record, a delivery, a state, a binding and a `known` entry without the new keys still parse, and each with them parses.
-- `summarize` on M0's old transcript, read from the fixture file, answers `continuedIn: Y`; on a transcript with no such row, on one whose row names its own id or sits under another file's id, and on one whose row is followed by a row with a `uuid`, it answers null.
+- `summarize` on M0's old transcript, read from the fixture file, answers `continuedIn: Y` with `continuedSeam` equal to `leafUuid`, also after `last-prompt` and `cost-state` rows are appended; on the successor's fixture it answers `sessionKind: 'bg'`, as it does today. On a transcript with no such row, and on one whose row names its own id or sits under another file's id, `continuedIn` is null. On one whose row is followed by a row with a `uuid`, `continuedSeam` is the row before it and `leafUuid` is the later one.
 - Each row of §2's table: a live worker gives the three events in order with the worker's pid on Y's holder; a readable job with no worker gives Y custody, then one more `fs.holderChanged(Y)` with the pid when the worker registers, or `fs.holderChanged(Y, none)` when the bound passes first; no named successor gives X custody and no `fs.continued`, then the three events when the job appears within the bound, or `fs.holderChanged(X, none)` alone when it does not.
 - A job state that first appears after the bound, with no worker: no event at all. A worker's record then going live: Y held and `fs.continued`.
 - A worker's record going while the terminal stays parked: `fs.holderChanged(Y, none)`, and the parked pointer does not hold Y again.
@@ -478,38 +500,42 @@ A spike: its deliverable is knowledge and fixtures, no product code.
 
 ### M2 — The index: one record, re-pointed
 
-**What exists at its end.** The index continues a session. Fed M1's events and summaries in any order, it ends with one record: the app id from before, the chain's latest engine id, the owner's state kept, `continuedFrom` naming the old ids. The engine host is bound to the described transcript. The guards of destructive actions know custody and the chain.
+**What exists at its end.** The index continues a session. Fed one move's events and summaries in any order, it ends with one record: the app id from before, the chain's latest engine id, the owner's state kept, `continuedFrom` naming the old ids. It never removes a row, and it finds an old session that was run again. The engine host is bound to the described transcript. The guards of destructive actions know custody and the chain.
 
 **What it touches.** `src/services/index/migrations.ts` (the table), `sessions.ts`, `source.ts`, `session-search.ts`, `src/services/sessions/record-actions.ts`, `take-over.ts`, `holders.ts` and `service.ts` (the side thread's source), `src/services/owner/folds.ts`, `src/services/spine-root.ts` (`currentTranscriptOf`, the driver's `transcript`), and their tests.
 
-**Interfaces.** Consumes `TranscriptSummary.continuedIn`, `fs.continued`, custody rows in `fs.holders`, and the schemas of `SessionRecord.continuedFrom` and a binding's `runsAs` (M1). Exposes `Sessions.continueSession`, `continuedFrom` filled on every record the index answers, the resolving `Sessions.getByEngineId`, `Sessions.describedSessionOf`, `Sessions.withdrawContinuation`, `upsertFromSummary`'s ignored answer, and the binding by described transcript with `runsAs`, on `onBinding` and in `bindings()`.
+**Interfaces.** Consumes `TranscriptSummary.continuedIn` and `continuedSeam`, `fs.continued`, custody rows in `fs.holders`, and the schemas of `SessionRecord.continuedFrom` and a binding's `runsAs` (M1). Exposes `Sessions.continueSession`, `continuedFrom` filled on every record the index answers, the resolving `Sessions.getByEngineId`, `Sessions.describedSessionOf`, `Sessions.withdrawContinuation`, `Sessions.setApart`, `upsertFromSummary`'s ignored answer, and the binding by described transcript with `runsAs`, on `onBinding` and in `bindings()`.
 
 **Decisions.** Design §3 carries them. Local to this milestone:
 
-- The continuation fact of a summary is handed to the source's rule after the summary's facts are written, on every path that applies a summary, the absorbed row's stored summary included.
-- A summary of a superseded id is handled before the lookup by engine id: it updates the row that describes it, and is otherwise ignored.
+- The continuation fact of a summary is handed to the source's rule after the summary's facts are written, on every path that applies a summary.
+- A summary of a superseded id is handled before the lookup by engine id, in this order: the check for an advance past the seam; then, if a row describes it, that row's update; else it is ignored.
 - How the described transcript's id is stored is the builder's choice (a column through `ADDED_COLUMNS`, null meaning the engine id, or the stored summary's `sessionId`); the search joins need it in SQL.
 - `continuedFrom` is filled with one read per listing, not one per row.
-- The facts that wait are held in the source by successor id, read back from the stored summaries at its start, and dropped at its stop. The source handles `fs.continued` after the queued discoveries of both ids (`applyBefore`), as it does for a holder event.
-- The classes of "What may be absorbed" are written beside the predicate, one line a table. The builder reads each table's writer before classing it; `owner_channel_sessions`, `owner_channel_marks`, `library_links`, `side_threads` (as child or as parent), `browser_activity` and `channel_entries` start as the owner's, and `session_text_state` with its chunks as derived. Where a table also holds rows written by default for every session (a channel row whose override is `inherit` and that holds no answer), the class is narrowed to the rows that carry a choice, and says so; otherwise two rows discovery made a moment apart could never be merged.
+- The facts that wait, and the successors' summaries kept with them, are held in the source by successor id, read back from the stored summaries at its start, and dropped at its stop. The source handles `fs.continued` after the queued discoveries of both ids (`applyBefore`), as it does for a holder event.
+- `SUCCESSOR_HOLD_MS` is a source option, so tests shorten it.
+- `Sessions.bare` is not changed and not used here: a continuation deletes no row.
 - `bindRow` changes in one place only: the move of the continuation entries at a rebind (§3). A re-point does not go through it: `bindRow` makes the old transcript a row of its own, which is the opposite of what a continuation wants.
 - Take over's resume reads the record after the job's holder ended. If the code reads it before, that order is corrected here.
 
 **What it does not touch.** The driver (it still drops and recreates on the new id; sends in flight are still lost until M4). The engine host's followers (the pane still reads "ended" at the seam until M3). The renderer.
 
-**What it proves.** A5, A6, A9, A12 and A13 at the unit level, A7's index half, and in `sessions.test.ts`, `source.test.ts` and the services' tests:
+**What it proves.** A5, A6, A9, A12, A13, A14 and A15 at the unit level, A7's index half, and in `sessions.test.ts`, `source.test.ts` and the services' tests:
 
-- **Orders.** With no registry event, every order of X's and Y's summaries ends with one row, the same app id, engine id Y and the owner's state kept. A chain X → Y → Z in **each of the six orders** of its three summaries, with no registry event, ends with one row at Z to which `getByEngineId` resolves both X and Y, and `continuedFrom` reads `[X, Y]`; the same six orders with a pinned X row end on X's app id.
-- **The table and the merge.** Each row of §3's table, with what is recorded; a merge moves the deleted row's entries to the survivor.
-- **What may be absorbed.** A row `bare` calls bare that has a channel override, and one that has an artifact link, is not absorbed: the two rows stay, and the override and the link still read. The schema-derived test fails for an unclassed table.
+- **Orders.** With no registry event, both orders of X's and Y's summaries end with one row, the same app id where X's row came first, engine id Y and the owner's state kept. A chain X → Y → Z, with no registry event, read by one scan in **each of the six orders** of its three summaries, however the scan's discoveries are batched: one row at Z, to which `getByEngineId` resolves both X and Y, with `continuedFrom` `[X, Y]`, and no other row was ever announced; the same six orders with a pinned X row, ending on X's app id. A `bg` transcript that continues nothing gets its row at the scan's answer.
+- **The table.** Each line of §3's first table, with what is recorded. For its third line, each of the four cases of the second table ends with two rows, both with the app ids and the state they had, and no `removed` is announced.
+- **No second row.** A restart after a move made while the app was closed, with Y's summary read before X's: one row. With X held and its fact waiting, Y's summary makes no row and announces nothing; when the registry reports Y held, one transaction re-points the row and applies Y's summary. With the hold run out first, Y's summary makes a row and the two stay two.
+- **Edges.** X → Y, then X set apart, then a fact X → Z: Y's row is unchanged and has no `continuedFrom`; X's row is re-pointed to Z with `continuedFrom` `[X]`; a repeat of X → Y, from a summary or from the registry, changes nothing.
+- **An old session resumed while the app was closed.** An index holding X → Y in phase 2, no holder anywhere; a summary of X whose leaf is past its seam: X is a row of its own holding that summary, the edge is `apart`, `getByEngineId(X)` answers X's row, and deleting Y's row trashes Y's files and leaves X's. The same when `fs.continued(X → Y)` arrives first from a terminal still parked. The same with no seam in the entry and the `continued-in` row gone from the tail. A summary of X that adds only `cost-state` rows is ignored.
+- **A split in the middle.** X → Y → Z on one row, then Y set apart: Z's row resolves X and Z and has `continuedFrom` `[X]`, and deleting it trashes X's and Z's files; Y's row resolves Y, has none, and deleting it trashes Y's file alone.
 - **When a fact is applied.** `fs.continued` then the summaries; X's summary with Y neither held nor on disk continues nothing, and Y's holder arriving later continues it; Y's summary arriving while X is still held continues nothing until the registry reports Y held or X's holder ends. Over every order of one move's events, **each record the index announces** names X with X's holder, or the successor with the successor's holder as the registry last reported it: none names the successor with `none` while the registry holds it.
 - **A dead successor.** A job state that names Y with no holder event and no transcript continues nothing; a worker's holder then continues it. A holder ending before Y has a transcript undoes the continuation: the row is X's again with X's remembered holder or none. A fact that waited when the app quit is applied after a restart once its successor is held, with no change to X's transcript.
-- **Run again.** A holder event with a pid for a superseded X in phase 2 sets X apart: X is a row of its own from its kept summary, drawn as a fork, and a later summary of X updates that row. The same event in phase 1 undoes the continuation.
+- **Run again, live.** A holder event with a pid for a superseded X in phase 2 sets X apart: X is a row of its own from its kept summary, drawn as a fork, and a later summary of X updates that row. The same event in phase 1 leaves the row naming X, with the edge `apart`.
 - **`/clear` after a continuation.** X → Y, then a rebind of the row to N: the entries are on the history row that holds Y; `getByEngineId(X)` answers it; `continuedFrom` is `[X]` there and absent on N's row; deleting the history row trashes X's and Y's files, deleting N's row trashes neither.
 - **The ignored summary.** After phase 2, with Y's search text job queued, a summary of X leaves that job queued, and a search for a word only Y holds finds the session once the job has run.
 - **The family.** With a fork F of X born before the move, after phase 2 the continued row is the family's original and F its fork; `transcript_birthtime_ms` on the row is X's.
 - **Phase 1.** The binding names X with `runsAs: Y` until Y's summary arrives, then Y with none; `bindings()` answers the same. The row reads as indexed for search, and `currentTranscriptOf` answers X's path. A fork intent and a side thread made then name X as their source's engine session.
-- Roots that differ split the two and mark the entry `apart`, and a later summary of X does not merge them again. A row whose holder is `self` is not re-pointed. The first prompt and an engine title survive phase 2. The stored folds of a continued session are read from each chain id's file. The one rescan runs once.
+- Roots that differ keep the two apart and mark the edge `apart`, and a later summary of X does not join them again. A row whose holder is `self` is not re-pointed. The first prompt and an engine title survive phase 2. The stored folds of a continued session are read from each chain id's file. The one rescan runs once.
 - **Guards.** Delete and archive of a session in custody answer `held`. Take over of a session whose fresh read is a custody row answers `refused` with reason `changed`, and its `signal` and `runStop` seams are never called. Deleting a continued session while a live record holds X answers `held`; with nothing held it trashes every chain id's files, and nothing comes back at the next scan.
 
 ### M3 — The transcript across the seam
@@ -524,7 +550,8 @@ A spike: its deliverable is knowledge and fixtures, no product code.
 
 - The re-follow at phase 2 needs no new host code if `bind`'s existing re-follow holds for this case; the host test below comes first, and code follows only where it fails. Tail-first is cut by a rebind today (`eventsSnapshot`'s check); that stays.
 - What a binding carries beyond the pair is kept by app id, apart from the pair, so the scan's plain re-bind of a pair it already holds does not clear it.
-- A follower's "is this session run" (`holders` in `ChainFollower`'s options) is answered by one registry question that counts the session's live records, its custody, a held successor of its parked pair, and its binding's `runsAs`. `pinned` (W7's contest) is not changed.
+- A follower's "is this session run" (`holders` in `ChainFollower`'s options) is answered by one question that counts the session's live records, its custody, a held successor of its parked pair, its binding's `runsAs`, and the successor its own transcript names as its last word. `pinned` (W7's contest) is not changed.
+- The follower already reads every record of its file; it keeps the last `continued-in` row it read and the leaf at that row, and nothing else of it. The row still yields no event.
 - A change of Y's holder pokes or refolds a follower bound with `runsAs: Y`, as a change of its own session's holder does.
 
 **What it does not touch.** The chain follower's reading of one file. The renderer's reducer, unless the continuity test fails.
@@ -532,6 +559,7 @@ A spike: its deliverable is knowledge and fixtures, no product code.
 **What it proves.** A2 at the unit level, and:
 
 - **No false exit.** Following X with a turn open and an agent running, the registry's X → `none` with the pair held delivers no `process.exited`. A fresh follow of X bound with `runsAs: Y`, the worker live and no parked record, delivers none at its backfill's end. Y's holder ending while still bound so delivers one, once.
+- **A handoff the transcript alone shows.** No parked record was ever read, `fs.bind` for the app id is delayed past the test's end, and the worker for Y is live: the registry's X → `none` refolds X's follower, which has read the `continued-in` row, and no `process.exited` is delivered. With Y not run, one is. With a row with a `uuid` after the `continued-in` row, one is.
 - **The re-follow.** A follow of X, then a bind of the same app id to Y once Y exists, follows Y; a tail-first read after the bind reads Y.
 - **Identity over the copy.** Every event of X's backfill whose id comes from a record uuid is given again by Y's backfill with the same id, equal but for `sessionId`. `session:Y:started` is asserted apart: it is new, and it is the only event of Y's copied part that X's backfill did not give.
 - **Renderer.** A transcript state fed X's events and then Y's whole backfill has each row once, in order, and the rows it had are the same objects.
@@ -550,7 +578,7 @@ A spike: its deliverable is knowledge and fixtures, no product code.
 
 - One window, `MOVE_WINDOW_MS`, bounds the drain, the wait of a `moved` refusal for its re-point, a held place, and the wait for the successor's bridge; it is a `LaneATiming` value so tests shorten it.
 - A send records whether any post of it was ever lost; that, and nothing later, is what makes a `moved` answer to it ambiguous.
-- The successor's counter is seeded in `deliveries.json` at the re-point, before any key is allocated on it.
+- The successor's counter is seeded in `deliveries.json` at the re-point, and the old places' keys are allocated from it then, in arrival order, before the lane takes any new send.
 - The session's follow reads the transcript the record describes (`locate`), which changes at phase 2 with no change of engine id; a follow whose path changed starts its ledger again.
 - A carried send keeps its `at`.
 - The two lanes' entries are reported together until the old lane's expire (`keepMs`).
@@ -561,7 +589,7 @@ A spike: its deliverable is knowledge and fixtures, no product code.
 **What it proves.** A3, A4 and A8 at the unit level, in `driver.test.ts`, `deliveries.test.ts` and `state.test.ts` against the fake bridge:
 
 - The ticket's test, as above.
-- **Order.** A is taken by the old bridge, B is queued behind it, the hold re-points, C is sent, and the successor's bridge is live before the old bridge names A. Nothing is posted to the successor until A's key is named on the drain. Named `refused`/`moved`: the successor receives A, B, C in that order. Named `entered`: it receives B, C. Never named: it receives B, C when the window ends, and A is `unconfirmed`.
+- **Order, of posts and of keys.** A is taken by the old bridge, B is queued behind it, the hold re-points, C is sent, and the successor's bridge is live before the old bridge names A. The fake bridge drops a key at or below its mark, as the real one does. Nothing is posted to the successor until A's key is named on the drain. Named `refused`/`moved`: the successor receives A, B, C in that order, under three keys that rise in that order, takes all three, and all three end `entered`. Named `entered`: it receives B, C, under rising keys, and A's reserved key is never posted. Never named: it receives B, C when the window ends, and A is `unconfirmed`.
 - **Proof.** A send whose first post is answered `moved` is carried. A send whose first post was lost and whose retry is answered `moved` is not carried by that answer: its key named `refused`/`moved` on the stream carries it once; `entered` leaves it entered and nothing is posted; nothing by the window's end leaves it `unconfirmed`. In no case does the successor receive a text twice.
 - **Keys.** With the old session's counter at n, the first key on the successor is past n. A carried send, an unrelated send and one that arrives during the move all have distinct keys, also against an old entry the strip still holds, and each strip entry follows its own delivery.
 - A send refused `moved` before the re-point answers `laneA.send` as not refused, and takes its place when the re-point comes; with no re-point in the window it settles `refused` with code `moved`, or `unconfirmed` where a post of it had been lost.
@@ -587,38 +615,13 @@ A spike: its deliverable is knowledge and fixtures, no product code.
 
 **What it does not touch.** The endpoint and the viewing machine's remote adapter.
 
-**What it proves.** A1 to A9, A12 and A13 as written, in `e2e:lane-a` on the Mac lane and in the unit suite, and:
+**What it proves.** It is the last milestone: every item of Acceptance as written, in `e2e:lane-a` and `e2e:remote` on the Mac lane and in the unit suite, the second with no case changed (A10). And:
 
 - The strip: an entry whose delivery gains `resentAs` takes the new key and reads the carried line; it leaves when the new delivery enters; a carried send that is then refused reads "Not sent" with its reason.
 - A held session whose state is `moving` has a composer whose send is open and whose other controls are closed with the reason; one whose state is `starting` without it has the holder's notice, as today. A holder with no pid draws no Take over and no Attach.
 - The sheet: with a question on X's record and one on Y's, each waiting line opens its own sheet, and the panel opened with no item shows Y's.
 - A durable job made under the old id reads as this session's; the usage pin made under the old id is found; a file link from a drill-in drawn before the move opens after it.
-
-### M6 — Other machines' viewers keep the row
-
-**What exists at its end.** A person viewing the session from another machine with a build that lists the capability keeps the row and the open pane across the move, and can send to it. Any other viewer sees what it sees today.
-
-**What it touches.** `apps/org-protocol/src/channel.ts` (the message and the minor), `src/endpoint/capabilities.ts`, `src/endpoint/rl10/members.ts` (the pairs, from the spine's records), `src/endpoint/endpoint.ts` (sending them to a capable device), `src/main/machines/remote/capabilities.ts` and the link's state (holding a machine's pairs), `src/main/lane-a/remote.ts` (the session a watch and an act name), `src/renderer/src/stores/sessions.ts` (the address a listing is filed under, and the kept listing), `src/renderer/src/lane-a/remote-session.ts`, their tests under `test/endpoint/` and beside the sources, and `e2e/remote.spec.ts`.
-
-**Interfaces.** Consumes `SessionRecord.continuedFrom` through `session.list` (M2). Exposes the capability `rl2.lane-a-continued` and the message `continued`.
-
-**Decisions.** Design §7. Local to this milestone:
-
-- The endpoint reads the spine's record as it does for lane B: at a member's arrival and when the spine says a record changed.
-- The message is sent only to a device that listed the capability: an older device would close the channel on a message kind it does not know.
-- A capable viewer with no pair for an address names the address's bare id on the wire, as today.
-- `draw` is not changed. A test pins what it already does for an act that names a member that is gone.
-
-**What it does not touch.** sminos. The hub and its records: the listing's shape does not change. `draw`.
-
-**What it proves.** A10 in `e2e:remote` on the Mac lane, the whole of Acceptance again, and in the unit tests:
-
-- The endpoint sends a capable device the pair for a continued lane A member, sends the set again when it changes, cuts it to what the device's member may list, and sends nothing to a device that did not list the capability.
-- The viewer files a listing whose session a pair names under the pair's `first`; with both the old and the new listing present it draws one row; a listing withdrawn while a pair names it is kept for the bound and then dropped.
-- A watch on the stable address subscribes under the pair's `session` when a pair arrives, and is told a reset, not an end.
-- An act made after the move is sealed with the pair's `session` and that session's launch, and the endpoint hands it to sminos for the successor.
-- An act sealed for X before the move, arriving after it, is refused `unavailable` and nothing is handed to sminos.
-- A viewer with no pairs (an older endpoint, or a link that is down) files every listing under its own id, as today.
+- A row hidden in the sidebar (`src/renderer/src/stores/hidden.ts` keeps it in the layout by app id) whose transcript a continuation fact then names, as predecessor or as successor, is still there and still hidden: with both rows existing before the fact, in `e2e:lane-a`.
 
 ## Concrete Steps
 
@@ -641,7 +644,7 @@ After a wire change:
 
 `src/shared/ipc/wire.test.ts` then holds the new `WIRE_MINOR`; before the manifest is regenerated it fails naming the minor to set.
 
-The e2e groups, on the Mac lane (M5, M6):
+The e2e groups, on the Mac lane (M5):
 
     scripts/ci-gate.sh <worktree> --runner macos --gates e2e:lane-a
     scripts/ci-gate.sh <worktree> --runner macos --gates e2e:remote
@@ -650,7 +653,7 @@ M0's probe, on a machine with engine 2.1.333 installed, tmux, and a checkout of 
 
     BGMOVE_ENGINE=<engine binary> BGMOVE_SMINOS=<sminos plugin dir> BGMOVE_ROOT=<scratch dir> python3 spikes/protocol-probe/bg-move/registry.py
 
-A run that reached the move prints the old and the successor ids; the report's `moved_3s.transcripts` shows the old transcript with one `continuedIn` id. A run that did not reach the move is no evidence of anything.
+It prints the path of its report, `<scratch dir>/runs/<run>/registry.json`. In a run that reached the move, the report's `moved_3s.transcripts` shows the old transcript with one `continuedIn` id and its `moved_3s.registry` shows the terminal's record with a `parkedJobId`. A run that did not reach the move is no evidence of anything.
 
 ## Interfaces and Dependencies
 
@@ -658,7 +661,7 @@ What must exist, by name, at the end of the milestone that makes it.
 
 **M1, every shape on the wire** (declared here, with the one bump; filled by the milestone named).
 
-- `src/shared/wire/store.ts`: `TranscriptSummarySchema` gains `continuedIn: SessionIdSchema.nullable().optional()`. Absent from a producer of an older build. (Filled by M1.)
+- `src/shared/wire/store.ts`: `TranscriptSummarySchema` gains `continuedIn: SessionIdSchema.nullable().optional()` and `continuedSeam: MessageUuidSchema.nullable().optional()`. Absent from a producer of an older build. (Filled by M1.)
 - `src/shared/ipc/schema/fs.ts`: the event `'fs.continued': z.strictObject({ sessionId: SessionIdSchema, successor: SessionIdSchema, jobId: z.string().nullable() })`. (M1.)
 - `src/shared/ipc/schema/fs.ts`: `FsBindingSchema` and `FsScanKnownSchema` each gain `runsAs: SessionIdSchema.optional()`, the record's engine session where it is not the described transcript's. (M2 puts it on `BindingChange` and `bindings()`; M3 sends it in `fs.bind` and in `known`, and reads it in the host.)
 - Only if M0's answer 6 says the fork does not copy sidecars: the same two schemas gain `earlier: z.array(SessionIdSchema).optional()`. (M3.)
@@ -670,27 +673,23 @@ What must exist, by name, at the end of the milestone that makes it.
 **M2, the index.**
 
 - `src/services/index/sessions.ts`:
-  - `continueSession(from: SessionId, to: SessionId, source: 'transcript' | 'registry'): { outcome: 'continued' | 'recorded' | 'merged' | 'apart' | 'kept-two' | 'none'; appId: AppSessionId | null }`;
-  - `upsertFromSummary(summary)`: answers `{ ignored: true }` for a superseded transcript no row describes, and otherwise what it answers today;
-  - `getByEngineId(sessionId)`: resolves a `joined` superseded id;
+  - `continueSession(from: SessionId, to: SessionId, source: 'transcript' | 'registry'): { outcome: 'continued' | 'recorded' | 'apart' | 'kept-two' | 'none'; appId: AppSessionId | null }`;
+  - `setApart(from: SessionId, to: SessionId, summary: TranscriptSummary | null): SessionRecord | null`: marks the edge `apart` and gives `from` its own row again (the row itself in phase 1, else a row from `summary` or the kept one); answers that row;
+  - `upsertFromSummary(summary)`: answers `{ ignored: true }` for a superseded transcript that no row describes and that has not advanced past its seam, and otherwise what it answers today;
+  - `getByEngineId(sessionId)`: the row with that engine id, else the row its `joined` entry is keyed to;
   - `describedSessionOf(appId: AppSessionId): SessionId | null`: the id of the transcript the record's facts describe; null with no engine session;
   - `withdrawContinuation(appId: AppSessionId): SessionRecord | null`: for a row that describes another transcript than its engine session's, names that transcript's session again and deletes its entry; null, and nothing done, for any other row;
   - `BindingChange` and `bindings()`'s entries: `sessionId` is the described transcript's id, with `runsAs: SessionId | null` beside it.
 - `src/services/index/migrations.ts`: `session_continuations` as Design §3 writes it, in `ADDED_TABLES`.
+- `src/services/index/source.ts`: `SourceOptions.successorHoldMs` (default `SUCCESSOR_HOLD_MS = 10_000`).
 
 **M4, the driver.**
 
 - `src/services/lane-a/driver.ts`: `SessionHold` gains `continuedFrom?: readonly string[]`; `LaneATiming` gains `moveWindowMs` (default `MOVE_WINDOW_MS = 10_000`).
-- `src/services/lane-a/deliveries.ts`: `SeqStore` gains `seed(session: string, past: number): void`, which raises a session's last allocated seq to at least `past`, written before it returns.
+- `src/services/lane-a/deliveries.ts`: `SeqStore` gains `seed(session: string, past: number): void`, which raises a session's last allocated seq to at least `past`, written before it returns. The old places' keys are then taken with `allocate`, in arrival order.
 - `src/services/lane-a/state.ts`: `SessionFold.moved(): { successor: string | null; alias: string | null } | null`; `MOVING_REASON = 'moved to the background; connecting'`; `MOVED_REASON = (name: string | null) => string`, "the session moved to the background (← in the terminal)" and, with a name, "; it continues as <name>".
 
 **M5, the window.** `PENDING_SEND.moved = 'Moved to the background · sending again'` in `src/renderer/src/composer/PendingSends.tsx`.
-
-**M6, RL2.**
-
-- The capability `'rl2.lane-a-continued'`, in `ENDPOINT_CAPABILITIES` and `DEVICE_CAPABILITIES`.
-- In `apps/org-protocol/src/channel.ts`: the endpoint's message `{ t: 'continued', pairs: { session: string; first: string }[] }`, and `RL2_PROTOCOL.minor` moved by one.
-- `MOVE_LISTING_MS = 15_000`, where the viewer keeps a withdrawn listing.
 
 No new library is used.
 
@@ -700,16 +699,16 @@ M1 commits these edits to `docs/charter.md`, with the change to X1's canonical f
 
 At the end of §13's X1 paragraph:
 
-> Amended 2026-12-01 (UX wave, board ticket 940; `docs/doperpowers/specs/2026-12-01-continued-session-design.md`), additive: the session record gains one optional field, `continuedFrom`, the engine session ids the app session had before its current one, oldest first, each superseded when the engine moved the conversation to a new session id in another process; absent means none. It is read from the index's table `session_continuations`, added through `ADDED_TABLES` with no `user_version` change. A build that does not know the key drops it and keeps the record. An entry is added only by a continuation the engine's own files state. It is removed when a continuation is undone before its successor wrote anything, it stops counting when its old session is run again or proves not to be repeated by its successor, and at a `/clear` it moves with the conversation to the record made for the old transcript. The holder `background_job` with a job id and no pid is custody, as §19's entry of the same date defines it.
+> Amended 2026-12-01 (UX wave, board ticket 940; `docs/doperpowers/specs/2026-12-01-continued-session-design.md`), additive: the session record gains one optional field, `continuedFrom`, the engine session ids the app session had before its current one, oldest first, each superseded when the engine moved the conversation to a new session id in another process; absent means none. It is read from the index's table `session_continuations`, added through `ADDED_TABLES` with no `user_version` change. A build that does not know the key drops it and keeps the record. An entry is one edge, from an old id to its successor, added only by a continuation the engine's own files state. It is removed when a continuation is undone before its successor wrote anything, it stops counting when its old session is run or written to again or proves not to be repeated by its successor, and at a `/clear` it moves with the conversation to the record made for the old transcript. No record is ever removed by a continuation. The holder `background_job` with a job id and no pid is custody, as §19's entry of the same date defines it.
 
 In §19, appended:
 
-> - 2026-12-01 (owner; UX wave, board ticket 940; `docs/doperpowers/specs/2026-12-01-continued-session-design.md`): an app session follows its terminal session to the engine's background host. On engine 2.1.333, ← ("for agents") or `/background` in a terminal forks the conversation under a new session id in the background host's worker (`--fork-session --resume`), leaves the terminal's process as a viewer with its registry record parked (`parkedJobId`), and writes a `continued-in` row to the old transcript (`spikes/protocol-probe/findings-uxwave-940-bg-move.txt`). MAWS reads those two facts (D-1 holds: files the engine writes, nothing patched) and keeps one record: its engine session id becomes the successor's, X1's new `continuedFrom` names the ids before it, and a transcript the index holds as superseded makes no record. Three statements are narrowed by it. §4.4's rule that discovery makes a record per transcript does not hold for a superseded transcript. X11's disk rule (A-16) does not draw a continuation as a fork, since its superseded transcript is no family member, and a continued record keeps its conversation's root and earliest birth time for the family's order; the rule stands for every other `--fork-session` copy, and for an old session someone resumes again after the move. §12 C4's *Holder detection* gains custody: a parked record is still never the holder of its own session as a terminal, but for at most ten seconds after it is first read parked it puts the holder `background_job` with its job's id and no pid on its successor, when the job's state names one and the worker has not registered, or on its own session, when nothing names a successor yet; past that bound only a live worker's record holds the successor. Custody names no process: it is never signalled or stopped, the registry's fresh read (`fs.holders`) answers it, and Take over, delete and archive refuse a session in it; delete and archive ask that read about every id of a record's chain. X2 gains, additively, the event `fs.continued`, `continuedIn` on the transcript summary, `runsAs` on a binding and on a scan's known entry, `code` and `resentAs` on a lane A delivery, and `moving` on a lane A state; RL2 gains the capability `rl2.lane-a-continued` and the message `continued`. A `/clear` typed in a terminal stays a new session. Alternative rejected: a new record for the successor that inherits the old one's state, which would move or alias everything keyed by the app id (drafts, attention items, side threads, reader state, tabs, layout).
+> - 2026-12-01 (owner; UX wave, board ticket 940; `docs/doperpowers/specs/2026-12-01-continued-session-design.md`): an app session follows its terminal session to the engine's background host. On engine 2.1.333, ← ("for agents") or `/background` in a terminal forks the conversation under a new session id in the background host's worker (`--fork-session --resume`), leaves the terminal's process as a viewer with its registry record parked (`parkedJobId`), and writes a `continued-in` row to the old transcript (`spikes/protocol-probe/findings-uxwave-940-bg-move.txt`). MAWS reads those two facts (D-1 holds: files the engine writes, nothing patched) and keeps one record: its engine session id becomes the successor's, X1's new `continuedFrom` names the ids before it, and a transcript the index holds as superseded makes no record. Three statements are narrowed by it. §4.4's rule that discovery makes a record per transcript does not hold for a superseded transcript. X11's disk rule (A-16) does not draw a continuation as a fork, since its superseded transcript is no family member, and a continued record keeps its conversation's root and earliest birth time for the family's order; the rule stands for every other `--fork-session` copy, for an old session someone resumes again after the move, and for two records that both existed before the continuation was known, which stay two. §12 C4's *Holder detection* gains custody: a parked record is still never the holder of its own session as a terminal, but for at most ten seconds after it is first read parked it puts the holder `background_job` with its job's id and no pid on its successor, when the job's state names one and the worker has not registered, or on its own session, when nothing names a successor yet; past that bound only a live worker's record holds the successor. Custody names no process: it is never signalled or stopped, the registry's fresh read (`fs.holders`) answers it, and Take over, delete and archive refuse a session in it; delete and archive ask that read about every id of a record's chain. X2 gains, additively, the event `fs.continued`, `continuedIn` and `continuedSeam` on the transcript summary, `runsAs` on a binding and on a scan's known entry, `code` and `resentAs` on a lane A delivery, and `moving` on a lane A state. On another machine the old row is still withdrawn and the successor listed anew; keeping the row there is a ticket of its own. A `/clear` typed in a terminal stays a new session. Alternative rejected: a new record for the successor that inherits the old one's state, which would move or alias everything keyed by the app id (drafts, attention items, side threads, reader state, tabs, layout).
 
 ## Decision Log
 
-1. **2026-12-01, the verification.** This document gets one independent spec review; its execution section, having seven milestones, also gets the `doperpowers:adversarial-reviewer` agent's buildability review; the branch gets doperpowers:review-code at the xhigh rung at its end. The stakes set it: the work changes which engine session a record names, in the index every surface reads, and a wrong merge would hide a conversation's history or join two that are not one.
-2. **2026-12-01, the owner.** Proceed now. M0 to M5 first; other machines' viewers (M6) last.
+1. **2026-12-01, the verification.** This document gets one independent spec review; its execution section, having more than one milestone, also gets the `doperpowers:adversarial-reviewer` agent's buildability review; the branch gets doperpowers:review-code at the xhigh rung at its end. The stakes set it: the work changes which engine session a record names, in the index every surface reads, and a wrong merge would hide a conversation's history or join two that are not one.
+2. **2026-12-01, the owner.** Proceed now. M0 to M5 first; other machines' viewers last, and separately (entry 8).
 3. **2026-12-01, where the code corrected the findings brief.** Each is built into the section named.
    - *The successor's holder.* The brief had the index re-point "in the same step" as the registry's event, so that lane A never sees a holder of none. The code does not give that: `recompute` emits the old id's `none` before the successor's holder, the worker may not be registered when the park is first read, and the source applies a remembered holder only to a record discovery creates. And a record re-pointed to a successor that never wrote a transcript and is no longer run would offer a resume of an id the engine cannot find. Design §2 and §3 ("When a fact is applied") are the repair.
    - *"Never `null`".* `stateOf` answers `null` whenever the session has no `/status`, which is the case from the re-point until the successor's first probe. Design §5 defines the state reported in between and its bound.
@@ -720,16 +719,28 @@ In §19, appended:
    - *A move made before the upgrade.* A scan skips a transcript whose size and mtime the index holds, so a `continued-in` row written while an older build ran would never be read. Design §3 adds the one rescan.
    - *Deletion.* Deleting a continued session while its superseded transcript stays on disk would bring the session back at the next scan. Design §3 makes deletion cover the chain.
    - *The end-to-end test.* The brief's e2e pressed ← in a real engine. `e2e:lane-a` runs against a fake bridge with no engine, and no rig runs the real sminos plugin under Electron. M5 plays M0's fixtures; M0 holds the real engine's evidence.
-   - *Other machines.* The brief kept the listing under the chain's first id at the owning machine's endpoint. A viewer is served by sminos through the endpoint, sminos's `member` frame carries no earlier id, and the viewer signs the session id it acts on, which the endpoint may not rewrite. Design §7 keeps the listing the engine's and the address the viewer's. The brief's test path `src/endpoint/rl10/members.test.ts` does not exist; the tests are under `test/endpoint/`.
+   - *Other machines.* The brief kept the listing under the chain's first id at the owning machine's endpoint. A viewer is served by sminos through the endpoint, sminos's `member` frame carries no earlier id, and the viewer signs the session id it acts on, which the endpoint may not rewrite. Design §7 records this as the input of that separate work. The brief's test path `src/endpoint/rl10/members.test.ts` does not exist; the tests are under `test/endpoint/`.
    - *The old bridge's `/status`.* It does not change at the move (the probe's report), so `classify` cannot see it; `moved` is read from the stream alone.
 4. **2026-12-01, the owner's rulings on the three open forks.** The glyph stays "Live as background job" after the move, also once the person is back at the terminal's prompt. The three new strings are used as written: "Moved to the background · sending again", "moved to the background; connecting", and "the session moved to the background (← in the terminal)" with "; it continues as <name>". The transcript gets no mark at the seam. Design §6 states each as the product's requirement.
 5. **2026-12-01, the two reviews.** The independent spec review and the adversarial buildability review both returned needs-attention. Nineteen findings; all taken, each with its test in the milestone that owns it. What changed in the design:
    - *Sends.* (1) A `moved` answer proves a send did not enter only when it answers the send's first post, or when the stream names the send's key: the bridge answers `moved` before its duplicate mark, so a retry's `moved` says nothing of a first copy whose answer was lost. Such a send waits for its key or ends `unconfirmed` (§5's table). (2) Keys could repeat across the move, the writer being the machine's and seqs counting per engine session; the successor's counter now starts past the old session's (§5). (3) A send queued behind one in flight, or typed during the move, could enter first; every unsettled send now keeps its place and the successor's lane never posts past a place whose fate is unknown (§5, "places").
-   - *The index.* (4) A chain rebuilt from summaries in the order Z, Y, X found no row at Y; a successor now resolves through its own continuation to the row it is joined to, and a merge moves the deleted row's entries (§3, T(Y)). (5) A job file that appeared long after the park re-pointed a row to a successor nobody ran; the registry reports a successor only while it is held, both triggers pass one rule, and the parked terminal never holds its own session as a terminal, which had been said two ways (§2's table; §3, "When a fact is applied"). (6) A summary of Y arriving before the registry read the move left a held session naming Y with no holder; a fact for a held X waits for the registry's word, and the id and its holder are one transaction (§3). (7) A `/clear` after a continuation left the old id's entry on the app session that went on to the new conversation; `bindRow` moves the entries with the history (§3). (8) `bare` passed rows holding a channel override or an artifact link; a merge needs a predicate made for it, with each table classed (§3, "What may be absorbed"). (9) A successor held without a pid was missing from the registry's fresh read, so Take over read it as released and could have signalled the viewer's process, and delete asked about the current id only; custody is in the fresh read, cannot be signalled, and every destructive action asks about every id it acts on (§2; §3, "Guards"). (10) An ignored summary of X still replaced Y's queued search job; the upsert answers that it ignored the summary and its caller stops (§3). (11) Phase 2 wrote Y's birth time on the row and would have made an earlier fork the family's original; the family's root and birth time are the conversation's (§3, "The family"). (12) A fork or side thread in phase 1 named Y, which has no transcript; they name the described transcript (§3). (13) The sheet's panel showed one sheet for an app session that can now have two; each line opens the sheet its item came from (§6).
+   - *The index.* (4) A chain rebuilt from summaries in the order Z, Y, X found no row at Y; a successor now resolves through its own continuation to the row it is joined to (§3, T(Y)). (5) A job file that appeared long after the park re-pointed a row to a successor nobody ran; the registry reports a successor only while it is held, both triggers pass one rule, and the parked terminal never holds its own session as a terminal, which had been said two ways (§2's table; §3, "When a fact is applied"). (6) A summary of Y arriving before the registry read the move left a held session naming Y with no holder; a fact for a held X waits for the registry's word, and the id and its holder are one transaction (§3). (7) A `/clear` after a continuation left the old id's entry on the app session that went on to the new conversation; `bindRow` moves the entries with the history (§3). (8) `bare` passed rows holding a channel override or an artifact link; a merge was given a predicate of its own, with each table classed; entry 7 then removed the merge. (9) A successor held without a pid was missing from the registry's fresh read, so Take over read it as released and could have signalled the viewer's process, and delete asked about the current id only; custody is in the fresh read, cannot be signalled, and every destructive action asks about every id it acts on (§2; §3, "Guards"). (10) An ignored summary of X still replaced Y's queued search job; the upsert answers that it ignored the summary and its caller stops (§3). (11) Phase 2 wrote Y's birth time on the row and would have made an earlier fork the family's original; the family's root and birth time are the conversation's (§3, "The family"). (12) A fork or side thread in phase 1 named Y, which has no transcript; they name the described transcript (§3). (13) The sheet's panel showed one sheet for an app session that can now have two; each line opens the sheet its item came from (§6).
    - *The reader.* (14) The host supplied `process.exited` at the seam; a follower counts its conversation as run while its successor is, by the registry's own pair and by the binding's `runsAs` (§4). (15) M3's proof of equal ids covered `session.started`, which is keyed by engine id; it now covers the uuid-derived history and asserts the new start apart. (16) A host started cold binds through `fs.scan`'s `known`, which carried nothing of the chain; a `known` entry carries what a binding does (§4).
    - *M0.* (17) A11 could not pass in M0, which may not touch `src/`; it has two halves, the second M1's. (18) M0 commits the rig first; the late-row stop compares transcript-bearing rows by uuid after a stated point; which session is live is decided by a unique prompt; missing evidence is inconclusive.
-   - *Other machines.* (19) The viewer seals the listing's id and the endpoint reads it, so an endpoint that kept the listing under the first id could not deliver to the successor. §7 is redesigned: the listing stays the engine's, a capable viewer keeps the address and names the running session on the wire, any other viewer sees today's behaviour.
+   - *Other machines.* (19) The viewer seals the listing's id and the endpoint reads it, so an endpoint that kept the listing under the first id could not deliver to the successor. §7 was redesigned around a viewer that keeps the address; entry 8 then moved that work out.
 6. **2026-12-01, the author, from finding 9's second half.** A live holder of the old id is more than a veto on deletion: it means someone resumed X after the move, and X's later turns would be ignored as a superseded transcript's. Design §3 adds "A superseded session that runs again is its own session again", with X's last summary kept in its entry so the row can be made at once. For a MAWS that was not running when X was resumed, Design §1 counts a `continued-in` row only while it is the transcript's last word. Together they replace what had been M0's fourth stop condition (the terminal live on X again); that case is now designed for, and M0's questions 4, 9 and 10 inform it.
+
+7. **2026-12-01, the second round of the two reviews.** Most of the first round was confirmed resolved. Eight items were ruled to be fixed, each with its test in the milestone that owns it:
+   - *An old session resumed while the app was closed.* A joined X's summary was ignored, so a turn written to X by a resume was hidden and deleting the continued session trashed it. The seam is kept in the edge, and every summary of a joined X is checked for an advance past it before it is ignored; a terminal still parked cannot join the two again (§3, "A superseded session that runs again"; M2).
+   - *An old session that moves again.* The guard "an entry for X already exists" discarded X → Z after X → Y was set apart. Entries are edges, keyed by both ids, and the refusal is the edge's (§3; M2).
+   - *A split in the middle of a chain.* Setting Y → Z apart left X's entry naming a row whose chain no longer reached it. The split takes only the id that split; X stays with Z's row, whose transcript holds its history; `continuedFrom` is the row's joined ids, not a walk of links (§3; M2).
+   - *Ordered keys.* Places were posted in order but numbered as they were taken, and a bridge drops a key at or below its mark. The successor's keys are reserved at the re-point for every old place, in arrival order (§5; M4).
+   - *Absorbing a row.* A row's hidden mark is kept in the window's layout by app id, which no predicate over the index can see. A continuation now deletes no row: it decides where a transcript lands before a second row is made, and two rows that both exist stay two. The class table of the first round's finding 8 is gone with the merge it guarded (§3; M2).
+   - *Protected and unprotected rows.* The merge, §8 and M2's proofs disagreed. §3 writes the four cases, all two rows; §8 and M2 say the same.
+   - *An exit from a handoff only the transcript shows.* A follower refolded by the registry before any binding or pair reached the host supplied an exit. It reads its own last word and asks about the successor first (§4; M3).
+   - *The rig.* M0's first step needed the rig in the repository. It is committed (`2ffd77d33`), sanitized, and M0 starts from it.
+   One rule is the author's, to keep the first round's finding 4 (a chain rebuilt from summaries ends in one row in every order) once no row may be deleted: during a scan a background session's first row waits for the scan's end, so no successor is given a row before the scan has read what names it (§3, "A scan decides at its end").
+8. **2026-12-01, the owner's ruling applied: other machines' viewers are a ticket of their own.** The owner's word was "RL2 last, separately". The second round put four findings on the first revision's §7 (the renderer's part in filing a listing, a withdrawal arriving before its pair, an address taken again by a resumed old session, policy signed against the listing's id), each needing a design of the viewer's identity. M6, its capability and message, and the remote half of A10 are removed. §7 keeps what is known as that ticket's input, and A10 holds this document to today's behaviour on a viewer.
 
 ## Outcomes & Retrospective
 
