@@ -88,9 +88,9 @@ Read in the code, with the engine facts above.
 
 ### 1. What says a session continued
 
-The index decides "X continues in Y" from the engine's own files, which MAWS already reads. There are two facts, and either is enough.
+The index decides "X continues in Y" from the engine's own files, which MAWS already reads. There are two facts. Either names the successor; §3 says when a named successor is followed ("A continuation needs a successor that exists").
 
-1. **X's `continued-in` row.** `summarize` reads it from the tail window into `TranscriptSummary.continuedIn`. It is on disk for good, so a MAWS that was not running at the move reaches the same answer at its next scan. A row counts only when its `sessionId` is the file's own id and its `continuedInSessionId` is another id, so a row a future engine copies into another file names nothing. The index stores the continuation when it first sees one, so the row needs to be in the tail window only once.
+1. **X's `continued-in` row.** `summarize` reads it from the tail window into `TranscriptSummary.continuedIn`. It is on disk for good, so a MAWS that was not running at the move reads the same fact at its next scan. A row counts only when its `sessionId` is the file's own id and its `continuedInSessionId` is another id, so a row a future engine copies into another file names nothing. The index stores the continuation when it first sees one, so the row needs to be in the tail window only once.
 2. **The parked registry record.** A live record with `parkedJobId: J` names its successor through `jobs/J/state.json`'s `sessionId`, or through a live record whose `jobId` is J. `HolderRegistry` reports it as `fs.continued {sessionId: X, successor: Y, jobId: J}`. This is the fast path: it arrives with the holder change, in the order §2 fixes.
 
 The bridge's `moved` is **not** a trigger. It arrives about three seconds after both facts, only from sminos 1.71.1 or later, it is not durable, and it is the transport's word and not the engine's. It has two other jobs (§5): it closes the old bridge to sends, and its `moved` refusals say a send certainly did not enter.
@@ -107,6 +107,8 @@ The record must never read "held by nobody" between the move and the worker's re
 
 - **Successor known** (Y, from the job's state or a live record with `jobId: J`): X is held by nobody, and Y is held. Y's holder is the worker's own (`{kind: 'background_job', pid: <worker>, jobId: J}`) once the worker's record is live. Until then it is `{kind: 'background_job', pid: null, jobId: J}`, which the X1 schema already allows, for at most `PARK_RESOLVE_MS` from when P was first read parked. The pid-less holder only bridges the worker's start: after the bound, and whenever the worker's record later goes, the parked pointer holds nothing, so a terminal left parked on a stopped job does not keep the session held.
 - **Successor not known yet** (no readable job state, no worker record): X stays held by P as a terminal, as before the move, for at most `PARK_RESOLVE_MS` (10 s) from when P was first read parked. After that X is held by nobody, as today. The bound exists because a parked terminal whose job is gone points at nothing.
+
+Both bounds are checked at the registry's poll, which runs every two seconds while any holder is known, so each can run that much over.
 
 A parked record whose job the registry's table lacks reads that job's state itself before deciding. `refresh` reads `sessions/` and not `jobs/`, and the two directories have separate watch events, so without this a job written a moment earlier would look missing.
 
@@ -303,7 +305,7 @@ These are taste calls. Each has a recommendation; none is decided here, and M5 b
 
 ## Acceptance
 
-Each item is behaviour someone can check. A1 to A9 are run by M5 and again by M6; A10 by M6.
+Each item is behaviour someone can check. A1 to A9 are run by M5 and again by M6; A10 by M6; A11 by M0 and by every class 1a run after it.
 
 - **A1. One row.** In `e2e:lane-a`'s move case, after the staged move the sidebar lists one row for the conversation, with the app id it had before, nested under nothing, and the pane that was open on it is still open. No row with the successor's id as a separate session exists in `session.list`.
 - **A2. The transcript carries on.** After the successor's transcript is written with a new prompt and its reply, both appear after the last row from before the move. No row is drawn twice, and the transcript was not reloaded (the first row's element is the same node).
@@ -326,7 +328,7 @@ Each item is behaviour someone can check. A1 to A9 are run by M5 and again by M6
 - **D-1.** The engine is never patched. Every claim about what it writes rests on a fixture under `spikes/protocol-probe/fixtures/` or on a new probe, never on this document alone. A milestone that needs an engine fact M0 did not record runs a probe and commits its fixture first.
 - **The contracts.** X1 and X2 change only additively. A new optional property and a new event are additive; a new member of a closed enum (`LaneADelivery.state`, `LaneAState.bridge`, `SESSION_CHANGE_CAUSES`) is a wire major and is not made. Every shape this document adds to the wire is declared in M1, with one `WIRE_MINOR` bump and the regenerated manifest and fingerprint (`pnpm wire:manifest`): the manifest's gate wants a shape and its increment together, and one bump keeps the branch one minor past master, as `docs/doperpowers/plans/2026-11-23-tool-choice.md` did. The number is one past master's when the branch lands; if master took a minor meanwhile, the merge takes the next. A later milestone that finds it needs another shape adds it with a bump of its own and says so in Interfaces. A branch whose wire is a minor past its merge base's gets the cross-build e2e group added to its gate run by the gate plan.
 - **The index.** A new table goes through `ADDED_TABLES` and a new column through `ADDED_COLUMNS`, with no `user_version` change (X15 allocates migration numbers; none is taken here).
-- **The repository is public.** No path under a person's home, no machine name, no email and no session text is committed. Fixtures are recorded with a scripted model stub under a scratch home, and every absolute path in them is rewritten to a neutral root before they are committed.
+- **The repository is public.** No path that names a person's account, no machine name, no email and no session text is committed (a home-relative `~/…` path names nobody). Fixtures are recorded with a scripted model stub under a scratch home, and every absolute path in them is rewritten to a neutral root before they are committed.
 - **The tokens guard.** A bare `#940` in a renderer source file reads to the guard as a hex colour. Code comments say "board 940".
 - **Copy.** New words follow `docs/doperpowers/specs/2026-11-16-word-cut-design.md`, "The pattern". The three strings of fork 2 are the owner's.
 - **Light theme, tokens only**, for anything drawn.
@@ -529,7 +531,7 @@ It prints one line per gate and ends `GREEN <run-url>` or `RED <failed>/<total> 
 
 One file while iterating (never the whole suite as a gate, which the script runs):
 
-    pnpm vitest run src/services/index/sessions.test.ts
+    pnpm exec vitest run src/services/index/sessions.test.ts
     node --test spikes/protocol-probe/bg-move.test.mjs
 
 After a wire change:
