@@ -63,8 +63,9 @@ export type SheetHeld = { complete: boolean; records: ReadonlyMap<string, string
 export interface SheetService {
   list(): Promise<SheetSummary[]>;
   // C6.3's walk (M4): `locate`, the phone's page: where the model can be answered and the door is not known, its location
-  // is waited on (within `timing.cardsDoorMs`) before the answer, so the door the page states never depends on which
-  // session was read first; without it, located behind the answer as the view's and the window's reads are
+  // is waited on (within `timing.cardsDoorMs`, the probe at its own bound) before the answer, so the door the page states
+  // does not depend on which session was read first; past that bound it is told the door unknown and hears the first
+  // location as a read behind it does. Without it, located behind the answer as the view's and the window's reads are
   read(session: string, options?: { locate?: boolean }): Promise<SheetModel | null>;
   readVerified(session: string): Promise<VerifiedRead>; // C6.3: the model this call's own read verified; what admits a write or a body (what is drawn is `read`)
   put(session: string, lines: SheetLine[]): Promise<SheetPutResult>;
@@ -339,6 +340,19 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
     }
   }
 
+  // `promise`, or null once `ms` passed first (the promise goes on).
+  async function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+    let timer: NodeJS.Timeout | undefined;
+    const outOfTime = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), ms);
+    });
+    try {
+      return await Promise.race([promise, outOfTime]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function modelOf(session: string): Promise<SheetModel | null> {
     if (!entries.has(session)) await refresh(session);
     return entries.get(session)?.model ?? null;
@@ -358,10 +372,12 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
       await refresh(session);
       const model = entries.get(session)?.model ?? null;
       if (model === null || !answerable(model) || (doorState.known && doorState.available)) return model;
-      // The phone's page (C6.3's walk): a door never located is located before the answer, within its bound; its state as
-      // it stands past that
+      // The phone's page (C6.3's walk): a door never located is waited on before the answer, within the page's bound; the
+      // probe keeps its own (the machine's state, which a shorter one would record as a failure for every reader). Past the
+      // bound the page was told the door unknown, so the first location is announced for it as for a read behind it.
       if (options?.locate === true && !doorState.known) {
-        await locateWithin(Date.now() + timing.cardsDoorMs).catch(() => null);
+        await within(locate(), timing.cardsDoorMs).catch(() => null);
+        if (!doorState.known) toldUnknown.add(session);
         return model;
       }
       // Located behind the answer: the read answers within the host's deadline whatever the probe does, the door's

@@ -540,6 +540,23 @@ describe('the wire', () => {
     expect([of(t.emitted, TWO).length, of(t.emitted, OTHER).length]).toEqual([1, 1]); // nothing announced
   });
 
+  it('leaves the probe its own bound past a located read’s wait, and announces its first location to that read’s record alone', async () => {
+    const t = start({ named: slowDoor({ show: 0.8 }), timing: { cardsDoorMs: 200, probeMs: 5000 } });
+    const OTHER = '5eed0000-0000-4000-8000-0000000c63d0';
+    seedRecord(t.home, 'two-surfaces');
+    seedRecord(t.home, 'two-surfaces', 'before', OTHER);
+    await vi.waitFor(() => expect([of(t.emitted, TWO).length, of(t.emitted, OTHER).length]).toEqual([1, 1]));
+    const asked = Date.now();
+    expect(await t.service.read(TWO, { locate: true })).toMatchObject({ session: TWO });
+    expect(Date.now() - asked).toBeLessThan(700); // the page's wait, not the probe's
+    expect(t.service.door()).toEqual({ known: false }); // the page states it unknown
+    // the probe ends at its own bound, available (a probe cut to the page's wait would have recorded a failure)
+    await vi.waitFor(() => expect(t.service.door()).toEqual({ known: true, available: true }), { timeout: 3000 });
+    await vi.waitFor(() => expect(of(t.emitted, TWO)).toHaveLength(2)); // the page told unknown hears the location
+    await sleep(150);
+    expect(of(t.emitted, OTHER)).toHaveLength(1);
+  });
+
   it('announces the door’s first location for the record a read answered behind it, and not for another', async () => {
     const t = start();
     const OTHER = '5eed0000-0000-4000-8000-0000000c63d0';

@@ -17,8 +17,8 @@
 // nothing waiting would tell them that a sheet they may not view exists, where one made for a waiting question tells
 // them no more than the count it carries, which every member is sent (the composite's §6); and only where the session
 // would be listed at the hub now (`Members.joinPlaced` asks `Listings.qualifies`): a private session, or one of a project
-// not relayed, has no count and no push, so its sheet lists nothing either. Where no member is held yet,
-// the join is asked again when that engine session's record moves, through the resolver as it places the sheet then (a
+// not relayed, has no count and no push, so its sheet lists nothing either. Where no member is held yet, or it would not
+// be listed yet, the join is asked again when that engine session's record moves or a project begins relaying (`relayed`), through the resolver as it places the sheet then (a
 // load asked while the spine is released), until a member is joined or the sheet is placed elsewhere or gone. A
 // listing `Members` held across a restart for an engine session's kept listing id is let go where its sheet is gone
 // (announced, or absent from a whole set that listed the root), has nothing waiting or is placed under another listing
@@ -192,12 +192,31 @@ export class SheetCount {
     if (waits && this.#ctx.sheets.all() === null) {
       this.#ctx.log(`endpoint: a sheet's session moved while the spine is released (${session.slice(0, 8)}); loading the spine to place it`);
       this.#ctx.sheets.load();
-    } else if (this.#unjoined.has(session)) {
-      const place = this.#place(session);
-      if (place !== 'not-now' && place.app === this.#unjoined.get(session)) this.#join(session, place.app); // the same app session: the join asked again
-      else if (place !== 'not-now' && place.app === null) this.#unjoined.delete(session); // moved elsewhere: placed again below
-    }
+    } else if (this.#unjoined.has(session)) this.#joinAgain(session);
     this.#placeAgain();
+  }
+
+  /**
+   * A project began relaying (sminos's log-plane hello): a join `joinPlaced` refused because the session would not be
+   * listed then may be listed now, and nothing else would ask it again (a member not joined has no listing to refresh).
+   * Every join still to make is asked again through the resolver, or, while the spine is released, a load asked whose
+   * scan places them.
+   */
+  relayed(): void {
+    if (!this.#running || this.#unjoined.size === 0) return;
+    if (this.#ctx.sheets.all() === null) {
+      this.#ctx.log('endpoint: a project began relaying while the spine is released; loading the spine to join its sheets');
+      return this.#ctx.sheets.load();
+    }
+    for (const session of [...this.#unjoined.keys()]) this.#joinAgain(session);
+    this.#placeAgain();
+  }
+
+  /** A join still to make, placed by the resolver now: asked again under the same app session, or let go where it moved. */
+  #joinAgain(session: string): void {
+    const place = this.#place(session);
+    if (place !== 'not-now' && place.app === this.#unjoined.get(session)) this.#join(session, place.app); // the same app session: the join asked again
+    else if (place !== 'not-now' && place.app === null) this.#unjoined.delete(session); // moved elsewhere: placed again by the caller
   }
 
   /** A binding or a record moved: every sheet whose listing id may have moved, or that was held with none, placed again. */

@@ -45,6 +45,7 @@ import {
   AT,
   blind,
   bound,
+  CAPABLE,
   CARDS,
   cardsUntilEnded,
   compare,
@@ -66,6 +67,7 @@ import {
   untraced,
   Walk,
   walkCallers,
+  walkCapable,
   walkOwn,
   within,
   wordsShortOfOwnership,
@@ -217,6 +219,19 @@ describe.each(KINDS)('a $kind session’s sheet the phone’s member does not ow
       await k.close();
     }
     compare(walks[0]!, walks[1]!, 'the door first located by another member’s read, or by its own');
+  });
+
+  it('is `class` at the class’s step for the requests a phone without their capabilities cannot send, from one that lists them, alike with no sheet and with one', { timeout: 120_000 }, async () => {
+    traceOwners();
+    const walks: Walk[] = [];
+    printOnFailure(() => walks);
+    for (const hidden of [false, true]) {
+      const k = await openWalk(kind, hidden, { capabilities: CAPABLE });
+      walks.push(k);
+      await walkCapable(k, kind);
+      await k.close();
+    }
+    compare(walks[0]!, walks[1]!, 'the capable phone’s requests, no sheet against a sheet');
   });
 });
 

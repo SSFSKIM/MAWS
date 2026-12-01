@@ -22,7 +22,7 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { base64urlEncode, generateSigningKey, keyId, memoryOrgView, NO_CERTIFICATES, type SignedOrgState, type SigningKey } from 'org-protocol';
+import { base64urlEncode, type ByteDuplex, generateSigningKey, keyId, memoryOrgView, NO_CERTIFICATES, type SignedOrgState, type SigningKey } from 'org-protocol';
 import { SoftwareAuthenticator } from '../../apps/org-protocol/test-support/authenticator.ts';
 import { TestDevice as Device } from '../../apps/org-protocol/test-support/test-device.ts';
 import { OpLedger } from '@shared/host/op-ledger';
@@ -347,8 +347,26 @@ export async function sheetWorld(options: { putMs?: number; env?: Record<string,
         org: memoryOrgView({ chain: [...chain] }),
         ...(clientClass === 'web-cards' ? { authenticator: org.passkey } : { stepUpKey: who.stepUp }),
       });
-      const channel = await device.open(() => dialDirect(`ws://127.0.0.1:${port}`), ref);
-      return new SheetDevice(device, channel, ref, clientClass === 'web-cards' ? new URL(HUB).origin : undefined);
+      // the endpoint's `h2` kept as it arrived, before anything is sealed
+      const handshake: Array<Record<string, unknown>> = [];
+      const dial = async (): Promise<ByteDuplex> => {
+        const io = await dialDirect(`ws://127.0.0.1:${port}`);
+        return {
+          send: (bytes) => io.send(bytes),
+          close: (reason) => io.close(reason),
+          ...(io.onClose === undefined ? {} : { onClose: (listener: (reason: string) => void) => io.onClose!(listener) }),
+          onBytes: (listener) =>
+            io.onBytes((bytes) => {
+              const message = handshakeOf(bytes);
+              if (message !== null) handshake.push(message);
+              listener(bytes);
+            }),
+        };
+      };
+      const channel = await device.open(dial, ref);
+      const opened = new SheetDevice(device, channel, ref, clientClass === 'web-cards' ? new URL(HUB).origin : undefined);
+      opened.handshake = handshake;
+      return opened;
     },
     async newHead() {
       const next = await successor(chain[chain.length - 1]!, [a1], () => {});
@@ -361,4 +379,14 @@ export async function sheetWorld(options: { putMs?: number; env?: Record<string,
       return answer.ok ? answer.value : answer;
     },
   };
+}
+
+/** A handshake message (`h2`) in the carrier's bytes, or null for anything else (a sealed frame is no JSON). */
+function handshakeOf(bytes: Uint8Array): Record<string, unknown> | null {
+  try {
+    const value = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+    return typeof value === 'object' && value !== null && (value as { t?: unknown }).t === 'h2' ? (value as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
 }

@@ -36,6 +36,8 @@ export class SheetDevice {
   readonly sent = { calls: 0, acts: 0, queries: 0, subs: 0 };
   /** Send the sheet's requests whatever the endpoint listed (a case that shows what the endpoint answers). */
   regardless = false;
+  /** The endpoint's handshake messages as the carrier brought them (`h2`, each page), where the opener kept them. */
+  handshake: Array<Record<string, unknown>> = [];
 
   constructor(
     readonly device: TestDevice,

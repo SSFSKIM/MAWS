@@ -224,6 +224,29 @@ describe('the sheet source (§Q5)', () => {
     c.count.stop();
   });
 
+  it('asks a join refused as not listable again once a project begins relaying, through the resolver, and not once joined (M4’s re-review)', async () => {
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const c = counted();
+    c.members.delete(T2); // held, but not listable yet: `joinPlaced` answers ask again later
+    c.bindings.set(T2, { appSessionId: APP });
+    c.count.start();
+    c.s.load({ [T2]: waiting(['q2'], 's2') });
+    await tick();
+    expect(c.joined).toEqual([[T2, APP]]);
+    c.count.relayed(); // the project relays now, and the session would be listed
+    await tick();
+    expect(c.joined).toEqual([[T2, APP], [T2, APP]]);
+    c.members.add(T2);
+    c.count.relayed();
+    await tick();
+    expect(c.joined).toHaveLength(3);
+    expect(c.joinedTo.get(T2)).toBe(APP);
+    c.count.relayed(); // joined: nothing left to ask
+    await tick();
+    expect(c.joined).toHaveLength(3);
+    c.count.stop();
+  });
+
   it('a sheet placed nowhere asks a load when sminos names its session while the spine is released, and not once it was placed or gone', () => {
     const c = counted();
     c.count.start();

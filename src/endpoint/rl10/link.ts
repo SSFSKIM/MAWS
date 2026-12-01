@@ -133,6 +133,8 @@ export type Rl10Context = {
   hub: { openProject(project: string, handler: LogProject): () => void; send(frame: Frame): boolean; writable?(): Promise<void>; readonly capabilities?: readonly string[] };
   /** M3's listings and notify, which the session lane feeds. */
   listings: MembersContext['listings'] & { refresh(): Promise<void>; listedSessions(): readonly string[] };
+  /** C6.3's walk (M4): a project sminos opened; what waited on its relaying (a stopped session's join on its sheet's account) is asked again. */
+  relayed?(): void;
   notifier: {
     pendingSet(project: string, raised: ReadonlyArray<{ session: string; request: string }>): void;
     requestMessage(message: SessionLaneMessage): void;
@@ -271,7 +273,10 @@ export class Rl10 {
       legacy: this.legacy,
       hub: ctx.hub,
       toSminos: (frame) => this.send(frame),
-      opened: () => void ctx.listings.refresh(),
+      opened: () => {
+        void ctx.listings.refresh();
+        ctx.relayed?.();
+      },
       behind: () => ctx.behind?.(),
       now: ctx.now,
       log: ctx.log,

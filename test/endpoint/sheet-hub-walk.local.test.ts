@@ -259,7 +259,9 @@ describe('the walk at the hub (B14)', () => {
     const isNotify = (s: Seen) => (frame: Frame) => frame.t === 'notify' && frame.session === s.sessions.L;
     expect(none.frames.filter((frame) => frame.t === 'notify')).toEqual([]);
     const notifies = sheet.frames.filter(isNotify(sheet));
-    expect(notifies.length).toBeGreaterThan(0);
+    // the walk's own sequence, pinned: the baseline's one question, a second asked, one answered, the last answered
+    const told: Array<[string, number]> = [['settled', 1], ['waiting', 2], ['settled', 1], ['settled', 0]];
+    expect(notifies).toEqual(told.map(([kind, pending]) => ({ t: 'notify', session: sheet.sessions.L, project: sheet.projects.P1, kind, pending })));
     for (const frame of notifies) expect(Object.keys(frame).sort()).toEqual(NOTIFY_FIELDS);
     expect(sheet.frames.filter((frame) => frame.t === 'notify' && !isNotify(sheet)(frame))).toEqual([]); // nothing of the private or unrelayed session
     const rest = (s: Seen) => s.frames.filter((frame) => !isNotify(s)(frame)).map((frame) => JSON.stringify(normalized(frame, s.names))).sort();
@@ -283,11 +285,11 @@ describe('the walk at the hub (B14)', () => {
     // holding what it held before with the listed session's entry as that notify told it (none once it tells 0)
     for (const s of worlds) expect(s.before.other.pending, `${s.hidden ? 'with' : 'without'} sheets, before`).toEqual({});
     expect(none.other).toEqual([]);
-    expect(sheet.other).toHaveLength(notifies.length);
+    expect(sheet.other).toHaveLength(told.length);
     sheet.other.forEach((frame, i) => {
-      const told = notifies[i] as Frame & { project: string; kind: string; pending: number };
+      const [kind, count] = told[i]!;
       const pending: Presence['pending'] = Object.fromEntries(Object.entries(sheet.before.other.pending).filter(([session]) => session !== sheet.sessions.L));
-      if (told.pending > 0) pending[sheet.sessions.L] = { project: told.project, kind: told.kind, pending: told.pending };
+      if (count > 0) pending[sheet.sessions.L] = { project: sheet.projects.P1, kind, pending: count };
       expect(frame, `B's presence ${i}`).toEqual({ t: 'presence', online: true, pending });
     });
     // the owner's count at the hub: the same frames, of the listed session alone
@@ -469,5 +471,48 @@ describe('a quiet machine’s MAWS-run session at the hub (§6)', () => {
     expect(owner.filter(isPresence).at(-1)).toEqual(count);
     expect(other.filter(isPresence).at(-1)).toEqual(count);
     expect(counted(services, engine)).toMatchObject({ listing: app, told: 1, ids: ['q1'] });
+  });
+
+  it('lists, counts and pushes a stopped MAWS-run session whose question waited before its project relayed, once sminos’s hello arrives (M4’s re-review)', { timeout: 120_000 }, async () => {
+    const engine = uuid();
+    const app = uuid();
+    const project = uuid();
+    const spine = sheetsSeam({ ready: () => true, of: (session) => (session === engine ? { appSessionId: app } : null) });
+    const services = fakeServices();
+    const dispatch = services.dispatch;
+    services.dispatch = async (owner, name, input, from): Promise<HostResponse> => (owner === 'engine-host' && name === 'engine.sessions' ? { t: 'res', id: '0', ok: true, value: [] } : dispatch(owner, name, input, from));
+    const ref = services.machine.ref;
+    const from = { up: scene.up.length, pushes: scene.hub.pushes.length };
+    const endpoint = await scene.enrolled(services, 'hub-walk-relayed-late', spine.options);
+    const sminos = await scene.sminos(services);
+    // the member first, its project not relayed yet
+    sminos.send({ t: 'member', session: engine, alias: 'stopped', project, lane: 'B', state: 'idle', title: 'Asks before its project relays', cwd: '/work/hub-walk', owners: ['@machine'], ownersProof: [], origin: { kind: 'maws' } });
+    sminos.send({ t: 'restated' });
+    await until(() => endpoint.rl10.members.get(engine) !== null, 'the member held');
+    const owner = await scene.appSocket(ref, ADMIN);
+    const other = await scene.appSocket(ref, scene.MEMBER_B);
+    const listed = () => scene.sentBy(ref, from.up).filter((frame) => frame.t === 'listing' || frame.t === 'notify');
+    spine.scan(new Map([[engine, waiting([], 'stamp-0')]])); // the baseline
+    // then its question: the session would not be listed, so nothing joins, lists, counts or pushes
+    spine.set(engine, waiting(['q1'], 'stamp-1'));
+    endpoint.sheetCount!.event('machine', { name: 'sheet.changed', payload: { session: engine, summary: { open: 1 } } });
+    await sleep(2 * QUIET_MS);
+    expect(endpoint.rl10.members.listingId(engine)).toBeNull();
+    expect(await scene.listingsOf(ref)).toEqual([]);
+    expect(listed()).toEqual([]);
+    expect(await scene.pushedSince(from.pushes)).toEqual([]);
+
+    // sminos's hello last: the project relays, and the join waiting on it is asked again with nothing else moving
+    sminos.send({ t: 'hello', project, name: LOG_NAME, have: {} });
+    await until(async () => (await scene.listingsOf(ref)).some((l) => l.body.session === app), 'the listing under its app session');
+    await until(async () => (await scene.pushedSince(from.pushes)).length > 0, 'the push');
+    await until(() => counted(services, engine)?.ids.includes('q1') === true, 'q1 counted at the hub’s confirmation');
+    await sleep(QUIET_MS);
+    expect(endpoint.rl10.members.listingId(engine)).toBe(app);
+    expect((await scene.pushedSince(from.pushes)).map(({ to, notice }) => ({ to, notice }))).toEqual([{ to: 'A', notice: { project, machine: ref, session: app, kind: 'waiting' } }]);
+    expect(scene.sentBy(ref, from.up).filter((frame) => frame.t === 'notify')).toEqual([{ t: 'notify', session: app, project, kind: 'waiting', pending: 1 }]);
+    const count = { t: 'presence', online: true, pending: { [app]: { project, kind: 'waiting', pending: 1 } } };
+    expect(owner.filter(isPresence).at(-1)).toEqual(count);
+    expect(other.filter(isPresence).at(-1)).toEqual(count);
   });
 });

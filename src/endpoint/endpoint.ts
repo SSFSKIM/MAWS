@@ -394,6 +394,7 @@ export class Endpoint implements EndpointModule {
         qualifies: (report) => this.listings.qualifies(report), // C6.3's walk (M4): a sheet joins its member only where the hub would list it
         listedSessions: () => Object.entries(this.#state?.listings ?? {}).flatMap(([session, entry]) => (isListingGone(entry.record.body) ? [] : [session])),
       },
+      relayed: () => this.sheetCount?.relayed(), // C6.3's walk (M4): a join refused as not listable, asked again once its project relays
       notifier: this.notifier,
       machineOwners: () => this.#machineOwners(),
       dispatch: (owner, name, input) => {

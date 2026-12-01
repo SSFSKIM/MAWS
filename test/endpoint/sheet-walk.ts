@@ -14,6 +14,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Action, ChannelMessage } from 'org-protocol';
 import { expect, onTestFailed, vi } from 'vitest';
+import { toWire } from '@shared/host/json-bytes';
 import { gradeOf as declaredGrade } from '@shared/ipc/grades';
 import type { HostResponse } from '@shared/ipc/host-protocol';
 import { REGISTRY } from '@shared/ipc/registry';
@@ -24,7 +25,7 @@ import { INPUTS, sampleOf } from '../../e2e/support/cross-build-samples';
 import { holdsToSchema } from '../../src/endpoint/authorize';
 import { isRoutingClass } from '../../src/endpoint/grades';
 import * as grants from '../../src/endpoint/grants';
-import { OFFERS } from '../../src/endpoint/offers';
+import { OFFERS, READ_OPENS } from '../../src/endpoint/offers';
 import type { SessionRecord } from '../../src/endpoint/sources';
 import type { SheetIndexed } from '../../src/endpoint/targets';
 import type { SheetService } from '../../src/services/sheet/service';
@@ -120,6 +121,42 @@ export class Walk {
 
   fire(what: string): void {
     this.fired.set(what, (this.fired.get(what) ?? 0) + 1);
+  }
+
+  /** The machine's dispatches let through while a gate is set, and those held past it. */
+  #gate: { left: number; held: Array<() => void> } | null = null;
+
+  /** From now, `passes` dispatches go to the machine and every later one waits at the gate until `open`. */
+  gate(passes: number): void {
+    this.#gate = { left: passes, held: [] };
+  }
+
+  /** Every dispatch held at the gate let go, and the gate gone. */
+  open(): void {
+    const gate = this.#gate;
+    this.#gate = null;
+    for (const release of gate?.held ?? []) release();
+  }
+
+  /** A dispatch's turn at the gate (at once where none is set). */
+  async pass(): Promise<void> {
+    const gate = this.#gate;
+    if (gate === null) return;
+    if (gate.left > 0) return void (gate.left -= 1);
+    await new Promise<void>((resolve) => gate.held.push(resolve));
+  }
+
+  /** Until a dispatch waits at the gate, or the world is quiet with none waiting (nothing asked again). */
+  async heldOrQuiet(ms: number): Promise<void> {
+    let last = [this.phone.inbox.length, this.w.trace.length];
+    const by = Date.now() + QUIET_MS;
+    for (let still = 0; still < ms && (this.#gate?.held.length ?? 0) === 0; ) {
+      if (Date.now() > by) throw new Error(`neither held nor quiet within ${QUIET_MS} ms`);
+      await sleep(10);
+      const now = [this.phone.inbox.length, this.w.trace.length];
+      still = now[0] === last[0] && now[1] === last[1] ? still + 10 : 0;
+      last = now;
+    }
   }
 
   /** `run` walked as `label`: what the phone received and what was asked and read meanwhile, kept with its word. */
@@ -282,7 +319,8 @@ const WALK_ARTIFACT = 'a7000000-0000-4000-8000-00000000a1c0';
 /**
  * The requests no input the phone can send takes, with why: such a request is refused at step 2 in both worlds, before
  * the class's step. An upload's bytes hold to the schema only as a `Uint8Array`, which a device that lists no
- * `rl2.bytes` has no wire form for; a read open is `malformed` to a device that lists no `rl2.read-open`.
+ * `rl2.bytes` has no wire form for; a read open is `malformed` to a device that lists no `rl2.read-open`. A phone that
+ * lists them sends each past step 2 (`capableRequests`, `walkCapable`).
  */
 const UNSENDABLE: ReadonlyMap<string, string> = new Map([
   ['act artifacts.uploadAsset', 'its bytes: the phone lists no `rl2.bytes`'],
@@ -356,12 +394,12 @@ export function takes(name: string, input: unknown): boolean {
  * The word authorization's first three steps give a `kind` of `name` with `input` from the phone, before anything of a
  * session is read; `past` for a request the class's set lets past them (decided at step 4 or later).
  */
-export function routeOf(name: string, kind: 'call' | 'act', input: unknown): string | 'past' {
+export function routeOf(name: string, kind: 'call' | 'act' | 'stream', input: unknown): string | 'past' {
   const row = Object.hasOwn(OFFERS.commands, name) ? OFFERS.commands[name] : undefined;
   if (row === undefined) return 'not-offered';
   if (kind === 'act' && row.kind !== 'act') return 'not-offered';
   if (kind === 'call' && row.kind === 'act') return 'act-required';
-  if (row.kind === 'stream') return 'not-offered';
+  if ((kind === 'stream') !== (row.kind === 'stream')) return 'not-offered';
   if (row.sminos !== undefined) return 'unavailable'; // no sminos on the walk's RL10
   if (row.owners === true) return 'owners-only';
   const spec = row.grade === undefined ? declaredGrade(name) : row.grade;
@@ -379,10 +417,19 @@ export type Request = { label: string; sheet: boolean; route: string | 'past' | 
 const streamOpens = (appId: string, op: (k: Walk) => string): Array<[string, (k: Walk) => Record<string, unknown>, string]> => [
   ['pty', (k) => ({ kind: 'pty', op: op(k), pty: { ptyId: 'walk-pty', from: 0, inputEpoch: Buffer.alloc(16, 7).toString('base64url'), inputFrom: 0 } }), 'grade'],
   ['tcp', (k) => ({ kind: 'tcp', op: op(k), tcp: { forward: 'walk-forward' } }), 'grade'],
-  ['http', () => ({ kind: 'http', http: { url: 'https://walk.invalid/', method: 'GET' } }), 'malformed'],
-  ['document', () => ({ kind: 'document', document: { artifactId: 'walk-artifact', mode: 'view' } }), 'malformed'],
-  ['browser.screencast', () => ({ kind: 'browser.screencast', browser: { appSessionId: appId, epoch: 'walk-epoch', tabId: 'walk-tab' } }), 'malformed'],
+  ...readOpens(appId).map(([kind, fields]): [string, (k: Walk) => Record<string, unknown>, string] => [kind, () => fields, 'malformed']),
 ];
+/** The read opens, each with fields its stream row takes, and the row's input among them (the kind's own fields). */
+const readOpens = (appId: string): Array<[keyof typeof READ_OPENS, Record<string, unknown>, unknown]> => {
+  const http = { url: `maws-artifact://${WALK_ARTIFACT}/live/index.html`, method: 'GET' };
+  const document = { artifactId: WALK_ARTIFACT, mode: 'view' };
+  const browser = { appSessionId: appId, epoch: 'walk-epoch', tabId: 'walk-tab' };
+  return [
+    ['http', { kind: 'http', http }, http],
+    ['document', { kind: 'document', document }, document],
+    ['browser.screencast', { kind: 'browser.screencast', browser }, browser],
+  ];
+};
 
 /** Every request the walk makes naming `id` (and `appId` where a lane B session is named), built from the tables. */
 export function requests(id: string, appId: string): Request[] {
@@ -416,6 +463,37 @@ export function requests(id: string, appId: string): Request[] {
   return out;
 }
 
+/** A phone's capabilities with those the `UNSENDABLE` requests need: bytes on the wire, read opens, the screencast's kind. */
+export const CAPABLE = [...CARDS, 'rl2.bytes', 'rl2.read-open', 'rl2.browser-screencast'];
+
+/**
+ * The `UNSENDABLE` requests as a phone that lists `CAPABLE` sends them, each with the word the class's step gives it:
+ * past step 2 (its input taken), `class` at step 3; a read open says that refusal as streams say every refusal of
+ * authorization but `malformed`, `unavailable` and `read-only` (`readRefusal`): `grade`.
+ */
+export function capableRequests(appId: string): Array<{ label: string; route: string; word: string; run(walk: Walk): Promise<string> }> {
+  const upload = { artifactId: WALK_ARTIFACT, name: 'walk.png', mime: 'image/png', bytes: new Uint8Array(8) };
+  const out = [{ label: 'act artifacts.uploadAsset', route: routeOf('artifacts.uploadAsset', 'act', upload), word: 'class', run: (k: Walk) => k.act('artifacts.uploadAsset', toWire(upload)) }];
+  for (const [kind, fields, input] of readOpens(appId)) out.push({ label: `stream ${kind}`, route: routeOf(READ_OPENS[kind], 'stream', input), word: 'grade', run: (k: Walk) => k.stream(fields) });
+  return out;
+}
+
+/** Each caller's walk of the `UNSENDABLE` requests from a phone that lists `CAPABLE`, S's record set to its standing first. */
+export async function walkCapable(k: Walk, kind: Kind): Promise<void> {
+  for (const caller of callers(k.org)) {
+    await k.step(`${caller.who}: its standing set`, async () => {
+      kind.place(k.w, S, caller.fields);
+      await k.quiet(50);
+      return 'set';
+    });
+    for (const request of capableRequests(caller.id === S ? app(S) : app(NOWHERE))) {
+      expect(request.route, `${request.label}: its route`).toBe('class');
+      const segment = await k.step(`${caller.who}: ${request.label}`, () => request.run(k));
+      expect(segment.word, segment.label).toBe(request.word);
+    }
+  }
+}
+
 /** The callers short of ownership: their standing on S (A's), and the id their requests name. */
 export const callers = (org: Org): Array<{ who: string; fields: Fields; id: string }> => [
   { who: 'holds nothing on it (private)', fields: { owners: [org.A], access: 'private' }, id: S },
@@ -445,7 +523,7 @@ export async function bound(w: SheetWorld, id: string, lines: readonly SheetLine
  * sheet) and the operations the queries name are made, alike in both worlds; `cold`, nothing reads or puts before the
  * walk, so the door is first located by whatever the walk reads.
  */
-export async function openWalk(kind: Kind, hidden: boolean, options: { cold?: boolean } = {}): Promise<Walk> {
+export async function openWalk(kind: Kind, hidden: boolean, options: { cold?: boolean; capabilities?: string[] } = {}): Promise<Walk> {
   tracing = null;
   const org = await sheetOrg();
   const { A, B, a1, b1, bw } = org;
@@ -454,7 +532,7 @@ export async function openWalk(kind: Kind, hidden: boolean, options: { cold?: bo
   w.records.set({ lane: 'A', session: MINE, owners: [B] });
   if (hidden) seedRecord(w.home, 'references', 'before', S);
   kind.place(w, S, { owners: [A] });
-  const phone = await w.open(bw, B, CARDS);
+  const phone = await w.open(bw, B, options.capabilities ?? CARDS);
   const admission = await admitted(phone);
   const [mac, a] = [await w.open(b1, B), await w.open(a1, A)];
   const none = () => phone.device.action({ machine: w.ref, action: 'sheet.put', args: {} });
@@ -476,6 +554,7 @@ export async function openWalk(kind: Kind, hidden: boolean, options: { cold?: bo
   // the walk's faults, read at each request, each counted as it fires
   const dispatch = w.services.dispatch;
   w.services.dispatch = async (owner, name, input, client): Promise<HostResponse> => {
+    await walk.pass();
     const answered = await dispatch(owner, name, input, client);
     if (walk.failing.has(name)) {
       walk.fire(`rejects ${name}`);
@@ -505,11 +584,21 @@ export async function openWalk(kind: Kind, hidden: boolean, options: { cold?: bo
   return walk;
 }
 
-/** The phone's admission: its `h2`'s capabilities, and what it received with it. */
+/**
+ * The phone's admission: the endpoint's `h2` as it arrived, every field but the handshake's fresh randomness and its
+ * proofs (the ephemeral key `e`, the nonce `n`, `sig`, `mac`) and the machine key's id (each world's machine has its
+ * own key), and what the phone received with it.
+ */
 export async function admitted(phone: SheetDevice): Promise<Segment> {
   await sleep(100);
-  return { label: 'admission', word: JSON.stringify({ capabilities: [...phone.channel.peer.capabilities].sort() }), messages: kept(phone.inbox.slice()), trace: [] };
+  expect(phone.handshake.map((h) => h.t), 'the endpoint’s handshake, kept').toEqual(['h2']);
+  const h2 = phone.handshake.map((h) => {
+    expect(typeof h.keyId, 'the machine key’s id').toBe('string');
+    return Object.fromEntries(Object.entries(h).flatMap(([field, value]) => (FRESH_IN_HANDSHAKE.has(field) ? [] : [[field, field === 'keyId' ? '<the machine’s key>' : value]])));
+  });
+  return { label: 'admission', word: JSON.stringify(h2), messages: kept(phone.inbox.slice()), trace: [] };
 }
+const FRESH_IN_HANDSHAKE: ReadonlySet<string> = new Set(['e', 'n', 'sig', 'mac']);
 
 /** A sheet world whose trace also says each read of the index's bindings the endpoint makes, by the session it names. */
 export async function tracedWorld(): Promise<SheetWorld> {
@@ -565,32 +654,28 @@ const CHANGES: Array<[string, (w: SheetWorld) => void]> = [
 /**
  * The phone's own sheet read under a fault: its cards opened, read and closed, and a body of it, so a fault on a read
  * only an owner's request makes (`sheet.cards`, `sheet.cardsBody`) fires in both worlds; quiet before the callers walk.
- * Under the fault the part is worked out again on the re-check backoff until the cards close, so how many times it
- * said its state is the clock's: the open-to-close segment keeps its word, and its messages each once in their order.
+ * Under the fault the part is worked out again on the re-check backoff for as long as the cards are open, so the
+ * machine's dispatches pass a gate: the first `OWN_READS` go through and the next waits, so each world's part retries
+ * the same number of times whatever the clock does, and a publication or a retry more in one world is a difference.
+ * The cards close while that one waits, and it is let go after.
  */
 export async function walkOwn(k: Walk): Promise<void> {
-  const segment = await k.step('its own cards opened under the fault, then closed', async () => {
-    const word = await k.cards({ lane: 'A', id: MINE }, 'own-cards', false);
-    await sleep(OWN_UNDER_FAULT_MS);
-    await k.unsub('own-cards');
-    return word;
+  await k.step('its own cards opened under the fault, then closed', async () => {
+    k.gate(OWN_READS);
+    try {
+      const word = await k.cards({ lane: 'A', id: MINE }, 'own-cards', false);
+      await k.heldOrQuiet(300);
+      await k.unsub('own-cards');
+      return word;
+    } finally {
+      k.open();
+      await k.quiet(100);
+    }
   });
-  segment.messages = once(segment.messages);
-  segment.trace = once(segment.trace);
   await k.step('a body of its own sheet', () => k.call('sheet.body', { session: MINE, of: { ref: README } }));
 }
-/** How long the phone's own cards stay open under a fault: past several re-check retries (the walk's backoff is 50 ms). */
-const OWN_UNDER_FAULT_MS = 400;
-/** `items` with every repeat after its first left out, compared as their normal forms read (a snap's `seq` aside). */
-function once<T>(items: T[]): T[] {
-  const seen = new Set<string>();
-  return items.filter((item) => {
-    const key = JSON.stringify(item, (k, v: unknown) => (k === 'seq' ? undefined : v));
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-}
+/** The dispatches the phone's own part may make under a fault before the next waits: several of its retries. */
+const OWN_READS = 6;
 
 /**
  * Each caller's walk of `which` (every request, or the labels named), S's record set to the caller's standing first; in
