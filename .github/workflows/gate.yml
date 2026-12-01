@@ -488,7 +488,8 @@ jobs:
           PEER_WAIT_MINUTES: ${{ matrix.wait }}
         run: .github/scripts/gate-run.sh '^held by run ' node .github/scripts/gate-peer-wait.mjs
 
-  # A docs-only change still earns a real green run on this head/tree; no dependency install is needed.
+  # The docs check runs on every run that selects static: alone in its place on a docs-only change, which still earns a
+  # real green run on this head/tree, and beside it otherwise. No dependency install is needed.
   docs:
     needs: plan
     if: needs.plan.outputs.docs == 'true'

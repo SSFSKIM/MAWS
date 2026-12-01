@@ -16,7 +16,7 @@ test('only unread documentation counts: evidence, code, renames across the borde
   for (const paths of [[], ['README.md'], ['docs/doperpowers/evidence/p1-e8/probe.txt'], ['docs/notes.md', 'src/notes.ts'], ['docs/notes.md', 'docs/doperpowers/evidence/p1-e8/probe.txt']]) assert.equal(docsOnlyPaths(paths), false);
 });
 
-test('docs replaces static alone, leaves every other gate untouched, and cannot be requested by a caller', () => {
+test('docs replaces static on a docs-only diff, runs beside it otherwise, leaves every other gate untouched, and cannot be requested by a caller', () => {
   for (const gates of ['static', 'static,unit,probes', 'unit,probes', '']) {
     const env = { HEAD_MESSAGE: `Gates: ${gates}` };
     const before = planOf(env, scripts, Date.now());
@@ -25,6 +25,17 @@ test('docs replaces static alone, leaves every other gate untouched, and cannot 
     assert.equal(after.outputs.docs, before.outputs.static === 'true' ? 'true' : undefined);
     for (const key of ['unit', 'probes', 'e2e', 'unit_darwin', 'packaged']) assert.equal(after.outputs[key], before.outputs[key]);
     assert.equal(planOf({ ...env, HEAD_MESSAGE: `${env.HEAD_MESSAGE}\nDocs-Only: true` }, scripts).outputs.static, before.outputs.static);
+    // Without a docs-only diff, docs runs exactly where static does, beside it.
+    assert.equal(before.outputs.docs, before.outputs.static === 'true' ? 'true' : undefined);
+    if (before.outputs.static === 'true') {
+      assert.match(before.stdout, /^docs runs beside static$/m);
+      assert.doesNotMatch(before.stdout, /docs replaces static/);
+      assert.match(after.stdout, /^docs-only git diff: docs replaces static$/m);
+      assert.match(after.summary, /Docs-only git diff: docs replaces static/);
+      assert.match(before.summary, /Docs runs beside static/);
+    } else {
+      assert.doesNotMatch(before.stdout + after.stdout, /docs (runs beside|replaces) static/);
+    }
   }
   assert.throws(() => planOf({ HEAD_MESSAGE: 'Gates: docs' }, scripts), /no such gate/);
 });
@@ -131,7 +142,7 @@ test('only the workflow git-docs entry point reads history; ordinary planner cli
   assert.match(checked, /^docs=true$/m);
 });
 
-test('gate requests, trailers, dispatch inputs and environment cannot claim a code tree is docs-only', (t) => {
+test('gate requests, trailers, dispatch inputs and environment cannot claim a code tree is docs-only: docs runs beside its static', (t) => {
   const r = repository(t);
   r.commit('source.js', 'code');
   const head = r.nonce();
@@ -152,9 +163,9 @@ test('gate requests, trailers, dispatch inputs and environment cannot claim a co
     writeFileSync(output, '');
     const result = spawnSync(process.execPath, [entry, '--git-docs'], { cwd: r.cwd, encoding: 'utf8', env: { PATH: process.env.PATH, EVENT: 'push', GITHUB_SHA: head, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: join(r.cwd, 'summary'), ...request } });
     const outputs = readFileSync(output, 'utf8');
-    assert.doesNotMatch(outputs, /^docs=true$/m, JSON.stringify(request));
-    if (invalid) { assert.equal(result.status, 1); assert.match(result.stderr, /no such gate: docs/); }
-    else { assert.equal(result.status, 0, result.stderr); assert.match(outputs, /^static=true$/m); }
+    if (invalid) { assert.equal(result.status, 1); assert.match(result.stderr, /no such gate: docs/); assert.doesNotMatch(outputs, /^docs=true$/m, JSON.stringify(request)); }
+    // A code tree keeps static and gets docs beside it, never in its place.
+    else { assert.equal(result.status, 0, result.stderr); assert.match(outputs, /^static=true$/m); assert.match(outputs, /^docs=true$/m); assert.match(result.stdout, /^docs runs beside static$/m); assert.doesNotMatch(result.stdout, /docs replaces static/); }
   }
   const cli = fileURLToPath(new URL('../../scripts/ci-gate.sh', import.meta.url));
   const forgedFlag = spawnSync('bash', [cli, r.cwd, '--gates', 'static', '--docs-only'], { encoding: 'utf8' });
