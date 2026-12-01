@@ -1,6 +1,6 @@
 import type { On, EngineInterface } from 'claude-code'
 
-// The rig copies this plugin into its scratch root (bgmove.py `stage`): run/ and cmdpipe.py are beside the copy.
+// The rig copies this plugin into the run's directory (bgmove.py `stage`): run/ and cmdpipe.py are beside the copy.
 const runDir = ($: EngineInterface) => `${$.plugin.root}/../run`
 let inst = ''
 

@@ -7,7 +7,7 @@ loaded too, to see where its bridge child runs.
 
 Every machine path comes from the environment:
   BGMOVE_ENGINE  the engine binary to run (required)
-  BGMOVE_ROOT    a scratch directory the rig may fill (required): the plugin's copy, run/ and runs/<run>/
+  BGMOVE_ROOT    a scratch directory the rig may fill (required): runs/<run>/, each with the plugin's copy and run/
   BGMOVE_SMINOS  the sminos plugin directory of a doperpowers checkout (required unless --no-sminos)
 
 usage: bgmove.py [--no-sminos]
@@ -27,22 +27,19 @@ def need(name):
 
 
 P = os.path.abspath(need("BGMOVE_ROOT"))
-RUN = os.path.join(P, "run")
 SMINOS = os.environ.get("BGMOVE_SMINOS")  # the sminos plugin directory
 
 
-def stage():
-    """The plugin and its command pipe, copied into the scratch root: the plugin finds run/ and cmdpipe.py beside its
-    own directory, and the engine writes its generated types into the copy, never into the repository."""
-    os.makedirs(P, exist_ok=True)
-    shutil.rmtree(os.path.join(P, "probe-m"), ignore_errors=True)
-    shutil.copytree(os.path.join(HERE, "probe-m"), os.path.join(P, "probe-m"))
-    shutil.copy(os.path.join(HERE, "cmdpipe.py"), os.path.join(P, "cmdpipe.py"))
+def stage(root):
+    """The plugin and its command pipe, copied into the run's directory: the plugin finds run/ and cmdpipe.py beside
+    its own directory, and the engine writes its generated types into the copy, never into the repository. Each run
+    has its own copy, so a process a run left behind can write nothing into the next run's record."""
+    shutil.copytree(os.path.join(HERE, "probe-m"), os.path.join(root, "probe-m"))
+    shutil.copy(os.path.join(HERE, "cmdpipe.py"), os.path.join(root, "cmdpipe.py"))
 
 
 class Rig:
-    def __init__(self, engine, stub, sminos=True, allow=()):
-        stage()
+    def __init__(self, engine, stub, sminos=True, allow=(), extra_env=None):
         if sminos and not SMINOS:
             raise SystemExit("BGMOVE_SMINOS is not set (or pass --no-sminos)")
         self.engine = engine
@@ -56,6 +53,7 @@ class Rig:
         self.work = "/tmp/bgmw%s/work" % stamp
         self.smh = "/tmp/bgm%s" % stamp[-6:]   # short: the bridge's socket path has a 103-byte limit
         self.debug = os.path.join(self.root, "debug.log")
+        self.run = os.path.join(self.root, "run")
         self.tmux = ["tmux", "-L", "bgm-%d" % os.getpid(), "-f", "/dev/null"]
         os.makedirs(self.cfg)
         os.makedirs(self.work)
@@ -67,9 +65,10 @@ class Rig:
         with open(os.path.join(self.cfg, "settings.json"), "w") as f:
             json.dump({"permissions": {"allow": ["Bash(sleep:*)", "Agent"] + list(allow)}}, f)
         subprocess.run(["git", "-c", "init.defaultBranch=main", "init", "-q", self.work], check=True)
-        os.makedirs(RUN, exist_ok=True)
+        stage(self.root)
+        os.makedirs(self.run)
         for name in ("cmd", "events.jsonl"):
-            open(os.path.join(RUN, name), "w").close()
+            open(os.path.join(self.run, name), "w").close()
         path = ":".join(p for p in os.environ["PATH"].split(":") if "cmux" not in p)
         # USER, DAEMON_HOST (sminos's machine name) and TMPDIR are neutral, so neither the account, the machine nor its
         # per-user temporary folder is written into a transcript or a bridge's answers.
@@ -79,12 +78,13 @@ class Rig:
                "ANTHROPIC_BASE_URL": "http://127.0.0.1:%d" % stub.port, "ANTHROPIC_AUTH_TOKEN": "stub",
                "CLAUDE_CODE_ENABLE_FUNCTION_HOOKS": "1", "DISABLE_AUTOUPDATER": "1",
                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "TMPDIR": "/tmp"}
+        env.update(extra_env or {})
         self.env = env
         if sminos:
             r = subprocess.run([os.path.join(SMINOS, "skills/sminos/scripts/sminos"), "project", "init", "--name", "bgm"],
                                cwd=self.work, env=env, capture_output=True, text=True)
             print("project init:", r.returncode, r.stderr[-200:], file=sys.stderr)
-        dirs = ["--plugin-dir %s" % shlex.quote(os.path.join(P, "probe-m"))]
+        dirs = ["--plugin-dir %s" % shlex.quote(os.path.join(self.root, "probe-m"))]
         if sminos:
             dirs.append("--plugin-dir %s" % shlex.quote(SMINOS))
         envs = " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in env.items())
@@ -96,7 +96,7 @@ class Rig:
 
     def events(self):
         out = []
-        with open(os.path.join(RUN, "events.jsonl")) as f:
+        with open(os.path.join(self.run, "events.jsonl")) as f:
             for line in f:
                 try:
                     out.append(json.loads(line))
@@ -123,7 +123,7 @@ class Rig:
             time.sleep(0.3)
 
     def cmd(self, line):
-        with open(os.path.join(RUN, "cmd"), "a") as f:
+        with open(os.path.join(self.run, "cmd"), "a") as f:
             f.write(line + "\n")
 
     def procs(self):

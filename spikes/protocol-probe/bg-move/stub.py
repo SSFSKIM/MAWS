@@ -52,6 +52,12 @@ class Stub:
         self.hold = hold
         self.n = 0
         self.agent_tool = None
+        # Scripted turns: a prompt holding "RUN-<name>" is answered with scripts[name]'s tool calls, one per request,
+        # then the text "done <name>". A call's id carries the prompt's place in the conversation, so a script run
+        # again in a later turn starts over.
+        self.scripts = {}
+        self.bg_started = False     # BG-START launches its agents once: a later request can repeat the prompt's text
+        self.tools = None
         stub = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -112,6 +118,10 @@ class Stub:
                 self.requests.append((t, "side", raw))
             return [{"type": "text", "text": "ok"}], "end_turn"
         first = text_of(msgs[0].get("content")) if msgs else ""
+        if "PROBE-SUB quick" in first:
+            with self.lock:
+                self.requests.append((t, "sub", raw))
+            return [{"type": "text", "text": "sub done"}], "end_turn"
         if "PROBE-SUB" in first:
             with self.lock:
                 self.requests.append((t, "sub", raw))
@@ -132,10 +142,16 @@ class Stub:
             schema = [x for x in body.get("tools") if x.get("name") == self.agent_tool]
             if schema:
                 print("agent tool %s props %s" % (self.agent_tool, list(schema[0].get("input_schema", {}).get("properties", {}).keys())), file=sys.stderr, flush=True)
+        if self.tools is None:
+            self.tools = tools
         last = msgs[-1] if msgs else {}
         lt = text_of(last.get("content"))
         has_result = "[tool_result" in lt
-        if "BG-START" in lt and not has_result:
+        scripted = self.scripted(msgs, raw)
+        if scripted:
+            return scripted
+        if "BG-START" in lt and not has_result and not self.bg_started:
+            self.bg_started = True
             return [{"type": "tool_use", "id": "toolu_bg%d" % i, "name": self.agent_tool,
                      "input": {"description": "probe sub %d" % i, "prompt": "PROBE-SUB hold %d" % i, "subagent_type": "general-purpose",
                                "run_in_background": True}} for i in range(self.agents)], "tool_use"
@@ -144,6 +160,10 @@ class Stub:
             step = "a" if "toolu_two_a" not in raw else "b"
             return [{"type": "tool_use", "id": "toolu_two_%s" % step, "name": "Bash",
                      "input": {"command": "sleep %s" % m2.group(1), "description": "probe sleep %s" % step}}], "tool_use"
+        m = re.search(r"SLOW (\d+)", lt)
+        if m and not has_result:
+            time.sleep(int(m.group(1)))
+            return [{"type": "text", "text": "slow ok"}], "end_turn"
         m = re.search(r"BUSY (\d+)", lt)
         if m and not has_result:
             return [{"type": "tool_use", "id": "toolu_busy%d" % t, "name": "Bash",
@@ -154,6 +174,28 @@ class Stub:
             return [{"type": "tool_use", "id": "toolu_msg%d" % int(t * 1000), "name": "mcp__to-human__message",
                      "input": {"text": "done", "final": True}}], "tool_use"
         return [{"type": "text", "text": "ok"}], "end_turn"
+
+    def scripted(self, msgs, raw):
+        for i in range(len(msgs) - 1, -1, -1):
+            content = msgs[i].get("content")
+            if msgs[i].get("role") != "user" or "[tool_result" in text_of(content):
+                continue
+            m = re.search(r"RUN-([A-Za-z0-9]+)", text_of(content))
+            if not m or m.group(1) not in self.scripts:
+                return None
+            name = m.group(1)
+            steps = self.scripts[name]
+            prefix = "toolu_%s%d_" % (name, i)
+            done = len(set(re.findall(re.escape(prefix) + r"\d+", raw)))
+            if done >= len(steps):
+                return [{"type": "text", "text": "done %s" % name}], "end_turn"
+            step = steps[done]
+            if callable(step):
+                step = step()
+            if step.get("type") == "text":
+                return [step], "end_turn"
+            return [{"type": "tool_use", "id": prefix + str(done), "name": step["name"], "input": step["input"]}], "tool_use"
+        return None
 
     def first_main_with(self, marker, since):
         with self.lock:
