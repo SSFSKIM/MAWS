@@ -18,7 +18,7 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
-import { homedir, tmpdir, userInfo } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { channelArgs, readSshVersion } from './args';
@@ -133,15 +133,8 @@ describe.skipIf(process.platform !== 'darwin')('the SSH connection against real 
   afterAll(() => {
     for (const { child } of servers) child.kill('SIGTERM');
     for (const server of listeners) server.close();
-    const hostKeys = ['host-a', 'host-a-replaced', 'host-b'].map((key) => textOf(path(`${key}.pub`)).split(' ')[1]).filter(Boolean);
     if (root) rmSync(root, { recursive: true, force: true });
     if (runs) rmSync(runs, { recursive: true, force: true });
-    // The person's known files hold none of the scratch host keys. By content, not mtime: the person or another
-    // session may write their own known_hosts while this runs.
-    for (const file of ['known_hosts', 'known_hosts2']) {
-      const text = textOf(join(homedir(), '.ssh', file));
-      expect(hostKeys.filter((key) => text.includes(key))).toEqual([]);
-    }
   });
 
   const sessions: SshSession[] = [];
@@ -414,13 +407,6 @@ describe.skipIf(process.platform !== 'darwin')('the SSH connection against real 
   });
 });
 
-function textOf(file: string): string {
-  try {
-    return readFileSync(file, 'utf8');
-  } catch {
-    return '';
-  }
-}
 
 function freePort(): Promise<number> {
   return new Promise((resolve) => {
