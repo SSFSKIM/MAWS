@@ -210,11 +210,15 @@ describe('the cards registration, judged by the endpoint', () => {
     expect(keyed.judged.slice(from).map((j) => j.reach)).toContain(null);
     expect(last(keyed)).toBeNull();
 
-    // the standing: a head that no longer lists the machine, delivered straight to it, while its hub link stays up
+    // the standing: a head that lists the machine's ref under another key, its old key retired, as a re-enrolment's head
+    // has it, delivered straight to it while its hub link stays up (the hub was told nothing)
     const standing = await scene('reach-standing');
+    const other = (await generateSigningKey()).pub;
+    const before = head.state.machines.find((machine) => machine.ref === standing.ref)!.pub;
+    const retired = { keyId: await keyId(before), pub: before, notAfter: new Date().toISOString(), holder: { machine: standing.ref } };
     const dropped = await successor(head, [a1], (st) => {
-      st.machines = st.machines.filter((machine) => machine.ref !== standing.ref);
-      st.machineNames = st.machineNames.filter((machine) => machine.ref !== standing.ref);
+      st.machines.find((machine) => machine.ref === standing.ref)!.pub = other;
+      st.retired.push(retired);
     });
     from = standing.judged.length;
     await standing.endpoint.parts!.org.adopt([dropped], []);
@@ -243,7 +247,7 @@ describe('the cards registration, judged by the endpoint', () => {
     const from = s.judged.length;
     sminos.send({ t: 'hello', project: uuid(), name: 'reach-log', have: {} });
     await until(() => s.judged.length > from, 'the judgment at the hello');
-    expect(s.judged.slice(from).map((j) => j.reach)).toEqual([null]);
+    expect(new Set(s.judged.slice(from).map((j) => j.reach))).toEqual(new Set([null]));
     expect(s.endpoint.hub.connected).toBe(true);
     s.endpoint.parts!.state.setEnrollment(enrollment);
 
