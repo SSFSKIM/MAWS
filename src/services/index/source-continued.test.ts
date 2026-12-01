@@ -189,6 +189,19 @@ describe('the source continues a session', () => {
       expect(rows().map((r) => [r.appId, r.engineSessionId])).toEqual([[own, Y]]);
     });
 
+    it('two moves made while the app was closed, the last successor read first: the walk passes the middle file to the row', async () => {
+      const own = s().upsertFromSummary(at(X)).record.appId;
+      disk.set(X, { row: { successor: Y, at: 480 }, size: 500 });
+      disk.set(Y, { row: { successor: Z, at: 480 }, size: 500 });
+      const fake = await begin();
+      announced = [];
+      await discover(fake, at(Z, { birthtimeMs: 3_000 }));
+      expect(rows().map((r) => [r.appId, r.engineSessionId, r.continuedFrom])).toEqual([[own, Z, [X, Y]]]);
+      await discover(fake, moved(X, Y), moved(Y, Z, { birthtimeMs: 2_000 }));
+      expect(rows().map((r) => [r.appId, r.engineSessionId])).toEqual([[own, Z]]);
+      expect(announced.every(([r]) => r.appId === own)).toBe(true);
+    });
+
     it('a new transcript with X\'s root that X does not continue into (a plain fork) gets its own row', async () => {
       s().upsertFromSummary(at(X));
       const fake = await begin();

@@ -469,7 +469,7 @@ export class IndexSessionSource implements SessionSource {
     const ready = this.prepare(summary, hold, force);
     if ('unknown' in ready) return 'unknown';
     this.index.transaction(() => {
-      for (const fact of ready.predecessors) this.wait(fact);
+      for (const fact of ready.predecessors) this.tryFact(fact, summary); // in chain order: each hop re-points the row on
       if (hold && this.waiting.has(id) && sessions.describing(id) === null) {
         this.retry(id, summary); // the facts that name it, with its summary in hand
         if (sessions.describing(id) === null && this.waiting.has(id)) return this.keep(summary);
