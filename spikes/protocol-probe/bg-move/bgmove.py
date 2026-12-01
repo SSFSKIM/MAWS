@@ -12,7 +12,7 @@ Every machine path comes from the environment:
 
 usage: bgmove.py [--no-sminos]
 """
-import json, os, shlex, shutil, subprocess, sys, time
+import json, os, re, shlex, shutil, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -41,15 +41,20 @@ def stage():
 
 
 class Rig:
-    def __init__(self, engine, stub, sminos=True):
+    def __init__(self, engine, stub, sminos=True, allow=()):
         stage()
         if sminos and not SMINOS:
             raise SystemExit("BGMOVE_SMINOS is not set (or pass --no-sminos)")
+        self.engine = engine
+        self.sminos = sminos
         self.root = os.path.join(P, "runs", "bgmove-%d" % int(time.time()))
         self.home = os.path.join(self.root, "home")
         self.cfg = os.path.join(self.home, ".claude")
-        self.work = os.path.join(self.root, "work")
-        self.smh = "/tmp/bgm%d" % os.getpid()   # short: the bridge's socket path has a 103-byte limit
+        # The working folder sits outside every home: the engine reads each ancestor's CLAUDE.md (and .claude/CLAUDE.md)
+        # into the transcript as project instructions, so a folder under a person's home would copy theirs in.
+        stamp = os.path.basename(self.root).split("-")[-1]
+        self.work = "/tmp/bgmw%s/work" % stamp
+        self.smh = "/tmp/bgm%s" % stamp[-6:]   # short: the bridge's socket path has a 103-byte limit
         self.debug = os.path.join(self.root, "debug.log")
         self.tmux = ["tmux", "-L", "bgm-%d" % os.getpid(), "-f", "/dev/null"]
         os.makedirs(self.cfg)
@@ -60,17 +65,21 @@ class Rig:
             json.dump({"hasCompletedOnboarding": True, "theme": "light",
                        "projects": {self.work: trusted, os.path.realpath(self.work): trusted}}, f)
         with open(os.path.join(self.cfg, "settings.json"), "w") as f:
-            json.dump({"permissions": {"allow": ["Bash(sleep:*)", "Agent"]}}, f)
+            json.dump({"permissions": {"allow": ["Bash(sleep:*)", "Agent"] + list(allow)}}, f)
         subprocess.run(["git", "-c", "init.defaultBranch=main", "init", "-q", self.work], check=True)
         os.makedirs(RUN, exist_ok=True)
         for name in ("cmd", "events.jsonl"):
             open(os.path.join(RUN, name), "w").close()
         path = ":".join(p for p in os.environ["PATH"].split(":") if "cmux" not in p)
+        # USER, DAEMON_HOST (sminos's machine name) and TMPDIR are neutral, so neither the account, the machine nor its
+        # per-user temporary folder is written into a transcript or a bridge's answers.
         env = {"PATH": path, "TERM": "xterm-256color", "LANG": os.environ.get("LANG", "en_US.UTF-8"),
-               "USER": os.environ["USER"], "HOME": self.home, "CLAUDE_CONFIG_DIR": self.cfg, "SMINOS_HOME": self.smh,
+               "USER": "probe", "DAEMON_HOST": "probe-host", "HOME": self.home, "CLAUDE_CONFIG_DIR": self.cfg,
+               "SMINOS_HOME": self.smh,
                "ANTHROPIC_BASE_URL": "http://127.0.0.1:%d" % stub.port, "ANTHROPIC_AUTH_TOKEN": "stub",
                "CLAUDE_CODE_ENABLE_FUNCTION_HOOKS": "1", "DISABLE_AUTOUPDATER": "1",
-               "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "TMPDIR": os.environ.get("TMPDIR", "/tmp")}
+               "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "TMPDIR": "/tmp"}
+        self.env = env
         if sminos:
             r = subprocess.run([os.path.join(SMINOS, "skills/sminos/scripts/sminos"), "project", "init", "--name", "bgm"],
                                cwd=self.work, env=env, capture_output=True, text=True)
@@ -79,8 +88,9 @@ class Rig:
         if sminos:
             dirs.append("--plugin-dir %s" % shlex.quote(SMINOS))
         envs = " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in env.items())
-        inner = "cd %s && exec env -i %s %s %s --model claude-haiku-4-5 --debug-file %s" % (
-            shlex.quote(self.work), envs, shlex.quote(engine), " ".join(dirs), shlex.quote(self.debug))
+        self.argv_tail = "%s --model claude-haiku-4-5" % " ".join(dirs)
+        inner = "cd %s && exec env -i %s %s %s --debug-file %s" % (
+            shlex.quote(self.work), envs, shlex.quote(engine), self.argv_tail, shlex.quote(self.debug))
         subprocess.run(self.tmux + ["new-session", "-d", "-s", "bgm", "-x", "160", "-y", "45",
                                     "/bin/bash --noprofile --norc -c %s" % shlex.quote(inner)], check=True)
 
@@ -108,7 +118,8 @@ class Rig:
 
     def keys(self, *ks, literal=False):
         for k in ks:
-            subprocess.run(self.tmux + ["send-keys", "-t", "bgm"] + (["-l"] if literal else []) + [k], check=True)
+            # not checked: a terminal that exited (/background frees it) has no pane to send to
+            subprocess.run(self.tmux + ["send-keys", "-t", "bgm"] + (["-l"] if literal else []) + [k], capture_output=True)
             time.sleep(0.3)
 
     def cmd(self, line):
@@ -125,11 +136,16 @@ class Rig:
         return rows, socks
 
     def close(self):
+        mine = lambda l: self.root in l or self.smh in l or os.path.dirname(self.work) in l
+        out = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
+        # The background host's own directory (/tmp/cc-daemon-<uid>/<hash>/) is named by the workers this rig started;
+        # its spares name only it, so they are found by it.
+        hosts = {m for l in out.splitlines() if mine(l) for m in re.findall(r"/cc-daemon-\d+/[0-9a-f]{8}/", l)}
         subprocess.run(self.tmux + ["kill-server"], capture_output=True)
         time.sleep(1.0)
         out = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
         for l in out.splitlines():
-            if self.root in l or (self.smh in l):
+            if mine(l) or any(h in l for h in hosts):
                 pid = int(l.split()[0])
                 if pid != os.getpid():
                     try:
@@ -204,7 +220,7 @@ def main():
         # the daemon's processes under this rig: argv and environment of each engine it started
         out = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True).stdout
         rows = [l.split(None, 2) for l in out.splitlines() if l.strip()]
-        daemons = [int(r[0]) for r in rows if rig.root in r[2] and "daemon run" in r[2]]
+        daemons = [int(r[0]) for r in rows if (rig.root in r[2] or os.path.dirname(rig.work) in r[2]) and "daemon run" in r[2]]
         tree, frontier = [], list(daemons)
         while frontier:
             pid = frontier.pop()
