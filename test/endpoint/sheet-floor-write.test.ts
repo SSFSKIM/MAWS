@@ -90,6 +90,44 @@ describe('a request below the floor on a stopped, unjoined MAWS-run session', ()
   });
 });
 
+// The branch review's second round: on a restarted machine whose hand-off mark holds something, before sminos restates any
+// lane B member, a decision's read of an indexed session (its spawner's bridge asked) read the mark's file for the first
+// time, which listed the spine's records and could rewrite the file: for a session that exists, not for an absent id.
+// The mark is read and placed at the endpoint's start; a decision reads only what that made.
+describe('a request below the floor on a restarted machine, before any member is restated', () => {
+  const SPAWNED = '5eed0000-0000-4000-8000-00000000f200';
+  const SPAWNED_APP = 'a5100000-0000-4000-8000-00000000f200';
+  const STALE_APP = 'a5100000-0000-4000-8000-00000000f2de'; // a mark the spine no longer holds a record for
+
+  it('lists nothing of the spine and writes nothing, as for an absent id', async () => {
+    const org = await sheetOrg();
+    const w = await sheetWorld({ members: true, handedOff: { appSessionIds: [STALE_APP], engineSessionIds: [] } });
+    seedRecord(w.home, 'references', 'before', SPAWNED);
+    w.index.bind(SPAWNED, SPAWNED_APP, org.A); // A spawned it; sminos has restated nothing
+    await sleep(200); // the start's own placing of the mark, if any, done
+    const writes = vi.spyOn(EndpointState.prototype, 'setHandedOff');
+    const { B, bw } = w.org;
+    const phone = await w.open(bw, B);
+    const machine = (from: number) => w.asked.slice(from).filter((line) => line.startsWith('machine '));
+    for (const [path, run] of [
+      ['body', (id: string) => phone.body(id, { ref: README })],
+      ['put', async (id: string) => (await phone.put(id, [answer(`desk-0000f2${id.slice(-2)}`)], [])).ack],
+      ['cards', (id: string) => phone.cards(`c-${id.slice(-2)}`, { lane: 'B', id: id === SPAWNED ? SPAWNED_APP : id })],
+    ] as const) {
+      const from = w.asked.length;
+      const spawned = await run(SPAWNED);
+      const asked = machine(from);
+      const middle = w.asked.length;
+      const absent = await run(ABSENT);
+      expect(asked, path).not.toContain('machine session.list');
+      if (path === 'cards') continue; // a cards view's words are the view's (C6.1), not the sheet rows' V1
+      expect(spawned, path).toEqual(absent);
+      expect(asked, path).toEqual(machine(middle)); // the same requests as an absent id's
+    }
+    expect(writes).not.toHaveBeenCalled();
+  });
+});
+
 describe('the owner of a stopped, unjoined MAWS-run session', () => {
   it('reads its sheet’s body by the mark its member’s sight wrote, and the read writes nothing', async () => {
     const w = await stoppedUnjoined('B');

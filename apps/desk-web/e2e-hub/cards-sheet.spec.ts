@@ -440,7 +440,7 @@ test.describe('the sheet on the cards screen', () => {
     expect(keys.every((key) => key.startsWith(`desk.sheet.${world.B}.`))).toBe(true);
   });
 
-  test('Forget in one tab stops the same sheet in another: it is drawn no more, and a Send’s receipt arriving there after Forget writes nothing', async () => {
+  test('Forget in one tab stops the same sheet in another: its cards subscription ends with its channel, no later sheet frame reaches it, and a Send’s receipt held for it writes nothing', async () => {
     test.setTimeout(120_000);
     // A second tab of the same browser on B's session, its passkey the same credential, its frames from the machine held
     // when the test says
@@ -448,11 +448,25 @@ test.describe('the sheet on the cards screen', () => {
     const held: Array<string | Buffer> = [];
     let holding = false;
     const sockets: WebSocketRoute[] = [];
+    // The machine socket multiplexes the tab's channels in RL1's binary frames (`[u8 open 1 | data 2 | close 3][u32
+    // channel][payload]`) beside the hub's text presence: counted are the channel closes the page sends, and the channel
+    // data that reaches it once Forget fenced it (sealed, so counted, not read)
+    let fenced = false;
+    let dataFenced = 0;
+    let closesSent = 0;
+    const kind = (message: string | Buffer) => (typeof message === 'string' ? null : message[0]);
     await other.routeWebSocket(/\/api\/machines\/[^/]+\/socket$/, (ws) => {
       sockets.push(ws);
       const server = ws.connectToServer();
-      ws.onMessage((message) => server.send(message));
-      server.onMessage((message) => (holding ? held.push(message) : ws.send(message)));
+      ws.onMessage((message) => {
+        if (kind(message) === 3) closesSent += 1;
+        server.send(message);
+      });
+      server.onMessage((message) => {
+        if (fenced && kind(message) === 2) dataFenced += 1;
+        if (holding) held.push(message);
+        else ws.send(message);
+      });
       ws.onClose(() => server.close());
       server.onClose(() => ws.close());
     });
@@ -476,6 +490,7 @@ test.describe('the sheet on the cards screen', () => {
     await until(() => inboxOf(world.sheet.home, OF_B).length === 1, 'the answer at the door');
 
     // Forget in this tab: the other tab stops drawing the sheet at once, its pairing gone from the browser
+    closesSent = 0;
     await page.getByRole('button', { name: 'Device', exact: true }).click();
     const panel = page.getByRole('dialog', { name: 'Device' });
     await panel.getByRole('button', { name: 'Forget…' }).click();
@@ -484,10 +499,30 @@ test.describe('the sheet on the cards screen', () => {
     await page.keyboard.press('Escape');
     expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('desk.sheet.')))).toEqual([]);
     await expect(sheetOf(other)).toHaveCount(0, { timeout: 10_000 });
+    await expect(other.getByTestId('channel-cards-forgotten')).toBeVisible({ timeout: 10_000 });
 
-    // The receipt arrives in the other tab after Forget: nothing of the forgotten pairing is written again
+    // The other tab's subscription ends with its channel: the page closes it, and a change of the sheet at the machine
+    // reads nothing for it and sends it nothing (on the old code its cards subscription, keys and all, went on)
+    await until(() => closesSent > 0, 'the other tab’s channel closed by the page', 10_000);
+    await other.waitForTimeout(500); // what was on the wire before the close
+    fenced = true;
+    const reads = asked(world, 'sheet.cards');
+    const statePath = join(recordOf(world.sheet.home, OF_B), 'state.json');
+    const state = JSON.parse(readFileSync(statePath, 'utf8')) as { questions: Question[]; nextId: number };
+    writeFileSync(statePath, JSON.stringify({ ...state, questions: [...state.questions, question(2, { question: 'Asked after the Forget?' })], nextId: state.nextId + 1 }));
+    await other.waitForTimeout(5_000); // the sheet service's poll and announcement, and the part's read had a subscription held it
+    expect(asked(world, 'sheet.cards')).toBe(reads);
+    expect(dataFenced).toBe(0);
+
+    // The receipt held for the other tab is let go after Forget: nothing of the forgotten pairing is written again
     holding = false;
-    for (const message of held.splice(0)) sockets.at(-1)!.send(message);
+    for (const message of held.splice(0)) {
+      try {
+        sockets.at(-1)!.send(message);
+      } catch {
+        // the page closed its channel at Forget: the receipt has nowhere to land
+      }
+    }
     await other.waitForTimeout(2_000);
     expect(await other.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('desk.sheet.')))).toEqual([]);
     expect(inboxOf(world.sheet.home, OF_B)).toHaveLength(1);

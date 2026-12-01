@@ -199,8 +199,10 @@ export async function sheetWorld(
     env?: Record<string, string>;
     recheckRetryMs?: number[];
     sheets?: SheetWaitingSource;
-    /** C6.3 (the branch review): authorization reads sminos's records from the endpoint's own `Members` (RL10's, `w.sminos`), and its hand-off mark from the endpoint's state, in place of `records`. */
+    /** C6.3 (the branch review): authorization reads sminos's records from the endpoint's own `Members` (RL10's, `w.sminos`), and its hand-off mark from the endpoint's state, in place of `records`; the spine lists its records (`session.list`) from the index's rows. */
     members?: true;
+    /** C6.3 (the branch review): the hand-off mark on disk before the endpoint starts (a restarted machine's). */
+    handedOff?: { appSessionIds: string[]; engineSessionIds: string[] };
   } = {},
 ): Promise<SheetWorld> {
   const org = await sheetOrg();
@@ -271,6 +273,7 @@ export async function sheetWorld(
     if (owner === 'engine-host') answer = engineHost(name, input);
     else if (owner !== 'machine') answer = { t: 'res', id: '0', ok: false, error: { code: 'unknown_command', message: `no ${owner} here (${name})` } };
     else if (name === 'session.get') answer = recordOf(input);
+    else if (name === 'session.list' && options.members === true) answer = { t: 'res', id: '0', ok: true, value: { sessions: [...index.rows].map(([engineSessionId, bound]) => ({ appId: bound.appSessionId, engineSessionId })), revision: 1 } };
     else answer = { t: 'res', id: '0', ...(await bus.main(name as CommandName, input, { client: client ?? endpointRef, remote: true })) } as HostResponse;
     for (const h of holds) if (h.name === name) h.left -= 1;
     const held = holds.find((h) => h.name === name && h.left === 0);
@@ -300,6 +303,7 @@ export async function sheetWorld(
   state.setEnrollment({ version: 1, state: 'org-listed', name: 'mini', ref, org: ORG, hub: HUB, enrollment: 'e'.repeat(32), credentials: { clientId: 'id', clientSecret: 'secret' }, at: iso(Date.now()) });
   state.setOrg({ version: 1, org: ORG, pinned: { roots: s1.state.root.keys, recoveryPub: recovery.pub }, head: null, chain: [], hashes: [], certificates: NO_CERTIFICATES, acceptedTransitions: [], highWater: 0 });
   await new EndpointOrg(state, { log: () => {} }).adopt(chain, []);
+  if (options.handedOff !== undefined) state.setHandedOff(options.handedOff);
   let port = 0;
   const listen = (server: Server) =>
     new Promise<number>((resolve, reject) => {

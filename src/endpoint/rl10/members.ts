@@ -96,6 +96,10 @@ import { HiddenPins } from './hidden-pins';
  */
 export const EARLY_HOLD_MS = 10_000;
 
+/** C6.3 (the branch review): `startMarks`' backoff while the mark cannot be read or the spine cannot list its records, and the index's bindings' while they cannot be read. */
+const MARKS_RETRY_MS = 1_000;
+const MARKS_RETRY_MAX_MS = 30_000;
+
 /** A row of the engine host's `engine.sessions`, naming both its sessions. */
 type LiveRow = { appSessionId: string; engineSessionId: string };
 
@@ -199,6 +203,11 @@ export type MembersContext = {
   forget(session: string): void;
   /** C6.3 (V21): the listing id the notifier keeps confirmed for an engine session's sheet with a part above zero, or null; absent, none. */
   keptListing?(engineSession: string): string | null;
+  /**
+   * C6.3 (the branch review, round 3): the index's bindings, read synchronously (`sheetSeam`, which loads nothing): which
+   * app session an engine session runs under. Absent (a suite's), no member is placed by them.
+   */
+  bindings?: { ready(): boolean; of(engineSession: string): { appSessionId: string } | null };
   /** U9: an operation's hold around work outside a call or an act (the listing rule's reads); none in a suite that holds nothing. */
   hold?(reason: string): () => void;
   log(line: string): void;
@@ -264,6 +273,22 @@ export class Members implements RecordSource, CheckoutSource {
   /** P5 O12 M11: the handed-off mark as on disk, read on first use (null until then), and the marks not written yet. */
   #durable: MarkSets | null = null;
   readonly #pending: MarkSets = { apps: new Set(), engines: new Set() };
+  /**
+   * C6.3 (the branch review): the mark read and placed against the index at this start (`startMarks`). Until then a
+   * decision's read (`peek`, `peekHandedOff`) reads every lane B session as handed off: it reads only what a trusted
+   * transition made, never the file itself.
+   */
+  #marksPlaced = false;
+  #marksTimer: ReturnType<typeof setTimeout> | null = null;
+  #marksStopped = false;
+  /**
+   * C6.3 (the branch review, round 3): the engine sessions of unjoined lane B members whose app session the index's
+   * bindings could not be read for yet (not ready, or the read threw). While any is, a decision reads every lane B session
+   * as handed off: one of them may be the app session a `/clear` moved that member to.
+   */
+  readonly #unreconciled = new Set<string>();
+  #reconcileTimer: ReturnType<typeof setTimeout> | null = null;
+  #reconcileTries = 0;
   /** Ticket 851 (R4-6): the hidden pins and their held frames. */
   readonly #pins = new HiddenPins();
   /**
@@ -413,6 +438,8 @@ export class Members implements RecordSource, CheckoutSource {
     if (listing !== null) this.#unreported?.delete(listing);
     // Ticket 851 (R4-6): pulled back while the join was out (its `hidden` heard meanwhile): nothing to report
     if (this.#members.get(member.session) !== member) return;
+    // C6.3 (round 3): a member the join left unjoined is placed by the index's binding of its engine session, if any
+    if (member.lane === 'B' && !this.#apps.has(member.session)) this.#reconcile(member.session);
     await this.#report(member);
     await this.#recheckKept(member.session); // C6.3 (V21): a held listing follows the member as it stands now
   }
@@ -564,6 +591,10 @@ export class Members implements RecordSource, CheckoutSource {
   async recordChanged(record: unknown): Promise<void> {
     if (!isObject(record) || !isId(record.appId)) return;
     const app = record.appId;
+    // C6.3 (the branch review): the index's word that an engine session runs under this app session passes the engine
+    // session's mark to it (as the join does), so a `/clear` after it is covered with no decision's read writing anything
+    if (isId(record.engineSessionId)) this.#indexPlaces(record.engineSessionId, app);
+    if (this.#unreconciled.size > 0) this.#reconcileAll(); // the index moved: its bindings may read now
     // Ticket 851 (D11): an unjoined lane B member the record names by its engine session is joined to the record's app
     // session when a live row pairs the two (M4's review, finding 5: that member alone), so a session committed after its
     // member arrived is listed from Send on
@@ -640,18 +671,130 @@ export class Members implements RecordSource, CheckoutSource {
     const member = this.#members.get(target.session);
     if (member === undefined || member.lane !== target.lane) return null;
     if (target.lane === 'B' && target.appSessionId !== '') {
-      const durable = this.#marks();
+      const durable = this.#durable; // as a trusted transition left it: a read never reads the file, nor prunes it
       if (durable === null || !(durable.apps.has(target.appSessionId) || durable.engines.has(target.session))) return null;
     }
     return this.recordOf(member.session);
   }
 
-  /** C6.3 (the branch review): `handedOff` writing nothing, its answer the same (true while the mark cannot be read). */
+  /**
+   * C6.3 (the branch review): `handedOff` as a decision reads it, writing nothing and reading only what a trusted
+   * transition made: true until the mark was placed against the index at this start (`startMarks`), and while it cannot
+   * be read. Its engine-to-app passing is that start's, the index's word (`recordChanged`) and the join's, never a read's.
+   */
   peekHandedOff(target: SessionTarget): boolean {
-    const durable = this.#marks();
-    if (durable === null || target.lane !== 'B') return true;
+    const durable = this.#durable;
+    // a member's engine session whose app session the index has not yet been read for: any bridge may be its successor's
+    if (!this.#marksPlaced || this.#unreconciled.size > 0 || durable === null || target.lane !== 'B') return true;
     const { appSessionId: app, session } = target;
     return durable.apps.has(app) || this.#pending.apps.has(app) || durable.engines.has(session) || this.#pending.engines.has(session);
+  }
+
+  /**
+   * C6.3 (the branch review): the hand-off mark at the endpoint's start, a trusted transition. It is read, and where it
+   * holds anything it is placed against the index's records (`session.list`): an app session the spine no longer holds
+   * loses its mark (P5 O12 M11's prune), and an engine session's mark whose record the index names passes to that app
+   * session, so a `/clear` after it is covered though sminos has not restated it. One write, with every mark still
+   * waiting (a write that failed before is made again here). Tried again on a backoff while the mark cannot be read or
+   * the spine cannot answer; until it is done a decision reads every lane B session as handed off.
+   */
+  startMarks(): void {
+    this.#marksStopped = false;
+    void this.#placeMarks(0);
+  }
+
+  /** The endpoint stops: no retry of `startMarks` is made. */
+  stopMarks(): void {
+    this.#marksStopped = true;
+    if (this.#marksTimer !== null) clearTimeout(this.#marksTimer);
+    this.#marksTimer = null;
+    if (this.#reconcileTimer !== null) clearTimeout(this.#reconcileTimer);
+    this.#reconcileTimer = null;
+  }
+
+  /**
+   * C6.3 (the branch review, round 3): an unjoined lane B member's engine session placed under the app session the
+   * index's bindings name for it now (the synchronous seam, which loads nothing), as the join would place it, whichever
+   * arrived first: the index's binding or sminos's member. So a `/clear` after it is covered though the index announces
+   * nothing more of the old engine session. Bindings that cannot be read now leave it pending (the bridge closed) and
+   * are read again on a backoff and at the index's next word.
+   */
+  #reconcile(engine: string): void {
+    const bindings = this.#ctx.bindings;
+    if (bindings === undefined) return; // an endpoint given no index seam (a suite's): as before
+    let bound: { appSessionId: string } | null | 'unread' = 'unread';
+    try {
+      if (bindings.ready()) bound = bindings.of(engine);
+    } catch {
+      bound = 'unread';
+    }
+    if (bound === 'unread') {
+      this.#unreconciled.add(engine);
+      return this.#reconcileLater();
+    }
+    this.#unreconciled.delete(engine);
+    if (bound !== null && isId(bound.appSessionId) && !this.#apps.has(engine)) this.#placed(engine, bound.appSessionId);
+  }
+
+  #reconcileLater(): void {
+    if (this.#reconcileTimer !== null || this.#marksStopped) return;
+    this.#reconcileTimer = setTimeout(() => {
+      this.#reconcileTimer = null;
+      this.#reconcileTries += 1;
+      this.#reconcileAll();
+    }, Math.min(MARKS_RETRY_MS * 2 ** this.#reconcileTries, MARKS_RETRY_MAX_MS));
+    this.#reconcileTimer.unref?.();
+  }
+
+  #reconcileAll(): void {
+    for (const engine of [...this.#unreconciled]) this.#reconcile(engine);
+    if (this.#unreconciled.size === 0) this.#reconcileTries = 0;
+  }
+
+  async #placeMarks(tries: number): Promise<void> {
+    this.#marksTimer = null;
+    if (this.#marksStopped || this.#marksPlaced) return;
+    const durable = this.#marks();
+    if (durable === null) return this.#placeMarksLater(tries);
+    if (durable.apps.size === 0 && durable.engines.size === 0 && this.#pending.apps.size === 0 && this.#pending.engines.size === 0) {
+      this.#marksPlaced = true; // nothing to place: no read of the spine
+      return;
+    }
+    let response;
+    try {
+      response = await this.#ctx.dispatch('machine', 'session.list', { includeArchived: true });
+    } catch {
+      return this.#placeMarksLater(tries);
+    }
+    if (this.#marksStopped) return;
+    // Only a valid list places the mark, or a spine that has no such command (nothing it could list): an error (an
+    // unavailable index answers `internal`) or a malformed list proves nothing, and is asked again, the bridge closed
+    if (!response.ok) {
+      if (response.error.code !== 'unknown_command') return this.#placeMarksLater(tries);
+      this.#marksPlaced = true;
+      return;
+    }
+    if (!isObject(response.value) || !Array.isArray(response.value.sessions)) return this.#placeMarksLater(tries);
+    const sessions = response.value.sessions.filter(isObject);
+    const held = new Set(sessions.flatMap((record) => (isId(record.appId) ? [record.appId] : [])));
+    const gone = [...durable.apps].filter((app) => !held.has(app));
+    const passed: string[] = [];
+    for (const record of sessions) {
+      const engine = record.engineSessionId;
+      if (!isId(record.appId) || !isId(engine) || !(durable.engines.has(engine) || this.#pending.engines.has(engine))) continue;
+      this.#pending.apps.add(record.appId);
+      passed.push(engine);
+    }
+    const changes = gone.length > 0 || passed.length > 0 || this.#pending.apps.size > 0 || this.#pending.engines.size > 0;
+    // a write that fails is made again on the backoff (its marks wait, counted, and close their sessions meanwhile)
+    if (changes && !this.#persist(durable, { apps: gone, engines: passed })) return this.#placeMarksLater(tries);
+    this.#marksPlaced = true;
+  }
+
+  #placeMarksLater(tries: number): void {
+    if (this.#marksStopped) return;
+    this.#marksTimer = setTimeout(() => void this.#placeMarks(tries + 1), Math.min(MARKS_RETRY_MS * 2 ** tries, MARKS_RETRY_MAX_MS));
+    this.#marksTimer.unref?.();
   }
 
   /**
@@ -1061,8 +1204,8 @@ export class Members implements RecordSource, CheckoutSource {
       return null;
     }
     if (read === null) return null;
+    // its prune is `startMarks`' (C6.3's branch review: a first read made by a decision must start nothing)
     this.#durable = { apps: new Set(read.appSessionIds), engines: new Set(read.engineSessionIds) };
-    void this.#prune(this.#durable);
     return this.#durable;
   }
 
@@ -1079,6 +1222,13 @@ export class Members implements RecordSource, CheckoutSource {
    * dropped, in one write; whether the app session's mark is on disk (a write that fails changes nothing on disk, the
    * app session's mark waiting, counted, with the rest).
    */
+  /** C6.3 (the branch review): the index names `engine` under `app`: an engine session's own mark passes to that app session. */
+  #indexPlaces(engine: string, app: string): void {
+    const durable = this.#durable;
+    if (durable === null || durable.apps.has(app) || !(durable.engines.has(engine) || this.#pending.engines.has(engine))) return;
+    this.#placed(engine, app);
+  }
+
   #placed(session: string, app: string): boolean {
     const durable = this.#marks();
     this.#pending.apps.add(app);
@@ -1107,24 +1257,6 @@ export class Members implements RecordSource, CheckoutSource {
     this.#pending.apps.clear();
     this.#pending.engines.clear();
     return true;
-  }
-
-  /** P5 O12 M11: the mark loses each app session the spine no longer holds (deleted); a spine that can't answer keeps them all. */
-  async #prune(durable: MarkSets): Promise<void> {
-    const before = [...durable.apps];
-    if (before.length === 0) return;
-    let response;
-    try {
-      response = await this.#ctx.dispatch('machine', 'session.list', { includeArchived: true });
-    } catch {
-      return;
-    }
-    const sessions = response.ok && isObject(response.value) && Array.isArray(response.value.sessions) ? response.value.sessions : null;
-    if (sessions === null) return;
-    const held = new Set(sessions.flatMap((record) => (isObject(record) && isId(record.appId) ? [record.appId] : [])));
-    const gone = before.filter((app) => !held.has(app));
-    if (gone.length === 0) return;
-    this.#persist(durable, { apps: gone });
   }
 
   async #report(member: Member): Promise<void> {

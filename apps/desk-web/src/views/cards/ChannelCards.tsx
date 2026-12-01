@@ -22,7 +22,7 @@
 // not drawn. A subscription that ends drops the part (the memory stays in storage). Opened by the session's address
 // (`/cards/<machine ref>/s/<engine session id>`, `address`), a session the member's listings do not name on that machine
 // draws the not-on-your-cards page (SheetGone).
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { Me } from '../../hub/me';
 import { useCardsLanding } from '../../pwa/service-worker';
 import { useDeskLayout } from '../../shell/layout';
@@ -41,6 +41,7 @@ import { deviceOrgStore, listingsStore, refreshOrg } from '../../cards/start';
 import { answerCard, attemptKey, newSet, noteCard, retryCard, useAttempts } from './attempts';
 import { ChannelCard } from './ChannelCard';
 import { SheetPart, type SheetPartState } from '../../cards/sheet-part';
+import { onSheetsRevoked, scopeLive } from '../../cards/sheet-keys';
 import { sheetCardsOn } from '../../cards/sheet-host';
 import { ChannelSheet } from './ChannelSheet';
 import { DeviceStanding } from './DeviceStanding';
@@ -125,6 +126,9 @@ const ENDED: Record<string, string> = {
   class: 'The machine does not offer these cards to this phone.',
 };
 
+/** What a session's cards say once this browser's pairing was forgotten (here or in another tab). */
+const FORGOTTEN = 'This browser’s pairing was forgotten: these cards are closed here.';
+
 type Shown = { id: string; card: Card; present: boolean };
 
 /** The device's record while it is `device`: its keys, which a new head's judgement copies but never changes. */
@@ -143,10 +147,13 @@ function Following({ me, device, machine, name, session, lane, title, live }: { 
   const [round, setRound] = useState(0);
   const attempts = useAttempts((s) => s.attempts);
   const notes = useAttempts((s) => s.notes);
+  // C6.3 (the branch review): the pairing forgotten, in this tab or another, ends the subscription its keys hold (the
+  // cards and the sheet ride on it), opens none again and drops the sheet it held
+  const paired = useSyncExternalStore(onSheetsRevoked, () => scopeLive({ member: me.member.id, device }));
 
   useEffect(() => {
     const record = recordOf(device);
-    if (record === null) return;
+    if (record === null || !paired) return;
     const identity = cardsIdentity(me.org.id, record);
     const follow = followCards(() => openChannel({ ref: machine }, identity, orgView(), { onBehind: () => void syncOrg() }), { lane, id: session }, {
       cards: (set) => {
@@ -187,7 +194,7 @@ function Following({ me, device, machine, name, session, lane, title, live }: { 
       part.end();
       part.over(null);
     };
-  }, [me.org.id, device, machine, session, lane, round, part]);
+  }, [me.org.id, device, machine, session, lane, round, part, paired]);
 
   // A lane B session not prompted locally yet: followed again once its pending count moves.
   useEffect(() => {
@@ -203,6 +210,13 @@ function Following({ me, device, machine, name, session, lane, title, live }: { 
     });
   }, [ended, lane, machine, session]);
 
+  if (!paired) {
+    return (
+      <p className="m-0 text-ui-sm text-fg-muted" role="status" data-testid="channel-cards-forgotten">
+        {FORGOTTEN}
+      </p>
+    );
+  }
   if (ended !== null) {
     const text = ended === 'grade' && lane === 'B' ? "Not yet actionable: this session hasn't been prompted locally yet. Its cards open here once it has." : (ENDED[ended] ?? `The machine ended this phone's channel (${ended}).`);
     return (

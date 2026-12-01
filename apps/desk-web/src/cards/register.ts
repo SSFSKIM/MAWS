@@ -36,6 +36,9 @@ export const PENDING_POLL_MS = 5000;
 
 export class RegisterError extends Error {}
 
+/** A Forget the browser's storage could not tell the other tabs of (it stays full with the sheet keys removed). */
+export const FORGET_UNTOLD = 'This browser’s storage is full, so its other tabs could not be told to stop using this pairing. The pairing is kept: close this app’s other tabs, or free some storage, and Forget again.';
+
 /** What the Device panel draws. `record` holds the channel key, a CryptoKey no script can read. */
 export type DeviceView = {
   loaded: boolean;
@@ -157,8 +160,10 @@ export class DeviceController {
     if (this.#foreign) {
       // V23a: another member's pairing starts nothing here, and its sheet keys go at once; Forget clears it
       const held = this.#record!;
-      revokeSheets(held.member, held.deviceId, 'foreign');
+      const told = revokeSheets(held.member, held.deviceId, 'foreign');
       forgetSheets();
+      // a full store refused the word to the other tabs: asked again now the sheet keys freed space
+      if (!told && !revokeSheets(held.member, held.deviceId, 'foreign')) console.error('desk: the other tabs could not be told this pairing is another person’s: the store is full');
       this.#set({ ...EMPTY, loaded: true, foreign: true });
       return;
     }
@@ -253,9 +258,13 @@ export class DeviceController {
    * browser keeps goes with it. */
   async forget(): Promise<void> {
     this.#stopPoll();
-    // The pairing's writes refused first, in every tab, so a Send in flight in any of them recreates no key once they are removed
-    if (this.#record !== null) revokeSheets(this.#record.member, this.#record.deviceId);
+    // The pairing's writes refused first, in every tab, so a Send in flight in any of them recreates no key once they are
+    // removed. A full store may refuse that word to the other tabs: it is asked again once the sheet keys freed space,
+    // and a Forget the other tabs cannot be told of fails, the pairing kept, rather than leave them writing under it.
+    const held = this.#record;
+    const told = held === null || revokeSheets(held.member, held.deviceId);
     forgetSheets();
+    if (held !== null && !told && !revokeSheets(held.member, held.deviceId)) throw new RegisterError(FORGET_UNTOLD);
     await this.#serially(async () => {
       this.#record = null;
       this.#foreign = false;

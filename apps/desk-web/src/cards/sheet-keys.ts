@@ -72,11 +72,13 @@ function published(store: Storage | null): Record<string, SheetRevoke> {
   }
 }
 
-function publish(store: Storage, next: Record<string, SheetRevoke>): void {
+/** Whether the store took it (a full store refuses it: the caller frees space and asks again, or says it failed). */
+function publish(store: Storage, next: Record<string, SheetRevoke>): boolean {
   try {
     store.setItem(SHEET_REVOKED_KEY, JSON.stringify(Object.fromEntries(Object.entries(next).slice(-REVOKED_MAX))));
-  } catch (error) {
-    console.error('desk: publishing a forgotten pairing to the other tabs', error);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -85,19 +87,23 @@ const told = () => globalThis.dispatchEvent?.(new Event(REVOKED_EVENT));
 /**
  * A pairing's sheet writes refused from now on, in this tab and every other: called before its keys are removed, so a
  * Send in flight anywhere (its digests, its passkey, its answer awaited) recreates nothing. A forgotten pairing stays so.
+ * Whether the other tabs were told: false where the store refused the word (full). This tab refuses the writes either
+ * way; the caller asks again once it freed space (Forget, after the sheet keys are removed) and fails if it still cannot.
  */
-export function revokeSheets(member: string, device: string, why: SheetRevoke = 'forget', storage?: Storage | null): void {
+export function revokeSheets(member: string, device: string, why: SheetRevoke = 'forget', storage?: Storage | null): boolean {
   const pairing = pairingOf(member, device);
   if (revoked.get(pairing) !== 'forget') revoked.set(pairing, why);
   const store = storageOf(storage);
+  let shared = true;
   if (store !== null) {
     const held = published(store);
     if (held[pairing] !== 'forget') {
       delete held[pairing];
-      publish(store, { ...held, [pairing]: why });
+      shared = publish(store, { ...held, [pairing]: why });
     }
   }
   told();
+  return shared;
 }
 
 /**

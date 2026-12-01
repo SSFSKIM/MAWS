@@ -21,7 +21,7 @@ import { Members, type Marks } from '../../src/endpoint/rl10/members';
 import type { RecordSource, SessionRecord, SessionTarget } from '../../src/endpoint/sources';
 import { EndpointState } from '../../src/endpoint/state/store';
 import { fakeServices } from './fake-services';
-import { act, CHECKOUT, done, evs, laneAMember, makeOrg, of, openRemote, PROJECT, Records, sminos, startEndpoint, stopAll, subscribe, until, waitFor, type Fixture, type HostSession, type Msg, type Org, type Remote } from './sub-harness';
+import { act, CHECKOUT, done, evs, FakeEngineHost, laneAMember, makeOrg, of, openRemote, PROJECT, Records, sminos, startEndpoint, stopAll, subscribe, until, waitFor, type Fixture, type HostSession, type Msg, type Org, type Remote } from './sub-harness';
 
 let org: Org;
 const started: Fixture[] = [];
@@ -263,6 +263,13 @@ class SminosRecords extends Records {
   handedOff(target: SessionTarget): boolean {
     return this.#members?.handedOff?.(target) ?? true;
   }
+  // C6.3 (the branch review): a decision's reads, forwarded to the real `Members` as production makes them
+  peek(target: SessionTarget): SessionRecord | null {
+    return this.#members?.peek?.(target) ?? null;
+  }
+  peekHandedOff(target: SessionTarget): boolean {
+    return this.#members?.peekHandedOff?.(target) ?? true;
+  }
 }
 
 const launchedBy = (member: string, opId = 'op-spawn-000000000001') => ({ member, device: 'b1', opId, action: null });
@@ -285,6 +292,19 @@ const statusOf = async (r: Remote, app: string) => codeOf(await call(r, 'session
 const markPath = (f: Fixture) => join(f.services.machine.stateDir, 'handed-off.json');
 const marksOf = (f: Fixture): { appSessionIds: string[]; engineSessionIds: string[] } => (fs.existsSync(markPath(f)) ? JSON.parse(fs.readFileSync(markPath(f), 'utf8')) : { appSessionIds: [], engineSessionIds: [] });
 const handedOff = (f: Fixture): string[] => marksOf(f).appSessionIds;
+/**
+ * C6.3 (the branch review, round 3): the index's bindings as the endpoint reads them synchronously (`sheetSeam`'s shape),
+ * over the fake spine's records: an engine session's app session now; `ready` the suite's.
+ */
+function spineBindings(host: FakeEngineHost, ready: () => boolean = () => true) {
+  return {
+    ready,
+    of: (engine: string) => {
+      for (const record of host.spine!.records.values()) if (record.engineSessionId === engine) return { appSessionId: record.appSessionId as string };
+      return null;
+    },
+  };
+}
 const withSminosRecords = (f?: Fixture) => ({ records: new SminosRecords(), ...(f && { services: f.services, host: f.host, chain: f.chain, key: f.key }) });
 
 describe('the spawner as owner (P5 O12 M11)', () => {
@@ -559,15 +579,75 @@ describe('the spawner as owner (P5 O12 M11)', () => {
       started.splice(started.indexOf(f), 1);
       f.host.heal('engine.sessions');
       const g = await startEndpoint(org, started, withSminosRecords(f));
+      // C6.3 (the branch review): the mark passes to its app session at the start, by the index's records, before any
+      // read and before sminos restates (a decision's read writes nothing), so a `/clear` after it is covered too
+      await until(() => handedOff(g).includes('app-u'), 'the mark passed to its app session at the start');
+      expect(marksOf(g)).toEqual({ version: 1, appSessionIds: ['app-u'], engineSessionIds: [] });
       const b = await openRemote(g, org.b1, org.B);
       expect(await statusOf(b, 'app-u')).toBe('grade');
-      // placed on that engine session, the mark passed to its app session, so a `/clear` after it is covered too
-      expect(marksOf(g)).toEqual({ version: 1, appSessionIds: ['app-u'], engineSessionIds: [] });
       const s = g.host.session('app-u');
       s.engineSessionId = 'eng-u2';
       g.spine.set('app-u', 'eng-u2', { launchedBy: launchedBy(org.B) });
       expect(await statusOf(b, 'app-u')).toBe('grade');
     });
+
+    // C6.3 (the branch review): with the endpoint up, the index's word that the engine session runs under its app
+    // session (`session.changed`) passes the mark, where a decision's read no longer writes it
+    it('for a record the engine host could not place, once the index names its app session, a `/clear` after it included', async () => {
+      const f = await startEndpoint(org, started, withSminosRecords());
+      spawned(f, 'app-i', org.B, { recorded: 'eng-i', live: 'eng-i' });
+      f.host.fail('engine.sessions');
+      await sminos(f, [laneAMember(), laneBMember('eng-i', [org.C], { access: 'private' })]);
+      await until(() => marksOf(f).engineSessionIds.includes('eng-i'), 'the engine session marked');
+      const b = await openRemote(f, org.b1, org.B);
+      expect(await statusOf(b, 'app-i')).toBe('grade');
+      expect(handedOff(f)).not.toContain('app-i'); // the read wrote nothing
+      f.host.emitMachine('session.changed', { record: { appId: 'app-i', engineSessionId: 'eng-i', archived: false, title: { text: 'spawned', source: 'none' } } });
+      await until(() => handedOff(f).includes('app-i'), 'the mark passed by the index');
+      const s = f.host.session('app-i');
+      s.engineSessionId = 'eng-i2';
+      f.spine.set('app-i', 'eng-i2', { launchedBy: launchedBy(org.B) });
+      expect(await statusOf(b, 'app-i')).toBe('grade');
+    });
+
+    // C6.3 (the branch review, round 3): the index already names the engine session when sminos's member arrives, and
+    // announces nothing more of it: the member's arrival reads the binding and places the mark, so the `/clear` after it,
+    // which writes the new engine session before any word of the app session, is covered
+    it('for a record the engine host could not place, by the index’s binding read at the member’s arrival, with no word of the index after it', async () => {
+      const host = new FakeEngineHost();
+      const f = await startEndpoint(org, started, { ...withSminosRecords(), host, sheetBindings: spineBindings(host) });
+      spawned(f, 'app-j', org.B, { recorded: 'eng-j', live: 'eng-j' });
+      f.host.fail('engine.sessions');
+      await sminos(f, [laneAMember(), laneBMember('eng-j', [org.C], { access: 'private' })]);
+      await until(() => handedOff(f).includes('app-j'), 'the app session marked by the index’s binding');
+      const b = await openRemote(f, org.b1, org.B);
+      const s = f.host.session('app-j');
+      s.engineSessionId = 'eng-j2';
+      f.spine.set('app-j', 'eng-j2', { launchedBy: launchedBy(org.B) });
+      expect(await statusOf(b, 'app-j')).toBe('grade');
+    });
+
+    // The reverse: the member arrives while the index's bindings cannot be read. Every spawner's bridge waits (a session
+    // spawned since included) until they can; then the binding places the mark, with no word of the index
+    it('for a record the engine host could not place, arriving before the index’s bindings can be read: every bridge waits, then the binding places it', async () => {
+      const host = new FakeEngineHost();
+      let ready = false;
+      const f = await startEndpoint(org, started, { ...withSminosRecords(), host, sheetBindings: spineBindings(host, () => ready) });
+      spawned(f, 'app-k', org.B, { recorded: 'eng-k', live: 'eng-k' });
+      spawned(f, 'app-new', org.B, { recorded: 'eng-new', live: 'eng-new' }); // never handed off: its spawner's bridge
+      f.host.fail('engine.sessions');
+      await sminos(f, [laneAMember(), laneBMember('eng-k', [org.C], { access: 'private' })]);
+      await until(() => marksOf(f).engineSessionIds.includes('eng-k'), 'the engine session marked');
+      const b = await openRemote(f, org.b1, org.B);
+      expect(await statusOf(b, 'app-new')).toBe('grade'); // the bridge waits on the binding's read
+      ready = true;
+      await until(() => handedOff(f).includes('app-k'), 'the app session marked once the bindings read', 5000);
+      expect(await statusOf(b, 'app-new')).toBe('ok');
+      const s = f.host.session('app-k');
+      s.engineSessionId = 'eng-k2';
+      f.spine.set('app-k', 'eng-k2', { launchedBy: launchedBy(org.B) });
+      expect(await statusOf(b, 'app-k')).toBe('grade');
+    }, 15_000); // a backoff's real wait
 
     // the review's round 2: the sight is on disk before the join awaits the engine host, so a restart while the join is
     // outstanding loses nothing
@@ -589,11 +669,44 @@ describe('the spawner as owner (P5 O12 M11)', () => {
     });
   });
 
-  it('prunes the mark of the app sessions the spine no longer holds, when first read', async () => {
+  // C6.3 (the branch review, round 3): an error from the spine's list (an unavailable index answers `internal`) is no
+  // placing: every spawner's bridge waits, and the list is asked again until it answers one
+  it('keeps every bridge closed while the start’s list of the spine fails, and places the mark from the first list it answers', async () => {
+    const services = fakeServices();
+    EndpointState.open(services.machine.stateDir).setHandedOff({ appSessionIds: [], engineSessionIds: ['eng-u'] });
+    const host = new FakeEngineHost();
+    host.add('app-u', 'eng-u');
+    host.spine!.set('app-u', 'eng-u', { launchedBy: launchedBy(org.B) });
+    host.add('app-new', 'eng-new');
+    host.spine!.set('app-new', 'eng-new', { launchedBy: launchedBy(org.B) }); // never handed off: its spawner's bridge
+    let indexUp = false;
+    host.spine!.handlers.set('session.list', () => {
+      if (!indexUp) throw new Error('the index is unavailable');
+      return { sessions: [...host.spine!.records.values()].map((record) => ({ appId: record.appSessionId, ...record })), revision: 1 };
+    });
+    const f = await startEndpoint(org, started, { ...withSminosRecords(), services, host });
+    const b = await openRemote(f, org.b1, org.B);
+    expect(await statusOf(b, 'app-new')).toBe('grade');
+    expect(await statusOf(b, 'app-u')).toBe('grade');
+    expect(handedOff(f)).toEqual([]);
+    indexUp = true;
+    await until(() => handedOff(f).includes('app-u'), 'the mark placed from the list once it answers', 5000);
+    expect(await statusOf(b, 'app-new')).toBe('ok');
+    const s = f.host.session('app-u');
+    s.engineSessionId = 'eng-u2';
+    f.spine.set('app-u', 'eng-u2', { launchedBy: launchedBy(org.B) });
+    expect(await statusOf(b, 'app-u')).toBe('grade');
+  }, 15_000); // a backoff's real wait
+
+  // C6.3 (the branch review): read and pruned at the endpoint's start, a trusted transition, against the spine's records
+  // as they stand then (a decision's read starts nothing)
+  it('prunes the mark of the app sessions the spine no longer holds, at the start', async () => {
     const services = fakeServices();
     EndpointState.open(services.machine.stateDir).setHandedOff({ appSessionIds: ['app-deleted', 'app-kept'], engineSessionIds: [] });
-    const f = await startEndpoint(org, started, { ...withSminosRecords(), services });
-    spawned(f, 'app-kept', org.B, { recorded: 'eng-k', live: 'eng-k' });
+    const host = new FakeEngineHost();
+    host.add('app-kept', 'eng-k');
+    host.spine!.set('app-kept', 'eng-k', { launchedBy: launchedBy(org.B) });
+    const f = await startEndpoint(org, started, { ...withSminosRecords(), services, host });
     const b = await openRemote(f, org.b1, org.B);
     expect(await statusOf(b, 'app-kept')).toBe('grade'); // handed off before this start: no bridge
     await until(() => !handedOff(f).includes('app-deleted'), 'the deleted app session pruned');

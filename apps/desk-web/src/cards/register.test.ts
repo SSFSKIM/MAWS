@@ -28,7 +28,7 @@ import type { Me } from '../hub/me';
 import { adminDevice, endorsedBy, memberId, nextOf, rootedOrg, signedBy } from '../../test/org';
 import { memoryDeviceStore } from './device-store';
 import { memoryOrgPersistence, OrgStore } from './org-store';
-import { DeviceController, RegisterError, deviceEntry, deviceFor, type DeviceView } from './register';
+import { DeviceController, FORGET_UNTOLD, RegisterError, deviceEntry, deviceFor, type DeviceView } from './register';
 import { scopeLive, SHEET_REVOKED_KEY } from './sheet-keys';
 
 const ORIGIN = 'https://desk.example';
@@ -423,5 +423,44 @@ describe('a browser paired as another person (V23a)', () => {
     expect(JSON.parse(storage.getItem(SHEET_REVOKED_KEY)!)).toEqual({ [`${w.org.member}.${w.posted.at(-1)!.deviceId}`]: 'forget' });
     expect(scopeLive({ member: w.org.member, device: w.posted.at(-1)!.deviceId })).toBe(false);
     c.stop();
+  });
+
+  // the branch review: the word to the other tabs is itself a write, which a full store refuses
+  it('Forget on a store full of sheet keys tells the other tabs once their removal freed space', async () => {
+    /** A store full while it holds any sheet key: removing them frees the space. */
+    class FullOfSheets extends MemoryStorage {
+      override setItem(key: string, value: string): void {
+        if (this.keys().some((held) => held.startsWith('desk.sheet.'))) throw new DOMException('the store is full', 'QuotaExceededError');
+        super.setItem(key, value);
+      }
+    }
+    const storage = new FullOfSheets();
+    vi.stubGlobal('localStorage', storage);
+    const c = w.controller({ member: w.org.member });
+    await c.load();
+    await c.register(w.text, w.me);
+    const device = w.posted.at(-1)!.deviceId;
+    storage.setItem('desk.depth', '{}');
+    storage.setItem(`desk.sheet.${w.org.member}.${device}.ref-1.s-1.draft.q1`, JSON.stringify({ v: 1, touchedAt: 1 })); // the store full from here
+    await c.forget();
+    expect(storage.keys()).toEqual(['desk.depth', SHEET_REVOKED_KEY]);
+    expect(JSON.parse(storage.getItem(SHEET_REVOKED_KEY)!)).toEqual({ [`${w.org.member}.${device}`]: 'forget' });
+    expect(w.view.getState()).toMatchObject({ record: null });
+    c.stop();
+  });
+
+  it('Forget on a store that stays full fails with the panel’s sentence, and the device is still paired', async () => {
+    const full = new MemoryStorage();
+    vi.stubGlobal('localStorage', full);
+    const d = w.controller({ member: w.org.member });
+    await d.load();
+    await d.register(w.text, w.me);
+    const kept = w.posted.at(-1)!.deviceId;
+    full.setItem(`desk.sheet.${w.org.member}.${kept}.ref-1.s-1.draft.q1`, JSON.stringify({ v: 1, touchedAt: 1 }));
+    full.full = true;
+    await expect(d.forget()).rejects.toThrow(new RegisterError(FORGET_UNTOLD));
+    expect(full.getItem(SHEET_REVOKED_KEY)).toBeNull();
+    expect(w.view.getState()).toMatchObject({ record: { deviceId: kept } });
+    d.stop();
   });
 });

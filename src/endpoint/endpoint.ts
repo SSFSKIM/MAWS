@@ -371,6 +371,7 @@ export class Endpoint implements EndpointModule {
       log,
     });
     this.rl10 = new Rl10({
+      ...(options.sheetBindings === undefined ? {} : { sheetBindings: options.sheetBindings }),
       stateDir: () => {
         if (this.#services === null) throw new Error('the endpoint has not started');
         return this.#services.machine.stateDir;
@@ -856,6 +857,9 @@ export class Endpoint implements EndpointModule {
     if (state.refusing !== null) return;
     // A provisioning interrupted mid-set (O14 M1) is whole again before anything below reads the directory.
     await completeProvisioning(state, org, log, () => this.rl10.forgetRecords());
+    // C6.3 (the branch review): the hand-off mark read and placed against the index now, a trusted transition, so no
+    // decision's read of a record starts a read of the spine or a write of the mark
+    this.rl10.members.startMarks();
     this.own.open();
     if (state.machineKey !== null) {
       try {
@@ -892,6 +896,7 @@ export class Endpoint implements EndpointModule {
     await this.actions.stop();
     this.subscriptions.stop();
     this.sheetCount?.stop(); // C6.3: the watch outside the spine stops with it
+    this.rl10.members.stopMarks();
     this.streams.stop();
     this.forwards.stop();
     this.leases.stop(); // P5 O7 M5c
