@@ -48,7 +48,7 @@ afterEach(async () => {
 
 function options(env: Record<string, string> = {}): Partial<DaemonOptions> {
   return {
-    env: { MAWS_USER_DATA: scene.root, MAWS_TASK_BOARD: '1', SMINOS_HOME: home, HOME: join(scene.root, 'home'), CLAUDE_CONFIG_DIR: join(scene.root, 'claude'), MAWS_SMINOS_CLI: FAKE_SMINOS_BOARD, ...env },
+    env: { MAWS_USER_DATA: scene.root, MAWS_TASK_BOARD: '1', MAWS_TASK_BOARD_WAKE: '0', SMINOS_HOME: home, HOME: join(scene.root, 'home'), CLAUDE_CONFIG_DIR: join(scene.root, 'claude'), MAWS_SMINOS_CLI: FAKE_SMINOS_BOARD, ...env },
     permanentClient: true,
     claimSpine: true,
     spine: { wakeOnEvents: true },

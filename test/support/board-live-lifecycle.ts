@@ -117,17 +117,23 @@ export async function sweep(ops: ProcessOps, marks: string[], times: { termMs?: 
   return { scanned: true, ended, left: after.filter((p) => marked(p.line, marks)).map((p) => named({ pid: p.pid, command: commandOf(p.line) })) };
 }
 
-/** Every process that carries a mark sent SIGKILL at once, with no wait: the spend's cap, passed. What was signalled, or null when the scan failed. */
+/**
+ * Every process that carries a mark sent SIGKILL at once, with no wait: the spend's cap, passed. Each is signalled only
+ * while its pid is still the process the scan saw, its start read again just before the signal (as `end` does), so a pid
+ * freed and taken by another process since, or one whose start was not read, is never signalled. What was signalled, or
+ * null when the scan failed.
+ */
 export function killMarked(ops: ProcessOps, marks: string[]): string[] | null {
   const found = ops.scan();
   if (found === null) return null;
-  return found.filter((p) => marked(p.line, marks)).map((p) => {
+  return found.filter((p) => marked(p.line, marks)).flatMap((p) => {
+    if (p.start === undefined || ops.identity(p.pid) !== p.start) return [];
     try {
       ops.signal(p.pid, 'SIGKILL');
     } catch {
       // exited meanwhile
     }
-    return named({ pid: p.pid, command: commandOf(p.line) });
+    return [named({ pid: p.pid, command: commandOf(p.line) })];
   });
 }
 

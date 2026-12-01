@@ -54,12 +54,15 @@ const underTestRunner = (): boolean => Boolean(process.env.VITEST) || process.en
 const set = (value: string | undefined): string | undefined => (value === undefined || value === '' ? undefined : value);
 
 export async function locateSminos(deps: LocateDeps): Promise<Located> {
-  const found = await find(deps);
+  const found = await locateCommand(deps);
   if ('reason' in found) return found;
   return prove({ path: found.path, env: { ...deps.shell, SMINOS_HOME: deps.home }, source: found.source }, deps);
 }
 
-async function find(deps: LocateDeps): Promise<{ path: string; source: SminosCli['source'] } | Extract<Located, { ok: false }>> {
+type FindDeps = Pick<LocateDeps, 'env' | 'shell' | 'configHome' | 'underTest' | 'systemRoot'>;
+
+// Where the command is, and nothing more: it proves nothing and the path may not run; a caller that spawns it uses locateSminos.
+export async function locateCommand(deps: FindDeps): Promise<{ path: string; source: SminosCli['source'] } | Extract<Located, { ok: false }>> {
   const named = set(deps.env.MAWS_SMINOS_CLI) ?? set(deps.shell.MAWS_SMINOS_CLI);
   if (named !== undefined) return isAbsolute(named) ? { path: named, source: 'named' } : { ok: false, reason: 'not-runnable', detail: DETAIL.notAbsolute };
   if (deps.underTest ?? underTestRunner()) return { ok: false, reason: 'not-installed', detail: DETAIL.notInstalled };
@@ -77,7 +80,7 @@ const readJson = async (path: string): Promise<unknown> => JSON.parse(await read
 // The install paths of the plugin's user-scope installations enabled where no project applies, in the registry's
 // order. Enablement merges the managed settings (each fragment over the one before it, the last first) over the user's,
 // the higher precedence winning per plugin id, as src/services/owner/resolve-style.ts reads it.
-async function userInstallations(deps: LocateDeps): Promise<string[]> {
+async function userInstallations(deps: FindDeps): Promise<string[]> {
   const registry = asObject(await readJson(join(deps.configHome, 'plugins', 'installed_plugins.json')).catch(() => null));
   const plugins = registry?.version === 2 ? asObject(registry.plugins) : null;
   if (plugins === null) return [];

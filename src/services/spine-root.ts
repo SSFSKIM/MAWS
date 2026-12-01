@@ -66,7 +66,8 @@ import { feedSheetItems } from './sheet/attention'; // the question sheet's C3 M
 import { createTaskBoardService, type TaskBoardService } from './task-board/service'; // the Task Board's B2 M1
 import { boardOn } from './task-board/on'; // the Task Board's B3 M1
 import { registerTaskBoard } from './task-board/register'; // the Task Board's B3 M1
-import { watchBoard } from './task-board/watch'; // the Task Board's B3 M1
+import { watchBoard, type BoardWatch } from './task-board/watch'; // the Task Board's B3 M1
+import { startBoardWaker, wakeOn, type BoardWaker } from './task-board/waker'; // the Task Board's B3 M4
 import { feedBoardItems } from './task-board/attention'; // the Task Board's B3 M3
 import { startSheetTeller } from './sheet/owed'; // the question sheet's C5 M4
 import { startLibrary } from './library';
@@ -104,6 +105,17 @@ import { createSpineView } from './sessions/spine-view';
 import { stopParts, type Part } from './stop-parts';
 import { allSettling, Work, type Settling } from './work';
 import { startYield } from './sessions/yield';
+
+/**
+ * A session's current transcript: the index row's path while it names the session's current engine session id (a
+ * /clear or a fork leaves the row naming the earlier file), else where the engine writes that id's; null with no engine
+ * session. The teller's and the board waker's last-writer reads (B3's whole-branch review: a stale row's file could say
+ * MAWS wrote last while a terminal writes the current one) and the checkout reader's.
+ */
+export async function currentTranscriptOf(known: string | null | undefined, record: { directory: string; engineSessionId: SessionId | null }, engineEnv: NodeJS.ProcessEnv): Promise<string | null> {
+  if (record.engineSessionId === null) return null;
+  return known?.endsWith(`/${record.engineSessionId}.jsonl`) ? known : transcriptPathOf(engineEnv, record.directory, record.engineSessionId);
+}
 
 export interface SpineData {
   readonly lock: SpineLock;
@@ -145,7 +157,7 @@ export async function openSpineData(profile: string, { build, lock: given, syste
 // P5: `need`, a command waits on the engine host (mawsd wakes a parked one for it; main's host is never parked).
 // The question sheet's C5 (M4, F38): `want`, the sheet's statement of need (mawsd's: the load becomes wanted, and a parked
 // host is woken; resolves once a welcome is current); absent (a stand-in root's hosts), it resolves at once.
-export type SpineHosts = Pick<HostSupervisor, 'dispatch' | 'onEvent' | 'onState' | 'onStreaming' | 'streaming' | 'snapshot' | 'setResync'> & { replay?: HeldReplay; need?(): void; want?(reason: 'sheet'): Promise<void>; handoverState?: HostSupervisor['handoverState'] /* O16 panel 1 */; peer?: HostSupervisor['peer'] /* P5 O7 M9: the engine host's welcome, for its capabilities */ };
+export type SpineHosts = Pick<HostSupervisor, 'dispatch' | 'onEvent' | 'onState' | 'onStreaming' | 'streaming' | 'snapshot' | 'setResync'> & { replay?: HeldReplay; need?(): void; want?(reason: 'sheet' | 'board'): Promise<void>; handoverState?: HostSupervisor['handoverState'] /* O16 panel 1 */; peer?: HostSupervisor['peer'] /* P5 O7 M9: the engine host's welcome, for its capabilities */ };
 
 export interface SpineDeps {
   profile: string; // <userData>, the daemon's profile (O3 §1)
@@ -191,6 +203,11 @@ export interface SpineRoot {
   settled(): Promise<void>;
   busy(): boolean;
   stop(): void;
+  // The Task Board's B3 M4 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §20, Q23; HR4): a release or a
+  // yield has begun, said before the seam waits for `settled()`, so a part that starts work of its own stops admitting
+  // it. Each part registered for it is told in its own `try`, a throw logged and passed over; it returns nothing, holds
+  // nothing and fails nothing. One-way: a release once begun never returns to loaded. Only the board's waker registers.
+  releasing?(): void;
   // P5 O3-D M6 (fix round 1; mawsd's discovery wake): whether the index holds the engine host's latest scan, its
   // discoveries applied (IndexSessionSource.discoveryApplied), and each time it comes to; and, later in the same pass, the
   // registry's holders folded (C4 M3, T29), which only that wake awaits. Optional for a stand-in root.
@@ -222,6 +239,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   data.bindEngineEnv?.(engineEnv); // P5 O7 M9: the machine route's legacy route resolves under the engine's environment
   const spineRuns = data.refused === null;
   const parts: Part[] = []; // in today's shutdown order (D21), each stopped whatever an earlier one threw
+  const releasers: Part[] = []; // the Task Board's B3 M4 (HR4): the parts told when a release begins, each whatever an earlier one threw
   // P5 O3-D M2: every command and intercept the parts register counted while it runs, and what each part has in flight
   const commands = new Work();
   const bus = countingBus(deps.bus, commands);
@@ -387,6 +405,9 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   // from the sheet's inputs, in every run that holds the spine. It reads nothing of the index, so lane A's condition is not
   // its own, and making it starts nothing: the command is found and run only when a board is asked for.
   let taskBoard: TaskBoardService | undefined;
+  let boardWatch: BoardWatch | undefined; // B3 M4: the waker's triggers
+  let boardIsOn: Promise<boolean> = Promise.resolve(false); // B2's switch, asked once (Q2)
+  let boardWaker: BoardWaker | null = null; // B3 M4 (§20): started below, where the session service is, when the switches say so
   if (spineRuns) {
     const home = engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv));
     const service = createTaskBoardService({
@@ -394,11 +415,14 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       shell: engineEnv,
       env: deps.env,
       configHome: engineEnv.then((env) => claudeConfigDir(env, env.HOME || deps.home)),
+      wakes: () => (boardWaker === null ? null : boardWaker.running()), // B3 M4 (Q7): a read carries `wakesMaws` once a waker is started
     });
     // The Task Board's B3 M1 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §17, Q2, Q3): the wire over
     // the service, and the watch of the store's stamp, which runs a timer and a command only once B2's switch, asked
     // once here, says the board is on; off, it answers `{ on: false }` and the other commands answer what the service does
-    const watch = watchBoard({ service, home, on: boardOn(deps.env, () => engineEnv), wakes: () => false, emit: (state) => void bus.emit('taskBoard.changed', state) });
+    boardIsOn = boardOn(deps.env, () => engineEnv);
+    const watch = watchBoard({ service, home, on: boardIsOn, wakes: () => boardWaker?.running() ?? false, emit: (state) => void bus.emit('taskBoard.changed', state) });
+    boardWatch = watch;
     registerTaskBoard(service, watch, bus.register);
     // M3 (§19; Q9, Q10): each open blocking task whose target the index holds, and not archived, is a silent item of that
     // session's list, projected at each read of the watch and each change of the index; nothing while the board is off,
@@ -568,6 +592,12 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     // The question sheet's C5 (M4, §W): the teller, where the sheet service and the session service both are. It tells
     // the engine host what each session's sheet shows owed, and starts a session with no process that MAWS ran last; it
     // reads the link's welcome and never dispatches to learn it, and wakes a parked host only through `want`.
+    // a session's transcript, as the teller and the board's waker read who wrote it last (currentTranscriptOf)
+    const transcriptOf = async (appSessionId: AppSessionId): Promise<string | null> => {
+      const record = index.sessions.get(appSessionId);
+      if (record === null) return null;
+      return currentTranscriptOf(index.sessions.summaryOf(appSessionId)?.transcriptPath, record, await engineEnv);
+    };
     if (sheet !== undefined && index.unavailable === null) {
       const teller = startSheetTeller({
         sheet,
@@ -590,19 +620,51 @@ export function startSpine(deps: SpineDeps): SpineRoot {
         sessions: {
           record: (appSessionId) => index.sessions.get(appSessionId),
           onChange: (listener) => index.sessions.onChange((record) => listener(record.appId)),
-          transcriptOf: async (appSessionId) => {
-            const record = index.sessions.get(appSessionId);
-            if (record === null) return null;
-            const known = index.sessions.summaryOf(appSessionId)?.transcriptPath;
-            if (known) return known;
-            return record.engineSessionId === null ? null : transcriptPathOf(await engineEnv, record.directory, record.engineSessionId);
-          },
+          transcriptOf,
           acquire: (appSessionId, reason, options) => service.acquire(appSessionId, reason, options),
           onMessageCleared: (listener) => service.onMessageCleared(listener), // the branch review, finding 5
         },
         log: (line) => console.warn(line),
       });
       parts.splice(parts.findIndex(([name]) => name === 'index'), 0, ['sheet teller', () => teller.stop()]); // stopped before the index it reads closes
+    }
+    // The Task Board's B3 M4 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §20; Q14 to Q19, Q23): the
+    // waker, where the board's service and the session service both are, with the attention list and the index, once
+    // the board's switch and the wake switch both say on. It starts a MAWS-run session an act asked to wake and has the
+    // door tell it; it writes nothing into a session. Its passes are the root's work, and a release tells it first.
+    if (taskBoard !== undefined && boardWatch !== undefined && attention && index.unavailable === null) {
+      const board = taskBoard;
+      const watch = boardWatch;
+      const waking = new Work();
+      settling.push(waking);
+      let released = false; // a release began, or the root stopped, before the switches answered
+      void Promise.all([boardIsOn, wakeOn(deps.env, () => engineEnv)]).then(([on, wake]) => {
+        if (!on || !wake || released) return;
+        boardWaker = startBoardWaker({
+          board,
+          watch,
+          sessions: {
+            byEngineId: (engineSessionId) => index.sessions.getByEngineId(engineSessionId as SessionId),
+            onChange: (listener) => index.sessions.onChange((record) => listener(record.appId)),
+            transcriptOf,
+            acquire: (appSessionId, reason, options) => service.acquire(appSessionId, reason, options),
+            onMessageCleared: (listener) => service.onMessageCleared(listener),
+          },
+          host: { onWelcome: (listener) => hosts.onStreaming('engine-host', listener), want: (reason) => hosts.want?.(reason) ?? Promise.resolve() },
+          work: waking,
+          // the probe answered: a read carries the new `wakesMaws`, so the windows' state and the cards follow it
+          onRunning: () => void board.board().then((read) => watch.feed(read)),
+          log: (line) => console.warn(line),
+        });
+      });
+      releasers.push(['board waker', () => {
+        released = true;
+        boardWaker?.quiesce();
+      }]);
+      parts.splice(parts.findIndex(([name]) => name === 'index'), 0, ['board waker', () => {
+        released = true;
+        boardWaker?.stop();
+      }]); // stopped before the index it reads closes
     }
     // The sweep keeps the machine's interest union (D11): on the embedded shape main's interest report's set
     const inactiveArchive = new InactiveArchive({
@@ -747,8 +809,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       if (spineView.view.unavailable() !== null) return null;
       const record = index.sessions.get(appId);
       if (!record?.engineSessionId) return null;
-      const known = index.sessions.summaryOf(appId)?.transcriptPath;
-      return known?.endsWith(`/${record.engineSessionId}.jsonl`) ? known : transcriptPathOf(await engineEnv, record.directory, record.engineSessionId);
+      return currentTranscriptOf(index.sessions.summaryOf(appId)?.transcriptPath, record, await engineEnv);
     },
     grants,
     links, // U6b-4c
@@ -820,6 +881,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     settled: () => root.settled(),
     busy: () => root.busy(),
     stop: () => stopParts('spine', parts),
+    releasing: () => stopParts('spine (releasing)', releasers), // B3 M4 (HR4)
     discovery: { generation: () => indexSource.discoveryGeneration(), applied: () => indexSource.discoveryApplied(), onApplied: (listener) => indexSource.onDiscoveryApplied(listener), onHoldersFolded: (listener) => indexSource.onHoldersFolded(listener) },
     ...(channel === undefined ? {} : { channel }), // P5 O8 M7b
     projects: () => index.projectsSource(), // the project registry: asked by mawsd alone

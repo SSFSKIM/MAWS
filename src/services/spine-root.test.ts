@@ -19,7 +19,7 @@ import { startFakeBridge, type FakeBridge } from '../../test/support/fake-bridge
 import { FakeSpineHost } from '../../test/support/fake-spine-host';
 import { CHECKOUTS_COMMANDS, CONNECTORS_COMMANDS, LIBRARY_CATALOG_COMMANDS, SPINE_COMMANDS } from '../../test/support/spine-lists';
 import { fixtureSession, seedRecord } from '../../test/support/sheet-records';
-import { FAKE_SMINOS_BOARD, heardCalls, seedStore } from '../../test/support/task-board-records';
+import { FAKE_SMINOS_BOARD, heardCalls, installedStandIn, seedStore } from '../../test/support/task-board-records';
 import { FIXTURE_DIR } from '../../test/support/fixtures';
 import { item, status as engineStatus } from '../../test/support/builders';
 import { summary, tempDir } from '../../test/support/index-fixture';
@@ -29,7 +29,7 @@ import { IndexSessionSource } from './index/source';
 import { STREAM_GRACE_MS } from './lane-a/attention';
 import { ScmService } from './scm/service';
 import { transcriptPathOf } from './sessions/context';
-import { openSpineData, startSpine, type SpineData, type SpineRoot } from './spine-root';
+import { currentTranscriptOf, openSpineData, startSpine, type SpineData, type SpineRoot } from './spine-root';
 import { takeSpineLock } from './settings/spine-lock';
 
 const JOURNAL = join(FIXTURE_DIR, 'permission-roundtrip.jsonl');
@@ -359,6 +359,29 @@ describe('the spine and the checkouts composed under plain Node', () => {
     expect(heardCalls(heard)).toEqual([]);
     expect(await spine.taskBoard?.board()).toMatchObject({ ok: true, board: { seq: 4, tasks: [{ id: 't2' }] } });
     expect(heardCalls(heard).map((call) => call.argv[0] === 'sheet' ? 'probe' : call.argv.join(' '))).toEqual(['probe', 'task list --json']);
+  });
+
+  // The Task Board's B3 M4 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §20; Q7, Q18): the waker is
+  // started only where the board's switch and the wake switch are both on, under a sminos whose set knows `tell`
+  it('with the wake switch off, starts no waker: a board read carries no wakesMaws, and the windows are told it is false', async () => {
+    const engineEnv = Promise.resolve<Record<string, string>>({ HOME: join(dir.path, 'home'), CLAUDE_CONFIG_DIR: join(dir.path, 'claude'), PATH: process.env.PATH ?? '' });
+    const bus = fakeBus();
+    const { spine } = compose(await openSpineData(profile, { build: BUILD }), new FakeSpineHost(), bus, { engineEnv, env: { MAWS_SMINOS_CLI: installedStandIn(join(dir.path, 'plugin'), 5), MAWS_TASK_BOARD: '1', MAWS_TASK_BOARD_WAKE: '0' } }); // the switch off by its variable: on by default since M5
+    await vi.waitFor(() => expect(bus.emittedOf('taskBoard.changed').at(-1)).toMatchObject({ on: true, seq: 0 }), { timeout: 10_000 });
+    expect(await spine.taskBoard!.board()).not.toHaveProperty('wakesMaws');
+    expect(bus.emittedOf('taskBoard.changed').map((state) => (state.on ? state.wakesMaws : null))).not.toContain(true);
+    expect(spine.releasing).toBeTypeOf('function');
+    spine.releasing!(); // nothing registered for it here but the waker's slot, which holds none
+  });
+
+  it('with both switches on and a sminos of set version 5, starts the waker: a read carries wakesMaws true, and the windows are told it', async () => {
+    const engineEnv = Promise.resolve<Record<string, string>>({ HOME: join(dir.path, 'home'), CLAUDE_CONFIG_DIR: join(dir.path, 'claude'), PATH: process.env.PATH ?? '' });
+    const bus = fakeBus();
+    const { spine } = compose(await openSpineData(profile, { build: BUILD }), new FakeSpineHost(), bus, { engineEnv, env: { MAWS_SMINOS_CLI: installedStandIn(join(dir.path, 'plugin'), 5), MAWS_TASK_BOARD: '1', MAWS_TASK_BOARD_WAKE: '1' } });
+    await vi.waitFor(() => expect(bus.emittedOf('taskBoard.changed').at(-1)).toMatchObject({ on: true, wakesMaws: true }), { timeout: 10_000 });
+    expect(await spine.taskBoard!.board()).toMatchObject({ ok: true, wakesMaws: true });
+    spine.releasing!(); // the release's notice: the waker stops admitting work, and says so on the next read
+    expect(await spine.taskBoard!.board()).toMatchObject({ ok: true, wakesMaws: false });
   });
 
   // The branch review of #890 (S2): an archive moves only the index's flag; the archived session's questions leave the
@@ -1225,5 +1248,19 @@ describe('the spine and the checkouts composed under plain Node', () => {
     expect(await bus.invoke('connectors.servers', { artifactId: '11111111-1111-4111-8111-111111111111', tools: [] })).toMatchObject({ ok: true });
     expect(await bus.invoke('delivery.status', { target: 'drive', artifactId: '11111111-1111-4111-8111-111111111111' })).toEqual({ ok: true, value: { target: 'drive', state: 'absent' } }); // no gws on its PATH
     expect(await bus.invoke('delivery.receipts', undefined)).toEqual({ ok: true, value: { receipts: [] } });
+  });
+});
+
+describe('a session’s current transcript, as the teller, the board’s waker and the checkout reader read it', () => {
+  const env = { HOME: '/h', CLAUDE_CONFIG_DIR: '/h/.claude' };
+  const now = '22222222-2222-4222-8222-222222222222' as SessionId;
+  const earlier = '11111111-1111-4111-8111-111111111111' as SessionId;
+  it('keeps the index row’s path only while it names the current engine session, else reads where the engine writes it', async () => {
+    const written = await transcriptPathOf(env, '/r', now);
+    expect(await currentTranscriptOf(`/moved/${now}.jsonl`, { directory: '/r', engineSessionId: now }, env)).toBe(`/moved/${now}.jsonl`);
+    // a /clear or a fork: the row still names the earlier file, whose last writer is not the current session's
+    expect(await currentTranscriptOf(`/moved/${earlier}.jsonl`, { directory: '/r', engineSessionId: now }, env)).toBe(written);
+    expect(await currentTranscriptOf(undefined, { directory: '/r', engineSessionId: now }, env)).toBe(written);
+    expect(await currentTranscriptOf(`/moved/${earlier}.jsonl`, { directory: '/r', engineSessionId: null }, env)).toBeNull();
   });
 });

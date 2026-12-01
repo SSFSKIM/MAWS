@@ -35,6 +35,10 @@ function wired() {
       calls.push(['act', lines]);
       return VERDICTS;
     },
+    // the waker's verbs (B3's M4), which nothing here asks
+    waiting: () => Promise.reject(new Error('not asked here')),
+    tell: () => Promise.reject(new Error('not asked here')),
+    setVersion: () => Promise.reject(new Error('not asked here')),
     stop: () => {},
   };
   const watch: BoardWatch = { state: () => STATE, snapshot: () => null, onRead: () => () => {}, onStamp: () => () => {}, feed: (read) => void fed.push(read), stop: () => {} };
