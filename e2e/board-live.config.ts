@@ -12,10 +12,14 @@ import { appConfig } from './support/board-app-live';
 // other group collects it.
 //
 // The run's variables are checked here, at every read of this file (the runner's and the worker's), so a run named
-// wrongly, or one with neither variable or both, stops before anything starts. Playwright's own output, which it clears
-// before the test body, is a directory this read makes fresh under /tmp; the evidence goes where BOARD_APP_OUT says.
-runKind(process.env, APP_DRY);
-appConfig();
+// wrongly, or one with neither variable or both, stops before anything starts. A listing (`playwright test --list`, how
+// the gate's scripts learn which specs a group collects) runs nothing, so it is not refused. Playwright's own output,
+// which it clears before the test body, is a directory this read makes fresh under /tmp; the evidence goes where
+// BOARD_APP_OUT says.
+if (!process.argv.includes('--list')) {
+  runKind(process.env, APP_DRY);
+  appConfig();
+}
 
 export default defineConfig({
   ...base,
