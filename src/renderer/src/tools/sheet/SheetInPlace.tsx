@@ -2,7 +2,8 @@
 // composite's §8.1; frame 5): where the Overview's session card and the project channel's waiting cards would mount a
 // request card for a sheet question, the session's sheet questions together mount one `SessionSheet` at `density:
 // 'compact'`, each question folded to its line until chosen, one Send, over the same store and host as the side sheet.
-// A session with no sheet this window can read (another machine's, until C6) draws `fallback`, today's card.
+// A session with no sheet this window can read (another machine's that does not serve the sheet) draws `fallback`, today's
+// card. C6.2 (Z21): another machine's sheet is drawn here as the side sheet draws it, its stubs as too large.
 import type { ReactNode } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { SessionSheet } from '../../sheet';
@@ -16,7 +17,7 @@ export function SheetInPlace({ appSessionId, className, head = null, fallback = 
   return (
     <div className={className} data-sheet-in-place={sheet.session}>
       {head}
-      <SessionSheet model={sheet.model} memory={sheet.memory} onMemory={sheet.onMemory} host={sheet.host} density="compact" unavailable={sheet.unavailable} live={sheet.live} />
+      <SessionSheet model={sheet.model} memory={sheet.memory} onMemory={sheet.onMemory} host={sheet.host} density="compact" unavailable={sheet.unavailable} live={sheet.live} tooLarge={sheet.tooLarge} />
     </div>
   );
 }

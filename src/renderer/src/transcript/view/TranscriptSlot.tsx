@@ -46,6 +46,7 @@ import { useLaneAStreaming } from '../../lane-a/stream/use-overlay'; // P5 O9 M5
 import { useRemoteLaneA } from '../../lane-a/remote-session'; // P5 O9 M9
 import { useSessionControls } from '../../session/controls/controls-for'; // P5 O9 M5
 import { useRegisteredActions, useRegisteredRequestRenderer } from './registry';
+import { useSheetKnown } from '../../tools/sheet/known'; // the question sheet's C6.2
 import { storeKeyOf, Transcript } from './Transcript';
 
 // P5 O9 M9: loaded only when another machine's session is shown, so the plane transcript it draws through stays out of
@@ -170,6 +171,7 @@ function LocalTranscriptSlot({ appSessionId, agentId, className, startAt, presen
   const promptAuthor = usePromptAuthor(agentId === undefined ? appSessionId : null); // board 525: another member's session names its prompts' authors
   const compacting = useCompactingSince(agentId === undefined ? appSessionId : null); // UX wave U3b (M4): a session's, never a child's
   const summaries = useSummaries(agentId === undefined ? appSessionId : null, storeKey);
+  const sheetSession = useSheetKnown(appSessionId); // the question sheet's C6.2 (Z13): a child's rows read the session's sheet too
   return (
     <Transcript
       source={source}
@@ -192,6 +194,7 @@ function LocalTranscriptSlot({ appSessionId, agentId, className, startAt, presen
       waiting={waiting}
       compacting={compacting}
       summaries={summaries}
+      sheetSession={sheetSession}
     />
   );
 }

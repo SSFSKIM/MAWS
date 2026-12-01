@@ -288,6 +288,66 @@ describe('the channel feed', () => {
 });
 
 
+// The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md, §Q2, Z3): the machine's
+// `sheet` feed goes only on a channel whose endpoint listed `rl2.sheet`, judged here at its subscribe and at every resend,
+// since an endpoint older than the name reads its `sub` malformed and closes the channel.
+describe('the sheet feed', () => {
+  it('names no session, project or cursor to an endpoint that listed `rl2.sheet`, again on each such channel', () => {
+    const h = harness();
+    h.channel.peer = ['rl2.feeds', 'rl2.sheet'];
+    const s = h.table.subscribe({ feed: 'sheet' }, h.sink, null);
+    expect(h.subs()).toEqual([{ t: 'sub', sub: s.id, feed: 'sheet', cursor: null, credit: 1024 * 1024 }]);
+    h.table.onCurrent();
+    expect(h.subs()).toHaveLength(2);
+    expect(h.subs().at(-1)).toEqual({ t: 'sub', sub: s.id, feed: 'sheet', cursor: null, credit: 1024 * 1024 });
+  });
+
+  it('ends `not-offered`, never sent, on a channel whose endpoint lists no `rl2.sheet`, at its subscribe or at a resend', async () => {
+    const h = harness();
+    h.channel.peer = ['rl2.feeds'];
+    h.table.subscribe({ feed: 'sheet' }, h.sink, null);
+    await Promise.resolve();
+    expect(h.subs()).toEqual([]);
+    expect(h.heard).toEqual([['ended', 'not-offered']]);
+    expect(h.table.size).toBe(0);
+
+    // kept across channels: sent on the one that lists the name, and not on the next, an older build's, where it ends
+    const kept = harness();
+    kept.channel.peer = ['rl2.feeds', 'rl2.sheet'];
+    kept.table.subscribe({ feed: 'sheet' }, kept.sink, null);
+    expect(kept.subs()).toHaveLength(1);
+    kept.channel.current = false;
+    kept.channel.peer = ['rl2.feeds']; // the next channel's endpoint, which never heard the name
+    kept.channel.current = true;
+    kept.table.onCurrent();
+    await Promise.resolve();
+    expect(kept.subs()).toHaveLength(1);
+    expect(kept.heard).toEqual([['ended', 'not-offered']]);
+    expect(kept.table.size).toBe(0); // the table asks it of no later channel: the adapter subscribes again where the name is listed
+
+    // a channel whose endpoint lists `rl2.sheet` and no `rl2.feeds` is asked for no feed at all
+    const bare = harness();
+    bare.channel.peer = ['rl2.sheet'];
+    bare.table.subscribe({ feed: 'sheet' }, bare.sink, null);
+    await Promise.resolve();
+    expect(bare.subs()).toEqual([]);
+    expect(bare.heard).toEqual([['ended', 'not-offered']]);
+  });
+
+  it('holds a subscription made with no channel current and judges it on the channel that comes', async () => {
+    const h = harness();
+    h.channel.current = false;
+    h.table.subscribe({ feed: 'sheet' }, h.sink, null);
+    expect(h.sent).toEqual([]);
+    h.channel.peer = ['rl2.feeds'];
+    h.channel.current = true;
+    h.table.onCurrent();
+    await Promise.resolve();
+    expect(h.subs()).toEqual([]);
+    expect(h.heard).toEqual([['ended', 'not-offered']]);
+  });
+});
+
 // 2026-11-06 (`rl2.agent-scope`): a lane A stream of one subagent's transcript names its agent only to an endpoint that
 // listed the capability, on each channel, its cursor resumed as any; to one that did not (an older endpoint, which would
 // pass the field by and serve the main transcript) it is never sent and ends `not-offered`.

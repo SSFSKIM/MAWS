@@ -21,6 +21,7 @@ import { useOlderPages } from './older-pages';
 import { LANE_A_WORDS } from '../../session/controls/lane-a';
 import { usePromptAuthor } from '../../sessions/share/reader'; // board 525
 import { useCompactingSince } from '../../stores/compacting'; // UX wave U3b (M4)
+import { useSheetKnown } from '../../tools/sheet/known'; // the question sheet's C6.2
 
 const NO_ROWS: readonly Row[] = [];
 
@@ -47,6 +48,7 @@ export function RemoteTranscriptSlot({ appSessionId, className, startAt, present
   const promptAuthor = usePromptAuthor(appSessionId); // board 525: another member's session names its prompts' authors
   const ownerLane = useViewLane(appSessionId); // UX wave U2b: its channel is not read over the link, so this app's switch decides
   const compacting = useCompactingSince(appSessionId); // UX wave U3b (M4): between its bridge's `compact` start and end
+  const sheetSession = useSheetKnown(appSessionId); // the question sheet's C6.2 (Z13): its sheet rows find its sheet by its id
   // Older rows when the reader reaches the top, while what is drawn does not fill the pane, and after a page that drew
   // nothing new; the reader's place kept through each (the desk's own rules, lifted with the plane transcript).
   const list = useRef<TranscriptListHandle>(null);
@@ -87,6 +89,7 @@ export function RemoteTranscriptSlot({ appSessionId, className, startAt, present
         promptAuthor={promptAuthor}
         compacting={compacting}
         summaries={LIVE_LINE_ALONE} // UX wave U2b (M7): no summary is read from another machine in this landing
+        sheetSession={sheetSession}
       />
     </>
   );

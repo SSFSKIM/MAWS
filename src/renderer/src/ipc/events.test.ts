@@ -26,6 +26,7 @@ import { useNotices } from '../stores/notices';
 import { ownersLabel } from '../sidebar/owners'; // P5 O8 M5
 import { resetRemoteLaneBStore } from '../lane-b/remote-session'; // P5 O7 M2
 import { remoteSessionState } from '../lane-b/test-support/remote-session';
+import { connectSheets, resetSheetStore, selectSheetMemory, selectSheetModel, updateSheetMemory, useSheets, watchSheet } from '../stores/sheet'; // the question sheet's C6.2
 
 // P5 O6 M2: `fake` stands for main (its answers, events and the saved layout hold bare ids); the shell connects through
 // the page's client over it, so the stores hold addresses (`A`, `at(id)`), and a saved layout from before O6 reads lifted.
@@ -964,5 +965,95 @@ describe('the project registry', () => {
     fake.event('org.projects.changed', registryOf(['newer']));
     await fake.reply('org.projects', registryOf(['older']));
     expect([...stores.sessions.getState().projects.keys()]).toEqual([onB('newer')]);
+  });
+});
+
+// The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md §Q4): whether a machine
+// serves the sheet is followed by its roster entry's own listing at every word of the roster, not by its generation.
+describe('another machine’s sheets, by the roster', () => {
+  const ENGINE = '5eed0000-0000-4000-8000-0000000000d4';
+  const KEY = addressOf(OTHER_MACHINE, ENGINE);
+  const serving = (generation: number, listing: string[] | undefined): MachineState => ({ ...other('up', generation), ...(listing && { capabilities: listing }) });
+  const asked = (fake: FakeClient, name: 'sheet.list' | 'sheet.view') => fake.machines(name).filter((machine) => machine === OTHER_MACHINE).length;
+  const page = { v: 1, session: ENGINE, exists: true, seq: 1, cut: '0'.repeat(32), page: 0, pages: 1, items: [], door: { known: false } };
+  afterEach(() => resetSheetStore());
+
+  it('lists a machine whose entry lists rl2.sheet at each new generation or when it starts listing it, forgets it when it stops within a generation or leaves, and asks one without it nothing', async () => {
+    const { fake, disconnect } = setup(0, { machines: [LOCAL_ENTRY, serving(1, ['rl2.project-acts'])] });
+    const off = connectSheets(pageClient(fake));
+    await fake.reply('sheet.list', { sessions: [], door: { known: false } }); // this Mac's
+    const unwatch = watchSheet(KEY);
+    expect(asked(fake, 'sheet.list')).toBe(0);
+    expect(asked(fake, 'sheet.view')).toBe(0);
+    expect(selectSheetModel(useSheets.getState(), KEY)).toBeNull(); // no sheet: today's behaviour
+
+    fake.event('machines.changed', { machines: [LOCAL_ENTRY, serving(1, ['rl2.project-acts', 'rl2.sheet'])] }); // the same generation, a new channel
+    expect(asked(fake, 'sheet.list')).toBe(1);
+    await fake.reply('sheet.list', { sessions: [], door: { known: false } });
+    expect(asked(fake, 'sheet.view')).toBe(1); // the watched session, read
+    fake.event('machines.changed', { machines: [LOCAL_ENTRY, serving(1, ['rl2.sheet'])] }); // listed at the last word too
+    expect(asked(fake, 'sheet.list')).toBe(1);
+
+    fake.event('machines.changed', { machines: [LOCAL_ENTRY, serving(1, [])] }); // it stops serving inside the generation
+    await fake.reply('sheet.view', page); // asked before: lands nowhere
+    expect(selectSheetModel(useSheets.getState(), KEY)).toBeNull();
+    expect(useSheets.getState().models.has(KEY)).toBe(true);
+
+    fake.event('machines.changed', { machines: [LOCAL_ENTRY, other('down', 1)] }); // down: asked nothing
+    fake.event('machines.changed', { machines: [LOCAL_ENTRY, serving(2, ['rl2.sheet'])] }); // up again, serving
+    expect(asked(fake, 'sheet.list')).toBe(2);
+    await fake.reply('sheet.list', { sessions: [], door: { known: false } });
+    expect(asked(fake, 'sheet.view')).toBe(2);
+    await fake.reply('sheet.view', page);
+    expect(selectSheetModel(useSheets.getState(), KEY)).not.toBeNull();
+    fake.event('machines.changed', { machines: [LOCAL_ENTRY, other('down', 2)] }); // a link down keeps the sheet as last known
+    expect(selectSheetModel(useSheets.getState(), KEY)).not.toBeNull();
+    fake.event('machines.changed', { machines: [LOCAL_ENTRY, serving(3, ['rl2.sheet'])] });
+    expect(asked(fake, 'sheet.list')).toBe(3);
+
+    fake.event('machines.changed', { machines: [LOCAL_ENTRY] }); // it left the roster
+    expect(selectSheetModel(useSheets.getState(), KEY)).toBeNull();
+    await fake.reply('sheet.list', { sessions: [], door: { known: false } }); // its last list lands nowhere: no read follows
+    expect(asked(fake, 'sheet.view')).toBe(2);
+    unwatch();
+    off();
+    disconnect();
+  });
+
+  // fix round 1: a reconnect's grace reports the machine up with no listing, which is not a downgrade
+  // fix round 2: the first known listing after an omitted one lists and reads again, at the same generation
+  it('keeps a machine’s sheets and drafts through an entry that omits its listing, asking nothing then; lists and reads again at the next listing; forgets only a listing that lacks the name', async () => {
+    const { fake, disconnect } = setup(0, { machines: [LOCAL_ENTRY, serving(1, ['rl2.sheet'])] });
+    const off = connectSheets(pageClient(fake));
+    await fake.reply('sheet.list', { sessions: [], door: { known: false } }); // this Mac's
+    await fake.reply('sheet.list', { sessions: [], door: { known: false } }); // the machine's
+    const unwatch = watchSheet(KEY);
+    await fake.reply('sheet.view', page);
+    expect(selectSheetModel(useSheets.getState(), KEY)).not.toBeNull();
+    const draft = { revision: 1, picks: ['Yes'], text: '', images: [] };
+    updateSheetMemory(KEY, (current) => ({ ...current, drafts: new Map([['q1', draft]]) }));
+
+    fake.event('machines.changed', { machines: [LOCAL_ENTRY, serving(1, undefined)] }); // the grace: up, listing omitted
+    expect(selectSheetModel(useSheets.getState(), KEY)).not.toBeNull();
+    expect(asked(fake, 'sheet.list')).toBe(1);
+    expect(asked(fake, 'sheet.view')).toBe(1);
+    fake.event('machines.changed', { machines: [LOCAL_ENTRY, serving(1, ['rl2.sheet'])] }); // the channel back, the same generation
+    expect(asked(fake, 'sheet.list')).toBe(2); // listed again
+    await fake.reply('sheet.list', { sessions: [], door: { known: false } });
+    expect(asked(fake, 'sheet.view')).toBe(2); // and the watched session read again
+    await fake.reply('sheet.view', page);
+    expect(selectSheetModel(useSheets.getState(), KEY)).not.toBeNull();
+    expect(selectSheetMemory(useSheets.getState(), KEY).drafts.get('q1')).toEqual(draft);
+    fake.event('machines.changed', { machines: [LOCAL_ENTRY, serving(1, ['rl2.sheet'])] }); // listed at the last word: nothing more
+    expect(asked(fake, 'sheet.list')).toBe(2);
+
+    fake.event('machines.changed', { machines: [LOCAL_ENTRY, serving(1, undefined)] });
+    expect(selectSheetModel(useSheets.getState(), KEY)).not.toBeNull();
+    fake.event('machines.changed', { machines: [LOCAL_ENTRY, serving(1, ['rl2.project-acts'])] }); // a listing that lacks it
+    expect(selectSheetModel(useSheets.getState(), KEY)).toBeNull();
+    expect(asked(fake, 'sheet.view')).toBe(2);
+    unwatch();
+    off();
+    disconnect();
   });
 });

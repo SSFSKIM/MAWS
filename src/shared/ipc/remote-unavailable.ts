@@ -95,6 +95,8 @@ export const REMOTE_UNAVAILABLE: Readonly<Partial<Record<CommandName, string>>> 
 export const SESSION_ACTS_CAPABILITY = 'rl2.session-acts';
 /** The capability an endpoint lists once it offers sending a waiting message now (the UX wave, U4b; UC-7.6). */
 export const SEND_NOW_CAPABILITY = 'rl2.send-now';
+/** The capability an endpoint lists once it serves the question sheet to a native device (the question sheet's C6.1, §P8). */
+export const SHEET_CAPABILITY = 'rl2.sheet';
 
 /**
  * A command a machine takes only when its endpoint's handshake lists the capability named: the device sends it to no
@@ -119,6 +121,14 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'git.changesSince': 'rl2.git-reads',
   // UX wave U6f (§C): the open, the chooser's listing, the pick and the save of a file outside a session's folders there
   ...(Object.fromEntries(OUTSIDE_ACTS.map((name) => [name, OUTSIDE_FILES_CAPABILITY])) as Record<(typeof OUTSIDE_ACTS)[number], string>),
+  // The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md, §Q2): a session's
+  // sheet on another machine, read, fetched, answered and listed through main's adapter (src/main/lane-b/remote-sheet.ts);
+  // reads and the one act, so no ACT_WORDS row
+  'sheet.view': SHEET_CAPABILITY,
+  'sheet.lookup': SHEET_CAPABILITY,
+  'sheet.body': SHEET_CAPABILITY,
+  'sheet.put': SHEET_CAPABILITY,
+  'sheet.list': SHEET_CAPABILITY,
 };
 
 /**
@@ -195,8 +205,11 @@ function refusedAt(command: CommandName): string | undefined {
   return typeof grade === 'object' ? grade.floor : grade;
 }
 
-/** What follows "Not <done>: " for the machine's or the link's refusal `refusal` (UC-7.5's second table). */
-function reasonOf(command: CommandName, machine: string, refusal: string, detail?: { mode?: string }): string {
+/**
+ * What follows "Not <done>: " for the machine's or the link's refusal `refusal` (UC-7.5's second table). The question
+ * sheet's C6.2 (Z17): exported for a refused Send of a sheet, whose note says "Not sent: " itself.
+ */
+export function refusalReason(command: CommandName, machine: string, refusal: string, detail?: { mode?: string }): string {
   switch (refusal) {
     case 'offline':
     case 'not-sent':
@@ -243,7 +256,7 @@ const notDone = (command: CommandName) => `Not ${ACT_WORDS[command]?.done ?? com
  * command with an ACT_WORDS row); the window shows it as it is.
  */
 export function refusalWords(command: CommandName, machine: string, refusal: string, detail?: { mode?: string }): string {
-  return `${notDone(command)}: ${reasonOf(command, machine, refusal, detail)}`;
+  return `${notDone(command)}: ${refusalReason(command, machine, refusal, detail)}`;
 }
 
 /** The same for an act the machine ran and that failed: `Not <done>: <the machine's own sentence>`. */

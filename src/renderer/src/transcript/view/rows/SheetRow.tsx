@@ -6,9 +6,15 @@
 // answer). Over the row's own model the store's is laid (§I's table), for what the transcript does not hold yet: the
 // row's own outcome wins. The store holds no IPC client of its own, so desk web bundles this row; its actions have no
 // `openSheet`, and no line draws Open.
+// The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md §Q5, Z13, Z14): a row of
+// another machine's session finds its sheet by Z13, with what the transcript's context says of the session, and watches
+// it naming the ids of its lines that are in place and hold no outcome of their own, whose closings that machine answers
+// by lookup. A line whose closing the lookup answered too large reads the composite's sentence in its word's place, as
+// "Revised below" stands, and says no kind of closing: the lookup gave its id alone.
 import { useEffect } from 'react';
 import type { SheetModel } from '@shared/sheet/model';
 import { receiptOf } from '@shared/sheet/words';
+import { SHEET_WORDS } from '../../../sheet/copy';
 import { selectSheetModel, selectSheetSession, useSheets, watchSheet } from '../../../stores/sheet';
 import { DisclosureBody } from '../../../ui/disclosure';
 import { SHEET_ROW, sheetHead } from '../../model/copy';
@@ -22,7 +28,7 @@ type SheetRowData = Extract<Row, { kind: 'sheet' }>;
 export const SHEET_ROW_SHOWN = 8;
 
 /** What a line's third column reads: the sentence that asks, a receipt, or the line's word for having moved. */
-type Said = { kind: 'sentence' } | { kind: 'receipt'; how: 'answered' | 'dismissed' | 'withdrawn'; text: string; queued: boolean } | { kind: 'revised_below' };
+type Said = { kind: 'sentence' } | { kind: 'receipt'; how: 'answered' | 'dismissed' | 'withdrawn'; text: string; queued: boolean } | { kind: 'revised_below' } | { kind: 'too_large' };
 interface DrawnLine {
   line: SheetRowLine;
   said: Said;
@@ -43,8 +49,10 @@ const namesCall = (entry: object, call: string): boolean => {
   return typeof named !== 'string' || named === call;
 };
 
-/** §I's table: a line as the record reads it, where the transcript holds no outcome for it yet. */
-function overlaid(line: SheetRowLine, model: SheetModel | null, call: string): DrawnLine {
+const NONE_LARGE: ReadonlySet<string> = new Set();
+
+/** §I's table: a line as the record reads it, where the transcript holds no outcome for it yet; `large`, the ids whose closing a lookup answered too large (C6.2). */
+function overlaid(line: SheetRowLine, model: SheetModel | null, call: string, large: ReadonlySet<string> = NONE_LARGE): DrawnLine {
   const stored: DrawnLine = { line, said: { kind: 'sentence' }, open: false };
   if (line.place === 'revised_below') return { line, said: { kind: 'revised_below' }, open: false };
   if (line.outcome !== null) return { line, said: outcomeSaid(line.outcome), open: false };
@@ -64,6 +72,7 @@ function overlaid(line: SheetRowLine, model: SheetModel | null, call: string): D
   }
   const closed = model.closed[id];
   if (closed !== undefined && namesCall(closed, call)) return { line, said: outcomeSaid(closed.how === 'answered' ? { how: 'answered', receipt: closed.receipt } : { how: closed.how }), open: false };
+  if (closed === undefined && large.has(id)) return { line, said: { kind: 'too_large' }, open: false };
   return stored;
 }
 
@@ -93,6 +102,7 @@ function SheetLine({ drawn, onOpen }: { drawn: DrawnLine; onOpen: ((id: string) 
             </span>
           )}
           {said.kind === 'revised_below' && <span className="transcript-sheet-word">{SHEET_ROW.revisedBelow}</span>}
+          {said.kind === 'too_large' && <span className="transcript-sheet-word">{SHEET_WORDS.tooLarge}</span>}
           {said.kind === 'receipt' && (
             <span className="transcript-sheet-receipt">
               <span className="transcript-question-arrow" aria-hidden="true">
@@ -124,12 +134,17 @@ function SheetLine({ drawn, onOpen }: { drawn: DrawnLine; onOpen: ((id: string) 
 }
 
 export function SheetRow({ row }: { row: SheetRowData }) {
-  const { idPrefix } = useTranscriptContext();
+  const { idPrefix, sheetSession } = useTranscriptContext();
   const actions = useActions();
   const appSessionId = useRowSession();
-  const session = useSheets((state) => (appSessionId === null ? null : selectSheetSession(state, appSessionId)));
+  const session = useSheets((state) => (appSessionId === null ? null : selectSheetSession(state, appSessionId, sheetSession)));
   const model = useSheets((state) => selectSheetModel(state, session));
+  const large = useSheets((state) => (session === null ? NONE_LARGE : (state.views.get(session)?.closedTooLarge ?? NONE_LARGE)));
   useEffect(() => (session === null ? undefined : watchSheet(session)), [session]);
+  // C6.2 (Z14): the ids whose closing the row reads, named by a second watch of the same sheet, so that a change of them
+  // asks their lookup alone and never lets the sheet go (only another machine's watchers ask; this Mac's model holds every closing)
+  const asked = row.state === 'done' ? row.lines.flatMap((line) => (line.place === 'here' && line.outcome === null && line.id !== null ? [line.id] : [])).join('\n') : '';
+  useEffect(() => (session === null || asked === '' ? undefined : watchSheet(session, asked.split('\n'))), [session, asked]);
   // the per-transcript flags start false: the lines stand open at rest, so the flag kept is the fold
   const [folded, fold] = useDisclosure(`sheet-fold:${row.id}`);
   const [more, showMore] = useDisclosure(`sheet-more:${row.id}`);
@@ -146,7 +161,7 @@ export function SheetRow({ row }: { row: SheetRowData }) {
   }
   const onOpen = appSessionId !== null && actions.openSheet !== NO_ACTIONS.openSheet ? (id: string) => actions.openSheet(appSessionId, id) : null;
   // the ids are the call's own while its outcome is known: a call that is not known to have asked draws no Open
-  const drawn = row.lines.map((line) => overlaid(line, row.state === 'done' ? model : null, row.toolUseId));
+  const drawn = row.lines.map((line) => overlaid(line, row.state === 'done' ? model : null, row.toolUseId, large));
   const shown = more ? drawn : drawn.slice(0, SHEET_ROW_SHOWN);
   const bodyId = rowElementId(idPrefix, `${row.id}-lines`);
   return (
