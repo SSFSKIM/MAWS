@@ -40,7 +40,20 @@ describe('a pending outcome on the phone (V14)', () => {
     expect(mapped.images).toEqual([]);
     expect('textFile' in mapped).toBe(false);
     expect(SheetOutcomeSchema.safeParse(mapped).success).toBe(true);
-    expect({ ...mapped, text: undefined, images: undefined }).toEqual({ ...long, text: undefined, images: undefined, textFile: undefined });
+    expect({ ...mapped, text: undefined, images: undefined, receiptCut: undefined }).toEqual({ ...long, text: undefined, images: undefined, textFile: undefined });
+  });
+
+  // The owner's look (2026-12-01): the phone holds only the receipt, so it is told that the answer ran past it
+  it('says beside the receipt that the answer ran past it, and only then; the flag survives the part’s parse', () => {
+    expect(cardsOutcome(answered('x'.repeat(81)))).toMatchObject({ text: 'x'.repeat(80), receiptCut: true });
+    expect('receiptCut' in cardsOutcome(answered('x'.repeat(80)))).toBe(false);
+    expect('receiptCut' in cardsOutcome(answered('y'.repeat(500), ['Keep it']))).toBe(false);
+    expect('receiptCut' in cardsOutcome(dismissed)).toBe(false);
+    const items = cardsItems(model({ pending: [answered('x'.repeat(81))] }));
+    const page = { v: 1, session: '5eed0000-0000-4000-8000-0000000c6302', exists: true, seq: 3, cut: '0'.repeat(32), page: 0, pages: 1, items, door: { known: false } };
+    const parsed = SheetCardsBodySchema.parse({ sheet: { state: 'page', page, unreadable: false, fresh: true } });
+    expect(parsed.sheet.state === 'page' && parsed.sheet.page.items[0]).toMatchObject({ part: 'pending', outcome: { receiptCut: true } });
+    expect(SheetOutcomeSchema.safeParse({ ...answered('x'), receiptCut: false }).success).toBe(false); // true, or absent
   });
 
   it('carries no text for an answer with picks, which its receipt draws instead, and a dismissal as it is', () => {

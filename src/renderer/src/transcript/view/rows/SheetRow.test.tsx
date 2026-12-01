@@ -105,6 +105,28 @@ describe('a sheet call’s row', () => {
     expect(lineTexts()).toEqual(['q4 | Clash rule | → Keep the earlier sailing queued | Open', 'q5 | Notices | → Tides', 'q6 | Season dates | → March']);
   });
 
+  // The owner's look (2026-12-01): a cut receipt ends with an ellipsis where the row knows the answer ran past it: its
+  // own outcome's word, a queued answer's or an accepted outcome's whole text. A closed entry holds the receipt alone,
+  // so it draws none (docs/tech-debt-tracker.md)
+  it('draws a cut receipt with an ellipsis where it knows the answer ran past it, and a closed entry’s receipt as it is', () => {
+    const long = 'w'.repeat(120);
+    const queued = { key: 'maws-00000001', kind: 'answer' as const, picks: [], text: long, images: [], revision: 1, by: 'maws' as const };
+    const pending = { key: 'maws-00000003', kind: 'answer' as const, id: 'q5', revision: 1, by: 'maws' as const, at: '2026-11-23T09:05:00.000Z', acceptedAt: '2026-11-23T09:05:01.000Z', recipient: 'main' as const, taken: false, acrossStop: false, images: [], picks: [], text: long, places: [],
+      question: { multiSelect: false, askedAt: '2026-11-23T09:00:00.000Z', asker: 'main' as const, question: 'Which notices?', header: 'Notices', options: [] } };
+    withRecord(model({
+      open: [question('q4', { queued })],
+      pending: [pending as never],
+      closed: { q6: { how: 'answered', receipt: 'w'.repeat(80), places: [], at: '2026-11-23T09:05:00.000Z', revision: 1, asker: 'main' } },
+    }));
+    draw(row([...THREE, line('q8', 'Paper size', 'A4 or A5?', { entry: 4, outcome: { how: 'answered', receipt: 'v'.repeat(80), receiptCut: true } })]));
+    expect(lineTexts()).toEqual([
+      `q4 | Clash rule | → ${'w'.repeat(80)}… queued | Open`,
+      `q5 | Notices | → ${'w'.repeat(80)}…`,
+      `q6 | Season dates | → ${'w'.repeat(80)}`,
+      `q8 | Paper size | → ${'v'.repeat(80)}…`,
+    ]);
+  });
+
   it('reads an accepted outcome not yet delivered as its receipt', () => {
     const outcome = { key: 'maws-00000003', kind: 'answer' as const, id: 'q4', revision: 1, by: 'maws' as const, at: '2026-11-23T09:05:00.000Z', acceptedAt: '2026-11-23T09:05:01.000Z', recipient: 'main' as const, taken: false, acrossStop: false, images: [], picks: ['Keep the longer route'], text: 'the island route', places: [2],
       question: { multiSelect: false, askedAt: '2026-11-23T09:00:00.000Z', asker: 'main' as const, question: 'Which one?', header: 'Clash rule', options: ['Keep the earlier sailing', 'Keep the longer route'] } };
