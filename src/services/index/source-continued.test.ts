@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { ipcError } from '@shared/ipc/errors';
+import { TRANSCRIPT_MISSING } from '@shared/ipc/schema/fs';
 import type { CommandName, CommandResult, EventName, EventPayload } from '@shared/ipc/schema';
 import { validateEventPayload } from '@shared/ipc/validate';
 import type { Holder, TranscriptSummary } from '@shared/wire/store';
@@ -15,8 +16,9 @@ import { Index } from './index';
 import { IndexSessionSource, type ReadModelWriter, type SourceHost } from './source';
 
 type Listener = (payload: unknown) => void;
-// A transcript on the scripted disk: its last `continued-in` row (null: none), and what follows an offset.
-type File = { row: { successor: SessionId; at: number } | null; size: number; rowsFrom?: number };
+// A transcript on the scripted disk: its last `continued-in` row (null: none), and what follows an offset; `fail`, a file
+// that is there but cannot be read now. A session with no file is refused as missing.
+type File = { row: { successor: SessionId; at: number } | null; size: number; rowsFrom?: number; fail?: true };
 
 const X = sessionIdFor(0x940_101);
 const Y = sessionIdFor(0x940_102);
@@ -47,7 +49,8 @@ function scriptedHost(disk: Map<SessionId, File>, holders: Registry | Promise<Re
         reads.push({ name, sessionId });
         if (readsHeld !== null) await readsHeld;
         const file = disk.get(sessionId);
-        if (file === undefined) return { ok: false, error: ipcError('internal', `no transcript for ${sessionId}`) } as CommandResult<CommandName>;
+        if (file?.fail === true) return { ok: false, error: ipcError('internal', `EACCES reading ${sessionId}`) } as CommandResult<CommandName>;
+        if (file === undefined) return { ok: false, error: ipcError('internal', `${TRANSCRIPT_MISSING} ${sessionId}`) } as CommandResult<CommandName>;
         if (name === 'fs.continuation') return ok(file.row);
         return ok({ rows: file.rowsFrom !== undefined && file.rowsFrom >= offset!, size: file.size });
       }
@@ -605,7 +608,8 @@ describe('the source continues a session', () => {
 
     it('a candidate whose read fails settles nothing: the new transcript makes no row, and its next summary, read again, joins', async () => {
       const own = s().upsertFromSummary(at(X)).record.appId;
-      const fake = await begin(); // X's file cannot be read yet
+      disk.set(X, { row: { successor: Y, at: 480 }, size: 500, fail: true }); // there, but not readable yet
+      const fake = await begin();
       announced = [];
       await discover(fake, at(Y, { birthtimeMs: 2_000 }));
       expect(rows().map((r) => r.engineSessionId)).toEqual([X]);
@@ -618,9 +622,87 @@ describe('the source continues a session', () => {
 
     it('and once the hold has run out, the transcript is a row of its own as any is', async () => {
       s().upsertFromSummary(at(X));
+      disk.set(X, { row: null, size: 300, fail: true });
       const fake = await begin([], 30);
       await discover(fake, at(Y, { birthtimeMs: 2_000 }));
       await until(() => expect(ids().sort()).toEqual([X, Y].sort()));
+    });
+
+    it('a read of a waiting fact\'s successor that fails settles nothing either: Z, read first, waits for Y\'s file and lands on the row', async () => {
+      const own = s().upsertFromSummary(at(X)).record.appId;
+      disk.set(X, { row: { successor: Y, at: 480 }, size: 500 });
+      disk.set(Y, { row: { successor: Z, at: 480 }, size: 500, fail: true }); // Y's file is there, its read fails for now
+      const fake = await begin();
+      await discover(fake, moved(X, Y)); // the fact waits: Y is neither held nor known written
+      announced = [];
+      await discover(fake, at(Z, { birthtimeMs: 3_000 }));
+      expect(ids()).toEqual([X]);
+      expect(announced.filter(([r]) => r.engineSessionId === Z)).toEqual([]);
+      disk.set(Y, { row: { successor: Z, at: 480 }, size: 500 });
+      await discover(fake, moved(Y, Z, { birthtimeMs: 2_000 }));
+      expect(rows().map((r) => [r.appId, r.engineSessionId, r.continuedFrom])).toEqual([[own, Z, [X, Y]]]);
+    });
+
+    it('a summary of X past its window, grown by a 150 KiB turn, ends the fact waiting from it once X is read from the seam', async () => {
+      const own = s().upsertFromSummary(at(X)).record.appId;
+      const fake = await begin();
+      await discover(fake, moved(X, Y)); // the fact waits
+      const size = 150 * 1024 + 500;
+      disk.set(X, { row: { successor: Y, at: 480 }, size, rowsFrom: 600 }); // a resumed X wrote a large turn
+      await discover(fake, at(X, { size })); // its tail window no longer holds the row
+      await holder(fake, Y, WORKER);
+      expect(rows().map((r) => [r.appId, r.engineSessionId])).toEqual([[own, X]]);
+      expect(s().continuation(X, Y)).toBeNull();
+    });
+
+    it('and one grown by bookkeeping alone keeps the fact, which the successor\'s holder then applies', async () => {
+      const own = s().upsertFromSummary(at(X)).record.appId;
+      const fake = await begin();
+      await discover(fake, moved(X, Y));
+      disk.set(X, { row: { successor: Y, at: 480 }, size: 150 * 1024 + 500 }); // cost-state rows past the window, no conversation row
+      await discover(fake, at(X, { size: 150 * 1024 + 500 }));
+      await holder(fake, Y, WORKER);
+      expect(rows().map((r) => [r.appId, r.engineSessionId, r.holder])).toEqual([[own, Y, WORKER]]);
+      expect(s().continuation(X, Y)).toMatchObject({ clearTo: 150 * 1024 + 500 });
+    });
+
+    it('a kept summary is retired when a newer one of the same transcript applies: its hold\'s end does not write it over', async () => {
+      s().upsertFromSummary(at(X));
+      disk.set(X, { row: null, size: 300, fail: true });
+      const fake = await begin([], 200);
+      await discover(fake, at(Y, { size: 300, birthtimeMs: 2_000 })); // X's read fails: kept
+      expect(ids()).toEqual([X]);
+      disk.set(X, { row: null, size: 300 });
+      await discover(fake, at(Y, { size: 700, birthtimeMs: 2_000 })); // read again: no predecessor, a row of its own
+      expect(s().summaryOf(s().getByEngineId(Y)!.appId)?.size).toBe(700);
+      await new Promise((resolve) => setTimeout(resolve, 300)); // past the first one's hold
+      expect(s().summaryOf(s().getByEngineId(Y)!.appId)?.size).toBe(700);
+    });
+
+    it('a join into T(Y) that fails puts X\'s kept summary back, and its hold still lands it', async () => {
+      const y = s().upsertFromSummary(at(Y, { birthtimeMs: 2_000 })).record.appId;
+      const fake = await begin([{ sessionId: X, holder: TERMINAL }], 150);
+      await discover(fake, moved(X, Y)); // X held: its summary is kept, the join waits
+      const store = s();
+      const real = store.continueSession.bind(store);
+      let failed = false;
+      vi.spyOn(store, 'continueSession').mockImplementation((...args) => {
+        if (!failed) {
+          failed = true;
+          throw new Error('disk I/O error');
+        }
+        return real(...args);
+      });
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      await holder(fake, X, NONE); // the join, rolled back
+      expect(failed).toBe(true);
+      expect(logged).toHaveBeenCalledWith('[index] fs.holderChanged could not be applied:', 'disk I/O error');
+      expect(s().continuation(X, Y)).toBeNull();
+      // no other event: the kept summary's hold runs out, and it is applied as any summary is, which joins it now
+      await until(() => expect(s().continuation(X, Y)).toMatchObject({ state: 'joined', appId: y, summary: expect.objectContaining({ sessionId: X }) }));
+      expect(rows().map((r) => r.appId)).toEqual([y]);
+      logged.mockRestore();
+      vi.mocked(store.continueSession).mockRestore();
     });
 
     it('a removal is applied in the transcript\'s order: a summary queued before it that still owes a read is dropped, one after it stays', async () => {

@@ -31,6 +31,7 @@
 import type { AppSessionId, ProjectId, SessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { CommandInput, CommandName, CommandOutput, EventName, EventPayload } from '@shared/ipc/schema';
+import { isTranscriptMissing } from '@shared/ipc/schema/fs';
 import type { Holder, TranscriptSummary } from '@shared/wire/store';
 import type { HostSupervisor } from '@shared/host/host-supervisor';
 import type { ReadModelWriter as ShellReadModelWriter, SessionSource } from '../sessions/read-model';
@@ -151,6 +152,7 @@ export class IndexSessionSource implements SessionSource {
   private gated: { ids: readonly SessionId[]; run: () => void }[] = [];
   private foldedAt: number | null = null;
   private readonly keptTwo = new Set<string>(); // the pairs logged as kept two this run
+  private readonly doubted = new Map<string, object>(); // waiting facts whose X grew past where they know it clear, by pair, with their read
 
   constructor(
     private readonly index: Index,
@@ -261,6 +263,7 @@ export class IndexSessionSource implements SessionSource {
       this.pasts.clear();
       this.gate.clear();
       this.gated = [];
+      this.doubted.clear();
     };
   }
 
@@ -497,9 +500,15 @@ export class IndexSessionSource implements SessionSource {
   }
 
   // The summary written (board 940: unless the store ignored it as a superseded transcript's), then what follows it.
+  // Board 940: a summary of the id kept earlier is older than one that applied, and is retired with it (M2's review).
   private apply(summary: TranscriptSummary): void {
     const result = this.index.sessions.applySummary(summary);
-    if (!('ignored' in result)) this.applied(summary, result);
+    if ('ignored' in result) return;
+    if (this.held.has(summary.sessionId) && this.held.get(summary.sessionId)!.summary !== summary) {
+      const older = this.take(summary.sessionId)!;
+      this.index.onRollback(() => this.restore(summary.sessionId, older));
+    }
+    this.applied(summary, result);
   }
 
   // A summary's record created or refreshed: a registry holder that arrived before the record is applied to it; an
@@ -652,7 +661,10 @@ export class IndexSessionSource implements SessionSource {
       const hop = await this.readHopOnce(fact.from);
       let pastOld: { rows: boolean; size: number } | undefined;
       const oldFrom = elsewhere === null ? null : (elsewhere.clearTo ?? elsewhere.seamAt);
-      if (elsewhere !== null && hop !== undefined && hop?.successor !== elsewhere.to && oldFrom !== null) pastOld = await this.read('fs.conversationPast', { sessionId: fact.from, offset: oldFrom });
+      if (elsewhere !== null && hop !== undefined && hop?.successor !== elsewhere.to && oldFrom !== null) {
+        const read = await this.read('fs.conversationPast', { sessionId: fact.from, offset: oldFrom });
+        pastOld = read === 'missing' ? undefined : read;
+      }
       if (!this.stopped) this.write('fs.continued', () => this.index.transaction(() => this.decided(fact, hop, pastOld)));
     } finally {
       this.gateOff(ids);
@@ -690,6 +702,7 @@ export class IndexSessionSource implements SessionSource {
     }
     const rx = sessions.getExact(fact.from);
     if (rx?.holder.kind === 'self') return this.unwait(fact); // met again in its stored summary at the next start
+    if (this.doubted.has(`${fact.from} ${fact.to}`)) return this.wait(fact); // X grew past what is known clear: read first
     const ty = sessions.getByEngineId(fact.to);
     if (rx === null && ty === null) return this.wait(fact);
     if (rx !== null && ty !== null) {
@@ -708,15 +721,15 @@ export class IndexSessionSource implements SessionSource {
       if (rx === null) {
         // nothing is re-pointed: X's transcript joins T(Y), with X's own summary when one was kept for it
         const own = this.take(fact.from);
-        const { outcome } = sessions.continueSession(fact.from, fact.to, fact.source, { seamAt: fact.seamAt, clearTo: fact.clearTo, summary: own?.summary ?? fact.summary });
         if (own !== null) this.index.onRollback(() => this.restore(fact.from, own));
+        const { outcome } = sessions.continueSession(fact.from, fact.to, fact.source, { seamAt: fact.seamAt, clearTo: fact.clearTo, summary: own?.summary ?? fact.summary });
         if (own !== null && outcome !== 'recorded') this.discovered(own.summary, { hold: false, force: true });
         return;
       }
-      sessions.continueSession(fact.from, fact.to, fact.source, { holder: this.holders.get(fact.to) ?? NO_HOLDER, seamAt: fact.seamAt, clearTo: fact.clearTo, summary: fact.summary });
       const kept = this.take(fact.to);
+      if (kept !== null) this.index.onRollback(() => this.restore(fact.to, kept));
+      sessions.continueSession(fact.from, fact.to, fact.source, { holder: this.holders.get(fact.to) ?? NO_HOLDER, seamAt: fact.seamAt, clearTo: fact.clearTo, summary: fact.summary });
       if (kept !== null) {
-        this.index.onRollback(() => this.restore(fact.to, kept));
         this.discovered(kept.summary, { hold: false, force: true }); // lands on the row: phase 2
       }
       this.retryFrom(fact.to);
@@ -728,9 +741,18 @@ export class IndexSessionSource implements SessionSource {
   // brings the facts that wait from X up to date: the same successor takes its evidence; a row X wrote past, or one
   // naming another successor, ends a fact read from the transcript. A registry fact can be ahead of X's row (the
   // registry is faster than the row), so it ends only when X wrote past a row naming its successor. A summary whose
-  // window does not show the row says nothing.
+  // window does not show the row, of a file grown past where a fact knows it clear, is read from there (§3's check, on
+  // a waiting edge): the fact waits for that read, ends when it finds a conversation row, and is tried again when not.
   private supersede(summary: TranscriptSummary): void {
-    if (summary.continuedIn === undefined || summary.continuedAt === undefined) return;
+    if (summary.continuedIn === undefined || summary.continuedAt === undefined) {
+      for (const facts of [...this.waiting.values()]) {
+        for (const fact of [...facts.values()]) {
+          const clear = fact.clearTo ?? fact.seamAt;
+          if (fact.from === summary.sessionId && clear !== null && summary.size > clear) this.check(fact, clear);
+        }
+      }
+      return;
+    }
     const own = ownFact(summary);
     for (const facts of [...this.waiting.values()]) {
       for (const fact of [...facts.values()]) {
@@ -739,6 +761,22 @@ export class IndexSessionSource implements SessionSource {
         else if (fact.source === 'transcript' || summary.continuedIn === fact.to) this.unwait(fact);
       }
     }
+  }
+
+  private check(fact: Fact, from: number): void {
+    const key = `${fact.from} ${fact.to}`;
+    const asked = {};
+    this.doubted.set(key, asked);
+    void this.read('fs.conversationPast', { sessionId: fact.from, offset: from }).then((past) => {
+      if (this.stopped || this.doubted.get(key) !== asked || past === undefined || past === 'missing') return; // a failed read: X's next summary asks again
+      this.doubted.delete(key);
+      const now = this.waiting.get(fact.to)?.get(fact.from);
+      if (now === undefined) return;
+      if (past.rows) return void this.unwait(now); // X went its own way
+      const cleared = { ...now, clearTo: past.size };
+      this.wait(cleared);
+      this.write('continuations', () => this.index.transaction(() => this.tryFact(cleared)), [fact.from, fact.to]);
+    });
   }
 
   private wait(fact: Fact): boolean {
@@ -859,7 +897,8 @@ export class IndexSessionSource implements SessionSource {
   }
 
   // §3, "A fact is followed forward on disk": from a successor with no row, each file's continuation, until a row or the
-  // end. A successor with no file yet is the common case, so a read that failed ends the walk.
+  // end. A successor with no file yet is the common case (the host answers it missing); a read that failed ends the walk
+  // too, and the fact then waits by the rule's own terms.
   private forward(first: SessionId, force: boolean): { unknown: SessionId[] } | { edges: Fact[]; row: boolean } {
     const edges: Fact[] = [];
     for (let at = first, hops = 0; hops < HOP_LIMIT; hops += 1) {
@@ -877,13 +916,11 @@ export class IndexSessionSource implements SessionSource {
   // the successors the waiting facts name, each continuation followed forward from file to file; the edges passed are
   // facts when that reaches the new transcript. Every candidate is followed, so one round's reads answer each of them
   // and the next round's the files they name. `unknown`: the reads still owed or not answered (§1: a read that fails
-  // settles nothing), except of a file a waiting fact names as its successor, which has no file yet as a rule.
+  // settles nothing); only the host's answer that a file is missing says it is absent.
   private predecessorsOf(summary: TranscriptSummary): { unknown: SessionId[] } | { facts: Fact[] } {
     const sessions = this.index.sessions;
     const target = summary.sessionId;
     const starts: { path: Fact[]; at: SessionId }[] = [];
-    const awaited = new Set<SessionId>();
-    for (const facts of this.waiting.values()) for (const fact of facts.values()) awaited.add(fact.to);
     if (summary.rootUuid !== null) for (const at of sessions.withRoot(summary.rootUuid, summary.birthtimeMs ?? null)) if (at !== target) starts.push({ path: [], at });
     for (const facts of this.waiting.values()) for (const fact of facts.values()) if (fact.to !== target) starts.push({ path: [fact], at: fact.to });
     const unknown = new Set<SessionId>();
@@ -891,11 +928,11 @@ export class IndexSessionSource implements SessionSource {
       const path = [...start.path];
       for (let at = start.at, hops = 0; hops < HOP_LIMIT; hops += 1) {
         const hop = this.hopOf(at);
-        if (hop === 'unknown' || (hop === 'failed' && !awaited.has(at))) {
+        if (hop === 'unknown' || hop === 'failed') {
           unknown.add(at);
           break;
         }
-        if (hop === 'failed' || hop === null || hop.diverged) break;
+        if (hop === null || hop.diverged) break;
         path.push(hopFact(at, hop));
         if (hop.successor === target) return { facts: path.slice(start.path.length) };
         if (sessions.getByEngineId(hop.successor) !== null) break;
@@ -962,14 +999,16 @@ export class IndexSessionSource implements SessionSource {
     }
   }
 
-  // X's last qualifying `continued-in` row and whether a conversation row follows it; undefined when a read failed.
+  // X's last qualifying `continued-in` row and whether a conversation row follows it; null too when the store holds no
+  // file for X (absence); undefined when a read failed, which settles nothing.
   private async readHopOnce(sessionId: SessionId): Promise<Hop | undefined> {
     const found = await this.read('fs.continuation', { sessionId });
     if (found === undefined) return undefined;
+    if (found === 'missing') return null;
     this.onDisk.add(sessionId);
     if (found === null) return null;
     const past = await this.read('fs.conversationPast', { sessionId, offset: found.at });
-    return past === undefined ? undefined : { successor: found.successor, at: found.at, clearTo: past.size, diverged: past.rows };
+    return past === undefined || past === 'missing' ? undefined : { successor: found.successor, at: found.at, clearTo: past.size, diverged: past.rows };
   }
 
   // A superseded transcript's divergence read: from how far it is known clear (or its row naming the successor, when
@@ -978,19 +1017,21 @@ export class IndexSessionSource implements SessionSource {
     const edge = this.index.sessions.continuationFrom(sessionId);
     if (edge === null) return;
     const found = await this.read('fs.continuation', { sessionId });
-    if (found === undefined) return void this.pasts.set(sessionId, 'failed');
+    if (found === undefined || found === 'missing') return void this.pasts.set(sessionId, 'failed');
     const named = found !== null && found.successor === edge.to;
     const from = named ? Math.max(edge.clearTo ?? 0, found.at) : (edge.clearTo ?? edge.seamAt);
     if (from === null) return void this.pasts.set(sessionId, 'failed');
     const past = await this.read('fs.conversationPast', { sessionId, offset: from });
-    this.pasts.set(sessionId, past === undefined ? 'failed' : { at: named ? found.at : null, rows: past.rows, size: past.size });
+    this.pasts.set(sessionId, past === undefined || past === 'missing' ? 'failed' : { at: named ? found.at : null, rows: past.rows, size: past.size });
   }
 
-  // An exact read; a failure answers undefined, quietly (a successor with no file yet is the common case).
-  private async read<N extends 'fs.continuation' | 'fs.conversationPast'>(name: N, input: CommandInput<N>): Promise<CommandOutput<N> | undefined> {
+  // An exact read: `missing` when the store holds no file for the session (absence), undefined when it failed, quietly
+  // (a successor with no file yet is the common case).
+  private async read<N extends 'fs.continuation' | 'fs.conversationPast'>(name: N, input: CommandInput<N>): Promise<CommandOutput<N> | 'missing' | undefined> {
     try {
       const result = await this.host.dispatch('engine-host', name, input);
-      return result.ok ? (result.value as CommandOutput<N>) : undefined;
+      if (result.ok) return result.value as CommandOutput<N>;
+      return isTranscriptMissing(result.error.message) ? 'missing' : undefined;
     } catch {
       return undefined;
     }
