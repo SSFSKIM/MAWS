@@ -1,0 +1,253 @@
+// Checking a machine (board ticket 934, Add machine over SSH: docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md,
+// M4, A16 to A20 and A35, Interfaces 5; the root spec docs/charter.md, parent pin 254d00aa419ca4504aa17c4582d583837fca6990
+// at 5fc131cb7).
+//
+// One script, sent on stdin to `sh`, reads every fact the decision needs and prints `key=value` lines; it changes
+// nothing and runs nothing with sudo. Its output is read by key: a key this does not know is ignored, a missing one is
+// read as unknown. Then, where there is a wrapper, two commands through it: `status --json` (exit 3: not running) and,
+// for a daemon that runs, `keys --json`.
+//
+// The script runs whole inside a function called with stdin from /dev/null: `sh` reads its script from the channel's
+// stdin as it goes, and a command that read stdin (systemctl, a release's node) would otherwise eat the rest of it.
+// It is written for any POSIX sh (dash, a Mac's bash 3.2), and it computes the default profile as mawsd does
+// (src/shared/daemon/profile.ts: `${XDG_CONFIG_HOME:-~/.config}/MAWS` on Linux, an absolute XDG_CONFIG_HOME only, and
+// `~/Library/Application Support/MAWS` on a Mac). An installed release's identity is read with that release's own Node
+// from `current/package.json`, and judged here by the rule `mawsd install` judges it by (`releaseIdentity` in
+// src/mawsd/release.ts): `mawsd.sha` 40 lower-case hex, `mawsd.order` present and null or a positive safe integer.
+//
+// What is supported (A18): Linux on x64 or arm64 with glibc at or above the pack's floor and a systemd user manager, and
+// a Mac that runs MAWS; a unit of another profile is refused (A20), and so is a path no remote command can quote (A16).
+// `orderBuilds` is this Mac's early answer to how the machine's build stands to the app's (A35); the one that decides is
+// made on the machine, under the install's lock.
+import { compareIdentity } from '../../../scripts/build-identity.mjs';
+import type { SshSession } from '../ssh';
+import { remoteCommand, unquotable } from './commands';
+import { machineFailure, type Enrollment, type Identity, type Installed, type MachineFacts, type MachineFailure } from './types';
+
+export const PROBE_SCRIPT = String.raw`probe() {
+  say() { printf '%s=%s\n' "$1" "$2"; }
+  os=$(uname -s 2>/dev/null)
+  say os "$os"
+  say arch "$(uname -m 2>/dev/null)"
+  say user "$(id -un 2>/dev/null)"
+  say home "$HOME"
+  if [ -d "$HOME" ] && [ -w "$HOME" ]; then say home_writable yes; else say home_writable no; fi
+  say free_kb "$(df -Pk "$HOME" 2>/dev/null | awk 'NR == 2 { print $4 }')"
+  case "$XDG_CONFIG_HOME" in /*) config=$XDG_CONFIG_HOME ;; *) config=$HOME/.config ;; esac
+  if [ "$os" = Darwin ]; then profile="$HOME/Library/Application Support/MAWS"; else profile="$config/MAWS"; fi
+  say profile "$profile"
+  wrapper="$profile/mawsd/bin/mawsd"
+  if [ -f "$wrapper" ] && [ -x "$wrapper" ]; then say wrapper "$wrapper"; fi
+  if [ -f "$profile/machine.json" ]; then
+    say identity_ref "$(sed -n 's/.*"ref"[[:space:]]*:[[:space:]]*"\([A-Za-z0-9_-]*\)".*/\1/p' "$profile/machine.json" | head -n 1)"
+  fi
+  shell=$SHELL
+  [ -n "$shell" ] || shell=/bin/sh
+  bounded=
+  command -v timeout >/dev/null 2>&1 && bounded="timeout 10"
+  if [ -x "$HOME/.local/bin/claude" ] || command -v claude >/dev/null 2>&1 || $bounded "$shell" -l -c 'command -v claude' >/dev/null 2>&1; then
+    say claude yes
+  else
+    say claude no
+  fi
+  [ "$os" = Linux ] || return 0
+  libc=$(getconf GNU_LIBC_VERSION 2>/dev/null)
+  if [ -n "$libc" ]; then
+    say libc "$libc"
+  else
+    line=$(ldd --version 2>&1 | head -n 1)
+    case "$line" in
+      *musl*) say libc musl ;;
+      *GLIBC*|*"GNU libc"*) say libc "glibc $(printf '%s\n' "$line" | sed -n 's/.* \([0-9][0-9]*\.[0-9][0-9]*\)$/\1/p')" ;;
+      *) say libc "" ;;
+    esac
+  fi
+  if systemctl --user show-environment >/dev/null 2>&1; then say user_manager yes; else say user_manager no; fi
+  linger=$(loginctl show-user "$(id -un)" --property=Linger --value 2>/dev/null) && say linger "$linger"
+  unit="$config/systemd/user/mawsd.service"
+  if [ -f "$unit" ]; then sed -n 's/^Environment=/unit_env=/p' "$unit"; fi
+  current="$HOME/.local/share/maws/mawsd/current"
+  if [ -L "$current" ]; then
+    say installed link
+    identity=$("$current/runtime/bin/node" -e 'let m = null; try { m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).mawsd ?? null; } catch {} process.stdout.write(JSON.stringify(m))' "$current/package.json" 2>/dev/null) && say installed_identity "$identity"
+  elif [ -e "$current" ]; then
+    say installed other
+  else
+    say installed none
+  fi
+  return 0
+}
+probe </dev/null
+exit 0
+`;
+
+const SHA = /^[0-9a-f]{40}$/;
+const REF = /^[A-Za-z0-9_-]{16,64}$/; // MachineRefSchema's shape (src/shared/machine/ref.ts)
+const ENROLLMENTS: readonly Enrollment[] = ['none', 'hub-confirmed', 'org-listed'];
+
+function lines(stdout: string): Map<string, string> {
+  const values = new Map<string, string>();
+  for (const line of stdout.split('\n')) {
+    const at = line.indexOf('=');
+    if (at > 0) values.set(line.slice(0, at), line.slice(at + 1));
+  }
+  return values;
+}
+
+const yesNo = (value: string | undefined): boolean | null => (value === 'yes' ? true : value === 'no' ? false : null);
+
+// One word of a unit file as src/mawsd/units/systemd.ts writes it: double-quoted with `\\` and `\"` escaped when it
+// holds a space or a quote; `%` doubled either way.
+function unitWord(text: string): string {
+  const quoted = /^"((?:[^"\\]|\\.)*)"$/.exec(text.trim());
+  const word = quoted ? quoted[1]!.replace(/\\(.)/g, '$1') : text.trim();
+  return word.replace(/%%/g, '%');
+}
+
+function unitProfileOf(stdout: string): string | null {
+  for (const line of stdout.split('\n')) {
+    if (!line.startsWith('unit_env=')) continue;
+    const word = unitWord(line.slice('unit_env='.length));
+    if (word.startsWith('MAWS_USER_DATA=')) return word.slice('MAWS_USER_DATA='.length);
+  }
+  return null;
+}
+
+function identityOf(json: string | undefined): Identity | null {
+  if (json === undefined) return null;
+  let mawsd: unknown;
+  try {
+    mawsd = JSON.parse(json);
+  } catch {
+    return null;
+  }
+  if (typeof mawsd !== 'object' || mawsd === null || !('order' in mawsd)) return null;
+  const { sha, order } = mawsd as { sha?: unknown; order?: unknown };
+  if (typeof sha !== 'string' || !SHA.test(sha)) return null;
+  if (order !== null && !(typeof order === 'number' && Number.isSafeInteger(order) && order > 0)) return null;
+  return { sha, order };
+}
+
+function installedOf(values: Map<string, string>, os: string): Installed {
+  const installed = values.get('installed');
+  if (installed === 'none' || (installed === undefined && os !== 'Linux')) return { state: 'absent' };
+  const identity = installed === 'link' ? identityOf(values.get('installed_identity')) : null;
+  return identity === null ? { state: 'unknown' } : { state: 'identified', identity };
+}
+
+function libcOf(value: string | undefined): MachineFacts['libc'] {
+  if (value === 'musl') return { kind: 'musl' };
+  const glibc = /^glibc (\d+\.\d+)$/.exec(value ?? '');
+  return glibc ? { kind: 'glibc', version: glibc[1]! } : null;
+}
+
+/** The script's output read as facts; `status` and `keys` are the wrapper's, so null here. */
+export function readProbe(stdout: string): MachineFacts {
+  const values = lines(stdout);
+  const os = values.get('os') ?? '';
+  const free = Number(values.get('free_kb'));
+  const identityRef = values.get('identity_ref');
+  return {
+    os,
+    arch: values.get('arch') ?? '',
+    user: values.get('user') ?? '',
+    home: values.get('home') ?? '',
+    homeWritable: values.get('home_writable') === 'yes',
+    freeBytes: values.get('free_kb') !== undefined && values.get('free_kb') !== '' && Number.isSafeInteger(free) && free >= 0 ? free * 1024 : null,
+    libc: libcOf(values.get('libc')),
+    userManager: yesNo(values.get('user_manager')),
+    linger: yesNo(values.get('linger')),
+    unitProfile: unitProfileOf(stdout),
+    profile: values.get('profile') ?? '',
+    wrapper: values.get('wrapper') || null,
+    ref: identityRef !== undefined && REF.test(identityRef) ? identityRef : null,
+    installed: installedOf(values, os),
+    status: null,
+    keys: null,
+    claude: values.get('claude') === 'yes',
+  };
+}
+
+const STATUS_MS = 30_000;
+
+function lastJson(stdout: string): unknown {
+  const line = stdout.trim().split('\n').pop() ?? '';
+  try {
+    return JSON.parse(line);
+  } catch {
+    return null;
+  }
+}
+
+/** `status --json`'s answer: a running daemon names its build's commit and its ref; one not running, the profile's ref. */
+export function readStatus(stdout: string, fallbackRef: string | null): NonNullable<MachineFacts['status']> {
+  const answer = lastJson(stdout) as { running?: unknown; build?: { commit?: unknown }; machine?: unknown } | null;
+  const ref = typeof answer?.machine === 'string' && REF.test(answer.machine) ? answer.machine : fallbackRef;
+  if (answer?.running === true && typeof answer.build?.commit === 'string') return { running: true, commit: answer.build.commit, ref };
+  return { running: false, commit: null, ref };
+}
+
+function readKeys(stdout: string): MachineFacts['keys'] {
+  const answer = lastJson(stdout) as Record<string, unknown> | null;
+  if (typeof answer !== 'object' || answer === null) return null;
+  const { enrollment, name, org, ref, delegated, keyId } = answer;
+  if (!ENROLLMENTS.includes(enrollment as Enrollment) || typeof ref !== 'string' || !REF.test(ref) || typeof delegated !== 'boolean') return null;
+  const text = (value: unknown) => (typeof value === 'string' && value !== '' ? value : null);
+  return { enrollment: enrollment as Enrollment, name: text(name), org: text(org), ref, delegated, keyId: text(keyId) };
+}
+
+export async function probeMachine(session: SshSession): Promise<MachineFacts> {
+  const facts = readProbe((await session.run({ script: PROBE_SCRIPT })).stdout);
+  const { wrapper } = facts;
+  if (wrapper === null || !wrapper.startsWith('/') || unquotable(wrapper)) return facts;
+  const status = await session.run(remoteCommand({ program: wrapper, args: ['status', '--json'] }), { timeoutMs: STATUS_MS });
+  const read = status.code === 0 || status.code === 3 ? readStatus(status.stdout, facts.ref) : { running: false, commit: null, ref: facts.ref };
+  const keys = read.running ? await session.run(remoteCommand({ program: wrapper, args: ['keys', '--json'] }), { timeoutMs: STATUS_MS }) : null;
+  return { ...facts, status: read, ref: read.ref, keys: keys !== null && keys.code === 0 ? readKeys(keys.stdout) : null };
+}
+
+/** The platform and processor a machine's facts name, in the app's words; null for anything MAWS does not run on. */
+export function targetOf(facts: MachineFacts): { platform: 'linux' | 'darwin'; arch: 'x64' | 'arm64' } | null {
+  const arch = facts.arch === 'x86_64' || facts.arch === 'amd64' ? 'x64' : facts.arch === 'aarch64' || facts.arch === 'arm64' ? 'arm64' : null;
+  if (arch === null) return null;
+  if (facts.os === 'Linux') return { platform: 'linux', arch };
+  if (facts.os === 'Darwin') return { platform: 'darwin', arch };
+  return null;
+}
+
+const versionAtLeast = (found: string, floor: string): boolean => {
+  const [a, b] = [found.split('.').map(Number), floor.split('.').map(Number)];
+  return a[0]! !== b[0]! ? a[0]! > b[0]! : (a[1] ?? 0) >= (b[1] ?? 0);
+};
+
+/**
+ * What the check step refuses (A16, A18, A20), or null. `pack` is the pack the run would install, with its glibc floor;
+ * null when nothing is to be installed (or none is known yet), and then the floor is not asked. musl is refused either
+ * way: no pack runs there.
+ */
+export function refuseMachine(facts: MachineFacts, pack: { glibc: string } | null): MachineFailure | null {
+  const target = targetOf(facts);
+  if (target === null) return machineFailure('unsupported', { os: facts.os, arch: facts.arch });
+  if ([facts.home, facts.profile, facts.wrapper ?? ''].some(unquotable)) return machineFailure('unusual-home', { home: facts.home });
+  if (target.platform === 'darwin') {
+    if (facts.wrapper === null) return machineFailure('mac-no-maws');
+    if (facts.status?.running !== true) return machineFailure('mac-not-running');
+    return null;
+  }
+  if (facts.libc?.kind === 'musl') return machineFailure('old-glibc', { libc: 'musl' });
+  if (pack !== null && (facts.libc === null || !versionAtLeast(facts.libc.version, pack.glibc))) return machineFailure('old-glibc', { found: facts.libc?.version ?? 'unknown', floor: pack.glibc });
+  if (facts.userManager !== true) return machineFailure('no-user-manager');
+  if (facts.unitProfile !== null && facts.unitProfile !== facts.profile) return machineFailure('other-profile', { profile: facts.unitProfile });
+  return null;
+}
+
+/**
+ * How the machine's build stands to the app's (A35, Interfaces 5): `absent`, `unknown` (no readable identity), `same` for
+ * the same full commit before any order is asked, `older` or `newer` by the count on master, and `incomparable`
+ * whenever either has no order (the app included) or two different commits share a count.
+ */
+export function orderBuilds(app: Identity | null, there: Installed): 'absent' | 'unknown' | 'same' | 'older' | 'newer' | 'incomparable' {
+  if (there.state === 'absent') return 'absent';
+  if (there.state === 'unknown') return 'unknown';
+  return compareIdentity(there.identity, app);
+}
