@@ -8,13 +8,16 @@
 // transcript's foot, which clears the jump-to-latest control, 12 px from the right, 320 px wide or the pane less 24 px,
 // up to 360 px tall); the compact pill, which draws no transcript, in the flow above its composer (`flow`). It draws
 // nothing while its session's card is closed. Its state is the window's (side/store.ts, `useBtwCards`), never stored.
+// The owner, 2026-12-01: the card over the corner is resized from its free edges (the left, the top and the corner between
+// them), and the foot's card from its top edge; one size for every side chat, kept across launches (`btw-size.ts`,
+// `BtwResize.tsx`). Undragged, it is as before.
 // UX wave U4b (M2; docs/doperpowers/plans/2026-11-15-ux-wave-U4b-composer-integrations.md, decisions 4 and 5, Interfaces
 // B): while the card column is drawn for the session the card is the column's foot (`BtwCardFoot`, registered in the
 // column's slot), at the column's bottom, as wide as the cards and in their surface, and the corner draws nothing; where
 // the column is not drawn for it, the corner draws it as before. One function says which (`useBtwPlace`), so the card is
 // drawn once. A move between the two is a remount, as a fold is: what it must keep (the field's text, the start in flight
 // and its refusal, the promotion in flight) is the store's.
-import { useEffect } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SideExchange } from '@shared/side/question';
 import { Icon, IconButton } from '../app/IconButton';
@@ -31,6 +34,8 @@ import { useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';
 import { btwCardOf, btwUnseen, closeBtwCard, foldBtwCard, markBtwSeen, openBtwCard, refreshSide, setBtwQuestion, setBtwRefusal, setBtwStarting, sideChildrenShown, sidePaneOf, useBtwCards, useSidePane, waitingSince } from './store';
 import { useBtwPlace } from './btw-place';
+import { BTW_WIDTH_DEFAULT, useBtwSize } from './btw-size';
+import { BtwHandles } from './BtwResize';
 import { Tip } from '../ui/tip'; // board ticket 815
 
 const COPY = SIDE_COPY.btw;
@@ -113,14 +118,25 @@ function OpenCard({ parent, placement }: { parent: AppSessionId; placement: BtwC
     if (onScreen) markBtwSeen(parent, exchanges ?? []); // open on screen: every settled one is seen
   }, [parent, exchanges, onScreen]);
   const { log, field, shown, setQuestion, canAsk, note, refusal } = side;
+  // The owner, 2026-12-01: the size the person dragged, held to the pane by the classes' caps (the pane less the corner's
+  // insets; the column's half at the foot); a side not dragged is the default (320 px wide; the content's height, up to 360).
+  const [self, setSelf] = useState<HTMLElement | null>(null);
+  const id = useId();
+  const sized = placement !== 'flow';
+  const w = useBtwSize((s) => s.w);
+  const h = useBtwSize((s) => (sized ? s.h : null));
+  useEffect(() => {
+    if (sized) void useBtwSize.getState().load();
+  }, [sized]);
   const box =
     placement === 'corner'
-      ? `${CORNER} w-[320px] max-w-[calc(100%-24px)] max-h-[min(360px,calc(100%-68px))] rounded-lg ${SURFACE}`
+      ? `${CORNER} max-w-[calc(100%-24px)] ${h === null ? 'max-h-[min(360px,calc(100%-68px))]' : 'max-h-[calc(100%-68px)]'} rounded-lg ${SURFACE}`
       : placement === 'foot'
-        ? `w-full max-h-[min(360px,50vh)] rounded-md ${CARD_SURFACE}`
+        ? `relative w-full ${h === null ? 'max-h-[min(360px,50vh)]' : 'max-h-[50vh]'} rounded-md ${CARD_SURFACE}`
         : `w-full max-h-[360px] rounded-lg ${SURFACE}`;
+  const style = placement === 'corner' ? { width: w ?? BTW_WIDTH_DEFAULT, height: h ?? undefined } : h === null ? undefined : { height: h };
   return (
-    <section data-btw-card={placement} aria-label={COPY.card} className={`${box} flex min-h-0 flex-col overflow-hidden text-ui`}>
+    <section ref={setSelf} id={id} data-btw-card={placement} aria-label={COPY.card} style={style} className={`${box} flex min-h-0 flex-col overflow-hidden text-ui`}>
       <header className="flex h-9 shrink-0 items-center gap-0.5 border-b border-border pr-1 pl-3">
         <h2 className="m-0 min-w-0 flex-1 truncate text-ui font-semibold">{COPY.card}</h2>
         <IconButton label={COPY.fold} onClick={() => foldBtwCard(parent)}>
@@ -151,7 +167,7 @@ function OpenCard({ parent, placement }: { parent: AppSessionId; placement: BtwC
           </TranscriptActionsProvider>
         </div>
       )}
-      <div className={`flex shrink-0 flex-col gap-2 px-3 py-2.5 ${shown.length > 0 ? 'border-t border-border' : ''}`}>
+      <div className={`mt-auto flex shrink-0 flex-col gap-2 px-3 py-2.5 ${shown.length > 0 ? 'border-t border-border' : ''}`}>
         {note !== null && <p className="m-0 text-ui-sm text-fg-muted">{note}</p>}
         {refusal !== null && (
           <p role="alert" className="m-0 text-ui-sm break-words text-danger">
@@ -170,6 +186,7 @@ function OpenCard({ parent, placement }: { parent: AppSessionId; placement: BtwC
         />
         <SideActions side={side} />
       </div>
+      {sized && <BtwHandles card={self} controls={id} placement={placement} />}
     </section>
   );
 }
