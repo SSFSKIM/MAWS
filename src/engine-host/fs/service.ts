@@ -18,6 +18,7 @@ import type { AgentId, AppSessionId, EventId, MessageUuid, ParentToolUseId, Sess
 import type { ForeignHolder } from '@shared/graph/session';
 import type { HostEmit } from '@shared/host/runtime';
 import type { ClientId, ClientRef } from '@shared/ipc/client'; // P5 O7 M8: an agent's follow held per client
+import { TRANSCRIPT_MISSING } from '@shared/ipc/schema/fs'; // board 940
 import type {
   FsHoldersAnswer,
   FsHoldersQuery,
@@ -702,18 +703,36 @@ export class FsService {
   // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §1): the index's two exact reads of a
   // transcript, which reject when it cannot be found or read.
   async continuation(sessionId: SessionId): Promise<{ successor: SessionId; at: number } | null> {
-    return readContinuation(await this.storeTranscript(sessionId));
+    return this.readStored(sessionId, readContinuation);
   }
 
   async conversationPast(sessionId: SessionId, offset: number): Promise<{ rows: boolean; size: number }> {
-    return readConversationPast(await this.storeTranscript(sessionId), offset);
+    return this.readStored(sessionId, (path) => readConversationPast(path, offset));
+  }
+
+  private async readStored<T>(sessionId: SessionId, read: (path: string) => Promise<T>): Promise<T> {
+    const path = await this.storeTranscript(sessionId);
+    try {
+      return await read(path);
+    } catch (error) {
+      if (isMissing(error)) throw new Error(`${TRANSCRIPT_MISSING} ${sessionId}`, { cause: error }); // gone since it was listed
+      throw error;
+    }
   }
 
   // A session's transcript where the listing holds it, else under projects/ (`storeTranscript`, which the registry's
   // `/background` rule shares); refused outside the store.
+  // Board 940: a transcript the store holds no file for, or one gone since it was listed, is refused as missing
+  // (TRANSCRIPT_MISSING), which its caller reads as absence rather than a failed read (M2's review).
   private async storeTranscript(sessionId: SessionId): Promise<string> {
-    const path = await storeTranscript(this.paths, sessionId, this.listed.get(sessionId)?.path);
-    if (path === null) throw new Error(`Unknown transcript: ${sessionId}`);
+    let path: string | null;
+    try {
+      path = await storeTranscript(this.paths, sessionId, this.listed.get(sessionId)?.path);
+    } catch (error) {
+      if (isMissing(error)) throw new Error(`${TRANSCRIPT_MISSING} ${sessionId}`, { cause: error });
+      throw error;
+    }
+    if (path === null) throw new Error(`${TRANSCRIPT_MISSING} ${sessionId}`);
     return path;
   }
 

@@ -922,6 +922,44 @@ describe('session service', () => {
       expect(existsSync(transcript)).toBe(true);
     });
 
+    it('in the measured ← order (the park and the job first, X\'s row later), Y\'s custody from the parked X refuses delete and archive', async () => {
+      h.trustDirectory(h.work);
+      const transcript = h.writeTranscript(h.work, OLD);
+      const record = h.index.sessions.upsertFromSummary(summary({ sessionId: OLD, directory: h.work, transcriptPath: transcript, slug: '-work' })).record;
+      h.host.hold(NEXT, CUSTODY, h.work, null, OLD); // X's file names nobody yet
+      expect(await h.service.remove(record.appId, false)).toEqual({ status: 'held', holder: CUSTODY });
+      expect(await h.service.archive(record.appId)).toEqual({ status: 'held', holder: CUSTODY });
+      expect(h.trashed).toEqual([]);
+      expect(existsSync(transcript)).toBe(true);
+    });
+
+    it('a transcript that cannot be read refuses the delete, and one the host says is missing does not', async () => {
+      h.trustDirectory(h.work);
+      const transcript = h.writeTranscript(h.work, OLD);
+      const record = h.index.sessions.upsertFromSummary(summary({ sessionId: OLD, directory: h.work, transcriptPath: transcript, slug: '-work' })).record;
+      h.host.continuations.set(OLD, 'unreadable');
+      expect(await h.service.remove(record.appId, false)).toMatchObject({ status: 'stop_unconfirmed' });
+      expect(h.trashed).toEqual([]);
+      h.host.continuations.set(OLD, 'missing');
+      expect(await h.service.remove(record.appId, false)).toEqual({ status: 'deleted', trashed: [transcript] });
+    });
+
+    it('a re-point landing during the last check before the Trash stops the delete, and leaves no manifest behind', async () => {
+      h.trustDirectory(h.work);
+      const transcript = h.writeTranscript(h.work, OLD);
+      const record = h.index.sessions.upsertFromSummary(summary({ sessionId: OLD, directory: h.work, transcriptPath: transcript, slug: '-work' })).record;
+      const manifests = (h.service as unknown as { manifests: { put(m: unknown): Promise<void>; get(id: string): Promise<unknown> } }).manifests;
+      const put = manifests.put.bind(manifests);
+      vi.spyOn(manifests, 'put').mockImplementationOnce(async (m) => {
+        await put(m);
+        h.index.sessions.continueSession(OLD, NEXT, 'registry'); // the move lands while the manifest is written
+      });
+      expect(await h.service.remove(record.appId, false)).toMatchObject({ status: 'stop_unconfirmed' });
+      expect(h.trashed).toEqual([]);
+      expect(existsSync(transcript)).toBe(true);
+      expect(await manifests.get(record.appId)).toBeNull();
+    });
+
     it('a transcript naming a successor that nothing holds, or one set apart, is deleted as before', async () => {
       h.trustDirectory(h.work);
       const transcript = h.writeTranscript(h.work, OLD);

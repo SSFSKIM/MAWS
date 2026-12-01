@@ -245,11 +245,13 @@ export class HolderRegistry {
     const answer: { sessionId: SessionId; holder: Holder; cwd: string | null; entrypoint?: string }[] = [];
     const rows: { sessionId: SessionId; holder: Holder; record: LiveSessionRecord }[] = this.foreign.map((record) => ({ sessionId: record.sessionId as SessionId, holder: this.holderFor(record, record.sessionId as SessionId), record }));
     // Board 940 (§2): custody names no process, but holds its session: a row under that session, with the folder and
-    // entrypoint of the record that gives it
+    // entrypoint of the record that gives it. It answers a read about that record's session too (the parked old one):
+    // a guard about X must not read it released while its session moves, before X's file names Y (M2's review)
     for (const [sessionId, { holder, via }] of this.held) if (via !== undefined && isCustody(holder)) rows.push({ sessionId, holder, record: via });
     for (const { sessionId, holder, record } of rows) {
       const cwd = record.cwd === undefined ? null : await canonicalDirectory(record.cwd);
-      const matches = (ids === null && directories === null) || ids?.has(sessionId) || (cwd !== null && directories?.has(cwd));
+      const giver = isCustody(holder) ? (record.sessionId as SessionId) : sessionId;
+      const matches = (ids === null && directories === null) || ids?.has(sessionId) || ids?.has(giver) || (cwd !== null && directories?.has(cwd));
       if (matches) answer.push({ sessionId, holder, cwd, ...(record.entrypoint === undefined ? {} : { entrypoint: record.entrypoint }) });
     }
     return answer;

@@ -509,6 +509,9 @@ describe('a session moving to the background host', () => {
       await holders.jobChanged(J);
       expect(await holders.liveNow({ sessionIds: [X, Y], directories: null })).toEqual([{ sessionId: Y, holder: custody, cwd: '/scratch/work', entrypoint: 'cli' }]);
       expect(await holders.liveNow({ sessionIds: null, directories: null })).toEqual([{ sessionId: Y, holder: custody, cwd: '/scratch/work', entrypoint: 'cli' }]);
+      // board 940 (M2's review): the successor's custody answers a read about the parked session too, before X's file
+      // names Y, so no guard about X reads it released while the session moves
+      expect(await holders.liveNow({ sessionIds: [X], directories: null })).toEqual([{ sessionId: Y, holder: custody, cwd: '/scratch/work', entrypoint: 'cli' }]);
       clock += PARK_RESOLVE_MS + 1;
       expect(await holders.liveNow({ sessionIds: [X, Y], directories: null })).toEqual([]);
       expect(holders.liveCount(X)).toBe(0); // a parked record is not a live process of its session

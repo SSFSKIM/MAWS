@@ -10,6 +10,8 @@ import type { Lineage, SessionRecord } from '@shared/graph/session';
 import type { Reader } from '@shared/ipc/client';
 import type { FirstMessage, ForkTarget, Location, SetupIntent } from '@shared/sessions/intent';
 import type { ArchiveOutcome, DeleteOutcome } from '@shared/ipc/schema/session';
+import type { CommandOutput } from '@shared/ipc/schema';
+import { isTranscriptMissing } from '@shared/ipc/schema/fs';
 import { EffortSchema } from '@shared/engine/launch-spec';
 import { resolveStorePaths, slugOf } from '../../engine-host/fs/paths';
 import type { ProjectStore } from '../index/projects';
@@ -84,12 +86,20 @@ export async function deleteRecord(
   }
   const settled = await stillItsOwn(s, appSessionId, seen);
   if ('held' in settled) return { status: 'held', holder: settled.held };
+  if ('unread' in settled) return { status: 'stop_unconfirmed', detail: UNSETTLED };
   const record = settled.record;
+  const described = s.sessions.describedSessionOf(appSessionId);
 
   const existing = await io.manifests.get(appSessionId);
   const paths = record.engineSessionId === null ? [] : await enumerateConversation(projectDirOf(s, record), record.engineSessionId);
   const manifest = { appSessionId, engineSessionId: record.engineSessionId, paths, trashed: existing?.trashed ?? [], createdAt: existing?.createdAt ?? s.now() };
   await io.manifests.put(manifest);
+  // board 940: the record is the one checked, read right before the first move to the Trash (no await between)
+  const now = s.sessions.get(appSessionId);
+  if (now?.engineSessionId !== record.engineSessionId || s.sessions.describedSessionOf(appSessionId) !== described) {
+    await (existing === null ? io.manifests.remove(appSessionId) : io.manifests.put(existing));
+    return { status: 'stop_unconfirmed', detail: UNSETTLED };
+  }
   const trashed: string[] = [];
   for (const path of paths) {
     try {
@@ -107,13 +117,14 @@ export async function deleteRecord(
 }
 
 // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §3, "Guards"): the session may move to the
-// background while the guard is out. The fresh read can then find the old engine session released and its successor
-// held, before the index re-points the record, and trashing the old transcript would take the whole conversation while
-// the successor runs. So the record is read again, and a changed engine session is asked about afresh; and a transcript
-// that ends naming a successor, through an edge the index has not set apart, is refused while that successor is held
-// (custody included). A transcript that cannot be read names none: there is nothing of it to lose.
+// background while the guard is out. The guard's fresh read meets the move first: the successor's custody answers a
+// read about the parked session (`fs.holders`), from the park on, before X's file names Y. Behind it, as a backstop: the
+// record is read again, a changed engine session is asked about afresh, and a transcript that names a successor, through
+// an edge the index has not set apart, is refused while that successor is held. A transcript the host says is missing
+// has nothing to lose; one that cannot be read refuses (`unread`): it may be the one moving.
 const ROUNDS = 4; // a record moves at most once per hop; more rounds than that is a chain moving under the delete
-async function stillItsOwn(s: Setup, appSessionId: AppSessionId, seen: SessionRecord): Promise<{ record: SessionRecord } | { held: Extract<DeleteOutcome, { status: 'held' }>['holder'] }> {
+const UNSETTLED = 'the session may be moving to the background; nothing was moved. Try again in a moment.';
+async function stillItsOwn(s: Setup, appSessionId: AppSessionId, seen: SessionRecord): Promise<{ record: SessionRecord } | { held: Extract<DeleteOutcome, { status: 'held' }>['holder'] } | { unread: true }> {
   let record = seen;
   for (let round = 0; round < ROUNDS; round += 1) {
     const now = recordOf(s, appSessionId);
@@ -124,13 +135,20 @@ async function stillItsOwn(s: Setup, appSessionId: AppSessionId, seen: SessionRe
       continue;
     }
     if (record.engineSessionId === null) return { record };
-    const next = await hostCall(s.dispatch, 'fs.continuation', { sessionId: record.engineSessionId }).catch(() => null);
-    if (next === null || s.sessions.continuation(record.engineSessionId, next.successor)?.state === 'apart') return { record };
-    const verdict = await holderAuthority({ dispatch: s.dispatch, sessions: s.sessions }, { engineSessionId: next.successor, appSessionId });
-    if (verdict.live !== 'none') return { held: verdict.holder };
+    let next: CommandOutput<'fs.continuation'>;
+    try {
+      next = await hostCall(s.dispatch, 'fs.continuation', { sessionId: record.engineSessionId });
+    } catch (error) {
+      if (!(error instanceof Error && isTranscriptMissing(error.message))) return { unread: true };
+      next = null; // no file: nothing of it to lose
+    }
+    if (next !== null && s.sessions.continuation(record.engineSessionId, next.successor)?.state !== 'apart') {
+      const verdict = await holderAuthority({ dispatch: s.dispatch, sessions: s.sessions }, { engineSessionId: next.successor, appSessionId });
+      if (verdict.live !== 'none') return { held: verdict.holder };
+    }
     if (recordOf(s, appSessionId).engineSessionId === record.engineSessionId) return { record };
   }
-  return { held: { kind: 'background_job', pid: null, jobId: null } };
+  return { unread: true };
 }
 
 // The engine's store as the delete sheet names it: the config home the engine reads (C4's `resolveStorePaths` over the

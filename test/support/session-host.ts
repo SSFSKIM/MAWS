@@ -16,7 +16,7 @@ import type { LaunchSpec } from '../../src/shared/engine/launch-spec';
 import type { RelayHealth } from '../../src/shared/engine/relay-health';
 import type { QueueEntry } from '../../src/shared/engine/session-state-store';
 import type { CommandName, EventName, EventPayload, HostState } from '../../src/shared/ipc/schema';
-import type { FsHoldersQuery } from '../../src/shared/ipc/schema/fs';
+import { TRANSCRIPT_MISSING, type FsHoldersQuery } from '../../src/shared/ipc/schema/fs';
 import type { LaunchResult } from '../../src/shared/ipc/schema/session';
 import { PEER_CAPABILITIES } from '../../src/shared/host/socket-protocol'; // P5 O7 M9
 import type { SetupIntent } from '../../src/shared/sessions/intent';
@@ -32,7 +32,9 @@ export interface LaunchScript {
   onReady?: (spec: LaunchSpec, engineSessionId: SessionId) => void | Promise<void>; // e.g. write the transcript a launch would
 }
 
-type RegistryRow = { sessionId: SessionId; holder: Exclude<SessionHolder, { kind: 'self' | 'none' }>; cwd: string | null; appSessionId: AppSessionId | null };
+// `via`: board 940, custody's giver, the session of the parked record a successor's custody comes from (the engine host
+// answers a read about that session with the custody row too)
+type RegistryRow = { sessionId: SessionId; holder: Exclude<SessionHolder, { kind: 'self' | 'none' }>; cwd: string | null; appSessionId: AppSessionId | null; via?: SessionId };
 
 // What outlives the app: C3's state files (queue included), the registry.
 export class HostDisk {
@@ -57,7 +59,7 @@ export class FakeEngineHost {
   readonly table = new Map<string, EngineSessionStatus>();
   readonly events = new Map<string, SessionEvent[]>();
   readonly forgotten: string[] = [];
-  readonly continuations = new Map<string, { successor: SessionId; at: number } | null>(); // board 940: fs.continuation's answers; absent, no transcript
+  readonly continuations = new Map<string, { successor: SessionId; at: number } | 'missing' | 'unreadable' | null>(); // board 940: fs.continuation's answers; absent, none
   relay: RelayHealth = OK_RELAY;
   capabilities: readonly string[] | null = PEER_CAPABILITIES.engineHost; // P5 O7 M9: the welcome's list; null, no host connected
   script: (spec: LaunchSpec) => LaunchScript = () => ({});
@@ -145,8 +147,8 @@ export class FakeEngineHost {
   }
 
   // A live registry holder (an interactive `claude` or a `--bg` job).
-  hold(sessionId: string, holder: RegistryRow['holder'], cwd: string | null, appSessionId: string | null = null): void {
-    this.disk.registry.push({ sessionId: sessionId as SessionId, holder, cwd, appSessionId: appSessionId as AppSessionId | null });
+  hold(sessionId: string, holder: RegistryRow['holder'], cwd: string | null, appSessionId: string | null = null, via?: string): void {
+    this.disk.registry.push({ sessionId: sessionId as SessionId, holder, cwd, appSessionId: appSessionId as AppSessionId | null, ...(via === undefined ? {} : { via: via as SessionId }) });
   }
 
   // A reservation made by some other path (a session MAWS runs now), in `cwd`.
@@ -236,16 +238,17 @@ export class FakeEngineHost {
         const ids = q.sessionIds === null ? null : new Set<string>(q.sessionIds);
         const dirs = q.directories === null ? null : new Set(await Promise.all(q.directories.map(canonical)));
         const holders = [];
-        for (const row of this.disk.registry) {
+        for (const { via, ...row } of this.disk.registry) {
           const cwd = row.cwd === null ? null : await canonical(row.cwd);
-          if ((ids === null && dirs === null) || ids?.has(row.sessionId) || (cwd !== null && dirs?.has(cwd))) holders.push({ ...row, cwd });
+          if ((ids === null && dirs === null) || ids?.has(row.sessionId) || (via !== undefined && ids?.has(via)) || (cwd !== null && dirs?.has(cwd))) holders.push({ ...row, cwd });
         }
         return { refreshedAt: T0, holders };
       }
       case 'fs.continuation': { // board 940: the successor a transcript's last `continued-in` row names
         const next = this.continuations.get((input as { sessionId: string }).sessionId);
-        if (next === undefined) throw new Error('no transcript');
-        return next;
+        if (next === 'unreadable') throw new Error('EACCES: the transcript cannot be read');
+        if (next === 'missing') throw new Error(`${TRANSCRIPT_MISSING} ${(input as { sessionId: string }).sessionId}`);
+        return next ?? null;
       }
       case 'fs.unfollow':
         if (this.unfollowError !== null) throw new Error(this.unfollowError);

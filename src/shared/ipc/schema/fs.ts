@@ -56,6 +56,13 @@ export type FsScanKnown = z.infer<typeof FsScanKnownSchema>;
 export const FsBindingSchema = z.strictObject({ sessionId: SessionIdSchema, appSessionId: AppSessionIdSchema, ...bindingChain });
 
 // C10's exclusive-writer guards: the registry as it is at the moment of the call, not the index's asynchronous projection.
+// Board 940: a custody row (a background job's holder with no pid) is listed under the session it holds, and answers a
+// query about the session of the record that gives it too (the parked old session), so a guard about that session meets it.
+// Board 940: how the exact reads (`fs.continuation`, `fs.conversationPast`) begin a refusal for a session whose transcript
+// the store does not hold.
+export const TRANSCRIPT_MISSING = 'no transcript in the store for';
+export const isTranscriptMissing = (message: string): boolean => message.startsWith(TRANSCRIPT_MISSING);
+
 export const FsHoldersQuerySchema = z.strictObject({ sessionIds: z.array(SessionIdSchema).nullable(), directories: z.array(z.string()).nullable() });
 export type FsHoldersQuery = z.infer<typeof FsHoldersQuerySchema>;
 export const FsHoldersAnswerSchema = z.strictObject({
@@ -149,10 +156,12 @@ export const commands = {
   // `<configHome>/projects/`, `tasks/` or `jobs/`, or under the engine's task-output root `<CLAUDE_CODE_TMPDIR or /tmp>/claude-<uid>`, is read.
   'fs.readSpill': { input: FsReadSpillInputSchema, output: FsReadSpillOutputSchema, owner: 'engine-host' },
   // Board 940 (§1), the index's two exact reads of a transcript, wherever in the file the answer lies; each rejects when
-  // the transcript cannot be found or read, which its caller takes as no answer. `fs.continuation`: the transcript's last
-  // `continued-in` row naming another session under its own id, its successor and the offset just past it (the seam), or
-  // null. `fs.conversationPast`: whether a row with a `uuid` begins at or after `offset`, and the size read to: the end of
-  // the last whole line read, on either answer, and never below `offset` (`offset` itself when no whole line was read).
+  // the transcript cannot be found or read, which its caller takes as no answer, but for one the store holds no file
+  // for, which rejects with a message that begins TRANSCRIPT_MISSING: absence, which a failed read never is (M2's
+  // review). `fs.continuation`: the transcript's last `continued-in` row naming another session under its own id, its
+  // successor and the offset just past it (the seam), or null. `fs.conversationPast`: whether a row with a `uuid` begins
+  // at or after `offset`, and the size read to: the end of the last whole line read, on either answer, and never below
+  // `offset` (`offset` itself when no whole line was read).
   'fs.continuation': { input: z.strictObject({ sessionId: SessionIdSchema }), output: z.strictObject({ successor: SessionIdSchema, at: z.number().int().nonnegative() }).nullable(), owner: 'engine-host' },
   'fs.conversationPast': {
     input: z.strictObject({ sessionId: SessionIdSchema, offset: z.number().int().nonnegative() }),

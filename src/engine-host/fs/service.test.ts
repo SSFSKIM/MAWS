@@ -15,6 +15,7 @@ import { AGENT_SETTLE_MS, FsService, READ_LISTS_CAP, START_SCAN_FALLBACK_MS, typ
 import { SubagentReader } from './subagents';
 import { WorkflowReader } from './workflows';
 import { DEBOUNCE_MS, SETTLE_MS, type WatchFn } from './watcher';
+import { TRANSCRIPT_MISSING } from '@shared/ipc/schema/fs'; // board 940
 
 const S1 = '11111111-1111-4111-8111-111111111111' as SessionId;
 const S2 = '22222222-2222-4222-8222-222222222222' as SessionId;
@@ -685,7 +686,7 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
       expect('continuedIn' in summaries.get(Y)!).toBe(false);
     });
 
-    it('answers the two exact reads, and refuses a transcript it cannot find or one that lies outside the store', async () => {
+    it('answers the two exact reads, refuses a transcript it cannot find as missing, and one that lies outside the store', async () => {
       await stage();
       const fs = await start(deafWatch);
       await fs.scan([]);
@@ -693,7 +694,9 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
       expect(await fs.continuation(Y)).toBeNull();
       expect(await fs.conversationPast(X, seam().at)).toEqual({ rows: false, size: seam().size });
       expect(await fs.conversationPast(X, 0)).toMatchObject({ rows: true });
-      await expect(fs.continuation(S1)).rejects.toThrow();
+      // board 940, M2's review: absence is refused in its own words, apart from a read that fails
+      await expect(fs.continuation(S1)).rejects.toThrow(TRANSCRIPT_MISSING);
+      await expect(fs.conversationPast(S1, 0)).rejects.toThrow(TRANSCRIPT_MISSING);
       // a transcript whose file is a link to one outside projects/
       const outside = join(fixture.configHome, 'outside.jsonl');
       await writeFile(outside, '');
