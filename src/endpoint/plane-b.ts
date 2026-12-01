@@ -21,6 +21,15 @@
 // P5 O7 M8: a `full` subscription also carries the session's operation completions and its panels' changes, each a
 // `snap` of its own under its key (`{operation}` by its opId, `{subagents}`, `{workflow}` by its run, `{tasks}`, `{side}`:
 // stream-catchup.ts), so a remote operation completes and a remote panel follows its session as a local one does.
+//
+// The question sheet's C6.3 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md §Q4, V13): a stopped MAWS-run
+// session's `cards` subscription stays open where both sides listed `rl2.sheet-cards` (`sheetCardsListed`), since its
+// sheet part is what it carries then. A stream that ends `unavailable` before it was answered asks `session.status` once
+// more: the engine host's answer that it holds no such session is answered `subbed {mode: 'snapshot', epoch: 'stopped',
+// seq: 0}` with an empty set under the key `cards`, and the subscription kept; the stream opens itself when a launch of
+// the session shows, and its own `subbed` and set replace these. Any other answer ends it as today; on any other channel
+// nothing changes. The probe belongs to the opening that failed: an opening begun while it asks (a status of the session,
+// the link's or the events' return, which SessionStreams opens on) supersedes it, whatever it hears.
 import { SessionStreams, type StreamHandle, type StreamSink } from '@shared/host/stream-catchup';
 import type { EndpointServices } from './services';
 import type { Plane, SessionSubscription } from './subscriptions';
@@ -31,14 +40,33 @@ export type PlaneBContext = {
   dispatch: EndpointServices['dispatch'];
   log(line: string): void;
   backlogBytes?: number;
+  /** C6.3: both sides listed `rl2.sheet-cards` on the channel (`Endpoint.sheetCardsListed`); absent, never. */
+  sheetCardsListed?(channel: SessionSubscription['channel']): boolean;
 };
+
+/** The engine host's word that it holds no row for `appSessionId` (engine-host/ipc.ts' `unknownSession`). */
+const unknownSession = (error: { code: string; message?: string }, appSessionId: string): boolean => error.code === 'internal' && error.message === `unknown session ${appSessionId}`;
+/**
+ * C6.3 (V13): a stream as a stopped session's probe reads it: whether it answered its reader itself, and how many
+ * openings it was set on since it opened (a live status of its session, the link's or the events' return). A probe
+ * belongs to the opening that failed: one begun after it, published or not, supersedes it.
+ */
+type StreamState = { answered: boolean; openings: number };
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** Lane B's plane: each subscription a stream of `@shared/host/stream-catchup`, from the launch's start. */
 export class PlaneB implements Plane<SessionSubscription> {
   readonly #streams: SessionStreams;
   readonly #handles = new Map<SessionSubscription, StreamHandle>();
+  readonly #ctx: PlaneBContext;
+  /** C6.3 (V13): the `cards` subscriptions answered as a stopped session's, until their stream answers itself. */
+  readonly #stoppedSent = new Set<SessionSubscription>();
+  /** C6.3 (V13): each stream's state as its probe reads it, and whether events are available (`attachment`). */
+  readonly #states = new Map<SessionSubscription, StreamState>();
+  #available = false;
 
   constructor(ctx: PlaneBContext) {
+    this.#ctx = ctx;
     this.#streams = new SessionStreams({
       read: (name, input) => ctx.dispatch('engine-host', name, input),
       log: (line) => ctx.log(`endpoint: ${line}`),
@@ -49,7 +77,10 @@ export class PlaneB implements Plane<SessionSubscription> {
   }
 
   open(sub: SessionSubscription): void {
-    const handle = this.#streams.openStream({ app: sub.session.id, cursor: sub.cursor === null ? null : { epoch: sub.cursor.epoch, seq: sub.cursor.seq, ...(sub.cursor.idx === undefined ? {} : { idx: sub.cursor.idx }) }, view: sub.view, from: 'start' }, sinkOf(sub));
+    const stream: StreamState = { answered: false, openings: 0 };
+    this.#states.set(sub, stream);
+    const stopped = sub.view === 'cards' && this.#ctx.sheetCardsListed?.(sub.channel) === true ? (reason: 'unavailable' | 'behind') => this.#stopped(sub, reason, stream) : null;
+    const handle = this.#streams.openStream({ app: sub.session.id, cursor: sub.cursor === null ? null : { epoch: sub.cursor.epoch, seq: sub.cursor.seq, ...(sub.cursor.idx === undefined ? {} : { idx: sub.cursor.idx }) }, view: sub.view, from: 'start' }, sinkOf(sub, stopped, stream));
     this.#handles.set(sub, handle);
     // Room to send more (credit came, the device took its stream, a hold ended): the journal reads on.
     sub.onRoom = () => this.#streams.room(handle);
@@ -59,6 +90,8 @@ export class PlaneB implements Plane<SessionSubscription> {
     const handle = this.#handles.get(sub);
     if (handle === undefined) return;
     this.#handles.delete(sub);
+    this.#stoppedSent.delete(sub);
+    this.#states.delete(sub);
     sub.onRoom = null;
     this.#streams.closeStream(handle);
   }
@@ -69,22 +102,59 @@ export class PlaneB implements Plane<SessionSubscription> {
 
   /** Whether lane B events are available (`onAttachment`): an app's attachment, or `mawsd`'s permanent link (P5 O3-D M3). */
   attachment(attached: boolean): void {
+    if (attached && !this.#available) this.#opening(); // every stream catches up (SessionStreams' `available`)
+    this.#available = attached;
     this.#streams.available(attached);
   }
 
   /** The engine-host link streams again (`onUpstream {connected: true}`; P5 O3-D D41): every stream catches up from its cursor. */
   relinked(): void {
+    if (this.#available) this.#opening(); // as SessionStreams' `relinked`, which opens nothing while events are away
     this.#streams.relinked();
+  }
+
+  /** C6.3 (V13): the streams (of `app`; all of them) are set on an opening, which supersedes any probe they wait on. */
+  #opening(app?: string): void {
+    for (const [sub, state] of this.#states) if (app === undefined || sub.session.id === app) state.openings += 1;
+  }
+
+  /**
+   * C6.3 (V13): a `cards` stream ended before it was answered, on a channel where both listed `rl2.sheet-cards`: kept
+   * open, answered with an empty set, where the engine host says once more that it holds no such session. An opening
+   * begun while the status was asked (a launch showed), published or still reading, supersedes the probe, whatever it
+   * hears: that opening answers the reader, or fails and asks again.
+   */
+  async #stopped(sub: SessionSubscription, reason: 'unavailable' | 'behind', stream: StreamState): Promise<void> {
+    if (reason !== 'unavailable') return sub.end(reason);
+    const opening = stream.openings;
+    let answer;
+    try {
+      answer = await this.#ctx.dispatch('engine-host', 'session.status', { appSessionId: sub.session.id });
+    } catch (error) {
+      this.#ctx.log(`endpoint: a stopped session's cards could not be asked of the engine host: ${(error as Error).message}`);
+      answer = null;
+    }
+    if (sub.ended || !this.#handles.has(sub) || stream.answered || stream.openings !== opening) return;
+    if (answer === null || answer.ok || !unknownSession(answer.error, sub.session.id)) return sub.end('unavailable');
+    if (this.#stoppedSent.has(sub)) return; // answered so already: the stream opens itself when a launch shows
+    this.#stoppedSent.add(sub);
+    const at = { epoch: 'stopped', seq: 0 };
+    sub.subbed('snapshot', at);
+    sub.snap(at, { pendingItems: [] }, 'cards');
   }
 
   /** A live engine-host event (`onEvent`). */
   event(owner: string, message: { name: string; payload: unknown }): void {
-    if (owner === 'engine-host') this.#streams.liveEvent(message.name, message.payload);
+    if (owner !== 'engine-host') return;
+    // C6.3 (V13): a status of a session opens its streams that stand on no launch of it (SessionStreams' `#live`)
+    const { payload } = message;
+    if (message.name === 'session.status' && isObject(payload) && typeof payload.appSessionId === 'string' && isObject(payload.status)) this.#opening(payload.appSessionId);
+    this.#streams.liveEvent(message.name, message.payload);
   }
 }
 
 /** A subscription as the stream's reader: its messages, with `paused` and `resumed` as its control messages. */
-function sinkOf(sub: SessionSubscription): StreamSink {
+function sinkOf(sub: SessionSubscription, stopped: ((reason: 'unavailable' | 'behind') => Promise<void>) | null, stream: StreamState): StreamSink {
   return {
     get ended() {
       return sub.ended;
@@ -92,11 +162,14 @@ function sinkOf(sub: SessionSubscription): StreamSink {
     get backlog() {
       return sub.backlog;
     },
-    subbed: (mode, at) => sub.subbed(mode, at),
+    subbed: (mode, at) => {
+      stream.answered = true; // C6.3 (V13)
+      sub.subbed(mode, at);
+    },
     snap: (at, values, kind) => sub.snap(at, values, kind),
     ev: (at, event) => sub.ev(at, event),
     paused: () => sub.control({ t: 'paused', sub: sub.id, reason: 'no-app' }),
     resumed: () => sub.control({ t: 'resumed', sub: sub.id }),
-    end: (reason) => sub.end(reason),
+    end: (reason) => (stopped === null || stream.answered ? sub.end(reason) : void stopped(reason)),
   };
 }

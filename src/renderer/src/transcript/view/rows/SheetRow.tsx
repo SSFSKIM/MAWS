@@ -13,7 +13,7 @@
 // "Revised below" stands, and says no kind of closing: the lookup gave its id alone.
 import { useEffect } from 'react';
 import type { SheetModel } from '@shared/sheet/model';
-import { receiptOf } from '@shared/sheet/words';
+import { drawnReceipt, outcomeReceiptCut, receiptCut, receiptOf } from '@shared/sheet/words';
 import { SHEET_WORDS } from '../../../sheet/copy';
 import { selectSheetModel, selectSheetSession, useSheets, watchSheet } from '../../../stores/sheet';
 import { DisclosureBody } from '../../../ui/disclosure';
@@ -35,8 +35,10 @@ interface DrawnLine {
   open: boolean; // the record lists the question open, so Open shows the side sheet at it
 }
 
+// A receipt is drawn with its cut's mark where the line knows the answer ran past it (the owner's look, 2026-12-01): the
+// transcript's delivery, a queued answer's or a pending outcome's text; a closed entry holds the receipt alone, unmarked.
 const outcomeSaid = (outcome: NonNullable<SheetRowLine['outcome']>, queued = false): Said =>
-  outcome.how === 'answered' ? { kind: 'receipt', how: 'answered', text: outcome.receipt, queued } : { kind: 'receipt', how: outcome.how, text: outcome.how === 'dismissed' ? SHEET_ROW.dismissed : SHEET_ROW.withdrawn, queued };
+  outcome.how === 'answered' ? { kind: 'receipt', how: 'answered', text: drawnReceipt(outcome.receipt, outcome.receiptCut === true), queued } : { kind: 'receipt', how: outcome.how, text: outcome.how === 'dismissed' ? SHEET_ROW.dismissed : SHEET_ROW.withdrawn, queued };
 
 /**
  * Whether a record's entry may stand for this row's line: it names no call, or it names this row's (the writer's fork
@@ -62,13 +64,13 @@ function overlaid(line: SheetRowLine, model: SheetModel | null, call: string, la
   if (listed !== undefined) {
     if (!namesCall(listed, call)) return stored;
     const queued = listed.queued;
-    return { line, said: queued === undefined ? { kind: 'sentence' } : outcomeSaid({ how: 'answered', receipt: receiptOf(queued.picks, queued.text) }, true), open: true };
+    return { line, said: queued === undefined ? { kind: 'sentence' } : outcomeSaid({ how: 'answered', receipt: receiptOf(queued.picks, queued.text), ...(receiptCut(queued.picks, queued.text) ? { receiptCut: true as const } : {}) }, true), open: true };
   }
   if (model.hidden.some((hidden) => hidden.id === id && namesCall(hidden, call))) return { line, said: outcomeSaid({ how: 'dismissed' }, true), open: false };
   const pending = model.pending.find((outcome) => outcome.id === id);
   if (pending !== undefined) {
     if (!namesCall(pending, call)) return stored;
-    return { line, said: outcomeSaid(pending.kind === 'answer' ? { how: 'answered', receipt: receiptOf(pending.picks, pending.text) } : { how: 'dismissed' }), open: false };
+    return { line, said: outcomeSaid(pending.kind === 'answer' ? { how: 'answered', receipt: receiptOf(pending.picks, pending.text), ...(outcomeReceiptCut(pending) ? { receiptCut: true as const } : {}) } : { how: 'dismissed' }), open: false };
   }
   const closed = model.closed[id];
   if (closed !== undefined && namesCall(closed, call)) return { line, said: outcomeSaid(closed.how === 'answered' ? { how: 'answered', receipt: closed.receipt } : { how: closed.how }), open: false };

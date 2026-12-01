@@ -25,6 +25,13 @@ export type SheetSessionId = z.infer<typeof SheetSessionIdSchema>;
 /** The one rule for a session's name in the sheet: every path made from a session is made only when this holds. */
 export const isSheetSession = (value: string): boolean => SESSION.test(value);
 
+/**
+ * C6.3 (V1): the mark `sheet.session` sets on its failure (the error's `issues`) when the bindings were ready and the named
+ * session's binding could not be read, so the endpoint tells that from the machine's condition in the one request it makes.
+ */
+export const SHEET_BINDING_UNREAD = { binding: 'unread' } as const;
+export const isBindingUnread = (issues: unknown): boolean => (issues as { binding?: unknown } | null | undefined)?.binding === SHEET_BINDING_UNREAD.binding;
+
 const Time = z.string().regex(TIME);
 const Key = z.string().regex(KEY);
 const QuestionId = z.string().regex(ID);
@@ -132,9 +139,17 @@ const StoredOutcomeSchema = outcome(
   z.looseObject({ ...snapshot, asker: SheetAskerSchema, question: z.string(), header: z.string().optional(), options: z.array(z.string()) }),
   { picks: z.array(z.string()), text: z.string() },
 );
+// `receiptCut` is the phone's alone: where the endpoint sends the receipt as the text (`cardsOutcome`), it says the
+// answer ran past it, so the card draws the cut (the owner's look, 2026-12-01). The record never holds it.
 export const SheetOutcomeSchema = outcome(
   z.looseObject({ ...snapshot, asker: CutAsker, question: atMost(2000), header: atMost(60).optional(), options: z.array(atMost(200)) }),
-  { picks: z.array(atMost(200)), text: atMost(20000), places: z.array(Int1), textCut: z.literal(true).optional() },
+  {
+    picks: z.array(atMost(200)),
+    text: atMost(20000),
+    places: z.array(Int1),
+    textCut: z.literal(true).optional(),
+    receiptCut: z.literal(true).optional(),
+  },
 );
 export type SheetOutcome = z.infer<typeof SheetOutcomeSchema>;
 

@@ -6,8 +6,16 @@
 // act and the `sheet` feed's `sub` are sent only where the endpoint's `h2` listed `rl2.sheet` (`sheetOffered`, which
 // C6.2's adapter asks), and answered `not-offered` here otherwise, with nothing sent; `regardless` sends them all the
 // same, for the cases that show what the endpoint answers.
+//
+// The question sheet's C6.3 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md M2): a phone's device (one made
+// with the hub's `origin`) seals each act with its passkey's assertion over the action's digest (`seal`); a put may carry
+// its `bound`; a `cards` subscription is opened (`cards`) and its sheet part read as the page holds it (`part`: the latest
+// cut all of whose pages arrived, through `takePage`), apart from the plane's card sets (`cardSets`); and the endpoint's
+// pings are answered, so a channel a case holds idle is not closed under it.
 import type { Action, Channel, ChannelMessage } from 'org-protocol';
 import type { TestDevice } from '../../apps/org-protocol/test-support/test-device.ts';
+import type { SheetBound } from '@shared/sheet/bound';
+import type { SheetCardsBody } from '@shared/sheet/cards';
 import type { SheetLine } from '@shared/sheet/model';
 import { takePage, type HeldPages, type SheetViewPage, type SheetViewWhole } from '@shared/sheet/view';
 import { sheetOffered } from '../../src/main/machines/remote/capabilities';
@@ -28,13 +36,25 @@ export class SheetDevice {
   readonly sent = { calls: 0, acts: 0, queries: 0, subs: 0 };
   /** Send the sheet's requests whatever the endpoint listed (a case that shows what the endpoint answers). */
   regardless = false;
+  /** The endpoint's handshake messages as the carrier brought them (`h2`, each page), where the opener kept them. */
+  handshake: Array<Record<string, unknown>> = [];
 
   constructor(
     readonly device: TestDevice,
     readonly channel: Channel,
     readonly machine: string,
+    /** C6.3: a phone's device, the origin its assertions are made for; absent for a native device. */
+    readonly origin?: string,
   ) {
-    channel.onMessage((message) => void this.inbox.push(message));
+    channel.onMessage((message) => {
+      this.inbox.push(message);
+      if (message.t === 'ping') void channel.send({ t: 'pong', at: (message as unknown as { at: number }).at } as ChannelMessage).catch(() => {});
+    });
+  }
+
+  /** C6.3: an action as this device sends it: a phone's with its passkey's assertion, a native device's as it is. */
+  seal(action: Action): Promise<Action> {
+    return this.origin === undefined ? Promise.resolve(action) : this.device.webauthn(action, this.origin);
   }
 
   /** The first message from `from` on that `match` takes, within `ms`. */
@@ -98,8 +118,8 @@ export class SheetDevice {
   }
 
   /** A put's action, sealed new (its session in `args` alone, no context, as the `sheet` rule takes it). */
-  putAction(session: string, lines: readonly SheetLine[], fields: Partial<Pick<Action, 'opId' | 'opCreated' | 'session' | 'context' | 'requestDigest'>> = {}): Action {
-    return this.device.action({ machine: this.machine, action: 'sheet.put', args: { session, lines }, ...fields });
+  putAction(session: string, lines: readonly SheetLine[], fields: Partial<Pick<Action, 'opId' | 'opCreated' | 'session' | 'context' | 'requestDigest'>> = {}, bound?: readonly SheetBound[]): Action {
+    return this.device.action({ machine: this.machine, action: 'sheet.put', args: { session, lines, ...(bound === undefined ? {} : { bound }) }, ...fields });
   }
 
   /** Sends `action` as an act: its `ack`, and (accepted) a promise of its `done`'s outcome; `not-offered` here, unsent, where the endpoint did not list the sheet. */
@@ -116,8 +136,8 @@ export class SheetDevice {
   }
 
   /** A put, sealed new: its `ack`, and its `done`'s outcome when accepted. */
-  async put(session: string, lines: readonly SheetLine[]): Promise<{ action: Action; ack: SheetAck; outcome: unknown }> {
-    const action = this.putAction(session, lines);
+  async put(session: string, lines: readonly SheetLine[], bound?: readonly SheetBound[]): Promise<{ action: Action; ack: SheetAck; outcome: unknown }> {
+    const action = await this.seal(this.putAction(session, lines, {}, bound));
     const { ack, done } = await this.act(action);
     return { action, ack, outcome: done === null ? null : await done };
   }
@@ -161,6 +181,63 @@ export class SheetDevice {
       if (m.last === true) out.push(JSON.parse(text) as { sessions: Array<Record<string, unknown>> });
     }
     return out;
+  }
+
+  /** C6.3: a `cards` subscription of `session` as `sub` with `credit`: its `subbed`, or the `ended` that refused it. */
+  async cards(sub: string, session: { lane: 'A' | 'B'; id: string }, credit = 1024 * 1024): Promise<SheetSubbed> {
+    const from = this.inbox.length;
+    await this.channel.send({ t: 'sub', sub, session, view: 'cards', cursor: null, credit } as ChannelMessage);
+    const m = await this.next<FeedMessage & { epoch?: string; seq?: number }>(from, (x) => (x.t === 'subbed' || x.t === 'ended') && (x as FeedMessage).sub === sub);
+    return m.t === 'subbed' ? { t: 'subbed', epoch: m.epoch!, seq: m.seq! } : { t: 'ended', reason: m.reason ?? '' };
+  }
+
+  /** C6.3: every whole snapshot `sub` carried so far, its pages joined and read, in order. */
+  bodies(sub: string): unknown[] {
+    const out: unknown[] = [];
+    let text = '';
+    for (const m of this.feed(sub).filter((x) => x.t === 'snap')) {
+      if (m.page === 0) text = '';
+      text += m.body as string;
+      if (m.last === true) out.push(JSON.parse(text));
+    }
+    return out;
+  }
+
+  /** C6.3: the sheet part's messages on a `cards` subscription, in order (a body with a `sheet` field). */
+  parts(sub: string): SheetCardsBody[] {
+    return this.bodies(sub).filter((body): body is SheetCardsBody => typeof body === 'object' && body !== null && 'sheet' in body);
+  }
+
+  /** C6.3: the plane's card sets on a `cards` subscription, in order (every other body). */
+  cardSets(sub: string): unknown[] {
+    return this.bodies(sub).filter((body) => !(typeof body === 'object' && body !== null && 'sheet' in body));
+  }
+
+  /**
+   * C6.3: the part as the page holds it: the latest cut every page of which arrived (`takePage`), whether the latest
+   * message said `unavailable` (after that cut), and the latest page's `unreadable`.
+   */
+  part(sub: string): { whole: SheetViewWhole | null; unavailable: boolean; unreadable: boolean; wholes: number } {
+    let held: HeldPages = null;
+    let whole: SheetViewWhole | null = null;
+    let unavailable = false;
+    let unreadable = false;
+    let wholes = 0;
+    for (const body of this.parts(sub)) {
+      if (body.sheet.state === 'unavailable') {
+        unavailable = true;
+        continue;
+      }
+      unreadable = body.sheet.unreadable;
+      const taken = takePage(held, body.sheet.page);
+      held = taken.held;
+      if (taken.whole !== null) {
+        whole = taken.whole;
+        unavailable = false;
+        wholes += 1;
+      }
+    }
+    return { whole, unavailable, unreadable, wholes };
   }
 
   /** The feed's changes so far: `{session, summary}`. */

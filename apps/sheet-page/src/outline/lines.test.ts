@@ -30,7 +30,7 @@ describe('the outline’s lines', () => {
     expect(lines.map((line) => line.second)).toEqual([
       { kind: 'draft', text: 'Keep the earlier sailing' },
       { kind: 'draft', text: 'Tidal restrictions, Vehicle deck limits' },
-      { kind: 'draft', text: 'From 1 November to 21 March, as the fare table has it. '.repeat(3).slice(0, 80) }, // the record's receipt: 80 at most
+      { kind: 'draft', text: 'From 1 November to 21 March, as the fare table has it. '.repeat(3).slice(0, 80), cut: true }, // the record's receipt: 80 at most, and said cut (the owner's look, 2026-12-01)
       { kind: 'question', text: 'May I replace it with this season’s sailings?' }, // the sentence that asks
     ]);
   });
@@ -38,6 +38,13 @@ describe('the outline’s lines', () => {
   it('reads a stopped session’s queued answer as its receipt, after "queued"', () => {
     const queued = { ...CLASH, queued: { key: 'page-0000000000000000000000000a', kind: 'answer' as const, picks: ['Keep both and flag the pair'], text: '', images: [], revision: 1, by: 'page' as const } };
     expect(outlineLines(sheetOf([queued]), EMPTY_MEMORY)[0]!.second).toEqual({ kind: 'queued', text: 'Keep both and flag the pair' });
+  });
+
+  it('says a queued answer’s receipt cut where its text ran past 80, as a draft’s', () => {
+    const queued = { ...CLASH, queued: { key: 'page-0000000000000000000000000b', kind: 'answer' as const, picks: [], text: 'u'.repeat(81), images: [], revision: 1, by: 'page' as const } };
+    expect(outlineLines(sheetOf([queued]), EMPTY_MEMORY)[0]!.second).toEqual({ kind: 'queued', text: 'u'.repeat(80), cut: true });
+    const exact = { ...CLASH, queued: { ...queued.queued, text: 'u'.repeat(80) } };
+    expect(outlineLines(sheetOf([exact]), EMPTY_MEMORY)[0]!.second).toEqual({ kind: 'queued', text: 'u'.repeat(80) });
   });
 
   it('marks a question rewritten since it was seen, or refused as stale, as its card does', () => {

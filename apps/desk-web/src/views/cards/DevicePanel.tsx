@@ -4,6 +4,9 @@
 // state, its passkey's relying party, the org state's version and age, and this device's notifications; and Forget,
 // which deletes the record and its keys here (the org state lists the device until the Mac removes it).
 //
+// The question sheet's C6.3 (V23a): a browser whose device record is another member's than the one signed in starts
+// nothing of that device; the panel says so and offers that pairing's Forget, after which this browser pairs as today.
+//
 // Of the org state it draws the version and the head's age alone. While `deployment admin` is the org's one admin
 // device nothing else signs a successor, and a machine refuses every remote action once the head is 30 days old
 // (`src/endpoint/org-sync.ts`'s backstop), so from day 21 the panel says to refresh it.
@@ -13,9 +16,10 @@ import type { Me } from '../../hub/me';
 import { browserPushEnv, pushState, type PushState } from '../../push/device';
 import { registerServiceWorker } from '../../pwa/service-worker';
 import { bootDevice } from '../../cards/boot';
-import { deviceController, RegisterError, useDevice } from '../../cards/register';
+import { deviceController, deviceFor, RegisterError, useDevice } from '../../cards/register';
 import { CardsPasskeyError } from '../../cards/cards-passkey';
 import { HubRequestError } from '../../hub/http';
+import { SHEET_CARDS_WORDS } from '../../cards/sheet-words';
 import { buttonDanger, buttonPrimary, buttonSecondary, Dialog, textInput } from '../common/Dialog';
 
 const DAY_MS = 86_400_000;
@@ -39,7 +43,7 @@ function explain(error: unknown): string {
 }
 
 export function DevicePanel({ me, onClose }: { me: Me; onClose: () => void }) {
-  const { loaded, record, fingerprint, head, refused } = useDevice();
+  const { loaded, record, fingerprint, head, refused, foreign = false } = deviceFor(useDevice(), me.member.id);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -86,12 +90,22 @@ export function DevicePanel({ me, onClose }: { me: Me; onClose: () => void }) {
       });
   };
 
-  const state = !loaded ? 'loading' : (record?.state.kind ?? 'none');
+  const state = !loaded ? 'loading' : foreign ? 'foreign' : (record?.state.kind ?? 'none');
   const age = head === null ? null : ageInDays(head.issued, now);
   return (
     <Dialog title="Device" onClose={onClose}>
       <div className="flex flex-col gap-3 text-ui" data-testid="device-panel" data-state={state}>
         {state === 'loading' && <p className="m-0 text-fg-muted">Reading this device…</p>}
+        {state === 'foreign' && (
+          <>
+            <p className="m-0 leading-5" data-testid="device-foreign">
+              {SHEET_CARDS_WORDS.otherPerson}
+            </p>
+            <button type="button" className={`${buttonDanger} self-start`} disabled={busy} onClick={forget}>
+              Forget that pairing
+            </button>
+          </>
+        )}
         {(state === 'none' || state === 'expired') && (
           <>
             {state === 'expired' ? (

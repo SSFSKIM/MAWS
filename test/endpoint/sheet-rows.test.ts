@@ -449,8 +449,10 @@ describe('a put sent again (A7)', () => {
   });
 });
 
+// C6.3 opened `sheet.body`, `sheet.put` and the put's query to the phone's class on a session its member owns: their
+// answers are test/endpoint/sheet-class.test.ts'.
 describe('the phone’s class (A15, for the names)', () => {
-  it('is refused each of the five names as the kind its row is, and a query of a sheet act; the model and an upload are offered to nobody', async () => {
+  it('is refused the view, its lookup and the list; the model and an upload are offered to nobody', async () => {
     const w = await sheetWorld();
     const { A, B, b1, bw } = w.org;
     const S = session(0x501);
@@ -459,17 +461,11 @@ describe('the phone’s class (A15, for the names)', () => {
     const phone = await w.open(bw, B);
     expect(await phone.view(S)).toEqual({ ok: false, code: 'class' });
     expect(await phone.lookup(S, ['desk-00000070'])).toEqual({ ok: false, code: 'class' });
-    expect(await phone.body(S, { ref: README })).toEqual({ ok: false, code: 'class' });
     expect(await phone.list()).toEqual({ ok: false, code: 'class' });
-    expect((await phone.act(phone.putAction(S, [answer('desk-00000071')]))).ack).toEqual({ state: 'refused', reason: 'class' });
     expect(await phone.call('sheet.read', { session: S })).toEqual({ ok: false, code: 'not-offered' });
     expect(await phone.call('sheet.upload', { session: S, mediaType: 'image/png', data: 'iVBORw0KGgo=' })).toEqual({ ok: false, code: 'not-offered' });
     const mac = await w.open(b1, B);
-    const put = await mac.put(S, [answer('desk-00000072')]);
-    expect(put.outcome).toMatchObject({ state: 'done' });
-    expect(await phone.query(put.action)).toEqual({ state: 'refused', reason: 'class' });
     expect(await mac.call('sheet.read', { session: S })).toEqual({ ok: false, code: 'not-offered' });
-    expect(w.inbox(S).map((line) => line.key)).toEqual(['desk-00000072']);
   });
 });
 
@@ -613,30 +609,8 @@ describe('the view (A10, A12, N23)', () => {
 });
 
 describe('what a caller below the floor can tell, at each hand-over (the branch review)', () => {
-  it('refuses the phone’s query of its member’s sheet put `class` whatever the session’s binding is now, asking the index nothing for it (§P5)', async () => {
-    const w = await sheetWorld();
-    const { B, b1, bw } = w.org;
-    const S = session(0x601);
-    seed(w, S);
-    w.index.bind(S, 'app-601');
-    w.records.set({ lane: 'B', session: S, owners: [B] });
-    const [mac, phone] = [await w.open(b1, B), await w.open(bw, B)];
-    const put = await mac.put(S, [answer('desk-00000080')]);
-    expect(put.outcome).toMatchObject({ state: 'done' });
-    const moves: Array<[string, () => void]> = [
-      ['bound', () => {}],
-      ['the index unable to answer', () => void (w.index.ready = false)],
-      ['bound to nothing', () => ((w.index.ready = true), void w.index.rows.delete(S))],
-    ];
-    for (const [what, move] of moves) {
-      move();
-      const from = w.asked.length;
-      expect(await phone.query(put.action), what).toEqual({ state: 'refused', reason: 'class' });
-      expect(w.asked.slice(from), what).toEqual(['machine machine.opQuery']);
-    }
-    expect(await mac.query(put.action)).toEqual({ state: 'refused', reason: 'grade' }); // the Mac's: no record names it now
-  });
-
+  // C6.3 (V5): the phone's query of its member's put is answered to an owner, and placed alike whatever it names: its
+  // cases are test/endpoint/sheet-class.test.ts'.
   it('refuses a put past the floor (`read-only`) as `grade` once the binding its decision read moved, its shares unchanged, as for no binding', async () => {
     const w = await sheetWorld();
     const { C, c1 } = w.org;

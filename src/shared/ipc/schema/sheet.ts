@@ -15,6 +15,12 @@
 // keys' fates and questions' closings), and the endpoint's own read of the index, `sheet.session` (main-only, `internal`:
 // which app session's record names an engine session now, and its spawner; it fails while the index is unavailable).
 // The door's state is defined beside the view's page, which carries it, and re-exported here.
+//
+// The question sheet's C6.3 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md §Q2): the phone's cut of
+// a view, `sheet.cards` (each pending outcome its receipt), and one reference's body where its question is open now,
+// `sheet.cardsBody`, each main-only and `internal` (the endpoint asks them for a request it has already admitted); and
+// `sheet.put`'s `bound`, what a phone's put says beside its lines (`@shared/sheet/bound`), which the machine side checks
+// for the phone's class alone.
 import * as z from 'zod';
 import { AppSessionIdSchema } from '../../graph/ids';
 import {
@@ -28,6 +34,7 @@ import {
   SheetSummarySchema,
 } from '../../sheet/model';
 import { DoorStateSchema, SheetLookupIdsSchema, SheetLookupKeysSchema, SheetLookupSchema, SheetViewPageSchema } from '../../sheet/view';
+import { SHEET_BOUND_MAX, SheetBoundSchema } from '../../sheet/bound';
 import type { CommandSpec } from './common';
 
 export { DoorStateSchema, type DoorState } from '../../sheet/view';
@@ -44,7 +51,7 @@ const session = { session: SheetSessionIdSchema };
 export const commands = {
   'sheet.list': { input: z.strictObject({}), output: z.strictObject({ sessions: z.array(SheetSummarySchema), door: DoorStateSchema }), owner: 'machine' },
   'sheet.read': { input: z.strictObject(session), output: z.strictObject({ model: SheetModelSchema.nullable(), door: DoorStateSchema }), owner: 'machine' },
-  'sheet.put': { input: z.strictObject({ ...session, lines: z.array(SheetLineSchema) }), output: SheetPutResultSchema, owner: 'machine' },
+  'sheet.put': { input: z.strictObject({ ...session, lines: z.array(SheetLineSchema), bound: z.array(SheetBoundSchema).max(SHEET_BOUND_MAX).optional() /* C6.3 */ }), output: SheetPutResultSchema, owner: 'machine' },
   'sheet.body': { input: z.strictObject({ ...session, of: SheetBodyRequestSchema }), output: SheetBodySchema, owner: 'machine' },
   'sheet.upload': { input: z.strictObject({ ...session, mediaType: SheetImageTypeSchema, data: z.string() }), output: SheetUploadOutputSchema, owner: 'machine' },
   // C6.1 (§P2): a page of the view (a page past the cut's end answers no items, with the cut and its count of pages)
@@ -53,6 +60,14 @@ export const commands = {
   'sheet.session': {
     input: z.strictObject({ session: SheetSessionIdSchema.optional() }),
     output: z.strictObject({ placement: z.strictObject({ appSessionId: AppSessionIdSchema, launchedBy: z.strictObject({ member: z.string().min(1) }).optional() }).nullable() }),
+    owner: 'machine',
+  },
+  // C6.3 (§Q2): the phone's cut of a page, and whether the service holds the record as unreadable
+  'sheet.cards': { input: z.strictObject({ ...session, page: z.number().int().min(0).optional() }), output: z.strictObject({ page: SheetViewPageSchema, unreadable: z.boolean(), fresh: z.boolean().optional() }), owner: 'machine' },
+  // C6.3 (V4): a reference's body only where its hash is a reference of a question open now
+  'sheet.cardsBody': {
+    input: z.strictObject({ ...session, ref: SheetBodyRequestSchema.options[0].shape.ref }),
+    output: z.discriminatedUnion('allowed', [z.strictObject({ allowed: z.literal(false) }), z.strictObject({ allowed: z.literal(true), body: SheetBodySchema })]),
     owner: 'machine',
   },
 } as const satisfies Record<`sheet.${string}`, CommandSpec<z.ZodType, z.ZodType>>;

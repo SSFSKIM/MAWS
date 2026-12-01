@@ -353,7 +353,7 @@ module.exports = defineConfig(
   // fixtures and fake sminos), which reach inside the module, so it leaves out ENDPOINT_PATTERNS as the module's own
   // suites do; the rest of mawsd's block stands. Only the suite: mawsd's code reaches the module through its entry.
   {
-    files: ['src/mawsd/process-endpoint.test.ts'],
+    files: ['src/mawsd/process-endpoint.test.ts', 'src/mawsd/sheet-quiet.test.ts'], // the question sheet's C6.3: the count's real notifier and source over mawsd's seam
     rules: { 'no-restricted-imports': ['error', { paths: [{ name: 'electron', message: CLIENT_PORT }], patterns: [{ group: ['**/open-external'], message: CLIENT_PORT }, ...YJS_PATTERNS] }] },
   },
   // Outside src/: the suites (but the module's own) and the e2e specs reach the module through its entry too.
@@ -364,8 +364,9 @@ module.exports = defineConfig(
   },
   // Question sheet C6.1 M4: the live rig proves the built mawsd's endpoint with the endpoint's own harness (its hub,
   // carriers, org fixtures and fake sminos), as process-endpoint.test.ts does, so it leaves out ENDPOINT_PATTERNS too.
+  // C6.3 M7's live rig (the phone) is built on it the same way.
   {
-    files: ['test/live/sheet-remote.live.test.ts'],
+    files: ['test/live/sheet-remote.live.test.ts', 'test/live/sheet-phone.live.test.ts'],
     rules: { 'no-restricted-imports': 'off' },
   },
   // P5 O7 M1 (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, "Proves"): the app's RL2 link is proved against

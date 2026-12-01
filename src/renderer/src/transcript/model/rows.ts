@@ -280,7 +280,8 @@ export type RowKind = Row['kind'];
  * entry and for every entry of a call whose outcome is not known; `entry` its place in the call's `ask`, from 1;
  * `revises` whether the entry named an id (a revise, as the call put it). `place`: `here` in the last call of the
  * transcript that added or revised the question, `revised_below` in every earlier one, `refused` for an entry not
- * asked. `outcome` what the transcript holds of the question, on its `here` line only.
+ * asked. `outcome` what the transcript holds of the question, on its `here` line only; an answered one's `receiptCut` where
+ * its receipt cut a longer text the transcript holds.
  */
 export interface SheetRowLine {
   id: string | null;
@@ -289,7 +290,7 @@ export interface SheetRowLine {
   sentence: string;
   revises: boolean;
   place: 'here' | 'revised_below' | 'refused';
-  outcome: { how: 'answered'; receipt: string } | { how: 'dismissed' } | { how: 'withdrawn' } | null;
+  outcome: { how: 'answered'; receipt: string; receiptCut?: true } | { how: 'dismissed' } | { how: 'withdrawn' } | null;
 }
 
 export interface Attachment {

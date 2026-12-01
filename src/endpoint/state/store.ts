@@ -114,6 +114,28 @@ const NotifiedSchema = z.record(
   z.strictObject({ project: z.string().min(1), pending: z.number().int().positive(), owed: z.literal(true).optional(), lane: z.literal('B').optional() }),
 );
 
+/**
+ * The question sheet's C6.3 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md §Q5, V16 to V19): what the hub
+ * is known to hold of each sheet, by engine session, moved only at the hub's confirmation of the frame that told it (or at
+ * a disposition that tells nothing), and the watch's backoff. `listing`: the listing id `told` is held under (null:
+ * never told); `told`: the sheet's part of the number the hub holds for it; `sum`: that listing's whole number in its
+ * last confirmed frame; `ids`: the questions counted, each kept while it is live; `stamp`: the record's stamp as of what
+ * `told` and `ids` say (null: none was taken). `sheets` null: nothing kept yet, so the first whole set is the baseline,
+ * counted without a push. A file of its own: `notified.json` is strict, and a build before this one would drop it whole
+ * for a field it does not know. Absent, or not holding its shape, it is nothing kept (it refuses nothing).
+ */
+const SheetRetrySchema = z.strictObject({ of: z.string().min(1), at: z.number().int().nonnegative(), tries: z.number().int().nonnegative() });
+const SheetCountedSchema = z.strictObject({
+  v: z.literal(1),
+  sheets: z
+    .record(
+      z.string().min(1),
+      z.strictObject({ listing: z.string().min(1).nullable(), told: z.number().int().nonnegative(), sum: z.number().int().nonnegative(), ids: z.array(z.string().min(1)), stamp: z.string().min(1).nullable() }),
+    )
+    .nullable(),
+  retry: SheetRetrySchema.nullable(),
+});
+
 /** A web-cards passkey's last signature counter, by credential id (M5): an assertion's must rise where it keeps one. */
 const WebAuthnSchema = z.record(z.string().min(1), z.number().int().nonnegative());
 
@@ -244,6 +266,7 @@ export type OrgFile = z.infer<typeof OrgSchema>;
 export type PolicyFile = z.infer<typeof PolicySchema>;
 export type ListingsFile = z.infer<typeof ListingsSchema>;
 export type NotifiedFile = z.infer<typeof NotifiedSchema>;
+export type SheetCountedFile = z.infer<typeof SheetCountedSchema>;
 export type WebAuthnFile = z.infer<typeof WebAuthnSchema>;
 export type LegacyFile = z.infer<typeof LegacySchema>;
 export type HostsFile = z.infer<typeof HostsSchema>;
@@ -268,6 +291,7 @@ export const FILES = {
   legacy: 'legacy.json',
   listings: 'listings.json',
   notified: 'notified.json',
+  sheetCounted: 'sheet-counted.json', // the question sheet's C6.3: what the hub holds of each sheet
   webauthn: 'webauthn.json',
   hosts: 'hosts.json',
   delegation: 'delegation.json',
@@ -293,6 +317,7 @@ export class EndpointState {
   #policy: PolicyFile | null = null;
   #listings: ListingsFile = {};
   #notified: NotifiedFile = {};
+  #sheetCounted: SheetCountedFile | null = null;
   #webauthn: WebAuthnFile = {};
   #legacy: LegacyFile | null = null;
   #hosts: HostsFile = {};
@@ -336,6 +361,8 @@ export class EndpointState {
       const policy = read(FILES.policy, PolicySchema);
       const listings = read(FILES.listings, ListingsSchema);
       const notified = read(FILES.notified, NotifiedSchema);
+      // C6.3: kept by this module alone; one that does not hold its shape is nothing kept, never a refusal
+      const sheetCounted = checkPrivateFile(join(dir, FILES.sheetCounted), options.uid) ? (SheetCountedSchema.safeParse(parseJson(fs.readFileSync(join(dir, FILES.sheetCounted), 'utf8'))).data ?? null) : null;
       const webauthn = read(FILES.webauthn, WebAuthnSchema);
       const legacy = read(FILES.legacy, LegacySchema);
       const hosts = read(FILES.hosts, HostsSchema);
@@ -367,6 +394,7 @@ export class EndpointState {
       state.#policy = policy;
       state.#listings = listings ?? {};
       state.#notified = notified ?? {};
+      state.#sheetCounted = sheetCounted;
       state.#webauthn = webauthn ?? {};
       state.#legacy = legacy;
       state.#hosts = hosts ?? {};
@@ -447,6 +475,10 @@ export class EndpointState {
   get notified(): NotifiedFile {
     return this.#notified;
   }
+  /** C6.3: what the hub is known to hold of each sheet, and the watch's backoff; null when nothing was kept (or it did not parse). */
+  get sheetCounted(): SheetCountedFile | null {
+    return this.#sheetCounted;
+  }
   /** Each web-cards credential's last signature counter; empty when none was seen. */
   get webauthn(): WebAuthnFile {
     return this.#webauthn;
@@ -487,6 +519,10 @@ export class EndpointState {
   setNotified(value: NotifiedFile): void {
     this.#write(FILES.notified, NotifiedSchema.parse(value));
     this.#notified = value;
+  }
+  setSheetCounted(value: SheetCountedFile): void {
+    this.#write(FILES.sheetCounted, SheetCountedSchema.parse(value));
+    this.#sheetCounted = value;
   }
   setWebAuthn(value: WebAuthnFile): void {
     this.#write(FILES.webauthn, WebAuthnSchema.parse(value));
@@ -589,6 +625,7 @@ export class EndpointState {
     this.#legacy = null;
     this.#listings = {};
     this.#notified = {};
+    this.#sheetCounted = null;
     this.#projectsHeld = {};
     this.#delegation = null;
     this.#provisioning = null;

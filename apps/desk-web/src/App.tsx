@@ -137,7 +137,7 @@ function Desk({ me }: { me: Me }) {
         </Suspense>
       ) : route.view === 'cards' ? (
         <Suspense fallback={<Opening what="the cards" />}>
-          {'machine' in route ? <ChannelCards key={`${route.machine}/${route.session}`} me={me} machine={route.machine} session={route.session} onDevice={() => setPanel('device')} /> : <CardsList me={me} onDevice={() => setPanel('device')} />}
+          {'machine' in route ? <ChannelCards key={`${route.machine}/${route.address ? 's/' : ''}${route.session}`} me={me} machine={route.machine} session={route.session} address={route.address === true} onDevice={() => setPanel('device')} /> : <CardsList me={me} onDevice={() => setPanel('device')} />}
         </Suspense>
       ) : (
         <Suspense fallback={<Opening what="the project" />}>

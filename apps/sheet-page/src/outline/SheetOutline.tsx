@@ -8,6 +8,7 @@
 // outlasts the panel closed and reopened, until the person scrolls the column themselves.
 import { useEffect, useState, type RefObject } from 'react';
 import type { SheetModel } from '@shared/sheet/model';
+import { drawnReceipt } from '@shared/sheet/words';
 import { SHEET_WORDS, type SheetMemory } from '../../../../src/renderer/src/sheet';
 import { OUTLINE } from '../copy';
 import { countLine, outlineLines, type OutlineLine } from './lines';
@@ -50,7 +51,7 @@ function Line({ line, current, onChoose }: { line: OutlineLine; current: boolean
             →
           </span>
         )}
-        <span className={`min-w-0 truncate ${line.second.kind === 'question' ? '' : 'text-fg'}`}>{line.second.text}</span>
+        <span className={`min-w-0 truncate ${line.second.kind === 'question' ? '' : 'text-fg'}`}>{drawnReceipt(line.second.text, line.second.cut === true)}</span>
       </span>
     </button>
   );

@@ -43,6 +43,15 @@ export interface RecordSource {
    * A source that doesn't say is taken as having seen one: no bridge.
    */
   handedOff?(target: SessionTarget): boolean;
+  /**
+   * The question sheet's C6.3 (the branch review): `record` and `handedOff` as a decision reads them, writing nothing.
+   * Each answers as its namesake does where the hand-off it rests on is on disk already, and fails closed where it is
+   * not (`peek` none, `peekHandedOff` true), so a request below the floor causes no durable write and costs no write's
+   * time. The hand-off is made at the source's own transitions (a member's sight, its join), never at a read. Absent (a
+   * source that writes nothing at a read): `record` and `handedOff`.
+   */
+  peek?(target: SessionTarget): SessionRecord | null;
+  peekHandedOff?(target: SessionTarget): boolean;
 }
 
 export interface CheckoutSource {

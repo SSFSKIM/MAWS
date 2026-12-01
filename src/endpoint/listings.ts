@@ -168,6 +168,21 @@ export class Listings {
     return { project: report.project };
   }
 
+  /**
+   * The question sheet's C6.3 (V21's hold): whether the listing stored under `listing` is what this would sign for
+   * `report` as to its owners (resolved against the head held now) and its project, and the report qualifies for a
+   * listing now (not private, its project relayed). It signs nothing and sends nothing; false with no head.
+   */
+  async holds(listing: string, report: Pick<SessionReport, 'project' | 'owners' | 'access'>): Promise<boolean> {
+    if (report.access === 'private' || !this.#ctx.relays(report.project)) return false;
+    const held = this.#ctx.store.read()[listing];
+    const head = this.#ctx.head();
+    if (held === undefined || isListingGone(held.record.body) || head === null) return false;
+    const owners = await resolveOwners(report.owners, head.state, this.#ctx.ref(), head.certificates, new Date(this.#ctx.now()));
+    const { fields } = held.record.body;
+    return fields.project === report.project && fields.owners.length === owners.length && fields.owners.every((owner, i) => owner === owners[i]);
+  }
+
   /** Sends the session's listing at `revision` again, byte for byte, if it is still the latest held and made under the
    * key in force (the hub refused it for now); whether it was sent. */
   resend(session: string, revision: number): Promise<boolean> {
@@ -233,7 +248,15 @@ export class Listings {
     return sent;
   }
 
-  #qualifies(report: SessionReport): boolean {
+  /**
+   * C6.3's walk (M4): whether a session of `report`'s access and project would be listed at the hub now (not private, its
+   * project relayed): where §6's count and push reach. Reads nothing; signs and sends nothing.
+   */
+  qualifies(report: Pick<SessionReport, 'project' | 'access'>): boolean {
+    return this.#qualifies(report);
+  }
+
+  #qualifies(report: Pick<SessionReport, 'project' | 'access'>): boolean {
     return report.access !== 'private' && this.#ctx.relays(report.project);
   }
 

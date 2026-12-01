@@ -107,6 +107,30 @@ describe('the connection', () => {
     expect(versions).toEqual([4, 6]);
   });
 
+  it('numbers its frames, and an `hb-ack` confirms the frames sent before the heartbeat it answers, not those after (the question sheet’s C6.3, V16)', async () => {
+    const hub = await fakeHub();
+    const confirmed: number[] = [];
+    const { link } = linkTo(hub, { hooks: { confirmed: (upTo) => void confirmed.push(upTo) } });
+    link.start();
+    await until(() => link.connected, 'the welcome');
+    hub.ack = false;
+    const notify = (session: string) => link.send({ t: 'notify', session, project: 'p1', kind: 'settled', pending: 0 });
+    expect(notify('s-a')).toBe(true);
+    const a = link.sent;
+    const beats = hub.frames('hb').length;
+    await until(() => hub.frames('hb').length > beats, 'a heartbeat after the first frame');
+    expect(notify('s-b')).toBe(true);
+    const b = link.sent;
+    expect(b).toBeGreaterThan(a);
+    hub.current.send(JSON.stringify({ t: 'hb-ack', generation: link.generation })); // the hub answers that heartbeat
+    await until(() => confirmed.length === 1, 'its confirmation');
+    expect(confirmed[0]).toBeGreaterThanOrEqual(a);
+    expect(confirmed[0]).toBeLessThan(b);
+    hub.ack = true;
+    await until(() => confirmed.some((upTo) => upTo >= b), 'the second frame confirmed');
+    expect([...confirmed].sort((x, y) => x - y)).toEqual(confirmed); // in order
+  });
+
   it('gives a connection up after two unanswered heartbeats, and opens another', async () => {
     const hub = await fakeHub();
     const { link } = linkTo(hub);

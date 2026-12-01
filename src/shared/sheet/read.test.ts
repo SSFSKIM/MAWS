@@ -205,6 +205,17 @@ describe('the record’s schema', () => {
     record.questions[0].later = { kept: true };
     expect((modelOfJson(record).open[0] as Record<string, unknown>).later).toEqual({ kept: true });
   });
+
+  it('takes no `receiptCut` from a record: the cut is the phone’s alone, drawn from the whole text', () => {
+    for (const said of [true, false, 'yes']) {
+      const { state } = sideOf('answer-applied', 'after')!;
+      const record = clone(state) as { pending: Record<string, unknown>[] };
+      record.pending[0].receiptCut = said;
+      const pending = modelOfJson(record).pending[0];
+      expect(pending.kind).toBe('answer');
+      expect('receiptCut' in pending).toBe(false);
+    }
+  });
 });
 
 describe('lineError', () => {

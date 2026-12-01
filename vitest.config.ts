@@ -55,6 +55,11 @@ const TIMING_NODE_TESTS = [
   'test/endpoint/provision.test.ts', // P5 O14 M1: provisions, retires and unenrolls against the same local runner
   'test/endpoint/hub-link.test.ts', // P5 O10 M3: reconnects on the hub link's backoff, timed against a stand-in hub
   'test/endpoint/hub-link.local.test.ts', // P5 O10 M3: RL1 against desk-hub's Worker in Miniflare (cuts, redeploys, leases)
+  'test/endpoint/sheet-push.local.test.ts', // the question sheet's C6.3 M3: the sheet's count and push through desk-hub's Worker in Miniflare, its confirmation by the real hb-ack
+  'test/endpoint/sheet-hub-walk.local.test.ts', // the question sheet's C6.3 M4: what the endpoint tells desk-hub's Worker in Miniflare, and what the hub keeps, logs and pushes, with a sheet and without
+  'test/endpoint/sheet-join-scope.test.ts', // the question sheet's C6.3 M4's review: a stopped MAWS-run session's join on its sheet's account, through real Members and RL10, its negatives a real wait
+  'test/endpoint/sheet-class-walk.test.ts', // the question sheet's C6.3 M4: a phone's whole transcript in two worlds of real endpoints and sheet services, each step's quiet a real wait
+  'test/endpoint/sheet-floor-write.test.ts', // the question sheet's C6.3, the branch review: a request below the floor writes nothing, through real Members and RL10, a real wait for the member's sight
   'test/endpoint/org-recovery.local.test.ts', // P5 O10: an org recovery whose first state is a sibling of the endpoint's head, followed through desk-hub's Worker in Miniflare
   'test/endpoint/channels.local.test.ts', // P5 O10 M4: RL2 over the hub's multiplex (desk-hub's Worker in Miniflare) and the direct listener
   'test/endpoint/rl10/conversation.local.test.ts', // P5 O10 M6: RL10's conversation replayed against the real socket and desk-hub's Worker in Miniflare

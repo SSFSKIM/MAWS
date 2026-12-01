@@ -168,7 +168,23 @@ describe('a sheet call’s row, from the transcript alone', () => {
     call(b, 'toolu_three', THREE, 'Added q4, q5, q6.');
     const text = `${' '.repeat(80)}From the first of November.`;
     delivered(b, 'u-delivery', [block({ answered: [answer('q6', 1, [], text)] })]);
-    expect(sheetOf(b, 'toolu_three').lines[2]!.outcome).toEqual({ how: 'answered', receipt: ' '.repeat(80) });
+    expect(sheetOf(b, 'toolu_three').lines[2]!.outcome).toEqual({ how: 'answered', receipt: ' '.repeat(80), receiptCut: true });
+  });
+
+  // The owner's look (2026-12-01): a delivery's block holds up to 500 code points of an answer's text, so the row knows
+  // when its receipt left some out, and its copy draws the cut as the line does
+  it('says a receipt cut from a longer answer, and only then; its copy ends with an ellipsis', () => {
+    const b = builder();
+    call(b, 'toolu_three', THREE, 'Added q4, q5, q6.');
+    delivered(b, 'u-delivery', [block({ answered: [answer('q4', 1, [1], 'y'.repeat(200)), answer('q6', 1, [], 'z'.repeat(81))] })]);
+    const row = sheetOf(b, 'toolu_three');
+    expect(row.lines[0]!.outcome).toEqual({ how: 'answered', receipt: 'Keep the earlier sailing' });
+    expect(row.lines[2]!.outcome).toEqual({ how: 'answered', receipt: 'z'.repeat(80), receiptCut: true });
+    expect(serializeRows([row]).split('\n')[3]).toBe(`- q6 **Season dates** → ${'z'.repeat(80)}…`);
+    const exact = builder();
+    call(exact, 'toolu_three', THREE, 'Added q4, q5, q6.');
+    delivered(exact, 'u-delivery', [block({ answered: [answer('q6', 1, [], 'z'.repeat(80))] })]);
+    expect(sheetOf(exact, 'toolu_three').lines[2]!.outcome).toEqual({ how: 'answered', receipt: 'z'.repeat(80) });
   });
 
   // The branch review of pull request 890 (R2): a fork whose id floor could not be read starts again at q1 (§I, the writer's fork

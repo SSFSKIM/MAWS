@@ -3,28 +3,48 @@
 // caller is sent the model: it reads a page of the view (`sheet.view`), and what became of named keys and how named
 // questions closed (`sheet.lookup`), each read through `SheetService.read`, so there is no second reader of a record. A
 // remote line's `by` is the requester's device class, as the endpoint verified it, and a put is admitted for a native
-// device alone (`admitPut`, before the door). `sheet.session` is the endpoint's read of the index's binding of an engine
-// session, the input of its one resolver.
+// device, and for the phone's class only as its binding holds (`admitPut`, before the door). `sheet.session` is the
+// endpoint's read of the index's binding of an engine session, the input of its one resolver.
+//
+// The question sheet's C6.3 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md §Q2, V4 and V8): the phone's
+// cut of a page (`sheet.cards`: each pending outcome its receipt), a reference's body only where its hash is a
+// reference of a question open now (`sheet.cardsBody`), and a phone's put admitted line by line against a model that
+// act's own read verified (`checkBound`, Y4), each before anything of the record is served or the door is called.
 import { createHash } from 'node:crypto';
 import type { AppSessionId } from '@shared/graph/ids';
+import { HostCommandError } from '@shared/host/runtime';
+import { ipcError } from '@shared/ipc/errors';
 import type { ServiceHandler } from '@shared/spine/bus';
-import type { SheetLine, SheetPutResult } from '@shared/sheet/model';
+import { BOUND_REFUSED, checkBound, type SheetBound } from '@shared/sheet/bind';
+import { cardsItems, cardsReferences } from '@shared/sheet/cards';
+import { SHEET_BINDING_UNREAD, type SheetBody, type SheetLine, type SheetModel, type SheetPutResult } from '@shared/sheet/model';
 import { NEUTRAL_DOOR, SHEET_LOOKUP_ENTRY_BYTES, cutPages, viewItems, type SheetLookup, type SheetViewItem, type SheetViewPage } from '@shared/sheet/view';
-import type { SheetService } from './service';
+import type { SheetService, VerifiedRead } from './service';
 
 type ClientClass = 'native-mac' | 'web-cards';
 
 /** The `by` a remote line is stamped with: the phone's class is `desk`, a native device's `maws` (N10). */
 export const byOf = (clientClass: ClientClass): 'maws' | 'desk' => (clientClass === 'web-cards' ? 'desk' : 'maws');
 
+const BUSY: SheetPutResult = { ok: false, why: 'busy', message: 'The sheet is being written. Try again.' };
+
 /**
- * Whether a remote put is admitted before the door: null for a native device's claim; a refusal for anything else (N10).
- * C6.3's seam: its `web-cards` branch becomes the check of the phone's binding (Y4), which reads `session` and `lines`.
+ * Whether a remote put is admitted before the door (N10; C6.3's V8 and V9): null for a native device's claim, with
+ * nothing read; for the phone's class, the binding's check (`checkBound`) on the model `read` verifies for this act, a
+ * read that cannot verify the record now answering `busy` (the components hold the lines to be sent again) and a line
+ * that does not match refusing the act whole with one sentence; for a claim with no class, a refusal.
  */
-export function admitPut(clientClass: ClientClass | undefined, session: string, lines: readonly SheetLine[]): SheetPutResult | null {
-  void session;
-  void lines;
-  return clientClass === 'native-mac' ? null : { ok: false, why: 'refused', message: 'This device cannot write to a sheet.' };
+export async function admitPut(
+  clientClass: ClientClass | undefined,
+  read: () => Promise<VerifiedRead>,
+  lines: readonly SheetLine[],
+  bound: readonly SheetBound[] | undefined,
+): Promise<SheetPutResult | null> {
+  if (clientClass === 'native-mac') return null;
+  if (clientClass === undefined) return { ok: false, why: 'refused', message: 'This device cannot write to a sheet.' };
+  const verified = await read();
+  if (!verified.fresh) return BUSY;
+  return (await checkBound(verified.model, lines, bound ?? [])) === null ? null : { ok: false, why: 'refused', message: BOUND_REFUSED };
 }
 
 const encoder = new TextEncoder();
@@ -37,10 +57,43 @@ const cutOf = (pages: readonly (readonly SheetViewItem[])[]): string => createHa
  * the sheet has an open or a hidden question (what `read` locates it for); else, and for no sheet, the neutral one: the
  * door's state is the machine's, moved by a read of any answerable sheet (N23).
  */
-export async function viewPage(service: Pick<SheetService, 'read' | 'door'>, session: string, page: number): Promise<SheetViewPage> {
+export function viewPage(service: Pick<SheetService, 'read' | 'door'>, session: string, page: number): Promise<SheetViewPage> {
+  return pageOf(service, session, page, viewItems);
+}
+
+/**
+ * One page of the phone's cut of a session's view (C6.3, §Q2): `viewPage` over `cardsItems`, so its cut, its pages, its
+ * stubs and its door are the view's, and a pending outcome carries its receipt. `unreadable` where the service holds
+ * the record as unreadable (its summary says so); the page is then the no-sheet page. Only this session's own summary
+ * is looked at, never the machine's list, so what the page costs does not depend on any other sheet. `fresh` (the
+ * branch review) where this read verified the record (`readVerified`); a read that could not (`busy`) still draws, from
+ * the model `read` last verified, and says so: such a cut is no proof that a line queued since is not in the record, so
+ * the page settles no act by its absence.
+ */
+export async function cardsPage(service: Pick<SheetService, 'read' | 'readVerified' | 'door' | 'summary'>, session: string, page: number): Promise<{ page: SheetViewPage; unreadable: boolean; fresh: boolean }> {
+  // C6.3's walk (M4): the door the page states is located first, so it is the same whichever session was read before
+  const verified = await service.readVerified(session, { locate: true });
+  const read = verified.fresh ? async () => verified.model : (id: string) => service.read(id, { locate: true });
+  const view = await pageOf({ read, door: () => service.door() }, session, page, cardsItems);
+  return { page: view, unreadable: !view.exists && service.summary(session)?.unreadable === true, fresh: verified.fresh };
+}
+
+/**
+ * A reference's body for the phone (C6.3, V4): served only where `ref` is the hash of a reference of a question open in
+ * the model this call's own read verified; anything else is not allowed, and no file of it is read. A read that cannot
+ * verify the record now fails the command (the endpoint answers a failed machine read `unavailable`).
+ */
+export async function cardsBody(service: Pick<SheetService, 'readVerified' | 'body'>, session: string, ref: string): Promise<{ allowed: false } | { allowed: true; body: SheetBody }> {
+  const verified = await service.readVerified(session);
+  if (!verified.fresh) throw new Error('The sheet is being written: its references cannot be checked now.');
+  if (verified.model === null || !cardsReferences(verified.model).has(ref)) return { allowed: false };
+  return { allowed: true, body: await service.body(session, { ref }) };
+}
+
+async function pageOf(service: Pick<SheetService, 'read' | 'door'>, session: string, page: number, itemsOf: (model: SheetModel) => SheetViewItem[]): Promise<SheetViewPage> {
   const model = await service.read(session);
   if (model === null) return { v: 1, session, exists: false, seq: 0, cut: cutOf([[]]), page, pages: 1, items: [], door: NEUTRAL_DOOR };
-  const pages = cutPages(viewItems(model));
+  const pages = cutPages(itemsOf(model));
   const answerable = model.open.length > 0 || model.hidden.length > 0;
   return { v: 1, session, exists: true, seq: model.seq, cut: cutOf(pages), page, pages: pages.length, items: pages[page] ?? [], door: answerable ? service.door() : NEUTRAL_DOOR };
 }
@@ -77,18 +130,26 @@ export interface SheetBindings {
   of(session: string): { appSessionId: string; launchedBy: string | null } | null;
 }
 
-type RemoteCommand = 'sheet.view' | 'sheet.lookup' | 'sheet.session';
+type RemoteCommand = 'sheet.view' | 'sheet.lookup' | 'sheet.session' | 'sheet.cards' | 'sheet.cardsBody';
 type Register = <N extends RemoteCommand>(name: N, handler: ServiceHandler<N>) => void;
 
-/** The remote side's handlers: the view, the lookup, and the endpoint's read of a binding. */
+/** The remote side's handlers: the view, the lookup, the endpoint's read of a binding, and the phone's cut and body. */
 export function registerSheetRemote(service: SheetService, register: Register, deps: { bindings: SheetBindings }): void {
   register('sheet.view', ({ session, page }) => viewPage(service, session, page ?? 0));
   register('sheet.lookup', ({ session, keys, ids }) => lookup(service, session, keys ?? [], ids ?? []));
-  // The readiness first, before the input is looked at, so an outage fails alike for any session and for none (N4).
+  register('sheet.cards', ({ session, page }) => cardsPage(service, session, page ?? 0)); // C6.3
+  register('sheet.cardsBody', ({ session, ref }) => cardsBody(service, session, ref)); // C6.3
+  // The readiness first, before the input is looked at, so an outage fails alike for any session and for none (N4). A
+  // binding that cannot be read once the readiness held fails marked (C6.3, V1): the one request tells the two apart.
   register('sheet.session', (input) => {
     if (!deps.bindings.ready()) throw new Error('The index is unavailable: no session is placed.');
     if (input.session === undefined) return { placement: null };
-    const bound = deps.bindings.of(input.session);
+    let bound: ReturnType<SheetBindings['of']>;
+    try {
+      bound = deps.bindings.of(input.session);
+    } catch (error) {
+      throw new HostCommandError(ipcError('internal', `The session's binding could not be read: ${error instanceof Error ? error.message : String(error)}`, SHEET_BINDING_UNREAD));
+    }
     if (bound === null) return { placement: null };
     return { placement: { appSessionId: bound.appSessionId as AppSessionId, ...(bound.launchedBy === null ? {} : { launchedBy: { member: bound.launchedBy } }) } };
   });

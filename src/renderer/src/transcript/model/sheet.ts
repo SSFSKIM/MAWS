@@ -8,7 +8,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { ToolUseId } from '@shared/graph/ids';
 import { callEntries, isSheetCall } from '@shared/sheet/call';
 import type { SheetDelivery } from '@shared/sheet/delivery';
-import { questionSentence, receiptOf } from '@shared/sheet/words';
+import { questionSentence, receiptCut, receiptOf } from '@shared/sheet/words';
 import { engineRefusalOf, resultText } from './cells';
 import { presentationOf } from './classify';
 import { rowId } from './keys';
@@ -99,7 +99,8 @@ export function noteSheetDeliveries(index: SheetIndex, deliveries: readonly Shee
 /**
  * A held outcome as a line reads it. An answer's receipt is `receiptOf` of the labels its picks name among the options
  * of the entry that set the answered revision in this transcript, and of its text. The answer stands whatever its
- * preview reads: a text that opens with spaces keeps them, as the record's receipt does.
+ * preview reads: a text that opens with spaces keeps them, as the record's receipt does. The delivery holds the text
+ * itself (up to 500 code points), so the line knows when the receipt cut it.
  */
 function outcomeOf(occurrence: Occurrence): SheetRowLine['outcome'] {
   const held = occurrence.outcome;
@@ -107,7 +108,7 @@ function outcomeOf(occurrence: Occurrence): SheetRowLine['outcome'] {
   if (held.how !== 'answered') return { how: held.how };
   const labels = occurrence.labels.get(held.revision) ?? [];
   const picked = held.picks.flatMap((place) => (labels[place - 1] === undefined ? [] : [labels[place - 1]!]));
-  return { how: 'answered', receipt: receiptOf(picked, held.text) };
+  return { how: 'answered', receipt: receiptOf(picked, held.text), ...(receiptCut(picked, held.text) ? { receiptCut: true as const } : {}) };
 }
 
 /** A sheet call's row, from its call, its result when it has one, and what the transcript holds of its questions. */

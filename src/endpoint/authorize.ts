@@ -90,6 +90,15 @@
 // machine's sminos (`OfferRow.sminos`: the record acts, under `record`) is, at step 1, `not-offered` while the connected
 // sminos's hello doesn't advertise it, and `unavailable` while none is connected; its `record` target rule places a lane B
 // session through RL10's members join (`AuthorizeContext.members`, targets.ts).
+//
+// The question sheet's C6.3 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md §Q3; V1, V3, V4): while the
+// endpoint serves the phone's sheet (`AuthorizeContext.sheetCards`), a `web-cards` device may also call `sheet.body` for
+// a reference (`of: {ref}`; any other form is `class` at step 3, from the input alone) and act `sheet.put`, and query
+// its put. On a `sheet` row its floor is ownership, judged at step 4 and not 7: every answer short of ownership is
+// `class` by the same reads (a session it holds nothing on, one it views or converses with, one it holds at `manage` by a
+// share, an id the resolver places nowhere after the owners read C6.1 put there), so no refusal's reason or path differs
+// for it by anything but ownership; the policy's refusals and the assertion's `step-up` are an owner's alone. A refusal
+// reached past the floor carries `own` (`PastFloor`), so its executor judges ownership again as it sends it.
 import { isMachineFeedSub, type Action, type Certificates, type DeviceClass, type OrgState, type RefusalReason, type Right, type SessionRef, type SubMessage } from 'org-protocol';
 import { DRAIN_REPLIES } from '@shared/host/host-supervisor'; // UX wave U9: a completion's act, placed by its record
 import type { ClientRef, Reader } from '@shared/ipc/client';
@@ -103,6 +112,7 @@ import { OFFERS, type OfferRow, type Offers } from './offers';
 import { aboveCeiling, MachineSetup, SETUP_DIRECTORY_COMMANDS, spawnRefusal, type Policy } from './policy';
 import { readerOf } from './readers';
 import { dispatchAs, type EndpointServices } from './services';
+import { refusedAs, UNREAD } from './sheet-standing';
 import type { CheckoutSource, RecordSource, SessionRecord, SessionTarget } from './sources';
 import { Assertions, deviceOf, stepUpRequired, verifyDeviceStepUp } from './step-up';
 import { artifactShortCut, CheckoutBounds, ownTaskList, placeArtifact, resolveSubscription, resolveTarget, withinCheckout, type HeldNames, type Placement, type Placing, type RecordMembers, type Resolved, type SheetPlacement, type Spawner } from './targets';
@@ -131,16 +141,19 @@ export type Decision = { ok: true; target?: SessionTarget; artifact?: ArtifactTa
  * session and the rank the request had passed, on the placement the decision read. That placement can be stale by the
  * time the refusal is sent (the binding moved), so its executor judges the standing again as it sends it (actions.ts).
  */
-export type PastFloor = { session: string; grade: SessionRank };
+// C6.3: `own`, a phone's request, judged again at ownership (sheet-standing.ts' `classFloor`) and not at the rank
+export type PastFloor = { session: string; grade: SessionRank; own?: true };
 /** P5 O7 M9: a setup row's directory as the setup policy resolved and checked it, which its executor acts on (never the input's spelling). */
 // `opened`: the asking member's opens, which the machine's guard reads by (never another member's; M9's review)
 export type SetupTarget = { directory: string; opened: string[] };
 export type ArtifactTarget = { artifactId: string | null };
 /**
  * What an executing side stored for an operation (M7): a query's `input`, its `name` the operation's. P5 O12 M11:
- * `launchedBy`, the spawner the placement of a lane B target read from the spine's record.
+ * `launchedBy`, the spawner the placement of a lane B target read from the spine's record. C6.3 (V5): `sheet`, a sheet
+ * act the phone's class queries, by its stored engine session; `target` is then its placement now, null where it places
+ * nowhere.
  */
-export type QueryBinding = { member: string; target: SessionTarget | null; launchedBy?: Spawner; artifact?: ArtifactTarget };
+export type QueryBinding = { member: string; target: SessionTarget | null; launchedBy?: Spawner; artifact?: ArtifactTarget; sheet?: string };
 /** The sender an act's ledger stored, which a stream opened under the act (or kept open) is authorized against. */
 export type StreamBinding = { member: string; device: string };
 /** A lane A session as the `session` target rule places it: its engine session id, which keys sminos's record. */
@@ -156,6 +169,12 @@ export type SessionRanks = {
    * question sheet's C6.1: or the sheet resolver's placement (targets.ts' `sheetPlacement`), a null one holding nothing.
    */
   holds(placement: Placement | LaneASession | SheetPlacement, grade: SessionRank): boolean;
+  /**
+   * The question sheet's C6.3 (V2): whether the member owns the placed session (one of its owners, or of the machine's
+   * where its record names `@machine`; a share at `manage` is not ownership), read as `holds` reads; false for a null
+   * placement or once not `current`. A ranks object without it owns nothing.
+   */
+  owns?(placement: Placement | LaneASession | SheetPlacement): boolean;
   /** P5 O7 M5a: whether the member is one of the machine's owners (the `artifact` rule's short cut), while `current`. */
   ownsMachine(): boolean;
   /** P5 O7 M5c: whether the member holds the machine grade (a right: an owner's, or a grant's), while `current`. */
@@ -196,6 +215,11 @@ export type AuthorizeContext = {
   sminos?(): readonly string[] | null;
   /** P5 O8 M6b: RL10's members join, which the `record` rule places a lane B session through (targets.ts). */
   members?: RecordMembers;
+  /**
+   * The question sheet's C6.3 (V10): the endpoint serves the phone's sheet (`rl2.sheet-cards` not withheld), so the
+   * `web-cards` class may name `sheet.body` and `sheet.put` and query its put. Absent or false, its sets are C6.1's.
+   */
+  sheetCards?: boolean;
   /** The suites' seams: another offer table, grade declaration or registry (a fixture namespace). */
   offers?: Offers;
   gradeOf?(name: string): GradeSpec | undefined;
@@ -204,6 +228,8 @@ export type AuthorizeContext = {
 
 /** What a web-cards device may ask for at all (RL §5.10); its sessions and answers are checked further below. */
 const WEB_CARDS: ReadonlySet<string> = new Set(['endpoint.listings', 'session.answer', 'sminos.answer', 'sminos.decide']);
+/** The question sheet's C6.3 (V3): the class's sets while the endpoint serves the phone's sheet. */
+const WEB_CARDS_SHEET: ReadonlySet<string> = new Set([...WEB_CARDS, 'sheet.body', 'sheet.put']);
 
 class Refused extends Error {
   constructor(readonly reason: RefusalReason) {
@@ -224,11 +250,16 @@ const standingOf = (record: SessionRecord | null) => (record === null ? null : J
  * member whose app session the source has never seen a record for, the bridge, its spawner its only owner.
  */
 function recordOf(records: RecordSource, target: SessionTarget, launchedBy: Spawner | undefined): SessionRecord | null {
-  const record = records.record(target);
-  if (record !== null || target.lane !== 'B' || launchedBy === undefined || records.handedOff?.(target) !== false) return record;
+  // C6.3 (the branch review): a decision's reads write nothing (`peek`), so no caller, below the floor or not, causes a write
+  const record = records.peek !== undefined ? records.peek(target) : records.record(target);
+  if (record !== null || target.lane !== 'B' || launchedBy === undefined) return record;
+  if ((records.peekHandedOff !== undefined ? records.peekHandedOff(target) : records.handedOff?.(target)) !== false) return record;
   return { session: target.session, lane: 'B', owners: [launchedBy.member], access: 'private' };
 }
 const QUERYABLE_BY_WEB_CARDS: ReadonlySet<string> = new Set(['session.answer', 'sminos.answer', 'sminos.decide']);
+const QUERYABLE_BY_WEB_CARDS_SHEET: ReadonlySet<string> = new Set([...QUERYABLE_BY_WEB_CARDS, 'sheet.put']);
+/** C6.3 (V4): a `sheet.body` input naming a reference by its hash (`of: {ref}`), the one form the phone's class may ask. */
+const namesReference = (input: unknown): boolean => isObject(input) && isObject(input.of) && typeof input.of.ref === 'string';
 const isObject = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** One decision's reads, each made at most once, and the records it read. */
@@ -421,11 +452,13 @@ export class Authorizer {
       return {
         current,
         holds: (placement, grade) => placement !== null && current() && rankAtLeast(sessionRank(recordOf(records, placement.target, 'launchedBy' in placement ? placement.launchedBy : undefined), member, owners), grade),
+        // the question sheet's C6.3 (V2): ownership, read where `holds` reads
+        owns: (placement) => placement !== null && current() && owns(recordOf(records, placement.target, 'launchedBy' in placement ? placement.launchedBy : undefined), member, owners),
         ownsMachine: () => current() && owners.includes(member),
         holdsRight: (grade) => current() && rights.includes(grade),
       };
     }
-    return { current: () => false, holds: () => false, ownsMachine: () => false, holdsRight: () => false };
+    return { current: () => false, holds: () => false, owns: () => false, ownsMachine: () => false, holdsRight: () => false };
   }
 
   /** What a decision rests on beyond the records it reads: the head, the certificates, the policy and the grant ledger. */
@@ -482,9 +515,13 @@ export class Authorizer {
     // P5 O7 M8: a registry command's row may narrow the input it takes from another machine (`fs.unfollow` names an agent)
     if (this.#registered(name) && row.accepts?.(input) === false) return no('malformed');
 
-    // 3. The class.
+    // 3. The class. C6.3 (V4): the phone names a body by a reference's hash alone, judged from the input before anything
+    // of a session is placed or asked.
     const webCards = who.clientClass === 'web-cards';
-    if (webCards && !WEB_CARDS.has(name)) return no('class');
+    if (webCards && !(this.ctx.sheetCards === true ? WEB_CARDS_SHEET : WEB_CARDS).has(name)) return no('class');
+    if (webCards && name === 'sheet.body' && !namesReference(input)) return no('class');
+    // C6.3 (V1): on a sheet row the class's floor is ownership, and every answer short of it is `class`
+    const ownFloor = webCards && row.target === 'sheet';
 
     // 4. The caller's standing at the floor, before anything of the session is read.
     // An engine host act's engine session is checked against the live row where it runs (actions.ts's context check).
@@ -493,19 +530,30 @@ export class Authorizer {
     // P5 O7 M5a: a machine owner stands on every artifact, read before any link is placed; a listing by a session is
     // the session's, which they view as anyone does (the short cut admits artifacts, never a session).
     const shortCut = row.target === 'artifact' && (await reads.owners()).includes(who.member) ? artifactShortCut(name, input, action, reads.held()) : null;
-    const resolved = shortCut ?? (await resolveTarget(row.target, input, action, placing, request.session, name));
+    let resolved: Resolved = shortCut ?? (await resolveTarget(row.target, input, action, placing, request.session, name));
+    // C6.3 (V1): to the class, a named `sheet.session` whose binding could not be read once the bindings were ready (the
+    // spine says which, in that one request) is a session whose ownership could not be established (`refusedAs`), refused
+    // as one placed nowhere is; any other failure is the machine's condition, `unavailable` to every class, as it is to a
+    // native device whatever failed
+    if (ownFloor && resolved.kind === 'refused' && resolved.named === true && refusedAs(who.clientClass, UNREAD) === 'class') resolved = { kind: 'unknown' };
     if (resolved.kind === 'refused') return no(resolved.reason);
     // The question sheet's C6.1 (N23): an id the sheet's resolver places nowhere is refused only after the inputs the
     // floor reads of a placed one (the machine's owners, which a certificate-enrolled machine authenticates), so a caller
-    // below the floor cannot tell by time a private sheet from no sheet.
-    if (resolved.kind === 'unknown' && row.target === 'sheet') await reads.owners();
-    if (resolved.kind === 'unknown') return no('grade');
+    // below the floor cannot tell by time a private sheet from no sheet. C6.3 (V1): with the record a placed id's standing
+    // reads (the lane A record the resolver read for it, as `#query` reads it), so the class's refusal costs the same reads.
+    if (resolved.kind === 'unknown' && row.target === 'sheet') {
+      reads.record({ lane: 'A', session: (input as { session: string }).session });
+      await reads.owners();
+    }
+    if (resolved.kind === 'unknown') return no(ownFloor ? 'class' : 'grade');
     const target = resolved.kind === 'session' ? resolved.target : undefined;
     const artifact = resolved.kind === 'artifact' ? resolved : undefined;
     const record = target === undefined ? null : reads.record(target, resolved.kind === 'session' ? resolved.launchedBy : undefined);
-    const atFloor = await this.#stands(floor, target, record, who, reads, artifact);
+    // C6.3 (V1): the phone stands on a sheet by ownership alone, judged here, before the effect's grade and the policy
+    if (ownFloor && !owns(record, who.member, await reads.owners())) return no('class');
+    const atFloor = ownFloor ? null : await this.#stands(floor, target, record, who, reads, artifact);
     if (atFloor !== null) return no(atFloor);
-    if (row.target === 'sheet' && target !== undefined && floor !== null && isSessionRank(floor)) passed = { session: target.session, grade: floor };
+    if (row.target === 'sheet' && target !== undefined && floor !== null && isSessionRank(floor)) passed = { session: target.session, grade: floor, ...(ownFloor ? { own: true as const } : {}) };
     // UX wave U9 (M2): a fork's floor is a right on the machine, which ranks nothing of its source: `view` on that too
     if (FORKS.has(name) && !rankAtLeast(sessionRank(record, who.member, await reads.owners()), 'view')) return no('grade');
     // Placed on its recorded engine session, but not runnable against it now: said only to a caller who stands on it.
@@ -552,8 +600,9 @@ export class Authorizer {
       setup = { directory: checked.directory, opened: this.#setup.openedBy(who.member) };
     }
 
-    // 7. A web-cards answer on its member's own session, taking or refusing only what is pending.
-    if (webCards && name !== 'endpoint.listings') {
+    // 7. A web-cards answer on its member's own session, taking or refusing only what is pending. C6.3: a sheet row's
+    // ownership stood at step 4, and its lines are the machine side's to bind (Y4): nothing more here.
+    if (webCards && name !== 'endpoint.listings' && !ownFloor) {
       if (!owns(record, who.member, owners)) return no('class');
       if (!(await this.#asPending(name, input as Readonly<Record<string, unknown>>, reads))) return no('class');
     }
@@ -689,6 +738,16 @@ export class Authorizer {
   /** A query, against the binding its executing side stored: the same member, still holding `view` (or the right) on it. */
   async #query(request: AuthorizeRequest, who: Who, reads: Reads): Promise<Decision> {
     const binding = request.input as QueryBinding;
+    // C6.3 (V5): the phone's query of a sheet act reads the same, in the same order, whatever it names (another member's
+    // operation, an id placed nowhere now, a session it no longer owns): the placement's record (an id placed nowhere, the
+    // lane A record the resolver read for it), then the machine's owners; `class` for anything but its member's own on a
+    // session it owns.
+    if (who.clientClass === 'web-cards' && binding.sheet !== undefined) {
+      const record = reads.record(binding.target ?? { lane: 'A', session: binding.sheet }, binding.launchedBy);
+      const owned = owns(record, who.member, await reads.owners());
+      const queryable = this.ctx.sheetCards === true ? QUERYABLE_BY_WEB_CARDS_SHEET : QUERYABLE_BY_WEB_CARDS;
+      return binding.target !== null && binding.member === who.member && queryable.has(request.name) && owned ? { ok: true, target: binding.target } : refuse('class');
+    }
     if (binding.member !== who.member) return refuse('grade');
     // P5 O7 M5a: an artifact act's stored target, placed again through the rule: `view` on it still (the orphan form, the
     // machine's owners alone). A web-cards device acts on no artifact.
@@ -700,7 +759,8 @@ export class Authorizer {
     }
     const record = binding.target === null ? null : reads.record(binding.target, binding.launchedBy);
     // A web-cards device hears only what its class may do: an answer or approval on a session its member owns.
-    if (who.clientClass === 'web-cards' && !(QUERYABLE_BY_WEB_CARDS.has(request.name) && owns(record, who.member, await reads.owners()))) return refuse('class');
+    const queryable = this.ctx.sheetCards === true ? QUERYABLE_BY_WEB_CARDS_SHEET : QUERYABLE_BY_WEB_CARDS;
+    if (who.clientClass === 'web-cards' && !(queryable.has(request.name) && owns(record, who.member, await reads.owners()))) return refuse('class');
     if (binding.target !== null) {
       const rank = sessionRank(record, who.member, await reads.owners());
       return rankAtLeast(rank, 'view') ? { ok: true, target: binding.target } : refuse('grade');

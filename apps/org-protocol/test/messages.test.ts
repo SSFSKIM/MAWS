@@ -206,8 +206,8 @@ describe('the pong clock', () => {
     }
   });
 
-  it('is at minor 19 of major 1 (the question sheet’s C6.1: `rl2.sheet`, after the UX wave’s U6f `rl2.outside-files` at 18)', () => {
-    expect(RL2_PROTOCOL).toEqual({ major: 1, minor: 19 });
+  it('is at minor 20 of major 1 (the question sheet’s C6.3: `rl2.sheet-cards`, after its C6.1’s `rl2.sheet` at 19)', () => {
+    expect(RL2_PROTOCOL).toEqual({ major: 1, minor: 20 });
   });
 });
 

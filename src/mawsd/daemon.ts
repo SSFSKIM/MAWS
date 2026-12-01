@@ -145,9 +145,9 @@ import { ptyHostFiles } from '../pty-host/files';
 import { DaemonClocks, DEFAULT_IDLE_EXIT_MS } from './clocks';
 import { engineRequests } from './engine-requests';
 import { createArtifactsEndpoint, loadEndpointChunk } from './artifacts-endpoint'; // P5 O5 M2
-import { ENDPOINT_CHANNEL_BASE, ENDPOINT_STOP_MS, loadEndpointModule, NO_ENDPOINT_MODULE, spineChannel, type CheckoutSource, type DaemonServices, type EndpointModule } from './endpoint-seam';
+import { ENDPOINT_CHANNEL_BASE, ENDPOINT_STOP_MS, loadEndpointModule, NO_ENDPOINT_MODULE, spineChannel, type CheckoutSource, type DaemonServices, type EndpointExtras, type EndpointModule } from './endpoint-seam';
 import { spineProjects } from './projects-seam'; // the project registry
-import { sheetSeam } from './sheet-seam'; // the question sheet's C6.1
+import { sheetSeam, sheetWaitingSeam } from './sheet-seam'; // the question sheet's C6.1; C6.3: what waits, and the watch outside the spine
 import { createServicesFront, ENDPOINT_EVENTS, spineTakes } from './front';
 import { tellEngineHandover } from './engine-handover-event'; // P5 O16 M3c fix wave 2
 import { runE2eBrowserView, runE2eRender, runE2eSeam } from './e2e-seam'; // M5b fix round 2; P5 O5 M4
@@ -159,6 +159,7 @@ import { createLazySpine, loadServicesEntry, type SpineEntry, type SpineTiming }
 import { refusalLog } from './refusal-log';
 import { SpineReaders } from './spine-readers';
 import { discoveryWake } from './discovery-wake';
+import { sminosHome } from '../services/lane-a/discovery'; // the question sheet's C6.3: the watch's home, as the page server finds it
 import { trashPath } from './trash';
 import { createCuaSockets, type CuaSocketInspection, type CuaSockets } from './cua-socket'; // P5 O5 M5
 import type { CuaBrokerInspection } from './cua-broker'; // P5 O17 M8: a type alone, the chunk stays deferred
@@ -204,7 +205,9 @@ export interface DaemonOptions {
   // (default stderr) takes the refusal.
   openLog?(dir: string): (line: string) => void;
   refuse?(line: string): void;
-  endpoint?: EndpointModule | null; // loadEndpointModule(<this build's id>) unless a test brings one (or none)
+  // loadEndpointModule(<this build's id>) unless a test brings one (or none); the question sheet's C6.3: or a test's made
+  // from the extras the daemon gives its own (the sheet's seams over its real spine)
+  endpoint?: EndpointModule | null | ((extras: EndpointExtras) => EndpointModule);
   // test seams
   detached?: Partial<Omit<DetachedTransportOptions, 'modulePath'>>; // spawn, processes, timing: both hosts' transports
   runCommand?(command: string, args: string[]): { status: number | null; stdout: string };
@@ -378,7 +381,27 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   // The project registry (docs/doperpowers/plans/2026-11-10-project-registry.md, Interfaces §H; projects-seam.ts): the
   // endpoint reads the loaded spine's index, and the index asks the endpoint (`endpoint.registry`, given at each load)
   const projectsSource = spineProjects(() => spine.root());
-  const endpoint = options.endpoint === undefined ? loadEndpointModule(buildId, { projects, projectsSource, sheetBindings: sheetSeam(() => spine.root()) }, deferredLoadRefused) : options.endpoint;
+  // The question sheet's C6.3 (sheet-seam.ts, sheet-watch.ts): the sheet service's holdings for the count, and the watch of
+  // the records while the spine is released, which loads it as an event that wakes no engine host. The sminos home is the
+  // page server's rule: the daemon's environment, and unless it names SMINOS_HOME, the one capture of the login shell's.
+  const sheetWaiting = sheetWaitingSeam({
+    root: () => spine.root(),
+    watch: {
+      home: async () => {
+        try {
+          return sminosHome(env, env.SMINOS_HOME ? null : await captureShellEnvironment());
+        } catch (error) {
+          log(`[sheet watch] no sminos home to watch (${error instanceof Error ? error.message : String(error)})`);
+          return null;
+        }
+      },
+      loaded: () => spine.state() === 'loaded' || spine.state() === 'loading',
+      load: () => void spine.ensure('event').catch((error: unknown) => log(`[sheet watch] the spine did not load: ${error instanceof Error ? error.message : String(error)}`)),
+      log,
+    },
+  });
+  const extras: EndpointExtras = { projects, projectsSource, sheetBindings: sheetSeam(() => spine.root()), sheets: sheetWaiting };
+  const endpoint = options.endpoint === undefined ? loadEndpointModule(buildId, extras, deferredLoadRefused) : typeof options.endpoint === 'function' ? options.endpoint(extras) : options.endpoint;
   // The machine's enrollment, the endpoint's in process (D16, D38): machine.identity's project and the spine's org projects
   const enrollment = () => machineEnrollment(() => endpoint?.enrollment() ?? null);
 
@@ -506,6 +529,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       if (state !== 'loading' && state !== 'loaded' && state !== 'releasing') front.unbind(); // the parts stopped: the next load registers afresh
       projectsSource.spineState(state); // the project registry: the loaded index's declared rows, read by the endpoint
       sheetPage.spineState(state); // the question sheet's C4 (T15)
+      sheetWaiting.spineState(state); // the question sheet's C6.3: the loaded service's inventories, for the count
     },
     log,
     // a provisional yield waits as long as a hello may wait for its upstream (the relay's hold)

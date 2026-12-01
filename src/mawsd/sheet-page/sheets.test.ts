@@ -41,6 +41,7 @@ const service = (): SheetService => ({
     return sessions;
   },
   read: async (session) => (steps.push(`read ${session}`), null),
+  readVerified: async () => ({ fresh: true, model: null }), // the question sheet's C6.3: the phone's admissions; the page never asks it
   readStatus: async () => ({ status: 'none' }), // a launch's read; the page makes none
   put: async () => (steps.push('put'), { ok: true, results: [] }),
   body: async () => ({ kind: 'gone' }),
@@ -48,6 +49,9 @@ const service = (): SheetService => ({
   onChange: () => () => {},
   door: () => DOOR,
   verified: () => null, // the page reads a model through `read`, never the last verified one
+  summary: () => null, // the question sheet's C6.3: the phone's cut; the page never asks it
+  held: () => null, // the question sheet's C6.3: the count's seam; the page never asks it
+  onInventory: () => () => {},
   ready: Promise.resolve(), // the stand-in has no first scan to wait for
   stop: () => {},
 });

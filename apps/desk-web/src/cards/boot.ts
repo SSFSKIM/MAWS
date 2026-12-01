@@ -7,15 +7,18 @@ import type { Me } from '../hub/me';
 import { loadChunk } from '../pwa/load-chunk';
 import { idbDeviceStore } from './device-store';
 
-type Started = { org: string; ready: Promise<void>; stop: (() => void) | null; cancelled: boolean };
+type Started = { org: string; member: string; ready: Promise<void>; stop: (() => void) | null; cancelled: boolean };
 
 let started: Started | null = null;
 
-/** Starts the device for `me`'s org, once; a start already under way or done for it is answered as is. */
+/**
+ * Starts the device for `me` (its org and its member), once; a start already under way or done for it is answered as
+ * is. Another member signed in in the same tab stops the one before (the question sheet's C6.3, V23a).
+ */
 export function bootDevice(me: Me): Promise<void> {
-  if (started?.org === me.org.id) return started.ready;
+  if (started?.org === me.org.id && started.member === me.member.id) return started.ready;
   stopDevice();
-  const entry: Started = { org: me.org.id, ready: Promise.resolve(), stop: null, cancelled: false };
+  const entry: Started = { org: me.org.id, member: me.member.id, ready: Promise.resolve(), stop: null, cancelled: false };
   entry.ready = loadChunk(() => import('./start')).then((m) => {
     if (!entry.cancelled) entry.stop = m.startDevice(me);
   });

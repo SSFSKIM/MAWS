@@ -4,5 +4,6 @@ export const commands = ['sheet.list', 'sheet.read', 'sheet.put', 'sheet.body', 
 
 export const events = ['sheet.changed'] as const;
 
-// C6.1: the endpoint's read of the index's binding of an engine session, never a window's
-export const mainOnlyCommands = ['sheet.session'] as const;
+// C6.1: the endpoint's read of the index's binding of an engine session, never a window's; C6.3: the phone's cut of a
+// view and a body of an open question's reference, the endpoint's for a request it admitted
+export const mainOnlyCommands = ['sheet.session', 'sheet.cards', 'sheet.cardsBody'] as const;
