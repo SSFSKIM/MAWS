@@ -31,6 +31,24 @@ describe('the push follows question ids, not the number (V16)', () => {
     expect(w.take()).toEqual([['settled', 1]]);
   });
 
+  it('a permission raised while the link is down, as the one confirmed sheet question is answered, is `waiting` at the reconnect though the sum is flat', () => {
+    const w = counting();
+    w.notifier.sheet(T1, T1, ['q1'], ['q1'], 's1');
+    expect(w.take()).toEqual([['waiting', 1]]);
+    w.confirmAll();
+    w.notifier.ended();
+    w.down();
+    w.notifier.sheet(T1, T1, [], ['q1'], 's2'); // q1 answered: queued, still live
+    w.notifier.requestMessage({ kind: 'raised', session: T1, project: 'p1', sub: null, body: { request: 'r1' } });
+    expect(w.take()).toEqual([]);
+    w.upAgain();
+    w.notifier.welcome();
+    expect(w.take()).toEqual([['waiting', 1]]);
+    w.confirmAll();
+    w.notifier.welcome();
+    expect(w.take()).toEqual([]);
+  });
+
   it('a restart whose first observation holds only counted ids sends no frame; one that holds a new id sends one `waiting`', () => {
     const w = counting();
     w.notifier.sheet(T1, T1, ['q1'], ['q1'], 's1');

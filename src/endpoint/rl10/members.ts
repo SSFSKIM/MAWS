@@ -414,6 +414,7 @@ export class Members implements RecordSource, CheckoutSource {
     // Ticket 851 (R4-6): pulled back while the join was out (its `hidden` heard meanwhile): nothing to report
     if (this.#members.get(member.session) !== member) return;
     await this.#report(member);
+    await this.#recheckKept(member.session); // C6.3 (V21): a held listing follows the member as it stands now
   }
 
   /** A session that left (or wasn't restated): withdrawn, its record gone. */
@@ -626,6 +627,31 @@ export class Members implements RecordSource, CheckoutSource {
     if (member === undefined || member.lane !== target.lane) return null;
     if (target.lane === 'B' && target.appSessionId !== '' && !this.#placed(target.session, target.appSessionId)) return null;
     return this.recordOf(member.session);
+  }
+
+  /**
+   * C6.3 (the branch review): `record` as a decision reads it, writing nothing. A lane B record read under an app session
+   * is answered only where the hand-off it rests on is on disk already: that app session marked, or the engine session's
+   * own mark (which `handedOff` passes to the app session, and which a member's sight writes). Else none, as `record`
+   * answers while the mark cannot be made durable. So a caller's request never writes `handed-off.json`: the mark is
+   * made at a member's sight and moved at its join, which are sminos's and the engine host's transitions, not a read's.
+   */
+  peek(target: SessionTarget): SessionRecord | null {
+    const member = this.#members.get(target.session);
+    if (member === undefined || member.lane !== target.lane) return null;
+    if (target.lane === 'B' && target.appSessionId !== '') {
+      const durable = this.#marks();
+      if (durable === null || !(durable.apps.has(target.appSessionId) || durable.engines.has(target.session))) return null;
+    }
+    return this.recordOf(member.session);
+  }
+
+  /** C6.3 (the branch review): `handedOff` writing nothing, its answer the same (true while the mark cannot be read). */
+  peekHandedOff(target: SessionTarget): boolean {
+    const durable = this.#marks();
+    if (durable === null || target.lane !== 'B') return true;
+    const { appSessionId: app, session } = target;
+    return durable.apps.has(app) || this.#pending.apps.has(app) || durable.engines.has(session) || this.#pending.engines.has(session);
   }
 
   /**
@@ -853,18 +879,42 @@ export class Members implements RecordSource, CheckoutSource {
    * `Listings` would sign for that member now. Reads nothing of the machine.
    */
   async #holdsKept(listing: string): Promise<boolean> {
-    const kept = this.#ctx.keptListing;
-    const holds = this.#ctx.listings.holds;
-    if (kept === undefined || holds === undefined) return false;
-    for (const [session, member] of this.#members) {
-      if (member.lane !== 'B' || this.#apps.has(session) || kept(session) !== listing) continue;
-      if (!(await holds(listing, { project: member.project, owners: member.owners, ...(member.access === undefined ? {} : { access: member.access }) }))) continue;
-      if (this.#members.get(session) !== member || this.#apps.has(session) || kept(session) !== listing) continue; // gone, changed, joined or its sheet gone meanwhile
+    for (const session of [...this.#members.keys()]) {
+      if (!(await this.#keptStands(listing, session))) continue;
       this.#kept.set(listing, session);
       this.#ctx.log(`endpoint: a stopped session's listing ${listing.slice(0, 8)} is held for its sheet's waiting questions`);
       return true;
     }
     return false;
+  }
+
+  /**
+   * C6.3 (V21): whether `listing` may be held for the member of `session` as it stands now: a restated, unjoined lane B
+   * member whose sheet the notifier keeps under that listing with a number above zero, and the stored listing what
+   * `Listings` would sign for that member now (its owners, its project, and it qualifies). Reads nothing of the machine.
+   */
+  async #keptStands(listing: string, session: string): Promise<boolean> {
+    const kept = this.#ctx.keptListing;
+    const holds = this.#ctx.listings.holds;
+    const member = this.#members.get(session);
+    if (kept === undefined || holds === undefined || member === undefined) return false;
+    if (member.lane !== 'B' || this.#apps.has(session) || kept(session) !== listing) return false;
+    if (!(await holds(listing, { project: member.project, owners: member.owners, ...(member.access === undefined ? {} : { access: member.access }) }))) return false;
+    return this.#members.get(session) === member && !this.#apps.has(session) && kept(session) === listing; // gone, changed, joined or its sheet gone meanwhile
+  }
+
+  /**
+   * C6.3 (V21), the branch review: every listing held for `session`'s sheet judged again against its member as a frame
+   * left it, as `restated` judged it. One that no longer stands (the member made private, moved to another project or
+   * given other owners, or joined) is withdrawn, so the hub and `Listings.welcome` keep nothing the member no longer says.
+   */
+  async #recheckKept(session: string): Promise<void> {
+    for (const [listing, held] of [...this.#kept]) {
+      if (held !== session || (await this.#keptStands(listing, session))) continue;
+      if (this.#kept.get(listing) !== session) continue; // released meanwhile
+      this.#kept.delete(listing);
+      await this.#withdraw(listing);
+    }
   }
 
   /** Whether a member held now is listed under `listing`. */
