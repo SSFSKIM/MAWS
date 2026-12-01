@@ -720,6 +720,8 @@ Seven milestones. M1 changes nothing a remote caller can reach. M2 opens the end
 
 **How the real-phone session is run.** It needs the owner and is arranged by the coordinator, not by the executor: a deployment of this branch's desk-web to the hub's staging configuration (`apps/desk-hub/deploy/README.md`: staging is where agents deploy), the second Mac enrolled there with a scratch terminal session that has taken the sheet and asked three questions, and the owner's phone paired by the owner. The executor prepares the kit and the rig, runs the rig on the second Mac (or through the gate, where the group uploads its output), hands the images and the kit back, and stops. What the owner changes is made on the branch, and the rig is run again.
 
+**The sitting, as set up (2026-12-01).** Staging serves the branch's desk-web and hub at `b453b3ca2`, the owner's two look changes in it; the second Mac's scratch daemon runs `465c50cb1`, before them. So its endpoint sends no `receiptCut`, and a long answer's pending receipt shows no "…" on the phone during the sitting: expected, not a defect (the screens rig, at `214a6ed3e`, shows the mark, screen 08).
+
 **Does not touch.** Production: nothing is deployed there by anyone but the owner.
 
 **Proves.** B19.
