@@ -247,6 +247,32 @@ export function startScratchDaemon(s: AppScratch): number {
   return child.pid;
 }
 
+/**
+ * What sminos keeps of its deliveries to `session` under the scratch's sminos home (sminos_holder_deliveries.py): each
+ * receipt's creation, attempt, hand-off and admission (its id left out: its token is not to be derivable from a log),
+ * and each process mode chosen for the session. A receipt is removed once its admission settles it.
+ */
+export function holderDeliveries(s: AppScratch, session: string): { receipts: Record<string, unknown>[]; modes: Record<string, unknown>[] } {
+  const base = join(s.sminosHome, 'holder-deliveries');
+  const read = (path: string): Record<string, unknown> | null => {
+    try {
+      return JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+    } catch {
+      return null; // gone or half-written between the listing and the read
+    }
+  };
+  const all = (dir: string) => (existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith('.json')).map((name) => read(join(dir, name))).filter((r): r is Record<string, unknown> => r !== null) : []);
+  const receipts = all(base).filter((r) => (r.key as { session?: unknown } | undefined)?.session === session).map((r) => ({ created: r.created ?? null, attempt: r.attempt ?? null, handed: r.handed ?? null, admitted: r.admitted ?? null }));
+  const modes = all(join(base, 'launches')).filter((m) => m.session === session).map((m) => ({ pid: m.pid ?? null, mode: m.mode ?? null, by: m.by ?? null, since: m.since ?? null }));
+  return { receipts, modes };
+}
+
+/** The scratch's sminos daemon's words: its log ($SMINOS_HOME/daemon.log, each line stamped) and its own output. */
+export function scratchDaemonWords(s: AppScratch): { log: string[]; out: string[] } {
+  const lines = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter((line) => line.trim() !== '') : []);
+  return { log: lines(join(s.sminosHome, 'daemon.log')), out: lines(join(s.root, 'sminos-daemon.out')) };
+}
+
 /** The scratch's daemon run lock as it reads now, or null. */
 export const scratchDaemonLock = (s: AppScratch): string | null => {
   const path = join(s.sminosHome, 'daemon', 'run.lock');

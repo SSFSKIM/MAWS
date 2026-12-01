@@ -373,6 +373,20 @@ export function scratchDaemonProblems(line: string, lock: string | null, want: {
   return problems;
 }
 
+/**
+ * Who pushed a notice to a session, read from what sminos keeps: the time its receipt's attempt was pushed, against the
+ * door call that applied the tell (from its sending to its answer). sminos records no deliverer, so this is the
+ * reading: within the call, the call's own delivery (board_notice's deliver_next); after it, a later pass, which in
+ * the scratch is its sminos daemon's; before it, another tell's. Null where either time is not on record.
+ */
+export function deliveredBy(pushedAt: string | null, door: { sentAt: string | null; answeredAt: string | null }): string | null {
+  if (pushedAt === null || door.sentAt === null) return null;
+  const at = Date.parse(pushedAt);
+  if (at < Date.parse(door.sentAt)) return 'before the door’s call: not this tell’s';
+  if (door.answeredAt === null || at <= Date.parse(door.answeredAt)) return 'the door’s call (board_notice’s deliver_next)';
+  return 'a later pass (the scratch’s sminos daemon)';
+}
+
 /** The names of the machine a run's evidence must not carry (sminos's notice writer is `tasks@<host>`): its host name and, when it says something, its first label. */
 export function machineNames(host: string): string[] {
   const first = host.split('.')[0] ?? '';
