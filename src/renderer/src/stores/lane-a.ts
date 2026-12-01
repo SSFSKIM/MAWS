@@ -43,8 +43,9 @@ export interface PendingSend {
   text: string;
   state: 'sending' | 'queued' | 'refused' | 'unconfirmed';
   reason: string | null;
-  // `queued` only: why the session holds it, as its bridge says (`panel`: a panel open in the terminal holds its input)
-  hold?: 'panel';
+  // `queued` only: why the session holds it, as its bridge says (`panel`: a panel open in the terminal holds its input;
+  // `stalled`: it has waited past the time a prompt takes, as a panel would make it)
+  hold?: 'panel' | 'stalled';
   // Dismissed while still open: the strip draws it no more, but it is kept, still waiting for the grant gate
   // (`waitingGrants`), until its delivery settles
   hidden?: true;

@@ -1384,6 +1384,8 @@ describe('sends', () => {
     b.emit({ type: 'delivered', key: { writer, seq: 1 }, outcome: 'held' });
     await new Promise((r) => setTimeout(r, 100));
     expect(h.state()?.deliveries[0]?.hold).toBe('panel');
+    b.emit({ type: 'delivered', key: { writer, seq: 1 }, outcome: 'held', hold: 'stalled' });
+    await expect.poll(() => h.state()?.deliveries[0]?.hold).toBe('stalled');
     b.emit({ type: 'delivered', key: { writer, seq: 1 }, outcome: 'held', hold: null });
     await expect.poll(() => h.state()?.deliveries[0]).not.toHaveProperty('hold');
   });

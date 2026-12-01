@@ -428,10 +428,13 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const heldKey = bodies(bridge, 'deliver').at(-1)!.key;
     // sminos 1.70.2: a panel open in the terminal holds it, as the bridge says, and the row says how to let it in, until
     // the bridge says it no longer does
-    const reason = held.locator('[data-pending-hold="panel"]');
+    const reason = held.locator('[data-pending-hold]');
     await expect(reason).toHaveCount(0);
     bridge.emit({ type: 'delivered', key: heldKey, outcome: 'held', hold: 'panel' });
     await expect(reason).toHaveText('Close the panel open in the terminal (Esc) to send it.', { timeout: 10_000 });
+    // one that has waited past the time a prompt takes, with nothing the session says (a background agent running)
+    bridge.emit({ type: 'delivered', key: heldKey, outcome: 'held', hold: 'stalled' });
+    await expect(reason).toHaveText('Waiting for the terminal. A panel open there holds it; Esc closes it.', { timeout: 10_000 });
     bridge.emit({ type: 'delivered', key: heldKey, outcome: 'held', hold: null });
     await expect(reason).toHaveCount(0, { timeout: 10_000 });
     await expect(held).toHaveAttribute('data-pending-send', 'queued');

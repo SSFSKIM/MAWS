@@ -422,7 +422,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
           } else if (line.type === 'gap') {
             return stateEnded(s, stream, 'the bridge’s stream lost events');
           } else if (line.type === 'delivered' && line.outcome === 'held') {
-            if (line.hold === 'panel' || line.hold === null) s.lane.hold(record(line.key) ?? {}, line.hold); // any other: a newer bridge's, unknown here
+            if (line.hold === 'panel' || line.hold === 'stalled' || line.hold === null) s.lane.hold(record(line.key) ?? {}, line.hold); // any other: a newer bridge's, unknown here
           } else if (line.type === 'delivered') {
             const key = record(line.key) ?? {};
             s.lane.fate(key, String(line.outcome), typeof line.uuid === 'string' ? line.uuid : undefined, typeof line.reason === 'string' ? line.reason : undefined);

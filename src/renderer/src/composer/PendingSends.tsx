@@ -6,7 +6,9 @@
 // words may yet arrive, and a bridge before sminos 1.70.1 names no entry for two held with one text, so only the person
 // can clear such a row. While the bridge says a panel open in the terminal holds it (/usage, /model, ...: the engine
 // starts nothing queued until a key closes the panel, and typing there goes to the panel), the row says how to let it
-// in (sminos 1.70.2's `delivered held`; an older bridge's row says Queued alone). An entry leaves once its words entered; a refused one shows the bridge's reason, and one whose stream went before
+// in; while it says the send has waited past the time a prompt takes (`stalled`: with a background agent running the
+// engine reports no panel), it says what most likely holds it (sminos 1.70.2's `delivered held`; an older bridge's row
+// says Queued alone). An entry leaves once its words entered; a refused one shows the bridge's reason, and one whose stream went before
 // it said shows "may not have arrived", each with Send again (a new key) and Dismiss. The lane A store keeps the entries
 // (`pendingSends`), following the session's deliveries.
 import type { AppSessionId } from '@shared/graph/ids';
@@ -21,6 +23,7 @@ export const PENDING_SEND = {
   sending: 'Sending…',
   queued: 'Queued', // the app's word for a message the session holds to read later (the sidebar's quick reply says it too)
   panel: 'Close the panel open in the terminal (Esc) to send it.', // why a queued one waits: a panel there holds its input
+  stalled: 'Waiting for the terminal. A panel open there holds it; Esc closes it.', // waited past the time a prompt takes
   refused: (reason: string | null) => (reason ? `Not sent: ${reason}` : 'Not sent'), // the word cut (C79)
   unconfirmed: 'May not have arrived',
   again: 'Send again',
@@ -68,9 +71,9 @@ export function PendingSends({ appSessionId, client = ipc }: { appSessionId: App
               </button>
             )}
           </div>
-          {send.state === 'queued' && send.hold === 'panel' && (
-            <p data-pending-hold="panel" className="m-0 text-fg-muted">
-              {PENDING_SEND.panel}
+          {send.state === 'queued' && send.hold !== undefined && (
+            <p data-pending-hold={send.hold} className="m-0 text-fg-muted">
+              {send.hold === 'panel' ? PENDING_SEND.panel : PENDING_SEND.stalled}
             </p>
           )}
         </li>

@@ -14,7 +14,8 @@
 //   a send still `submitted` when that stream ends is `unconfirmed` once its fresh snapshot arrives, since the stream
 //   that would have named its fate is gone. Settled entries are kept a while for the renderer;
 // - while a taken send waits, the stream may say why (`delivered held`, sminos 1.70.2: `hold: "panel"`, a panel open in the
-//   terminal holding the session's input; `null` once not); the entry carries it until it settles or the stream is lost.
+//   terminal holding the session's input, or `"stalled"`, waiting past the time a prompt takes; `null` once not); the
+//   entry carries it until it settles or the stream is lost.
 //   It is no fate, and a hold this app does not know is ignored;
 // - a bridge lost for a while refuses only what waits: the send being posted keeps retrying on the same lane, so no later
 //   key passes the bridge's mark first. The lane's final close (the session gone) posts nothing more.
@@ -137,8 +138,9 @@ export class DeliveryLane {
     else if (outcome === 'refused') this.settle(send, 'refused', { reason: reason ?? 'the session refused it' });
   }
 
-  // A `delivered held` from the state stream, no fate: why an open send waits (`panel`), or that it no longer does (null).
-  hold(key: { writer?: unknown; seq?: unknown }, hold: 'panel' | null): void {
+  // A `delivered held` from the state stream, no fate: why an open send waits (`panel`, `stalled`), or that it no longer
+  // does (null).
+  hold(key: { writer?: unknown; seq?: unknown }, hold: 'panel' | 'stalled' | null): void {
     const send = this.sends.find((s) => sameKey(s.key, key));
     if (!send || FINAL.has(send.state) || (send.hold ?? null) === hold) return;
     if (hold === null) delete send.hold;
