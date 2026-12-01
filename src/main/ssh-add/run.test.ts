@@ -442,6 +442,14 @@ describe('§12: the enroll step’s own failures, with A34’s words for what is
       await pressed(h, run);
       await settled(h);
       expect(h.status(), reason).toMatchObject({ step: 'failed', failure: { reason, step: 'enrolling', technical, left: 'unknown', ...(reason === 'hub-unreachable' ? { values: { hub: HUB } } : {}) } });
+      expect(h.run.status()!.steps).toEqual([
+        { id: 'connecting', state: 'done' },
+        { id: 'checking', state: 'done' },
+        { id: 'installing', state: 'done' },
+        { id: 'enrolling', state: 'failed' },
+        { id: 'approving', state: 'waiting' },
+        { id: 'done', state: 'waiting' },
+      ]);
       expect(h.enrollment.status()).toBeNull();
     }
   });
@@ -611,8 +619,14 @@ describe('A36: the two paths do not touch each other’s enrollment', () => {
     if (!sheet.ok) throw new Error('sheet refused');
     expect(await h.run.start(ADD(), WINDOW)).toMatchObject({ ok: false, reason: 'busy' });
     expect(h.opens).toEqual([]);
-    expect(h.enrollment.status()).toMatchObject({ generation: sheet.generation, owner: 'sheet' });
-    h.enrollment.cancel();
+    await h.redeemElsewhere(sheet.code, 'gpu-box');
+    await h.until(() => h.enrollment.status()?.candidate != null, "the sheet's candidate");
+    const shown = h.enrollment.status()!;
+    expect(await h.run.start(ADD(), WINDOW)).toMatchObject({ ok: false, reason: 'busy' });
+    expect(h.opens).toEqual([]);
+    expect(h.enrollment.status()).toEqual(shown);
+    expect(shown).toMatchObject({ generation: sheet.generation, owner: 'sheet' });
+    expect(await h.enrollment.approve({ generation: shown.generation, digest: shown.candidate!.digest }, 'sheet')).toMatchObject({ ok: true });
   });
 
   it('an SSH run whose start loses the race at Enrolling fails and leaves the sheet’s enrollment as it was', async () => {
@@ -626,7 +640,10 @@ describe('A36: the two paths do not touch each other’s enrollment', () => {
     expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'start-refused', values: { reason: 'busy' }, left: null } });
     expect(h.enrollment.status()).toEqual(before);
     expect(enrollRan(h)).toEqual([]);
-    h.enrollment.cancel();
+    await h.redeemElsewhere(sheet.code, 'gpu-box');
+    await h.until(() => h.enrollment.status()?.candidate != null, "the sheet's candidate");
+    const shown = h.enrollment.status()!;
+    expect(await h.enrollment.approve({ generation: shown.generation, digest: shown.candidate!.digest }, 'sheet')).toMatchObject({ ok: true });
   });
 
   it("an SSH run's enrollment: org.enroll.approve and org.enroll.cancel reach nothing of it, and its own approval waits for the match", async () => {
@@ -650,7 +667,7 @@ describe('updates (§10)', () => {
     await listed(h, 'build-box', h.machine.ref);
     h.links.record({ ref: h.machine.ref, host: { alias: 'build-box' }, platform: 'linux', arch: 'x64', mawsd: null });
   }
-  const update = (h: Harness) => h.run.start({ machine: h.machine.ref as never, purpose: 'update' }, WINDOW);
+  const update = (h: Harness) => h.run.start({ machine: h.machine.ref, purpose: 'update' }, WINDOW);
 
   it('an older mawsd is replaced: Connecting, Checking, Installing, Done, and nothing asked of the org', async () => {
     const h = await world();
@@ -688,11 +705,11 @@ describe('updates (§10)', () => {
     await linked(h, { sha: 'c'.repeat(40), order: 100 });
     const ref = h.machine.ref;
     h.machine.ref = newRef();
-    const started = await h.run.start({ machine: ref as never, purpose: 'update' }, WINDOW);
+    const started = await h.run.start({ machine: ref, purpose: 'update' }, WINDOW);
     expect(started.ok).toBe(true);
     await settled(h);
     expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'other-machine', values: { name: 'build-box' } } });
-    expect(await h.run.start({ machine: newRef() as never, purpose: 'update' }, WINDOW)).toMatchObject({ ok: false, reason: 'no-link' });
+    expect(await h.run.start({ machine: newRef(), purpose: 'update' }, WINDOW)).toMatchObject({ ok: false, reason: 'no-link' });
   });
 });
 

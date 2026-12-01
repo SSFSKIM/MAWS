@@ -194,6 +194,8 @@ export type Harness = {
   moveHead(edit: (s: OrgState) => void): Promise<void>;
   /** A successor of the hub's head that this Mac does not adopt: the hub is ahead of it. */
   moveHeadOnHubOnly(edit?: (s: OrgState) => void): Promise<void>;
+  /** What `mawsd enroll` does with `code` on another machine: its own key posted to the hub under the code's secret. */
+  redeemElsewhere(code: string, name: string): Promise<void>;
   /** Waits until `check` holds, on the real clock (the enrollment's poll is real). */
   until(check: () => boolean | Promise<boolean>, what: string, ms?: number): Promise<void>;
   status(): NonNullable<SshAddStatus>;
@@ -251,7 +253,7 @@ async function org(): Promise<Org & { OWNER: string; BEA: string }> {
   const device = async (id: string) => {
     const channel = await generateSigningKey();
     const stepUp = await generateSigningKey();
-    return { stepUp, device: { id, class: 'native-mac' as const, keyStorage: 'software', channelPub: channel.pub, stepUpPub: stepUp.pub } };
+    return { stepUp, device: { id, class: 'native-mac' as const, keyStorage: 'software' as const, channelPub: channel.pub, stepUpPub: stepUp.pub } };
   };
   const admin = await device('dev-admin');
   const app = await device('dev-app');
@@ -500,6 +502,13 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
     if (held.head().state.version !== signed.state.version) throw new Error(`the moved head was not adopted: ${JSON.stringify(adopted)}`);
   };
   h.moveHeadOnHubOnly = async (edit = () => {}) => void (await successor(edit));
+  h.redeemElsewhere = async (code, name) => {
+    const decoded = decodeEnrollmentCodeV2(code);
+    const minted = hub.enrollments.find((e) => e.token === decoded.token)!;
+    const key = await generateSigningKey();
+    const ref = newRef();
+    hub.keys.set(minted.id, { machine: name, ref, pub: key.pub, mac: await enrollmentMac(base64urlDecode(decoded.k), { name, machinePub: key.pub, ref, tokenId: minted.id }) });
+  };
   h.until = async (check, what, ms = 5_000) => {
     const end = Date.now() + ms;
     while (!(await check())) {

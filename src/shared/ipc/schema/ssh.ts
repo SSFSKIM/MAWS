@@ -92,7 +92,7 @@ export const SshAddStartInputSchema = z.union([
   z.strictObject({ target: z.union([z.strictObject({ alias: z.string().min(1).max(255) }), z.strictObject({ typed: z.string().min(1).max(300) })]), purpose: z.literal('add') }),
   z.strictObject({ machine: MachineRefSchema, purpose: z.literal('update') }),
 ]);
-export type SshAddStartInput = z.infer<typeof SshAddStartInputSchema>;
+export type SshAddStartInput = z.input<typeof SshAddStartInputSchema>;
 export const SshAddStartResultSchema = z.union([z.strictObject({ ok: z.literal(true), run: id }), z.strictObject({ ok: z.literal(false), reason: z.enum(SSH_START_REFUSALS), detail: z.string() })]);
 export type SshAddStartResult = z.infer<typeof SshAddStartResultSchema>;
 export const SshNameResultSchema = z.union([z.strictObject({ ok: z.literal(true) }), z.strictObject({ ok: z.literal(false), reason: z.enum(ENROLL_REFUSALS), detail: z.string() })]);

@@ -21,7 +21,7 @@ export const LINKS_FILE = 'ssh-machines.json';
 
 const StandsSchema = z.enum(['same', 'older', 'newer', 'incomparable', 'unknown']);
 const LinkSchema = z.strictObject({
-  ref: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/),
+  ref: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/), // RL5's ref, MachineRefSchema's grammar
   host: z.union([z.strictObject({ alias: z.string().min(1) }), z.strictObject({ typed: z.string().min(1) })]),
   platform: z.enum(['linux', 'darwin']),
   arch: z.enum(['x64', 'arm64']),

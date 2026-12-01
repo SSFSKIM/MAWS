@@ -118,8 +118,8 @@ export interface RemoteLink extends MachineLink {
   onCaps(listener: (caps: DeviceCaps) => void): () => void;
   /** The current channel's `h2` capabilities (capabilities.ts); null while no channel is current (P5 O7 M2). */
   peerCapabilities(): readonly string[] | null;
-  /** The current channel's handshake build text (`<version>+<commit>`); null while no channel is current (board ticket 934). */
-  peerBuild(): string | null;
+  /** The current channel's handshake build text (`<version>+<commit>`); null while no channel is current (board ticket 934). Optional, as the links that stand in for one in tests say none. */
+  peerBuild?(): string | null;
   /**
    * `session` (P5 O7 M4): the session a path-class read is made from, sent as `call.session` only to a peer that listed
    * `rl2.call-session` (checked at each send, so a call carried to the next channel follows that channel's peer).

@@ -119,6 +119,16 @@ import { installWidgetBackend } from './widgets/fixture-backend';
 // E9 start (emit comes with C3's imports, registerMainHandler with C3's, shell with C8c's)
 import { startVoice } from './voice/register';
 // E9 end
+// Board ticket 934 (Add machine over SSH) start
+import { readdirSync, readFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import type { MachineState } from '@shared/ipc/schema/machines';
+import { listConfigHosts, openSshSession, SSH_PROGRAM, sshEnvironment } from './ssh';
+import { PACKS_BASE, packSource } from './ssh-add';
+import { LINKS_FILE, openLinks } from './ssh-add/links';
+import { registerSshAddHandlers } from './ssh-add/register';
+import { createSshAddRun } from './ssh-add/run';
+// Board ticket 934 end
 // E5 start
 import { trackUnsavedFiles } from './lifecycle/quit-guard';
 // E5 end
@@ -457,6 +467,13 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   onEmitted('machines.changed', ({ machines: listed }) => {
     machineOwners.clear();
     for (const machine of listed) machineOwners.set(machine.ref, machine.owner ?? null);
+  });
+  // Board ticket 934: the machines as machines.list says them, for Update mawsd (§10: a link's machine up, and its build)
+  let machineStates: readonly MachineState[] = [];
+  const machineStateListeners = new Set<(machines: readonly MachineState[]) => void>();
+  onEmitted('machines.changed', ({ machines: listed }) => {
+    machineStates = listed;
+    for (const listener of [...machineStateListeners]) listener(listed);
   });
   const relayOnly = relayOnlyDial(process.env, app.isPackaged);
   const machines = startMachines({
@@ -1204,6 +1221,43 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   });
   shutdown.add('voice', () => voice.dispose());
   // E9 end
+  // Board ticket 934 (Add machine over SSH, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M5): ssh.*, the
+  // one run that adds a machine over the system's ssh (its agent socket from the login shell, A10) or updates its mawsd
+  // with this build's pack, enrolling it through the org session's port (A36); the links in <userData>/ssh-machines.json.
+  // Under MAWS_DEV_ORG there is no org session and no run. At quit the run's processes end, nothing waited for.
+  const sshLinks = openLinks({ file: join(app.getPath('userData'), LINKS_FILE), log: (line) => console.log(line) });
+  const sshRun =
+    orgSession === null
+      ? null
+      : createSshAddRun({
+          port: orgSession.enrollPort(),
+          open: async (target, ask, signal) => openSshSession(target, { program: SSH_PROGRAM, spawn, env: sshEnvironment(process.env, await engineEnv) }, ask, signal),
+          packs: packSource({ base: PACKS_BASE, fetch: globalThis.fetch, build: __MAWS_SOURCE__, cacheDir: join(app.getPath('userData'), 'mawsd-packs') }),
+          app: __MAWS_SOURCE__ === null ? null : { sha: __MAWS_SOURCE__.sha, order: __MAWS_SOURCE__.order },
+          links: sshLinks,
+          log: (line) => console.log(line),
+        });
+  const sshAdd = registerSshAddHandlers({
+    register: registerMainHandler,
+    emit,
+    run: sshRun,
+    links: sshLinks,
+    hosts: () => listConfigHosts({ fs: { readFileSync: (path, encoding) => readFileSync(path, encoding), readdirSync: (path) => readdirSync(path) }, home }),
+    head: async () => (orgSession === null ? null : orgSession.enrollPort().head()),
+    onHeadChanged: (listener) => (orgSession === null ? () => {} : orgSession.enrollPort().onChanged(listener)),
+    machines: () => machineStates,
+    onMachines: (listener) => {
+      machineStateListeners.add(listener);
+      return () => void machineStateListeners.delete(listener);
+    },
+    app: { sha: __MAWS_SOURCE__?.sha ?? null, commit: MAIN_BUILD.commit },
+    log: (line) => console.log(line),
+  });
+  shutdown.add('ssh add', () => {
+    sshAdd.dispose();
+    return sshRun?.close();
+  });
+  // Board ticket 934 end
   // P5 O6 M3: the links stop at quit; no far side is ever stopped. P5 O3-D M6: this profile's machine services reach
   // another profile's app from this profile's mawsd, so main serves nothing here (O6's stand-in is gone)
   shutdown.add('machines', () => machines.stop());

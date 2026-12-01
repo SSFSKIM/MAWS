@@ -223,7 +223,7 @@ function seededOrg(local: string, userData: string, now: number): { status: Regi
       entry: { id: kid(), class: 'native-mac', keyStorage: 'software', fingerprint: fingerprint(), digest: randomBytes(32).toString('hex') },
       problem: null,
     },
-    enrolling: { generation: 2, name: 'gpu-box-02', replace: null, expires: new Date(now + 50 * 60_000).toISOString(), candidate: null, problem: null }, // awaiting its key
+    enrolling: { generation: 2, name: 'gpu-box-02', replace: null, expires: new Date(now + 50 * 60_000).toISOString(), candidate: null, problem: null, owner: 'sheet' }, // awaiting its key
     hubRowsLeft: [{ name: 'old-render-01', ref: ref() }],
     delegations: { creating: false, rev: 0 },
   };
