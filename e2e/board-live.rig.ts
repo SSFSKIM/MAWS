@@ -42,8 +42,9 @@
 // run should start one, so a new entry of the scratch's name is a fault, removed only once the run's last step settled,
 // nothing of the scratch runs and every containment check held; an entry not the run's, and one that went, is reported
 // and left as it is.
-import { appendFileSync, existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, loadavg } from 'node:os';
+import { spawnSync } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, hostname, loadavg } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -51,7 +52,7 @@ import { TASK_MARK } from '../src/shared/task-board/counts';
 import { RELAY_URL } from '../src/engine-host/relay-url';
 import { BOARD_WORDS } from '../src/renderer/src/task-board/copy';
 import { TASKS } from '../src/renderer/src/task-board-app/copy';
-import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, doneNotice, doorActs, dryReply, oneCall, pluginSkills, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf, type BoardAppConfig, type DoorAct } from '../test/support/board-app-live';
+import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, doneNotice, doorActs, dryReply, machineNames, notesHidden, oneCall, pluginSkills, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf, type BoardAppConfig, type DoorAct } from '../test/support/board-app-live';
 import { bashCallsFrom, commandProblems, daemonEntryChanges, engineDaemonEntry, firstMessageFrom, hookContextFrom, isNoticeTo, modelCalls, newEvents, rowsDiagnostic, spendBreach, textsOf, type Row } from '../test/support/board-live';
 import { marked, processOps, removal, sweep } from '../test/support/board-live-lifecycle';
 import { boardSminos, chatSince, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, logFileEvents, membersOf, openTasks, rowsOf, sessionsOf, SetupFault, sminosJson, SpendGuard, spendNow, taskOf, type StoreTask } from '../test/support/board-live-run';
@@ -160,7 +161,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
   let active: Promise<void> | null = null; // the step running now, settled or not
   const deadline = setTimeout(() => stopRun(`the steps ran past their ${STEPS_MS / 60_000} minutes; the teardown has the rest`), STEPS_MS);
   // what any evidence line may carry: no home of the account's, no version of the runner's software, no credential
-  const hide = { secrets: [] as string[], homes: [homedir()] };
+  const hide = { secrets: machineNames(hostname()), homes: [homedir()] };
   const record = (line: Record<string, unknown>) => cfg && appendFileSync(join(cfg.out, 'steps.jsonl'), `${publicText(JSON.stringify({ at: new Date().toISOString(), ...line }), hide)}\n`);
   try {
     cfg = appConfig();
@@ -185,6 +186,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     const picture = async (name: string) => void (await page().screenshot({ path: join(config.out, `${name}.png`), animations: 'disabled', caret: 'hide' }));
     const shot = async (part: Locator, name: string) => void (await part.screenshot({ path: join(config.out, `${name}.png`), animations: 'disabled', caret: 'hide' }));
     // `model`: the step asks a session for a turn, so the spend's cap is looked at before it
+    let stepAt = new Date().toISOString(); // the running step's start, less a second
     const step = async (n: number, name: string, body: () => Promise<Record<string, unknown>>, { model = false }: { model?: boolean } = {}) => {
       if (n > config.until) return false;
       const label = `${n}-${name}`;
@@ -195,6 +197,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
           if (spend() > config.budget * 0.85) throw new Error(`stopped before step ${n}: the spend, US$${spend().toFixed(4)}, is past 85% of the cap (US$${config.budget})`);
         }
         refuseOnceHalted(`step ${n}`);
+        stepAt = new Date(Date.now() - 1_000).toISOString();
         const running = test.step(label, body);
         // settled or not, a failure of the step (one the run's stop outran included) clears the containment proof
         active = running.then(() => undefined, () => void (made.contained = false));
@@ -211,6 +214,8 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
             .then((html) => writeFileSync(join(config.out, `${label}-FAILED-sidebar.html`), publicText(html, hide)))
             .catch(() => undefined);
         }
+        // the board as the door and sminos saw it, for a telling or a delivery the failure left unexplained
+        await bounded('the failure’s board', 90_000, boardDump(label)).catch(() => undefined);
         // each session's last transcript rows (after its start or wake), for what the failure left unexplained
         for (const sess of made.sessions.values()) {
           try {
@@ -338,6 +343,52 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       const problems = startedProcessProblems(found.line, engineWant(made.s!, config.model));
       if (problems.length > 0) throw new SetupFault(`the session’s process did not run inside the scratch: ${problems.join('; ')}`);
       return found.pid;
+    };
+    /**
+     * A failure's board, as the door and sminos saw it, through publicText with every note's words left out: the door's
+     * calls (each line's act, task, keys and session, and its verdict, never its text), `chat --since` the step's start,
+     * `task waiting`, `task list`, each task's `show`, each session's engine process (its command line to its
+     * environment), and MAWS's own log lines of the board and its waker under the scratch's profile.
+     */
+    const boardDump = async (label: string) => {
+      const s = made.s;
+      if (s === null) return;
+      const read = async (args: string[]) => {
+        const r = await boardSminos(s, args);
+        if (r.status !== 0) return { status: r.status, stderr: r.stderr.slice(-2_000) };
+        try {
+          return notesHidden(JSON.parse(r.stdout));
+        } catch {
+          return notesHidden(r.stdout.split('\n').filter(Boolean).map((line) => { try { return JSON.parse(line) as unknown; } catch { return line; } }));
+        }
+      };
+      const listing = await read(['task', 'list', '--json']);
+      const taskIds = JSON.stringify(listing).match(/"id":"(t[0-9]+)"/g)?.map((m) => m.slice(6, -1)) ?? [];
+      const door = doorActs(doorCalls(s).map((c) => c.lines)).map((act) => ({ call: act.call, act: act.act, task: act.task, key: act.key, keys: act.keys, session: act.session, wake: act.wake, answer: answerOf(act) }));
+      const processes = Object.fromEntries([...made.sessions.values()].map((sess) => {
+        const found = sess.sid === '' ? null : engineProcessOf(s, sess.sid);
+        return [sess.name, found === undefined ? 'unscanned' : found === null ? null : { pid: found.pid, command: processWords(found.line, Infinity) }];
+      }));
+      const logs: string[] = [];
+      const walk = (dir: string, depth: number) => {
+        for (const entry of existsSync(dir) ? readdirSync(dir, { withFileTypes: true }) : []) {
+          const path = join(dir, entry.name);
+          if (entry.isDirectory() && depth < 4) walk(path, depth + 1);
+          else if (entry.isFile() && entry.name.endsWith('.log')) logs.push(...readFileSync(path, 'utf8').split('\n').filter((line) => /board|waker|task/i.test(line)).map((line) => `${entry.name}: ${line.slice(0, 600)}`));
+        }
+      };
+      walk(s.profile, 0);
+      // every sminos bridge of the scratch: its session, and its parent, alive or not, to tell a stopped session's
+      // bridge left behind from a started one's own
+      const scanned = processOps.scan() ?? [];
+      const bridges = scanned.filter((p) => marked(p.line, s.marks) && / bridge --session /.test(` ${processWords(p.line, 8)} `)).map((p) => {
+        const session = /--session\s+(\S+)/.exec(p.line)?.[1] ?? null;
+        const parent = Number(spawnSync('ps', ['-o', 'ppid=', '-p', String(p.pid)], { encoding: 'utf8' }).stdout.trim()) || null;
+        const parentLine = parent === null ? null : (scanned.find((q) => q.pid === parent)?.line ?? null);
+        return { pid: p.pid, session, parent, parentCommand: parentLine === null ? null : processWords(parentLine, 2) };
+      });
+      const dump = { since: stepAt, bridges, door, chat: await read(['chat', '--since', stepAt, '--json']), waiting: await read(['task', 'waiting', '--json']), list: listing, show: Object.fromEntries(await Promise.all([...new Set(taskIds)].map(async (id) => [id, await read(['task', 'show', id, '--json'])]))), processes, appLog: logs.slice(-300) };
+      writeFileSync(join(config.out, `${label}-FAILED-board.json`), publicText(JSON.stringify(dump, null, 1), hide));
     };
     /** The model requests the stand-in took since `since` whose body holds `text`. */
     const requestsHolding = (text: string, since: number) => made.stub!.requests.filter((r) => Date.parse(r.at) >= since && r.raw.includes(text));
@@ -636,8 +687,16 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       });
       try {
         const pid = await until('S1’s engine process', 60_000, () => engineProcessOf(scratch, sess.sid) ?? null).then(() => proven(sess));
-        await until('S1’s transcript under the scratch configuration', 60_000, () => rows(sess).length > before.rows);
         const notice = doneNotice(ids.console);
+        // what reaches a started session, in order, each with its own wait: the waker's tell handed to the door, the
+        // door's applied verdict, the notice in the project's log for S1, and only then the engine's rows (a resumed
+        // engine writes nothing until a message opens a turn)
+        const toS1 = () => tells().filter((t) => t.task === ids.console && t.session === sess.sid);
+        const answered = () => JSON.stringify(toS1().map((t) => ({ key: t.key, keys: t.keys, answer: answerOf(t) })));
+        await until('the waker’s tell of t1 to S1, handed to the door', 60_000, () => toS1().length > 0, () => `the waker handed the door no tell of t1 for S1 within 60 s of its start (${tells().length} tells in all)`);
+        await until('the door’s applied verdict on a tell of t1', 60_000, () => toS1().some((t) => answerOf(t)?.verdict === 'applied'), () => `the door applied no tell of t1 within 60 s; its answers: ${answered()}`);
+        await until('the notice to S1 in the project’s log', 60_000, async () => newEvents(baseline, await chatSince(scratch, since)).some((e) => isNoticeTo(e, sess.sid)), () => 'the door applied the tell, and no notice to S1 was appended to the project’s log within 60 s');
+        await until('S1’s transcript under the scratch configuration', TURN_MS, () => rows(sess).length > before.rows, () => 'the notice to S1 is in the project’s log, and S1’s started engine wrote nothing: no turn opened');
         const first = await until('the started session’s first message', TURN_MS, () => firstMessageFrom(rows(sess), before.rows));
         expect(first.text, 'its first message is the notice').toContain(notice);
         // the start context: a SessionStart hook's output, recorded as the session resumes, on some paths after the
@@ -854,8 +913,8 @@ async function teardown(made: Made, cfg: BoardAppConfig | null, record: (line: R
         if (why === null) await attempt(`removing the run’s entry ${ours}`, 10_000, () => rmSync(join(ENGINE_DAEMON_DIR, ours), { recursive: true, force: true }));
         else faults.push(`the run’s entry ${ours} is left in ${ENGINE_DAEMON_DIR}: ${why}`);
       }
-      if (changes.foreign.length > 0) faults.push(`new in ${ENGINE_DAEMON_DIR} and not the run's, left alone: ${changes.foreign.join(', ')}`);
-      if (changes.gone.length > 0) faults.push(`gone from ${ENGINE_DAEMON_DIR} during the run, entries it did not make: ${changes.gone.join(', ')}`);
+      // the account's own engine daemons come and go as they idle out and come back (an entry gone, or one new that is
+      // not the run's): recorded, left alone, and no fault of the run's
       record({ step: 'engine-daemon', before: made.daemonBefore, after: now, ...changes, ours: changes.ours ? ours : null, left: existsSync(join(ENGINE_DAEMON_DIR, ours)), contained: made.contained });
     }
   }

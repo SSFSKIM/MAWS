@@ -355,11 +355,25 @@ export function unscriptedCalls(rows: Row[]): string[] {
   return [...new Set(ids)];
 }
 
-/** What a process is, for the sweep's evidence: its program and the first three words of its command line, each by its last part, up to its environment. */
-export function processWords(line: string): string {
+/** The names of the machine a run's evidence must not carry (sminos's notice writer is `tasks@<host>`): its host name and, when it says something, its first label. */
+export function machineNames(host: string): string[] {
+  const first = host.split('.')[0] ?? '';
+  return [...new Set([host, ...(first.length >= 4 ? [first] : [])])].filter((name) => name !== '');
+}
+
+/** A board read for a failure's evidence: every `text` and `body` string (a note, a comment, a task's body) kept as its length alone. */
+export function notesHidden(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(notesHidden);
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([key, field]) => [key, (key === 'text' || key === 'body') && typeof field === 'string' ? `[${field.length} chars]` : notesHidden(field)]));
+}
+
+/** What a process is, for the evidence: its program and the first `count` words of its command line (three for the sweep's line), each by its last part, up to its environment. */
+export function processWords(line: string, count = 3): string {
   const words = line.trim().split(/\s+/);
   const end = words.findIndex((word, i) => i > 0 && word.includes('='));
-  return words.slice(0, end < 0 ? 4 : Math.min(end, 4)).map((word) => word.split('/').at(-1)).join(' ');
+  const upTo = Math.min(end < 0 ? words.length : end, count + 1);
+  return words.slice(0, upTo).map((word) => word.split('/').at(-1)).join(' ');
 }
 
 // ---- the board's words as the run reads them ---------------------------------------------------------------------------
