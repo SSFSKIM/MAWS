@@ -27,7 +27,7 @@ How to see it working: on a Mac signed in as an admin whose Mac can sign, open a
 - [x] (2026-12-01) The owner's look at this design, which the ticket asks for before building: approved, and execution dispatched. The branch took master `d9af18a0a` before M1; nothing in the files this work touches had changed since the pin.
 - [x] (2026-12-01 17:10Z) M1: `mawsd`'s side (`c6c97028f`, review fixes `2f915f7ee`; class 1a green on both).
 - [ ] M2: the packs, built by CI and published.
-- [x] (2026-12-01) M3: the SSH connection (`01414a3c6`, review fixes to `2a2ad79ec`, merged at `b74bcc7db`; class 1a green; `unit:darwin` on the Mac lane outstanding).
+- [x] (2026-12-01) M3: the SSH connection (`01414a3c6`, review fixes to `2a2ad79ec`, merged at `b74bcc7db`; class 1a green; `unit:darwin` GREEN on the Mac lane at `2a2ad79ec` (CI-opt manual gate, host): 25 files, 778 passed, 10 skipped, the 16 real-sshd cases all run).
 - [ ] M4: checking a machine and installing `mawsd` on it.
 - [ ] M5: the run, the enrollment and the `ssh.*` commands.
 - [ ] M6: the window.
