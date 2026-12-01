@@ -178,6 +178,32 @@ export function doorActs(calls: readonly string[]): DoorAct[] {
   );
 }
 
+/** A verdict the door answered an act with, as much of it as the evidence keeps: never a note's text. */
+export interface DoorVerdict {
+  key: string;
+  act: string | null;
+  verdict: string | null;
+  task: string | null;
+  told: string | null; // an applied act's: now, wake, next-start, ended or maws
+  outcome: string | null;
+}
+
+/** The verdict of the act keyed `key` in a door call's answer (the barrier's record of it), or null: none recorded, or none of that key. */
+export function verdictOf(answer: string | null, key: string): DoorVerdict | null {
+  for (const line of (answer ?? '').split('\n')) {
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (parsed === null || typeof parsed !== 'object' || parsed.key !== key) continue;
+    const str = (name: string) => (typeof parsed[name] === 'string' ? (parsed[name] as string) : null);
+    return { key, act: str('act'), verdict: str('verdict'), task: str('task'), told: str('told'), outcome: str('outcome') };
+  }
+  return null;
+}
+
 /** A door line for the evidence: everything but its text. */
 export const actEvidence = (a: DoorAct): Omit<DoorAct, 'text'> => Object.fromEntries(Object.entries(a).filter(([key]) => key !== 'text')) as Omit<DoorAct, 'text'>;
 

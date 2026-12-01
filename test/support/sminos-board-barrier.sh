@@ -29,7 +29,11 @@ if [ -n "$SMINOS_BARRIER" ] && [ "$1" = task ] && [ "$2" = act ]; then
 fi
 if [ -n "$SMINOS_ACT_RECORD" ] && [ "$1" = task ] && [ "$2" = act ]; then
   record="$SMINOS_ACT_RECORD.$(date +%s).$$"
-  (umask 077 && cat >"$record.part" && mv -f "$record.part" "$record") || exit 75
-  exec "$SMINOS_REAL" "$@" <"$record"
+  (umask 077 && cat >"$record.part" && : >"$record.answer.part" && mv -f "$record.part" "$record") || exit 75
+  "$SMINOS_REAL" "$@" <"$record" >"$record.answer.part"
+  status=$?
+  mv -f "$record.answer.part" "$record.answer"
+  cat "$record.answer"
+  exit "$status"
 fi
 exec "$SMINOS_REAL" "$@"
