@@ -85,6 +85,8 @@ const DRY_SESSION = 'd5e55100-0000-4000-8000-00000000d5e5'; // a dry run's sessi
 const TITLES = { console: 'Log in to the console', rotate: 'Rotate the key', invoice: 'Approve the invoice' };
 const REVISED = 'Rotate the signing key';
 const TYPED = { comment: 'Which account should I use?', stale: 'Rotated on the old schedule.', decline: 'The invoice is not mine to approve.', done: 'logged in with account B', refused: 'refused' };
+// the clause of every notice the run expects: the session the scratch launched assigned each task itself
+const ASKER = { clause: 'asker', agent: null } as const;
 const ONE_CALL = (command: string, reply: string) => `Run exactly this in one Bash call, changing nothing, then reply with only ${reply}: ${command}`;
 const WAIT = { timeout: 30_000 }; // a page's request or response that a press sends
 
@@ -511,7 +513,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
       rmSync(scratch.barrier);
       const held = heldPids(scratch).length;
       // the comment's notice, the second form with the comment's words (B6), read on each row's decoded text
-      const notices = () => rows().filter((r) => r.type !== 'assistant' && holdsNotice(textsOf(r), { kind: 'comment', task: ids.console, words: TYPED.comment })).length;
+      const notices = () => rows().filter((r) => r.type !== 'assistant' && holdsNotice(textsOf(r), { kind: 'comment', task: ids.console, words: TYPED.comment, ...ASKER })).length;
       const heard = notices();
       await row(page, ids.console).click();
       await field(page, ids.console).fill(TYPED.comment);
@@ -675,7 +677,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
         const member = (await membersOf(scratch)).find((m) => m.session === sid);
         expect(member?.engine?.kind, 'sminos lists the session running in the background').toBe('bg');
         // the notice of the set's version 6 (B6): the second form, the Done's note its words
-        const notice = { kind: 'done', task: ids.console, words: TYPED.done } as const;
+        const notice = { kind: 'done', task: ids.console, words: TYPED.done, ...ASKER } as const;
         const first = await until('the woken session’s first message', TURN_MS, () => firstMessageFrom(rows(), rowsBefore));
         expect(holdsNotice([first.text], notice), `its first message is the notice: ${first.text.slice(0, 300)}`).toBe(true);
         // the start context: a SessionStart hook's output, recorded after the transcript as the session resumes, on some
@@ -689,6 +691,14 @@ test('the board live: a terminal session assigns the human tasks and is answered
         });
         expect(context, 'and step 8’s decline').toContain(`declined ${ids.invoice}`);
         for (const title of [...Object.values(TITLES), REVISED]) expect(context, 'with no title').not.toContain(title);
+        await idle(scratch, sid);
+        // the log as the Done left it, read before the prompt below adds the run's own message to it
+        const after = await chatSince(scratch, started);
+        const fresh = newEvents(baseline, after);
+        expect(doneNoticeProblems(fresh, { notice, session: sid }), 'exactly one new event: the Done’s notice, to the asker').toEqual([]);
+        // the note read in the session: asked for, since whether a model reads a task on its own is not the board's
+        const prompted = await boardSminos(scratch, ['send', sid, ONE_CALL(`task show ${ids.console}`, 'the word done')]);
+        expect(prompted.status, `the prompt sent to the woken session: ${prompted.stderr.trim()}`).toBe(0);
         const showCall = await until('the woken session’s `task show`', TURN_MS, () => bashCallsFrom(rows(), rowsBefore).find((c) => new RegExp(`task show ${ids.console}\\b`).test(c.command) && c.result !== null));
         expect(showCall.result, 'the note, read in the session').toContain(TYPED.done);
         await idle(scratch, sid);
@@ -702,9 +712,6 @@ test('the board live: a terminal session assigns the human tasks and is answered
         expect(outcomeProblems(outcomes, { key: doneKey, kind: 'done', text: TYPED.done, session: sid, woke: true }), 'the Done’s outcome').toEqual([]);
         const decline = ((await taskOf(scratch, ids.invoice)).outcomes ?? []).find((o) => o.key === declined);
         expect(outcomeProblems(decline, { key: declined, kind: 'declined', text: TYPED.decline, session: sid, woke: false }), 'step 8’s decline, shown at the start').toEqual([]);
-        const after = await chatSince(scratch, started);
-        const fresh = newEvents(baseline, after);
-        expect(doneNoticeProblems(fresh, { notice, session: sid }), 'exactly one new event: the Done’s notice, to the asker').toEqual([]);
         const everything = logFileEvents(scratch);
         expect(everything.length, 'the log’s files read').toBeGreaterThanOrEqual(after.length);
         // the note is the notice's words (B6) and in no other event of the log, of any kind: an event that is the board's

@@ -54,7 +54,7 @@ import { BOARD_WORDS } from '../src/renderer/src/task-board/copy';
 import { TASKS } from '../src/renderer/src/task-board-app/copy';
 import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, deliveredBy, childSnapshot, doorActs, dryReply, machineNames, notesHidden, oneCall, pluginSkills, scratchDaemonProblems, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf, type BoardAppConfig, type DoorAct } from '../test/support/board-app-live';
 import { bashCallsFrom, commandProblems, daemonEntryChanges, engineDaemonEntry, firstMessageFrom, hookContextFrom, isNoticeTo, modelCalls, newEvents, rowsDiagnostic, spendBreach, textsOf, type Row } from '../test/support/board-live';
-import { holdsNotice, isNotice, type Notice } from '../test/support/task-notice';
+import { holdsNotice, isNotice, type NoticeWant } from '../test/support/task-notice';
 import { marked, processOps, removal, sweep, type Held } from '../test/support/board-live-lifecycle';
 import { boardSminos, chatSince, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, logFileEvents, membersOf, openTasks, rowsOf, sessionsOf, SetupFault, sminosJson, SpendGuard, spendNow, taskOf, type StoreTask } from '../test/support/board-live-run';
 import { relayDown } from '../test/support/board-live-relay';
@@ -82,8 +82,8 @@ const TITLES = { console: 'Log in to the console', rotate: 'Rotate the key', bil
 const TYPED = { billing: 'Confirmed the billing address on the portal.', done: 'logged in with account B', domain: 'Renewed it for a year.', lease: 'Signed and scanned.' };
 const TASK_FOR_YOU = 'Task for you'; // the board item's heading (§19's BOARD_HEADING)
 // A Done's notice as the run looks for it: the second form (the set's version 6, B6), its note the human's words
-type DoneNotice = Omit<Notice, 'cut'>;
-const doneOf = (task: string, note: string): DoneNotice => ({ kind: 'done', task, words: note });
+// a Done's notice as the run expects it: to the session that assigned the task itself (S1's, S2's), the asker's clause
+const doneOf = (task: string, note: string): NoticeWant => ({ kind: 'done', task, words: note, clause: 'asker', agent: null });
 
 const boardPage = (page: Page) => page.locator('[data-region="page"][data-destination="taskBoard"]');
 const tasksRow = (page: Page) => sidebarOf(page).locator('[data-tasks-row]');
@@ -427,8 +427,8 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     /** The model requests the stand-in took since `since` whose body holds `text`. */
     // A Done's notice (B6: the second form, its note the words), read on a request's decoded texts, never its raw body,
     // where the words' quotation is escaped again
-    const requestsHolding = (notice: DoneNotice, since: number) => made.stub!.requests.filter((r) => Date.parse(r.at) >= since && holdsNotice(textsOf(r.body), notice));
-    const rowsHold = (from: Row[], notice: DoneNotice) => from.some((r) => holdsNotice(textsOf(r), notice));
+    const requestsHolding = (notice: NoticeWant, since: number) => made.stub!.requests.filter((r) => Date.parse(r.at) >= since && holdsNotice(textsOf(r.body), notice));
+    const rowsHold = (from: Row[], notice: NoticeWant) => from.some((r) => holdsNotice(textsOf(r), notice));
     const listed = async () => Object.fromEntries((await openTasks(made.s!)).map((task) => [task.id, task])) as Record<string, StoreTask>;
     const outcomeOf = async (task: string, key: string) => ((await taskOf(made.s!, task)).outcomes ?? []).find((o) => o.key === key);
     const waitingKeys = async () => (await sminosJson<{ waiting: { key: string; task: string }[] }>(made.s!, ['task', 'waiting', '--json'])).waiting;
