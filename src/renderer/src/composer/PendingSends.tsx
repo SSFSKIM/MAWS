@@ -2,11 +2,11 @@
 // a lane A composer, each send whose fate the bridge had not named when `laneA.send` answered, with its own text, so no
 // words are lost and the draft typed since is never touched. One on its way reads "Sending…"; one the session's bridge
 // took and the session holds until it can take it reads "Queued" (a terminal's engine starts a prompt handed to it with
-// no turn running only once it is idle, which can be long after the send), with Dismiss alone: the words may yet arrive,
-// and the bridge names no entry for two held with one text, so only the person can clear such a row. An entry leaves
-// once its words entered; a refused one shows the bridge's reason, and one whose stream went before it said shows "may
-// not have arrived", each with Send again (a new key) and Dismiss. The lane A store keeps the entries (`pendingSends`),
-// following the session's deliveries.
+// no turn running only once it is idle, which can be long after the send), with Dismiss alone, which hides it: the
+// words may yet arrive, and the bridge names no entry for two held with one text, so only the person can clear such a
+// row. An entry leaves once its words entered; a refused one shows the bridge's reason, and one whose stream went before
+// it said shows "may not have arrived", each with Send again (a new key) and Dismiss. The lane A store keeps the entries
+// (`pendingSends`), following the session's deliveries.
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { ipc } from '../ipc/client';
@@ -40,7 +40,8 @@ async function sendAgain(appSessionId: AppSessionId, send: PendingSend, client: 
 }
 
 export function PendingSends({ appSessionId, client = ipc }: { appSessionId: AppSessionId; client?: MawsBridge }) {
-  const sends = useLaneA((s) => s.pendingSends.get(appSessionId) ?? NONE);
+  const held = useLaneA((s) => s.pendingSends.get(appSessionId) ?? NONE);
+  const sends = held.filter((send) => send.hidden !== true); // a dismissed Queued one is kept, not drawn
   if (sends.length === 0) return null;
   return (
     <ul aria-label={PENDING_SEND.label} className="m-0 flex list-none flex-col gap-1 p-0">

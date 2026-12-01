@@ -26,13 +26,11 @@ import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { CommandResult, MawsBridge } from '@shared/ipc/schema';
-import type { HostStatus } from '@shared/ipc/schema/host';
 import type { DeliveryKey, LaneACatalog, LaneADelivery, LaneAState } from '@shared/ipc/schema/lane-a';
 import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../ipc/client';
 import { askUntilAnswered } from '../ipc/until-answered';
-import { useHosts } from './hosts';
 import { useSessions } from './sessions';
 
 // One send the strip keeps: `sending` while it is on its way to the session's bridge; `queued` once the bridge has taken
@@ -45,9 +43,9 @@ export interface PendingSend {
   text: string;
   state: 'sending' | 'queued' | 'refused' | 'unconfirmed';
   reason: string | null;
-  // Held while an earlier mawsd ran this machine's driver, which alone knew its delivery (the next one restores only the
-  // seqs): a state that does not list it says the driver now running never held it (`laneADaemonReplaced`).
-  orphan?: true;
+  // Dismissed while still open: the strip draws it no more, but it is kept, still waiting for the grant gate
+  // (`waitingGrants`), until its delivery settles
+  hidden?: true;
 }
 
 // P5 O9 M7: one upload the composer sent, each file with its state as the bridge says it (`queued` until it says one;
@@ -122,16 +120,13 @@ const isOpen = (send: PendingSend): boolean => send.state === 'sending' || send.
 
 // The strip's entries against the session's state now: an entered one leaves, another takes its delivery's fate; a
 // session gone from lane A leaves every send still on its way, or still held, unconfirmed, since nothing will say what
-// became of it, and so does a state that does not list an orphan's delivery. Any other state that does not list a send
-// says nothing of it (a snapshot from before the send).
+// became of it. A hidden one leaves at any settled fate: the person dismissed it, and it waits no more.
 function follow(sends: readonly PendingSend[], state: LaneAState | null): readonly PendingSend[] {
   let changed = false;
   const next: PendingSend[] = [];
   for (const send of sends) {
-    const delivery = state?.deliveries.find((d) => sameKey(d.key, send.key));
-    const lost = isOpen(send) && (state === null || (delivery === undefined && send.orphan === true));
-    const fate = lost ? { state: 'unconfirmed' as const, reason: null } : fateOf(delivery);
-    if (fate === 'entered') {
+    const fate = state === null ? (isOpen(send) ? { state: 'unconfirmed' as const, reason: null } : undefined) : fateOf(state.deliveries.find((d) => sameKey(d.key, send.key)));
+    if (fate === 'entered' || (send.hidden === true && fate !== undefined && (fate.state === 'refused' || fate.state === 'unconfirmed'))) {
       changed = true;
       continue;
     }
@@ -294,23 +289,12 @@ export function dismissUpload(appSessionId: AppSessionId, upload: string): void 
   });
 }
 
-// A new mawsd on this machine: its lane A driver starts holding no delivery, so each send still open from before is an
-// orphan, unconfirmed by the first state of its session that does not list it (the one in hand, if it already does
-// not). A send the new driver took is listed by its states and follows them as any other.
-export function laneADaemonReplaced(machine: MachineRef): void {
-  useLaneA.setState((s) => {
-    let pendingSends = s.pendingSends;
-    for (const [appSessionId, sends] of s.pendingSends) {
-      if (machineOf(appSessionId) !== machine || !sends.some(isOpen)) continue;
-      const marked = sends.map((send): PendingSend => (isOpen(send) ? { ...send, orphan: true } : send));
-      pendingSends = withPending(pendingSends, appSessionId, follow(marked, s.states.get(appSessionId) ?? null));
-    }
-    return pendingSends === s.pendingSends ? {} : { pendingSends };
-  });
-}
-
+// A settled send leaves; one still open (a queued one, whose words may yet arrive) is hidden and kept until it settles.
 export function dismissPendingSend(appSessionId: AppSessionId, key: DeliveryKey): void {
-  useLaneA.setState((s) => ({ pendingSends: withPending(s.pendingSends, appSessionId, (s.pendingSends.get(appSessionId) ?? []).filter((p) => !sameKey(p.key, key))) }));
+  useLaneA.setState((s) => {
+    const sends = (s.pendingSends.get(appSessionId) ?? []).flatMap((p): PendingSend[] => (!sameKey(p.key, key) ? [p] : isOpen(p) ? [{ ...p, hidden: true }] : []));
+    return { pendingSends: withPending(s.pendingSends, appSessionId, sends) };
+  });
 }
 
 // Subscribes, then lists this machine's sessions and each listed machine's; a change that raced its machine's list is
@@ -342,14 +326,6 @@ export function connectLaneA(client: MawsBridge = ipc): () => void {
     settle(local, result);
     return result.ok;
   });
-  // A mawsd that is not the one last heard here is a new driver, which holds none of the sends the last one took
-  let daemon = daemonOf(useHosts.getState().supervisor);
-  const offDaemon = client.on('host.status', (status, { machine }) => {
-    const heard = daemonOf(status);
-    if (!live || machine !== local || heard === null) return;
-    if (daemon !== null && heard !== daemon) laneADaemonReplaced(local);
-    daemon = heard;
-  });
   // M9: each machine the rows list, as the roster gains or loses it
   const follow = (machines: ReadonlySet<MachineRef>) => {
     for (const machine of machines) {
@@ -368,13 +344,10 @@ export function connectLaneA(client: MawsBridge = ipc): () => void {
     live = false;
     stopLocal();
     off();
-    offDaemon();
     offRoster();
     if (catalogClient === client) catalogClient = null;
   };
 }
-
-const daemonOf = (status: HostStatus | null | undefined): string | null => (status?.daemon ? `${status.daemon.pid}@${status.daemon.startedAt}` : null);
 
 // Tests: the store and its reads back to empty.
 export function resetLaneAStore(): void {

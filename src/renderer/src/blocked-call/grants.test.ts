@@ -29,7 +29,7 @@ import { applyRemoteSession, resetRemoteLaneBStore } from '../lane-b/remote-sess
 import { ALL_OPEN, remoteSessionState } from '../lane-b/test-support/remote-session';
 import { sendToSession } from '../session/controls/controls-for';
 import { LANE_A_WORDS } from '../session/controls/lane-a';
-import { applyLaneAState, holdPendingSend, resetLaneAStore, useLaneA } from '../stores/lane-a';
+import { applyLaneAState, dismissPendingSend, holdPendingSend, resetLaneAStore, useLaneA } from '../stores/lane-a';
 import { useMachines } from '../stores/machines';
 import { attachQueue, resetQueueStore, useQueueStore, type SessionQueue } from '../stores/queue';
 import { useSessions } from '../stores/sessions';
@@ -165,6 +165,19 @@ describe('the grants the record holds unread outside the transcript (Design 5)',
       useLaneA.setState({ pendingSends: new Map([[id, [{ key: { writer: 'maws/m', seq: 1 }, text: grant(BUILD), state, reason: null }]]]) });
       expect([...waitingGrants(id)], state).toEqual(state === 'refused' ? [] : [blockedKey(BUILD)]);
     }
+  });
+
+  // The strip's Dismiss on a Queued row hides it: the grant the session holds still waits, until its delivery settles
+  it('a terminal session’s Queued send whose row was dismissed, until its delivery settles', () => {
+    const id = at('waiting-dismissed') as AppSessionId;
+    const key = { writer: 'maws/m', seq: 1 };
+    applyLaneAState(id, laneAState(id, { deliveries: [{ key, at: T0, state: 'submitted' }] }));
+    holdPendingSend(id, key, grant(BUILD));
+    dismissPendingSend(id, key);
+    expect([...waitingGrants(id)], 'dismissed, still queued').toEqual([blockedKey(BUILD)]);
+    applyLaneAState(id, laneAState(id, { deliveries: [{ key, at: T0, state: 'refused', reason: 'the prompt was cleared' }] }));
+    expect([...waitingGrants(id)], 'settled').toEqual([]);
+    expect(useLaneA.getState().pendingSends.get(id) ?? []).toEqual([]);
   });
 
   it('a waiting message that holds a grant line among other words waits for that key; one that only quotes it inside a sentence does not', () => {

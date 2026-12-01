@@ -6,7 +6,7 @@ import { fakeClient } from '../../../../test/support/fake-client';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { addressOf } from '@shared/machine/address';
 import { laneACatalog, laneAState } from '../lane-a/test-support/lane-a-state';
-import { daemonStatus, hostStatus } from '../test-support/host-status';
+import { hostStatus } from '../test-support/host-status';
 import { useSessions } from './sessions';
 import { applyLaneAList, applyLaneAState, connectLaneA, holdPendingSend, dismissPendingSend, noteLaneASettlement, resetLaneAStore, useLaneA } from './lane-a';
 
@@ -138,32 +138,6 @@ describe('the pending-send strip', () => {
       expect(useLaneA.getState().pendingSends.get(A)?.[0], delivery).toMatchObject({ state: 'unconfirmed' });
       dismissPendingSend(A, key);
     }
-  });
-
-  // A new mawsd's driver restores only the seqs (`deliveries.json`), so a send it did not take is one it never names
-  // again: such a send, once a state of its session leaves it out, may not have arrived. A state of the same driver that
-  // leaves a send out (a snapshot from before it) says nothing of it.
-  it('reads a send open under the last mawsd as unconfirmed once its session’s state leaves it out, and a send the new one took as before', async () => {
-    const pending = () => useLaneA.getState().pendingSends.get(A)?.map((p) => [p.text, p.state]);
-    const later = { writer: 'maws/m', seq: 8 };
-    const fake = fakeClient({ 'laneA.catalog': laneACatalog() });
-    const off = connectLaneA(fake.client);
-    await fake.reply('laneA.list', { states: [laneAState(A, { deliveries: [{ key, at: 't', state: 'submitted' }] })] });
-    fake.event('host.status', hostStatus());
-    holdPendingSend(A, key, 'before');
-    fake.event('laneA.changed', { appSessionId: A, state: laneAState(A) }); // the same driver, leaving it out
-    fake.event('host.status', hostStatus()); // the same mawsd, heard again
-    expect(pending()).toEqual([['before', 'queued']]);
-
-    fake.event('laneA.changed', { appSessionId: A, state: laneAState(A, { deliveries: [{ key, at: 't', state: 'submitted' }] }) });
-    fake.event('host.status', hostStatus({ daemon: daemonStatus({ pid: 4200, startedAt: '2026-12-01T05:00:00.000Z' }) }));
-    expect(pending(), 'the state in hand, the last driver’s, still lists it').toEqual([['before', 'queued']]);
-    fake.event('laneA.changed', { appSessionId: A, state: laneAState(A, { deliveries: [{ key: later, at: 't', state: 'submitted' }] }) });
-    holdPendingSend(A, later, 'after');
-    expect(pending()).toEqual([['before', 'unconfirmed'], ['after', 'queued']]);
-    fake.event('laneA.changed', { appSessionId: A, state: laneAState(A) }); // the new driver, leaving out the send it took
-    expect(pending()).toEqual([['before', 'unconfirmed'], ['after', 'queued']]);
-    off();
   });
 
   // A terminal's bridge that took words with no turn running hands them to its engine as a prompt of its own, which the
