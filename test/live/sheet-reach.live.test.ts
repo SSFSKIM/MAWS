@@ -267,19 +267,26 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('reach, and a session under SSH, 
         expect(projectU, 'U’s id').toMatch(/^[A-Za-z0-9._-]{1,64}$/);
         expect(projectU).not.toBe(projectR);
         const rl10Path = join(scratch.profile, 'mawsd', 'endpoint', 'rl10.json');
-        const fake = await until('sminos’s hello welcomed on the RL10 socket', 60_000, async () => {
+        const { sm: fake, welcome } = await until('sminos’s hello welcomed on the RL10 socket', 60_000, async () => {
           if (!existsSync(rl10Path)) return null;
           const rl10 = JSON.parse(readFileSync(rl10Path, 'utf8')) as { socket: string; token: string };
           try {
             const sm = await FakeSminos.open(rl10.socket);
             sm.send(helloFrame(rl10.token, 'c64-live'));
-            await sm.next((frame) => frame.t === 'welcome', 'the endpoint’s welcome', 10_000);
-            return sm;
+            return { sm, welcome: await sm.next((frame) => frame.t === 'welcome', 'the endpoint’s welcome', 10_000) };
           } catch {
             return null;
           }
         });
         rt.fake = fake;
+        // what sminos's uplink does with the welcome (sminos_uplink.py: audience.keep_capabilities), done by sminos's own
+        // function with the welcome's own words: the stand-in is the uplink (R16), and without `access` kept sminos
+        // refuses to make a session private (step 6)
+        const capabilities = Array.isArray(welcome.capabilities) ? (welcome.capabilities as string[]) : [];
+        const kept = spawnSync('python3', ['-I', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); import sminos_audience; sminos_audience.keep_capabilities(sys.argv[2:])', join(NEW, 'sminos/skills/sminos/scripts'), ...capabilities], {
+          cwd: scratch.work, encoding: 'utf8', timeout: 60_000, env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: scratch.home, CLAUDE_CONFIG_DIR: scratch.config, SMINOS_HOME: scratch.sminosHome, LANG: process.env.LANG ?? 'en_US.UTF-8' },
+        });
+        if (kept.status !== 0) throw new Error(`keeping the welcome's capabilities failed: ${kept.stderr}`);
         const logFrom = daemon.log().length;
         const sentAt = Date.now();
         for (const frame of projectFrames(projectR, MACHINE, [scratch.work])) fake.send(frame);
@@ -291,7 +298,7 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('reach, and a session under SSH, 
         expect(listed?.projects, 'R’s id, and no other').toEqual([projectR]);
         expect(listed?.alive).toBe(true);
         expect(asRun.helloToFile, 'well inside one beat').toBeLessThan(REACH_BEAT_MS);
-        return { projects: ['<R>'], helloToFileMs: asRun.helloToFile };
+        return { welcome: capabilities, projects: ['<R>'], helloToFileMs: asRun.helloToFile };
       });
 
       // ---- 3. the older plugin: its probe and its list pass the file over; its session under SSH has today's tool --------
