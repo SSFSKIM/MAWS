@@ -77,7 +77,9 @@ import { connect } from 'node:net';
 import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
-import type { GrantsView, OrgStatus, OrgView } from '../src/shared/ipc/schema/org';
+import type { GrantsView, OrgProjects, OrgRows, OrgStatus, OrgView } from '../src/shared/ipc/schema/org';
+import type { MachineState } from '../src/shared/ipc/schema/machines'; // the machine menu's launch
+import type { MachineRef } from '../src/shared/machine/ref'; // the machine menu's launch
 import { readOrMintMachineRef } from '../src/shared/machine/identity-file';
 import { memberNames } from '../src/shared/org/member-name';
 import { BROWSER, INDEX, KEYBOARD, NOTIFICATIONS, ORG, SUPERVISOR, VOICE } from '../src/renderer/src/settings-tab/copy';
@@ -9543,6 +9545,167 @@ test('board 703: the blocked calls’ card, two blocks in two turns, one approve
       await expect.poll(() => cellOf(fetch).evaluate((el) => el.contains(document.activeElement)), { message: 'its row holds the keyboard', timeout: 3_000 }).toBe(true);
       await listing([push, fetch]);
     } });
+  } finally {
+    await maws.cleanup();
+  }
+});
+
+// ======================================================================================================================
+// The machine menu in two levels (the owner's ruling of 2026-12-01; composer/frame/MachineMenu.tsx): a new chat's
+// machine chip, its first level and its Remote machine submenu, for the owner's first sight of them. Master has no such
+// menu, so the scenes have no before. One launch alone:
+//
+//   WORDS_OUT=$HOME/maws-words/mm pnpm shots:words -g "the machine menu"
+//
+// A fresh profile with no session. Its org and the other machines are main's registry fixture's (MAWS_E2E_REGISTRY,
+// src/main/org/registry-fixture.ts, seeded as e2e/registry.spec.ts seeds it): the seeded org's admin, whose Mac signs,
+// so Add machine… is offered; studio-mini and lab-mini-02 up, where the member may start sessions; ci-runner-7 up, where
+// they may not (no `spawn` right). New chat with nothing in front is in no project, so the menu reads nothing of the
+// machines and no link to them is needed. Each scene sets up what it needs, so WORDS_ONLY=mm-<id> runs any one alone.
+// ======================================================================================================================
+const MM_IDS = ['mm-first-level', 'mm-machines', 'mm-search-none', 'mm-first-level-remote'];
+// The menu's words (composer/frame/MachineMenu.tsx, MACHINE_WORDS), marked: the chip's name, the menus' names and the
+// rows the checks read
+const MM_WORDS = { chip: 'Machine ', local: 'This Mac', remote: 'Remote machine', menu: 'Choose a machine', machines: 'Machines', add: 'Add machine…', noMatch: 'No machine matches' } as const;
+const MM_REMOTE = 'studio-mini'; // the remote the last scene chooses: the submenu's first row
+
+/** The registry fixture's file: the seeded org, quiet, with no pairing or enrollment under way, and the RL2 roster. */
+function machineMenuOrg(local: string, userData: string, now: number) {
+  const quiet = quietOrg(seededOrg(local, userData, now));
+  const status: Registered = { ...quiet.status, pairing: null, enrolling: null };
+  const { view } = quiet;
+  const since = new Date(now - 2 * DAY_MS).toISOString();
+  const up = (name: string, over: Partial<MachineState> = {}): MachineState => ({ ref: view.machines.find((m) => m.name === name)!.ref as MachineRef, name, local: false, state: 'up', since, generation: 1, carrier: 'relay', ...over });
+  const machines: MachineState[] = [
+    { ref: local as MachineRef, name: 'studio', local: true, state: 'up', since, generation: 0 },
+    up(MM_REMOTE, { carrier: 'direct' }),
+    up('lab-mini-02'),
+    up('ci-runner-7', { rights: ['shell'] }), // no `spawn`: greyed in the submenu with why (sessions/remote-setup.ts)
+  ];
+  const rows: OrgRows = {
+    machines: machines.filter((m) => !m.local).map((m) => m.ref),
+    rows: [],
+    complete: true,
+    pending: [],
+    members: view.members.map(({ id, email, name }) => ({ id, email, name })),
+    member: view.members.find((m) => m.you)!.id,
+  };
+  const projects: OrgProjects = { projects: [], keys: {}, moved: {}, removals: [], seen: {} };
+  return { status, view, rows, machines, projects, log: join(userData, 'registry-acts.log') };
+}
+
+test('the machine menu: This Mac and Remote machine, the machines with a greyed one and Add machine…, a search with no match, a remote chosen', async () => {
+  test.setTimeout(300_000);
+  if (!MM_IDS.some(wanted)) return;
+  const config = join(SCRATCH, 'claude-config-mm');
+  rmSync(config, { recursive: true, force: true });
+  mkdirSync(config, { recursive: true });
+  const usage = usageFixture();
+  const userData = join(SCRATCH, 'profile-mm');
+  rmSync(userData, { recursive: true, force: true });
+  mkdirSync(userData, { recursive: true });
+  const fixture = join(SCRATCH, 'registry-mm.json');
+  writeFileSync(fixture, JSON.stringify(machineMenuOrg(readOrMintMachineRef(userData), userData, Date.now())));
+  const maws = await launchMaws({ userData, prepare: noGh, env: BASE_ENV({ MAWS_E2E_REGISTRY: fixture, CLAUDE_CONFIG_DIR: config, MAWS_CLAUDE_USAGE_DIR: usage, PATH: NO_GH_PATH }) });
+  const { page, app } = maws;
+  try {
+    await size(maws);
+    await light(page);
+    value(await invoke(page, 'settings.set', { gateway: { defaultRoute: 'direct' } })); // no relay in the run
+
+    const row = () => pane(page).locator('[data-project-row]').first();
+    const chip = () => row().locator(`button[aria-label^="${MM_WORDS.chip}"]`).first();
+    const firstLevel = () => page.getByRole('menu', { name: MM_WORDS.menu, exact: true });
+    const machines = () => page.getByRole('menu', { name: MM_WORDS.machines, exact: true });
+    const local = () => firstLevel().getByRole('menuitemradio', { name: MM_WORDS.local, exact: true });
+    const second = () => firstLevel().locator('[aria-haspopup="menu"]');
+    // New chat with nothing in front (File › New chat), once: its project row holds the machine chip
+    const newChat = async () => {
+      if (await row().isVisible()) return;
+      await menu(app, 'session.new');
+      await expect(chip(), 'the new chat’s machine chip').toBeVisible({ timeout: 15_000 });
+    };
+    // the first level, opened by a click on the chip, the pointer then set aside so the chip's tooltip is not drawn
+    const openFirst = async () => {
+      await closeOverlays(page);
+      await newChat();
+      await dismissToasts(page);
+      await chip().click();
+      await expect(firstLevel()).toBeVisible({ timeout: 5_000 });
+      await pointerAside(page);
+    };
+    // the submenu, from the first level by the keyboard (the pointer's way to it would cross the first level's rows):
+    // ↓ to This Mac, ↓ to the second row, → into the submenu, whose search holds the keyboard
+    const openMachines = async () => {
+      await openFirst();
+      for (const key of ['ArrowDown', 'ArrowDown', 'ArrowRight']) await page.keyboard.press(key);
+      await expect(machines().getByRole('textbox'), 'the search').toBeFocused({ timeout: 5_000 });
+      await expect(machines().getByRole('menuitemradio'), 'the two machines ready').toHaveCount(2, { timeout: 10_000 });
+    };
+    const chosen = async (name: string) => (await chip().getAttribute('aria-label')) === `${MM_WORDS.chip}${name}`;
+    const chooseLocal = async () => {
+      await newChat();
+      if (await chosen(MM_WORDS.local)) return;
+      await openFirst();
+      await local().click();
+      await expect(chip()).toHaveAttribute('aria-label', `${MM_WORDS.chip}${MM_WORDS.local}`);
+    };
+    const FOLDERS = ['composer/frame', 'sessions', 'stores'];
+    const meta = (id: string, title: string, how: string, state: string) => m0({ id, title, how: `${how} (launch mm)`, state, folders: FOLDERS });
+
+    await shot(page, meta('mm-first-level', 'New chat, the machine menu', 'File › New chat (⌘N) with nothing in front, then the machine chip beside the project chip', 'The first level: This Mac, “Runs on this machine” under it, checked; then Remote machine ›'), async () => {
+      await chooseLocal();
+      await openFirst();
+    }, {
+      check: async () => {
+        await inView(firstLevel(), 'the first level');
+        await expect(local(), 'This Mac chosen').toHaveAttribute('aria-checked', 'true');
+        await expect(second(), 'the second row').toHaveAccessibleName(MM_WORDS.remote);
+      },
+      after: () => closeOverlays(page),
+    });
+
+    await shot(page, meta('mm-machines', 'The machine menu’s Remote machine submenu', 'As mm-first-level, then Remote machine › by the keyboard (↓ ↓ →)', 'The submenu beside the first level: the search holding the keyboard; studio-mini and lab-mini-02 ready; ci-runner-7 greyed with why (“You can’t start sessions on ci-runner-7; ask its owner for the right to”); a divider, then + Add machine…, offered (an admin whose Mac signs)'), async () => {
+      await chooseLocal();
+      await openMachines();
+    }, {
+      check: async () => {
+        await inView(machines(), 'the submenu');
+        await expect(machines().locator('[role="menuitem"][aria-disabled="true"]'), 'one machine greyed').toHaveCount(1);
+        await expect(machines().getByRole('menuitem', { name: MM_WORDS.add, exact: true }), 'Add machine… offered').not.toHaveAttribute('aria-disabled', 'true');
+      },
+      after: () => closeOverlays(page),
+    });
+
+    await shot(page, meta('mm-search-none', 'The machine search with no match', 'As mm-machines, then “gpu” typed in the search', 'The search reading gpu; “No machine matches” under it; + Add machine… still last'), async () => {
+      await chooseLocal();
+      await openMachines();
+      await page.keyboard.type('gpu');
+    }, {
+      check: async () => {
+        await inView(machines().getByText(MM_WORDS.noMatch, { exact: true }), 'no machine matches');
+        await expect(machines().getByRole('menuitemradio'), 'no machine listed').toHaveCount(0);
+      },
+      after: () => closeOverlays(page),
+    });
+
+    await shot(page, meta('mm-first-level-remote', 'The machine menu with a remote chosen', `As mm-machines, ${MM_REMOTE} chosen there (↓, Enter), then the chip, now named ${MM_REMOTE}, pressed again`, `The first level: This Mac not checked; the second row names ${MM_REMOTE}, checked, its › still opening the submenu`), async () => {
+      await chooseLocal();
+      await openMachines();
+      for (const key of ['ArrowDown', 'Enter']) await page.keyboard.press(key);
+      await expect(chip(), `${MM_REMOTE} chosen`).toHaveAttribute('aria-label', `${MM_WORDS.chip}${MM_REMOTE}`, { timeout: 5_000 });
+      await openFirst();
+    }, {
+      check: async () => {
+        await inView(firstLevel(), 'the first level');
+        await expect(local(), 'This Mac not chosen').toHaveAttribute('aria-checked', 'false');
+        await expect(second(), 'the second row names the remote').toHaveAccessibleName(MM_REMOTE);
+      },
+      after: async () => {
+        await closeOverlays(page);
+        await chooseLocal(); // the next run's scenes start on This Mac
+      },
+    });
   } finally {
     await maws.cleanup();
   }
