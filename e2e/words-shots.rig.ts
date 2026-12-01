@@ -9626,6 +9626,23 @@ test('the machine menu: This Mac and Remote machine, the machines with a greyed 
       await expect(chip(), 'the new chat’s machine chip').toBeVisible({ timeout: 15_000 });
     };
     // the first level, opened by a click on the chip, the pointer then set aside so the chip's tooltip is not drawn
+    // Where the keyboard is, in words for a note or a miss: the focused element's tag, role and name, or the body
+    const keyboardAt = () =>
+      page.evaluate(() => {
+        const at = document.activeElement;
+        if (at === null || at === document.body) return 'the body';
+        const role = at.getAttribute('role');
+        const name = at.getAttribute('aria-label') ?? at.textContent?.trim().slice(0, 40);
+        return `${at.tagName.toLowerCase()}${role ? ` role=${role}` : ''}${name ? ` “${name}”` : ''}`;
+      });
+    // a step that hands the keyboard to `target`, failed with where the keyboard is instead
+    const holds = async (target: Locator, what: string) =>
+      expect(target).toBeFocused({ timeout: 5_000 }).catch(async (error: unknown) => {
+        throw new Error(`${what} does not hold the keyboard: it is on ${await keyboardAt()}`, { cause: error });
+      });
+    // the first level, opened by a click on the chip, the pointer then set aside so the chip's tooltip is not drawn. At
+    // 18a592326 the Mac's run never reached the submenu by ↓ ↓ → after this click, where jsdom does: where the click
+    // leaves the keyboard is noted, so the next run says whether the menu held it.
     const openFirst = async () => {
       await closeOverlays(page);
       await newChat();
@@ -9633,13 +9650,25 @@ test('the machine menu: This Mac and Remote machine, the machines with a greyed 
       await chip().click();
       await expect(firstLevel()).toBeVisible({ timeout: 5_000 });
       await pointerAside(page);
+      const at = await keyboardAt();
+      if (!at.includes(MM_WORDS.menu)) notes.push(`after the chip’s click the keyboard is on ${at}, not the menu`);
     };
-    // the submenu, from the first level by the keyboard (the pointer's way to it would cross the first level's rows):
-    // ↓ to This Mac, ↓ to the second row, → into the submenu, whose search holds the keyboard
+    // the submenu by the keyboard alone, as the unit suite's keyboard case walks it (composer/frame/MachineMenu.test.tsx),
+    // with no pointer near the menu: the chip focused and Enter (This Mac takes the keyboard), ↓ to the second row, → into
+    // the submenu, whose search takes the keyboard. Each step says where the keyboard went when it misses.
     const openMachines = async () => {
-      await openFirst();
-      for (const key of ['ArrowDown', 'ArrowDown', 'ArrowRight']) await page.keyboard.press(key);
-      await expect(machines().getByRole('textbox'), 'the search').toBeFocused({ timeout: 5_000 });
+      await closeOverlays(page);
+      await newChat();
+      await dismissToasts(page);
+      await pointerAside(page);
+      await chip().focus();
+      await page.keyboard.press('Enter');
+      await expect(firstLevel()).toBeVisible({ timeout: 5_000 });
+      await holds(local(), 'This Mac, after Enter on the chip,');
+      await page.keyboard.press('ArrowDown');
+      await holds(second(), 'The second row, after ↓,');
+      await page.keyboard.press('ArrowRight');
+      await holds(machines().getByRole('textbox'), 'The search, after →,');
       await expect(machines().getByRole('menuitemradio'), 'the two machines ready').toHaveCount(2, { timeout: 10_000 });
     };
     const chosen = async (name: string) => (await chip().getAttribute('aria-label')) === `${MM_WORDS.chip}${name}`;
@@ -9665,7 +9694,7 @@ test('the machine menu: This Mac and Remote machine, the machines with a greyed 
       after: () => closeOverlays(page),
     });
 
-    await shot(page, meta('mm-machines', 'The machine menu’s Remote machine submenu', 'As mm-first-level, then Remote machine › by the keyboard (↓ ↓ →)', 'The submenu beside the first level: the search holding the keyboard; studio-mini and lab-mini-02 ready; ci-runner-7 greyed with why (“You can’t start sessions on ci-runner-7; ask its owner for the right to”); a divider, then + Add machine…, offered (an admin whose Mac signs)'), async () => {
+    await shot(page, meta('mm-machines', 'The machine menu’s Remote machine submenu', 'File › New chat (⌘N) with nothing in front, then by the keyboard: the machine chip focused, Enter, ↓, →', 'The submenu beside the first level: the search holding the keyboard; studio-mini and lab-mini-02 ready; ci-runner-7 greyed with why (“You can’t start sessions on ci-runner-7; ask its owner for the right to”); a divider, then + Add machine…, offered (an admin whose Mac signs)'), async () => {
       await chooseLocal();
       await openMachines();
     }, {
