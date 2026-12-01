@@ -2350,7 +2350,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   const viewControl = (page: Page, name: 'project' | 'class' | 'tag' | 'sort') => boardToolbar(page).locator(`[data-task-view="${name}"]`);
   const boardSearch = (page: Page) => boardToolbar(page).getByRole('searchbox', { name: 'Search tasks' });
   const boardRowIds = (page: Page) => boardPage(page).locator('[data-task-row]').evaluateAll((all) => all.map((entry) => entry.getAttribute('data-task-row')));
-  const boardGroups = (page: Page) => boardPage(page).locator('[data-task-group]').evaluateAll((all) => all.map((group) => [group.getAttribute('data-task-group'), [...group.querySelectorAll('[data-task-row]')].map((entry) => entry.getAttribute('data-task-row'))]));
+  const boardGroups = (page: Page) => boardPage(page).locator('[data-task-group]').evaluateAll((all) => all.map((group) => [group.getAttribute('data-task-group'), Array.from(group.querySelectorAll('[data-task-row]')).map((entry) => entry.getAttribute('data-task-row'))]));
   async function chooseView(page: Page, name: 'project' | 'class' | 'tag' | 'sort', item: string): Promise<void> {
     await viewControl(page, name).click();
     await page.getByRole('menuitemradio', { name: item, exact: true }).click();
