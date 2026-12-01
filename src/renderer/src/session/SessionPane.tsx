@@ -42,7 +42,8 @@ import { useReaderPane } from '../sessions/share/reader-connect'; // board 525
 import { ComputerUseStrip } from '../computer-use/Strip'; // UX wave U12a
 import { BtwCard } from '../side/BtwCard'; // UX wave U4a
 import { selectWaitingRequests, useAttention } from '../stores/attention'; // UX wave U1b
-import { showWaiting } from '../request-card/show-waiting'; // UX wave U1b
+import { isBoardItem } from '@shared/attention/board-item'; // the Task Board's B3: the waiting line names its tasks
+import { showWaiting, waitingBoardTask } from '../request-card/show-waiting'; // UX wave U1b; the Task Board's B3: waitingBoardTask
 import { openCard } from '../shell/floating'; // UX wave U1b
 import { WAITING } from '../request-card/copy'; // the word cut, N113
 import { Tip } from '../ui/tip'; // the word cut, N113
@@ -175,12 +176,14 @@ function StartedPane({ appSessionId: id, record, paneIndex, compact }: { appSess
 // count that takes focus itself (`ui/count.tsx`) cannot sit inside a button.
 function WaitingLine({ appSessionId }: { appSessionId: AppSessionId }) {
   const waiting = useAttention((s) => selectWaitingRequests(s, appSessionId).length);
+  const tasks = useAttention((s) => selectWaitingRequests(s, appSessionId).filter((item) => isBoardItem(item.id)).length); // the Task Board's B3
   if (waiting === 0) return null;
   const go = () => {
-    openCard(false);
+    // the Task Board's B3 (Q12): this machine's task, oldest, opens the board at it, and no chat
+    if (waitingBoardTask(appSessionId, null) === null) openCard(false);
     showWaiting(appSessionId, null);
   };
-  const meaning = WAITING.countName(waiting);
+  const meaning = WAITING.countName(waiting, tasks);
   return (
     <Tip content={meaning}>
       <button type="button" aria-describedby={undefined} data-waiting-count={waiting} onClick={go} className="flex w-full min-w-0 items-center gap-1.5 rounded-sm px-2 py-1 text-left text-ui-sm text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2">

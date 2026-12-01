@@ -141,4 +141,11 @@ export const BY_EFFECT: Readonly<Record<string, EffectRule | typeof NO_RULE>> = 
   'sheet.upload': NO_RULE,
   'sheet.view': () => 'view',
   'sheet.lookup': () => 'view',
+  // The Task Board's B3 M1 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §16, HR1): the board's reads
+  // and its door, offered to no remote caller until B4 reads what each does for one.
+  'taskBoard.state': NO_RULE,
+  'taskBoard.board': NO_RULE,
+  'taskBoard.closed': NO_RULE,
+  'taskBoard.task': NO_RULE,
+  'taskBoard.act': NO_RULE,
 };

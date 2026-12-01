@@ -34,12 +34,17 @@
 // `metQuietly`. The items no row places yet (`unplaced`) are met there too, never told or counted while unplaced; and
 // another machine's sheet item's call is keyed by its engine session, so an item that changes rows never tells its call
 // twice.
+// The Task Board's B3 M3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §19, Q10): a board item is told by
+// no notice at all, in the app or to the system, this Mac's or another machine's: a new blocking task is announced by the
+// asker's mod, and a second notice would tell it twice. Its id is passed over before anything is posted, on this Mac's
+// path and on another machine's, which reads no `silent`. It counts in the badge as any waiting item.
 import type { AttentionItem } from '@shared/graph/attention';
 import { questionOfItem } from '@shared/attention/sheet-item'; // C6.2 (Z10)
 import { isNoClient, type ClientPort, type NotificationHandle, type NotifyEvent, type NotifyRequest } from '@shared/client/port';
 import type { AttentionKind } from '@shared/graph/enums';
 import { isLaneAItem } from '@shared/attention/lane-a-item'; // P5 O9 M6; P5 O3-C: neutral, lane A being the spine's
 import { isSheetItem } from '@shared/attention/sheet-item'; // the question sheet's C3 M4
+import { isBoardItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
 import type { AppSessionId, AttentionId } from '@shared/graph/ids';
 import type { SpineView } from '@shared/spine/view';
 import type { EventPayload, NotificationKinds, Settings, SessionDigest } from '@shared/ipc/schema';
@@ -121,6 +126,7 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
   };
   // `offer`: what a permission's request was read to offer, once read (`checked`)
   const post = (notice: Notice, offer: NotificationOffer | null = null, checked = false) => {
+    if (notice.attentionId !== null && isBoardItem(notice.attentionId)) return; // the Task Board's B3 M3: the asker's mod tells it
     if (notice.remote === undefined && deps.isViewing(notice.appSessionId)) return; // a page viewing a remote session reports none
     if (deps.isFocused()) { notified(notice, 'in-app'); return; }
     if (notice.attentionId !== null && (isLaneAItem(notice.attentionId) || (isSheetItem(notice.attentionId) && (notice.remote !== undefined || view.record(notice.appSessionId)?.holder.kind !== 'self')))) return; // P5 O9 M6, and a sheet question of a session MAWS does not hold here, another machine's included (C3 M4; C5's F24; C6.2): in-app only
@@ -199,7 +205,7 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
         if (isSheetItem(item.id)) calls.add(callOf(item)); // a question that waited before the launch: its call was told
         continue;
       }
-      if (!waits(item) || !isActionable(item) || !inNeedsYou(appSessionId) || !firstOfCall(item)) continue;
+      if (isBoardItem(item.id) || !waits(item) || !isActionable(item) || !inNeedsYou(appSessionId) || !firstOfCall(item)) continue;
       const settings = deps.settings().notifications;
       if (settings.enabled && settings.kinds[GROUP[item.kind]]) post({ appSessionId, attentionId: item.id, body: item.summary });
     }
@@ -305,7 +311,7 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
             if (isSheetItem(item.id)) calls.add(callOf(item, change.machine));
             continue;
           }
-          if (!waits(item) || !isActionable(item) || !firstOfCall(item, change.machine)) continue;
+          if (isBoardItem(item.id) || !waits(item) || !isActionable(item) || !firstOfCall(item, change.machine)) continue;
           const settings = deps.settings().notifications;
           if (settings.enabled && settings.kinds[GROUP[item.kind]]) post({ appSessionId: app as AppSessionId, attentionId: item.id, body: item.summary, remote: { machine: change.machine, title: titleOf(change.machine, held.name, app) } });
         }

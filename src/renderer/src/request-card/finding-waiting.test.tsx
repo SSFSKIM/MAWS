@@ -306,6 +306,112 @@ describe('a sheet question in Waiting for you', () => {
   });
 });
 
+// The Task Board's B3 M3 (N10, Q12; frame 6): a task's line in the card, and its way, which is the board at the task. A
+// board item as the spine makes it (src/shared/attention/board-item.ts) and the page holds it (addressed); it names no call.
+function taskItem(task: string, minute: number, machine: string = TEST_MACHINE): AttentionItem {
+  const at0 = `2026-11-24T09:${String(minute).padStart(2, '0')}:00.000Z`;
+  return {
+    id: `${machine}/board:${task}` as AttentionId, appSessionId: APP, sessionId: SHEET.session as AttentionItem['sessionId'], kind: 'async_input',
+    request: { requestId: task as AttentionItem['request']['requestId'], toolUseId: null, taskId: null, agentId: null },
+    summary: `Title of ${task}`, createdAt: at0, state: 'pending', stateChangedAt: at0, expiresAt: null,
+  };
+}
+
+describe('a task in Waiting for you', () => {
+  let boards: string[];
+  beforeEach(() => {
+    boards = [];
+    offs.push(registerTranscriptActions({ openTaskBoard: (task) => void boards.push(task) }));
+  });
+
+  it('is a line of its own among the others by age: the task’s mark in the warning tone, the title, how long it has waited', async () => {
+    const WaitingCard = await waitingCard();
+    const { prompt } = scene();
+    act(() => useAttention.getState().applySnapshot([prompt, taskItem('t7', 0)], TEST_MACHINE));
+    render(<WaitingCard appSessionId={APP} />);
+    const all = [...card()!.querySelectorAll<HTMLElement>('[data-waiting-card-line]')];
+    expect(all.map((line) => line.dataset.waitingCardLine)).toEqual([prompt.id, taskItem('t7', 0).id]); // oldest first: the scene's prompt is older
+    const mark = all[1]!.querySelector('[aria-hidden]')!;
+    expect([mark.textContent, mark.className.includes('text-warning')]).toEqual(['□', true]);
+    expect(all[1]!.textContent).toMatch(/^□Title of t7waiting /);
+  });
+
+  // The branch review of B3a: the count holds the session's tasks with its requests, so it is named by both
+  it('names its count by what waits: tasks where only tasks do, requests and tasks where both do; the compact composer’s line the same', async () => {
+    const WaitingCard = await waitingCard();
+    const { prompt } = scene();
+    act(() => useAttention.getState().applySnapshot([taskItem('t7', 0), taskItem('t8', 1)], TEST_MACHINE));
+    const view = render(<WaitingCard appSessionId={APP} />);
+    const heading = () => within(card()!).getByRole('heading');
+    expect(within(heading()).getByRole('img', { name: '2 tasks' })).toBeTruthy();
+    list([prompt, taskItem('t7', 0)]);
+    expect(within(heading()).getByRole('img', { name: '1 request and 1 task' })).toBeTruthy();
+    view.unmount();
+    act(() => useSessions.setState({ records: new Map([[APP, record(APP)]]) }));
+    act(() => useFloatingCard.setState({ closed: true }));
+    const compact = render(<SessionPane appSessionId={APP} paneIndex={0} compact />);
+    expect(compact.getByRole('button', { name: 'Waiting for you 1 request and 1 task' }).textContent).toBe('Waiting for you 2');
+  });
+
+  // Q12: the compact composer's line, whose oldest item is this machine's task, opens the board at it and no chat, so
+  // Back from the board finds the layout as it was; another machine's task, or a request, opens the card as before
+  it('the compact composer’s line opens the board at this machine’s oldest task and leaves the chat closed', async () => {
+    const showWaitingModule = (await import(/* @vite-ignore */ SHOW_WAITING)) as { waitingBoardTask: (appSessionId: AppSessionId, attentionId: AttentionId | null) => string | null };
+    const { prompt } = scene();
+    act(() => useSessions.setState({ records: new Map([[APP, record(APP)]]) }));
+    act(() => useAttention.getState().applySnapshot([taskItem('t7', 0)], TEST_MACHINE));
+    expect(showWaitingModule.waitingBoardTask(APP, null)).toBe('t7');
+    expect(showWaitingModule.waitingBoardTask(APP, taskItem('t7', 0, OTHER_MACHINE).id), 'another machine’s task: no board here').toBeNull();
+    act(() => useFloatingCard.setState({ closed: true }));
+    const compact = render(<SessionPane appSessionId={APP} paneIndex={0} compact />);
+    fireEvent.click(compact.getByRole('button', { name: 'Waiting for you 1 task' }));
+    expect(boards).toEqual(['t7']);
+    expect(useFloatingCard.getState().closed, 'no chat opened').toBe(true);
+    compact.unmount();
+    list([prompt, taskItem('t7', 0)]); // the prompt is older: its way is the chat, as before
+    expect(showWaitingModule.waitingBoardTask(APP, null)).toBeNull();
+    const again = render(<SessionPane appSessionId={APP} paneIndex={0} compact />);
+    fireEvent.click(again.getByRole('button', { name: 'Waiting for you 1 request and 1 task' }));
+    expect(useFloatingCard.getState().closed).toBe(false);
+    expect(boards).toEqual(['t7']);
+  });
+
+  it('shows the board at its task when chosen, and nothing in the transcript: no form, no end card, no toast', async () => {
+    const WaitingCard = await waitingCard();
+    const { prompt } = scene();
+    await mount([prompt, taskItem('t7', 0)], <WaitingCard appSessionId={APP} />);
+    await waitFor(() => expect(end()?.querySelector('[data-request-card]')).not.toBeNull());
+    expect(end()!.querySelectorAll('[data-request-card]')).toHaveLength(1); // the prompt's alone
+    fireEvent.click(cardLine(taskItem('t7', 0).id));
+    expect(boards).toEqual(['t7']);
+    expect(toasts()).toEqual([]);
+  });
+
+  it('of another machine reads the same and opens nothing: there is no board of its machine here', async () => {
+    const WaitingCard = await waitingCard();
+    const theirs = taskItem('t7', 0, OTHER_MACHINE);
+    act(() => useAttention.getState().applySnapshot([theirs], TEST_MACHINE));
+    render(<WaitingCard appSessionId={APP} />);
+    const line = cardLine(theirs.id);
+    expect(line.tagName).not.toBe('BUTTON');
+    expect(line.textContent).toMatch(/^□Title of t7waiting /);
+    fireEvent.click(line);
+    expect(boards).toEqual([]);
+  });
+
+  // M3's review: a mount that registers no opener (the transcript actions' default) has no board to show
+  it('of this machine, where nothing opens a board, reads the same as no control', async () => {
+    offs.pop()!(); // the opener this suite registered
+    const WaitingCard = await waitingCard();
+    const ours = taskItem('t7', 0);
+    act(() => useAttention.getState().applySnapshot([ours], TEST_MACHINE));
+    render(<WaitingCard appSessionId={APP} />);
+    const line = cardLine(ours.id);
+    expect(line.tagName).not.toBe('BUTTON');
+    expect(line.textContent).toMatch(/^□Title of t7waiting /);
+  });
+});
+
 describe('a way to a request from outside its transcript', () => {
   it('opening the younger from Needs you (a notification that names it) selects it, so an allow then is sent with the younger’s request id', async () => {
     const { prompt, second } = scene();
@@ -697,5 +803,15 @@ describe('the jump button', () => {
     see(() => false);
     await waitFor(() => expect(jump()?.getAttribute('aria-label')).toBe('Jump to latest'));
     expect(jump()!.dataset.state).not.toBe('input'); // the plain arrow: its state its tip's (board ticket 815: a named glyph)
+  });
+
+  // The Task Board's B3 M3 (§19, Q12): a task is placed nowhere in a transcript, so it raises no pill
+  it('with a task alone waiting the pill is the plain arrow', async () => {
+    scene();
+    await mount([taskItem('t7', 0)]);
+    fireEvent.wheel(scroller(), { deltaY: -100 });
+    see(() => false);
+    await waitFor(() => expect(jump()?.getAttribute('aria-label')).toBe('Jump to latest'));
+    expect(jump()!.dataset.state).not.toBe('input');
   });
 });

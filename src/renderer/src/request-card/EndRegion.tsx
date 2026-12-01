@@ -9,7 +9,7 @@
 // "The look" ("Column width, bordered"): `END_FRAME`, the one place it is set. While a request stands there (not a
 // settling line alone) it carries `data-request-waiting`, as a row's waiting form does: the floating card's floor reads it.
 import { useLayoutEffect, useRef } from 'react';
-import { ATTENTION_HEADINGS } from '@shared/attention/headings';
+import { headingOf } from '@shared/attention/headings';
 import type { AgentId, AppSessionId, AttentionId } from '@shared/graph/ids';
 import { useAttention } from '../stores/attention';
 import { useTranscriptStore } from '../transcript';
@@ -52,7 +52,7 @@ export function EndRegion({ appSessionId, agentId }: { appSessionId: AppSessionI
         <div className={`flex flex-col gap-1 border-t border-border pt-2 ${open !== null ? 'mt-3' : ''}`} data-also-waiting="">
           <Muted className="pb-0.5">Also waiting</Muted>
           {others.map((item) => {
-            const heading = ATTENTION_HEADINGS[item.kind];
+            const heading = headingOf(item);
             const from = item.request.agentId === null ? null : requesterName(rows ?? [], item.request.agentId as AgentId);
             return (
               <button key={item.id} type="button" className={LINE} data-waiting-line={item.id} onClick={() => view.show(item.id)}>

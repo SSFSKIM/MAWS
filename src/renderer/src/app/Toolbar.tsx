@@ -168,8 +168,9 @@ export function Toolbar() {
 
 // UX wave U7b: Back and the page's name; Back leaves the page (U6b's history takes it over when it lands). The word cut
 // (W6, the owner's ruling of 2026-11-20): the name is drawn on the Projects page alone; Customize and Artifacts keep it as
-// a hidden heading, which still labels the page's region.
-const NAMED_PAGES: ReadonlySet<Destination['kind']> = new Set(['projects']);
+// a hidden heading, which still labels the page's region. The Task Board's B3 M2 (N3): the board's page reads "Tasks"
+// beside Back, as the owner's frame draws it.
+const NAMED_PAGES: ReadonlySet<Destination['kind']> = new Set(['projects', 'taskBoard']);
 
 function PageTitle({ destination }: { destination: Destination }) {
   const name = DESTINATION.names[destination.kind];

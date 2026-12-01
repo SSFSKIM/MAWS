@@ -30,6 +30,7 @@ import { registerSlot, resetSlots } from '../app/slots';
 import { RequestCard } from '../request-card/RequestCard';
 import { askItemFor, askOpened } from '../request-card/test-requests';
 import { applyAskEvents, resetAskSheets } from '../tools/maws/ask/store';
+import { registerTranscriptActions } from '../transcript/view/registry'; // the Task Board's B3 M3
 
 // P5 O6 M2: the scenario file is main's (bare ids), which the fake `window.maws` is asked with and answers; the page holds
 // it lifted (`page`), so a test finds a store's or the DOM's id through `idOf` and main's through `bareIdOf`
@@ -180,6 +181,33 @@ describe('a session row’s hover card', () => {
     expect(within(card).getByTestId('hover-activity').textContent).toBe('Running curl -sI https://example.com | head -1');
     expect(within(card).getByTestId('hover-answer').textContent).toMatch(/^The request succeeded/);
     expect(within(card).queryByRole('button', { name: 'Approve' })).toBeNull(); // nothing waits
+  });
+
+  // The Task Board's B3 M3 (§19; Q12): a session whose shown item is a task shows its mark, "Task for you" and its title,
+  // and a button that opens the board at it; the tree row's glyph is the task's mark. Another machine's task offers none.
+  it('a session whose shown item is a task: the mark, Task for you, the title, and Open showing the board at it', async () => {
+    withMain();
+    const opened: string[] = [];
+    const off = registerTranscriptActions({ openTaskBoard: (task) => void opened.push(task) });
+    const session = idOf('Fix sidebar drag');
+    const task = pageItem(session, 'async_input', '2026-09-01T00:00:00.000Z', { id: 'board:t7' as never, request: { requestId: 't7' as RequestId, toolUseId: null, taskId: null, agentId: null }, summary: 'Log in to the cloud console' });
+    try {
+      act(() => useAttention.getState().applyChanged({ appSessionId: session, items: [task] }, TEST_MACHINE));
+      render(<Sidebar />);
+      expect(within(needsRow('Fix sidebar drag')).getAllByRole('img', { name: 'Task for you' }).length).toBeGreaterThan(0);
+      const card = await open('Fix sidebar drag');
+      const shown = within(card).getByRole('group', { name: 'Task for you: Log in to the cloud console' });
+      expect(within(shown).getByRole('heading', { name: 'Log in to the cloud console' })).toBeTruthy();
+      expect(within(card).queryByRole('button', { name: 'Open session' }), 'no request preview').toBeNull();
+      fireEvent.click(within(shown).getByRole('button', { name: 'Open' }));
+      expect(opened).toEqual(['t7']);
+      expect(fake.invoked('attention.request'), 'a task has no request to read').toEqual([]);
+
+      act(() => useAttention.getState().applyChanged({ appSessionId: session, items: [{ ...task, id: addressOf(OTHER_MACHINE, 'board:t7') as never }] }, TEST_MACHINE));
+      expect(within(within(card).getByRole('group', { name: 'Task for you: Log in to the cloud console' })).queryByRole('button'), 'another machine’s task: no board here').toBeNull();
+    } finally {
+      off();
+    }
   });
 
   // UX wave U3b (M4; acceptance 10): while the session compacts its activity line says so, and then goes back to what
@@ -343,6 +371,33 @@ describe('a session row’s hover card', () => {
     fireEvent.keyDown(screen.getByRole('treeitem'), { key: 'Enter' });
     const clicked = await screen.findByRole('dialog', { name: 'Studio build' });
     expect(within(clicked).getByTestId('hover-meta').textContent).toMatch(/^Failed · /);
+  });
+
+  // The Task Board's B3 (§19; Q12): another machine's session known by its listing alone, whose row draws the task's mark,
+  // shows the task on its card too: the mark, "Task for you" and the title, with no Open, there being no board of its
+  // machine here
+  it('a listed card whose session’s shown item is a task: its mark, Task for you and the title, and no Open', async () => {
+    const b1 = addressOf(OTHER_MACHINE, 'b1' as AppSessionId);
+    useSessions.setState({ listed: new Map([[b1, { ...remoteRow(OTHER_MACHINE, 'b1', { state: 'idle', title: 'Studio build' }), appId: b1 }]]) });
+    const task = item(b1, 'async_input', '2026-09-01T00:00:00.000Z', { id: addressOf(OTHER_MACHINE, 'board:t7') as never, request: { requestId: 't7' as RequestId, toolUseId: null, taskId: null, agentId: null }, summary: 'Log in to the cloud console' });
+    useAttention.setState({ bySession: new Map([[b1, [task]]]) });
+    const off = registerTranscriptActions({ openTaskBoard: () => {} });
+    try {
+      render(
+        <ListedHoverCard appId={b1} title="Studio build" open onOpenChange={() => {}}>
+          <div role="treeitem" aria-selected={false} tabIndex={0}>
+            Studio build
+          </div>
+        </ListedHoverCard>,
+      );
+      const card = await screen.findByRole('dialog', { name: 'Studio build' });
+      expect(within(card).getAllByRole('img', { name: 'Task for you' }).length, 'the row’s glyph').toBeGreaterThan(0);
+      const shown = within(card).getByRole('group', { name: 'Task for you: Log in to the cloud console' });
+      expect(within(shown).getByRole('heading', { name: 'Log in to the cloud console' })).toBeTruthy();
+      expect(within(shown).queryByRole('button'), 'another machine’s task: no board here').toBeNull();
+    } finally {
+      off();
+    }
   });
 
   // The word cut's fix wave for M4: one card shows at a time. A card its row's keyboard focus holds open (which the pointer
