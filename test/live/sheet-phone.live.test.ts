@@ -869,28 +869,37 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('the sheet on the phone, live (C6
         }, () => [`the host said: ${JSON.stringify(hostSaid)}`, `the host's pid ${supervisorPid()} alive: ${supervisorPid() !== undefined && isAlive(supervisorPid()!)}`, `under the scratch: ${processesUnder(scratch.root).map((q) => q.command.replaceAll(scratch.root, '<scratch>').slice(0, 200)).join(' | ')}`, daemon.log().slice(parkFrom).slice(-4_000)].join('\n'));
         note.parked = parked.replace(/\d+/, '<pid>');
 
-        // the open question answered from the phone: queued; then resumed, the agent receives it
+        // the open question answered from the phone: queued; then resumed, the agent receives it. The answer itself
+        // resumes it: C5's sheet teller starts a session MAWS ran last that has no process once an answer is owed to it,
+        // with nothing sent (src/services/sheet/owed.ts), so the Send is the act that spends
         await reopen();
         await openCards(app, 1);
         p = phoneNow().page;
         gestures = await phoneNow().gestures();
         await cardOf(p, 'q3').getByLabel('Your answer to q3').fill(RUN_QUEUED);
         t = await now();
+        guard('the queued answer, which resumes the session');
+        const resumeFrom = daemon.log().length;
         await footOf(p).getByRole('button', { name: 'Send 1 answer' }).click();
         const queued = await actAfter(t);
         expect(await phoneNow().gestures()).toBe(gestures + 1);
         const queuedLine = await keyOfLine(engine, (l) => l.kind === 'answer' && l.id === 'q3');
         expect(queued.done.outcome?.results?.find((r) => r.key === queuedLine.key)?.state, 'the door queued it').toBe('queued');
-        await visible(cardOf(p, 'q3').getByText(/^Queued\./), 30_000);
+        // the card reads queued until the resumed session takes the answer, which may come first: the door's `queued` is the
+        // act's evidence, the card's words M5's
+        note.cardReadQueued = await visible(cardOf(p, 'q3').getByText(/^Queued\./), 30_000).then(() => true, () => false);
         await p.screenshot({ path: join(config.out, '11-queued.png'), fullPage: true });
-        note.hostWokenByTheOpening = supervisorPid() !== undefined && isAlive(supervisorPid()!);
-        // nothing resumes it on its own (a stopped session is the person's to start): it is resumed as the app resumes one
-        await sleep(15_000);
-        note.deliveredBeforeResume = runState().closed.q3?.deliveredAt !== undefined;
-        guard('the resume');
-        const started = (await call('session.start', { appSessionId: app, message: { content: 'Go on.', display: 'Go on.' }, options: {} }, 180_000)) as { status: string };
-        if (started.status !== 'starting') throw new Error(`the resume answered ${JSON.stringify(started)}`);
-        note.resumed = started.status;
+        // what woke the parked host (the phone's cards subscription placed: C5's interest), and what resumed the session
+        note.woken = daemon.log().slice(parkFrom).split('\n').find((l) => l.includes('wakes the parked engine host'))?.replace(/^\S+\s+/, '') ?? null;
+        const byTeller = await until('the session resumed for its sheet', 60_000, () => daemon.log().slice(resumeFrom).includes(`${app}: started for its sheet`) || null).then(() => true, () => false);
+        if (byTeller) note.resumed = 'by the sheet teller, for its owed answer';
+        else {
+          // where the teller has not started it within a minute, it is resumed as the person resumes one from the app
+          guard('the resume');
+          const started = (await call('session.start', { appSessionId: app, message: { content: 'Go on.', display: 'Go on.' }, options: {} }, 180_000)) as { status: string };
+          if (started.status !== 'starting' && started.status !== 'already_live') throw new Error(`the resume answered ${JSON.stringify(started)}`);
+          note.resumed = `by session.start (${started.status})`;
+        }
         const resumedPid = (await statusOf()).pid;
         if (resumedPid !== null) roots.add(resumedPid);
         const host = supervisorPid();
