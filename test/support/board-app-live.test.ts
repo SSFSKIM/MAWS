@@ -340,7 +340,7 @@ describe('evidence a public repository’s gate uploads', () => {
   });
 });
 
-describe('what a failure's evidence leaves out', () => {
+describe('what a failure’s evidence leaves out', () => {
   // dry run 4's rows named the runner's machine, as sminos's notice writer carries it (`tasks@<host>`)
   it('names the machine by its host name and, where it says something, its first label', () => {
     expect(machineNames('Mac-mini.local')).toEqual(['Mac-mini.local', 'Mac-mini']);
