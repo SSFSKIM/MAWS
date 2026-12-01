@@ -907,11 +907,11 @@ export class SessionStore {
   }
 
   // The engine sessions of the rows that could be a transcript's predecessor (§3, "A new transcript looks for its
-  // predecessor"): rows describing their own transcript with this root uuid, born no later than `bornBy`.
+  // predecessor"): those of the rows with this root uuid, born no later than `bornBy`.
   withRoot(rootUuid: string, bornBy: number | null): SessionId[] {
     return this.db
       .all<{ engine_session_id: string }>(
-        "SELECT engine_session_id FROM sessions WHERE root_uuid = ? AND engine_session_id IS NOT NULL AND described_session_id IS NULL AND kind = 'engine' AND (? IS NULL OR transcript_birthtime_ms IS NULL OR transcript_birthtime_ms <= ?)",
+        "SELECT engine_session_id FROM sessions WHERE root_uuid = ? AND engine_session_id IS NOT NULL AND kind = 'engine' AND (? IS NULL OR transcript_birthtime_ms IS NULL OR transcript_birthtime_ms <= ?)",
         rootUuid,
         bornBy,
         bornBy,
@@ -1051,8 +1051,13 @@ export class SessionStore {
   // Board 940 start: the store's lookups. `rowFor`: the row whose engine id is `sessionId`, else the one whose facts
   // describe it (phase 1); the store's own writes match through it. `resolveRow`: the row with that engine id, else the
   // one its joined edge is keyed to (T(Y) in §3).
+  // A row in phase 1 is found through its first edge (the transcript it describes is that edge's old id), whose key is
+  // indexed; `described_session_id` has no index of its own.
   private rowFor(sessionId: SessionId): SessionRow | null {
-    return this.db.get<SessionRow>('SELECT * FROM sessions WHERE engine_session_id = ?', sessionId) ?? this.db.get<SessionRow>('SELECT * FROM sessions WHERE described_session_id = ?', sessionId);
+    return (
+      this.db.get<SessionRow>('SELECT * FROM sessions WHERE engine_session_id = ?', sessionId) ??
+      this.db.get<SessionRow>("SELECT s.* FROM session_continuations c JOIN sessions s ON s.app_id = c.app_id WHERE c.engine_session_id = ? AND c.state = 'joined' AND s.described_session_id = ?", sessionId, sessionId)
+    );
   }
 
   private resolveRow(sessionId: SessionId): SessionRow | null {
