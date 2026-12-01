@@ -29,6 +29,9 @@ export function registerFs(on: HostOn, emit: HostEmit, env: NodeJS.ProcessEnv = 
   on('fs.workflows', async ({ appSessionId }) => service.workflows(appSessionId as AppSessionId));
   on('fs.tasks', async ({ listId }) => service.tasks(listId));
   on('fs.readSpill', async (input) => service.readSpill(input));
+  // Board 940: the index source's exact reads of a transcript
+  on('fs.continuation', async ({ sessionId }) => service.continuation(sessionId as SessionId));
+  on('fs.conversationPast', async ({ sessionId, offset }) => service.conversationPast(sessionId as SessionId, offset));
   // Replay (M5): launched and controlled here, bound in the service's table and served by its snapshot seam. Journal
   // replay goes through C3's `Normalizer`, one per run.
   const replays = new ReplayHost({ emit, bindings: service, normalizer: engineNormalizer });

@@ -9,7 +9,7 @@
 // the `process.exited` the terminal's transcript never holds.
 // Read-only: it never writes under the config home.
 import { createHash } from 'node:crypto';
-import { open, stat } from 'node:fs/promises';
+import { open, realpath, stat } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import type { SessionEvent } from '@shared/graph/events';
@@ -34,6 +34,7 @@ import type { PersistedTask, TranscriptSummary } from '@shared/wire/store';
 import { SearchTextReader } from './search-text';
 import { readSpill } from './artifacts';
 import { Bindings } from './bindings';
+import { readContinuation, readConversationPast } from './continuation';
 import type { FileReader } from './chain-follower';
 import { Discovery, mapConcurrent, matchesKnown, SUMMARY_CONCURRENCY, type ListedTranscript, type StoreHooks } from './discovery';
 import { Follow, FsFileReader, SNAPSHOT_WAIT_MS, type HistoryPage, type HistoryRequest } from './follow';
@@ -277,7 +278,11 @@ export class FsService {
           void (holder.kind === 'none' ? entry.follow.refold() : entry.follow.poke());
         }
       },
-      { ...options.holders, contests: (sessionId, by, startedAt) => this.contestChanged(sessionId, by, startedAt) },
+      {
+        ...options.holders,
+        contests: (sessionId, by, startedAt) => this.contestChanged(sessionId, by, startedAt),
+        continued: (sessionId, successor, jobId) => this.send('fs.continued', { sessionId, successor, jobId }), // board 940
+      },
     );
   }
 
@@ -692,6 +697,26 @@ export class FsService {
     const path = this.listed.get(sessionId)?.path;
     if (!path) throw new Error(`Unknown transcript: ${sessionId}`);
     return this.searchReader.read(path, cursor, resume);
+  }
+
+  // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §1): the index's two exact reads of a
+  // transcript, which reject when it cannot be found or read.
+  async continuation(sessionId: SessionId): Promise<{ successor: SessionId; at: number } | null> {
+    return readContinuation(await this.storeTranscript(sessionId));
+  }
+
+  async conversationPast(sessionId: SessionId, offset: number): Promise<{ rows: boolean; size: number }> {
+    return readConversationPast(await this.storeTranscript(sessionId), offset);
+  }
+
+  // A session's transcript where the listing holds it, else where a look under projects/ finds it; refused when its
+  // realpath (a link is judged by its target) lies outside the store's projects/.
+  private async storeTranscript(sessionId: SessionId): Promise<string> {
+    const path = this.listed.get(sessionId)?.path ?? (await this.discovery.find(new Set([sessionId]))).get(sessionId);
+    if (path === undefined) throw new Error(`Unknown transcript: ${sessionId}`);
+    const [real, root] = await Promise.all([realpath(path), realpath(this.paths.projects)]);
+    if (!real.startsWith(root + sep)) throw new Error(`transcript outside the engine store: ${sessionId}`);
+    return path;
   }
 
   private sessionOf(appSessionId: AppSessionId): SessionId {

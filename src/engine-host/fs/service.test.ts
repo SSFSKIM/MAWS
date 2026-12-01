@@ -1,11 +1,14 @@
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { chmod, mkdir, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { chmod, cp, mkdir, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentId, AppSessionId, SessionId } from '@shared/graph/ids';
 import type { EventName, EventPayload } from '@shared/ipc/schema';
+import type { JobState } from '@shared/wire/store';
 import { validateEventPayload } from '@shared/ipc/validate';
+import { FIXTURE_DIR } from '../../../test/support/fixtures';
 import { StoreFixture } from '../../../test/support/store-fixture';
 import { Discovery, type ListedTranscript } from './discovery';
 import { AGENT_SETTLE_MS, FsService, READ_LISTS_CAP, START_SCAN_FALLBACK_MS, type InterestSource } from './service';
@@ -648,6 +651,76 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
     await expect.poll(() => events('fs.holderChanged').length, { timeout: 500 }).toBe(2);
     expect(events('fs.holderChanged')[1]).toMatchObject({ sessionId: S1, holder: { kind: 'none' }, registry: null });
     expect(events('fs.holderChanged').some((e) => e.sessionId === S2)).toBe(false);
+  });
+
+  // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, M1): the engine host's facts of a move,
+  // from M0's baseline fixture staged under a scratch config home.
+  describe('a session continued in the background host', () => {
+    const X = '4bdcf0aa-38c7-44c1-b663-ae13640302dd' as SessionId;
+    const Y = '37b56526-de2c-47fe-8a32-250a2a2166a2' as SessionId;
+    const J = '37b56526';
+    const BASELINE = join(FIXTURE_DIR, 'uxwave/bg-move/plain/config');
+    const children: ReturnType<typeof spawn>[] = [];
+    const live = () => {
+      const child = spawn('/bin/sleep', ['60'], { stdio: 'ignore' });
+      children.push(child);
+      return child.pid!;
+    };
+    afterEach(() => {
+      for (const child of children.splice(0)) child.kill('SIGKILL');
+    });
+    const stage = () => cp(join(BASELINE, 'projects'), fixture.paths.projects, { recursive: true });
+    const seam = () => {
+      const bytes = readFileSync(join(BASELINE, 'projects/-scratch-work', `${X}.jsonl`));
+      return { at: bytes.indexOf('\n', bytes.lastIndexOf('"type":"continued-in"')) + 1, size: bytes.length };
+    };
+
+    it('fs.sessionChanged for the old session carries its successor and seam; the successor’s carries none', async () => {
+      await stage();
+      const fs = await start(deafWatch);
+      await fs.scan([]);
+      const summaries = new Map(events('fs.sessionChanged').map((e) => [e.summary.sessionId, e.summary]));
+      expect(summaries.get(X)).toMatchObject({ continuedIn: Y, continuedAt: seam().at, continuedThenWrote: false });
+      expect(summaries.get(Y)).toBeDefined();
+      expect('continuedIn' in summaries.get(Y)!).toBe(false);
+    });
+
+    it('answers the two exact reads, and refuses a transcript it cannot find or one that lies outside the store', async () => {
+      await stage();
+      const fs = await start(deafWatch);
+      await fs.scan([]);
+      expect(await fs.continuation(X)).toEqual({ successor: Y, at: seam().at });
+      expect(await fs.continuation(Y)).toBeNull();
+      expect(await fs.conversationPast(X, seam().at)).toEqual({ rows: false, size: seam().size });
+      expect(await fs.conversationPast(X, 0)).toMatchObject({ rows: true });
+      await expect(fs.continuation(S1)).rejects.toThrow();
+      // a transcript whose file is a link to one outside projects/
+      const outside = join(fixture.configHome, 'outside.jsonl');
+      await writeFile(outside, '');
+      await symlink(outside, join(fixture.paths.projects, '-scratch-work', `${S2}.jsonl`));
+      await fs.scan([]);
+      await expect(fs.continuation(S2)).rejects.toThrow(/outside/);
+      await expect(fs.conversationPast(S2, 0)).rejects.toThrow(/outside/);
+    });
+
+    it('the registry’s park sends fs.holderChanged for the successor, fs.continued, then the old session’s none', async () => {
+      await stage();
+      const terminal = live();
+      await fixture.addRegistryRecord(terminal, { sessionId: X, kind: 'interactive', entrypoint: 'cli', cwd: '/scratch/work' });
+      const fs = await start(deafWatch);
+      await fs.bind([{ sessionId: X, appSessionId: A1 }]);
+      clear();
+      await fixture.addJob(J, JSON.parse(readFileSync(join(BASELINE, 'jobs', J, 'state.json'), 'utf8')) as Partial<JobState>);
+      await fixture.addRegistryRecord(terminal, { sessionId: X, kind: 'interactive', entrypoint: 'cli', cwd: '/scratch/work', parkedJobId: J });
+      await fs.holdersNow({ sessionIds: null, directories: null }); // a fresh read: the registry reads the park now
+      const moves = emitted.filter((e) => e.name === 'fs.holderChanged' || e.name === 'fs.continued').map((e) => [e.name, e.payload]);
+      expect(moves).toEqual([
+        ['fs.holderChanged', expect.objectContaining({ sessionId: Y, appSessionId: null, holder: { kind: 'background_job', pid: null, jobId: J }, registry: null })],
+        ['fs.continued', { sessionId: X, successor: Y, jobId: J }],
+        ['fs.holderChanged', expect.objectContaining({ sessionId: X, appSessionId: A1, holder: { kind: 'none' } })],
+      ]);
+      expect(await fs.holdersNow({ sessionIds: [Y], directories: null })).toMatchObject({ holders: [{ sessionId: Y, holder: { kind: 'background_job', pid: null, jobId: J }, cwd: '/scratch/work', entrypoint: 'cli' }] });
+    });
   });
 
   it('a terminal\'s record whose sessions/ event never comes is still found, by the idle poll, within its period', async () => {

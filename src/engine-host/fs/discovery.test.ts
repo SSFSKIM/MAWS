@@ -1,9 +1,10 @@
-import { appendFile, chmod, mkdir, open, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, copyFile, mkdir, open, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionId } from '@shared/graph/ids';
 import type { TranscriptSummary } from '@shared/wire/store';
+import { FIXTURE_DIR } from '../../../test/support/fixtures';
 import { StoreFixture } from '../../../test/support/store-fixture';
 import { Discovery } from './discovery';
 import { resolveStorePaths } from './paths';
@@ -175,6 +176,33 @@ describe('discovery lists and summarises the store', () => {
       // shrank in place (same inode): shorter than where the scan found its folder
       await writeFile(path, [...snapshots(2), user('u1', null, '/work/c', 'hi'), filler('/work/c')].map((r) => JSON.stringify(r)).join('\n') + '\n');
       expect((await discovery.summarizeOne(path))?.directory).toBe('/work/c');
+    });
+
+    // Board 940 (M1): the root, which the predecessor check, the family and the root check lean on, is found in the same
+    // pass as the folder, so a fork whose head is the copied snapshot rows still has one (M0's answer 7).
+    it('finds the root past a head of bookkeeping, a nested parentUuid never standing for one, and remembers it', async () => {
+      const nestedRoot = { type: 'progress', toolInput: { uuid: 'not-it', parentUuid: null } };
+      const path = await fixture.addTranscript('/work/rooted', S5, [...snapshots(2), nestedRoot, user('r1', null, '/work/rooted', 'hi'), user('u2', 'r1', '/work/rooted', 'next'), filler('/work/rooted')]);
+      const discovery = new Discovery(fixture.paths);
+      expect(await discovery.summarizeOne(path)).toMatchObject({ rootUuid: 'r1', directory: '/work/rooted' });
+      const spy = await spyReads(path);
+      expect((await discovery.summarizeOne(path))?.rootUuid).toBe('r1');
+      expect(spy.reads.length).toBe(2); // the head and the tail: the root is remembered
+    });
+
+    it('finds the root of a head that names a folder but holds no root row', async () => {
+      const lead = { type: 'attachment', uuid: 'a0', parentUuid: 'elsewhere', cwd: '/work/lead', attachment: { type: 'x', text: 'y'.repeat(HEAD_TAIL_BYTES) } };
+      const path = await fixture.addTranscript('/work/lead', S4, [lead, user('r1', null, '/work/lead', 'hi'), filler('/work/lead')]);
+      expect(await new Discovery(fixture.paths).summarizeOne(path)).toMatchObject({ rootUuid: 'r1', directory: '/work/lead' });
+    });
+
+    it('M0’s long fork: the successor’s root row lies past its first 64 KiB, and is read', async () => {
+      const set = join(FIXTURE_DIR, 'uxwave/bg-move/long/config/projects/-scratch-work');
+      const y = 'ba597318-b07e-489b-ac01-a6f58fc37739';
+      const path = join(fixture.paths.projects, '-scratch-work', `${y}.jsonl`);
+      await mkdir(join(fixture.paths.projects, '-scratch-work'), { recursive: true });
+      await copyFile(join(set, `${y}.jsonl`), path);
+      expect(await new Discovery(fixture.paths).summarizeOne(path)).toMatchObject({ rootUuid: 'ddb6f2ba-b5a3-4fe9-b065-5a0b893b6e8e', directory: '/scratch/work' });
     });
 
     it('a file that shrinks under the scan is read again from its new stat, and leaves no handle open', async () => {
