@@ -364,6 +364,27 @@ describe('the board’s stand-in, at the set’s version 6 and playing version 5
     expect(store(home)).toBe(storeOf('reopen-a-done', 'after'));
   });
 
+  it('writes a door step at version 5 as an older sminos does: a stored `updatedAt` left as it was, none added, and a new outcome with no `form`', () => {
+    const home = tempDir();
+    seedStore(home, 'done-current');
+    const path = join(home, 'tasks', 'state.json');
+    const seeded = json(store(home)) as { tasks: Record<string, Record<string, unknown>> };
+    seeded.tasks.t1!.updatedAt = '2026-11-27T16:01:00.000Z'; // as a door of version 6 left it, before this one at 5
+    writeFileSync(path, JSON.stringify(seeded));
+    stageStep(home, 'done-current');
+    const five = playing(5);
+    expect(act(home, `${lineOf('done-current')}\n`, five)).toMatchObject({ code: 0, stdout: boardStep('done-current').stdout });
+    // the pin's after-image, as a door of version 5 writes it
+    const want = json(storeOf('done-current', 'after')!) as { tasks: Record<string, { updatedAt?: string; outcomes: Record<string, unknown>[] }> };
+    want.tasks.t1!.updatedAt = '2026-11-27T16:01:00.000Z';
+    delete want.tasks.t1!.outcomes[0]!.form;
+    expect(json(store(home))).toEqual(want);
+    // and read back at 5 as written
+    const closed = listOf(home, five, ['task', 'list', '--closed', '--json']).tasks;
+    expect(closed.map((task) => [task.id, task.updatedAt, (task.outcomes as Record<string, unknown>[]).map((o) => 'form' in o)])).toEqual([['t1', '2026-11-27T16:01:00.000Z', [false]]]);
+    expect(listOf(home, five).tasks.map((task) => [task.id, 'updatedAt' in task])).toEqual([['t2', false]]);
+  });
+
   it('still applies a `seen` at version 5', () => {
     const home = tempDir();
     seedStore(home, 'done-current');
