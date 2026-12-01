@@ -356,6 +356,8 @@
   "engine.models",
   "files.readResolved",
   "fs.bind",
+  "fs.continuation",
+  "fs.conversationPast",
   "fs.holders",
   "fs.readSpill",
   "fs.scan",

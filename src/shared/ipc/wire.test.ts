@@ -11,6 +11,12 @@ import { ATTACHMENT_CAPABILITY, BROWSER_ENGINE_CAPABILITY, ClientHelloV2Schema, 
 import { HostRequestSchema, HostRequestV2Schema } from './host-protocol';
 import { REGISTRY, type WireRegistry } from './registry';
 import { classifyWireChange, WIRE_CAPABILITIES, WIRE_MAJOR, WIRE_MINOR, wireManifestOf, type WireManifest } from './wire';
+import type { AppSessionId, SessionId } from '../graph/ids';
+import { SessionRecordSchema } from '../graph/session';
+import { TranscriptSummarySchema } from '../wire/store';
+import { FsBindingSchema, FsScanKnownSchema } from './schema/fs';
+import { LaneADeliverySchema, LaneAStateSchema } from './schema/lane-a';
+import { record } from '../../../test/support/builders';
 
 const MANIFEST_PATH = fileURLToPath(new URL('./wire-manifest.json', import.meta.url));
 const MODE = process.env.MAWS_WIRE_MANIFEST_WRITE;
@@ -501,5 +507,53 @@ describe('the protocol-2 link’s lines', () => {
     const current = z.toJSONSchema(HostRequestSchema, { unrepresentable: 'any' }) as { properties: Record<string, unknown> };
     delete current.properties.client;
     expect(current).toEqual(z.toJSONSchema(HostRequestV2Schema, { unrepresentable: 'any' }));
+  });
+});
+
+// Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, M1): every shape the continued session adds is
+// optional, so what a build before it sends still parses, and what this build sends parses with the new keys.
+describe('the continued session’s shapes (WIRE_MINOR 72)', () => {
+  const X = '4bdcf0aa-38c7-44c1-b663-ae13640302dd';
+  const Y = '37b56526-de2c-47fe-8a32-250a2a2166a2';
+  const key = { writer: 'maws/m1', seq: 3 };
+
+  it('a session record, with and without continuedFrom; an empty list is refused', () => {
+    const plain = record('app-1', { engineSessionId: Y as SessionId });
+    expect(SessionRecordSchema.safeParse(plain).success).toBe(true);
+    expect(SessionRecordSchema.safeParse({ ...plain, continuedFrom: [X] }).success).toBe(true);
+    expect(SessionRecordSchema.safeParse({ ...plain, continuedFrom: [] }).success).toBe(false);
+  });
+
+  it('a lane A delivery and state, with and without code, resentAs and moving', () => {
+    const delivery = { key, at: '2026-12-01T00:00:00.000Z', state: 'refused' as const, reason: 'moved' };
+    expect(LaneADeliverySchema.safeParse(delivery).success).toBe(true);
+    expect(LaneADeliverySchema.safeParse({ ...delivery, code: 'moved', resentAs: { writer: 'maws/m1', seq: 9 } }).success).toBe(true);
+    const state = {
+      appSessionId: 'app-1' as AppSessionId, engineSessionId: Y, bridge: 'live', reason: null, launch: null, sminos: null, ops: [], reads: [], controls: {},
+      turn: { running: false, unknown: false }, model: null, effort: null, override: null, mode: null, catalog: null, pending: [], settled: [], deliveries: [delivery],
+    };
+    expect(LaneAStateSchema.safeParse(state).success).toBe(true);
+    expect(LaneAStateSchema.safeParse({ ...state, bridge: 'starting', moving: true }).success).toBe(true);
+    expect(LaneAStateSchema.safeParse({ ...state, moving: false }).success).toBe(false); // set only while moving
+  });
+
+  it('a binding and a scan’s known entry, with and without runsAs and earlier', () => {
+    const binding = { sessionId: X, appSessionId: 'app-1' };
+    expect(FsBindingSchema.safeParse(binding).success).toBe(true);
+    expect(FsBindingSchema.safeParse({ ...binding, runsAs: Y, earlier: [X] }).success).toBe(true);
+    const known = { ...binding, size: 10, mtimeMs: 1 };
+    expect(FsScanKnownSchema.safeParse(known).success).toBe(true);
+    expect(FsScanKnownSchema.safeParse({ ...known, runsAs: Y, earlier: [X] }).success).toBe(true);
+  });
+
+  it('a transcript summary with and without the continuation, and fs.continued', () => {
+    const summary = {
+      sessionId: X, transcriptPath: `/p/${X}.jsonl`, slug: '-p', directory: '/p', relocatedCwd: null, size: 10, mtimeMs: 1, firstRecordAt: null, lastRecordAt: null,
+      customTitle: null, aiTitle: null, firstPrompt: null, lastAssistantText: null, gitBranch: null, engineVersion: null, entrypoint: null, sessionKind: null,
+      hasMessages: false, leafUuid: null, rootUuid: null, birthtimeMs: 0,
+    };
+    expect(TranscriptSummarySchema.safeParse(summary).success).toBe(true);
+    expect(TranscriptSummarySchema.safeParse({ ...summary, continuedIn: Y, continuedAt: 10, continuedThenWrote: false }).success).toBe(true);
+    expect(REGISTRY.events['fs.continued'].safeParse({ sessionId: X, successor: Y, jobId: '37b56526' }).success).toBe(true);
   });
 });

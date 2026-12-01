@@ -133,6 +133,13 @@ export const TranscriptSummarySchema = z.strictObject({
   // `parentUuid: null`, which a `--fork-session` copy repeats from its parent; null when the head holds none
   rootUuid: MessageUuidSchema.nullable(),
   birthtimeMs: z.number(), // `stat().birthtimeMs`: orders a fork family, whose copied records keep the parent's timestamps
+  // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §1): the last `continued-in` row in the tail
+  // window that names another session under the file's own id: the successor, the byte offset just past the row (the
+  // seam), and whether a row with a `uuid` begins after it in the window. All three present or all absent; absent too
+  // from a producer of a build before it.
+  continuedIn: SessionIdSchema.optional(),
+  continuedAt: z.number().int().nonnegative().optional(),
+  continuedThenWrote: z.boolean().optional(),
 });
 export type TranscriptSummary = z.infer<typeof TranscriptSummarySchema>;
 

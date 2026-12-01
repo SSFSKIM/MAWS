@@ -281,6 +281,7 @@ export const HOST_EVENTS = [
   'fs.workflowChanged',
   'fs.tasksChanged',
   'fs.foreignWrite',
+  'fs.continued', // board 940
   'plugins.operation',
   'plugins.changed',
   'maws.pane.show',

@@ -43,11 +43,17 @@ export const FsStateSchema = z.strictObject({
 });
 export type FsState = z.infer<typeof FsStateSchema>;
 
-export const FsScanKnownSchema = z.strictObject({ sessionId: SessionIdSchema, appSessionId: AppSessionIdSchema, size: z.number(), mtimeMs: z.number() });
+// Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §3 and §4): what a binding carries beyond the
+// pair, on `fs.bind` and on a scan's `known` entry alike. `runsAs`: the record's engine session where it is not the
+// described transcript's (`sessionId`), between a continuation and the successor's first write. `earlier`: the chain's
+// superseded ids, whose directories hold sidecars the successor's does not.
+const bindingChain = { runsAs: SessionIdSchema.optional(), earlier: z.array(SessionIdSchema).optional() };
+
+export const FsScanKnownSchema = z.strictObject({ sessionId: SessionIdSchema, appSessionId: AppSessionIdSchema, size: z.number(), mtimeMs: z.number(), ...bindingChain });
 export type FsScanKnown = z.infer<typeof FsScanKnownSchema>;
 
 
-export const FsBindingSchema = z.strictObject({ sessionId: SessionIdSchema, appSessionId: AppSessionIdSchema });
+export const FsBindingSchema = z.strictObject({ sessionId: SessionIdSchema, appSessionId: AppSessionIdSchema, ...bindingChain });
 
 // C10's exclusive-writer guards: the registry as it is at the moment of the call, not the index's asynchronous projection.
 export const FsHoldersQuerySchema = z.strictObject({ sessionIds: z.array(SessionIdSchema).nullable(), directories: z.array(z.string()).nullable() });
@@ -142,6 +148,17 @@ export const commands = {
   // C6's name and fields (`bytes` is the file's total size); `offset` is additive. Only a path whose realpath lies under
   // `<configHome>/projects/`, `tasks/` or `jobs/`, or under the engine's task-output root `<CLAUDE_CODE_TMPDIR or /tmp>/claude-<uid>`, is read.
   'fs.readSpill': { input: FsReadSpillInputSchema, output: FsReadSpillOutputSchema, owner: 'engine-host' },
+  // Board 940 (§1), the index's two exact reads of a transcript, wherever in the file the answer lies; each rejects when
+  // the transcript cannot be found or read, which its caller takes as no answer. `fs.continuation`: the transcript's last
+  // `continued-in` row naming another session under its own id, its successor and the offset just past it (the seam), or
+  // null. `fs.conversationPast`: whether a row with a `uuid` begins at or after `offset`, and the size read to (the end of
+  // the last whole line looked at).
+  'fs.continuation': { input: z.strictObject({ sessionId: SessionIdSchema }), output: z.strictObject({ successor: SessionIdSchema, at: z.number().int().nonnegative() }).nullable(), owner: 'engine-host' },
+  'fs.conversationPast': {
+    input: z.strictObject({ sessionId: SessionIdSchema, offset: z.number().int().nonnegative() }),
+    output: z.strictObject({ rows: z.boolean(), size: z.number().int().nonnegative() }),
+    owner: 'engine-host',
+  },
 } as const satisfies Record<`fs.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 export const events = {
@@ -173,4 +190,8 @@ export const events = {
   // W7: the first record a foreign process wrote into a session MAWS's own process also holds (a contest), once per
   // contest; main yields MAWS's process (charter §4.3 as amended 2026-10-01)
   'fs.foreignWrite': z.strictObject({ sessionId: SessionIdSchema, appSessionId: AppSessionIdSchema.nullable(), holder: ForeignHolderSchema }),
+  // Board 940 (§2): the registry's word that `sessionId` continues in `successor`, the background host's session, sent
+  // when the pair is first held (after the successor's fs.holderChanged, before the old session's), and for every held
+  // pair at the registry's first read after a start. `jobId`: the background job's.
+  'fs.continued': z.strictObject({ sessionId: SessionIdSchema, successor: SessionIdSchema, jobId: z.string().nullable() }),
 } as const satisfies Record<`fs.${string}`, z.ZodType>;
