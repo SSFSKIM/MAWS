@@ -29,7 +29,7 @@ How to see it working: on a Mac signed in as an admin whose Mac can sign, open a
 - [x] (2026-12-01) M2: the packs, built by CI and published (`b42360c6c` to `06bb003e7`; class 1a green; the branch's packs published by `packs/ssh-add-machine` push, verified, rerun with every asset's id and digest unchanged, run 46713727464).
 - [x] (2026-12-01) M3: the SSH connection (`01414a3c6`, review fixes to `2a2ad79ec`, merged at `b74bcc7db`; class 1a green; `unit:darwin` GREEN on the Mac lane at `2a2ad79ec` (CI-opt manual gate, host): 25 files, 778 passed, 10 skipped, the 16 real-sshd cases all run).
 - [x] (2026-12-01) M4: checking a machine and installing `mawsd` on it. The code reviewed clean (`c8e03595b` to `eeb11de6a`, six review rounds); the live test passed 9/9 on a devcloud VM (Ubuntu, systemd 255, OpenSSH 9.6) at `2f84ec2bd`: Acceptance 6's observations with no sudo in the journal (control counted), the account turning lingering on for itself through polkit, a second install copying nothing, the lineage's five cases, A20's refusals including a first drop-in systemd 255's reload check misses, and OpenSSH 9.6's prompt texts, now fixtures, classified as on the Mac. The VM was deleted (`devcloud vm down`). The `linger` end itself is proven by the unit tests only, since this host let the account linger. Class 1a green.
-- [ ] M5: the run, the enrollment and the `ssh.*` commands. (2026-12-01) Built at `ed541d944`, class 1a green; `e2e:machines` 2 passed, `e2e:remote` 35 passed, `e2e:settings` 28 passed and 1 skipped on the Mac lane at that head (CI-opt manual gate); its review's fix wave is running, and the groups rerun at the fixed head.
+- [ ] M5: the run, the enrollment and the `ssh.*` commands. (2026-12-01) Built at `ed541d944` and reviewed clean after three rounds (`5a4592a45`, `6d81b4160`, `89abc1d62`; class 1a green on each); `e2e:machines` 2 passed, `e2e:remote` 35 passed, `e2e:settings` 28 passed and 1 skipped on the Mac lane at `ed541d944` (CI-opt manual gate); the rerun at `6d81b4160`, the last head to touch the enrollment, the machine list and the Org page, is pending.
 - [ ] M6: the window.
 - [ ] M7: acceptance.
 - [ ] The branch review (Decision Log 1), then the retrospective.
@@ -876,7 +876,7 @@ As built (M4), additions to the above: `MachineFacts` also carries `unitRunningP
       failure: { reason: string; step: StepId; values: Record<string, string>; technical: string; left: 'unsigned' | 'signed-fork' | 'unsure' | 'unknown' | null } | null
     }
 
-`failure.reason` is one of §12's, or `enroll-problem`, `start-refused` or `sign-refused` with the org's own reason in `values.reason`. `failure.technical` for the enrolling and approving steps is composed in main from validated fields (§12). `outcome.kind: 'pending'` and `failure.left` are the rows of A34's table; `left` is null for a failure before the code was written.
+`failure.reason` is one of §12's, or `enroll-problem`, `start-refused` or `sign-refused` with the org's own reason in `values.reason`. As built (M5, `src/shared/ipc/schema/ssh.ts`): `values.name` is set whenever the run has a name, `values.hub` on `hub-unreachable`, `values.org` on `other-org`, `values.hostname` (the alias or typed host) on `host-key-changed`, `values.origin` on `host-key-refused`; `step` is `ready` at the name step and `ready.installs` decides Install or Enroll; the steps drop `installing` when nothing installs and are Connecting, Checking, Done for `current` and for an `already` that installed nothing (one that installed keeps Installing); `approval: 'cancelled'` offers Approve…; a Cancel or close on an ended run clears it (status null). The enroll step's technical text names only hub error words the run knows (`HUB_ERRORS`, from the hub's code) and otherwise only the exit and status. A malformed target is refused `invalid_input`. Under `MAWS_DEV_ORG` there is no run: starts answer `busy`, status is null, `ssh.hosts` and `ssh.links` answer. Every refusal the enrollment makes before the signer is asked carries `kept: false`. `failure.technical` for the enrolling and approving steps is composed in main from validated fields (§12). `outcome.kind: 'pending'` and `failure.left` are the rows of A34's table; `left` is null for a failure before the code was written.
 
 The run's port (M5), which the org session provides:
 
@@ -885,14 +885,16 @@ The run's port (M5), which the org session provides:
       checkName(input: { name: string }): Extract<EnrollStartResult, { ok: false }> | null
       running(): boolean
       signPending(): boolean                                    // the signer holds a state that has not settled
-      classify(ref: string, keyId: string): Promise<'listed' | 'pending' | 'fork' | 'none'>   // the verified head read again, then the slot
+      classify(ref: string, keyId: string): Promise<{ kind: 'listed'; version: number } | { kind: 'pending'; waits: 'retrying' | 'blocked' | 'refused' } | { kind: 'fork' } | { kind: 'none' }>   // the verified head read again, then the slot, as one snapshot (re-read while the head's identity moves)
       start(input: { name: string }, asker: ClientId): Promise<EnrollStartResult>             // owner 'ssh'
       status(): OrgEnrollingStatus
       onChanged(listener: () => void): () => void
       matched(generation: number, digest: string): void
       approve(input: { generation: number; digest: string }): Promise<SignResult>             // as 'ssh'; refused before `matched`
       cancelRun(input: { generation: number | null }, asker: ClientId): EnrollCancelResult    // as 'ssh'
-      head(): { org: string; hub: string; lists(ref: string): { name: string; keyId: string } | null; certified(ref: string): boolean; boundName(ref: string): string | null } | null
+      head(): Promise<{ org: string; hub: string; version: number; lists(ref: string): { name: string; keyId: string } | null; certified(ref: string): boolean; boundName(ref: string): string | null } | null>
+      reread(): Promise<void>                                    // the verified head from the hub, before any decision resting on its not listing a ref (A19)
+      onEnded(listener: () => void): () => void                  // the org session's sign-out or close: the run stops as a Cancel does (§11)
     }
 
 `Enrollment` (`src/main/org/enroll.ts`) changes to carry it: `start(input, asker, owner)`, `approve(input, by)`, `cancelRun(input, asker, by)` with `owner` and `by` one of `'sheet' | 'ssh'`, `matched(generation, digest)`, `mayEnroll()` and `checkName(input)`. `OrgEnrollingStatusSchema` gains `owner: z.enum(['sheet', 'ssh'])`. A refused `SignResult` gains `kept: z.literal(false).optional()`: present when the signer returned before its slot was written, absent when it cannot say.
@@ -903,9 +905,9 @@ The run's port (M5), which the org session provides:
 
     { "version": 1, "machines": [ { "ref": "<machine ref>", "host": { "alias": "build-box" } | { "typed": "dev@build-box.example.com:2222" },
                                     "platform": "linux" | "darwin", "arch": "x64" | "arm64",
-                                    "mawsd": { "sha": "<hash>" | null, "stands": "same" | "older" | "newer" | "incomparable" | "unknown", "against": "<the app's full commit it was compared with>" } | null } ] }
+                                    "mawsd": { "sha": "<hash>" | null, "stands": "same" | "older" | "newer" | "incomparable" | "unknown", "against": "<the app's full commit it was compared with>", "build"?: "<commit seen running>" | null } | null } ] }
 
-A file that does not read is logged and read as empty, as `known-machines.json` is.
+A file that does not read is logged and read as empty, as `known-machines.json` is. As built (M5): a record that hides the mark names the build it hides by its full `sha` when that read, and only when it did not by `build`, the commit seen running (its `status` over this SSH connection, else the handshake's); a record naming neither hides nothing. Nothing is dropped while no head is held; one link per host; done (pending) writes no link; a link for an add needs the run's recorded match.
 
 **8. The window.** `src/renderer/src/machines-add/copy.ts` holds every string of §12 and §13, the failures as one table keyed by reason. The dialog kinds are `addMachine` (the picker; it carries the chat's id, or none) and `sshAdd` (the sheet).
 
