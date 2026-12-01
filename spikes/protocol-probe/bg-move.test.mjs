@@ -63,6 +63,24 @@ function seam(x, ids) {
 
 const idsOf = (run) => ({ x: run.old, y: run.successor });
 
+// The watcher's record (run.watch, every few ms inside a move's window): each entry names the facts that appeared and
+// went between the poll `prev` and the poll `t`, so a fact was first on disk after `prev` and by `t`. `facts` replays
+// it into the state after each entry.
+function facts(run) {
+  const state = new Set();
+  return run.watch.map((entry) => {
+    for (const fact of entry.gone) state.delete(fact);
+    for (const fact of entry.appeared) state.add(fact);
+    return { ...entry, state: new Set(state) };
+  });
+}
+const firstSeen = (run, pred) => facts(run).find((entry) => entry.t > -100 && entry.appeared.some(pred)) ?? null;
+// the first entry after which no fact matches `pred`, having matched before it
+const firstWithout = (run, pred) => facts(run).find((entry, i, all) => i > 0 && entry.t > -100
+  && [...all[i - 1].state].some(pred) && ![...entry.state].some(pred)) ?? null;
+const recordOf = (sid) => (fact) => fact.startsWith(`record:${sid}:`);
+const timeline = (run, what) => run.timeline.filter((entry) => entry.what === what);
+
 test('plain: one continued-in row in X names Y, and only bookkeeping follows it (A11, first half)', () => {
   const run = runOf('plain');
   const ids = idsOf(run);
@@ -88,9 +106,16 @@ test('plain: Y repeats X\'s whole chain, uuids, parents and timestamps unchanged
   // the first new row hangs from X's leaf
   const first = conversation(y).find((row) => !xs.has(row.uuid));
   assert.equal(first.parentUuid, conversation(x).at(-1).uuid);
-  // Y names X in no top-level `sessionId`; the copied rows keep the engine's other id fields (`session_id`,
-  // `requestSessionId`) as X wrote them, as any --fork-session copy does
+  // Y names X in no top-level `sessionId`. Of the copied rows' other id fields, `session_id` is kept as X wrote it,
+  // and each copied assistant row gains `requestSessionId: X`, which X's own row does not carry
   assert.ok(y.every((row) => row.sessionId === undefined || row.sessionId === ids.y));
+  const inY = new Map(y.map((row) => [row.uuid, row]));
+  for (const row of conversation(x)) {
+    assert.equal(inY.get(row.uuid).session_id, row.session_id);
+    if (row.type !== 'assistant') continue;
+    assert.equal(row.requestSessionId, undefined);
+    assert.equal(inY.get(row.uuid).requestSessionId, ids.x);
+  }
   assert.ok(y.filter((row) => row.session_id === ids.x || row.requestSessionId === ids.x).every((row) => xs.has(row.uuid)));
   // Y's head is bookkeeping, and its root row is in its first 64 KiB
   const text = read(`plain/${PROJECT}/${ids.y}.jsonl`);
@@ -98,32 +123,36 @@ test('plain: Y repeats X\'s whole chain, uuids, parents and timestamps unchanged
   assert.ok(Buffer.byteLength(text.split('\n').slice(0, root).join('\n')) < KIB64);
 });
 
-for (const set of ['plain', 'plain-r2', 'plain-r3']) {
-  test(`${set}: the registry at the move: the job's state, the parked record, the continued-in row, the worker, the spare`, () => {
+// The moves made with the session idle, and those a running tool or a request still waiting on the model delayed.
+const IDLE = ['plain', 'plain-r2', 'plain-r3', 'again', 'agent', 'race', 'sidecars', 'long', 'exit-ctrlc', 'exit-hup',
+  'remove-ctrlx', 'remove-stop', 'stopped-early', 'sheet', 'busy-stream', 'busy-stream-r2'];
+const DELAYED = ['busy-tool', 'queued', 'busy-wait', 'busy-wait-r2'];
+const EXITS = ['exit-ctrlc', 'exit-hup'];
+
+for (const set of [...IDLE, ...DELAYED]) {
+  test(`${set}: the registry at the move, as first seen: the job's state and the parked record, the continued-in row, the worker`, () => {
     const run = runOf(set);
     const ids = idsOf(run);
     const job = ids.y.slice(0, 8);
-    const parked = firstSample(run, (s) => records(s).some((r) => r.parkedJobId));
-    const terminal = records(parked).find((r) => r.parkedJobId);
-    assert.equal(terminal.sessionId, ids.x);
-    assert.equal(terminal.kind, 'interactive');
-    assert.equal(terminal.parkedJobId, job);
-    // the job's state names Y already in the sample that first holds the parked record
-    assert.equal(parked.jobs[job].sessionId, ids.y);
-    // its createdAt is before the parked record's updatedAt; then the continued-in row; then the worker; then a spare
-    const workerSample = firstSample(run, (s) => records(s).some((r) => r.kind === 'bg' && r.jobId === job));
-    const worker = records(workerSample).find((r) => r.kind === 'bg' && r.jobId === job);
-    assert.equal(worker.sessionId, ids.y);
-    assert.equal(worker.spare, undefined);
-    const continued = firstSample(run, (s) => (s.transcripts[ids.x]?.continuedIn ?? []).includes(ids.y));
-    assert.ok(parked.t <= continued.t && continued.t <= workerSample.t, `${parked.t} ${continued.t} ${workerSample.t}`);
-    assert.ok(Date.parse(parked.jobs[job].createdAt) <= terminal.updatedAt);
-    assert.ok(parked.t < 300 && workerSample.t < 3000, `${parked.t} ${workerSample.t}`);
-    const spare = firstSample(run, (s) => records(s).some((r) => r.spare === true));
-    assert.notEqual(records(spare).find((r) => r.spare).sessionId, ids.y);
-    // the parked record keeps X's id to the run's end; the worker keeps Y
-    for (const sample of run.samples.filter((s) => s.t >= parked.t)) {
-      assert.ok(records(sample).some((r) => r.sessionId === ids.x && r.parkedJobId === job && r.kind === 'interactive'), `${sample.t}`);
+    const jobSeen = firstSeen(run, (f) => f === `job:${job}:${ids.y}:working` || f.startsWith(`job:${job}:${ids.y}:`));
+    const parked = firstSeen(run, (f) => f === `record:${ids.x}:interactive:parked=${job}`);
+    const row = firstSeen(run, (f) => f === `continued-in:${ids.x}:${ids.y}`);
+    const worker = firstSeen(run, (f) => f === `record:${ids.y}:bg:job=${job}`);
+    const spare = firstSeen(run, (f) => f.includes(':spare'));
+    // the job's state naming Y is never first seen after the parked record: in the same poll, or the one before
+    assert.ok(jobSeen.t <= parked.t, `${jobSeen.t} ${parked.t}`);
+    if (DELAYED.includes(set)) assert.ok(parked.t > 5000, `${parked.t}`);
+    else assert.ok(parked.t < 300, `${parked.t}`);
+    assert.ok(parked.t < row.t && row.t < worker.t, `${parked.t} ${row.t} ${worker.t}`);
+    assert.ok(spare && !spare.appeared.find((f) => f.includes(':spare')).startsWith(`record:${ids.y}:`));
+    // the records' own stamps: the job was created before the parked record was last written
+    const sample = firstSample(run, (s) => records(s).some((r) => r.parkedJobId === job) && typeof s.jobs[job] === 'object');
+    assert.ok(Date.parse(sample.jobs[job].createdAt) <= records(sample).find((r) => r.parkedJobId === job).updatedAt);
+    // the parked record keeps X's id and the job, until its process ends (only the exit sets end it)
+    const gone = firstWithout(run, recordOf(ids.x));
+    assert.equal(Boolean(gone), EXITS.includes(set));
+    for (const entry of facts(run).filter((e) => e.t >= parked.t && (!gone || e.t < gone.t))) {
+      assert.ok(entry.state.has(`record:${ids.x}:interactive:parked=${job}`), `${entry.t}`);
     }
   });
 }
@@ -156,20 +185,33 @@ test('plain: the old bridge says moved, names the successor, refuses a deliver w
   assert.equal(run.status.old.moved, undefined);
 });
 
-test('slash: /background writes the continued-in row too, but the terminal exits: no parked record, ever', () => {
+const SLASH = ['slash', 'slash-r2', 'slash-r3', 'sheet-slash'];
+for (const set of SLASH) {
+  test(`${set}: /background writes the continued-in row, then the terminal exits; no record is ever parked`, () => {
+    const run = runOf(set);
+    const ids = idsOf(run);
+    const x = rowsOf(set, ids.x);
+    const { past } = seam(x, ids);
+    assert.ok(past.every((row) => ['cost-state', 'last-prompt', 'file-history-snapshot'].includes(row.type)));
+    heldInOrder(x, rowsOf(set, ids.y));
+    assert.ok(run.samples.every((s) => records(s).every((r) => r.parkedJobId === undefined)));
+    assert.ok(facts(run).every((e) => [...e.state].every((f) => !f.includes(':parked='))));
+    // first seen: the job's state naming Y, then the row, then X's record gone, then the worker's record. In the
+    // first state without X's record, the row and the job's state are already there.
+    const job = ids.y.slice(0, 8);
+    const gone = firstWithout(run, recordOf(ids.x));
+    assert.ok(gone.state.has(`continued-in:${ids.x}:${ids.y}`));
+    assert.ok([...gone.state].some((f) => f.startsWith(`job:${job}:${ids.y}:`)));
+    const worker = firstSeen(run, (f) => f === `record:${ids.y}:bg:job=${job}`);
+    assert.ok(gone.t < worker.t, `${gone.t} ${worker.t}`);
+    // the old bridge goes with the process
+    assert.match(run.statuses.old.status.error, /No such file/);
+  });
+}
+
+test('slash: the old bridge\'s stream ends with its process, and a deliver finds no socket', () => {
   const run = runOf('slash');
   const ids = idsOf(run);
-  const x = rowsOf('slash', ids.x);
-  const { past } = seam(x, ids);
-  assert.ok(past.every((row) => ['cost-state', 'last-prompt', 'file-history-snapshot'].includes(row.type)));
-  heldInOrder(x, rowsOf('slash', ids.y));
-  assert.ok(run.samples.every((s) => records(s).every((r) => r.parkedJobId === undefined)));
-  // X's own record goes with its process, about when the row is written; the worker's comes after
-  const gone = firstSample(run, (s) => s.t > 0 && !records(s).some((r) => r.sessionId === ids.x));
-  const worker = firstSample(run, (s) => records(s).some((r) => r.sessionId === ids.y && r.kind === 'bg' && r.jobId === ids.y.slice(0, 8)));
-  const continued = firstSample(run, (s) => (s.transcripts[ids.x]?.continuedIn ?? []).includes(ids.y));
-  assert.ok(gone.t < worker.t && continued.t < worker.t, `${gone.t} ${continued.t} ${worker.t}`);
-  // the old bridge went with the process: its stream ended and a deliver finds no socket
   assert.ok(stream(run, 'old').some((line) => line.closed !== undefined && line.t > 0));
   assert.match(run.answers.find((answer) => answer.to === ids.x && answer.t > 0).error, /No such file/);
 });
@@ -177,6 +219,9 @@ test('slash: /background writes the continued-in row too, but the terminal exits
 test('busy-tool: a tool running at the move delays it to the tool\'s end; the worker carries the turn on, so Y is born with no prompt', () => {
   const run = runOf('busy-tool');
   const ids = idsOf(run);
+  const { terminalEnd, workerTurns } = completed(run);
+  assert.match(terminalEnd.line, /stop=tool_use/, 'the terminal\'s part of the turn ends at the tool');
+  assert.match(workerTurns.at(-1).line, /^turn \d+ end .*stop=end_turn/, 'the worker ends it');
   const x = rowsOf('busy-tool', ids.x);
   const y = rowsOf('busy-tool', ids.y);
   const notice = x.find((row) => row.type === 'system' && row.content === 'Backgrounding after the current tool finishes…');
@@ -195,15 +240,30 @@ test('busy-tool: a tool running at the move delays it to the tool\'s end; the wo
   assert.ok(carried.some((row) => row.subtype === 'turn_duration'));
 });
 
-for (const set of ['busy-stream', 'busy-stream-r2']) {
-  test(`${set}: a model reply streaming at the move finishes in X; its stop-hook summary is X's alone, and that turn has no turn_duration anywhere`, () => {
+// The point after which a delayed move's rows are judged (spec M0, question 4): the turn running at the move has
+// ended in the debug log of the process that finished it, no turn the worker began is still open, and five seconds
+// passed with no write to either transcript (scenarios.py, `completion`).
+const completed = (run) => {
+  const [entry] = timeline(run, 'completion');
+  assert.equal(entry?.proven, true, 'the run reached its stated point of completion');
+  return entry;
+};
+
+for (const set of ['busy-wait', 'busy-wait-r2']) {
+  test(`${set}: a request waiting on the model at the move delays it to the reply; the reply is X's, its stop-hook summary X's alone, and that turn has no turn_duration anywhere`, () => {
     const run = runOf(set);
     const ids = idsOf(run);
+    const { terminalEnd, workerTurns } = completed(run);
+    assert.match(terminalEnd.line, /^turn \d+ end .*stop=end_turn/);
+    assert.deepEqual(workerTurns, [], 'the worker ran no turn of its own before the prompt sent to Y');
+    assert.deepEqual(timeline(run, 'streaming'), [], 'no part of the reply was sent before the move');
     const x = rowsOf(set, ids.x);
     const y = rowsOf(set, ids.y);
     const notice = x.find((row) => row.type === 'system' && row.content === 'Backgrounding after the current tool finishes…');
     assert.ok(notice);
     const { row: marker } = seam(x, ids);
+    const reply = x.slice(x.indexOf(notice), x.indexOf(marker)).find((row) => row.type === 'assistant');
+    assert.equal(reply.message.content[0].text, 'slow ok');
     const summary = x.slice(x.indexOf(notice), x.indexOf(marker)).find((row) => row.subtype === 'stop_hook_summary');
     const child = x.find((row) => row.parentUuid === summary.uuid);
     heldInOrder(x, y, { except: [summary.uuid], relinked: { [child.uuid]: summary.parentUuid } });
@@ -217,9 +277,51 @@ for (const set of ['busy-stream', 'busy-stream-r2']) {
   });
 }
 
-test('agent: a background agent running at the move is resumed by the worker under its id; Y links its file, it is not copied', () => {
+for (const set of ['busy-stream', 'busy-stream-r2']) {
+  test(`${set}: a reply partly streamed at the move does not delay it; X keeps no part of it, and the worker resumes the interrupted reply in Y`, () => {
+    const run = runOf(set);
+    const ids = idsOf(run);
+    const [streaming] = timeline(run, 'streaming');
+    assert.ok(streaming.sentBefore > 1, 'the first part was sent well before the move');
+    const parked = firstSeen(run, (f) => f.startsWith(`record:${ids.x}:interactive:parked=`));
+    assert.ok(parked.t < 300, `${parked.t}`);
+    const { terminalEnd, workerTurns } = completed(run);
+    assert.match(terminalEnd.line, /stop=null/, 'the terminal\'s turn ends cut off');
+    assert.ok(workerTurns.some((turn) => /^turn \d+ end /.test(turn.line)));
+    const x = rowsOf(set, ids.x);
+    const y = rowsOf(set, ids.y);
+    const { row: marker } = seam(x, ids);
+    // X's last conversation rows are the prompt and its attachments: no assistant row, no turn end
+    const lastPrompt = conversation(x).filter((row) => row.type === 'user' && typeof row.message?.content === 'string').at(-1);
+    assert.equal(lastPrompt.message.content, 'STREAM 8');
+    const since = conversation(x.slice(x.indexOf(lastPrompt), x.indexOf(marker)));
+    assert.ok(since.every((row) => ['user', 'attachment'].includes(row.type)), JSON.stringify(since.map((row) => row.type)));
+    heldInOrder(x, y);
+    // Y goes on from X's leaf with the engine's resume of an interrupted reply, which quotes the part streamed
+    const xs = new Set(conversation(x).map((row) => row.uuid));
+    const added = conversation(y).filter((row) => !xs.has(row.uuid));
+    assert.equal(added[0].parentUuid, conversation(x).at(-1).uuid);
+    assert.deepEqual([added[0].type, added[0].subtype], ['system', 'informational']);
+    assert.equal(added[0].content, 'Continuing an interrupted response. Text before the interruption:\n\nSTREAMED begun');
+    assert.equal(added[1].isMeta, true);
+    assert.match(added[1].message.content, /<interrupted-output>\nSTREAMED begun\n<\/interrupted-output>/);
+    const turn = added.slice(0, added.findIndex((row) => row.subtype === 'turn_duration') + 1);
+    assert.ok(turn.some((row) => row.type === 'assistant'));
+    assert.ok(turn.at(-1).subtype === 'turn_duration', 'the resumed turn ends in Y');
+  });
+}
+
+test('agent: a background agent running at the move is resumed by the worker under its id; Y links its file and copies its meta', () => {
   const run = runOf('agent');
   const ids = idsOf(run);
+  // Y's transcript is born at the worker's first turn, here the one the agent's end starts, before anything is sent
+  // to Y: it is first seen after the agent's release, and its first row of its own is the agent's notification
+  const born = firstSeen(run, (f) => f === `transcript:${ids.y}`);
+  assert.ok(born.t > timeline(run, 'agent-release')[0].t, `${born.t}`);
+  assert.ok(born.t < run.answers.find((answer) => answer.to === ids.y).t);
+  const xUuids = new Set(conversation(rowsOf('agent', ids.x)).map((row) => row.uuid));
+  const own = conversation(rowsOf('agent', ids.y)).find((row) => !xUuids.has(row.uuid));
+  assert.match(own.message.content, /^<task-notification>/);
   seam(rowsOf('agent', ids.x), ids);
   heldInOrder(rowsOf('agent', ids.x), rowsOf('agent', ids.y));
   const xAgents = list(`agent/${PROJECT}/${ids.x}/subagents/`);
@@ -295,39 +397,52 @@ test('sidecars: the fork copies none of X\'s finished agents, spills or title fi
   assert.equal(job.createdBySessionId, ids.x);
 });
 
-for (const set of ['others', 'forks']) {
-  test(`${set}: no command other than the move writes a continued-in row`, () => {
-    for (const sid of transcripts(set)) assert.deepEqual(continuedIn(rowsOf(set, sid)), [], sid);
-  });
-}
+// The transcripts whose typed prompts (string content) begin with `words`
+const holding = (set, words) => transcripts(set).filter((sid) => rowsOf(set, sid)
+  .some((row) => row.type === 'user' && typeof row.message?.content === 'string' && row.message.content.startsWith(words)));
+const noContinuedIn = (set) => {
+  for (const sid of transcripts(set)) assert.deepEqual(continuedIn(rowsOf(set, sid)), [], sid);
+};
 
-test('forks: /fork copies into a new background session at once; --bg --resume of an idle session keeps its id', () => {
-  const run = runOf('forks');
-  const sids = transcripts('forks');
-  assert.equal(sids.length, 3); // X, the /fork copy, the session /clear started
-  const final = run.samples.at(-1);
-  const bg = records(final).filter((r) => r.kind === 'bg' && !r.spare).map((r) => r.sessionId);
-  assert.ok(bg.includes(run.old), 'X itself, in the background under its own id');
+test('others: /branch, /clear typed, and `claude -p --resume X` with and without --fork-session each make what they make; none writes a continued-in row', () => {
+  const run = runOf('others');
+  const x = run.old;
+  assert.deepEqual(timeline(run, 'cli').map((entry) => [entry.argv.includes('--fork-session'), entry.code]), [[false, 0], [true, 0]]);
+  // /branch: a new session the terminal goes on in, forked from X
+  const [branch] = holding('others', 'MKBRANCH');
+  assert.notEqual(branch, x);
+  assert.ok(rowsOf('others', branch).some((row) => row.forkedFrom?.sessionId === x));
+  // /clear: another new session, holding the next typed prompt
+  const [cleared] = holding('others', 'MKCLEAR hello after clear');
+  assert.ok(![x, branch].includes(cleared));
+  // -p --resume X: the prompt lands in X itself; with --fork-session, in a new session that holds X's history
+  const [forked] = holding('others', 'MKFORK');
+  assert.ok(holding('others', 'MKRESUME').includes(x));
+  assert.ok(![x, branch, cleared].includes(forked));
+  assert.deepEqual(transcripts('others').sort(), [x, branch, cleared, forked].sort());
+  noContinuedIn('others');
 });
 
-for (const set of ['exit-ctrlc', 'exit-hup']) {
-  test(`${set}: the terminal exiting after the move appends only bookkeeping to X and takes its parked record; the worker stays`, () => {
-    const run = runOf(set);
-    const ids = idsOf(run);
-    const x = rowsOf(set, ids.x);
-    const { past } = seam(x, ids);
-    assert.ok(past.every((row) => ['cost-state', 'last-prompt'].includes(row.type)));
-    const exit = run.timeline.find((entry) => entry.what === 'exit').t;
-    const before = run.samples.filter((s) => s.t < exit).at(-1);
-    assert.ok(records(before).some((r) => r.sessionId === ids.x && r.parkedJobId === ids.y.slice(0, 8)));
-    const end = run.samples.at(-1);
-    assert.ok(!records(end).some((r) => r.sessionId === ids.x));
-    assert.ok(records(end).some((r) => r.sessionId === ids.y && r.kind === 'bg' && r.jobId === ids.y.slice(0, 8)));
-    // what X gained at the exit: last-prompt and cost-state, no conversation row
-    assert.ok(end.transcripts[ids.x].size > before.transcripts[ids.x].size);
-    assert.equal(run.terminalAlive, false);
-  });
-}
+test('forks: /fork copies X into a new background session at once; --bg --resume of an idle X runs it under its own id; neither writes a continued-in row', () => {
+  const run = runOf('forks');
+  const x = run.old;
+  // the terminal keeps X after /fork: its next prompt lands in X
+  assert.deepEqual(holding('forks', 'MKAFTERFORK'), [x]);
+  // the copy: a background job of its own, whose parent transcript is X's, its rows copied under its id
+  const jobs = list('forks/config/jobs/').filter((name) => !name.endsWith('.json'));
+  const copy = transcripts('forks').find((sid) => sid !== x && jobs.includes(sid.slice(0, 8)));
+  assert.ok(copy, 'a transcript for the fork\'s job');
+  assert.ok(exists(`forks/config/jobs/${copy.slice(0, 8)}/parent-transcript.jsonl`));
+  assert.ok(rowsOf('forks', copy).some((row) => row.sessionKind === 'bg'));
+  const [cleared] = holding('forks', 'MKCLEARED');
+  assert.deepEqual(transcripts('forks').sort(), [x, copy, cleared].sort());
+  // `claude --bg --resume X` with X idle: exit 0, a job under X's own id, X in the background under its own id
+  assert.deepEqual(timeline(run, 'cli').map((entry) => [entry.argv[0], entry.code]), [['--bg', 0]]);
+  assert.ok(jobs.includes(x.slice(0, 8)));
+  const bg = records(run.samples.at(-1)).filter((r) => r.kind === 'bg' && !r.spare).map((r) => r.sessionId);
+  assert.ok(bg.includes(x));
+  noContinuedIn('forks');
+});
 
 test('again: ← pressed again after the return changes nothing on disk; a prompt typed after either return reaches Y', () => {
   const run = runOf('again');
@@ -415,4 +530,53 @@ test('sheet: a question open at the move stays on X\'s sheet record; Y gets an e
   assert.deepEqual(last[ids.y].questions, []);
   // the record's files, as exported, say the same
   assert.ok(JSON.parse(read(`sheet/sminos/sheet/${ids.x}/state.json`)).pending.length === 1);
+});
+
+
+// Each watched bridge's GET /status at the run's end: the old bridge of a terminal still running answers ready for X
+// (nothing in it says the session moved); a terminal that exited answers nothing; the successor's answers ready for Y.
+const GONE = new Set(['exit-ctrlc', 'exit-hup', 'slash', 'slash-r2', 'slash-r3', 'sheet-slash', 'others']);
+test('every set: each watched bridge\'s /status at the end', () => {
+  for (const set of list('').filter((name) => !name.startsWith('.') && name !== 'stream-json-background')) {
+    const run = runOf(set);
+    const { old, new: successor } = run.statuses;
+    if (GONE.has(set)) assert.match(old.status.error, /No such file/, set);
+    else assert.deepEqual([old.status.session, old.status.ready, old.status.moved], [run.old, true, undefined], set);
+    if (successor) assert.deepEqual([successor.status.session, successor.status.ready], [run.successor, true], set);
+  }
+});
+
+test('sheet-slash: with /background the question stays open on X\'s record; an answer given there is queued, applied by no process; Y\'s record starts empty', () => {
+  const run = runOf('sheet-slash');
+  const ids = idsOf(run);
+  const at = (what) => run.timeline.find((entry) => entry.what === what).sheets;
+  assert.deepEqual(at('asked')[ids.x].questions.map((q) => q.id), ['q1']);
+  assert.deepEqual(at('moved')[ids.x].questions.map((q) => q.id), ['q1']);
+  assert.deepEqual(at('moved')[ids.y]?.questions ?? [], []);
+  const answer = run.timeline.find((entry) => entry.what === 'sminos' && entry.argv[1] === 'answer');
+  assert.deepEqual(JSON.parse(answer.out).results.map((r) => r.state), ['queued']);
+  const last = at('prompted-successor');
+  assert.deepEqual(last[ids.x].questions.map((q) => q.id), ['q1']);
+  assert.deepEqual(last[ids.x].pending, []);
+  // q2 on Y's record is the stub's script asking again in Y's turn (its prompt history holds RUN-ASK): no carried q1
+  assert.ok(last[ids.y].questions.every((q) => q.id !== 'q1'));
+  for (const sid of transcripts('sheet-slash')) assert.ok(!read(`sheet-slash/${PROJECT}/${sid}.jsonl`).includes('Alpha"]'), sid);
+});
+
+test('stream-json-background: /background sent to `claude -p` (stream-json input, or the text prompt of --resume) is refused as unavailable; nothing moves', () => {
+  const run = runOf('stream-json-background');
+  const { 'stream-json': streamed, text } = run.probes;
+  for (const probe of [streamed, text]) {
+    const results = probe.lines.map((entry) => entry.line).filter((line) => line?.type === 'result');
+    assert.equal(results.at(-1).result, '/background isn\'t available in this environment.');
+    assert.equal(results.at(-1).num_turns, 0);
+    assert.equal(probe.code, 0);
+  }
+  // the stream-json process ran on until its input closed, then exited by itself
+  assert.equal(timeline(run, 'stream-json-stdin-closed')[0].running, true);
+  assert.equal(streamed.exitedByItself, true);
+  // no row, no job, no background record, ever
+  for (const sid of transcripts('stream-json-background')) assert.deepEqual(continuedIn(rowsOf('stream-json-background', sid)), [], sid);
+  assert.deepEqual(list('stream-json-background/config/jobs/'), []);
+  assert.ok(facts(run).every((entry) => [...entry.state].every((f) => !f.startsWith('job:') && !/^record:[^:]+:bg/.test(f))));
 });

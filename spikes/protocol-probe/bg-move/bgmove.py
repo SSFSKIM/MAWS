@@ -39,7 +39,7 @@ def stage(root):
 
 
 class Rig:
-    def __init__(self, engine, stub, sminos=True, allow=(), extra_env=None):
+    def __init__(self, engine, stub, sminos=True, allow=(), extra_env=None, terminal=True):
         if sminos and not SMINOS:
             raise SystemExit("BGMOVE_SMINOS is not set (or pass --no-sminos)")
         self.engine = engine
@@ -56,6 +56,7 @@ class Rig:
         self.run = os.path.join(self.root, "run")
         self.tmux = ["tmux", "-L", "bgm-%d" % os.getpid(), "-f", "/dev/null"]
         os.makedirs(self.cfg)
+        os.makedirs(os.path.join(self.root, "debug"))
         os.makedirs(self.work)
         os.makedirs(self.smh, mode=0o700)
         trusted = {"hasTrustDialogAccepted": True}
@@ -77,7 +78,10 @@ class Rig:
                "SMINOS_HOME": self.smh,
                "ANTHROPIC_BASE_URL": "http://127.0.0.1:%d" % stub.port, "ANTHROPIC_AUTH_TOKEN": "stub",
                "CLAUDE_CODE_ENABLE_FUNCTION_HOOKS": "1", "DISABLE_AUTOUPDATER": "1",
-               "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "TMPDIR": "/tmp"}
+               "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "TMPDIR": "/tmp",
+               # every process the engine starts (the background host's workers too) writes its debug log here, as
+               # <session id>.txt: the evidence of where a turn ended
+               "CLAUDE_CODE_DEBUG_LOGS_DIR": os.path.join(self.root, "debug"), "DEBUG_SDK": "1"}
         env.update(extra_env or {})
         self.env = env
         if sminos:
@@ -91,8 +95,9 @@ class Rig:
         self.argv_tail = "%s --model claude-haiku-4-5" % " ".join(dirs)
         inner = "cd %s && exec env -i %s %s %s --debug-file %s" % (
             shlex.quote(self.work), envs, shlex.quote(engine), self.argv_tail, shlex.quote(self.debug))
-        subprocess.run(self.tmux + ["new-session", "-d", "-s", "bgm", "-x", "160", "-y", "45",
-                                    "/bin/bash --noprofile --norc -c %s" % shlex.quote(inner)], check=True)
+        if terminal:   # without one, the caller starts its own engine (a stream-json session, as MAWS runs one)
+            subprocess.run(self.tmux + ["new-session", "-d", "-s", "bgm", "-x", "160", "-y", "45",
+                                        "/bin/bash --noprofile --norc -c %s" % shlex.quote(inner)], check=True)
 
     def events(self):
         out = []
@@ -152,6 +157,10 @@ class Rig:
                         os.kill(pid, 15)
                     except OSError:
                         pass
+        # the background host's folder for this run's config (/tmp/cc-daemon-<uid>/<first 8 hex of sha256(config)>)
+        import hashlib
+        host = "/tmp/cc-daemon-%d/%s" % (os.getuid(), hashlib.sha256(self.cfg.encode()).hexdigest()[:8])
+        shutil.rmtree(host, ignore_errors=True)
 
 
 def bridge_call(sock, method, url, body=None, read_first_line=False):

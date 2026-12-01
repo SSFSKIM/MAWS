@@ -1,0 +1,42 @@
+{
+  "state": "working",
+  "detail": "ok",
+  "tempo": "idle",
+  "inFlight": {
+    "tasks": 0,
+    "queued": 0,
+    "kinds": [],
+    "drainableMonitors": 0
+  },
+  "tokens": 1,
+  "output": null,
+  "children": null,
+  "linkScanOffset": 184347,
+  "linkScanPath": "/scratch/run/home/.claude/projects/-scratch-work/cc78083a-5a0c-4295-b2d9-bfe3ab8bfa8e.jsonl",
+  "template": "claude",
+  "respawnFlags": [
+    "--plugin-dir",
+    "/scratch/run/probe-m",
+    "--plugin-dir",
+    "/scratch/sminos-plugin",
+    "--agent",
+    "claude",
+    "--permission-mode",
+    "default"
+  ],
+  "intent": "UNIQ-REMOVED-662061",
+  "sessionId": "cc78083a-5a0c-4295-b2d9-bfe3ab8bfa8e",
+  "resumeSessionId": "cc78083a-5a0c-4295-b2d9-bfe3ab8bfa8e",
+  "daemonShort": "cc78083a",
+  "cliVersion": "2.1.333",
+  "cwd": "/scratch/work",
+  "originCwd": "/scratch/work",
+  "providerEnv": {
+    "CLAUDE_CONFIG_DIR": "/scratch/run/home/.claude",
+    "CLAUDE_BG_SESSION_CREDENTIAL": "env-token"
+  },
+  "backend": "daemon",
+  "createdAt": "2026-12-01T18:07:21.510Z",
+  "updatedAt": "2026-12-01T18:07:22.900Z",
+  "firstTerminalAt": null
+}

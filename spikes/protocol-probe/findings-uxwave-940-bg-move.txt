@@ -2,156 +2,357 @@ UX wave, board ticket 940, M0: what engine 2.1.333 writes when a terminal sessio
 (← "for agents", or /background), and what its neighbours write (docs/doperpowers/specs/2026-12-01-continued-session-
 design.md, "M0 — The move on disk", questions 1 to 14; 2026-12-01, a MacBook, branch ux-wave/continued-session)
 
-Verdict. None of M0's four stop conditions holds. ← and /background both write X's `continued-in` row; no move
-left a row with a `uuid` in X after that row, so none is missing from Y on that account; no other command
-(/clear, /branch, /fork, --resume, --resume --fork-session, --bg --resume) writes the row. Two answers correct the
-design without stopping it and are written into the spec: /background parks nothing (its terminal exits), so only
-the transcript names the successor and the record reads held by nobody for about 0.6 s (answer 3, raised for the
-author); and the fork copies no sidecars, so a binding's `earlier` is built (answer 6). One is inconclusive: whether
-the fork restates an `ai-title` (answer 6; no X had one). Retirement of an idle job was not recorded (answer 13).
+Verdict.
+  None of M0's four stop conditions holds:
+    - ← and /background both write X's `continued-in` row.
+    - No move left a row with a `uuid` in X after that row. Where a turn ran at the move, this was judged at the
+      stated point of completion.
+    - None of the commands and invocation forms tried (answer 8) writes the row.
+  Three answers correct the design without stopping it, and are written into the spec:
+    - /background parks nothing: its terminal exits after writing the row (answer 3).
+    - A reply partly streamed at the move does not delay it. X keeps no part of the reply, and the worker resumes it in
+      Y (answer 4).
+    - The fork leaves X's finished agents, spills and custom-title.json behind, so a binding's `earlier` is built
+      (answer 6).
+  One question is inconclusive: whether the fork restates an `ai-title` (answer 6; no X had one).
+  One was not recorded: the retirement of an idle job (answer 13).
+  Beside the questions: /background sent to `claude -p` is refused, and nothing moves.
 
 Method.
-  Engine 2.1.333, unmodified. The rig of spikes/protocol-probe/bg-move/ (bgmove.py): the engine interactive in a tmux
-  pty, under a scratch HOME and CLAUDE_CONFIG_DIR, its working folder a fresh git repository under /tmp (outside every
-  home: the engine copies each ancestor's CLAUDE.md into the transcript), the model a scripted stub on loopback
-  (stub.py; no API traffic), the sminos plugin loaded from a checkout of the doperpowers repository at sminos 1.71.1
-  (the bridge's `moved`, hooks/mods/bridge-moved.tsx), SMINOS_HOME a scratch folder, and probe-m, a plugin that logs
-  each session's start and state. scenarios.py drives each question as a scripted scenario: keys typed into the pty,
-  `deliver` posted to a bridge's socket as MAWS's driver posts it (writer hub/m1), `claude stop` and the sminos CLI run
-  under the same scratch home. A recorder samples the registry (sessions/*.json), the jobs (jobs/*/state.json), each
-  transcript's size and `continued-in` rows, the sidecars and the task lists every 100 ms for six seconds after each
-  move and every 500 ms otherwise, keeping a sample only when it differs from the one before; it reads the old
-  bridge's state stream (GET /events) from the session's start, and the successor's once it listens; it keeps each
-  `deliver`'s answer, the stub's requests and the screen at each step. `scenarios.py fixtures` ran every committed set
-  in one pass of the committed rig and exported it (paths rewritten to /scratch/; a file still naming a machine path,
-  the account or the machine is refused). About forty exploratory runs before that pass agreed with it on every
-  answer below. `node --test spikes/protocol-probe/bg-move.test.mjs` holds the sets to these answers.
-  Fixtures: spikes/protocol-probe/fixtures/uxwave/bg-move/<set>/: run.json (the recorder's times in ms after the
-  first move; `old` is X, `successor` Y), config/projects/-scratch-work/ (transcripts and sidecars; a symbolic link
-  kept as <name>.symlink.json), config/jobs/, config/tasks/, work/.claude/ (scheduled tasks), sminos/sheet/ (the
-  question sheet's records).
-  Judged: an answer is what the files show. Which session is live after a removal or a return is decided by where a
-  typed unique prompt lands (UNIQ-…), never by reading records. A question the evidence does not settle is written
-  inconclusive, with what a further run would need.
+  The engine is 2.1.333, unmodified. The rig is spikes/protocol-probe/bg-move/ (bgmove.py):
+    - The engine runs interactive in a tmux pty, under a scratch HOME and CLAUDE_CONFIG_DIR.
+    - Its working folder is a fresh git repository under /tmp. The folder sits outside every home because the engine
+      copies each ancestor's CLAUDE.md into the transcript.
+    - The model is a scripted stub on loopback (stub.py), so there is no API traffic.
+    - The sminos plugin is loaded from a checkout of the doperpowers repository at sminos 1.71.1 (the bridge's
+      `moved`, hooks/mods/bridge-moved.tsx). SMINOS_HOME is a scratch folder.
+    - probe-m, a plugin, logs each session's start and state.
+    - Every engine process writes a debug log. The terminal's goes to debug.log. Every other process's, the background
+      host's workers included, goes to debug/<session>.txt (CLAUDE_CODE_DEBUG_LOGS_DIR with DEBUG_SDK=1).
+  scenarios.py drives each question as a scripted scenario, all under the same scratch home:
+    - keys typed into the pty;
+    - a `deliver` posted to a bridge's socket, as MAWS's driver posts it (writer hub/m1);
+    - `claude stop`, `claude -p` and the sminos CLI.
+  The recorder keeps three records:
+    - Samples. Every 50 ms for ten seconds after each move, and every 500 ms otherwise, the recorder samples:
+        - the registry (sessions/*.json);
+        - the jobs (jobs/*/state.json);
+        - each transcript's size and `continued-in` rows;
+        - the sidecars and the task lists.
+      A sample is kept only when it differs from the one before. Each kept sample carries the time of the poll before
+      it (`prev`).
+    - The watcher. Every 5 ms inside a move's window, and every 100 ms outside it, the watcher reads:
+        - each registry record's identity (session, kind, spare, parked job, job);
+        - each job's state naming its session;
+        - each transcript's existence;
+        - the `continued-in` rows at the end of X's transcript.
+      What appeared or went is kept with the poll before (run.json `watch`). In most sets the watcher was between two
+      of its 100 ms polls when the move key was sent. In those sets the first poll after the key spans up to 105 ms;
+      that is the first figure in answer 2's order. The rig now wakes the watcher at the key.
+    - The bridges. The recorder reads the old bridge's state stream (GET /events) from the session's start, and the
+      successor's once it listens. It also keeps:
+        - each `deliver`'s answer;
+        - each watched bridge's GET /status at the run's end;
+        - the stub's requests;
+        - each debug log's `[engine] turn` lines;
+        - the screen at each step.
+  Time 0 is the instant before the key that makes the move is sent: ←, or Enter after /background was typed.
+  "First seen by t" means the watcher's poll at t found it and the poll before did not.
+  `scenarios.py fixtures` made every committed set in one pass of the committed rig and exported it:
+    - Paths are rewritten to /scratch/.
+    - A set is staged whole and checked before it replaces the old one.
+    - A file that still names a machine path, the account or the machine is refused.
+  `node --test spikes/protocol-probe/bg-move.test.mjs` holds the sets to these answers.
+  Fixtures are under spikes/protocol-probe/fixtures/uxwave/bg-move/<set>/:
+    - run.json: the recorder's times in ms after the move. `old` is X and `successor` is Y.
+    - config/projects/-scratch-work/: transcripts and sidecars. A symbolic link is kept as <name>.symlink.json.
+    - config/jobs/ and config/tasks/.
+    - work/.claude/: the scheduled tasks.
+    - sminos/sheet/: the question sheet's records.
+  How it was judged:
+    - An answer is what the files show.
+    - Which session is live after a removal or a return is decided by where a typed unique prompt lands (UNIQ-…),
+      never by reading records.
+    - Three kinds of time are kept apart:
+        - a record's own timestamps (createdAt, updatedAt, a row's timestamp);
+        - first observations (the watcher's, to its poll);
+        - the order in which files reached disk. This is not measured below one poll and is not claimed.
+    - A question the evidence does not settle is written inconclusive, with what a further run would need.
 
 Answers.
 
-1. The plain move (set `plain`; `plain-r2`, `plain-r3` hold the registry alone). ← with the session idle, after one
-   `deliver` the old bridge took and entered; then a `deliver` to the old bridge, one to the successor's, and Enter in
-   the agents view. X's transcript holds exactly one `continued-in` row, {type, timestamp, sessionId: X,
-   continuedInSessionId: Y}, in its last 64 KiB; after it only rows with no `uuid` (last-prompt, cost-state, when
-   written). Y holds every conversation row of X, in order, its uuid, parentUuid and timestamp unchanged, `sessionId`
-   Y and `sessionKind: 'bg'`; Y's first new row hangs from X's leaf. No row of Y has X as `sessionId`; the copied rows
-   keep `session_id` (and an assistant row's `requestSessionId`) as X wrote them. Y's head is bookkeeping (mode,
-   permission-mode, atis-latch, tools-used, file-history-snapshot, the prompt's queue-operation pair) and its root row
-   begins within its first 2 KiB. Y has no transcript until the `deliver` to it. The old bridge says `session` `moved`
-   at its next heartbeat (5 s cadence), names the successor (`successor`, `alias`, then `socket`) 0.3 to 3.1 s later,
-   answers a `deliver` after that `{ok: false, code: 'moved', successor: Y}`, and its GET /status still answers ready
-   with X's id. The return changes nothing in the registry; the terminal shows Y's conversation.
+1. The plain move (set `plain`; `plain-r2` and `plain-r3` hold run.json alone).
+   The run: ← with the session idle, after one `deliver` the old bridge took and entered; then a `deliver` to the old
+   bridge, one to the successor's, and Enter in the agents view.
+   X's transcript:
+     - It holds exactly one `continued-in` row, {type, timestamp, sessionId: X, continuedInSessionId: Y}, in its last
+       64 KiB.
+     - After that row come only rows with no `uuid` (last-prompt, cost-state, when written).
+   Y's transcript:
+     - It holds every conversation row of X, in order, with uuid, parentUuid and timestamp unchanged.
+     - The copy rewrites `sessionId` (to Y) and `promptId` and adds `sessionKind: 'bg'`.
+     - The copy adds `requestSessionId: X` to each copied assistant row. X's own assistant rows carry no
+       `requestSessionId`.
+     - `session_id` is kept as X wrote it.
+     - No row of Y has X as `sessionId`. Y's first new row hangs from X's leaf.
+     - Y's head is bookkeeping: mode, permission-mode, atis-latch, tools-used, file-history-snapshot, and the prompt's
+       queue-operation pair. Y's root row begins within its first 2 KiB.
+     - Y has no transcript until the `deliver` to it. When Y's transcript is born after other moves: answers 4 and 6.
+   The old bridge:
+     - It says `session` `moved` at its next heartbeat. The heartbeat's cadence is 5 s; it came 2.9 to 3.1 s after ←
+       in the three plain runs.
+     - It names the successor (`successor`, `alias`, then `socket`) 0.24 to 0.27 s later.
+     - After that, it answers a `deliver` with `{ok: false, code: 'moved', successor: Y}`.
+     - Its GET /status at the run's end still answers ready, with X's id, and says nothing of the move. This holds in
+       every set whose terminal still runs.
+   In the other sets, a terminal that exited answers nothing, and the successor's bridge answers ready with Y's id.
+   The return changes nothing in the registry. The terminal shows Y's conversation.
 
-2. The registry's order (`plain`, `plain-r2`, `plain-r3`, and every other ← set). The job's state.json, naming
-   `sessionId: Y` from its first write, is on disk at the first sample (0.11 s), its `createdAt` 1 to 12 ms before
-   the parked record's `updatedAt`; both are in the first sample in every ← run. The `continued-in` row's timestamp is
-   0.4 to 0.7 s after the keypress; the worker's record {sessionId: Y, kind: 'bg', jobId: J}
-   follows at 0.8 to 2.1 s; a spare's record (`spare: true`, another id) after it. So the registry's first read of a
-   park already finds the job naming Y: Design §2's second row (custody on Y) lasts until the worker registers, and
-   its third row (nothing names Y) was never seen. The parked record keeps sessionId X, kind 'interactive' and
-   `parkedJobId: J` (Y's first eight characters) to the run's end.
+2. The registry's order: the watcher's first observations, kept apart from the records' own timestamps.
+   Idle ← moves. There are 16 sets: `plain`, `plain-r2`, `plain-r3`, `again`, `agent`, `race`, `sidecars`, `long`,
+   `exit-ctrlc`, `exit-hup`, `remove-ctrlx`, `remove-stop`, `stopped-early`, `sheet`, and the two `busy-stream` sets,
+   whose move is not delayed.
+     - The job's state naming Y and the parked record are first seen by 16 to 88 ms after ←.
+         - In 15 sets they come in the same poll. In one (busy-stream) the job's state comes one poll (8 ms) earlier.
+         - In no set is the parked record seen before the job's state.
+     - Own stamps: the parked record's `updatedAt` is 1 to 11 ms after the job's `createdAt`.
+     - Not measured: the order in which the two files reached disk, inside one poll.
+     - The `continued-in` row is first seen 0.34 to 0.61 s after ←. Its own timestamp, read against the bridge's
+       clock, is 0.34 to 0.62 s after ←.
+     - The worker's record {sessionId: Y, kind: 'bg', jobId: J} is first seen 0.73 to 2.05 s after ←.
+     - A spare's record (`spare: true`, another id) is first seen 0.70 to 2.76 s after ←. It comes before the worker's
+       in 8 sets and after it in 8.
+   Moves that a running turn delayed (`busy-tool`, `queued`, `busy-wait`, `busy-wait-r2`):
+     - The job's state and the parked record are first seen 5.37 to 5.78 s after ←.
+     - Then the row comes 0.42 to 0.58 s after the park, and the worker's record 0.70 to 1.03 s after it.
+   What this means for Design §2:
+     - The registry's first read of a park finds the job's state naming Y.
+     - §2's second row (custody on Y) lasts until the worker registers: 0.68 to 1.99 s in these runs.
+     - §2's third row (nothing names Y) was never seen.
+     - The parked record keeps sessionId X, kind 'interactive' and `parkedJobId: J` (Y's first eight characters) until
+       its process ends (answer 12).
 
-3. /background (set `slash`). It writes the `continued-in` row as ← does (1.0 s), followed by bookkeeping only
-   (cost-state, file-history-snapshot, last-prompt). It does not park the terminal: the terminal's process exits about
-   a second after the command, its registry record goes with it (before the worker's record appears, about 0.6 s
-   later), and no record ever carries `parkedJobId`. The old bridge's socket goes with the process (its stream ends; a
-   `deliver` finds no socket). So §1's first trigger holds and its second does not exist for /background: not a stop.
-   It contradicts §2's "the record must never read held by nobody between the move and the worker's registration":
-   under /background X's holder ends with nothing in the registry naming Y. Written into the spec's §2 and raised for
-   the author.
+3. /background (sets `slash`, `slash-r2`, `slash-r3`, and `sheet-slash`, whose question is answer 14's).
+   - It writes the `continued-in` row as ← does. Only bookkeeping rows follow it (cost-state, file-history-snapshot,
+     last-prompt).
+   - It parks nothing. The terminal's process exits, its registry record goes with it, and no record ever carries
+     `parkedJobId`.
+   - The old bridge's socket goes with the process: its stream ends, a `deliver` finds no socket, and GET /status finds
+     none.
+   - First observations in each run, in ms after Enter:
+       set           job's state   row       X's record gone in   worker's record
+       slash         by 79         by 437    (445, 453]           by 868
+       slash-r2      by 30         by 407    (415, 423]           by 714
+       slash-r3      by 63         by 403    (403, 410]           by 641
+       sheet-slash   by 73         by 755    (769, 776]           by 1199
+   - In every run the row was on disk at a poll that still found X's record. So the record went after the row, 0 to
+     14 ms after the row was first seen.
+   - The job's state naming Y was on disk well before X's record went.
+   - The record never went before the row, so there is no worst gap to report. The closest run was slash-r3: the row
+     and X's record were both on disk at the poll at 403 ms, and the record was gone by 410 ms.
+   - The worker's record appeared 224 to 423 ms after X's record went (bounds from the two polls). This supersedes the
+     632 ms of the first recording, which sampled about every 0.6 s.
+   - So §1's first trigger holds for /background and its second does not exist: not a stop.
+   - Under /background, X's holder ends with no parked record naming Y. In the order above, the job's state and the
+     row are on disk when X's record goes. See the spec's §2, "/background hands off by exiting", and Decision Log 10.
 
-4. A turn running at the move (sets `busy-tool`, `busy-stream`, `busy-stream-r2`, `agent`). The move waits: X writes a
-   `system` row "Backgrounding after the current tool finishes…" and the job, the park and the row come only when the
-   running tool (`busy-tool`: a Bash sleep) or the reply being streamed (`busy-stream`: the stub answering after 8 s)
-   has finished, 5.4 to 6.1 s after the keypress in these runs. After a tool, the worker carries the turn on: Y's
-   transcript is born then, with no prompt (3.5 s after the worker registers), holding the turn's next reply and
-   its `turn_duration`. After a streamed reply, the reply is X's last conversation row and is copied; X's
-   `stop_hook_summary` for it, written during the delay, is not copied to Y, and the next copied row (the cron carry)
-   has its `parentUuid` re-linked past it; and that turn gets no `turn_duration` in either transcript (both
-   `busy-stream` runs). A background agent running at the move does not delay it (`agent`, below in 6). Judged after
-   the turn's end (its `turn_duration`, or the reply's row) and five seconds of no write to either transcript: in no
-   run is a row with a `uuid` written to X after its `continued-in` row; the row is always within X's last 64 KiB. The
-   X-only `stop_hook_summary` is before the seam and draws nothing in MAWS (backfill.ts maps it to no event), so
-   nothing is lost from view at phase 2: not a stop. Written into the spec's §4, with the missing `turn_duration` left
-   to M3.
+4. A turn running at the move (sets `busy-tool`, `busy-wait`, `busy-wait-r2`, `busy-stream`, `busy-stream-r2`,
+   `agent`).
+   These are judged at the stated point of completion (scenarios.py `completion`), which is reached when:
+     - the turn running at the move has ended in the terminal's debug log; and
+     - no turn the worker's process began is still open in its debug log; and
+     - five seconds then pass with no write to either transcript.
+   The logs are read again after the quiet. Every set here reached that point: its `completion` entry has
+   `proven: true` and the log lines it rests on.
+   - A tool running (`busy-tool`: a Bash sleep).
+       - The move waits for the tool. X writes a `system` row "Backgrounding after the current tool finishes…".
+       - The job, the park and the row come 5.37 s after ←.
+       - The terminal's part of the turn ends at the tool (`turn 2 end … stop=tool_use`).
+       - The worker carries the turn on and ends it (`stop=end_turn` in its log).
+       - Y's transcript is born before any prompt, holding the turn's next reply and its `turn_duration`.
+   - A request waiting on the model (`busy-wait`, both runs: the stub sends nothing for 8 s).
+       - The move waits for the reply, which arrives in X. The park comes 5.55 s and 5.78 s after ←.
+       - X's `stop_hook_summary` for that reply is written during the delay and is not copied to Y.
+       - The next copied row (the cron carry) has its `parentUuid` re-linked past that summary.
+       - That turn has no `turn_duration` in either transcript.
+       - The worker runs no turn before the prompt sent to Y.
+       - Y's transcript is born at the worker's start (6.4 s and 6.8 s), holding X's copied chain.
+   - A reply partly streamed (`busy-stream`, both runs).
+       - The stub sends the reply's first text, then holds the rest for 8 s. The move came 2.6 s and 2.7 s after the
+         first part was sent.
+       - The move is not delayed: the park is first seen by 24 ms and 59 ms.
+       - The terminal's turn ends cut off (`stop=null`), and X keeps no part of the reply. X's last conversation rows
+         are the prompt and its attachments, then the `continued-in` row.
+       - The worker resumes the interrupted reply in Y. Y's first rows of its own are:
+           - a `system` `informational` row, "Continuing an interrupted response. Text before the interruption:\n\n
+             STREAMED begun";
+           - a meta user row quoting the partial output in <interrupted-output>;
+           - the model's reply.
+       - That turn ends in Y with a `turn_duration`.
+       - Y's transcript is born when the worker resumes the reply, 1.1 s and 0.9 s after ←, before any prompt. The stub
+         answers the resume with its whole scripted reply.
+   - A background agent running at the move does not delay it (`agent`; answer 6).
+   - In no run is a row with a `uuid` written to X after its `continued-in` row, and the row is always within X's last
+     64 KiB.
+   - Every conversation row of X is in Y, in order, except busy-wait's `stop_hook_summary`. That row comes before the
+     seam and draws nothing in MAWS (backfill.ts maps it to no event), so nothing is lost from view at phase 2: not a
+     stop.
+   - The first recording of `busy-stream` held the request waiting, not a reply streaming. That case is now the
+     `busy-wait` sets.
 
-5. A lane A send at the move (sets `race`, `queued`). A `deliver` posted 0.3 s after ← was answered `submitted`; the
-   bridge then said `session` `moved` (no successor yet) and settled that key on its stream `delivered`, outcome
-   `refused`, code `moved`, exactly once; it entered nowhere. Posts at 1, 2 and 3 s were answered `{ok: false, code:
-   'moved'}` with no successor; one after the bridge named the successor carried it. This is the bridge's contract as
-   the spec's Terms state it. A `deliver` posted while a turn ran, before the move (`queued`), is entered at once, as a
-   sminos `plugin_note` holding the words (`heldContent`) in X; the note is copied to Y, where the worker's turn
-   releases it (`content`) and the model reads the words. The stream says `entered` and nothing more.
+5. A lane A send at the move (sets `race`, `queued`).
+   - A `deliver` posted 0.3 s after ← (`race`):
+       - It was answered `submitted`.
+       - The bridge then said `session` `moved`, with no successor yet.
+       - The bridge settled that key on its stream once: `delivered`, outcome `refused`, code `moved`. The send
+         entered nowhere.
+   - Later posts were answered `{ok: false, code: 'moved'}`. One posted after the bridge named the successor carried
+     the successor. This is the bridge's contract as the spec's Terms state it.
+   - A `deliver` posted while a turn ran, before the move (`queued`):
+       - It is entered at once, as a sminos `plugin_note` in X holding the words (`heldContent`).
+       - The note is copied to Y, where the worker's turn releases it (`content`) and the model reads the words.
+       - The stream says `entered` and nothing more.
 
-6. Sidecars and titles (sets `sidecars`, `agent`). Before the move X made a task, a durable cron, a foreground agent,
-   a spilled Bash result (tool-results/) and a custom title (/rename, which also writes custom-title.json). Y's
-   directory holds none of X's: not the finished agent's transcript or meta, not the spill, not custom-title.json;
-   only Y's own agent, whose rows carry Y's id. So the fork does not copy sidecars: a binding's `earlier` is built
-   (spec §4, M1, M3). A background agent running at the move (`agent`) is interrupted in X's process ("[Request
-   interrupted by user]" in its file), resumed by the worker under the same agent id, and listed in Y's subagents/ as
-   a symbolic link to X's agent file (its meta copied); its rows after the move, under Y's session id, are written
-   through the link into X's file. Workflow files: not recorded (no workflow was run); they live under the same
-   directory, so `earlier` covers them alike. Titles: Y's first row restates X's custom title, {type:
-   'custom-title', customTitle, sessionId: Y}, and Y repeats it later. Whether Y restates an `ai-title`:
-   INCONCLUSIVE — no X in any run had an `ai-title` row (the engine wrote one only in a background session, Y, in an
-   exploratory run); the engine's metadata re-append (`planReAppendSessionMetadata`, in the bundle's strings) treats
-   `custom-title` and `ai-title` alike. A further run needs an X with an `ai-title`, which a second move (Y → Z after Y
-   wrote one) would give. The spec's carrying of engine titles across stays, so nothing rests on it.
+6. Sidecars and titles (sets `sidecars`, `agent`).
+   - Before the move, X made:
+       - a task;
+       - a durable cron;
+       - a foreground agent;
+       - a spilled Bash result (tool-results/);
+       - a custom title (/rename, which also writes custom-title.json).
+   - The fork leaves these in X's directory alone:
+       - the finished agent's transcript and its meta;
+       - the spill;
+       - custom-title.json.
+   - Y's directory holds only Y's own agent, whose rows carry Y's id. So a binding's `earlier` is built (spec §4, M1,
+     M3).
+   - A background agent running at the move (`agent`):
+       - It is interrupted in X's process ("[Request interrupted by user]" in its file).
+       - The worker resumes it under the same agent id.
+       - Its meta is copied into Y's subagents/.
+       - Its transcript is a symbolic link there to X's agent file. Its rows after the move, under Y's session id, are
+         written through the link into X's file.
+       - Y's transcript is born at the worker's first turn, the one the agent's end begins, before anything is sent
+         to Y. Y's first row of its own is the agent's <task-notification>.
+   - Workflow files: not recorded (no workflow was run). They live under the same directory, so `earlier` covers them
+     alike.
+   - Titles: Y's first row restates X's custom title, {type: 'custom-title', customTitle, sessionId: Y}, and Y repeats
+     it later.
+   - Whether Y restates an `ai-title`: INCONCLUSIVE.
+       - No X in any run had an `ai-title` row. The engine wrote one only in a background session, a Y, in an
+         exploratory run.
+       - The engine's metadata re-append (`planReAppendSessionMetadata`, in the bundle's strings) treats
+         `custom-title` and `ai-title` alike.
+       - A further run needs an X with an `ai-title`. A second move (Y → Z, after Y wrote one) would give one.
+       - The spec carries engine titles across either way, so nothing rests on this answer.
 
-7. A long session (set `long`). Thirty turns, each writing a new file, then ←. Y's head holds every
-   file-history-snapshot row of X (X: one before each prompt) before its first conversation row: Y's root row begins
-   past its first 64 KiB, so Y's head window is bookkeeping only. X's own root is at its start. This confirms the
-   spec's "The check" and M1's "the root is read past the head".
+7. A long session (set `long`).
+   - The run: thirty turns, each writing a new file, then ←.
+   - Before its first conversation row, Y's head holds every file-history-snapshot row of X (X writes one before each
+     prompt).
+   - Y's root row begins past its first 64 KiB, so Y's head window is bookkeeping only. X's own root is at its start.
+   - This confirms the spec's "The check" and M1's "the root is read past the head".
 
-8. Other commands (sets `others`, `forks`). /branch (a new session the terminal continues in), /clear, `claude -p
-   --resume X`, `claude -p --resume X --fork-session`, /fork (a copy into a new background session, written at once,
-   the terminal keeps X) and `claude --bg --resume X` of a session nobody runs (backgrounded under X's own id) write no
-   `continued-in` row anywhere: not a stop.
+8. Other commands (sets `others`, `forks`).
+   Each command was checked to have done what it does, and none wrote a `continued-in` row anywhere. The claim covers
+   only these invocation forms:
+     - /branch typed in the terminal: a new session the terminal goes on in, whose rows carry `forkedFrom` naming X.
+     - /clear typed: a new session, holding the next typed prompt.
+     - `claude -p <prompt> --resume X`: exit 0, and the prompt lands in X itself.
+     - `claude -p <prompt> --resume X --fork-session`: exit 0, and a new session holds X's history and the prompt.
+     - /fork typed: a copy into a new background session, made at once.
+         - The copy is its own job, with X's transcript as its parent-transcript.jsonl, and its rows carry
+           `sessionKind: 'bg'`.
+         - The terminal keeps X: its next prompt lands in X.
+     - `claude --bg --resume X` of a session nobody runs: exit 0, a job under X's own id, and X backgrounded under its
+       own id.
+   Not tried:
+     - an interactive `claude --resume`;
+     - /branch or /fork from a session already in the background.
+   Not a stop.
 
-9. Removing the job (sets `remove-ctrlx`, `remove-stop`). ctrl+x on the moved session in the agents view stops the job,
-   as `claude stop J` does: the job's state reads `stopped`, the worker's record goes, the terminal's record stays
-   parked (sessionId X, parkedJobId J); Y's transcript stays. A unique prompt then typed lands in a new transcript, a
-   new background session (the agents view's prompt starts one, on the spare). After Esc ("returns to it") the job is
-   started again under the same id Y (state starting, running; the worker's record again) and a unique prompt lands in
-   Y. Neither lands in X, and the terminal's session id stays X. A second ctrl+x on the stopped job (exploratory run
-   only) left the same state.
+9. Removing the job (sets `remove-ctrlx`, `remove-stop`).
+   - ctrl+x on the moved session in the agents view stops the job, as `claude stop J` does.
+   - After the removal:
+       - the job's state reads `stopped`;
+       - the worker's record goes;
+       - the terminal's record stays parked (sessionId X, parkedJobId J);
+       - Y's transcript stays.
+   - A unique prompt then typed lands in a new transcript, a new background session: the agents view's prompt starts
+     one, on the spare.
+   - After Esc ("returns to it"):
+       - The job starts again under the same id Y: its state reads starting, then running, and the worker's record is
+         back.
+       - A unique prompt lands in Y.
+   - Neither prompt lands in X, and the terminal's session id stays X.
+   - A second ctrl+x on the stopped job (exploratory run only) left the same state.
 
-10. ← again after the return (set `again`). After the return a unique prompt lands in Y. ← again shows the agents view;
-    nothing changes on disk (the same registry records, the same job, no new `continued-in` row in X or Y); after the
-    second return a unique prompt lands in Y.
+10. ← again after the return (set `again`).
+    - After the return, a unique prompt lands in Y.
+    - ← again shows the agents view and changes nothing on disk: the same registry records, the same job, and no new
+      `continued-in` row in X or Y.
+    - After the second return, a unique prompt lands in Y.
 
-11. The task list and scheduled jobs (set `sidecars`). The worker's list is tasks/Y/, written within 0.1 s of the
-    move with a copy of X's task (same id, same content); Y's own task is added there as id 2. X's list keeps its own.
-    A durable job made before the move keeps `createdBySessionId: X` in .claude/scheduled_tasks.json after it.
+11. The task list and scheduled jobs (set `sidecars`).
+    - The worker's list is tasks/Y/. It is written within 0.1 s of the move, with a copy of X's task (same id, same
+      content). Y's own task is added there as id 2.
+    - X's list keeps its own task. Each list's folder also holds the engine's empty `.lock`.
+    - A durable job made before the move still has `createdBySessionId: X` in .claude/scheduled_tasks.json after it.
 
-12. The terminal's exit after the move (sets `exit-ctrlc`, `exit-hup`: ctrl+c twice in the agents view, and SIGHUP as
-    a closed window sends). X gains `last-prompt` and `cost-state` rows, no row with a `uuid`; the terminal's parked
-    record is removed within a sample; the worker's record and the job are unchanged.
+12. The terminal's exit after the move (sets `exit-ctrlc`, `exit-hup`).
+    - The exits: ctrl+c twice in the agents view, and SIGHUP, as a closed window sends.
+    - X gains `last-prompt` and `cost-state` rows, and no row with a `uuid`.
+    - The terminal's parked record goes when its process ends.
+    - The worker's record and the job are unchanged.
 
-13. The worker ending before any prompt reached it (set `stopped-early`). `claude stop J` before any prompt: the job's
-    state reads `stopped`, the worker's record goes, the terminal stays parked on J, and Y has no transcript. The
-    return in the agents view starts the job again under Y (its record back before any transcript), and a prompt then
-    typed lands in Y, which is born then. A job retired while idle: NOT RECORDED — the idle retirement's delay is not
-    known and no run waited for it; a further run needs the delay (or a run left idle for it) and the same samples.
-    Spec §3's undoing of a phase-1 continuation and its re-application when the job runs again cover both.
+13. The worker ending before any prompt reached it (set `stopped-early`).
+    - `claude stop J` before any prompt:
+        - the job's state reads `stopped`;
+        - the worker's record goes;
+        - the terminal stays parked on J;
+        - Y has no transcript.
+    - The return in the agents view starts the job again under Y. Its record is back before any transcript.
+    - A prompt then typed lands in Y, which is born then.
+    - A job retired while idle: NOT RECORDED.
+        - The idle retirement's delay is not known, and no run waited for it.
+        - A further run needs the delay (or a run left idle long enough) and the same samples.
+    - Spec §3 undoes a phase-1 continuation and re-applies it when the job runs again. This covers both cases.
 
-14. A sheet question open at the move (set `sheet`). With the sheet on (SMINOS_QUESTION_SHEET, a surface registered and
-    alive, as MAWS has them), the session asked one question through sminos's AskUserQuestion; it was q1 on X's sheet
-    record. After ← it stays on X's record; Y gets a record of its own holding no question. An answer given on X's
-    record (`sminos sheet answer`) is applied there and sits pending, `taken: false`, and was still pending after a
-    turn of Y's; no transcript received it. So on sminos 1.71.1 an answer given on the old record is delivered nowhere.
-    Written into the spec's §6 and §9 (delivery is sminos's thread's).
+14. A sheet question open at the move (sets `sheet` with ←, `sheet-slash` with /background).
+    - Setup:
+        - The sheet is on, as MAWS has it: SMINOS_QUESTION_SHEET is set, and a surface is registered and alive.
+        - The session asked one question through sminos's AskUserQuestion. It was q1 on X's sheet record.
+    - After ← (`sheet`):
+        - q1 stays on X's record. Y gets a record of its own, holding no question.
+        - An answer given on X's record (`sminos sheet answer`) is applied there and sits pending, `taken: false`.
+        - It was still pending after the one turn of Y's that the run recorded. No transcript received it.
+    - After /background (`sheet-slash`):
+        - q1 stays open on X's record. Y's record starts empty.
+        - An answer given on X's record is `queued`, and no process applies it, since X's has exited.
+        - At the run's end q1 is still open there, with nothing pending, and no transcript received the pick.
+        - Y's record later holds a q2. This is the stub's doing, not a carried q1: Y's prompt history holds the
+          scripted prompt, so the stub's script asked the same question again in Y's turn.
+    - So on sminos 1.71.1, an answer given on the old record:
+        - stayed untaken through the recorded successor turn, after ←;
+        - stayed unapplied, after /background.
+    - Written into the spec's §6 and §9. Where the answer is delivered is sminos's thread's to decide.
 
 Beside the questions.
-  - The rig as first committed copied the person's own CLAUDE.md into the recorded transcript: its working folder was
-    under the person's home, and the engine reads each ancestor's CLAUDE.md and .claude/CLAUDE.md as project
-    instructions. Fixed before anything was recorded (the working folder is under /tmp).
-  - The background host keeps its sockets under /tmp/cc-daemon-<uid>/<hash>/, one hash per config directory, so the
-    scratch config's host is its own.
+  - /background sent to an engine run as MAWS runs its own sessions (set `stream-json-background`).
+      - First form: `claude -p --input-format stream-json --output-format stream-json --verbose`. After one turn,
+        /background is sent as a stream-json user message.
+      - Second form: /background as the text prompt of `claude -p --output-format stream-json --verbose --resume <id>`,
+        after one turn of that session.
+      - The engine treats the two forms alike. It answers with an assistant text and a `result` (success, num_turns 0)
+        reading "/background isn't available in this environment.".
+      - Nothing moves: no `continued-in` row, no job under jobs/, no background record.
+      - The stream-json process kept running until its input was closed, then exited 0. The text form exited 0.
+      - The `system` lines are the hooks' (hook_started, hook_response) and `init`; the --resume form adds a
+        `ui_invalidate`. None of them says anything of a move.
+  - The rig as first committed copied the person's own CLAUDE.md into the recorded transcript.
+      - Its working folder was under the person's home, and the engine reads each ancestor's CLAUDE.md and
+        .claude/CLAUDE.md as project instructions.
+      - This was fixed before anything was recorded: the working folder is now under /tmp.
+  - The background host keeps its sockets under /tmp/cc-daemon-<uid>/<first 8 hex of sha256(config dir)>/.
+      - So the scratch config's host is its own.
+      - The rig removes that folder at the end of each run.

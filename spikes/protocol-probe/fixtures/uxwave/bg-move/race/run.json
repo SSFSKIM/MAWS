@@ -1,12 +1,12 @@
 {
  "scenario": "race",
  "engine": "2.1.333",
- "old": "42a164ad-3c1c-4769-9389-1fe0669794b1",
+ "old": "c33c8597-2533-440d-adfe-36416d394f20",
  "timeline": [
   {
-   "t": -3477,
+   "t": -3534,
    "what": "started",
-   "sid": "42a164ad-3c1c-4769-9389-1fe0669794b1",
+   "sid": "c33c8597-2533-440d-adfe-36416d394f20",
    "screen": [
     " ▐▛███▛█   Claude Code v2.1.333",
     "▝▜██████▀  Haiku 4.5 · API Usage Billing",
@@ -19,7 +19,7 @@
    ]
   },
   {
-   "t": -2295,
+   "t": -2272,
    "what": "prompted",
    "text": "WARMUP hello",
    "idle": true,
@@ -30,7 +30,7 @@
     "▎ Debug mode enabled · logging to /scratch/run/debug.log",
     "❯ WARMUP hello",
     "⏺ ok",
-    "✻ Worked for 0s · done 오전 8:56",
+    "✻ Crunched for 0s · done 오전 10:03",
     "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
     "❯",
     "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
@@ -38,7 +38,7 @@
    ]
   },
   {
-   "t": -9,
+   "t": -19,
    "what": "quiet",
    "seconds": 2.0,
    "screen": [
@@ -48,7 +48,7 @@
     "▎ Debug mode enabled · logging to /scratch/run/debug.log",
     "❯ WARMUP hello",
     "⏺ ok",
-    "✻ Worked for 0s · done 오전 8:56",
+    "✻ Crunched for 0s · done 오전 10:03",
     "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
     "❯",
     "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
@@ -56,7 +56,7 @@
    ]
   },
   {
-   "t": 0,
+   "t": -9,
    "what": "move",
    "how": "left",
    "screen": [
@@ -66,7 +66,7 @@
     "▎ Debug mode enabled · logging to /scratch/run/debug.log",
     "❯ WARMUP hello",
     "⏺ ok",
-    "✻ Worked for 0s · done 오전 8:56",
+    "✻ Crunched for 0s · done 오전 10:03",
     "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
     "❯",
     "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
@@ -74,9 +74,9 @@
    ]
   },
   {
-   "t": 3012,
+   "t": 3008,
    "what": "successor",
-   "sid": "d416ff5f-0f8b-470b-bfb2-b39665b99a2f",
+   "sid": "18d5123e-a273-4444-bd40-2604b98c880e",
    "screen": [
     "  Your session moved to the background · enter opens it · esc returns to it · ctrl+c twice exits and it keeps running",
     "  Needs input",
@@ -95,7 +95,7 @@
    ]
   },
   {
-   "t": 3020,
+   "t": 4002,
    "what": "bridge-moved",
    "named": true,
    "screen": [
@@ -116,7 +116,7 @@
    ]
   },
   {
-   "t": 14159,
+   "t": 15090,
    "what": "quiet",
    "seconds": 3.0,
    "screen": [
@@ -137,7 +137,7 @@
    ]
   },
   {
-   "t": 14170,
+   "t": 15102,
    "what": "holders",
    "holders": {
     "MKRACE1": [],
@@ -163,7 +163,7 @@
    ]
   },
   {
-   "t": 14178,
+   "t": 15111,
    "what": "end",
    "screen": [
     "  Your session moved to the background · enter opens it · esc returns to it · ctrl+c twice exits and it keeps running",
@@ -191,16 +191,17 @@
    "sidecars": [],
    "tasks": [],
    "mtimes": {},
-   "t": -7344
+   "t": -8526,
+   "prev": null
   },
   {
    "registry": {
-    "82062.json": {
-     "pid": 82062,
-     "sessionId": "42a164ad-3c1c-4769-9389-1fe0669794b1",
+    "10018.json": {
+     "pid": 10018,
+     "sessionId": "c33c8597-2533-440d-adfe-36416d394f20",
      "cwd": "/scratch/work",
-     "startedAt": 1796144182185,
-     "procStart": "Tue Dec  1 16:56:21 2026",
+     "startedAt": 1796148174701,
+     "procStart": "Tue Dec  1 18:02:53 2026",
      "version": "2.1.333",
      "peerProtocol": 1,
      "peerFeatures": [
@@ -212,13 +213,10 @@
      "entrypoint": "cli",
      "pidDomain": "darwin",
      "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/82062.sock",
-     "name": "work-8f",
+     "messagingSocketPath": "/tmp/cc-socks/10018.sock",
+     "name": "work-7e",
      "nameSource": "derived",
-     "nameSince": 1796144182185,
-     "status": "idle",
-     "updatedAt": 1796144182336,
-     "statusUpdatedAt": 1796144182336
+     "nameSince": 1796148174701
     }
    },
    "jobs": {},
@@ -226,18 +224,19 @@
    "sidecars": [],
    "tasks": [],
    "mtimes": {
-    "sessions/82062.json": 1796144182370
+    "sessions/10018.json": 1796148174701
    },
-   "t": -6835
+   "t": -7517,
+   "prev": -8024
   },
   {
    "registry": {
-    "82062.json": {
-     "pid": 82062,
-     "sessionId": "42a164ad-3c1c-4769-9389-1fe0669794b1",
+    "10018.json": {
+     "pid": 10018,
+     "sessionId": "c33c8597-2533-440d-adfe-36416d394f20",
      "cwd": "/scratch/work",
-     "startedAt": 1796144182185,
-     "procStart": "Tue Dec  1 16:56:21 2026",
+     "startedAt": 1796148174701,
+     "procStart": "Tue Dec  1 18:02:53 2026",
      "version": "2.1.333",
      "peerProtocol": 1,
      "peerFeatures": [
@@ -249,18 +248,56 @@
      "entrypoint": "cli",
      "pidDomain": "darwin",
      "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/82062.sock",
-     "name": "work-8f",
+     "messagingSocketPath": "/tmp/cc-socks/10018.sock",
+     "name": "work-7e",
      "nameSource": "derived",
-     "nameSince": 1796144182185,
+     "nameSince": 1796148174701,
+     "status": "idle",
+     "updatedAt": 1796148175120,
+     "statusUpdatedAt": 1796148175120
+    }
+   },
+   "jobs": {},
+   "transcripts": {},
+   "sidecars": [],
+   "tasks": [],
+   "mtimes": {
+    "sessions/10018.json": 1796148175185
+   },
+   "t": -7013,
+   "prev": -7517
+  },
+  {
+   "registry": {
+    "10018.json": {
+     "pid": 10018,
+     "sessionId": "c33c8597-2533-440d-adfe-36416d394f20",
+     "cwd": "/scratch/work",
+     "startedAt": 1796148174701,
+     "procStart": "Tue Dec  1 18:02:53 2026",
+     "version": "2.1.333",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "interactive",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/10018.sock",
+     "name": "work-7e",
+     "nameSource": "derived",
+     "nameSince": 1796148174701,
      "status": "busy",
-     "updatedAt": 1796144186193,
-     "statusUpdatedAt": 1796144186193
+     "updatedAt": 1796148179204,
+     "statusUpdatedAt": 1796148179204
     }
    },
    "jobs": {},
    "transcripts": {
-    "42a164ad-3c1c-4769-9389-1fe0669794b1": {
+    "c33c8597-2533-440d-adfe-36416d394f20": {
      "size": 29744,
      "rows": 14,
      "continuedIn": []
@@ -269,19 +306,20 @@
    "sidecars": [],
    "tasks": [],
    "mtimes": {
-    "sessions/82062.json": 1796144186198,
-    "projects/-scratch-work/42a164ad-3c1c-4769-9389-1fe0669794b1.jsonl": 1796144186322
+    "sessions/10018.json": 1796148179214,
+    "projects/-scratch-work/c33c8597-2533-440d-adfe-36416d394f20.jsonl": 1796148179343
    },
-   "t": -2768
+   "t": -2982,
+   "prev": -3488
   },
   {
    "registry": {
-    "82062.json": {
-     "pid": 82062,
-     "sessionId": "42a164ad-3c1c-4769-9389-1fe0669794b1",
+    "10018.json": {
+     "pid": 10018,
+     "sessionId": "c33c8597-2533-440d-adfe-36416d394f20",
      "cwd": "/scratch/work",
-     "startedAt": 1796144182185,
-     "procStart": "Tue Dec  1 16:56:21 2026",
+     "startedAt": 1796148174701,
+     "procStart": "Tue Dec  1 18:02:53 2026",
      "version": "2.1.333",
      "peerProtocol": 1,
      "peerFeatures": [
@@ -293,18 +331,63 @@
      "entrypoint": "cli",
      "pidDomain": "darwin",
      "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/82062.sock",
-     "name": "work-8f",
+     "messagingSocketPath": "/tmp/cc-socks/10018.sock",
+     "name": "work-7e",
      "nameSource": "derived",
-     "nameSince": 1796144182185,
-     "status": "idle",
-     "updatedAt": 1796144186926,
-     "statusUpdatedAt": 1796144186926
+     "nameSince": 1796148174701,
+     "status": "busy",
+     "updatedAt": 1796148179204,
+     "statusUpdatedAt": 1796148179204
     }
    },
    "jobs": {},
    "transcripts": {
-    "42a164ad-3c1c-4769-9389-1fe0669794b1": {
+    "c33c8597-2533-440d-adfe-36416d394f20": {
+     "size": 270962,
+     "rows": 29,
+     "continuedIn": []
+    }
+   },
+   "sidecars": [],
+   "tasks": [],
+   "mtimes": {
+    "sessions/10018.json": 1796148179214,
+    "projects/-scratch-work/c33c8597-2533-440d-adfe-36416d394f20.jsonl": 1796148179664
+   },
+   "t": -2476,
+   "prev": -2982
+  },
+  {
+   "registry": {
+    "10018.json": {
+     "pid": 10018,
+     "sessionId": "c33c8597-2533-440d-adfe-36416d394f20",
+     "cwd": "/scratch/work",
+     "startedAt": 1796148174701,
+     "procStart": "Tue Dec  1 18:02:53 2026",
+     "version": "2.1.333",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "interactive",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/10018.sock",
+     "name": "work-7e",
+     "nameSource": "derived",
+     "nameSince": 1796148174701,
+     "status": "idle",
+     "updatedAt": 1796148180035,
+     "statusUpdatedAt": 1796148180035
+    }
+   },
+   "jobs": {},
+   "transcripts": {
+    "c33c8597-2533-440d-adfe-36416d394f20": {
      "size": 272127,
      "rows": 31,
      "continuedIn": []
@@ -313,19 +396,20 @@
    "sidecars": [],
    "tasks": [],
    "mtimes": {
-    "sessions/82062.json": 1796144186931,
-    "projects/-scratch-work/42a164ad-3c1c-4769-9389-1fe0669794b1.jsonl": 1796144187033
+    "sessions/10018.json": 1796148180041,
+    "projects/-scratch-work/c33c8597-2533-440d-adfe-36416d394f20.jsonl": 1796148180146
    },
-   "t": -2257
+   "t": -1973,
+   "prev": -2476
   },
   {
    "registry": {
-    "82062.json": {
-     "pid": 82062,
-     "sessionId": "42a164ad-3c1c-4769-9389-1fe0669794b1",
+    "10018.json": {
+     "pid": 10018,
+     "sessionId": "c33c8597-2533-440d-adfe-36416d394f20",
      "cwd": "/scratch/work",
-     "startedAt": 1796144182185,
-     "procStart": "Tue Dec  1 16:56:21 2026",
+     "startedAt": 1796148174701,
+     "procStart": "Tue Dec  1 18:02:53 2026",
      "version": "2.1.333",
      "peerProtocol": 1,
      "peerFeatures": [
@@ -337,18 +421,18 @@
      "entrypoint": "cli",
      "pidDomain": "darwin",
      "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/82062.sock",
-     "name": "work-8f",
+     "messagingSocketPath": "/tmp/cc-socks/10018.sock",
+     "name": "work-7e",
      "nameSource": "derived",
-     "nameSince": 1796144182185,
+     "nameSince": 1796148174701,
      "status": "idle",
-     "updatedAt": 1796144189342,
-     "statusUpdatedAt": 1796144186926,
-     "parkedJobId": "d416ff5f"
+     "updatedAt": 1796148182401,
+     "statusUpdatedAt": 1796148180035,
+     "parkedJobId": "18d5123e"
     }
    },
    "jobs": {
-    "d416ff5f": {
+    "18d5123e": {
      "state": "working",
      "detail": "ok",
      "tempo": "blocked",
@@ -379,18 +463,18 @@
      },
      "interactiveLineage": true,
      "intent": "WARMUP hello",
-     "sessionId": "d416ff5f-0f8b-470b-bfb2-b39665b99a2f",
-     "resumeSessionId": "d416ff5f-0f8b-470b-bfb2-b39665b99a2f",
-     "daemonShort": "d416ff5f",
+     "sessionId": "18d5123e-a273-4444-bd40-2604b98c880e",
+     "resumeSessionId": "18d5123e-a273-4444-bd40-2604b98c880e",
+     "daemonShort": "18d5123e",
      "cwd": "/scratch/work",
-     "createdAt": "2026-12-01T16:56:29.340Z",
-     "updatedAt": "2026-12-01T16:56:29.340Z",
+     "createdAt": "2026-12-01T18:03:02.399Z",
+     "updatedAt": "2026-12-01T18:03:02.399Z",
      "firstTerminalAt": null,
      "backend": "daemon"
     }
    },
    "transcripts": {
-    "42a164ad-3c1c-4769-9389-1fe0669794b1": {
+    "c33c8597-2533-440d-adfe-36416d394f20": {
      "size": 273119,
      "rows": 33,
      "continuedIn": []
@@ -399,20 +483,21 @@
    "sidecars": [],
    "tasks": [],
    "mtimes": {
-    "sessions/82062.json": 1796144189343,
-    "jobs/d416ff5f/state.json": 1796144189349,
-    "projects/-scratch-work/42a164ad-3c1c-4769-9389-1fe0669794b1.jsonl": 1796144189343
+    "sessions/10018.json": 1796148182402,
+    "jobs/18d5123e/state.json": 1796148182409,
+    "projects/-scratch-work/c33c8597-2533-440d-adfe-36416d394f20.jsonl": 1796148182402
    },
-   "t": 112
+   "t": 47,
+   "prev": -9
   },
   {
    "registry": {
-    "82062.json": {
-     "pid": 82062,
-     "sessionId": "42a164ad-3c1c-4769-9389-1fe0669794b1",
+    "10018.json": {
+     "pid": 10018,
+     "sessionId": "c33c8597-2533-440d-adfe-36416d394f20",
      "cwd": "/scratch/work",
-     "startedAt": 1796144182185,
-     "procStart": "Tue Dec  1 16:56:21 2026",
+     "startedAt": 1796148174701,
+     "procStart": "Tue Dec  1 18:02:53 2026",
      "version": "2.1.333",
      "peerProtocol": 1,
      "peerFeatures": [
@@ -424,18 +509,18 @@
      "entrypoint": "cli",
      "pidDomain": "darwin",
      "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/82062.sock",
-     "name": "work-8f",
+     "messagingSocketPath": "/tmp/cc-socks/10018.sock",
+     "name": "work-7e",
      "nameSource": "derived",
-     "nameSince": 1796144182185,
+     "nameSince": 1796148174701,
      "status": "idle",
-     "updatedAt": 1796144189342,
-     "statusUpdatedAt": 1796144186926,
-     "parkedJobId": "d416ff5f"
+     "updatedAt": 1796148182401,
+     "statusUpdatedAt": 1796148180035,
+     "parkedJobId": "18d5123e"
     }
    },
    "jobs": {
-    "d416ff5f": {
+    "18d5123e": {
      "state": "working",
      "detail": "ok",
      "tempo": "blocked",
@@ -466,42 +551,43 @@
      },
      "interactiveLineage": true,
      "intent": "WARMUP hello",
-     "sessionId": "d416ff5f-0f8b-470b-bfb2-b39665b99a2f",
-     "resumeSessionId": "d416ff5f-0f8b-470b-bfb2-b39665b99a2f",
-     "daemonShort": "d416ff5f",
+     "sessionId": "18d5123e-a273-4444-bd40-2604b98c880e",
+     "resumeSessionId": "18d5123e-a273-4444-bd40-2604b98c880e",
+     "daemonShort": "18d5123e",
      "cwd": "/scratch/work",
-     "createdAt": "2026-12-01T16:56:29.340Z",
-     "updatedAt": "2026-12-01T16:56:29.340Z",
+     "createdAt": "2026-12-01T18:03:02.399Z",
+     "updatedAt": "2026-12-01T18:03:02.399Z",
      "firstTerminalAt": null,
      "backend": "daemon"
     }
    },
    "transcripts": {
-    "42a164ad-3c1c-4769-9389-1fe0669794b1": {
+    "c33c8597-2533-440d-adfe-36416d394f20": {
      "size": 273295,
      "rows": 34,
      "continuedIn": [
-      "d416ff5f-0f8b-470b-bfb2-b39665b99a2f"
+      "18d5123e-a273-4444-bd40-2604b98c880e"
      ]
     }
    },
    "sidecars": [],
    "tasks": [],
    "mtimes": {
-    "sessions/82062.json": 1796144189343,
-    "jobs/d416ff5f/state.json": 1796144189349,
-    "projects/-scratch-work/42a164ad-3c1c-4769-9389-1fe0669794b1.jsonl": 1796144189818
+    "sessions/10018.json": 1796148182402,
+    "jobs/18d5123e/state.json": 1796148182409,
+    "projects/-scratch-work/c33c8597-2533-440d-adfe-36416d394f20.jsonl": 1796148182856
    },
-   "t": 548
+   "t": 491,
+   "prev": 434
   },
   {
    "registry": {
-    "82062.json": {
-     "pid": 82062,
-     "sessionId": "42a164ad-3c1c-4769-9389-1fe0669794b1",
+    "10018.json": {
+     "pid": 10018,
+     "sessionId": "c33c8597-2533-440d-adfe-36416d394f20",
      "cwd": "/scratch/work",
-     "startedAt": 1796144182185,
-     "procStart": "Tue Dec  1 16:56:21 2026",
+     "startedAt": 1796148174701,
+     "procStart": "Tue Dec  1 18:02:53 2026",
      "version": "2.1.333",
      "peerProtocol": 1,
      "peerFeatures": [
@@ -513,21 +599,21 @@
      "entrypoint": "cli",
      "pidDomain": "darwin",
      "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/82062.sock",
-     "name": "work-8f",
+     "messagingSocketPath": "/tmp/cc-socks/10018.sock",
+     "name": "work-7e",
      "nameSource": "derived",
-     "nameSince": 1796144182185,
+     "nameSince": 1796148174701,
      "status": "idle",
-     "updatedAt": 1796144189342,
-     "statusUpdatedAt": 1796144186926,
-     "parkedJobId": "d416ff5f"
+     "updatedAt": 1796148182401,
+     "statusUpdatedAt": 1796148180035,
+     "parkedJobId": "18d5123e"
     },
-    "83255.json": {
-     "pid": 83255,
-     "sessionId": "d416ff5f-0f8b-470b-bfb2-b39665b99a2f",
+    "11575.json": {
+     "pid": 11575,
+     "sessionId": "18d5123e-a273-4444-bd40-2604b98c880e",
      "cwd": "/scratch/work",
-     "startedAt": 1796144190291,
-     "procStart": "Tue Dec  1 16:56:29 2026",
+     "startedAt": 1796148183152,
+     "procStart": "Tue Dec  1 18:03:02 2026",
      "version": "2.1.333",
      "peerProtocol": 1,
      "peerFeatures": [
@@ -539,126 +625,14 @@
      "entrypoint": "cli",
      "pidDomain": "darwin",
      "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/83255.sock",
+     "messagingSocketPath": "/tmp/cc-socks/11575.sock",
      "name": "WARMUP hello",
-     "nameSince": 1796144190291,
-     "jobId": "d416ff5f"
+     "nameSince": 1796148183152,
+     "jobId": "18d5123e"
     }
    },
    "jobs": {
-    "d416ff5f": {
-     "state": "working",
-     "detail": "ok",
-     "tempo": "blocked",
-     "inFlight": {
-      "tasks": 0,
-      "queued": 0,
-      "kinds": []
-     },
-     "needs": "send a prompt to start",
-     "output": null,
-     "children": null,
-     "linkScanOffset": 0,
-     "template": "bg",
-     "respawnFlags": [
-      "--plugin-dir",
-      "/scratch/run/probe-m",
-      "--plugin-dir",
-      "/scratch/sminos-plugin",
-      "--model",
-      "claude-haiku-4-5",
-      "--permission-mode",
-      "default"
-     ],
-     "bgIsolation": "none",
-     "providerEnv": {
-      "CLAUDE_CONFIG_DIR": "/scratch/run/home/.claude",
-      "CLAUDE_BG_SESSION_CREDENTIAL": "env-token"
-     },
-     "interactiveLineage": true,
-     "intent": "WARMUP hello",
-     "sessionId": "d416ff5f-0f8b-470b-bfb2-b39665b99a2f",
-     "resumeSessionId": "d416ff5f-0f8b-470b-bfb2-b39665b99a2f",
-     "daemonShort": "d416ff5f",
-     "cwd": "/scratch/work",
-     "createdAt": "2026-12-01T16:56:29.340Z",
-     "updatedAt": "2026-12-01T16:56:29.340Z",
-     "firstTerminalAt": null,
-     "backend": "daemon"
-    }
-   },
-   "transcripts": {
-    "42a164ad-3c1c-4769-9389-1fe0669794b1": {
-     "size": 273295,
-     "rows": 34,
-     "continuedIn": [
-      "d416ff5f-0f8b-470b-bfb2-b39665b99a2f"
-     ]
-    }
-   },
-   "sidecars": [],
-   "tasks": [],
-   "mtimes": {
-    "sessions/82062.json": 1796144189343,
-    "sessions/83255.json": 1796144190292,
-    "jobs/d416ff5f/state.json": 1796144189349,
-    "projects/-scratch-work/42a164ad-3c1c-4769-9389-1fe0669794b1.jsonl": 1796144189818
-   },
-   "t": 989
-  },
-  {
-   "registry": {
-    "82062.json": {
-     "pid": 82062,
-     "sessionId": "42a164ad-3c1c-4769-9389-1fe0669794b1",
-     "cwd": "/scratch/work",
-     "startedAt": 1796144182185,
-     "procStart": "Tue Dec  1 16:56:21 2026",
-     "version": "2.1.333",
-     "peerProtocol": 1,
-     "peerFeatures": [
-      "notify_idle",
-      "reply_across_default_dirs",
-      "artifact_yield"
-     ],
-     "kind": "interactive",
-     "entrypoint": "cli",
-     "pidDomain": "darwin",
-     "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/82062.sock",
-     "name": "work-8f",
-     "nameSource": "derived",
-     "nameSince": 1796144182185,
-     "status": "idle",
-     "updatedAt": 1796144189342,
-     "statusUpdatedAt": 1796144186926,
-     "parkedJobId": "d416ff5f"
-    },
-    "83255.json": {
-     "pid": 83255,
-     "sessionId": "d416ff5f-0f8b-470b-bfb2-b39665b99a2f",
-     "cwd": "/scratch/work",
-     "startedAt": 1796144190291,
-     "procStart": "Tue Dec  1 16:56:29 2026",
-     "version": "2.1.333",
-     "peerProtocol": 1,
-     "peerFeatures": [
-      "notify_idle",
-      "reply_across_default_dirs",
-      "artifact_yield"
-     ],
-     "kind": "bg",
-     "entrypoint": "cli",
-     "pidDomain": "darwin",
-     "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/83255.sock",
-     "name": "WARMUP hello",
-     "nameSince": 1796144190291,
-     "jobId": "d416ff5f"
-    }
-   },
-   "jobs": {
-    "d416ff5f": {
+    "18d5123e": {
      "state": "working",
      "detail": "ok",
      "tempo": "blocked",
@@ -689,43 +663,44 @@
      },
      "interactiveLineage": true,
      "intent": "WARMUP hello",
-     "sessionId": "d416ff5f-0f8b-470b-bfb2-b39665b99a2f",
-     "resumeSessionId": "d416ff5f-0f8b-470b-bfb2-b39665b99a2f",
-     "daemonShort": "d416ff5f",
+     "sessionId": "18d5123e-a273-4444-bd40-2604b98c880e",
+     "resumeSessionId": "18d5123e-a273-4444-bd40-2604b98c880e",
+     "daemonShort": "18d5123e",
      "cwd": "/scratch/work",
-     "createdAt": "2026-12-01T16:56:29.340Z",
-     "updatedAt": "2026-12-01T16:56:30.308Z",
+     "createdAt": "2026-12-01T18:03:02.399Z",
+     "updatedAt": "2026-12-01T18:03:03.162Z",
      "firstTerminalAt": null,
      "backend": "daemon"
     }
    },
    "transcripts": {
-    "42a164ad-3c1c-4769-9389-1fe0669794b1": {
+    "c33c8597-2533-440d-adfe-36416d394f20": {
      "size": 273295,
      "rows": 34,
      "continuedIn": [
-      "d416ff5f-0f8b-470b-bfb2-b39665b99a2f"
+      "18d5123e-a273-4444-bd40-2604b98c880e"
      ]
     }
    },
    "sidecars": [],
    "tasks": [],
    "mtimes": {
-    "sessions/82062.json": 1796144189343,
-    "sessions/83255.json": 1796144190292,
-    "jobs/d416ff5f/state.json": 1796144190309,
-    "projects/-scratch-work/42a164ad-3c1c-4769-9389-1fe0669794b1.jsonl": 1796144189818
+    "sessions/10018.json": 1796148182402,
+    "sessions/11575.json": 1796148183153,
+    "jobs/18d5123e/state.json": 1796148183163,
+    "projects/-scratch-work/c33c8597-2533-440d-adfe-36416d394f20.jsonl": 1796148182856
    },
-   "t": 1102
+   "t": 782,
+   "prev": 725
   },
   {
    "registry": {
-    "82062.json": {
-     "pid": 82062,
-     "sessionId": "42a164ad-3c1c-4769-9389-1fe0669794b1",
+    "10018.json": {
+     "pid": 10018,
+     "sessionId": "c33c8597-2533-440d-adfe-36416d394f20",
      "cwd": "/scratch/work",
-     "startedAt": 1796144182185,
-     "procStart": "Tue Dec  1 16:56:21 2026",
+     "startedAt": 1796148174701,
+     "procStart": "Tue Dec  1 18:02:53 2026",
      "version": "2.1.333",
      "peerProtocol": 1,
      "peerFeatures": [
@@ -737,21 +712,21 @@
      "entrypoint": "cli",
      "pidDomain": "darwin",
      "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/82062.sock",
-     "name": "work-8f",
+     "messagingSocketPath": "/tmp/cc-socks/10018.sock",
+     "name": "work-7e",
      "nameSource": "derived",
-     "nameSince": 1796144182185,
+     "nameSince": 1796148174701,
      "status": "idle",
-     "updatedAt": 1796144189342,
-     "statusUpdatedAt": 1796144186926,
-     "parkedJobId": "d416ff5f"
+     "updatedAt": 1796148182401,
+     "statusUpdatedAt": 1796148180035,
+     "parkedJobId": "18d5123e"
     },
-    "83255.json": {
-     "pid": 83255,
-     "sessionId": "d416ff5f-0f8b-470b-bfb2-b39665b99a2f",
+    "11575.json": {
+     "pid": 11575,
+     "sessionId": "18d5123e-a273-4444-bd40-2604b98c880e",
      "cwd": "/scratch/work",
-     "startedAt": 1796144190291,
-     "procStart": "Tue Dec  1 16:56:29 2026",
+     "startedAt": 1796148183152,
+     "procStart": "Tue Dec  1 18:03:02 2026",
      "version": "2.1.333",
      "peerProtocol": 1,
      "peerFeatures": [
@@ -763,20 +738,111 @@
      "entrypoint": "cli",
      "pidDomain": "darwin",
      "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/83255.sock",
+     "messagingSocketPath": "/tmp/cc-socks/11575.sock",
      "name": "WARMUP hello",
-     "nameSince": 1796144190291,
-     "jobId": "d416ff5f",
+     "nameSince": 1796148183152,
+     "jobId": "18d5123e",
      "status": "idle",
-     "updatedAt": 1796144190397,
-     "statusUpdatedAt": 1796144190397
-    },
-    "83310.json": {
-     "pid": 83310,
-     "sessionId": "be083daf-1a14-49ce-950a-c3fc5ca0c573",
+     "updatedAt": 1796148183236,
+     "statusUpdatedAt": 1796148183236
+    }
+   },
+   "jobs": {
+    "18d5123e": {
+     "state": "working",
+     "detail": "ok",
+     "tempo": "blocked",
+     "inFlight": {
+      "tasks": 0,
+      "queued": 0,
+      "kinds": []
+     },
+     "needs": "send a prompt to start",
+     "output": null,
+     "children": null,
+     "linkScanOffset": 0,
+     "template": "bg",
+     "respawnFlags": [
+      "--plugin-dir",
+      "/scratch/run/probe-m",
+      "--plugin-dir",
+      "/scratch/sminos-plugin",
+      "--permission-mode",
+      "default",
+      "--model",
+      "claude-haiku-4-5"
+     ],
+     "bgIsolation": "none",
+     "providerEnv": {
+      "CLAUDE_CONFIG_DIR": "/scratch/run/home/.claude",
+      "CLAUDE_BG_SESSION_CREDENTIAL": "env-token"
+     },
+     "interactiveLineage": true,
+     "intent": "WARMUP hello",
+     "sessionId": "18d5123e-a273-4444-bd40-2604b98c880e",
+     "resumeSessionId": "18d5123e-a273-4444-bd40-2604b98c880e",
+     "daemonShort": "18d5123e",
      "cwd": "/scratch/work",
-     "startedAt": 1796144190466,
-     "procStart": "Tue Dec  1 16:56:30 2026",
+     "createdAt": "2026-12-01T18:03:02.399Z",
+     "updatedAt": "2026-12-01T18:03:03.162Z",
+     "firstTerminalAt": null,
+     "backend": "daemon"
+    }
+   },
+   "transcripts": {
+    "c33c8597-2533-440d-adfe-36416d394f20": {
+     "size": 273295,
+     "rows": 34,
+     "continuedIn": [
+      "18d5123e-a273-4444-bd40-2604b98c880e"
+     ]
+    }
+   },
+   "sidecars": [],
+   "tasks": [],
+   "mtimes": {
+    "sessions/10018.json": 1796148182402,
+    "sessions/11575.json": 1796148183293,
+    "jobs/18d5123e/state.json": 1796148183163,
+    "projects/-scratch-work/c33c8597-2533-440d-adfe-36416d394f20.jsonl": 1796148182856
+   },
+   "t": 946,
+   "prev": 890
+  },
+  {
+   "registry": {
+    "10018.json": {
+     "pid": 10018,
+     "sessionId": "c33c8597-2533-440d-adfe-36416d394f20",
+     "cwd": "/scratch/work",
+     "startedAt": 1796148174701,
+     "procStart": "Tue Dec  1 18:02:53 2026",
+     "version": "2.1.333",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "interactive",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/10018.sock",
+     "name": "work-7e",
+     "nameSource": "derived",
+     "nameSince": 1796148174701,
+     "status": "idle",
+     "updatedAt": 1796148182401,
+     "statusUpdatedAt": 1796148180035,
+     "parkedJobId": "18d5123e"
+    },
+    "11575.json": {
+     "pid": 11575,
+     "sessionId": "18d5123e-a273-4444-bd40-2604b98c880e",
+     "cwd": "/scratch/work",
+     "startedAt": 1796148183152,
+     "procStart": "Tue Dec  1 18:03:02 2026",
      "version": "2.1.333",
      "peerProtocol": 1,
      "peerFeatures": [
@@ -788,19 +854,185 @@
      "entrypoint": "cli",
      "pidDomain": "darwin",
      "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/83310.sock",
-     "name": "be083daf",
-     "nameSince": 1796144190466,
+     "messagingSocketPath": "/tmp/cc-socks/11575.sock",
+     "name": "WARMUP hello",
+     "nameSince": 1796148183152,
+     "jobId": "18d5123e",
+     "status": "idle",
+     "updatedAt": 1796148183236,
+     "statusUpdatedAt": 1796148183236
+    },
+    "11600.json": {
+     "pid": 11600,
+     "sessionId": "3fc2387e-dc0c-4663-bc19-f5f4e7178d0b",
+     "cwd": "/scratch/work",
+     "startedAt": 1796148183489,
+     "procStart": "Tue Dec  1 18:03:03 2026",
+     "version": "2.1.333",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "bg",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/11600.sock",
+     "name": "3fc2387e",
+     "nameSince": 1796148183490,
      "agent": "claude",
-     "jobId": "be083daf",
+     "jobId": "3fc2387e",
+     "spare": true
+    }
+   },
+   "jobs": {
+    "18d5123e": {
+     "state": "working",
+     "detail": "ok",
+     "tempo": "blocked",
+     "inFlight": {
+      "tasks": 0,
+      "queued": 0,
+      "kinds": []
+     },
+     "needs": "send a prompt to start",
+     "output": null,
+     "children": null,
+     "linkScanOffset": 0,
+     "template": "bg",
+     "respawnFlags": [
+      "--plugin-dir",
+      "/scratch/run/probe-m",
+      "--plugin-dir",
+      "/scratch/sminos-plugin",
+      "--permission-mode",
+      "default",
+      "--model",
+      "claude-haiku-4-5"
+     ],
+     "bgIsolation": "none",
+     "providerEnv": {
+      "CLAUDE_CONFIG_DIR": "/scratch/run/home/.claude",
+      "CLAUDE_BG_SESSION_CREDENTIAL": "env-token"
+     },
+     "interactiveLineage": true,
+     "intent": "WARMUP hello",
+     "sessionId": "18d5123e-a273-4444-bd40-2604b98c880e",
+     "resumeSessionId": "18d5123e-a273-4444-bd40-2604b98c880e",
+     "daemonShort": "18d5123e",
+     "cwd": "/scratch/work",
+     "createdAt": "2026-12-01T18:03:02.399Z",
+     "updatedAt": "2026-12-01T18:03:03.162Z",
+     "firstTerminalAt": null,
+     "backend": "daemon"
+    }
+   },
+   "transcripts": {
+    "c33c8597-2533-440d-adfe-36416d394f20": {
+     "size": 273295,
+     "rows": 34,
+     "continuedIn": [
+      "18d5123e-a273-4444-bd40-2604b98c880e"
+     ]
+    }
+   },
+   "sidecars": [],
+   "tasks": [],
+   "mtimes": {
+    "sessions/10018.json": 1796148182402,
+    "sessions/11600.json": 1796148183490,
+    "sessions/11575.json": 1796148183293,
+    "jobs/18d5123e/state.json": 1796148183163,
+    "projects/-scratch-work/c33c8597-2533-440d-adfe-36416d394f20.jsonl": 1796148182856
+   },
+   "t": 1115,
+   "prev": 1058
+  },
+  {
+   "registry": {
+    "10018.json": {
+     "pid": 10018,
+     "sessionId": "c33c8597-2533-440d-adfe-36416d394f20",
+     "cwd": "/scratch/work",
+     "startedAt": 1796148174701,
+     "procStart": "Tue Dec  1 18:02:53 2026",
+     "version": "2.1.333",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "interactive",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/10018.sock",
+     "name": "work-7e",
+     "nameSource": "derived",
+     "nameSince": 1796148174701,
+     "status": "idle",
+     "updatedAt": 1796148182401,
+     "statusUpdatedAt": 1796148180035,
+     "parkedJobId": "18d5123e"
+    },
+    "11575.json": {
+     "pid": 11575,
+     "sessionId": "18d5123e-a273-4444-bd40-2604b98c880e",
+     "cwd": "/scratch/work",
+     "startedAt": 1796148183152,
+     "procStart": "Tue Dec  1 18:03:02 2026",
+     "version": "2.1.333",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "bg",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/11575.sock",
+     "name": "WARMUP hello",
+     "nameSince": 1796148183152,
+     "jobId": "18d5123e",
+     "status": "idle",
+     "updatedAt": 1796148183236,
+     "statusUpdatedAt": 1796148183236
+    },
+    "11600.json": {
+     "pid": 11600,
+     "sessionId": "3fc2387e-dc0c-4663-bc19-f5f4e7178d0b",
+     "cwd": "/scratch/work",
+     "startedAt": 1796148183489,
+     "procStart": "Tue Dec  1 18:03:03 2026",
+     "version": "2.1.333",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "bg",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/11600.sock",
+     "name": "3fc2387e",
+     "nameSince": 1796148183490,
+     "agent": "claude",
+     "jobId": "3fc2387e",
      "spare": true,
      "status": "idle",
-     "updatedAt": 1796144190415,
-     "statusUpdatedAt": 1796144190415
+     "updatedAt": 1796148183450,
+     "statusUpdatedAt": 1796148183450
     }
    },
    "jobs": {
-    "d416ff5f": {
+    "18d5123e": {
      "state": "working",
      "detail": "ok",
      "tempo": "blocked",
@@ -831,41 +1063,95 @@
      },
      "interactiveLineage": true,
      "intent": "WARMUP hello",
-     "sessionId": "d416ff5f-0f8b-470b-bfb2-b39665b99a2f",
-     "resumeSessionId": "d416ff5f-0f8b-470b-bfb2-b39665b99a2f",
-     "daemonShort": "d416ff5f",
+     "sessionId": "18d5123e-a273-4444-bd40-2604b98c880e",
+     "resumeSessionId": "18d5123e-a273-4444-bd40-2604b98c880e",
+     "daemonShort": "18d5123e",
      "cwd": "/scratch/work",
-     "createdAt": "2026-12-01T16:56:29.340Z",
-     "updatedAt": "2026-12-01T16:56:30.308Z",
+     "createdAt": "2026-12-01T18:03:02.399Z",
+     "updatedAt": "2026-12-01T18:03:03.162Z",
      "firstTerminalAt": null,
      "backend": "daemon"
     }
    },
    "transcripts": {
-    "42a164ad-3c1c-4769-9389-1fe0669794b1": {
+    "c33c8597-2533-440d-adfe-36416d394f20": {
      "size": 273295,
      "rows": 34,
      "continuedIn": [
-      "d416ff5f-0f8b-470b-bfb2-b39665b99a2f"
+      "18d5123e-a273-4444-bd40-2604b98c880e"
      ]
     }
    },
    "sidecars": [],
    "tasks": [],
    "mtimes": {
-    "sessions/82062.json": 1796144189343,
-    "sessions/83310.json": 1796144190486,
-    "sessions/83255.json": 1796144190447,
-    "jobs/d416ff5f/state.json": 1796144190309,
-    "projects/-scratch-work/42a164ad-3c1c-4769-9389-1fe0669794b1.jsonl": 1796144189818
+    "sessions/10018.json": 1796148182402,
+    "sessions/11600.json": 1796148183503,
+    "sessions/11575.json": 1796148183293,
+    "jobs/18d5123e/state.json": 1796148183163,
+    "projects/-scratch-work/c33c8597-2533-440d-adfe-36416d394f20.jsonl": 1796148182856
    },
-   "t": 1210
+   "t": 1170,
+   "prev": 1115
+  }
+ ],
+ "watch": [
+  {
+   "t": -7576,
+   "prev": -7685,
+   "appeared": [
+    "record:c33c8597-2533-440d-adfe-36416d394f20:interactive"
+   ],
+   "gone": []
+  },
+  {
+   "t": -3116,
+   "prev": -3221,
+   "appeared": [
+    "transcript:c33c8597-2533-440d-adfe-36416d394f20"
+   ],
+   "gone": []
+  },
+  {
+   "t": 83,
+   "prev": -22,
+   "appeared": [
+    "job:18d5123e:18d5123e-a273-4444-bd40-2604b98c880e:working",
+    "record:c33c8597-2533-440d-adfe-36416d394f20:interactive:parked=18d5123e"
+   ],
+   "gone": [
+    "record:c33c8597-2533-440d-adfe-36416d394f20:interactive"
+   ]
+  },
+  {
+   "t": 470,
+   "prev": 463,
+   "appeared": [
+    "continued-in:c33c8597-2533-440d-adfe-36416d394f20:18d5123e-a273-4444-bd40-2604b98c880e"
+   ],
+   "gone": []
+  },
+  {
+   "t": 776,
+   "prev": 765,
+   "appeared": [
+    "record:18d5123e-a273-4444-bd40-2604b98c880e:bg:job=18d5123e"
+   ],
+   "gone": []
+  },
+  {
+   "t": 1111,
+   "prev": 1104,
+   "appeared": [
+    "record:3fc2387e-dc0c-4663-bc19-f5f4e7178d0b:bg:spare:job=3fc2387e"
+   ],
+   "gone": []
   }
  ],
  "answers": [
   {
-   "t": 318,
-   "to": "42a164ad-3c1c-4769-9389-1fe0669794b1",
+   "t": 316,
+   "to": "c33c8597-2533-440d-adfe-36416d394f20",
    "key": {
     "writer": "hub/m1",
     "seq": 1
@@ -873,17 +1159,17 @@
    "text": "MKRACE1 the person's words 0.3 s after the move",
    "status": "HTTP/1.1 200 OK",
    "answer": {
-    "id": "c63655c5ff9c47d089d53200da3fcd6d",
+    "id": "77ceb6dbead648a7b5d39dac74bfaa68",
     "ok": true,
     "result": {
      "submitted": true
     }
    },
-   "answered": 327
+   "answered": 326
   },
   {
-   "t": 1007,
-   "to": "42a164ad-3c1c-4769-9389-1fe0669794b1",
+   "t": 1005,
+   "to": "c33c8597-2533-440d-adfe-36416d394f20",
    "key": {
     "writer": "hub/m1",
     "seq": 2
@@ -891,16 +1177,16 @@
    "text": "MKRACE2 the person's words 1.0 s after the move",
    "status": "HTTP/1.1 200 OK",
    "answer": {
-    "id": "d4b5153f3b0145ae83c3cf0c3c86817d",
+    "id": "5fd1245b05204a7a8617af26b1b5774d",
     "ok": false,
     "error": "the session moved to the background (← in the terminal)",
     "code": "moved"
    },
-   "answered": 1011
+   "answered": 1015
   },
   {
-   "t": 2014,
-   "to": "42a164ad-3c1c-4769-9389-1fe0669794b1",
+   "t": 2007,
+   "to": "c33c8597-2533-440d-adfe-36416d394f20",
    "key": {
     "writer": "hub/m1",
     "seq": 3
@@ -908,16 +1194,16 @@
    "text": "MKRACE3 the person's words 2.0 s after the move",
    "status": "HTTP/1.1 200 OK",
    "answer": {
-    "id": "9a2924853dfd48eda3aeecd80c0713ae",
+    "id": "728adac7510445179e84475edf777476",
     "ok": false,
     "error": "the session moved to the background (← in the terminal)",
     "code": "moved"
    },
-   "answered": 2019
+   "answered": 2011
   },
   {
-   "t": 3009,
-   "to": "42a164ad-3c1c-4769-9389-1fe0669794b1",
+   "t": 3003,
+   "to": "c33c8597-2533-440d-adfe-36416d394f20",
    "key": {
     "writer": "hub/m1",
     "seq": 4
@@ -925,17 +1211,16 @@
    "text": "MKRACE4 the person's words 3.0 s after the move",
    "status": "HTTP/1.1 200 OK",
    "answer": {
-    "id": "5feae70eaf534899864dcb187dc4cea0",
+    "id": "2cd0a733e77b41f687c695a86f9a79d3",
     "ok": false,
-    "error": "the session moved to the background (← in the terminal); it continues as work-8f (d416ff5f)",
-    "code": "moved",
-    "successor": "d416ff5f-0f8b-470b-bfb2-b39665b99a2f"
+    "error": "the session moved to the background (← in the terminal)",
+    "code": "moved"
    },
-   "answered": 3011
+   "answered": 3027
   },
   {
-   "t": 3029,
-   "to": "42a164ad-3c1c-4769-9389-1fe0669794b1",
+   "t": 4015,
+   "to": "c33c8597-2533-440d-adfe-36416d394f20",
    "key": {
     "writer": "hub/m1",
     "seq": 5
@@ -943,28 +1228,296 @@
    "text": "MKLATE the person's words after the bridge said moved",
    "status": "HTTP/1.1 200 OK",
    "answer": {
-    "id": "2af01e2b0812432d94fcd2fc0868d5f7",
+    "id": "e7d1738b85e64b9380e305233f25c1f8",
     "ok": false,
-    "error": "the session moved to the background (← in the terminal); it continues as work-8f (d416ff5f)",
+    "error": "the session moved to the background (← in the terminal); it continues as work-7e (18d5123e)",
     "code": "moved",
-    "successor": "d416ff5f-0f8b-470b-bfb2-b39665b99a2f"
+    "successor": "18d5123e-a273-4444-bd40-2604b98c880e"
    },
-   "answered": 3030
+   "answered": 4019
   }
  ],
+ "statuses": {
+  "old": {
+   "sid": "c33c8597-2533-440d-adfe-36416d394f20",
+   "status": {
+    "session": "c33c8597-2533-440d-adfe-36416d394f20",
+    "pid": 10576,
+    "protocol": 1,
+    "socket": "/scratch/sminos-home/bridge/c33c8597-2533-440d-adfe-36416d394f20.sock",
+    "started": 1796148176.006884,
+    "ready": true,
+    "subscribers": 1,
+    "mod": {
+     "events": 45,
+     "last": 1796148195.762114
+    },
+    "launch": "4qwPz9FjjBidRqlCYnVJ8A",
+    "capabilities": {
+     "sminos": "1.71.1",
+     "protocol": 2,
+     "engine": "2.1.333",
+     "ops": [
+      "ping",
+      "steer",
+      "interrupt",
+      "stop",
+      "model",
+      "compact",
+      "deliver",
+      "answer",
+      "read",
+      "command",
+      "btw",
+      "stop-agent",
+      "tell",
+      "media",
+      "ask",
+      "dismiss",
+      "sheet"
+     ],
+     "reads": [
+      "status",
+      "catalog",
+      "usage",
+      "config",
+      "settings",
+      "mcp"
+     ],
+     "routes": {
+      "measured": "2.1.310"
+     },
+     "controls": {
+      "read.usage": {
+       "available": true
+      },
+      "read.config": {
+       "available": true
+      },
+      "read.settings": {
+       "available": true
+      },
+      "read.mcp": {
+       "available": true
+      },
+      "btw": {
+       "available": true
+      },
+      "compact": {
+       "available": true
+      },
+      "model": {
+       "available": true
+      },
+      "mcp.enable": {
+       "available": true
+      },
+      "mcp.disable": {
+       "available": true
+      },
+      "mcp.reconnect": {
+       "available": true
+      },
+      "decide": {
+       "available": true
+      },
+      "decide.scope": {
+       "available": true
+      },
+      "decide.interrupt": {
+       "available": false,
+       "reason": "a decision is answered once it is queued, so a deny cannot report what stopping the turn left running: deny, then Interrupt"
+      },
+      "decide.addDirectory": {
+       "available": true
+      },
+      "stop-agent": {
+       "available": true
+      },
+      "tell": {
+       "available": true
+      },
+      "media": {
+       "available": true
+      },
+      "forget": {
+       "available": false,
+       "reason": "after --resume the engine brings back what a cut left out (2.1.310): it needs an engine fix or a supported cut"
+      },
+      "rewind-files": {
+       "available": false,
+       "reason": "the mod API has no file rollback: /rewind in the terminal"
+      },
+      "elicitation.answer": {
+       "available": false,
+       "reason": "a mod's answer carries no action or content, so it cannot answer an MCP server's form: answer it in the terminal"
+      },
+      "ask": {
+       "available": true
+      },
+      "decide.dismiss": {
+       "available": true
+      }
+     }
+    },
+    "permissionMode": "default",
+    "permissionModeAt": 1796148179223,
+    "permissionModeFrom": "UserPromptSubmit"
+   }
+  },
+  "new": {
+   "sid": "18d5123e-a273-4444-bd40-2604b98c880e",
+   "status": {
+    "session": "18d5123e-a273-4444-bd40-2604b98c880e",
+    "pid": 11864,
+    "protocol": 1,
+    "socket": "/scratch/sminos-home/bridge/18d5123e-a273-4444-bd40-2604b98c880e.sock",
+    "started": 1796148185.370378,
+    "ready": true,
+    "subscribers": 1,
+    "mod": {
+     "events": 4,
+     "last": 1796148194.583735
+    },
+    "launch": "1CSaFfhsFUaPyJcRqpLmAA",
+    "capabilities": {
+     "sminos": "1.71.1",
+     "protocol": 2,
+     "engine": "2.1.333",
+     "ops": [
+      "ping",
+      "steer",
+      "interrupt",
+      "stop",
+      "model",
+      "compact",
+      "deliver",
+      "answer",
+      "read",
+      "command",
+      "btw",
+      "stop-agent",
+      "tell",
+      "media",
+      "ask",
+      "dismiss",
+      "sheet"
+     ],
+     "reads": [
+      "status",
+      "catalog",
+      "usage",
+      "config",
+      "settings",
+      "mcp"
+     ],
+     "routes": {
+      "measured": "2.1.310"
+     },
+     "controls": {
+      "read.usage": {
+       "available": true
+      },
+      "read.config": {
+       "available": true
+      },
+      "read.settings": {
+       "available": true
+      },
+      "read.mcp": {
+       "available": true
+      },
+      "btw": {
+       "available": true
+      },
+      "compact": {
+       "available": true
+      },
+      "model": {
+       "available": true
+      },
+      "mcp.enable": {
+       "available": true
+      },
+      "mcp.disable": {
+       "available": true
+      },
+      "mcp.reconnect": {
+       "available": true
+      },
+      "decide": {
+       "available": true
+      },
+      "decide.scope": {
+       "available": true
+      },
+      "decide.interrupt": {
+       "available": false,
+       "reason": "a decision is answered once it is queued, so a deny cannot report what stopping the turn left running: deny, then Interrupt"
+      },
+      "decide.addDirectory": {
+       "available": true
+      },
+      "stop-agent": {
+       "available": true
+      },
+      "tell": {
+       "available": true
+      },
+      "media": {
+       "available": true
+      },
+      "forget": {
+       "available": false,
+       "reason": "after --resume the engine brings back what a cut left out (2.1.310): it needs an engine fix or a supported cut"
+      },
+      "rewind-files": {
+       "available": false,
+       "reason": "the mod API has no file rollback: /rewind in the terminal"
+      },
+      "elicitation.answer": {
+       "available": false,
+       "reason": "a mod's answer carries no action or content, so it cannot answer an MCP server's form: answer it in the terminal"
+      },
+      "ask": {
+       "available": true
+      },
+      "decide.dismiss": {
+       "available": true
+      }
+     }
+    }
+   }
+  }
+ },
+ "debugTurns": {
+  "debug.log": {
+   "session": "c33c8597-2533-440d-adfe-36416d394f20",
+   "turns": [
+    {
+     "at": "2026-12-01T18:02:59.291Z",
+     "line": "turn 1 start"
+    },
+    {
+     "at": "2026-12-01T18:03:00.018Z",
+     "line": "turn 1 end (turns=1 usage in=1 out=1 cost=$0.0000 api=23ms stop=end_turn resultLen=2)"
+    }
+   ]
+  }
+ },
  "streams": {
   "old": {
-   "sid": "42a164ad-3c1c-4769-9389-1fe0669794b1",
+   "sid": "c33c8597-2533-440d-adfe-36416d394f20",
    "lines": [
     {
-     "t": -3465,
+     "t": -3523,
      "line": {
       "type": "snapshot",
-      "session": "42a164ad-3c1c-4769-9389-1fe0669794b1",
+      "session": "c33c8597-2533-440d-adfe-36416d394f20",
       "protocol": 1,
-      "pid": 82119,
+      "pid": 10576,
       "sessionInfo": {
-       "session": "42a164ad-3c1c-4769-9389-1fe0669794b1",
+       "session": "c33c8597-2533-440d-adfe-36416d394f20",
        "cwd": "/scratch/work",
        "surface": "terminal",
        "isInteractive": true,
@@ -2274,7 +2827,7 @@
      }
     },
     {
-     "t": -3102,
+     "t": -3159,
      "line": {
       "n": 1,
       "type": "heartbeat",
@@ -2283,177 +2836,177 @@
        "isStreaming": false,
        "tools": [],
        "permissionMode": "default",
-       "permissionModeAt": 1796144186211,
+       "permissionModeAt": 1796148179223,
        "permissionModeFrom": "UserPromptSubmit"
       },
-      "t": 1796144186212
+      "t": 1796148179224
      }
     },
     {
-     "t": -3097,
+     "t": -3147,
      "line": {
       "n": 2,
       "type": "row-seen",
-      "uuid": "fc550447-e097-483a-b082-682db25b4a61",
+      "uuid": "b9cb1971-b9e8-4803-8551-02f8368bc240",
       "agentId": null,
       "door": "prompt",
-      "t": 1796144186216
+      "t": 1796148179229
      }
     },
     {
-     "t": -3093,
+     "t": -3137,
      "line": {
       "n": 3,
       "type": "row-seen",
-      "uuid": "3af2ce9b-6ae5-4229-9ece-0177be268d05",
+      "uuid": "94f65e63-468b-44ce-a3f8-f021fca22bd5",
       "agentId": null,
       "door": "attachment",
-      "t": 1796144186222
+      "t": 1796148179243
      }
     },
     {
-     "t": -3089,
+     "t": -3133,
      "line": {
       "n": 4,
       "type": "row-seen",
-      "uuid": "8d7ef762-8964-40d0-8868-85e87f5b46cc",
+      "uuid": "1f7ba774-2ddd-4c8b-ba3a-8dbee418e761",
       "agentId": null,
       "door": "attachment",
-      "t": 1796144186226
+      "t": 1796148179249
      }
     },
     {
-     "t": -3086,
+     "t": -3129,
      "line": {
       "n": 5,
       "type": "row-seen",
-      "uuid": "5ee78b78-f333-4b44-b86c-cdaaa3993c07",
+      "uuid": "e68813d0-2242-4d9f-98ff-16bfa2fcfa8c",
       "agentId": null,
       "door": "attachment",
-      "t": 1796144186230
+      "t": 1796148179252
      }
     },
     {
-     "t": -3082,
+     "t": -3124,
      "line": {
       "n": 6,
       "type": "row-seen",
-      "uuid": "b9543907-4ed4-4d35-90f8-3b4435979144",
+      "uuid": "5d2143d3-a366-4e96-81cb-b582d5896a94",
       "agentId": null,
       "door": "attachment",
-      "t": 1796144186233
+      "t": 1796148179256
      }
     },
     {
-     "t": -3078,
+     "t": -3120,
      "line": {
       "n": 7,
       "type": "row-seen",
-      "uuid": "bd6f8d3d-4bea-496c-8154-a0c74d32f7bf",
+      "uuid": "c766d8bc-6cca-4ef1-8d6e-dab5be0ed0d4",
       "agentId": null,
       "door": "attachment",
-      "t": 1796144186237
+      "t": 1796148179261
+     }
+    },
+    {
+     "t": -3116,
+     "line": {
+      "n": 8,
+      "type": "row-seen",
+      "uuid": "f34bf22f-73b3-4f86-9045-b6e16de21b2e",
+      "agentId": null,
+      "door": "attachment",
+      "t": 1796148179265
+     }
+    },
+    {
+     "t": -3113,
+     "line": {
+      "n": 9,
+      "type": "row-seen",
+      "uuid": "577ab492-a7ab-4fbd-94a1-e8a4659827e0",
+      "agentId": null,
+      "door": "attachment",
+      "t": 1796148179269
      }
     },
     {
      "t": -3075,
      "line": {
-      "n": 8,
-      "type": "row-seen",
-      "uuid": "3f4d894a-28bf-4612-9433-6a19f474c7f6",
-      "agentId": null,
-      "door": "attachment",
-      "t": 1796144186240
-     }
-    },
-    {
-     "t": -3071,
-     "line": {
-      "n": 9,
-      "type": "row-seen",
-      "uuid": "fc638aae-7ca1-4720-9181-b4552f745d37",
-      "agentId": null,
-      "door": "attachment",
-      "t": 1796144186244
-     }
-    },
-    {
-     "t": -3042,
-     "line": {
       "n": 10,
       "type": "row-seen",
-      "uuid": "eb372400-1523-4989-9c80-873afa450388",
+      "uuid": "da52089f-a35b-4d6b-bf6a-935009744098",
       "agentId": null,
       "door": "attachment",
-      "t": 1796144186271
+      "t": 1796148179300
      }
     },
     {
-     "t": -3033,
+     "t": -3068,
      "line": {
       "n": 11,
       "type": "turn",
       "phase": "start",
-      "turnId": "fd6766ea-fcbb-428a-84af-cddfac6cc06f",
+      "turnId": "752809cc-d8d3-452a-b3ca-11c4fd432893",
       "agentId": null,
       "text": "WARMUP hello",
-      "t": 1796144186282
+      "t": 1796148179301
      }
     },
     {
-     "t": -3028,
+     "t": -3063,
      "line": {
       "n": 12,
       "type": "row-seen",
-      "uuid": "1a699806-6d5f-4a94-b89d-2fa19e532182",
+      "uuid": "0cb3e2c5-78ee-4dd5-8241-e1f59516180d",
       "agentId": null,
       "door": "attachment",
-      "t": 1796144186283
+      "t": 1796148179311
      }
     },
     {
-     "t": -2755,
+     "t": -2778,
      "line": {
       "n": 13,
       "type": "row-seen",
-      "uuid": "78c16ced-a332-4714-8c3d-69803f7db863",
+      "uuid": "ffc237fa-2c26-4f00-9927-f6b0db32d417",
       "agentId": null,
       "door": "attachment",
-      "t": 1796144186560
+      "t": 1796148179605
      }
     },
     {
-     "t": -2751,
+     "t": -2772,
      "line": {
       "n": 14,
       "type": "row-seen",
-      "uuid": "0d3dcd64-d98b-4c6a-9579-2abded34f7b4",
+      "uuid": "625c9457-7767-4039-b8b6-515e94d315cc",
       "agentId": null,
       "door": "attachment",
-      "t": 1796144186566
+      "t": 1796148179610
      }
     },
     {
-     "t": -2744,
+     "t": -2766,
      "line": {
       "n": 15,
       "type": "step",
       "phase": "start",
-      "turnId": "fd6766ea-fcbb-428a-84af-cddfac6cc06f",
+      "turnId": "752809cc-d8d3-452a-b3ca-11c4fd432893",
       "agentId": null,
       "step": 0,
       "model": "claude-haiku-4-5",
       "effort": null,
       "messageCount": 18,
-      "t": 1796144186571
+      "t": 1796148179617
      }
     },
     {
-     "t": -2722,
+     "t": -2746,
      "line": {
       "n": 16,
       "type": "chunk",
-      "turnId": "fd6766ea-fcbb-428a-84af-cddfac6cc06f",
+      "turnId": "752809cc-d8d3-452a-b3ca-11c4fd432893",
       "agentId": null,
       "step": 0,
       "chunkIndex": 0,
@@ -2463,28 +3016,28 @@
        "text": "ok",
        "ref": 3
       },
-      "t": 1796144186594
+      "t": 1796148179636
      }
     },
     {
-     "t": -2718,
+     "t": -2743,
      "line": {
       "n": 17,
       "type": "block-row",
-      "uuid": "7c4f00a9-654d-43d9-8bf7-18ed5c73ab55",
-      "turnId": "fd6766ea-fcbb-428a-84af-cddfac6cc06f",
+      "uuid": "cc354c63-dcd6-47f3-8928-ec5ba41eb0e9",
+      "turnId": "752809cc-d8d3-452a-b3ca-11c4fd432893",
       "agentId": null,
       "step": 0,
       "index": 0,
-      "t": 1796144186598
+      "t": 1796148179639
      }
     },
     {
-     "t": -2711,
+     "t": -2736,
      "line": {
       "n": 18,
       "type": "chunk",
-      "turnId": "fd6766ea-fcbb-428a-84af-cddfac6cc06f",
+      "turnId": "752809cc-d8d3-452a-b3ca-11c4fd432893",
       "agentId": null,
       "step": 0,
       "chunkIndex": 1,
@@ -2500,16 +3053,16 @@
        },
        "ref": 6
       },
-      "t": 1796144186606
+      "t": 1796148179647
      }
     },
     {
-     "t": -2706,
+     "t": -2732,
      "line": {
       "n": 19,
       "type": "step",
       "phase": "end",
-      "turnId": "fd6766ea-fcbb-428a-84af-cddfac6cc06f",
+      "turnId": "752809cc-d8d3-452a-b3ca-11c4fd432893",
       "agentId": null,
       "step": 0,
       "stopReason": "end_turn",
@@ -2520,38 +3073,38 @@
        "cache_creation_input_tokens": 0,
        "model": "claude-haiku-4-5"
       },
-      "t": 1796144186609
+      "t": 1796148179651
      }
     },
     {
-     "t": -2705,
+     "t": -2730,
      "line": {
       "n": 20,
       "type": "row-seen",
-      "uuid": "f44290a3-a970-431b-9b46-97581cf9b54d",
+      "uuid": "58002075-538a-4a4f-9e22-75dcaca12ade",
       "agentId": null,
       "door": "attachment",
-      "t": 1796144186611
+      "t": 1796148179653
      }
     },
     {
-     "t": -2407,
+     "t": -2368,
      "line": {
       "n": 21,
       "type": "row-seen",
-      "uuid": "3c37a061-8c67-43b1-81e4-13446093ec49",
+      "uuid": "0009907e-fc3b-47ca-b380-5a521f14f63b",
       "agentId": null,
       "door": "notice",
-      "t": 1796144186907
+      "t": 1796148180012
      }
     },
     {
-     "t": -2397,
+     "t": -2357,
      "line": {
       "n": 22,
       "type": "turn",
       "phase": "complete",
-      "turnId": "fd6766ea-fcbb-428a-84af-cddfac6cc06f",
+      "turnId": "752809cc-d8d3-452a-b3ca-11c4fd432893",
       "agentId": null,
       "reason": "answer",
       "usage": {
@@ -2561,22 +3114,22 @@
        "cache_creation_input_tokens": 0,
        "model": "claude-haiku-4-5"
       },
-      "t": 1796144186917
+      "t": 1796148180024
      }
     },
     {
-     "t": -2384,
+     "t": -2341,
      "line": {
       "n": 23,
       "type": "row-seen",
-      "uuid": "add99e4f-ded3-429b-95a0-4ad9559159ba",
+      "uuid": "432e26f3-c6a3-4843-b1bf-33634c59d9b4",
       "agentId": null,
       "door": "notice",
-      "t": 1796144186918
+      "t": 1796148180025
      }
     },
     {
-     "t": -2383,
+     "t": -2341,
      "line": {
       "n": 24,
       "type": "usage",
@@ -2588,11 +3141,11 @@
       "cost": {
        "usd": 5.999999999999999e-06
       },
-      "t": 1796144186919
+      "t": 1796148180025
      }
     },
     {
-     "t": -1572,
+     "t": -1632,
      "line": {
       "n": 25,
       "type": "heartbeat",
@@ -2601,24 +3154,24 @@
        "isStreaming": false,
        "tools": [],
        "permissionMode": "default",
-       "permissionModeAt": 1796144186211,
+       "permissionModeAt": 1796148179223,
        "permissionModeFrom": "UserPromptSubmit"
       },
-      "t": 1796144187744
+      "t": 1796148180749
+     }
+    },
+    {
+     "t": 316,
+     "line": {
+      "n": 26,
+      "type": "command",
+      "id": "77ceb6dbead648a7b5d39dac74bfaa68",
+      "op": "deliver",
+      "t": 1796148182700
      }
     },
     {
      "t": 319,
-     "line": {
-      "n": 26,
-      "type": "command",
-      "id": "c63655c5ff9c47d089d53200da3fcd6d",
-      "op": "deliver",
-      "t": 1796144189636
-     }
-    },
-    {
-     "t": 321,
      "line": {
       "n": 27,
       "type": "delivered",
@@ -2627,7 +3180,7 @@
        "seq": 1
       },
       "outcome": "submitted",
-      "t": 1796144189637
+      "t": 1796148182701
      }
     },
     {
@@ -2635,13 +3188,13 @@
      "line": {
       "n": 28,
       "type": "result",
-      "id": "c63655c5ff9c47d089d53200da3fcd6d",
+      "id": "77ceb6dbead648a7b5d39dac74bfaa68",
       "op": "deliver",
       "ok": true,
       "result": {
        "submitted": true
       },
-      "t": 1796144189638
+      "t": 1796148182702
      }
     },
     {
@@ -2650,7 +3203,7 @@
       "n": 29,
       "type": "session",
       "phase": "moved",
-      "t": 1796144189639
+      "t": 1796148182705
      }
     },
     {
@@ -2665,144 +3218,143 @@
       "outcome": "refused",
       "reason": "the session moved to the background (← in the terminal)",
       "code": "moved",
-      "t": 1796144189639
+      "t": 1796148182706
      }
     },
     {
-     "t": 1008,
+     "t": 1006,
      "line": {
       "n": 31,
       "type": "command",
-      "id": "d4b5153f3b0145ae83c3cf0c3c86817d",
+      "id": "5fd1245b05204a7a8617af26b1b5774d",
       "op": "deliver",
-      "t": 1796144190326
+      "t": 1796148183389
      }
     },
     {
-     "t": 1011,
+     "t": 1015,
      "line": {
       "n": 32,
       "type": "result",
-      "id": "d4b5153f3b0145ae83c3cf0c3c86817d",
+      "id": "5fd1245b05204a7a8617af26b1b5774d",
       "op": "deliver",
       "ok": false,
       "error": "the session moved to the background (← in the terminal)",
       "code": "moved",
-      "t": 1796144190326
+      "t": 1796148183390
      }
     },
     {
-     "t": 2017,
+     "t": 2009,
      "line": {
       "n": 33,
       "type": "command",
-      "id": "9a2924853dfd48eda3aeecd80c0713ae",
+      "id": "728adac7510445179e84475edf777476",
       "op": "deliver",
-      "t": 1796144191335
+      "t": 1796148184393
      }
     },
     {
-     "t": 2020,
+     "t": 2011,
      "line": {
       "n": 34,
       "type": "result",
-      "id": "9a2924853dfd48eda3aeecd80c0713ae",
+      "id": "728adac7510445179e84475edf777476",
       "op": "deliver",
       "ok": false,
       "error": "the session moved to the background (← in the terminal)",
       "code": "moved",
-      "t": 1796144191335
+      "t": 1796148184393
      }
     },
     {
-     "t": 2923,
+     "t": 3006,
      "line": {
       "n": 35,
-      "type": "session",
-      "phase": "moved",
-      "successor": "d416ff5f-0f8b-470b-bfb2-b39665b99a2f",
-      "alias": "work-8f",
-      "t": 1796144192239
+      "type": "command",
+      "id": "2cd0a733e77b41f687c695a86f9a79d3",
+      "op": "deliver",
+      "t": 1796148185389
      }
     },
     {
-     "t": 2924,
+     "t": 3018,
      "line": {
       "n": 36,
-      "type": "session",
-      "phase": "moved",
-      "successor": "d416ff5f-0f8b-470b-bfb2-b39665b99a2f",
-      "alias": "work-8f",
-      "socket": "/scratch/sminos-home/bridge/d416ff5f-0f8b-470b-bfb2-b39665b99a2f.sock",
-      "t": 1796144192241
+      "type": "result",
+      "id": "2cd0a733e77b41f687c695a86f9a79d3",
+      "op": "deliver",
+      "ok": false,
+      "error": "the session moved to the background (← in the terminal)",
+      "code": "moved",
+      "t": 1796148185390
      }
     },
     {
-     "t": 3010,
+     "t": 3386,
      "line": {
       "n": 37,
-      "type": "command",
-      "id": "5feae70eaf534899864dcb187dc4cea0",
-      "op": "deliver",
-      "t": 1796144192327
-     }
-    },
-    {
-     "t": 3011,
-     "line": {
-      "n": 38,
-      "type": "result",
-      "id": "5feae70eaf534899864dcb187dc4cea0",
-      "op": "deliver",
-      "ok": false,
-      "error": "the session moved to the background (← in the terminal); it continues as work-8f (d416ff5f)",
-      "code": "moved",
-      "successor": "d416ff5f-0f8b-470b-bfb2-b39665b99a2f",
-      "t": 1796144192327
-     }
-    },
-    {
-     "t": 3029,
-     "line": {
-      "n": 39,
-      "type": "command",
-      "id": "2af01e2b0812432d94fcd2fc0868d5f7",
-      "op": "deliver",
-      "t": 1796144192347
-     }
-    },
-    {
-     "t": 3030,
-     "line": {
-      "n": 40,
-      "type": "result",
-      "id": "2af01e2b0812432d94fcd2fc0868d5f7",
-      "op": "deliver",
-      "ok": false,
-      "error": "the session moved to the background (← in the terminal); it continues as work-8f (d416ff5f)",
-      "code": "moved",
-      "successor": "d416ff5f-0f8b-470b-bfb2-b39665b99a2f",
-      "t": 1796144192347
-     }
-    },
-    {
-     "t": 3431,
-     "line": {
-      "n": 41,
       "type": "heartbeat",
       "state": {
        "mainTurn": null,
        "isStreaming": false,
        "tools": [],
        "permissionMode": "default",
-       "permissionModeAt": 1796144186211,
+       "permissionModeAt": 1796148179223,
        "permissionModeFrom": "UserPromptSubmit"
       },
-      "t": 1796144192747
+      "t": 1796148185752
      }
     },
     {
-     "t": 8433,
+     "t": 3955,
+     "line": {
+      "n": 38,
+      "type": "session",
+      "phase": "moved",
+      "successor": "18d5123e-a273-4444-bd40-2604b98c880e",
+      "alias": "work-7e",
+      "t": 1796148186324
+     }
+    },
+    {
+     "t": 3963,
+     "line": {
+      "n": 39,
+      "type": "session",
+      "phase": "moved",
+      "successor": "18d5123e-a273-4444-bd40-2604b98c880e",
+      "alias": "work-7e",
+      "socket": "/scratch/sminos-home/bridge/18d5123e-a273-4444-bd40-2604b98c880e.sock",
+      "t": 1796148186344
+     }
+    },
+    {
+     "t": 4015,
+     "line": {
+      "n": 40,
+      "type": "command",
+      "id": "e7d1738b85e64b9380e305233f25c1f8",
+      "op": "deliver",
+      "t": 1796148186399
+     }
+    },
+    {
+     "t": 4019,
+     "line": {
+      "n": 41,
+      "type": "result",
+      "id": "e7d1738b85e64b9380e305233f25c1f8",
+      "op": "deliver",
+      "ok": false,
+      "error": "the session moved to the background (← in the terminal); it continues as work-7e (18d5123e)",
+      "code": "moved",
+      "successor": "18d5123e-a273-4444-bd40-2604b98c880e",
+      "t": 1796148186400
+     }
+    },
+    {
+     "t": 8379,
      "line": {
       "n": 42,
       "type": "heartbeat",
@@ -2811,14 +3363,14 @@
        "isStreaming": false,
        "tools": [],
        "permissionMode": "default",
-       "permissionModeAt": 1796144186211,
+       "permissionModeAt": 1796148179223,
        "permissionModeFrom": "UserPromptSubmit"
       },
-      "t": 1796144197749
+      "t": 1796148190755
      }
     },
     {
-     "t": 13435,
+     "t": 13380,
      "line": {
       "n": 43,
       "type": "heartbeat",
@@ -2827,30 +3379,30 @@
        "isStreaming": false,
        "tools": [],
        "permissionMode": "default",
-       "permissionModeAt": 1796144186211,
+       "permissionModeAt": 1796148179223,
        "permissionModeFrom": "UserPromptSubmit"
       },
-      "t": 1796144202751
+      "t": 1796148195758
      }
     },
     {
-     "t": 14794,
+     "t": 15724,
      "closed": "[Errno 9] Bad file descriptor"
     }
    ]
   },
   "new": {
-   "sid": "d416ff5f-0f8b-470b-bfb2-b39665b99a2f",
+   "sid": "18d5123e-a273-4444-bd40-2604b98c880e",
    "lines": [
     {
-     "t": 3031,
+     "t": 4021,
      "line": {
       "type": "snapshot",
-      "session": "d416ff5f-0f8b-470b-bfb2-b39665b99a2f",
+      "session": "18d5123e-a273-4444-bd40-2604b98c880e",
       "protocol": 1,
-      "pid": 83540,
+      "pid": 11864,
       "sessionInfo": {
-       "session": "d416ff5f-0f8b-470b-bfb2-b39665b99a2f",
+       "session": "18d5123e-a273-4444-bd40-2604b98c880e",
        "cwd": "/scratch/work",
        "surface": "terminal",
        "isInteractive": true,
@@ -4171,7 +4723,7 @@
      }
     },
     {
-     "t": 7126,
+     "t": 7209,
      "line": {
       "n": 1,
       "type": "heartbeat",
@@ -4180,11 +4732,11 @@
        "isStreaming": false,
        "tools": []
       },
-      "t": 1796144196442
+      "t": 1796148189591
      }
     },
     {
-     "t": 12127,
+     "t": 12200,
      "line": {
       "n": 2,
       "type": "heartbeat",
@@ -4193,11 +4745,11 @@
        "isStreaming": false,
        "tools": []
       },
-      "t": 1796144201443
+      "t": 1796148194579
      }
     },
     {
-     "t": 14794,
+     "t": 15724,
      "closed": "[Errno 9] Bad file descriptor"
     }
    ]
@@ -4205,22 +4757,22 @@
  },
  "stub": [
   {
-   "t": -2728,
+   "t": -2751,
    "kind": "main",
    "markers": []
   },
   {
-   "t": 513,
+   "t": 484,
    "kind": "side",
    "markers": []
   }
  ],
- "successor": "d416ff5f-0f8b-470b-bfb2-b39665b99a2f",
+ "successor": "18d5123e-a273-4444-bd40-2604b98c880e",
  "holders": {
   "MKRACE1": [],
   "MKRACE2": [],
   "MKRACE3": [],
   "MKRACE4": []
  },
- "note": "Recorded by spikes/protocol-probe/bg-move/scenarios.py (race); times are ms after the first move (or the run's first step); paths are rewritten to /scratch/."
+ "note": "Recorded by spikes/protocol-probe/bg-move/scenarios.py (race); the recorder's times (t, prev, answered) are ms after the first move (or the run's first step); paths are rewritten to /scratch/."
 }

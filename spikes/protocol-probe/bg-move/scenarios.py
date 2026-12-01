@@ -28,8 +28,10 @@ sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
 import bgmove as bg  # noqa: E402
 
-FIXTURES = os.path.join(HERE, "..", "fixtures", "uxwave", "bg-move")
-DENSE_S = 6.0
+FIXTURES = os.path.realpath(os.path.join(HERE, "..", "fixtures", "uxwave", "bg-move"))
+DENSE_S = 10.0      # a move delayed by a running turn parks about 6 s after the keypress
+DENSE_STEP = 0.05   # the sampler's step inside a dense window; 0.5 s outside it
+WATCH_STEP = 0.005  # the watcher's step inside a dense window; 0.1 s outside it
 
 
 def slug(path):
@@ -95,17 +97,19 @@ class Stream:
 
 
 class Recorder:
-    def __init__(self, scenario, allow=(), env=None):
+    def __init__(self, scenario, allow=(), env=None, terminal=True):
         self.stub = bg.p2.Stub(60, False, 1)
-        self.rig = bg.Rig(bg.need("BGMOVE_ENGINE"), self.stub, True, allow=allow, extra_env=env)
+        self.rig = bg.Rig(bg.need("BGMOVE_ENGINE"), self.stub, True, allow=allow, extra_env=env, terminal=terminal)
         self.scenario = scenario
         self.cfg = self.rig.cfg
         self.timeline, self.samples, self.streams, self.answers = [], [], {}, []
         self.t0 = None
         self.dense_until = 0
-        self.stop, self.kick = threading.Event(), threading.Event()
+        self.stop, self.kick, self.kick_watch = threading.Event(), threading.Event(), threading.Event()
         self.x = None
+        self.watch = []
         threading.Thread(target=self.sample_loop, daemon=True).start()
+        threading.Thread(target=self.watch_loop, daemon=True).start()
 
     # --- the record -------------------------------------------------------------------------------------------------
     def mark(self, what, **details):
@@ -158,15 +162,76 @@ class Recorder:
         return {"registry": reg, "jobs": jobs, "transcripts": trs, "sidecars": side, "tasks": tasks, "mtimes": mtimes}
 
     def sample_loop(self):
-        last = None
+        """A sample is kept when it differs from the one before; `prev` is the poll before it, so what a sample shows
+        first appeared after `prev` and by `t`."""
+        last, prev = None, None
         while not self.stop.is_set():
             now = time.time()
             state = self.files()
             if state != last:
-                self.samples.append(dict(state, t=now))
+                self.samples.append(dict(state, t=now, prev=prev))
                 last = state
-            self.kick.wait(0.1 if now < self.dense_until else 0.5)
+            prev = now
+            self.kick.wait(DENSE_STEP if now < self.dense_until else 0.5)
             self.kick.clear()
+
+    def facts(self, seen):
+        """The few facts whose order a move is about, cheap enough to read every few ms: each registry record's
+        identity (its session, kind, spare, parked job, job), each job's state naming its session, each transcript's
+        existence, and the `continued-in` rows at the end of X's transcript. `seen` keeps a file's last facts when a
+        read catches it half-written."""
+        out = set()
+        for f in glob.glob(os.path.join(self.cfg, "sessions", "*.json")):
+            try:
+                rec = json.load(open(f))
+                fact = "record:%s:%s%s%s%s" % (rec.get("sessionId"), rec.get("kind"), ":spare" if rec.get("spare") else "",
+                                                ":parked=%s" % rec["parkedJobId"] if rec.get("parkedJobId") else "",
+                                                ":job=%s" % rec["jobId"] if rec.get("jobId") else "")
+                seen[f] = fact
+            except FileNotFoundError:
+                continue
+            except (OSError, ValueError):
+                fact = seen.get(f)
+            if fact:
+                out.add(fact)
+        for f in glob.glob(os.path.join(self.cfg, "jobs", "*", "state.json")):
+            try:
+                st = json.load(open(f))
+                fact = "job:%s:%s:%s" % (f.split("/")[-2], st.get("sessionId"), st.get("state"))
+                seen[f] = fact
+            except FileNotFoundError:
+                continue
+            except (OSError, ValueError):
+                fact = seen.get(f)
+            if fact:
+                out.add(fact)
+        for f in glob.glob(os.path.join(self.cfg, "projects", "*", "*.jsonl")):
+            sid = os.path.basename(f)[:-6]
+            out.add("transcript:%s" % sid)
+            if sid == self.x:
+                try:
+                    with open(f, "rb") as fh:
+                        fh.seek(max(0, os.fstat(fh.fileno()).st_size - 16384))
+                        tail = fh.read()
+                except OSError:
+                    continue
+                for y in re.findall(rb'"type":"continued-in"[^\n]*?"continuedInSessionId":"([0-9a-f-]{36})"', tail):
+                    out.add("continued-in:%s:%s" % (sid, y.decode()))
+        return out
+
+    def watch_loop(self):
+        """Each fact's first and last observation, to a few ms inside a dense window: an entry says what appeared and
+        what went between the poll `prev` and the poll `t`."""
+        last, prev, seen = set(), None, {}
+        while not self.stop.is_set():
+            now = time.time()
+            facts = self.facts(seen)
+            if facts != last:
+                self.watch.append({"t": now, "prev": prev, "appeared": sorted(facts - last), "gone": sorted(last - facts)})
+                last = facts
+            prev = now
+            self.kick_watch.wait(WATCH_STEP if now < self.dense_until else 0.1)
+            self.kick_watch.clear()
 
     def events(self):
         return self.rig.events()
@@ -243,20 +308,19 @@ class Recorder:
             return {"error": str(e)}
 
     def move(self, how="left"):
-        """← in the terminal, or /background typed."""
-        now = time.time()
-        if self.t0 is None:
-            self.t0 = now
+        """← in the terminal, or /background typed; the move's moment is the key that makes it (← or Enter)."""
+        if how != "left":
+            self.rig.keys(how, literal=True)
         self.dense()
         self.mark("move", how=how)
-        if how == "left":
-            self.rig.keys("Left")
-        else:
-            self.type_line(how)
+        if self.t0 is None:
+            self.t0 = time.time()   # after the mark's screen capture: the instant before the key is sent
+        self.rig.keys("Left" if how == "left" else "Enter")
 
     def dense(self):
         self.dense_until = time.time() + DENSE_S
         self.kick.set()
+        self.kick_watch.set()
 
     def parked(self):
         """(the parked record, its job id) when the registry holds one."""
@@ -320,8 +384,27 @@ class Recorder:
         return "UNIQ-%s-%06d" % (tag, random.randrange(10 ** 6))
 
     # --- the end -----------------------------------------------------------------------------------------------------
+    def debug_turns(self):
+        """Each engine process's `[engine] turn` lines, by the session whose bridge it posted to: the terminal's own
+        log (debug.log) and each other process's (debug/<id>.txt, CLAUDE_CODE_DEBUG_LOGS_DIR)."""
+        out = {}
+        for f in [self.rig.debug] + sorted(glob.glob(os.path.join(self.rig.root, "debug", "*.txt"))):
+            try:
+                text = open(f, encoding="utf8", errors="replace").read()
+            except OSError:
+                continue
+            turns = re.findall(r"^(\S+) \[DEBUG\] \[engine\] (turn \d+ (?:start|end).*)$", text, re.M)
+            if not turns:
+                continue
+            owner = re.search(r"/bridge/([0-9a-f-]{36})\.sock", text)
+            out[os.path.basename(f)] = {"session": owner.group(1) if owner else None,
+                                        "turns": [{"at": at, "line": line} for at, line in turns]}
+        return out
+
     def finish(self, extra=None):
         self.mark("end")
+        # each watched bridge's /status at the end (an exited terminal's bridge answers nothing: its error is kept)
+        statuses = {name: {"sid": v["sid"], "status": self.status(v["sid"])} for name, v in self.streams.items()}
         time.sleep(0.6)
         self.stop.set()
         self.kick.set()
@@ -347,7 +430,8 @@ class Recorder:
             "paths": {"root": self.rig.root, "work": self.rig.work, "sminosHome": self.rig.smh, "engine": self.rig.engine,
                       "sminos": bg.SMINOS, "scratch": bg.P, "home": os.path.expanduser("~")},
             "t0": self.t0, "old": self.x,
-            "timeline": self.timeline, "samples": self.samples, "answers": self.answers,
+            "timeline": self.timeline, "samples": self.samples, "watch": self.watch, "answers": self.answers,
+            "statuses": statuses, "debugTurns": self.debug_turns(),
             "streams": {k: {"sid": v["sid"], "lines": v["stream"].lines} for k, v in self.streams.items()},
             "stub": [{"t": t, "kind": kind, "markers": sorted(set(re.findall(r"(?:UNIQ-[A-Z0-9-]+|MK[A-Z0-9]+|RUN-[A-Za-z0-9]+)", raw)))}
                      for t, kind, raw in self.stub.requests],
@@ -419,41 +503,67 @@ def slash(r):
     return plain(r, "/background")
 
 
-def turn_ended(r, since, seconds=60):
-    """A `system`/`turn_duration` row written after `since` to any transcript: the end of a turn, in whichever
-    process ran it."""
-    def find():
-        for f in glob.glob(os.path.join(r.cfg, "projects", "*", "*.jsonl")):
-            for line in open(f, encoding="utf8", errors="replace"):
-                if '"turn_duration"' in line:
-                    row = json.loads(line)
-                    stamp = row.get("timestamp", "")
-                    if row.get("subtype") == "turn_duration" and stamp and iso(stamp) >= since:
-                        return {"sid": os.path.basename(f)[:-6], "uuid": row.get("uuid"), "timestamp": stamp}
-        return None
-    return r.wait(find, seconds, 0.3)
-
-
 def iso(stamp):
     import datetime
     return datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=datetime.timezone.utc).timestamp()
 
 
+def turns_open(turns):
+    """The turn numbers a process's debug log shows started and not yet ended."""
+    open_ = []
+    for t in turns:
+        m = re.match(r"turn (\d+) (start|end)", t["line"])
+        if m and m.group(2) == "start":
+            open_.append(m.group(1))
+        elif m and m.group(1) in open_:
+            open_.remove(m.group(1))
+    return open_
+
+
+def completion(r, moved_at, y, seconds=90):
+    """The stated point of completion of spec M0's question 4: the turn running at the move has ended in the debug log
+    of the terminal's process (its last turn begun before the move, and that turn's end), no turn the worker's process
+    began is still open in its log, and then five seconds pass with no write to either transcript; the logs are read
+    again after the quiet, so a turn begun during it starts the wait over. Marked `completion` with `proven` and the
+    lines it rests on; on a timeout `proven` is false and the run's findings may not settle on it."""
+    end = time.time() + seconds
+    while time.time() < end:
+        logs = r.debug_turns()
+        term = logs.get(os.path.basename(r.rig.debug), {"turns": []})["turns"]
+        before = [t for t in term if iso(t["at"]) < moved_at and re.match(r"turn \d+ start", t["line"])]
+        running = re.match(r"turn (\d+)", before[-1]["line"]).group(1) if before else None
+        x_end = next((t for t in term if running and t["line"].startswith("turn %s end" % running)), None)
+        worker = next((v for v in logs.values() if y and v["session"] == y), {"turns": []})["turns"]
+        if x_end and not turns_open(worker):
+            quiet = r.quiet(5.0, limit=max(1.0, end - time.time()))
+            after = r.debug_turns()
+            worker_after = next((v for v in after.values() if y and v["session"] == y), {"turns": []})["turns"]
+            if quiet and len(worker_after) == len(worker):
+                r.mark("completion", proven=True, terminalEnd=x_end, workerTurns=worker)
+                return True
+            continue
+        time.sleep(0.3)
+    r.mark("completion", proven=False, terminalTurns=r.debug_turns().get(os.path.basename(r.rig.debug)),
+           workerTurns=next((v for v in r.debug_turns().values() if y and v["session"] == y), None))
+    return False
+
+
 def busy_move(r, prompt, wait_s):
-    """A turn started by `prompt` and running at the move, judged after the turn's end (its `turn_duration` row, in
-    whichever transcript) and five quiet seconds; then a prompt to the successor."""
+    """A turn started by `prompt` and running at the move, judged at the stated point of completion (`completion`);
+    then a prompt to the successor."""
     r.start()
     since = time.time()
     r.type_line(prompt)
     r.wait(lambda: any(e.get("ev") == "turn.start" and e.get("at", 0) / 1000 >= since for e in r.events()), 10)
     time.sleep(wait_s)
+    if r.stub.streaming:
+        # the reply's first part was sent this long before the move; the rest is held back
+        r.mark("streaming", sentBefore=round(time.time() - r.stub.streaming[-1], 3))
     moved_at = time.time()
     y = after_move(r)
     if y:
         r.stream("new", y)
-    r.mark("turn-end", row=turn_ended(r, moved_at))
-    r.quiet(5.0)
-    r.mark("completion")
+    completion(r, moved_at, y)
     if y:
         since = time.time()
         r.deliver(y, 1, "MKSUCC the person's words for the successor")
@@ -469,9 +579,15 @@ def busy(r):
 
 
 @scenario
-def busy_stream(r):
-    """Q4: a turn waiting on the model at the move (the stub answers after 8 s)."""
+def busy_wait(r):
+    """Q4: a turn waiting on the model at the move: the stub answers after 8 s, sending nothing before."""
     return busy_move(r, "SLOW 8", 2.5)
+
+
+@scenario
+def busy_stream(r):
+    """Q4: a reply being streamed at the move: the stub sends its first part, holds the rest back for 8 s."""
+    return busy_move(r, "STREAM 8", 2.5)
 
 
 @scenario
@@ -832,7 +948,7 @@ def surface(r):
 
 
 @scenario
-def sheet(r):
+def sheet(r, how="left"):
     """Q14: a sheet question open at the move (the async AskUserQuestion of sminos); which sheet record holds it after,
     and where an answer given on the old record is delivered."""
     r.stub.scripts["ASK"] = ASK
@@ -841,7 +957,7 @@ def sheet(r):
     r.prompt("RUN-ASK ask the person", seconds=40)
     r.quiet(2.0)
     r.mark("asked", sheets=sheets(r))
-    y = after_move(r)
+    y = after_move(r, how)
     if y:
         r.stream("new", y)
     time.sleep(3.0)
@@ -862,16 +978,107 @@ def sheet(r):
     return {"successor": y, "sheets": sheets(r)}
 
 
+@scenario
+def sheet_slash(r):
+    """Q14 with /background in place of ←: the terminal exits at the move."""
+    return sheet(r, "/background")
+
+
+def stream_json(r, label, argv, lines, wait_s=20.0):
+    """An engine run as MAWS runs its own sessions (`claude -p --output-format stream-json`), its stdout recorded line
+    by line; `lines` are written to its stdin one by one, each after the result of the one before. Returns what it
+    printed, whether and when it exited, and its session id."""
+    env = dict(r.rig.env)
+    cmd = ["env", "-i"] + ["%s=%s" % kv for kv in env.items()] + [r.rig.engine] + argv + r.rig.argv_tail.split()
+    piped = "--input-format" in argv
+    p = subprocess.Popen(cmd, cwd=r.rig.work, stdin=subprocess.PIPE if piped else subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+    out, err = [], []
+
+    def pump(stream, into):
+        for line in stream:
+            entry = {"t": time.time(), "raw": line.rstrip("\n")[:4000]}
+            try:
+                entry["line"] = json.loads(line)
+                entry.pop("raw")
+            except ValueError:
+                pass
+            into.append(entry)
+    threading.Thread(target=pump, args=(p.stdout, out), daemon=True).start()
+    threading.Thread(target=pump, args=(p.stderr, err), daemon=True).start()
+    results = lambda: [e for e in out if (e.get("line") or {}).get("type") == "result"]
+    sid = None
+    for i, text in enumerate(lines):
+        if p.poll() is not None:
+            break
+        if text.startswith("/background") and r.x:
+            r.dense()
+            r.t0 = r.t0 or time.time()
+        r.mark("%s-send" % label, text=text)
+        if piped:
+            p.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": text}}) + "\n")
+            p.stdin.flush()
+        r.wait(lambda: len(results()) > i or p.poll() is not None, wait_s)
+        sid = sid or next((e["line"].get("session_id") for e in out if (e.get("line") or {}).get("session_id")), None)
+        if r.x is None and sid:
+            r.x = sid
+    if piped:
+        time.sleep(wait_s / 2)
+        r.mark("%s-stdin-closed" % label, running=p.poll() is None)
+        try:
+            p.stdin.close()
+        except OSError:
+            pass
+    code = None
+    try:
+        code = p.wait(timeout=wait_s)
+    except subprocess.TimeoutExpired:
+        pass
+    exited = code is not None
+    if not exited:
+        p.terminate()
+        try:
+            p.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            p.kill()
+    r.mark("%s-done" % label, exitedByItself=exited, code=code)
+    return {"argv": argv, "lines": out, "stderr": err, "exitedByItself": exited, "code": code, "session": sid}
+
+
+@scenario
+def stream_json_background(r):
+    """/background sent to an engine run as MAWS runs its sessions: `claude -p --input-format stream-json
+    --output-format stream-json` after one turn; then the same line as the text prompt of `claude -p --resume`. Does
+    the engine move (a `continued-in` row, a job, a worker's record), and does its process exit?"""
+    a = stream_json(r, "stream-json", ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
+                                       "--verbose"], ["WARMUP hello", "/background"])
+    r.quiet(3.0)
+    time.sleep(5.0)
+    r.mark("after-stream-json")
+    first = r.x
+    r.x = None
+    w = stream_json(r, "text-warm", ["-p", "--output-format", "stream-json", "--verbose", "WARMUP hello again"], [""])
+    r.x = w["session"]
+    b = stream_json(r, "text", ["-p", "--output-format", "stream-json", "--verbose", "--resume", w["session"] or "",
+                                "/background"], ["/background"])
+    r.quiet(3.0)
+    time.sleep(5.0)
+    r.mark("after-text")
+    r.x = first
+    return {"probes": {"stream-json": a, "text-warm": w, "text": b}}
+
+
 ALLOWS = {"sidecars": SIDECARS_ALLOW, "long": ("Write",)}
 
 
 # sminos opens a sheet for a terminal session's question only with the setting on and a surface alive (sheet-model.tsx,
 # `chooseStart`); MAWS sets the first for the sessions it shows and registers the second.
-ENVS = {"sheet": {"SMINOS_QUESTION_SHEET": "1"}}
+ENVS = {"sheet": {"SMINOS_QUESTION_SHEET": "1"}, "sheet-slash": {"SMINOS_QUESTION_SHEET": "1"}}
+NO_TERMINAL = {"stream-json-background"}
 
 
 def run(name):
-    r = Recorder(name, allow=ALLOWS.get(name, ()), env=ENVS.get(name))
+    r = Recorder(name, allow=ALLOWS.get(name, ()), env=ENVS.get(name), terminal=name not in NO_TERMINAL)
     try:
         extra = SCENARIOS[name](r) or {}
         path = r.finish(extra)
@@ -916,10 +1123,21 @@ def leaks(text, paths):
 
 
 def export(run_dir, name, report_only=False):
-    report = json.load(open(os.path.join(run_dir, "report.json")))
+    """The set `name` (one of FIXTURE_SETS) from the run at run_dir: written whole into a staging folder beside the
+    sets, every file checked, and only then put in place of the old set."""
+    if name not in {n for n, _, _ in FIXTURE_SETS}:
+        raise SystemExit("refused: %r is not a fixture set (FIXTURE_SETS)" % name)
+    report_path = os.path.join(run_dir, "report.json")
+    if not os.path.isfile(report_path):
+        raise SystemExit("refused: %s holds no report.json" % run_dir)
+    report = json.load(open(report_path))
     pairs = rewrites(report["paths"])
     out = os.path.join(FIXTURES, name)
-    shutil.rmtree(out, ignore_errors=True)
+    stage = os.path.join(FIXTURES, ".staging-" + name)
+    for path in (out, stage):
+        if os.path.dirname(os.path.realpath(path)) != FIXTURES:
+            raise SystemExit("refused: %s is not a set folder of %s" % (path, FIXTURES))
+    shutil.rmtree(stage, ignore_errors=True)
 
     def clean(text):
         for a, b in pairs:
@@ -930,7 +1148,9 @@ def export(run_dir, name, report_only=False):
         problems = leaks(text, report["paths"])
         if problems:
             raise SystemExit("refused: %s still names %s" % (rel, problems))
-        dest = os.path.join(out, rel)
+        dest = os.path.realpath(os.path.join(stage, rel))
+        if not dest.startswith(os.path.realpath(stage) + os.sep):
+            raise SystemExit("refused: %s leaves the set's folder" % rel)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         with open(dest, "w", encoding="utf8") as f:
             f.write(text)
@@ -944,30 +1164,40 @@ def export(run_dir, name, report_only=False):
                 entry[k] = round((entry[k] - t0) * 1000)
         return entry
     body = {k: v for k, v in report.items() if k not in ("paths", "t0")}
-    for key in ("timeline", "samples", "stub"):
-        body[key] = [ms(dict(e), "t") for e in body[key]]
+    for key in ("timeline", "samples", "stub", "watch"):
+        body[key] = [ms(dict(e), "t", "prev") for e in body.get(key, [])]
     body["answers"] = [ms(dict(e), "t", "answered") for e in body["answers"]]
-    body["streams"] = {name: dict(s, lines=[ms(dict(l), "t") for l in s["lines"]]) for name, s in body["streams"].items()}
-    body["note"] = ("Recorded by spikes/protocol-probe/bg-move/scenarios.py (%s); times are ms after the first move "
-                    "(or the run's first step); paths are rewritten to /scratch/." % report["scenario"])
-    put("run.json", clean(json.dumps(body, indent=1, ensure_ascii=False)) + "\n")
-    collected = os.path.join(run_dir, "collected")
-    for dirpath, _, names in ([] if report_only else os.walk(collected)):
-        for n in names:
-            src = os.path.join(dirpath, n)
-            rel = clean(os.path.relpath(src, collected))
-            if os.path.islink(src):
-                # a link (the background host links a running agent's file into the successor's folder) is kept as
-                # a note of where it points
-                put(rel + ".symlink.json", clean(json.dumps({"symlink": os.readlink(src)})) + "\n")
-                continue
-            with open(src, "rb") as f:
-                data = f.read()
-            try:
-                text = data.decode("utf8")
-            except UnicodeDecodeError:
-                raise SystemExit("refused: %s is not text" % rel)
-            put(rel, clean(text))
+    body["streams"] = {k: dict(v, lines=[ms(dict(l), "t") for l in v["lines"]]) for k, v in body["streams"].items()}
+    for probe in (body.get("probes") or {}).values():
+        for key in ("lines", "stderr"):
+            probe[key] = [ms(dict(e), "t") for e in probe[key]]
+    body["note"] = ("Recorded by spikes/protocol-probe/bg-move/scenarios.py (%s); the recorder's times (t, prev, "
+                    "answered) are ms after the first move (or the run's first step); paths are rewritten to "
+                    "/scratch/." % report["scenario"])
+    try:
+        put("run.json", clean(json.dumps(body, indent=1, ensure_ascii=False)) + "\n")
+        collected = os.path.join(run_dir, "collected")
+        for dirpath, _, names in ([] if report_only else os.walk(collected)):
+            for n in names:
+                src = os.path.join(dirpath, n)
+                rel = clean(os.path.relpath(src, collected))
+                if os.path.islink(src):
+                    # a link (the background host links a running agent's file into the successor's folder) is kept
+                    # as a note of where it points
+                    put(rel + ".symlink.json", clean(json.dumps({"symlink": os.readlink(src)})) + "\n")
+                    continue
+                with open(src, "rb") as f:
+                    data = f.read()
+                try:
+                    text = data.decode("utf8")
+                except UnicodeDecodeError:
+                    raise SystemExit("refused: %s is not text" % rel)
+                put(rel, clean(text))
+    except BaseException:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise
+    shutil.rmtree(out, ignore_errors=True)
+    os.rename(stage, out)
     print(out)
 
 
@@ -976,6 +1206,7 @@ FIXTURE_SETS = [
     ("plain", "plain", False), ("plain-r2", "plain", True), ("plain-r3", "plain", True),
     ("slash", "slash", False),
     ("busy-tool", "busy", False), ("busy-stream", "busy-stream", False), ("busy-stream-r2", "busy-stream", False),
+    ("busy-wait", "busy-wait", False), ("busy-wait-r2", "busy-wait", False),
     ("agent", "agent", False),
     ("queued", "queued", False), ("race", "race", False),
     ("sidecars", "sidecars", False),
@@ -985,7 +1216,9 @@ FIXTURE_SETS = [
     ("again", "again", False),
     ("exit-ctrlc", "exit-ctrlc", False), ("exit-hup", "exit-hup", False),
     ("stopped-early", "stopped-early", False),
-    ("sheet", "sheet", False),
+    ("sheet", "sheet", False), ("sheet-slash", "sheet-slash", False),
+    ("slash-r2", "slash", False), ("slash-r3", "slash", False),
+    ("stream-json-background", "stream-json-background", False),
 ]
 
 

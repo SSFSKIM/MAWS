@@ -17,13 +17,21 @@ def sse(mid, model, blocks, stop):
     for i, b in enumerate(blocks):
         if b["type"] == "text":
             out += event("content_block_start", {"index": i, "content_block": {"type": "text", "text": ""}})
-            out += event("content_block_delta", {"index": i, "delta": {"type": "text_delta", "text": b["text"]}})
+            for part in b.get("parts") or [b["text"]]:
+                out += event("content_block_delta", {"index": i, "delta": {"type": "text_delta", "text": part}})
         else:
             out += event("content_block_start", {"index": i, "content_block": {"type": "tool_use", "id": b["id"], "name": b["name"], "input": {}}})
             out += event("content_block_delta", {"index": i, "delta": {"type": "input_json_delta", "partial_json": json.dumps(b["input"])}})
         out += event("content_block_stop", {"index": i})
     out += event("message_delta", {"delta": {"stop_reason": stop, "stop_sequence": None}, "usage": {"output_tokens": 1}})
     return out + event("message_stop", {})
+
+
+def split_sse(text):
+    """The events through the first text delta, and the rest."""
+    cut = text.index("event: content_block_delta")
+    cut = text.index("\n\n", cut) + 2
+    return text[:cut], text[cut:]
 
 
 def text_of(content):
@@ -58,6 +66,8 @@ class Stub:
         self.scripts = {}
         self.bg_started = False     # BG-START launches its agents once: a later request can repeat the prompt's text
         self.tools = None
+        self.pauses = {}            # id(blocks) -> seconds to pause after the first text delta (STREAM n)
+        self.streaming = []         # when a paused reply's first part was sent
         stub = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -87,10 +97,26 @@ class Stub:
                     return self._json(404, {"type": "error", "error": {"type": "not_found_error", "message": "stub"}})
                 body = json.loads(raw)
                 blocks, stop = stub.answer(body, raw)
+                pause = stub.pauses.pop(id(blocks), None)
                 with stub.lock:
                     stub.n += 1
                     mid = "msg_stub_%d" % stub.n
-                if body.get("stream"):
+                if body.get("stream") and pause:
+                    # part of the reply, then a pause, then the rest: a reply being streamed, not a request waiting.
+                    # The body is ended by closing the connection.
+                    head, rest = split_sse(sse(mid, body.get("model"), blocks, stop))
+                    self.send_response(200)
+                    self.send_header("content-type", "text/event-stream")
+                    self.send_header("connection", "close")
+                    self.end_headers()
+                    self.wfile.write(head.encode())
+                    self.wfile.flush()
+                    stub.streaming.append(time.time())
+                    time.sleep(pause)
+                    self.wfile.write(rest.encode())
+                    self.wfile.flush()
+                    self.close_connection = True
+                elif body.get("stream"):
                     data = sse(mid, body.get("model"), blocks, stop).encode()
                     self.send_response(200)
                     self.send_header("content-type", "text/event-stream")
@@ -160,6 +186,11 @@ class Stub:
             step = "a" if "toolu_two_a" not in raw else "b"
             return [{"type": "tool_use", "id": "toolu_two_%s" % step, "name": "Bash",
                      "input": {"command": "sleep %s" % m2.group(1), "description": "probe sleep %s" % step}}], "tool_use"
+        m = re.search(r"STREAM (\d+)", lt)
+        if m and not has_result:
+            blocks = [{"type": "text", "text": "STREAMED begun, then the rest", "parts": ["STREAMED begun", ", then the rest"]}]
+            self.pauses[id(blocks)] = int(m.group(1))
+            return blocks, "end_turn"
         m = re.search(r"SLOW (\d+)", lt)
         if m and not has_result:
             time.sleep(int(m.group(1)))
