@@ -86,6 +86,10 @@ describe('readProbe: each fact, by key (A17)', () => {
     expect(refuseMachine({ ...unit('unit_unreadable=Environment'), wrapper: null }, null)).toMatchObject({ reason: 'other-profile', technical: expect.stringContaining('Environment') });
   });
 
+  it('says every thing of the unit it could not establish, not only the last', () => {
+    expect(readProbe(linux('unit_load=loaded', 'unit_unreadable=EnvironmentFile /x.env', 'unit_unreadable=drop-in /y.conf;')).unitUnreadable).toBe('EnvironmentFile /x.env; drop-in /y.conf;');
+  });
+
   it('refuses unless the profile is established: an empty assignment is not one', () => {
     expect(readProbe(linux('unit_load=loaded', 'unit_environment=OTHER=1 MAWS_USER_DATA=')).unitUnreadable).toContain('empty');
   });
@@ -182,11 +186,12 @@ describe('the probe script under this machine’s /bin/sh', () => {
     // the first of them would eat the rest of it and the later facts would be missing.
     systemd(bin, null);
     stub(bin, 'loginctl', 'cat >/dev/null; echo yes');
+    stub(bin, 'systemd-analyze', 'cat >/dev/null'); // lists no unit path beyond the probe's own; a test names more
   };
   // The user manager, as `systemctl --user` answers for mawsd.service: none installed, or loaded with the environment
   // systemd merged from the unit and its drop-ins, its environment files as `show` prints them, its main process (0:
   // not running), whether its files changed since they were loaded, and the property queries that fail.
-  const systemd = (bin: string, environment: string | null, unit: { files?: string; mainPid?: number; failing?: string[]; load?: string; reload?: string } = {}) =>
+  const systemd = (bin: string, environment: string | null, unit: { files?: string; mainPid?: number; failing?: string[]; load?: string; reload?: string; dropIns?: string } = {}) =>
     stub(
       bin,
       'systemctl',
@@ -206,6 +211,7 @@ describe('the probe script under this machine’s /bin/sh', () => {
         '  ;;',
         `  "--user show mawsd.service -p MainPID --value") echo ${unit.mainPid ?? 0} ;;`,
         `  "--user show mawsd.service -p NeedDaemonReload --value") echo ${unit.reload ?? 'no'} ;;`,
+        `  "--user show mawsd.service -p DropInPaths --value") echo "${unit.dropIns ?? ''}" ;;`,
         '  *) exit 1 ;;',
         'esac',
       ].join('\n'),
@@ -282,6 +288,47 @@ describe('the probe script under this machine’s /bin/sh', () => {
     expect(refuseMachine(facts, { glibc: '2.28' })).toMatchObject({ reason: 'other-profile', technical: expect.stringContaining('EnvironmentFile') });
   });
 
+  // MAWS's unit has no drop-ins. One the manager lists is refused; so is one on disk it does not list yet (systemd 255
+  // misses a first drop-in directory made after the unit loaded, and NeedDaemonReload stays no), which the install's
+  // reload would apply. A type-wide `service.d` drop-in, which a distribution ships for every service, is not refused.
+  it('refuses a mawsd.service drop-in the manager lists, naming it, and not a type-wide service.d one', async () => {
+    const { home, bin } = scratch();
+    linuxHost(bin, 'glibc');
+    const session = localSession({ HOME: home, PATH: `${bin}:/usr/bin:/bin`, SHELL: '/bin/sh' });
+    const profile = `"MAWS_USER_DATA=${join(home, '.config', 'MAWS')}"`;
+    systemd(bin, profile, { dropIns: '/usr/lib/systemd/user/service.d/10-timeout-abort.conf /etc/systemd/user/mawsd.service.d/override.conf' });
+    const listed = await probeMachine(session);
+    expect(listed.unitUnreadable).toContain('/etc/systemd/user/mawsd.service.d/override.conf');
+    expect(listed.unitUnreadable).not.toContain('10-timeout-abort');
+    expect(refuseMachine(listed, { glibc: '2.28' })).toMatchObject({ reason: 'other-profile', technical: expect.stringContaining('drop-in') });
+    systemd(bin, profile, { dropIns: '/usr/lib/systemd/user/service.d/10-timeout-abort.conf' });
+    expect((await probeMachine(session)).unitUnreadable).toBeNull();
+  });
+
+  it('refuses a mawsd.service.d/*.conf on disk the manager has not loaded, in the default places and those systemd-analyze lists', async () => {
+    const { root, home, bin } = scratch();
+    linuxHost(bin, 'glibc');
+    const session = localSession({ HOME: home, PATH: `${bin}:/usr/bin:/bin`, SHELL: '/bin/sh' });
+    systemd(bin, `"MAWS_USER_DATA=${join(home, '.config', 'MAWS')}"`); // loaded, NeedDaemonReload no, no DropInPaths
+    const own = join(home, '.config', 'systemd', 'user', 'mawsd.service.d');
+    mkdirSync(own, { recursive: true });
+    writeFileSync(join(own, 'notes.txt'), 'not a drop-in\n');
+    expect((await probeMachine(session)).unitUnreadable).toBeNull();
+    writeFileSync(join(own, 'zz.conf'), '[Service]\nEnvironment=MAWS_USER_DATA=/srv/elsewhere\n');
+    const unloaded = await probeMachine(session);
+    expect(unloaded.unitUnreadable).toContain(join(own, 'zz.conf'));
+    expect(refuseMachine(unloaded, { glibc: '2.28' })).toMatchObject({ reason: 'other-profile', technical: expect.stringContaining('zz.conf') });
+    rmSync(own, { recursive: true });
+
+    const listed = join(root, 'unit path', 'mawsd.service.d'); // a unit path only systemd-analyze names, with a space
+    mkdirSync(listed, { recursive: true });
+    writeFileSync(join(listed, 'a.conf'), '[Service]\n');
+    stub(bin, 'systemd-analyze', `cat >/dev/null; [ "$*" = "--user unit-paths" ] && printf '%s\\n' "${join(root, 'unit path')}"`);
+    expect((await probeMachine(session)).unitUnreadable).toContain(join(listed, 'a.conf'));
+    systemd(bin, null); // and for a unit not installed yet: the install would bring it up under the drop-in
+    expect((await probeMachine(session)).unitUnreadable).toContain(join(listed, 'a.conf'));
+  });
+
   it('refuses a unit whose files changed since the manager loaded them, and one whose NeedDaemonReload does not answer', async () => {
     const { home, bin } = scratch();
     linuxHost(bin, 'glibc');
@@ -300,7 +347,7 @@ describe('the probe script under this machine’s /bin/sh', () => {
     const { home, bin } = scratch();
     linuxHost(bin, 'glibc');
     const session = localSession({ HOME: home, PATH: `${bin}:/usr/bin:/bin`, SHELL: '/bin/sh' });
-    for (const property of ['Environment', 'EnvironmentFiles', 'MainPID', 'NeedDaemonReload']) {
+    for (const property of ['Environment', 'EnvironmentFiles', 'MainPID', 'NeedDaemonReload', 'DropInPaths']) {
       systemd(bin, `"MAWS_USER_DATA=${join(home, '.config', 'MAWS')}"`, { failing: [property] });
       const facts = await probeMachine(session);
       expect(facts.unitUnreadable).toContain(property);

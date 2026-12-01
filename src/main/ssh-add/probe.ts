@@ -17,9 +17,13 @@
 // --user show`), so a drop-in, another search path or several `Environment=` lines count as systemd counts them.
 // Whatever cannot be established prints `unit_unreadable` and is refused as of another profile: a query that fails
 // (LoadState's included), a load state other than loaded or not-found, a unit file in the default place the manager has
-// not loaded, files changed since it loaded them (NeedDaemonReload: the install's reload would apply them), and any
-// EnvironmentFile= at all: MAWS's own unit names its profile in Environment= alone, and a file systemd reads (where a
-// quoted value may span lines) is not one this reads. The probe never reloads. In the reader, an empty assignment is
+// not loaded, files changed since it loaded them (NeedDaemonReload: the install's reload would apply them), any
+// EnvironmentFile= at all (MAWS's own unit names its profile in Environment= alone, and a file systemd reads, where a
+// quoted value may span lines, is not one this reads), and any drop-in of mawsd.service's own: one the manager lists,
+// or a `mawsd.service.d/*.conf` on disk in the user unit paths (the default ones and those `systemd-analyze --user
+// unit-paths` lists), which a reload would apply even where NeedDaemonReload misses it (systemd 255 misses a first
+// drop-in directory made after the unit loaded). A type-wide `service.d` drop-in, which a distribution may ship for
+// every service, is not refused. The probe never reloads. In the reader, an empty assignment is
 // not established either. Paths are compared as `join` leaves them, so `XDG_CONFIG_HOME=/x/` names the same profile
 // as `/x`.
 // It is written for any POSIX sh (dash, a Mac's bash 3.2), and it computes the default profile as mawsd does
@@ -96,6 +100,12 @@ export const PROBE_SCRIPT = String.raw`probe() {
       else
         say unit_unreadable EnvironmentFiles
       fi
+      if dropins=$(unit DropInPaths); then
+        own=$(printf '%s\n' "$dropins" | tr ' ' '\n' | sed -e '/^$/d' -e '/\/service\.d\/[^/]*\.conf$/d' | tr '\n' ';')
+        [ -z "$own" ] || say unit_unreadable "drop-in $own (MAWS's unit has none)"
+      else
+        say unit_unreadable DropInPaths
+      fi
       if reload=$(unit NeedDaemonReload); then
         [ "$reload" = no ] || say unit_unreadable "NeedDaemonReload $reload (its files changed since they were loaded)"
       else
@@ -117,6 +127,12 @@ export const PROBE_SCRIPT = String.raw`probe() {
         say unit_unreadable MainPID
       fi
     fi
+    ondisk=$({ printf '%s\n' "$config/systemd/user" /etc/systemd/user "$XDG_RUNTIME_DIR/systemd/user" /run/systemd/user "$HOME/.local/share/systemd/user" /usr/local/lib/systemd/user /usr/lib/systemd/user /lib/systemd/user; systemd-analyze --user unit-paths 2>/dev/null; } | awk 'NF && !seen[$0]++' | while IFS= read -r dir; do
+      for conf in "$dir/mawsd.service.d"/*.conf; do
+        [ ! -e "$conf" ] || printf '%s;' "$conf"
+      done
+    done)
+    [ -z "$ondisk" ] || say unit_unreadable "drop-in $ondisk (MAWS's unit has none)"
   else
     say user_manager no
   fi
@@ -168,13 +184,13 @@ export function environmentWords(text: string): string[] {
   return words;
 }
 
-// The unit's two profiles (A20), and what of it could not be established. The configured one is the last assignment of
+// The unit's two profiles (A20), and every thing of it that could not be established (each `unit_unreadable` line). The configured one is the last assignment of
 // the manager's merged Environment; none for a unit the manager has not loaded or that assigns none. An empty one is not
 // established.
-function unitOf(values: Map<string, string>): Pick<MachineFacts, 'unitProfile' | 'unitRunningProfile' | 'unitUnreadable'> {
+function unitOf(values: Map<string, string>, unreadables: readonly string[]): Pick<MachineFacts, 'unitProfile' | 'unitRunningProfile' | 'unitUnreadable'> {
   const running = values.get('unit_running_profile');
   const unitRunningProfile = running === undefined || running === '' ? null : normalPath(running);
-  let unreadable = values.get('unit_unreadable') ?? null;
+  let unreadable = unreadables.length === 0 ? null : unreadables.join('; ');
   let configured: string | null = null;
   if (values.get('unit_load') === 'loaded') {
     const value = environmentWords(values.get('unit_environment') ?? '')
@@ -231,7 +247,7 @@ export function readProbe(stdout: string): MachineFacts {
     libc: libcOf(values.get('libc')),
     userManager: yesNo(values.get('user_manager')),
     linger: yesNo(values.get('linger')),
-    ...unitOf(values),
+    ...unitOf(values, stdout.split('\n').flatMap((line) => (line.startsWith('unit_unreadable=') ? [line.slice('unit_unreadable='.length)] : []))),
     profile: values.has('profile') ? normalPath(values.get('profile')!) : '',
     wrapper: values.get('wrapper') ? normalPath(values.get('wrapper')!) : null,
     unusualPath: values.get('unusual_path') === 'yes',
