@@ -203,6 +203,12 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
         made.contained = false;
         log(label, { ok: false, setup, error: String(error).slice(0, 4_000) });
         if (made.maws !== null) for (const [i, window] of made.maws.app.windows().entries()) await bounded('the failure’s picture', 15_000, window.screenshot({ path: join(config.out, `${label}-FAILED-${i}.png`) })).catch(() => undefined);
+        // the sidebar as the page drew it, for a locator that found nothing (a picture carries no tree)
+        if (made.maws !== null) {
+          await bounded('the failure’s sidebar', 15_000, sidebarOf(made.maws.page).evaluate((element) => element.outerHTML))
+            .then((html) => writeFileSync(join(config.out, `${label}-FAILED-sidebar.html`), publicText(html, hide)))
+            .catch(() => undefined);
+        }
         // each session's last transcript rows (after its start or wake), for what the failure left unexplained
         for (const sess of made.sessions.values()) {
           try {

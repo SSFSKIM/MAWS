@@ -195,6 +195,7 @@ export function appEnv(s: AppScratch, wake: '1' | '0'): Record<string, string> {
     SMINOS_ENV_RECORD: s.doorEnv,
     SMINOS_ACT_RECORD: s.doorActs,
     SMINOS_BARRIER: '', // B2's run's hold on the door's acts, which this run never sets: a runner's would hold every act (the barrier reads it only when non-empty)
+    MAWS_E2E_QUIET: '1', // the window transparent to the desktop's pointer, as the gate runs every e2e group (hover.ts), whatever the runner exports
     MAWS_TASK_BOARD: '1',
     MAWS_TASK_BOARD_WAKE: wake,
     MAWS_SHEET_PAGE: '0',
