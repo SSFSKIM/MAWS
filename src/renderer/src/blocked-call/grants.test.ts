@@ -29,7 +29,7 @@ import { applyRemoteSession, resetRemoteLaneBStore } from '../lane-b/remote-sess
 import { ALL_OPEN, remoteSessionState } from '../lane-b/test-support/remote-session';
 import { sendToSession } from '../session/controls/controls-for';
 import { LANE_A_WORDS } from '../session/controls/lane-a';
-import { applyLaneAState, holdPendingSend, resetLaneAStore, useLaneA } from '../stores/lane-a';
+import { applyLaneAState, dismissPendingSend, holdPendingSend, resetLaneAStore, useLaneA } from '../stores/lane-a';
 import { useMachines } from '../stores/machines';
 import { attachQueue, resetQueueStore, useQueueStore, type SessionQueue } from '../stores/queue';
 import { useSessions } from '../stores/sessions';
@@ -157,14 +157,40 @@ describe('the grants the record holds unread outside the transcript (Design 5)',
     expect(waitingGrants(id).has(blockedKey(BUILD)), 'another key').toBe(false);
   });
 
-  it('a terminal session’s pending send while sending or unconfirmed, not once refused', () => {
+  it('a terminal session’s pending send while sending, queued or unconfirmed, not once refused', () => {
     const id = at('waiting-lane-a') as AppSessionId;
     holdPendingSend(id, { writer: 'maws/m', seq: 1 }, grant(BUILD));
     expect([...waitingGrants(id)], 'sending').toEqual([blockedKey(BUILD)]);
-    for (const state of ['unconfirmed', 'refused'] as const) {
+    for (const state of ['queued', 'unconfirmed', 'refused'] as const) {
       useLaneA.setState({ pendingSends: new Map([[id, [{ key: { writer: 'maws/m', seq: 1 }, text: grant(BUILD), state, reason: null }]]]) });
-      expect([...waitingGrants(id)], state).toEqual(state === 'unconfirmed' ? [blockedKey(BUILD)] : []);
+      expect([...waitingGrants(id)], state).toEqual(state === 'refused' ? [] : [blockedKey(BUILD)]);
     }
+  });
+
+  // The strip's Dismiss on a Queued row hides it: the grant the session holds still waits, until its delivery settles
+  it('a terminal session’s Queued send whose row was dismissed, until its delivery settles', () => {
+    const id = at('waiting-dismissed') as AppSessionId;
+    const key = { writer: 'maws/m', seq: 1 };
+    applyLaneAState(id, laneAState(id, { deliveries: [{ key, at: T0, state: 'submitted' }] }));
+    holdPendingSend(id, key, grant(BUILD));
+    dismissPendingSend(id, key);
+    expect([...waitingGrants(id)], 'dismissed, still queued').toEqual([blockedKey(BUILD)]);
+    applyLaneAState(id, laneAState(id, { deliveries: [{ key, at: T0, state: 'refused', reason: 'the prompt was cleared' }] }));
+    expect([...waitingGrants(id)], 'settled').toEqual([]);
+    expect(useLaneA.getState().pendingSends.get(id) ?? []).toEqual([]);
+  });
+
+  it('a dismissed Queued grant that turns unconfirmed (the bridge’s stream lost) still waits, and its row shows again', () => {
+    const id = at('waiting-dismissed-unconfirmed') as AppSessionId;
+    const key = { writer: 'maws/m', seq: 1 };
+    applyLaneAState(id, laneAState(id, { deliveries: [{ key, at: T0, state: 'submitted' }] }));
+    holdPendingSend(id, key, grant(BUILD));
+    dismissPendingSend(id, key);
+    applyLaneAState(id, laneAState(id, { deliveries: [{ key, at: T0, state: 'unconfirmed' }] }));
+    expect([...waitingGrants(id)], 'its words may still enter').toEqual([blockedKey(BUILD)]);
+    const [send] = useLaneA.getState().pendingSends.get(id) ?? [];
+    expect(send?.state).toBe('unconfirmed');
+    expect(send?.hidden, 'shown again').toBeUndefined();
   });
 
   it('a waiting message that holds a grant line among other words waits for that key; one that only quotes it inside a sentence does not', () => {

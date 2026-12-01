@@ -696,7 +696,7 @@ describe('the checkbox and the one send path', () => {
       await vi.waitFor(() => expect(pendingNote()).not.toBeNull());
       expect(useLaneA.getState().pendingSends.get(PARENT)!.map((p) => p.key)).toEqual([OLD, KEY]);
       fate({ key: OLD, state: 'refused', reason: 'Too busy' }, { key: KEY, state: 'submitted' });
-      expect(pendingNote()!.textContent).toContain('Not confirmed yet in Q3 plan');
+      expect(pendingNote()!.textContent).toContain('Queued for Q3 plan'); // the session's bridge took it
       fate({ key: OLD, state: 'entered' }, { key: KEY, state: 'unconfirmed' });
       expect(pendingNote()!.textContent).toContain('May not have arrived in Q3 plan');
       expect(note()).toBeNull();

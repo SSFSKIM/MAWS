@@ -30,6 +30,24 @@ describe('the pending-send strip', () => {
     expectNoGrantSent(send.mock.calls[0]![0] as string);
   });
 
+  // A send on its way says so; one the session's bridge took and the session holds until it can take it is queued. A
+  // queued one has Dismiss and no Send again: its words may yet arrive, and the bridge names no entry for two held with
+  // one text, so its row may never clear on its own
+  it('says Sending… for a send on its way and Queued for one the session holds, which Dismiss alone hides', () => {
+    useLaneA.setState({ pendingSends: new Map([[APP, [{ key: { writer: 'w1', seq: 1 }, text: 'one', state: 'sending', reason: null }, { key: { writer: 'w1', seq: 2 }, text: 'two', state: 'queued', reason: null }]]]) });
+    render(<PendingSends appSessionId={APP} />);
+    const rows = screen.getAllByRole('listitem');
+    expect(rows.map((row) => row.textContent)).toEqual(['oneSending…', `twoQueued${PENDING_SEND.dismiss}`]);
+    expect(rows.map((row) => row.getAttribute('data-pending-send'))).toEqual(['sending', 'queued']);
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual([PENDING_SEND.dismiss]);
+    fireEvent.click(screen.getByRole('button', { name: PENDING_SEND.dismiss }));
+    expect(screen.getAllByRole('listitem').map((row) => row.textContent)).toEqual(['oneSending…']);
+    expect(useLaneA.getState().pendingSends.get(APP)?.map((send) => [send.text, send.hidden ?? false]), 'hidden, still held until it settles').toEqual([
+      ['one', false],
+      ['two', true],
+    ]);
+  });
+
   // the word cut (C79): a refused send says it was not sent, with the bridge's reason
   it('says Not sent with the reason a refused send has, and Not sent alone without one', () => {
     useLaneA.setState({ pendingSends: new Map([[APP, [{ key: { writer: 'w1', seq: 1 }, text: 'one', state: 'refused', reason: 'the prompt was cleared in the terminal' }, { key: { writer: 'w1', seq: 2 }, text: 'two', state: 'refused', reason: null }]]]) });
