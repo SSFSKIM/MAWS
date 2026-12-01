@@ -70,13 +70,14 @@ function harness(rows: WaitingRow[] = []) {
 }
 
 describe('the wake switch (Q18)', () => {
-  it('MAWS_TASK_BOARD_WAKE decides, else the login shell’s, else the constant, which is off until M5', async () => {
-    expect(BOARD_WAKE_DEFAULT_ON).toBe(false);
+  it('MAWS_TASK_BOARD_WAKE decides, else the login shell’s, else the constant, which is on since M5’s live run', async () => {
+    expect(BOARD_WAKE_DEFAULT_ON).toBe(true);
     expect(await wakeOn({ MAWS_TASK_BOARD_WAKE: '1' }, async () => ({ MAWS_TASK_BOARD_WAKE: '0' }))).toBe(true);
     expect(await wakeOn({ MAWS_TASK_BOARD_WAKE: '0' }, async () => ({ MAWS_TASK_BOARD_WAKE: '1' }))).toBe(false);
     expect(await wakeOn({}, async () => ({ MAWS_TASK_BOARD_WAKE: '1' }))).toBe(true);
-    expect(await wakeOn({ MAWS_TASK_BOARD_WAKE: 'yes' }, async () => ({}))).toBe(false);
-    expect(await wakeOn({}, () => Promise.reject(new Error('the capture failed')))).toBe(false);
+    expect(await wakeOn({ MAWS_TASK_BOARD_WAKE: 'yes' }, async () => ({}))).toBe(true); // a word neither 1 nor 0: the constant
+    expect(await wakeOn({}, () => Promise.reject(new Error('the capture failed')))).toBe(true);
+    expect(await wakeOn({}, async () => ({ MAWS_TASK_BOARD_WAKE: '0' }))).toBe(false); // the login shell turns it off
   });
 });
 

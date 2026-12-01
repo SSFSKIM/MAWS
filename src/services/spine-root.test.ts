@@ -366,7 +366,7 @@ describe('the spine and the checkouts composed under plain Node', () => {
   it('with the wake switch off, starts no waker: a board read carries no wakesMaws, and the windows are told it is false', async () => {
     const engineEnv = Promise.resolve<Record<string, string>>({ HOME: join(dir.path, 'home'), CLAUDE_CONFIG_DIR: join(dir.path, 'claude'), PATH: process.env.PATH ?? '' });
     const bus = fakeBus();
-    const { spine } = compose(await openSpineData(profile, { build: BUILD }), new FakeSpineHost(), bus, { engineEnv, env: { MAWS_SMINOS_CLI: installedStandIn(join(dir.path, 'plugin'), 5), MAWS_TASK_BOARD: '1' } });
+    const { spine } = compose(await openSpineData(profile, { build: BUILD }), new FakeSpineHost(), bus, { engineEnv, env: { MAWS_SMINOS_CLI: installedStandIn(join(dir.path, 'plugin'), 5), MAWS_TASK_BOARD: '1', MAWS_TASK_BOARD_WAKE: '0' } }); // the switch off by its variable: on by default since M5
     await vi.waitFor(() => expect(bus.emittedOf('taskBoard.changed').at(-1)).toMatchObject({ on: true, seq: 0 }), { timeout: 10_000 });
     expect(await spine.taskBoard!.board()).not.toHaveProperty('wakesMaws');
     expect(bus.emittedOf('taskBoard.changed').map((state) => (state.on ? state.wakesMaws : null))).not.toContain(true);

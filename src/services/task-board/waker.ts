@@ -41,7 +41,7 @@ import type { TaskBoardService } from './service';
 import { BOARD_WATCH, type BoardWatch } from './watch';
 
 export const WAKE = { horizonMs: 3 * 24 * 3_600_000, recheckMs: 600_000, tellAgainMs: [2_000, 5_000, 15_000], doorAgainMs: 2_000, setVersion: 5 } as const;
-export const BOARD_WAKE_DEFAULT_ON = false; // true from M5, once its live steps pass (Q18)
+export const BOARD_WAKE_DEFAULT_ON = true; // on since M5's live run passed (Q18; 2026-12-01, a4a2a3676)
 
 const said = (value: string | undefined): boolean | null => (value === '1' ? true : value === '0' ? false : null);
 
