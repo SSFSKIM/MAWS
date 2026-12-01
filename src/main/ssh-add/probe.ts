@@ -11,12 +11,15 @@
 // stdin as it goes, and a command that read stdin (systemctl, a release's node) would otherwise eat the rest of it.
 // It prints no path it cannot carry: a home or profile with a newline or a single quote is flagged (`unusual_path`,
 // refused `unusual-home`) before any path is printed, since a line would split and no remote command could quote it.
-// The profile an installed mawsd.service runs under (A20) is, while it runs, its main process's own MAWS_USER_DATA
-// (`/proc/<MainPID>/environ`); else the user manager's own account of the unit (`systemctl --user show`), so a
-// drop-in, another search path or several `Environment=` lines count as systemd counts them, and an `EnvironmentFile=`
-// overrides them, the last one ruling, as systemd has it. A host with the unit (the manager loaded it, or its file is in
-// the default place) whose account cannot be read whole (a query that fails, an environment file there but unreadable)
-// prints `unit_unreadable`, and is refused as of another profile. Paths are compared as `join` leaves them, so
+// A20's profile is refused unless it is established. Two are read, and both must be the default one: the profile a
+// running mawsd.service's main process has (`/proc/<MainPID>/environ`), and the one the unit is configured with, which
+// the install's reload and restart would bring it up under: the user manager's own account (`systemctl --user show`),
+// so a drop-in, another search path or several `Environment=` lines count as systemd counts them, with an
+// `EnvironmentFile=` overriding them, the last ruling. Whatever cannot be established exactly prints `unit_unreadable`
+// and is refused as of another profile: a query that fails (LoadState's included), a load state other than loaded or
+// not-found, a unit file in the default place the manager has not loaded, an environment file entry that is not a
+// plain absolute path to a readable file (a pattern, a `-` file that is not there), a file with a continued line, and
+// in the reader a value it cannot unquote exactly, or an empty one. Paths are compared as `join` leaves them, so
 // `XDG_CONFIG_HOME=/x/` names the same profile as `/x`.
 // It is written for any POSIX sh (dash, a Mac's bash 3.2), and it computes the default profile as mawsd does
 // (src/shared/daemon/profile.ts: `${XDG_CONFIG_HOME:-~/.config}/MAWS` on Linux, an absolute XDG_CONFIG_HOME only, and
@@ -78,15 +81,31 @@ export const PROBE_SCRIPT = String.raw`probe() {
   if systemctl --user show-environment >/dev/null 2>&1; then
     say user_manager yes
     unit() { systemctl --user show mawsd.service -p "$1" --value 2>/dev/null; }
-    if load=$(unit LoadState); then say unit_load "$load"; else load=; fi
-    if [ "$load" = loaded ] || [ -e "$config/systemd/user/mawsd.service" ]; then
-      [ "$load" = loaded ] || say unit_unreadable "LoadState $load"
+    if load=$(unit LoadState); then say unit_load "$load"; else load=unanswered; fi
+    case "$load" in
+      loaded) ;;
+      not-found) [ ! -e "$config/systemd/user/mawsd.service" ] || say unit_unreadable "LoadState not-found, while its unit file is there" ;;
+      *) say unit_unreadable "LoadState $load" ;;
+    esac
+    if [ "$load" = loaded ]; then
       if environment=$(unit Environment); then say unit_environment "$environment"; else say unit_unreadable Environment; fi
       if files=$(unit EnvironmentFiles); then
         printf '%s\n' "$files" | while IFS= read -r line; do
-          file=$(printf '%s\n' "$line" | sed 's/ (ignore_errors=[a-z]*)$//')
-          [ -n "$file" ] && [ -e "$file" ] || continue
-          sed -n 's/^[[:space:]]*MAWS_USER_DATA[[:space:]]*=[[:space:]]*/unit_file_profile=/p' "$file" 2>/dev/null || say unit_unreadable "EnvironmentFile $file"
+          [ -n "$line" ] || continue
+          file=$(printf '%s\n' "$line" | sed -n 's/^\(\/.*\) (ignore_errors=[a-z]*)$/\1/p')
+          case "$file" in
+            '') say unit_unreadable "EnvironmentFile $line: not an absolute path" ;;
+            *[[*?]*) say unit_unreadable "EnvironmentFile $file: a pattern" ;;
+            *)
+              if [ ! -f "$file" ] || [ ! -r "$file" ]; then
+                say unit_unreadable "EnvironmentFile $file: not a file that can be read"
+              elif grep -q '\\$' "$file" 2>/dev/null; then
+                say unit_unreadable "EnvironmentFile $file: a continued line"
+              else
+                sed -n 's/^[[:space:]]*MAWS_USER_DATA[[:space:]]*=[[:space:]]*/unit_file_profile=/p' "$file" 2>/dev/null || say unit_unreadable "EnvironmentFile $file"
+              fi
+              ;;
+          esac
         done
       else
         say unit_unreadable EnvironmentFiles
@@ -158,26 +177,34 @@ export function environmentWords(text: string): string[] {
   return words;
 }
 
-// An environment file's value as systemd reads it: trailing blanks dropped, one pair of quotes taken off (a double-
-// quoted one's backslash escapes undone).
-function fileValue(raw: string): string {
+// An environment file's value, when it can be read exactly: bare with no quote or backslash, or wholly in one pair of
+// quotes (a double-quoted one's backslash escapes undone); trailing blanks dropped. Null for anything else.
+function fileValue(raw: string): string | null {
   const value = raw.trimEnd();
-  const quoted = /^"((?:[^"\\]|\\.)*)"$/.exec(value) ?? /^'([^']*)'$/.exec(value);
-  return quoted === null ? value : value.startsWith('"') ? quoted[1]!.replace(/\\(.)/g, '$1') : quoted[1]!;
+  const double = /^"((?:[^"\\]|\\.)*)"$/.exec(value);
+  if (double) return double[1]!.replace(/\\(.)/g, '$1');
+  const single = /^'([^']*)'$/.exec(value);
+  if (single) return single[1]!;
+  return /["'\\]/.test(value) ? null : value;
 }
 
-// The profile mawsd.service runs under (A20): its running process's MAWS_USER_DATA; else the last environment file's,
-// which overrides the unit's own; else its effective environment, drop-ins and every assignment merged by systemd, the
-// last ruling. None for a unit the manager does not have, or one that names none.
-function unitProfileOf(values: Map<string, string>): string | null {
+// The unit's two profiles (A20), and what of it could not be established. The configured one is the last environment
+// file's assignment, else the last of the manager's merged Environment; none for a unit the manager has not loaded or
+// that assigns none. An assignment that cannot be read exactly, or is empty, is not established.
+function unitOf(values: Map<string, string>): Pick<MachineFacts, 'unitProfile' | 'unitRunningProfile' | 'unitUnreadable'> {
   const running = values.get('unit_running_profile');
-  if (running !== undefined && running !== '') return normalPath(running);
-  if (values.get('unit_load') !== 'loaded') return null;
-  const file = values.get('unit_file_profile');
-  if (file !== undefined && fileValue(file) !== '') return normalPath(fileValue(file));
-  const assigned = environmentWords(values.get('unit_environment') ?? '').filter((word) => word.startsWith('MAWS_USER_DATA='));
-  const last = assigned.at(-1);
-  return last === undefined || last.length === 'MAWS_USER_DATA='.length ? null : normalPath(last.slice('MAWS_USER_DATA='.length));
+  const unitRunningProfile = running === undefined || running === '' ? null : normalPath(running);
+  let unreadable = values.get('unit_unreadable') ?? null;
+  let configured: string | null = null;
+  if (values.get('unit_load') === 'loaded') {
+    const file = values.get('unit_file_profile');
+    const assigned = environmentWords(values.get('unit_environment') ?? '').filter((word) => word.startsWith('MAWS_USER_DATA='));
+    const value = file !== undefined ? fileValue(file) : assigned.at(-1)?.slice('MAWS_USER_DATA='.length);
+    if (value === null) unreadable ??= `an environment file's MAWS_USER_DATA that cannot be read exactly: ${file}`;
+    else if (value === '') unreadable ??= 'MAWS_USER_DATA is assigned empty';
+    else if (value !== undefined) configured = normalPath(value);
+  }
+  return { unitProfile: configured, unitRunningProfile, unitUnreadable: unreadable };
 }
 
 function identityOf(json: string | undefined): Identity | null {
@@ -224,8 +251,7 @@ export function readProbe(stdout: string): MachineFacts {
     libc: libcOf(values.get('libc')),
     userManager: yesNo(values.get('user_manager')),
     linger: yesNo(values.get('linger')),
-    unitProfile: unitProfileOf(values),
-    unitUnreadable: values.get('unit_unreadable') ?? null,
+    ...unitOf(values),
     profile: values.has('profile') ? normalPath(values.get('profile')!) : '',
     wrapper: values.get('wrapper') ? normalPath(values.get('wrapper')!) : null,
     unusualPath: values.get('unusual_path') === 'yes',
@@ -344,7 +370,9 @@ export function refuseMachine(facts: MachineFacts, pack: { glibc: string } | nul
   if (pack !== null && (facts.libc === null || !versionAtLeast(facts.libc.version, pack.glibc))) return machineFailure('old-glibc', { found: facts.libc?.version ?? 'unknown', floor: pack.glibc });
   if (facts.userManager !== true) return machineFailure('no-user-manager');
   if (facts.unitUnreadable !== null) return machineFailure('other-profile', {}, `mawsd.service's profile could not be read: ${facts.unitUnreadable}`);
-  if (facts.unitProfile !== null && facts.unitProfile !== facts.profile) return machineFailure('other-profile', { profile: facts.unitProfile });
+  for (const named of [facts.unitRunningProfile, facts.unitProfile]) {
+    if (named !== null && named !== facts.profile) return machineFailure('other-profile', { profile: named });
+  }
   return null;
 }
 

@@ -136,7 +136,7 @@ describe.skipIf(!LIVE)('Add machine over SSH on a real host (M4)', { timeout: 60
     record('probe-fresh.txt', (await probe.run({ script: PROBE_SCRIPT })).stdout);
     facts = await probeMachine(probe);
     record('facts-fresh.json', facts);
-    expect(facts).toMatchObject({ os: 'Linux', arch: 'x86_64', user: 'probe', home: '/home/probe', homeWritable: true, userManager: true, linger: false, unitProfile: null, profile: '/home/probe/.config/MAWS', wrapper: null, ref: null, installed: { state: 'absent' }, status: null, keys: null });
+    expect(facts).toMatchObject({ os: 'Linux', arch: 'x86_64', user: 'probe', home: '/home/probe', homeWritable: true, userManager: true, linger: false, unitProfile: null, unitRunningProfile: null, unitUnreadable: null, profile: '/home/probe/.config/MAWS', wrapper: null, ref: null, installed: { state: 'absent' }, status: null, keys: null });
     expect(facts.libc).toMatchObject({ kind: 'glibc' });
     expect(facts.freeBytes).toBeGreaterThan(1_000_000_000);
     newer = await published(settings.packs.newer, join(scratch, 'cache-newer'));
@@ -186,22 +186,30 @@ describe.skipIf(!LIVE)('Add machine over SSH on a real host (M4)', { timeout: 60
     expect((await releaseLink()).stdout).toBe(`releases/${newer.pack.release}`);
   });
 
-  it('reads the unit’s profile by authority: the running daemon’s own, else a drop-in’s, else an environment file’s (A20)', async () => {
-    expect(facts.unitProfile).toBe(facts.profile);
+  it('refuses a unit configured for another profile while its daemon still runs under the default, and after it stops (A20)', async () => {
+    expect(facts).toMatchObject({ unitProfile: facts.profile, unitRunningProfile: facts.profile, unitUnreadable: null });
     const dropIn = `${facts.home}/.config/systemd/user/mawsd.service.d`;
     const envFile = `${facts.home}/.config/maws-live.env`;
     await sh(probe, 'mkdir -p "$1" && printf "[Service]\\nEnvironment=MAWS_USER_DATA=/srv/elsewhere/\\n" > "$1/zz-live.conf" && systemctl --user daemon-reload', [dropIn]);
     try {
-      expect((await probeMachine(probe)).unitProfile).toBe(facts.profile); // it runs as it started, whatever the unit says now
+      const running = await probeMachine(probe); // the daemon runs as it started; a restart would bring it up elsewhere
+      expect(running).toMatchObject({ unitRunningProfile: facts.profile, unitProfile: '/srv/elsewhere', unitUnreadable: null });
+      expect(refuseMachine(running, newer.pack)).toMatchObject({ reason: 'other-profile', values: { profile: '/srv/elsewhere' } });
+      record('facts-drop-in-running.json', running);
       await sh(probe, 'systemctl --user stop mawsd.service');
-      const pointed = await probeMachine(probe);
-      expect(pointed.unitProfile).toBe('/srv/elsewhere');
-      expect(refuseMachine(pointed, newer.pack)).toMatchObject({ reason: 'other-profile', values: { profile: '/srv/elsewhere' } });
-      record('facts-drop-in.json', pointed);
+      const stopped = await probeMachine(probe);
+      expect(stopped).toMatchObject({ unitRunningProfile: null, unitProfile: '/srv/elsewhere' });
+      expect(refuseMachine(stopped, newer.pack)).toMatchObject({ reason: 'other-profile', values: { profile: '/srv/elsewhere' } });
+      record('facts-drop-in.json', stopped);
       await sh(probe, 'printf "MAWS_USER_DATA=/srv/filed\\n" > "$2" && printf "EnvironmentFile=%s\\n" "$2" >> "$1/zz-live.conf" && systemctl --user daemon-reload', [dropIn, envFile]);
       const filed = await probeMachine(probe);
       expect(filed).toMatchObject({ unitProfile: '/srv/filed', unitUnreadable: null });
       record('facts-env-file.json', filed);
+      await sh(probe, 'printf "EnvironmentFile=-%s.absent\\n" "$2" >> "$1/zz-live.conf" && systemctl --user daemon-reload', [dropIn, envFile]);
+      const absent = await probeMachine(probe); // a `-` file that is not there: not established, so refused
+      expect(absent.unitUnreadable).toContain('maws-live.env.absent');
+      expect(refuseMachine(absent, newer.pack)).toMatchObject({ reason: 'other-profile' });
+      record('facts-env-file-absent.json', absent);
     } finally {
       await sh(probe, 'rm -rf "$1" "$2" && systemctl --user daemon-reload && systemctl --user start mawsd.service', [dropIn, envFile]);
     }
@@ -210,7 +218,7 @@ describe.skipIf(!LIVE)('Add machine over SSH on a real host (M4)', { timeout: 60
       await new Promise((resolve) => setTimeout(resolve, 1_000));
       back = await probeMachine(probe);
     }
-    expect(back).toMatchObject({ unitProfile: facts.profile, unitUnreadable: null, status: { running: true } });
+    expect(back).toMatchObject({ unitProfile: facts.profile, unitRunningProfile: facts.profile, unitUnreadable: null, status: { running: true } });
   });
 
   it('the VM’s own OpenSSH client asks through the M3 module, with texts M3’s fixtures read the same', async () => {

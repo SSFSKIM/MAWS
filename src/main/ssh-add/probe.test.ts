@@ -49,6 +49,7 @@ describe('readProbe: each fact, by key (A17)', () => {
       userManager: true,
       linger: false,
       unitProfile: null,
+      unitRunningProfile: null,
       profile: '/home/probe/.config/MAWS',
       wrapper: null,
       ref: null,
@@ -77,14 +78,28 @@ describe('readProbe: each fact, by key (A17)', () => {
     expect(readProbe(linux('unit_environment=MAWS_USER_DATA=/srv/maws')).unitProfile).toBeNull(); // no load state: no unit known
   });
 
-  it('reads the unit’s profile by authority: the running process’s, then the last environment file’s, then Environment’s', () => {
+  it('reads both profiles: the running process’s, and the configured one, the last environment file’s over Environment’s', () => {
     const unit = (...more: string[]) => readProbe(linux('unit_load=loaded', 'unit_environment=MAWS_USER_DATA=/a', ...more));
-    expect(unit('unit_file_profile=/b', 'unit_running_profile=/c/').unitProfile).toBe('/c');
+    expect(unit('unit_file_profile=/b', 'unit_running_profile=/c/')).toMatchObject({ unitProfile: '/b', unitRunningProfile: '/c', unitUnreadable: null });
     expect(unit('unit_file_profile=/b', 'unit_file_profile="/d e"').unitProfile).toBe('/d e');
     expect(unit("unit_file_profile='/f'").unitProfile).toBe('/f');
-    expect(unit().unitProfile).toBe('/a');
+    expect(unit()).toMatchObject({ unitProfile: '/a', unitRunningProfile: null });
     expect(unit('unit_unreadable=Environment')).toMatchObject({ unitUnreadable: 'Environment' });
     expect(refuseMachine({ ...unit('unit_unreadable=Environment'), wrapper: null }, null)).toMatchObject({ reason: 'other-profile', technical: expect.stringContaining('Environment') });
+  });
+
+  it('refuses unless the profile is established: an environment file’s value it cannot read exactly, or an empty one', () => {
+    const unit = (...more: string[]) => readProbe(linux('unit_load=loaded', 'unit_environment=MAWS_USER_DATA=/home/probe/.config/MAWS', ...more));
+    for (const value of ['"/srv/open', '/srv/x\\ y', `"/a"/b`, "it's"]) expect(unit(`unit_file_profile=${value}`).unitUnreadable).toContain('MAWS_USER_DATA');
+    expect(unit('unit_file_profile=').unitUnreadable).toContain('empty');
+    expect(readProbe(linux('unit_load=loaded', 'unit_environment=OTHER=1 MAWS_USER_DATA=')).unitUnreadable).toContain('empty');
+  });
+
+  it('refuses a daemon still running under the default when its unit now names another profile, and the reverse (A20)', () => {
+    const base = { ...readProbe(FRESH_LINUX), wrapper: null };
+    expect(refuseMachine({ ...base, unitRunningProfile: base.profile, unitProfile: '/srv/maws' }, null)).toMatchObject({ reason: 'other-profile', values: { profile: '/srv/maws' } });
+    expect(refuseMachine({ ...base, unitRunningProfile: '/srv/maws', unitProfile: base.profile }, null)).toMatchObject({ reason: 'other-profile', values: { profile: '/srv/maws' } });
+    expect(refuseMachine({ ...base, unitRunningProfile: base.profile, unitProfile: base.profile }, null)).toBeNull();
   });
 
   it('reads paths as join leaves them, and a path the script would not print', () => {
@@ -176,7 +191,7 @@ describe('the probe script under this machine’s /bin/sh', () => {
   // The user manager, as `systemctl --user` answers for mawsd.service: none installed, or loaded with the environment
   // systemd merged from the unit and its drop-ins, its environment files as `show` prints them, its main process (0:
   // not running), and the property queries that fail.
-  const systemd = (bin: string, environment: string | null, unit: { files?: string; mainPid?: number; failing?: string[] } = {}) =>
+  const systemd = (bin: string, environment: string | null, unit: { files?: string; mainPid?: number; failing?: string[]; load?: string } = {}) =>
     stub(
       bin,
       'systemctl',
@@ -185,7 +200,7 @@ describe('the probe script under this machine’s /bin/sh', () => {
         'case "$*" in',
         '  "--user show-environment") exit 0 ;;',
         ...(unit.failing ?? []).map((property) => `  "--user show mawsd.service -p ${property} --value") echo "Failed to get properties" >&2; exit 1 ;;`),
-        `  "--user show mawsd.service -p LoadState --value") echo ${environment === null ? 'not-found' : 'loaded'} ;;`,
+        `  "--user show mawsd.service -p LoadState --value") echo ${unit.load ?? (environment === null ? 'not-found' : 'loaded')} ;;`,
         '  "--user show mawsd.service -p Environment --value") cat <<"EOF"',
         environment ?? '',
         'EOF',
@@ -264,7 +279,7 @@ describe('the probe script under this machine’s /bin/sh', () => {
     const profile = join(home, '.config', 'MAWS');
     writeFileSync(join(root, 'first.env'), `# the unit's own\nMAWS_USER_DATA=${profile}\n`);
     writeFileSync(join(root, 'second.env'), 'OTHER=1\n MAWS_USER_DATA = "/srv/my maws/"\n');
-    const files = [`${join(root, 'first.env')} (ignore_errors=no)`, `${join(root, 'absent.env')} (ignore_errors=yes)`, `${join(root, 'second.env')} (ignore_errors=no)`];
+    const files = [`${join(root, 'first.env')} (ignore_errors=no)`, `${join(root, 'second.env')} (ignore_errors=yes)`];
     systemd(bin, `"MAWS_USER_DATA=${profile}"`, { files: files.join('\n') });
     const facts = await probeMachine(localSession({ HOME: home, PATH: `${bin}:/usr/bin:/bin`, SHELL: '/bin/sh' }));
     expect(facts).toMatchObject({ unitProfile: '/srv/my maws', unitUnreadable: null, diagnostic: null });
@@ -282,7 +297,22 @@ describe('the probe script under this machine’s /bin/sh', () => {
     expect(refuseMachine(facts, { glibc: '2.28' })).toMatchObject({ reason: 'other-profile', technical: expect.stringContaining('closed.env') });
   });
 
-  it('refuses as another profile a property query that fails on a host with the unit, and not on one without', async () => {
+  it.each([
+    ['a pattern', (root: string) => `${join(root, '*.env')} (ignore_errors=no)`, 'a pattern'],
+    ['a `-` file that is not there', (root: string) => `${join(root, 'absent.env')} (ignore_errors=yes)`, 'absent.env'],
+    ['a file that is not there', (root: string) => `${join(root, 'absent.env')} (ignore_errors=no)`, 'absent.env'],
+    ['a relative entry', () => 'maws.env (ignore_errors=no)', 'maws.env'],
+    ['a file with a continued line', (root: string) => (writeFileSync(join(root, 'cont.env'), 'OTHER=a \\\nMAWS_USER_DATA=/srv/x\n'), `${join(root, 'cont.env')} (ignore_errors=no)`), 'cont.env'],
+  ])('refuses an EnvironmentFile entry it cannot establish exactly: %s', async (_case, entry, named) => {
+    const { root, home, bin } = scratch();
+    linuxHost(bin, 'glibc');
+    systemd(bin, `"MAWS_USER_DATA=${join(home, '.config', 'MAWS')}"`, { files: entry(root) });
+    const facts = await probeMachine(localSession({ HOME: home, PATH: `${bin}:/usr/bin:/bin`, SHELL: '/bin/sh' }));
+    expect(facts.unitUnreadable).toContain(named);
+    expect(refuseMachine(facts, { glibc: '2.28' })).toMatchObject({ reason: 'other-profile', technical: expect.stringContaining(named) });
+  });
+
+  it('refuses as another profile a property query that fails, LoadState’s included, and a load state other than loaded or not-found', async () => {
     const { home, bin } = scratch();
     linuxHost(bin, 'glibc');
     const session = localSession({ HOME: home, PATH: `${bin}:/usr/bin:/bin`, SHELL: '/bin/sh' });
@@ -292,24 +322,32 @@ describe('the probe script under this machine’s /bin/sh', () => {
       expect(facts.unitUnreadable).toContain(property);
       expect(refuseMachine(facts, { glibc: '2.28' })).toMatchObject({ reason: 'other-profile' });
     }
-    systemd(bin, null, { failing: ['LoadState'] }); // no unit file, no unit the manager knows
-    expect((await probeMachine(session)).unitUnreadable).toBeNull();
+    systemd(bin, null, { failing: ['LoadState'] }); // no unit file either: still not established that there is no unit
+    const unanswered = await probeMachine(session);
+    expect(unanswered.unitUnreadable).toContain('LoadState');
+    expect(refuseMachine(unanswered, { glibc: '2.28' })).toMatchObject({ reason: 'other-profile' });
+    systemd(bin, null, { load: 'masked' });
+    expect((await probeMachine(session)).unitUnreadable).toContain('LoadState masked');
+    systemd(bin, null);
+    expect((await probeMachine(session)).unitUnreadable).toBeNull(); // not-found, and no file: no unit
     mkdirSync(join(home, '.config', 'systemd', 'user'), { recursive: true });
     writeFileSync(join(home, '.config', 'systemd', 'user', 'mawsd.service'), '[Service]\n');
-    const filed = await probeMachine(session); // the unit's file is there, and the manager's answer is not
-    expect(filed.unitUnreadable).toContain('LoadState');
+    const filed = await probeMachine(session); // the unit's file is there, and the manager has not loaded it
+    expect(filed.unitUnreadable).toContain('LoadState not-found');
     expect(refuseMachine(filed, { glibc: '2.28' })).toMatchObject({ reason: 'other-profile' });
   });
 
-  // The running daemon's own environment rules: it is what the unit started with, whatever its files say now.
-  it.runIf(existsSync('/proc/self/environ'))('reads a running unit’s profile from its main process’s environment', async () => {
+  // The running daemon's own environment: what the unit started with, whatever its files say now. Both must name the
+  // default profile, since the install's reload and restart bring the daemon up under the configured one.
+  it.runIf(existsSync('/proc/self/environ'))('reads a running unit’s profile from its main process’s environment, and refuses another', async () => {
     const { home, bin } = scratch();
     linuxHost(bin, 'glibc');
     const daemon = spawn('sleep', ['30'], { env: { PATH: '/usr/bin:/bin', MAWS_USER_DATA: '/srv/running' }, stdio: 'ignore' });
     try {
       systemd(bin, `"MAWS_USER_DATA=${join(home, '.config', 'MAWS')}"`, { mainPid: daemon.pid! });
       const facts = await probeMachine(localSession({ HOME: home, PATH: `${bin}:/usr/bin:/bin`, SHELL: '/bin/sh' }));
-      expect(facts).toMatchObject({ unitProfile: '/srv/running', unitUnreadable: null });
+      expect(facts).toMatchObject({ unitRunningProfile: '/srv/running', unitProfile: join(home, '.config', 'MAWS'), unitUnreadable: null });
+      expect(refuseMachine(facts, { glibc: '2.28' })).toMatchObject({ reason: 'other-profile', values: { profile: '/srv/running' } });
     } finally {
       daemon.kill();
     }
@@ -505,6 +543,7 @@ describe('refuseMachine (A16, A18, A20)', () => {
 
   it('refuses a home, profile or wrapper a quote would break (A16)', () => {
     expect(refuseMachine({ ...base, home: "/home/o'neil" }, pack)).toMatchObject({ reason: 'unusual-home' });
+    expect(refuseMachine({ ...base, home: '/home/cr\rhome', profile: '/home/cr\rhome/.config/MAWS' }, pack)).toMatchObject({ reason: 'unusual-home' }); // M3's renderer refuses a CR too
     expect(refuseMachine({ ...base, profile: "/home/x/.config/o'MAWS" }, pack)).toMatchObject({ reason: 'unusual-home' });
     expect(refuseMachine(mac({ home: "/Users/o'neil", wrapper: "/Users/o'neil/x" }), null)).toMatchObject({ reason: 'unusual-home' });
   });

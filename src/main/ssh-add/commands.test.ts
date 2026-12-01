@@ -28,6 +28,7 @@ describe('remoteCommand (A16)', () => {
     expect(() => remoteCommand({ sh: 'set -u\ntrue', args: [] })).toThrow(/newline/); // a csh login shell refuses it
     expect(() => remoteCommand({ program: 'mawsd', args: [] })).toThrow(/absolute/);
     expect(unquotable("o'neil")).toBe(true);
+    expect(['a\nb', 'a\rb', 'a\0b'].map(unquotable)).toEqual([true, true, true]);
     expect(unquotable('/Users/dev/Library/Application Support')).toBe(false);
   });
 });
