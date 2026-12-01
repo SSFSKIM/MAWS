@@ -1,7 +1,7 @@
 // Task Board stores for tests (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §14): a step of the pinned
 // set seeded under a scratch sminos home, and a step staged for the board's stand-in (./fake-sminos-board.mjs) to
 // replay. The fixtures are read in place and never edited.
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const TASK_BOARD_SET = join(__dirname, '../fixtures/task-board/set');
@@ -54,3 +54,21 @@ export function stageStep(home: string, name: string): void {
 /** What the stand-in was handed, one entry a call, from the file FAKE_SMINOS_BOARD_HEARD names. */
 export const heardCalls = (file: string): { argv: string[]; stdin: string }[] =>
   existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter((line) => line !== '').map((line) => JSON.parse(line) as { argv: string[]; stdin: string }) : [];
+
+/**
+ * The stand-in as an installed command (B3's M4, docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §20): a
+ * launcher `<dir>/bin/sminos` that runs it, with the published set's manifest where a plugin ships it, two directories
+ * up from the launcher (`<dir>/types/tasks/MANIFEST.json`). `version` is the knob: the manifest's `version`, none at
+ * all, or a file that does not parse. Answers the launcher's path, for MAWS_SMINOS_CLI.
+ */
+export function installedStandIn(dir: string, version: number | 'absent' | 'unreadable'): string {
+  const launcher = join(dir, 'bin', 'sminos');
+  mkdirSync(join(dir, 'bin'), { recursive: true });
+  writeFileSync(launcher, `#!/bin/sh\nexec '${process.execPath.replaceAll("'", "'\\''")}' '${FAKE_SMINOS_BOARD.replaceAll("'", "'\\''")}' "$@"\n`);
+  chmodSync(launcher, 0o755);
+  const manifest = join(dir, 'types', 'tasks', 'MANIFEST.json');
+  mkdirSync(join(dir, 'types', 'tasks'), { recursive: true });
+  if (version === 'unreadable') writeFileSync(manifest, '{"version":');
+  else if (version !== 'absent') writeFileSync(manifest, `${JSON.stringify({ v: 1, version, digest: '0'.repeat(64), files: {} }, null, 1)}\n`);
+  return launcher;
+}

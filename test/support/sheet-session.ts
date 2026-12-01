@@ -23,31 +23,38 @@ export interface SeededSheetSession {
   home: string; // the sminos home (SMINOS_HOME)
 }
 
-// `profile` holds the index; `config` is the engine's config directory (CLAUDE_CONFIG_DIR); the project and the sminos
-// home are made under `scratch`
-export function seedSheetSession(at: { scratch: string; profile: string; config: string }, lastWriter: string): SeededSheetSession {
+// A session MAWS launched, with no process: its project directory (trusted), its transcript under the engine's config
+// directory with the `entrypoint` of its last writer, and the index's record (a route recorded, no holder). The
+// question sheet's session is one; the Task Board's waker starts another (B3's M4). `profile` holds the index; `config`
+// is the engine's config directory (CLAUDE_CONFIG_DIR); the project is made under `scratch`.
+export function seedMawsSession(at: { scratch: string; profile: string; config: string }, session: SessionId, lastWriter: string, firstPrompt: string): AppSessionId {
   const project = join(at.scratch, 'work');
   mkdirSync(project, { recursive: true });
   mkdirSync(at.config, { recursive: true });
   writeFileSync(join(at.config, '.claude.json'), `${JSON.stringify({ projects: { [project]: { hasTrustDialogAccepted: true } } })}\n`);
   const slug = slugOf(project);
   mkdirSync(join(at.config, 'projects', slug), { recursive: true });
-  const transcriptPath = join(at.config, 'projects', slug, `${SHEET_SESSION}.jsonl`);
-  const record = (n: number, type: 'user' | 'assistant', message: object) => ({ parentUuid: n === 1 ? null : `00000000-0000-4000-8000-00000000000${n - 1}`, isSidechain: false, type, message, uuid: `00000000-0000-4000-8000-00000000000${n}`, timestamp: `2026-11-23T09:0${n}:00.000Z`, cwd: project, sessionId: SHEET_SESSION, version: '2.1.331', entrypoint: lastWriter });
-  writeFileSync(transcriptPath, `${JSON.stringify(record(1, 'user', { role: 'user', content: 'Which auth method?' }))}\n${JSON.stringify(record(2, 'assistant', { role: 'assistant', content: [{ type: 'text', text: 'Asked on the sheet.' }] }))}\n`);
+  const transcriptPath = join(at.config, 'projects', slug, `${session}.jsonl`);
+  const record = (n: number, type: 'user' | 'assistant', message: object) => ({ parentUuid: n === 1 ? null : `00000000-0000-4000-8000-00000000000${n - 1}`, isSidechain: false, type, message, uuid: `00000000-0000-4000-8000-00000000000${n}`, timestamp: `2026-11-23T09:0${n}:00.000Z`, cwd: project, sessionId: session, version: '2.1.331', entrypoint: lastWriter });
+  writeFileSync(transcriptPath, `${JSON.stringify(record(1, 'user', { role: 'user', content: firstPrompt }))}\n${JSON.stringify(record(2, 'assistant', { role: 'assistant', content: [{ type: 'text', text: 'Asked on the sheet.' }] }))}\n`);
 
   mkdirSync(at.profile, { recursive: true });
   const index = new Index(join(at.profile, 'index.sqlite'));
   let appSessionId: AppSessionId;
   try {
     const stamp = { size: readFileSync(transcriptPath).length, mtimeMs: Date.parse('2026-11-23T09:02:00.000Z') };
-    const { record: indexed } = index.sessions.upsertFromSummary(summary({ sessionId: SHEET_SESSION, directory: project, slug, transcriptPath, ...stamp, entrypoint: lastWriter, firstPrompt: 'Which auth method?', firstRecordAt: '2026-11-23T09:01:00.000Z', lastRecordAt: '2026-11-23T09:02:00.000Z' }));
+    const { record: indexed } = index.sessions.upsertFromSummary(summary({ sessionId: session, directory: project, slug, transcriptPath, ...stamp, entrypoint: lastWriter, firstPrompt, firstRecordAt: '2026-11-23T09:01:00.000Z', lastRecordAt: '2026-11-23T09:02:00.000Z' }));
     appSessionId = indexed.appId;
     index.sessions.setRoute(appSessionId, 'direct'); // a launch of MAWS's recorded its route (§W, the start's step b)
   } finally {
     index.close();
   }
+  return appSessionId;
+}
 
+// The sheet's session, and its sminos home (made under `scratch`)
+export function seedSheetSession(at: { scratch: string; profile: string; config: string }, lastWriter: string): SeededSheetSession {
+  const appSessionId = seedMawsSession(at, SHEET_SESSION, lastWriter, 'Which auth method?');
   const home = join(at.scratch, 'sminos');
   const sheet = join(home, 'sheet');
   mkdirSync(sheet, { recursive: true });

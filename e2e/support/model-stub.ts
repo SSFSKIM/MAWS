@@ -8,7 +8,8 @@
 //
 // The question sheet's C5, M6 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, M6 "Decisions"): a
 // script of replies in stub-api.mjs's manner. `script` is asked for each request (`main` tells a side request) and answers one turn (text
-// blocks and tool calls), a promise of one (a reply the stand-in holds until the test lets it go), `{ forward }` (the
+// blocks and tool calls), a promise of one (a reply the stand-in holds until the test lets it go; the Task Board's B3 M5: or of `{ forward }`, the
+// request held, then sent on), `{ forward }` (the
 // request goes on to a real Messages API, the gateway's, and its answer comes back as it streams), or nothing (the fixed
 // text). A forwarded request is sent under `forward.model` whatever the engine asked for, its usage numbers are read as
 // they stream and priced (`forward.price`). M6's fix wave 1: none can spend past `forward.capUsd`. Before a request goes
@@ -56,7 +57,8 @@ export interface ModelRequest {
   error?: string;
 }
 
-export type StubAnswer = StubTurn | Promise<StubTurn> | { forward: true } | undefined;
+// A promise holds the request until it settles: to a turn, answered as one, or (the Task Board's B3 M5) to { forward }, sent on then
+export type StubAnswer = StubTurn | Promise<StubTurn | { forward: true }> | { forward: true } | undefined;
 
 export interface ModelStubOptions {
   sideText?: string;
@@ -94,6 +96,29 @@ function sse(id: string, model: unknown, turn: StubTurn): string {
   return out + event('message_stop', {});
 }
 
+const COUNTERS = ['input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'] as const;
+
+/**
+ * A usage as the API reported it, made whole before it is booked (the Task Board's B3 M5, round 8): input and output
+ * counts given, a cache counter missing counted as none, and any counter given that is not a finite count of zero or
+ * more (NaN booked from a short usage turned every cap check after it false) makes the usage unusable: null, which books
+ * the request's whole bound and stops forwarding.
+ */
+export function usageOf(raw: unknown): StubUsage | null {
+  if (raw === null || typeof raw !== 'object') return null;
+  const given = raw as Record<string, unknown>;
+  if (given.input_tokens === undefined || given.output_tokens === undefined) return null;
+  const counts: Record<string, number> = {};
+  for (const key of COUNTERS) {
+    const value = given[key] === undefined ? 0 : given[key];
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
+    counts[key] = value;
+  }
+  const hour = (given.cache_creation as { ephemeral_1h_input_tokens?: unknown } | undefined)?.ephemeral_1h_input_tokens;
+  if (hour !== undefined && (typeof hour !== 'number' || !Number.isFinite(hour) || hour < 0)) return null;
+  return { ...(counts as unknown as StubUsage), ...(hour !== undefined && { cache_creation: { ephemeral_1h_input_tokens: hour } }) };
+}
+
 /** A forwarded request's cost by its usage numbers (a prompt past 100K tokens at the long-context rates, ×5 and ×5). */
 export function costOf(usage: StubUsage, price: StubPrice): number {
   const prompt = usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens;
@@ -127,7 +152,7 @@ function streamedUsage(text: string): { usage: StubUsage | null; model: string |
     try {
       const data = JSON.parse(line.slice(6)) as { type?: string; message?: { model?: string; usage?: Partial<StubUsage> }; usage?: Partial<StubUsage> };
       if (data.type === 'message_start' && data.message?.usage) {
-        usage = { ...STUB_USAGE, output_tokens: 0, input_tokens: 0, ...data.message.usage } as StubUsage;
+        usage = { input_tokens: 0, output_tokens: 0, ...data.message.usage } as StubUsage;
         model = data.message.model ?? null;
       } else if (data.type === 'message_delta' && data.usage && usage) {
         usage = { ...usage, ...Object.fromEntries(Object.entries(data.usage).filter(([, v]) => typeof v === 'number')) } as StubUsage;
@@ -137,7 +162,7 @@ function streamedUsage(text: string): { usage: StubUsage | null; model: string |
       // a line cut across chunks is read whole at the end
     }
   }
-  return { usage: final ? usage : null, model };
+  return { usage: final ? usageOf(usage) : null, model }; // made whole, or unusable
 }
 
 export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): Promise<ModelStub> {
@@ -188,7 +213,11 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
       if (answer === undefined) return reply(textTurn(main ? text : (opts.sideText ?? text)));
       record.answered = 'script';
       if ('then' in answer) {
-        answer.then(reply, (error: unknown) => {
+        answer.then((settled) => {
+          if (!('forward' in settled)) return reply(settled);
+          if (res.destroyed || req.socket.destroyed) return void (record.error = 'the engine gave up on it while it was held, so it was not sent on');
+          return forward(record, req.headers, res);
+        }, (error: unknown) => {
           record.error = String(error);
           reply(textTurn(text));
         });
@@ -253,7 +282,7 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
         else {
           try {
             const parsed = JSON.parse(whole) as { usage?: StubUsage; model?: string };
-            usage = typeof parsed.usage?.input_tokens === 'number' && typeof parsed.usage.output_tokens === 'number' ? parsed.usage : null;
+            usage = usageOf(parsed.usage);
             servedBy = parsed.model ?? null;
           } catch {
             // an error's body
@@ -302,5 +331,39 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
         server.closeAllConnections();
         server.close(() => resolve());
       }),
+  };
+}
+
+/**
+ * The Task Board's B3 M5: one main request held at the stand-in, armed by a step that pictures the turn it belongs to,
+ * then let go as `around`'s answer would have answered it (a turn, or `{ forward }`). Once `stopped()` names the run's
+ * stop nothing is held or sent on: every request, and the one held when the stop came, is answered `stopText`, whether
+ * the stop's own `stop()` or the step's `release()` reaches it first.
+ */
+export function holdOne(stopped: () => string | null, stopText = 'OK') {
+  let armed = false;
+  let held: { settle: (answer: StubTurn | { forward: true }) => void; reply: StubTurn | { forward: true } } | null = null;
+  const letGo = (instead?: StubTurn) => {
+    const h = held;
+    held = null;
+    h?.settle(instead ?? (stopped() === null ? h.reply : textTurn(stopText)));
+  };
+  return {
+    around: (answer: (request: ModelRequest) => StubAnswer) => (request: ModelRequest): StubAnswer => {
+      if (stopped() !== null) return textTurn(stopText);
+      const reply = answer(request);
+      if (!armed || !request.main || reply === undefined || 'then' in reply) return reply;
+      armed = false;
+      return new Promise<StubTurn | { forward: true }>((settle) => (held = { settle, reply }));
+    },
+    arm: () => void (armed = stopped() === null),
+    get holding() {
+      return held !== null;
+    },
+    release: () => letGo(),
+    stop: () => {
+      armed = false;
+      letGo(textTurn(stopText));
+    },
   };
 }
