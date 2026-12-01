@@ -7,7 +7,7 @@
 //   and the helper's Node are injected; the module is Electron-free.
 // - Opening: a private directory (0700) under the system temporary directory with short names, since a Unix socket
 //   path is limited to about 104 bytes and ssh appends 17 characters to the control path while it connects; the askpass
-//   helper and its socket in it (askpass.ts); ssh's evaluation of the master's own command (resolve.ts); then the
+//   helper and its socket in it (askpass.ts); ssh's version (`-V`, once, for the options it knows); ssh's evaluation of the master's own command (resolve.ts); then the
 //   master, with the floor, SSH_ASKPASS and SSH_ASKPASS_REQUIRE=force and no terminal. ssh makes the control socket
 //   only once it has signed in, so the socket's appearance is the master answering.
 // - The opening owns every step it starts, and a stop (A33) lands between them: each step is awaited to its end, the
@@ -36,7 +36,7 @@ import { startAskpassServer, writeAskpass, type AskpassQuestion } from './askpas
 import { classifySshFailure } from './failures';
 import { closed, collect, endProcess, exited, failure, feed, gather, isSshFailure, OUTPUT_LIMIT } from './process';
 import { classifyPrompt } from './prompts';
-import { evaluate, type Evaluation } from './resolve';
+import { evaluate, takesForkOption, type Evaluation } from './resolve';
 import type { SshAsk, SshDeps, SshFailure, SshPrompt, SshSession, SshTarget } from './types';
 
 /** The product's client (A10): a fixed path, not the first `ssh` on a PATH. */
@@ -167,9 +167,12 @@ export async function openSshSession(target: SshTarget, deps: SshDeps, ask: SshA
     await writeAskpass(runDir, deps.node ?? process.execPath);
     checkpoint();
     const socket = join(runDir, 'm');
-    evaluation = await evaluate(target, deps, socket, masterEnv, stopper.signal);
+    const forkAfterAuthentication = await takesForkOption(deps, masterEnv, stopper.signal);
     checkpoint();
-    const child = start(masterArgs(target, { socket, configFile: deps.configFile ?? null }, evaluation.resolved.floor), masterEnv, ['ignore', 'ignore', 'pipe'], true);
+    const place = { socket, configFile: deps.configFile ?? null, forkAfterAuthentication }; // one place for both lists
+    evaluation = await evaluate(target, deps, place, masterEnv, stopper.signal);
+    checkpoint();
+    const child = start(masterArgs(target, place, evaluation.resolved.floor), masterEnv, ['ignore', 'ignore', 'pipe'], true);
     master = child;
     masterErr = gather(child.stderr, 'tail');
     await new Promise<void>((resolve, reject) => {

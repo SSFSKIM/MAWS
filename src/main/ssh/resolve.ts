@@ -7,7 +7,7 @@
 // runs here, as it would a moment later when ssh connects. The floor: `yes` where ssh says `true`, `ask` for anything
 // weaker (`ask`, `accept-new`, `false`, `off`), always passed to the master explicitly. A known_hosts that keeps nothing
 // (every user file `/dev/null`) is reported, since nothing ssh "accepts" there is ever recognised again.
-import { evaluationArgs } from './args';
+import { evaluationArgs, readSshVersion, takesForkAfterAuthentication } from './args';
 import { classifySshFailure } from './failures';
 import { collect, endProcess, failure, isSshFailure } from './process';
 import type { ResolvedHost, SshDeps, SshTarget } from './types';
@@ -42,8 +42,8 @@ export function readEvaluation(stdout: string): Evaluation | null {
 }
 
 /** The evaluation for a session's master on `socket` (the session passes its own; alone, no control path). */
-export async function evaluate(target: SshTarget, deps: SshDeps, socket: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<Evaluation> {
-  const child = deps.spawn(deps.program, evaluationArgs(target, { socket, configFile: deps.configFile ?? null }), {
+export async function evaluate(target: SshTarget, deps: SshDeps, place: { socket: string; forkAfterAuthentication: boolean }, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<Evaluation> {
+  const child = deps.spawn(deps.program, evaluationArgs(target, { ...place, configFile: deps.configFile ?? null }), {
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: true,
@@ -66,6 +66,25 @@ export async function evaluate(target: SshTarget, deps: SshDeps, socket: string,
   }
 }
 
+/**
+ * Whether this ssh takes ForkAfterAuthentication, read once from `ssh -V` through the same spawner, joined as the
+ * evaluation is when stopped. A version it cannot read, or a `-V` that fails, counts as older: the option is left out.
+ */
+export async function takesForkOption(deps: SshDeps, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<boolean> {
+  const child = deps.spawn(deps.program, ['-V'], { env, stdio: ['ignore', 'ignore', 'pipe'], detached: true });
+  const stop = () => void endProcess(child, true);
+  signal?.addEventListener('abort', stop, { once: true });
+  if (signal?.aborted) stop();
+  try {
+    const { stderr } = await collect(child);
+    if (signal?.aborted) throw failure('cancelled', '');
+    return takesForkAfterAuthentication(readSshVersion(stderr));
+  } finally {
+    signal?.removeEventListener('abort', stop);
+  }
+}
+
 export async function resolveHost(target: SshTarget, deps: SshDeps, signal?: AbortSignal): Promise<ResolvedHost> {
-  return (await evaluate(target, deps, 'none', deps.env, signal)).resolved;
+  const forkAfterAuthentication = await takesForkOption(deps, deps.env, signal);
+  return (await evaluate(target, deps, { socket: 'none', forkAfterAuthentication }, deps.env, signal)).resolved;
 }

@@ -13,7 +13,9 @@
 import { destinationOf } from './target';
 import type { RemoteCommand, SshTarget } from './types';
 
-type MasterPlace = { socket: string; configFile: string | null };
+// `forkAfterAuthentication`: whether this ssh knows the option (OpenSSH 8.7 on; takesForkAfterAuthentication), which an
+// older one refuses as fatal on the command line and in a config alike, so leaving it out there loses nothing.
+type MasterPlace = { socket: string; configFile: string | null; forkAfterAuthentication: boolean };
 
 const MASTER_OPTIONS = [
   'ControlPersist=no',
@@ -26,8 +28,8 @@ const MASTER_OPTIONS = [
   'ForwardX11=no',
   'PermitLocalCommand=no',
   'BatchMode=no', // a configured BatchMode yes would turn every question into a refusal
-  'ForkAfterAuthentication=no', // a configured fork (-f) would leave no master of ours to wait on or end
 ];
+const NO_FORK = 'ForkAfterAuthentication=no'; // a configured fork (-f) would leave no master of ours to wait on or end
 
 function masterList(target: SshTarget, place: MasterPlace, floor: 'yes' | 'ask' | null): string[] {
   const args: string[] = [];
@@ -35,6 +37,7 @@ function masterList(target: SshTarget, place: MasterPlace, floor: 'yes' | 'ask' 
   args.push('-M', '-S', place.socket, '-N', '-T');
   if (target.kind === 'typed' && target.port !== null) args.push('-p', String(target.port));
   for (const option of MASTER_OPTIONS) args.push('-o', option);
+  if (place.forkAfterAuthentication) args.push('-o', NO_FORK);
   if (floor !== null) args.push('-o', `StrictHostKeyChecking=${floor}`);
   args.push('--', destinationOf(target));
   return args;
@@ -46,6 +49,17 @@ export function masterArgs(target: SshTarget, place: MasterPlace, floor: 'yes' |
 
 export function evaluationArgs(target: SshTarget, place: MasterPlace): string[] {
   return ['-G', ...masterList(target, place, null)];
+}
+
+/** `ssh -V`'s version (it prints to stderr), or null for a line it cannot read. */
+export function readSshVersion(text: string): { major: number; minor: number } | null {
+  const match = /OpenSSH_(\d+)\.(\d+)/.exec(text);
+  return match ? { major: Number(match[1]), minor: Number(match[2]) } : null;
+}
+
+/** Whether ssh knows ForkAfterAuthentication (OpenSSH 8.7 on); a version it cannot read counts as older. */
+export function takesForkAfterAuthentication(version: { major: number; minor: number } | null): boolean {
+  return version !== null && (version.major > 8 || (version.major === 8 && version.minor >= 7));
 }
 
 const CHANNEL_OPTIONS = ['ControlMaster=no', 'BatchMode=yes', 'ProxyCommand=false', 'ForwardAgent=no', 'ForwardX11=no'];

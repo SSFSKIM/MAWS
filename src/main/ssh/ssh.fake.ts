@@ -17,6 +17,8 @@ export type FakeScenario = {
   evaluationExit?: number;
   evaluationStderr?: string;
   evaluationHang?: boolean; // `-G` never answers, and ignores SIGTERM
+  version?: string; // what `-V` prints to stderr; OpenSSH_10.5p1's line by default
+  versionHang?: boolean; // `-V` never answers, and ignores SIGTERM
   questions?: FakeQuestion[];
   master?: { fail?: string; hang?: boolean; dieAfterMs?: number; proxy?: boolean }; // `proxy`: a child that ignores SIGTERM and holds the master's stderr
   channels?: Record<string, { stdout?: string; stderr?: string; code: number; holdMs?: number }>; // by the command string; otherwise stdin is echoed, exit 0
@@ -110,7 +112,11 @@ function channel() {
   });
 }
 
-if (argv.includes('-G')) {
+if (argv.includes('-V')) {
+  if (scenario.versionHang) { process.on('SIGTERM', () => {}); setInterval(() => {}, 1 << 30); return; }
+  process.stderr.write(scenario.version === undefined ? 'OpenSSH_10.5p1, LibreSSL 3.3.6\\n' : scenario.version);
+  process.exit(0);
+} else if (argv.includes('-G')) {
   if (scenario.evaluationHang) { process.on('SIGTERM', () => {}); setInterval(() => {}, 1 << 30); return; }
   process.stdout.write(scenario.evaluation);
   if (scenario.evaluationStderr) process.stderr.write(scenario.evaluationStderr);

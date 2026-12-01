@@ -115,6 +115,39 @@ describe('openSshSession under a fake ssh', { timeout: 20_000 }, () => {
     }
   });
 
+  it('reads ssh’s version once, first, and passes ForkAfterAuthentication=no to the evaluation and the master only from 8.7 on', async () => {
+    for (const [version, fork] of [
+      ['OpenSSH_10.5p1, LibreSSL 3.3.6\n', true],
+      ['OpenSSH_8.7p1, OpenSSL 1.1.1k  25 Mar 2021\n', true],
+      ['OpenSSH_8.6p1, LibreSSL 3.3.5\n', false],
+      ['something that is not a version\n', false],
+    ] as const) {
+      const { deps, entries } = rig({ evaluation: evaluation(), version });
+      const session = await openSshSession(BUILD_BOX, deps, answering(), never);
+      const lists = entries().flatMap((entry) => (entry.argv ? [entry.argv] : []));
+      expect(lists[0]).toEqual(['-V']);
+      expect(lists.filter((argv) => argv.includes('-V'))).toHaveLength(1);
+      for (const list of [lists.find((argv) => argv.includes('-G'))!, lists.find(isMaster)!]) {
+        expect(list).toContain('BatchMode=no');
+        expect(list.includes('ForkAfterAuthentication=no')).toBe(fork);
+      }
+      await session.close();
+    }
+  });
+
+  it('stops while it reads the version and joins it, even when it ignores SIGTERM, and starts nothing after', async () => {
+    const { deps, entries, leftovers } = rig({ evaluation: evaluation(), versionHang: true });
+    const stop = new AbortController();
+    const opening = openSshSession(BUILD_BOX, deps, answering(), stop.signal);
+    while (!entries().some((entry) => entry.argv?.includes('-V'))) await settle(10);
+    await settle(200); // its SIGTERM handler is in place
+    stop.abort();
+    await expect(opening).rejects.toMatchObject({ reason: 'cancelled' });
+    expect(running(entries().find((entry) => entry.argv?.includes('-V'))!.pid)).toBe(false);
+    expect(entries().some((entry) => entry.argv?.includes('-G') || isMaster(entry.argv))).toBe(false);
+    expect(leftovers()).toEqual([]);
+  });
+
   it('reads a jump host and a known_hosts that keeps nothing from the evaluation', async () => {
     const { deps } = rig({ evaluation: evaluation({ proxyjump: 'jump-1', userknownhostsfile: '/dev/null' }) });
     const session = await openSshSession(BUILD_BOX, deps, answering(), never);
