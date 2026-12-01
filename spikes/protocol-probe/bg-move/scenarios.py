@@ -13,8 +13,8 @@ the answers the bridges gave, the stub's requests, and the screen at each step. 
     scenarios.py export <run dir> <fixture name> [--report-only]
     scenarios.py fixtures [<fixture name>...]     run and export each committed fixture set (FIXTURE_SETS)
 
-`export` writes spikes/protocol-probe/fixtures/uxwave/bg-move/<fixture name>/: run.json (the report, times in ms after
-the first move, paths rewritten), config/ (the scratch config's projects/, jobs/ and tasks/; a symbolic link kept as
+`export` writes spikes/protocol-probe/fixtures/uxwave/bg-move/<fixture name>/: run.json (the report, the recorder's
+times in ms after the first move, a bridge's own `t` as it sent it, paths rewritten), config/ (the scratch config's projects/, jobs/ and tasks/; a symbolic link kept as
 <name>.symlink.json, the place it points to), work/.claude/ (the folder's scheduled tasks) and sminos/sheet/ (the
 question sheet's records), paths rewritten in names and contents; with --report-only, run.json alone. It refuses to write a file that still names a
 machine path, the account or the machine.
@@ -937,15 +937,17 @@ def export(run_dir, name, report_only=False):
 
     t0 = report["t0"] or report["timeline"][0]["t"]
 
-    def rel_times(value):
-        if isinstance(value, dict):
-            return {k: (round((v - t0) * 1000) if k in ("t", "answered") and isinstance(v, (int, float)) else rel_times(v))
-                    for k, v in value.items()}
-        if isinstance(value, list):
-            return [rel_times(v) for v in value]
-        return value
+    def ms(entry, *keys):
+        # the recorder's own clock (seconds) only: a bridge's line keeps its own `t` (epoch ms) as it sent it
+        for k in keys:
+            if isinstance(entry.get(k), (int, float)):
+                entry[k] = round((entry[k] - t0) * 1000)
+        return entry
     body = {k: v for k, v in report.items() if k not in ("paths", "t0")}
-    body = rel_times(body)
+    for key in ("timeline", "samples", "stub"):
+        body[key] = [ms(dict(e), "t") for e in body[key]]
+    body["answers"] = [ms(dict(e), "t", "answered") for e in body["answers"]]
+    body["streams"] = {name: dict(s, lines=[ms(dict(l), "t") for l in s["lines"]]) for name, s in body["streams"].items()}
     body["note"] = ("Recorded by spikes/protocol-probe/bg-move/scenarios.py (%s); times are ms after the first move "
                     "(or the run's first step); paths are rewritten to /scratch/." % report["scenario"])
     put("run.json", clean(json.dumps(body, indent=1, ensure_ascii=False)) + "\n")

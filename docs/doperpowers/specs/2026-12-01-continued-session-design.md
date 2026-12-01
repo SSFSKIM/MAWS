@@ -10,7 +10,7 @@
 
 ## Purpose
 
-A person works in a terminal session that MAWS shows and drives. They press ← ("for agents") in that terminal, or run `/background`. The engine then moves the conversation to its background host: a new process, under a new session id, that carries the conversation on. The terminal's own process stays up only as a viewer of it.
+A person works in a terminal session that MAWS shows and drives. They press ← ("for agents") in that terminal, or run `/background`. The engine then moves the conversation to its background host: a new process, under a new session id, that carries the conversation on. After ← the terminal's own process stays up only as a viewer of it; `/background` ends it.
 
 Today MAWS does not follow. The row the person was looking at goes quiet and reads idle, its transcript stops where the move happened, and a message sent from MAWS is refused ("Not sent: the session moved to the background…") or, a moment later, would resume the old conversation in a second process. When the person next types in the terminal, a second row appears under the first, drawn as its fork.
 
@@ -62,21 +62,24 @@ To see it working: the `e2e:lane-a` group plays a recorded move against a runnin
 
 ## What the engine does
 
-Recorded on engine 2.1.333 by the probe rig (seven runs; the rig is in `spikes/protocol-probe/bg-move/`, and M0 commits the fixtures and the findings file). Times are after the ← keypress.
+Recorded on engine 2.1.333 by the probe rig (`spikes/protocol-probe/bg-move/`, whose `scenarios.py fixtures` makes every committed set again); M0's answers, each with the fixture set that shows it, are in `spikes/protocol-probe/findings-uxwave-940-bg-move.txt`, and `spikes/protocol-probe/bg-move.test.mjs` holds the sets to them. Times are after the ← keypress, sampled every 100 ms; the order inside one sample is from the records' own timestamps.
 
 | When | What happens |
 |---|---|
-| ~0.6 s | X's transcript gets `{"type":"continued-in","sessionId":X,"continuedInSessionId":Y}`. In every run only `last-prompt` and `cost-state` rows follow it. |
-| ~0.6 s | The daemon starts the worker `--session-id Y --fork-session --resume <X's transcript>`. |
-| ≤ 3 s | The terminal's registry record keeps `sessionId: X`, `kind: 'interactive'` and gains `parkedJobId: J`, where J is Y's first eight characters. The worker writes its own record `{sessionId: Y, kind: 'bg', jobId: J}`. `jobs/J/state.json` names `sessionId: Y`. A spare worker writes a record with `spare: true`. |
-| ≤ 3 s | Y's bridge listens at `<sminos home>/bridge/Y.sock`. The spare's bridge answers too, under its own id. |
-| ~4.0 s | X's bridge notices and says `session` `moved`; ~0.4 s later it names the successor. |
-| Y's first prompt | Only now is `Y.jsonl` created. Until then the successor has no transcript. |
-| Enter in the agents view (the person returns to the prompt) | The registry does not change: the terminal stays parked, the worker holds Y. |
+| by 0.11 s (the first sample) | `jobs/J/state.json` is written naming `sessionId: Y`; 1 to 12 ms later the terminal's registry record, keeping `sessionId: X` and `kind: 'interactive'`, gains `parkedJobId: J`, where J is Y's first eight characters. Both are on disk at the first sample in every ← run. |
+| 0.4 to 0.7 s | X's transcript gets `{"type":"continued-in","timestamp":…,"sessionId":X,"continuedInSessionId":Y}`. In every run only rows with no `uuid` follow it: `last-prompt` and `cost-state` (and a `file-history-snapshot` after `/background`). |
+| 0.8 to 2.1 s | The daemon's worker `--session-id Y --fork-session --resume <X's transcript>` writes its record `{sessionId: Y, kind: 'bg', jobId: J}`, and Y's bridge listens at `<sminos home>/bridge/Y.sock`. A spare worker's record, `spare: true` under its own id, follows by 2.5 s. |
+| ≤ 5 s | X's bridge notices, on its next heartbeat or at once on a `deliver`, and says `session` `moved`; 0.3 to 3.1 s later it names the successor. A `deliver` it took in the moment of the move settles on its stream `refused`, code `moved`, before the bridge has a successor to name. |
+| Y's first prompt | Only now is `Y.jsonl` created, unless a turn was running at the move (below). |
+| Enter or Esc in the agents view (the person returns) | The registry does not change: the terminal stays parked, the worker holds Y, and what the person then types reaches Y. ← pressed again changes nothing on disk. |
 
-The order of the three registry facts inside the first three seconds was not measured; M0 measures it. The design does not depend on it (Design §2).
+**A turn running at the move delays it.** X writes a `system` row "Backgrounding after the current tool finishes…", and the move (the job, the park, the row) happens only when the running tool, or the model's reply being streamed, has finished. After a tool, the worker carries the turn on: Y's transcript is created then, with no prompt, holding the turn's next reply and its end. After a streamed reply, the reply and its stop hooks' `stop_hook_summary` are written to X, the `stop_hook_summary` is not copied to Y (the next copied row's `parentUuid` skips it), and that turn gets no `turn_duration` in either transcript. A background agent running at the move does not delay it: it is interrupted in X's process and resumed by the worker under the same agent id, Y's `subagents/` holding a symbolic link to X's agent file, through which its later rows, under Y's session id, are written into X's folder.
 
-Y's transcript opens with bookkeeping rows (`mode`, `permission-mode`, `file-history-snapshot`), then the new prompt's `queue-operation`, then **X's whole chain verbatim**: every row's `uuid`, `parentUuid` and `timestamp` unchanged and in order, with `sessionId` and `promptId` rewritten and `sessionKind: 'bg'` added. The first new row's `parentUuid` is X's leaf. Y carries no field naming X; the only links are X's `continued-in` row, the parked record, and sminos's thread.
+**`/background` frees the terminal.** Its process exits about a second after the command. The `continued-in` row is written as for ←, but no record is ever parked: X's registry record goes with the process, and the worker's record follows it about 0.6 s later. Only the transcript says where the session went.
+
+Y's transcript opens with bookkeeping rows (`custom-title` when X had one, `mode`, `permission-mode`, `atis-latch`, `tools-used`, `file-history-snapshot`, the new prompt's `queue-operation`), then **X's whole chain**: every row's `uuid`, `parentUuid` and `timestamp` unchanged and in order, with `sessionId` and `promptId` rewritten and `sessionKind: 'bg'` added, except the `stop_hook_summary` of a reply streamed during a delayed move. The first new row's `parentUuid` is X's leaf. No row of Y has X as its `sessionId`; the copied rows keep the other id fields X wrote (`session_id`, an assistant row's `requestSessionId`), as any `--fork-session` copy does, so they name X but say nothing a fork's copy does not. The links are X's `continued-in` row, the parked record, and sminos's thread.
+
+The fork copies none of X's sidecars: a finished agent's transcript, a spilled tool result and `custom-title.json` stay in X's folder alone. The task list is copied: the worker's list is `tasks/Y/`, written at the move with X's tasks, to which Y then adds its own. A durable scheduled job keeps `createdBySessionId: X`.
 
 ## What MAWS does today
 
@@ -102,7 +105,7 @@ The index decides "X continues in Y" from the engine's own files, which MAWS alr
    - `fs.conversationPast {sessionId, offset}`: whether any row with a `uuid` begins at or after `offset`, and the size read to.
 
    A read that fails settles nothing: what it was asked for is left as it stands and asked again at the transcript's next summary.
-2. **The parked registry record.** A live record with `parkedJobId: J` names its successor through `jobs/J/state.json`'s `sessionId`, or through a live record whose `jobId` is J. `HolderRegistry` reports it as `fs.continued {sessionId: X, successor: Y, jobId: J}`, and only while Y is held (§2). This is the fast path: it arrives with the holder change, in the order §2 fixes.
+2. **The parked registry record.** A live record with `parkedJobId: J` names its successor through `jobs/J/state.json`'s `sessionId`, or through a live record whose `jobId` is J. `HolderRegistry` reports it as `fs.continued {sessionId: X, successor: Y, jobId: J}`, and only while Y is held (§2). This is the fast path: it arrives with the holder change, in the order §2 fixes. It exists for ← alone: `/background` ends the terminal's process, so no record is ever parked and the `continued-in` row is the only fact (M0's answer 3).
 
 The bridge's `moved` is **not** a trigger. It arrives about three seconds after both facts, only from sminos 1.71.1 or later, it is not durable, and it is the transport's word and not the engine's. It has two other jobs (§5): it closes the old bridge to sends, and its keyed `moved` refusals say a send certainly did not enter.
 
@@ -127,6 +130,8 @@ A parked record is never the holder of its own session as a terminal: its proces
 - Both uses of the bound are checked at the registry's poll, which runs every two seconds while any holder is known, so each can run that much over.
 - A parked record whose job the registry's table lacks reads that job's state itself before deciding. `refresh` reads `sessions/` and not `jobs/`, and the two directories have separate watch events, so without this a job written a moment earlier would look missing.
 - **Custody cannot be signalled or stopped.** It names no process. The registry's fresh read (`fs.holders`, `HolderRegistry.liveNow`), which every guard of a destructive action asks, answers custody as a row, so a session in custody reads as held there too. Take over, delete and archive refuse a session in custody; Take over never falls through to "released" for it and never signals the parked terminal (§3, "Guards").
+- **The order this table met** (M0's answer 2, every ← run): the job's state naming Y is on disk 1 to 12 ms before the parked record, so the registry's first read of the park already names Y; the worker's record follows 0.8 to 2.1 s after the keypress. The second row of the table (custody on Y) is the one every recorded ← passes through, for 0.7 to 2 s; the third was never seen at 100 ms sampling, and stays for a job written late.
+- **`/background` parks nothing** (M0's answer 3). Its terminal's process ends about a second after the command, taking its record, and no record ever names the successor in the registry, so this table never applies: X's holder becomes `none` at once, and Y is held when the worker registers, about 0.6 s later. Until X's summary brings the `continued-in` row and the rule of §3 applies it, the record reads held by nobody. Neither registry read can close that gap; the M0 report raises it for this document's author.
 
 **The order of events within one recompute** is fixed, because the index applies them in arrival order:
 
@@ -206,11 +211,11 @@ A second move (Y continues in Z) re-points the same row again. `continuedFrom` i
 - `upsertFromSummary(Y)` finds the row by engine id and writes Y's facts, and X's last summary is kept in X's entry. The described transcript is now Y, and the binding moves to Y with no `runsAs`. `FsStateService.bind` already stops the followers of the old pair and follows the new transcript.
 - From then on a summary of X is read for one thing only, whether X has diverged ("A superseded session that runs again"). If it has not, the summary is **ignored**: `upsertFromSummary` answers that it was, and its caller does nothing more with it. Today `IndexSessionSource.discovered` queues the search text job, keyed by app id, before it reads the answer; an ignored summary of X would replace Y's queued job with X's and leave the continuation unsearchable.
 
-**The first prompt and the titles are carried across, not overwritten**, on a row that has a `joined` entry: its first prompt is kept (continuing does not change how a conversation began, and Y's head window may hold only bookkeeping); an engine title (`custom_title`, `ai_title`) that Y's summary does not carry keeps the stored one. The cost is that a custom title cleared in the successor does not clear in MAWS; M0 says whether the fork copies title rows, which would make this moot.
+**The first prompt and the titles are carried across, not overwritten**, on a row that has a `joined` entry: its first prompt is kept (continuing does not change how a conversation began, and Y's head window may hold only bookkeeping); an engine title (`custom_title`, `ai_title`) that Y's summary does not carry keeps the stored one. The cost is that a custom title cleared in the successor does not clear in MAWS. M0 found that the fork restates X's `custom-title` as Y's first row, so for a custom title the carry changes nothing; whether it restates an `ai-title` was not seen (no run's X had one; the engine's code re-appends both alike), so the carry stays for the engine title.
 
 **The family.** E3's disk rule groups rows by `root_uuid` and takes the earliest-born (`transcript_birthtime_ms`) as the original (`refoldFamily`). Y's file is born at its first prompt, later than any fork made of X before the move, so writing Y's birth time on the row would make a real earlier fork the family's original and draw the continued session as its fork. On a row with a `joined` entry these two columns belong to the conversation, not to the current file: `root_uuid` keeps a known value (a later summary fills it only when it is null), and `transcript_birthtime_ms` keeps the earliest the chain has shown, X's own when X's summary is what brings the edge to a row that already describes Y.
 
-**The check.** Wherever a continuation would put X and Y on one row and both transcripts' root uuids are known and differ, Y does not repeat X's history. Then the two are kept apart, which is `/clear`'s outcome: the row that names Y keeps its app id and holds Y's facts, X's summary is upserted as a row of its own, and the edge is `apart`. The check is weaker than it looks, and is stated for what it is: `rootUuid` is read from the head window only and is null for a transcript whose first 64 KiB are bookkeeping, which a fork's opening `file-history-snapshot` rows can make it. With either root unknown the continuation stands. The engine's own fact (`--fork-session --resume`) is the reason to trust it; the check guards a future engine that continues without copying.
+**The check.** Wherever a continuation would put X and Y on one row and both transcripts' root uuids are known and differ, Y does not repeat X's history. Then the two are kept apart, which is `/clear`'s outcome: the row that names Y keeps its app id and holds Y's facts, X's summary is upserted as a row of its own, and the edge is `apart`. The check is weaker than it looks, and is stated for what it is: `rootUuid` is read from the head window only and is null for a transcript whose first 64 KiB are bookkeeping, which a fork's opening `file-history-snapshot` rows make it in a long session: Y's head holds every snapshot row of X, and after thirty turns that each wrote a file its root row began past 64 KiB (M0's answer 7). With either root unknown the continuation stands. The engine's own fact (`--fork-session --resume`) is the reason to trust it; the check guards a future engine that continues without copying.
 
 **When a fact is applied.** A record must never name a successor that nothing runs and nothing wrote: it would offer a resume of a session id the engine cannot find. And a record whose old session is still held must never be re-pointed to a successor the registry has not yet spoken of: for a moment it would name Y with no holder, and lane A would drop a live session. The store does not know the registry, so `IndexSessionSource`, which remembers each id's holder, decides. Both triggers pass through the same rule.
 
@@ -283,10 +288,10 @@ When Y's holder ends in phase 1 the continuation is undone (§3), the binding lo
 
 **The chain reaches the host at a cold start too.** At a start the index binds through `fs.scan`'s `known` list and not through `fs.bind`. Whatever a binding carries beyond the pair (`runsAs`, and `earlier` below) is carried by a `known` entry too, so a host that starts with an unchanged index holds the same as one that heard the bind.
 
-Two things M0 decides here:
+Two things M0 decided here:
 
-- **Sidecars.** A session's subagent transcripts, tool-result spills and workflow files live under `<projectDir>/<session id>/`. If the fork's directory does not hold copies of X's, then once the binding moves to Y the agent listing and drill-ins into rows from before the move would find nothing. In that case a binding gains an optional `earlier` (the chain's superseded ids), and the host's sidecar readers look in the bound id's directory and then in each earlier one's, newest first. If the fork copies them, nothing is added.
-- **Rows after `continued-in`.** If a turn running at the move still writes rows to X after the `continued-in` row, the design holds as long as every such row that belongs to the conversation is also in Y (M0's question 4 says how that is judged). If one is in X only, it would be lost from view at phase 2; that goes back to this document's author before M1 starts.
+- **Sidecars.** A session's subagent transcripts, tool-result spills and workflow files live under `<projectDir>/<session id>/`. The fork's directory holds no copies of X's (M0's answer 6: a finished agent's transcript, a spilled tool result and `custom-title.json` stay in X's directory alone), so once the binding moves to Y the agent listing and drill-ins into rows from before the move would find nothing. A binding therefore gains an optional `earlier` (the chain's superseded ids), and the host's sidecar readers look in the bound id's directory and then in each earlier one's, newest first. One case is neither: an agent running at the move is resumed by the worker under its own id, and Y's `subagents/` holds a symbolic link to X's agent file, through which the agent's later rows are written into X's directory. The listing's walk finds the link and `stat` follows it; a watcher of Y's directory sees no change when the agent writes, since the write lands in X's, so the agent's progress reaches M3's readers through X's directory, which `earlier` names. Workflow files were not recorded; they live under the same directory and `earlier` covers them alike.
+- **Rows after `continued-in`.** No run wrote a row with a `uuid` to X after its `continued-in` row: a turn running at the move delays the move until its tool or its streamed reply has finished (M0's answer 4). One row of a delayed move is X's alone, before the seam: the `stop_hook_summary` of a reply streamed during the delay, which the copy leaves out (the next row's `parentUuid` skips it). It draws nothing (`backfill.ts` maps `stop_hook_summary` to no event), so nothing is lost from view at phase 2. That turn, though, gets no `turn_duration` in either transcript: it reads as running until the next prompt opens a turn, which is M3's to weigh against "A turn open at the move stays open".
 
 ### 5. Lane A across the move
 
@@ -353,12 +358,12 @@ The stream's `code` and `successor` are folded (today `fate` drops both), `LaneA
 - **The row** is one row. Its glyph comes from the holder as today: after the move a row with no live bridge reads "Live as background job", also once the person is back at the terminal's prompt. The engine's registry does not change when they return, so MAWS cannot tell the agents view from the prompt.
 - **A holder in custody offers no actions**: `HolderActions` draws neither Take over nor Attach for a holder with no pid.
 - **The transcript gets no mark at the seam.** The person made the move themselves, and the conversation reads on unbroken.
-- **The sheet's panel opens the sheet an item came from.** Once X resolves to the continued session (§3), two sheet records, X's and Y's, can belong to one app session. The attention list already combines every record's questions (`feedSheetItems` in `src/services/sheet/attention.ts`), but the panel shows one sheet per app session, the first summary it finds (`localSheet` in `src/renderer/src/stores/sheet.ts`), so a question on the other would be listed and unreachable. Each line that opens the sheet (a waiting line, a Needs you row, a call's row) opens the sheet its own item names, which the item's id carries. Opened with no item, the panel shows the sheet of the record's current engine session, and failing that the newest chain id's that has one.
+- **The sheet's panel opens the sheet an item came from.** Once X resolves to the continued session (§3), two sheet records, X's and Y's, can belong to one app session. The attention list already combines every record's questions (`feedSheetItems` in `src/services/sheet/attention.ts`), but the panel shows one sheet per app session, the first summary it finds (`localSheet` in `src/renderer/src/stores/sheet.ts`), so a question on the other would be listed and unreachable. Each line that opens the sheet (a waiting line, a Needs you row, a call's row) opens the sheet its own item names, which the item's id carries. Opened with no item, the panel shows the sheet of the record's current engine session, and failing that the newest chain id's that has one. M0's answer 14 is the case: a question open at the move stays on X's sheet record, Y gets a record of its own holding none, and an answer given on X's record is applied there but not taken, still pending after Y's next turn; where it is delivered is sminos's (§9), and the panel keeps both records reachable.
 - **Keys that would go stale**, read from `continuedFrom`:
   - a durable scheduled job is this session's own when its `createdBySessionId` is any id of the chain (`scheduledRows` in `src/renderer/src/tools/agents/model/scheduled.ts`);
   - the usage account pin is looked up by the current id, then each earlier one, newest first (`src/renderer/src/stores/usage.ts`);
   - a drill-in left on screen across the move names the conversation it was drawn from (`childConversation` in `Transcript.tsx`), and the files service admits a link only from the conversation the session is bound to now (`src/services/files/named.ts`). It admits any id of the session's chain, and reads a subagent's rows as that conversation's own under whichever chain id M0 finds them carrying;
-  - the task list a session with no live status reads is the engine session's (`task-list.ts`). M0 records which list the worker uses; if it is X's, the list id is the chain's first id.
+  - the task list a session with no live status reads is the engine session's (`task-list.ts`). M0 found the worker uses its own list, `tasks/Y/`, written at the move with a copy of X's tasks (answer 11), so the current engine session's list is the whole list and nothing here changes.
 
 The glyph, the three strings and the absence of a mark are the owner's rulings (Decision Log 4).
 
@@ -391,14 +396,14 @@ Items 4 to 7 are findings of the second review of this document's earlier §7, w
 | A job file appears long after the park, with no worker | Nothing: no holder, no event (§2). A worker's record, when one is live, continues the session. |
 | The old session is resumed in a terminal after the move | It is a session of its own again, drawn as a fork of the continued one (§3). |
 | Both rows existed before the fact was known (a move made under an older build) | Two rows, as before, whatever either holds. |
-| The engine writes no `continued-in` row for some kind of move, and the successor's transcript is discovered before the registry reports the pair | Two rows: nothing named the successor when its row was made. M0's question 3 says whether such a move exists. |
+| The engine writes no `continued-in` row for some kind of move, and the successor's transcript is discovered before the registry reports the pair | Two rows: nothing named the successor when its row was made. M0 found no such move on 2.1.333: ← and `/background` both write the row (answers 1 and 3). |
 | The successor's summary is held past `SUCCESSOR_HOLD_MS` because the old session still reads as held | Two rows. |
 | An older build opens the index after a continuation | It ignores the table and `continuedFrom`; it sees X's transcript as a session of its own again. |
 
 ### 9. What this design leaves out
 
 - A `/clear` typed in a terminal session stays a new row. It starts a new conversation, and nothing on disk says the new transcript continues the old.
-- Where the answer to a question asked through the sheet before the move is delivered is sminos's thread's to decide; MAWS keeps the question on the session's list and reachable (§3, §6).
+- Where the answer to a question asked through the sheet before the move is delivered is sminos's thread's to decide; MAWS keeps the question on the session's list and reachable (§3, §6). On sminos 1.71.1 it is delivered nowhere: the answer stays pending, untaken, on the old record (M0's answer 14).
 - A request the old bridge had raised and not settled is dropped with the old fold. The successor raises its own.
 - Uploads made before the move stay under the old id's upload root and are swept after a day, as today.
 - Sessions MAWS runs itself are not moved by ← (there is no terminal), and a row MAWS holds is never re-pointed (§3).
@@ -487,7 +492,7 @@ A spike: its deliverable is knowledge and fixtures, no product code.
 
 **What it touches.** `src/engine-host/fs/summarize.ts`, `src/engine-host/fs/discovery.ts`, `src/engine-host/fs/holders.ts`, `src/engine-host/fs/service.ts` (the registry's sink to the wire), `src/shared/wire/store.ts`, `src/shared/graph/session.ts`, `src/shared/ipc/schema/fs.ts` and `lane-a.ts`, the event name lists (`src/shared/ipc/names/fs.ts`, `src/shared/ipc/schema.ts`), `src/shared/ipc/wire.ts` with `wire-manifest.json` and `wire-fingerprint.json`, `docs/charter.md`, and their tests.
 
-**Interfaces.** Exposes every schema under Interfaces "M1", and, filled, `TranscriptSummary.continuedIn`, `continuedAt` and `continuedThenWrote`, the two exact reads, the event `fs.continued`, the holders of §2's table, and custody rows in `fs.holders`' answer. Consumes M0's fixtures and its answer 6 (whether a binding's `earlier` is declared).
+**Interfaces.** Exposes every schema under Interfaces "M1", and, filled, `TranscriptSummary.continuedIn`, `continuedAt` and `continuedThenWrote`, the two exact reads, the event `fs.continued`, the holders of §2's table, and custody rows in `fs.holders`' answer. Consumes M0's fixtures and its answer 6 (the fork copies no sidecars, so a binding's `earlier` is declared).
 
 **Decisions.** Design §1 and §2 carry them. Local to this milestone:
 
@@ -564,9 +569,9 @@ A spike: its deliverable is knowledge and fixtures, no product code.
 
 **What exists at its end.** With a pane open on a continued session, a turn open at the move stays open, and the successor's first prompt and reply appear under the history from before the move, with nothing drawn twice and the reader's place kept. Drill-ins into rows from before the move still open, after a restart too.
 
-**What it touches.** `src/engine-host/fs/service.ts`, `holders.ts`, `bindings.ts`, `chain-follower.ts` and their tests; `src/services/index/source.ts` (`flushBindings` and the sync's `known` send what the binding carries); `src/renderer/src/transcript/model/` tests; and, only if M0's answer 6 says the fork does not copy sidecars, `sidecars.ts`, `subagents.ts`, `workflows.ts` and the spill reader.
+**What it touches.** `src/engine-host/fs/service.ts`, `holders.ts`, `bindings.ts`, `chain-follower.ts` and their tests; `src/services/index/source.ts` (`flushBindings` and the sync's `known` send what the binding carries); `src/renderer/src/transcript/model/` tests; and, since M0's answer 6 says the fork does not copy sidecars, `sidecars.ts`, `subagents.ts`, `workflows.ts` and the spill reader.
 
-**Interfaces.** Consumes the binding by described transcript with `runsAs` (M2), M0's two fixtures (X, Y), and the schemas of a binding's and a `known` entry's `runsAs` and, where declared, `earlier` (M1).
+**Interfaces.** Consumes the binding by described transcript with `runsAs` (M2), M0's two fixtures (X, Y), and the schemas of a binding's and a `known` entry's `runsAs` and `earlier` (M1).
 
 **Decisions.** Design §4. Local to this milestone:
 
@@ -586,7 +591,7 @@ A spike: its deliverable is knowledge and fixtures, no product code.
 - **Identity over the copy.** Every event of X's backfill whose id comes from a record uuid is given again by Y's backfill with the same id, equal but for `sessionId`. `session:Y:started` is asserted apart: it is new, and it is the only event of Y's copied part that X's backfill did not give.
 - **Renderer.** A transcript state fed X's events and then Y's whole backfill has each row once, in order, and the rows it had are the same objects.
 - **A cold start.** A host started fresh against an index already in phase 2, bound through `fs.scan`'s `known` alone, holds what the bind would have given; and against one in phase 1, supplies no exit while the worker lives.
-- If `earlier` is built: the agent listing and an agent's transcript for a row from before the move are found after the bind, and after that cold start; a spill path under the old id's directory is read.
+- `earlier`: the agent listing and an agent's transcript for a row from before the move are found after the bind, and after that cold start; a spill path under the old id's directory is read; an agent running at the move (M0's `agent` set: Y's `subagents/` links X's file) is listed once, and its rows written after the move reach the follower.
 
 ### M4 — Lane A across the move
 
@@ -687,7 +692,7 @@ What must exist, by name, at the end of the milestone that makes it.
 - `src/shared/ipc/schema/fs.ts`: two commands owned by `engine-host`. `'fs.continuation'`: input `{ sessionId }`, output `{ successor: SessionId, at: number } | null`. `'fs.conversationPast'`: input `{ sessionId, offset: number }`, output `{ rows: boolean, size: number }`. Each rejects when the file cannot be read, which its caller takes as no answer. (M1; asked by M2.)
 - `src/shared/ipc/schema/fs.ts`: the event `'fs.continued': z.strictObject({ sessionId: SessionIdSchema, successor: SessionIdSchema, jobId: z.string().nullable() })`. (M1.)
 - `src/shared/ipc/schema/fs.ts`: `FsBindingSchema` and `FsScanKnownSchema` each gain `runsAs: SessionIdSchema.optional()`, the record's engine session where it is not the described transcript's. (M2 puts it on `BindingChange` and `bindings()`; M3 sends it in `fs.bind` and in `known`, and reads it in the host.)
-- Only if M0's answer 6 says the fork does not copy sidecars: the same two schemas gain `earlier: z.array(SessionIdSchema).optional()`. (M3.)
+- The same two schemas gain `earlier: z.array(SessionIdSchema).optional()`, since M0's answer 6 says the fork does not copy sidecars. (M3.)
 - `src/shared/graph/session.ts`: `SessionRecordSchema` gains `continuedFrom: z.array(SessionIdSchema).min(1).optional()`. (M2.)
 - `src/shared/ipc/schema/lane-a.ts`: `LaneADeliverySchema` gains `code: z.string().optional()` (a refusal's code, as `LaneASendOutput` already has) and `resentAs: DeliveryKeySchema.optional()`; `LaneAStateSchema` gains `moving: z.literal(true).optional()`. (M4.)
 

@@ -1,0 +1,64 @@
+{
+  "state": "working",
+  "detail": "ok",
+  "tempo": "idle",
+  "inFlight": {
+    "tasks": 0,
+    "queued": 0,
+    "kinds": [],
+    "drainableMonitors": 0
+  },
+  "fan": [
+    {
+      "id": "a03768da5c6e81762",
+      "kind": "agent",
+      "label": "probe sub",
+      "startedAt": 1796144224922,
+      "doneAt": 1796144225130
+    },
+    {
+      "id": "todo:1",
+      "kind": "todo",
+      "label": "probe task before the move"
+    },
+    {
+      "id": "todo:2",
+      "kind": "todo",
+      "label": "probe task after the move"
+    }
+  ],
+  "tokens": 14,
+  "output": null,
+  "children": null,
+  "linkScanOffset": 389285,
+  "linkScanPath": "/scratch/run/home/.claude/projects/-scratch-work/f3b5b52b-3f48-404c-b5fd-a0c39668ece7.jsonl",
+  "template": "bg",
+  "respawnFlags": [
+    "--plugin-dir",
+    "/scratch/run/probe-m",
+    "--plugin-dir",
+    "/scratch/sminos-plugin",
+    "--permission-mode",
+    "default",
+    "--model",
+    "claude-haiku-4-5"
+  ],
+  "intent": "RUN-PREP make the session's sidecars",
+  "name": "probe-custom-title",
+  "nameSource": "user",
+  "sessionId": "f3b5b52b-3f48-404c-b5fd-a0c39668ece7",
+  "resumeSessionId": "f3b5b52b-3f48-404c-b5fd-a0c39668ece7",
+  "daemonShort": "f3b5b52b",
+  "cliVersion": "2.1.333",
+  "cwd": "/scratch/work",
+  "bgIsolation": "none",
+  "providerEnv": {
+    "CLAUDE_CONFIG_DIR": "/scratch/run/home/.claude",
+    "CLAUDE_BG_SESSION_CREDENTIAL": "env-token"
+  },
+  "interactiveLineage": true,
+  "backend": "daemon",
+  "createdAt": "2026-12-01T16:57:00.244Z",
+  "updatedAt": "2026-12-01T16:57:05.513Z",
+  "firstTerminalAt": null
+}
