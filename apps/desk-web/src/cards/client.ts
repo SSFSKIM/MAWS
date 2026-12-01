@@ -1,10 +1,16 @@
 // The cards client (P5 O13 M4, §D): RL2 channels from the phone to a cut-over machine through the hub's relay, and the
 // `cards` view of a session over one. A library with no view; M5 draws it.
 //
+// The question sheet's C6.3 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md §Q6, V10): the device lists
+// `rl2.sheet-cards`, so an endpoint that lists it too sends the session's sheet as a part of the `cards` subscription, a
+// snapshot whose body has a `sheet` field, which goes to the sheet's listener and never to the card guards (they would
+// read it as an empty set). The sheet's call, act and query (`sheet.body`, `sheet.put`, a `query` of the machine) are
+// sheet-host.ts's, sent only on a channel whose endpoint listed the capability; `client.test.ts` pins them beside the rest.
+//
 // Nothing but cards crosses (Constraints): the handshake (the package's `connectChannel`, one carrier per catch-up
 // page), `sub` with view `cards`, `credit`, `unsub`, `act` of the three answers (answers.ts), `pong` to the endpoint's
-// `ping`, and `close`. No `call`, no `query` (a `web-cards` query is refused, P5 Decision Log 64), no other action, no
-// `full` view; `client.test.ts` pins the set. From the endpoint the channel takes `caps` (read for its state version
+// `ping`, and `close`; and the sheet's three (below): a `call` of `sheet.body`, an `act` of `sheet.put`, a `query` of the
+// machine's ledger. No other call, query or action, no `full` view; `client.test.ts` pins the set. From the endpoint the channel takes `caps` (read for its state version
 // only), the cards stream, the answers' `ack` and `done`, and `state`, whose successors the org store adopts as it does
 // the hub's.
 //
@@ -29,7 +35,7 @@ const BUILD = `desk-web/${(import.meta.env.VITE_DESK_WEB_BUILD as string | undef
 
 /** The channel identity of this browser's `web-cards` device in `org`. */
 export function cardsIdentity(org: string, record: DeviceRecord): DeviceIdentity {
-  return { org, member: record.member, device: record.deviceId, clientClass: 'web-cards', channelKey: { privateKey: record.channelKey, pub: record.channelPub }, build: BUILD, capabilities: [] };
+  return { org, member: record.member, device: record.deviceId, clientClass: 'web-cards', channelKey: { privateKey: record.channelKey, pub: record.channelPub }, build: BUILD, capabilities: ['rl2.sheet-cards'] };
 }
 
 const sockets = new Map<string, MachineSocket>();
@@ -75,7 +81,8 @@ export async function openChannel(machine: { ref: string }, identity: DeviceIden
 /** A subscription's credit, topped up once half is spent. */
 export const CARDS_CREDIT = 1024 * 1024;
 
-export type CardsListener = { cards(set: Card[]): void; ended(reason: string): void };
+/** `sheet`: a snapshot of the sheet's part (its body has a `sheet` field), unread: sheet-part.ts reads it. */
+export type CardsListener = { cards(set: Card[]): void; ended(reason: string): void; sheet?(body: unknown): void };
 
 const random = () => Array.from(crypto.getRandomValues(new Uint8Array(9)), (b) => b.toString(16).padStart(2, '0')).join('');
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -116,6 +123,7 @@ export function subscribeCards(channel: Channel, session: CardSession, listener:
       } catch {
         return;
       }
+      if (isObject(body) && 'sheet' in body) return void (finished || listener.sheet?.(body));
       if (session.lane === 'B') return tell(await laneBCards(session.id, body));
       const drawn = await laneACards(body);
       launch = drawn.launch;
@@ -213,6 +221,7 @@ export function followCards(open: () => Promise<MachineChannel>, session: CardSe
             listener.cards(set);
           },
           ended: resolve,
+          sheet: (body) => listener.sheet?.(body),
         });
       });
       subscription = null;

@@ -17,7 +17,7 @@ const requests = (n: number) => `${n} waiting`;
 export function CardsList({ me, onDevice }: { me: Me; onDevice(): void }) {
   useEffect(() => void bootDevice(me), [me]);
   useEffect(() => refreshOrg('cards'), []);
-  const { loaded, record } = useDevice();
+  const { loaded, record, foreign } = useDevice();
   const { watching, machines } = useCardsBoard();
   const navigate = useDeskLayout((s) => s.navigate);
   const listed = record?.state.kind === 'listed';
@@ -26,7 +26,7 @@ export function CardsList({ me, onDevice }: { me: Me; onDevice(): void }) {
       <div className="mx-auto flex max-w-[640px] flex-col gap-4">
         <h1 className="m-0 text-ui font-semibold">Cards</h1>
         {!listed ? (
-          <DeviceStanding loaded={loaded} record={record} onDevice={onDevice} />
+          <DeviceStanding loaded={loaded} record={record} foreign={foreign} onDevice={onDevice} />
         ) : !watching ? (
           <p className="m-0 text-ui-sm text-fg-muted" role="status">
             Reading the org's machines…

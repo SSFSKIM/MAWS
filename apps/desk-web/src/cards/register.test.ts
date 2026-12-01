@@ -2,7 +2,9 @@
 // org's admin device, as `deployment admin pair` does: a code checked against who is signed in before anything is
 // made; the entry posted with its MAC under the code's secret, its fingerprint the package's; the device listed only
 // when the head carries its entry exactly; removed when a head drops it or its member; expired at its TTL; one device
-// at a time; Forget emptying the store.
+// at a time; Forget emptying the store. The question sheet's C6.3 (V23a): a record of another member than the one signed
+// in starts nothing and shows nothing but that, its sheet keys removed at once, until Forget; Forget removes every sheet
+// key this browser keeps.
 import {
   base64urlDecode,
   base64urlEncode,
@@ -17,6 +19,7 @@ import {
   type SignedOrgState,
 } from 'org-protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryStorage } from '../../test/storage';
 import { create } from 'zustand';
 import type { OrgStateView, PendingDevice, PendingDeviceRequest } from 'desk-hub/protocol';
 import type { Me } from '../hub/me';
@@ -59,9 +62,10 @@ async function world() {
   const view = create<DeviceView>()(() => ({ loaded: false, record: null, fingerprint: null, head: null, refused: null }));
   const store = memoryDeviceStore();
   const persistence = memoryOrgPersistence();
-  const controller = (over: { origin?: string } = {}) =>
+  const controller = (over: { origin?: string; member?: string } = {}) =>
     new DeviceController({
       org: org.org,
+      member: over.member,
       store,
       orgStore: new OrgStore(org.org, { persistence, source: hub.orgState, now: () => now }),
       hub,
@@ -326,6 +330,55 @@ describe('a listed device', () => {
     expect(c.record!.state.kind).toBe('pending');
     c.noticed(reads());
     await expect.poll(() => c.record!.state.kind).toBe('listed');
+    c.stop();
+  });
+});
+
+describe('a browser paired as another person (V23a)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('starts nothing of the record, shows only that, removes the sheet keys, and pairs as the person signed in once forgotten', async () => {
+    const storage = new MemoryStorage();
+    vi.stubGlobal('localStorage', storage);
+    const first = w.controller({ member: w.org.member });
+    await first.load();
+    await first.register(w.text, w.me);
+    await w.approve();
+    await first.sync();
+    first.stop();
+    storage.setItem(`desk.sheet.${w.org.member}.${first.record!.deviceId}.ref-1.s-1.send`, JSON.stringify({ v: 1, touchedAt: 1 }));
+    storage.setItem('desk.depth', '{}');
+
+    const read = vi.spyOn(w.hub, 'orgState');
+    const other = w.controller({ member: '0'.repeat(32) });
+    await other.load();
+    expect(w.view.getState()).toEqual({ loaded: true, record: null, fingerprint: null, head: null, refused: null, foreign: true });
+    expect(other.record).toBeNull();
+    expect(storage.keys()).toEqual(['desk.depth']);
+    expect(await other.sync()).toBeNull();
+    await other.check();
+    other.noticed(99);
+    expect(await other.refresh('test')).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+    // The pairing is held until it is forgotten: a new one waits for Forget
+    await expect(other.register(w.text, w.me)).rejects.toThrow(RegisterError);
+    await other.forget();
+    expect(await w.store.load(w.org.org)).toBeNull();
+    expect(w.view.getState()).toMatchObject({ loaded: true, record: null, foreign: false });
+    other.stop();
+  });
+
+  it('Forget removes every sheet key this browser keeps', async () => {
+    const storage = new MemoryStorage();
+    vi.stubGlobal('localStorage', storage);
+    const c = w.controller({ member: w.org.member });
+    await c.load();
+    await c.register(w.text, w.me);
+    storage.setItem('desk.sheet.m1.dev-1.ref-1.s-1.draft.q1', JSON.stringify({ v: 1, touchedAt: 1 }));
+    storage.setItem('desk.sheet.m2.dev-2.ref-1.s-2.send', JSON.stringify({ v: 1, touchedAt: 1 }));
+    storage.setItem('desk.depth', '{}');
+    await c.forget();
+    expect(storage.keys()).toEqual(['desk.depth']);
     c.stop();
   });
 });

@@ -29,6 +29,7 @@ import type { Me } from '../hub/me';
 import type { DeviceHub } from './hub';
 import type { DeviceRecord, DeviceState, DeviceStore } from './device-store';
 import type { OrgStore, SyncResult } from './org-store';
+import { forgetSheets } from './sheet-keys';
 
 /** How often a pending device reads the head while it waits for the Mac. */
 export const PENDING_POLL_MS = 5000;
@@ -45,15 +46,22 @@ export type DeviceView = {
   head: { version: number; issued: string } | null;
   /** Why the last read of the hub's state adopted nothing it served; null when it did. */
   refused: string | null;
+  /**
+   * The question sheet's C6.3 (V23a): the record in this browser is another member's than the one signed in. Nothing of
+   * it is started or shown (`record` is null) until it is forgotten.
+   */
+  foreign?: boolean;
 };
 
-const EMPTY: DeviceView = { loaded: false, record: null, fingerprint: null, head: null, refused: null };
+const EMPTY: DeviceView = { loaded: false, record: null, fingerprint: null, head: null, refused: null, foreign: false };
 
 export const useDevice = create<DeviceView>()(() => EMPTY);
 
 export type DeviceDeps = {
   /** The signed-in member's org, whose device this is. */
   org: string;
+  /** The question sheet's C6.3 (V23a): the signed-in member; a record of another member is held and started for nothing. */
+  member?: string;
   store: DeviceStore;
   orgStore: OrgStore;
   hub: DeviceHub;
@@ -95,6 +103,8 @@ export class DeviceController {
   #record: DeviceRecord | null = null;
   #poll: ReturnType<typeof setInterval> | null = null;
   #stopped = false;
+  /** The record held is another member's than the one signed in (V23a). */
+  #foreign = false;
   /**
    * Every change of the device's record runs here, one after the other: a judgement that began before Forget either
    * wrote before Forget deleted, or finds no record once it runs, so nothing persists past Forget.
@@ -115,15 +125,22 @@ export class DeviceController {
   }
 
   get record(): DeviceRecord | null {
-    return this.#record;
+    return this.#foreign ? null : this.#record;
   }
 
   /** Reads what the device kept, and brings it up to date with the hub's state when there is a device. */
   async load(): Promise<void> {
     await this.#serially(async () => {
       this.#record = await this.deps.store.load(this.deps.org);
-      if (this.#record !== null) await this.deps.orgStore.load();
+      this.#foreign = this.#record !== null && this.deps.member !== undefined && this.#record.member !== this.deps.member;
+      if (this.#record !== null && !this.#foreign) await this.deps.orgStore.load();
     });
+    if (this.#foreign) {
+      // V23a: another member's pairing starts nothing here, and its sheet keys go at once; Forget clears it
+      forgetSheets();
+      this.#view.setState({ ...EMPTY, loaded: true, foreign: true });
+      return;
+    }
     // A pending pairing whose TTL passed while the app was closed reads expired whether or not the hub answers.
     await this.#judge({ loaded: true });
     if (this.#record !== null) {
@@ -166,8 +183,9 @@ export class DeviceController {
       if (held !== null) await this.deps.orgStore.forget();
       await this.deps.store.save(this.deps.org, record);
       this.#record = record;
+      this.#foreign = false;
     });
-    await this.#publish({ refused: null });
+    await this.#publish({ refused: null, foreign: false });
     this.#watchPending();
     void this.sync().catch((error: unknown) => console.error('desk: reading the org state', error));
     return record;
@@ -178,6 +196,7 @@ export class DeviceController {
    * past it, then the hub read.
    */
   async check(): Promise<void> {
+    if (this.#foreign) return;
     await this.#judge();
     if (this.#record?.state.kind === 'pending') await this.sync();
   }
@@ -185,7 +204,7 @@ export class DeviceController {
   /** Reads the hub's state after the held head, verified against the device's pins; the device's state after it. */
   async sync(): Promise<DeviceState['kind'] | null> {
     const record = this.#record;
-    if (record === null) return null;
+    if (record === null || this.#foreign) return null;
     const result = await this.deps.orgStore.sync(this.#pins(record));
     this.#view.setState({ refused: result.refused ?? null });
     await this.#judge();
@@ -194,7 +213,7 @@ export class DeviceController {
 
   /** A `state` notice from the registry socket: read the state when it is newer than the head held. */
   noticed(version: number): void {
-    if (this.#record === null) return;
+    if (this.#record === null || this.#foreign) return;
     const held = this.deps.orgStore.held()?.head.state.version ?? 0;
     if (version > held) void this.sync().catch((error: unknown) => console.error('desk: reading the org state', error));
   }
@@ -202,16 +221,19 @@ export class DeviceController {
   /** Re-reads the state for `reason` (org-store.ts's `refresh`: at most once a minute for each reason). */
   refresh(reason: string): Promise<SyncResult | null> {
     const record = this.#record;
-    if (record === null) return Promise.resolve(null);
+    if (record === null || this.#foreign) return Promise.resolve(null);
     return this.deps.orgStore.refresh(reason, this.#pins(record));
   }
 
   /** Deletes the device's record, its keys with it, and the org state it held. Its entry in the org state stays until
-   * the owner's Mac removes it (`deployment admin remove-device`). */
+   * the owner's Mac removes it (`deployment admin remove-device`). The question sheet's C6.3: every sheet key this
+   * browser keeps goes with it. */
   async forget(): Promise<void> {
     this.#stopPoll();
+    forgetSheets();
     await this.#serially(async () => {
       this.#record = null;
+      this.#foreign = false;
       await this.deps.store.forget(this.deps.org);
       await this.deps.orgStore.forget();
     });
@@ -237,6 +259,7 @@ export class DeviceController {
 
   /** The device's state against the head now held and the local clock, kept when it moved. */
   async #judge(change: Partial<DeviceView> = {}): Promise<void> {
+    if (this.#foreign) return;
     await this.#serially(async () => {
       const record = this.#record;
       if (record === null) return;

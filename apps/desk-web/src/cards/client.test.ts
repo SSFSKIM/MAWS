@@ -1,8 +1,9 @@
 // The cards client (P5 O13 M4, §D): a channel opened through a Machine socket with the package's own handshake, a
 // `cards` subscription drawn into cards (snapshots replacing the set whole, lane A's raises and settlements between),
 // its credit topped up at half, a channel's close resubscribed through a new channel after backoff; and the suite that
-// pins what the phone's code ever sends (Constraints, "Nothing but cards"): every exported function driven against an
-// in-memory endpoint that keeps what crossed the channel.
+// pins what the phone's code ever sends (Constraints, "Nothing but cards", and the question sheet's C6.3: a body's call,
+// one act `sheet.put` and its query): every exported function driven against an in-memory endpoint that keeps what
+// crossed the channel.
 import {
   acceptChannel,
   base64urlEncode,
@@ -29,6 +30,9 @@ import type { MachineSocket } from './carrier';
 import type { DeviceRecord } from './device-store';
 import * as client from './client';
 import { CARDS_CREDIT, followCards, openChannel, subscribeCards, type MachineChannel } from './client';
+import * as sheetHost from './sheet-host';
+import { BIND_VECTORS } from '../../../../test/support/sheet-bind-vectors';
+import { MemoryStorage } from '../../test/storage';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until<T>(probe: () => T | undefined | null | false, what: string, ms = 3000): Promise<T> {
@@ -274,14 +278,17 @@ function memoryEndpoint() {
     }
     if (m.t === 'act') {
       const action = m.action as Action;
+      // A put's `done` says nothing, so its query is asked
       void channel.send({ t: 'ack', opId: action.opId, state: 'accepted' });
-      void channel.send({ t: 'done', opId: action.opId, outcome: { state: 'done', result: {} } });
+      void channel.send({ t: 'done', opId: action.opId, outcome: action.action === 'sheet.put' ? { state: 'unknown', reason: 'internal' } : { state: 'done', result: {} } });
     }
+    if (m.t === 'query') void channel.send({ t: 'queried', opId: m.opId, state: 'done', outcome: { state: 'done', result: { ok: true, results: [] } } });
+    if (m.t === 'call') void channel.send({ t: 'result', id: m.id, ok: true, output: { kind: 'text', text: 'body\n' } });
   };
   const socket: MachineSocket = {
     dial: async (): Promise<ByteDuplex> => {
       const [device, endpoint] = duplexPair();
-      void acceptChannel(endpoint, { ref: machine.ref, key: machine.key, build: 'memory', capabilities: [] }, memoryOrgView({ chain })).then(({ channel, peer }) => {
+      void acceptChannel(endpoint, { ref: machine.ref, key: machine.key, build: 'memory', capabilities: [sheetHost.SHEET_CARDS] }, memoryOrgView({ chain })).then(({ channel, peer }) => {
         channels.push(channel);
         channel.onMessage((m) => {
           received.push(m);
@@ -306,11 +313,12 @@ afterEach(() => {
 });
 
 describe('what the phone sends', () => {
-  it('drives every exported function, and nothing crosses but sub, credit, unsub, act of the three answers (a question’s decline on each lane among them), pong and close', async () => {
+  it('drives every exported function, and nothing crosses but sub, credit, unsub, act of the three answers (a question’s decline on each lane among them) and of the sheet’s put, the put’s query, a body’s call, pong and close', async () => {
     // Every function the client's modules export is one this suite drives: a new one fails here until it is.
     const fns = (module: object) => Object.entries(module).filter(([, v]) => typeof v === 'function').map(([k]) => k).sort();
     expect(fns(client)).toEqual(['cardsIdentity', 'followCards', 'openChannel', 'socketFor', 'subscribeCards']);
     expect(fns(answers)).toEqual(['AnswerError', 'answer', 'operationFor', 'outcomeOf', 'retry', 'seal']);
+    expect(fns(sheetHost)).toEqual(['deskSheetHost', 'newDeskKey', 'sheetCardsOn']);
 
     const endpoint = memoryEndpoint();
     const assert = (challenge: Uint8Array) => authenticator.assert(challenge, ORIGIN);
@@ -351,6 +359,24 @@ describe('what the phone sends', () => {
     await answers.seal(answers.operationFor(identity, machine.ref, laneAQuestion, { kind: 'question', answers: {} }, Date.now()), assert, Date.now());
     expect(() => answers.operationFor(identity, machine.ref, { ...laneAQuestion, launch: null } as Card, { kind: 'question', answers: {} }, Date.now())).toThrow(answers.AnswerError);
 
+    // The sheet's host: a body, a Send (its `done` unsaid, so asked), and a stored Send's query.
+    expect(sheetHost.sheetCardsOn(channel)).toBe(true);
+    const question = BIND_VECTORS[0]!.question;
+    const scope = { member: identity.member, device: identity.device, machine: machine.ref, session: 'sheet-1' };
+    const host = sheetHost.deskSheetHost({
+      identity,
+      machine: machine.ref,
+      channel: () => channel,
+      assert,
+      scope: () => scope,
+      held: () => ({ model: { v: 1, session: 'sheet-1', seq: 1, open: [question], hidden: [], sent: [], pending: [], closed: {} }, tooLarge: { questions: new Set(), outcomes: new Set() }, cut: null }),
+      storage: new MemoryStorage(),
+      timing: { queryEveryMs: 50 },
+    });
+    expect(await host.body('sheet-1', { ref: 'a'.repeat(64) })).toEqual({ kind: 'text', text: 'body\n' });
+    expect(await host.send('sheet-1', [{ v: 1, key: host.newKey(), kind: 'answer', id: question.id, revision: question.revision, picks: [], text: 'Yes', by: 'desk' }])).toEqual({ ok: true, results: [] });
+    expect(await host.settleStored('sheet-1')).toEqual({ ok: true, results: [] });
+
     // The follower, over the same endpoint.
     const followed: Card[][] = [];
     const follow = followCards(() => openChannel({ ref: machine.ref }, identity, memoryOrgView({ chain }), { socket: endpoint.socket }), { lane: 'B', id: APP }, { cards: (set) => followed.push(set), ended: () => {} });
@@ -360,9 +386,10 @@ describe('what the phone sends', () => {
     await until(() => endpoint.received.filter((m) => m.t === 'close').length === 2, 'both closes');
 
     const kinds = new Set(endpoint.received.map((m) => m.t));
-    expect([...kinds].sort()).toEqual(['act', 'close', 'pong', 'sub', 'unsub']);
+    expect([...kinds].sort()).toEqual(['act', 'call', 'close', 'pong', 'query', 'sub', 'unsub']);
     const named = new Set(endpoint.received.filter((m) => m.t === 'act').map((m) => (m.action as Action).action));
-    expect([...named].sort()).toEqual(['session.answer', 'sminos.answer', 'sminos.decide']);
+    expect([...named].sort()).toEqual(['session.answer', 'sheet.put', 'sminos.answer', 'sminos.decide']);
+    for (const m of endpoint.received.filter((x) => x.t === 'call')) expect(m).toMatchObject({ name: 'sheet.body' });
     for (const m of endpoint.received.filter((x) => x.t === 'sub')) expect(m).toMatchObject({ view: 'cards', cursor: null });
     for (const m of endpoint.received.filter((x) => x.t === 'act')) {
       const action = m.action as Action;
@@ -382,7 +409,7 @@ describe('what the phone sends', () => {
   });
 
   it('names the device by its record, its build `desk-web/<label>`, and keeps one Machine socket per machine until it is closed', () => {
-    expect(identity).toEqual({ org: 'org-cards', member: root.member, device: 'phone-1', clientClass: 'web-cards', channelKey: { privateKey: identity.channelKey.privateKey, pub: identity.channelKey.pub }, build: 'desk-web/dev', capabilities: [] });
+    expect(identity).toEqual({ org: 'org-cards', member: root.member, device: 'phone-1', clientClass: 'web-cards', channelKey: { privateKey: identity.channelKey.privateKey, pub: identity.channelKey.pub }, build: 'desk-web/dev', capabilities: ['rl2.sheet-cards'] });
     expect(identity.channelKey.privateKey.extractable).toBe(false);
     const socket = client.socketFor(machine.ref, 'http://127.0.0.1:9');
     expect(client.socketFor(machine.ref, 'http://127.0.0.1:9')).toBe(socket);
