@@ -190,7 +190,7 @@ export function environmentWords(text: string): string[] {
 function unitOf(values: Map<string, string>, unreadables: readonly string[]): Pick<MachineFacts, 'unitProfile' | 'unitRunningProfile' | 'unitUnreadable'> {
   const running = values.get('unit_running_profile');
   const unitRunningProfile = running === undefined || running === '' ? null : normalPath(running);
-  let unreadable = unreadables.length === 0 ? null : unreadables.join('; ');
+  let unreadable = unreadables.length === 0 ? null : [...new Set(unreadables)].join('; ');
   let configured: string | null = null;
   if (values.get('unit_load') === 'loaded') {
     const value = environmentWords(values.get('unit_environment') ?? '')

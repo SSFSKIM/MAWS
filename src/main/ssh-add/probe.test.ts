@@ -88,6 +88,8 @@ describe('readProbe: each fact, by key (A17)', () => {
 
   it('says every thing of the unit it could not establish, not only the last', () => {
     expect(readProbe(linux('unit_load=loaded', 'unit_unreadable=EnvironmentFile /x.env', 'unit_unreadable=drop-in /y.conf;')).unitUnreadable).toBe('EnvironmentFile /x.env; drop-in /y.conf;');
+    // a drop-in the manager lists is on disk too: said once
+    expect(readProbe(linux('unit_load=loaded', 'unit_unreadable=drop-in /y.conf;', 'unit_unreadable=drop-in /y.conf;')).unitUnreadable).toBe('drop-in /y.conf;');
   });
 
   it('refuses unless the profile is established: an empty assignment is not one', () => {
