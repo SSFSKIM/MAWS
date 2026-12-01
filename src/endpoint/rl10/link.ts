@@ -123,6 +123,8 @@ export type Identity = { org: string; hub: string; name: string; ref: string; en
 export type Rl10Context = {
   /** The module's state directory, once started. */
   stateDir(): string;
+  /** C6.3 (the branch review, round 3): the index's bindings, read synchronously (absent: none given). */
+  sheetBindings?: { ready(): boolean; of(engineSession: string): { appSessionId: string } | null };
   build: string;
   state(): EndpointState | null;
   /** The head and certificates; null before the first sync. */
@@ -234,6 +236,7 @@ export class Rl10 {
       listed: () => ctx.listings.listedSessions(),
       forget: (s) => ctx.notifier.forget(s),
       keptListing: (s) => ctx.notifier.sheetListing?.(s) ?? null, // C6.3 (V21)
+      ...(ctx.sheetBindings === undefined ? {} : { bindings: ctx.sheetBindings }), // C6.3 (the branch review, round 3)
       log: ctx.log,
       now: ctx.now,
       // P5 O12 M11: the handed-off mark, in the state directory (`handed-off.json`); unread while the state is refused

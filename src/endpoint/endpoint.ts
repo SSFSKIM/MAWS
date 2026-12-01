@@ -371,6 +371,7 @@ export class Endpoint implements EndpointModule {
       log,
     });
     this.rl10 = new Rl10({
+      ...(options.sheetBindings === undefined ? {} : { sheetBindings: options.sheetBindings }),
       stateDir: () => {
         if (this.#services === null) throw new Error('the endpoint has not started');
         return this.#services.machine.stateDir;
