@@ -135,7 +135,13 @@ function follow(sends: readonly PendingSend[], state: LaneAState | null): readon
       changed = true;
       continue;
     }
-    if (fate === undefined || (fate.state === send.state && fate.reason === send.reason && fate.hold === send.hold)) next.push(send);
+    if (fate === undefined && state !== null && send.hold !== undefined) {
+      // its delivery is gone from the state (a restarted daemon's lane): nothing says a panel holds it any more
+      changed = true;
+      const rest: PendingSend = { ...send };
+      delete rest.hold;
+      next.push(rest);
+    } else if (fate === undefined || (fate.state === send.state && fate.reason === send.reason && fate.hold === send.hold)) next.push(send);
     else {
       changed = true;
       const moved: PendingSend = { ...send, ...fate };

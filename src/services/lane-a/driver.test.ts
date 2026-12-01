@@ -1379,11 +1379,13 @@ describe('sends', () => {
     await expect.poll(() => h.state()?.deliveries[0]?.state).toBe('submitted');
     b.emit({ type: 'delivered', key: { writer, seq: 1 }, outcome: 'held', hold: 'panel' });
     await expect.poll(() => h.state()?.deliveries[0]?.hold).toBe('panel');
+    // a hold this app does not know (a newer bridge's) is ignored: it neither names nor clears one
+    b.emit({ type: 'delivered', key: { writer, seq: 1 }, outcome: 'held', hold: 'a-dialog-of-a-newer-bridge' });
+    b.emit({ type: 'delivered', key: { writer, seq: 1 }, outcome: 'held' });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(h.state()?.deliveries[0]?.hold).toBe('panel');
     b.emit({ type: 'delivered', key: { writer, seq: 1 }, outcome: 'held', hold: null });
     await expect.poll(() => h.state()?.deliveries[0]).not.toHaveProperty('hold');
-    b.emit({ type: 'delivered', key: { writer, seq: 1 }, outcome: 'held', hold: 'a-dialog-of-a-newer-bridge' });
-    await new Promise((r) => setTimeout(r, 100));
-    expect(h.state()?.deliveries[0]).not.toHaveProperty('hold');
   });
 
   it('makes a send unconfirmed when the state stream is lost while it is submitted', async () => {

@@ -130,6 +130,10 @@ describe('the pending-send strip', () => {
     applyLaneAState(A, laneAState(A, { deliveries: [{ key, at: 't', state: 'submitted' }] }));
     expect(useLaneA.getState().pendingSends.get(A)).toEqual([{ key, text: 'words', state: 'queued', reason: null }]);
     applyLaneAState(A, laneAState(A, { deliveries: [{ key, at: 't', state: 'submitted', hold: 'panel' }] }));
+    // its delivery gone from the state (a restarted daemon's lane knows none): the row stays, the hold goes
+    applyLaneAState(A, laneAState(A, { deliveries: [] }));
+    expect(useLaneA.getState().pendingSends.get(A)).toEqual([{ key, text: 'words', state: 'queued', reason: null }]);
+    applyLaneAState(A, laneAState(A, { deliveries: [{ key, at: 't', state: 'submitted', hold: 'panel' }] }));
     applyLaneAState(A, laneAState(A, { deliveries: [{ key, at: 't', state: 'entered', uuid: 'row-1' }] }));
     expect(useLaneA.getState().pendingSends.get(A) ?? []).toEqual([]);
   });

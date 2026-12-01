@@ -14,8 +14,8 @@
 //   a send still `submitted` when that stream ends is `unconfirmed` once its fresh snapshot arrives, since the stream
 //   that would have named its fate is gone. Settled entries are kept a while for the renderer;
 // - while a taken send waits, the stream may say why (`delivered held`, sminos 1.70.2: `hold: "panel"`, a panel open in the
-//   terminal holding the session's input; `null` once not); the entry carries it until it settles. No fate: any other
-//   outcome is ignored;
+//   terminal holding the session's input; `null` once not); the entry carries it until it settles or the stream is lost.
+//   It is no fate, and a hold this app does not know is ignored;
 // - a bridge lost for a while refuses only what waits: the send being posted keeps retrying on the same lane, so no later
 //   key passes the bridge's mark first. The lane's final close (the session gone) posts nothing more.
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -129,24 +129,35 @@ export class DeliveryLane {
   }
 
   // A `delivered` from the state stream: the send's fate, while its entry is kept, whatever the posting did (an
-  // `unconfirmed` send gets the fate the stream names later). `held` is no fate: why an open send waits (`hold`), or that
-  // it no longer does (none); any other outcome a newer bridge sends is ignored.
-  fate(key: { writer?: unknown; seq?: unknown }, outcome: string, uuid?: string, reason?: string, hold?: 'panel'): void {
+  // `unconfirmed` send gets the fate the stream names later).
+  fate(key: { writer?: unknown; seq?: unknown }, outcome: string, uuid?: string, reason?: string): void {
     const send = this.sends.find((s) => sameKey(s.key, key));
     if (!send || KNOWN.has(send.state)) return;
     if (outcome === 'entered') this.settle(send, 'entered', { ...(uuid !== undefined && { uuid }) });
     else if (outcome === 'refused') this.settle(send, 'refused', { reason: reason ?? 'the session refused it' });
-    else if (outcome === 'held' && !FINAL.has(send.state) && send.hold !== hold) {
-      if (hold === undefined) delete send.hold;
-      else send.hold = hold;
-      this.options.changed();
-    }
+  }
+
+  // A `delivered held` from the state stream, no fate: why an open send waits (`panel`), or that it no longer does (null).
+  hold(key: { writer?: unknown; seq?: unknown }, hold: 'panel' | null): void {
+    const send = this.sends.find((s) => sameKey(s.key, key));
+    if (!send || FINAL.has(send.state) || (send.hold ?? null) === hold) return;
+    if (hold === null) delete send.hold;
+    else send.hold = hold;
+    this.options.changed();
   }
 
   // The state stream ended: a submitted send, and the one whose post is out, may have had their fate on it.
   streamLost(): void {
     this.down = true;
-    for (const s of this.sends) if (s.state === 'submitted' || s === this.head) s.lost = 'lost';
+    let held = false;
+    for (const s of this.sends) {
+      if (s.state === 'submitted' || s === this.head) s.lost = 'lost';
+      if (s.hold !== undefined) {
+        delete s.hold; // the stream that would say it ended is gone
+        held = true;
+      }
+    }
+    if (held) this.options.changed();
   }
 
   // Its fresh snapshot came: a submitted send whose fate went with the lost stream is unconfirmed; the one whose post is
