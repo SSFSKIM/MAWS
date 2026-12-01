@@ -279,7 +279,8 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('the sheet on the phone, live (C6
       /** Refuses to go on once the spend has passed 85% of the budget: before every step or act that spends. */
       const guard = (before: string) => {
         const { usd } = spend();
-        if (usd === null) throw new Error(`the spend cannot be priced: ${JSON.stringify(spend())}`);
+        // a spend that cannot be priced, or is not a number, stops the run as one past the cap does
+        if (usd === null || !Number.isFinite(usd)) throw new Error(`the spend cannot be priced: ${JSON.stringify(spend())}`);
         if (usd > budget * 0.85) throw new Error(`stopped before ${before}: the spend, US$${usd.toFixed(4)}, is past 85% of the budget`);
       };
       const daemon = (rt.daemon = new Daemon(config, scratch));
@@ -297,6 +298,7 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('the sheet on the phone, live (C6
           for (const keep of [
             () => writeFileSync(join(config.out, `${label}-FAILED-pane.txt`), terminals.pane(pane)),
             () => writeFileSync(join(config.out, `${label}-FAILED-mawsd.log`), daemon.log().slice(-60_000)),
+            () => writeFileSync(join(config.out, `${label}-FAILED-host.log`), readFileSync(join(scratch.profile, 'supervisor', 'host.log'), 'utf8').slice(-60_000)),
             async () => rt.phone !== null && !rt.phone.page.isClosed() && (await rt.phone.page.screenshot({ path: join(config.out, `${label}-FAILED.png`), fullPage: true })),
           ])
             await Promise.resolve().then(keep).catch(() => undefined);
@@ -850,11 +852,21 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('the sheet on the phone, live (C6
         // the app's own setting of its idle (a short one, so the park comes in seconds); where machine.sock does not take
         // it from this client, the default ten minutes stand and the wait covers them
         note.idle = await call('host.configure', { idleExitMs: 15_000 }).then(() => '15 s', (error: unknown) => `default (${String(error).slice(0, 200)})`);
-        const parked = await until('the engine host parked', 14 * 60_000, () => {
+        // parked: the daemon asks the host to exit when idle once no app and no interest held it for the idle time (the
+        // phone's cards subscription holds 120 s past its close), and the host leaves once no row is live. What the host
+        // says of itself is sampled while the wait runs, for the record where it does not leave.
+        let hostSaid: unknown = null;
+        let sampled = 0;
+        const parked = await until('the engine host parked', note.idle === '15 s' ? 6 * 60_000 : 14 * 60_000, async () => {
           const since = daemon.log().slice(parkFrom);
           const exited = /supervisor pid (\d+) exited/.exec(since);
-          return exited !== null && !(supervisorPid() !== undefined && isAlive(supervisorPid()!)) ? exited[0] : null;
-        }, () => daemon.log().slice(parkFrom).slice(-4_000));
+          if (exited !== null && !(supervisorPid() !== undefined && isAlive(supervisorPid()!))) return exited[0];
+          if (Date.now() - sampled >= 15_000) {
+            sampled = Date.now();
+            hostSaid = await call('host.status', undefined).catch((error: unknown) => String(error).slice(0, 300));
+          }
+          return null;
+        }, () => [`the host said: ${JSON.stringify(hostSaid)}`, `the host's pid ${supervisorPid()} alive: ${supervisorPid() !== undefined && isAlive(supervisorPid()!)}`, `under the scratch: ${processesUnder(scratch.root).map((q) => q.command.replaceAll(scratch.root, '<scratch>').slice(0, 200)).join(' | ')}`, daemon.log().slice(parkFrom).slice(-4_000)].join('\n'));
         note.parked = parked.replace(/\d+/, '<pid>');
 
         // the open question answered from the phone: queued; then resumed, the agent receives it
