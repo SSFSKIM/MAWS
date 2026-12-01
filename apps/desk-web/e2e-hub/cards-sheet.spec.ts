@@ -428,6 +428,8 @@ test.describe('an endpoint that does not serve the phone’s sheet', () => {
     await until(() => world.sminos.effects.includes(`answer ${TERM} toolu_q`), 'the answer');
     await page.locator('[data-card="toolu_p"]').getByRole('button', { name: 'Deny' }).click();
     await until(() => world.sminos.effects.includes(`decide ${TERM} toolu_p`), 'the decision');
+    // Opened again (this tab's answered cards stay drawn, closed, until then): no card and no part
+    await openCards(page, world, TERM);
     await expect(page.getByText('Nothing waits in this session.')).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId(SHEET)).toHaveCount(0);
     const sheetAsked = world.sheet.asked.filter((a) => /^machine (sheet\.cards|sheet\.cardsBody|machine\.op)$/.test(a));
