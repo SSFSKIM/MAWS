@@ -146,10 +146,12 @@ describe('the cards registration, judged by the endpoint', () => {
     expect(surfaceSchemaErrors(written, 'surface.v2.schema.json')).toEqual([]);
     expect(written).toMatchObject({ v: 2, name: 'mawsd-cards', pid: process.pid, reach: 'remote', url: `${s.origin}/cards/${s.ref}`, projects: [] });
 
-    // desk-web's route for the address a terminal prints (V24): the module reads the page's location as it loads
+    // desk-web's route for the address a terminal prints (V24): the module reads the page's location as it loads, and is
+    // imported by its path, since this project's type-check does not hold the web app's DOM types
     vi.stubGlobal('location', { pathname: '/' });
     try {
-      const { parseRoute } = await import('../../apps/desk-web/src/shell/layout');
+      const layout = join(__dirname, '../../apps/desk-web/src/shell/layout.ts');
+      const { parseRoute } = (await import(/* @vite-ignore */ layout)) as { parseRoute(pathname: string): unknown };
       const session = uuid();
       expect(parseRoute(new URL(`${written.url}/s/${session}`).pathname)).toEqual({ view: 'cards', machine: s.ref, session, address: true });
     } finally {
