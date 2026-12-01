@@ -104,4 +104,38 @@ describe('take over a session another process holds', () => {
     const refusedStop = await releaseHolder(deps(host([JOB]), { runStop: async () => { throw new Error('no such job'); } }), { engineSessionId: S, appSessionId: APP, expected: JOB });
     expect(refusedStop).toMatchObject({ status: 'refused', reason: 'stop_failed', message: 'MAWS could not end the background job bg · abcd1234: no such job' });
   });
+
+  // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §3 "Guards"): custody, a background job's
+  // holder with no pid, names no process while the session moves to the background
+  describe('a session in custody', () => {
+    const CUSTODY: ForeignHolder = { kind: 'background_job', pid: null, jobId: 'abcd1234' };
+
+    it('is refused with reason changed, and nothing is signalled or stopped', async () => {
+      const signal = vi.fn();
+      const runStop = vi.fn(async () => {});
+      for (const reads of [[[CUSTODY]], [[JOB], [CUSTODY]], [[TERMINAL], [CUSTODY]]]) {
+        const outcome = await releaseHolder(deps(host([], false, 'cli', reads), { signal, runStop }), { engineSessionId: S, appSessionId: APP, expected: reads[0][0] });
+        expect(outcome).toEqual({ status: 'refused', reason: 'changed', message: 'The session is moving to the background; try again in a moment.' });
+      }
+      expect(signal).not.toHaveBeenCalled();
+      expect(runStop).not.toHaveBeenCalled();
+    });
+  });
+
+  // Board 940 (§3, "Guards"): the resume that follows a take-over reads the record after the holder's end reached the
+  // index, which undoes a continuation whose successor it ended
+  it('answers released only once the index has settled, or at the wait\'s end', async () => {
+    const h = host([JOB]);
+    let settled = false;
+    const runStop = vi.fn(async () => {
+      h.clear();
+      setTimeout(() => (settled = true), 40);
+    });
+    const at = Date.now();
+    expect(await releaseHolder(deps(h, { runStop, settled: () => settled }), { engineSessionId: S, appSessionId: APP, expected: JOB })).toEqual({ status: 'released' });
+    expect(settled).toBe(true);
+    expect(Date.now() - at).toBeGreaterThanOrEqual(35);
+    const never = host([]);
+    expect(await releaseHolder(deps(never, { settled: () => false, waitMs: 30 }), { engineSessionId: S, appSessionId: APP, expected: JOB })).toEqual({ status: 'released' });
+  });
 });

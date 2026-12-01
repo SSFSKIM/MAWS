@@ -5,6 +5,9 @@
 // `--bg` job, SIGTERM to an interactive holder's verified pid), and waits, bounded, for the registry to clear. The
 // resume itself is the existing one (`session.start` on the record, grants re-applied by the host), which the renderer
 // runs on `released`. A turn in progress in the other process is lost; the confirm says so.
+// Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §3 "Guards"): a holder with no pid is custody
+// (the session is moving to the background), which names no process: it is refused, never signalled or stopped, and a
+// missing row reads as released only when the fresh read holds no custody row either.
 import { execFile } from 'node:child_process';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import type { ForeignHolder } from '@shared/graph/session';
@@ -27,7 +30,12 @@ export interface TakeOverDeps extends HolderDeps {
   runStop?: (binary: string, jobId: string, env: NodeJS.ProcessEnv) => Promise<void>;
   waitMs?: number;
   pollMs?: number;
+  // board 940: whether the index has applied the holder's end (a continuation it undid names the old session again);
+  // `released` waits for it, within the wait, so the resume that follows reads the record after the end
+  settled?: () => boolean;
 }
+
+const MOVING = 'The session is moving to the background; try again in a moment.';
 
 // The holder as the owner reads it in a refusal (the row's words).
 export function holderName(holder: ForeignHolder): string {
@@ -43,16 +51,24 @@ const refused = (reason: Extract<TakeOverOutcome, { status: 'refused' }>['reason
 
 export async function releaseHolder(deps: TakeOverDeps, q: { engineSessionId: SessionId | null; appSessionId: AppSessionId; expected: ForeignHolder }): Promise<TakeOverOutcome> {
   const authority = () => holderAuthority(deps, { engineSessionId: q.engineSessionId, appSessionId: q.appSessionId });
+  const waitMs = deps.waitMs ?? TAKE_OVER_WAIT_MS;
+  const pollMs = deps.pollMs ?? TAKE_OVER_POLL_MS;
+  const released = async (deadline = Date.now() + waitMs): Promise<TakeOverOutcome> => {
+    while (deps.settled !== undefined && !deps.settled() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, pollMs));
+    return { status: 'released' };
+  };
   const verdict = await authority();
   if (verdict.live === 'self') return refused('self', 'This session is already running in MAWS.');
-  if (verdict.live === 'none' || q.engineSessionId === null) return { status: 'released' }; // it exited meanwhile: nothing to end
+  if (isCustody(verdict.holder)) return refused('changed', MOVING);
+  if (verdict.live === 'none' || q.engineSessionId === null) return released(); // it exited meanwhile: nothing to end
   // The registry read again (liveness and the pid's start time checked) right before acting: only a row that names the
   // confirmed process is acted on. None left: the holder exited; another one: it is not the process confirmed.
   const rows = (await hostCall(deps.dispatch, 'fs.holders', { sessionIds: [q.engineSessionId], directories: null })).holders.filter((row) => row.sessionId === q.engineSessionId);
+  if (rows.some((r) => isCustody(r.holder))) return refused('changed', MOVING); // board 940
   const row = rows.find((r) => (r.holder.kind === 'terminal' || r.holder.kind === 'background_job') && sameHolder(r.holder, q.expected));
   if (row === undefined) {
     const other = rows.find((r) => r.holder.kind === 'terminal' || r.holder.kind === 'background_job')?.holder as ForeignHolder | undefined;
-    if (other === undefined) return { status: 'released' };
+    if (other === undefined) return released();
     return refused('changed', `The session is now held by ${holderName(other)}, not the process you confirmed; nothing was stopped.`);
   }
   const holder = row.holder as ForeignHolder;
@@ -80,11 +96,9 @@ export async function releaseHolder(deps: TakeOverDeps, q: { engineSessionId: Se
       return refused(holder.kind === 'terminal' ? 'signal_failed' : 'stop_failed', `MAWS could not end ${holderName(holder)}: ${why}`);
     }
   }
-  const waitMs = deps.waitMs ?? TAKE_OVER_WAIT_MS;
-  const pollMs = deps.pollMs ?? TAKE_OVER_POLL_MS;
   for (const deadline = Date.now() + waitMs; ; ) {
     const now = await authority();
-    if (now.live !== 'foreign') return { status: 'released' };
+    if (now.live !== 'foreign') return released(deadline);
     if (Date.now() >= deadline) break;
     await new Promise((resolve) => setTimeout(resolve, pollMs));
   }
@@ -92,6 +106,9 @@ export async function releaseHolder(deps: TakeOverDeps, q: { engineSessionId: Se
 }
 
 const capitalised = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+// Board 940: custody, a background job's holder with no pid
+const isCustody = (holder: { kind: string; pid?: number | null }) => holder.kind === 'background_job' && holder.pid === null;
 
 // `claude stop <short>` with the pinned binary and the engine's environment; its stderr is the refusal's reason.
 function runStop(binary: string, jobId: string, env: NodeJS.ProcessEnv): Promise<void> {

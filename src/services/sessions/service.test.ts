@@ -865,6 +865,52 @@ describe('session service', () => {
     });
   });
 
+  // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §3 "Guards" and phase 1): custody is held for
+  // every destructive action, a delete trashes the current transcript alone, and a fork or a side thread made before the
+  // successor wrote anything copies the transcript the record describes.
+  describe('a continued session', () => {
+    const OLD = sessionIdFor(0x940a);
+    const NEXT = sessionIdFor(0x940b);
+    const CUSTODY = { kind: 'background_job' as const, pid: null, jobId: NEXT.slice(0, 8) };
+    const continued = () => {
+      h.trustDirectory(h.work);
+      const transcript = h.writeTranscript(h.work, OLD);
+      const record = h.index.sessions.upsertFromSummary(summary({ sessionId: OLD, directory: h.work, transcriptPath: transcript, slug: '-work' })).record;
+      h.index.sessions.continueSession(OLD, NEXT, 'registry', { holder: CUSTODY });
+      return { record, transcript };
+    };
+
+    it('archive and delete of a session in custody answer held, and delete asks the fresh read about its engine session alone', async () => {
+      const { record } = continued();
+      h.host.hold(NEXT, CUSTODY, h.work);
+      expect(await h.service.archive(record.appId)).toEqual({ status: 'held', holder: CUSTODY });
+      const asked = h.host.calledWith('fs.holders').length;
+      expect(await h.service.remove(record.appId, true)).toEqual({ status: 'held', holder: CUSTODY });
+      expect(h.host.calledWith('fs.holders').slice(asked)).toEqual([{ sessionIds: [NEXT], directories: null }]);
+      expect(h.trashed).toEqual([]);
+    });
+
+    it('a delete trashes the current transcript alone: the older one stays on disk under its tombstone', async () => {
+      const { record, transcript } = continued();
+      const next = h.writeTranscript(h.work, NEXT);
+      h.index.sessions.upsertFromSummary(summary({ sessionId: NEXT, directory: h.work, transcriptPath: next, slug: '-work' }));
+      expect(await h.service.remove(record.appId, false)).toEqual({ status: 'deleted', trashed: [next] });
+      expect(existsSync(transcript)).toBe(true);
+      expect(h.index.sessions.continuation(OLD, NEXT)).toMatchObject({ state: 'joined', appId: null });
+    });
+
+    it('a fork and a side thread made before the successor wrote anything launch from the described transcript', async () => {
+      const { record } = continued();
+      const fork = await h.service.fork(record.appId, { kind: 'inPlace' }, { message: null, rewindTo: null });
+      expect(await h.settled(fork.appSessionId)).toMatchObject({ phase: 'ready' });
+      expect(h.host.launches.find((l) => l.appSessionId === fork.appSessionId)).toMatchObject({ resume: { sessionId: OLD, fork: true } });
+      const anchor = { kind: 'file-line' as const, locator: `${h.work}/src/x.ts#L1`, label: 'src/x.ts:1', path: `${h.work}/src/x.ts`, line: 1 };
+      const thread = await h.service.openSideThread(record.appId, { kind: 'comment', anchor, text: 'Why?', screenshot: null });
+      expect(await h.settled(thread.appSessionId)).toMatchObject({ phase: 'ready' });
+      expect(h.host.launches.find((l) => l.appSessionId === thread.appSessionId)).toMatchObject({ resume: { sessionId: OLD, fork: true } });
+    });
+  });
+
   describe('delete manifest', () => {
     const SID = sessionIdFor(0xde);
     const conversation = () => {

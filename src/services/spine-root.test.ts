@@ -29,7 +29,7 @@ import { IndexSessionSource } from './index/source';
 import { STREAM_GRACE_MS } from './lane-a/attention';
 import { ScmService } from './scm/service';
 import { transcriptPathOf } from './sessions/context';
-import { currentTranscriptOf, openSpineData, startSpine, type SpineData, type SpineRoot } from './spine-root';
+import { currentTranscriptOf, openSpineData, startSpine, transcriptOfRecord, type SpineData, type SpineRoot } from './spine-root';
 import { takeSpineLock } from './settings/spine-lock';
 
 const JOURNAL = join(FIXTURE_DIR, 'permission-roundtrip.jsonl');
@@ -1262,5 +1262,23 @@ describe('a session’s current transcript, as the teller, the board’s waker a
     expect(await currentTranscriptOf(`/moved/${earlier}.jsonl`, { directory: '/r', engineSessionId: now }, env)).toBe(written);
     expect(await currentTranscriptOf(undefined, { directory: '/r', engineSessionId: now }, env)).toBe(written);
     expect(await currentTranscriptOf(`/moved/${earlier}.jsonl`, { directory: '/r', engineSessionId: null }, env)).toBeNull();
+  });
+
+  // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §3, phase 1): a record re-pointed to a
+  // successor with no transcript yet still reads the old session's file
+  it('reads the transcript the record describes: the old session\'s in phase 1, the successor\'s once it wrote one', async () => {
+    const dir = tempDir();
+    const index = new Index(join(dir.path, 'index.sqlite'));
+    try {
+      const { record } = index.sessions.upsertFromSummary(summary({ sessionId: earlier, transcriptPath: `/moved/${earlier}.jsonl` }));
+      index.sessions.continueSession(earlier, now, 'registry');
+      expect(await transcriptOfRecord(index.sessions, record.appId, env)).toBe(`/moved/${earlier}.jsonl`);
+      index.sessions.upsertFromSummary(summary({ sessionId: now, transcriptPath: `/moved/${now}.jsonl` }));
+      expect(await transcriptOfRecord(index.sessions, record.appId, env)).toBe(`/moved/${now}.jsonl`);
+      expect(await transcriptOfRecord(index.sessions, 'no-such-app' as AppSessionId, env)).toBeNull();
+    } finally {
+      index.close();
+      dir.dispose();
+    }
   });
 });

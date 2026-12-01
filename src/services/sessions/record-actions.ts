@@ -164,7 +164,7 @@ export async function revealablePath(s: Setup, projects: Pick<ProjectStore, 'lis
   return target;
 }
 
-// The intent a fork starts: the source's conversation (its current engine id), its directories, model, effort, mode
+// The intent a fork starts: the source's conversation (its described transcript's engine id), its directories, model, effort, mode
 // and route, in place or in a new worktree of its repository; `null` with the reason when the target cannot be one.
 // E3: with the lineage its record will carry, a fork of the source unless the caller says otherwise (a side thread).
 export async function forkIntentOf(
@@ -192,7 +192,9 @@ export async function forkIntentOf(
     createdAt: now,
     updatedAt: now,
     kind: 'fork',
-    source: { appSessionId: source.appId, engineSessionId: source.engineSessionId!, rewindTo: args.rewindTo },
+    // board 940 (§3, phase 1): the conversation a fork copies is the transcript the record describes, which is not the
+    // record's engine session's between a continuation and the successor's first write (the successor has no file yet)
+    source: { appSessionId: source.appId, engineSessionId: s.sessions.describedSessionOf(source.appId) ?? source.engineSessionId!, rewindTo: args.rewindTo },
     location,
     additionalDirectories: source.additionalDirectories,
     model: source.model.requested,
