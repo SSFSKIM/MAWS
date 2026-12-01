@@ -1593,11 +1593,14 @@ function dial(port: number): Promise<Socket> {
 
 /**
  * The machine's attention service, as its spine answers `attention.list` and emits `attention.changed` (owner `machine`):
- * a request raised on a session's launch is an item, settled when the request is answered.
+ * a request raised on a session's launch is an item, settled when the request is answered. The question sheet's C6.2:
+ * and `attention.snapshot`, which the endpoint's feed reads instead where both sides listed `rl2.sheet`, as this app's
+ * device now does (src/services/attention/service.ts answers both); nothing here is silent.
  */
 function machineAttention(l: Lab) {
   const items = new Map<string, AttentionItem[]>();
   l.f.spine.handle('attention.list', () => [...items.values()].flat());
+  l.f.spine.handle('attention.snapshot', () => ({ items: [...items.values()].flat(), silent: [] }));
   const set = (app: string, list: AttentionItem[]) => {
     if (list.length === 0) items.delete(app);
     else items.set(app, list);

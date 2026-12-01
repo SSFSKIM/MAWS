@@ -4,7 +4,7 @@
 // wave (U4b, docs/doperpowers/plans/2026-11-15-ux-wave-U4b-composer-integrations.md, Interfaces C and D): Send now on a
 // waiting message is offered behind a capability of its own, and it and taking a message back have their words.
 import { describe, expect, it } from 'vitest';
-import { ACT_WORDS, disabledWords, failureWords, REMOTE_NEEDS, REMOTE_UNAVAILABLE, refusalWords, SEND_NOW_CAPABILITY, SESSION_ACTS_CAPABILITY, type RemoteStanding } from './remote-unavailable';
+import { ACT_WORDS, disabledWords, failureWords, REMOTE_NEEDS, REMOTE_UNAVAILABLE, refusalReason, refusalWords, SEND_NOW_CAPABILITY, SESSION_ACTS_CAPABILITY, SHEET_CAPABILITY, type RemoteStanding } from './remote-unavailable';
 import { OUTSIDE_ACTS, OUTSIDE_FILES_CAPABILITY, outsideOffer } from '@shared/files/outside';
 import { GIT_READS_CAPABILITY } from './schema/git';
 
@@ -13,8 +13,10 @@ const UP: RemoteStanding = { machine: M, phase: 'up', capabilities: [SESSION_ACT
 const at = (fields: Partial<RemoteStanding>): RemoteStanding => ({ ...UP, ...fields });
 /** The UX wave U5b-2's three reads (M8), behind a capability of their own (below). */
 const GIT_READS = ['git.branchCommits', 'git.commitDiff', 'git.changesSince'] as const;
+/** The question sheet's C6.2: a session's sheet on another machine, behind `rl2.sheet` (below). */
+const SHEET_NAMES = ['sheet.view', 'sheet.lookup', 'sheet.body', 'sheet.put', 'sheet.list'] as const;
 /** What other capabilities than the session acts' gate, each pinned in its own block below. */
-const OWN_CAPABILITY: readonly string[] = ['artifacts.undelete', ...GIT_READS, ...OUTSIDE_ACTS];
+const OWN_CAPABILITY: readonly string[] = ['artifacts.undelete', ...GIT_READS, ...OUTSIDE_ACTS, ...SHEET_NAMES];
 
 describe('the acts the wave offers', () => {
   it('leave the declared set and each needs `rl2.session-acts`, Fork among them (M2)', () => {
@@ -164,6 +166,25 @@ describe('the git reads over the link', () => {
       expect([command, REMOTE_NEEDS[command]]).toEqual([command, GIT_READS_CAPABILITY]);
       expect([command, REMOTE_UNAVAILABLE[command], ACT_WORDS[command]]).toEqual([command, undefined, undefined]);
     }
+  });
+});
+
+// The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md, §Q2, Z17): a session's
+// sheet goes only to a machine whose endpoint lists `rl2.sheet`. No control is drawn by these words; a refused Send's
+// note is the sheet's own "Not sent: " and the refusal's reason alone.
+describe('the sheet over the link', () => {
+  it('each need `rl2.sheet`, are not declared, and have no act’s words', () => {
+    expect(SHEET_CAPABILITY).toBe('rl2.sheet');
+    for (const command of SHEET_NAMES) {
+      expect([command, REMOTE_NEEDS[command]]).toEqual([command, SHEET_CAPABILITY]);
+      expect([command, REMOTE_UNAVAILABLE[command], ACT_WORDS[command]]).toEqual([command, undefined, undefined]);
+    }
+  });
+
+  it('give a refusal’s reason alone, the part `refusalWords` follows "Not <done>: " with', () => {
+    expect(refusalReason('sheet.put', M, 'grade')).toBe('you can read this session but not act on it');
+    expect(refusalReason('sheet.put', M, 'not-offered')).toBe('update MAWS on Loft and try again');
+    expect(refusalWords('sheet.put', M, 'read-only')).toBe(`Not sheet.put: ${refusalReason('sheet.put', M, 'read-only')}`);
   });
 });
 

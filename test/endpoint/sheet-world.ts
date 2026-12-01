@@ -29,7 +29,7 @@ import type { SheetBindingSource, SheetIndexed } from '../../src/endpoint/target
 import { registerMachineOps } from '../../src/services/machine-ops';
 import { registerSheetRemote, type SheetBindings } from '../../src/services/sheet/remote';
 import { createSheetService, registerSheet, type SheetService } from '../../src/services/sheet/service';
-import { fakeBus } from '../support/fake-bus';
+import { fakeBus, type FakeBus } from '../support/fake-bus';
 import { FAKE_SMINOS } from '../support/sheet-records';
 import { SheetDevice } from '../support/sheet-device';
 import { dialDirect } from './carriers';
@@ -117,6 +117,8 @@ export type Held = { reached: Promise<void>; release(): void };
 
 export type SheetWorld = {
   endpoint: Endpoint;
+  /** The spine's bus: a suite registers a stand-in read on it (the question sheet's C6.2: `attention.snapshot`) or emits. */
+  bus: FakeBus;
   services: FakeServices;
   ref: string;
   org: Org;
@@ -134,8 +136,8 @@ export type SheetWorld = {
   door: { hold(): void; release(): void };
   /** The inbox of a session's record, as the stand-in door appended it. */
   inbox(session: string): { key: string; by: string; kind: string; batch?: string }[];
-  /** A device of the org on a sealed channel. */
-  open(who: TestDevice, member: string): Promise<SheetDevice>;
+  /** A device of the org on a sealed channel, listing `capabilities` in its `h1` (none by default). */
+  open(who: TestDevice, member: string, capabilities?: readonly string[]): Promise<SheetDevice>;
   /** A new head, so every member's ranks read before it are no longer current. */
   newHead(): Promise<void>;
   /** The services' ledger's answer for an operation, as `machine.opQuery` gives it. */
@@ -154,7 +156,11 @@ export async function stopSheetWorlds(): Promise<void> {
   }
 }
 
-export async function sheetWorld(options: { putMs?: number } = {}): Promise<SheetWorld> {
+/**
+ * `feeds` (the question sheet's C6.2): the machine's `sheet.changed` and `attention.changed` reach the endpoint, as
+ * `mawsd`'s services front hands its events on, so a device's `sheet` and `attention` feeds hear them.
+ */
+export async function sheetWorld(options: { putMs?: number; feeds?: boolean } = {}): Promise<SheetWorld> {
   const org = await sheetOrg();
   const { A, B, C, a1, b1, bw, c1, recovery } = org;
   const services = fakeServices();
@@ -181,6 +187,12 @@ export async function sheetWorld(options: { putMs?: number } = {}): Promise<Shee
   registerSheet(service, bus.register);
   registerSheetRemote(service, bus.register, { bindings: index.spine });
   registerMachineOps(bus, OpLedger.open(opsDir, 'spine-ops.jsonl'));
+  if (options.feeds === true) {
+    services.onEvent = (listener) => {
+      const offs = (['sheet.changed', 'attention.changed'] as const).map((name) => bus.onEmitted(name, (payload) => listener('machine', { name, payload })));
+      return () => offs.forEach((off) => off());
+    };
+  }
 
   const asked: string[] = [];
   const rejects = new Set<string>();
@@ -241,6 +253,7 @@ export async function sheetWorld(options: { putMs?: number } = {}): Promise<Shee
 
   return {
     endpoint,
+    bus,
     services,
     ref,
     org,
@@ -263,10 +276,10 @@ export async function sheetWorld(options: { putMs?: number } = {}): Promise<Shee
       const file = join(home, 'sheet', session, 'inbox.jsonl');
       return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { key: string; by: string; kind: string; batch?: string }) : [];
     },
-    async open(who, member) {
+    async open(who, member, capabilities = []) {
       const clientClass = who.device.class;
       const device = new Device({
-        identity: { org: ORG, member, device: who.device.id, clientClass, channelKey: who.channel, build: 'sheet-world', capabilities: [] },
+        identity: { org: ORG, member, device: who.device.id, clientClass, channelKey: who.channel, build: 'sheet-world', capabilities: [...capabilities] },
         org: memoryOrgView({ chain: [...chain] }),
         ...(clientClass === 'web-cards' ? { authenticator: org.passkey } : { stepUpKey: who.stepUp }),
       });

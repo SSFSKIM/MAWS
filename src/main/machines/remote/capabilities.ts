@@ -37,6 +37,12 @@ export const DEVICE_CAPABILITIES = [
   // P5 O17 M9a: the agent's browser on a session (O17's Interfaces §K): a `browser.screencast` stream (its frames, its
   // controls), opened only on an endpoint that listed it, and a session's `browser.inventory` feed; else `not-offered`.
   'rl2.browser-screencast',
+  // The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md, §Q1): the attention
+  // feed's bodies an endpoint that listed it too sends, `{items, silent}` and `{appSessionId, items, silent}`, read with
+  // their silent ids (src/main/lane-b/remote-attention.ts), and the sheet's names and its `sheet` feed, each asked only
+  // where the current channel's endpoint listed it (`sheetOffered`). The name entered RL2 with C6.1, at minor 19, so
+  // `RL2_PROTOCOL.minor` does not move for it here (Z18).
+  'rl2.sheet',
 ] as const;
 export type Capability = (typeof DEVICE_CAPABILITIES)[number];
 
@@ -48,12 +54,8 @@ export type Capability = (typeof DEVICE_CAPABILITIES)[number];
  * of a terminal session only where the endpoint listed it). P5 O8 M7b's `rl2.channel`: a project's `channel` feed, asked
  * only of an endpoint that listed it (subs.ts); against one that didn't, the Channel tab reads `channel.history` once on
  * open (src/main/org/channel/machines.ts).
- *
- * The question sheet's C6.1 (N19): `rl2.sheet`, the sheet's names, its `sheet` feed and the attention feed's bodies with
- * their silent ids. This device does not list it yet: C6.2 adds it to DEVICE_CAPABILITIES with its reader of those
- * bodies. Until then it is asked only through `sheetOffered`, before anything of the sheet is sent.
  */
-export type EndpointCapability = 'rl2.upload-blocks' | 'rl2.spawn-home' | 'rl2.agent-scope' | 'rl2.channel' | 'rl2.sheet';
+export type EndpointCapability = 'rl2.upload-blocks' | 'rl2.spawn-home' | 'rl2.agent-scope' | 'rl2.channel';
 
 /**
  * The question sheet's C6.1 (§P8): whether an endpoint whose `h2` listed `peerCapabilities` serves the sheet, the one
