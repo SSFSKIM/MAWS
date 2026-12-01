@@ -1,0 +1,284 @@
+// What the Task Board's two live runs do alike, with effects: B2's (apps/sheet-page/e2e/board-live.rig.ts, a terminal
+// session beside a private mawsd) and B3's (e2e/board-live.rig.ts, sessions the MAWS app runs). The doperpowers clone
+// and the sminos and `task` plugins installed from its own marketplace into a scratch engine configuration at user
+// scope, so a session started there loads them with no --plugin-dir; the run's own `sminos` calls over the scratch
+// homes and its reads of the store, the project's log and the transcripts; the spend's watch; the engine daemon's
+// directory outside the scratch. What is decided without running anything is board-live.ts's, held by its tests, and
+// which processes are the run's is board-live-lifecycle.ts's. Nothing here names a machine, an account or a home.
+import { execFile, spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
+import { daemonEnvProblems, doorEnvProblems, installPathOf, jsonLines, MARKETPLACE, parseEnv0, pluginDirs, pluginProblems, PLUGINS, spendBreach, spendOf, transcriptRows, within, type DoorEnvDeps, type DoorEnvWant, type LogEvent, type Row, type Spend } from './board-live';
+import { killMarked, processOps, scratchDaemon, type Held } from './board-live-lifecycle';
+
+/** What failed in a run's setup, its step 0's: the run stops there and says so, which proves nothing of the board. */
+export class SetupFault extends Error {}
+
+/** A setup command run to its end, its output answered; a failure is a SetupFault naming `what`. */
+export function run(what: string, file: string, args: string[], options: { cwd?: string; env: Record<string, string>; timeout?: number }): string {
+  const ran = spawnSync(file, args, { cwd: options.cwd, env: options.env, encoding: 'utf8', timeout: options.timeout ?? 120_000 });
+  if (ran.status !== 0) throw new SetupFault(`${what} failed (${ran.error?.message ?? `exit ${ran.status}`}): ${(ran.stderr || ran.stdout || '').trim().slice(-1_500)}`);
+  return ran.stdout;
+}
+
+/** git with no configuration of the account's: a scratch HOME, no system or global file, no prompt. */
+export const gitEnv = (home: string) => ({ PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0' });
+
+/**
+ * doperpowers cloned into `clone` and checked out at `ref`, detached: its commit, which must hold `pin` (the commit the
+ * board's pinned set was copied from, PROVENANCE.md's), so the plugins installed from it speak the set the app reads.
+ */
+export function cloneDoperpowers(o: { source: string; ref: string; clone: string; home: string; pin: string }): string {
+  run('cloning doperpowers', 'git', ['clone', '-q', '--filter=blob:none', o.source, o.clone], { env: gitEnv(o.home), timeout: 300_000 });
+  run(`checking out ${o.ref}`, 'git', ['-C', o.clone, 'checkout', '-q', '--detach', o.ref], { env: gitEnv(o.home) });
+  const commit = run('reading the clone’s commit', 'git', ['-C', o.clone, 'rev-parse', 'HEAD'], { env: gitEnv(o.home) }).trim();
+  if (spawnSync('git', ['-C', o.clone, 'merge-base', '--is-ancestor', o.pin, commit], { env: gitEnv(o.home) }).status !== 0) throw new SetupFault(`the clone at ${o.ref} (${commit}) does not hold the pinned set’s commit ${o.pin}`);
+  return commit;
+}
+
+/** The two plugins as installed: each command, the sminos plugin's install path, and where a session may run each from. */
+export interface Installed {
+  sminos: string; // the installed sminos plugin's command, <install path>/bin/sminos
+  task: string; // the installed `task` plugin's command
+  sminosPlugin: string; // the sminos plugin's install path (its types/ hold the set's manifest the app's probe reads)
+  commandDirs: { sminos: string[]; task: string[] }; // the install path, or the plugin's source in the clone (pluginDirs)
+}
+
+/**
+ * The clone's marketplace added to the scratch configuration and the two plugins installed from it at user scope, by
+ * the scratch's own engine (`claude`) under `engineEnv`; then the listing checked (each at user scope and enabled), and
+ * each installed command shown to lie under the configuration as installed and inside the scratch `root` by its real
+ * path, every link resolved.
+ */
+export function installPlugins(o: { clone: string; root: string; config: string; claude: string; engineEnv: Record<string, string> }): Installed {
+  run('adding the clone’s marketplace', o.claude, ['plugin', 'marketplace', 'add', o.clone], { env: o.engineEnv });
+  for (const id of PLUGINS) run(`installing ${id}`, o.claude, ['plugin', 'install', id, '--scope', 'user'], { env: o.engineEnv });
+  const listing = JSON.parse(run('listing the plugins', o.claude, ['plugin', 'list', '--json'], { env: o.engineEnv })) as unknown;
+  const problems = pluginProblems(listing);
+  if (problems.length > 0) throw new SetupFault(`the scratch configuration’s plugins: ${problems.join('; ')}`);
+  const sminosPlugin = installPathOf(listing, `sminos@${MARKETPLACE}`);
+  const sminos = join(sminosPlugin, 'bin/sminos');
+  const task = join(installPathOf(listing, `task@${MARKETPLACE}`), 'bin/task');
+  for (const bin of [sminos, task]) if (!existsSync(bin) || !within(bin, o.config, false) || !within(realpathSync(bin), realpathSync(o.root), false)) throw new SetupFault(`the installed command ${bin} is missing, not under the scratch configuration, or a link out of the scratch`);
+  const marketplace = JSON.parse(readFileSync(join(o.clone, '.claude-plugin', 'marketplace.json'), 'utf8')) as unknown;
+  return { sminos, task, sminosPlugin, commandDirs: { sminos: pluginDirs(listing, marketplace, o.clone, `sminos@${MARKETPLACE}`), task: pluginDirs(listing, marketplace, o.clone, `task@${MARKETPLACE}`) } };
+}
+
+// ---- the run's own `sminos` and its reads ----------------------------------------------------------------------------
+/** What the run's own `sminos` calls need of its scratch: the installed command, the project and the scratch homes. */
+export interface SminosScratch {
+  sminos: string;
+  work: string;
+  home: string;
+  config: string;
+  sminosHome: string;
+}
+
+const sminosEnv = (s: SminosScratch, extra: Record<string, string> = {}) => ({ PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: s.home, CLAUDE_CONFIG_DIR: s.config, SMINOS_HOME: s.sminosHome, LANG: process.env.LANG ?? 'en_US.UTF-8', ...extra });
+
+/**
+ * The run's own `sminos` calls: the installed plugin's command over the scratch homes, `extra` over them, standard
+ * input `input` (none by default), run without blocking the event loop (the spend's watch goes on meanwhile), each
+ * within a minute. `status` null: it did not end.
+ */
+export function boardSminos(s: SminosScratch, args: string[], extra: Record<string, string> = {}, input?: string): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  return new Promise((done) => {
+    const child = execFile(s.sminos, args, { cwd: s.work, env: sminosEnv(s, extra), encoding: 'utf8', timeout: 60_000, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+      const code = (error as { code?: unknown } | null)?.code;
+      done({ status: error === null ? 0 : typeof code === 'number' ? code : null, stdout, stderr });
+    });
+    child.stdin?.end(input ?? '');
+  });
+}
+
+/** A `sminos … --json` read that must answer: its parse. */
+export async function sminosJson<T>(s: SminosScratch, args: string[]): Promise<T> {
+  const r = await boardSminos(s, args);
+  if (r.status !== 0) throw new Error(`sminos ${args.join(' ')} exited ${r.status}: ${r.stderr.slice(-1_000)}`);
+  return JSON.parse(r.stdout) as T;
+}
+
+export interface StoreTask {
+  id: string;
+  title: string;
+  class: string;
+  state: string;
+  revision: number;
+  body?: string;
+  due?: string | null;
+  updated?: boolean;
+  project_name?: string | null;
+  askers: { session: string; alias: string | null }[];
+  target: { session: string; state: string; wake: string | null; runner?: string | null; project_name?: string | null };
+  outcomes?: { key: string; kind: string; text: string; wake: boolean | null; shown: { session: string } | null; retold?: string | null; send: Record<string, unknown> | null }[];
+  history?: { kind?: string; by?: string; text?: string }[];
+}
+export const openTasks = async (s: SminosScratch) => (await sminosJson<{ seq: number; tasks: StoreTask[] }>(s, ['task', 'list', '--json'])).tasks;
+export const taskOf = async (s: SminosScratch, id: string) => (await sminosJson<{ task: StoreTask }>(s, ['task', 'show', id, '--json'])).task;
+
+/** The rows of `sminos list --json` for the scratch project: each member, its engine's facts while one runs. */
+export const membersOf = (s: SminosScratch) => sminosJson<{ session: string; alias: string | null; state: string; engine: { kind: string | null; status: string | null } | null }[]>(s, ['list', '--json']);
+
+/** The project's log from `since`, read whole (`sminos chat --since … --json`): every event, the machine's own included. */
+export async function chatSince(s: SminosScratch, since: string): Promise<LogEvent[]> {
+  const r = await boardSminos(s, ['chat', '--since', since, '--json']);
+  if (r.status !== 0) throw new Error(`sminos chat exited ${r.status}: ${r.stderr.slice(-1_000)}`);
+  return jsonLines<LogEvent>(r.stdout);
+}
+
+/** Every event of the project's log and its host store, every kind, read from their files: what `sminos chat`'s chat-kind window leaves out. */
+export function logFileEvents(s: { sminosHome: string }): LogEvent[] {
+  const projects = join(s.sminosHome, 'projects');
+  if (!existsSync(projects)) return [];
+  return readdirSync(projects).flatMap((id) => ['log', 'host'].flatMap((store) => {
+    const dir = join(projects, id, store);
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir).filter((name) => name.endsWith('.jsonl')).flatMap((name) => jsonLines<LogEvent>(readFileSync(join(dir, name), 'utf8')));
+  }));
+}
+
+// ---- the transcripts and the spend -----------------------------------------------------------------------------------
+/** The session's transcript under the scratch configuration, row by row (a line still being written is left out). */
+export function rowsOf(s: { config: string }, sid: string): Row[] {
+  const projects = join(s.config, 'projects');
+  if (!existsSync(projects)) return [];
+  return readdirSync(projects).flatMap((dir) => {
+    const file = join(projects, dir, `${sid}.jsonl`);
+    return existsSync(file) ? jsonLines<Row>(readFileSync(file, 'utf8')) : [];
+  });
+}
+
+/** The sessions whose transcripts lie under the scratch configuration, each by its id. */
+export function sessionsOf(s: { config: string }): string[] {
+  const projects = join(s.config, 'projects');
+  if (!existsSync(projects)) return [];
+  return [...new Set(readdirSync(projects).flatMap((dir) => readdirSync(join(projects, dir)).filter((n) => n.endsWith('.jsonl')).map((n) => n.slice(0, -'.jsonl'.length))))];
+}
+
+/**
+ * Every row of every transcript under the scratch configuration (every session's, their subagents'), and how many of
+ * their lines do not parse. While sessions run (`live`), a file's last line that is still being written is left out;
+ * any other line that does not parse is counted (transcriptRows).
+ */
+export function allRows(s: { config: string }, live = false): { rows: Row[]; broken: number } {
+  const rows: Row[] = [];
+  let broken = 0;
+  const walk = (dir: string) => {
+    if (!existsSync(dir)) return;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (entry.name.endsWith('.jsonl')) {
+        const read = transcriptRows(readFileSync(path, 'utf8'), live);
+        rows.push(...read.rows);
+        broken += read.broken;
+      }
+    }
+  };
+  walk(join(s.config, 'projects'));
+  return { rows, broken };
+}
+
+/** The sessions' spend: live while they may still write, whole once nothing runs. */
+export function spendNow(s: { config: string }, live: boolean): Spend {
+  const { rows, broken } = allRows(s, live);
+  return spendOf(rows, broken);
+}
+
+/** The run's cap, watched while the sessions run: an unpriced call or the cap passed kills every process of the scratch at once. */
+export class SpendGuard {
+  tripped: string | null = null;
+  private timer: NodeJS.Timeout | null = null;
+  constructor(
+    private readonly s: { config: string; marks: string[] },
+    private readonly budget: number,
+    private readonly onTrip: (why: string, killed: string[] | null) => void, // after the kill: the run's own stop
+  ) {}
+
+  spend(): Spend {
+    return spendNow(this.s, true);
+  }
+
+  /** One look: the breach, acted on once, or null. A transcript that cannot be read is a breach too: the cap fails closed. */
+  check(): string | null {
+    let why: string | null;
+    try {
+      why = spendBreach(this.spend(), this.budget);
+    } catch (error) {
+      why = `the sessions' transcripts cannot be read to count their spend (${String(error).slice(0, 200)})`;
+    }
+    if (why !== null && this.tripped === null) {
+      this.tripped = why;
+      this.onTrip(why, killMarked(processOps, this.s.marks));
+    }
+    return why;
+  }
+
+  start(every = 2_000): void {
+    this.timer = setInterval(() => void this.check(), every);
+  }
+
+  stop(): void {
+    if (this.timer !== null) clearInterval(this.timer);
+    this.timer = null;
+  }
+}
+
+// ---- the engine daemon's directory, outside the scratch --------------------------------------------------------------
+/** The engine daemon's directory for this account (board-live.ts's engineDaemonEntry), outside the scratch: /tmp's, whatever TMPDIR says. */
+export const ENGINE_DAEMON_DIR = `/tmp/cc-daemon-${process.getuid?.() ?? 0}`;
+
+/** Its entries: none when it does not exist, null when it cannot be read (a listing that failed is never "none"). */
+export function engineDaemonEntries(): string[] | null {
+  try {
+    return readdirSync(ENGINE_DAEMON_DIR);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? [] : null;
+  }
+}
+
+/**
+ * The scratch configuration's engine daemon, proven so in one `ps` read (scratchDaemon): held by its pid and the start
+ * read with its argv and environment, and its `ps -E` line; null: none runs; undefined: the scan failed. The only
+ * process a run signals as that daemon, through `end`, which rechecks that start before each signal.
+ */
+export function engineDaemonProcess(s: { config: string; marks: string[] }): { held: Held; line: string } | null | undefined {
+  const all = processOps.scan();
+  return all === null ? undefined : scratchDaemon(all, s.config, s.marks);
+}
+
+// ---- the door's environment, which a session it wakes inherits -------------------------------------------------------
+/** What the door's checks need of a run's scratch: its homes, its engine directory and engine, and the door's record. */
+export interface DoorScratch {
+  home: string;
+  config: string;
+  sminosHome: string;
+  bin: string; // the engine's one directory, first on every session's PATH
+  claude: string; // <bin>/claude
+  doorEnv: string; // where the barrier records the environment of the door's latest call (SMINOS_ENV_RECORD)
+  marks: string[];
+}
+
+const doorWant = (s: DoorScratch, modelEnv: Record<string, string>): DoorEnvWant => ({ home: s.home, config: s.config, sminosHome: s.sminosHome, bin: s.bin, claude: s.claude, modelEnv });
+const firstOnPath = (name: string, path: string): string | null => path.split(delimiter).map((dir) => (dir ? join(dir, name) : '')).find((file) => file !== '' && existsSync(file)) ?? null;
+const checkDeps: DoorEnvDeps = { real: (path) => (existsSync(path) ? realpathSync(path) : path), exists: existsSync, firstOnPath };
+
+/**
+ * The environment the door ran with at the barrier's latest call, checked (doorEnvProblems): its problems, keys only,
+ * or one saying no call was recorded.
+ */
+export function doorEnvVerdict(s: DoorScratch, modelEnv: Record<string, string>): { problems: string[] } {
+  if (!existsSync(s.doorEnv)) return { problems: ['no door call recorded its environment'] };
+  return { problems: doorEnvProblems(parseEnv0(readFileSync(s.doorEnv, 'utf8')), doorWant(s, modelEnv), checkDeps) };
+}
+
+/**
+ * The scratch configuration's engine daemon checked as the door's environment is (daemonEnvProblems): whether one runs,
+ * and what is wrong with its environment, keys only. A scan that failed is a problem, never "none runs".
+ */
+export function daemonVerdict(s: DoorScratch, modelEnv: Record<string, string>): { running: boolean; problems: string[] } {
+  const daemon = engineDaemonProcess(s);
+  if (daemon === undefined) return { running: false, problems: ['the account’s processes could not be scanned for the engine daemon'] };
+  if (daemon === null) return { running: false, problems: [] };
+  return { running: true, problems: daemonEnvProblems(daemon.line, doorWant(s, modelEnv), checkDeps) };
+}

@@ -1,0 +1,225 @@
+// What the Task Board's MAWS-app live run (e2e/board-live.rig.ts; docs/doperpowers/plans/2026-11-29-task-board-b3-
+// maws-app.md, M5) decides without the app, an engine or a daemon: its variables, the engine MAWS launches inside the
+// run's scratch, what a process the app started must carry to count as the run's, what the door was handed, and what of
+// a log may go into evidence a public repository's gate uploads. Pure but for the wrapper's text, which its test runs;
+// held by board-app-live.test.ts. B2's run's equivalents, which this reuses, are board-live.ts's.
+import { commandOf } from './board-live-lifecycle';
+import { DOPERPOWERS_SOURCE, engineOf, envHas, freshEvidence, PINNED_MODEL, RELAY_TOKEN, type ConfigDeps } from './board-live';
+
+/** The rig's last step that a run may stop after (BOARD_APP_UNTIL): Concrete Steps' M5 list to step 8, the switch. */
+export const APP_LAST_STEP = 8;
+/** The variable of a dry run, which spends nothing: never `MAWS_*LIVE*`, which the gate tool refuses without --live. */
+export const APP_DRY = 'BOARD_APP_DRY';
+
+/** What the run is given, every field with a default but the evidence's freshness. */
+export interface BoardAppConfig {
+  doperpowers: string; // BOARD_APP_DOPERPOWERS: a git source (URL or path) the run clones; DOPERPOWERS_SOURCE
+  ref: string; // BOARD_APP_DOPERPOWERS_REF: the branch or commit checked out; main
+  out: string; // BOARD_APP_OUT: a new directory for the evidence; <checkout>/test-results/board-app-live
+  claude: string; // BOARD_APP_CLAUDE: the engine every session runs; `claude` on PATH, else ~/.local/bin/claude
+  model: string; // PINNED_MODEL, always
+  budget: number; // BOARD_APP_BUDGET: US$, the run's own cap on the sessions' spend, watched while they run; 1
+  until: number; // BOARD_APP_UNTIL: the last step to run; APP_LAST_STEP
+  partial: boolean; // until short of APP_LAST_STEP: the evidence says so and the run fails its acceptance
+  dry: boolean; // BOARD_APP_DRY=1: every step the run takes that calls no model, no session started; never an acceptance
+}
+
+/**
+ * The run's variables. The model is reached as MAWS reaches it for a session on the gateway route, through
+ * ClaudeUsage's relay: the app's launch drops the runner's ANTHROPIC_* variables, so there is no other route to name.
+ */
+export function boardAppConfig(env: Record<string, string | undefined>, deps: ConfigDeps): BoardAppConfig {
+  const budget = Number(env.BOARD_APP_BUDGET ?? 1);
+  if (!Number.isFinite(budget) || budget <= 0) throw new Error('BOARD_APP_BUDGET is the run’s cap in US$, a positive number');
+  const until = Number(env.BOARD_APP_UNTIL ?? APP_LAST_STEP);
+  if (!Number.isInteger(until) || until < 0 || until > APP_LAST_STEP) throw new Error(`BOARD_APP_UNTIL is the last step to run, a whole number from 0 to ${APP_LAST_STEP}`);
+  if (env[APP_DRY] && env[APP_DRY] !== '1') throw new Error(`${APP_DRY} is 1 for a dry run, or unset`);
+  const claude = engineOf('BOARD_APP_CLAUDE', env.BOARD_APP_CLAUDE, deps);
+  const out = freshEvidence('BOARD_APP_OUT', env.BOARD_APP_OUT, 'test-results/board-app-live', deps);
+  return { doperpowers: env.BOARD_APP_DOPERPOWERS || DOPERPOWERS_SOURCE, ref: env.BOARD_APP_DOPERPOWERS_REF || 'main', out, claude, model: PINNED_MODEL, budget, until, partial: until < APP_LAST_STEP, dry: env[APP_DRY] === '1' };
+}
+
+// ---- the engine MAWS launches ------------------------------------------------------------------------------------------
+/** The scratch an engine of the run must run in, and the engine itself. */
+export interface EngineWant {
+  engine: string; // the engine's real path, which the wrapper runs by `exec`
+  root: string; // the scratch root: every session's work folder lies under it
+  home: string; // HOME, as MAWS hands it on from its own environment
+  config: string; // CLAUDE_CONFIG_DIR, likewise
+  sminosHome: string; // SMINOS_HOME, which MAWS names to a session only for a question-sheet launch, so the wrapper sets it
+  model: string; // the run's model: a launch may name only it (any id that names it), and subagents run on it
+}
+
+const q = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+
+/**
+ * The engine MAWS_E2E_ENGINE_BIN names. A session's launch (the stream-json wire) runs the engine by `exec`, so the
+ * engine's parent is still MAWS's host (sminos's membership reads it), and only inside the run's scratch: a work folder
+ * under its root, HOME and the configuration the scratch's as MAWS passed them, the sminos home the scratch's, no
+ * --plugin-dir (the plugins are the configuration's own, as the owner's are) and no model but the run's. Anything else
+ * is refused before the engine runs, exit 64. It turns function hooks on (sminos's bridge is one) and pins the model for
+ * subagents too. Any other run of the engine (a version probe, a CLI read) is the engine as it is.
+ */
+export function engineWrapper(w: EngineWant): string {
+  return `#!/bin/sh
+# The Task Board MAWS-app live run's engine (test/support/board-app-live.ts, engineWrapper): a session's launch runs the
+# engine inside the run's scratch, or not at all.
+engine=${q(w.engine)}
+case " $* " in
+  *" --input-format "*) ;;
+  *) exec "$engine" "$@" ;;
+esac
+refuse() { echo "the board's live run refuses this launch: $1" >&2; exit 64; }
+case "$PWD/" in
+  ${q(`${w.root}/`)}*) ;;
+  *) refuse "its work folder is outside the run's scratch" ;;
+esac
+[ "$HOME" = ${q(w.home)} ] || refuse "HOME is not the scratch's"
+[ "$CLAUDE_CONFIG_DIR" = ${q(w.config)} ] || refuse "CLAUDE_CONFIG_DIR is not the scratch's"
+[ -z "$SMINOS_HOME" ] || [ "$SMINOS_HOME" = ${q(w.sminosHome)} ] || refuse "SMINOS_HOME is not the scratch's"
+prev=
+for arg in "$@"; do
+  case "$arg" in
+    --plugin-dir|--plugin-dir=*) refuse "it names a --plugin-dir" ;;
+    --model=*${w.model}*) ;;
+    --model=*) refuse "it names a model that is not the run's" ;;
+  esac
+  if [ "$prev" = --model ]; then
+    case "$arg" in
+      *${w.model}*) ;;
+      *) refuse "it names a model that is not the run's" ;;
+    esac
+  fi
+  prev=$arg
+done
+export SMINOS_HOME=${q(w.sminosHome)} CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 ANTHROPIC_MODEL=${q(w.model)} CLAUDE_CODE_SUBAGENT_MODEL=${q(w.model)}
+exec "$engine" "$@"
+`;
+}
+
+/**
+ * What is wrong with a session's process MAWS started, read from the process itself (its `ps -E -ww -o command=` line:
+ * the command, then the environment it was started with): it is the engine, it ran with the scratch's HOME,
+ * configuration and sminos home and with function hooks on, MAWS launched it on lane B, and it reaches the model by
+ * MAWS's gateway route (ClaudeUsage's relay, `relay`, with MAWS's marker token) on the run's model. Names keys, never
+ * values: a value may be a credential.
+ */
+export function startedProcessProblems(line: string | null, want: EngineWant & { relay: string }): string[] {
+  if (line === null) return ['the process does not run, or its environment cannot be read'];
+  const problems = commandOf(line) === want.engine ? [] : ['its command is not the run’s engine'];
+  const expected: [string, string][] = [
+    ['HOME', want.home], ['CLAUDE_CONFIG_DIR', want.config], ['SMINOS_HOME', want.sminosHome], ['CLAUDE_CODE_ENABLE_FUNCTION_HOOKS', '1'],
+    ['MAWS_LANE', 'B'], ['ANTHROPIC_BASE_URL', want.relay], ['ANTHROPIC_AUTH_TOKEN', RELAY_TOKEN], ['ANTHROPIC_MODEL', want.model], ['CLAUDE_CODE_SUBAGENT_MODEL', want.model],
+  ];
+  return [...problems, ...expected.filter(([key, value]) => !envHas(line, key, value)).map(([key]) => `${key} is not the run’s`)];
+}
+
+/** The scratch the app's own processes (main, mawsd, its hosts) must run in, and the switches the run set. */
+export interface AppWant {
+  home: string;
+  config: string;
+  sminosHome: string;
+  profile: string; // MAWS_USER_DATA
+  shell: string; // the run's SHELL, whose capture is the process's own environment with no login profile
+  wake: '1' | '0'; // MAWS_TASK_BOARD_WAKE, as the run launched the app
+}
+
+/**
+ * What is wrong with one of the app's processes, from its `ps -E` line: the scratch's homes, profile and SHELL, the
+ * board on and the wake switch as the run set it. Keys only.
+ */
+export function appProcessProblems(line: string | null, want: AppWant): string[] {
+  if (line === null) return ['the process does not run, or its environment cannot be read'];
+  const expected: [string, string][] = [
+    ['HOME', want.home], ['CLAUDE_CONFIG_DIR', want.config], ['SMINOS_HOME', want.sminosHome], ['MAWS_USER_DATA', want.profile], ['SHELL', want.shell],
+    ['MAWS_TASK_BOARD', '1'], ['MAWS_TASK_BOARD_WAKE', want.wake],
+  ];
+  return expected.filter(([key, value]) => !envHas(line, key, value)).map(([key]) => `${key} is not the run’s`);
+}
+
+// ---- what the door was handed -----------------------------------------------------------------------------------------
+/** One line the door was handed, as much of it as the evidence keeps: never a note's text. */
+export interface DoorAct {
+  call: number; // the call it came in, by the order the run read the calls
+  act: string;
+  task: string | null;
+  key: string | null;
+  session?: string;
+  keys?: string[];
+  wake?: boolean | null;
+  revision?: number;
+  text: string; // the line as handed, byte for byte, for the run alone (it may hold a note): never written to evidence
+}
+
+/** Each line of each door call (one text a call, in order), parsed; a line that is no JSON object is kept as `act: '?'`. */
+export function doorActs(calls: readonly string[]): DoorAct[] {
+  return calls.flatMap((text, call) =>
+    text.split('\n').filter((line) => line.trim() !== '').map((line): DoorAct => {
+      let parsed: Record<string, unknown> | null = null;
+      try {
+        const value = JSON.parse(line) as unknown;
+        if (value !== null && typeof value === 'object' && !Array.isArray(value)) parsed = value as Record<string, unknown>;
+      } catch {
+        // kept as an unreadable line
+      }
+      const str = (key: string) => (typeof parsed?.[key] === 'string' ? (parsed[key] as string) : null);
+      return {
+        call,
+        act: str('act') ?? '?',
+        task: str('task'),
+        key: str('key'),
+        ...(typeof parsed?.session === 'string' && { session: parsed.session }),
+        ...(Array.isArray(parsed?.keys) && { keys: (parsed.keys as unknown[]).map(String) }),
+        ...(parsed !== null && 'wake' in parsed && { wake: parsed.wake === null ? null : parsed.wake === true }),
+        ...(typeof parsed?.revision === 'number' && { revision: parsed.revision }),
+        text: line,
+      };
+    }),
+  );
+}
+
+/** A door line for the evidence: everything but its text. */
+export const actEvidence = (a: DoorAct): Omit<DoorAct, 'text'> => Object.fromEntries(Object.entries(a).filter(([key]) => key !== 'text')) as Omit<DoorAct, 'text'>;
+
+/** The `tell` lines among the door's acts. */
+export const tellsOf = (acts: readonly DoorAct[]) => acts.filter((a) => a.act === 'tell');
+
+/**
+ * What is wrong with the `tell` lines a telling handed the door (steps 6 and 7): at least one, and each for `task`,
+ * naming `session` and exactly `keys`. A telling may hand the door more than one: a line resent after an answer it did
+ * not hear (the same bytes, under the same key), and a fresh line after a refusal the door kept (`not-running`,
+ * `not-addressable`), which changed nothing; that the outcome was told once is the store's `retold`, read beside this.
+ */
+export function tellProblems(tells: readonly DoorAct[], want: { task: string; session: string; keys: string[] }): string[] {
+  if (tells.length === 0) return ['the door was handed no tell line'];
+  const keys = JSON.stringify([...want.keys].sort());
+  return tells.flatMap((t) => {
+    const problems: string[] = [];
+    if (t.task !== want.task) problems.push(`a tell names ${t.task}, not ${want.task}`);
+    if (t.session !== want.session) problems.push(`a tell names the session ${t.session ?? 'none'}, not the asker’s`);
+    if (JSON.stringify([...(t.keys ?? [])].sort()) !== keys) problems.push(`a tell names the keys ${JSON.stringify(t.keys ?? [])}, not ${JSON.stringify(want.keys)}`);
+    return problems;
+  });
+}
+
+// ---- the board's words as the run reads them ---------------------------------------------------------------------------
+/** The board's notice for a Done, X6's, as sminos sends it. */
+export const doneNotice = (task: string) => `[tasks v1] The human marked ${task} done, a task you assigned. Read it: sminos task show ${task}`;
+
+/** What is wrong with a start line's context: each act named (`marked t1 done`), and none of `forbidden` (titles, notes) in it. */
+export function startLineProblems(context: string, named: readonly string[], forbidden: readonly string[]): string[] {
+  return [...named.filter((act) => !context.includes(act)).map((act) => `it does not name “${act}”`), ...forbidden.filter((text) => context.includes(text)).map((text) => `it holds “${text}”`)];
+}
+
+// ---- evidence a public repository's gate uploads ---------------------------------------------------------------------
+/**
+ * `text` fit for the evidence: each of `secrets` (non-empty, the longest first) and each of `homes` (an account's home
+ * directory, by path) replaced, and every dotted version (`2.1.312`, an address's four numbers) replaced, since neither
+ * the software installed on the runner nor where it lives belongs in a public artifact.
+ */
+export function publicText(text: string, hide: { secrets: readonly string[]; homes: readonly string[] }): string {
+  const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const all = [...new Set([...hide.secrets, ...hide.homes].filter((value) => value !== ''))].sort((a, b) => b.length - a.length);
+  const named = all.length === 0 ? text : text.replace(new RegExp(all.map(escape).join('|'), 'g'), (found) => (hide.homes.includes(found) ? '[home]' : '[redacted]'));
+  return named.replace(/\b\d+\.\d+\.\d+(?:\.\d+)*\b/g, '[version]');
+}

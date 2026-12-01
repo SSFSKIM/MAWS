@@ -62,36 +62,56 @@ export function boardLiveConfig(env: Record<string, string | undefined>, deps: C
   if (env.BOARD_LIVE_MODEL && env.BOARD_LIVE_MODEL !== PINNED_MODEL) throw new Error(`BOARD_LIVE_MODEL names ${env.BOARD_LIVE_MODEL}: the run's model is ${PINNED_MODEL}, pinned, and no variable names another`);
   const model = PINNED_MODEL;
   if (env.BOARD_LIVE_DRY && env.BOARD_LIVE_DRY !== '1') throw new Error('BOARD_LIVE_DRY is 1 for a dry run, or unset');
-  const usual = resolve(deps.home, '.local/bin/claude');
-  const claude = env.BOARD_LIVE_CLAUDE || deps.onPath('claude') || (deps.exists(usual) ? usual : null);
-  if (claude === null) throw new Error('no `claude` on PATH nor in ~/.local/bin: name the terminal’s engine in BOARD_LIVE_CLAUDE');
+  const claude = engineOf('BOARD_LIVE_CLAUDE', env.BOARD_LIVE_CLAUDE, deps);
   const present = MODEL_KEYS.flatMap((key) => (env[key] ? [[key, env[key]!] as const] : []));
   const route = present.some(([key]) => CREDENTIAL_KEYS.includes(key)) ? 'environment' : 'relay';
   // the model pinned for every session, the woken one and its subagents included, whatever its launch names
   const pin = { ANTHROPIC_MODEL: model, CLAUDE_CODE_SUBAGENT_MODEL: model };
   const modelEnv = { ...(route === 'environment' ? Object.fromEntries(present) : { ANTHROPIC_BASE_URL: RELAY_URL, ANTHROPIC_AUTH_TOKEN: RELAY_TOKEN, ENABLE_TOOL_SEARCH: 'true' }), ...pin };
-  const out = resolve(deps.root, env.BOARD_LIVE_OUT || 'test-results/board-live');
-  if (deps.exists(out)) throw new Error(`BOARD_LIVE_OUT must name a directory that does not exist yet (${out} does)`);
-  const realOut = deps.real(out);
-  const results = deps.real(resolve(deps.root, 'test-results'));
-  if (!(deps.tempRoots.some((root) => within(realOut, root, false)) || within(realOut, results, false))) {
-    throw new Error(`BOARD_LIVE_OUT must lie under the checkout’s test-results/ (ignored by git) or a temporary directory: ${out}`);
-  }
+  const out = freshEvidence('BOARD_LIVE_OUT', env.BOARD_LIVE_OUT, 'test-results/board-live', deps);
   return { doperpowers: env.BOARD_LIVE_DOPERPOWERS || DOPERPOWERS_SOURCE, ref: env.BOARD_LIVE_DOPERPOWERS_REF || 'main', out, claude, model, budget, port, until, partial: until < LAST_STEP, dry: env.BOARD_LIVE_DRY === '1', route, modelEnv };
 }
 
 /**
- * Which run this is: a live gate's under MAWS_LIVE=1, or a dry one under BOARD_LIVE_DRY=1. Neither is refused: the run's
- * one test would skip, and its job pass having run nothing, in a run the plan admits the group to without --live
- * (gate.yml's DRY_E2E). Both are refused too: a job its launcher calls live would pass as a dry one, having proved nothing.
+ * The run's engine: `named` (its variable, `name`), else `claude` on PATH, else the installer's ~/.local/bin/claude;
+ * refused when there is none.
  */
-export function runKind(env: Record<string, string | undefined>): 'live' | 'dry' {
+export function engineOf(name: string, named: string | undefined, deps: ConfigDeps): string {
+  const usual = resolve(deps.home, '.local/bin/claude');
+  const claude = named || deps.onPath('claude') || (deps.exists(usual) ? usual : null);
+  if (claude === null) throw new Error(`no \`claude\` on PATH nor in ~/.local/bin: name the run’s engine in ${name}`);
+  return claude;
+}
+
+/**
+ * The run's evidence directory: `named` (its variable, `name`), else `fallback`, from the checkout; it must not exist
+ * yet (one run's evidence each) and must lie under the checkout's test-results/ (ignored by git, which the gate tool
+ * copies off the Mac) or a temporary directory, never anywhere a commit could take it from.
+ */
+export function freshEvidence(name: string, named: string | undefined, fallback: string, deps: ConfigDeps): string {
+  const out = resolve(deps.root, named || fallback);
+  if (deps.exists(out)) throw new Error(`${name} must name a directory that does not exist yet (${out} does)`);
+  const realOut = deps.real(out);
+  const results = deps.real(resolve(deps.root, 'test-results'));
+  if (!(deps.tempRoots.some((root) => within(realOut, root, false)) || within(realOut, results, false))) {
+    throw new Error(`${name} must lie under the checkout’s test-results/ (ignored by git) or a temporary directory: ${out}`);
+  }
+  return out;
+}
+
+/**
+ * Which run this is: a live gate's under MAWS_LIVE=1, or a dry one under `dry`=1 (BOARD_LIVE_DRY, B2's run's; B3's run
+ * names its own). Neither is refused: the run's one test would skip, and its job pass having run nothing, in a run the
+ * plan admits the group to without --live (gate.yml's DRY_E2E). Both are refused too: a job its launcher calls live
+ * would pass as a dry one, having proved nothing.
+ */
+export function runKind(env: Record<string, string | undefined>, dry = 'BOARD_LIVE_DRY'): 'live' | 'dry' {
   const live = env.MAWS_LIVE === '1';
-  const dry = env.BOARD_LIVE_DRY === '1';
-  if (live && dry) throw new Error('MAWS_LIVE=1 (a live gate) and BOARD_LIVE_DRY=1 (a dry run) are both set: a run is one or the other');
-  if (dry) return 'dry';
+  const isDry = env[dry] === '1';
+  if (live && isDry) throw new Error(`MAWS_LIVE=1 (a live gate) and ${dry}=1 (a dry run) are both set: a run is one or the other`);
+  if (isDry) return 'dry';
   if (live) return 'live';
-  throw new Error('the board’s live run runs under MAWS_LIVE=1 (a live gate: ci-gate.sh --live) or BOARD_LIVE_DRY=1 (a dry run, which spends nothing): neither is set');
+  throw new Error(`the board’s live run runs under MAWS_LIVE=1 (a live gate: ci-gate.sh --live) or ${dry}=1 (a dry run, which spends nothing): neither is set`);
 }
 
 /** Whether `path` is `dir` or lies under it (`orEqual` false: strictly under it). */

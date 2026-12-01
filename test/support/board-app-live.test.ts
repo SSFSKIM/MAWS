@@ -1,0 +1,213 @@
+// The Task Board's MAWS-app live run, what it decides without the app (test/support/board-app-live.ts; docs/doperpowers/
+// plans/2026-11-29-task-board-b3-maws-app.md, M5's Decisions): its variables and its two kinds of run, the engine MAWS
+// launches inside the scratch (run here, over a stand-in engine), the proof that a process the app started is the run's,
+// what the door was handed, a start line's context, and what of a log may go into a public gate's evidence.
+import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { GATEWAY_AUTH_TOKEN, RELAY_URL } from '../../src/engine-host/launch';
+import { lineText, readTellLine, tellLine } from '../../src/shared/task-board/lines';
+import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, boardAppConfig, doneNotice, doorActs, engineWrapper, publicText, startedProcessProblems, startLineProblems, tellProblems, tellsOf, verdictOf } from './board-app-live';
+import { DOPERPOWERS_SOURCE, runKind, type ConfigDeps } from './board-live';
+
+const deps = (over: Partial<ConfigDeps> = {}): ConfigDeps => ({
+  root: '/work/maws',
+  home: '/home/someone',
+  tempRoots: ['/tmp'],
+  exists: () => false,
+  real: (path) => path,
+  onPath: (name) => `/usr/local/bin/${name}`,
+  ...over,
+});
+
+describe('the run’s variables', () => {
+  it('has a default for each, the evidence under the checkout’s test-results/', () => {
+    expect(boardAppConfig({}, deps())).toEqual({ doperpowers: DOPERPOWERS_SOURCE, ref: 'main', out: '/work/maws/test-results/board-app-live', claude: '/usr/local/bin/claude', model: 'haiku', budget: 1, until: APP_LAST_STEP, partial: false, dry: false });
+  });
+
+  it('takes each BOARD_APP_* variable and nothing of B2’s run’s', () => {
+    const env = { BOARD_APP_DOPERPOWERS: '/src/dp', BOARD_APP_DOPERPOWERS_REF: 'abc', BOARD_APP_OUT: '/tmp/b3-evidence', BOARD_APP_CLAUDE: '/opt/claude', BOARD_APP_BUDGET: '0.25', BOARD_APP_UNTIL: '3', BOARD_LIVE_OUT: '/tmp/elsewhere', BOARD_LIVE_DRY: '1' };
+    expect(boardAppConfig(env, deps())).toEqual({ doperpowers: '/src/dp', ref: 'abc', out: '/tmp/b3-evidence', claude: '/opt/claude', model: 'haiku', budget: 0.25, until: 3, partial: true, dry: false });
+  });
+
+  it('takes BOARD_APP_DRY=1 as a dry run, and nothing else as one', () => {
+    expect(APP_DRY).toBe('BOARD_APP_DRY');
+    expect(APP_DRY).not.toMatch(/^MAWS_.*LIVE/); // the gate tool refuses such a variable without --live
+    expect(boardAppConfig({ BOARD_APP_DRY: '1' }, deps()).dry).toBe(true);
+    expect(() => boardAppConfig({ BOARD_APP_DRY: 'yes' }, deps())).toThrow(/BOARD_APP_DRY is 1/);
+  });
+
+  it('runs as a live gate’s run or as its own dry one, never as neither nor as both', () => {
+    expect(runKind({ MAWS_LIVE: '1' }, APP_DRY)).toBe('live');
+    expect(runKind({ BOARD_APP_DRY: '1' }, APP_DRY)).toBe('dry');
+    expect(() => runKind({ BOARD_LIVE_DRY: '1' }, APP_DRY)).toThrow(/MAWS_LIVE=1 .* or BOARD_APP_DRY=1 .*neither is set/);
+    expect(() => runKind({ MAWS_LIVE: '1', BOARD_APP_DRY: '1' }, APP_DRY)).toThrow(/BOARD_APP_DRY=1 \(a dry run\) are both set/);
+    expect(() => runKind({}, APP_DRY)).toThrow(/neither is set/);
+  });
+
+  it.each([
+    [{ BOARD_APP_BUDGET: '0' }, /positive/],
+    [{ BOARD_APP_UNTIL: '9' }, /from 0 to 8/],
+    [{ BOARD_APP_UNTIL: '1.5' }, /whole number/],
+    [{ BOARD_APP_OUT: '/home/someone/evidence' }, /BOARD_APP_OUT must lie under the checkout’s test-results\//],
+  ])('refuses %j', (env, why) => {
+    expect(() => boardAppConfig(env, deps())).toThrow(why);
+  });
+
+  it('refuses an evidence directory that exists, and a run with no engine', () => {
+    expect(() => boardAppConfig({}, deps({ exists: (p) => p === '/work/maws/test-results/board-app-live' }))).toThrow(/BOARD_APP_OUT must name a directory that does not exist yet/);
+    expect(() => boardAppConfig({}, deps({ onPath: () => null }))).toThrow(/BOARD_APP_CLAUDE/);
+  });
+});
+
+describe('the engine MAWS launches', () => {
+  const roots: string[] = [];
+  afterAll(() => {
+    for (const root of roots) rmSync(root, { recursive: true, force: true });
+  });
+
+  /** A scratch with the wrapper over a stand-in engine that prints its environment's keys of interest and its arguments. */
+  function rig() {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'b3l-wrapper-')));
+    roots.push(root);
+    const want = { engine: join(root, 'engine'), root, home: join(root, 'home'), config: join(root, 'home/.claude'), sminosHome: join(root, 's'), model: 'haiku' };
+    mkdirSync(join(root, 'work'));
+    writeFileSync(want.engine, '#!/bin/sh\necho "home=$HOME sminos=$SMINOS_HOME hooks=$CLAUDE_CODE_ENABLE_FUNCTION_HOOKS model=$ANTHROPIC_MODEL sub=$CLAUDE_CODE_SUBAGENT_MODEL"\necho "args=$*"\n');
+    chmodSync(want.engine, 0o755);
+    const wrapper = join(root, 'wrapper');
+    writeFileSync(wrapper, engineWrapper(want), { mode: 0o755 });
+    const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: want.home, CLAUDE_CONFIG_DIR: want.config };
+    const launch = (args: string[], over: Record<string, string> = {}, cwd = join(root, 'work')) => spawnSync(wrapper, args, { cwd, env: { ...env, ...over }, encoding: 'utf8', timeout: 5_000 });
+    return { root, want, launch };
+  }
+  const SESSION = ['--output-format', 'stream-json', '--input-format', 'stream-json', '--resume', 'abc'];
+
+  it('runs a session’s launch inside the scratch: the sminos home set, function hooks on, the run’s model pinned for subagents', () => {
+    const { want, launch } = rig();
+    const ran = launch([...SESSION, '--model', 'haiku']);
+    expect(ran.stderr).toBe('');
+    expect(ran.status).toBe(0);
+    expect(ran.stdout).toBe(`home=${want.home} sminos=${want.sminosHome} hooks=1 model=haiku sub=haiku\nargs=${[...SESSION, '--model', 'haiku'].join(' ')}\n`);
+    expect(launch([...SESSION, '--model=claude-haiku-5-5']).status, 'an id that names the run’s model').toBe(0);
+    expect(launch(SESSION, { SMINOS_HOME: want.sminosHome }).status, 'the scratch’s sminos home, named by MAWS').toBe(0);
+  });
+
+  it.each([
+    ['a model that is not the run’s', [...SESSION, '--model', 'sonnet'], {}, /a model that is not the run's/],
+    ['a model that is not the run’s, as one word', [...SESSION, '--model=opus'], {}, /a model that is not the run's/],
+    ['a --plugin-dir', [...SESSION, '--plugin-dir', '/elsewhere'], {}, /a --plugin-dir/],
+    ['another HOME', SESSION, { HOME: '/home/someone' }, /HOME is not the scratch's/],
+    ['another configuration', SESSION, { CLAUDE_CONFIG_DIR: '/home/someone/.claude' }, /CLAUDE_CONFIG_DIR is not the scratch's/],
+    ['another sminos home', SESSION, { SMINOS_HOME: '/home/someone/.sminos' }, /SMINOS_HOME is not the scratch's/],
+  ])('refuses a session’s launch with %s, running nothing', (_what, args, over, why) => {
+    const { launch } = rig();
+    const ran = launch(args, over);
+    expect(ran.status).toBe(64);
+    expect(ran.stdout).toBe('');
+    expect(ran.stderr).toMatch(why);
+  });
+
+  it('refuses a work folder outside the scratch, by its parts and not its letters', () => {
+    const { root, launch } = rig();
+    const beside = `${root}-beside`;
+    mkdirSync(beside);
+    roots.push(beside);
+    expect(launch(SESSION, {}, beside).stderr).toMatch(/work folder is outside/);
+  });
+
+  it('passes any other run of the engine as it is: a version probe, a CLI read', () => {
+    const { launch } = rig();
+    const ran = launch(['--version'], { HOME: '/home/someone' });
+    expect(ran.status).toBe(0);
+    expect(ran.stdout).toMatch(/args=--version\n$/);
+  });
+});
+
+describe('a process the app started, read from itself', () => {
+  const want = { engine: '/tmp/b3l.x/engine-real', root: '/tmp/b3l.x', home: '/tmp/b3l.x/home', config: '/tmp/b3l.x/home/.claude', sminosHome: '/tmp/b3l.x/s', model: 'haiku', relay: RELAY_URL };
+  const good = `/tmp/b3l.x/engine-real --output-format stream-json --input-format stream-json --resume 1f HOME=/tmp/b3l.x/home CLAUDE_CONFIG_DIR=/tmp/b3l.x/home/.claude SMINOS_HOME=/tmp/b3l.x/s CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 MAWS_LANE=B SMNS_MEMBER=4242 ANTHROPIC_BASE_URL=${RELAY_URL} ANTHROPIC_AUTH_TOKEN=${GATEWAY_AUTH_TOKEN} ANTHROPIC_MODEL=haiku CLAUDE_CODE_SUBAGENT_MODEL=haiku`;
+
+  it('is a session the run started: the engine, inside the scratch, MAWS’s lane B launch on the relay and the run’s model', () => {
+    expect(startedProcessProblems(good, want)).toEqual([]);
+  });
+
+  it('names each key that is not the run’s, and never a value', () => {
+    const bad = good.replace('SMINOS_HOME=/tmp/b3l.x/s', 'SMINOS_HOME=/home/someone/.sminos').replace(' MAWS_LANE=B', '').replace('ANTHROPIC_MODEL=haiku', 'ANTHROPIC_MODEL=opus').replace('/tmp/b3l.x/engine-real', '/usr/bin/other');
+    const problems = startedProcessProblems(bad, want);
+    expect(problems).toEqual(['its command is not the run’s engine', 'SMINOS_HOME is not the run’s', 'MAWS_LANE is not the run’s', 'ANTHROPIC_MODEL is not the run’s']);
+    expect(problems.join(' ')).not.toMatch(/someone|opus/);
+    expect(startedProcessProblems(null, want)).toEqual(['the process does not run, or its environment cannot be read']);
+  });
+
+  it('holds the app’s own processes to the scratch’s homes, its profile, its SHELL and the switches the run set', () => {
+    const appWant = { home: '/tmp/b3l.x/home', config: '/tmp/b3l.x/home/.claude', sminosHome: '/tmp/b3l.x/s', profile: '/tmp/b3l.x/p', shell: '/tmp/b3l.x/shell', wake: '1' as const };
+    const line = 'node mawsd.js run --private HOME=/tmp/b3l.x/home CLAUDE_CONFIG_DIR=/tmp/b3l.x/home/.claude SMINOS_HOME=/tmp/b3l.x/s MAWS_USER_DATA=/tmp/b3l.x/p SHELL=/tmp/b3l.x/shell MAWS_TASK_BOARD=1 MAWS_TASK_BOARD_WAKE=1';
+    expect(appProcessProblems(line, appWant)).toEqual([]);
+    expect(appProcessProblems(line, { ...appWant, wake: '0' })).toEqual(['MAWS_TASK_BOARD_WAKE is not the run’s']);
+    expect(appProcessProblems(line.replace('SHELL=/tmp/b3l.x/shell', 'SHELL=/bin/zsh'), appWant)).toEqual(['SHELL is not the run’s']);
+    expect(appProcessProblems(null, appWant)).toEqual(['the process does not run, or its environment cannot be read']);
+  });
+});
+
+describe('what the door was handed', () => {
+  const S1 = 'd5e55100-0000-4000-8000-0000000000b1';
+  const tell = lineText(tellLine('9f1c0f4e-0000-4000-8000-000000000001', 't1', S1, ['t1.2']));
+  const done = '{"v":1,"key":"k2","act":"done","task":"t3","revision":2,"text":"logged in with account B","wake":true}';
+
+  it('reads each call’s lines, in order, keeping what the evidence may show apart from the line itself', () => {
+    const acts = doorActs([`${done}\n`, `${tell}\n`, 'not json\n\n']);
+    expect(acts.map(actEvidence)).toEqual([
+      { call: 0, act: 'done', task: 't3', key: 'k2', wake: true, revision: 2 },
+      { call: 1, act: 'tell', task: 't1', key: '9f1c0f4e-0000-4000-8000-000000000001', session: S1, keys: ['t1.2'] },
+      { call: 2, act: '?', task: null, key: null },
+    ]);
+    expect(JSON.stringify(acts.map(actEvidence))).not.toContain('account B'); // a note is never evidence
+    expect(acts[0]!.text).toBe(done);
+    expect(readTellLine(tellsOf(acts)[0]!.text), 'the waker’s line is the pin’s tell, lineText’s output').not.toBeNull();
+    expect(doorActs(['{"act":"done","wake":null}\n'])[0]!.wake).toBeNull();
+  });
+
+  it('wants every line of a telling to be for the task, naming the asker’s session and the owed keys alone', () => {
+    const tells = tellsOf(doorActs([`${tell}\n`]));
+    expect(tellProblems(tells, { task: 't1', session: S1, keys: ['t1.2'] })).toEqual([]);
+    // the same bytes resent after an answer not heard, and a fresh line after a kept refusal: each still the telling's own
+    const fresh = lineText(tellLine('9f1c0f4e-0000-4000-8000-000000000002', 't1', S1, ['t1.2']));
+    expect(tellProblems(tellsOf(doorActs([`${tell}\n`, `${tell}\n`, `${fresh}\n`])), { task: 't1', session: S1, keys: ['t1.2'] })).toEqual([]);
+    expect(tellProblems(tells, { task: 't1', session: 'd5e55100-0000-4000-8000-0000000000b2', keys: ['t1.2', 't1.3'] })).toEqual([`a tell names the session ${S1}, not the asker’s`, 'a tell names the keys ["t1.2"], not ["t1.2","t1.3"]']);
+    expect(tellProblems(tells, { task: 't2', session: S1, keys: ['t1.2'] })).toEqual(['a tell names t1, not t2']);
+    expect(tellProblems([], { task: 't1', session: S1, keys: [] })).toEqual(['the door was handed no tell line']);
+  });
+
+  it('reads the verdict the door answered an act with, by the act’s key, and nothing for an answer it did not write', () => {
+    const applied = '{"v":1,"key":"k2","act":"done","verdict":"applied","task":"t3","revision":3,"state":"done","outcome":"t3.1","told":"now"}';
+    const refused = '{"v":1,"key":"k3","act":"done","verdict":"stale","task":"t2","revision":1}';
+    const answer = `${applied}\nnot json\n${refused}\n`;
+    expect(verdictOf(answer, 'k2')).toEqual({ key: 'k2', act: 'done', verdict: 'applied', task: 't3', told: 'now', outcome: 't3.1' });
+    expect(verdictOf(answer, 'k3')).toEqual({ key: 'k3', act: 'done', verdict: 'stale', task: 't2', told: null, outcome: null });
+    expect(verdictOf(answer, 'k4'), 'no verdict of that key').toBeNull();
+    expect(verdictOf(null, 'k2'), 'no answer recorded').toBeNull();
+    expect(JSON.stringify(verdictOf('{"key":"k5","act":"comment","verdict":"applied","text":"a note"}', 'k5')), 'a note is never evidence').not.toContain('a note');
+  });
+});
+
+describe('the board’s words, as the run reads them', () => {
+  it('writes the Done’s notice as sminos sends it (X6)', () => {
+    expect(doneNotice('t7')).toBe('[tasks v1] The human marked t7 done, a task you assigned. Read it: sminos task show t7');
+  });
+
+  it('wants a start line to name each act and to hold no title and no note', () => {
+    const context = 'Since your last start the human acted on tasks you assigned:\n- marked t1 done\n- marked t3 done\nRead them: sminos task show t1';
+    expect(startLineProblems(context, ['marked t1 done', 'marked t3 done'], ['Log in to the console', 'account B'])).toEqual([]);
+    expect(startLineProblems(context, ['marked t2 done'], ['marked t1'])).toEqual(['it does not name “marked t2 done”', 'it holds “marked t1”']);
+  });
+});
+
+describe('evidence a public repository’s gate uploads', () => {
+  it('names no secret, no home and no version of the software installed on the runner', () => {
+    const text = 'engine 2.1.312 at /Users/someone/.local/bin/claude, relay http://127.0.0.1:8641, token sk-secret-long and sk-secret; at 2026-11-30T10:00:00.000Z';
+    expect(publicText(text, { secrets: ['sk-secret', 'sk-secret-long'], homes: ['/Users/someone'] })).toBe('engine [version] at [home]/.local/bin/claude, relay http://[version]:8641, token [redacted] and [redacted]; at 2026-11-30T10:00:00.000Z');
+    expect(publicText('nothing to hide', { secrets: [''], homes: [] })).toBe('nothing to hide');
+  });
+});
