@@ -186,7 +186,7 @@ export async function publish({ api, manifest, archive, log = (line) => process.
   // that URL next. Nothing to delete needs no proof: GitHub refuses an upload over a name the release holds, so a set
   // the listing missed fails the run and is not replaced.
   const severalPages = (stale) =>
-    new Error(`${tag} spans more than one page of assets, and its listing shows ${stale.map((a) => `${a.name} (${a.state})`).join(', ')} with no whole ${names.manifest}: a listing of several pages can miss the manifest, so nothing is deleted. Check the release for ${names.manifest}; if it is not there, delete those assets by hand and run this again.`);
+    new Error(`${tag} spans more than one page of assets, and its listing shows ${stale.map((a) => `${a.name} (${a.state})`).join(', ')} with no whole ${names.manifest}: a listing of several pages can miss the manifest, so nothing is deleted. To clear it by hand: list the release through the API, never its download URL, which can answer a stale 404 (gh release view ${tag} --json assets --jq '.assets[].name' | grep -F ${names.manifest}). If ${names.manifest} is listed, the set is published: change nothing. If it is not, delete each of those assets (gh release delete-asset ${tag} <name> --yes) and rerun this run.`);
   let { assets, onePage } = await api.listAssets(release);
   if (whole(assets)) return stop();
   let stale = assets.filter((a) => ours.includes(a.name));
