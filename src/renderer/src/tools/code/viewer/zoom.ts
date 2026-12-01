@@ -29,13 +29,15 @@ export const drawnSize = (media: Size, scale: number): Size => ({ width: pixels(
 // The owner, 2026-12-01: a trackpad pinch zooms continuously, and so does a ⌘ or Ctrl scroll wheel; Chromium delivers a pinch
 // as `wheel` events with `ctrlKey` set, each `deltaY` −100 × ln of that event's scale, so e^(−deltaY / 100) per event makes
 // the picture follow the fingers one to one. A mouse wheel's notch is far larger than a pinch's event, so one event moves
-// the scale by at most e^(±0.5). The scale stays within the ladder's ends.
+// the scale by at most e^(±0.5). A gesture stops at the ladder's end it moves toward, and never moves against its own
+// direction: from a fit outside the ladder (a large picture in a small pane fits under 10 %, a small one over 1600 %) a
+// gesture toward the ladder moves by its own factor and one away from it leaves the scale as it is.
 const PINCH_DELTA_MAX = 50; // px of one event
 const LINE_PX = 16; // a delta in lines (deltaMode 1), as pixels
-export const clampScale = (scale: number): number => Math.min(ZOOM_STEPS[ZOOM_STEPS.length - 1], Math.max(ZOOM_STEPS[0], scale));
 export function pinchedScale(scale: number, deltaY: number, deltaMode = 0): number {
   const px = deltaMode === 1 ? deltaY * LINE_PX : deltaY;
-  return clampScale(scale * Math.exp(-Math.max(-PINCH_DELTA_MAX, Math.min(PINCH_DELTA_MAX, px)) / 100));
+  const next = scale * Math.exp(-Math.max(-PINCH_DELTA_MAX, Math.min(PINCH_DELTA_MAX, px)) / 100);
+  return next > scale ? Math.max(scale, Math.min(ZOOM_STEPS[ZOOM_STEPS.length - 1], next)) : Math.min(scale, Math.max(ZOOM_STEPS[0], next));
 }
 
 // Along one axis, how far the stage scrolls so the point of the media that was under the pointer is under it again: `at`

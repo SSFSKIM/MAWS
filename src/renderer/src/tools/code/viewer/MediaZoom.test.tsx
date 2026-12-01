@@ -114,6 +114,28 @@ describe('a pinch over a picture', () => {
     expect(Math.abs(y - 0.25) * parseFloat(picture.style.height)).toBeLessThan(1);
   });
 
+  // Review finding 3: two events of one frame that end at the scale they began from leave no pointer behind for the next
+  // gesture to scroll toward
+  it('drops a gesture’s pointer once its zoom has drawn, even one that ends at the scale it began from', () => {
+    for (let i = 0; i < 20; i++) wheel({ ctrlKey: true, deltaY: -50 });
+    expect(Number(level())).toBe(ZOOM_STEPS.at(-1));
+    act(() => {
+      stage.dispatchEvent(wheelEvent({ ctrlKey: true, deltaY: 10 })); // out, at the first pointer
+      stage.dispatchEvent(wheelEvent({ ctrlKey: true, deltaY: -50 })); // and in again, to the top rung
+    });
+    expect(Number(level())).toBe(ZOOM_STEPS.at(-1));
+    const pointer = { clientX: PAD + 300, clientY: PAD + 150 };
+    const under = () => {
+      const box = picture.getBoundingClientRect();
+      return { x: (pointer.clientX - box.left) / box.width, y: (pointer.clientY - box.top) / box.height, box };
+    };
+    const before = under();
+    wheel({ ctrlKey: true, deltaY: 30, ...pointer });
+    const after = under();
+    expect(Math.abs(after.x - before.x) * after.box.width).toBeLessThan(1);
+    expect(Math.abs(after.y - before.y) * after.box.height).toBeLessThan(1);
+  });
+
   it('leaves fit; − and + then go to the next rung, and Fit and Actual size are as before', () => {
     wheel({ ctrlKey: true, deltaY: -10 });
     expect(percent()).toBe('442%'); // between the rungs 4 and 6

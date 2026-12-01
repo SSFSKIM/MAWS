@@ -120,6 +120,24 @@ describe('the side chat over the pane’s corner, resized', () => {
     expect([card().style.width, card().style.height]).toEqual(['280px', '200px']);
   });
 
+  // Review finding 2: the corner writes only the sides its drag moved, so a side held smaller by a narrow pane keeps the
+  // size the person gave it
+  it('a corner drag along one axis keeps the other side as stored, and an undragged height its content’s', async () => {
+    const { sizePane } = await opened();
+    act(() => useBtwSize.getState().resize({ w: 700 }));
+    sizePane({ width: 500, height: 700 }); // the width drawn at 476
+    const handle = corner();
+    fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: 300, clientY: 300 });
+    act(() => void fireEvent.pointerMove(handle, { pointerId: 1, clientX: 300, clientY: 240 })); // straight up
+    act(() => void fireEvent.pointerUp(handle, { pointerId: 1 }));
+    expect(useBtwSize.getState()).toMatchObject({ w: 700, h: 260 });
+    act(() => useBtwSize.getState().reset());
+    fireEvent.pointerDown(handle, { pointerId: 2, button: 0, clientX: 300, clientY: 300 });
+    act(() => void fireEvent.pointerMove(handle, { pointerId: 2, clientX: 260, clientY: 300 })); // straight left
+    act(() => void fireEvent.pointerUp(handle, { pointerId: 2 }));
+    expect(useBtwSize.getState()).toMatchObject({ w: 360, h: null });
+  });
+
   it('holds to its pane less the corner’s insets, and reads the pane again when it shrinks', async () => {
     const { card, sizePane } = await opened();
     const user = userEvent.setup();

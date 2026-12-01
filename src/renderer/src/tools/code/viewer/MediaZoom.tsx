@@ -54,8 +54,9 @@ export function useMediaZoom(key: string): MediaZoom {
 
   // A button's zoom keeps the pane's centre: its place as fractions of the scrolled content, taken before the zoom. A pinch
   // keeps the point under the pointer: the pointer, and its place as fractions of the media's box (the stage's one child).
-  // Each is restored once the zoom has drawn. `pinched`: the scale a pinch has reached ahead of its render, so the events
-  // of one frame compound.
+  // Each is restored once the zoom has drawn, and dropped with every zoom drawn, one that ends at the scale it began from
+  // too (the effect follows the state, not the scale). `pinched`: the scale a pinch has reached ahead of its render, so the
+  // events of one frame compound.
   const centre = useRef<{ x: number; y: number } | null>(null);
   const anchor = useRef<{ x: number; y: number; atX: number; atY: number } | null>(null);
   const pinched = useRef<number | null>(null);
@@ -75,7 +76,7 @@ export function useMediaZoom(key: string): MediaZoom {
       element.scrollLeft = at.x * element.scrollWidth - element.clientWidth / 2;
       element.scrollTop = at.y * element.scrollHeight - element.clientHeight / 2;
     }
-  }, [zoom]);
+  }, [zoomed]);
 
   const fit = media !== null && box !== null && box.width > 0 && box.height > 0 ? fitScale(media, box) : null;
   const scale = fit === null ? null : zoom === 'fit' ? fit : zoom;

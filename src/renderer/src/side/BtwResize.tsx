@@ -64,9 +64,11 @@ export function BtwHandles({ card, controls, placement }: { card: HTMLElement | 
   );
 }
 
-// The top left corner: a drag moves both free edges, as each edge's drag moves its own.
+// The top left corner: a drag moves both free edges, as each edge's drag moves its own. A side is written once the drag
+// has moved along it, so the other keeps what is stored (a width held smaller by a narrow pane; a height that is the
+// content's).
 function CornerHandle({ width, height, bounds }: { width: number; height: number; bounds: { w: Bounds; h: Bounds } }) {
-  const drag = useRef<{ pointerId: number; x: number; y: number; width: number; height: number } | null>(null);
+  const drag = useRef<{ pointerId: number; x: number; y: number; width: number; height: number; movedX: boolean; movedY: boolean } | null>(null);
   // a handle removed mid-drag (the card folded or closed) takes its drag off the window's count, as a separator does
   useEffect(
     () => () => {
@@ -92,13 +94,18 @@ function CornerHandle({ width, height, bounds }: { width: number; height: number
         event.preventDefault(); // no text selection while dragging
         event.currentTarget.setPointerCapture?.(event.pointerId);
         if (!drag.current) dragStarted();
-        drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, width, height };
+        drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, width, height, movedX: false, movedY: false };
       }}
       onPointerMove={(event) => {
         const current = drag.current;
         if (current?.pointerId !== event.pointerId) return;
+        current.movedX ||= event.clientX !== current.x;
+        current.movedY ||= event.clientY !== current.y;
         // anchored at the bottom right: left and up grow it
-        useBtwSize.getState().resize({ w: clampTo(current.width - (event.clientX - current.x), bounds.w), h: clampTo(current.height - (event.clientY - current.y), bounds.h) });
+        useBtwSize.getState().resize({
+          ...(current.movedX && { w: clampTo(current.width - (event.clientX - current.x), bounds.w) }),
+          ...(current.movedY && { h: clampTo(current.height - (event.clientY - current.y), bounds.h) }),
+        });
       }}
       onPointerUp={end}
       onPointerCancel={end}
