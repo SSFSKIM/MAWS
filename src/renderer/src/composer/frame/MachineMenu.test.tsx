@@ -22,7 +22,8 @@ import { resetRemoteSpawn, spawnTargetOf, useRemoteSpawn } from '../../sessions/
 import { SETUP_WORDS } from '../../sessions/remote-setup';
 import { SessionDialogs } from '../../sessions/SessionDialogs';
 import { ORG } from '../../settings-tab/copy';
-import { REGISTERED, VIEW } from '../../settings-tab/org/test-support';
+import { EnrollNewMachine } from '../../settings-tab/org/EnrollSheet';
+import { REGISTERED, ROOT, signing, VIEW } from '../../settings-tab/org/test-support';
 import type { MachineRef } from '@shared/machine/ref';
 import { useMachines } from '../../stores/machines';
 import { useOrgEnroll } from '../../stores/org-enroll';
@@ -41,10 +42,13 @@ const view = (key: string | null = KEY) => {
   if (key !== null) useSessions.setState({ projects: new Map([[HERE, { ...project('here', 0), id: HERE, org: { key: key as OrgKey, name: 'app', source: 'remote', smnsId: null } }]]) });
   return render(<MachineMenu appSessionId={TAB} projectId={key === null ? null : HERE} projectKey={key} disabled={null} />);
 };
-// The org as Settings › Org reads it: an admin whose Mac signs (VIEW), a member, and an admin whose Mac can't sign.
-const ADMIN = { status: REGISTERED, view: VIEW };
-const MEMBER = { status: REGISTERED, view: { ...VIEW, members: VIEW.members.map((m) => (m.you ? { ...m, role: 'member' as const } : m)) } };
-const UNSIGNED = { status: REGISTERED, view: { ...VIEW, maySign: false } };
+// The org as Settings › Org reads it: an admin whose Mac signs (a root's signer in the status, VIEW naming them admin),
+// a member, and an admin whose Mac can't sign (no signer: REGISTERED's).
+const SIGNING = signing(ROOT);
+const ADMIN = { status: SIGNING, view: VIEW };
+const MEMBER = { status: SIGNING, view: { ...VIEW, members: VIEW.members.map((m) => (m.you ? { ...m, role: 'member' as const } : m)) } };
+const UNSIGNED = { status: REGISTERED, view: VIEW };
+const chipNamed = (name = 'This Mac') => screen.getByRole('button', { name: `Machine ${name}` });
 
 type User = ReturnType<typeof userEvent.setup>;
 // The chip's first level; and its submenu, opened from the second row (named Remote machine, or the remote chosen) by
@@ -281,12 +285,88 @@ describe('the machine menu', () => {
       const { unmount } = view(null);
       const user = userEvent.setup();
       const machines = await openMachines(user);
+      await user.keyboard('zz'); // a search no machine matches: the row stands under its empty state
       const add = within(machines).getByRole('menuitem', { name: MACHINE_WORDS.add });
       expect([add.getAttribute('aria-disabled'), accessibleDescription(add)]).toEqual(['true', why]);
+      const reason = document.getElementById(add.getAttribute('aria-describedby') ?? '');
+      expect([add.contains(reason), reason?.hidden, reason?.textContent], 'its reason in the row at rest, as a greyed machine’s').toEqual([true, false, why]);
+      expect(add.querySelector('[data-row-note]'), 'no floating note to open past the menu’s edge').toBeNull();
       await user.click(add);
       expect(useDialogs.getState().open, 'its press opens nothing').toBeNull();
       unmount();
     }
+  });
+
+  it('judges Add machine… by the status org.changed publishes, not the older view, and the sheet offers its start by the same judgment', async () => {
+    useOrgEnroll.setState({ status: REGISTERED, view: { ...VIEW, maySign: true } }); // the view still says this Mac signs; the status no longer does
+    const { unmount } = view(null);
+    const user = userEvent.setup();
+    let add = within(await openMachines(user)).getByRole('menuitem', { name: MACHINE_WORDS.add });
+    expect([add.getAttribute('aria-disabled'), accessibleDescription(add)]).toEqual(['true', ORG.enrollCantSign]);
+    unmount();
+    useOrgEnroll.setState({ status: SIGNING, view: { ...VIEW, maySign: false } }); // the view lags behind a Mac that signs now
+    const shown = view(null);
+    add = within(await openMachines(user)).getByRole('menuitem', { name: MACHINE_WORDS.add });
+    expect(add.getAttribute('aria-disabled')).toBeNull();
+    shown.unmount();
+    const sheet = render(<EnrollNewMachine onClose={() => {}} />);
+    expect(screen.getByRole('button', { name: ORG.makeCode }), 'a start offered').toBeTruthy();
+    expect(screen.queryByText(ORG.enrollCantSign)).toBeNull();
+    sheet.unmount();
+    useOrgEnroll.setState({ status: REGISTERED, view: { ...VIEW, maySign: true } });
+    render(<EnrollNewMachine onClose={() => {}} />);
+    expect(screen.queryByRole('button', { name: ORG.makeCode }), 'no start main would refuse').toBeNull();
+    expect(screen.getByText(ORG.enrollCantSign)).toBeTruthy();
+  });
+
+  it('hands the keyboard back to the chip once the sheet Add machine… opened closes', async () => {
+    useOrgEnroll.setState(ADMIN);
+    render(
+      <>
+        <MachineMenu appSessionId={TAB} projectId={null} projectKey={null} disabled={null} />
+        <SessionDialogs />
+      </>,
+    );
+    const user = userEvent.setup();
+    await user.click(within(await openMachines(user)).getByRole('menuitem', { name: MACHINE_WORDS.add }));
+    const sheet = await screen.findByRole('dialog', { name: ORG.enrollTitle });
+    await user.click(within(sheet).getByRole('button', { name: ORG.cancel }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: ORG.enrollTitle })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(chipNamed()));
+  });
+
+  it('lets Tab and Shift+Tab in the search leave the menu, both levels closed, for what Tab from the chip reaches', async () => {
+    render(
+      <>
+        <button type="button">before</button>
+        <MachineMenu appSessionId={TAB} projectId={null} projectKey={null} disabled={null} />
+        <button type="button">after</button>
+      </>,
+    );
+    const user = userEvent.setup();
+    const search = within(await openMachines(user)).getByRole('textbox', { name: MACHINE_WORDS.search });
+    expect(document.activeElement).toBe(search);
+    await user.keyboard('{Tab}');
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'after' })));
+    expect(screen.queryByRole('menu')).toBeNull();
+    await openMachines(user);
+    await user.keyboard('{Shift>}{Tab}{/Shift}');
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'before' })));
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('forgets its menu while hidden: shown again, it stays closed until pressed, and asks again', async () => {
+    view(null);
+    const user = userEvent.setup();
+    const machines = await openMachines(user);
+    await waitFor(() => expect(radios(machines)).toEqual([['mini', 'false']]));
+    act(() => useMachines.getState().applyRoster([LOCAL])); // no RL2 machine up, and no enrolling here: the chip hides
+    expect(screen.queryByRole('button', { name: /^Machine / })).toBeNull();
+    act(() => useMachines.getState().applyRoster([LOCAL, up(OTHER_MACHINE, 'mini'), up(THIRD, 'vm')]));
+    expect(chipNamed()).toBeTruthy();
+    expect(screen.queryByRole('menu'), 'closed until pressed').toBeNull();
+    const again = await openMachines(user);
+    await waitFor(() => expect(radios(again).map(([name]) => name)).toEqual(['mini', 'vm']));
   });
 
   it('with no RL2 machine up, shows for an admin whose Mac signs, its submenu saying there is no other machine, and is absent for anyone else', async () => {

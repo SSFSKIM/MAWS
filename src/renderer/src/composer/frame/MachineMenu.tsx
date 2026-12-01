@@ -17,15 +17,15 @@
 // with the page's reason for someone who may not enroll. The chip shows while the app reaches an RL2 machine, or while
 // this Mac may enroll one, so the first can be added from here.
 import { DropdownMenu } from 'radix-ui';
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject, type SyntheticEvent } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject, type SyntheticEvent } from 'react';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
+import { available } from '../../keymap/shell-navigation';
 import { openDialog } from '../../sessions/dialogs';
 import { useRemoteSpawn, useSpawnTarget, type SpawnTarget } from '../../sessions/remote-spawn';
 import { readMachines, tabProject, type MachineChoice } from '../../sessions/remote-setup';
 import { useSessions } from '../../stores/sessions';
 import { useMachines } from '../../stores/machines';
 import { enrollRefusal, useOrgEnroll } from '../../stores/org-enroll';
-import { RefusedMenuItem } from '../../ui/refused-menu-item';
 import { QuietSpinner } from '../../ui/spinner';
 import { Tip, UNAVAILABLE_LOOK, unavailableClickProps } from '../../ui/tip';
 import { CHIP, NOTE } from './chip-style';
@@ -75,8 +75,10 @@ export function MachineMenu({ appSessionId, projectId, projectKey, disabled }: {
   const of = tabProject(projectId, registry);
   const [open, setOpen] = useState(false);
   const [sub, setSub] = useState(false);
+  const chip = useRef<HTMLButtonElement>(null);
   const subTrigger = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
+  const leaving = useRef<boolean | null>(null); // Tab's way out of the search, as from the chip: back (Shift+Tab) or not
   const localLine = useId();
   const [choices, setChoices] = useState<MachineChoice[] | null>(null); // null while asked
   useEffect(() => {
@@ -87,13 +89,32 @@ export function MachineMenu({ appSessionId, projectId, projectKey, disabled }: {
       live = false;
     };
   }, [open, projectId, registry]);
-  if (!reaches && refusal !== null) return null;
+  if (!reaches && refusal !== null) {
+    // hidden, it forgets its menu: shown again, it opens only when pressed, and asks again
+    if (open || sub || choices !== null) {
+      setOpen(false);
+      setSub(false);
+      setChoices(null);
+    }
+    return null;
+  }
   const choose = (target: SpawnTarget | null) => {
     // the machine already chosen, chosen again, keeps its place there and what its setup answered (an accepted trust card)
     const kept = target !== null && chosen?.machine === target.machine ? chosen : target;
     useRemoteSpawn.getState().choose(appSessionId, kept);
   };
   const label = chosen?.name ?? MACHINE_WORDS.local;
+  // Tab or Shift+Tab in the search closes both levels and moves on from the chip, as Tab from the chip would
+  const tabOut = (back: boolean) => {
+    leaving.current = back;
+    setSub(false);
+    setOpen(false);
+  };
+  // Add machine…: the chip holds the keyboard as the sheet opens, so the sheet hands it back there when it closes
+  const add = () => {
+    chip.current?.focus({ preventScroll: true });
+    openDialog({ kind: 'enrollMachine' });
+  };
   const toSearch = (event: SyntheticEvent) => {
     event.preventDefault(); // Radix's own: the row takes the keyboard back
     search.current?.focus();
@@ -111,13 +132,28 @@ export function MachineMenu({ appSessionId, projectId, projectKey, disabled }: {
     >
       {/* board ticket 815: greyed, it keeps Tab and says why; else what it chooses, a tooltip focus opens */}
       <Tip content={disabled ?? MACHINE_WORDS.title} description={disabled ?? MACHINE_WORDS.title} {...unavailableClickProps(disabled)}>
-        <DropdownMenu.Trigger aria-label={`Machine ${label}`} className={`${CHIP} ${UNAVAILABLE_LOOK} ${chosen ? 'text-fg' : ''}`}>
+        <DropdownMenu.Trigger ref={chip} aria-label={`Machine ${label}`} className={`${CHIP} ${UNAVAILABLE_LOOK} ${chosen ? 'text-fg' : ''}`}>
           <span className="truncate">{label}</span>
           <span aria-hidden className="shrink-0 text-fg-faint">⌄</span>
         </DropdownMenu.Trigger>
       </Tip>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content aria-label={MACHINE_WORDS.menu} aria-labelledby={undefined} side="top" align="start" sideOffset={6} collisionPadding={8} className={`${MENU} w-56 overflow-auto p-1`}>
+        <DropdownMenu.Content
+          aria-label={MACHINE_WORDS.menu}
+          aria-labelledby={undefined}
+          side="top"
+          align="start"
+          sideOffset={6}
+          collisionPadding={8}
+          onCloseAutoFocus={(event) => {
+            const back = leaving.current;
+            leaving.current = null;
+            if (back === null || chip.current === null) return; // Radix's own: the chip takes the keyboard back
+            event.preventDefault();
+            (tabFrom(chip.current, back) ?? chip.current).focus();
+          }}
+          className={`${MENU} w-56 overflow-auto p-1`}
+        >
           <DropdownMenu.RadioGroup value={chosen === null ? LOCAL : ''}>
             <DropdownMenu.RadioItem value={LOCAL} aria-label={MACHINE_WORDS.local} aria-describedby={localLine} onSelect={() => choose(null)} className={ITEM}>
               <span className="flex min-w-0 flex-col">
@@ -158,7 +194,7 @@ export function MachineMenu({ appSessionId, projectId, projectKey, disabled }: {
                 }}
                 className={`${MENU} flex w-60 flex-col overflow-hidden shadow-float`}
               >
-                <Machines field={search} choices={choices} asking={of !== null} chosen={chosen?.machine ?? null} refusal={refusal} onChoose={choose} />
+                <Machines field={search} choices={choices} asking={of !== null} chosen={chosen?.machine ?? null} refusal={refusal} onChoose={choose} onAdd={add} onTab={tabOut} />
               </DropdownMenu.SubContent>
             </DropdownMenu.Portal>
           </DropdownMenu.Sub>
@@ -168,28 +204,38 @@ export function MachineMenu({ appSessionId, projectId, projectKey, disabled }: {
   );
 }
 
+// Where Tab from `from` goes, forward or `back`: the next tabbable element in the document's order (the app sets no
+// positive tabindex), or null at the end.
+const TABBABLE = 'button, a[href], input:not([type="hidden"]), textarea, select, [tabindex], [contenteditable="true"]';
+function tabFrom(from: HTMLElement, back: boolean): HTMLElement | null {
+  const stops = [...document.querySelectorAll<HTMLElement>(TABBABLE)].filter((element) => element.tabIndex >= 0 && !element.matches(':disabled, [data-radix-focus-guard]') && available(element));
+  const at = stops.indexOf(from);
+  return (at < 0 ? null : stops[back ? at - 1 : at + 1]) ?? null;
+}
+
 const nameOf = (choice: MachineChoice): string => (choice.kind === 'ready' ? choice.target.name : choice.name);
 // The first item under the search field: where ↓ from the field lands, and where ↑ goes back to it.
 const firstItem = (list: HTMLElement | null): HTMLElement | null => list?.querySelector<HTMLElement>('[role^="menuitem"]') ?? null;
 
 // The submenu: the search field, the machines it matches, the wait, and Add machine…. It mounts as the submenu opens, so
 // each opening starts with an empty search, the field holding the keyboard.
-function Machines({ field, choices, asking, chosen, refusal, onChoose }: { field: RefObject<HTMLInputElement | null>; choices: MachineChoice[] | null; asking: boolean; chosen: string | null; refusal: string | null; onChoose(target: SpawnTarget): void }) {
+function Machines({ field, choices, asking, chosen, refusal, onChoose, onAdd, onTab }: { field: RefObject<HTMLInputElement | null>; choices: MachineChoice[] | null; asking: boolean; chosen: string | null; refusal: string | null; onChoose(target: SpawnTarget): void; onAdd(): void; onTab(back: boolean): void }) {
   const [query, setQuery] = useState('');
   const list = useRef<HTMLDivElement>(null);
   const q = query.trim().toLowerCase();
   const shown = (choices ?? []).filter((choice) => nameOf(choice).toLowerCase().includes(q));
-  // The field's keys are its own, its letters not the menu's typeahead; ↓ goes into the list, and Esc, Tab and ← at the
-  // field's start are the menu's (← closes the submenu, as on any of its rows).
+  // The field's keys are its own, its letters not the menu's typeahead; ↓ goes into the list, Tab leaves the menu as a
+  // field's Tab leaves it, and Esc and ← at the field's start are the menu's (← closes the submenu, as on its rows).
   const fieldKeys = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'ArrowDown') {
+    if (event.key === 'ArrowDown' || event.key === 'Tab') {
       event.preventDefault();
       event.stopPropagation();
-      firstItem(list.current)?.focus();
+      if (event.key === 'Tab') onTab(event.shiftKey);
+      else firstItem(list.current)?.focus();
       return;
     }
     const atStart = event.currentTarget.selectionStart === 0 && event.currentTarget.selectionEnd === 0;
-    if (event.key === 'Escape' || event.key === 'Tab' || (event.key === 'ArrowLeft' && atStart)) return;
+    if (event.key === 'Escape' || (event.key === 'ArrowLeft' && atStart)) return;
     event.stopPropagation();
   };
   const listKeys = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -233,12 +279,12 @@ function Machines({ field, choices, asking, chosen, refusal, onChoose }: { field
         {choices !== null && shown.length === 0 && <p className={`${NOTE} m-0`}>{choices.length === 0 ? MACHINE_WORDS.none : MACHINE_WORDS.noMatch}</p>}
         <DropdownMenu.Separator className="my-1 h-px bg-border" />
         {refusal === null ? (
-          <DropdownMenu.Item textValue={MACHINE_WORDS.add} onSelect={() => openDialog({ kind: 'enrollMachine' })} className={ITEM}>
+          <DropdownMenu.Item textValue={MACHINE_WORDS.add} onSelect={onAdd} className={ITEM}>
             <Plus />
             {MACHINE_WORDS.add}
           </DropdownMenu.Item>
         ) : (
-          <RefusedMenuItem kit={DropdownMenu} label={MACHINE_WORDS.add} reason={refusal} lead={<Plus />} className={`${ITEM} aria-disabled:text-fg-faint`} />
+          <ClosedItem label={MACHINE_WORDS.add} line={refusal} lead={<Plus />} />
         )}
       </div>
     </>
@@ -251,14 +297,18 @@ const Plus = () => (
   </span>
 );
 
-// A machine that can't be chosen, its reason in the item itself (P5 O7 M9's greyed rows): in the menu's keyboard, so its
-// reason is reached, named by the machine and described by the reason; choosing it does nothing and keeps the menu open.
-function ClosedItem({ label, line }: { label: string; line: string }) {
+// A row that can't be chosen, its reason in the item itself (P5 O7 M9's greyed machines, and Add machine… for someone
+// who may not enroll): in the menu's keyboard, so its reason is reached, named by its label and described by the reason;
+// choosing it does nothing and keeps the menu open. `lead` before the label; the reason then starts under the label.
+function ClosedItem({ label, line, lead = null }: { label: string; line: string; lead?: ReactNode }) {
   const lineId = useId();
   return (
     <DropdownMenu.Item aria-disabled aria-label={label} aria-describedby={lineId} textValue={label} onSelect={(event) => event.preventDefault()} className={`${ITEM} flex-col items-start gap-0`}>
-      <span className="min-w-0 truncate text-fg-muted">{label}</span>
-      <span id={lineId} className="text-ui-sm whitespace-normal text-fg-muted">
+      <span className="flex min-w-0 items-center gap-2 text-fg-muted">
+        {lead}
+        <span className="min-w-0 truncate">{label}</span>
+      </span>
+      <span id={lineId} className={`text-ui-sm whitespace-normal text-fg-muted ${lead === null ? '' : 'pl-5'}`}>
         {line}
       </span>
     </DropdownMenu.Item>

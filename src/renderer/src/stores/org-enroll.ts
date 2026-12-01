@@ -17,13 +17,16 @@ export interface OrgEnroll {
 export const useOrgEnroll = create<OrgEnroll>()(() => ({ status: null, view: null }));
 
 /**
- * Why this Mac may not enroll a machine, in the Org page's words; null when it may. Enrolling is an admin's act ("An
- * admin enrolls machines from their Org page.", the page's line for a member) signed by this Mac as a root while signed
- * in (the sheet's "This Mac can't sign: …" otherwise, which a Mac in no org, or whose view is not read, also gets).
+ * Why this Mac may not enroll a machine, in the Org page's words; null when it may. Judged as main's `org.enroll.start`
+ * judges it (main/org/enroll.ts), from the status `org.changed` publishes: signed in (the sheet's "This Mac can't sign:
+ * …" otherwise, which a Mac in no org, or whose view is not read, also gets), the signed-in member an admin in the held
+ * view (the page's "An admin enrolls machines from their Org page." otherwise: the status names no role), and this Mac
+ * able to sign now (`signer.maySign`; the sheet's line again otherwise).
  */
 export function enrollRefusal({ status, view }: OrgEnroll): string | null {
-  if (view !== null && view.members.find((m) => m.you)?.role !== 'admin') return ORG.enrollAdmins;
-  return view?.maySign === true && status?.state === 'registered' && status.session === 'signed-in' ? null : ORG.enrollCantSign;
+  if (status?.state !== 'registered' || status.session !== 'signed-in' || view === null) return ORG.enrollCantSign;
+  if (view.members.find((m) => m.id === status.member.id)?.role !== 'admin') return ORG.enrollAdmins;
+  return status.signer?.maySign === true ? null : ORG.enrollCantSign;
 }
 
 export function connectOrgEnroll(client: MawsBridge = ipc): () => void {
