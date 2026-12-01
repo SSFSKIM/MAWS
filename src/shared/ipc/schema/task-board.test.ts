@@ -86,7 +86,9 @@ describe('the taskBoard namespace at the set’s version 6', () => {
     expect(validateCommandOutput('taskBoard.act', { ok: true, verdicts: stepOut('reopen-a-done') }).ok, 'a reopen’s verdict is not among the verdicts').toBe(false);
   });
 
-  it('moved the wire by additions alone: against the manifest before them, every one additive and nothing breaking (F.i)', () => {
+  // The wire's additivity as a whole is wire.test.ts's (the committed manifest against this build's wire); this case
+  // reads only B6's own fields, and `previous` is built from `current`, so it cannot see a change elsewhere
+  it('adds the readers’ set, a task’s updatedAt and reopens, an outcome’s form and act’s reopened as optional properties, none required', () => {
     const current = JSON.parse(readFileSync(join(__dirname, '../wire-manifest.json'), 'utf8')) as WireManifest;
     const previous = structuredClone(current);
     previous.minor = current.minor - 1;

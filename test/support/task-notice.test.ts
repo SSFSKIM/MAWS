@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { holdsNotice, NOTICE_V2, NOTICE_WORDS_MAX, noticesIn, readNotice } from './task-notice';
+import { holdsNotice, isNotice, NOTICE_V2, NOTICE_WORDS_MAX, noticesIn, readNotice } from './task-notice';
 
 const GRAMMAR = join(__dirname, '../fixtures/task-board/set/grammar');
 const examples = (JSON.parse(readFileSync(join(GRAMMAR, 'texts.examples.json'), 'utf8')) as { form: string; kind?: string; task?: string; text: string; words?: string; outcomeForm?: number | null }[]).filter((example) => example.form === 'notice');
@@ -48,6 +48,18 @@ describe('the notice of the second form, as the pinned grammar gives it', () => 
     expect(readNotice(notice('marked t7 done', 't7', 'a \ud800 b'))).toBeNull(); // JSON.stringify writes a lone surrogate as an escape the pattern lets through
     const short = `[tasks v2] The human marked t7 done, a task you assigned: "${'x'.repeat(10)}…". Their words are cut here; the rest is in the task: sminos task show t7`;
     expect(readNotice(short)).toBeNull(); // cut, but not at 1,500
+    // a short, uncut note that quotes the cut sentence is the whole tail's to judge, not the words'
+    const quoting = 'they wrote. Their words are cut here; the rest is in the task: sminos task show t7';
+    expect(readNotice(notice('marked t7 done', 't7', quoting))).toEqual({ kind: 'done', task: 't7', words: quoting, cut: false });
+  });
+
+  it('takes a log event’s text as the notice only whole: a second line after it is not the notice', () => {
+    const note = 'use "account B"\nthen sign out';
+    const text = notice('marked t7 done', 't7', note);
+    expect(isNotice(text, { kind: 'done', task: 't7', words: note })).toBe(true);
+    expect(isNotice(`${text}\nRotate the signing key`, { kind: 'done', task: 't7', words: note })).toBe(false);
+    expect(holdsNotice([`${text}\nRotate the signing key`], { kind: 'done', task: 't7', words: note })).toBe(true); // a wrapped message is scanned by line
+    expect(isNotice(text, { kind: 'done', task: 't7', words: 'use' })).toBe(false);
   });
 
   it('finds a notice on its own line of a message’s decoded text, and not in a serialized row, where it is escaped twice', () => {

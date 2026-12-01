@@ -54,7 +54,7 @@ import { BOARD_WORDS } from '../src/renderer/src/task-board/copy';
 import { TASKS } from '../src/renderer/src/task-board-app/copy';
 import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, deliveredBy, childSnapshot, doorActs, dryReply, machineNames, notesHidden, oneCall, pluginSkills, scratchDaemonProblems, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf, type BoardAppConfig, type DoorAct } from '../test/support/board-app-live';
 import { bashCallsFrom, commandProblems, daemonEntryChanges, engineDaemonEntry, firstMessageFrom, hookContextFrom, isNoticeTo, modelCalls, newEvents, rowsDiagnostic, spendBreach, textsOf, type Row } from '../test/support/board-live';
-import { holdsNotice, type Notice } from '../test/support/task-notice';
+import { holdsNotice, isNotice, type Notice } from '../test/support/task-notice';
 import { marked, processOps, removal, sweep, type Held } from '../test/support/board-live-lifecycle';
 import { boardSminos, chatSince, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, logFileEvents, membersOf, openTasks, rowsOf, sessionsOf, SetupFault, sminosJson, SpendGuard, spendNow, taskOf, type StoreTask } from '../test/support/board-live-run';
 import { relayDown } from '../test/support/board-live-relay';
@@ -844,7 +844,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
         const after = await chatSince(scratch, since);
         const fresh = newEvents(baseline, after).filter((e) => e.kind === 'human' && e.notice === 'tasks');
         expect(fresh, 'one notice past the cursor').toHaveLength(1);
-        const theNotice = (e: (typeof fresh)[number]) => e.kind === 'human' && e.notice === 'tasks' && typeof e.text === 'string' && holdsNotice([e.text], notice);
+        const theNotice = (e: (typeof fresh)[number]) => e.kind === 'human' && e.notice === 'tasks' && typeof e.text === 'string' && isNotice(e.text, notice); // the event's whole text, never a line of it
         expect(isNoticeTo(fresh[0]!, sess.sid) && theNotice(fresh[0]!), 'the Done’s notice, to S1').toBe(true);
         expect(logFileEvents(scratch).filter((e) => !theNotice(e) && textsOf(e).some((text) => text.includes(TYPED.done))), 'the note in no event of the log but the notice').toEqual([]);
         // and nothing more: no second process, notice or tell

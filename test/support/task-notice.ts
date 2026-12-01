@@ -50,18 +50,26 @@ export function readNotice(line: string): Notice | null {
   // The words, where there are any, are the one JSON string: from the first `: "` (nothing before it holds one) to the
   // line's last quotation mark, since the tail holds none
   const open = line.indexOf(': "');
+  const close = line.lastIndexOf('"');
   let words = '';
   if (open >= 0) {
     try {
-      words = JSON.parse(line.slice(open + 2, line.lastIndexOf('"') + 1)) as string;
+      words = JSON.parse(line.slice(open + 2, close + 1)) as string;
     } catch {
       return null;
     }
   }
-  const cut = line.includes(CUT);
+  // Whether the words were cut is the tail's to say, after the quotation closes: the words may quote the cut sentence
+  const cut = open >= 0 && line.slice(close + 1).startsWith(CUT);
   const length = codePoints(words);
   if (length > NOTICE_WORDS_MAX || (cut && length !== NOTICE_WORDS_MAX) || !wellFormed(words)) return null;
   return { kind, task: found[1]!, words, cut };
+}
+
+/** Whether one whole text (a log event's) is the notice of `want`'s act, uncut: nothing before or after it on the text. */
+export function isNotice(text: string, want: { kind: Notice['kind']; task: string; words: string }): boolean {
+  const notice = readNotice(text);
+  return notice !== null && notice.kind === want.kind && notice.task === want.task && notice.words === want.words && !notice.cut;
 }
 
 /** Every notice of the second form among the lines of `texts`, each text decoded already (a message's, a request's). */
@@ -70,6 +78,8 @@ export function noticesIn(texts: readonly string[]): Notice[] {
 }
 
 /** Whether `texts` hold the notice of `want`'s act: its kind, its task, and the human's words, whole. */
+// A wrapped message (a transcript's envelope, a request's text) is scanned line by line; a log event's text is a notice
+// whole or none (isNotice).
 export function holdsNotice(texts: readonly string[], want: { kind: Notice['kind']; task: string; words: string }): boolean {
   return noticesIn(texts).some((notice) => notice.kind === want.kind && notice.task === want.task && notice.words === want.words && !notice.cut);
 }
