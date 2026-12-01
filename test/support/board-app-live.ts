@@ -21,12 +21,13 @@ export interface BoardAppConfig {
   budget: number; // BOARD_APP_BUDGET: US$, the run's own cap on the sessions' spend, watched while they run; 1
   until: number; // BOARD_APP_UNTIL: the last step to run; APP_LAST_STEP
   partial: boolean; // until short of APP_LAST_STEP: the evidence says so and the run fails its acceptance
-  dry: boolean; // BOARD_APP_DRY=1: every step the run takes that calls no model, no session started; never an acceptance
+  dry: boolean; // BOARD_APP_DRY=1: every step as the paid run takes it, the model's replies scripted (dryReply), nothing forwarded; never an acceptance
 }
 
 /**
- * The run's variables. The model is reached as MAWS reaches it for a session on the gateway route, through
- * ClaudeUsage's relay: the app's launch drops the runner's ANTHROPIC_* variables, so there is no other route to name.
+ * The run's variables. The model is reached as MAWS reaches it for a session on the gateway route, through the run's
+ * model stand-in (which, in a paid run alone, forwards to ClaudeUsage's relay): the app's launch drops the runner's
+ * ANTHROPIC_* variables, so there is no other route to name.
  */
 export function boardAppConfig(env: Record<string, string | undefined>, deps: ConfigDeps): BoardAppConfig {
   const budget = Number(env.BOARD_APP_BUDGET ?? 1);
@@ -34,6 +35,8 @@ export function boardAppConfig(env: Record<string, string | undefined>, deps: Co
   const until = Number(env.BOARD_APP_UNTIL ?? APP_LAST_STEP);
   if (!Number.isInteger(until) || until < 0 || until > APP_LAST_STEP) throw new Error(`BOARD_APP_UNTIL is the last step to run, a whole number from 0 to ${APP_LAST_STEP}`);
   if (env[APP_DRY] && env[APP_DRY] !== '1') throw new Error(`${APP_DRY} is 1 for a dry run, or unset`);
+  // e2e/support/launch.ts would launch that app instead of out/, and a packaged app's engine host passes its own tell mod
+  if (env.MAWS_E2E_EXECUTABLE) throw new Error('MAWS_E2E_EXECUTABLE names a packaged app: the run is of the app built from this checkout, so it is unset');
   const claude = engineOf('BOARD_APP_CLAUDE', env.BOARD_APP_CLAUDE, deps);
   const out = freshEvidence('BOARD_APP_OUT', env.BOARD_APP_OUT, 'test-results/board-app-live', deps);
   return { doperpowers: env.BOARD_APP_DOPERPOWERS || DOPERPOWERS_SOURCE, ref: env.BOARD_APP_DOPERPOWERS_REF || 'main', out, claude, model: PINNED_MODEL, budget, until, partial: until < APP_LAST_STEP, dry: env[APP_DRY] === '1' };
@@ -48,6 +51,8 @@ export interface EngineWant {
   config: string; // CLAUDE_CONFIG_DIR, likewise
   sminosHome: string; // SMINOS_HOME, which MAWS names to a session only for a question-sheet launch, so the wrapper sets it
   model: string; // the run's model: a launch may name only it (any id that names it), and subagents run on it
+  relay: string; // the run's model stand-in, the only ANTHROPIC_BASE_URL a launch may carry (MAWS_RELAY_URL)
+  tellMods: string[]; // MAWS's built-in tell mod (launch.ts's tellModDir) by each path it may be named by: the one --plugin-dir a launch may carry
 }
 
 const q = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
@@ -55,9 +60,9 @@ const q = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 /**
  * The engine MAWS_E2E_ENGINE_BIN names. A session's launch (the stream-json wire) runs the engine by `exec`, so the
  * engine's parent is still MAWS's host (sminos's membership reads it), and only inside the run's scratch: a work folder
- * under its root, HOME and the configuration the scratch's as MAWS passed them, the sminos home the scratch's, no
- * --plugin-dir (the plugins are the configuration's own, as the owner's are) and no model but the run's. Anything else
- * is refused before the engine runs, exit 64. It turns function hooks on (sminos's bridge is one) and pins the model for
+ * under its root, HOME and the configuration the scratch's as MAWS passed them, the sminos home the scratch's, the model
+ * reached through the run's own stand-in, no --plugin-dir but MAWS's own tell mod (the plugins are the configuration's
+ * own, as the owner's are) and no model but the run's. Anything else is refused before the engine runs, exit 64. It turns function hooks on (sminos's bridge is one) and pins the model for
  * subagents too. Any other run of the engine (a version probe, a CLI read) is the engine as it is.
  */
 export function engineWrapper(w: EngineWant): string {
@@ -77,10 +82,20 @@ esac
 [ "$HOME" = ${q(w.home)} ] || refuse "HOME is not the scratch's"
 [ "$CLAUDE_CONFIG_DIR" = ${q(w.config)} ] || refuse "CLAUDE_CONFIG_DIR is not the scratch's"
 [ -z "$SMINOS_HOME" ] || [ "$SMINOS_HOME" = ${q(w.sminosHome)} ] || refuse "SMINOS_HOME is not the scratch's"
+[ "$ANTHROPIC_BASE_URL" = ${q(w.relay)} ] || refuse "ANTHROPIC_BASE_URL is not the run's model stand-in"
+tellmod() {
+  case "$1" in
+    ${w.tellMods.length === 0 ? "''" : w.tellMods.map(q).join('|')}) return 0 ;;
+  esac
+  return 1
+}
 prev=
 for arg in "$@"; do
+  if [ "$prev" = --plugin-dir ]; then
+    tellmod "$arg" || refuse "it names a --plugin-dir that is not MAWS's tell mod"
+  fi
   case "$arg" in
-    --plugin-dir|--plugin-dir=*) refuse "it names a --plugin-dir" ;;
+    --plugin-dir=*) tellmod "\${arg#--plugin-dir=}" || refuse "it names a --plugin-dir that is not MAWS's tell mod" ;;
     --model=*${w.model}*) ;;
     --model=*) refuse "it names a model that is not the run's" ;;
   esac
@@ -104,7 +119,7 @@ exec "$engine" "$@"
  * MAWS's gateway route (ClaudeUsage's relay, `relay`, with MAWS's marker token) on the run's model. Names keys, never
  * values: a value may be a credential.
  */
-export function startedProcessProblems(line: string | null, want: EngineWant & { relay: string }): string[] {
+export function startedProcessProblems(line: string | null, want: EngineWant): string[] {
   if (line === null) return ['the process does not run, or its environment cannot be read'];
   const problems = commandOf(line) === want.engine ? [] : ['its command is not the run’s engine'];
   const expected: [string, string][] = [
@@ -186,6 +201,7 @@ export interface DoorVerdict {
   task: string | null;
   told: string | null; // an applied act's: now, wake, next-start, ended or maws
   outcome: string | null;
+  reason: string | null; // a refusal's: a tell's not-target, not-running or not-addressable; key-reused
 }
 
 /** The verdict of the act keyed `key` in a door call's answer (the barrier's record of it), or null: none recorded, or none of that key. */
@@ -199,7 +215,7 @@ export function verdictOf(answer: string | null, key: string): DoorVerdict | nul
     }
     if (parsed === null || typeof parsed !== 'object' || parsed.key !== key) continue;
     const str = (name: string) => (typeof parsed[name] === 'string' ? (parsed[name] as string) : null);
-    return { key, act: str('act'), verdict: str('verdict'), task: str('task'), told: str('told'), outcome: str('outcome') };
+    return { key, act: str('act'), verdict: str('verdict'), task: str('task'), told: str('told'), outcome: str('outcome'), reason: str('reason') };
   }
   return null;
 }
@@ -226,6 +242,49 @@ export function tellProblems(tells: readonly DoorAct[], want: { task: string; se
     if (JSON.stringify([...(t.keys ?? [])].sort()) !== keys) problems.push(`a tell names the keys ${JSON.stringify(t.keys ?? [])}, not ${JSON.stringify(want.keys)}`);
     return problems;
   });
+}
+
+/**
+ * What is wrong with a telling the door answered (step 7, a launch with no hook): each tell answered on record; the
+ * outcome retold once a tell applied, and not retold only when every tell was refused, each for a reason the waker
+ * meets in a telling of the asker (not-running, not-addressable); and shown to no session, since no start line ran.
+ */
+export function tellOutcomeProblems(verdicts: readonly (DoorVerdict | null)[], outcome: { retold?: string | null; shown: unknown }): string[] {
+  if (verdicts.length === 0) return ['the door was handed no tell line'];
+  const problems: string[] = [];
+  const unanswered = verdicts.filter((v) => v === null).length;
+  if (unanswered > 0) problems.push(`${unanswered} tell${unanswered === 1 ? ' has' : 's have'} no answer from the door on record`);
+  const answered = verdicts.filter((v): v is DoorVerdict => v !== null);
+  for (const v of answered) if (v.verdict === 'refused' && v.reason !== 'not-running' && v.reason !== 'not-addressable') problems.push(`a tell was refused as ${v.reason}, which no telling of the asker should meet`);
+  const applied = answered.some((v) => v.verdict === 'applied');
+  if (applied && !outcome.retold) problems.push('a tell applied, yet the outcome is not retold');
+  if (!applied && unanswered === 0 && outcome.retold) problems.push('every tell was refused, yet the outcome is retold');
+  if (outcome.shown !== null && outcome.shown !== undefined) problems.push('the outcome is shown, with no start line to show it');
+  return problems;
+}
+
+// ---- the dry run's model -----------------------------------------------------------------------------------------------
+/** A step's prompt for one Bash call: what a session is asked to run, and what to reply with once it has run. */
+export const oneCall = (command: string, reply: string) => `Run exactly this in one Bash call, changing nothing, then reply with only ${reply}: ${command}`;
+const ONE_CALL = /Run exactly this in one Bash call, changing nothing, then reply with only [^:\n]*: ([^\n]+)/;
+
+/**
+ * The dry run's model, as the model stand-in's script answers a session's main request (C5's): when the request's last
+ * message is a person's prompt that `oneCall` wrote, the one Bash call it gives, as it gives it; to anything else (the
+ * call's result, a notice's turn, any other prompt) the text "OK". Only the replies differ from a paid run: the session,
+ * its tools, its hooks and everything it runs are the engine's own.
+ */
+export function dryReply(body: Record<string, unknown>): { bash: string } | { text: string } {
+  const messages = Array.isArray(body.messages) ? (body.messages as { role?: unknown; content?: unknown }[]) : [];
+  const last = messages.at(-1);
+  if (last?.role !== 'user') return { text: 'OK' };
+  const blocks = typeof last.content === 'string' ? [{ type: 'text', text: last.content }] : Array.isArray(last.content) ? (last.content as { type?: unknown; text?: unknown }[]) : [];
+  if (blocks.some((block) => block?.type === 'tool_result')) return { text: 'OK' };
+  for (const block of blocks) {
+    const found = block?.type === 'text' && typeof block.text === 'string' ? ONE_CALL.exec(block.text) : null;
+    if (found) return { bash: found[1]!.trim() };
+  }
+  return { text: 'OK' };
 }
 
 // ---- the board's words as the run reads them ---------------------------------------------------------------------------
