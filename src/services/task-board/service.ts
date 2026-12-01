@@ -49,7 +49,7 @@ export interface TaskBoardService {
   // read by `readTellLine`. A call the door did not answer, or answered busy or failed, is sent again as the same bytes,
   // twice more, `doorAgainMs` apart; what was last heard is answered. It mints nothing and writes no line again. Each
   // line's result is its own: a verdict the door printed for a line before the call failed or was cut short is that
-  // line's, and a line with none is null, unknown.
+  // line's, and a line with none is null, unknown, with `failure` the last sending's answer that left it so.
   tell(lines: readonly string[]): Promise<BoardTellResult>;
   // B3's M4 (§20): the `version` of the published set the installed command ships beside itself
   // (`<plugin>/types/tasks/MANIFEST.json`, two directories up from the launcher's real path), for the command the locator
@@ -349,8 +349,8 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
         await sleep(timing.doorAgainMs);
         if (stopped) break;
       }
-      if (failure !== null && heard.every((verdict) => verdict === null)) return failure;
-      return { ok: true, verdicts: heard };
+      if (failure === null) return { ok: true, verdicts: heard };
+      return heard.every((verdict) => verdict === null) ? failure : { ok: true, verdicts: heard, failure };
     },
 
     async setVersion() {

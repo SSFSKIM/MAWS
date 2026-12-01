@@ -282,12 +282,13 @@ export function startBoardWaker(deps: BoardWakerDeps): BoardWaker {
     }
     for (const session of [...waitingMessage.keys()]) if (!owedBy.has(session)) waitingMessage.delete(session);
 
-    // A telling whose session the read shows gone, and that no process of MAWS's holds, sleeps: its unanswered lines
-    // are kept as they are, and what else it owes is in `waiting`, where `launched` keeps a session it started from
-    // launching again in this load
+    // A telling whose session the read shows gone, and that no process of MAWS's holds, or whose session a terminal
+    // runs, sleeps: its unanswered lines are kept as they are, and what else it owes is in `waiting`, where `launched`
+    // keeps a session it started from launching again in this load
     for (const [session, telling] of tellings) {
+      if (telling.dormant) continue;
       const record = deps.sessions.byEngineId(session);
-      if (!telling.dormant && stateOf(session) === 'gone' && (record === null || record.holder.kind === 'none')) sleep(session, telling);
+      if (targetOf.get(session)?.runner === 'terminal' || (stateOf(session) === 'gone' && (record === null || record.holder.kind === 'none'))) sleep(session, telling);
     }
 
     // 2. a telling with something due, and each session owed a telling or holding a sleeping one whose target runs: told,
@@ -500,17 +501,15 @@ export function startBoardWaker(deps: BoardWakerDeps): BoardWaker {
     if (how.afterLaunch) {
       // a launch answered: every line already holding a key of K goes at once, the same bytes where its result is
       // unknown, under a new key where a refusal was kept, whatever its wait
+      // a wait cut short this way is not spent: the sending is one more, its ladder where it was
       const holds = (keys: string[]) => keys.some((key) => how.owed.has(key));
-      for (const call of telling.calls) {
-        if (!call.lines.some((line) => holds(line.keys))) continue;
-        disarm(call);
-        call.due = true;
-      }
-      for (const entry of telling.fresh) {
-        if (!holds(entry.keys)) continue;
-        disarm(entry);
-        entry.due = true;
-      }
+      const now = (wait: Ladder) => {
+        if (wait.timer !== null) wait.step -= 1;
+        disarm(wait);
+        wait.due = true;
+      };
+      for (const call of telling.calls) if (call.lines.some((line) => holds(line.keys))) now(call);
+      for (const entry of telling.fresh) if (holds(entry.keys)) now(entry);
     }
     const byTask = new Map<string, string[]>();
     for (const row of rows) {
@@ -617,6 +616,7 @@ export function startBoardWaker(deps: BoardWakerDeps): BoardWaker {
         }
       } else if (CANNOT_START.has(answer.why)) await probe(); // unknown: the same bytes again
     } else {
+      if (answer.failure !== undefined && CANNOT_START.has(answer.failure.why)) await probe(); // the lines left unknown by it
       for (const [i, line] of lines.entries()) {
         const verdict = answer.verdicts[i] ?? null;
         if (verdict === null) continue; // unknown

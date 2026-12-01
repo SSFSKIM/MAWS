@@ -401,6 +401,14 @@ describe('the board’s service for the waker (B3’s §20)', { timeout: 30_000 
     expect(await service(cutAct).board.act([one, one.replace(KEY, '0b0a0d00-0000-4000-8000-000000000002')])).toMatchObject({ ok: false, why: 'failed' });
   });
 
+  it('keeps the verdicts of a reply cut short when the next sending cannot start the command, and carries that failure beside them', async () => {
+    const second = tellWith('0b0a0d00-0000-4000-8000-000000000002', '["t2.1"]').replace('"task":"t1"', '"task":"t2"');
+    const heardFirst = `{"v":1,"key":"${KEY}","act":"tell","verdict":"applied","task":"t1","revision":1,"state":"done","told":"now","keys":["t1.1"]}`;
+    const gone = shellStandIn(`cat > /dev/null; rm -f "$0"; echo '${heardFirst}'; exit 1`); // the launcher removes itself: a plugin update
+    const { board } = service(gone, { timing: { doorAgainMs: 20 } });
+    expect(await board.tell([tellWith(KEY), second])).toMatchObject({ ok: true, verdicts: [JSON.parse(heardFirst), null], failure: { ok: false, why: 'not-runnable' } });
+  });
+
   it('sends a call answered busy or failed three times in all, the same bytes, and answers what it last heard', async () => {
     const log = join(tempDir(), 'acts');
     const busy = shellStandIn(`cat >> "${log}"; exit 75`);

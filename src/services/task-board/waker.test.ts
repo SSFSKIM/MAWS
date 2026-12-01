@@ -1106,6 +1106,76 @@ describe('each line’s own result and ladder', () => {
     waker.stop();
   });
 
+  it('a terminal taking the session over, read with no `gone` between: the unanswered line waits, its bytes kept, for MAWS’s run', async () => {
+    const t = harness([waitingRow({ session: S1, targetState: 'running' })]);
+    t.fake.add(A, S1, { holder: { kind: 'self' } as SessionRecord['holder'] });
+    t.door.answers.push(unanswered);
+    const waker = t.start();
+    await settle(waker);
+    const row = t.door.rows[0]!;
+    row.target.runner = 'terminal'; // running still, a terminal's now
+    t.fake.set(S1, { holder: { kind: 'terminal', pid: 4242 } as SessionRecord['holder'] });
+    await settle(waker);
+    for (const wait of [...WAKE.tellAgainMs, RECHECK]) {
+      t.clock.advance(wait);
+      await settle(waker);
+    }
+    expect(t.door.tells).toHaveLength(1);
+    row.target.runner = 'maws'; // MAWS runs it again
+    t.fake.set(S1, { holder: { kind: 'self' } as SessionRecord['holder'] });
+    t.watch.stamp();
+    await settle(waker);
+    expect(t.door.tells).toHaveLength(2);
+    expect(t.door.tells[1]).toEqual(t.door.tells[0]);
+    waker.stop();
+  });
+
+  it('a `ready` cuts a refused line’s wait short without spending it: a `not-addressable` after the launch is asked again, then applied', async () => {
+    const t = harness([waitingRow({ session: S1, targetState: 'running' })]);
+    t.fake.add(A, S1, { holder: { kind: 'self' } as SessionRecord['holder'] });
+    t.fake.add(B, S2, { holder: { kind: 'self' } as SessionRecord['holder'] });
+    for (let i = 0; i < 3; i += 1) t.door.answers.push(refusedAll('not-running'));
+    const waker = t.start();
+    await settle(waker);
+    for (const wait of WAKE.tellAgainMs.slice(0, 2)) {
+      t.clock.advance(wait);
+      await settle(waker);
+    }
+    expect(t.count('tell')).toBe(3); // the third refused: its last wait armed
+    // a pass reads A gone while MAWS still holds it, tells B (held), and A's process goes meanwhile; A is launched
+    const bCall = held<BoardTellResult>();
+    t.door.answers.push(() => bCall.promise, refusedAll('not-addressable'));
+    t.door.rows[0]!.target.state = 'gone';
+    t.door.rows.push(waitingRow({ session: S2, key: 't2.1', targetState: 'running', seq: 6 }));
+    t.watch.stamp();
+    await until(() => t.count('tell') === 4, 'B’s call');
+    t.fake.set(S1, { holder: { kind: 'none' } as SessionRecord['holder'] });
+    bCall.resolve({ ok: true, verdicts: [t.decide(t.door.tells[3]![0]!)] });
+    await settle(waker);
+    expect(t.count('acquire')).toBe(1);
+    expect(t.count('tell')).toBe(5); // A's line at once after the launch: refused not-addressable
+    expect(t.logs.filter((line) => line.includes('given up'))).toEqual([]);
+    t.clock.advance(WAKE.tellAgainMs[2]);
+    await settle(waker);
+    expect(t.count('tell')).toBe(6);
+    expect(t.door.rows[0]!.retold).not.toBeNull();
+    waker.stop();
+  });
+
+  it('a reply cut short, then a command that cannot be started: the verdicts heard are kept, and the probe is asked again', async () => {
+    const t = harness([waitingRow({ session: S1 }), waitingRow({ session: S1, key: 't2.1', seq: 4 })]);
+    t.fake.add(A, S1);
+    t.door.answers.push((texts) => {
+      t.door.version = 4; // the plugin replaced by one older
+      return { ok: true, verdicts: [t.decide(texts[0]!), null], failure: { ok: false, why: 'not-installed', message: 'No sminos is installed.' } };
+    });
+    const waker = t.start();
+    await settle(waker);
+    expect([t.count('setVersion'), waker.running()]).toEqual([2, false]);
+    expect(t.door.rows[0]!.retold).not.toBeNull();
+    waker.stop();
+  });
+
   it('a multi-call round stops once a call reports the command replaced and the probe finds the set below 5', async () => {
     const t = harness(Array.from({ length: 51 }, (_, i) => waitingRow({ session: S1, key: `t${i + 1}.1`, seq: i + 3 })));
     t.fake.add(A, S1);
