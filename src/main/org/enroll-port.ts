@@ -7,11 +7,12 @@
 // (a sign-out, a close). Beside it, what the run reads of the org: the verified head (each machine's key id computed),
 // read again from the hub on demand, and the signer's pending slot. `classify` is A34's evidence for one candidate: the
 // head read again lists its key (with the version that does), or the slot holds a state that lists it, or neither. The
-// head and the slot are read as one snapshot: when the head moves between the two reads (an adoption clears the slot),
-// both are read again. A slot is a fork the person must settle when the signer judged it one, or when the hub's last
-// answer to it was a terminal refusal; a transient one (no answer, a 5xx, the hub updating, a lost race the signer has
-// not yet judged a fork) leaves it pending, since the signer posts it again. `onEnded` is the sign-in ending or the
-// session closing. Nothing here deletes a key or a row: the port has no such act. Electron-free.
+// head and the slot are read as one snapshot: when the held head is another object after the two reads than before
+// them (an adoption that clears the slot, or a recovery to the same version), both are read again. A state in the slot
+// is a fork only on the signer's own verdict; otherwise it is pending, and what it waits on is the signer's own facts
+// (Decision Log 42): `blocked` while the signer will not post it at all (the hub's use disabled by an Access end or a
+// denial, or the slot held back from posting), `refused` while it carries a refusal of the hub's other than a lost race
+// (which the Org page shows as the hub's refusal, with Discard), else `retrying`. `onEnded` is the sign-in ending or the session closing. Nothing here deletes a key or a row: the port has no such act. Electron-free.
 import { keyId, type Certificates, type OrgState, type SignedOrgState } from '../../../apps/org-protocol/src/index.ts';
 import type { ClientId } from '@shared/ipc/client';
 import type { EnrollCancelResult, EnrollStartResult, OrgEnrollingStatus, SignResult } from '@shared/ipc/schema/org';
@@ -27,21 +28,11 @@ export type EnrollHead = {
   boundName(ref: string): string | null;
 };
 
-/** How a candidate stands (A34): listed by the verified head (at `version`), in the slot (settling, or a fork the person must settle), or neither. */
-export type Classified = { kind: 'listed'; version: number } | { kind: 'pending' } | { kind: 'fork' } | { kind: 'none' };
+/** What a pending slot waits on (A34, Decision Log 42). */
+export type SlotWaits = 'retrying' | 'blocked' | 'refused';
 
-/**
- * The hub's last answer to a slot's post (the signer's `pending().refused`, `describe`'s text), as A34 reads it: null
- * (none), `transient` (the signer posts it again and it may settle: a 5xx, the hub updating, its credentials or access,
- * a lost race the signer judges apart), or `terminal` (any other 4xx: the hub refuses the state itself).
- */
-export function refusalKind(detail: string | null): 'transient' | 'terminal' | null {
-  if (detail === null) return null;
-  if (detail === 'not-head' || detail === 'rollback') return 'transient';
-  const status = /^(\d{3})\b/.exec(detail);
-  if (status === null || /hub-updating/.test(detail)) return 'transient';
-  return status[1]!.startsWith('4') ? 'terminal' : 'transient';
-}
+/** How a candidate stands (A34): listed by the verified head (at `version`); in the slot, pending or a fork by the signer's verdict; or neither. */
+export type Classified = { kind: 'listed'; version: number } | { kind: 'pending'; waits: SlotWaits } | { kind: 'fork' } | { kind: 'none' };
 
 export type EnrollPort = {
   /** Whether this Mac may enroll at all, naming no machine; asked before anything connects (§11). */
@@ -72,8 +63,8 @@ export type EnrollPortDeps = {
   view(): { head(): SignedOrgState; certificates(): Certificates } | null;
   /** The registration's hub origin; null while not registered. */
   hub(): string | null;
-  /** The signer's pending slot: its state, whether the signer judged it a fork, and the hub's last refusal of it; null while none. */
-  slot(): { state: OrgState; fork: boolean; refused: string | null } | null;
+  /** The signer's pending slot: its state, whether the signer judged it a fork, and what it waits on; null while none. */
+  slot(): { state: OrgState; fork: boolean; waits: SlotWaits } | null;
   /** One read of the hub's chain into the held view; a failed read leaves the view as it was. */
   reread(): Promise<void>;
   onChanged(listener: () => void): () => void;
@@ -98,17 +89,17 @@ export function createEnrollPort(deps: EnrollPortDeps): EnrollPort {
     reread: () => deps.reread(),
     async classify(ref, id) {
       await deps.reread();
-      const versionNow = () => deps.view()?.head().state.version ?? null;
+      // the held head by identity: a recovery to the same version is another object
+      const headNow = () => deps.view()?.head() ?? null;
       for (let read = 0; read < SNAPSHOT_READS; read++) {
-        const before = versionNow();
-        const head = deps.view()?.head() ?? null;
+        const head = headNow();
         const listed = head !== null && (await keysOf(head.state, ref)).includes(id);
         const slot = deps.slot();
         const inSlot = slot !== null && (await keysOf(slot.state, ref)).includes(id);
-        if (versionNow() !== before) continue; // the head moved between the reads: read both again
+        if (headNow() !== head) continue; // the head moved between the reads: read both again
         if (listed) return { kind: 'listed', version: head.state.version };
         if (!inSlot) return { kind: 'none' };
-        return slot.fork || refusalKind(slot.refused) === 'terminal' ? { kind: 'fork' } : { kind: 'pending' };
+        return slot.fork ? { kind: 'fork' } : { kind: 'pending', waits: slot.waits };
       }
       return { kind: 'none' }; // no snapshot held still: nothing is known
     },

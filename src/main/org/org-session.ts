@@ -166,7 +166,7 @@ import type { ProvisioningSecretStore } from './provisioning-secret-store';
 import type { RegistryFeedHooks } from './registry-feed';
 import type { OrgSession, SignedIn } from './session';
 import type { SecretStore } from './secret-store';
-import { createOrgSigner, RefusedEdit, StaleEdit, successorDraft, supersededEdit, type OrgSigner, type SignOutcome } from './signer';
+import { createOrgSigner, isRaceRefusal, RefusedEdit, StaleEdit, successorDraft, supersededEdit, type OrgSigner, type SignOutcome } from './signer';
 import { createSigningStore, type SigningStore } from './signing-store';
 import { orgTiming, type OrgTiming } from './timing';
 import { orgView } from './view';
@@ -1372,7 +1372,10 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
       const file = composed.store.get();
       const pending = composed.signer.pending();
       if (file === 'damaged' || file.pending === null || pending === null) return null;
-      return { state: file.pending.signed.state, fork: pending.fork, refused: pending.refused };
+      // what it waits on, by the signer's facts (Decision Log 42): its hub disabled or the slot held back, a refusal of the
+      // hub's other than a lost race the signer judges itself, or neither
+      const waits = signerHub() === null || pending.unsent !== null ? 'blocked' : pending.refused !== null && !isRaceRefusal(pending.refused) ? 'refused' : 'retrying';
+      return { state: file.pending.signed.state, fork: pending.fork, waits };
     },
     reread: () => sync(),
     onChanged: (listener) => {

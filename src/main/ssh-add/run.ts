@@ -34,7 +34,7 @@ import { parseTypedTarget, SshTimeout, type SshAsk, type SshPrompt, type SshSess
 import { remoteCommand } from './commands';
 import { enrollTechnical, readEnroll, readKeysReduced, readSync, type EnrollReading, type KeysReading } from './enroll-output';
 import { installMawsd, type Installed as InstallOutcome } from './install';
-import { hostText, type LinkHost, type LinkRecord, type Links } from './links';
+import { buildCommit, hostText, type LinkHost, type LinkRecord, type Links } from './links';
 import type { FetchedPack, PackSource } from './packs';
 import { orderBuilds, probeMachine, refuseMachine, targetOf } from './probe';
 import { decideA19, stepMarks, type Decision } from './table';
@@ -66,6 +66,8 @@ export interface SshAddDeps {
   /** This app's build identity (`__MAWS_SOURCE__`); null for a tree with no git. */
   app: Identity | null;
   links: Links;
+  /** The build text a machine's handshake named, while its RL2 link is up (`MachineState.build`); null otherwise. */
+  observedBuild?(ref: string): string | null;
   now?(): number;
   sleep?(ms: number): Promise<void>;
   log(line: string): void;
@@ -261,7 +263,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
   /** An update whose check established the machine (its ref) refreshes its link however it ends (A32), once. */
   function refreshUpdateLink(run: Run): void {
     if (run.purpose !== 'update' || !run.verified || run.linked || run.facts === null) return;
-    record(run, linkOf(run, run.facts, run.link!.ref, standing(run.facts)));
+    record(run, linkOf(run, run.facts, run.link!.ref, standing(run.facts, run.link!.ref)));
   }
 
   /** The run is dropped (§11): nothing on the sheet, nothing left running. */
@@ -271,6 +273,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     current = null;
     run.finishing = true;
     cancelUnwritten(run);
+    refreshUpdateLink(run);
     publish();
     await release(run);
   }
@@ -392,13 +395,14 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
   async function decide(run: Run, facts: MachineFacts): Promise<Decision> {
     const head = await port.head();
     if (head === null) return { kind: 'refused', reason: 'start-refused', values: { reason: 'not-root' } };
-    const first = decideA19(head, facts);
-    if (first !== 'reread') return first;
+    const first = decideA19(head, facts, { reread: false });
+    if (first !== 'reread' && first !== 'fifth') return first;
+    // every row that rests on the head not listing a known ref reads it again first
     await port.reread();
     const again = await port.head();
     if (again === null) return { kind: 'refused', reason: 'start-refused', values: { reason: 'not-root' } };
-    const second = decideA19(again, facts);
-    if (second !== 'reread') return second;
+    const second = decideA19(again, facts, { reread: true });
+    if (second !== 'reread' && second !== 'fifth') return second;
     // the fifth row: enrolled in this org, and the head, read again, does not list its ref
     const keys = facts.keys!;
     const named = { name: keys.name ?? '' };
@@ -416,10 +420,16 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     return { ref, host, platform: run.platform, arch: run.arch, mawsd: run.platform === 'darwin' ? null : mawsd };
   }
 
-  function standing(facts: MachineFacts): LinkRecord['mawsd'] {
+  /** How the machine's mawsd stood to this build; one that hides the mark names the build seen running (Acceptance 12). */
+  function standing(facts: MachineFacts, ref: string): LinkRecord['mawsd'] {
     const order = orderBuilds(deps.app, facts.installed);
     if (order === 'absent') return null;
-    return { sha: facts.installed.state === 'identified' ? facts.installed.identity.sha : null, stands: order, against: deps.app?.sha ?? '' };
+    const sha = facts.installed.state === 'identified' ? facts.installed.identity.sha : null;
+    const against = deps.app?.sha ?? '';
+    if (order !== 'newer' && order !== 'incomparable' && order !== 'unknown') return { sha, stands: order, against };
+    const status = facts.status?.commit ?? null;
+    const build = buildCommit(deps.observedBuild?.(ref) ?? undefined) ?? (status !== null && /^[0-9a-f]{7,40}$/.test(status) ? status : null);
+    return { sha, stands: order, against, build };
   }
 
   function record(run: Run, link: LinkRecord | null): void {
@@ -435,7 +445,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
   /** The machine is enrolled with the key the head lists: its link recorded, the steps that ran kept. */
   function already(run: Run, facts: MachineFacts, name: string): void {
     const ref = facts.keys?.ref ?? facts.ref;
-    if (ref !== null) record(run, linkOf(run, facts, ref, standing(facts)));
+    if (ref !== null) record(run, linkOf(run, facts, ref, standing(facts, ref)));
     done(run, { kind: 'already', name }, ranSteps(run));
   }
 
@@ -452,7 +462,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     run.verified = true; // the address leads to the linked machine: its link is refreshed however the update ends
     const order = orderBuilds(deps.app, facts.installed);
     if (order === 'same') {
-      record(run, linkOf(run, facts, ref, standing(facts)));
+      record(run, linkOf(run, facts, ref, standing(facts, ref)));
       return done(run, { kind: 'current' }, ranSteps(run));
     }
     if (order === 'newer' || order === 'incomparable' || order === 'unknown') return fail(run, order === 'unknown' ? 'unknown-release' : order, 'checking', { values: { name } });
@@ -553,9 +563,9 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     if (port.signPending()) return fail(run, 'sign-pending', 'enrolling');
     const e: Enrolling = { generation: null, written: false, cancelled: false, redeemed: false, candidate: null, matched: false, unproven: 0, approving: null };
     run.enroll = e;
-    const writtenAt = now();
-    const reading = await mintAndWrite(run, e, name);
-    if (reading === null || !at(run, 'enrolling')) return;
+    const written = await mintAndWrite(run, e, name);
+    if (written === null || !at(run, 'enrolling')) return;
+    const { reading, writtenAt } = written;
     log(run, `mawsd enroll answered: ${reading.kind}${reading.kind === 'refused' ? ` ${reading.reason}` : ''}`);
     if (reading.kind === 'refused') return stopAfterCode(run, { reason: reading.reason, step: 'enrolling', technical: enrollTechnical(reading), values: reading.reason === 'hub-unreachable' ? { hub: (await port.head())?.hub ?? '' } : {} });
     if (reading.kind === 'unknown') {
@@ -584,7 +594,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
    * reduction leaves this function, so neither the code nor anything the machine printed is in scope after it. Null when
    * the run went on without it (refused, ended, or stopped by a failure it handled).
    */
-  async function mintAndWrite(run: Run, e: Enrolling, name: string): Promise<EnrollReading | null> {
+  async function mintAndWrite(run: Run, e: Enrolling, name: string): Promise<{ reading: EnrollReading; writtenAt: number } | null> {
     const started = await port.start({ name }, run.asker);
     if (!started.ok) {
       if (at(run, 'enrolling')) fail(run, 'start-refused', 'enrolling', { values: { reason: started.reason } });
@@ -598,11 +608,13 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
       return null;
     }
     e.written = true;
+    // A28's 200 s run from here: the channel that carries the code is invoked now
+    const writtenAt = now();
     try {
       const ran = await run.session!.run(remoteCommand({ program: wrapperOf(run), args: ['enroll', '--name', name, '--json'] }), { stdin: `${started.code}\n`, timeoutMs: ENROLL_COMMAND_MS });
-      return readEnroll(ran);
+      return { reading: readEnroll(ran), writtenAt };
     } catch (error) {
-      if (error instanceof SshTimeout) return { kind: 'unknown', exit: -1 };
+      if (error instanceof SshTimeout) return { reading: { kind: 'unknown', exit: -1 }, writtenAt };
       if (at(run, 'enrolling')) await stopAfterCode(run, { reason: 'connection-lost', step: 'enrolling', technical: 'the connection to the machine closed' });
       return null;
     }
@@ -691,7 +703,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     if (current !== run || ended(run)) return;
     const facts = run.facts!;
     const c = run.enroll!.candidate!;
-    record(run, linkOf(run, facts, c.ref, standing(facts)));
+    record(run, linkOf(run, facts, c.ref, standing(facts, c.ref)));
     done(run, { kind: 'added', name: c.name, version, synced, claude: facts.claude });
   }
 
@@ -735,7 +747,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
       const classified = await port.classify(c.ref, c.keyId).catch(() => ({ kind: 'none' }) as const);
       if (current !== run) return;
       if (classified.kind === 'listed') outcome = { kind: 'added', name: c.name, version: classified.version, synced: false, claude: run.facts?.claude ?? true };
-      else if (classified.kind === 'pending') outcome = { kind: 'pending', name: c.name };
+      else if (classified.kind === 'pending') outcome = { kind: 'pending', name: c.name, waits: classified.waits };
       left = classified.kind === 'fork' ? 'signed-fork' : e.unproven > 0 ? 'unsure' : 'unsigned';
     }
     const signed = outcome !== null || left === 'signed-fork';
@@ -743,7 +755,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     if (outcome?.kind === 'added') {
       outcome.synced = await sync(run);
       if (current !== run) return;
-      record(run, linkOf(run, run.facts!, e.candidate!.ref, standing(run.facts!)));
+      record(run, linkOf(run, run.facts!, e.candidate!.ref, standing(run.facts!, e.candidate!.ref)));
       return done(run, outcome);
     }
     if (outcome !== null) return done(run, outcome);

@@ -12,7 +12,8 @@
 //
 // `updateOffered` is §10's rule for Update mawsd, computed here in main so the window holds none of it: a Linux link,
 // its machine's connection up with a build that is not this app's, not a machine a delegation certified, and no record,
-// made by this very app build, of that very build (by its commit) as newer or as one it cannot order.
+// made by this very app build, of that very build as newer, as one it cannot order, or as one of no readable release:
+// that build is the record's full commit when it was read, or the commit the machine was seen running then.
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import * as z from 'zod';
@@ -25,7 +26,11 @@ const LinkSchema = z.strictObject({
   host: z.union([z.strictObject({ alias: z.string().min(1) }), z.strictObject({ typed: z.string().min(1) })]),
   platform: z.enum(['linux', 'darwin']),
   arch: z.enum(['x64', 'arm64']),
-  mawsd: z.strictObject({ sha: z.string().regex(/^[0-9a-f]{40}$/).nullable(), stands: StandsSchema, against: z.string() }).nullable(),
+  // `build`: the commit the machine's mawsd was seen running when the record was made (its handshake's build, or its
+  // `status`), kept with a record that hides the mark, so that one hides the mark for that build alone (Acceptance 12)
+  mawsd: z
+    .strictObject({ sha: z.string().regex(/^[0-9a-f]{40}$/).nullable(), stands: StandsSchema, against: z.string(), build: z.string().regex(/^[0-9a-f]{7,40}$/).nullable().optional() })
+    .nullable(),
 });
 const FileSchema = z.strictObject({ version: z.literal(1), machines: z.array(LinkSchema) });
 
@@ -117,7 +122,8 @@ export function updateOffered(input: {
   const record = link.mawsd;
   if (record === null || app.sha === null || record.against !== app.sha) return true;
   if (record.stands !== 'newer' && record.stands !== 'incomparable' && record.stands !== 'unknown') return true;
-  // only that very build is hidden: the record's commit is the one the endpoint names (a record with no readable identity
-  // identified no build, and hides none)
-  return record.sha === null || !record.sha.startsWith(there);
+  // only that very build is hidden: the one the record names, by its full commit or the commit seen running (a record
+  // that names neither hides none)
+  const names = (commit: string | null | undefined) => commit != null && (commit.startsWith(there) || there.startsWith(commit));
+  return !(names(record.sha) || names(record.build));
 }

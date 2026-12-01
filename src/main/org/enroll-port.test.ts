@@ -3,7 +3,7 @@
 // 5fc131cb7): A34's classification reads the head and the slot as one snapshot, and a refusal's kind.
 import { generateSigningKey, keyId, type OrgState, type SignedOrgState } from '../../../apps/org-protocol/src/index.ts';
 import { describe, expect, it } from 'vitest';
-import { createEnrollPort, refusalKind, type EnrollPortDeps } from './enroll-port';
+import { createEnrollPort, type EnrollPortDeps } from './enroll-port';
 
 const REF = 'AAAAAAAAAAAAAAAAAAAAAA';
 
@@ -31,7 +31,7 @@ describe('A34: the candidate classified on one snapshot of the head and the slot
     const before = state(4, []);
     const after = state(5, [{ name: 'build-box', ref: REF, pub: key.pub, owners: [] }]);
     let head = before;
-    let slot: ReturnType<EnrollPortDeps['slot']> = { state: after.state, fork: false, refused: null };
+    let slot: ReturnType<EnrollPortDeps['slot']> = { state: after.state, fork: false, waits: 'retrying' };
     let reads = 0;
     const p = port({
       view: () => ({ head: () => head, certificates: () => ({ certs: [] }) as never }),
@@ -47,23 +47,32 @@ describe('A34: the candidate classified on one snapshot of the head and the slot
     expect(await p.classify(REF, id)).toEqual({ kind: 'listed', version: 5 });
   });
 
-  it('a slot that lists the key is pending, or a fork when the signer judged it one or the hub refused it for good', async () => {
+  it('reads both again when the head is replaced at the same version (a recovery): the head after it decides', async () => {
+    const key = await generateSigningKey();
+    const id = await keyId(key.pub);
+    const rewound = state(4, []);
+    const recovered = state(4, [{ name: 'build-box', ref: REF, pub: key.pub, owners: [] }]);
+    let head = rewound;
+    let reads = 0;
+    const p = port({
+      view: () => ({ head: () => head, certificates: () => ({ certs: [] }) as never }),
+      slot: () => {
+        if (reads++ === 0) head = recovered; // replaced between the head's read and the slot's, its version unchanged
+        return null;
+      },
+    });
+    expect(await p.classify(REF, id)).toEqual({ kind: 'listed', version: 4 });
+  });
+
+  it('a slot that lists the key is pending with what it waits on, and a fork only on the signer’s own verdict', async () => {
     const key = await generateSigningKey();
     const id = await keyId(key.pub);
     const proposed = state(5, [{ name: 'build-box', ref: REF, pub: key.pub, owners: [] }]).state;
-    const view = () => ({ head: () => state(4, []), certificates: () => ({ certs: [] }) as never });
-    const kind = async (slot: ReturnType<EnrollPortDeps['slot']>) => (await port({ view, slot: () => slot }).classify(REF, id)).kind;
-    expect(await kind({ state: proposed, fork: false, refused: null })).toBe('pending');
-    expect(await kind({ state: proposed, fork: false, refused: '503 hub-updating' })).toBe('pending');
-    expect(await kind({ state: proposed, fork: false, refused: 'not-head' })).toBe('pending');
-    expect(await kind({ state: proposed, fork: true, refused: 'not-head' })).toBe('fork');
-    expect(await kind({ state: proposed, fork: false, refused: '409 bad-signature' })).toBe('fork');
-    expect(await kind(null)).toBe('none');
-  });
-
-  it('reads a refusal as transient or terminal', () => {
-    expect(refusalKind(null)).toBeNull();
-    for (const detail of ['503 hub-updating', '502', 'not-head', 'rollback', 'credentials (401)', 'denied (403)', 'unreachable (fetch failed)']) expect(refusalKind(detail), detail).toBe('transient');
-    for (const detail of ['409 bad-signature', '400 malformed', '409 not-root-signed']) expect(refusalKind(detail), detail).toBe('terminal');
+    const held = state(4, []);
+    const view = () => ({ head: () => held, certificates: () => ({ certs: [] }) as never });
+    const classify = async (slot: ReturnType<EnrollPortDeps['slot']>) => port({ view, slot: () => slot }).classify(REF, id);
+    for (const waits of ['retrying', 'blocked', 'refused'] as const) expect(await classify({ state: proposed, fork: false, waits })).toEqual({ kind: 'pending', waits });
+    expect(await classify({ state: proposed, fork: true, waits: 'refused' })).toEqual({ kind: 'fork' });
+    expect(await classify(null)).toEqual({ kind: 'none' });
   });
 });

@@ -5,8 +5,9 @@
 // A19 decides from identities alone, before any pack is fetched or any code minted: the machine's own account
 // (`keys --json`, through the probe) and the verified head. Keys not read (no mawsd there, or one not running) never
 // make a new enrollment by themselves: the decision is `deferred` to the read after the install, and the run fails
-// there when they still cannot be read. A machine enrolled in this org whose ref the head does not list needs the head
-// read again before it is refused (`reread`, the fifth row), which the run does.
+// there when they still cannot be read. Every row that rests on the head not listing a known ref (a new enrollment,
+// and the fifth row, a machine enrolled in this org) is decided only on a head read again (`reread`, which the run does
+// before asking again with `reread: true`); the fifth row then looks at the signer's slot, also the run's (`fifth`).
 import type { StepId } from '@shared/ipc/schema/ssh';
 import type { EnrollHead } from '../org/enroll-port';
 import type { MachineFacts } from './types';
@@ -17,8 +18,8 @@ export type Decision =
   | { kind: 'already'; name: string }
   | { kind: 'refused'; reason: string; values: Record<string, string> };
 
-/** A19's rows that `head` can answer; `reread` where the answer turns on the head not listing an enrolled machine's ref. */
-export function decideA19(head: EnrollHead, facts: MachineFacts): Decision | 'reread' {
+/** A19's rows that `head` can answer; `reread` where the answer turns on the head not listing a known ref and it was not read again yet. */
+export function decideA19(head: EnrollHead, facts: MachineFacts, options: { reread: boolean }): Decision | 'reread' | 'fifth' {
   const keys = facts.keys;
   const ref = keys?.ref ?? facts.ref;
   const listed = ref === null ? null : head.lists(ref);
@@ -30,7 +31,8 @@ export function decideA19(head: EnrollHead, facts: MachineFacts): Decision | 're
     if (enrolled && keys.keyId !== null && keys.keyId === listed.keyId) return { kind: 'already', name: listed.name };
     return { kind: 'refused', reason: 'listed-differs', values: { name: listed.name } };
   }
-  return enrolled ? 'reread' : { kind: 'new' };
+  if (ref !== null && !options.reread) return 'reread';
+  return enrolled ? 'fifth' : { kind: 'new' };
 }
 
 /** Each listed step's mark: done before where the run stands, its own running or failed, the rest waiting. */

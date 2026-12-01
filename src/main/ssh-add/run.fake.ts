@@ -39,7 +39,7 @@ import { orgFiles } from '../org/files';
 import { startHeldOrg, type HeldOrg } from '../org/held';
 import type { EnrollmentKey, HubClient, HubResult, MintedEnrollment, Served } from '../org/hub-client';
 import { heldOrgSession, type SignedIn } from '../org/session';
-import { createOrgSigner, type OrgSigner, type SignOutcome } from '../org/signer';
+import { createOrgSigner, isRaceRefusal, type OrgSigner, type SignOutcome } from '../org/signer';
 import { createSigningStore, type SigningStore } from '../org/signing-store';
 import type { SshAsk, SshPrompt, SshSession, SshTarget } from '../ssh';
 import { scriptedSession, type Ran } from './session.fake';
@@ -157,6 +157,8 @@ export type Machine = {
   installed: Installed;
   /** What `enroll` does in place of redeeming the code as mawsd does; `redeem()` does what mawsd does. */
   enroll?: (code: string, redeem: () => Promise<void>) => Promise<{ code: number; stdout?: string; stderr?: string } | Error>;
+  /** The commit its running mawsd reports in `status`, when it is not the identity's (an identity that does not read). */
+  runningCommit?: string;
   /** The probe cannot read the machine's keys (its `keys --json` fails), though its mawsd runs. */
   keysUnread?: boolean;
   /** What `keys --json` answers in place of the machine's own account, read by its count. */
@@ -186,6 +188,10 @@ export type Harness = {
   /** How many times the manifest was asked for, and whether it fails. */
   manifests: number;
   manifestFails: boolean;
+  /** The pack source the run reads (its methods can be replaced per case). */
+  packs: PackSource;
+  /** The build text each machine's handshake named, by ref (`MachineState.build`, while its RL2 link is up). */
+  observed: Map<string, string>;
   installAnswer: ((machine: Machine) => Promise<{ change: 'installed' | 'replaced' | 'same'; release: string; leftover: null }>) | null;
   installHangs: boolean;
   dialogs: number;
@@ -252,7 +258,7 @@ export function factsOf(m: Machine, machineKeyId: string | null): MachineFacts {
     wrapper: m.wrapper ? `${profile}/mawsd/bin/mawsd` : null,
     ref: m.wrapper ? m.ref : null,
     installed: m.os === 'Linux' ? m.installed : { state: 'absent' },
-    status: m.wrapper ? { running: m.running, commit: m.running ? APP.sha.slice(0, 8) : null, ref: m.ref } : null,
+    status: m.wrapper ? { running: m.running, commit: !m.running ? null : (m.runningCommit ?? (m.installed.state === 'identified' ? m.installed.identity.sha.slice(0, 8) : null)), ref: m.ref } : null,
     keys: m.wrapper && m.running && m.keysUnread !== true ? { enrollment: m.enrollment, name: m.name, org: m.org, ref: m.ref, delegated: m.delegated, keyId: machineKeyId } : null,
     claude: m.claude,
     unusualPath: false,
@@ -322,6 +328,18 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
   const session = heldOrgSession({} as SignedIn);
   held.onAdopted(() => session.changed());
   const hub = new FakeHub([...o.chain]);
+  // The hub as the org session hands it to the signer: an Access end or a denial in an answer disables it (`signerHub`)
+  const signerHub = new Proxy(hub, {
+    get(target, key, receiver) {
+      const value = Reflect.get(target, key, receiver) as unknown;
+      if (key !== 'postState') return typeof value === 'function' ? value.bind(target) : value;
+      return async (signed: SignedOrgState) => {
+        const answer = await target.postState(signed);
+        if (!answer.ok && (answer.kind === 'credentials' || answer.kind === 'denied')) h.online = false;
+        return answer;
+      };
+    },
+  });
   const linksFile = join(dir, 'ssh-machines.json');
   const h = {
     hub,
@@ -337,6 +355,7 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
     installs: 0,
     manifests: 0,
     manifestFails: false,
+    observed: new Map(),
     installAnswer: null,
     installHangs: false,
     dialogs: 0,
@@ -374,7 +393,7 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
     held: () => held,
     signer: () => stateSigner,
     marked: () => true,
-    hub: () => (h.online ? hub : null),
+    hub: () => (h.online ? signerHub : null),
     store,
     deliveries: { obligation: () => null, send: async () => {} },
     log: () => {},
@@ -403,7 +422,8 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
       const file = store.get();
       const pending = h.signer.pending();
       if (file === 'damaged' || file.pending === null || pending === null) return null;
-      return { state: file.pending.signed.state, fork: pending.fork, refused: pending.refused };
+      const waits = !h.online || pending.unsent !== null ? 'blocked' : pending.refused !== null && !isRaceRefusal(pending.refused) ? 'refused' : 'retrying';
+      return { state: file.pending.signed.state, fork: pending.fork, waits };
     },
     reread: async () => {
       const read = await hub.chain(held.head().state.version);
@@ -435,6 +455,7 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
       return { archive: '/nonexistent/pack.tar.gz', pack: MANIFEST.packs[`linux-${arch}`] };
     },
   };
+  h.packs = packs;
 
   let keysReads = 0;
   const wrapperSession = () => {
@@ -505,6 +526,7 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
     },
     app: APP,
     links: h.links,
+    observedBuild: (ref) => h.observed.get(ref) ?? null,
     now: () => h.clock.now,
     sleep: async (ms) => {
       h.clock.now += ms;

@@ -1235,6 +1235,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
           packs: packSource({ base: PACKS_BASE, fetch: globalThis.fetch, build: __MAWS_SOURCE__, cacheDir: join(app.getPath('userData'), 'mawsd-packs') }),
           app: __MAWS_SOURCE__ === null ? null : { sha: __MAWS_SOURCE__.sha, order: __MAWS_SOURCE__.order },
           links: sshLinks,
+          observedBuild: (ref) => machineStates.find((m) => m.ref === ref)?.build ?? null,
           log: (line) => console.log(line),
         });
   const sshAdd = registerSshAddHandlers({

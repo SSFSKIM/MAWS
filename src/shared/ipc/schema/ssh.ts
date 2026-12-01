@@ -52,7 +52,9 @@ export const SshAddStatusSchema = z
     outcome: z
       .discriminatedUnion('kind', [
         z.strictObject({ kind: z.literal('added'), name: z.string(), version: z.number().int().positive(), synced: z.boolean(), claude: z.boolean() }),
-        z.strictObject({ kind: z.literal('pending'), name: z.string() }),
+        // A34: signed and in the signer's slot, and what it waits on (Decision Log 42): the signer posting it again
+        // (`retrying`), the hub's use disabled (`blocked`), or a refusal of the hub's the Org page shows (`refused`)
+        z.strictObject({ kind: z.literal('pending'), name: z.string(), waits: z.enum(['retrying', 'blocked', 'refused']) }),
         z.strictObject({ kind: z.literal('already'), name: z.string() }),
         z.strictObject({ kind: z.literal('updated') }),
         z.strictObject({ kind: z.literal('current') }),

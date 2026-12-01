@@ -245,6 +245,14 @@ export async function judgePending(pending: Pending, view: HeldOrg): Promise<'he
   return head.state.version === version - 1 && (await stateHash(head.state)) === pending.parent ? 'candidate' : 'fork';
 }
 
+/**
+ * A lost race (409 `not-head` or `rollback`): the signer follows the hub's chain and judges the slot itself (settled, or
+ * a fork). `pending().refused` names such a refusal by its bare code; every other refusal by `describe`'s text, which
+ * the Org page shows as the hub's refusal (board ticket 934 reads the one apart from the other, `isRaceRefusal`).
+ */
+const RACE_REFUSALS: ReadonlySet<string> = new Set(['not-head', 'rollback']);
+export const isRaceRefusal = (refused: string): boolean => RACE_REFUSALS.has(refused);
+
 const describe = (answer: Exclude<HubResult<unknown>, { ok: true }>): string =>
   answer.kind === 'status' ? `${answer.status}${answer.error === null ? '' : ` ${answer.error}`}` : answer.kind === 'unreachable' ? `unreachable (${answer.detail})` : `${answer.kind} (${answer.status})`;
 
@@ -477,7 +485,7 @@ export function createOrgSigner(deps: OrgSignerDeps): OrgSigner {
     }
     const answer = await hub.postState(signed);
     // The refusal the status names is the outcome's detail; no answer is no refusal (the slot only waits).
-    const lost = !answer.ok && answer.kind === 'status' && answer.status === 409 && (answer.error === 'not-head' || answer.error === 'rollback');
+    const lost = !answer.ok && answer.kind === 'status' && answer.status === 409 && answer.error !== null && RACE_REFUSALS.has(answer.error);
     heard(signed, answer.ok || answer.kind === 'unreachable' ? null : lost ? answer.error : describe(answer));
     if (answer.ok) {
       log(`version ${version} accepted by the hub`);
@@ -504,7 +512,7 @@ export function createOrgSigner(deps: OrgSignerDeps): OrgSigner {
       return { ok: true, version };
     }
     log(`version ${version}: the hub answered ${describe(answer)}; it stays pending`);
-    if (answer.kind === 'status' && answer.status === 409 && (answer.error === 'not-head' || answer.error === 'rollback')) {
+    if (answer.kind === 'status' && answer.status === 409 && answer.error !== null && RACE_REFUSALS.has(answer.error)) {
       await follow(hub, asked);
       // The hub's chain holds it after all (an earlier post of the same bytes): settled.
       if (await clearIfHeld()) return { ok: true, version };
