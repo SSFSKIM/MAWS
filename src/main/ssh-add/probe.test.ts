@@ -9,6 +9,7 @@ import { join, relative } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 import { orderBuilds, PROBE_SCRIPT, probeMachine, readProbe, refuseMachine, targetOf } from './probe';
+import { SshTimeout } from '../ssh';
 import { localSession, scriptedSession } from './session.fake';
 import type { MachineFacts } from './types';
 
@@ -279,6 +280,11 @@ describe('probeMachine through a session', () => {
     const fresh = scriptedSession(() => ({ code: 0, stdout: FRESH_LINUX }));
     await probeMachine(fresh);
     expect(fresh.ran).toHaveLength(1);
+  });
+
+  it('reads a wrapper that outlives its bound as not running', async () => {
+    const session = scriptedSession((command) => (command === 'sh' ? { code: 0, stdout: MAC } : new SshTimeout(30_000)));
+    expect(await probeMachine(session)).toMatchObject({ status: { running: false, commit: null, ref: REF }, keys: null });
   });
 
   it('lets a lost connection through', async () => {

@@ -20,7 +20,7 @@
 // `orderBuilds` is this Mac's early answer to how the machine's build stands to the app's (A35); the one that decides is
 // made on the machine, under the install's lock.
 import { compareIdentity } from '../../../scripts/build-identity.mjs';
-import type { SshSession } from '../ssh';
+import { SshTimeout, type SshSession } from '../ssh';
 import { remoteCommand, unquotable } from './commands';
 import { machineFailure, type Enrollment, type Identity, type Installed, type MachineFacts, type MachineFailure } from './types';
 
@@ -200,10 +200,20 @@ export async function probeMachine(session: SshSession): Promise<MachineFacts> {
   const facts = readProbe((await session.run({ script: PROBE_SCRIPT })).stdout);
   const { wrapper } = facts;
   if (wrapper === null || !wrapper.startsWith('/') || unquotable(wrapper)) return facts;
-  const status = await session.run(remoteCommand({ program: wrapper, args: ['status', '--json'] }), { timeoutMs: STATUS_MS });
-  const read = status.code === 0 || status.code === 3 ? readStatus(status.stdout, facts.ref) : { running: false, commit: null, ref: facts.ref };
-  const keys = read.running ? await session.run(remoteCommand({ program: wrapper, args: ['keys', '--json'] }), { timeoutMs: STATUS_MS }) : null;
+  const status = await bounded(session, wrapper, 'status');
+  const read = status !== null && (status.code === 0 || status.code === 3) ? readStatus(status.stdout, facts.ref) : { running: false, commit: null, ref: facts.ref };
+  const keys = read.running ? await bounded(session, wrapper, 'keys') : null;
   return { ...facts, status: read, ref: read.ref, keys: keys !== null && keys.code === 0 ? readKeys(keys.stdout) : null };
+}
+
+// A wrapper command, or null when it outlived its bound: a mawsd that does not answer is one that is not running.
+async function bounded(session: SshSession, wrapper: string, command: 'status' | 'keys'): Promise<{ code: number; stdout: string } | null> {
+  try {
+    return await session.run(remoteCommand({ program: wrapper, args: [command, '--json'] }), { timeoutMs: STATUS_MS });
+  } catch (error) {
+    if (error instanceof SshTimeout) return null;
+    throw error;
+  }
 }
 
 /** The platform and processor a machine's facts name, in the app's words; null for anything MAWS does not run on. */
