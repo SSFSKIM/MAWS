@@ -2,48 +2,51 @@
 
 > **Root:** `docs/charter.md`, the root spec. **Child:** board ticket 934, a ticket of the UX wave's lane (§3, "The UX wave"), building on P5's children O2 (`mawsd`), O7 (the machine menu) and O8 (the Org page's enrollment, M4b). **Parent pin:** the charter's blob `254d00aa419ca4504aa17c4582d583837fca6990` at master `5fc131cb7`; every statement about the code below was checked against that commit.
 >
-> **Contracts:** X2 gains one namespace, `ssh.*`, and `machines.list` gains one optional field (Interfaces). X7 binds the new surfaces (tokens only). No other contract of X1 to X8 changes. D-1 is untouched: nothing here drives the engine. D-11 stands: the app stays macOS arm64, and `mawsd` runs on Linux. D-14 and D-20 are followed where Claude Desktop has the surface (the SSH prompts, the host-key dialog, the failure pattern); the host list goes past the benchmark by the owner's ruling. One ruling recorded in a phase's documents is amended, P5 O2's Decision 19; the entry is drafted under "The charter's Decision Log entry".
+> **Contracts:** X2 gains one namespace, `ssh.*`, `machines.list` gains one optional field, and `org.status`'s `enrolling` gains one field (Interfaces). X7 binds the new surfaces (tokens only). No other contract of X1 to X8 changes. D-1 is untouched: nothing here drives the engine. D-11 stands: the app stays macOS arm64, and `mawsd` runs on Linux. D-14 and D-20 are followed where Claude Desktop has the surface (the SSH prompts, the host-key dialog, the failure pattern); the host list goes past the benchmark by the owner's ruling. One ruling recorded in a phase's documents is amended, P5 O2's Decision 19; the entry is drafted under "The charter's Decision Log entry".
 >
-> **State:** the owner answered the ticket's questions on 2026-12-01 and ux-wave decided the rest from the facts (the ticket's comment of 2026-12-01). The ticket asks for the owner's look at the design before anything is built; that look is the first open line of Progress.
+> **State:** the owner answered the ticket's questions on 2026-12-01 and ux-wave decided the rest from the facts (the ticket's comment of 2026-12-01). Two reviews read this document at `21051b827`, and it was revised to their findings the same day (Decision Log 11 to 27). The ticket asks for the owner's look at the design before anything is built.
 
 ## Purpose
 
 Today a person adds a machine to their org in two places. On their Mac they make a code in MAWS. On the other machine they must already have `mawsd` installed and running, open a terminal there, run `mawsd enroll`, paste the code, then read three values back and compare them by eye before they approve with Touch ID. On a Linux server, installing `mawsd` first means cloning this repository there and building it with a compiler.
 
-After this work, the person does it from one place. In a new chat's machine menu they choose Add machine…, pick a host from their own SSH configuration (or type one), and watch one sheet go through Connecting, Checking the machine, Installing mawsd, Enrolling, Approve and Done. MAWS connects with the system `ssh`, installs `mawsd` on a Linux host from a pack built for this exact build of the app, passes the enrollment code over the SSH session, compares the machine's keys itself, and asks for Touch ID. The machine then appears in the machine menu. A machine whose `mawsd` is older than the app shows Update mawsd, which runs the same install again.
+After this work, the person does it from one place. In a new chat's machine menu, or on the Org page, they choose to add a machine, pick a host from their own SSH configuration (or type one), and watch one sheet go through Connecting, Checking the machine, Installing mawsd, Enrolling, Approve and Done. MAWS connects with the system `ssh`, installs `mawsd` on a Linux host from a pack built for this exact build of the app, passes the enrollment code over the SSH session, compares the machine's keys itself, and asks for the approval. The machine then appears in the machine menu. A machine whose `mawsd` is older than the app shows Update mawsd, which runs the same install again.
 
-How to see it working: on a Mac signed in as an admin whose Mac can sign, open a new chat, open the machine chip, Remote machine ›, Add machine…. The picker lists the aliases of `~/.ssh/config`. Pick a Linux host that has never run MAWS. Within a few minutes, with one Touch ID, the sheet reads "Added build-box." and build-box is offered in the machine menu.
+How to see it working: on a Mac signed in as an admin whose Mac can sign, open a new chat, open the machine chip, Remote machine ›, Add machine…. The picker lists the aliases of `~/.ssh/config`. Pick a Linux host that has never run MAWS. Within a few minutes, with one Continue and one Touch ID, the sheet reads "Added build-box." and build-box is offered in the machine menu.
 
 ## Progress
 
 - [x] (2026-12-01) The research brief: MAWS's enrollment and install as built, devcloud's `vm adopt`, Claude Desktop's SSH feature, VS Code and Zed, and ten questions.
 - [x] (2026-12-01) The owner's answers (hosts, the picker, a Mac target, updates) and ux-wave's decisions from the facts (the ticket's comment).
 - [x] (2026-12-01) This document written; the brief's load-bearing claims read against the code at the pin and the system `ssh` probed on a Mac (Decision Log 2 to 10).
-- [x] (2026-12-01) The author's own review of this document: the acceptance list, the run's table and each milestone's gates completed; the undo of an unsigned enrollment (A31) added after reading the hub's registry (Decision Log 9).
-- [ ] The owner's look at this design, which the ticket asks for before building. The three calls put to them are under "Open with the owner".
-- [ ] The independent spec review and the buildability review of the execution section (Decision Log 1).
-- [ ] M1: the Linux packs, built by CI and published.
-- [ ] M2: the SSH connection.
-- [ ] M3: checking a machine and installing `mawsd` on it.
-- [ ] M4: the run, the enrollment and the `ssh.*` commands.
-- [ ] M5: the window.
-- [ ] M6: acceptance.
+- [x] (2026-12-01) The author's own review: the acceptance list, the run's table and each milestone's gates completed.
+- [x] (2026-12-01) The independent spec review and the buildability review, both at `21051b827`, both "needs attention".
+- [x] (2026-12-01) The revision to those reviews: the three open calls settled, the automatic undo and the inferred re-enrollment removed, and the reviews' other findings fixed, each with its test in the milestone that owns it (Decision Log 11 to 26). The system `ssh` probed again for three of them (Decision Log 27). The author's own review of the revision.
+- [ ] The owner's look at this design, which the ticket asks for before building. One call is theirs to confirm (Design, "To confirm with the owner").
+- [ ] M1: `mawsd`'s side.
+- [ ] M2: the packs, built by CI and published.
+- [ ] M3: the SSH connection.
+- [ ] M4: checking a machine and installing `mawsd` on it.
+- [ ] M5: the run, the enrollment and the `ssh.*` commands.
+- [ ] M6: the window.
+- [ ] M7: acceptance.
 - [ ] The branch review (Decision Log 1), then the retrospective.
 
 ## Terms
 
 - **`mawsd`**: the per-machine daemon (`src/mawsd/`). It keeps a machine's sessions running without the app and holds the machine's one connection to the hub. It is not a separate program: it is `out/main/mawsd.js` of MAWS's own build, run by a Node runtime.
 - **Pack**: a directory `pnpm mawsd:pack` assembles (`scripts/mawsd-pack.mjs`) with `mawsd`'s code, its three runtime dependencies, the session host binary and, on Linux, a pinned Node. `mawsd install`, run from a pack, copies it to `~/.local/share/maws/mawsd/releases/<release>/` and points `current` at it (`src/mawsd/release.ts`). A release's name is `<version>-<commit>-<content hash>`.
-- **Enrollment**: an admin's Mac mints a one-time code; the machine redeems it and posts its key to the hub; the admin's Mac signs the machine into the org state after Touch ID (`src/main/org/enroll.ts`, `src/endpoint/enroll.ts`).
+- **Enrollment**: an admin's Mac mints a one-time code; the machine redeems it and posts its key to the hub; the admin's Mac signs the machine into the org state after a confirmation and Touch ID (`src/main/org/enroll.ts`, `src/endpoint/enroll.ts`).
 - **Hub**: the org's server, which relays between machines and stores the signed org state. It is never trusted with a machine's key: the code carries a secret the hub never sees, and the machine's post is checked against it.
 - **Alias**: a `Host` name in `~/.ssh/config`, such as `build-box`. `ssh build-box` applies every option the person wrote under it.
 - **Askpass**: a program `ssh` runs to ask a question when it has no terminal (`SSH_ASKPASS`). It gets the question as its argument and prints the answer.
 - **Master and channels**: one `ssh` process that holds the authenticated connection (`ControlMaster`), and further `ssh` processes that open commands through its socket without signing in again.
+- **The step-up confirmation**: the native sheet main shows before every signature of the org state: what is about to be signed, with Continue and Cancel, and Touch ID after Continue (`src/main/device/step-up-sheet.ts`, wired in `src/main/app.ts`).
 - **Link**: the record, on this Mac, that an SSH host is an enrolled machine (`<userData>/ssh-machines.json`).
 
 ## Design
 
-Decisions carry ids (A1 to A32) so code and tests can cite them.
+Decisions carry ids (A1 to A36) so code and tests can cite them. A31 is withdrawn and its id is not reused (Decision Log 12).
 
 ### 1. The entry and who may use it
 
@@ -51,34 +54,38 @@ Decisions carry ids (A1 to A32) so code and tests can cite them.
 
 **A2.** Someone who may not enroll sees what they see today: Add machine… greyed with its reason (`enrollRefusal` in `src/renderer/src/stores/org-enroll.ts`), and no SSH list. The picker never opens for them. A request an admin approves on their own Mac is a new org feature; it is on the backlog as "Ask an admin to add a machine" and is not designed here.
 
-**A3.** The Org page keeps its own "Enroll a machine…", which opens today's sheet. Whether it should open the picker too is the owner's (Open with the owner, 1).
+**A3.** The Org page's "Enroll a machine…" (`src/renderer/src/settings-tab/org/MachinesGroup.tsx`) opens the same picker. There is one way to add a machine, and the picker's last row, "Enroll with a code…", is the way to today's sheet from both places. A machine row's "Re-enroll…" keeps opening today's sheet for that machine: re-enrollment stays a code's (A19).
 
 ### 2. The picker
 
 One dialog, titled "Add a machine", with four parts in this order:
 
-1. A search field, holding the keyboard when the dialog opens. It filters the hosts by alias and by the resolved `user@hostname`.
-2. A group labelled "SSH Config": one row per alias (§3), the alias first and its `user@hostname` muted after it (`:port` appended when the port is not 22).
+1. A search field, holding the keyboard when the dialog opens. It filters the hosts by alias and by the detail shown.
+2. A group labelled "SSH Config": one row per alias (§3), the alias first and, muted after it, what its own block says of where it leads (A6).
 3. "+ Connect to SSH Host…", which turns the search field into a field for a typed target (§3, A7).
 4. "Enroll with a code…", which closes the picker and opens today's sheet (`EnrollNewMachine`) for a machine this Mac cannot reach over SSH.
 
 **A4.** A row whose alias has a link (§10) to a machine the org still lists also reads "Enrolled as {name}", after its detail. Picking it does one of two things. When the picker was opened from a chat and that machine is among the machine menu's ready choices (`readMachines` in `src/renderer/src/sessions/remote-setup.ts`), the machine is chosen for that chat and the picker closes: that is the owner's "goes to that machine". Otherwise the row is drawn as the menu draws a machine that cannot be chosen, with the same reason. When the machine's `mawsd` is older than the app (§10), the row carries the action "Update mawsd", which opens the sheet for an update.
 
-**A5.** Picking any other row, or confirming a typed target, closes the picker and opens the sheet (§4). The picker does nothing over the network itself: listing reads files and runs `ssh -G`, which connects to nothing.
+**A5.** Picking any other row, or confirming a typed target, closes the picker and opens the sheet (§4). Opening and listing start no process and connect to nothing (A6).
 
 Empty states: with no alias, the group reads "No hosts in ~/.ssh/config"; with a search that matches none, "No host matches".
 
 ### 3. Which hosts, and how one is named
 
-**A6.** The list is the `Host` aliases of `~/.ssh/config`, in file order, following `Include` (paths relative to `~/.ssh`, `~` and globs expanded, to ssh's own depth of 16), skipping any pattern that contains `*` or `?` or starts with `!`, and listing an alias once. `Match` blocks name no alias. `known_hosts` is not read: it is often hashed and full of hosts the person never named. MAWS reads the file only to find the names. It never writes `~/.ssh/config`, and it never works out what an alias means: each alias's `user`, `hostname` and `port` come from `ssh -G <alias>`, so `Include`, `Match`, and every default resolve as they do in a terminal. Each `ssh -G` is bounded at 2 s, and an alias whose `-G` fails is listed without its detail. Rejected: a parser of MAWS's own for the options, which would drift from ssh's.
+**A6. Listing reads files and runs nothing.** The list is the `Host` aliases of `~/.ssh/config`, in file order, following `Include` (paths relative to `~/.ssh`, `~` and globs expanded, to ssh's own depth of 16), skipping any pattern that contains `*` or `?` or starts with `!`, and listing an alias once. `Match` blocks name no alias. `known_hosts` is not read: it is often hashed and full of hosts the person never named. MAWS never writes `~/.ssh/config`.
+
+The enumeration is a parser of MAWS's own that executes nothing, and `ssh -G` is not run for the list. `ssh -G` evaluates the whole configuration for the host it is given, and a `Match exec` line runs its command while it does; run once per row, that would start the person's commands every time the picker opened, for hosts they never picked. So a row's detail is only what can be read without running anything: the `HostName`, `User` and `Port` written literally in the block that names the alias, shown as `user@hostname` (`:port` when it is not 22), and nothing where the block writes none or writes a `%` token. The detail is a hint to recognise the row by; it decides nothing.
+
+`ssh -G <alias>` runs once, after the person picks a host, as the first act of Connecting (A11). A command a `Match exec` names runs then, exactly as it would when ssh connects a moment later.
 
 **A7.** A typed target is `[user@]host[:port]`, with an IPv6 host in brackets. Anything else is refused in the field: "Type a host as user@host or user@host:port." A target never starts with `-`, and every `ssh` call puts `--` before the destination, so no text a person types or a config names is ever read as an option.
 
-**A8.** MAWS dials the alias itself (`ssh -- build-box`), not the `HostName` that `-G` resolved. Claude Desktop dials the resolved name, which skips the person's `Match host` blocks, and it has to tell them so; dialling the alias keeps one rule: the connection is the one `ssh build-box` makes in a terminal. A typed target is dialled as typed, with `-p <port>` when it names one.
+**A8.** MAWS dials the alias itself (`ssh -- build-box`), not the `HostName` that `-G` resolved. Claude Desktop dials the resolved name, which skips the person's `Match host` blocks, and it has to tell them so; dialling the alias keeps one rule: the connection is the one `ssh build-box` makes in a terminal, but for the floor of A11. A typed target is dialled as typed, with `-p <port>` when it names one.
 
 ### 4. The sheet
 
-One sheet shows the whole run. Its title is "Add {host}", "Re-enroll {name}" or "Update mawsd on {host}", where {host} is the alias or the typed target as the person wrote it. It lists the steps, each with a mark (waiting, running, done, failed):
+One sheet shows the whole run. Its title is "Add {host}" or "Update mawsd on {host}", where {host} is the alias or the typed target as the person wrote it. It lists the steps, each with a mark (waiting, running, done, failed):
 
     Connecting
     Checking the machine
@@ -87,39 +94,46 @@ One sheet shows the whole run. Its title is "Add {host}", "Re-enroll {name}" or 
     Approve
     Done
 
-A step that does not apply is not listed: a Mac target has no "Installing mawsd", and an update has no "Enrolling" or "Approve". Under the running step, one quiet line may say what is happening ("Copying to build-box… 12 of 48 MB").
+A step that does not apply is not listed: a Mac target has no "Installing mawsd", and an update has no "Enrolling" or "Approve". Under the running step, one quiet line may say what is happening ("Copying to build-box… 12 of 48 MB"). The marks come from the run's status, which names each step's state itself (Interfaces 6), so a sheet opened on a run that already failed draws the failed step right without having seen what came before.
 
-After Checking the machine, an add stops once for the person (**A9**): the sheet shows the machine's name in an editable field (§7), one sentence saying what will happen, and one button. On Linux the sentence is "MAWS installs mawsd in your home folder on {host}, then enrolls it." and the button is Install. Where nothing will be installed (a Mac that runs MAWS, or a Linux host whose `mawsd` is already this build's or newer) the sentence is "{host} already runs mawsd. Nothing is installed." and the button is Enroll. Nothing is copied to the machine before that press. An update does not stop: the press on Update mawsd was the consent.
+After Checking the machine, an add stops once for the person (**A9**): the sheet shows the machine's name in an editable field (§7), one sentence saying what will happen, and one button. On Linux the sentence is "MAWS installs mawsd in your home folder on {host}, then enrolls it." and the button is Install. Where nothing will be installed (a Mac that runs MAWS, or a Linux host whose `mawsd` is already this build's or one MAWS will not replace) the sentence is "{host} already runs mawsd. Nothing is installed." and the button is Enroll. Nothing is copied to the machine before that press. An update does not stop: the press on Update mawsd was the consent.
 
-Closing the sheet while a run is under way cancels the run (§11). The sheet reopened finds the run's status again, as the enrollment sheet does.
+Cancel and closing the sheet end the run (§11). The sheet reopened finds the run's status again, as the enrollment sheet does.
 
 ### 5. The SSH connection
 
 **A10.** MAWS runs the system client, `/usr/bin/ssh`, and no SSH library. The person's agent, keys, certificates, jump hosts and `Match` rules then work as they do in a terminal, which a library cannot promise. The path is fixed, not the first `ssh` on a PATH: an app should not run whatever a PATH yields, and macOS always has this one. Measured on the authoring Mac: `OpenSSH_10.5p1`.
 
-**A11.** One master per run, and every command a channel through it:
+**A11. One master per run, every command a channel through it, and a floor under the host check.**
 
-- The master: `ssh -M -S <socket> -N -T -o ControlPersist=no -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o RemoteCommand=none -o ClearAllForwardings=yes -o PermitLocalCommand=no -- <destination>`. It is the only process that may ask a question.
-- A channel: `ssh -S <socket> -o ControlMaster=no -o BatchMode=yes -T -o RemoteCommand=none -- <destination> <command>`.
-- `RemoteCommand=none` and `ClearAllForwardings=yes` are there because a person's config may set a `RemoteCommand` (ssh then refuses any command) or forwards whose ports are taken.
-- `StrictHostKeyChecking` is not set. The person's own setting rules, whose default is `ask`. Forcing `ask` would weaken a config that says `yes`, and a config that says `accept-new` has already made the choice the dialog offers.
+- Before the master, `ssh -G -- <destination>` is read once for what the person's configuration resolves to: `hostname`, `port`, `user`, `proxyjump`, `stricthostkeychecking`, `userknownhostsfile`.
+- The master: `ssh -M -S <socket> -N -T -o ControlPersist=no -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o RemoteCommand=none -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o PermitLocalCommand=no [-o StrictHostKeyChecking=ask] -- <destination>`. It is the only process that may ask a question.
+- A channel: `ssh -F /dev/null -S <socket> -o ControlMaster=no -o BatchMode=yes -o ProxyCommand=false -o ForwardAgent=no -o ForwardX11=no -T -- <destination> <command>`.
+- **Channels fail closed.** A channel whose master is gone must fail, not connect afresh. With only `-S` and `ControlMaster=no`, ssh falls back to a new connection, which an agent's key can then sign in with no question asked. `-F /dev/null` keeps the person's configuration out of the channel, and `ProxyCommand=false` makes any connection the channel would open itself die at once. Probed (Decision Log 27): through a live master the command runs; with the master gone the guarded form exits 255, and the unguarded form runs the command on a fresh connection.
+- **Nothing is forwarded.** `ForwardAgent=no` and `ForwardX11=no` are set on the master and on every channel, and `ClearAllForwardings=yes` on the master: an install on someone's server never carries this Mac's agent to it, whatever the person's configuration says for their own terminals. `RemoteCommand=none` is there because a configured `RemoteCommand` makes ssh refuse any command.
+- **The floor under the host check.** Enrolling a machine and installing a daemon on it is not the place for a host check weaker than ssh's default, so for this connection the person's stricter setting is kept and a weaker one is raised. When `-G` says `stricthostkeychecking` is `true`, nothing is passed: ssh refuses an unknown key itself, and the run fails with `host-key-strict`. For any other value (`ask`, `accept-new`, `false`, `off`) the master gets `-o StrictHostKeyChecking=ask`. An unknown key then always comes to the dialog (A14), and a changed key is always refused. Probed (Decision Log 27): under a configured `StrictHostKeyChecking no`, ssh accepted a changed key and ran the command; with `ask` on the command line it refused it, exit 255, with no question.
+- **A `known_hosts` that keeps nothing counts as unverified.** When every file `-G` names in `userknownhostsfile` is `/dev/null`, ssh can never recognise the host again, so nothing it "accepts" is a verification. The first-contact dialog then shows on every run and says the key will not be kept (A14).
+- The floor is the destination's. A jump host on the way is checked as the person's configuration checks it: ssh starts the jump's connection itself, and command-line options do not reach it. That is sound for this purpose, because the destination's key is verified end to end through the jump, which only carries bytes.
 - The socket and the askpass files live in a private directory (0700) made for the run under the system temporary directory, with short names: a Unix socket path has a limit of about 104 bytes, and ssh appends 17 characters to the control path while it connects. The directory is removed when the run ends.
 - The environment is the app's, with `SSH_AUTH_SOCK` taken from the login shell's environment when the app has none (`src/shared/host/shell-env.ts`): a Dock-launched app does not inherit what a shell exports.
 
-**A12. Questions come into a MAWS dialog through an askpass helper.** The master runs with `SSH_ASKPASS` naming the helper, `SSH_ASKPASS_REQUIRE=force`, and no terminal. The helper is two files MAWS writes into the run's directory: a small JavaScript file with no dependency, and a `/bin/sh` wrapper (0700) that runs it with this app's own binary as Node (`ELECTRON_RUN_AS_NODE=1`, as `mawsd`'s wrapper does). The helper connects to a Unix socket in the same directory, sends the question and `SSH_ASKPASS_PROMPT`, and prints the answer it is sent; with no answer it exits 1, which ssh reads as a refusal. Writing the helper at run time keeps it out of the bundle and its guards, and it runs the same under a test's plain Node. `SSH_ASKPASS_REQUIRE` needs OpenSSH 8.4 (2020); macOS has shipped a newer one since macOS 12. Rejected: `BatchMode=yes` with keys only, which turns a passphrase or a password into a dead end; all three reference apps relay prompts.
+**A12. Questions come into a MAWS dialog through an askpass helper.** The master runs with `SSH_ASKPASS` naming the helper, `SSH_ASKPASS_REQUIRE=force`, and no terminal. The helper is two files MAWS writes into the run's directory: a small JavaScript file with no dependency, and a `/bin/sh` wrapper (0700) that runs it with this app's own binary as Node (`ELECTRON_RUN_AS_NODE=1`, as `mawsd`'s wrapper does). The helper connects to a Unix socket in the same directory, sends the question and `SSH_ASKPASS_PROMPT`, and prints the answer it is sent; with no answer it exits 1, which ssh reads as a refusal. Writing the helper at run time keeps it out of the bundle and its guards, and it runs the same under a test's plain Node. `SSH_ASKPASS_REQUIRE` needs OpenSSH 8.4 (2020). Rejected: `BatchMode=yes` with keys only, which turns a passphrase or a password into a dead end; all three reference apps relay prompts.
 
-**A13. The kinds of question.** ssh gives the helper only text, so the kind is read from it, in this order:
+**A13. The kinds of question, and who is asking.** ssh gives the helper only text. Two things are read from it: the kind, and the origin, which is the host the question concerns. With a jump host in the chain, ssh asks about the jump too, through the same helper, so a dialog that named the destination for every question would attribute a jump's question to the wrong machine. Probed (Decision Log 27): through a jump, two first-contact questions arrive, each naming its own host.
 
-| Kind | Recognised by | The dialog |
-|---|---|---|
-| `host-key` | the text contains "authenticity of host" and ends with a yes/no question | The first-contact dialog (below); its answer is `yes` or `no` |
-| `passphrase` | "Enter passphrase for key '<path>'" | "Passphrase for {key file}", a hidden field |
-| `password` | the text contains "password" | "{host} is asking for your password", a hidden field |
-| `notice` | `SSH_ASKPASS_PROMPT` is `none` | ssh's own text, shown while the helper lives (a security key waiting for a touch); no answer |
-| `confirm` | `SSH_ASKPASS_PROMPT` is `confirm` | ssh's own text with Cancel and Continue |
-| `other` | anything else (a one-time code, a keyboard-interactive question) | "{host} is asking you to sign in", ssh's own text as the field's label, a hidden field |
+| Kind | Recognised by | Origin | The dialog |
+|---|---|---|---|
+| `host-key` | the text contains "authenticity of host" and ends with a yes/no question | the host the text names | The first-contact dialog (A14); its answer is `yes` or `no` |
+| `passphrase` | the text starts with "Enter passphrase for key '" | this Mac | "Passphrase for {key file}", marked as unlocking a key on this Mac |
+| `password` | the text is "user@host's password: " | that host | "{origin} is asking for your password" |
+| `challenge` | the text starts with "(user@host) ", the mark ssh puts before a question the server wrote | that host | "{origin} asks:", then the server's text shown as the server's, and a hidden field |
+| `notice` | `SSH_ASKPASS_PROMPT` is `none` | none | ssh's own text, shown while the helper lives (a security key waiting for a touch); no answer |
+| `confirm` | `SSH_ASKPASS_PROMPT` is `confirm` | none | ssh's own text with Cancel and Continue |
+| `challenge`, origin unknown | anything else | unknown | "An SSH server on the way to {host} asks:", the text as the server's, a hidden field |
 
-Probed on the authoring Mac against a scratch `sshd` (Decision Log 8): a first contact reaches the helper with `SSH_ASKPASS_PROMPT` unset and this text, and `yes` makes ssh write the person's `known_hosts`:
+The order matters for one reason: a server writes the text of its own challenges, and it must never be able to make this Mac's dialog read as "unlock your local key". Only a text that starts with ssh's own passphrase sentence is the `passphrase` kind, and a server's text never starts there, because ssh prefixes it with "(user@host) ". Anything not recognised falls to the last row, which is labelled as a server's question. A dialog whose origin is not the destination adds "It is on the way to {host}." The prefix is ssh's behaviour in the versions macOS ships; M3 records the texts of the versions it finds and M4 confirms the prefix against a real server that asks a challenge. Should a supported ssh ever ask a server's question with no prefix, it lands in the last row, which is still the server's.
+
+A first contact, as probed on the authoring Mac (Decision Log 8), reaches the helper with `SSH_ASKPASS_PROMPT` unset and this text, and `yes` makes ssh write the person's `known_hosts`:
 
     The authenticity of host '[127.0.0.1]:42922 ([127.0.0.1]:42922)' can't be established.
     ED25519 key fingerprint is: SHA256:OyRSSoCKnvwe5AG3PYLJUrd8P/KPg3MOM1Yadd8OF3E
@@ -128,102 +142,139 @@ Probed on the authoring Mac against a scratch `sshd` (Decision Log 8): a first c
 
 A locked key asks "Enter passphrase for key '<path>': ". The words differ between OpenSSH versions (older ones print "fingerprint is SHA256:" with no colon after "is"), so the fingerprint and key type are read with a tolerant pattern, and a text that yields no fingerprint is shown whole.
 
-**A14. The first-contact dialog** follows Claude Desktop's model. Title: "Connect to {host} for the first time?". It shows the key type and the fingerprint, and the buttons Cancel and "Trust and connect". "Trust and connect" answers `yes`, and ssh itself writes `known_hosts`; MAWS never edits that file. Cancel answers `no`; the run ends and nothing was saved. A host key that changed is never a question: ssh refuses it with no prompt (probed: exit 255, "REMOTE HOST IDENTIFICATION HAS CHANGED"), and the run fails with its own words (§12). MAWS does not offer to remove the old key: that is the person's decision to make in a terminal.
+**A14. The first-contact dialog** follows Claude Desktop's model. Title: "Connect to {origin} for the first time?". It shows the key type and the fingerprint, and the buttons Cancel and "Trust and connect". "Trust and connect" answers `yes`, and ssh itself writes `known_hosts`; MAWS never edits that file. Cancel answers `no`; the run ends and nothing was saved. Where the destination's `known_hosts` keeps nothing (A11), the dialog says so in place of "won't ask again": "Your SSH config doesn’t keep this host’s key, so MAWS asks each time." A host key that changed is never a question: ssh refuses it with no prompt (probed: exit 255, "REMOTE HOST IDENTIFICATION HAS CHANGED"), and the run fails with its own words (§12). MAWS does not offer to remove the old key: that is the person's decision to make in a terminal.
 
 **A15.** An answer is held in main's memory only until it is written to the helper. No password or passphrase is saved, logged, or sent in any event; the command that carries it (`ssh.add.answer`) is the only place it crosses a process boundary inside the app.
 
 **A16. What a command may look like.** The remote account's login shell is unknown (it may be fish or csh), so a remote command is one of three forms and nothing else: an absolute program path and its arguments, each in single quotes; `sh -c '<script>'` where the script contains no single quote; or `sh` with the script on stdin. A value that would need a quote inside a quote (a home directory with `'` in it) fails the check step with `unusual-home`.
 
+**A33. A connection that is being opened can be stopped.** Opening a session takes an abort signal. Aborting while ssh connects, or while a question waits for its answer, ends the master, closes the helper's socket and removes the run's directory; no child process, socket or directory is left. A run that is cancelled during Connecting uses it.
+
 ### 6. Checking the machine
 
-**A17.** One script, sent on stdin to `sh`, reads everything the decision needs and prints `key=value` lines. It changes nothing. Its facts:
+**A17.** One script, sent on stdin to `sh`, reads everything the decision needs and prints `key=value` lines. It changes nothing and runs nothing with sudo. Its facts:
 
 - `os` and `arch` (`uname -s`, `uname -m`), `user` (`id -un`), `home`, whether the home is writable, and the free space under it;
 - on Linux: the C library and its version (`getconf GNU_LIBC_VERSION`, else `ldd --version`); whether a systemd user manager answers (`systemctl --user show-environment`); the lingering state (`loginctl show-user`); and the profile an installed `mawsd.service` names, if one is installed;
 - the default profile directory as `mawsd` computes it (`src/shared/daemon/profile.ts`); `wrapper`: `<profile>/mawsd/bin/mawsd` when it is an executable file; and the profile's identity file, `<profile>/machine.json`, when there is one, which names the machine's ref even where no `mawsd` runs (a profile left by an earlier install);
-- on Linux, the installed release's commit and commit time, from `current/package.json`;
+- on Linux, the installed release's identity (its full commit and its order, A35), from `current/package.json`, read with that release's own Node;
 - whether Claude Code is there: `~/.local/bin/claude` is executable, or the login shell finds `claude`.
 
 Then, where there is a wrapper, two commands through it: `status --json` (exit 3: not running) and `keys --json`.
 
 **A18. What is supported.** Linux on x64 or arm64 with glibc at or above the pack's floor (§8) and a systemd user manager; and a Mac that already runs MAWS. Everything else is refused here, before anything is copied. On a Mac, MAWS installs nothing (the owner's ruling): `mawsd` there is the MAWS app itself, and copying an unsigned app bundle onto another Mac is the riskiest step with the least return until MAWS has a signed release. A Mac with no wrapper gets "Install MAWS on {host}, then try again"; a Mac whose `mawsd` does not answer gets "Open MAWS on {host}, then try again". That second case also covers a Mac nobody is logged in to, where the daemon's LaunchAgent cannot load: since nothing is installed, MAWS never meets that failure itself.
 
-**A19. What the machine already is** decides what the run does. `keys --json` answers `{enrollment, name?, org?, ref, delegated, keyId?}`; the org side is the head this Mac holds.
+**A19. What the machine already is** decides what the run does. `keys --json` answers `{enrollment, name?, org?, ref, delegated, keyId?}`; the org side is the head this Mac holds. The machine's ref is `status`'s, else the identity file's, else unknown; an unknown ref is listed nowhere. The rows are read in order, and the first that fits rules.
 
 | The machine says | The org head says | The run |
 |---|---|---|
-| no wrapper, or `enrollment: none` | does not list its ref | a new enrollment |
-| `enrollment: none` | lists its ref | a re-enrollment of that machine (`replace`), under its listed name |
 | enrolled, `delegated: true`, or the head holds a certificate for its ref | | stops: `certified` |
 | enrolled, `org` is not this org | | stops: `other-org` |
-| enrolled in this org | lists its ref with this key | nothing to enroll: the link is recorded and the run ends "already enrolled as {name}" |
-| enrolled in this org | lists its ref with another key | a re-enrollment, the machine told `--replace` |
-| enrolled in this org | does not list its ref | what an earlier attempt left is undone (A31), then a new enrollment |
+| enrolled in this org, with a key | lists its ref with that key | nothing to enroll: the link is recorded and the run ends "already enrolled as {name}" |
+| no enrollment, or another key | lists its ref | stops: `listed-differs` |
+| enrolled in this org | does not list its ref | stops: `sign-pending` when this Mac holds a signed state that lists it and has not settled; otherwise `left-enrolled` |
+| no enrollment (no wrapper, or `enrollment: none`) | does not list its ref | a new enrollment |
 
-The machine's ref is `status`'s, else the identity file's, else unknown; an unknown ref is listed nowhere. Two rules fall out of the table. The app's side is a re-enrollment exactly when the head lists the machine's ref. The machine's side gets `--replace` exactly when the app's side is a re-enrollment and `keys` reports an enrollment, which is the sheet's own instruction today ("Add --replace while the machine is still enrolled"). The last row is what a retry meets after a run that ended once the machine had posted its key and its undo could not finish, and what a machine dropped from the org is; it must work, so it has its own rule. A machine added through a delegation (a devcloud host) is never enrolled from the app, here as on the Org page.
+**The SSH path only ever makes a new enrollment.** It never re-enrolls a listed machine. A ref the target reports is not proof that the target is the machine the org lists under that ref: a copied profile, or a host that simply says so, reports the same ref. A re-enrollment's redemption fences the listed machine's credential at the hub and ends its streams (`reenroll` in `apps/desk-hub/src/objects/registry.ts`), before anyone has compared a key. So the fourth row is a refusal with words, and replacing a listed machine stays what it is today: the person's own act on that machine's row (Remove, or Re-enroll… with a code). Only the third row, a key that matches the listed one, is treated as that machine.
 
-The table is read twice when the run installs. At the check it is read with what is known then, for the name step. After the install, `keys --json` is read again, since a `mawsd` that was not running could not answer before. If the answer changes what the person confirmed (another kind of enrollment, another fixed name), the run returns to the name step with nothing left to install; if it ends the run (already enrolled, `certified`, `other-org`), it ends there.
+The fifth row is a machine that redeemed a code and was never signed in: an earlier run that stopped after the key (A34), or a machine dropped from the org. The run does not clean it up; it says what it found and what to do.
+
+The table is read twice when the run installs. At the check it is read with what is known then, for the name step. After the install, `keys --json` is read again, since a `mawsd` that was not running could not answer before. If the answer now stops the run or finds it already enrolled, the run ends there.
 
 **A20.** A Linux host whose installed `mawsd.service` names another profile than the default one is refused (`other-profile`): installing would point that unit at a fresh profile and the machine would come back as a stranger.
 
-**A21. Claude Code is checked and never installed.** `mawsd` runs the machine's own Claude Code under that machine's own login, and a login is interactive and per machine, so an install from here would leave it half set up. When it is missing, the name step and Done carry a note: "Claude Code isn’t installed on {host}" with the command to run there, `curl -fsSL https://claude.ai/install.sh | bash`, and Copy. The enrollment goes ahead: `mawsd` works without it until a session starts. M5 checks that command against Anthropic's install page before it lands and uses the page's if they differ.
+**A21. Claude Code is checked and never installed.** `mawsd` runs the machine's own Claude Code under that machine's own login, and a login is interactive and per machine, so an install from here would leave it half set up. When it is missing, the name step and Done carry a note: "Claude Code isn’t installed on {host}" with the command to run there, `curl -fsSL https://claude.ai/install.sh | bash`, and Copy. The enrollment goes ahead: `mawsd` works without it until a session starts. M6 checks that command against Anthropic's install page before it lands and uses the page's if they differ.
 
 ### 7. The name
 
 **A22.** The name field is prefilled and stays editable until the press. For an alias, the prefill is the alias with every character outside `[A-Za-z0-9._-]` replaced by `-`, leading characters that are not a letter or digit dropped, cut to 63. For a typed target it is the host's first DNS label, and empty for an IP address. A result that is empty, `hub` or `legacy` leaves the field empty. The alias is the name the person already uses for the machine, and the name is bound to the machine for the life of the org, so the person confirms it.
 
-The field is locked, with the reason under it, when the org already fixes the name: a re-enrollment keeps the listed name, and a ref the org's `machineNames` binds keeps its bound name. While the field is open, the same refusals `org.enroll.start` gives are shown under it as the person types and hold the button: the name's shape, a name a listed machine has, a name under a delegation's prefix (`ORG.enrollRefusals` in `src/renderer/src/settings-tab/copy.ts`). They are judged by one function that the start uses too, so the field and the start cannot disagree (Interfaces, `Enrollment.check`).
+The field is locked, with the reason under it, when the org already fixes the name: a ref the org's `machineNames` binds keeps its bound name. While the field is open, the same refusals `org.enroll.start` gives are shown under it as the person types and hold the button: the name's shape, a name a listed machine has, a name under a delegation's prefix (`ORG.enrollRefusals` in `src/renderer/src/settings-tab/copy.ts`). They are judged by one function that the start uses too, so the field and the start cannot disagree (Interfaces, `Enrollment.check`).
 
 ### 8. Installing mawsd on Linux
 
 **A23. This Mac uploads a pack of its own build.** CI builds a pack for linux-x64 and linux-arm64 for every push to master, with node-pty compiled there. The app fetches the pack whose commit is its own, checks its sha256, streams it over the SSH connection, and `mawsd install` runs from it. The target then needs only SSH, a systemd user manager and outbound HTTPS to the hub: no Node, no pnpm, no compiler, no sudo, and no copy of this repository. It also keeps the machine on the app's exact build. Rejected: building on the target as `devenv/setup.sh` does, which needs all of those; and the target downloading the pack itself, which needs the target to reach the download host and is worth adding only if uploads prove slow. This changes where node-pty is built, which P5 O2's Decision 19 fixed at "at install"; the amendment is drafted below.
 
-**A24. Where packs live.** GitHub Releases of this repository, one prerelease per UTC day, tagged `mawsd-packs-<YYYY-MM-DD>` by the commit's committer date. For a commit there are three assets, named by the first 8 hex digits of its full hash:
+**A24. Where packs live, and what pins one.** GitHub Releases of this repository, one prerelease per UTC day, tagged `mawsd-packs-<YYYY-MM-DD>` by the commit's committer date, with nothing pruned. A pack is pinned by its full commit hash, all 40 hex digits: an 8-digit prefix names a commit only by luck, and the pack is code this Mac will run on someone's server. For a commit there are three assets:
 
-- `mawsd-<commit8>-linux-x64.tar.gz` and `mawsd-<commit8>-linux-arm64.tar.gz`, each one top-level directory, the pack;
-- `mawsd-<commit8>.json`, the manifest (Interfaces), uploaded last, so its presence means both packs are whole.
+- `mawsd-<sha>-linux-x64.tar.gz` and `mawsd-<sha>-linux-arm64.tar.gz`, each one top-level directory, the pack;
+- `mawsd-<sha>.json`, the manifest (Interfaces 1), uploaded last, so its presence means the set is whole.
 
-The app computes both names from its own build stamp (the first 8 characters of its commit, and the UTC day of its commit time) and fetches `https://github.com/SSFSKIM/MAWS/releases/download/<tag>/<asset>` with no API call and no token. Why a release and not a workflow artifact: an artifact is found only through the API, which is rate-limited without a token; it expires within 90 days; and whether its download works without a token is not something GitHub's documentation settles. A release asset is one HTTPS GET at a URL the app can compute, and it does not expire. Why a release per day: GitHub caps a release at 1,000 assets, and master takes about 20 commits a day (590 first-parent commits in the 30 days before the pin), so one rolling release would fill in under three weeks and a release per month in under two. A release per commit would work too and would add about twenty tags a day to a repository that has none; a day's release adds one. Deleting old days' releases is a backlog item, not part of this work: until someone does, no build of master ever lacks its pack.
+The app's build carries its own full commit and commit time (A35). It computes the tag and the names from them, fetches `https://github.com/SSFSKIM/MAWS/releases/download/<tag>/<asset>` with no API call and no token, and refuses a manifest whose `commit` is not its own. The cache on this Mac is keyed by the full commit too.
+
+**A set, once whole, is never replaced.** Builds are not reproducible, so a second build of a commit yields other bytes; replacing a published set would change what an already-fetched manifest means. Publication is serialized per commit. A run that finds the commit's manifest verifies the set against it and publishes nothing. A run that finds archives and no manifest is looking at an upload that stopped half way: it removes those archives, which no manifest ever vouched for, and uploads its own set, manifest last. So a rerun recovers a broken upload and can never delete a verified one.
+
+Why a release and not a workflow artifact: an artifact is found only through the API, which is rate-limited without a token; it expires within 90 days; and whether its download works without a token is not something GitHub's documentation settles. A release asset is one HTTPS GET at a URL the app can compute, and it does not expire. Why a release per day: GitHub caps a release at 1,000 assets, and master takes about 20 commits a day (590 first-parent commits in the 30 days before the pin), so one rolling release would fill in under three weeks and a release per month in under two. A release per commit would work too and would add about twenty tags a day to a repository that has none; a day's release adds one (Decision Log 11).
 
 **A25. What the checksum is for.** The manifest's sha256 guards the download and the cache on this Mac against a damaged or cut-short file. It is not a second root of trust: the manifest comes from the same release as the pack. The trust is in this repository's release over TLS, the same trust the app's own source has. Signed provenance (an artifact attestation the app verifies) is on the backlog; it needs a verifier in the app.
 
 **A26. The floor.** A pack runs where its binaries load: the pinned Node and node-pty's addon each need the glibc they were built against. CI builds node-pty on the oldest glibc it can (the aim is 2.28, the pinned Node's own floor), reads the highest `GLIBC_` version either binary asks for, and writes it into the manifest as `glibc`. The check step compares the machine's glibc with that number, so the refusal is exact ("{host} has glibc 2.27; mawsd needs 2.28 or newer") and no constant in the app goes stale. A musl system is refused. Acceptance holds the floor at 2.31 or lower, which covers Ubuntu 20.04 and Debian 11.
 
-**A27. The install, in order.** Nothing here needs root.
+**A27. The install, in order.** Nothing here runs sudo, ever.
 
-1. The pack is fetched if this Mac does not hold it: the manifest, then the archive into `<userData>/mawsd-packs/<commit8>/`, checked against the manifest's sha256 and size at every use. Packs of other commits are removed.
+1. The pack is fetched if this Mac does not hold it: the manifest, then the archive into `<userData>/mawsd-packs/<sha>/`, checked against the manifest's sha256 and size at every use. Packs of other commits are removed.
 2. The check's free space is compared with what the manifest says the pack needs (the archive plus twice its unpacked size).
-3. The archive is streamed on a channel's stdin into `~/.local/share/maws/mawsd/upload/` on the machine, cleared first, and unpacked there. It is beside the releases, not in `/tmp`, which may forbid running programs.
-4. `mawsd install --json` runs from the unpacked pack with the pack's own Node. It copies the release, points `current` at it, writes the wrapper and the systemd user unit, starts it and turns lingering on (`src/mawsd/install.ts`). The upload directory is removed whatever the outcome.
+3. The archive is streamed on a channel's stdin into a directory made for this upload alone, `~/.local/share/maws/mawsd/upload/<32 random hex>/` (0700), and unpacked there. Two Macs installing at once never share a directory, and a run removes only its own. It is beside the releases, not in `/tmp`, which may forbid running programs.
+4. `mawsd install --json --unprivileged --if-newer` runs from the unpacked pack with the pack's own Node. Under a lock on the machine (below) it compares this pack with the installed release, copies the release, points `current` at it, writes the wrapper and the systemd user unit, starts it and turns lingering on (`src/mawsd/install.ts`). The upload directory is removed whatever the outcome.
 5. MAWS waits, up to 30 s, until the wrapper's `status --json` answers with this build's commit.
 
-An install is idempotent, as `mawsd install` is: the same release copies nothing, and a failure after `current` moved puts it back. Two of its failures get their own words. Lingering: `install` exits 1 with "lingering could not be enabled for {user}, so mawsd stops at logout", after the unit is already running; the run stops and says how to turn it on, and the next run completes it. No user manager: `install` exits 2, but the check step has already refused such a host, because `install` on one still copies the release and writes the wrapper (Decision Log 4).
+**The order is decided on the machine, under a lock.** What this Mac read at the check can be stale by the time it installs: another Mac may have installed in between. So `mawsd install` takes a lock file beside the releases and holds it from the comparison to the end of activation, including the rollback of a failed one. With `--if-newer` it compares the pack's identity with the installed release's (A35) while it holds the lock: the same commit changes nothing and makes sure the unit runs; a newer installed release, or one that cannot be ordered against the pack, refuses and changes nothing; an older one, or none, is replaced. Without `--if-newer` an install replaces as it does today, under the same lock, so `devenv/setup.sh` and a rollback by hand keep working.
+
+**No sudo.** Today the systemd unit's lingering step tries `loginctl enable-linger`, then `sudo -n loginctl enable-linger` (`src/mawsd/units/systemd.ts`). An app that signs in to someone's server must not find out whether it has root there by trying. `--unprivileged` skips the sudo attempt: when the unprivileged call fails, the install answers `linger` with the user's name, the unit already running, and the sheet gives the one command to run there. The next run completes it.
+
+`--json` makes every outcome one object on stdout, a refusal included (Interfaces 2), so MAWS reads a reason and never a sentence. An install is idempotent, as `mawsd install` is: the same release copies nothing, and a failure after `current` moved puts it back. No user manager: `install` exits 2, but the check step has already refused such a host, because `install` on one still copies the release and writes the wrapper (Decision Log 4).
 
 The Linux render runtime (artifact rendering on the machine) is not installed. It stays `mawsd render install` on the machine, which needs sudo.
 
 ### 9. Enrolling
 
-**A28. The code travels on stdin and nowhere else.** At the Enrolling step main starts the enrollment (`Enrollment.start`, with `replace` by A19) and writes the code it answers to the stdin of one channel running `'<wrapper>' enroll --name '<name>' --json` (with `--replace` by A19). `mawsd enroll` reads its code from stdin when it has no terminal and refuses it as an argument (`src/mawsd/cli.ts`). The code is never in an argument, a log line, a status or an event, and the renderer never receives it: on this path the sheet's "Shown once, here only" step does not exist.
+**A28. The code travels on stdin and nowhere else.** At the Enrolling step main starts the enrollment (`Enrollment.start`, a new machine's, owned by the SSH path, A36) and writes the code it answers to the stdin of one channel running `'<wrapper>' enroll --name '<name>' --json`. `mawsd enroll` reads its code from stdin when it has no terminal and refuses it as an argument (`src/mawsd/cli.ts`). The code is never in an argument, a log line, a status or an event, and the renderer never receives it: on this path the sheet's "Shown once, here only" step does not exist.
 
-The command runs without `--wait`. It returns once the machine has redeemed the code and posted its key: exit 4, "enrolled with the hub but not yet listed", which is the expected answer here (exit 0 if the head already lists it). A waiting `enroll` would hold the machine's side open until the approval, and MAWS needs the machine's keys before the approval. The command is bounded at 180 s: a freshly minted hub token has been refused for about a minute.
+The command runs without `--wait`: a waiting `enroll` would hold the machine's side open until the approval, and MAWS needs the machine's keys before the approval. It returns once the machine has redeemed the code and posted its key: exit 4, "enrolled with the hub but not yet listed", which is the expected answer here.
 
-**A29. MAWS compares the keys itself.** When the hub shows the posted key, the app's enrollment freezes it as the candidate, as today (its MAC is checked under the code's secret, which already catches a hub that swaps the key). MAWS then reads `'<wrapper>' keys --json` over the same connection and compares three values with the candidate's: the name (without regard to case, as the org compares names), the ref and the key id. SSH is a channel that does not pass through the hub, so this is a stronger check than a person reading base64url aloud. A mismatch ends the run: the enrollment is cancelled and nothing is signed. If no candidate appears within 60 s of the machine's answer, the run fails with `no-key`.
+**The command's deadline is the work's, not ten seconds.** Without `--wait`, the command line gives its request to the daemon the default 10 s (`REQUEST_TIMEOUT_MS` in `src/mawsd/machine-client.ts`), while the endpoint may spend 60 s on the redemption and 90 s waiting for Access to admit the fresh credential (`REDEEM_BUDGET_MS` in `src/endpoint/enroll.ts`, `ADMIT_MS` in `src/endpoint/hub-http.ts`). The command line would report a timeout while the enrollment went on to succeed. Two things answer that. In this build, `enroll`'s request deadline is the redemption's and the admission's budgets plus the default, with the seconds of `--wait` added on top, so the wait for the org's listing and the deadline of the work are separate things. And because a Mac target may run an older MAWS whose command line still gives up at 10 s, the run never takes that command's result as the last word: exit 0 or 4 goes on; a refusal it recognises fails with its reason; anything else, a timeout included, is reconciled by reading `'<wrapper>' keys --json` every 3 s until 200 s after the code was written. The machine's own account of itself, enrolled with a key, is then the proof that the work finished, and the run goes on; if it never says so, the run fails with `enroll`.
 
-**A30. Then Touch ID, with no extra press.** On a match the sheet shows "Keys match" with the three values, and the approval starts at once (`Enrollment.approve`), which opens Touch ID. The Touch ID prompt is the approval; a button before it would ask the same question twice. If the person cancels Touch ID, the step stays at Approve with an Approve button to open it again, as the enrollment sheet does today. After a successful sign, MAWS runs `'<wrapper>' endpoint sync --json` so the machine reads the new state now and not at its next periodic read; a sync that fails does not fail the run, and Done then adds "It connects when it next reads the org." Done records the link (§10) and closes the connection.
+**A29. MAWS compares the keys itself.** When the hub shows the posted key, the app's enrollment freezes it as the candidate, as today (its MAC is checked under the code's secret, which already catches a hub that swaps the key). MAWS then reads `'<wrapper>' keys --json` over the same connection and compares three values with the candidate's: the name (without regard to case, as the org compares names), the ref and the key id. SSH is a channel that does not pass through the hub, so this is a stronger check than a person reading base64url aloud. A mismatch ends the run and nothing is signed. If no candidate appears within 60 s of the machine's answer, the run fails with `no-key`.
 
-**A31. An enrollment that was not signed is undone.** As soon as the machine redeems the code, the hub holds a row for it under its name, and that row becomes active when the machine posts its key (`resolve` in `apps/desk-hub/src/objects/registry.ts`), whether or not anyone ever signs. A second new enrollment under that name is then refused by the hub (`409 name-taken`), and the app cannot re-enroll a machine the org state does not list (`no-machine`). Left alone, a run that stops between the key and the sign would lock the name. So when a new enrollment ends unsigned after the code was written (a cancel, a mismatch, a failure, a lost connection), MAWS undoes both sides while it can: on the machine, `'<wrapper>' endpoint unenroll --json`, which returns it to `enrollment: none` and destroys the key it made; at the hub, the row that holds this machine's ref is deleted under the key it posted (`HubClient.deleteMachine` with its `{ref, pub}` precondition, the hub's `revokeKeyed`, which asks only that the caller is an admin and that the row's enrollment posted that key), and never a row whose name the org head lists or whose ref is another's. When the undo cannot run (the connection is gone, the app quit), the next run for that machine meets the table's last row and runs the same undo first, at the start of its Enrolling step: the check itself changes nothing on the machine. A row that never got a key is not deleted by name: it expires with its token within the hour, and a redemption that meets it fails `hub-name-taken`. A re-enrollment that ends unsigned is not undone, because its redemption already retired the machine's old credential at the hub; the machine stays enrolled with its new key, and the next run re-enrolls it again (the table's sixth row).
+**A30. Then the confirmation and Touch ID, and no button of the sheet's before them.** On a match the sheet shows "Keys match" with the three values and main starts the approval at once (`Enrollment.approve`). The signer asks as it asks for every org signature: the step-up confirmation shows what is about to be signed, with Continue and Cancel, and Touch ID follows Continue. That Continue is the one explicit press before Touch ID. The sheet adds no Approve button in front of it: a second press would ask the same question twice. If the person cancels the confirmation or Touch ID, the step stays at Approve and the sheet then offers "Approve…", which opens the same confirmation again. Once the keys have matched, the connection is no longer needed for the approval: if it drops, the approval goes on. After a successful sign, MAWS runs `'<wrapper>' endpoint sync --json` so the machine reads the new state now and not at its next periodic read; a sync that fails or cannot run does not fail the run, and Done then adds "It connects when it next reads the org." Done records the link (§10) and closes the connection.
+
+**A34. A run that stops after the key says what it left, and removes nothing.** As soon as the machine redeems the code, the hub holds a row for it under its name, and that row becomes active when the machine posts its key (`resolve` in `apps/desk-hub/src/objects/registry.ts`), whether or not anyone ever signs. A second new enrollment under that name is then refused by the hub (`409 name-taken`). This is so today for the enrollment sheet as well.
+
+MAWS does not undo it. An undo would have to destroy the machine's new key and delete the hub's row, and each of those can go wrong in a way that is worse than the lock: the signer can have kept a signed state that lists that very key and report a hub error all the same (`src/main/org/signer.ts`: once the proposal is in its slot it is durable, and the post's failure answers `ok: false`); the key can be destroyed and the row's deletion then time out, which strands the name with nothing left to finish it; and a row found by name or ref can be another admin's attempt, or one this Mac is behind on. None of them can be ruled out from this side. The right place is the hub, which knows which attempt made which row; that is a backlog ticket ("Abort and reconcile an enrollment at the hub"), and until it lands the name lock is the gap it always was.
+
+So a run that ends after the code was written and before a sign it knows settled ends with a plain statement of where things stand, and what the person can do:
+
+- **Nothing was signed.** "{host} is enrolled with the hub as {name}, but it isn’t in your org. Nothing was signed." What to do: "To add it, run mawsd endpoint unenroll on {host}, then add it again under another name. The hub keeps {name} for this attempt."
+- **Something was signed and is waiting.** "Signed. The hub hasn’t confirmed it yet." What to do: "It settles by itself; Settings › Org shows it as pending. Don’t unenroll {host} meanwhile."
+
+Which of the two it is comes from the signer's own pending slot, read after the approval answers, never from the reason the approval gave: a refusal's reason does not say whether the signed state was kept. A Cancel pressed after the key was posted ends the run in the first state, and the sheet stays until it is closed, so the words are read. When the app quit instead, the next pick of that host meets the fifth row of A19 and says the same.
+
+**A36. An enrollment belongs to the path that started it.** There is one enrollment at a time in main, and two surfaces that can start one: the sheet and the SSH run. Without a rule, the sheet could take up and approve an SSH run's enrollment before its keys were compared, and either could cancel the other's. So each enrollment generation carries its owner, `sheet` or `ssh`, set at its start and published in the status. Main enforces it, not the windows:
+
+- `org.enroll.approve` and `org.enroll.cancel` act on a `sheet` generation only; for an `ssh` one they answer as for a generation that is not theirs, and nothing is signed or cancelled.
+- The SSH run approves only its own generation, and only after it recorded the match for the very candidate being approved; an approval asked for before that is refused inside the enrollment itself.
+- The SSH run cancels through the scoped cancel (`cancelRun`: its own generation, or its own start still minting), never through the enrollment's global `cancel()`, which stays the org session's own (a sign-out, a close).
+- An SSH run whose start is refused because another enrollment is under way, or that is cancelled while it waits, touches nothing of that other enrollment: its code, its candidate and its generation stand.
+- The enrollment sheet takes up only a `sheet` enrollment (`EnrollNewMachine`'s follow, and the Org page's "Show…"); for an `ssh` one, "Show…" opens the SSH sheet.
 
 ### 10. Updates and the link
 
-**A32. The link.** `<userData>/ssh-machines.json` (version 1) holds, per machine ref: the alias or the typed target, the platform and architecture, and the `mawsd` commit and commit time last seen there. It is written when a run ends with the machine enrolled or already enrolled, and when an update finishes or ends `newer`. It is this Mac's memory only: it holds no secret and is not shared with the org. An entry whose ref the org no longer lists is dropped at the next read. It is what makes a row read "Enrolled as {name}" and what tells an update where to connect.
+**A32. The link.** `<userData>/ssh-machines.json` (version 1) holds, per machine ref: the alias or the typed target, the platform and architecture, and the identity of the `mawsd` last seen there with how it compared. It is written when a run ends with the machine enrolled or already enrolled, and when an update ends, whatever its end. It is this Mac's memory only: it holds no secret and is not shared with the org. An entry whose ref the org no longer lists is dropped at the next read. It is what makes a row read "Enrolled as {name}" and what tells an update where to connect.
+
+**A35. What orders two builds.** Not time. Two commits of master, `4348b94e4` and `b88a4a959`, carry the same committer second, and a rebuild or a clock can do the same again. A build's identity is its full commit and its place on a line:
+
+- `sha`: the full commit hash.
+- `order`: `{ line, count }`, or null. `count` is the number of first-parent commits up to it (`git rev-list --first-parent --count`). `line` is `master` when the commit is on the first-parent chain of `origin/master` when it is built, and the pushed branch's name for a CI build of a `packs/<name>` branch that is not. A local build that is not on master's chain, a shallow clone, and a tree with no git have no order.
+
+Two identities compare as: the same `sha`, **same**; both with an order on the same line, **older** or **newer** by count; anything else, **incomparable**. On one first-parent chain two different commits never share a count, so there is no tie to break. An incomparable build is reported as that and is never taken for older: MAWS does not replace what it cannot order. The app's build and every pack carry the identity (Interfaces 3); the installed release's is read from its `package.json`.
 
 **Updates are on demand** (the owner's ruling). Nothing connects to a machine unless the person asks. A newer app works with an older `mawsd`, less what the older one does not offer (the capability lists of `src/endpoint/capabilities.ts`), so an update can be offered and never forced; and a silent SSH session to every server a person owns at each launch is a cost in trust that a button avoids.
 
-"Update mawsd" is offered for a machine when all of these hold: it has a link; the link says Linux; its connection is up and the build its endpoint named in the handshake is not this app's; and the link does not record that very build as newer than the app. It shows in two places: on the alias's row in the picker, and as a visible action on the machine's row under Settings › Org › Machines. A Mac is never offered it, because its `mawsd` is its own MAWS app. A machine added through a delegation is never offered it, because its delegation's tooling owns its install.
+"Update mawsd" is offered for a machine when all of these hold: it has a link; the link says Linux; its connection is up and the build its endpoint named in the handshake is not this app's; and the link does not record that very build as newer than the app or as one it cannot order. It shows in two places: on the alias's row in the picker, and as a visible action on the machine's row under Settings › Org › Machines. A Mac is never offered it, because its `mawsd` is its own MAWS app. A machine added through a delegation is never offered it, because its delegation's tooling owns its install.
 
-An update runs Connecting, Checking the machine, Installing mawsd, Done. The check makes two more comparisons. The machine's ref must be the link's, or the run fails with `other-machine`: the address now leads somewhere else. And the installed build is ordered against the app's by commit time: the same commit ends "mawsd on {host} is up to date"; a newer one ends `newer` and installs nothing; an older one, or one whose time is unknown, is replaced. The order needs a time because two Macs at different builds must not take turns replacing each other's install. The time is the commit's committer date, which the build stamp and the pack both carry (Interfaces); it travels over SSH only, so the mark can show for a machine that turns out to be newer, once, until a check records it.
+An update runs Connecting, Checking the machine, Installing mawsd, Done. The check makes two more comparisons. The machine's ref must be the link's, or the run fails with `other-machine`: the address now leads somewhere else. And the installed build is compared with the app's: the same commit ends "mawsd on {host} is up to date"; a newer one ends `newer`, and one that cannot be ordered ends `incomparable`, and neither installs anything; an older one is replaced. That comparison is this Mac's early answer; the one that decides is made again on the machine under the install's lock (A27), so two Macs at different builds cannot take turns replacing each other's install, even at the same moment. The identity travels over SSH only, so the mark can show once for a machine that turns out to be newer, until a check records it.
 
-A machine enrolled with a code has no link. Picking its alias in the picker finds it already enrolled (A19, row five), records the link, and from then on it is offered updates like any other.
+A machine enrolled with a code has no link. Picking its alias in the picker finds it already enrolled (A19, the third row), records the link, and from then on it is offered updates like any other.
 
 ### 11. The run
 
@@ -237,30 +288,36 @@ One run at a time, held in main; a second start is refused `busy`. Its states an
 | connecting | the question is cancelled | failed `cancelled`, or `host-key-refused` for a first contact |
 | connecting | ssh exits | failed, by what it said (§12) |
 | checking | the facts admit an add | ready |
-| checking | the machine is already enrolled with this key | done (already) |
-| checking | the facts refuse | failed, with the reason |
+| checking | the machine is already enrolled with the listed key | done (already) |
+| checking | the facts refuse (A18, A19, A20) | failed, with the reason |
 | checking | an update: same commit | done (current) |
-| checking | an update: older or unknown | installing |
-| checking | an update: newer | failed `newer`; the link records it |
+| checking | an update: older | installing |
+| checking | an update: newer, or not orderable | failed `newer` or `incomparable`; the link records it |
 | ready | Install or Enroll pressed, the name admitted | installing, or enrolling when nothing is installed |
-| installing | `status` answers with this build, and the keys read again leave the decision as confirmed | enrolling, or done (updated) for an update |
-| installing | the keys read again change the decision (A19) | ready again with nothing to install, or done (already), or failed with the reason |
-| enrolling | the start is refused, the machine's `enroll` fails, or no key shows | failed, with the reason; undone (A31) |
-| enrolling | the keys match | approving |
-| enrolling | the keys differ | failed `keys-mismatch`; the enrollment cancelled and undone (A31) |
-| approving | signed | done, after the sync attempt |
-| approving | Touch ID cancelled | approving, Approve offered |
-| approving | the sign is refused or stale | failed, with the signer's reason; undone (A31) |
-| any step before done | the connection drops | failed `connection-lost` |
-| any step | Cancel, the sheet closed, the sign-in ended, the app quitting | the run is dropped |
+| installing | the install answers, `status` answers with this build, and the keys read again leave the decision as it was | enrolling, or done (updated) for an update |
+| installing | the install refuses (`newer`, `incomparable`) | for an add, enrolling with what is installed; for an update, failed with that reason |
+| installing | the keys read again stop the run (A19) | done (already), or failed with the reason |
+| enrolling | the start is refused | failed, with the org's reason; nothing was written to the machine |
+| enrolling | the machine's `enroll` is refused, or never shows an enrollment | failed, with the reason; what was left is said (A34) when the code was redeemed |
+| enrolling | no key shows, or the keys differ | failed `no-key` or `keys-mismatch`; the enrollment cancelled by its own generation; what was left is said (A34) |
+| enrolling | the keys match | approving, the match recorded |
+| approving | signed and settled | done, after the sync attempt |
+| approving | the confirmation or Touch ID cancelled | approving, "Approve…" offered |
+| approving | any other answer | the signer's slot is read: signed and waiting, done (pending); nothing kept, failed with the signer's reason, and what was left is said (A34) |
+| any step before approving | the connection drops | failed `connection-lost` |
+| approving | the connection drops | approving: the approval does not need it |
+| any step before the code is written | Cancel, the sheet closed, the sign-in ended, the app quitting | the run is dropped |
+| enrolling or approving, once the code is written | Cancel or the sheet's close | failed `stopped`, with what was left (A34); the sheet stays until it is closed again |
 
-Every continuation of an awaited step applies only if the run is still the current one and still at the step that started it, as `src/main/org/enroll.ts` guards its own (`live`). Dropping a run cancels the enrollment unless it was signed, undoes an unsigned new enrollment (A31) while the connection lasts, then closes the master and removes the run's directory. The undo is bounded at 20 s, so a quit is never held longer. A run that fails does the same before it shows its failure, so a failed run holds no connection. It stays on the sheet with its failure until the person closes it or presses Try again, which starts a new run for the same host.
+Every continuation of an awaited step applies only if the run is still the current one and still at the step that started it, as `src/main/org/enroll.ts` guards its own (`live`). A run that ends, however it ends, cancels its own enrollment generation unless it was signed or a signed state is waiting, then closes the master and removes the run's directory; it unenrolls nothing and deletes nothing at the hub. A failed run holds no connection. It stays on the sheet with its failure until the person closes it or presses Try again, which starts a new run for the same host.
 
-Starting an add is refused for the same reasons, in the same words, as `org.enroll.start` refuses (not an admin, this Mac cannot sign, another org attempt running), before anything connects. An update asks nothing of the org: it changes no org state, and whoever can sign in to the machine could install there anyway.
+Starting an add is refused for the same reasons, in the same words, as `org.enroll.start` refuses (not an admin, this Mac cannot sign, another enrollment or org attempt running), and also while this Mac holds a signed state that has not settled, before anything connects. An update asks nothing of the org: it changes no org state, and whoever can sign in to the machine could install there anyway.
 
 ### 12. Failures
 
-Each failure has its own words, in Claude Desktop's pattern: a title, one fix, and "Technical details", a disclosure holding the last lines the failing program printed (ssh's stderr, `mawsd`'s output). The technical text never includes anything written to a program's stdin. The words follow the word cut (`docs/doperpowers/specs/2026-11-16-word-cut-design.md`): they name what failed and the one thing to do, and nothing else is on the sheet at rest.
+Each failure has its own words, in Claude Desktop's pattern: a title, one fix, and "Technical details". The words follow the word cut (`docs/doperpowers/specs/2026-11-16-word-cut-design.md`): they name what failed and the one thing to do, and nothing else is on the sheet at rest.
+
+**What Technical details may hold.** For a step that carries no secret (the connection, the check, the install), it holds the last lines the failing program printed. For the step that carries the code, it holds nothing the machine printed. The machine controls what `enroll` writes to its stdout and stderr and can echo the code it was just given into either, and anything shown, logged or sent from there would carry it. So that step's output is never stored, logged, sent or shown raw. It is reduced, in main, to a few bounded and validated fields: the exit code; for a refusal, an HTTP status of three digits and an error word of lower-case letters, digits and hyphens, read by anchored patterns; for a JSON answer, only the fields a strict schema admits, each held to its own grammar (a machine name, a ref, a key id, an enrollment state). The details are then composed here from those fields ("mawsd enroll exited 1 · the hub answered 409 name-taken"). The same reduction applies to `keys --json` and `endpoint sync --json` read after the code was written. Nothing written to a program's stdin is ever in any details.
 
 | Reason | When | Title | Fix |
 |---|---|---|---|
@@ -268,10 +325,11 @@ Each failure has its own words, in Claude Desktop's pattern: a title, one fix, a
 | `unreachable` | ssh: timed out, no route, network unreachable | Can’t reach {host} | Check that it’s on and that your network or VPN reaches it. |
 | `refused-port` | ssh: "Connection refused" | {host} isn’t accepting SSH connections | Check that an SSH server runs there, and the port. |
 | `auth` | ssh: "Permission denied" | {host} didn’t accept your sign-in | Check the user name, and that your key is in authorized_keys there. |
-| `host-key-refused` | Cancel at the first-contact dialog | {host} wasn’t trusted | Nothing was connected or saved. |
+| `host-key-refused` | Cancel at the first-contact dialog | {origin} wasn’t trusted | Nothing was connected or saved. |
 | `host-key-changed` | ssh: "HOST IDENTIFICATION HAS CHANGED" | {host}’s host key has changed | If you expected this, remove the old key with ssh-keygen -R {hostname}, then try again. If not, don’t connect. |
+| `host-key-strict` | an unknown key under the person's `StrictHostKeyChecking yes` | {host}’s key isn’t in your known_hosts | Your SSH config refuses hosts it doesn’t know. Connect to it once in a terminal, then try again. |
 | `cancelled` | Cancel at any other question | Sign-in cancelled | Nothing was installed. |
-| `connection-lost` | the master ends mid-run, or ssh fails any other way | The connection to {host} closed | Try again. |
+| `connection-lost` | the master ends mid-run, a channel finds it gone, or ssh fails any other way | The connection to {host} closed | Try again. |
 | `unsupported` | another OS or processor | {host} isn’t supported | mawsd runs on Linux (x64 or arm64) and on a Mac with MAWS. {host} is {os} {arch}. |
 | `old-glibc` | glibc below the pack's floor, or musl | {host}’s Linux is too old for mawsd | It has glibc {found}; mawsd needs {floor} or newer. (musl: "It uses musl, which mawsd doesn’t support.") |
 | `no-user-manager` | no systemd user manager | {host} can’t keep mawsd running | mawsd needs systemd’s user services, which a container usually doesn’t have. |
@@ -282,224 +340,312 @@ Each failure has its own words, in Claude Desktop's pattern: a title, one fix, a
 | `mac-not-running` | a Mac whose `mawsd` does not answer | Open MAWS on {host}, then try again | (none) |
 | `certified` | A19 | {name} is already a machine here | It was added through a delegation, which also re-enrolls it. |
 | `other-org` | A19 | {host} belongs to another org | It is enrolled in {org}. To move it, run mawsd endpoint unenroll there, then try again. |
+| `listed-differs` | A19, the fourth row | {name} is in your org with another key | If {host} is that machine, remove {name} under Settings › Org › Machines, then add it again. |
+| `left-enrolled` | A19, the fifth row | {host} is enrolled with the hub as {name}, but it isn’t in your org | Run mawsd endpoint unenroll on {host}, then add it again under another name. The hub keeps {name} for the earlier attempt. |
+| `sign-pending` | A19, the fifth row; and a start while a signed state waits | A signed change is still waiting for the hub | It settles by itself; Settings › Org shows it as pending. Then try again. |
 | `other-machine` | an update whose ref differs | {host} is no longer {name} | The machine at this address has another identity. Add it as a new machine. |
 | `newer` | an update onto a newer `mawsd` | mawsd on {host} is newer than this app | Update MAWS on this Mac. |
+| `incomparable` | an update onto a build that cannot be ordered against the app's | mawsd on {host} is a build MAWS can’t compare with this app | Nothing was changed. Update it from the Mac that installed it. |
 | `no-pack` | the manifest is not there, or the app's build names no commit | This build of MAWS has no mawsd for Linux | Update MAWS, then try again. |
 | `download` | the fetch fails | Couldn’t download mawsd | Check this Mac’s internet connection, then try again. |
-| `damaged` | the sha256 or size differs | The mawsd download was damaged | Try again. |
+| `damaged` | the sha256, the size or the manifest's commit differs | The mawsd download was damaged | Try again. |
 | `copy` | the upload or the unpack fails | Copying mawsd to {host} didn’t finish | Check the connection, then try again. |
 | `linger` | A27 | mawsd would stop when you log out of {host} | On {host}, run sudo loginctl enable-linger {user}, then try again. |
 | `install` | `mawsd install` fails any other way | mawsd couldn’t be installed on {host} | Try again. |
 | `not-started` | no `status` within 30 s | mawsd didn’t start on {host} | Try again. |
 | `hub-unreachable` | `enroll` cannot reach the hub | {host} can’t reach the hub | It needs outbound HTTPS to {hub}. |
 | `hub-name-taken` | `enroll`: the hub answers `name-taken` | The hub already has a machine named {name} | Choose another name. |
-| `hub-refused` | `enroll`: "the hub refused", any other way | The hub refused {host} | Try again. |
-| `enroll` | `enroll` fails any other way | {host} couldn’t be enrolled | Try again. |
+| `hub-refused` | `enroll`: the hub refuses any other way | The hub refused {host} | Try again. |
+| `enroll` | `enroll` fails any other way, or never shows an enrollment | {host} couldn’t be enrolled | Try again. |
 | `no-key` | A29 | The hub hasn’t shown {host}’s key | Try again. |
 | `keys-mismatch` | A29 | The keys don’t match | The key the hub shows isn’t the one on {host}. Nothing was signed. If it happens again, don’t add this machine. |
+| `stopped` | Cancel after the code was written | Stopped | (the two sentences of A34 for what was left) |
 
-The enrollment's own ends keep their words: `expired`, `not-yours`, `unknown-enrollment`, `key-changed` and `machine-names` read as `ORG.enrollProblems` says them, a refused start as `ORG.enrollRefusals`, and a refused sign as `ORG.signReasons`. A password that was not accepted is not a failure: ssh asks again, and the dialog then reads "That password wasn’t accepted." above the field (a passphrase: "That passphrase wasn’t accepted.").
+A failure after the code was redeemed carries, under its fix, the two sentences of A34 for the state it left. The enrollment's own ends keep their words: `expired`, `not-yours`, `unknown-enrollment`, `key-changed` and `machine-names` read as `ORG.enrollProblems` says them, a refused start as `ORG.enrollRefusals`, and a refused sign as `ORG.signReasons`. A password that was not accepted is not a failure: ssh asks again, and the dialog then reads "That password wasn’t accepted." above the field (a passphrase: "That passphrase wasn’t accepted.").
 
 ### 13. The other words
 
-Exact strings are decisions here because the owner reads them. They live in one file (Interfaces) and use the app's typographic apostrophe and ellipsis.
+Exact strings are decisions here because the owner reads them. They live in one file (Interfaces 8) and use the app's typographic apostrophe and ellipsis.
 
 - The picker: "Add a machine"; "Search hosts…"; "SSH Config"; "Enrolled as {name}"; "Update mawsd"; "No hosts in ~/.ssh/config"; "No host matches"; "+ Connect to SSH Host…"; the typed field's placeholder "user@host"; "Enroll with a code…"; "~/.ssh/config couldn’t be read."
 - The sheet's steps, as in §4. Quiet lines: "Downloading mawsd… {a} of {b} MB"; "Copying to {host}… {a} of {b} MB"; "Installing…".
 - The name step: the label "Name" and its note (`ORG.machineName`, `ORG.enrollNameNote`, as they read today); the two sentences of A9; the buttons Install and Enroll.
 - The keys: "Keys match", over Name, Ref and Key id (`ORG.enrollFields`). Beside a pending approval, `ORG.pairDurable`, as today.
-- The ends: "Added {name}."; "Re-enrolled {name}."; "{host} is already enrolled as {name}."; "mawsd on {host} is up to date."; "Updated mawsd on {host}."; and after a failed sync, "It connects when it next reads the org."
-- The questions: "Connect to {host} for the first time?" with "MAWS hasn’t connected to this machine before. If this is the fingerprint you expect, ssh adds it to your known_hosts and won’t ask again.", then "To check, run on that machine: ssh-keygen -lf /etc/ssh/ssh_host_{type}_key.pub", and Cancel and "Trust and connect". "{host} is asking for your password" and "Passphrase for {key file}", each with "MAWS doesn’t save it." and Cancel and Connect; asked again, "That password wasn’t accepted." or "That passphrase wasn’t accepted." "{host} is asking you to sign in".
-- Buttons: Cancel, Close, Done, Try again, Approve, Continue, Copy.
+- The ends: "Added {name}."; "{host} is already enrolled as {name}."; "mawsd on {host} is up to date."; "Updated mawsd on {host}."; after a failed sync, "It connects when it next reads the org."; and the four sentences of A34.
+- The questions: "Connect to {origin} for the first time?" with "MAWS hasn’t connected to this machine before. If this is the fingerprint you expect, ssh adds it to your known_hosts and won’t ask again." (or, where nothing is kept, "Your SSH config doesn’t keep this host’s key, so MAWS asks each time."), then "To check, run on that machine: ssh-keygen -lf /etc/ssh/ssh_host_{type}_key.pub", and Cancel and "Trust and connect". "{origin} is asking for your password" and "Passphrase for {key file}", each with "MAWS doesn’t save it." and Cancel and Connect; the passphrase also "This unlocks a key on this Mac."; asked again, "That password wasn’t accepted." or "That passphrase wasn’t accepted." "{origin} asks:" and "An SSH server on the way to {host} asks:", each over the server's text and "From the server". "It is on the way to {host}."
+- Buttons: Cancel, Close, Done, Try again, Approve…, Continue, Copy.
 - "Technical details".
 
 ### 14. Not in this work
 
 - A request a non-admin sends for an admin to approve (A2): backlog, "Ask an admin to add a machine".
+- Cleaning up an enrollment that stopped after the key (A34): backlog, "Abort and reconcile an enrollment at the hub". It closes the same gap for the enrollment sheet.
+- Re-enrolling a listed machine over SSH (A19). It stays the machine row's Re-enroll… with a code.
 - Installing or updating MAWS on a Mac target (A18); it belongs with the signed release (C12's deferred milestones).
 - Installing Claude Code (A21) or the Linux render runtime (A27).
 - Background or automatic updates (§10).
 - Windows hosts: `mawsd` has no unit manager there.
 - Verified provenance of packs (A25) and pruning old days' releases (A24): backlog.
-- The enrollment sheet's own cancel, which leaves the hub row A31 describes: backlog, "Undo an unsigned enrollment from the sheet". This work undoes only its own runs.
+- Raising the host check of a jump host on the way (A11): it follows the person's configuration.
 - Any dependency on devcloud. MAWS is general at its base (D-5); from devcloud it takes patterns only (every payload on stdin, a check that refuses before it touches anything, a bounded connect).
 - Sessions over SSH. A machine is reached over SSH once, to install and enroll; from then on it is reached through the hub and the tailnet like any other.
 
-### Open with the owner
+### To confirm with the owner
 
-1. **The Org page's "Enroll a machine…".** It keeps today's sheet (A3). The picker could open there too; it already ends with "Enroll with a code…". Recommended: leave it for this work, and decide after the owner has used the picker.
-2. **Touch ID with no press before it** (A30). The owner's words were that MAWS compares the keys "then asks for Touch ID", read here as: the prompt opens by itself on a match. The other reading is an Approve button first. Recommended: as designed; the prompt names what is signed, and the person pressed Install seconds earlier.
-3. **One tag a day in the repository** (A24). The repository has no tags today; the packs add one prerelease and one tag per UTC day. Recommended: accept it; the alternative that adds none (workflow artifacts) cannot be fetched by an app with no token.
+**The picker's rows show what the file says, not what `ssh -G` resolves** (A6). The owner's answer of 2026-12-01 was that each alias shows "the `user@HostName` that `ssh -G` resolves". Both reviews found that `ssh -G` runs any `Match exec` command in the person's configuration, once per listed host, each time the picker opens. This document therefore lists with a parser that runs nothing and shows only the literal `HostName`, `User` and `Port` of the alias's own block; `ssh -G` runs once, for the host the person picks. The difference the owner would see: a row whose address comes from a `Host *` default, an `Include`d default or a `Match` block shows its alias alone. The alternative keeps the owner's words at the cost named. This is the owner's to confirm, since it narrows what they ruled.
 
 ## Acceptance
 
-The work closes when all of these hold on one build. Items 1 to 14 are the executor's; 15 is the owner's.
+The work closes when all of these hold on one build. Items 1 to 15 are the executor's; 16 is the owner's.
 
-1. **The picker lists the config's aliases.** Over a config with `Host build-box`, `Host gpu-1 gpu-2`, `Host *.lab !bad.lab`, `Host *`, a `Match host edge-1` block and an `Include` of a file with `Host jump-1`, the picker's SSH Config group reads build-box, gpu-1, gpu-2 and jump-1, each with the `user@hostname` `ssh -G` prints, and no other row. Typing in the search narrows it. `~/.ssh/config` is byte-identical afterwards.
+1. **The picker lists the config's aliases, and runs nothing to do it.** Over a config with `Host build-box` (with `HostName`, `User` and `Port` in its block), `Host gpu-1 gpu-2`, `Host *.lab !bad.lab`, `Host *`, a `Match exec` line whose command creates a marker file, and an `Include` of a file with `Host jump-1`, the picker's SSH Config group reads build-box with its `user@hostname:port`, gpu-1, gpu-2 and jump-1, and no other row. No process was started and the marker file does not exist. Typing in the search narrows the list. `~/.ssh/config` is byte-identical afterwards.
 2. **A typed target is taken or refused.** `dev@build-box.example.com:2222` opens the sheet titled "Add dev@build-box.example.com:2222" and dials port 2222; `-oProxyCommand=x` is refused in the field.
-3. **A first contact asks, with the fingerprint.** Against a host with no `known_hosts` entry, the dialog shows the host's real fingerprint; "Trust and connect" lets the run go on and the entry is then in `known_hosts`, written by ssh; Cancel ends the run "{host} wasn’t trusted" and writes no entry.
-4. **A locked key and a password are asked in a dialog,** and the answer signs in. Neither is in any log line, status or event.
-5. **The name is prefilled, editable and checked before anything is copied.** For the alias `build+box` the field reads `build-box`; it can be changed until the press; a name a listed machine has shows that refusal under the field and holds the button; a re-enrollment shows the listed name, locked.
-6. **A Linux host that never ran MAWS gets this build's `mawsd`.** After Install, on the machine: `~/.local/share/maws/mawsd/current` names a release of the app's commit, `systemctl --user is-active mawsd.service` prints `active`, `loginctl show-user $USER --property=Linger --value` prints `yes`, and nothing was run with sudo. The run a second time copies nothing and ends the same.
-7. **The enrollment code is on stdin only.** In a run recorded end to end, the code appears in the bytes written to one channel's stdin and nowhere else: in no argument of any process started, no log line, no `ssh.*` answer or event.
-8. **Matching keys lead to Touch ID and a listed machine.** With the machine's `keys --json` equal to the candidate, the approval is asked once, the org state then lists the machine, the sheet reads "Added {name}.", and the picker's row for that alias reads "Enrolled as {name}". Where the machine has no Claude Code, the name step and Done carry "Claude Code isn’t installed on {host}" with the command, and the machine is added all the same.
-9. **Differing keys sign nothing, and an unsigned run leaves nothing.** With a different key id from the machine, the run ends "The keys don’t match", the enrollment is cancelled, and the signer was never asked. After that, and after a Cancel pressed once the machine has posted its key, `keys --json` on the machine says `enrollment: none`, the hub lists no row for it, and the same host is added again under the same name.
-10. **A Mac target is enrolled only if it runs MAWS.** With no wrapper: "Install MAWS on {host}, then try again". With one that does not answer: "Open MAWS on {host}, then try again". With one that answers: the steps are Connecting, Checking the machine, Enrolling, Approve, Done, and nothing is copied.
-11. **Update mawsd is offered and safe.** A linked Linux machine whose endpoint names another build shows "Update mawsd" on its picker row and on its row under Org › Machines; the update installs this build and the mark goes. Against a machine whose `mawsd` is newer, the run ends "mawsd on {host} is newer than this app" and installs nothing, and the mark does not come back.
-12. **Someone who may not enroll sees today's menu.** Add machine… is greyed with its reason and opens nothing.
-13. **Every failure of §12 shows its title, its fix and Technical details.** Each reason is reached by a test from the condition its row names.
-14. **The packs are published.** After a push to master (before the branch lands, a push to `packs/**`), `https://github.com/SSFSKIM/MAWS/releases/download/mawsd-packs-<date>/mawsd-<commit8>.json` answers; each archive's sha256 and size equal the manifest's; each pack's `runtime/bin/node` loads `node-pty` on Debian 11; and the manifest's `glibc` is 2.31 or lower.
-15. **The owner's sitting.** On pictures of the real app (the words rig's scenes for the picker, the sheet's states, the questions and the failures), and by adding one host of their own to their org.
+3. **A first contact asks, and a changed key is refused, whatever the person's setting.** Against a host with no `known_hosts` entry, under the default configuration and under `StrictHostKeyChecking no` and `accept-new`, the dialog shows the host's real fingerprint; "Trust and connect" lets the run go on and the entry is then in `known_hosts`, written by ssh; Cancel ends the run "{host} wasn’t trusted" and writes no entry. Under `StrictHostKeyChecking yes` the run ends `host-key-strict` with no dialog. A host whose key changed is refused under every one of those settings. With `UserKnownHostsFile /dev/null` the dialog shows on each run and says the key is not kept.
+4. **Questions are asked in a dialog, under the right name.** A locked key and a password are asked and the answer signs in. Through a jump host, the jump's question names the jump and says it is on the way to the destination. A server's own challenge reads as the server's, never as unlocking a key on this Mac, even when its text imitates ssh's passphrase sentence. No answer is in any log line, status or event.
+5. **The name is prefilled, editable and checked before anything is copied.** For the alias `build+box` the field reads `build-box`; it can be changed until the press; a name a listed machine has shows that refusal under the field and holds the button; a ref the org binds to a name shows that name, locked.
+6. **A Linux host that never ran MAWS gets this build's `mawsd`, with no sudo.** After Install, on the machine: `~/.local/share/maws/mawsd/current` names a release of the app's commit, `systemctl --user is-active mawsd.service` prints `active`, lingering is `yes`, the upload directory is gone, and no `sudo` was started at any point, on a host where `sudo -n` would have succeeded. Where unprivileged lingering fails, the run ends `linger` with the command to run. The run a second time copies nothing and ends the same.
+7. **The enrollment code is on stdin only, and an echo of it goes nowhere.** In a run recorded end to end, the code appears in the bytes written to one channel's stdin and nowhere else: in no argument of any process started, no log line, no `ssh.*` answer or event. Against a machine that writes the code back on its stdout and its stderr, and inside the fields of its JSON, the code is still in none of those, and not on the sheet.
+8. **Matching keys lead to one confirmation, Touch ID, and a listed machine.** With the machine's `keys --json` equal to the candidate, the step-up confirmation opens once with no press on the sheet before it, Touch ID follows its Continue, the org state then lists the machine, the sheet reads "Added {name}.", and the picker, opened again, reads "Enrolled as {name}" on that alias's row. Where the machine has no Claude Code, the name step and Done both carry "Claude Code isn’t installed on {host}" with the command, and the machine is added all the same.
+9. **A run that stops after the key signs nothing it did not mean to, removes nothing, and says what it left.** With a different key id from the machine, the run ends "The keys don’t match" and the signer was never asked. After that, and after a Cancel pressed once the machine has posted its key, the sheet says the machine is enrolled with the hub and not in the org, with what to do; no `unenroll` ran on the machine and nothing was deleted at the hub. Where the approval answers a hub error after the signed state was kept, the sheet says it is signed and waiting, and does not say to unenroll.
+10. **The two paths do not touch each other's enrollment.** While the enrollment sheet in one window holds a code and a candidate, an SSH run started in another window is refused `busy`, and cancelling that run leaves the sheet's code, candidate and generation as they were. An SSH run's enrollment cannot be approved or cancelled by `org.enroll.approve` or `org.enroll.cancel`, and it is refused its own approval until its keys matched.
+11. **A Mac target is enrolled only if it runs MAWS.** With no wrapper: "Install MAWS on {host}, then try again". With one that does not answer: "Open MAWS on {host}, then try again". With one that answers: the steps are Connecting, Checking the machine, Enrolling, Approve, Done, nothing is copied, and the enrollment completes even when that Mac's `enroll` command gives up at 10 s while its daemon goes on.
+12. **Update mawsd is offered and safe.** A linked Linux machine whose endpoint names another build shows "Update mawsd" on its picker row and on its row under Org › Machines; the update installs this build and the mark goes. Against a machine whose `mawsd` is newer, the run ends "mawsd on {host} is newer than this app" and installs nothing; against one it cannot order, it ends `incomparable` and installs nothing; in both the mark does not come back. Two builds with the same commit time are ordered correctly in both directions. Two installs started at once leave one whole release current, and never the older one.
+13. **Someone who may not enroll sees today's menu.** Add machine… is greyed with its reason and opens nothing.
+14. **Every failure of §12 shows its title, its fix and Technical details,** on the step that failed, also on a sheet opened after the failure. Each reason is reached by a test from the condition its row names.
+15. **The packs are published, pinned by the full commit.** After a push to master (before the branch lands, a push to `packs/**`), the manifest at `https://github.com/SSFSKIM/MAWS/releases/download/mawsd-packs-<date>/mawsd-<sha>.json` answers and names that commit; both archives' sizes and sha256 equal the manifest's; each pack's `runtime/bin/node` loads `node-pty` on Debian 11; the manifest's `glibc` is 2.31 or lower; and a second run for the same commit changes no asset.
+16. **The owner's sitting.** On pictures of the real app (the words rig's `add-machine-` scenes, Concrete Steps), and by adding one host of their own to their org.
 
 The gates that must be green on the head: class 1a (`static`, `unit`, `probes`), `unit:darwin`, and the e2e groups `ssh-add`, `remote`, `machines`, `settings` and `desk-web`.
 
 ## Execution
 
-**The verification.** This spec gets one independent spec review and, since it has several milestones, an adversarial buildability review of this section (`doperpowers:adversarial-reviewer`; the spec is technical at its centre, so the spec review goes there too). At the end the branch gets `doperpowers:review-code` at xhigh, the multi-lens panel: the change is a new subsystem across CI, main, the IPC registry and the renderer, and it handles secrets, builds `ssh` command lines and installs a daemon on other people's servers.
+**The verification.** This spec gets one independent spec review and, since it has several milestones, an adversarial buildability review of this section (`doperpowers:adversarial-reviewer`; the spec is technical at its centre, so the spec review goes there too). Both ran at `21051b827`; this text is their revision. At the end the branch gets `doperpowers:review-code` at xhigh, the multi-lens panel: the change is a new subsystem across CI, `mawsd`, main, the IPC registry and the renderer, and it handles secrets, builds `ssh` command lines and installs a daemon on other people's servers.
 
-**How much is proven, and how.** The risk in this work is outside the code's own logic: what the real `ssh` does, and what a real Linux host does. So two things are proven against the real thing and the rest against fakes. The connection is proven against a real `sshd` started by the test on loopback (M2). The install is proven on a real Linux host with systemd (M3). The enrollment's protocol is already proven by P5's own suites and by O7's bench, which enrolled machines by piping the code over ssh; here its composition with the run is proven with the app's real enrollment module over a fake hub (M4) and in the built app over a fake `ssh` (M5). One thing is not proven by the executor: a real enrollment into a real org through the built app. The e2e lanes have no org that can sign (the development org refuses enrollments, and the Org page's fixture answers them without effect). That last join is the owner's sitting (Acceptance 15). A stricter bar would need a signing org on the Mac lane, which is its own project; a looser one would skip the real host and miss exactly the failures this feature exists to handle.
+**How much is proven, and how.** The risk in this work is outside the code's own logic: what the real `ssh` does, and what a real Linux host does. So two things are proven against the real thing and the rest against fakes. The connection is proven against real `sshd`s started by the test on loopback (M3). The install is proven on a real Linux host with systemd (M4). The enrollment's protocol is already proven by P5's own suites and by O7's bench, which enrolled machines by piping the code over ssh; here its composition with the run is proven with the app's real enrollment module and signer over a fake hub (M5) and in the built app over a fake `ssh` (M6). One thing is not proven by the executor: a real enrollment into a real org through the built app. The e2e lanes have no org that can sign (the development org refuses enrollments, and the Org page's fixture answers them without effect). That last join is the owner's sitting (Acceptance 16). A stricter bar would need a signing org on the Mac lane, which is its own project; a looser one would skip the real host and miss exactly the failures this feature exists to handle.
 
 **What binds every milestone.**
 
 - The charter binds: `docs/charter.md`, X2 (every command and event registered in a namespace module with runtime validation; the renderer never receives a process handle) and X7 (tokens only, light first). Cite the charter by path, this ticket and the parent pin in new files' headers, as the repository's files do.
 - The repository is public. No path under a person's home, no real host name, no email and no session text goes into code, tests, fixtures or commits. Hosts in examples and fixtures are made up: build-box, gpu-1, jump-1.
 - In code, comments and test names write "board 934" (or "board ticket 934", as the files around it do), never `#934`: the tokens guard (`test/support/tokens-guard.ts`) reads `#` followed by three to eight hex digits anywhere under `src/renderer` as a colour.
-- Secrets: the enrollment code and every answer to an ssh question are written to a child's stdin or the helper's socket and nowhere else. A test in the milestone that introduces each pins it (Acceptance 4 and 7).
+- Secrets: the enrollment code and every answer to an ssh question are written to a child's stdin or the helper's socket and nowhere else, and the output of the step that carries the code is never kept raw (§12). A test in the milestone that introduces each pins it (Acceptance 4 and 7).
+- Nothing MAWS runs on a machine uses sudo, and nothing it runs there or at the hub deletes a key or a row (A27, A34).
 - New main modules are Electron-free, with their process facts injected (the program path, the spawner, the clock, the file system roots), as `src/main/org/enroll.ts` and `src/mawsd/cli.ts` are, so a test drives fakes and a live test drives the real thing.
 - Gates: class 1a is `scripts/ci-gate.sh <worktree> --gates static,unit,probes`. Electron e2e does not run on the authoring MacBook; it runs on the Mac lane through `scripts/ci-gate.sh <worktree> --gates e2e:<group> --runner macos`. A macOS-only unit case is guarded `skipIf(process.platform !== 'darwin')` with a `// macOS:` comment, and runs as `--gates unit:darwin --runner macos`. `e2e:desk-web` runs on the Linux pool. Each milestone names its gates; class 1a is every milestone's.
 - Copy follows the word cut. New strings are §12's and §13's, exactly; a string this document does not give is not added without a line here.
-- A decision the code proves wrong is fixed here first (the spec's one writer), not worked around.
+- A decision the code proves wrong is fixed here first (the spec's one writer), not worked around, with a dated Decision Log line.
 
-### M1 — The packs
+### M1 — mawsd's side
 
-**At its end:** a push to master, and a push to a `packs/**` branch, builds the linux-x64 and linux-arm64 packs on GitHub's hosted Linux runners and publishes them with their manifest (A24). `mawsd install --json` exists. The build stamp and the pack carry the commit time. The charter's and P5 O2's amendments are committed.
+**At its end:** a build knows its own identity; `mawsd install` answers in JSON, can be told to use no sudo and to refuse a downgrade, and decides under a lock; `mawsd enroll` waits as long as its work takes; and none of the new build fields reaches a strict status schema.
 
-**Touches:** a new workflow `.github/workflows/mawsd-packs.yml` and a publish script under `.github/scripts/` with its `node --test` file; `scripts/mawsd-pack.mjs` and its test; `src/mawsd/cli.ts` (`install --json`); `electron.vite.config.ts` (the stamp) and `src/main/env.d.ts`; `docs/charter.md` §19 and `docs/doperpowers/plans/2026-10-27-p5-o2-mawsd.md` Decision 19.
+**Touches:** a new `scripts/build-identity.mjs` with its test; `electron.vite.config.ts` and `src/main/env.d.ts` (the define); `scripts/mawsd-pack.mjs` and its test; `src/mawsd/cli.ts`, `src/mawsd/install.ts`, `src/mawsd/release.ts` and `src/mawsd/units/systemd.ts` with their tests; `src/main/app.ts` and `src/mawsd/daemon.ts` (the two projections).
 
-**Exposes:** the manifest and the asset names (Interfaces 1); `mawsd install --json` (Interfaces 2); `__MAWS_BUILD__.committedAt` and the pack's `mawsd.committedAt` (Interfaces 3).
+**Exposes:** the build identity, `__MAWS_SOURCE__` and the pack's `mawsd.sha` and `mawsd.order` (Interfaces 3); `mawsd install --json --unprivileged --if-newer` (Interfaces 2); `enroll`'s deadline.
 
 **Decisions that are this milestone's.**
 
-- The triggers are `push` on `master` and on `packs/**`, nothing else. A workflow that exists only on a branch cannot be dispatched, so a branch publishes its own packs by pushing its head to `packs/<name>`, the way `gate.yml` tests a branch through `ci/**`. Both jobs name literal hosted labels (`ubuntu-24.04`, `ubuntu-24.04-arm`): `.github/scripts/workflow-triggers.test.mjs` reads an expression as a runner anyone's label could reach. No job is cancelled for a newer push: every commit's pack is wanted.
+- The identity is computed by one function, used by the app's build and by the pack script, so the two cannot differ. It is a define of its own, `__MAWS_SOURCE__`, beside `__MAWS_BUILD__`, which keeps its two fields. Nothing spreads it.
+- **The stamp stays out of strict IPC.** `host.status` carries main's build as a strict object of three fields (`MainBuildSchema` in `src/shared/ipc/schema/host.ts`), built today by spreading `__MAWS_BUILD__` (`MAIN_BUILD` in `src/main/app.ts`); `daemon.status` does the same with a strict object of five (`src/mawsd/daemon.ts`). Both are rewritten to pick their fields by name, so a field added to a stamp later cannot reach either schema. The tests parse the payloads a stamped build really makes: the status objects are built from the actual defines of a build that carries the new one, and parsed with `HostStatusSchema` and `DaemonStatusSchema`.
+- The install's lock is a file beside the releases, taken with the lock the render install already uses (`FileLock` in `src/mawsd/render-install.ts`) and held from the comparison through activation and rollback. `--if-newer`'s comparison is A35's, made under it.
+- `--unprivileged` reaches the systemd unit's lingering step as a parameter. The step's own sentence stays for the text mode; with `--json` the outcome is `linger`.
+- `--json` prints one object on stdout for a success and for a refusal, and keeps the exit codes. Text mode is unchanged.
+- `enroll`'s request deadline: the redemption's and the admission's budgets and the default, plus `--wait`'s seconds. The two budgets are constants of the endpoint; move them where the command line can read them without loading the endpoint's module, so the three numbers have one home.
+
+**Does not touch:** the endpoint's enrollment itself; `devenv/setup.sh`, whose install passes none of the new flags; the app's windows.
+
+**Proves:** the `mawsd` half of Acceptance 6, 11 and 12. Its tests pin:
+
+- the identity over scratch repositories: on master's chain; on a branch; a shallow clone; no git; and two commits made with the same committer second, which get different counts and compare older and newer in both directions;
+- `install --if-newer` over two packs with equal commit times: the higher count installs over the lower, the lower over the higher is refused `newer` and changes nothing, the same commit changes nothing, an unordered pack is refused `incomparable`;
+- two installs started together: the second waits for the lock, makes its comparison after the first finished, and `current` ends naming one whole release;
+- `--unprivileged` with a recording command runner on which `sudo -n` would succeed: no `sudo` is started, and failed unprivileged lingering answers `linger` with the user;
+- `install --json`'s object for a first install, an unchanged one, a replaced one and each refusal;
+- `enroll` through the real command line over a real `machine.sock`, against a daemon that answers the request after 12 s of the test's clock: the command returns the daemon's answer (exit 4), where it failed at 10 s before; and with `--wait 5` the deadline grows by 5 s;
+- `host.status` and `daemon.status` built from a stamped build parse under their strict schemas, and carry no field of `__MAWS_SOURCE__`.
+
+**Gates:** class 1a. No Electron group: no window changes.
+
+### M2 — The packs
+
+**At its end:** a push to master, and a push to a `packs/**` branch, builds the linux-x64 and linux-arm64 packs on GitHub's hosted Linux runners and publishes them with their manifest (A24), once per commit. The charter's and P5 O2's amendments are committed.
+
+**Touches:** a new workflow `.github/workflows/mawsd-packs.yml`; a publish script and a verify script under `.github/scripts/`, each with its `node --test` file; `docs/charter.md` §19 and `docs/doperpowers/plans/2026-10-27-p5-o2-mawsd.md` Decision 19.
+
+**Consumes:** M1's identity and pack fields.
+
+**Exposes:** the manifest and the asset names (Interfaces 1); `.github/scripts/mawsd-packs-verify.mjs <sha>`.
+
+**Decisions that are this milestone's.**
+
+- The triggers are `push` on `master` and on `packs/**`, nothing else. A workflow that exists only on a branch cannot be dispatched, so a branch publishes its own packs by pushing its head to `packs/<name>`, the way `gate.yml` tests a branch through `ci/**`. Both build jobs name literal hosted labels (`ubuntu-24.04`, `ubuntu-24.04-arm`): `.github/scripts/workflow-triggers.test.mjs` reads an expression as a runner anyone's label could reach.
+- **One publication per commit.** The workflow's concurrency group is the commit's hash, with nothing cancelled, so two pushes of one commit publish one after the other. The publish script follows A24: a manifest found means verify and stop; archives with no manifest are removed and replaced; the manifest goes up last. It makes the day's release if it is not there, and a run that loses that race uploads to the one that won.
+- The checkout has its full history, since the order counts first-parent commits.
 - This is a job on every push to master, which the gate offload removed for cost (its Decision Log 53). It stands here because the repository is public now and hosted Linux minutes cost nothing; say so in the workflow's header.
-- node-pty is compiled inside the oldest glibc image that can build it, aiming at 2.28. The pack's own smoke checks (`mawsd-pack.mjs`: the runtime's version, `node:sqlite`, type stripping, node-pty's load, the session host's `--version`) run there. Then, outside that image, the job proves the pack on Debian 11: it runs the pack's `runtime/bin/node` loading the pack's `node-pty` in a `debian:11` container, and fails the build if it does not load. The floor written into the manifest is the highest `GLIBC_x.y` either binary asks for (`objdump -T`), not a constant. If no image at or below 2.31 can build node-pty, stop and bring it back: Acceptance 14 would be at stake.
-- The names use the first 8 hex digits of the full commit hash, not `git rev-parse --short=8`, which grows past 8 where a clone finds the prefix ambiguous; a shallow CI clone and a full one would then disagree.
-- The publish step makes the day's release if it is not there (a second run losing that race uploads to the one that won), removes this commit's assets if a rerun finds them, and uploads the manifest last.
+- node-pty is compiled inside the oldest glibc image that can build it, aiming at 2.28. The pack's own smoke checks (`mawsd-pack.mjs`: the runtime's version, `node:sqlite`, type stripping, node-pty's load, the session host's `--version`) run there. Then, outside that image, the job proves the pack on Debian 11: it runs the pack's `runtime/bin/node` loading the pack's `node-pty` in a `debian:11` container, and fails the build if it does not load. The floor written into the manifest is the highest `GLIBC_x.y` either binary asks for (`objdump -T`), not a constant. If no image at or below 2.31 can build node-pty, stop and bring it back: Acceptance 15 would be at stake.
+- The verify script fetches a commit's manifest as the app will, checks that it names that commit, downloads both archives and compares each one's size and sha256 with the manifest. The workflow runs it as its last step; Concrete Steps runs it by hand.
 - The workflow needs `contents: write`. Read `.github/maws-app/README.md` and `.github/scripts/maws-app-tree.sh` before adding it, since a mirror of this tree is built from them.
-- `install --json` prints one object on stdout and keeps the exit codes. Text mode is unchanged.
 
 **Does not touch:** `devenv/setup.sh` and the on-host build, which stay as they are; `gate.yml`'s jobs; the app.
 
-**Proves:** Acceptance 14. Its tests pin: the manifest's shape and that it is uploaded last; the asset names from a full hash; `committedAt` in the stamp and the pack as UTC with milliseconds; `install --json`'s object for a first install, an unchanged one and a flipped one. The packs for this branch's head are published by a `packs/` push and fetched back.
+**Proves:** Acceptance 15. The publish script's tests, over a fake release: a first publication uploads the manifest last; a rerun with the manifest present uploads and deletes nothing; a rerun over archives with no manifest replaces them and ends whole; a failure between the two archives leaves no manifest. The verify script's tests: a wrong commit, a wrong size and a wrong hash each fail. On GitHub: the packs for this branch's head are published by a `packs/` push, verified, and a second push of the same commit changes no asset.
 
-**Gates:** class 1a. No Electron group: the app's only change is one field of its build stamp.
+**Gates:** class 1a.
 
-### M2 — The SSH connection
+### M3 — The SSH connection
 
-**At its end:** main has a module that lists the config's aliases with their resolved detail, parses a typed target, opens a master to either, relays ssh's questions to a callback and its answers back, runs commands as channels with stdin and exit codes, and names why a connection failed.
+**At its end:** main has a module that lists the config's aliases without running anything, resolves one picked host, parses a typed target, opens a master to either with the floor of A11, relays ssh's questions with their origin to a callback and its answers back, runs commands as channels that fail closed, can be stopped at any moment, and names why a connection failed.
 
-**Touches:** new `src/main/ssh/` (config hosts, target, session, askpass, failures) with tests beside each.
+**Touches:** new `src/main/ssh/` (config hosts, resolve, target, session, askpass, failures) with tests beside each.
 
-**Exposes:** `listConfigHosts`, `parseTypedTarget`, `openSshSession` and `SshSession`, `SshPrompt`, `classifySshFailure` (Interfaces 4).
+**Exposes:** `listConfigHosts`, `resolveHost`, `parseTypedTarget`, `openSshSession` and `SshSession`, `SshPrompt`, `classifySshFailure` (Interfaces 4).
 
 **Decisions that are this milestone's.**
 
-- The option set, the private directory and the helper are A11 and A12; the kinds are A13.
-- The session takes the program path, an optional config file (a test's `-F`; the product passes none, so ssh reads the person's), the spawner and the environment as its dependencies.
+- The option sets, the floor, the private directory and the helper are A11 and A12; the kinds and origins are A13; the stop is A33.
+- `listConfigHosts` takes the file system as its only dependency. It has no spawner to call.
+- The session takes the program path, an optional config file (a test's `-F` for the master and for `-G`; the product passes none, so ssh reads the person's), the spawner and the environment as its dependencies.
 - `classifySshFailure` reads ssh's stderr for the lines §12 names and answers a reason and the technical text; anything it does not recognise is `connection-lost`. It is a table, tested as one.
-- A question that arrives while another is open waits its turn; the master asks one at a time, and a notice (`SSH_ASKPASS_PROMPT=none`) ends when its helper's socket closes.
+- A question that arrives while another is open waits its turn; a notice ends when its helper's socket closes.
 - A password or passphrase question whose text was already asked on this connection carries `again: true`: ssh repeats its question when the answer was wrong and says nothing else.
 - Closing a session asks the master to exit (`-O exit`), then ends it, then removes the directory. The master's exit status after a requested exit is 255; that is not a failure.
 
 **Does not touch:** anything that knows about `mawsd`, packs or the org.
 
-**Proves:** Acceptance 1, 2, 3 and 4 at the module's level, and the connection rows of §12. Two kinds of test. Under a fake `ssh` program (a script the test writes), on every platform: the argument lists of A11, `--` before the destination, the kinds of A13 from recorded texts of two OpenSSH generations, the failure table. Against a real `sshd`, macOS only (`// macOS: the product's ssh is /usr/bin/ssh, and macOS's sshd runs unprivileged for the test`): the test starts `/usr/sbin/sshd` as itself on a loopback port with a scratch host key and scratch keys, and drives the real `/usr/bin/ssh` through the module with a scratch config and `known_hosts`. It proves: a first contact asks with the real fingerprint and `yes` writes the scratch `known_hosts`; `no` ends `host-key-refused` with nothing written; a locked key asks for its passphrase and the answer signs in; a replaced host key ends `host-key-changed` with no question; an unknown key ends `auth`; a closed port ends `refused-port`; an unresolvable name ends `no-such-host`; two channels run through one master; bytes written to a channel's stdin arrive; a remote exit code 4 is 4 here. This rig was run by hand on the authoring Mac before this document was written, and every one of those behaved as stated. A password question cannot be asked by an unprivileged `sshd`; it is proven on M3's host.
+**Proves:** Acceptance 1, 2, 3 and 4 at the module's level, and the connection rows of §12. Two kinds of test.
 
-**Why a loopback `sshd` and not a container or a VM here.** What this milestone must prove is the product's own client, macOS's `/usr/bin/ssh`, asking and failing as the module expects. A server on loopback shows all of it, needs no Docker on the Mac lane and no machine that bills, and runs in seconds on every gate. The guard's literal text, `platform !== 'darwin'`, is how `scripts/darwin-unit-files.sh` finds the file for `unit:darwin`.
+Under a fake `ssh` program (a script the test writes), on every platform: the argument lists of A11, with `ForwardAgent=no` and `ForwardX11=no` on the master and on a channel; `--` before the destination; the floor's option for each value `-G` can report; the kinds and origins of A13 from recorded texts of two OpenSSH generations, among them a server's challenge whose text is ssh's passphrase sentence, which is a `challenge`; the failure table; and listing a config with a `Match exec` line through a file system double with no spawner at all.
+
+Against real `sshd`s, macOS only (`// macOS: the product's ssh is /usr/bin/ssh, and macOS's sshd runs unprivileged for the test`): the test starts `/usr/sbin/sshd` as itself on loopback ports with scratch host keys and scratch user keys, and drives the real `/usr/bin/ssh` through the module with a scratch config and `known_hosts`. It proves:
+
+- a first contact asks with the real fingerprint and `yes` writes the scratch `known_hosts`; `no` ends `host-key-refused` with nothing written;
+- the same first contact asks under a config that says `StrictHostKeyChecking no` and under `accept-new`; under `yes` the run ends `host-key-strict` with no question;
+- a replaced host key ends `host-key-changed` with no question under the default, `no` and `accept-new`;
+- with `UserKnownHostsFile /dev/null` the question carries `kept: false`, and is asked again on a second connection;
+- through a second `sshd` as a jump host, two first contacts arrive and each carries its own host as its origin;
+- a locked key asks for its passphrase and the answer signs in; an unknown key ends `auth`; a closed port ends `refused-port`; an unresolvable name ends `no-such-host`;
+- two channels run through one master; bytes written to a channel's stdin arrive; a remote exit code 4 is 4 here;
+- a channel run after the master was killed fails `connection-lost` and its command did not run on the server;
+- aborting while the master connects to a port that never answers, and aborting while a question waits, each leave no child process, no socket and no directory;
+- listing a scratch config whose `Match exec` creates a marker leaves no marker.
+
+That rig was run by hand on the authoring Mac before and during this document's writing, and the first contact, the passphrase, the changed key under `no` and under `ask`, the jump chain's two origins and the channel with its master gone behaved as stated (Decision Log 8 and 27). A password and a server's challenge cannot be asked by an unprivileged `sshd`; they are proven on M4's host.
+
+**Why loopback `sshd`s and not a container or a VM here.** What this milestone must prove is the product's own client, macOS's `/usr/bin/ssh`, asking and failing as the module expects. Servers on loopback show all of it, need no Docker on the Mac lane and no machine that bills, and run in seconds on every gate. The guard's literal text, `platform !== 'darwin'`, is how `scripts/darwin-unit-files.sh` finds the file for `unit:darwin`.
 
 **Gates:** class 1a, and `unit:darwin` on the Mac lane. No Electron group: nothing reaches a window yet.
 
-### M3 — Checking a machine and installing mawsd
+### M4 — Checking a machine and installing mawsd
 
-**At its end:** given an open session, main can read a machine's facts, decide what is supported, fetch and verify this build's pack, copy it, install it, and see `mawsd` answer with this build. An update's ordering works.
+**At its end:** given an open session, main can read a machine's facts, decide what is supported, fetch and verify this build's pack, copy it, install it with no sudo, and see `mawsd` answer with this build. An update's comparison works.
 
 **Touches:** new `src/main/ssh-add/` (probe, packs, install) with tests; a live test under the vitest `live` project.
 
-**Consumes:** M1's manifest, names, `install --json` and commit times; M2's `SshSession`.
+**Consumes:** M1's install flags and identity; M2's manifest and names; M3's `SshSession`.
 
 **Exposes:** `probeMachine` and `MachineFacts`, `packSource`, `installMawsd`, `orderBuilds` (Interfaces 5).
 
 **Decisions that are this milestone's.**
 
 - The probe is one script and two wrapper commands (A17); its output is parsed by key, unknown keys ignored, a missing key read as unknown. The script is written for `sh`, not bash, and is tested by running it locally under `/bin/sh` on the test's own machine as well as against recorded outputs.
-- The pack source takes its base URL, its fetch and the app's build identity (commit and commit time) as dependencies. The production base is the constant of A24 and the identity is the build stamp's; a test, the live test (which reads git's HEAD) and the e2e scene of M5 give their own.
+- The pack source takes its base URL, its fetch and the app's build identity as dependencies. The production base is the constant of A24 and the identity is `__MAWS_SOURCE__`; a test, the live test and the e2e scene of M6 give their own.
 - Commands are built only in A16's three forms, by one function, tested with a home directory that has a space in it (a Mac's default profile has one).
-- The install's steps and bounds are A27; the reasons its failures map to are §12's. `linger` is recognised by `install`'s own sentence, which `src/mawsd/units/systemd.ts` owns; the test reads the sentence from that module so the two cannot drift.
+- The install's steps and bounds are A27; its outcomes are read from `install --json`'s object, never from a sentence.
+- `orderBuilds` is A35's comparison. It is this Mac's early answer; the machine's is the one that decides.
 
 **Does not touch:** the org, the enrollment, IPC, the renderer.
 
-**Proves:** Acceptance 6 on a real host, and the machine, pack and install rows of §12 with a fake session. The fake-session tests pin: each fact's parse; each refusal of A18 and A20; that nothing is written to the machine before `installMawsd` is called; the cache's check at every use; `orderBuilds` for same, older, newer and unknown.
+**Proves:** Acceptance 6 on a real host, this Mac's half of 12, and the machine, pack and install rows of §12 with a fake session. The fake-session tests pin: each fact's parse; each refusal of A18 and A20; that nothing is written to the machine before `installMawsd` is called; that each upload has its own directory and removes only its own; the cache's check at every use, and a manifest naming another commit refused `damaged`; `orderBuilds` for same, older, newer and each incomparable case, with equal commit times in both directions; the install's `newer`, `incomparable` and `linger` answers mapped to their reasons.
 
-**The real host.** A devcloud VM, not a container: `mawsd install` needs a systemd user manager and lingering, which a container does not have (it is the `no-user-manager` case, and a container proves only that). The VM is within devcloud's caps, so it needs no yes; make it with a lease (`--ttl 6h`) so it deletes itself. The VM's own account already runs a `mawsd` that devcloud built there, so the test uses a second account made on the VM for it, with a scratch key the test generates: a home that has never seen MAWS, under a real systemd. The live test is a file of the vitest `live` project (`test/live/*.live.test.ts`, which exists only under `MAWS_LIVE=1`); it skips itself unless `MAWS_SSH_ADD_LIVE=1`, so a paid live run that collects it does nothing, and it is always run alone, by its path. It reads its target from `MAWS_SSH_ADD_LIVE_HOST` and its scratch config from `MAWS_SSH_ADD_LIVE_CONFIG`; it runs under plain Node on the authoring MacBook, since none of these modules needs Electron. It proves, with the pack M1 published for the branch's head: the facts of a fresh account; the install, with the observations of Acceptance 6; a second install that copies nothing; an update over an older pack (publish the branch's previous commit by a `packs/` push too, install that one first); and, with password sign-in turned on for that account on the VM, that the password question reaches the callback and its answer signs in. One x64 VM is enough: the arm64 pack is proven by its own build's smoke checks on an arm64 runner, and the install's logic does not differ by architecture.
+**The real host.** A devcloud VM, not a container: `mawsd install` needs a systemd user manager and lingering, which a container does not have (it is the `no-user-manager` case, and a container proves only that). The VM is within devcloud's caps, so it needs no yes; make it with a lease (`--ttl 6h`) so it deletes itself. The VM's own account already runs a `mawsd` that devcloud built there, so the test uses a second account made on the VM for it, with a scratch key the test generates: a home that has never seen MAWS, under a real systemd. That account is given passwordless sudo on purpose, so that "no sudo was started" is proven where sudo would have worked: the VM's journal of sudo for that account is read after the run and holds no entry. The live test is a file of the vitest `live` project (`test/live/*.live.test.ts`, which exists only under `MAWS_LIVE=1`); it skips itself unless `MAWS_SSH_ADD_LIVE=1`, so a paid live run that collects it does nothing, and it is always run alone, by its path. It reads its target from `MAWS_SSH_ADD_LIVE_HOST` and its scratch config from `MAWS_SSH_ADD_LIVE_CONFIG`; it runs under plain Node on the authoring MacBook, since none of these modules needs Electron. It proves, with the packs M2 published for the branch: the facts of a fresh account; the install, with the observations of Acceptance 6; a second install that copies nothing; an update over an older pack and a refused install of that older pack over the newer (the branch's previous commit is published by a `packs/` push too; both are on the branch's line, so they order); and, with the VM's `sshd` set for that account to ask a password and then a challenge through PAM, that each question reaches the callback under the right kind and origin and its answer signs in. One x64 VM is enough: the arm64 pack is proven by its own build's smoke checks on an arm64 runner, and the install's logic does not differ by architecture.
 
 **Gates:** class 1a; the live test, by hand, from the authoring MacBook. No Electron group yet.
 
-### M4 — The run, the enrollment and the commands
+### M5 — The run, the enrollment and the commands
 
-**At its end:** main runs an add or an update from start to done by the table of §11, enrolls over the connection, compares the keys, asks for the approval, records the link, and serves all of it as `ssh.*`. `machines.list` names each connected machine's build.
+**At its end:** main runs an add or an update from start to done by the table of §11, enrolls over the connection, compares the keys, asks for the approval through the step-up confirmation, says what a stopped run left, records the link, and serves all of it as `ssh.*`. An enrollment carries its owner, and main enforces it. `machines.list` names each connected machine's build.
 
-**Touches:** `src/main/ssh-add/` (run, links, register); `src/main/org/enroll.ts` (`check`, factored out of `start`) and `src/main/org/org-session.ts` (the port the run takes); a new `src/shared/ipc/schema/ssh.ts` registered in `src/shared/ipc/schema.ts`; `src/shared/ipc/schema/machines.ts` and `src/main/machines/` (the `build` field); main's wiring.
+**Touches:** `src/main/ssh-add/` (run, links, register); `src/main/org/enroll.ts` (`check`, the owner, the match), `src/main/org/org-session.ts` and `src/main/org/register.ts` (the port the run takes; the owner passed by the IPC handlers); a new `src/shared/ipc/schema/ssh.ts` registered in `src/shared/ipc/schema.ts`; `src/shared/ipc/schema/org.ts` (the status's `owner`); `src/shared/ipc/schema/machines.ts` and `src/main/machines/` (the `build` field); `src/main/org/page-fixture.ts` (the fixture's status carries an owner); main's wiring.
 
-**Consumes:** M2 and M3's exports.
+**Consumes:** M3 and M4's exports.
 
-**Exposes:** the `ssh.*` commands and events and `SshAddStatus`, and the run's two ports (Interfaces 6); the links file (Interfaces 7); `MachineState.build`.
+**Exposes:** the `ssh.*` commands and events, `SshAddStatus` and the run's port (Interfaces 6); the links file (Interfaces 7); `MachineState.build`; `OrgEnrollingStatus.owner`.
 
 **Decisions that are this milestone's.**
 
 - The run is one object in one module, every transition through one function, guarded as §11 says. Write the table of §11 as the test's table first.
-- The run takes the enrollment as a port: `check`, `start`, `status` with its change notice, `approve`, `cancel`. In production it is the org session's enrollment. A19's two bits are computed here, from `keys --json` and the head the session holds.
-- The run takes the hub's machine rows as a second port, for A31 alone: the rows (`HubClient.machines`) and a keyed delete (`HubClient.deleteMachine`). The undo is one function, called at a run's unsigned end and at the table's last row, and it is the only code here that deletes anything at the hub; its three guards (this ref, a posted key, a name the head does not list) are tested one by one.
+- The run takes the enrollment as a port (Interfaces 6). In production it is the org session's enrollment. A19's table is computed here, from `keys --json` and the head the session holds.
+- **The owner** (A36) is a field of the enrollment's run, set by `start`'s caller: the IPC handlers pass `sheet`, the run's port passes `ssh`. `approve` and `cancelRun` take the caller's path and refuse another's generation; `approve` for an `ssh` generation also needs the match the run recorded for that candidate's digest. The global `cancel()` is not on the port.
 - `Enrollment.check` is the refusals `start` makes before it mints (not signed in, not an admin, cannot sign, the name's shape, a taken name, a delegation's prefix, no hub), moved into one function `start` calls first. Its answers are `start`'s, unchanged.
+- `enroll`'s result is read by A28's rule, and its output by §12's: one function turns the command's exit and streams into the bounded fields, and nothing downstream of it ever holds the streams.
+- Whether a signed state was kept (A34) is read from the signer's pending slot through the port, after the approval answers.
 - The machine's build is the `build` text of its handshake (`PeerInfo.build`, `<version>+<commit>`), present on a machine's state only while its RL2 link is up. Whether to offer an update is computed in main and sent as one boolean on the link, so the renderer holds no rule.
-- The run logs its steps with the host and the reason of a failure, and never what it wrote to a stdin.
-- The add is refused before it connects by `check` with an empty name skipped; an update skips the org entirely (§11).
+- The run logs its steps with the host and the reason of a failure, and never what it wrote to a stdin or what the enroll step's command printed.
 
-**Does not touch:** the renderer; the Org page's own enrollment commands, which keep working as they are.
+**Does not touch:** the renderer; the endpoint; the hub. The run calls no hub route of its own.
 
-**Proves:** Acceptance 5, 7, 8, 9, 10 and 11 at main's level. Its tests run the real `createEnrollment` over a fake hub client and a fake signer, a fake session scripted per case, and pin: each row of §11's table; each row of A19's table, with the `replace` and `--replace` each one sends; the code in one stdin and in no argument, log line, status or event of a whole recorded run; a mismatch cancels the enrollment and never calls the signer; a cancel at each step leaves no master, no directory and no enrollment; an unsigned new enrollment unenrolls the machine and deletes its hub row, a re-enrollment does neither, and a row of a listed name or another ref is never deleted; the table's last row runs the undo, then enrolls; Touch ID cancelled then approved; a failed sync still ends done; the link written, read, and dropped when the org no longer lists its ref; the update mark's four conditions and the downgrade guard; the table read again after an install, with each of its three ends.
+**Proves:** Acceptance 5, 7, 8, 9, 10, 11 and 12 at main's level, and the enrollment rows of §12. Its tests run the real `createEnrollment` and the real state signer over a fake hub client, with a fake session scripted per case, and pin:
 
-**Gates:** class 1a; `e2e:machines` and `e2e:remote` on the Mac lane, since the machine list's schema and the org session change under them.
+- each row of §11's table, and each row of A19's, among them that no row ever starts a re-enrollment or passes `--replace`;
+- the code in one stdin and in no argument, log line, status or event of a whole recorded run;
+- **the echo:** a session whose `enroll` writes a sentinel code to its stdout and its stderr, on a failing exit and on exit 4, and puts it in the `name` and `org` of its JSON: the sentinel is in no `ssh.*` answer or event, no log line, and no field of the status;
+- **one fixture per enrollment failure:** `hub-unreachable`, `hub-name-taken`, `hub-refused` and `enroll` each have a fixture of what the command printed and how it exited, made in the test by running the endpoint's own command (`runCli` in `src/endpoint/cli.ts`) over a fetch double (unreachable; 409 `name-taken`; 410 `expired`; a thrown error), so the sentences are the code's and cannot drift; each fixture is asserted to produce its reason;
+- **the older command line:** an `enroll` that exits 1 after 10 s with the timeout's own line, then `keys --json` showing the enrollment at the third read: the run goes on to the comparison; one that never shows it fails `enroll` at 200 s of the test's clock;
+- a mismatch never calls the signer, cancels the generation by its number, runs no `unenroll` and calls no hub delete (the port has none), and the status says what was left;
+- **the prompts, counted:** with the signer's confirmation composed as `src/main/app.ts` composes it (`sheetConfirmation` over the Touch ID confirmation, with the dialog's and Touch ID's functions injected), a matched run calls the dialog once and Touch ID once, and neither before the match; after a Cancel at the dialog, neither is called again until `ssh.add.approve`, which calls each once more;
+- an approval that answers a hub error after the signed state was kept ends done (pending) with the second state of A34; one that kept nothing ends failed with the first;
+- a dropped connection during Approve does not fail the run; Done then says the machine connects at its next read;
+- **ownership, with two windows:** window A's sheet enrollment holds a code and a candidate; window B's `ssh.add.start` is refused `busy`; an SSH run whose start loses that race at Enrolling fails and is cancelled; in each case A's generation, code and candidate are unchanged and A still approves. And for an SSH generation: `org.enroll.approve` naming it is refused and the signer not asked; `org.enroll.cancel` naming it cancels nothing; the port's `approve` before the match is refused;
+- a cancel at each step before the code leaves no master, no directory and no enrollment; a cancel after it ends `stopped` with what was left;
+- the status's step marks after each failure, read from a fresh `ssh.add.status` with no earlier event seen: the failed step is marked failed and the earlier ones done;
+- the link written, read, and dropped when the org no longer lists its ref; the update mark's conditions; `newer` and `incomparable` recorded and the mark gone.
 
-### M5 — The window
+**Gates:** class 1a; `e2e:machines`, `e2e:remote` and `e2e:settings` on the Mac lane, since the machine list's schema, the org session and the Org page's status change under them.
 
-**At its end:** the feature is in the app. Add machine… opens the picker; the sheet shows a run; ssh's questions open as dialogs; a failure shows its card; the Org page's machine row offers Update mawsd.
+### M6 — The window
 
-**Touches:** `src/renderer/src/composer/frame/MachineMenu.tsx` (what Add machine… opens); `src/renderer/src/sessions/dialogs.ts` and `SessionDialogs.tsx` (the dialog kinds); a new `src/renderer/src/machines-add/` (the picker, the sheet, the question dialogs, the copy file) and a store beside the others in `src/renderer/src/stores/`; `src/renderer/src/settings-tab/org/MachineRow.tsx`; a new `e2e/ssh-add.spec.ts` with its fake `ssh` under `e2e/support/`, its package script `e2e:ssh-add`, and the group's name in `gate.yml`'s `CLASS1_E2E`; `e2e/remote.spec.ts` where it reads the menu; `e2e/words-shots.rig.ts`.
+**At its end:** the feature is in the app. Add machine… and the Org page's "Enroll a machine…" open the picker; the sheet shows a run; ssh's questions open as dialogs under the right name; a failure shows its card on its step; the Org page's machine row offers Update mawsd.
 
-**Consumes:** M4's `ssh.*` and `MachineState.build`.
+**Touches:** `src/renderer/src/composer/frame/MachineMenu.tsx` and `src/renderer/src/settings-tab/org/MachinesGroup.tsx` (what the two entries open, and where "Show…" leads for an `ssh` enrollment); `src/renderer/src/settings-tab/org/EnrollSheet.tsx` (`EnrollNewMachine` follows a `sheet` enrollment only); `src/renderer/src/sessions/dialogs.ts` and `SessionDialogs.tsx` (the dialog kinds); a new `src/renderer/src/machines-add/` (the picker, the sheet, the question dialogs, the copy file) and a store beside the others in `src/renderer/src/stores/`; `src/renderer/src/settings-tab/org/MachineRow.tsx`; a new `e2e/ssh-add.spec.ts` with its fake `ssh` under `e2e/support/`, its package script `e2e:ssh-add`, and the group's name in `gate.yml`'s `CLASS1_E2E`; `e2e/remote.spec.ts` and `e2e/org-page.spec.ts` where they read the two entries; `e2e/words-shots.rig.ts`.
+
+**Consumes:** M5's `ssh.*`, `MachineState.build` and `OrgEnrollingStatus.owner`.
 
 **Decisions that are this milestone's.**
 
 - Build the dialogs from the parts the enrollment sheet uses (`Sheet` and `SheetForm` in `src/renderer/src/sessions/Sheet.tsx`, `INPUT` and `TEXT_ACTION` in `src/renderer/src/settings-tab/parts.tsx`, the Org page's `Disclosure` for Technical details). The picker's list is a listbox with the search field's keyboard as the machine menu's submenu has it: ↓ enters the list, ↑ from the first row returns, Esc clears a non-empty search before it closes.
-- The dialog kind carries the chat it was opened from, so A4's "goes to that machine" can choose it for that chat, and so the keyboard returns to the machine chip when the dialog closes, as it does today.
-- "Enroll with a code…" opens the dialog that exists today (`enrollMachine`, `EnrollNewMachine`), unchanged.
+- The dialog kind carries the chat it was opened from, or none (the Org page), so A4's "goes to that machine" can choose it for that chat, and so the keyboard returns to where it came from when the dialog closes, as it does today.
+- "Enroll with a code…" opens the dialog that exists today (`enrollMachine`, `EnrollNewMachine`), unchanged but for the owner it follows.
 - The picker and the sheet are two kinds of the dialog host, not one component with modes: the picker closes when the sheet opens, and Back is not offered. A failed run's Try again starts the same host again.
-- The sheet draws only what the status says. It holds no rule of the run.
-- The e2e scene is a harness build with the Org page's fixture (`MAWS_E2E_ORG_PAGE`) naming an admin whose Mac signs, and one new seam beside it, honoured only where that fixture is (`MAWS_E2E=1`, not packaged): `MAWS_E2E_SSH_ADD` names a JSON scenario giving the `ssh` program to run, the packs' base URL, and a scripted enrollment port. The fake `ssh` is a script that plays a host from the scenario: it answers `-G`, asks questions by running `$SSH_ASKPASS` itself, answers the probe and the wrapper commands, and records every argument list and every stdin it was given to a file the spec reads. The scripted port is needed because the fixture answers `org.*` without effect and the run calls the enrollment in main, not over IPC.
-- The rig gains the scenes Acceptance 15 names, so the owner judges pictures of the real app.
+- The sheet draws only what the status says, its step marks included. It holds no rule of the run. A server's text is drawn as quoted text in its own box, never as a label or a title.
+- The e2e scene is a harness build with the Org page's fixture (`MAWS_E2E_ORG_PAGE`) naming an admin whose Mac signs, and one new seam beside it, honoured only where that fixture is (`MAWS_E2E=1`, not packaged): `MAWS_E2E_SSH_ADD` names a JSON scenario giving the `ssh` program to run, the packs' base URL, and a scripted enrollment port. The fake `ssh` is a script that plays a host from the scenario: it answers `-G`, asks questions by running `$SSH_ASKPASS` itself, answers the probe and the wrapper commands, can echo what it was given on stdin, and records every argument list and every stdin it was given to a file the spec reads. The scripted port is needed because the fixture answers `org.*` without effect and the run calls the enrollment in main, not over IPC.
+- The rig gains the `add-machine-` scenes Concrete Steps lists, so the owner judges pictures of the real app.
 - A new e2e group joins the default set at the commit that adds its package script; `.github/scripts/gate-plan.test.mjs` and its fixtures pin the lists, and move with it.
 
-**Does not touch:** `EnrollSheet.tsx`'s own behaviour; the Org page's "Enroll a machine…" (A3); desk-web's sources.
+**Does not touch:** the enrollment sheet's own behaviour for a code; a machine row's Re-enroll…; desk-web's sources.
 
-**Proves:** Acceptance 1, 2, 5, 10, 11, 12 and 13 in the window, and 3, 4, 7, 8 and 9 in the built app over the fake `ssh`. Component tests pin: the picker's rows, marks, search and empty states; a typed target's refusal; each step's mark from a status; the name step's lock and its refusals; each question kind's dialog and what it answers; every reason of §12 drawn with its title, fix and details from one table; the Org row's action. The e2e group `ssh-add` drives, in the built app: the picker from the machine menu; a first contact answered "Trust and connect"; a password; the name step; a Linux add to "Added build-box." with the recorded file showing the code in one stdin and no argument; a mismatch; a Mac with no MAWS; an update; and the greyed menu for a member. `e2e:remote`, `e2e:machines` and `e2e:settings` still pass, and `e2e:desk-web` passes on the pool.
+**Proves:** Acceptance 1, 2, 5, 11, 12, 13 and 14 in the window, and 3, 4, 7, 8, 9 and 10 in the built app over the fake `ssh`. Component tests pin: the picker's rows with their literal details, marks, search and empty states; a typed target's refusal; each step's mark from a status, and a failed status drawn right on a sheet mounted after the failure; the name step's lock and its refusals; each question kind's dialog, its origin line and what it answers, and a challenge that imitates the passphrase sentence drawn as the server's; every reason of §12 drawn with its title, fix and details from one table; the two states of A34; the Org row's action; the Org page's "Enroll a machine…" opening the picker.
+
+The e2e group `ssh-add` walks, in the built app:
+
+- the picker from the machine menu and from the Org page;
+- a first contact answered "Trust and connect", and a password;
+- **a host without Claude Code**, added to "Added build-box.": the note and its command are on the name step and on Done; the recorded file shows the code in one stdin and in no argument; then the picker is opened again and that alias's row reads "Enrolled as build-box";
+- a fake host that echoes the code: the sheet's text does not contain it;
+- a mismatch, with the words for what was left;
+- a Mac with no MAWS;
+- an update, and the Org row's action;
+- an enrollment started from the sheet in one window while the picker's run is refused in another;
+- the greyed menu for a member.
+
+`e2e:remote`, `e2e:machines` and `e2e:settings` still pass, and `e2e:desk-web` passes on the pool.
 
 **Gates:** class 1a; `e2e:ssh-add`, `e2e:remote`, `e2e:machines` and `e2e:settings` on the Mac lane; `e2e:desk-web` on the pool.
 
-### M6 — Acceptance
+### M7 — Acceptance
 
-**At its end:** every item of Acceptance 1 to 14 has been run as written on the branch's head, the gates are green on that head, the pictures for the owner exist, and what was left is recorded.
+**At its end:** every item of Acceptance 1 to 15 has been run as written on the branch's head, the gates are green on that head, the pictures for the owner exist and were checked, and what was left is recorded.
 
-**The work:** publish the head's packs (a `packs/` push) and run Acceptance 14's checks against them; run M3's live test again on a fresh lease against those packs, for Acceptance 6; run the gates Acceptance names; take the rig's scenes on the Mac lane; write the limits accepted into `docs/tech-debt-tracker.md`, each with its one-line reason; register the backlog items of §14 on the board (`task`), each a ticket that stands alone; write Outcomes & Retrospective after the branch review. Nothing reaches the owner's machines before the owner says so.
+**The work:** publish the head's packs (a `packs/` push) and run Acceptance 15's checks against them; run M4's live test again on a fresh lease against those packs, for Acceptance 6; run the gates Acceptance names; take the rig's scenes and check them (Concrete Steps); write the limits accepted into `docs/tech-debt-tracker.md`, each with its one-line reason; register the backlog items of §14 on the board (`task`), each a ticket that stands alone; write Outcomes & Retrospective after the branch review. Nothing reaches the owner's machines before the owner says so.
 
 **Does not touch:** the design. A check that fails goes back to the milestone that owns it.
 
@@ -518,27 +664,27 @@ One test file while iterating (allowed locally):
 
     pnpm exec vitest run src/main/ssh/session.test.ts
 
-The macOS-only cases (M2's real `sshd`), and the Electron group (M5):
+The macOS-only cases (M3's real `sshd`s), and the Electron groups (M5, M6):
 
     scripts/ci-gate.sh . --gates unit:darwin --runner macos
     scripts/ci-gate.sh . --gates e2e:ssh-add,e2e:remote,e2e:machines,e2e:settings --runner macos
     scripts/ci-gate.sh . --gates e2e:desk-web
 
-Publishing a branch's packs and reading them back (M1, M6):
+Publishing a branch's packs and reading them back (M2, M7). The recipe waits for the run of the pushed commit and takes its success, then checks both archives against the manifest:
 
+    sha=$(git rev-parse HEAD)
     git push origin HEAD:refs/heads/packs/ssh-add-machine
-    gh run watch "$(gh run list --workflow mawsd-packs.yml --branch packs/ssh-add-machine --limit 1 --json databaseId --jq '.[0].databaseId')"
-    sha=$(git rev-parse HEAD); c=${sha:0:8}
-    day=$(node -e 'console.log(new Date(process.argv[1]).toISOString().slice(0,10))' "$(git show -s --format=%cI HEAD)")
-    base=https://github.com/SSFSKIM/MAWS/releases/download/mawsd-packs-$day
-    curl -fsSL "$base/mawsd-$c.json"                        # the manifest; packs.linux-x64 and packs.linux-arm64
-    curl -fsSLO "$base/mawsd-$c-linux-x64.tar.gz" && shasum -a 256 "mawsd-$c-linux-x64.tar.gz"   # equals the manifest's sha256
+    until run=$(gh run list --workflow mawsd-packs.yml --commit "$sha" --limit 1 --json databaseId --jq '.[0].databaseId') && [ -n "$run" ]; do sleep 5; done
+    gh run watch "$run" --exit-status            # non-zero when that run failed: stop here
+    node .github/scripts/mawsd-packs-verify.mjs "$sha"
+    # verified <sha> linux-x64 <bytes> linux-arm64 <bytes> glibc <x.y>
 
-The real host (M3, M6). `devcloud` is the devcloud plugin's command, on a session's PATH on a Mac; read `devcloud vm --help` for the VM's address and its ssh form.
+The real host (M4, M7). `devcloud` is the devcloud plugin's command, on a session's PATH on a Mac; read `devcloud vm --help` for the VM's address and its ssh form.
 
     devcloud vm up --label sshadd --project SSFSKIM/MAWS --ttl 6h --dry-run     # the caps' verdict and the price
     devcloud vm up --label sshadd --project SSFSKIM/MAWS --ttl 6h               # prints dc-sshadd-<hex>
-    # on the VM, through `devcloud vm ssh <name> --`: a second account, with the scratch public key the test made
+    # on the VM, through `devcloud vm ssh <name> --`: a second account, with the scratch public key the test made,
+    # and passwordless sudo, which the run must never use
     #   sudo useradd -m -s /bin/bash probe; its ~/.ssh/authorized_keys from stdin, mode 600, owned by probe
     MAWS_LIVE=1 MAWS_SSH_ADD_LIVE=1 MAWS_SSH_ADD_LIVE_HOST=sshadd-probe MAWS_SSH_ADD_LIVE_CONFIG=<the scratch config's path> \
       pnpm exec vitest run --project live test/live/ssh-add.live.test.ts      # this file alone; it starts no engine
@@ -547,114 +693,153 @@ The real host (M3, M6). `devcloud` is the devcloud plugin's command, on a sessio
 The scratch config names `Host sshadd-probe` with the VM's address, `User probe`, the scratch key and a scratch `UserKnownHostsFile`. If the VM's `sshd` does not admit the new account, change its configuration on the VM: the VM is disposable. Expected, on the VM as `probe` after the install:
 
     $ readlink ~/.local/share/maws/mawsd/current
-    releases/0.0.0-<commit8>-<content>
+    releases/0.0.0-<commit>-<content>
     $ systemctl --user is-active mawsd.service
     active
     $ loginctl show-user probe --property=Linger --value
     yes
 
-The owner's pictures (M6), on the Mac lane: `pnpm shots:words`, with the rig's `add-machine-` scenes.
+and, as the VM's own account, the journal of sudo for `probe` since the run began:
+
+    $ sudo journalctl _COMM=sudo _UID=$(id -u probe) --since '1 hour ago' --no-pager | grep -c COMMAND
+    0
+
+**The owner's pictures (M7).** The rig has no gate group; it is run by hand on a Mac that may run the Electron suites, which the authoring MacBook is not, from a clean checkout of the head after `pnpm install`:
+
+    WORDS_OUT="$HOME/maws-words/add-machine" WORDS_ONLY='add-machine-*' pnpm shots:words
+    tar -czf "$HOME/maws-words/add-machine.tgz" -C "$HOME/maws-words" add-machine
+
+The archive is what comes back: it is handed from that Mac to the authoring session, and unpacked outside the repository. Before any picture goes to the owner, `_run.json` in it is read, and all of these must hold: each of the scenes below has an entry in `results` with `ok: true`; that entry's `build` starts with the first 12 hex digits of the head's commit; none of them is under `stale`; and every `notes` an entry carries has been read against its picture. A scene that is missing or not `ok` is taken again (`WORDS_ONLY='<its id>'`), not left out. Where no such Mac can run the rig, the fallback is the e2e group's own evidence: `scripts/ci-gate.sh . --gates e2e:ssh-add --runner macos --evidence`, whose report holds the screenshots the spec attaches at the same states.
+
+The scenes: `add-machine-picker`, `add-machine-picker-search`, `add-machine-picker-empty`, `add-machine-picker-org`, `add-machine-typed`, `add-machine-typed-refused`, `add-machine-host-key`, `add-machine-host-key-not-kept`, `add-machine-host-key-jump`, `add-machine-password`, `add-machine-password-again`, `add-machine-passphrase`, `add-machine-challenge`, `add-machine-connecting`, `add-machine-ready-install`, `add-machine-ready-enroll`, `add-machine-ready-no-claude`, `add-machine-name-refused`, `add-machine-installing`, `add-machine-keys-match`, `add-machine-approve-again`, `add-machine-done`, `add-machine-done-no-claude`, `add-machine-done-pending`, `add-machine-already`, `add-machine-update`, `add-machine-updated`, `add-machine-failed-unreachable`, `add-machine-failed-unsupported`, `add-machine-failed-keys-mismatch`, `add-machine-failed-left`, `add-machine-org-row-update`, `add-machine-menu-greyed`.
 
 ## Interfaces and Dependencies
 
 No new dependency: Node builtins, zod, and the system's `ssh`.
 
-**1. The manifest**, asset `mawsd-<commit8>.json`, on the release tagged `mawsd-packs-<UTC date of committedAt>`:
+**1. The manifest**, asset `mawsd-<sha>.json`, on the release tagged `mawsd-packs-<UTC date of committedAt>`:
 
     {
       "version": 1,
-      "commit": "<the full hash>",
+      "commit": "<the full 40-hex hash>",
       "committedAt": "2026-12-01T05:14:09.000Z",
+      "order": { "line": "master", "count": 12345 } | null,
       "packs": {
-        "linux-x64":   { "file": "mawsd-<commit8>-linux-x64.tar.gz",   "sha256": "<64 hex>", "bytes": 0, "unpackedBytes": 0, "release": "<version>-<commit>-<content>", "glibc": "2.28" },
-        "linux-arm64": { "file": "mawsd-<commit8>-linux-arm64.tar.gz", "sha256": "<64 hex>", "bytes": 0, "unpackedBytes": 0, "release": "…", "glibc": "2.28" }
+        "linux-x64":   { "file": "mawsd-<sha>-linux-x64.tar.gz",   "sha256": "<64 hex>", "bytes": 0, "unpackedBytes": 0, "release": "<version>-<commit>-<content>", "glibc": "2.28" },
+        "linux-arm64": { "file": "mawsd-<sha>-linux-arm64.tar.gz", "sha256": "<64 hex>", "bytes": 0, "unpackedBytes": 0, "release": "…", "glibc": "2.28" }
       }
     }
 
 Each archive holds one top-level directory named by `release`. `ManifestPack` is one entry of `packs`.
 
-**2. `mawsd install --json`** prints `{ "release": { "release", "previous", "flipped", "pruned" } | null, "unit": { "name", "change", "file" }, "wrapper", "ref": string | null }`, the fields of `InstallResult` (`src/mawsd/install.ts`). Exit codes are unchanged: 0, 1, and 2 where there is no unit manager.
+**2. `mawsd install [--json] [--unprivileged] [--if-newer]`.** With `--json`, one object on stdout:
 
-**3. The commit time.** `__MAWS_BUILD__` gains `committedAt: string | null`: HEAD's committer date as UTC ISO with milliseconds, null for a tree with no git. The pack's `package.json` gains `mawsd.committedAt`, the same value. Neither changes a release's content hash, which leaves `package.json` out. `daemon.status`'s schema is not changed: the installed release's time is read from its `package.json` by the probe.
+    { "ok": true,  "change": "installed" | "replaced" | "same", "release": { "release", "previous", "flipped", "pruned" } | null,
+      "unit": { "name", "change", "file" }, "wrapper": string, "ref": string | null }
+    { "ok": false, "reason": "newer" | "incomparable" | "linger" | "no-user-manager" | "failed", "detail": string, "user"?: string }
+
+Exit codes are unchanged: 0, 1, and 2 where there is no unit manager; a refused `--if-newer` exits 1. `--unprivileged`: no `sudo` is started. `--if-newer`: A27's comparison under the lock. The lock is `~/.local/share/maws/mawsd/install.lock`, taken by every install.
+
+**3. The build identity.** `scripts/build-identity.mjs` exports `buildIdentity(root): { sha: string; committedAt: string; order: { line: string; count: number } | null } | null` (null: no git) and `compareIdentity(a, b): 'same' | 'older' | 'newer' | 'incomparable'` (A35; "older" means `a` is older than `b`). `committedAt` is HEAD's committer date as UTC ISO with milliseconds; it names the release's day and orders nothing. The app's build gains the define `__MAWS_SOURCE__`, that value. The pack's `package.json` gains `mawsd.sha`, `mawsd.committedAt` and `mawsd.order`, the same values; none changes a release's content hash, which leaves `package.json` out. `__MAWS_BUILD__`, `MainBuildSchema` and `DaemonStatusSchema` are unchanged.
 
 **4. `src/main/ssh/`**
 
-    listConfigHosts(deps): Promise<{ hosts: ConfigHost[]; problem: string | null }>
-    type ConfigHost = { alias: string; detail: { user: string; hostname: string; port: number } | null }
+    listConfigHosts(deps: { fs; home: string }): { hosts: ConfigHost[]; problem: string | null }      // starts no process
+    type ConfigHost = { alias: string; literal: { user: string | null; hostname: string | null; port: number | null } }
+    resolveHost(destination: string, deps: SshDeps): Promise<ResolvedHost>                            // ssh -G, once, after a pick
+    type ResolvedHost = { hostname: string; user: string; port: number; proxyJump: string | null; strict: 'yes' | 'weaker'; keepsHostKeys: boolean }
     parseTypedTarget(text: string): { user: string | null; host: string; port: number | null } | null
     type SshTarget = { kind: 'alias'; alias: string } | { kind: 'typed'; user: string | null; host: string; port: number | null }
-    openSshSession(target: SshTarget, deps: SshDeps, ask: (prompt: SshPrompt) => Promise<string | null>): Promise<SshSession>
-    type SshPrompt = { kind: 'host-key'; keyType: string | null; fingerprint: string | null; text: string }
-                   | { kind: 'passphrase'; key: string; again: boolean }
-                   | { kind: 'password'; again: boolean }
-                   | { kind: 'confirm' | 'notice' | 'other'; text: string }
+    openSshSession(target: SshTarget, deps: SshDeps, ask: (prompt: SshPrompt) => Promise<string | null>, signal: AbortSignal): Promise<SshSession>
+    type PromptOrigin = { kind: 'host'; host: string; destination: boolean } | { kind: 'this-mac' } | { kind: 'unknown' }
+    type SshPrompt = { kind: 'host-key'; origin: PromptOrigin; keyType: string | null; fingerprint: string | null; kept: boolean | null; text: string }
+                   | { kind: 'passphrase'; origin: { kind: 'this-mac' }; key: string; again: boolean }
+                   | { kind: 'password'; origin: PromptOrigin; again: boolean }
+                   | { kind: 'challenge'; origin: PromptOrigin; text: string; again: boolean }
+                   | { kind: 'confirm' | 'notice'; text: string }
     interface SshSession {
+      resolved: ResolvedHost
       run(command: RemoteCommand, options?: { stdin?: Uint8Array | string | AsyncIterable<Uint8Array>; timeoutMs?: number; onProgress?(bytes: number): void }): Promise<{ code: number; stdout: string; stderr: string }>
       onLost(listener: (failure: SshFailure) => void): void
       close(): Promise<void>
     }
     type RemoteCommand = { program: string; args: string[] } | { sh: string } | { script: string }   // A16's three forms
     classifySshFailure(stderr: string, cancelled: SshPrompt['kind'] | null): SshFailure
-    type SshFailure = { reason: 'no-such-host' | 'unreachable' | 'refused-port' | 'auth' | 'host-key-refused' | 'host-key-changed' | 'cancelled' | 'connection-lost'; technical: string }
+    type SshFailure = { reason: 'no-such-host' | 'unreachable' | 'refused-port' | 'auth' | 'host-key-refused' | 'host-key-changed' | 'host-key-strict' | 'cancelled' | 'connection-lost'; technical: string }
 
-`openSshSession` rejects with an `SshFailure`. `ask` answering null is a cancel.
+`openSshSession` rejects with an `SshFailure`; aborting `signal` rejects it too and leaves nothing behind (A33). `ask` answering null is a cancel. `kept` is null for a host that is not the destination. `run` rejects `connection-lost` when the master is gone.
 
-**5. `src/main/ssh-add/`** (M3)
+**5. `src/main/ssh-add/`** (M4)
 
     probeMachine(session): Promise<MachineFacts>
+    type Identity = { sha: string; order: { line: string; count: number } | null }
     type MachineFacts = {
       os: string; arch: string; user: string; home: string; homeWritable: boolean; freeBytes: number | null
       libc: { kind: 'glibc'; version: string } | { kind: 'musl' } | null
       userManager: boolean | null; linger: boolean | null; unitProfile: string | null
       profile: string; wrapper: string | null
       ref: string | null                                                       // status's, else the identity file's
-      installed: { commit: string; committedAt: string | null } | null        // Linux: current's package.json
+      installed: Identity | null                                               // Linux: current's package.json; null when none or unreadable
       status: { running: boolean; commit: string | null; ref: string | null } | null   // null: no wrapper
       keys: { enrollment: 'none' | 'hub-confirmed' | 'org-listed'; name: string | null; org: string | null; ref: string; delegated: boolean; keyId: string | null } | null
       claude: boolean
     }
-    packSource(deps: { base: string; fetch: typeof fetch; build: { commit: string; committedAt: string | null }; cacheDir: string }): { fetch(arch: 'x64' | 'arm64', onProgress): Promise<{ archive: string; pack: ManifestPack }> }   // rejects no-pack, download, damaged
-    installMawsd(session, facts, pack, onProgress): Promise<{ release: string }>      // rejects no-room, copy, linger, install, not-started
-    orderBuilds(app: { commit: string; committedAt: string | null }, there: { commit: string; committedAt: string | null } | null): 'absent' | 'same' | 'older' | 'newer'
+    packSource(deps: { base: string; fetch: typeof fetch; build: (Identity & { committedAt: string }) | null; cacheDir: string }): { fetch(arch: 'x64' | 'arm64', onProgress): Promise<{ archive: string; pack: ManifestPack }> }   // rejects no-pack, download, damaged
+    installMawsd(session, facts, pack, onProgress): Promise<{ change: 'installed' | 'replaced' | 'same'; release: string }>      // rejects no-room, copy, linger, install, not-started, newer, incomparable
+    orderBuilds(app: Identity | null, there: Identity | null): 'absent' | 'same' | 'older' | 'newer' | 'incomparable'
 
-`orderBuilds` reads two commits as the same when one is a prefix of the other, and an unknown time as older.
+`orderBuilds` answers how the machine's build stands to the app's: `absent` when there is none there, and `incomparable` whenever either has no order or the lines differ.
 
 **6. `ssh.*`**, in `src/shared/ipc/schema/ssh.ts`, owner `main`:
 
     ssh.hosts          void -> { hosts: Array<ConfigHost & { machine: { ref: string; name: string; update: boolean } | null }>; problem: string | null }
     ssh.links          void -> { links: Array<{ ref: string; host: string; update: boolean }> }
     ssh.add.start      { target: { alias: string } | { typed: string }; purpose: 'add' } | { machine: string; purpose: 'update' }
-                       -> { ok: true; run: number } | { ok: false; reason: <org.enroll.start's reasons> | 'busy' | 'no-link'; detail: string }
+                       -> { ok: true; run: number } | { ok: false; reason: <org.enroll.start's reasons> | 'busy' | 'sign-pending' | 'no-link'; detail: string }
     ssh.add.status     void -> SshAddStatus
     ssh.add.checkName  { run: number; name: string } -> { ok: true } | { ok: false; reason: <org.enroll.start's reasons>; detail: string }
     ssh.add.install    { run: number; name: string } -> the same answer; ok moves the run on from `ready`
     ssh.add.answer     { run: number; prompt: number; answer: string | null } -> void     // never logged
-    ssh.add.approve    { run: number } -> void                                            // after a cancelled Touch ID
+    ssh.add.approve    { run: number } -> void                                            // after a cancelled confirmation
     ssh.add.cancel     { run: number } -> void
     events: ssh.add.changed (SshAddStatus), ssh.links.changed (the links)
 
+    type StepId = 'connecting' | 'checking' | 'installing' | 'enrolling' | 'approving' | 'done'
     type SshAddStatus = null | {
       run: number
       purpose: 'add' | 'update'
       host: string                          // the alias, or the typed target as written
-      step: 'connecting' | 'checking' | 'ready' | 'installing' | 'enrolling' | 'approving' | 'done' | 'failed'
-      steps: Array<'connecting' | 'checking' | 'installing' | 'enrolling' | 'approving' | 'done'>   // the ones this run lists
+      step: StepId | 'ready' | 'failed'
+      steps: Array<{ id: StepId; state: 'waiting' | 'running' | 'done' | 'failed' }>     // the ones this run lists, each with its own mark
       prompt: (SshPrompt & { id: number }) | null
-      ready: { platform: 'linux' | 'darwin'; installs: boolean; reenroll: string | null; name: string; nameLocked: boolean; claude: boolean } | null
+      ready: { platform: 'linux' | 'darwin'; installs: boolean; name: string; nameLocked: boolean; claude: boolean } | null
       progress: { phase: 'download' | 'copy' | 'install'; done: number; total: number | null } | null
       keys: { name: string; ref: string; keyId: string } | null     // set once they matched
-      touchId: 'open' | 'cancelled' | null
-      outcome: { kind: 'added' | 'reenrolled'; name: string; version: number; synced: boolean; claude: boolean }
-             | { kind: 'already'; name: string } | { kind: 'updated' | 'current' } | null
-      failure: { reason: string; values: Record<string, string>; technical: string } | null   // reason: one of §12's, or 'enroll-problem', 'start-refused' or 'sign-refused' with the org's own reason in values.reason
+      approval: 'open' | 'cancelled' | null
+      outcome: { kind: 'added'; name: string; version: number; synced: boolean; claude: boolean }
+             | { kind: 'pending'; name: string } | { kind: 'already'; name: string } | { kind: 'updated' | 'current' } | null
+      failure: { reason: string; step: StepId; values: Record<string, string>; technical: string; left: 'enrolled-unsigned' | null } | null
     }
 
-`Enrollment` (`src/main/org/enroll.ts`) gains `check(input: { name: string; replace?: string }): Extract<EnrollStartResult, { ok: false }> | null`, the refusals `start` makes before it mints.
+`failure.reason` is one of §12's, or `enroll-problem`, `start-refused` or `sign-refused` with the org's own reason in `values.reason`. `failure.technical` for the enrolling and approving steps is composed in main from validated fields (§12). `outcome.kind: 'pending'` is A34's second state; `failure.left` is its first.
 
-The run's two ports (M4):
+The run's port (M5), which the org session provides:
 
-    type EnrollPort = Pick<Enrollment, 'check' | 'start' | 'status' | 'approve' | 'cancel'> & { onChanged(listener: () => void): () => void; head(): { org: string; hub: string; lists(ref: string): { name: string; keyId: string } | null; certified(ref: string): boolean; boundName(ref: string): string | null } | null }
-    type HubRowsPort = { rows(): Promise<HubMachineRow[] | null>; remove(name: string, key: { ref: string; pub: string }): Promise<boolean> }
+    type EnrollPort = {
+      check(input: { name: string }): Extract<EnrollStartResult, { ok: false }> | null
+      running(): boolean
+      signPending(): boolean                                    // the signer holds a state that has not settled
+      pendingLists(ref: string, keyId: string): boolean         // that state lists this machine's key
+      start(input: { name: string }, asker: ClientId): Promise<EnrollStartResult>             // owner 'ssh'
+      status(): OrgEnrollingStatus
+      onChanged(listener: () => void): () => void
+      matched(generation: number, digest: string): void
+      approve(input: { generation: number; digest: string }): Promise<SignResult>             // as 'ssh'; refused before `matched`
+      cancelRun(input: { generation: number | null }, asker: ClientId): EnrollCancelResult    // as 'ssh'
+      head(): { org: string; hub: string; lists(ref: string): { name: string; keyId: string } | null; certified(ref: string): boolean; boundName(ref: string): string | null } | null
+    }
+
+`Enrollment` (`src/main/org/enroll.ts`) changes to carry it: `start(input, asker, owner)`, `approve(input, by)`, `cancelRun(input, asker, by)` with `owner` and `by` one of `'sheet' | 'ssh'`, `matched(generation, digest)`, and `check(input)`. `OrgEnrollingStatusSchema` gains `owner: z.enum(['sheet', 'ssh'])`.
 
 `MachineStateSchema` (`src/shared/ipc/schema/machines.ts`) gains `build: z.string().optional()`: the handshake's build text, while an RL2 link is up; main to renderer only.
 
@@ -662,7 +847,7 @@ The run's two ports (M4):
 
     { "version": 1, "machines": [ { "ref": "<machine ref>", "host": { "alias": "build-box" } | { "typed": "dev@build-box.example.com:2222" },
                                     "platform": "linux" | "darwin", "arch": "x64" | "arm64",
-                                    "mawsd": { "commit": "<hash>", "committedAt": "<ISO>" | null } | null } ] }
+                                    "mawsd": { "sha": "<hash>", "stands": "same" | "older" | "newer" | "incomparable" } | null } ] }
 
 A file that does not read is logged and read as empty, as `known-machines.json` is.
 
@@ -670,22 +855,39 @@ A file that does not read is logged and read as empty, as `known-machines.json` 
 
 ## Decision Log
 
-1. **2026-12-01, the verification.** One independent spec review and one adversarial buildability review of the execution section, both by `doperpowers:adversarial-reviewer`, before execution; the branch review at the end is `doperpowers:review-code` at xhigh, the multi-lens panel. The reasons are in the paragraph that opens Execution.
+1. **2026-12-01, the verification.** One independent spec review and one adversarial buildability review of the execution section, both by `doperpowers:adversarial-reviewer`, before execution; the branch review at the end is `doperpowers:review-code` at xhigh, the multi-lens panel. The reasons are in the paragraph that opens Execution. Both reviews ran at `21051b827`.
 2. **2026-12-01, the brief against the code: the enrollment sheet's path.** The brief cites `src/renderer/src/settings-tab/EnrollSheet.tsx`. The file is `src/renderer/src/settings-tab/org/EnrollSheet.tsx`. The code wins; this document uses the real path.
 3. **2026-12-01, the brief against the code: the pin.** The brief read master `d77156425`. This document was checked against `5fc131cb7`, the worktree's base. The line numbers the brief cites were not carried over; the claims were re-read.
 4. **2026-12-01, the brief against the code: `install` on a host with no user manager.** The brief says `install` "exits 2 and writes nothing" there. It exits 2, but by then it has copied the release, pointed `current` at it and written the wrapper, and it keeps them when no unit file existed before (`installDaemon` in `src/mawsd/install.ts`, `noManagerEver`): only the unit is missing. So the check step refuses such a host before anything is copied (A18, A27), instead of relying on `install` to leave nothing behind.
-5. **2026-12-01, the brief's pipe, changed: no `--wait`.** The brief proposes `enroll --wait <s>`, which ends when the org lists the machine. With MAWS comparing the keys before the approval (the ticket's decision), a waiting `enroll` would hold the machine's side open across the comparison and Touch ID. `enroll` runs without `--wait` and answers exit 4 once the key is posted; `endpoint sync` after the sign does what the wait's end did (A28, A30). `src/endpoint/enroll.ts` reads the state once when the wait is 0.
+5. **2026-12-01, the brief's pipe, changed: no `--wait`.** The brief proposes `enroll --wait <s>`, which ends when the org lists the machine. With MAWS comparing the keys before the approval (the ticket's decision), a waiting `enroll` would hold the machine's side open across the comparison and Touch ID. `enroll` runs without `--wait` and answers exit 4 once the key is posted; `endpoint sync` after the sign does what the wait's end did (A28, A30).
 6. **2026-12-01, a failure the brief lists that the design removes.** "On a Mac, no GUI login session, so the LaunchAgent cannot load" is a failure of installing on a Mac. Nothing is installed on a Mac (the owner's ruling), so MAWS meets it only as a `mawsd` that does not answer, which has its own words (A18).
 7. **2026-12-01, node-pty's build, narrower than the brief's reading.** P5 O2's Decision 19 reads "node-pty is built with node-gyp at install on Linux. Rejected: a prebuilt fork; a vendored binary." Building it in CI is still a node-gyp build from the pinned source, and still neither of the rejected things. What changes is "at install", for a pack CI builds. The amendment below says exactly that, and the on-host build stays.
-8. **2026-12-01, the system ssh, probed.** Before this document was written, `/usr/bin/ssh` (`OpenSSH_10.5p1`) was driven on the authoring Mac against `/usr/sbin/sshd` started unprivileged on loopback with scratch keys. Observed: a first contact and a passphrase both reach an askpass helper under `SSH_ASKPASS_REQUIRE=force` with `SSH_ASKPASS_PROMPT` unset (texts in A13); `yes` writes `known_hosts`; `no` exits 255 "Host key verification failed."; a changed key exits 255 with no question; an unknown key prints "Permission denied (publickey)."; a closed port "Connection refused"; an unknown name "Could not resolve hostname"; `ssh -G` resolves an alias from an included file; channels through a master pass stdin and a remote exit code. M2's macOS test is that rig, kept.
-9. **2026-12-01, the brief against the code: an unsigned enrollment is not harmless.** The brief lists "already enrolled (`--replace` path)" as one more case to word, and treats a stopped run as retryable. The hub makes a machine's row at the redemption and activates it when the key is posted, signed or not; it then refuses a new enrollment under that name (`409 name-taken`, `apps/desk-hub/src/objects/registry.ts`), while the app refuses to re-enroll a machine the org state does not list (`no-machine`, `src/main/org/enroll.ts`). `--replace` on the machine does not change either answer. So a run that stops between the key and the sign would lock its name, and the SSH path stops there far more often than a person at a terminal does (a mismatch, a cancelled Touch ID, a dropped connection). Hence A31, the undo, and the table's last row. Today's sheet has the same gap; it is on the backlog (§14).
-10. **2026-12-01, facts the brief gave from memory, not relied on.** The brief's size estimate for a pack (about 30 MB of Node per architecture) and its account of VS Code and Zed were marked as recollection. Nothing here depends on either: M1 measures the packs, and the manifest carries the sizes.
+8. **2026-12-01, the system ssh, probed.** Before this document was written, `/usr/bin/ssh` (`OpenSSH_10.5p1`) was driven on the authoring Mac against `/usr/sbin/sshd` started unprivileged on loopback with scratch keys. Observed: a first contact and a passphrase both reach an askpass helper under `SSH_ASKPASS_REQUIRE=force` with `SSH_ASKPASS_PROMPT` unset (texts in A13); `yes` writes `known_hosts`; `no` exits 255 "Host key verification failed."; a changed key exits 255 with no question; an unknown key prints "Permission denied (publickey)."; a closed port "Connection refused"; an unknown name "Could not resolve hostname"; `ssh -G` resolves an alias from an included file; channels through a master pass stdin and a remote exit code.
+9. **2026-12-01, the brief against the code: an unsigned enrollment is not harmless.** The brief lists "already enrolled (`--replace` path)" as one more case to word, and treats a stopped run as retryable. The hub makes a machine's row at the redemption and activates it when the key is posted, signed or not; it then refuses a new enrollment under that name (`409 name-taken`, `apps/desk-hub/src/objects/registry.ts`), while the app refuses to re-enroll a machine the org state does not list (`no-machine`, `src/main/org/enroll.ts`). So a run that stops between the key and the sign locks its name. The first answer to this, an automatic undo (A31), was withdrawn the same day (entry 12).
+10. **2026-12-01, facts the brief gave from memory, not relied on.** The brief's size estimate for a pack (about 30 MB of Node per architecture) and its account of VS Code and Zed were marked as recollection. Nothing here depends on either: M2 measures the packs, and the manifest carries the sizes.
+11. **2026-12-01, the three open calls, settled** (relayed by the coordinating session with the reviews' findings). (a) The Org page's "Enroll a machine…" opens the same picker (A3); before, it kept today's sheet. (b) Exactly one explicit press comes before Touch ID, and it is the step-up confirmation's Continue, which every org signature already has; once the keys match the sheet goes straight to that confirmation and adds no Approve button of its own (A30). The first text said the Touch ID prompt opened by itself with no press at all, which missed that the signer already shows the native confirmation first. (c) Packs go to one prerelease per UTC day, with no pruning for now (A24), as first written.
+12. **2026-12-01, the automatic undo is removed (A31 withdrawn; A34 in its place).** A31 had a stopped run unenroll the machine and delete its hub row. Both reviews showed three ways it does harm: it can destroy a key that a signed state already kept by the signer lists, since the approval can answer a hub error after the proposal is durable (`src/main/org/signer.ts`); it can strand the name when the unenroll succeeds and the hub's delete times out; and it can delete a row this run does not own (another admin's, or one this Mac is behind on). A run that stops after the key now says what it left and what to do, and destroys nothing. The name lock is the gap the enrollment sheet already has; the fix belongs at the hub, keyed to the attempt, and is a backlog ticket.
+13. **2026-12-01, no inferred re-enrollment (A19).** The first table re-enrolled a machine whenever the org head listed the ref the target reported. A reported ref proves nothing about which machine it is, and a re-enrollment's redemption fences the listed machine's credential and ends its streams before any key is compared. The SSH path now only ever makes a new enrollment: a listed ref with no matching key on the target is refused with words that send the person to that machine's row, and only a matching key is treated as the listed machine.
+14. **2026-12-01, an enrollment has an owner (A36).** The first text gave the run the enrollment's global `cancel()` and left `org.enroll.approve` able to approve any generation. With one enrollment in main and two surfaces, the sheet could approve an SSH run's enrollment before its keys were compared (its `EnrollNewMachine` takes up a running one), and either could cancel the other's. Each generation is tagged at its start and main enforces approve and cancel by owner; the SSH run's approval also needs its recorded match; its cancel is the scoped one.
+15. **2026-12-01, `enroll`'s deadline (A28).** The first text bounded the command at 180 s and overlooked that, without `--wait`, the command line itself gives up on the daemon after 10 s while the endpoint may work for 150 s. The command line's deadline now covers the work, apart from the wait for the listing; and since a Mac target may run an older command line, a result that is neither a success nor a known refusal is reconciled against the machine's own `keys --json`.
+16. **2026-12-01, a floor under the host check (A11).** The first text left `StrictHostKeyChecking` to the person's configuration. Under `no` or `off`, ssh accepts a changed host key, and this connection installs a daemon and enrolls a machine. A stricter setting is kept, a weaker one is raised to `ask`, and a `known_hosts` that keeps nothing counts as unverified. Probed: entry 27.
+17. **2026-12-01, channels fail closed, and nothing is forwarded (A11).** The first channel form fell back to a fresh connection when the master was gone, which an agent's key could complete silently. Channels now run with no configuration and a proxy command that fails, so only the master's connection can carry them; agent and X11 forwarding are off on the master and on every channel.
+18. **2026-12-01, no raw output from the step that carries the code (§12).** Technical details were "the last lines the failing program printed" for every step. The machine controls what `enroll` prints and can echo the code. That step's output is reduced to bounded, validated fields in main and never kept, logged, sent or shown raw.
+19. **2026-12-01, what orders two builds, and where (A35, A27).** The first text ordered builds by committer time, read on this Mac at the check. Committer times tie (`4348b94e4` and `b88a4a959` share one second), an unknown time was assumed older, and the check on this Mac could be stale by the install. Builds are now ordered by the full commit and a first-parent count on a named line; builds that cannot be ordered are reported as that and never replaced; and the comparison that decides is made on the machine, under a lock that `mawsd install` holds through activation and rollback. Each upload has its own directory.
+20. **2026-12-01, the full commit pins the pack (A24).** Assets and the cache were keyed by the first 8 hex digits, and a rerun replaced a commit's assets. They are keyed by the full hash, the manifest must name the app's own commit, a whole set is never replaced, and publication is serialized per commit.
+21. **2026-12-01, listing runs nothing (A6).** The first text ran `ssh -G` for every alias to show its resolved address. `ssh -G` runs `Match exec` commands. The list is now a parser's, with the literal details of each alias's own block, and `ssh -G` runs once for the host the person picks. This narrows the owner's answer of 2026-12-01 and is theirs to confirm (Design, "To confirm with the owner").
+22. **2026-12-01, a question carries its origin (A13).** Every dialog named the destination. With a jump host, ssh asks about the jump through the same helper, and a server writes the text of its own challenges. A question now carries the host it concerns, read from ssh's own text; a server's challenge is labelled as the server's, and only ssh's own passphrase sentence at the start of the text is a local key's.
+23. **2026-12-01, no sudo, ever (A27).** The first text accepted `mawsd install`'s fallback, `sudo -n loginctl enable-linger`. The SSH path now installs with `--unprivileged`, which never starts sudo and answers with the command for the person to run.
+24. **2026-12-01, the stamp stays out of strict IPC (M1).** The first text added a field to `__MAWS_BUILD__`, which is spread into two strict status objects (`host.status`, `daemon.status`) and would have broken both. The new fields are a define of their own, and both statuses pick their fields by name.
+25. **2026-12-01, three smaller changes from the reviews.** A session being opened takes an abort signal and leaves nothing behind (A33). The status names each step's own state and the failed step, so a sheet mounted after a failure draws it right (§4, Interfaces 6). And the proofs Acceptance needs were made explicit: the walk that adds a host without Claude Code and reopens the picker (M6), a fixture per enrollment failure made by the endpoint's own command (M5), the read-back recipe that waits for the pushed commit's run and checks both archives (Concrete Steps), and the pictures' command with the check of `_run.json` (Concrete Steps).
+26. **2026-12-01, the milestones.** M1 was split in two: `mawsd`'s side (the identity, the install's flags and lock, `enroll`'s deadline, the two projections) and the packs (the workflow and its publication). They are proven differently, one by unit tests and one on GitHub, and the packs consume what the first produces. The later milestones moved down by one.
+27. **2026-12-01, the system ssh, probed again.** Three of the revision's rules were tried on the authoring Mac against two scratch `sshd`s before they were written. Through a jump host, two first-contact questions reach the helper, each naming its own host. Under a configured `StrictHostKeyChecking no`, ssh accepted a changed key and ran the command; with `-o StrictHostKeyChecking=ask` it refused, exit 255, with no question; `ssh -G` reports that setting as `stricthostkeychecking false`. A channel run as `ssh -F /dev/null -S <socket> -o ControlMaster=no -o BatchMode=yes -o ProxyCommand=false` ran through a live master and exited 255 with the master gone, where the same channel without `-F /dev/null` and the proxy command ran its command on a fresh connection.
 
 ## The charter's Decision Log entry
 
-M1 commits this entry at the end of `docs/charter.md` §19, and a dated line under Decision 19 of `docs/doperpowers/plans/2026-10-27-p5-o2-mawsd.md` that points to it.
+M2 commits this entry at the end of `docs/charter.md` §19, and a dated line under Decision 19 of `docs/doperpowers/plans/2026-10-27-p5-o2-mawsd.md` that points to it.
 
-> - 2026-12-01 (ux-wave, from the facts of board ticket 934; `docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md`, A23 to A26): P5 O2's Decision 19 (`docs/doperpowers/plans/2026-10-27-p5-o2-mawsd.md`, "node-pty is built with node-gyp at install on Linux") is amended. node-pty is still built from its pinned source with node-gyp, and is still neither a prebuilt fork nor a binary in the repository; but a Linux pack may now be built off the machine that runs it. A workflow on GitHub's hosted Linux runners builds the linux-x64 and linux-arm64 packs of every push to master and publishes them as release assets, one prerelease per UTC day, and the app installs the pack of its own commit on a host over SSH. Building on the host from a checkout (`devenv/setup.sh`) stays, for a devcloud host and a developer's machine. Why: Add machine… over SSH must need nothing of the target but SSH, a systemd user manager and outbound HTTPS to the hub; building there needs Node, pnpm, a compiler, apt through sudo and a copy of the repository. A pack runs where the glibc its binaries were built against is present; its manifest states that floor and the app checks it before it copies anything. D-11 is unchanged: the app stays macOS arm64. The gate offload's Decision Log 53, which took every job off pushes to master for cost, is not reversed for the gates: this workflow is the one job a push to master runs, on hosted Linux, which costs a public repository nothing.
+> - 2026-12-01 (ux-wave, from the facts of board ticket 934; `docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md`, A23 to A27): P5 O2's Decision 19 (`docs/doperpowers/plans/2026-10-27-p5-o2-mawsd.md`, "node-pty is built with node-gyp at install on Linux") is amended. node-pty is still built from its pinned source with node-gyp, and is still neither a prebuilt fork nor a binary in the repository; but a Linux pack may now be built off the machine that runs it. A workflow on GitHub's hosted Linux runners builds the linux-x64 and linux-arm64 packs of every push to master and publishes them as release assets named by the full commit, one prerelease per UTC day, a published set never replaced; the app installs the pack of its own commit on a host over SSH, with no sudo. Building on the host from a checkout (`devenv/setup.sh`) stays, for a devcloud host and a developer's machine. Why: Add machine… over SSH must need nothing of the target but SSH, a systemd user manager and outbound HTTPS to the hub; building there needs Node, pnpm, a compiler, apt through sudo and a copy of the repository. A pack runs where the glibc its binaries were built against is present; its manifest states that floor and the app checks it before it copies anything. D-11 is unchanged: the app stays macOS arm64. The gate offload's Decision Log 53, which took every job off pushes to master for cost, is not reversed for the gates: this workflow is the one job a push to master runs, on hosted Linux, which costs a public repository nothing.
 
 ## Outcomes & Retrospective
 
