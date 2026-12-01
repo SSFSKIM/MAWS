@@ -706,6 +706,15 @@ What must exist, by name, at the end of the milestone that makes it.
 
 **M1, the engine host.** `src/engine-host/fs/holders.ts`: `HolderDeps.continued?: (sessionId: SessionId, successor: SessionId, jobId: string | null) => void`; `export const PARK_RESOLVE_MS = 10_000`; `liveNow` answers custody rows.
 
+As built by M1 (`17ef7b9b1`, `cc06a1d7b`; `WIRE_MINOR` 72 against master's 71):
+
+- `fs.continuation` and `fs.conversationPast` are main-only commands, as `fs.scan` and `fs.bind` are (`mainOnlyCommands` in `src/shared/ipc/names/fs.ts`), graded `internal`, and among `PATH_COMMANDS`; served by `src/engine-host/fs/continuation.ts`. `fs.conversationPast` refuses an offset past the file's size, and its `size` counts whole lines only.
+- The registry reads job states it could not read before: on 2.1.333 a job's `updatedAt` is an ISO string, which `JobStateSchema` refused, so every job state was dropped. The reader (`fitJob` in `holders.ts`) drops an optional field whose type does not match; the wire's schema is unchanged.
+- Custody on the old session carries the parked record as its `registry`; custody on the successor carries `registry: null` and the job's state. `liveNow` builds each custody row from the record that gives the custody.
+- A record "goes", for `/background`'s rule, when it is no longer live: its file is gone, its process is dead, or its pid now names another session. It is read as a handoff only when nothing else holds X and that pid did not park in place. A handoff is held in memory only and dropped past the bound with no worker, or once its worker has come and gone; a worker that registers after that holds Y through its own record with no `fs.continued`, and the transcript's fact (§1) is what continues the session then.
+- A recompute emits every holder change that is not `none` before every `none`, across all sessions, which gives §2's order for a move's pair.
+- The scan past the head looks only for what the head lacks (the launch folder, the root, or both). A root whose row's `uuid` lies past the first 64 KiB of that line stays unknown.
+
 **M2, the index.**
 
 - `src/services/index/sessions.ts`:
