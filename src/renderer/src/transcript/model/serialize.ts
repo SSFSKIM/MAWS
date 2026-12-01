@@ -12,6 +12,7 @@ import { CONSENT, noticeLine } from './copy'; // UX wave U3
 import { SHEET_ROW, sheetHead } from './copy'; // the question sheet's C3 M5
 import type { Cell, Row, SheetRowLine } from './rows';
 import { copiedUserText } from './user-text';
+import { drawnReceipt } from '@shared/sheet/words'; // the owner's look on C6.3
 import { SIDE_COPY, sideRowStatus } from '../../side/copy'; // E3
 
 const indent = (text: string, by: string) => text.split('\n').map((line) => `${by}${line}`).join('\n');
@@ -80,7 +81,7 @@ function sheetPart(row: Extract<Row, { kind: 'sheet' }>): string {
     const after = line.place === 'revised_below' ? SHEET_ROW.revisedBelow
       : line.place === 'refused' ? `${line.sentence} — ${SHEET_ROW.notAsked}`
       : line.outcome === null ? line.sentence
-      : `${SHEET_ROW.arrow} ${line.outcome.how === 'answered' ? line.outcome.receipt : line.outcome.how === 'dismissed' ? SHEET_ROW.dismissed : SHEET_ROW.withdrawn}`;
+      : `${SHEET_ROW.arrow} ${line.outcome.how === 'answered' ? drawnReceipt(line.outcome.receipt, line.outcome.receiptCut === true) : line.outcome.how === 'dismissed' ? SHEET_ROW.dismissed : SHEET_ROW.withdrawn}`;
     return `- ${lead === '' ? '' : `${lead} `}${after}`;
   };
   return [sheetHead(row), ...row.lines.map(line), ...(row.notDone === null ? [] : [`*${row.notDone}*`]), ...(row.error === null ? [] : [`*${row.error}*`])].join('\n');

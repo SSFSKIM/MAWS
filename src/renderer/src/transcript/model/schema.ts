@@ -29,7 +29,7 @@ const result = z.union([z.string(), z.array(ContentBlockSchema)]);
 // The question sheet's C3 M5 (§I): one line of a sheet call's row
 const SheetRowLineSchema = z.strictObject({
   id: nullable(z.string()), entry: z.number(), header: nullable(z.string()), sentence: z.string(), revises: z.boolean(), place: z.enum(['here', 'revised_below', 'refused']),
-  outcome: nullable(z.discriminatedUnion('how', [z.strictObject({ how: z.literal('answered'), receipt: z.string() }), z.strictObject({ how: z.literal('dismissed') }), z.strictObject({ how: z.literal('withdrawn') })])),
+  outcome: nullable(z.discriminatedUnion('how', [z.strictObject({ how: z.literal('answered'), receipt: z.string(), receiptCut: z.literal(true).optional() }), z.strictObject({ how: z.literal('dismissed') }), z.strictObject({ how: z.literal('withdrawn') })])),
 });
 
 export const CellDetailSchema = z.discriminatedUnion('kind', [
