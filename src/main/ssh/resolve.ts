@@ -48,9 +48,10 @@ export async function evaluate(target: SshTarget, deps: SshDeps, socket: string,
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: true,
   });
-  const stop = () => endProcess(child, true);
+  const stop = () => void endProcess(child, true);
   signal?.addEventListener('abort', stop, { once: true });
-  try {
+  if (signal?.aborted) stop();
+  try { // collect() returns only once the child is gone (bounded), so a stopped evaluation is joined, not left running
     const { code, stdout, stderr, error } = await collect(child);
     if (signal?.aborted) throw failure('cancelled', '');
     if (error !== null) throw failure('connection-lost', error.message);

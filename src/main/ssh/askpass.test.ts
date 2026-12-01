@@ -1,5 +1,6 @@
 // The askpass helper and its socket (board ticket 934, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M3,
-// A12): run as ssh runs it, with the question as its argument and the hint in SSH_ASKPASS_PROMPT.
+// A12; the root spec docs/charter.md, parent pin 254d00aa419ca4504aa17c4582d583837fca6990 at 5fc131cb7): run as ssh
+// runs it, with the question as its argument and the hint in SSH_ASKPASS_PROMPT.
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';

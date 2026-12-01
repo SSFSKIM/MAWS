@@ -1,5 +1,6 @@
 // Why a connection failed, from what ssh printed (board ticket 934, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md,
-// M3, §12's connection rows). The stderr texts are OpenSSH_10.5p1's, recorded against loopback sshds with scratch keys
+// M3, §12's connection rows; the root spec docs/charter.md, parent pin 254d00aa419ca4504aa17c4582d583837fca6990 at
+// 5fc131cb7). The stderr texts are OpenSSH_10.5p1's, recorded against loopback sshds with scratch keys
 // (the made-up names stand where the run named the scratch directory and the account).
 import { describe, expect, it } from 'vitest';
 import { classifySshFailure } from './failures';
@@ -51,5 +52,22 @@ describe('classifySshFailure (§12)', () => {
     const long = Array.from({ length: 30 }, (_, i) => `line ${i}`).join('\n');
     const failure = classifySshFailure(`Warning: Permanently added '[127.0.0.1]:42611' (ED25519) to the list of known hosts.\n${long}\n`, null);
     expect(failure.technical.split('\n')).toEqual(Array.from({ length: 12 }, (_, i) => `line ${i + 18}`));
+  });
+
+  it('once an answer was given, says only the words it matched, or how ssh exited, and no other text ssh printed', () => {
+    const banner = 'Received disconnect from 192.0.2.10 port 22:2: sentinel-answer Too many authentication failures\n';
+    expect(classifySshFailure(banner, null, { code: 255 })).toEqual({ reason: 'auth', technical: 'Too many authentication failures' });
+    expect(classifySshFailure(`sentinel-answer\n${CHANGED}`, null, { code: 255 })).toEqual({ reason: 'host-key-changed', technical: 'REMOTE HOST IDENTIFICATION HAS CHANGED' });
+    expect(classifySshFailure('Host key for sentinel-answer has changed and you have requested strict checking.\n', null, { code: 255 })).toEqual({
+      reason: 'host-key-changed',
+      technical: 'REMOTE HOST IDENTIFICATION HAS CHANGED',
+    });
+    expect(classifySshFailure('No ED25519 host key is known for sentinel-answer and you have requested strict checking.\n', null, { code: 255 })).toEqual({
+      reason: 'host-key-strict',
+      technical: 'No host key is known and you have requested strict checking',
+    });
+    expect(classifySshFailure('sentinel-answer\n', null, { code: 255 })).toEqual({ reason: 'connection-lost', technical: 'ssh exited 255' });
+    expect(classifySshFailure('sentinel-answer\n', null, { code: null })).toEqual({ reason: 'connection-lost', technical: 'ssh was ended by a signal' });
+    expect(classifySshFailure('sentinel-answer\n', 'password', { code: 255 })).toEqual({ reason: 'cancelled', technical: 'ssh exited 255' });
   });
 });

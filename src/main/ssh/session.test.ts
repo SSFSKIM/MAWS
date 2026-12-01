@@ -1,5 +1,5 @@
 // The SSH session under a fake `ssh` (board ticket 934, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M3,
-// A11, A12, A13, A33): the argument lists the master, the evaluation and the channels are given, the questions relayed
+// A11, A12, A13, A33; the root spec docs/charter.md, parent pin 254d00aa419ca4504aa17c4582d583837fca6990 at 5fc131cb7): the argument lists the master, the evaluation and the channels are given, the questions relayed
 // and answered, a stop at any moment, and a master that goes away. The real `ssh` against real sshds is
 // session.sshd.test.ts, on macOS.
 import { spawn } from 'node:child_process';
@@ -42,10 +42,13 @@ function rig(scenario: FakeScenario) {
     readFileSync(fake.log, 'utf8')
       .split('\n')
       .filter(Boolean)
-      .map((line) => JSON.parse(line) as { pid: number; argv?: string[]; asked?: string; answer?: { code: number; out: string }; answered?: unknown; command?: string; stdin?: string; refused?: string; request?: string });
+      .map((line) => JSON.parse(line) as { pid: number; argv?: string[]; asked?: string; answer?: { code: number; out: string }; answered?: unknown; command?: string; stdin?: string; refused?: string; request?: string; proxy?: number });
   const leftovers = () => readdirSync(tmpDir);
   cleanups.unshift(() => {
-    for (const entry of entries()) if (running(entry.pid)) stop(entry.pid); // a failed case's master
+    for (const entry of entries()) {
+      if (running(entry.pid)) stop(entry.pid); // a failed case's master
+      if (entry.proxy !== undefined && running(entry.proxy)) stop(entry.proxy); // a proxy that outlived its master
+    }
   });
   const alive = () => entries().filter((entry) => entry.argv !== undefined && running(entry.pid)).map((entry) => entry.argv!.join(' '));
   return { deps, entries, leftovers, alive };
@@ -83,6 +86,11 @@ const isMaster = (argv: string[] | undefined) => argv !== undefined && argv.incl
 const socketOf = (argv: string[]) => argv[argv.indexOf('-S') + 1]!;
 
 const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const within = <T>(ms: number, promise: Promise<T>) =>
+  Promise.race([promise, new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`still waiting after ${ms} ms`)), ms))]);
+const PASSPHRASE = "Enter passphrase for key '/Users/dev/.ssh/id_ed25519': ";
+const PASSWORD = "dev@build-box.example.com's password: ";
+const SENTINEL = 'sentinel-answer-7f3a';
 
 describe('openSshSession under a fake ssh', { timeout: 20_000 }, () => {
   it('evaluates the master’s own command, then passes the floor the evaluation calls for, for each value', async () => {
@@ -195,8 +203,7 @@ describe('openSshSession under a fake ssh', { timeout: 20_000 }, () => {
 
   it('ends a refused first contact `host-key-refused`, and any other cancelled question `cancelled`, leaving nothing', async () => {
     const refused = rig({ evaluation: evaluation(), questions: [{ text: FIRST_CONTACT, expect: 'yes', failWith: 'Host key verification failed.\n' }] });
-    await expect(openSshSession(BUILD_BOX, refused.deps, answering(null), never)).rejects.toEqual({ reason: 'host-key-refused', technical: 'Host key verification failed.' });
-    expect(refused.entries().find((entry) => entry.asked)!.answer).toEqual({ code: 1, out: '' });
+    await expect(openSshSession(BUILD_BOX, refused.deps, answering(null), never)).rejects.toMatchObject({ reason: 'host-key-refused' });
     expect(refused.leftovers()).toEqual([]);
 
     const cancelled = rig({ evaluation: evaluation(), questions: [{ text: "Enter passphrase for key '/Users/dev/.ssh/id_ed25519': ", expect: 'x' }] });
@@ -302,6 +309,113 @@ describe('openSshSession under a fake ssh', { timeout: 20_000 }, () => {
     await expect(openSshSession(BUILD_BOX, deps, answering(), stop.signal)).rejects.toMatchObject({ reason: 'cancelled' });
     expect(entries()).toEqual([]);
     expect(leftovers()).toEqual([]);
+  });
+
+  it('stops during the allocation of its directory: nothing made, nothing started', async () => {
+    const { deps, entries, leftovers } = rig({ evaluation: evaluation() });
+    const stop = new AbortController();
+    const opening = openSshSession(BUILD_BOX, deps, answering(), stop.signal);
+    stop.abort(); // while mkdtemp is in flight
+    await expect(opening).rejects.toEqual({ reason: 'cancelled', technical: '' });
+    expect(entries()).toEqual([]);
+    expect(leftovers()).toEqual([]);
+  });
+
+  it('fails a directory it cannot make as a failure, not a raw error', async () => {
+    const { deps } = rig({ evaluation: evaluation() });
+    await expect(openSshSession(BUILD_BOX, { ...deps, tmpDir: join(deps.tmpDir, 'missing') }, answering(), never)).rejects.toMatchObject({ reason: 'connection-lost' });
+  });
+
+  it('stops at any moment of the opening and leaves nothing, whenever the stop lands', async () => {
+    for (const delay of [0, 1, 2, 5, 10, 20, 40, 80, 160]) {
+      const { deps, leftovers, alive } = rig({ evaluation: evaluation(), master: { hang: true } });
+      const stop = new AbortController();
+      const opening = openSshSession(BUILD_BOX, deps, answering(), stop.signal);
+      setTimeout(() => stop.abort(), delay);
+      await expect(opening).rejects.toMatchObject({ reason: 'cancelled' });
+      expect(alive()).toEqual([]);
+      expect(leftovers()).toEqual([]);
+    }
+  });
+
+  it('stops during the evaluation and joins it before rejecting, even when it ignores SIGTERM', async () => {
+    const { deps, entries, leftovers } = rig({ evaluation: '', evaluationHang: true });
+    const stop = new AbortController();
+    const opening = openSshSession(BUILD_BOX, deps, answering(), stop.signal);
+    while (!entries().some((entry) => entry.argv?.includes('-G'))) await settle(10);
+    await settle(200); // its SIGTERM handler is in place
+    stop.abort();
+    await expect(opening).rejects.toMatchObject({ reason: 'cancelled' });
+    const evaluation_ = entries().find((entry) => entry.argv?.includes('-G'))!;
+    expect(running(evaluation_.pid)).toBe(false);
+    expect(entries().some((entry) => isMaster(entry.argv))).toBe(false);
+    expect(leftovers()).toEqual([]);
+  });
+
+  it('ends the opening at the first cancelled question, though ssh would go on and sign in another way', async () => {
+    const { deps, alive, leftovers } = rig({ evaluation: evaluation(), questions: [{ text: PASSPHRASE }, { text: PASSWORD }] });
+    const ask = answering(null, 'would-sign-in');
+    await expect(openSshSession(BUILD_BOX, deps, ask, never)).rejects.toMatchObject({ reason: 'cancelled' });
+    expect(ask.asked.map((prompt) => prompt.kind)).toEqual(['passphrase']);
+    expect(alive()).toEqual([]);
+    expect(leftovers()).toEqual([]);
+  });
+
+  it('ends a first contact refused by Cancel or by an explicit no `host-key-refused`, though ssh would go on', async () => {
+    for (const answer of [null, 'no', ' No ']) {
+      const { deps, alive } = rig({ evaluation: evaluation(), questions: [{ text: FIRST_CONTACT }] });
+      await expect(openSshSession(BUILD_BOX, deps, answering(answer), never)).rejects.toMatchObject({ reason: 'host-key-refused' });
+      expect(alive()).toEqual([]);
+    }
+    const refused = rig({ evaluation: evaluation(), questions: [{ text: FIRST_CONTACT, expect: 'yes', failWith: 'Host key verification failed.\n' }] });
+    await expect(openSshSession(BUILD_BOX, refused.deps, answering('no'), never)).rejects.toMatchObject({ reason: 'host-key-refused' });
+  });
+
+  it('keeps every answer out of the technical text once one was given: the matched words, or the exit', async () => {
+    const matched = rig({
+      evaluation: evaluation(),
+      questions: [{ text: PASSWORD, expect: 'other', echo: true, failWith: `Received disconnect: ${SENTINEL}\ndev@build-box.example.com: Permission denied (publickey,password).\n` }],
+    });
+    const failed = await openSshSession(BUILD_BOX, matched.deps, answering(SENTINEL), never).catch((error: unknown) => error);
+    expect(failed).toEqual({ reason: 'auth', technical: 'Permission denied' });
+
+    const unmatched = rig({ evaluation: evaluation(), questions: [{ text: PASSWORD, expect: 'other', echo: true, failWith: `odd: ${SENTINEL}\n` }] });
+    expect(await openSshSession(BUILD_BOX, unmatched.deps, answering(SENTINEL), never).catch((error: unknown) => error)).toEqual({ reason: 'connection-lost', technical: 'ssh exited 255' });
+
+    const later = rig({ evaluation: evaluation(), questions: [{ text: '(dev@build-box.example.com) Code: ', echo: true }], master: { dieAfterMs: 200 } });
+    const session = await openSshSession(BUILD_BOX, later.deps, answering(SENTINEL), never);
+    const lost = await new Promise<{ technical: string }>((resolve) => session.onLost(resolve));
+    expect(lost.technical).not.toContain(SENTINEL);
+    await session.close();
+  });
+
+  it('keeps the last lines ssh printed while no password, passphrase or challenge was answered', async () => {
+    const { deps } = rig({
+      evaluation: evaluation(),
+      questions: [{ text: FIRST_CONTACT, expect: 'yes' }],
+      master: { fail: 'Banner line\nssh: connect to host 192.0.2.10 port 22: Connection refused\n' },
+    });
+    expect(await openSshSession(BUILD_BOX, deps, answering('yes'), never).catch((error: unknown) => error)).toEqual({
+      reason: 'refused-port',
+      technical: 'Banner line\nssh: connect to host 192.0.2.10 port 22: Connection refused',
+    });
+  });
+
+  it('closes, and fails an opening, in bounded time when a proxy outlives the master and holds its stderr', async () => {
+    const live = rig({ evaluation: evaluation(), master: { proxy: true } });
+    const session = await openSshSession(BUILD_BOX, live.deps, answering(), never);
+    await within(8_000, session.close());
+    expect(live.leftovers()).toEqual([]);
+    const failing = rig({ evaluation: evaluation(), master: { proxy: true, fail: 'ssh: connect to host 192.0.2.10 port 22: Connection refused\n' } });
+    await expect(within(8_000, openSshSession(BUILD_BOX, failing.deps, answering(), never))).rejects.toMatchObject({ reason: 'refused-port' });
+    expect(failing.leftovers()).toEqual([]);
+  });
+
+  it('fails a command whose output passed the limit instead of handing back a clipped stdout', async () => {
+    const { deps } = rig({ evaluation: evaluation(), channels: { "sh -c 'big'": { code: 0, stdout: 'x'.repeat(4 * 1024 * 1024 + 10) } } });
+    const session = await openSshSession(BUILD_BOX, deps, answering(), never);
+    await expect(session.run({ sh: 'big' })).rejects.toThrow(/more than/);
+    await session.close();
   });
 
   it('reports a master that went away, and a channel then fails `connection-lost` without running its command', async () => {

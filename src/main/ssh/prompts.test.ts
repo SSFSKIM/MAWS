@@ -1,5 +1,6 @@
 // The kinds and origins of ssh's questions (board ticket 934, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md,
-// M3, A13). Texts of two OpenSSH generations:
+// M3, A13; the root spec docs/charter.md, parent pin 254d00aa419ca4504aa17c4582d583837fca6990 at 5fc131cb7). Texts of
+// two OpenSSH generations:
 // - OpenSSH_10.5p1 (macOS's /usr/bin/ssh, 2026-12-01), recorded through an askpass helper against loopback sshds with
 //   scratch host keys; the fingerprints are those scratch keys'.
 // - OpenSSH 8.5 to 10.0, and 8.2 and 7.4 before them, composed from the format strings of sshconnect.c at the tags

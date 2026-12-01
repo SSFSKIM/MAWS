@@ -56,7 +56,9 @@ export function listConfigHosts(deps: { fs: ConfigFs; home: string }): { hosts: 
         }
         for (const arg of args) {
           const expanded = arg.startsWith('~/') ? join(home, arg.slice(2)) : arg.startsWith('/') ? arg : join(sshDir, arg);
-          for (const file of expandGlob(expanded, fs)) readFile(file, depth + 1);
+          const files = expandGlob(expanded, fs);
+          if (files === null) problem ??= `${shown(path)}: Include ${arg} is not a pattern ssh can read`;
+          for (const file of files ?? []) readFile(file, depth + 1);
         }
       } else if ((keyword === 'user' || keyword === 'hostname' || keyword === 'port') && args[0] !== undefined) {
         for (const alias of block) {
@@ -87,8 +89,8 @@ function literal(value: string | undefined): string | null {
   return value === undefined || value.includes('%') || value === '' ? null : value;
 }
 
-// One line as ssh splits it: a keyword, case-insensitive, then its arguments after whitespace or one `=`, double quotes
-// grouping, and an unquoted `#` starting a comment.
+// One line as ssh splits it: a keyword, case-insensitive, then its arguments after whitespace or one `=`, double or
+// single quotes grouping, and an unquoted `#` starting a comment.
 function parseLine(line: string): [string, string[]] | null {
   const match = /^\s*([A-Za-z]+)\s*(?:=\s*|\s+|$)(.*)$/.exec(line);
   if (!match || line.trimStart().startsWith('#')) return null;
@@ -99,8 +101,8 @@ function parseLine(line: string): [string, string[]] | null {
     while (i < rest.length && /\s/.test(rest[i]!)) i++;
     if (i >= rest.length || rest[i] === '#') break;
     let arg = '';
-    if (rest[i] === '"') {
-      const end = rest.indexOf('"', i + 1);
+    if (rest[i] === '"' || rest[i] === "'") {
+      const end = rest.indexOf(rest[i]!, i + 1);
       arg = end < 0 ? rest.slice(i + 1) : rest.slice(i + 1, end);
       i = end < 0 ? rest.length : end + 1;
     } else {
@@ -112,8 +114,9 @@ function parseLine(line: string): [string, string[]] | null {
 }
 
 // glob(3) over the path's components: `*`, `?` and `[…]` within one component, a leading dot matched only by a leading
-// dot, the matches sorted. A path with no wildcard is itself, whether or not it exists (its read decides).
-function expandGlob(path: string, fs: ConfigFs): string[] {
+// dot, the matches sorted. A path with no wildcard is itself, whether or not it exists (its read decides). A pattern that
+// is not a glob (`[z-a]`) answers null: that one is skipped, and the rest of the file is read.
+function expandGlob(path: string, fs: ConfigFs): string[] | null {
   if (!/[*?[]/.test(path)) return [path];
   let found = ['/'];
   for (const part of path.split('/').filter(Boolean)) {
@@ -121,7 +124,12 @@ function expandGlob(path: string, fs: ConfigFs): string[] {
       found = found.map((dir) => join(dir, part));
       continue;
     }
-    const pattern = globPart(part);
+    let pattern: RegExp;
+    try {
+      pattern = globPart(part);
+    } catch {
+      return null;
+    }
     const next: string[] = [];
     for (const dir of found) {
       let names: string[];

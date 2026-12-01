@@ -4,10 +4,11 @@
 // A typed target is `[user@]host[:port]`, an IPv6 host in brackets; anything else is refused, so nothing a person types
 // starts with `-` or carries a shell or ssh metacharacter. An alias is dialled as itself (A8), so the connection is the
 // one `ssh build-box` makes in a terminal; every list puts `--` before the destination all the same (args.ts).
+import { isIP } from 'node:net';
 import type { SshTarget } from './types';
 
 const USER = '[A-Za-z0-9_][A-Za-z0-9_.-]*';
-const NAME = '[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?';
+const NAME = '[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?\\.?'; // a final dot: the DNS root
 const IPV6 = '[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*';
 const TYPED = new RegExp(`^(?:(${USER})@)?(?:\\[(${IPV6})\\]|(${NAME}))(?::([0-9]{1,5}))?$`);
 
@@ -16,6 +17,7 @@ export function parseTypedTarget(text: string): { user: string | null; host: str
   if (!match) return null;
   const port = match[4] === undefined ? null : Number(match[4]);
   if (port !== null && (port < 1 || port > 65535)) return null;
+  if (match[2] !== undefined && isIP(match[2]) !== 6) return null;
   return { user: match[1] ?? null, host: match[2] ?? match[3]!, port };
 }
 

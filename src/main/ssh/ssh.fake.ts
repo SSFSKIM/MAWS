@@ -1,5 +1,6 @@
 // A fake `ssh` for the session's tests on every platform (board ticket 934, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md,
-// M3, "Under a fake ssh program"). A script the test writes, run as the program: it records every argument list and
+// M3, "Under a fake ssh program"; the root spec docs/charter.md, parent pin 254d00aa419ca4504aa17c4582d583837fca6990 at
+// 5fc131cb7). A script the test writes, run as the program: it records every argument list and
 // every stdin it is given, answers `-G` with the scenario's evaluation, asks the scenario's questions by running
 // $SSH_ASKPASS itself as ssh does, serves `-O` requests and channels on the control socket the way a master does, and
 // can fail, hang or die on cue. Test-only: nothing in the product imports it.
@@ -7,7 +8,7 @@ import { chmodSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export type FakeQuestion =
-  | { text: string; hint?: string; expect?: string; failWith?: string } // asked in turn; an answer other than `expect` fails the master with `failWith`
+  | { text: string; hint?: string; expect?: string; failWith?: string; echo?: boolean } // asked in turn; an answer other than `expect` fails the master with `failWith`; `echo` writes the answer to stderr, as a server's banner could
   | { parallel: string[] } // asked at once, each answered in its own time
   | { notice: string; forMs: number }; // a notice's helper, killed after `forMs` as ssh kills it
 
@@ -15,8 +16,9 @@ export type FakeScenario = {
   evaluation: string; // what `-G` prints
   evaluationExit?: number;
   evaluationStderr?: string;
+  evaluationHang?: boolean; // `-G` never answers, and ignores SIGTERM
   questions?: FakeQuestion[];
-  master?: { fail?: string; hang?: boolean; dieAfterMs?: number };
+  master?: { fail?: string; hang?: boolean; dieAfterMs?: number; proxy?: boolean }; // `proxy`: a child that ignores SIGTERM and holds the master's stderr
   channels?: Record<string, { stdout?: string; stderr?: string; code: number; holdMs?: number }>; // by the command string; otherwise stdin is echoed, exit 0
 };
 
@@ -43,6 +45,12 @@ function askpass(text, hint) {
 }
 
 async function master() {
+  const m = scenario.master || {};
+  if (m.proxy) {
+    const proxy = cp.spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1 << 30)"], { stdio: ['ignore', 'ignore', 'inherit'] });
+    log({ proxy: proxy.pid });
+    await new Promise((r) => setTimeout(r, 200)); // its handler is in place
+  }
   for (const q of scenario.questions || []) {
     if (q.parallel) {
       const answers = await Promise.all(q.parallel.map((text) => askpass(text)));
@@ -58,12 +66,12 @@ async function master() {
     }
     const answer = await askpass(q.text, q.hint);
     log({ asked: q.text, answer });
+    if (q.echo) process.stderr.write('Banner from the server: ' + answer.out + '\\n');
     if (q.expect !== undefined && (answer.code !== 0 || answer.out !== q.expect)) {
       process.stderr.write(q.failWith || 'Permission denied (publickey).\\n');
       process.exit(255);
     }
   }
-  const m = scenario.master || {};
   if (m.fail) { process.stderr.write(m.fail); process.exit(255); }
   if (m.hang) { setInterval(() => {}, 1 << 30); return; }
   const server = net.createServer((c) => c.on('data', (d) => {
@@ -103,6 +111,7 @@ function channel() {
 }
 
 if (argv.includes('-G')) {
+  if (scenario.evaluationHang) { process.on('SIGTERM', () => {}); setInterval(() => {}, 1 << 30); return; }
   process.stdout.write(scenario.evaluation);
   if (scenario.evaluationStderr) process.stderr.write(scenario.evaluationStderr);
   process.exit(scenario.evaluationExit || 0);

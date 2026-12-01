@@ -1,5 +1,6 @@
 // The picker's list: the aliases of ~/.ssh/config, read as files and nothing run (board ticket 934,
-// docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M3, A6, Acceptance 1).
+// docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M3, A6, Acceptance 1; the root spec docs/charter.md, parent
+// pin 254d00aa419ca4504aa17c4582d583837fca6990 at 5fc131cb7).
 import { describe, expect, it } from 'vitest';
 import { listConfigHosts, type ConfigFs } from './config-hosts';
 
@@ -114,5 +115,28 @@ describe('listConfigHosts (A6)', () => {
     const unreadable = listConfigHosts({ fs: fsOf({ '/home/dev/.ssh/config': 'Host build-box\n' }, ['/home/dev/.ssh/config']), home: HOME });
     expect(unreadable.hosts).toEqual([]);
     expect(unreadable.problem).toMatch(/EACCES/);
+  });
+
+  it('reads single-quoted values as ssh does', () => {
+    const config = "Host 'build-box' \"gpu-1\"\n  HostName 'build-box.example.com'\n  User 'dev'\nInclude 'lab.conf'\n";
+    const fs = fsOf({ '/home/dev/.ssh/config': config, '/home/dev/.ssh/lab.conf': 'Host jump-1\n' });
+    expect(listConfigHosts({ fs, home: HOME })).toEqual({
+      hosts: [
+        { alias: 'build-box', literal: { user: 'dev', hostname: 'build-box.example.com', port: null } },
+        { alias: 'gpu-1', literal: { user: 'dev', hostname: 'build-box.example.com', port: null } },
+        { alias: 'jump-1', literal: { user: null, hostname: null, port: null } },
+      ],
+      problem: null,
+    });
+  });
+
+  it('skips an Include pattern it cannot read as a glob, says so, and reads the rest', () => {
+    const fs = fsOf({
+      '/home/dev/.ssh/config': 'Include conf.d/[z-a].conf conf.d/[ok.conf conf.d/*.conf\nHost build-box\n',
+      '/home/dev/.ssh/conf.d/a.conf': 'Host gpu-1\n',
+    });
+    const result = listConfigHosts({ fs, home: HOME });
+    expect(result.hosts.map((host) => host.alias)).toEqual(['gpu-1', 'build-box']);
+    expect(result.problem).toMatch(/\[z-a\]/);
   });
 });

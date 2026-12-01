@@ -1,4 +1,5 @@
-// A typed target and the argument lists of A11 (board ticket 934, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M3).
+// A typed target and the argument lists of A11 (board ticket 934, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M3;
+// the root spec docs/charter.md, parent pin 254d00aa419ca4504aa17c4582d583837fca6990 at 5fc131cb7).
 import { describe, expect, it } from 'vitest';
 import { channelArgs, controlArgs, evaluationArgs, masterArgs, renderRemoteCommand } from './args';
 import { destinationOf, parseTypedTarget } from './target';
@@ -12,6 +13,8 @@ describe('parseTypedTarget (A7)', () => {
     ['[2001:db8::1]:2222', { user: null, host: '2001:db8::1', port: 2222 }],
     ['dev@[fe80::1]', { user: 'dev', host: 'fe80::1', port: null }],
     ['build_box.lab:22', { user: null, host: 'build_box.lab', port: 22 }],
+    ['dev@build-box.example.com.:2222', { user: 'dev', host: 'build-box.example.com.', port: 2222 }],
+    ['[::ffff:192.0.2.10]', { user: null, host: '::ffff:192.0.2.10', port: null }],
   ])('takes %j', (text, parsed) => {
     expect(parseTypedTarget(text)).toEqual(parsed);
   });
@@ -35,6 +38,11 @@ describe('parseTypedTarget (A7)', () => {
     'build-box;id',
     "build'box",
     'dev@[fe80::1%en0]',
+    '[1:2:3]',
+    '[:::]',
+    '[2001:db8::1::2]',
+    'build-box..',
+    '.',
   ])('refuses %j', (text) => {
     expect(parseTypedTarget(text)).toBeNull();
   });
@@ -54,6 +62,7 @@ describe('the argument lists (A11)', () => {
   const MASTER_OPTIONS = [
     '-o', 'ControlPersist=no', '-o', 'ConnectTimeout=20', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3',
     '-o', 'RemoteCommand=none', '-o', 'ClearAllForwardings=yes', '-o', 'ForwardAgent=no', '-o', 'ForwardX11=no', '-o', 'PermitLocalCommand=no',
+    '-o', 'BatchMode=no', '-o', 'ForkAfterAuthentication=no',
   ];
 
   it('the master: one process holding the connection, nothing forwarded, the floor passed explicitly, `--` before the destination', () => {
@@ -61,6 +70,12 @@ describe('the argument lists (A11)', () => {
     expect(masterArgs(typed, { socket: '/t/m', configFile: '/scratch/config' }, 'yes')).toEqual([
       '-F', '/scratch/config', '-M', '-S', '/t/m', '-N', '-T', '-p', '2222', ...MASTER_OPTIONS, '-o', 'StrictHostKeyChecking=yes', '--', 'dev@build-box.example.com',
     ]);
+  });
+
+  it('forces the master’s lifecycle whatever the configuration says: it may ask, and it stays in the foreground', () => {
+    for (const list of [masterArgs(alias, { socket: '/t/m', configFile: null }, 'ask'), evaluationArgs(alias, { socket: '/t/m', configFile: null })]) {
+      expect(list.join(' ')).toContain('-o BatchMode=no -o ForkAfterAuthentication=no');
+    }
   });
 
   it('the evaluation is the master’s own list, -N, -T and a typed -p among them, with -G and without the host check', () => {

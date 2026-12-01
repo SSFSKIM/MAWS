@@ -1,13 +1,20 @@
 // The SSH connection against real sshds (board ticket 934, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md,
-// M3, "Against real sshds"; Acceptance 1, 3 and 4 at the module's level, and the connection rows of §12).
+// M3, "Against real sshds"; Acceptance 1, 3 and 4 at the module's level, and the connection rows of §12; the root spec
+// docs/charter.md, parent pin 254d00aa419ca4504aa17c4582d583837fca6990 at 5fc131cb7).
 //
 // The test starts /usr/sbin/sshd as itself on loopback ports with scratch host keys and scratch user keys, and drives
-// the real /usr/bin/ssh through the module with a scratch config. Nothing of the person's is used: every config the
-// master and the evaluation read is the scratch one, naming scratch known_hosts files and scratch keys only
-// (IdentitiesOnly), and SSH_AUTH_SOCK is unset so no agent signs. Channels and control requests run with `-F /dev/null`
-// by design and never sign in (args.ts). The scratch root is MAWS_SSH_TEST_SCRATCH, else the system temporary directory;
-// the sessions' own private directories are under the system temporary directory, as in the product, where the control
-// socket's path stays under the Unix limit.
+// the real /usr/bin/ssh through the module with a scratch config. Nothing of the home of the account it runs as is
+// used, on either end:
+// - the servers (SERVER_CONFIG): host keys, authorized keys and every per-user file a default would look for under the
+//   home point into scratch or are off, and the remote shell is given a scratch HOME (and ZDOTDIR), so its startup files
+//   are the scratch home's; sshd still starts a session's command in the account's home directory, which it always does;
+// - the client: every config the master and the evaluation read is a scratch one, naming scratch known_hosts files and
+//   scratch keys only (IdentitiesOnly, IdentityAgent none), and SSH_AUTH_SOCK is unset. Channels and control requests run
+//   with `-F /dev/null` by design and never sign in (args.ts); the one fresh connection a case makes on purpose is given
+//   scratch options.
+// The scratch root is MAWS_SSH_TEST_SCRATCH, else the system temporary directory; the sessions' own private directories
+// are under the system temporary directory, as in the product, where the control socket's path stays under the Unix
+// limit.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
@@ -20,6 +27,37 @@ import { openSshSession, SSH_PROGRAM } from './session';
 import type { SshAsk, SshPrompt, SshSession, SshTarget } from './types';
 
 const SSHD = '/usr/sbin/sshd';
+
+// Everything sshd_config(5) would otherwise look for under the account's home, pointed into scratch or turned off.
+function serverConfig(path: (name: string) => string, forwarding: 'no' | 'local'): string[] {
+  return [
+    'PidFile none',
+    `AuthorizedKeysFile ${path('authorized_keys')}`, // default .ssh/authorized_keys .ssh/authorized_keys2, under the home
+    'AuthorizedKeysCommand none',
+    'AuthorizedPrincipalsFile none',
+    'AuthorizedPrincipalsCommand none',
+    'TrustedUserCAKeys none',
+    'RevokedKeys none',
+    'Banner none',
+    'StrictModes no', // it checks the modes of the files and directories above the keys, here scratch ones
+    'UsePAM no',
+    'PasswordAuthentication no',
+    'KbdInteractiveAuthentication no',
+    'PubkeyAuthentication yes',
+    'HostbasedAuthentication no', // ~/.shosts, ~/.rhosts, ~/.ssh/known_hosts
+    'IgnoreRhosts yes',
+    'IgnoreUserKnownHosts yes',
+    'PermitUserEnvironment no', // ~/.ssh/environment
+    'PermitUserRC no', // ~/.ssh/rc
+    'X11Forwarding no', // xauth and ~/.Xauthority
+    'AllowAgentForwarding no',
+    `AllowTcpForwarding ${forwarding}`, // the jump host carries the destination's bytes (-W), which is a local forward
+    'PermitTTY no',
+    'PrintMotd no',
+    'PrintLastLog no', // and with no TTY, ~/.hushlogin is never looked for
+    `SetEnv HOME=${path('remote-home')} ZDOTDIR=${path('remote-home')}`, // the remote shell's startup files
+  ];
+}
 const PASSPHRASE = 'pass phrase';
 
 // macOS: the product's ssh is /usr/bin/ssh, and macOS's sshd runs unprivileged for the test
@@ -46,8 +84,7 @@ describe.skipIf(process.platform !== 'darwin')('the SSH connection against real 
     writeFileSync(
       path(`${name}.sshd`),
       [
-        `Port ${port}`, 'ListenAddress 127.0.0.1', `HostKey ${path(hostKey)}`, 'PidFile none', `AuthorizedKeysFile ${path('authorized_keys')}`,
-        'StrictModes no', 'UsePAM no', 'PasswordAuthentication no', 'KbdInteractiveAuthentication no', 'PubkeyAuthentication yes', '',
+        `Port ${port}`, 'ListenAddress 127.0.0.1', `HostKey ${path(hostKey)}`, ...serverConfig(path, name === 'jump' ? 'local' : 'no'), '',
       ].join('\n'),
     );
     const child = spawn(SSHD, ['-D', '-e', '-f', path(`${name}.sshd`)], { stdio: ['ignore', 'ignore', 'pipe'] });
@@ -76,6 +113,8 @@ describe.skipIf(process.platform !== 'darwin')('the SSH connection against real 
     keygen('user-locked', PASSPHRASE);
     keygen('user-stranger');
     writeFileSync(path('authorized_keys'), readFileSync(path('user.pub'), 'utf8') + readFileSync(path('user-locked.pub'), 'utf8'));
+    mkdirSync(path('remote-home'));
+    for (const file of ['.zshenv', '.bashrc']) writeFileSync(join(path('remote-home'), file), `touch '${path('remote-home-read')}'\n`);
     ports.destination = await startSshd('destination', 'host-a');
     ports.jump = await startSshd('jump', 'host-b');
     ports.closed = await freePort();
@@ -106,7 +145,7 @@ describe.skipIf(process.platform !== 'darwin')('the SSH connection against real 
 
   let configs = 0;
   // A scratch config: build-box is the destination sshd, jump-1 the second one, via-jump the destination through it.
-  function config(options: { knownHosts?: string; identity?: string; before?: string[]; destination?: string[] } = {}) {
+  function config(options: { knownHosts?: string; identities?: string[]; before?: string[]; destination?: string[]; every?: string[] } = {}) {
     const name = `config-${++configs}`;
     const knownHosts = options.knownHosts ?? path(`${name}.known_hosts`);
     writeFileSync(
@@ -120,7 +159,8 @@ describe.skipIf(process.platform !== 'darwin')('the SSH connection against real 
         'Host silent', '  HostName 127.0.0.1', `  Port ${ports.silent}`,
         'Host nowhere', '  HostName no-such-host.invalid',
         'Host *', `  User ${userInfo().username}`, `  UserKnownHostsFile ${knownHosts}`, `  GlobalKnownHostsFile ${path('global_known_hosts')}`,
-        `  IdentityFile ${path(options.identity ?? 'user')}`, '  IdentitiesOnly yes', '',
+        ...(options.identities ?? ['user']).map((identity) => `  IdentityFile ${path(identity)}`), '  IdentitiesOnly yes', '  IdentityAgent none',
+        ...(options.every ?? []), '',
       ].join('\n'),
     );
     return { file: path(name), knownHosts };
@@ -233,7 +273,7 @@ describe.skipIf(process.platform !== 'darwin')('the SSH connection against real 
   });
 
   it('asks a locked key’s passphrase, again after a wrong one, and the answer signs in', async () => {
-    const locked = config({ identity: 'user-locked' });
+    const locked = config({ identities: ['user-locked'] });
     writeFileSync(locked.knownHosts, knownLine('host-a'));
     const ask = recording('wrong', PASSPHRASE);
     const session = await open(alias('build-box'), locked.file, ask);
@@ -244,8 +284,40 @@ describe.skipIf(process.platform !== 'darwin')('the SSH connection against real 
     expect(await session.run({ sh: 'echo in' })).toMatchObject({ code: 0, stdout: 'in\n' });
   });
 
+  it('ends the opening at a cancelled passphrase, though ssh would go on and sign in with the next key', async () => {
+    const two = config({ identities: ['user-locked', 'user'] });
+    writeFileSync(two.knownHosts, knownLine('host-a'));
+    const ask = recording(null);
+    await expect(open(alias('build-box'), two.file, ask)).rejects.toMatchObject({ reason: 'cancelled' });
+    expect(ask.asked).toEqual([expect.objectContaining({ kind: 'passphrase', key: path('user-locked') })]);
+    // The same config with the passphrase answered signs in, so the cancel is what stopped it.
+    const session = await open(alias('build-box'), two.file, recording(PASSPHRASE));
+    expect(await session.run({ sh: 'echo in' })).toMatchObject({ code: 0 });
+  });
+
+  it('asks and stays in the foreground whatever the config says of BatchMode and ForkAfterAuthentication', async () => {
+    const forcing = config({ every: ['  BatchMode yes', '  ForkAfterAuthentication yes'] });
+    const ask = recording('yes');
+    const session = await open(alias('build-box'), forcing.file, ask);
+    expect(ask.asked).toEqual([expect.objectContaining({ kind: 'host-key' })]);
+    const lost: unknown[] = [];
+    session.onLost((failure) => lost.push(failure));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(lost).toEqual([]); // a master that forked would have left its child process, ours, at once
+    expect(processesUnder(runs).some((line) => line.includes(' -M '))).toBe(true);
+    expect(await session.run({ sh: 'echo here' })).toMatchObject({ code: 0, stdout: 'here\n' });
+  });
+
+  it('gives the remote shell the scratch home, so the account’s own startup files are never read', async () => {
+    const known = config();
+    writeFileSync(known.knownHosts, knownLine('host-a'));
+    const session = await open(alias('build-box'), known.file, recording());
+    expect((await session.run({ sh: 'echo "$HOME"' })).stdout.trim()).toBe(path('remote-home'));
+    expect(existsSync(path('remote-home-read'))).toBe(true); // the scratch home's startup file is the one the shell read
+  });
+
   it('names an unknown key `auth`, a closed port `refused-port` and a name that does not resolve `no-such-host`', async () => {
-    const stranger = config({ identity: 'user-stranger' });
+    const stranger = config({ identities: ['user-stranger'] });
     writeFileSync(stranger.knownHosts, knownLine('host-a'));
     await expect(open(alias('build-box'), stranger.file, recording())).rejects.toMatchObject({ reason: 'auth' });
     const plain = config();
@@ -279,7 +351,7 @@ describe.skipIf(process.platform !== 'darwin')('the SSH connection against real 
     const typed: SshTarget = { kind: 'typed', user: userInfo().username, host: '127.0.0.1', port: null };
     const reach = [
       `Port=${ports.destination}`, `IdentityFile=${path('user')}`, 'IdentitiesOnly=yes', `UserKnownHostsFile=${known.knownHosts}`,
-      `GlobalKnownHostsFile=${path('global_known_hosts')}`, 'StrictHostKeyChecking=no',
+      `GlobalKnownHostsFile=${path('global_known_hosts')}`, 'IdentityAgent=none', 'StrictHostKeyChecking=no',
     ].flatMap((option) => ['-o', option]);
     const channel = (command: string, guarded: boolean) => {
       const args = channelArgs(typed, socket, command);
@@ -352,13 +424,13 @@ function freePort(): Promise<number> {
 }
 
 function processesUnder(dir: string): string[] {
-  const listed = spawnSync('/bin/ps', ['-axww', '-o', 'pid=,command='], { encoding: 'utf8' }).stdout;
+  const listed = spawnSync('/bin/ps', ['-axww', '-o', 'pid=,command='], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }).stdout; // a busy Mac's list passes spawnSync's 1 MiB default
   return listed.split('\n').filter((line) => line.includes(dir) && !line.includes('/bin/ps'));
 }
 
 function masterPid(socket: string): number {
   const line = processesUnder(socket).find((entry) => entry.includes(' -M '));
-  if (!line) throw new Error('no master');
+  if (!line) throw new Error(`no master: ${JSON.stringify(processesUnder('ssh'))} ${socket}`);
   return Number(line.trim().split(/\s+/)[0]);
 }
 

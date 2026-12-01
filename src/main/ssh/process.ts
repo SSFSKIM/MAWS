@@ -2,11 +2,16 @@
 // M3, A33; the root spec docs/charter.md, parent pin 254d00aa419ca4504aa17c4582d583837fca6990 at 5fc131cb7).
 //
 // The master and the evaluation run detached, each the leader of its own process group, so ending one ends what it
-// started too: the askpass helpers it runs and the `ssh` of a jump host. Nothing may be left behind (A33).
+// started too: the askpass helpers it runs and the `ssh` of a jump host. Nothing may be left behind (A33), and nothing
+// may hold an end open: a process ssh started can outlive it and keep its stderr, so every wait for a child's streams is
+// bounded, after which the streams are destroyed.
 import type { ChildProcess } from 'node:child_process';
+import type { Writable } from 'node:stream';
 import type { SshFailure, SshFailureReason } from './types';
 
-export const OUTPUT_LIMIT = 4 * 1024 * 1024; // per stream; the rest is dropped
+export const OUTPUT_LIMIT = 4 * 1024 * 1024; // a command's stdout; past it the command fails rather than hand back a part
+export const STDERR_TAIL = 64 * 1024; // the last bytes of a stderr kept, which is where ssh says why it stopped
+export const GRACE_MS = 1_000;
 
 export const failure = (reason: SshFailureReason, technical: string): SshFailure => ({ reason, technical });
 
@@ -18,12 +23,32 @@ export function exited(child: ChildProcess): boolean {
   return child.exitCode !== null || child.signalCode !== null;
 }
 
-/** Resolves once the child has exited and its streams are drained. */
+const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+function waitExit(child: ChildProcess): Promise<void> {
+  return new Promise((resolve) => {
+    if (exited(child) || child.pid === undefined) return resolve();
+    child.once('exit', () => resolve());
+  });
+}
+
+/**
+ * Resolves once the child has exited and its streams are closed, or GRACE_MS after its exit with the streams destroyed:
+ * a process it started may hold them open for good (a proxy that ignores SIGTERM).
+ */
 export function closed(child: ChildProcess): Promise<void> {
   return new Promise((resolve) => {
-    if (exited(child) && (child.stdout?.readableEnded ?? true) && (child.stderr?.readableEnded ?? true)) return resolve();
+    if (child.pid === undefined) return resolve(); // it never started
+    const streams = [child.stdin, child.stdout, child.stderr];
+    if (exited(child) && [child.stdout, child.stderr].every((stream) => stream === null || stream.closed)) return resolve(); // as 'close' counts
     child.once('close', () => resolve());
-    child.once('error', () => resolve());
+    void waitExit(child).then(() => {
+      const timer = setTimeout(() => {
+        for (const stream of streams) stream?.destroy();
+        resolve();
+      }, GRACE_MS);
+      child.once('close', () => clearTimeout(timer));
+    });
   });
 }
 
@@ -31,7 +56,7 @@ export function closed(child: ChildProcess): Promise<void> {
 export function signal(child: ChildProcess, group: boolean, sent: NodeJS.Signals): void {
   if (child.pid === undefined) return;
   try {
-    if (exited(child)) return;
+    if (exited(child)) return; // once reaped, its number can be another process's (its group's too): never signalled
     if (group) process.kill(-child.pid, sent);
     else child.kill(sent);
   } catch {
@@ -39,47 +64,93 @@ export function signal(child: ChildProcess, group: boolean, sent: NodeJS.Signals
   }
 }
 
-const GRACE_MS = 1_000;
-
-/**
- * Ends a child, and its whole group when it leads one: SIGTERM, then SIGKILL after a grace. The group is signalled only
- * while its leader lives: once the leader is reaped its number can be another process's, and what it started (a helper
- * waiting on the socket, a jump's ssh on its pipes) ends with the socket and the pipes.
- */
+/** Ends a child (its group while it leads one): SIGTERM, SIGKILL after a grace, then its streams, bounded. */
 export async function endProcess(child: ChildProcess, group: boolean): Promise<void> {
-  if (exited(child)) return;
-  signal(child, group, 'SIGTERM');
-  const timer = setTimeout(() => {
-    if (!exited(child)) signal(child, group, 'SIGKILL');
-  }, GRACE_MS);
+  if (child.pid === undefined) return;
+  if (!exited(child)) {
+    signal(child, group, 'SIGTERM');
+    await Promise.race([waitExit(child), delay(GRACE_MS)]);
+    if (!exited(child)) {
+      signal(child, group, 'SIGKILL');
+      await waitExit(child);
+    }
+  }
   await closed(child);
-  clearTimeout(timer);
 }
 
-export type Collected = { code: number | null; stdout: string; stderr: string; error: Error | null };
+export type Collected = { code: number | null; stdout: string; stdoutClipped: boolean; stderr: string; error: Error | null };
 
-/** Gathers a child's output to its close, each stream up to OUTPUT_LIMIT. */
+/** Gathers a child's output to its close (bounded as `closed` is): stdout up to OUTPUT_LIMIT, stderr's tail. */
 export function collect(child: ChildProcess): Promise<Collected> {
-  const out = gather(child.stdout);
-  const err = gather(child.stderr);
-  let error: Error | null = null;
+  const out = gather(child.stdout, 'head');
+  const err = gather(child.stderr, 'tail');
   return new Promise((resolve) => {
-    const finish = (code: number | null) => resolve({ code, stdout: out.text(), stderr: err.text(), error });
+    let error: Error | null = null;
     child.once('error', (spawnError) => {
       error = spawnError;
-      if (child.pid === undefined) finish(null);
     });
-    child.once('close', (code) => finish(code));
+    void closed(child).then(() => resolve({ code: child.exitCode, stdout: out.text(), stdoutClipped: out.clipped(), stderr: err.text(), error }));
   });
 }
 
-export function gather(stream: NodeJS.ReadableStream | null): { text(): string } {
+/** A stream's text: its head up to OUTPUT_LIMIT (`clipped` past it), or its last STDERR_TAIL bytes. */
+export function gather(stream: NodeJS.ReadableStream | null, keep: 'head' | 'tail'): { text(): string; clipped(): boolean } {
   const chunks: Buffer[] = [];
   let size = 0;
+  let clipped = false;
   stream?.on('data', (chunk: Buffer) => {
-    if (size >= OUTPUT_LIMIT) return;
-    chunks.push(chunk.subarray(0, OUTPUT_LIMIT - size));
+    if (keep === 'head') {
+      if (size + chunk.length > OUTPUT_LIMIT) clipped = true;
+      if (size >= OUTPUT_LIMIT) return;
+      const kept = chunk.subarray(0, OUTPUT_LIMIT - size);
+      chunks.push(kept);
+      size += kept.length;
+      return;
+    }
+    chunks.push(chunk);
     size += chunk.length;
+    while (chunks.length > 1 && size - chunks[0]!.length >= STDERR_TAIL) size -= chunks.shift()!.length;
   });
-  return { text: () => Buffer.concat(chunks).toString('utf8') };
+  return {
+    text: () => {
+      const all = Buffer.concat(chunks);
+      return (keep === 'tail' ? all.subarray(Math.max(0, all.length - STDERR_TAIL)) : all).toString('utf8');
+    },
+    clipped: () => clipped,
+  };
+}
+
+/**
+ * Writes a channel's stdin and ends it. A stream that closes first ends the feeding (an iterator is returned); a source
+ * that fails rejects, with stdin cut rather than ended, so the command is not handed a whole-looking input. Each wait for
+ * `drain` takes its listeners off again, whichever of `drain` and `close` came.
+ */
+export async function feed(stdin: Writable, input: Uint8Array | string | AsyncIterable<Uint8Array> | undefined, onProgress?: (bytes: number) => void): Promise<void> {
+  stdin.on('error', () => undefined); // EPIPE: the command ended without reading it all
+  let sent = 0;
+  const source: AsyncIterable<Uint8Array> | Iterable<Uint8Array> =
+    input === undefined ? [] : typeof input === 'string' ? [Buffer.from(input)] : input instanceof Uint8Array ? [input] : input;
+  try {
+    for await (const chunk of source) {
+      if (stdin.destroyed) break;
+      if (!stdin.write(chunk)) {
+        await new Promise<void>((resolve) => {
+          const done = () => {
+            stdin.off('drain', done);
+            stdin.off('close', done);
+            resolve();
+          };
+          stdin.on('drain', done);
+          stdin.on('close', done);
+        });
+      }
+      if (stdin.destroyed) break;
+      sent += chunk.byteLength;
+      onProgress?.(sent);
+    }
+  } catch (error) {
+    stdin.destroy();
+    throw error;
+  }
+  if (!stdin.destroyed) stdin.end();
 }

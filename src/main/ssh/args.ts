@@ -25,6 +25,8 @@ const MASTER_OPTIONS = [
   'ForwardAgent=no',
   'ForwardX11=no',
   'PermitLocalCommand=no',
+  'BatchMode=no', // a configured BatchMode yes would turn every question into a refusal
+  'ForkAfterAuthentication=no', // a configured fork (-f) would leave no master of ours to wait on or end
 ];
 
 function masterList(target: SshTarget, place: MasterPlace, floor: 'yes' | 'ask' | null): string[] {
