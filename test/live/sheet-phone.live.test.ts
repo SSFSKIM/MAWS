@@ -228,7 +228,7 @@ class Phone {
   }
 
   marks(): Promise<Marks> {
-    return this.page.evaluate(() => (window as unknown as { __c63: Marks }).__c63);
+    return this.page.evaluate(() => (globalThis as unknown as { __c63: Marks }).__c63);
   }
 
   /** The page closed (its channel with it), its passkey kept for the next page. */
@@ -603,7 +603,11 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('the sheet on the phone, live (C6
           expect(await phoneNow().gestures(), 'one gesture, at the press').toBe(gestures + 1);
           const line = await keyOfLine(sid, (l) => l.kind === 'dismiss' && l.id === 'q2');
           expect(line.by).toBe('desk');
-          await visible(sheetOf(p).locator('[data-sheet-hidden="q2"]'), 30_000);
+          // a running session's dismissal is applied at the door: the card leaves the open ones for its outcome, "Dismissed",
+          // accepted and not delivered until the next prompt carries it (a hidden row, with Take back, is a queued one's)
+          expect(act.done.outcome?.results?.find((r) => r.key === line.key)?.state, 'the door applied it').toBe('applied');
+          await visible(sheetOf(p).locator('[data-sheet-outcome="q2"]'), 30_000);
+          expect(await cardIds(p), 'q2 no longer an open card').toEqual(['q3']);
           expect(await board(sid, 1), 'the board: 1 waiting').toBe(1);
           // the agent is told at its next turn (the dismissal rides the next prompt; it wakes nothing): step 7's ask
           return { ackMs: round(act.ackMs), doneMs: round(act.doneMs), entry: act.done.outcome, by: line.by };
