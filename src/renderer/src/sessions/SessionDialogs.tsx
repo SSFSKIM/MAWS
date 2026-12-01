@@ -17,6 +17,7 @@ import { AddOwnerSheet } from './share/AddOwnerSheet'; // P5 O8 M5b
 import { AddProjectSheet } from '../sidebar/AddProjectSheet'; // the project registry
 import { LocateSheet, RenameProjectSheet } from '../sidebar/LocationSheets'; // the project registry
 import { ShareSheet } from './share/ShareSheet'; // P5 O8 M6b
+import { EnrollNewMachine } from '../settings-tab/org/EnrollSheet'; // 2026-12-01: the machine menu's Add machine…
 import { RenameDialog } from './RenameDialog';
 import { Sheet, SheetForm } from './Sheet';
 import { useSetup } from './store';
@@ -60,6 +61,8 @@ export function SessionDialogs() {
       return <LocateSheet key={open.address} address={open.address} path={open.path} />;
     case 'renameProject': // the project registry: Rename… at one location's machine
       return <RenameProjectSheet key={open.address} address={open.address} name={open.name} />;
+    case 'enrollMachine': // 2026-12-01: the machine menu's Add machine…
+      return <EnrollNewMachine onClose={closeDialog} />;
     case 'confirm':
       return (
         <Sheet title={open.title}>

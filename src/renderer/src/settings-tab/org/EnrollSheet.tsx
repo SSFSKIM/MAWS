@@ -29,11 +29,12 @@ import { useRef, useState } from 'react';
 import { formatClock } from '@shared/app/date-format';
 import type { EnrollStartResult, OrgEnrollingStatus, SignResult } from '@shared/ipc/schema/org';
 import { ipc } from '../../ipc/client';
+import { useOrgEnroll } from '../../stores/org-enroll';
 import { Sheet, SheetForm } from '../../sessions/Sheet';
 import { PRIMARY } from '../../sessions/ui';
 import { ORG } from '../copy';
 import { INPUT, TEXT_ACTION } from '../parts';
-import { failed, OutcomeLine, useOpen, useOwnSignIn, type Outcome, type ViewMachine } from './parts';
+import { failed, OutcomeLine, signInOf, useOpen, useOwnSignIn, type Outcome, type ViewMachine } from './parts';
 
 type Refused = Extract<EnrollStartResult, { ok: false }>;
 type Code = { value: string; expires: string };
@@ -262,4 +263,17 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
       </SheetForm>
     </Sheet>
   );
+}
+
+/**
+ * Add machine… from outside the Org page (the composer's machine menu, the owner's ruling of 2026-12-01): this sheet for
+ * a new machine, over the org the shell follows (stores/org-enroll.ts) rather than the page's own read. A new machine's
+ * enrollment already running when it opens is taken up, as the page's Show… does.
+ */
+export function EnrollNewMachine({ onClose }: { onClose(): void }) {
+  const status = useOrgEnroll((s) => (s.status?.state === 'registered' ? s.status : null));
+  const may = useOrgEnroll((s) => s.view?.maySign === true);
+  const enrolling = status?.enrolling ?? null;
+  const [follow] = useState(() => (enrolling !== null && enrolling.replace === null ? enrolling.generation : null));
+  return <EnrollSheet replace={null} follow={follow} enrolling={enrolling} may={may} signIn={status === null ? null : signInOf(status)} onClose={onClose} />;
 }

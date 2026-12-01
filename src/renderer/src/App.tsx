@@ -18,6 +18,7 @@ import { connectRemoteLaneA } from './lane-a/remote-connect'; // P5 O9 M9
 import { connectRemoteLaneB } from './lane-b/remote-connect'; // P5 O7 M2
 import { connectHubAccess } from './stores/hub-access'; // P5 O7 M2
 import { connectLocalOwner } from './stores/local-owner'; // P5 O8 M5b
+import { connectOrgEnroll } from './stores/org-enroll'; // 2026-12-01: Add machine… in the machine menu
 import { connectPolicies } from './stores/policies'; // P5 O8 M6b
 import { connectReaderGrades } from './sessions/share/reader-connect'; // board 525
 import { queryClient } from './ipc/query';
@@ -195,6 +196,7 @@ export function App() {
   useEffect(() => connectHubAccess(), []); // P5 O7 M2 (A2): the sidebar's "Hub unreachable"
   useEffect(() => connectPolicies(), []); // P5 O8 M6b: each machine's sessions' reach, for the rows' marks (after connectHubAccess)
   useEffect(() => connectLocalOwner(), []); // P5 O8 M5b: this Mac's one owner, for Add owner on its own sessions
+  useEffect(() => connectOrgEnroll(), []); // 2026-12-01: whether this Mac may enroll a machine, for the machine menu's Add machine…
   useEffect(() => connectReaderGrades(), []); // board 525: what another member's session refused is asked afresh when its listing or the member moves
   useEffect(() => persistLayout(ipc), []); // C5: changed layout keys back to main
   useEffect(() => connectVisits(), []); // UX wave U6b-5a (M3): the record of places Back and Forward walk, from the hydrated layout

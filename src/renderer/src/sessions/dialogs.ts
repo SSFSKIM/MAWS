@@ -63,6 +63,7 @@ export type OpenDialog =
   | { kind: 'addProject'; into: string | null }
   | { kind: 'locateProject'; address: ProjectId; path: string }
   | { kind: 'renameProject'; address: ProjectId; name: string }
+  | { kind: 'enrollMachine' } // 2026-12-01: the machine menu's Add machine…, the Org page's enrollment sheet (EnrollSheet.tsx)
   | ({ kind: 'confirm'; answer(yes: boolean): void } & ConfirmRequest);
 
 export const useDialogs = create<{ open: OpenDialog | null }>()(() => ({ open: null }));

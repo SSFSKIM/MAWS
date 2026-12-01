@@ -76,6 +76,7 @@ import { worktreeDirName } from '../src/shared/sessions/worktree';
 import { REMOTE_COPY_MAX_BYTES } from '../src/shared/ipc/schema/remote'; // UX wave U6b-2: the copy's bound, one byte past it
 import { markPixels, minimalPdf } from './support/media-fixtures'; // UX wave U6b-2: a PDF of B's checkout, drawn on A
 import { SERVERS_COPY as S } from '../src/renderer/src/tools/artifacts/viewers/connectors/copy';
+import { ORG } from '../src/renderer/src/settings-tab/copy'; // 2026-12-01: Add machine…'s reason under MAWS_DEV_ORG
 import { addedListeners, loopbackPort } from './support/connector-direct-checks';
 import { browserOpens, connectionWords } from './support/connector-direct-oauth';
 import { FIXTURE_SERVER, type CallLogEntry } from './support/connector-engine';
@@ -334,15 +335,26 @@ async function dropTextFile(page: Page, file: { name: string; content: string })
 }
 // The machine's path of an upload a written message mentions (`@<path relative to the working directory>`), or null.
 const uploadMention = (written: unknown, app: string): string | null => new RegExp(`@(\\.claude/desk-uploads/${app}/[^\\s"\\\\]+)`).exec(JSON.stringify(written))?.[1] ?? null;
+// The machine menu's words (composer/frame/MachineMenu.tsx, MACHINE_WORDS; 2026-12-01, two levels): the menu, its second
+// row before a remote is chosen, the submenu that row opens, its search field and its last row.
+const MACHINE_MENU = { menu: 'Choose a machine', remote: 'Remote machine', machines: 'Machines', search: 'Search machines', add: 'Add machine…' } as const;
 // A New chat tab's machine menu, B chosen in it (sessions/remote-spawn.ts: the up RL2 machines with a checkout of the
 // tab's org project); the chip names B (the word cut, C67, took the line under the row that said it again).
 async function chooseMachine(page: Page, name: string, from = 'This Mac'): Promise<void> {
   const trigger = page.getByRole('button', { name: `Machine ${from}`, exact: true });
   await expect(trigger, 'the machine menu, once the project’s org project is known').toBeEnabled({ timeout: 30_000 });
   await trigger.click();
-  await page.getByRole('dialog', { name: 'Choose a machine' }).getByRole('menuitemradio', { name, exact: true }).click({ timeout: 30_000 });
+  await pickMachine(page, name, from);
   await expect(page.getByRole('button', { name: `Machine ${name}`, exact: true })).toBeVisible();
   await expect(main(page).getByText(/^Lane B on /), 'C67: no line under the row names the machine again').toHaveCount(0);
+}
+// The open machine menu's pick of `name`, `from` chosen now (2026-12-01): This Mac on the first level; another machine in
+// the submenu of the second row, which reads Remote machine, or the remote chosen.
+async function pickMachine(page: Page, name: string, from: string): Promise<void> {
+  const menu = page.getByRole('menu', { name: MACHINE_MENU.menu });
+  if (name === 'This Mac') return menu.getByRole('menuitemradio', { name, exact: true }).click({ timeout: 30_000 });
+  await menu.getByRole('menuitem', { name: from === 'This Mac' ? MACHINE_MENU.remote : from, exact: true }).click();
+  await page.getByRole('menu', { name: MACHINE_MENU.machines }).getByRole('menuitemradio', { name, exact: true }).click({ timeout: 30_000 });
 }
 // "+ Session" in a project: its New chat tab, and the intent the tab holds (A's own), in the mode B's journals and
 // B's ceiling take (`default`; the composer's mode is what a spawn sends).
@@ -2741,15 +2753,35 @@ async function newChatInNoProject(page: Page): Promise<void> {
   await expect(projectChip(page, null), 'its project chip, no place chosen').toBeVisible({ timeout: 30_000 });
 }
 // A New chat tab's machine chip, enabled with no project chosen, and `name` chosen in its menu, where each machine is a
-// choice of its own whatever it holds; the chip then names it (`chooseMachine`'s checks).
+// choice of its own whatever it holds; the chip then names it (`chooseMachine`'s checks). The two levels (2026-12-01):
+// This Mac chosen on the first, Remote machine's submenu opening on its search, which filters the machines by name, and
+// Add machine… last, greyed under MAWS_DEV_ORG with the sheet's reason (this Mac signs nothing there); once B is chosen,
+// the first level's second row names it.
 async function chooseMachineFirst(page: Page, name: string): Promise<void> {
   const trigger = page.getByRole('button', { name: 'Machine This Mac', exact: true });
   await quoting(expect(trigger, 'the machine chip, with no project chosen').toBeEnabled({ timeout: 30_000 }), async () => `the chip's tooltip: ${(await trigger.evaluate((el) => (el.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent ?? '').join(' '), undefined, { timeout: 1_000 }).catch(() => null)) ?? 'no chip'}\n${mainSaid(page)}`);
   await trigger.click();
-  const menu = page.getByRole('dialog', { name: 'Choose a machine' });
-  await quoting(menu.getByRole('menuitemradio', { name, exact: true }).click({ timeout: 30_000 }), async () => `the menu: ${await menu.innerText({ timeout: 1_000 }).catch(() => 'gone')}\n${mainSaid(page)}`);
-  await expect(page.getByRole('button', { name: `Machine ${name}`, exact: true })).toBeVisible();
+  const menu = page.getByRole('menu', { name: MACHINE_MENU.menu });
+  await expect(menu.getByRole('menuitemradio', { name: 'This Mac', exact: true }), 'This Mac on the first level, chosen').toHaveAttribute('aria-checked', 'true');
+  await menu.getByRole('menuitem', { name: MACHINE_MENU.remote, exact: true }).click();
+  const machines = page.getByRole('menu', { name: MACHINE_MENU.machines });
+  const search = machines.getByRole('textbox', { name: MACHINE_MENU.search });
+  await expect(search, 'the submenu opens on its search').toBeFocused();
+  const add = machines.getByRole('menuitem', { name: MACHINE_MENU.add, exact: true });
+  await expect(add, 'Add machine…, greyed: this Mac signs nothing under MAWS_DEV_ORG').toHaveAttribute('aria-disabled', 'true');
+  await expect(add).toHaveAccessibleDescription(ORG.enrollCantSign);
+  await search.fill(`${name}-none`);
+  await expect(machines.getByRole('menuitemradio'), 'a search no machine matches').toHaveCount(0);
+  await search.fill(name);
+  await quoting(machines.getByRole('menuitemradio', { name, exact: true }).click({ timeout: 30_000 }), async () => `the menu: ${await machines.innerText({ timeout: 1_000 }).catch(() => 'gone')}\n${mainSaid(page)}`);
+  const chip = page.getByRole('button', { name: `Machine ${name}`, exact: true });
+  await expect(chip).toBeVisible();
   await expect(main(page).getByText(/^Lane B on /), 'C67: no line under the row names the machine again').toHaveCount(0);
+  await chip.click();
+  await expect(menu.getByRole('menuitem', { name, exact: true }), 'the first level’s second row names the remote chosen').toBeVisible();
+  await expect(menu.getByRole('menuitemradio', { name: 'This Mac', exact: true })).toHaveAttribute('aria-checked', 'false');
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
 }
 
 test('machine first: a New chat tab with no project starts on B, in a folder with no git that New project registers there, and with Don’t work in a project in B’s home once its trust is reviewed', async () => {
