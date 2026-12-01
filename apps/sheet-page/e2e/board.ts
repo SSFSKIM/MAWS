@@ -1,7 +1,11 @@
 // The Task Board's fixtures for the browser suite (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §14,
 // M3's Proves): a daemon of the rig with the board's switch on and its stand-in, its store seeded from the pin's
 // `done-current` before its step (t1 blocking and Updated, t2 needed), each test's own unless the test names other
-// options; and what a spec reads of the board on the wire.
+// options; and what a spec reads of the board on the wire. `boardSet` (B6): the set's version the stand-in plays, 6
+// unless a test names 5, an older sminos as it really reads (test/support/fake-sminos-board.mjs, FAKE_SMINOS_BOARD_SET).
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Page, Response } from '@playwright/test';
 import { test as base } from './fixtures';
 import { startMawsd, type BoardOptions, type Mawsd } from './rig';
@@ -10,17 +14,21 @@ export { expect } from './fixtures';
 
 export const ASKER = '5eed0000-0000-4000-8000-0000000000a1'; // the pin's asker of t1 and t2
 
-export const test = base.extend<{ boardOptions: BoardOptions; board: Mawsd }>({
+export const test = base.extend<{ boardOptions: BoardOptions; boardSet: 5 | 6; board: Mawsd }>({
   boardOptions: [{ store: 'done-current', side: 'before', targets: { [ASKER]: { state: 'running' } } }, { option: true }],
+  boardSet: [6, { option: true }],
   // The test's pages are closed before the daemon stops: a board tab reads every few seconds, and a read the daemon
   // took just before its stop runs the stand-in, which writes into the scratch while the rig removes it
-  board: async ({ boardOptions, context }, use) => {
-    const mawsd = await startMawsd({ board: boardOptions });
+  board: async ({ boardOptions, boardSet, context }, use) => {
+    const played = mkdtempSync(join(tmpdir(), 'board-set-'));
+    writeFileSync(join(played, 'set'), `${boardSet}\n`);
+    const mawsd = await startMawsd({ board: boardOptions, env: { FAKE_SMINOS_BOARD_SET: join(played, 'set') } });
     await use(mawsd);
     try {
       await context.close();
     } finally {
       await mawsd.dispose();
+      rmSync(played, { recursive: true, force: true });
     }
   },
 });

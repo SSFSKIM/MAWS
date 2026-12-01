@@ -21,11 +21,15 @@
 // with it, and no read still out is applied.
 //
 // The memory (R/task-board's BoardMemory) is kept here, outside the components, for the page's life: it is never
-// stored in the browser (P11).
+// stored in the browser (P11). So is the list's view, each tab's filters and sort (the Task Board's B6, W17): the whole
+// view for the tab's life, and of it only each tab's class and sort kept in the browser (./view.ts), read again at a
+// pairing's end, so a project or a tag chosen under one pairing goes with it.
 import type { BoardRead, TaskRead } from '@shared/task-board/model';
 import { cardOf as cardOfReads, chosenOf as chosenOfReads, createReader, type ReadMark, type Serial } from '@shared/task-board/reads';
+import type { BoardView } from '@shared/task-board/view';
 import { EMPTY_BOARD_MEMORY, type BoardMemory } from '../../../../src/renderer/src/task-board';
 import type { BoardAnswer, BoardApi, TaskAnswer } from '../api';
+import { keepView, readKeptView, type ViewStorage } from './view';
 
 export type { ReadMark } from '@shared/task-board/reads';
 
@@ -40,6 +44,7 @@ export interface BoardState {
   tasks: Readonly<Record<string, TaskRead>>; // one task's reads, by the id asked
   taskTrouble: Readonly<Record<string, 'unavailable' | 'failed'>>; // a task's last read not had (the spine away, or no answer), until one is
   memory: BoardMemory;
+  view: BoardView; // the list's view for the tab's life (B6's W17)
   live: number | null; // the generation of the open connection, null while it is not open
   marks: { board: ReadMark | null; closed: ReadMark | null; tasks: Readonly<Record<string, ReadMark>> };
 }
@@ -58,12 +63,14 @@ export interface BoardStore {
   acted(task: string): void; // an act on the task was answered: its card draws the store's account of it
   current(task: string): boolean; // P21: the read the task's card draws from is current
   remember(update: (memory: BoardMemory) => BoardMemory): void;
+  setView(view: BoardView): void; // the person changed the view: the tab's, and its class and sort kept in the browser
 }
 
 export interface BoardStoreDeps {
   api: Pick<BoardApi, 'board' | 'closed' | 'task'>;
   visible?(): boolean; // the document is visible; the browser's own by default
   watchVisibility?(listener: () => void): () => void; // the document's visibility changed; the browser's own by default
+  storage?: ViewStorage | null; // where the view is kept; the browser's own by default
 }
 
 /** The task a card draws, over this store's state: @shared/task-board/reads' `cardOf`. */
@@ -84,7 +91,8 @@ const NO_MARKS: BoardState['marks'] = { board: null, closed: null, tasks: {} };
 export function createBoardStore(deps: BoardStoreDeps): BoardStore {
   const visible = deps.visible ?? (() => document.visibilityState === 'visible');
   const listeners = new Set<() => void>();
-  let state: BoardState = { on: false, board: null, trouble: null, closed: null, closedTrouble: null, tasks: {}, taskTrouble: {}, memory: EMPTY_BOARD_MEMORY, live: null, marks: NO_MARKS };
+  const kept = () => readKeptView(deps.storage);
+  let state: BoardState = { on: false, board: null, trouble: null, closed: null, closedTrouble: null, tasks: {}, taskTrouble: {}, memory: EMPTY_BOARD_MEMORY, view: kept(), live: null, marks: NO_MARKS };
   let place: { task: string | null } | null = null;
   let closedShown = false;
   let pairing = 0; // moved on by each reset, with the reader's forget: a read started under an earlier pairing is applied nowhere
@@ -199,7 +207,7 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
       pairing += 1;
       reader.forget();
       const live = reader.next();
-      set({ on: false, board: null, trouble: null, closed: null, closedTrouble: null, tasks: {}, taskTrouble: {}, memory: EMPTY_BOARD_MEMORY, live: state.live === null ? null : live, marks: NO_MARKS });
+      set({ on: false, board: null, trouble: null, closed: null, closedTrouble: null, tasks: {}, taskTrouble: {}, memory: EMPTY_BOARD_MEMORY, view: kept(), live: state.live === null ? null : live, marks: NO_MARKS });
       tick();
     },
     pairing: () => pairing,
@@ -222,6 +230,10 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
     current: (task) => cardOf(state, task)?.current ?? false,
     remember(update) {
       set({ memory: update(state.memory) });
+    },
+    setView(view) {
+      set({ view });
+      keepView(view, deps.storage);
     },
   };
 }

@@ -4,7 +4,7 @@
 // what was sent, and the days and times. Each says only what the reader said: what was sent is a report of the sending,
 // never of a reading (D9), and a session is woken only where sminos answered that it was. Dates and times are written
 // by the one display locale's module (src/shared/app/date-format.ts).
-import { formatClock, formatDayTime, formatShortDate } from '@shared/app/date-format';
+import { dateFormats, formatClock, formatDateTime, formatDayTime, formatShortDate } from '@shared/app/date-format';
 import type { BoardOutcome, BoardTarget, BoardTask } from '@shared/task-board/model';
 import { BOARD_WORDS as W } from './copy';
 
@@ -113,8 +113,8 @@ export function closingOf(task: BoardTask): { how: 'done' | 'declined' | 'withdr
   return { how: closed.how, at: closed.at, text: closed.text, outcome };
 }
 
-/** The closed tasks, newest first (K6). */
-export const closedOrder = (tasks: readonly BoardTask[]): BoardTask[] => [...tasks].sort((a, b) => (b.closed?.seq ?? 0) - (a.closed?.seq ?? 0));
+/** The closed tasks, newest first (K6): the board's own, beside its order (B6 moved it there for the view's sorts). */
+export { closedOrder } from '@shared/task-board/order';
 
 // The calendar day `ms` falls on, in the system's zone, written as the store writes a due date
 const dayKey = (ms: number): string => {
@@ -140,6 +140,12 @@ export const whenOf = (iso: string, now: number): string => {
   const ms = Date.parse(iso);
   return dayKey(ms) === dayKey(now) ? `${W.today} ${formatClock(ms)}` : formatDayTime(ms);
 };
+
+/** How long ago a time was, compact (K22): "now" under a minute, then the largest whole unit ("5m", "2h", "3d"). */
+export const ageOf = (iso: string, now: number): string => dateFormats().age(now - Date.parse(iso));
+
+/** A time in full, date and time (K23): "Dec 1, 2026, 2:02 PM". */
+export const fullOf = (iso: string): string => formatDateTime(Date.parse(iso));
 
 /** A text's length as the door counts it, in code points. */
 export const codePointsOf = (text: string): number => [...text].length;

@@ -3,7 +3,7 @@
 // The stand-in replays the pin's own door steps and decides nothing, so a press's line is judged by what the stand-in
 // was handed and by the store it left. A card touched while its task reads Updated sends a `seen` (P13): where a test
 // presses an Updated task's card it sends that `seen` first, with nothing staged, before it stages the step it judges.
-import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { join } from 'node:path';
 import type { Page, Route } from '@playwright/test';
@@ -313,13 +313,13 @@ test.describe('the acts', () => {
     await expect(card(page, 't1').locator('textarea')).toHaveCount(0);
   });
 
-  test('a tag chosen on a card filters the list, and its chip removes the filter (K17)', async ({ page, board }) => {
+  test('a tag chosen on a card sets the toolbar’s Tag filter, and Show all clears it (K17, B6’s K21)', async ({ page, board }) => {
     await page.setViewportSize({ width: 1280, height: 860 });
     await open(page, board, '/tasks/t2');
     await card(page, 't2').getByRole('button', { name: 'keys' }).click();
     await expect(page.locator('[data-task-row]')).toHaveCount(1);
-    await expect(page.locator('[data-task-filter="keys"]')).toBeVisible();
-    await page.getByRole('button', { name: 'Show every task, not only keys' }).click();
+    await expect(page.locator('[data-task-toolbar]').getByRole('button', { name: 'Tag: keys' })).toHaveText('keys');
+    await page.locator('[data-task-hidden]').getByRole('button', { name: 'Show all' }).click();
     await expect(page.locator('[data-task-row]')).toHaveCount(2);
   });
 });
@@ -571,5 +571,234 @@ test.describe('a board that is empty, cannot be read, or is away (K16)', () => {
     await expect(body.locator('b')).toHaveCount(0);
     await expect(body).toContainText('<b>bold</b>');
     expect(remote).toEqual([]);
+  });
+});
+
+// The Task Board's B6, M4 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md, M4's Proves; F.e, F.f,
+// F.h; K19 to K25, W15 to W18): the times on a row and on the card's head, the toolbar's sorts, filters and search, what a
+// view hides, and what the page keeps of its view, over the stand-in at the set's version 6 and at 5.
+const MINUTE = 60_000;
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+const FULL = String.raw`[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s[AP]M`;
+const toolbar = (page: Page) => page.locator('[data-task-toolbar]');
+const control = (page: Page, name: 'project' | 'class' | 'tag' | 'sort') => toolbar(page).locator(`[data-task-view="${name}"]`);
+const searchField = (page: Page) => toolbar(page).getByRole('searchbox', { name: 'Search tasks' });
+const groups = (page: Page) => page.locator('[data-task-group]').evaluateAll((all) => all.map((group) => [group.getAttribute('data-task-group'), [...group.querySelectorAll('[data-task-row]')].map((entry) => entry.getAttribute('data-task-row'))]));
+const rowIds = (page: Page) => page.locator('[data-task-row]').evaluateAll((all) => all.map((entry) => entry.getAttribute('data-task-row')));
+const keptView = (page: Page) => page.evaluate(() => localStorage.getItem('maws.sheet.board-view'));
+
+async function choose(page: Page, name: 'project' | 'class' | 'tag' | 'sort', item: string): Promise<void> {
+  await control(page, name).click();
+  await page.getByRole('menuitemradio', { name: item, exact: true }).click();
+  await expect(page.getByRole('menu')).toHaveCount(0);
+}
+
+async function menuOf(page: Page, name: 'project' | 'class' | 'tag' | 'sort'): Promise<string[]> {
+  await control(page, name).click();
+  await expect(page.getByRole('menu')).toBeVisible();
+  const items = await page.getByRole('menuitemradio').allTextContents();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  return items;
+}
+
+/** The store as it stands, changed by `change` and put in place as the door replaces it (a revise from the shell, as far as the board can tell). */
+function changeStore(mawsd: Mawsd, change: (tasks: Record<string, Record<string, unknown>>) => void): void {
+  const store = JSON.parse(mawsd.board.store()!) as { seq: number; tasks: Record<string, Record<string, unknown>> };
+  change(store.tasks);
+  store.seq += 1;
+  const path = join(mawsd.home, 'tasks', 'state.json');
+  writeFileSync(`${path}.next`, JSON.stringify(store, null, 1));
+  renameSync(`${path}.next`, path);
+}
+
+/**
+ * done-current's two tasks with times of their own, and three more of t2's asker: t1 blocking, revised 5 minutes ago and
+ * Updated; t2 needed, unchanged since it was created 3 hours ago; t3 blocking, unchanged; t4 needed, earlier due and
+ * tagged fare, changed 30 minutes ago; t5 optional, its body the one place "paper" is written.
+ */
+function seedFive(mawsd: Mawsd): void {
+  seedChanged(mawsd, (tasks) => {
+    Object.assign(tasks.t1!, { createdAt: ago(120 * MINUTE), updatedAt: ago(5 * MINUTE) });
+    Object.assign(tasks.t2!, { createdAt: ago(180 * MINUTE), updatedAt: ago(180 * MINUTE) });
+    tasks.t3 = { ...tasks.t2!, id: 't3', born: 3, class: 'blocking', title: 'Pay the proof invoice', due: null, tags: [], createdAt: ago(100 * MINUTE), updatedAt: ago(100 * MINUTE) };
+    tasks.t4 = { ...tasks.t2!, id: 't4', born: 4, title: 'Renew the harbour key', due: '2026-12-20', tags: ['fare'], createdAt: ago(90 * MINUTE), updatedAt: ago(30 * MINUTE) };
+    tasks.t5 = { ...tasks.t2!, id: 't5', born: 5, class: 'optional', title: 'Order a proof', body: 'A paper proof of the harbour map.', due: null, tags: [], createdAt: ago(80 * MINUTE), updatedAt: ago(80 * MINUTE) };
+  });
+}
+
+test.describe('the times, the toolbar and the kept view (B6: F.e, F.f; K19 to K25)', () => {
+  test.use({ boardOptions: { store: 'done-current', side: 'before', targets: { [ASKER]: RUNNING } } });
+
+  test('a row says when its task was created and, once it changed, when; the card’s head both in full; a seen moves no time; a revise does (K22, K23)', async ({ page, board }) => {
+    seedFive(board);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board);
+    await expect(row(page, 't1').locator('.transcript-badge')).toHaveText(/^Updated [5-6]m$/);
+    await expect(row(page, 't4').locator('[data-task-changed]')).toHaveText(/^updated (30|31)m$/);
+    await expect(row(page, 't2').locator('[data-task-changed]'), 'unchanged since it was created').toHaveCount(0);
+    await expect(row(page, 't2').locator('[data-task-age]')).toHaveText('created 3h');
+    await expect(row(page, 't2').locator('[data-task-due]')).toHaveText(/^due Jan 5/);
+
+    // the card's head: both in full, equal for a task never changed
+    await row(page, 't2').click();
+    const times = card(page, 't2').locator('[data-task-times]');
+    await expect(times).toHaveText(new RegExp(`^Created ${FULL} · Updated ${FULL}$`));
+    const [created, updated] = (await times.textContent())!.replace(/^Created /, '').split(' · Updated ');
+    expect(updated, 'both drawn, though equal').toBe(created);
+
+    // a seen clears the badge and leaves the time: the row then says "updated" and the same age
+    await row(page, 't1').click();
+    await expect.poll(() => board.board.acts().length).toBe(1);
+    await expect(row(page, 't1').locator('.transcript-badge')).toHaveCount(0, { timeout: 5_000 });
+    await expect(row(page, 't1').locator('[data-task-changed]')).toHaveText(/^updated [5-6]m$/);
+    await expect(card(page, 't1').locator('[data-task-times]')).toHaveText(new RegExp(`^Created ${FULL} · Updated ${FULL}$`));
+    const [t1Created, t1Updated] = (await card(page, 't1').locator('[data-task-times]').textContent())!.replace(/^Created /, '').split(' · Updated ');
+    expect(t1Updated).not.toBe(t1Created);
+
+    // revised from the shell: within two seconds its row says so
+    changeStore(board, (tasks) => void Object.assign(tasks.t2!, { revision: 2, agentSeq: 5, updatedAt: new Date().toISOString() }));
+    await expect(row(page, 't2').locator('[data-task-changed], .transcript-badge')).toHaveText(/^(updated|Updated) (now|\d+m)$/, { timeout: 2_000 });
+  });
+
+  test('each sort orders the rows under their headings; the Closed tab has its own, "Recently closed" its default (K20)', async ({ page, board }) => {
+    seedFive(board);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board);
+    await expect(control(page, 'sort')).toHaveText('Sort: Board order');
+    await expect.poll(() => groups(page)).toEqual([['blocking', ['t1', 't3']], ['needed', ['t4', 't2']], ['optional', ['t5']]]);
+    expect(await menuOf(page, 'sort')).toEqual(['Board order', 'Recently updated', 'Newest', 'Oldest', 'Due date']);
+    await choose(page, 'sort', 'Newest');
+    await expect.poll(() => groups(page)).toEqual([['blocking', ['t3', 't1']], ['needed', ['t4', 't2']], ['optional', ['t5']]]);
+    await choose(page, 'sort', 'Oldest');
+    await expect.poll(() => groups(page)).toEqual([['blocking', ['t1', 't3']], ['needed', ['t2', 't4']], ['optional', ['t5']]]);
+    await choose(page, 'sort', 'Recently updated');
+    await expect.poll(() => groups(page)).toEqual([['blocking', ['t1', 't3']], ['needed', ['t4', 't2']], ['optional', ['t5']]]);
+    await choose(page, 'sort', 'Due date');
+    await expect.poll(() => groups(page)).toEqual([['blocking', ['t1', 't3']], ['needed', ['t4', 't2']], ['optional', ['t5']]]);
+    await expect(page.locator('[data-task-group="blocking"] h3')).toHaveText('□Blocking2');
+
+    // the Closed tab: three closed in another order than their ids'
+    changeStore(board, (tasks) => {
+      for (const [id, seq] of [['t2', 9], ['t3', 7], ['t5', 8]] as const) Object.assign(tasks[id]!, { state: 'done', closed: { how: 'done', seq, at: ago(seq * MINUTE), text: '' } });
+    });
+    await page.getByRole('tab', { name: 'Closed' }).click();
+    await expect(control(page, 'sort')).toHaveText('Sort: Recently closed');
+    await expect.poll(() => rowIds(page)).toEqual(['t2', 't5', 't3']);
+    await expect(row(page, 't2').locator('[data-task-age]')).toHaveText(/^created 3h · closed (9|10)m$/);
+    expect(await menuOf(page, 'sort')).toEqual(['Recently closed', 'Newest', 'Oldest']);
+    await choose(page, 'sort', 'Newest');
+    await expect.poll(() => rowIds(page)).toEqual(['t5', 't3', 't2']);
+  });
+
+  test('a class and a tag chosen narrow the list, the search further; the line under the toolbar counts what is hidden; Show all clears all four (K21, K24, K25)', async ({ page, board }) => {
+    seedFive(board);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board);
+    await expect.poll(() => rowIds(page)).toHaveLength(5);
+    expect(await menuOf(page, 'project')).toEqual(['All', 'quayside']);
+    expect(await menuOf(page, 'class')).toEqual(['All', 'Blocking', 'Needed', 'Optional']);
+    expect(await menuOf(page, 'tag')).toEqual(['All', 'fare', 'keys']);
+    await choose(page, 'project', 'quayside');
+    await choose(page, 'class', 'Needed');
+    await expect.poll(() => rowIds(page)).toEqual(['t4', 't2']);
+    await expect(page.locator('[data-task-hidden]')).toHaveText('2 of 5 shown□2 blocking hiddenShow all');
+    await choose(page, 'tag', 'fare');
+    await expect.poll(() => rowIds(page)).toEqual(['t4']);
+    await searchField(page).fill('HARBOUR key');
+    await expect.poll(() => rowIds(page)).toEqual(['t4']);
+    await searchField(page).fill('paper');
+    await expect(page.locator('[data-task-list-note="no-match"]')).toHaveText('No task matches.Show all');
+    await expect(page.locator('[data-task-hidden]')).toHaveText('0 of 5 shown□2 blocking hidden');
+    await expect(page.getByRole('tab', { name: /Open/ })).toHaveText('Open5'); // the tab counts every open task
+    await page.locator('[data-task-list-note="no-match"]').getByRole('button', { name: 'Show all' }).click();
+    await expect.poll(() => rowIds(page)).toEqual(['t1', 't3', 't4', 't2', 't5']);
+    await expect(searchField(page)).toHaveValue('');
+    await expect(toolbar(page).getByRole('button')).toHaveText(['Project', 'Priority', 'Tag', 'Sort: Board order']);
+    await expect(page.locator('[data-task-hidden]')).toHaveCount(0);
+    await searchField(page).fill('paper');
+    await expect.poll(() => rowIds(page)).toEqual(['t5']);
+    await expect(page.locator('[data-task-hidden]')).toHaveText('1 of 5 shown□2 blocking hiddenShow all');
+    expect(board.board.acts(), 'nothing of the view wrote').toEqual([]);
+  });
+
+  test('the page keeps each tab’s sort and class across a reload, and nothing the board sent; an unreadable value is the default view; a refusal deletes nothing; Unpair deletes it (W17)', async ({ page, board }) => {
+    test.setTimeout(120_000);
+    seedFive(board);
+    const errors: string[] = []; // what the page threw
+    page.on('pageerror', (error) => void errors.push(error.message));
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board);
+    await choose(page, 'class', 'Needed');
+    await choose(page, 'tag', 'fare');
+    await choose(page, 'sort', 'Newest');
+    await searchField(page).fill('harbour');
+    await page.getByRole('tab', { name: 'Closed' }).click();
+    await choose(page, 'class', 'Blocking');
+    await choose(page, 'sort', 'Oldest');
+    const kept = await keptView(page);
+    expect(JSON.parse(kept!)).toEqual({ version: 1, open: { class: 'needed', sort: 'newest' }, closed: { class: 'blocking', sort: 'oldest' } });
+    for (const sent of ['fare', 'quayside', 'harbour', 't4', 'Renew']) expect(kept, `the kept value holds no ${sent}`).not.toContain(sent);
+
+    await page.reload();
+    await expect(page.locator('[data-task-list]')).toBeVisible({ timeout: 20_000 });
+    await expect(control(page, 'class')).toHaveText('Needed');
+    await expect(control(page, 'sort')).toHaveText('Sort: Newest');
+    await expect(control(page, 'tag'), 'a tag lasts for the tab’s life alone').toHaveText('Tag');
+    await expect(control(page, 'project')).toHaveText('Project');
+    await expect(searchField(page)).toHaveValue('');
+    await expect.poll(() => groups(page)).toEqual([['needed', ['t4', 't2']]]);
+    await page.getByRole('tab', { name: 'Closed' }).click();
+    await expect(control(page, 'class')).toHaveText('Blocking');
+    await expect(control(page, 'sort')).toHaveText('Sort: Oldest');
+
+    // a value that cannot be read: the default view, and no error
+    await page.evaluate(() => localStorage.setItem('maws.sheet.board-view', '{ not json'));
+    await page.reload();
+    await expect(page.locator('[data-task-list]')).toBeVisible({ timeout: 20_000 });
+    await expect(toolbar(page).getByRole('button')).toHaveText(['Project', 'Priority', 'Tag', 'Sort: Board order']);
+    await expect.poll(() => rowIds(page)).toEqual(['t1', 't3', 't4', 't2', 't5']);
+    expect(errors).toEqual([]);
+
+    // mawsd refuses this browser: the pairing screen, and the kept view stands
+    await choose(page, 'sort', 'Due date');
+    const value = await keptView(page);
+    const [browser] = await board.browsers();
+    expect((await board.cli('sheet', 'unpair', browser!.id)).code).toBe(0);
+    await expect(page.getByRole('heading', { name: 'Pair this browser' })).toBeVisible({ timeout: 20_000 });
+    expect(await keptView(page), 'a refusal deletes nothing').toBe(value);
+
+    // paired again, the view as kept; the person's Unpair deletes it with every key of the page's prefix
+    await board.pair(page);
+    await expect(control(page, 'sort')).toHaveText('Sort: Due date', { timeout: 20_000 });
+    await page.getByRole(BAR).getByRole('button', { name: 'Menu' }).click();
+    await page.getByRole('menuitem', { name: 'Unpair this browser' }).click();
+    await expect(page.getByRole('heading', { name: 'Pair this browser' })).toBeVisible();
+    expect(await keptView(page)).toBeNull();
+  });
+});
+
+test.describe('over a sminos older than the set’s version 6 (B6: F.h; W18)', () => {
+  test.use({ boardOptions: { store: 'done-current', side: 'before', targets: { [ASKER]: RUNNING } }, boardSet: 5 });
+
+  test('a store a newer sminos wrote: no row says when it changed, the card’s head says when it was created alone, no reopen is drawn, and no sort is by update', async ({ page, board }) => {
+    seedChanged(board, (tasks) => {
+      Object.assign(tasks.t1!, { createdAt: ago(120 * MINUTE), updatedAt: ago(5 * MINUTE), reopens: [{ seq: 2, at: ago(6 * MINUTE), text: 'the console still asks for a login', was: { how: 'done', seq: 1, at: ago(60 * MINUTE), text: 'logged in' } }] });
+      Object.assign(tasks.t2!, { createdAt: ago(180 * MINUTE), updatedAt: ago(30 * MINUTE) });
+    });
+    expect(readFileSync(join(board.home, 'tasks', 'state.json'), 'utf8')).toContain('"reopens"');
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board);
+    await expect(row(page, 't2')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('[data-task-changed]')).toHaveCount(0);
+    await expect(row(page, 't1').locator('.transcript-badge')).toHaveText('Updated');
+    await expect(row(page, 't2').locator('[data-task-age]')).toHaveText('created 3h');
+    await row(page, 't2').click();
+    await expect(card(page, 't2').locator('[data-task-times]')).toHaveText(new RegExp(`^Created ${FULL}$`));
+    await page.goto(`${board.url}/tasks/t1`);
+    await expect(card(page, 't1').locator('[data-task-times]')).toHaveText(new RegExp(`^Created ${FULL}$`), { timeout: 20_000 });
+    await expect(card(page, 't1')).not.toContainText('the console still asks for a login');
+    await expect(card(page, 't1')).not.toContainText(/reopen/i);
+    expect(await menuOf(page, 'sort')).toEqual(['Board order', 'Newest', 'Oldest', 'Due date']);
   });
 });

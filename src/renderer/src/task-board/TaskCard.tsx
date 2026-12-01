@@ -1,6 +1,8 @@
 // One task's card (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md, "The look", K7 to K14, K16; P12,
 // P21). From its top: the id, the class (a blocking one in the warning tone), the due date, "Updated"; the title; who
-// asked, the subagent, the project and the tags as chips; a stale refusal's note (K12); the body as Markdown with each
+// asked, the subagent, the project and the tags as chips; when the task was created and last changed, in full (the Task
+// Board's B6, K23), or when it was created alone where the read it is drawn from does not say (W18); a stale refusal's
+// note (K12); the body as Markdown with each
 // web link's host beside it; the history, each of the person's acts with one faint line on what was sent (K13); then,
 // on an open task, the one field, what the card says of the asker with the wake's box where there is a choice, and the
 // three acts. A closed task's card is read-only: what became of it, by whom and when, and how long it is kept (K14), and an
@@ -11,12 +13,12 @@
 // was not sent is offered again as it was (P11). Where no act can be sent the reason stands in the buttons' place (K16).
 // Its state is the surface's (the memory, and what the door last said of an act), so a remount forgets nothing.
 import { Checkbox } from 'radix-ui';
-import type { BoardTask } from '@shared/task-board/model';
+import { setTakesReopen, type BoardTask } from '@shared/task-board/model';
 import { BOARD_WORDS as W } from './copy';
 import type { TaskBoardHost } from './host';
 import { type TaskMemory, wakeChoice } from './memory';
 import { TaskMarkdown } from './TaskMarkdown';
-import { askerName, askerSentence, closingOf, dueOf, historyOf, projectOf, sentLine, subagentOf, whenOf } from './words';
+import { askerName, askerSentence, closingOf, dueOf, fullOf, historyOf, projectOf, sentLine, subagentOf, whenOf } from './words';
 
 export type TaskAct = 'done' | 'decline' | 'comment';
 export const NOTE_MAX = 10_000; // the door's bound on a line's text, in code points
@@ -26,6 +28,7 @@ export interface TaskCardProps {
   memory: TaskMemory;
   host: TaskBoardHost;
   current: boolean; // P21: read on the connection a line would go out on
+  set?: number; // the `set` of the read the task is drawn from, where its reader printed one (B6's W18)
   updated: boolean; // "Updated" stands on the card for this viewing (K11)
   since: number; // an agent's comment after this seq is new (K11)
   cannot: string | null; // why no act can be sent from here (K16), or null
@@ -99,6 +102,16 @@ function Who({ task, onTag }: { task: BoardTask; onTag(tag: string): void }) {
         </button>
       ))}
     </div>
+  );
+}
+
+// When the task was created and when it last changed (K23), both in full and both drawn, equal or not; "Created" alone
+// over a sminos older than the set's version 6, whose `updatedAt` is not kept current
+function Times({ task, set }: { task: BoardTask; set: number | undefined }) {
+  return (
+    <p data-task-times="" className="m-0 text-ui-sm text-fg-muted tabular-nums">
+      {setTakesReopen(set) ? `${W.createdAt(fullOf(task.createdAt))} · ${W.updatedAt(fullOf(task.updatedAt ?? task.createdAt))}` : W.createdAt(fullOf(task.createdAt))}
+    </p>
   );
 }
 
@@ -182,7 +195,7 @@ function refusalOf(memory: TaskMemory): string | null {
   return null;
 }
 
-function Acts({ task, memory, host, current, cannot, trouble, unanswered = true, onNote, onWake, onAct, onAgain }: Omit<TaskCardProps, 'updated' | 'since' | 'now' | 'onTag'>) {
+function Acts({ task, memory, host, current, cannot, trouble, unanswered = true, onNote, onWake, onAct, onAgain }: Omit<TaskCardProps, 'updated' | 'since' | 'now' | 'onTag' | 'set'>) {
   const choice = wakeChoice(task, memory, host.wakesMawsSessions);
   const pending = memory.pending;
   const busy = pending !== null || !current;
@@ -260,7 +273,7 @@ function Acts({ task, memory, host, current, cannot, trouble, unanswered = true,
 }
 
 export function TaskCard(props: TaskCardProps) {
-  const { task, memory, host, updated, since, now, onTag } = props;
+  const { task, memory, host, updated, since, now, onTag, set } = props;
   const refusal = refusalOf(memory);
   return (
     <article data-task-card={task.id} className="@container flex min-w-0 flex-col gap-3 rounded-md border border-border bg-bg-raised p-3 text-ui text-fg">
@@ -268,6 +281,7 @@ export function TaskCard(props: TaskCardProps) {
         <Head task={task} updated={updated} now={now} />
         <h2 className="m-0 text-[15px] leading-[1.35] font-semibold [overflow-wrap:anywhere]">{task.title}</h2>
         <Who task={task} onTag={onTag} />
+        <Times task={task} set={set} />
       </div>
       {refusal !== null && task.state === 'open' && (
         <p role="status" data-task-stale="" className="m-0 rounded-sm border border-warning px-2.5 py-1.5 text-fg">

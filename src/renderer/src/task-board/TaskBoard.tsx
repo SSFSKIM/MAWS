@@ -2,7 +2,9 @@
 // the list and the chosen task's card. It measures its own box, never the window: at 900 px of its own width and more
 // the list stands at 340 px with the card beside it in a column of at most 640 px; below, the list stands alone and a
 // chosen task's card takes its place, so it lays out alike under the page's bar and beside the app's sidebar. The
-// chosen task is the surface's (`chosen`, and `onChoose` for a choice); the tab and a chosen tag are the view's own.
+// chosen task is the surface's (`chosen`, and `onChoose` for a choice), and so is the view, each tab's filters and sort
+// (`view`, and `onView` for a change; the Task Board's B6, W16), which the surface keeps; the tab and the search are the
+// board's own, and no surface keeps them.
 //
 // What the person does goes through the surface's host and the memory's pure functions: a press builds its line from
 // the task as the card shows it under a key minted at the press, the door's answer is applied to the memory, and a
@@ -12,11 +14,12 @@
 // card, by a row or by an address, and writes nothing.
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { BoardActLine, BoardActResult, BoardRead, BoardTask } from '@shared/task-board/model';
+import type { BoardView } from '@shared/task-board/view';
 import { BOARD_WORDS as W } from './copy';
 import type { TaskBoardHost } from './host';
 import { again, answered, opened, press, taskMemory, viewing, wakeChoice, type BoardMemory } from './memory';
 import { NOTE_MAX, TaskCard, type TaskAct } from './TaskCard';
-import { ReadNote, TaskList, type BoardTab, type BoardUnreadableRead } from './TaskList';
+import { ReadNote, TaskList, withFilters, type BoardTab, type BoardUnreadableRead } from './TaskList';
 import { cutTo } from './words';
 
 export const BOARD_WIDE_PX = 900; // K1: the board's own width at which the card stands beside the list
@@ -26,11 +29,14 @@ export interface TaskBoardProps {
   trouble?: 'unavailable' | 'failed' | null; // the last read was not had; the board as it was stays
   closed: BoardRead | null; // the closed tasks, once their tab has shown
   closedTrouble?: 'unavailable' | 'failed' | null; // the last read of the closed tasks was not had; those as they were stay
-  // the task as the surface last read it; 'none': the store holds no such task; a read's failure: why sminos could not
-  // read it, or `trouble`, the surface's request for it not answered; null: not read yet
-  card(task: string): { task: BoardTask; seq: number } | 'none' | BoardUnreadableRead | { trouble: 'unavailable' | 'failed' } | null;
+  // the task as the surface last read it, with that read's `seq` and, where its reader printed one, its `set`; 'none':
+  // the store holds no such task; a read's failure: why sminos could not read it, or `trouble`, the surface's request
+  // for it not answered; null: not read yet
+  card(task: string): { task: BoardTask; seq: number; set?: number } | 'none' | BoardUnreadableRead | { trouble: 'unavailable' | 'failed' } | null;
   chosen: string | null; // the chosen task (null: the list)
   onChoose(task: string | null): void;
+  view: BoardView; // each tab's filters and sort, as the surface keeps them (B6's W16, W17)
+  onView(view: BoardView): void; // the person changed them
   hrefOf?: (task: string) => string; // a row is an anchor where the surface has addresses
   host: TaskBoardHost;
   memory: BoardMemory;
@@ -74,14 +80,14 @@ function useNow(): number {
 }
 
 export function TaskBoard(props: TaskBoardProps) {
-  const { board, trouble = null, closed, closedTrouble = null, card, chosen, onChoose, hrefOf, host, memory, onMemory, onClosedShown, onActed, pairing } = props;
+  const { board, trouble = null, closed, closedTrouble = null, card, chosen, onChoose, view, onView, hrefOf, host, memory, onMemory, onClosedShown, onActed, pairing } = props;
   const [ref, wide] = useWide();
   const now = useNow();
   // the tab as the person last picked it, and the chosen task it was picked with: a task chosen by an address and not
   // open is shown under the Closed tab (P17), and a task that closes while its card is open keeps the tab it was chosen
   // under
   const [picked, setPicked] = useState<{ tab: BoardTab; chosen: string | null } | null>(null);
-  const [tag, setTag] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
   // the door last said of an act that it did not apply, by task: why, whether no act can be sent, and whether the door
   // answered at all, for the act's key (a `failed` act's answer may have been lost after the door applied it, and a retry
   // of that key that the door answers `busy` says only that the retry applied nothing: the key's answer stays lost
@@ -205,7 +211,7 @@ export function TaskBoard(props: TaskBoardProps) {
       if (board !== null && !board.ok) return <ReadNote read={board} />;
       return board === null && trouble !== null ? <ReadNote trouble={trouble} /> : null;
     }
-    const { task } = chosenCard;
+    const { task, set } = chosenCard;
     const kept = taskMemory(memory, task.id);
     const failed = troubles[task.id];
     return (
@@ -219,6 +225,7 @@ export function TaskBoard(props: TaskBoardProps) {
           memory={kept}
           host={host}
           current={host.current(task.id)}
+          set={set}
           updated={task.updated || kept.seen !== null}
           since={kept.seen !== null ? (seenFrom[task.id] ?? task.seenSeq) : task.seenSeq}
           cannot={failed?.cannot ? failed.message : boardCannot}
@@ -229,10 +236,7 @@ export function TaskBoard(props: TaskBoardProps) {
           onWake={(wake) => onMemory((current) => ({ ...current, tasks: { ...current.tasks, [task.id]: { ...taskMemory(current, task.id), wake } } }))}
           onAct={(kind) => act(task, kind)}
           onAgain={() => resend(task.id)}
-          onTag={(chosenTag) => {
-            setTag(chosenTag);
-            showTab('open');
-          }}
+          onTag={(tag) => onView(withFilters(view, tab, { tag }))}
         />
       </div>
     );
@@ -246,8 +250,10 @@ export function TaskBoard(props: TaskBoardProps) {
       closedTrouble={closedTrouble}
       tab={tab}
       onTab={showTab}
-      tag={tag}
-      onTag={setTag}
+      view={view}
+      onView={onView}
+      search={search}
+      onSearch={setSearch}
       chosen={chosen}
       onRow={chooseRow}
       hrefOf={hrefOf}
