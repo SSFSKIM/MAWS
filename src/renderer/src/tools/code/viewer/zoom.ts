@@ -25,3 +25,21 @@ export const zoomedOut = (scale: number): number => ZOOM_STEPS.findLast((step) =
 // so thin media (a 2000 × 1 strip at fit) stays drawn rather than collapsing to nothing.
 const pixels = (length: number): number => Math.max(1, Math.floor(length));
 export const drawnSize = (media: Size, scale: number): Size => ({ width: pixels(media.width * scale), height: pixels(media.height * scale) });
+
+// The owner, 2026-12-01: a trackpad pinch zooms continuously, and so does a ⌘ or Ctrl scroll wheel; Chromium delivers a pinch
+// as `wheel` events with `ctrlKey` set, each `deltaY` −100 × ln of that event's scale, so e^(−deltaY / 100) per event makes
+// the picture follow the fingers one to one. A mouse wheel's notch is far larger than a pinch's event, so one event moves
+// the scale by at most e^(±0.5). The scale stays within the ladder's ends.
+const PINCH_DELTA_MAX = 50; // px of one event
+const LINE_PX = 16; // a delta in lines (deltaMode 1), as pixels
+export const clampScale = (scale: number): number => Math.min(ZOOM_STEPS[ZOOM_STEPS.length - 1], Math.max(ZOOM_STEPS[0], scale));
+export function pinchedScale(scale: number, deltaY: number, deltaMode = 0): number {
+  const px = deltaMode === 1 ? deltaY * LINE_PX : deltaY;
+  return clampScale(scale * Math.exp(-Math.max(-PINCH_DELTA_MAX, Math.min(PINCH_DELTA_MAX, px)) / 100));
+}
+
+// Along one axis, how far the stage scrolls so the point of the media that was under the pointer is under it again: `at`
+// is that point as a fraction of the media's box before the zoom, `start` and `length` the box after it, all in the
+// window's px. Where the stage cannot scroll that far (the media smaller than the pane, centred) the browser holds it at the
+// edge, as Preview does.
+export const anchorShift = (pointer: number, at: number, start: number, length: number): number => start + at * length - pointer;

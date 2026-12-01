@@ -1,7 +1,7 @@
 // P2-F W-V (L95, §2 item 6): the media viewers' sizing arithmetic: fit grows or shrinks the media into the pane with its
 // aspect kept, zoom steps move through a fixed ladder from wherever the view is (fit included), actual size is 1.
 import { describe, expect, it } from 'vitest';
-import { drawnSize, fitScale, scaleOf, ZOOM_STEPS, zoomedIn, zoomedOut } from './zoom';
+import { anchorShift, drawnSize, fitScale, pinchedScale, scaleOf, ZOOM_STEPS, zoomedIn, zoomedOut } from './zoom';
 
 describe('media zoom', () => {
   it('fits by the tighter side: a small image grows, a large one shrinks, the aspect kept', () => {
@@ -50,4 +50,40 @@ describe('media zoom', () => {
     expect(drawnSize({ width: 1, height: 4000 }, fitScale({ width: 1, height: 4000 }, pane))).toEqual({ width: 1, height: 400 });
     expect(drawnSize({ width: 3, height: 3 }, ZOOM_STEPS[0])).toEqual({ width: 1, height: 1 });
   });
+
+  // The owner, 2026-12-01: a pinch (Chromium's wheel with ctrlKey, deltaY −100 × ln of the event's scale) or a ⌘/Ctrl wheel
+  it('moves the scale by e^(−deltaY / 100) per event, so a pinch’s events compound to its own factor', () => {
+    expect(pinchedScale(1, -10)).toBeCloseTo(Math.exp(0.1), 10);
+    expect(pinchedScale(2, 10)).toBeCloseTo(2 * Math.exp(-0.1), 10);
+    let scale = 1;
+    for (let event = 0; event < 20; event++) scale = pinchedScale(scale, -100 * Math.log(1.05)); // spread to 1.05× twenty times
+    expect(scale).toBeCloseTo(1.05 ** 20, 8);
+    expect(pinchedScale(3, 0)).toBe(3);
+  });
+
+  it('takes a delta in lines as 16 px each, and moves at most e^(±0.5) for one event (a mouse wheel’s notch)', () => {
+    expect(pinchedScale(1, -1, 1)).toBeCloseTo(Math.exp(0.16), 10);
+    expect(pinchedScale(1, -500)).toBeCloseTo(Math.exp(0.5), 10);
+    expect(pinchedScale(1, 120)).toBeCloseTo(Math.exp(-0.5), 10);
+  });
+
+  it('holds the pinched scale within the ladder’s first and last rungs', () => {
+    const [first, top] = [ZOOM_STEPS[0], ZOOM_STEPS.at(-1)!];
+    expect(pinchedScale(top * 0.99, -50)).toBe(top);
+    expect(pinchedScale(top, -10)).toBe(top);
+    expect(pinchedScale(first * 1.01, 50)).toBe(first);
+    expect(pinchedScale(first, 10)).toBe(first);
+  });
+
+  it('scrolls by how far the point that was under the pointer has moved from it', () => {
+    // a 400 px wide picture at x = 16, the pointer at 116: a quarter in; drawn 2× wider from the same left edge, that point is
+    // at 216, so the stage scrolls 100 px and the point is at 116 again
+    const at = (116 - 16) / 400;
+    expect(anchorShift(116, at, 16, 800)).toBe(100);
+    expect(16 - 100 + at * 800).toBe(116);
+    // drawn smaller, the shift is back the other way; the same box, none
+    expect(anchorShift(116, at, 16, 200)).toBe(-50);
+    expect(anchorShift(116, at, 16, 400)).toBe(0);
+  });
 });
+
