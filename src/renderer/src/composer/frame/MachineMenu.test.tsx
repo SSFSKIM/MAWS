@@ -117,9 +117,13 @@ describe('the machine menu', () => {
     const remote = within(menu).getByRole('menuitem', { name: MACHINE_WORDS.remote });
     await user.click(remote); // a click on the row opens it too
     const machines = await screen.findByRole('menu', { name: MACHINE_WORDS.machines });
+    const search = within(machines).getByRole('textbox', { name: MACHINE_WORDS.search });
     act(() => remote.focus()); // as pointing at the row does, once its submenu is open
     await user.click(remote);
-    expect(document.activeElement, 'a click on the open row hands the keyboard to the search').toBe(within(machines).getByRole('textbox', { name: MACHINE_WORDS.search }));
+    expect(document.activeElement, 'a click on the open row hands the keyboard to the search').toBe(search);
+    act(() => remote.focus());
+    await user.keyboard('{ArrowRight}');
+    expect(document.activeElement, 'and so does → there').toBe(search);
     await waitFor(() => expect(radios(machines).map(([name]) => name)).toEqual(['mini', 'vm']));
     expect(within(machines).queryByRole('progressbar')).toBeNull();
     expect(invoke).not.toHaveBeenCalled();

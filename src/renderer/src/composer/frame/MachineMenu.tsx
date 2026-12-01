@@ -17,7 +17,7 @@
 // with the page's reason for someone who may not enroll. The chip shows while the app reaches an RL2 machine, or while
 // this Mac may enroll one, so the first can be added from here.
 import { DropdownMenu } from 'radix-ui';
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject, type SyntheticEvent } from 'react';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import { openDialog } from '../../sessions/dialogs';
 import { useRemoteSpawn, useSpawnTarget, type SpawnTarget } from '../../sessions/remote-spawn';
@@ -46,6 +46,7 @@ export const MACHINE_WORDS = {
 } as const;
 
 const LOCAL = 'local'; // This Mac's radio value (no machine ref is it)
+const OPEN_KEYS = ['ArrowRight', 'Enter', ' ']; // a submenu row's (Radix's SUB_OPEN_KEYS, left to right)
 
 // Whether this app reaches any machine over RL2 now (the org's other machines; a socket-linked profile is not one).
 const useReachesRl2 = (): boolean => useMachines((s) => [...s.machines.values()].some((m) => !m.local && m.state === 'up' && (m.carrier === 'direct' || m.carrier === 'relay')));
@@ -93,6 +94,10 @@ export function MachineMenu({ appSessionId, projectId, projectKey, disabled }: {
     useRemoteSpawn.getState().choose(appSessionId, kept);
   };
   const label = chosen?.name ?? MACHINE_WORDS.local;
+  const toSearch = (event: SyntheticEvent) => {
+    event.preventDefault(); // Radix's own: the row takes the keyboard back
+    search.current?.focus();
+  };
   return (
     <DropdownMenu.Root
       modal={false}
@@ -128,12 +133,11 @@ export function MachineMenu({ appSessionId, projectId, projectKey, disabled }: {
           <DropdownMenu.Sub open={sub} onOpenChange={setSub}>
             <DropdownMenu.SubTrigger
               ref={subTrigger}
-              // a click on the row once pointing at it has opened the submenu hands the keyboard to the search, not the row
-              onClick={(event) => {
-                if (!sub) return; // Radix opens it, and the search takes the keyboard as it mounts
-                event.preventDefault();
-                search.current?.focus();
-              }}
+              // the row's click, →, Enter or Space once pointing at it has opened the submenu hand the keyboard to the
+              // search, not to the row or the submenu's first row (closed, Radix opens it and the search takes the
+              // keyboard as it mounts)
+              onClick={(event) => sub && toSearch(event)}
+              onKeyDown={(event) => sub && OPEN_KEYS.includes(event.key) && toSearch(event)}
               className={`${ITEM} data-[state=open]:bg-bg-hover`}
             >
               <span className="min-w-0 truncate">{chosen?.name ?? MACHINE_WORDS.remote}</span>
@@ -146,11 +150,6 @@ export function MachineMenu({ appSessionId, projectId, projectKey, disabled }: {
                 aria-labelledby={undefined}
                 sideOffset={4}
                 collisionPadding={8}
-                // the keyboard entering the submenu itself lands on the search, not its first row
-                onEntryFocus={(event) => {
-                  event.preventDefault();
-                  search.current?.focus();
-                }}
                 // Esc closes this level alone, the keyboard back on its row (Radix's own closes the whole menu)
                 onEscapeKeyDown={(event) => {
                   event.preventDefault();
