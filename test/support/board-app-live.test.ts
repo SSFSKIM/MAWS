@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { GATEWAY_AUTH_TOKEN, RELAY_URL } from '../../src/engine-host/launch';
 import { lineText, readTellLine, tellLine } from '../../src/shared/task-board/lines';
-import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, boardAppConfig, doneNotice, doorActs, dryReply, engineWrapper, machineNames, notesHidden, oneCall, pluginSkills, scratchDaemonProblems, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf } from './board-app-live';
+import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, boardAppConfig, doneNotice, doorActs, deliveredBy, dryReply, engineWrapper, machineNames, notesHidden, oneCall, pluginSkills, scratchDaemonProblems, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf } from './board-app-live';
 import { DOPERPOWERS_SOURCE, runKind, type ConfigDeps } from './board-live';
 
 const deps = (over: Partial<ConfigDeps> = {}): ConfigDeps => ({
@@ -375,5 +375,23 @@ describe('the scratch’s own sminos daemon (round 6: an owed notice is the daem
   it('is refused where the scratch’s run lock names another daemon, or none: the nudge would reach that one', () => {
     expect(scratchDaemonProblems(line(), 'pid 999 since 2026-12-01T06:00:00Z', want)).toEqual(['the scratch’s daemon lock names another process (pid 999 since …)']);
     expect(scratchDaemonProblems(line(), null, want)).toEqual(['the scratch’s daemon lock names no process']);
+  });
+});
+
+describe('who pushed the notice to the started session (round 7)', () => {
+  const door = { sentAt: '2026-12-01T07:24:02.853Z', answeredAt: '2026-12-01T07:24:03.086Z' };
+
+  it('reads the receipt’s push against the door call that applied the tell: within it is the call’s own delivery', () => {
+    expect(deliveredBy('2026-12-01T07:24:03.010Z', door)).toBe('the door’s call (board_notice’s deliver_next)');
+  });
+
+  it('after it, a later pass: the scratch daemon’s, the one deliverer the scratch runs between calls', () => {
+    expect(deliveredBy('2026-12-01T07:24:07.500Z', door)).toBe('a later pass (the scratch’s sminos daemon)');
+  });
+
+  it('says nothing it cannot read: no push on record, or no call applied', () => {
+    expect(deliveredBy(null, door)).toBeNull();
+    expect(deliveredBy('2026-12-01T07:24:03.010Z', { sentAt: null, answeredAt: null })).toBeNull();
+    expect(deliveredBy('2026-12-01T07:24:01.000Z', door)).toBe('before the door’s call: not this tell’s');
   });
 });
