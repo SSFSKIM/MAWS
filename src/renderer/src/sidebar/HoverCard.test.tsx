@@ -25,6 +25,7 @@ import { Sidebar } from './Sidebar';
 import { ListedHoverCard, SidebarHoverCard } from './HoverCard';
 import { useState } from 'react';
 import { accessibleDescription, accessibleText } from '../test-support/accessible-text';
+import { hover } from '../test-support/pointing'; // board 939
 import { formatAgo } from '@shared/app/date-format';
 import { registerSlot, resetSlots } from '../app/slots';
 import { RequestCard } from '../request-card/RequestCard';
@@ -174,7 +175,7 @@ describe('a session row’s hover card', () => {
     expect(within(card).getByRole('heading', { name: 'Usage reset countdown' })).toBeTruthy();
     expect(within(card).getByTestId('hover-meta').textContent).toBe(REL.now);
     const glyph = within(card).getByRole('img', { name: 'Working' });
-    await userEvent.setup().hover(glyph);
+    await hover(userEvent.setup(), glyph);
     expect(await screen.findByRole('tooltip', {}, { timeout: 2000 })).toHaveProperty('textContent', 'Working');
     act(() => useSessions.getState().applyDigest({ ...digest, context: { percent: 85.4, totalTokens: 854_000, maxTokens: 1_000_000, autoCompactThreshold: null }, revision: digest.revision + 2 }, TEST_MACHINE));
     expect(within(card).getByTestId('hover-meta').textContent).toBe(`${REL.now} · ctx 85%`);
