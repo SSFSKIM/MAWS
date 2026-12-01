@@ -24,7 +24,7 @@ What closes the child is its acceptance in the composite, cut into clauses under
 - [x] (2026-11-30) M3 — The window: sheets per machine, the side sheet, the row and the waiting card.
 - [x] (2026-11-30) Before M4: `origin/master` at `99caf19e2` merged (`cb4eb9289`): C5 (WIRE_MINOR 68; its `post` rule for a sheet item MAWS holds, which the merge keeps in-app only for another machine's item) and the pool-outage fix (`e2e-build` follows `--class1a`). The composite's pin is unchanged.
 - [x] (2026-11-30) M4 — The remote e2e group: the acceptance as written.
-- [ ] The branch review (medium rung).
+- [x] (2026-11-30) The branch review (medium rung): four findings (two on the persisted set's pruning, two on a watched read's recovery), fixed in `441924fb7`; its one narrow confirmation found one more (a retry of a permanent error), fixed in `e9523d4cc`.
 - [ ] The landing (M1 to M4, one pull request).
 
 ## Words this document adds
@@ -515,7 +515,19 @@ The second gate line runs the two-build group with the other build from before t
 
 ## Outcomes & Retrospective
 
-Pending — written when the child closes.
+**Outcome (2026-11-30).** The child's acceptance holds as written, B6 as the owner's ruling of 2026-11-30 rewrote it ("Notify once per question"). A person at the MAWS app answers the sheet of a session on another Mac, for a terminal session and a MAWS-run session: the row in Needs you, the side sheet, an answer, a take-back, the transcript's receipts through the lookup, the waiting card, the too-large stubs. An endpoint that does not list `rl2.sheet` is asked nothing, on any channel, which the older-peer case shows against a build from before the feed's name existed. Every clause B1 to B8 has its evidence in the "As run" table and in the milestones' "Proves". No wire change; no file under `src/endpoint/` but `SHEET_ENDPOINT_ONLY`. Left for recomposition, as planned: the owner's two Macs, and the delivery of an answer to a MAWS-run agent (the parent's C5, now landed).
+
+**What changed from the plan.**
+
+- Z8 twice. The owner ruled mid-M1 that the app tells each sheet question once, remembered across its own restarts, in place of the machine's silence alone; the app keeps a persisted set per machine (`RemoteQuestions`). The branch review then showed that pruning that set on absence told questions twice (a daemon's snapshot answered before its sheet scan; an answer queued, then taken back after the app restarted). Since a question id is never reused in its session, the set is now bounded by its cap alone.
+- §Q3: a failed put's message is the reason alone, since the components draw their own "Not sent.".
+- §Q4 grew what the plan had not foreseen of a link in reconnect grace: the roster omits a machine's listing then, which is an unknown listing and not a downgrade; a watched read that fails in transport is tried again on a backoff; and a refusal fences every older read of its key.
+
+**What the reviews found.** Each milestone's task review returned Important findings, all at transitions: placement order across rows, a never-listed peer's notices, reconnect grace in the window, lookups racing a mount, and the e2e cases' order of evidence. That every one of them was a transition, and none was a steady state, says where this kind of child's risk lies: a plan that tables the transitions (§Q4 did, for the window) still leaves the ones between two tables (main's link and the window's roster) to be found by review.
+
+**Environment.** The self-hosted pool was down for most of the build: class 1a ran on hosted Linux (`--class1a linux`), and until master's #922 a run holding a guest-eligible group waited on the pool's harness build, read by its jobs and cancelled. `--runner macos --lane no-hosted` sent `e2e:transcript` onto that lane; the default route ran it on hosted macOS.
+
+**Limits shipped,** each in `docs/tech-debt-tracker.md`: a row after a `/clear` (C3's, kept); a draft lost when a machine stops serving the sheet; a first contact made before the daemon's sheet scan tells that scan's questions once; a `sheet.list` that fails is not tried again; two test leftovers; two unit flakes outside the branch.
 
 ## For the composite's writer
 
