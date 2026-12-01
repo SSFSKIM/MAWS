@@ -12,7 +12,7 @@
 //
 // `updateOffered` is §10's rule for Update mawsd, computed here in main so the window holds none of it: a Linux link,
 // its machine's connection up with a build that is not this app's, not a machine a delegation certified, and no record,
-// made by this very app build, of that very build as newer or as one it cannot order or read.
+// made by this very app build, of that very build (by its commit) as newer or as one it cannot order.
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import * as z from 'zod';
@@ -117,6 +117,7 @@ export function updateOffered(input: {
   const record = link.mawsd;
   if (record === null || app.sha === null || record.against !== app.sha) return true;
   if (record.stands !== 'newer' && record.stands !== 'incomparable' && record.stands !== 'unknown') return true;
-  // that very build: the record's commit is the one the endpoint names (a record with no readable identity names none)
-  return !(record.sha === null || record.sha.startsWith(there));
+  // only that very build is hidden: the record's commit is the one the endpoint names (a record with no readable identity
+  // identified no build, and hides none)
+  return record.sha === null || !record.sha.startsWith(there);
 }

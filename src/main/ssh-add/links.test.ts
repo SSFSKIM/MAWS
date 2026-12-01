@@ -81,11 +81,11 @@ describe('Update mawsd (§10)', () => {
     expect(updateOffered({ link: link(), machine: { state: 'up' }, certified: false, app })).toBe(false);
   });
 
-  it('hides it while this app build recorded that very build as newer, not orderable, or of no readable identity', () => {
+  it('hides it while this app build recorded that very build as newer or not orderable; a record that identified no build hides none', () => {
     for (const stands of ['newer', 'incomparable'] as const) {
       expect(updateOffered({ link: link({ mawsd: { sha: NEWER, stands, against: APP } }), machine: up(NEWER), certified: false, app })).toBe(false);
     }
-    expect(updateOffered({ link: link({ mawsd: { sha: null, stands: 'unknown', against: APP } }), machine: up(NEWER), certified: false, app })).toBe(false);
+    expect(updateOffered({ link: link({ mawsd: { sha: null, stands: 'unknown', against: APP } }), machine: up(NEWER), certified: false, app })).toBe(true);
     // another build there now than the one recorded: offered again
     expect(updateOffered({ link: link({ mawsd: { sha: NEWER, stands: 'newer', against: APP } }), machine: up('c'.repeat(40)), certified: false, app })).toBe(true);
   });

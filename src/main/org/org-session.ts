@@ -1350,6 +1350,17 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
     log,
   });
 
+  // Board ticket 934: who hears the sign-in end or the session close (the SSH run, which stops, §11)
+  const endedListeners = new Set<() => void>();
+  const sessionEnded = () => {
+    for (const listener of [...endedListeners]) {
+      try {
+        listener();
+      } catch (error) {
+        log(`a listener of the sign-in's end failed: ${(error as Error).message}`);
+      }
+    }
+  };
   // Board ticket 934 (Add machine over SSH, A36): the enrollment as the SSH run takes it, its head read again through the
   // feed's own sync, and the signer's slot as the run classifies a stopped run's candidate by it (A34).
   const enrollPort = createEnrollPort({
@@ -1361,13 +1372,17 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
       const file = composed.store.get();
       const pending = composed.signer.pending();
       if (file === 'damaged' || file.pending === null || pending === null) return null;
-      return { state: file.pending.signed.state, fork: pending.fork, refused: pending.refused !== null };
+      return { state: file.pending.signed.state, fork: pending.fork, refused: pending.refused };
     },
     reread: () => sync(),
     onChanged: (listener) => {
       const told = () => listener();
       statusListeners.add(told);
       return () => void statusListeners.delete(told);
+    },
+    onEnded: (listener) => {
+      endedListeners.add(listener);
+      return () => void endedListeners.delete(listener);
     },
   });
 
@@ -2045,6 +2060,7 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
     // and the hub rows left to delete are the sign-in's.
     pairing.cancel();
     enrollment.cancel();
+    sessionEnded(); // board ticket 934: the SSH run stops with the sign-in
     hubRowsLeft = [];
     // M4c: a create in flight goes no further and its key pair and token are dropped; the hub's key list was this sign-in's
     delegations.fence();
@@ -2106,6 +2122,7 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
     //    enrollment, whose poll in flight is joined with the parts, and the grants, whose sign, read or act in flight is.
     pairing.cancel();
     const enrollmentClosed = enrollment.close();
+    sessionEnded(); // board ticket 934: and with the session
     // M4c: a create in flight goes no further, and its key pair, token and code are dropped (it writes nothing of its own)
     const delegationsClosed = delegations.close();
     const grantsClosed = grants

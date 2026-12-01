@@ -46,7 +46,7 @@ import { scriptedSession, type Ran } from './session.fake';
 import { openLinks, type Links } from './links';
 import type { PackSource } from './packs';
 import { createSshAddRun, type SshAddRun } from './run';
-import type { Identity, Installed, MachineFacts, Manifest } from './types';
+import { machineFailure, type Identity, type Installed, type MachineFacts, type Manifest } from './types';
 
 export const ORG = 'org-ssh-add';
 export const HUB = 'https://hub.example.test';
@@ -79,10 +79,16 @@ export class FakeHub implements HubClient {
   postAnswer: { answer: HubResult<{ version: number }>; keep: boolean } | null = null;
   /** Holds the next post until released. */
   hold: { armed: boolean; release: (() => void) | null } = { armed: false, release: null };
+  /** Holds the next mint until released. */
+  holdMint: { armed: boolean; release: (() => void) | null } = { armed: false, release: null };
   constructor(public states: SignedOrgState[]) {}
 
   async mintEnrollment(body: { ttl_s: number; machine?: string }): Promise<HubResult<MintedEnrollment>> {
     this.mints.push(body);
+    if (this.holdMint.armed) {
+      this.holdMint.armed = false;
+      await new Promise<void>((release) => (this.holdMint.release = release));
+    }
     const minted = { id: hex(16), expires: iso(Date.now() + body.ttl_s * 1000), token: base64urlEncode(crypto.getRandomValues(new Uint8Array(32))) };
     this.enrollments.push(minted);
     return { ok: true, value: minted };
@@ -151,6 +157,8 @@ export type Machine = {
   installed: Installed;
   /** What `enroll` does in place of redeeming the code as mawsd does; `redeem()` does what mawsd does. */
   enroll?: (code: string, redeem: () => Promise<void>) => Promise<{ code: number; stdout?: string; stderr?: string } | Error>;
+  /** The probe cannot read the machine's keys (its `keys --json` fails), though its mawsd runs. */
+  keysUnread?: boolean;
   /** What `keys --json` answers in place of the machine's own account, read by its count. */
   keys?: (read: number) => { code: number; stdout?: string; stderr?: string } | null;
 };
@@ -175,6 +183,9 @@ export type Harness = {
   /** The opening never answers until aborted. */
   openHangs: boolean;
   installs: number;
+  /** How many times the manifest was asked for, and whether it fails. */
+  manifests: number;
+  manifestFails: boolean;
   installAnswer: ((machine: Machine) => Promise<{ change: 'installed' | 'replaced' | 'same'; release: string; leftover: null }>) | null;
   installHangs: boolean;
   dialogs: number;
@@ -194,6 +205,8 @@ export type Harness = {
   moveHead(edit: (s: OrgState) => void): Promise<void>;
   /** A successor of the hub's head that this Mac does not adopt: the hub is ahead of it. */
   moveHeadOnHubOnly(edit?: (s: OrgState) => void): Promise<void>;
+  /** The sign-in ends (the org session's sign-out): the enrollment cancelled and the run told. */
+  signOut(): void;
   /** What `mawsd enroll` does with `code` on another machine: its own key posted to the hub under the code's secret. */
   redeemElsewhere(code: string, name: string): Promise<void>;
   /** Waits until `check` holds, on the real clock (the enrollment's poll is real). */
@@ -240,7 +253,7 @@ export function factsOf(m: Machine, machineKeyId: string | null): MachineFacts {
     ref: m.wrapper ? m.ref : null,
     installed: m.os === 'Linux' ? m.installed : { state: 'absent' },
     status: m.wrapper ? { running: m.running, commit: m.running ? APP.sha.slice(0, 8) : null, ref: m.ref } : null,
-    keys: m.wrapper && m.running ? { enrollment: m.enrollment, name: m.name, org: m.org, ref: m.ref, delegated: m.delegated, keyId: machineKeyId } : null,
+    keys: m.wrapper && m.running && m.keysUnread !== true ? { enrollment: m.enrollment, name: m.name, org: m.org, ref: m.ref, delegated: m.delegated, keyId: machineKeyId } : null,
     claude: m.claude,
     unusualPath: false,
     diagnostic: null,
@@ -322,6 +335,8 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
     openFailure: null,
     openHangs: false,
     installs: 0,
+    manifests: 0,
+    manifestFails: false,
     installAnswer: null,
     installHangs: false,
     dialogs: 0,
@@ -371,6 +386,7 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
         ? { ok: false as const, reason: 'refused' as const, detail: outcome.findings.map((f) => f.detail).join('; '), ...(outcome.kept === false ? { kept: false as const } : {}) }
         : { ok: false as const, reason: outcome.reason, ...(outcome.detail === undefined ? {} : { detail: outcome.detail }), ...(outcome.kept === false ? { kept: false as const } : {}) };
   const statusListeners = new Set<() => void>();
+  const endedListeners = new Set<() => void>();
   h.enrollment = createEnrollment({
     context: () => ({ hub: HUB, self: h.self, head: held.head(), certificates: held.certificates(), maySign: h.signer.maySign(), client: h.online ? hub : null }),
     busy: () => false,
@@ -387,7 +403,7 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
       const file = store.get();
       const pending = h.signer.pending();
       if (file === 'damaged' || file.pending === null || pending === null) return null;
-      return { state: file.pending.signed.state, fork: pending.fork, refused: pending.refused !== null };
+      return { state: file.pending.signed.state, fork: pending.fork, refused: pending.refused };
     },
     reread: async () => {
       const read = await hub.chain(held.head().state.version);
@@ -397,10 +413,23 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
       statusListeners.add(listener);
       return () => void statusListeners.delete(listener);
     },
+    onEnded: (listener) => {
+      endedListeners.add(listener);
+      return () => void endedListeners.delete(listener);
+    },
   });
+  /** The sign-in ending as the org session ends it: the enrollment cancelled, then the run told. */
+  h.signOut = () => {
+    h.enrollment.cancel();
+    endedListeners.forEach((l) => l());
+  };
 
   const packs: PackSource = {
-    manifest: async () => MANIFEST,
+    manifest: async () => {
+      h.manifests++;
+      if (h.manifestFails) throw machineFailure('no-pack', {}, 'no pack for this build');
+      return MANIFEST;
+    },
     fetch: async (arch, onProgress) => {
       onProgress?.({ phase: 'download', done: MANIFEST.packs[`linux-${arch}`].bytes, total: MANIFEST.packs[`linux-${arch}`].bytes });
       return { archive: '/nonexistent/pack.tar.gz', pack: MANIFEST.packs[`linux-${arch}`] };

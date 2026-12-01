@@ -1286,6 +1286,17 @@ describe('sign out and sign in', () => {
     expect(keyLoads()).toBe(1);
   });
 
+  // Board ticket 934 (Add machine over SSH, §11): the SSH run hears the sign-in end through its port, and the session's close
+  it("tells the SSH run's port when the sign-in ends, and when the session closes", async () => {
+    const { session } = await signedIn();
+    let ended = 0;
+    session.enrollPort().onEnded(() => void ended++);
+    await session.signOut();
+    expect(ended).toBe(1);
+    await session.close();
+    expect(ended).toBe(2);
+  });
+
   it('a sign-in whose /api/me names another member is refused `not-member`, the old state standing', async () => {
     const { session } = await signedIn();
     await session.signOut();

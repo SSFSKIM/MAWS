@@ -5,16 +5,24 @@
 // The machine controls what `mawsd enroll` writes to its stdout and stderr, and can echo the code it was just given into
 // either. So nothing it printed is kept: each command's exit and streams go through one function here, which answers a
 // few bounded fields, and nothing downstream ever holds the streams. A refusal is its exit, an HTTP status of three
-// digits and an error word of lower-case letters, digits and hyphens, read by patterns anchored to a whole line of what
-// the endpoint's own command prints (`src/endpoint/enroll.ts`, `src/endpoint/hub-http.ts`, and `runCli`'s catch in
-// `src/endpoint/cli.ts`). A JSON answer is held to a strict schema whose every field has its own grammar: an enrollment
-// state, a machine name, a ref, a key id. The same reduction reads `keys --json` and `endpoint sync --json` after the
-// code was written. `technical` composes the details from those fields alone.
+// digits and the hub's error word, read by patterns anchored to a whole line of what the endpoint's own command prints
+// (`src/endpoint/enroll.ts`, `src/endpoint/hub-http.ts`, and `runCli`'s catch in `src/endpoint/cli.ts`). A grammar is
+// no secrecy check: a fragment of the code can fit any word's grammar, so the error word is kept only when it is one of
+// the hub's own (`HUB_ERRORS`, the words `apps/desk-hub` answers on these routes and the endpoint's `refusalOf` stands
+// in), and otherwise dropped. `enroll`'s JSON answer is read for its enrollment state alone. `keys --json` and
+// `endpoint sync --json` after the code was written go through the same reduction; their fields stay in main (the
+// comparison of A29) and none is ever shown. `technical` composes the details from the fixed words alone.
 import { isMachineName } from '../../../apps/org-protocol/src/index.ts';
 
 const REF = /^[A-Za-z0-9_-]{16,64}$/; // MachineRefSchema's shape (src/shared/machine/ref.ts)
 const KEY_ID = /^[A-Za-z0-9_-]{22}$/; // a key id: base64url of 16 bytes (org-protocol's KID_BYTES)
 const WORD = '([a-z0-9-]{1,40})';
+/** The error words the hub answers on the redemption's and the key post's routes, and the endpoint's own stand-ins. */
+export const HUB_ERRORS: ReadonlySet<string> = new Set([
+  'name-taken', 'expired', 'busy', 'mint-failed', 'unknown-token', 'token-used', 'confirmed', 'not-active', 'bad-name', 'bad-shape', 'prefix-mismatch',
+  'key-exhausted', 'key-expired', 'key-revoked', 'fence-failed', 'malformed', 'not-yours', 'conflict', 'contested', 'key-held', 'key-posted', 'ref-taken',
+  'refused', 'access',
+]);
 const STATES = ['none', 'hub-confirmed', 'org-listed'] as const;
 export type EnrollmentState = (typeof STATES)[number];
 
@@ -26,8 +34,8 @@ export type EnrollFailureReason = 'hub-unreachable' | 'hub-name-taken' | 'hub-re
  * included), which the run reconciles against the machine's own `keys --json`.
  */
 export type EnrollReading =
-  | { kind: 'enrolled'; exit: number; enrollment: Exclude<EnrollmentState, 'none'>; name: string | null; ref: string | null }
-  | { kind: 'refused'; exit: number; reason: EnrollFailureReason; status: string | null; error: string | null }
+  | { kind: 'enrolled'; exit: number; enrollment: Exclude<EnrollmentState, 'none'> }
+  | { kind: 'refused'; exit: number; reason: EnrollFailureReason; status: string | null; error: string | null } // `error`: one of HUB_ERRORS, or null
   | { kind: 'unknown'; exit: number };
 
 /** The endpoint's refusals, each anchored to a whole line: the hub's status and word, where the line names them. */
@@ -61,7 +69,7 @@ export function readEnroll(ran: { code: number; stdout: string; stderr: string }
     const answer = lastJson(ran.stdout);
     const enrollment = stateOf(answer?.enrollment);
     if (answer === null || enrollment === null || enrollment === 'none') return { kind: 'unknown', exit: ran.code };
-    return { kind: 'enrolled', exit: ran.code, enrollment, name: nameOf(answer.name), ref: refOf(answer.ref) };
+    return { kind: 'enrolled', exit: ran.code, enrollment };
   }
   if (ran.code === 1) {
     for (const line of ran.stderr.split('\n')) {
@@ -69,7 +77,8 @@ export function readEnroll(ran: { code: number; stdout: string; stderr: string }
       for (const { pattern, reason } of REFUSALS) {
         const match = pattern.exec(text);
         if (match === null) continue;
-        const error = match[2] ?? null;
+        const word = match[2] ?? null;
+        const error = word !== null && HUB_ERRORS.has(word) ? word : null;
         return { kind: 'refused', exit: ran.code, reason: reason(error), status: match[1] ?? null, error };
       }
     }
@@ -97,6 +106,6 @@ export function enrollTechnical(reading: EnrollReading): string {
   const exited = `mawsd enroll exited ${reading.exit}`;
   if (reading.kind !== 'refused') return exited;
   if (reading.reason === 'hub-unreachable') return `${exited} · the hub was not reached`;
-  if (reading.status !== null) return `${exited} · the hub answered ${reading.status} ${reading.error}`;
+  if (reading.status !== null) return `${exited} · the hub answered ${reading.status}${reading.error === null ? '' : ` ${reading.error}`}`;
   return exited;
 }

@@ -1,4 +1,5 @@
-// Add machine over SSH (board ticket 934, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M5, §12): one
+// Add machine over SSH (board ticket 934, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M5, §12;
+// the root spec docs/charter.md, parent pin 254d00aa419ca4504aa17c4582d583837fca6990 at 5fc131cb7): one
 // fixture per enrollment failure, made here by running the endpoint's own `enroll` command over a fetch double, and
 // printed as `mawsd`'s command line prints a module's answer (stdout for exit 0 and 4, else stderr), so the sentences the
 // run's reduction reads are the code's and cannot drift. Each fixture is read to its reason.
@@ -47,6 +48,12 @@ describe("the enroll step's failures, from the endpoint's own command", () => {
   it('410 expired is `hub-refused`', async () => {
     const reading = readEnroll(await enrollAgainst(async () => Response.json({ error: 'expired' }, { status: 410 })));
     expect(reading).toEqual({ kind: 'refused', exit: 1, reason: 'hub-refused', status: '410', error: 'expired' });
+  });
+
+  it("an error word that is not one of the hub's own is dropped, however well it fits the grammar: only the status is said", async () => {
+    const reading = readEnroll(await enrollAgainst(async () => Response.json({ error: 'q7f-x0k2zz' }, { status: 409 })));
+    expect(reading).toEqual({ kind: 'refused', exit: 1, reason: 'hub-refused', status: '409', error: null });
+    expect(enrollTechnical(reading)).toBe('mawsd enroll exited 1 · the hub answered 409');
   });
 
   it('a thrown error of any other kind is `enroll`', async () => {

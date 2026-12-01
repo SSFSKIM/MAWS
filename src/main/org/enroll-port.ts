@@ -6,8 +6,12 @@
 // the SSH run's own (`owner: 'ssh'`), and the enrollment's global `cancel()` is not here, since it stays the org session's
 // (a sign-out, a close). Beside it, what the run reads of the org: the verified head (each machine's key id computed),
 // read again from the hub on demand, and the signer's pending slot. `classify` is A34's evidence for one candidate: the
-// head read again lists its key, or the slot holds a state that lists it (a fork, or one the hub refused, apart), or
-// neither. Nothing here deletes a key or a row: the port has no such act. Electron-free.
+// head read again lists its key (with the version that does), or the slot holds a state that lists it, or neither. The
+// head and the slot are read as one snapshot: when the head moves between the two reads (an adoption clears the slot),
+// both are read again. A slot is a fork the person must settle when the signer judged it one, or when the hub's last
+// answer to it was a terminal refusal; a transient one (no answer, a 5xx, the hub updating, a lost race the signer has
+// not yet judged a fork) leaves it pending, since the signer posts it again. `onEnded` is the sign-in ending or the
+// session closing. Nothing here deletes a key or a row: the port has no such act. Electron-free.
 import { keyId, type Certificates, type OrgState, type SignedOrgState } from '../../../apps/org-protocol/src/index.ts';
 import type { ClientId } from '@shared/ipc/client';
 import type { EnrollCancelResult, EnrollStartResult, OrgEnrollingStatus, SignResult } from '@shared/ipc/schema/org';
@@ -23,8 +27,21 @@ export type EnrollHead = {
   boundName(ref: string): string | null;
 };
 
-/** How a candidate stands (A34): listed by the verified head, in the slot (settling, or a fork the person must settle), or neither. */
-export type Classified = 'listed' | 'pending' | 'fork' | 'none';
+/** How a candidate stands (A34): listed by the verified head (at `version`), in the slot (settling, or a fork the person must settle), or neither. */
+export type Classified = { kind: 'listed'; version: number } | { kind: 'pending' } | { kind: 'fork' } | { kind: 'none' };
+
+/**
+ * The hub's last answer to a slot's post (the signer's `pending().refused`, `describe`'s text), as A34 reads it: null
+ * (none), `transient` (the signer posts it again and it may settle: a 5xx, the hub updating, its credentials or access,
+ * a lost race the signer judges apart), or `terminal` (any other 4xx: the hub refuses the state itself).
+ */
+export function refusalKind(detail: string | null): 'transient' | 'terminal' | null {
+  if (detail === null) return null;
+  if (detail === 'not-head' || detail === 'rollback') return 'transient';
+  const status = /^(\d{3})\b/.exec(detail);
+  if (status === null || /hub-updating/.test(detail)) return 'transient';
+  return status[1]!.startsWith('4') ? 'terminal' : 'transient';
+}
 
 export type EnrollPort = {
   /** Whether this Mac may enroll at all, naming no machine; asked before anything connects (§11). */
@@ -35,8 +52,10 @@ export type EnrollPort = {
   signPending(): boolean;
   /** The verified head read again from the hub, before a row that turns on it not listing something (A19). */
   reread(): Promise<void>;
-  /** The head read again, then the slot. */
+  /** The head read again, then the head and the slot as one snapshot. */
   classify(ref: string, keyId: string): Promise<Classified>;
+  /** The sign-in ended, or the session is closing. */
+  onEnded(listener: () => void): () => void;
   start(input: { name: string }, asker: ClientId): Promise<EnrollStartResult>;
   status(): OrgEnrollingStatus;
   onChanged(listener: () => void): () => void;
@@ -53,17 +72,21 @@ export type EnrollPortDeps = {
   view(): { head(): SignedOrgState; certificates(): Certificates } | null;
   /** The registration's hub origin; null while not registered. */
   hub(): string | null;
-  /** The signer's pending slot: its state, and whether it is a fork or the hub refused it; null while none. */
-  slot(): { state: OrgState; fork: boolean; refused: boolean } | null;
+  /** The signer's pending slot: its state, whether the signer judged it a fork, and the hub's last refusal of it; null while none. */
+  slot(): { state: OrgState; fork: boolean; refused: string | null } | null;
   /** One read of the hub's chain into the held view; a failed read leaves the view as it was. */
   reread(): Promise<void>;
   onChanged(listener: () => void): () => void;
+  onEnded(listener: () => void): () => void;
 };
 
 /** The key ids of the machines `state` lists under `ref`. */
 async function keysOf(state: OrgState, ref: string): Promise<string[]> {
   return Promise.all(state.machines.filter((m) => m.ref === ref).map((m) => keyId(m.pub)));
 }
+
+/** How many times the head and the slot are read for one consistent snapshot. */
+const SNAPSHOT_READS = 5;
 
 export function createEnrollPort(deps: EnrollPortDeps): EnrollPort {
   const { enrollment } = deps;
@@ -75,12 +98,21 @@ export function createEnrollPort(deps: EnrollPortDeps): EnrollPort {
     reread: () => deps.reread(),
     async classify(ref, id) {
       await deps.reread();
-      const view = deps.view();
-      if (view !== null && (await keysOf(view.head().state, ref)).includes(id)) return 'listed';
-      const slot = deps.slot();
-      if (slot === null || !(await keysOf(slot.state, ref)).includes(id)) return 'none';
-      return slot.fork || slot.refused ? 'fork' : 'pending';
+      const versionNow = () => deps.view()?.head().state.version ?? null;
+      for (let read = 0; read < SNAPSHOT_READS; read++) {
+        const before = versionNow();
+        const head = deps.view()?.head() ?? null;
+        const listed = head !== null && (await keysOf(head.state, ref)).includes(id);
+        const slot = deps.slot();
+        const inSlot = slot !== null && (await keysOf(slot.state, ref)).includes(id);
+        if (versionNow() !== before) continue; // the head moved between the reads: read both again
+        if (listed) return { kind: 'listed', version: head.state.version };
+        if (!inSlot) return { kind: 'none' };
+        return slot.fork || refusalKind(slot.refused) === 'terminal' ? { kind: 'fork' } : { kind: 'pending' };
+      }
+      return { kind: 'none' }; // no snapshot held still: nothing is known
     },
+    onEnded: (listener) => deps.onEnded(listener),
     start: (input, asker) => enrollment.start({ name: input.name }, asker, 'ssh'),
     status: () => enrollment.status(),
     onChanged: (listener) => deps.onChanged(listener),

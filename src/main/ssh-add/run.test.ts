@@ -357,7 +357,40 @@ describe('A19: what the machine already is', () => {
     await pressed(h, run);
     await settled(h);
     expect(h.status()).toMatchObject({ step: 'done', outcome: { kind: 'already', name: 'build-box' } });
+    expect(h.status().steps.map((m) => m.id)).toEqual(['connecting', 'checking', 'installing', 'done']); // the steps that ran
     expect(h.hub.mints).toEqual([]);
+  });
+
+  it('decides before any pack: a running machine with the listed key is "already", its link recorded, with no manifest asked and none needed', async () => {
+    // an older build there, which an add would replace, and no pack published for this one
+    const h = await world({ machine: { wrapper: true, running: true, installed: { state: 'identified', identity: { sha: 'c'.repeat(40), order: 100 } } } });
+    h.manifestFails = true;
+    h.machine.key = await generateSigningKey();
+    Object.assign(h.machine, { enrollment: 'org-listed', name: 'build-box', org: ORG });
+    await listed(h, 'build-box', h.machine.ref, h.machine.key.pub);
+    await ready(h);
+    expect(h.status()).toMatchObject({ step: 'done', outcome: { kind: 'already', name: 'build-box' } });
+    expect(h.manifests).toBe(0);
+    expect(h.links.read(null)).toMatchObject([{ ref: h.machine.ref, mawsd: { sha: 'c'.repeat(40), stands: 'older' } }]);
+  });
+
+  it('keys not read never mint by themselves: still unread after the install fails `enroll`; unread with nothing to install fails at the check', async () => {
+    const h = await world();
+    h.installAnswer = async (m) => {
+      Object.assign(m, { wrapper: true, running: false }); // installed, and its mawsd does not answer
+      return { change: 'installed', release: 'r', leftover: null };
+    };
+    const run = await ready(h);
+    expect(h.status()).toMatchObject({ step: 'ready', ready: { installs: true } });
+    await pressed(h, run);
+    await settled(h);
+    expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'enroll', step: 'enrolling', left: null } });
+    expect(h.hub.mints).toEqual([]);
+
+    const g = await world({ machine: { wrapper: true, running: true, keysUnread: true, installed: { state: 'identified', identity: APP } } });
+    await ready(g);
+    expect(g.status()).toMatchObject({ step: 'failed', failure: { reason: 'enroll', step: 'checking' } });
+    expect(g.hub.mints).toEqual([]);
   });
 });
 
@@ -394,6 +427,26 @@ describe('A28: the code on one stdin, and an echo of it goes nowhere', () => {
       for (const text of outward(h)) expect(text).not.toContain(code.slice(15, 60));
     });
   }
+
+  it("a fragment of the code that fits the error word's grammar, reflected as the hub's answer, is not shown: only the status is", async () => {
+    // the longest run of the code's body that fits the grammar; a code is random, so a run is tried again until it holds one of 6
+    for (let attempt = 0; ; attempt++) {
+      const h = await world();
+      let fragment = '';
+      h.machine.enroll = async (code) => {
+        fragment = (code.slice('smns-enroll-v2.'.length).match(/[a-z0-9-]{1,40}/g) ?? []).reduce((a, b) => (b.length > a.length ? b : a), '');
+        return { code: 1, stderr: `the hub refused the enrollment: 409 ${fragment}\n` };
+      };
+      const run = await ready(h);
+      await pressed(h, run);
+      await settled(h);
+      if (fragment.length < 6 && attempt < 9) continue;
+      expect(fragment.length).toBeGreaterThanOrEqual(6);
+      expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'hub-refused', technical: 'mawsd enroll exited 1 · the hub answered 409' } });
+      for (const text of outward(h)) expect(text).not.toContain(fragment);
+      return;
+    }
+  });
 });
 
 describe('A28: an older command line that gives up at 10 s', () => {
@@ -521,25 +574,77 @@ describe('A29 and A34: the keys compared, and a run that stops after the code', 
     expect(h.signer.pending()).not.toBeNull();
   });
 
-  it('one whose state the held chain adopted before the run read the failed answer ends done (added)', async () => {
+  it('an approval that failed after the hub kept its state: the head read again lists the key, and the run ends done (added)', async () => {
     const h = await world();
-    // the hub keeps the state and answers an error: the signer's follow adopts it, the slot clears, the head lists the key
-    h.hub.postAnswer = { answer: { ok: false, kind: 'status', status: 409, error: 'not-head' }, keep: true };
+    // the hub keeps the state and answers 503: the signer answers a failure, and the run's read of the head adopts it
+    h.hub.postAnswer = { answer: { ok: false, kind: 'status', status: 503, error: 'hub-updating' }, keep: true };
+    const answers: unknown[] = [];
+    const approve = h.port.approve.bind(h.port);
+    h.port.approve = async (input) => {
+      const answer = await approve(input);
+      answers.push(answer);
+      return answer;
+    };
     const run = await ready(h);
     await pressed(h, run);
     await settled(h);
-    expect(h.signer.pending()).toBeNull();
-    expect(h.status()).toMatchObject({ step: 'done', outcome: { kind: 'added', name: 'build-box' } });
+    expect(answers).toEqual([expect.objectContaining({ ok: false, reason: 'hub' })]);
+    expect(h.status()).toMatchObject({ step: 'done', outcome: { kind: 'added', name: 'build-box', version: h.held.head().state.version } });
+    expect(h.links.read(null)).toHaveLength(1);
   });
 
-  it('a slot the hub refused ends failed, left `signed-fork`, as the Org page offers it to settle or discard', async () => {
+  it('a transient refusal (503, the hub updating) leaves the state pending: done (pending), since the signer posts it again', async () => {
     const h = await world();
     h.hub.postAnswer = { answer: { ok: false, kind: 'status', status: 503, error: 'hub-updating' }, keep: false };
     const run = await ready(h);
     await pressed(h, run);
     await settled(h);
-    expect(h.signer.pending()).toMatchObject({ refused: '503 hub-updating' });
+    expect(h.signer.pending()).toMatchObject({ refused: '503 hub-updating', fork: false });
+    expect(h.status()).toMatchObject({ step: 'done', outcome: { kind: 'pending', name: 'build-box' } });
+  });
+
+  it('a terminal refusal of the state ends failed, left `signed-fork`: the person settles or discards it', async () => {
+    const h = await world();
+    h.hub.postAnswer = { answer: { ok: false, kind: 'status', status: 409, error: 'bad-signature' }, keep: false };
+    const run = await ready(h);
+    await pressed(h, run);
+    await settled(h);
+    expect(h.signer.pending()).toMatchObject({ refused: '409 bad-signature' });
     expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'sign-refused', step: 'approving', left: 'signed-fork' } });
+  });
+
+  it('an approval that throws proves nothing: `unsure`, never "nothing was signed"', async () => {
+    const h = await world();
+    h.port.approve = async () => {
+      throw new Error('the signer failed');
+    };
+    const run = await ready(h);
+    await pressed(h, run);
+    await settled(h);
+    expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'sign-refused', step: 'approving', left: 'unsure', values: { reason: 'invalid' } } });
+  });
+
+  it('evidence from SSH alone never declares an add: a mismatch stays a failure, and a redemption with no candidate says nothing was signed, whatever the head lists', async () => {
+    const listedAnyway = async () => ({ kind: 'listed', version: 9 }) as const;
+    // a mismatch, the port claiming the candidate listed
+    const h = await world();
+    h.port.classify = listedAnyway;
+    h.machine.keys = () => ({ code: 0, stdout: `${JSON.stringify({ enrollment: 'hub-confirmed', name: 'build-box', org: ORG, ref: h.machine.ref, delegated: false, keyId: 'A'.repeat(22) })}\n` });
+    const run = await ready(h);
+    await pressed(h, run);
+    await settled(h);
+    expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'keys-mismatch', left: 'unsigned' } });
+    expect(h.links.read(null)).toEqual([]);
+    // the machine's keys show an enrollment, the hub never a candidate
+    const g = await world();
+    g.port.classify = listedAnyway;
+    g.machine.enroll = async () => ({ code: 1, stderr: 'mawsd did not answer daemon.endpoint within 10 s\n' });
+    g.machine.keys = () => ({ code: 0, stdout: `${JSON.stringify({ enrollment: 'hub-confirmed', name: 'build-box', org: ORG, ref: g.machine.ref, delegated: false, keyId: 'B'.repeat(22) })}\n` });
+    const second = await ready(g);
+    await pressed(g, second);
+    await settled(g);
+    expect(g.status()).toMatchObject({ step: 'failed', failure: { reason: 'no-key', left: 'unsigned' } });
+    expect(g.links.read(null)).toEqual([]);
   });
 
   it('a slot judged a fork ends failed, left `signed-fork`', async () => {
@@ -559,7 +664,7 @@ describe('A29 and A34: the keys compared, and a run that stops after the code', 
     const h = await world();
     h.hub.postAnswer = { answer: { ok: false, kind: 'status', status: 503, error: 'hub-updating' }, keep: false };
     // the slot settled away (another Mac's discard, say) by the time the run classifies: the port finds neither
-    h.port.classify = async () => 'none';
+    h.port.classify = async () => ({ kind: 'none' });
     const run = await ready(h);
     await pressed(h, run);
     await settled(h);
@@ -609,6 +714,51 @@ describe('A29 and A34: the keys compared, and a run that stops after the code', 
     h.hub.hold.release!();
     await settled(h);
     expect(h.status()).toMatchObject({ step: 'done', outcome: { kind: 'added', synced: false } });
+  });
+});
+
+describe('the run ends with its enrollment, and with the sign-in (§11, A36)', () => {
+  it('a disconnect while the code is minted: the run fails, the mint is cancelled when it resolves, and a later start is not refused busy', async () => {
+    const h = await world();
+    h.hub.holdMint.armed = true;
+    const run = await ready(h);
+    await pressed(h, run);
+    await h.until(() => h.hub.holdMint.release !== null, 'the mint');
+    (h.session as unknown as { drop(): void }).drop();
+    await h.until(() => step(h) === 'failed', 'the failure');
+    expect(h.status()).toMatchObject({ failure: { reason: 'connection-lost', step: 'enrolling', left: null } });
+    h.hub.holdMint.release!();
+    await h.until(() => h.hub.enrollments.length === 1, 'the mint resolved');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(h.enrollment.status()).toBeNull();
+    expect(enrollRan(h)).toEqual([]);
+    expect(await h.enrollment.start({ name: 'gpu-box' }, OTHER_WINDOW, 'sheet')).toMatchObject({ ok: true });
+  });
+
+  it('the sign-in ending drops a run before the code, ends Installing `install-stopped`, and classifies a run after the code', async () => {
+    const a = await world();
+    await ready(a);
+    a.signOut();
+    await a.until(() => a.run.status() === null, 'the drop');
+    expect(a.opens[0]!.closed).toBe(true);
+
+    const b = await world();
+    const rb = await ready(b);
+    b.installHangs = true;
+    await pressed(b, rb);
+    await b.until(() => b.installs === 1, 'the install');
+    b.signOut();
+    expect(b.status()).toMatchObject({ step: 'failed', failure: { reason: 'install-stopped', step: 'installing' } });
+
+    const c = await world();
+    c.dialogAnswer = 1;
+    const rc = await ready(c);
+    await pressed(c, rc);
+    await settled(c);
+    expect(c.status()).toMatchObject({ step: 'approving', approval: 'cancelled' });
+    c.signOut();
+    await c.until(() => step(c) === 'failed', 'the stop');
+    expect(c.status()).toMatchObject({ failure: { reason: 'stopped', step: 'approving', left: 'unsigned' } });
   });
 });
 
@@ -698,6 +848,51 @@ describe('updates (§10)', () => {
       expect(h.installs).toBe(0);
       expect(h.links.read(null)[0]!.mawsd).toEqual({ sha: mawsd === null ? null : mawsd.sha, stands, against: APP.sha });
     }
+  });
+
+  it("the lock's refusal of a newer build records that build, read again; one that does not read hides nothing", async () => {
+    const newer = { sha: 'd'.repeat(40), order: 300 };
+    const h = await world();
+    await linked(h, { sha: 'c'.repeat(40), order: 100 });
+    h.installAnswer = async (m) => {
+      m.installed = { state: 'identified', identity: newer }; // another Mac installed it meanwhile
+      throw { reason: 'newer', values: {}, technical: 'newer there' };
+    };
+    await update(h);
+    await settled(h);
+    expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'newer', step: 'installing' } });
+    expect(h.links.read(null)[0]!.mawsd).toEqual({ sha: newer.sha, stands: 'newer', against: APP.sha });
+
+    const g = await world();
+    await linked(g, { sha: 'c'.repeat(40), order: 100 });
+    g.installAnswer = async (m) => {
+      m.installed = { state: 'unknown' };
+      throw { reason: 'newer', values: {}, technical: 'newer there' };
+    };
+    await update(g);
+    await settled(g);
+    expect(g.links.read(null)[0]!.mawsd).toEqual({ sha: 'c'.repeat(40), stands: 'older', against: APP.sha }); // the check's
+  });
+
+  it('a failed or stopped update refreshes the link with what its check established', async () => {
+    const h = await world();
+    await linked(h, { sha: 'c'.repeat(40), order: 100 });
+    h.installAnswer = async () => {
+      throw { reason: 'copy', values: {}, technical: 'the copy failed' };
+    };
+    await update(h);
+    await settled(h);
+    expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'copy' } });
+    expect(h.links.read(null)[0]!.mawsd).toEqual({ sha: 'c'.repeat(40), stands: 'older', against: APP.sha });
+
+    const g = await world();
+    await linked(g, { sha: 'c'.repeat(40), order: 100 });
+    g.installHangs = true;
+    const started = await update(g);
+    await g.until(() => g.installs === 1, 'the install');
+    await g.run.cancel({ run: started.ok ? started.run : 0 });
+    expect(g.status()).toMatchObject({ step: 'failed', failure: { reason: 'install-stopped' } });
+    expect(g.links.read(null)[0]!.mawsd).toEqual({ sha: 'c'.repeat(40), stands: 'older', against: APP.sha });
   });
 
   it('an address that now leads to another machine fails `other-machine`; a ref with no link is `no-link`', async () => {
