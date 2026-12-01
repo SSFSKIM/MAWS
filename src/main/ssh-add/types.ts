@@ -21,7 +21,7 @@ export type MachineFacts = {
   libc: { kind: 'glibc'; version: string } | { kind: 'musl' } | null; // Linux only
   userManager: boolean | null; // a systemd user manager answers; Linux only
   linger: boolean | null; // Linux only
-  unitProfile: string | null; // the profile mawsd.service is configured with (its environment files' over its Environment); Linux only
+  unitProfile: string | null; // the profile mawsd.service is configured with: its manager's merged Environment; Linux only
   unitRunningProfile: string | null; // the profile a running mawsd.service's main process has; Linux only
   unitUnreadable: string | null; // what of mawsd.service could not be established, so its profile is not known (refused as A20's)
   profile: string; // the default profile directory, as mawsd computes it (src/shared/daemon/profile.ts)

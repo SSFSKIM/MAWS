@@ -186,12 +186,17 @@ describe.skipIf(!LIVE)('Add machine over SSH on a real host (M4)', { timeout: 60
     expect((await releaseLink()).stdout).toBe(`releases/${newer.pack.release}`);
   });
 
-  it('refuses a unit configured for another profile while its daemon still runs under the default, and after it stops (A20)', async () => {
+  it('refuses a unit configured for another profile: edited and not reloaded, while its daemon still runs under the default, after it stops, and with an EnvironmentFile (A20)', async () => {
     expect(facts).toMatchObject({ unitProfile: facts.profile, unitRunningProfile: facts.profile, unitUnreadable: null });
     const dropIn = `${facts.home}/.config/systemd/user/mawsd.service.d`;
     const envFile = `${facts.home}/.config/maws-live.env`;
-    await sh(probe, 'mkdir -p "$1" && printf "[Service]\\nEnvironment=MAWS_USER_DATA=/srv/elsewhere/\\n" > "$1/zz-live.conf" && systemctl --user daemon-reload', [dropIn]);
+    await sh(probe, 'mkdir -p "$1" && printf "[Service]\\nEnvironment=MAWS_USER_DATA=/srv/elsewhere/\\n" > "$1/zz-live.conf"', [dropIn]);
     try {
+      const edited = await probeMachine(probe); // on disk, not yet loaded: the install's reload would apply it
+      expect(edited.unitUnreadable).toContain('NeedDaemonReload yes');
+      expect(refuseMachine(edited, newer.pack)).toMatchObject({ reason: 'other-profile' });
+      record('facts-drop-in-unloaded.json', edited);
+      await sh(probe, 'systemctl --user daemon-reload');
       const running = await probeMachine(probe); // the daemon runs as it started; a restart would bring it up elsewhere
       expect(running).toMatchObject({ unitRunningProfile: facts.profile, unitProfile: '/srv/elsewhere', unitUnreadable: null });
       expect(refuseMachine(running, newer.pack)).toMatchObject({ reason: 'other-profile', values: { profile: '/srv/elsewhere' } });
@@ -201,15 +206,11 @@ describe.skipIf(!LIVE)('Add machine over SSH on a real host (M4)', { timeout: 60
       expect(stopped).toMatchObject({ unitRunningProfile: null, unitProfile: '/srv/elsewhere' });
       expect(refuseMachine(stopped, newer.pack)).toMatchObject({ reason: 'other-profile', values: { profile: '/srv/elsewhere' } });
       record('facts-drop-in.json', stopped);
-      await sh(probe, 'printf "MAWS_USER_DATA=/srv/filed\\n" > "$2" && printf "EnvironmentFile=%s\\n" "$2" >> "$1/zz-live.conf" && systemctl --user daemon-reload', [dropIn, envFile]);
-      const filed = await probeMachine(probe);
-      expect(filed).toMatchObject({ unitProfile: '/srv/filed', unitUnreadable: null });
+      await sh(probe, 'printf "[Service]\\nEnvironmentFile=%s\\n" "$2" > "$1/zz-live.conf" && printf "MAWS_USER_DATA=%s\\n" "$3" > "$2" && systemctl --user daemon-reload', [dropIn, envFile, facts.profile]);
+      const filed = await probeMachine(probe); // even one that names the default: MAWS's unit has none, and none is read
+      expect(filed.unitUnreadable).toContain('maws-live.env');
+      expect(refuseMachine(filed, newer.pack)).toMatchObject({ reason: 'other-profile', technical: expect.stringContaining('EnvironmentFile') });
       record('facts-env-file.json', filed);
-      await sh(probe, 'printf "EnvironmentFile=-%s.absent\\n" "$2" >> "$1/zz-live.conf" && systemctl --user daemon-reload', [dropIn, envFile]);
-      const absent = await probeMachine(probe); // a `-` file that is not there: not established, so refused
-      expect(absent.unitUnreadable).toContain('maws-live.env.absent');
-      expect(refuseMachine(absent, newer.pack)).toMatchObject({ reason: 'other-profile' });
-      record('facts-env-file-absent.json', absent);
     } finally {
       await sh(probe, 'rm -rf "$1" "$2" && systemctl --user daemon-reload && systemctl --user start mawsd.service', [dropIn, envFile]);
     }

@@ -13,14 +13,15 @@
 // refused `unusual-home`) before any path is printed, since a line would split and no remote command could quote it.
 // A20's profile is refused unless it is established. Two are read, and both must be the default one: the profile a
 // running mawsd.service's main process has (`/proc/<MainPID>/environ`), and the one the unit is configured with, which
-// the install's reload and restart would bring it up under: the user manager's own account (`systemctl --user show`),
-// so a drop-in, another search path or several `Environment=` lines count as systemd counts them, with an
-// `EnvironmentFile=` overriding them, the last ruling. Whatever cannot be established exactly prints `unit_unreadable`
-// and is refused as of another profile: a query that fails (LoadState's included), a load state other than loaded or
-// not-found, a unit file in the default place the manager has not loaded, an environment file entry that is not a
-// plain absolute path to a readable file (a pattern, a `-` file that is not there), a file with a continued line, and
-// in the reader a value it cannot unquote exactly, or an empty one. Paths are compared as `join` leaves them, so
-// `XDG_CONFIG_HOME=/x/` names the same profile as `/x`.
+// the install's reload and restart would bring it up under: the user manager's own merged Environment (`systemctl
+// --user show`), so a drop-in, another search path or several `Environment=` lines count as systemd counts them.
+// Whatever cannot be established prints `unit_unreadable` and is refused as of another profile: a query that fails
+// (LoadState's included), a load state other than loaded or not-found, a unit file in the default place the manager has
+// not loaded, files changed since it loaded them (NeedDaemonReload: the install's reload would apply them), and any
+// EnvironmentFile= at all: MAWS's own unit names its profile in Environment= alone, and a file systemd reads (where a
+// quoted value may span lines) is not one this reads. The probe never reloads. In the reader, an empty assignment is
+// not established either. Paths are compared as `join` leaves them, so `XDG_CONFIG_HOME=/x/` names the same profile
+// as `/x`.
 // It is written for any POSIX sh (dash, a Mac's bash 3.2), and it computes the default profile as mawsd does
 // (src/shared/daemon/profile.ts: `${XDG_CONFIG_HOME:-~/.config}/MAWS` on Linux, an absolute XDG_CONFIG_HOME only, and
 // `~/Library/Application Support/MAWS` on a Mac). An installed release's identity is read with that release's own Node
@@ -90,25 +91,15 @@ export const PROBE_SCRIPT = String.raw`probe() {
     if [ "$load" = loaded ]; then
       if environment=$(unit Environment); then say unit_environment "$environment"; else say unit_unreadable Environment; fi
       if files=$(unit EnvironmentFiles); then
-        printf '%s\n' "$files" | while IFS= read -r line; do
-          [ -n "$line" ] || continue
-          file=$(printf '%s\n' "$line" | sed -n 's/^\(\/.*\) (ignore_errors=[a-z]*)$/\1/p')
-          case "$file" in
-            '') say unit_unreadable "EnvironmentFile $line: not an absolute path" ;;
-            *[[*?]*) say unit_unreadable "EnvironmentFile $file: a pattern" ;;
-            *)
-              if [ ! -f "$file" ] || [ ! -r "$file" ]; then
-                say unit_unreadable "EnvironmentFile $file: not a file that can be read"
-              elif grep -q '\\$' "$file" 2>/dev/null; then
-                say unit_unreadable "EnvironmentFile $file: a continued line"
-              else
-                sed -n 's/^[[:space:]]*MAWS_USER_DATA[[:space:]]*=[[:space:]]*/unit_file_profile=/p' "$file" 2>/dev/null || say unit_unreadable "EnvironmentFile $file"
-              fi
-              ;;
-          esac
-        done
+        entries=$(printf '%s\n' "$files" | sed '/^[[:space:]]*$/d' | tr '\n' ';')
+        [ -z "$entries" ] || say unit_unreadable "EnvironmentFile $entries (MAWS's unit names none)"
       else
         say unit_unreadable EnvironmentFiles
+      fi
+      if reload=$(unit NeedDaemonReload); then
+        [ "$reload" = no ] || say unit_unreadable "NeedDaemonReload $reload (its files changed since they were loaded)"
+      else
+        say unit_unreadable NeedDaemonReload
       fi
       if pid=$(unit MainPID); then
         case "$pid" in
@@ -177,31 +168,20 @@ export function environmentWords(text: string): string[] {
   return words;
 }
 
-// An environment file's value, when it can be read exactly: bare with no quote or backslash, or wholly in one pair of
-// quotes (a double-quoted one's backslash escapes undone); trailing blanks dropped. Null for anything else.
-function fileValue(raw: string): string | null {
-  const value = raw.trimEnd();
-  const double = /^"((?:[^"\\]|\\.)*)"$/.exec(value);
-  if (double) return double[1]!.replace(/\\(.)/g, '$1');
-  const single = /^'([^']*)'$/.exec(value);
-  if (single) return single[1]!;
-  return /["'\\]/.test(value) ? null : value;
-}
-
-// The unit's two profiles (A20), and what of it could not be established. The configured one is the last environment
-// file's assignment, else the last of the manager's merged Environment; none for a unit the manager has not loaded or
-// that assigns none. An assignment that cannot be read exactly, or is empty, is not established.
+// The unit's two profiles (A20), and what of it could not be established. The configured one is the last assignment of
+// the manager's merged Environment; none for a unit the manager has not loaded or that assigns none. An empty one is not
+// established.
 function unitOf(values: Map<string, string>): Pick<MachineFacts, 'unitProfile' | 'unitRunningProfile' | 'unitUnreadable'> {
   const running = values.get('unit_running_profile');
   const unitRunningProfile = running === undefined || running === '' ? null : normalPath(running);
   let unreadable = values.get('unit_unreadable') ?? null;
   let configured: string | null = null;
   if (values.get('unit_load') === 'loaded') {
-    const file = values.get('unit_file_profile');
-    const assigned = environmentWords(values.get('unit_environment') ?? '').filter((word) => word.startsWith('MAWS_USER_DATA='));
-    const value = file !== undefined ? fileValue(file) : assigned.at(-1)?.slice('MAWS_USER_DATA='.length);
-    if (value === null) unreadable ??= `an environment file's MAWS_USER_DATA that cannot be read exactly: ${file}`;
-    else if (value === '') unreadable ??= 'MAWS_USER_DATA is assigned empty';
+    const value = environmentWords(values.get('unit_environment') ?? '')
+      .filter((word) => word.startsWith('MAWS_USER_DATA='))
+      .at(-1)
+      ?.slice('MAWS_USER_DATA='.length);
+    if (value === '') unreadable ??= 'MAWS_USER_DATA is assigned empty';
     else if (value !== undefined) configured = normalPath(value);
   }
   return { unitProfile: configured, unitRunningProfile, unitUnreadable: unreadable };
