@@ -10,7 +10,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
 import { FakeLink, MINI, type FakeSub } from '../../../test/lane-b/fake-link';
 import { item } from '../../../test/support/builders';
-import { createRemoteAttention, type RemoteAttentionChange } from './remote-attention';
+import { createRemoteAttention, rowOfItem, type RemoteAttentionChange } from './remote-attention';
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -35,9 +35,14 @@ function lab() {
   const unfed: MachineRef[] = [];
   /** What the machine's sessions' streams hold (fix wave 3). */
   const streams = new Map<MachineRef, AttentionItem[]>();
+  /** The question sheet's C6.2 (Z9): the org's listed rows' lanes, and the lanes this app holds, by `<machine>/<id>`; none by default. */
+  const rows = new Map<string, 'A' | 'B'>();
+  const held = new Set<string>();
   const attention = createRemoteAttention({
     unfed: (machine) => void unfed.push(machine),
     streamItems: (machine) => streams.get(machine) ?? [],
+    laneOf: (machine, session) => rows.get(`${machine}/${session}`) ?? null,
+    holds: (machine, app) => held.has(`${machine}/${app}`),
     remote: (machine) => links.get(machine) ?? null,
     onRemote: (listener) => (roster.add(listener), () => void roster.delete(listener)),
     emit: (machine, name, payload) => {
@@ -62,7 +67,13 @@ function lab() {
   let seq = 0;
   const change = (app: string, items: AttentionItem[], sub: FakeSub = feed()) => sub.sink.event({ epoch: EPOCH, seq: ++seq }, { appSessionId: app, items });
   const said = (name: EventName, machine: MachineRef = MINI) => emitted.filter((e) => e.name === name && e.machine === machine).map((e) => e.payload);
-  return { links, add, mini, attention, emitted, logs, changes, unfed, streams, rosterIs, feeds, feed, snapshot, change, said };
+  /** C6.2: an opening in the listed shape (`{items, silent}`), and a change in it (`{appSessionId, items, silent}`). */
+  const listed = (items: AttentionItem[], silent: string[] = [], sub: FakeSub = feed()) => {
+    sub.sink.subbed('snapshot', { epoch: EPOCH, seq: 0 });
+    sub.sink.snapshot({ epoch: EPOCH, seq: 0 }, { items, silent });
+  };
+  const listedChange = (app: string, items: AttentionItem[], silent: string[] = [], sub: FakeSub = feed()) => sub.sink.event({ epoch: EPOCH, seq: ++seq }, { appSessionId: app, items, silent });
+  return { links, add, mini, attention, emitted, logs, changes, unfed, streams, rows, held, rosterIs, feeds, feed, snapshot, change, listed, listedChange, said };
 }
 
 const permission = (app: string, at = T) => item(app, 'permission', at);
@@ -421,5 +432,192 @@ describe('greyed by the machine’s phase', () => {
     l.snapshot([a]);
     l.mini.end('removed');
     expect(l.said('remote.attention').at(-1)).toEqual({ machine: MINI, items: [a], greyed: true });
+  });
+});
+
+// The question sheet's C6.2 M1 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md, §Q1, Z7 and Z9): the
+// feed's bodies where both sides listed `rl2.sheet`, read by their own shape, and each sheet item said under the row the
+// org's listings give its session, or held back until they give one.
+describe('the listed shape', () => {
+  const TERMINAL = '5eed0000-0000-4000-8000-0000000000a1'; // a terminal session's engine session id: its row
+  const RUN = '5eed0000-0000-4000-8000-0000000000b1'; // a MAWS-run session's current engine session
+  /** A sheet question of `engine`'s record, listed under the wire group `app` (the app session the machine's index joins it to). */
+  const sheet = (app: string, engine: string, question: string, at = T, call = `toolu_${question}`) =>
+    item(app, 'async_input', at, { id: `sheet:${engine}:${question}` as AttentionItem['id'], sessionId: engine as never, request: { requestId: question as never, toolUseId: call as never, taskId: null, agentId: null } });
+  const rewritten = (one: AttentionItem, row: string) => ({ ...one, appSessionId: row });
+  const sessions = (l: ReturnType<typeof lab>) => [...l.attention.machine(MINI)!.sessions];
+
+  it('holds a listed snapshot’s items and silent ids; a change’s silent ids replace its wire group’s and no other’s', () => {
+    const l = lab();
+    l.rows.set(`${MINI}/app-1`, 'B').set(`${MINI}/app-2`, 'B');
+    l.rosterIs(MINI);
+    const q1 = sheet('app-1', RUN, 'q1');
+    const q2 = sheet('app-2', TERMINAL.replace('a1', 'c1'), 'q1');
+    const a = permission('app-1');
+    l.listed([a, q1, q2], [q1.id, q2.id]);
+    expect(l.said('remote.attention')).toEqual([{ machine: MINI, items: [a, q1, q2], greyed: false }]);
+    expect([...l.attention.machine(MINI)!.silent]).toEqual([q1.id, q2.id]);
+    const q3 = sheet('app-1', RUN, 'q2');
+    l.listedChange('app-1', [a, q1, q3], [q1.id]);
+    expect([...l.attention.machine(MINI)!.silent].sort()).toEqual([q1.id, q2.id].sort());
+    l.listedChange('app-2', [q2], []);
+    expect([...l.attention.machine(MINI)!.silent]).toEqual([q1.id]);
+    expect(l.said('attention.changed')).toEqual([{ appSessionId: 'app-1', items: [a, q1, q3] }]); // app-2's list did not move
+  });
+
+  it('reads an array as today’s snapshot, holding no silence; drops a value of neither shape, logging it; ends the feed on an `omitted` one as today', () => {
+    const l = lab();
+    l.rosterIs(MINI);
+    const q1 = sheet('app-t', TERMINAL, 'q1');
+    l.rows.set(`${MINI}/${TERMINAL}`, 'A');
+    l.snapshot([q1]);
+    expect(sessions(l)).toEqual([['app-t', [q1]]]); // today's shape places nothing and holds nothing back
+    expect(l.attention.machine(MINI)!.silent.size).toBe(0);
+    expect(l.attention.machine(MINI)!.unplaced).toEqual([]);
+    l.change('app-t', [q1, sheet('app-t', TERMINAL, 'q2')]);
+    expect(l.said('attention.changed').map((c) => c.appSessionId)).toEqual(['app-t']);
+
+    const sub = l.feed();
+    sub.sink.snapshot({ epoch: EPOCH, seq: 0 }, { items: [q1] }); // no `silent`: neither shape
+    sub.sink.snapshot({ epoch: EPOCH, seq: 0 }, 'nothing');
+    expect(l.logs.filter((line) => line.includes('an attention snapshot doesn’t read'))).toHaveLength(2);
+    expect(l.said('remote.attention')).toHaveLength(1);
+
+    sub.sink.snapshot({ epoch: EPOCH, seq: 0 }, { omitted: 'too-large' });
+    expect(sub.closed).toBe(true);
+    expect(l.attention.fed(MINI)).toBe(false);
+  });
+
+  it('places each sheet item by Z9’s table: a listed terminal session’s engine session, a listed MAWS-run session’s app session, one this app holds, and none', () => {
+    const placed = (lanes: Record<string, 'A' | 'B'>, held: string[] = []) => ({ laneOf: (session: string) => lanes[session] ?? null, holds: (app: string) => held.includes(app) });
+    const q = sheet('app-t', TERMINAL, 'q1');
+    expect(rowOfItem(q, 'app-t', placed({ [TERMINAL]: 'A' }))).toBe(TERMINAL);
+    expect(rowOfItem(q, 'app-t', placed({ 'app-t': 'B' }))).toBe('app-t');
+    expect(rowOfItem(q, 'app-t', placed({}, ['app-t']))).toBe('app-t');
+    expect(rowOfItem(q, 'app-t', placed({}))).toBeNull();
+    expect(rowOfItem(permission('app-t'), 'app-t', placed({}))).toBe('app-t'); // not a sheet item: its wire group
+
+    const l = lab();
+    l.rosterIs(MINI);
+    const terminal = sheet('app-t', TERMINAL, 'q1');
+    const run = sheet('app-r', RUN, 'q1');
+    const spawned = sheet('app-s', '5eed0000-0000-4000-8000-0000000000d1', 'q1');
+    const unknown = sheet('app-u', '5eed0000-0000-4000-8000-0000000000e1', 'q1');
+    l.rows.set(`${MINI}/${TERMINAL}`, 'A').set(`${MINI}/app-r`, 'B');
+    l.held.add(`${MINI}/app-s`);
+    l.listed([terminal, run, spawned, unknown], [unknown.id]);
+    expect(sessions(l)).toEqual([[TERMINAL, [rewritten(terminal, TERMINAL)]], ['app-r', [run]], ['app-s', [spawned]]]);
+    expect(l.attention.machine(MINI)!.unplaced).toEqual([unknown]);
+    expect(l.said('remote.attention')).toEqual([{ machine: MINI, items: [rewritten(terminal, TERMINAL), run, spawned], greyed: false }]); // a held item is said nowhere
+
+    // the rows change: the held item is said once, under its row, with its silence
+    l.rows.set(`${MINI}/app-u`, 'B');
+    l.attention.rowsChanged();
+    l.attention.rowsChanged();
+    expect(l.said('attention.changed')).toEqual([{ appSessionId: 'app-u', items: [unknown] }]);
+    expect(l.attention.machine(MINI)!.unplaced).toEqual([]);
+    expect(l.attention.machine(MINI)!.silent.has(unknown.id)).toBe(true);
+    expect(l.changes.slice(-2)).toEqual([{ machine: MINI, kind: 'session', app: 'app-u' }, { machine: MINI, kind: 'held' }]); // the held items moved too
+  });
+
+  it('tells the notifier when only the held items, or their silence, move', () => {
+    const l = lab();
+    l.rosterIs(MINI);
+    l.listed([]);
+    const q1 = sheet('app-t', TERMINAL, 'q1');
+    l.listedChange('app-t', [q1], [q1.id]);
+    expect(l.said('attention.changed')).toEqual([]); // no row moved: nothing said to the window
+    expect(l.changes.at(-1)).toEqual({ machine: MINI, kind: 'held' });
+    expect(l.attention.machine(MINI)).toMatchObject({ unplaced: [q1] });
+    l.listedChange('app-t', [q1], []);
+    expect(l.changes.at(-1)).toEqual({ machine: MINI, kind: 'held' }); // its silence moved
+    const told = l.changes.length;
+    l.listedChange('app-t', [q1], []);
+    expect(l.changes).toHaveLength(told); // nothing moved
+  });
+
+  it('keeps a broker item in its wire group whatever its sheet item’s row, and holds no broker item back', () => {
+    const l = lab();
+    l.rosterIs(MINI);
+    const asked = permission('app-t');
+    const q = sheet('app-t', TERMINAL, 'q1');
+    l.listed([asked, q]);
+    expect(sessions(l)).toEqual([['app-t', [asked]]]);
+    expect(l.attention.machine(MINI)!.unplaced).toEqual([q]);
+    l.rows.set(`${MINI}/${TERMINAL}`, 'A');
+    l.attention.rowsChanged();
+    expect(sessions(l)).toEqual([['app-t', [asked]], [TERMINAL, [rewritten(q, TERMINAL)]]]);
+  });
+
+  it('keeps the wire’s order of sessions, a rewritten row at the place its group first appears', () => {
+    const l = lab();
+    l.rosterIs(MINI);
+    l.rows.set(`${MINI}/${TERMINAL}`, 'A').set(`${MINI}/app-a`, 'B').set(`${MINI}/app-z`, 'B');
+    // the endpoint orders sessions by their earliest item, which is not their ids' order
+    const z = permission('app-z', '2026-11-01T09:00:00.000Z');
+    const t = sheet('app-m', TERMINAL, 'q1', '2026-11-01T09:30:00.000Z');
+    const a = sheet('app-a', RUN, 'q1', '2026-11-01T09:45:00.000Z');
+    l.listed([z, t, a]);
+    expect(sessions(l).map(([row]) => row)).toEqual(['app-z', TERMINAL, 'app-a']);
+    expect(l.said('remote.attention')[0]!.items).toEqual([z, rewritten(t, TERMINAL), a]);
+  });
+
+  it('takes an item that moves rows from the row it left before giving it to the one it joins', () => {
+    const l = lab();
+    l.rosterIs(MINI);
+    l.held.add(`${MINI}/app-t`); // this app holds the index's app session open before the listing names the terminal session
+    const q1 = sheet('app-t', TERMINAL, 'q1');
+    l.listed([q1]);
+    expect(sessions(l)).toEqual([['app-t', [q1]]]);
+    l.rows.set(`${MINI}/${TERMINAL}`, 'A');
+    l.attention.rowsChanged();
+    expect(l.said('attention.changed')).toEqual([{ appSessionId: 'app-t', items: [] }, { appSessionId: TERMINAL, items: [rewritten(q1, TERMINAL)] }]);
+    expect(l.changes.slice(-2)).toEqual([{ machine: MINI, kind: 'session', app: 'app-t' }, { machine: MINI, kind: 'session', app: TERMINAL }]);
+    expect(sessions(l)).toEqual([[TERMINAL, [rewritten(q1, TERMINAL)]]]);
+  });
+
+  it('says every row’s removals before any row’s additions, so no item is under two rows at once, also when a row gives one and takes another', () => {
+    const l = lab();
+    l.rosterIs(MINI);
+    const OTHER = '5eed0000-0000-4000-8000-0000000000a2';
+    l.rows.set(`${MINI}/app-x`, 'B').set(`${MINI}/${OTHER}`, 'A');
+    // the machine lists both records' items under one app session (its index's join): q1 of TERMINAL, q2 of OTHER
+    const q1 = sheet('app-x', TERMINAL, 'q1');
+    const q2 = sheet('app-x', OTHER, 'q1');
+    l.listed([q1, q2]);
+    expect(sessions(l)).toEqual([['app-x', [q1]], [OTHER, [rewritten(q2, OTHER)]]]);
+    // TERMINAL is listed as a terminal session and OTHER no longer is: app-x gives q1 to TERMINAL and takes q2 back
+    l.rows.set(`${MINI}/${TERMINAL}`, 'A').delete(`${MINI}/${OTHER}`);
+    const heard = l.changes.length;
+    l.attention.rowsChanged();
+    // the notifier hears each row once, at its final list: app-x not at its removal
+    expect(l.changes.slice(heard)).toEqual([OTHER, 'app-x', TERMINAL].map((app) => ({ machine: MINI, kind: 'session', app })));
+    const said = l.said('attention.changed') as Array<{ appSessionId: string; items: AttentionItem[] }>;
+    expect(said.map((c) => [c.appSessionId, c.items.map((i) => i.id)])).toEqual([
+      ['app-x', []],
+      [OTHER, []],
+      ['app-x', [q2.id]],
+      [TERMINAL, [q1.id]],
+    ]);
+    // as a window applies them: at no step is an item under two rows
+    const window = new Map<string, string[]>([['app-x', [q1.id]], [OTHER, [q2.id]]]);
+    for (const c of said) {
+      window.set(c.appSessionId, c.items.map((i) => i.id));
+      const all = [...window.values()].flat();
+      expect(new Set(all).size, JSON.stringify([...window])).toBe(all.length);
+    }
+    expect(sessions(l)).toEqual([[TERMINAL, [rewritten(q1, TERMINAL)]], ['app-x', [q2]]]);
+  });
+
+  it('places nothing and holds no silence while the sessions’ streams speak for the machine', () => {
+    const l = lab();
+    l.rosterIs(MINI);
+    const q1 = sheet('app-t', TERMINAL, 'q1');
+    l.listed([q1], [q1.id]);
+    l.feed().sink.ended('not-offered');
+    l.rows.set(`${MINI}/${TERMINAL}`, 'A');
+    l.attention.rowsChanged();
+    expect(l.attention.machine(MINI)).toMatchObject({ sessions: new Map(), unplaced: [] });
+    expect(l.attention.machine(MINI)!.silent.size).toBe(0);
   });
 });

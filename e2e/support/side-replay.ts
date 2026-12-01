@@ -222,6 +222,19 @@ export class SideJournal {
     return toolUseId;
   }
 
+  // The question sheet's C6.2 (M4): a call of sminos's tool in the sheet's form, which the engine runs without asking
+  // MAWS anything (sminos's own MCP server answers it): the assistant's `tool_use` of `mcp__sminos__AskUserQuestion` with
+  // `input` (seq 38's frame, its tool, id and input swapped, as `permission` makes it), then its result, `result` as the
+  // tool's text (seq 44's frame), which the transcript's row reads for the ids it confirmed ("Added q1, q2.").
+  sheetCall(prompt: string, toolUseId: string, input: Record<string, unknown>, result: string): void {
+    const call = swapped(frameOf(STEER_NEXT, 38), { [RECORDED.steer.session]: this.sessionId, [RECORDED.steer.prompt]: prompt }) as Frame & { message: Frame };
+    const use = { type: 'tool_use', id: toolUseId, name: 'mcp__sminos__AskUserQuestion', input, caller: { type: 'direct' } };
+    this.push('in', { ...call, uuid: this.uuid(), message: { ...call.message, content: [use] }, wire_tool_inputs: { [toolUseId]: input } });
+    const done = swapped(frameOf(STEER_NEXT, 44), { [RECORDED.steer.session]: this.sessionId }) as Frame & { message: Frame };
+    const text = [{ type: 'text', text: result }];
+    this.push('in', { ...done, uuid: this.uuid(), message: { role: 'user', content: [{ tool_use_id: toolUseId, type: 'tool_result', content: text }] }, tool_use_result: text });
+  }
+
   // P2-E1 (M5): a call of the `maws` server's tool `name`, asked and allowed as `permission` asks, then served by the
   // engine host itself: the assistant's `tool_use` of `mcp__maws__<name>` (seq 357), the engine's `can_use_tool` (seq
   // 359) and the host's `allow` (seq 363), the engine's `mcp_message` `tools/call` (seq 366) and the host's answer the

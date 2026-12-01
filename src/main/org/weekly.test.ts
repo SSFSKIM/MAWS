@@ -94,6 +94,8 @@ async function harness(options: { headAgeDays?: number; checkMs?: number } = {})
     /** Runs in the signer before its gate (its settle, the hub's chain read, the checks). */
     before: null as (() => Promise<void>) | null,
     gates,
+    /** Signs that have ended, asked or not: an ask's gate, the date's write and its taking back are behind each. */
+    ended: 0,
     focus: () => [...focus].forEach((listener) => listener()),
   };
   const signer: Pick<OrgSigner, 'maySign' | 'pending' | 'sign' | 'onChanged'> = {
@@ -101,12 +103,16 @@ async function harness(options: { headAgeDays?: number; checkMs?: number } = {})
     pending: () => t.pending,
     // As the signer does: everything before Touch ID, then the caller's gate right before it; a closed gate asks nothing.
     async sign(edit, options) {
-      await t.before?.();
-      if (options?.beforePrompt !== undefined && !(await options.beforePrompt())) return { ok: false, reason: 'cancelled', detail: 'not asked' };
-      const file = store.get();
-      asked.push({ edit, lastAsked: file === 'damaged' ? null : file.lastAsked, onDisk: disk()?.lastAsked ?? null });
-      await t.during?.();
-      return t.answer;
+      try {
+        await t.before?.();
+        if (options?.beforePrompt !== undefined && !(await options.beforePrompt())) return { ok: false, reason: 'cancelled', detail: 'not asked' };
+        const file = store.get();
+        asked.push({ edit, lastAsked: file === 'damaged' ? null : file.lastAsked, onDisk: disk()?.lastAsked ?? null });
+        await t.during?.();
+        return t.answer;
+      } finally {
+        t.ended++;
+      }
     },
     onChanged(listener) {
       signerListeners.add(listener);
@@ -222,6 +228,21 @@ describe('asking at a focus', () => {
   });
 });
 
+type Harness = Awaited<ReturnType<typeof harness>>;
+
+/** Holds the next signing.json write that `which` matches, before it lands: `held` once it is held, then `release()`. */
+function holdWrite(h: Harness, which: (value: SigningFile) => boolean): { held: Promise<void>; release(): void } {
+  let release!: () => void;
+  let holding!: () => void;
+  const held = new Promise<void>((resolve) => (holding = resolve));
+  h.t.gates.write = (value) => {
+    if (!which(value)) return;
+    h.t.gates.write = null;
+    return new Promise<void>((resolve) => ((release = resolve), holding()));
+  };
+  return { held, release: () => release() };
+}
+
 describe('focus at the moment Touch ID would ask', () => {
   it('asks nothing when no window is in front by then, and the day stays unspent for the next focus', async () => {
     const h = await harness();
@@ -235,7 +256,7 @@ describe('focus at the moment Touch ID would ask', () => {
     await held;
     h.t.focused = false;
     release();
-    await settle();
+    await until(() => h.t.ended === 1, 'the ask to end');
     expect(h.asked).toEqual([]);
     expect(h.disk()?.lastAsked ?? null).toBeNull();
 
@@ -249,19 +270,14 @@ describe('focus at the moment Touch ID would ask', () => {
   it('focus lost while `lastAsked` is written: the date is taken back and nothing is asked', async () => {
     const h = await harness();
     h.t.focused = true;
-    let release!: () => void;
-    let holding!: () => void;
-    const held = new Promise<void>((resolve) => (holding = resolve));
-    h.t.gates.write = (value) => {
-      if (value.lastAsked === null) return;
-      h.t.gates.write = null;
-      return new Promise<void>((resolve) => ((release = resolve), holding()));
-    };
+    const claim = holdWrite(h, (value) => value.lastAsked !== null);
     h.focus();
-    await held;
+    await claim.held;
     h.t.focused = false;
-    release();
-    await settle();
+    claim.release();
+    // The ask ends once the date is back on disk, however many writes the queue holds before that one (the hourly
+    // check's `lastNotified`, here every 10 ms, among them).
+    await until(() => h.t.ended === 1, 'the ask to end');
     expect(h.asked).toEqual([]);
     expect(h.disk()?.lastAsked ?? null).toBeNull();
 
@@ -270,12 +286,30 @@ describe('focus at the moment Touch ID would ask', () => {
     await until(() => h.asked.length === 1, 'the ask at the next focus');
   });
 
+  it('focus back while the date is being taken back: that focus asks, once the day is unspent again', async () => {
+    const h = await harness({ checkMs: 3_600_000 });
+    h.t.focused = true;
+    const claim = holdWrite(h, (value) => value.lastAsked !== null);
+    h.focus();
+    await claim.held;
+    h.t.focused = false;
+    const takeBack = holdWrite(h, (value) => value.lastAsked === null);
+    claim.release();
+    await takeBack.held;
+    // The person is back before the ask that lost them has ended.
+    h.t.focused = true;
+    h.focus();
+    takeBack.release();
+    await until(() => h.asked.length === 1, 'the ask at the focus that came back');
+    expect(h.asked[0].onDisk).toBe(iso(START));
+  });
+
   it('a signer that ends before its gate (the hub unread, say) spends no day', async () => {
     const h = await harness();
     h.t.focused = true;
     h.t.before = () => Promise.reject(new Error('the hub did not answer'));
     h.focus();
-    await settle();
+    await until(() => h.t.ended === 1, 'the ask to end');
     expect(h.asked).toEqual([]);
     expect(h.disk()).toBeNull();
   });

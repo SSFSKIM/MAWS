@@ -11,8 +11,8 @@
 //   front. The gate checks focus, writes `lastAsked` (before any prompt, so a crash never asks twice a day), and checks
 //   focus again once the write lands, Touch ID following synchronously; focus lost during the write takes the date back.
 //   An ask that never reached Touch ID (no window in front, or the signer ending before it) spends no day: the next
-//   focus asks. A cancel at Touch ID ends it for the day; the Org section's quiet line (`due`, `ageDays`) stays, with
-//   "Re-sign now" (`resign`), which signs at once.
+//   focus asks, a focus that came while that ask was ending included. A cancel at Touch ID ends it for the day; the
+//   Org section's quiet line (`due`, `ageDays`) stays, with "Re-sign now" (`resign`), which signs at once.
 // - Notifying: every WEEKLY_CHECK_MS, while due and no window is focused, if `lastNotified` is not within ASK_GAP_MS,
 //   `lastNotified` is written first, then one notification. Touch ID is never asked from the timer: a fingerprint is
 //   asked for only with a window in front.
@@ -127,12 +127,20 @@ export function startWeekly(deps: WeeklyDeps): Weekly {
     return false;
   }
 
+  /** A focus came while an ask was in flight: answered once that ask ends, if a window is still in front. */
+  let focusedAgain = false;
+
   async function ask(): Promise<void> {
     changed();
-    if (closed || asking || !due()) return;
+    if (asking) {
+      focusedAgain = true;
+      return;
+    }
+    if (closed || !due()) return;
     const file = deps.store.get();
     if (file === 'damaged' || within(file.lastAsked, now())) return;
     asking = true;
+    focusedAgain = false;
     try {
       let prompted = false;
       const outcome = await deps.signer.sign(noChangeEdit(), { beforePrompt: async () => (prompted = await gate()) });
@@ -144,6 +152,9 @@ export function startWeekly(deps: WeeklyDeps): Weekly {
       asking = false;
       changed();
     }
+    // An ask that never reached Touch ID ends only once its date is taken back, so a focus that came meanwhile is the
+    // next focus, and asks; after a prompt, the day is spent and it asks nothing.
+    if (focusedAgain && !closed && deps.focused()) return ask();
   }
 
   async function check(): Promise<void> {

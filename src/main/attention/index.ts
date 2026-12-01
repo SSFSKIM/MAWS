@@ -18,10 +18,11 @@ import type { RemoteAttention } from '../lane-b/remote-attention';
 import { startNotifier, type NotifierDeps, type NotifierView } from './notifier';
 
 // P5 O3-C (reader R1): the notifier reads the spine through its view (`view`), restored items marked silent in band.
-// P5 O7 M6: and other machines' attention beside it (`remote`, remote lane B's feeds; `remoteTitle`, the org rows').
+// P5 O7 M6: and other machines' attention beside it (`remote`, remote lane B's feeds; `remoteTitle`, the org rows'). The
+// question sheet's C6.2: `remoteQuestions`, the sheet questions of other machines accounted for (./remote-questions.ts).
 export function startAttention(
   view: NotifierView,
-  deps: { actions?: NotificationActions; settings(): Settings; port: Pick<ClientPort, 'notify' | 'badge' | 'focus'> } & Pick<NotifierDeps, 'remoteTitle'> & { remote?: NonNullable<NotifierDeps['remote']> & Pick<RemoteAttention, 'sayAgain'> },
+  deps: { actions?: NotificationActions; settings(): Settings; port: Pick<ClientPort, 'notify' | 'badge' | 'focus'> } & Pick<NotifierDeps, 'remoteTitle' | 'remoteQuestions'> & { remote?: NonNullable<NotifierDeps['remote']> & Pick<RemoteAttention, 'sayAgain'> },
 ): () => void {
   const viewing = new Map<ClientId, { appSessionId: AppSessionId | null; release(): void }>();
   registerMainHandler('attention.viewing', ({ appSessionId }, { client }) => {
@@ -56,7 +57,7 @@ export function startAttention(
 
   const isFocused = () => appWindows().some((win) => win.isFocused()); // E2: app windows only
   // Listen immediately, including during store retries; only restored arrivals are silent.
-  const stop = startNotifier(view, { port: deps.port, actions: deps.actions, isFocused, isViewing, navigate: relay.deliver, failure: relay.failure, settings: deps.settings, emit, emitFrom, remote: deps.remote, remoteTitle: deps.remoteTitle });
+  const stop = startNotifier(view, { port: deps.port, actions: deps.actions, isFocused, isViewing, navigate: relay.deliver, failure: relay.failure, settings: deps.settings, emit, emitFrom, remote: deps.remote, remoteTitle: deps.remoteTitle, remoteQuestions: deps.remoteQuestions });
   return () => { stop(); for (const page of viewing.values()) page.release(); };
 }
 

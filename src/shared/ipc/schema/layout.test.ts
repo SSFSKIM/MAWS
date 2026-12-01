@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as z from 'zod';
 import type { AgentId, AppSessionId } from '../../graph/ids';
 import type { MachineRef } from '../../machine/ref';
-import { commands, DestinationSchema, StoredDestinationSchema, EMPTY_STRIP, events, ExportFolderSchema, LAYOUT_DEFAULTS, type LayoutMain, type LayoutMainV1, LayoutKeySchema, LayoutMainSchema, PanelActiveNoSessionSchema, PanelParamsSchema, PanelSurfacesSchema, LayoutRegionsSchema, PanelPinnedSchema, PanelSessionStateSchema, storedMain, storedMainSchema, storedPanelSurfacesSchema, storedRegionsSchema, type Strip, stripOf, type TabRef, TabRefSchema, type TabTarget, tabId, UsageBannersSchema, retiredFront, pageAtStart, type Destination, QuitWaitSchema, FILES_TREE_EXPANDED_MAX, FilesTreeSchema, WindowZoomSchema, ZOOM_MAX, ZOOM_MIN } from './layout'; // the Task Board's B3 M2: the destination's schemas; C7: UsageBannersSchema; C12: QuitWaitSchema; UX wave U13a: the strip
+import { commands, DestinationSchema, StoredDestinationSchema, EMPTY_STRIP, events, ExportFolderSchema, LAYOUT_DEFAULTS, type LayoutMain, type LayoutMainV1, LayoutKeySchema, LayoutMainSchema, PanelActiveNoSessionSchema, PanelParamsSchema, PanelSurfacesSchema, LayoutRegionsSchema, PanelPinnedSchema, PanelSessionStateSchema, storedMain, storedMainSchema, storedPanelSurfacesSchema, storedRegionsSchema, type Strip, stripOf, type TabRef, TabRefSchema, type TabTarget, tabId, UsageBannersSchema, retiredFront, pageAtStart, type Destination, QuitWaitSchema, BtwSizeSchema, FILES_TREE_EXPANDED_MAX, FilesTreeSchema, WindowZoomSchema, ZOOM_MAX, ZOOM_MIN } from './layout'; // the Task Board's B3 M2: the destination's schemas; C7: UsageBannersSchema; C12: QuitWaitSchema; UX wave U13a: the strip
 
 // P5 O6 M2 (OX2): a layout holds addresses; one written before O6 held bare ids, every one the local machine's, and reads
 // lifted with it.
@@ -752,6 +752,19 @@ describe('the one strip, read from and stored as main.tabs', () => {
 
 // UX wave U6b-1 (docs/doperpowers/plans/2026-11-14-ux-wave-U6b-1-file-beside-chat.md, M3, Interfaces §A and §C): Files'
 // tree, one state per session under a key of its own
+// The owner, 2026-12-01: the side chat card's size, one for every side chat
+describe('btw.size', () => {
+  it('is a layout key that holds a width and a height in whole px, each null until dragged, and nothing else', () => {
+    expect(LayoutKeySchema.safeParse('btw.size').success).toBe(true);
+    expect(commands['layout.set'].input.safeParse({ key: 'btw.size', value: { version: 1, w: 420, h: null } }).success).toBe(true);
+    expect(BtwSizeSchema.safeParse({ version: 1, w: 420, h: 300 }).success).toBe(true);
+    expect(BtwSizeSchema.safeParse({ version: 1, w: null, h: null }).success).toBe(true);
+    for (const value of [{ version: 1, w: 420.5, h: null }, { version: 1, w: 0, h: null }, { version: 1, w: 420 }, { version: 2, w: 420, h: 300 }, { version: 1, w: 420, h: 300, x: 1 }]) {
+      expect(BtwSizeSchema.safeParse(value).success, JSON.stringify(value)).toBe(false);
+    }
+  });
+});
+
 describe('files.tree', () => {
   const tree = { width: 260, folded: false, expanded: ['/r', '/r/src'] };
   it('is a layout key outside the panel namespace', () => {

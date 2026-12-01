@@ -820,6 +820,38 @@ describe('the attention feed beside a session’s stream', () => {
   }
   const attentionOf = (l: ReturnType<typeof lab>) => l.of('attention.changed').filter((p) => p.appSessionId === APP).map((p) => (p.items as Array<{ id: string }>).map((i) => i.id));
 
+  // The question sheet's C6.2 (Z9): a sheet item no listing places goes under a session this app holds open, and only
+  // while a tab holds it: a lane a send alone keeps is not one the person can open from Needs you
+  it('places a sheet item under a session while a tab holds its lane, holds it back while a send alone keeps the lane, and places it again at the tab’s return', async () => {
+    const l = lab();
+    const engine = '5eed0000-0000-4000-8000-0000000000a9';
+    const question = { ...itemOf(APP, 'permission', `sheet:${engine}:q1`), sessionId: engine, kind: 'async_input', request: { requestId: 'q1', toolUseId: 'toolu_s1', taskId: null, agentId: null } };
+    await live(l);
+    l.link.peers = ['rl2.executor.machine', 'rl2.feeds', 'rl2.sheet'];
+    l.setLinks(new Map([[MINI, l.link]]));
+    const feed = l.link.open().find((s) => s.request.feed === 'attention')!;
+    feed.sink.subbed('snapshot', { epoch: 'attention:boot', seq: 0 });
+    feed.sink.snapshot({ epoch: 'attention:boot', seq: 0 }, { items: [question], silent: [] });
+    const placed = () => l.adapter.attention.machine(MINI)!.sessions.get(APP)?.map((i) => i.id) ?? [];
+    expect(placed()).toEqual([question.id]);
+
+    const sending = l.cmd('session.send', { appSessionId: APP, content: 'one' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(l.link.acts.map((a) => a.request.action)).toEqual(['session.send']);
+    l.setTabs(); // the tab closes; ten seconds on its lane is closed, kept only by the send out
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(placed()).toEqual([]);
+    expect(l.adapter.attention.machine(MINI)!.unplaced.map((i) => i.id)).toEqual([question.id]);
+    expect(attentionOf(l).at(-1)).toEqual([]);
+
+    l.setTabs(APP); // the tab is back: the lane the send kept is opened again
+    await vi.advanceTimersByTimeAsync(0);
+    expect(placed()).toEqual([question.id]);
+    expect(attentionOf(l).at(-1)).toEqual([question.id]);
+    l.link.acts[0].settle({ state: 'done', result: { messageUuid: null, disposition: 'sent', queueId: 'q1' } });
+    expect(await sending).toMatchObject({ ok: true });
+  });
+
   it('keeps a feed item the broker doesn’t hold through the stream’s opening and a page’s replay, which tells the feed’s items', async () => {
     const l = lab();
     fed(l, [error]);

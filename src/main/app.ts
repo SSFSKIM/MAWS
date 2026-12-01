@@ -77,6 +77,7 @@ import { createReach } from './net/reach'; // P5 O15 M2b: the window after a wak
 // C5 start (emit comes with C3's imports)
 import { notificationActions } from './attention/actions';
 import { startAttention } from './attention';
+import { openRemoteQuestions } from './attention/remote-questions'; // the question sheet's C6.2 (Z8)
 import { LayoutFileStore } from './layout/store';
 import { registerChatPanels } from './sessions/panel-lifetime';
 import { askToQuit, installQuitGuard, type BusyReport } from './lifecycle/quit-guard';
@@ -1119,6 +1120,8 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     // P5 O7 M6: other machines' items, from remote lane B's attention feeds, titled by their listed rows
     remote: remoteLaneB.attention,
     remoteTitle: (machine, app) => remoteRows.rows().rows.find((row) => row.machine === machine && row.session === app)?.title ?? null,
+    // the question sheet's C6.2 (Z8): another machine's sheet questions told once, across the app's restarts
+    remoteQuestions: openRemoteQuestions(join(app.getPath('userData'), 'attention', 'remote-questions.json')),
   }); // P5 O3-C (readers R1, R2)
   // C12: the busy report asks C9's pty host (read only: pty.list and pty.foreground)
   const quitGuard = installQuitGuard(view, { // P5 O3-C (reader R3)

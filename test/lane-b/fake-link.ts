@@ -48,7 +48,11 @@ export class FakeAct implements ActHandle {
 /** P5 O7 M3: a stream the adapter opened, which the suite drives through its sink. */
 export type FakeStream = { request: StreamRequest; sink: StreamSink; closed: string | null; sent: Uint8Array[]; controls: Array<Record<string, unknown>>; credited: number };
 
-export type FakeSub = { id: string; request: SubscribeRequest; sink: SubscriptionSink; closed: boolean; at: Cursor | null };
+/**
+ * `sent`: how many times the link transmitted it, each channel's `sub` (the question sheet's C6.2: the `sheet` feed is
+ * judged as the link's table judges it, below); every other subscription counts its making alone.
+ */
+export type FakeSub = { id: string; request: SubscribeRequest; sink: SubscriptionSink; closed: boolean; at: Cursor | null; sent: number };
 
 export class FakeLink implements RemoteLink {
   readonly machine: MachineRef;
@@ -164,10 +168,25 @@ export class FakeLink implements RemoteLink {
     for (const listener of [...this.#channelListeners]) listener('lost');
   }
 
+  /**
+   * The question sheet's C6.2: the `sheet` feed as the link's table (subs.ts) judges it on the channel current, at its
+   * making and on every channel after: sent where its endpoint listed `rl2.feeds` and `rl2.sheet`, ended `not-offered`,
+   * never sent, where it listed either not, and held while no channel is current.
+   */
+  #judgeSheet(sub: FakeSub): void {
+    const peers = this.peerCapabilities();
+    if (peers === null || sub.closed) return;
+    if (peers.includes('rl2.feeds') && peers.includes('rl2.sheet')) return void (sub.sent += 1);
+    queueMicrotask(() => {
+      if (!sub.closed) sub.sink.ended('not-offered');
+    });
+  }
+
   /** P5 O7 M5c: the next channel: a new peer list (its identity is the channel's, as the real link's is) and its `caps`. */
   relink(peers: string[] = [...this.peers]): void {
     this.peers = peers;
     this.#channel = true;
+    for (const sub of this.subs) if (sub.request.feed === 'sheet') this.#judgeSheet(sub); // sent again, as every kept subscription is
     for (const listener of [...this.#channelListeners]) listener('current');
     this.setCaps(this.#caps!);
   }
@@ -266,8 +285,10 @@ export class FakeLink implements RemoteLink {
 
   subscribe(request: SubscribeRequest, sink: SubscriptionSink): Subscription {
     // An `ended` is final: the real link removes the subscription, as the fake does.
-    const sub: FakeSub = { id: `sub-${++this.#subN}`, request, sink: { ...sink, ended: (reason) => ((sub.closed = true), sink.ended(reason)) }, closed: false, at: request.cursor ?? null };
+    const sub: FakeSub = { id: `sub-${++this.#subN}`, request, sink: { ...sink, ended: (reason) => ((sub.closed = true), sink.ended(reason)) }, closed: false, at: request.cursor ?? null, sent: 0 };
     this.subs.push(sub);
+    if (request.feed === 'sheet') this.#judgeSheet(sub);
+    else sub.sent = 1;
     return {
       id: sub.id,
       cursor: () => sub.at,

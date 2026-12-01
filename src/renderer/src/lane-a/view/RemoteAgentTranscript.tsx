@@ -20,6 +20,7 @@ import { useTranscriptStore } from '../../stores/transcript';
 import type { Row } from '../../transcript/model/rows';
 import type { TranscriptActions } from '../../transcript/view/context';
 import { Transcript, type TranscriptListHandle, type TranscriptProps } from '../../transcript/view/Transcript';
+import { useSheetKnown } from '../../tools/sheet/known'; // the question sheet's C6.2
 import { useRemoteAgentTranscript, type Unserved } from '../remote-source';
 import { remoteMachineName } from '../remote-session';
 import type { StreamBlock } from '../stream/layer';
@@ -66,6 +67,7 @@ export function RemoteAgentTranscript({ appSessionId, agentId, actions, renderRe
   const why = useStore(unserved, (s) => s.why);
   const machine = remoteMachineName(appSessionId);
   const since = useSince();
+  const sheetSession = useSheetKnown(appSessionId); // the question sheet's C6.2 (Z13): a subagent's sheet rows read the session's sheet
   const tail = useMemo(() => streamingRows(state.streaming, since), [state.streaming, since]);
   const list = useRef<TranscriptListHandle>(null);
   const rows = useTranscriptStore((s) => s.entries[transcript.key]?.rows ?? NO_ROWS);
@@ -100,7 +102,7 @@ export function RemoteAgentTranscript({ appSessionId, agentId, actions, renderRe
           {shown.words}
         </p>
       )}
-      <Transcript source={state.source} variant="child" actions={actions} renderRequest={renderRequest} className={className} handle={list} tail={tail} />
+      <Transcript source={state.source} variant="child" actions={actions} renderRequest={renderRequest} className={className} handle={list} tail={tail} sheetSession={sheetSession} />
     </>
   );
 }

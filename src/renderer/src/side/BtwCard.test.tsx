@@ -599,13 +599,25 @@ describe('a path in the card’s answer (U6b-4b)', () => {
     render(<BtwCard appSessionId={A} />);
     const chip = await within(card()!).findByRole('button', { name: 'a', description: '/work/a.ts' }); // the path is its tip (board ticket 815)
     act(() => void fireEvent.click(chip));
-    expect(vi.mocked(openFile).mock.calls).toEqual([[A, '/work/a.ts', 12, { main: false }]]); // one open per click, the tabs' reuse aside
-    expect(filesBeside(A)).toEqual([{ file: '/work/a.ts', line: 12, preview: true }]);
+    expect(vi.mocked(openFile).mock.calls).toEqual([[A, '/work/a.ts', 12, { main: false, apart: true }]]); // one open per click, the tabs' reuse aside
+    expect(filesBeside(A)).toEqual([{ file: '/work/a.ts', line: 12 }]); // a kept tab, as from the transcript
     act(() => void fireEvent.click(chip, { metaKey: true }));
-    expect(vi.mocked(openFile).mock.calls).toEqual([[A, '/work/a.ts', 12, { main: false }], [A, '/work/a.ts', 12, { main: true }]]);
+    expect(vi.mocked(openFile).mock.calls).toEqual([[A, '/work/a.ts', 12, { main: false, apart: true }], [A, '/work/a.ts', 12, { main: true, apart: true }]]);
     expect(mainFiles()).toEqual([expect.objectContaining({ path: '/work/a.ts', line: 12, appSessionId: A })]);
     expect(filesBeside(A)).toEqual([]);
     expect(filesBeside(B)).toEqual([]);
+  });
+
+  // The coordinator's ruling of 2026-12-01 on U6b-1's Decision Log 27: the side chat is part of the conversation, so a
+  // person's click on its answer's path adds a kept tab, and the preview tab keeps its file.
+  it('adds a kept tab beside the preview tab, which keeps its file', async () => {
+    listing([exchange({ response: 'See [a](/work/a.ts#L12).' })]);
+    act(() => void openFile(A, '/work/b.ts')); // the tree's single click: the preview tab
+    act(() => openBtwCard(A));
+    render(<BtwCard appSessionId={A} />);
+    const chip = await within(card()!).findByRole('button', { name: 'a', description: '/work/a.ts' });
+    act(() => void fireEvent.click(chip));
+    expect(filesBeside(A)).toEqual([{ file: '/work/b.ts', line: null, preview: true }, { file: '/work/a.ts', line: 12 }]);
   });
 
   it('a path outside the folders makes one read, by name, for the card’s session, refused as today', async () => {
@@ -614,7 +626,7 @@ describe('a path in the card’s answer (U6b-4b)', () => {
     render(<BtwCard appSessionId={A} />);
     const chip = await within(card()!).findByRole('button', { name: 'o', description: '/elsewhere/o.md' });
     act(() => void fireEvent.click(chip, { metaKey: true }));
-    expect(vi.mocked(openFile).mock.calls).toEqual([[A, '/elsewhere/o.md', undefined, { main: true }]]);
+    expect(vi.mocked(openFile).mock.calls).toEqual([[A, '/elsewhere/o.md', undefined, { main: true, apart: true }]]);
     const [tab] = mainFiles();
     expect(tab).toMatchObject({ path: '/elsewhere/o.md', appSessionId: A });
     render(<FileViewer tab={tab} />);

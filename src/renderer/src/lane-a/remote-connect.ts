@@ -10,9 +10,10 @@
 // - The agents tool reads its subagent tree and statuses from its plane (`remote-agents.ts`).
 // - UX wave U1a (UC-1, Interfaces §B): a pending request the session's machine said it took (main's `accepted` on the
 //   remote state, said once for every window of this device) is listed nowhere here, though the bridge still lists it.
-//   The mirror holds no mark of its own. And since the machine's attention feed never carries a terminal session's item
-//   while its snapshot replaces the machine's partition whole (`applyRemote`), the mirror writes its lists as mirrored
-//   (`applyMirrored`): a snapshot leaves them standing, a question's draft with them.
+//   The mirror holds no mark of its own. And since the machine's attention feed carries none of a terminal session's own
+//   requests while its snapshot replaces the machine's partition whole (`applyRemote`), the mirror writes its lists as
+//   mirrored (`applyMirrored`): a snapshot leaves them standing, a question's draft with them. The feed's one kind of item
+//   for such a session, a sheet question (the question sheet's C6.2, Z11), is laid after the mirror's in the same list.
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, AttentionId } from '@shared/graph/ids';
 import type { LaneAState } from '@shared/ipc/schema/lane-a';

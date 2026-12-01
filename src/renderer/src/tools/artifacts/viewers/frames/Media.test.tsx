@@ -1,6 +1,6 @@
 // P2-F W-V (L95, §2 item 6): a delivered video fits the pane by default (grown or shrunk, its aspect kept) and zooms in
 // and out, to actual size and back to fit from the bar above it; audio keeps its plain player.
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { installResizeObserver } from '../../../../test-support/resize';
 import { Media } from './Media';
@@ -31,6 +31,27 @@ describe('Media', () => {
     expect(drawn()).toEqual(['600px', '450px']);
     fireEvent.click(video); // a click is the player's own (play and pause), never a zoom
     expect(drawn()).toEqual(['600px', '450px']);
+  });
+
+  // The owner, 2026-12-01: a pinch (a wheel with ctrlKey) over a video zooms it as over a picture (MediaZoom.test.tsx).
+  it('zooms a video by a pinch, which the page does not get; a plain wheel is left to scroll', () => {
+    const { resize } = installResizeObserver();
+    render(<Media kind="video" url="maws-artifact://00000000-0000-4000-8000-000000000001/1/clip.webm" />);
+    const video = document.querySelector<HTMLVideoElement>('video[data-artifact-media="video"]')!;
+    Object.defineProperties(video, { videoWidth: { value: 160 }, videoHeight: { value: 120 } });
+    fireEvent.loadedMetadata(video);
+    const stage = document.querySelector('[data-zoom-stage]')!;
+    resize(stage, { width: 800, height: 450 });
+    const wheel = (ctrlKey: boolean) => {
+      const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -20 });
+      Object.defineProperty(event, 'ctrlKey', { value: ctrlKey }); // happy-dom's WheelEvent keeps no modifier
+      act(() => void stage.dispatchEvent(event));
+      return event.defaultPrevented;
+    };
+    expect(wheel(false)).toBe(false);
+    expect(video.style.width).toBe('600px');
+    expect(wheel(true)).toBe(true);
+    expect(video.style.width).toBe(`${Math.floor(160 * 3.75 * Math.exp(0.2))}px`);
   });
 
   it('draws audio as a plain player with no zoom', () => {

@@ -3,6 +3,7 @@ import { generateSigningKey, isAction, MESSAGE_MAX_BYTES, OP_HORIZON_S, type Act
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MachineRef } from '@shared/machine/ref';
 import type { SignedIn } from '../../org/session';
+import { putActOf } from '../../lane-b/remote-sheet';
 import { ActTable, type ActOutcome, type ActRequest } from './acts';
 import { timingOf } from './timing';
 
@@ -612,5 +613,83 @@ describe('an op asked about again', () => {
     expect(await settled(stale.outcome)).toEqual({ state: 'unknown', reason: 'expired' });
     const closed = h.table.requery({ ...op, opId: 'op-z' }, 'closed');
     expect(await settled(closed.outcome)).toEqual({ state: 'unknown', reason: 'closed' });
+  });
+});
+
+// The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md, B3, Z19's first fact):
+// a sheet's put as lane B's adapter builds it (`putActOf`), on this table. One sent and never acknowledged when its channel
+// is lost is sealed again under its operation id, so the machine's ledger answers a replay rather than running the door
+// again; never to a peer that lists no `rl2.sheet`; and one acknowledged before the loss is asked about, not sent again.
+describe('a sheet’s put', () => {
+  const SHEET_PEER = ['rl2.executor.machine', 'rl2.sheet'];
+  const line = { v: 1 as const, key: 'maws-00000001', kind: 'answer' as const, id: 'q1', revision: 1, picks: ['Yes'], by: 'maws' as const };
+  const put = () => putActOf({ session: '5eed0000-0000-4000-8000-000000000001', lines: [line] }, Date.now() + 60_000);
+
+  it('is sealed again on the next channel under the same operation id when it was sent and never acknowledged', async () => {
+    const h = await harness();
+    h.channel.peer = SHEET_PEER;
+    const handle = h.table.act(put(), null);
+    const first = h.acts()[0]!.action;
+    expect(first).toMatchObject({ action: 'sheet.put', args: { session: '5eed0000-0000-4000-8000-000000000001', lines: [line] } });
+    expect(first.session).toBeUndefined();
+    expect(first.context).toBeUndefined();
+    h.drop();
+    vi.advanceTimersByTime(5000);
+    h.reconnect();
+    const second = h.acts()[1]!.action;
+    expect(second).toMatchObject({ opId: first.opId, opCreated: first.opCreated, args: first.args });
+    expect(second.nonce).not.toBe(first.nonce);
+    expect(h.queries()).toEqual([]);
+    h.answer({ t: 'ack', opId: handle.opId, state: 'accepted' });
+    h.answer({ t: 'done', opId: handle.opId, outcome: { state: 'done', result: { ok: true, results: [{ key: 'maws-00000001', state: 'queued' }] } } });
+    expect(await settled(handle.outcome)).toEqual({ state: 'done', result: { ok: true, results: [{ key: 'maws-00000001', state: 'queued' }] } });
+  });
+
+  it('is not sent on a next channel whose endpoint lists no `rl2.sheet`, whether a copy went out before or none did', async () => {
+    const h = await harness();
+    h.channel.peer = SHEET_PEER;
+    const went = h.table.act(put(), null);
+    h.drop();
+    h.channel.peer = ['rl2.executor.machine']; // the machine came back as an older build
+    h.reconnect();
+    expect(await settled(went.outcome)).toEqual({ state: 'unknown', reason: 'not-offered' });
+    expect(h.acts()).toHaveLength(1);
+    expect(h.queries()).toEqual([]);
+
+    const held = await harness();
+    held.drop();
+    const waited = held.table.act(put(), null); // made with no channel: held for the channel that judges it
+    held.channel.peer = ['rl2.executor.machine'];
+    held.reconnect();
+    expect(await settled(waited.outcome)).toEqual({ state: 'refused', reason: 'not-offered' });
+    expect(held.sent).toEqual([]);
+  });
+
+  it('is held while no channel is current and transmitted on its first channel whose endpoint lists `rl2.sheet`', async () => {
+    const h = await harness();
+    h.drop();
+    const handle = h.table.act(put(), null); // made with no channel: held, nothing on the wire
+    expect(h.sent).toEqual([]);
+    expect(handle.progress()).toBe('waiting');
+    h.channel.peer = SHEET_PEER;
+    h.reconnect();
+    expect(h.acts().map((m) => [m.action.opId, m.action.action, m.action.args])).toEqual([[handle.opId, 'sheet.put', { session: '5eed0000-0000-4000-8000-000000000001', lines: [line] }]]);
+    expect(handle.progress()).toBe('sent');
+    h.answer({ t: 'ack', opId: handle.opId, state: 'accepted' });
+    h.answer({ t: 'done', opId: handle.opId, outcome: { state: 'done', result: { ok: true, results: [{ key: 'maws-00000001', state: 'queued' }] } } });
+    expect(await settled(handle.outcome)).toEqual({ state: 'done', result: { ok: true, results: [{ key: 'maws-00000001', state: 'queued' }] } });
+  });
+
+  it('is asked about on the next channel, and not sent again, when it was acknowledged before the loss', async () => {
+    const h = await harness();
+    h.channel.peer = SHEET_PEER;
+    const handle = h.table.act(put(), null);
+    h.answer({ t: 'ack', opId: handle.opId, state: 'accepted' });
+    h.drop();
+    h.reconnect();
+    expect(h.acts()).toHaveLength(1);
+    expect(h.queries()).toEqual([{ t: 'query', opId: handle.opId, opCreated: handle.opCreated, executor: 'machine' }]);
+    h.answer({ t: 'queried', opId: handle.opId, state: 'done', outcome: { state: 'done', result: { ok: true, results: [] } } });
+    expect(await settled(handle.outcome)).toEqual({ state: 'done', result: { ok: true, results: [] } });
   });
 });

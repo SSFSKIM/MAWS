@@ -40,14 +40,15 @@ export interface ResizerProps {
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 // The document's mark of a drag in progress, read by the rule that keeps frames from taking the drag's events. One fact
 // of the page with as many owners as there are live drags (two pointers make two), so it is a count, kept here: a drag
-// adds one at its press and takes it off at its end or its separator's unmount, and the mark goes at zero (Addendum 8).
+// adds one at its press and takes it off at its end or its separator's unmount, and the mark goes at zero (Addendum 8). A
+// drag handle of two axes, which no separator is (the side chat's corner), counts its drags here too.
 export const RESIZING_ATTRIBUTE = 'data-resizing';
 let liveDrags = 0;
-function dragStarted(): void {
+export function dragStarted(): void {
   liveDrags += 1;
   document.documentElement.setAttribute(RESIZING_ATTRIBUTE, '');
 }
-function dragEnded(): void {
+export function dragEnded(): void {
   liveDrags -= 1;
   if (liveDrags === 0) document.documentElement.removeAttribute(RESIZING_ATTRIBUTE);
 }
