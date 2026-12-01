@@ -4,7 +4,7 @@
 // a log may go into evidence a public repository's gate uploads. Pure but for the wrapper's text, which its test runs;
 // held by board-app-live.test.ts. B2's run's equivalents, which this reuses, are board-live.ts's.
 import { commandOf } from './board-live-lifecycle';
-import { DOPERPOWERS_SOURCE, engineOf, envHas, envValue, freshEvidence, PINNED_MODEL, RELAY_TOKEN, type ConfigDeps } from './board-live';
+import { DOPERPOWERS_SOURCE, engineOf, envHas, envValue, freshEvidence, PINNED_MODEL, RELAY_TOKEN, type ConfigDeps, type Row } from './board-live';
 
 /** The rig's last step that a run may stop after (BOARD_APP_UNTIL): Concrete Steps' M5 list to step 8, the switch. */
 export const APP_LAST_STEP = 8;
@@ -306,12 +306,13 @@ const ONE_CALL = /Run exactly this in one Bash call, changing nothing, then repl
 /**
  * The dry run's model, as the model stand-in's script answers a session's main request (C5's): when the request's last
  * message is a person's prompt that `oneCall` wrote, the one Bash call it gives, as it gives it; to anything else (the
- * call's result, a notice's turn, any other prompt) the text "OK". Only the replies differ from a paid run: the session,
- * its tools, its hooks and everything it runs are the engine's own.
+ * call's result, a notice's turn, any other prompt) the text "OK". The engine's messages of role `system` (its
+ * environment block, sent after the person's message) are no turn and are read past. Only the replies differ from a paid
+ * run: the session, its tools, its hooks and everything it runs are the engine's own.
  */
 export function dryReply(body: Record<string, unknown>): { bash: string } | { text: string } {
   const messages = Array.isArray(body.messages) ? (body.messages as { role?: unknown; content?: unknown }[]) : [];
-  const last = messages.at(-1);
+  const last = messages.filter((message) => message?.role !== 'system').at(-1);
   if (last?.role !== 'user') return { text: 'OK' };
   const blocks = typeof last.content === 'string' ? [{ type: 'text', text: last.content }] : Array.isArray(last.content) ? (last.content as { type?: unknown; text?: unknown }[]) : [];
   if (blocks.some((block) => block?.type === 'tool_result')) return { text: 'OK' };
@@ -320,6 +321,45 @@ export function dryReply(body: Record<string, unknown>): { bash: string } | { te
     if (found) return { bash: found[1]!.trim() };
   }
   return { text: 'OK' };
+}
+
+/** What the evidence keeps of a model request's shape: its tools' names, its messages' roles, the last message's block types. */
+export function requestShape(body: Record<string, unknown>): { tools: string[]; roles: string[]; lastBlocks: string[] } {
+  const tools = Array.isArray(body.tools) ? (body.tools as { name?: unknown; type?: unknown }[]).map((t) => String(t?.name ?? t?.type ?? '?')) : [];
+  const messages = Array.isArray(body.messages) ? (body.messages as { role?: unknown; content?: unknown }[]) : [];
+  const content = messages.at(-1)?.content;
+  const lastBlocks = content === undefined ? [] : Array.isArray(content) ? (content as { type?: unknown }[]).map((b) => String(b?.type ?? '?')) : [typeof content];
+  return { tools, roles: messages.map((m) => String(m?.role ?? '?')), lastBlocks };
+}
+
+// ---- what a started session's transcript shows ---------------------------------------------------------------------
+/**
+ * The installed plugins as a session's transcript shows them loaded: the skills its skill listings name
+ * (`<plugin>:<skill>`, from the listing's names or, without them, its lines), `listed` once any listing was written, and
+ * each of `plugins` with no skill among them. A plugin's start hooks may say nothing (sminos's says nothing to an
+ * unenrolled machine), so its skills are the proof that the engine loaded it.
+ */
+export function pluginSkills(rows: Row[], plugins: readonly string[]): { listed: boolean; skills: string[]; missing: string[] } {
+  const listings = rows.flatMap((row) => (row.type === 'attachment' && row.attachment?.type === 'skill_listing' ? [row.attachment as { content?: unknown; names?: unknown }] : []));
+  const names = listings.flatMap((a) => (Array.isArray(a.names) ? a.names.filter((n): n is string => typeof n === 'string') : typeof a.content === 'string' ? [...a.content.matchAll(/^- ([^\s:]+:[^\s:]+):/gm)].map((m) => m[1]!) : []));
+  const skills = [...new Set(names.filter((name) => plugins.some((plugin) => name.startsWith(`${plugin}:`))))];
+  return { listed: listings.length > 0, skills, missing: plugins.filter((plugin) => !skills.some((name) => name.startsWith(`${plugin}:`))) };
+}
+
+/**
+ * A dry run's model calls that the stand-in did not answer: each billed call (its usage given, the engine's synthetic
+ * turns apart) whose message id is not one the stand-in issues (`msg_stub_<n>`), once each. A dry run has none.
+ */
+export function unscriptedCalls(rows: Row[]): string[] {
+  const ids = rows.flatMap((row) => (row.type === 'assistant' && row.message?.usage && row.message.model !== '<synthetic>' && typeof row.message.id === 'string' && !row.message.id.startsWith('msg_stub_') ? [row.message.id] : []));
+  return [...new Set(ids)];
+}
+
+/** What a process is, for the sweep's evidence: its program and the first three words of its command line, each by its last part, up to its environment. */
+export function processWords(line: string): string {
+  const words = line.trim().split(/\s+/);
+  const end = words.findIndex((word, i) => i > 0 && word.includes('='));
+  return words.slice(0, end < 0 ? 4 : Math.min(end, 4)).map((word) => word.split('/').at(-1)).join(' ');
 }
 
 // ---- the board's words as the run reads them ---------------------------------------------------------------------------
