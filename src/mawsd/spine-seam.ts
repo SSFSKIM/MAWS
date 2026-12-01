@@ -250,6 +250,7 @@ export function createLazySpine(options: LazySpineOptions): LazySpine {
       throwIfYielded();
     } catch (error) {
       if (root) {
+        root.releasing?.(); // the Task Board's B3 M4 (HR4): a part that starts work of its own stops before the wait
         if (yieldTo) await settle(root, null); // the yield's deadline ends the process if it never does
         await stopRoot(root, adapter!, prestartOwner);
       } else adapter?.close();
@@ -321,6 +322,7 @@ export function createLazySpine(options: LazySpineOptions): LazySpine {
     releasing ??= (async () => {
       const current = loaded!;
       set('releasing');
+      current.root.releasing?.(); // the Task Board's B3 M4 (HR4): told before the wait, which its work would otherwise hold open
       log(`[spine] releasing (${why})`);
       const reexecute = why === 'quiet' && options.reexecute;
       await settle(current.root, exitBy);

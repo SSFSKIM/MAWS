@@ -398,7 +398,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
-  test('sends: two in order; one refused at once keeps its draft with the reason; one held past 5 s goes to the strip, which shows its refusal and lets an entered one go, the new draft untouched', async () => {
+  test('sends: two in order; one refused at once keeps its draft with the reason; one held past 5 s goes to the strip, which says when a panel in the terminal holds it, shows its refusal and lets an entered one go, the new draft untouched', async () => {
     test.setTimeout(120_000);
     const c = await begin();
     const { page } = c;
@@ -426,6 +426,18 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(editor(page)).toHaveText('');
     await editor(page).pressSequentially('a new draft');
     const heldKey = bodies(bridge, 'deliver').at(-1)!.key;
+    // sminos 1.70.2: a panel open in the terminal holds it, as the bridge says, and the row says how to let it in, until
+    // the bridge says it no longer does
+    const reason = held.locator('[data-pending-hold]');
+    await expect(reason).toHaveCount(0);
+    bridge.emit({ type: 'delivered', key: heldKey, outcome: 'held', hold: 'panel' });
+    await expect(reason).toHaveText('Close the panel open in the terminal (Esc) to send it.', { timeout: 10_000 });
+    // one that has waited past the time a prompt takes, with nothing the session says (a background agent running)
+    bridge.emit({ type: 'delivered', key: heldKey, outcome: 'held', hold: 'stalled' });
+    await expect(reason).toHaveText('Waiting for the terminal. A panel open there holds it; Esc closes it.', { timeout: 10_000 });
+    bridge.emit({ type: 'delivered', key: heldKey, outcome: 'held', hold: null });
+    await expect(reason).toHaveCount(0, { timeout: 10_000 });
+    await expect(held).toHaveAttribute('data-pending-send', 'queued');
     bridge.emit({ type: 'delivered', key: heldKey, outcome: 'refused', reason: 'the prompt was cleared in the terminal' });
     await expect(held).toHaveAttribute('data-pending-send', 'refused', { timeout: 10_000 });
     await expect(held).toContainText('Not sent: the prompt was cleared in the terminal'); // the word cut (C79)

@@ -111,6 +111,48 @@ describe('the board’s barrier', () => {
     expect(readdirSync(dir).filter((name) => name.startsWith('door-env.'))).toEqual([]); // no partial file left
   });
 
+  // The Task Board's B3 M5 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md, steps 3, 6 and 7): what the
+  // door was handed, each call's lines in a file of its own, so the run counts the app's acts and the waker's `tell`s
+  it('records each `task act`’s input in a file of its own, owner-only, hands the real command the same bytes, and keeps its answer beside it', () => {
+    const { dir, env, read } = rig();
+    const record = join(dir, 'door-acts');
+    const lines = ['{"v":1,"key":"a","act":"tell","task":"t1","session":"s","keys":["t1.1"]}\n', '{"v":1,"key":"b","act":"done","task":"t2","revision":1,"text":"café","wake":true}\n'];
+    for (const line of lines) {
+      const ran = spawnSync(BARRIER, ['task', 'act'], { env: { ...env, SMINOS_BARRIER: '', SMINOS_ACT_RECORD: record }, input: line, encoding: 'utf8', timeout: 5_000 });
+      expect(ran.status).toBe(7);
+      expect(ran.stdout).toBe('answered\n');
+    }
+    expect(read('stdin')).toBe(lines.join(''));
+    const all = readdirSync(dir).filter((name) => name.startsWith('door-acts.'));
+    const files = all.filter((name) => /^door-acts\.[0-9]+\.[0-9]+$/.test(name));
+    expect(files, 'one file a call, by its second and its pid').toHaveLength(2);
+    expect(all.sort(), 'and its answer beside it; no partial file left').toEqual([...files, ...files.map((name) => `${name}.answer`)].sort());
+    expect(files.map((name) => readFileSync(join(dir, name), 'utf8')).sort()).toEqual([...lines].sort());
+    for (const name of files) expect(readFileSync(join(dir, `${name}.answer`), 'utf8')).toBe('answered\n');
+    for (const name of all) expect(statSync(join(dir, name)).mode & 0o777).toBe(0o600);
+  });
+
+  it('records no reader’s input, and nothing without SMINOS_ACT_RECORD', () => {
+    const { dir, env } = rig();
+    const record = join(dir, 'door-acts');
+    expect(spawnSync(BARRIER, ['task', 'waiting', '--json'], { env: { ...env, SMINOS_BARRIER: '', SMINOS_ACT_RECORD: record }, input: 'in', encoding: 'utf8', timeout: 5_000 }).status).toBe(7);
+    expect(spawnSync(BARRIER, ['task', 'act'], { env: { ...env, SMINOS_BARRIER: '' }, input: '{}\n', encoding: 'utf8', timeout: 5_000 }).status).toBe(7);
+    expect(readdirSync(dir).filter((name) => name.startsWith('door-acts'))).toEqual([]);
+  });
+
+  it('holds an act before it records it, so a held act is recorded once it is released', async () => {
+    const { dir, env, read, open } = rig();
+    const record = join(dir, 'door-acts');
+    const child = tracked(spawn(BARRIER, ['task', 'act'], { env: { ...env, SMINOS_ACT_RECORD: record }, stdio: ['pipe', 'ignore', 'ignore'] }));
+    const exited = new Promise<number | null>((done) => child.once('exit', (code) => done(code)));
+    child.stdin!.end('{"act":"done"}\n');
+    await until('the act held', () => read('open.held').split('\n').filter(Boolean).length === 1);
+    expect(readdirSync(dir).filter((name) => name.startsWith('door-acts'))).toEqual([]);
+    open();
+    expect(await exited).toBe(7);
+    expect(readdirSync(dir).filter((name) => /^door-acts\.[0-9]+\.[0-9]+$/.test(name))).toEqual([expect.stringMatching(new RegExp(`^door-acts\\.[0-9]+\\.${child.pid}$`))]);
+  });
+
   it('holds nothing without SMINOS_BARRIER', () => {
     const { env, read } = rig();
     const ran = spawnSync(BARRIER, ['task', 'act'], { env: { ...env, SMINOS_BARRIER: '' }, input: '{}\n', encoding: 'utf8', timeout: 5_000 });

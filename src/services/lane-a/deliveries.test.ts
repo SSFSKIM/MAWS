@@ -117,6 +117,40 @@ describe('the delivery lane', () => {
     expect(await idle).toEqual({ key: { writer: 'maws/ref', seq: 2 }, state: 'refused', reason: 'the prompt was dropped: queue full' });
   });
 
+  // sminos 1.70.2's `delivered held`: why a submitted send waits, a panel open in the terminal, until the bridge says it
+  // no longer does, the send settles, or the stream that would say so is lost; no fate
+  it('carries a submitted send’s hold until the bridge clears it, and drops it once the send settles', async () => {
+    const { lane, changes } = laneWith(async () => submitted);
+    const key = { writer: 'maws/ref', seq: 1 };
+    await lane.send('one');
+    const before = changes();
+    lane.hold(key, 'panel');
+    expect(lane.entries()).toEqual([expect.objectContaining({ state: 'submitted', hold: 'panel' })]);
+    expect(changes()).toBe(before + 1);
+    lane.hold(key, 'panel'); // said again: nothing changes
+    expect(changes()).toBe(before + 1);
+    lane.hold(key, null);
+    expect(lane.entries()[0]).not.toHaveProperty('hold');
+    lane.hold(key, 'panel');
+    lane.fate(key, 'waiting-for-something-new'); // an outcome no bridge has yet
+    expect(lane.entries()[0]).toMatchObject({ state: 'submitted', hold: 'panel' });
+    lane.fate(key, 'entered', 'row-1');
+    expect(lane.entries()).toEqual([{ key, at: expect.any(String), state: 'entered', uuid: 'row-1' }]);
+    lane.hold(key, 'panel'); // late, for a settled send
+    expect(lane.entries()[0]).not.toHaveProperty('hold');
+  });
+
+  it('drops a hold when the stream that would clear it is lost, the send still submitted until the fresh snapshot', async () => {
+    const { lane, changes } = laneWith(async () => submitted);
+    const key = { writer: 'maws/ref', seq: 1 };
+    await lane.send('one');
+    lane.hold(key, 'panel');
+    const before = changes();
+    lane.streamLost();
+    expect(lane.entries()).toEqual([{ key, at: expect.any(String), state: 'submitted' }]);
+    expect(changes()).toBe(before + 1);
+  });
+
   it('answers a send still submitted at its bound, its later fate arriving in the entries', async () => {
     const { lane } = laneWith(async () => submitted);
     expect(await lane.send('one')).toEqual({ key: { writer: 'maws/ref', seq: 1 }, state: 'submitted' });

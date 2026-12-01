@@ -121,6 +121,25 @@ describe('the pending-send strip', () => {
     expect(useLaneA.getState().pendingSends.get(A) ?? []).toEqual([]);
   });
 
+  it('follows a queued send’s hold as its delivery names it: on, off, and gone once it entered', () => {
+    holdPendingSend(A, key, 'words');
+    applyLaneAState(A, laneAState(A, { deliveries: [{ key, at: 't', state: 'submitted' }] }));
+    expect(useLaneA.getState().pendingSends.get(A)).toEqual([{ key, text: 'words', state: 'queued', reason: null }]);
+    applyLaneAState(A, laneAState(A, { deliveries: [{ key, at: 't', state: 'submitted', hold: 'panel' }] }));
+    expect(useLaneA.getState().pendingSends.get(A)).toEqual([{ key, text: 'words', state: 'queued', reason: null, hold: 'panel' }]);
+    applyLaneAState(A, laneAState(A, { deliveries: [{ key, at: 't', state: 'submitted' }] }));
+    expect(useLaneA.getState().pendingSends.get(A)).toEqual([{ key, text: 'words', state: 'queued', reason: null }]);
+    applyLaneAState(A, laneAState(A, { deliveries: [{ key, at: 't', state: 'submitted', hold: 'stalled' }] }));
+    expect(useLaneA.getState().pendingSends.get(A)).toEqual([{ key, text: 'words', state: 'queued', reason: null, hold: 'stalled' }]);
+    applyLaneAState(A, laneAState(A, { deliveries: [{ key, at: 't', state: 'submitted', hold: 'panel' }] }));
+    // its delivery gone from the state (a restarted daemon's lane knows none): the row stays, the hold goes
+    applyLaneAState(A, laneAState(A, { deliveries: [] }));
+    expect(useLaneA.getState().pendingSends.get(A)).toEqual([{ key, text: 'words', state: 'queued', reason: null }]);
+    applyLaneAState(A, laneAState(A, { deliveries: [{ key, at: 't', state: 'submitted', hold: 'panel' }] }));
+    applyLaneAState(A, laneAState(A, { deliveries: [{ key, at: 't', state: 'entered', uuid: 'row-1' }] }));
+    expect(useLaneA.getState().pendingSends.get(A) ?? []).toEqual([]);
+  });
+
   it('takes a fate that arrived before the send was held, and keeps a settled entry once the state forgets it', () => {
     applyLaneAState(A, laneAState(A, { deliveries: [{ key, at: 't', state: 'refused', reason: 'no' }] }));
     holdPendingSend(A, key, 'words');
