@@ -13,7 +13,8 @@
 //
 // Current (P21) belongs to the card drawn, not to the task's id: `cardOf` picks the one read a card draws a task from
 // (the later `seq`, and of two at one `seq` the later started), and that same read says whether it is current: it was
-// started and applied in this generation while the connection was open. Each `paired`, each end of the connection,
+// started and applied in this generation while the connection was open. That rule and the reader that queues the reads
+// are the app's store's too, stated once in @shared/task-board/reads (B6's §26). Each `paired`, each end of the connection,
 // each return from `unavailable` and each reset starts a generation, published to subscribers, so every end of the
 // connection makes every task not current at once, the board staying on screen, and a card older than its connection
 // offers no new act. A pairing that ends or changes (`reset`) lets go of everything read under it, the board's memory
@@ -21,19 +22,14 @@
 //
 // The memory (R/task-board's BoardMemory) is kept here, outside the components, for the page's life: it is never
 // stored in the browser (P11).
-import type { BoardRead, BoardTask, TaskRead } from '@shared/task-board/model';
+import type { BoardRead, TaskRead } from '@shared/task-board/model';
+import { cardOf, createReader, type ReadMark, type Serial } from '@shared/task-board/reads';
 import { EMPTY_BOARD_MEMORY, type BoardMemory } from '../../../../src/renderer/src/task-board';
 import type { BoardAnswer, BoardApi, TaskAnswer } from '../api';
 
-export const BOARD_EVERY_MS = 4_000; // P8: within X3's five seconds seen on the page, a read's own time included
+export { cardOf, chosenOf, type ReadMark } from '@shared/task-board/reads';
 
-// What the store knows of an applied read: when it was started, in one order that only grows and that every kind of
-// read shares (never the order answers arrive in, which a held request can reverse), and the generation it was
-// started and applied in with the connection open, null where it was not
-export interface ReadMark {
-  at: number;
-  fresh: number | null;
-}
+export const BOARD_EVERY_MS = 4_000; // P8: within X3's five seconds seen on the page, a read's own time included
 
 export interface BoardState {
   on: boolean; // this connection said the board is on (its first `board` message)
@@ -70,40 +66,8 @@ export interface BoardStoreDeps {
   watchVisibility?(listener: () => void): () => void; // the document's visibility changed; the browser's own by default
 }
 
-/**
- * The task a card draws, from the one read it draws from: whichever read carries it at the later `seq` (the snapshot,
- * its own or the closed tasks'), and of two at one `seq` the one started later: a task's `seq` does not move when its
- * asker stops, so equal `seq`s are the rule, and a read held from before must not win by arriving last. `seq` is that read's, which a `seen`
- * names; `current` is that same read's (P21): started and applied in the open connection's generation. A closed task
- * drawn from the closed list is never current: it offers no act.
- */
-export function cardOf(state: BoardState, id: string): { task: BoardTask; seq: number; current: boolean } | null {
-  const reads: { seq: number; task: BoardTask | undefined; mark: ReadMark | null; acts: boolean }[] = [];
-  if (state.board?.ok) reads.push({ seq: state.board.board.seq, task: state.board.board.tasks.find((task) => task.id === id), mark: state.marks.board, acts: true });
-  const own = state.tasks[id];
-  if (own?.ok && own.task !== null) reads.push({ seq: own.seq, task: own.task, mark: state.marks.tasks[id] ?? null, acts: true });
-  if (state.closed?.ok) reads.push({ seq: state.closed.board.seq, task: state.closed.board.tasks.find((task) => task.id === id), mark: state.marks.closed, acts: false });
-  let best: (typeof reads)[number] | null = null;
-  for (const read of reads) {
-    if (read.task === undefined) continue;
-    if (best === null || read.seq > best.seq || (read.seq === best.seq && (read.mark?.at ?? 0) > (best.mark?.at ?? 0))) best = read;
-  }
-  if (best === null) return null;
-  return { task: best.task!, seq: best.seq, current: best.acts && state.live !== null && best.mark?.fresh === state.live };
-}
-
 /** P12: MAWS on this machine starts a MAWS-run session an act asked to wake, as the last snapshot read said; false where absent. */
 export const wakesMawsOf = (state: BoardState): boolean => state.board?.ok === true && state.board.wakesMaws === true;
-
-// One kind of read: one in flight (`out`, its count) and one queued; an answer applied only where no read started
-// after it has been
-interface Serial {
-  asked: number;
-  applied: number;
-  out: number | null;
-  queued: boolean;
-}
-const serial = (): Serial => ({ asked: 0, applied: 0, out: null, queued: false });
 
 const browserVisibility = (listener: () => void) => {
   document.addEventListener('visibilitychange', listener);
@@ -117,10 +81,9 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
   let state: BoardState = { on: false, board: null, trouble: null, closed: null, closedTrouble: null, tasks: {}, taskTrouble: {}, memory: EMPTY_BOARD_MEMORY, live: null, marks: NO_MARKS };
   let place: { task: string | null } | null = null;
   let closedShown = false;
-  let generation = 0;
-  let pairing = 0; // moved on by each reset: a read started under an earlier pairing is applied nowhere
-  let started = 0; // each read's place in the order reads were started, shared by every kind
-  const reads = { board: serial(), closed: serial(), tasks: new Map<string, Serial>() };
+  let pairing = 0; // moved on by each reset, with the reader's forget: a read started under an earlier pairing is applied nowhere
+  const reader = createReader(() => state.live);
+  const reads = { board: reader.serial(), closed: reader.serial(), tasks: new Map<string, Serial>() };
   let timer: ReturnType<typeof setInterval> | null = null;
 
   const set = (next: Partial<BoardState>) => {
@@ -144,33 +107,8 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
     }
   }
 
-  // A read of one kind, run now or queued behind the one in flight; `may` is asked when it would start, a queued one
-  // included. `apply` is handed the answer and the mark of its application.
-  function run<T>(reader: Serial, may: () => boolean, ask: () => Promise<T>, apply: (answer: T, mark: ReadMark) => void): void {
-    if (!may()) return;
-    if (reader.out !== null) return void (reader.queued = true);
-    reader.asked += 1;
-    const count = reader.asked;
-    reader.out = count;
-    started += 1;
-    const at = { generation, pairing, started };
-    void ask().then((answer) => {
-      if (at.pairing !== pairing) return;
-      if (count > reader.applied) {
-        reader.applied = count;
-        apply(answer, { at: at.started, fresh: at.generation === generation && state.live === generation ? generation : null });
-      }
-      if (reader.out !== count) return; // let go of at a connection's start: a later read is the one in flight
-      reader.out = null;
-      if (reader.queued) {
-        reader.queued = false;
-        run(reader, may, ask, apply);
-      }
-    });
-  }
-
   function readBoard(): void {
-    run(reads.board, reading, deps.api.board, (answer: BoardAnswer, mark) => {
+    reader.run(reads.board, reading, deps.api.board, (answer: BoardAnswer, mark) => {
       if (!answer.ok) {
         if (answer.why !== 'unproven') set({ trouble: answer.why });
         return;
@@ -181,7 +119,7 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
   }
 
   function readClosed(): void {
-    run(reads.closed, () => closedShown && reading(), deps.api.closed, (answer: BoardAnswer, mark) => {
+    reader.run(reads.closed, () => closedShown && reading(), deps.api.closed, (answer: BoardAnswer, mark) => {
       if (!answer.ok) {
         if (answer.why !== 'unproven') set({ closedTrouble: answer.why });
         return;
@@ -191,9 +129,9 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
   }
 
   function readTask(id: string): void {
-    let reader = reads.tasks.get(id);
-    if (reader === undefined) reads.tasks.set(id, (reader = serial()));
-    run(reader, reading, () => deps.api.task(id), (answer: TaskAnswer, mark) => {
+    let serial = reads.tasks.get(id);
+    if (serial === undefined) reads.tasks.set(id, (serial = reader.serial()));
+    reader.run(serial, reading, () => deps.api.task(id), (answer: TaskAnswer, mark) => {
       if (!answer.ok) {
         if (answer.why !== 'unproven') set({ taskTrouble: { ...state.taskTrouble, [id]: answer.why } });
         return;
@@ -210,15 +148,6 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
     readTask(id);
   }
 
-  // A connection's reads are its own: what was in flight on an earlier one no longer holds a read back, and is applied
-  // only where nothing read since has been
-  const freshReads = () => {
-    for (const reader of [reads.board, reads.closed, ...reads.tasks.values()]) {
-      reader.out = null;
-      reader.queued = false;
-    }
-  };
-
   // Shown again: one read of what is on screen, since a hidden tab let every trigger pass
   (deps.watchVisibility ?? browserVisibility)(() => {
     if (!visible()) return;
@@ -232,10 +161,12 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
+    // A connection's reads are its own: what was in flight on an earlier one no longer holds a read back, and is applied
+    // only where nothing read since has been
     opened() {
-      generation += 1;
-      freshReads();
-      set({ on: false, live: generation });
+      const live = reader.next();
+      reader.letGo();
+      set({ on: false, live });
       tick();
     },
     board() {
@@ -245,24 +176,25 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
       readClosed();
     },
     ended() {
-      generation += 1;
+      reader.next();
       set({ live: null });
       tick();
     },
     resumed() {
       if (state.live !== null) return;
-      generation += 1;
-      freshReads();
-      set({ live: generation });
+      const live = reader.next();
+      reader.letGo();
+      set({ live });
       tick();
       readBoard();
       readClosed();
     },
     reset() {
       pairing += 1;
-      generation += 1;
-      freshReads();
-      set({ on: false, board: null, trouble: null, closed: null, closedTrouble: null, tasks: {}, taskTrouble: {}, memory: EMPTY_BOARD_MEMORY, live: state.live === null ? null : generation, marks: NO_MARKS });
+      reader.forget();
+      const live = reader.next();
+      reader.letGo();
+      set({ on: false, board: null, trouble: null, closed: null, closedTrouble: null, tasks: {}, taskTrouble: {}, memory: EMPTY_BOARD_MEMORY, live: state.live === null ? null : live, marks: NO_MARKS });
       tick();
     },
     pairing: () => pairing,
@@ -287,22 +219,4 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
       set({ memory: update(state.memory) });
     },
   };
-}
-
-/**
- * The task a card draws, 'none' where the store read that it holds no such task, why it could not be read where the
- * task's own last read was not had (sminos's word, or the request's trouble), null while it is not read.
- */
-export function chosenOf(
-  state: BoardState,
-  id: string,
-): { task: BoardTask; seq: number } | 'none' | Extract<TaskRead, { ok: false }> | { trouble: 'unavailable' | 'failed' } | null {
-  const card = cardOf(state, id);
-  if (card !== null) return { task: card.task, seq: card.seq };
-  const trouble = state.taskTrouble[id];
-  if (trouble !== undefined) return { trouble };
-  const own = state.tasks[id];
-  if (own === undefined) return null;
-  if (!own.ok) return own;
-  return own.task === null ? 'none' : null;
 }
