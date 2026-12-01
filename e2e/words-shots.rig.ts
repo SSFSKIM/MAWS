@@ -9718,7 +9718,7 @@ test('the machine menu: This Mac and Remote machine, the machines with a greyed 
       after: () => closeOverlays(page),
     });
 
-    await shot(page, meta('mm-first-level-remote', 'The machine menu with a remote chosen', `As mm-machines, ${MM_REMOTE} chosen there (↓, Enter), then the chip, now named ${MM_REMOTE}, pressed again`, `The first level: This Mac not checked; the second row names ${MM_REMOTE}, checked, its › still opening the submenu`), async () => {
+    await shot(page, meta('mm-first-level-remote', 'The machine menu with a remote chosen', `As mm-machines, ${MM_REMOTE} chosen there (↓, Enter), then the chip, now named ${MM_REMOTE}, pressed again`, `The first level: This Mac not checked; the second row names ${MM_REMOTE}, “Remote machine” under it, checked, its › still opening the submenu`), async () => {
       await chooseLocal();
       await openMachines();
       for (const key of ['ArrowDown', 'Enter']) await page.keyboard.press(key);

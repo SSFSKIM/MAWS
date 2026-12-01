@@ -80,6 +80,7 @@ export function MachineMenu({ appSessionId, projectId, projectKey, disabled }: {
   const search = useRef<HTMLInputElement>(null);
   const leaving = useRef<boolean | null>(null); // Tab's way out of the search, as from the chip: back (Shift+Tab) or not
   const localLine = useId();
+  const remoteLine = useId();
   const [choices, setChoices] = useState<MachineChoice[] | null>(null); // null while asked
   useEffect(() => {
     if (!open) return;
@@ -174,9 +175,21 @@ export function MachineMenu({ appSessionId, projectId, projectKey, disabled }: {
               // keyboard as it mounts)
               onClick={(event) => sub && toSearch(event)}
               onKeyDown={(event) => sub && OPEN_KEYS.includes(event.key) && toSearch(event)}
+              // a remote chosen: the row names it, "Remote machine" under it as "Runs on this machine" is under This Mac
+              aria-label={chosen?.name}
+              aria-describedby={chosen ? remoteLine : undefined}
               className={`${ITEM} data-[state=open]:bg-bg-hover`}
             >
-              <span className="min-w-0 truncate">{chosen?.name ?? MACHINE_WORDS.remote}</span>
+              {chosen === null ? (
+                <span className="min-w-0 truncate">{MACHINE_WORDS.remote}</span>
+              ) : (
+                <span className="flex min-w-0 flex-col">
+                  <span className="truncate">{chosen.name}</span>
+                  <span id={remoteLine} className="text-ui-sm text-fg-muted">
+                    {MACHINE_WORDS.remote}
+                  </span>
+                </span>
+              )}
               <Check on={chosen !== null} />
               <Next shown />
             </DropdownMenu.SubTrigger>

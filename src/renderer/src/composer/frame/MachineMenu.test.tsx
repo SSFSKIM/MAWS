@@ -101,7 +101,9 @@ describe('the machine menu', () => {
     expect(document.body.textContent, 'C67: no line under the row').not.toMatch(/Lane B|inference route/);
     const again = await openMenu(user, 'mini');
     expect(radios(again), 'This Mac no longer chosen').toEqual([['This Mac', 'false']]);
-    expect(within(again).getByRole('menuitem', { name: 'mini' }).textContent, 'the second row names the remote chosen, with its check').toBe('mini✓›');
+    const chosenRow = within(again).getByRole('menuitem', { name: 'mini' });
+    expect(chosenRow.textContent, 'the second row names the remote chosen, what it is under it, with its check').toBe('miniRemote machine✓›');
+    expect(accessibleDescription(chosenRow)).toBe(MACHINE_WORDS.remote);
     const listed = await openSub(user, again, 'mini');
     await waitFor(() => expect(radios(listed)).toEqual([['mini', 'true']]));
     await user.click(within(again).getByRole('menuitemradio', { name: 'This Mac' }));
