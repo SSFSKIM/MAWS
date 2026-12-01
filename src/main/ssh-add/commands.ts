@@ -15,8 +15,11 @@ export const unquotable = (value: string): boolean => /['\n\0]/.test(value);
 
 /** A16's first form for a program of the machine; a script runs as `/bin/sh -c <script> sh <args…>`. */
 export function remoteCommand(command: { program: string; args: readonly string[] } | { sh: string; args: readonly string[] }): RemoteCommand {
+  // A script is ours and may span lines; a quote would end its quoting all the same.
+  if ('sh' in command && /['\0]/.test(command.sh)) throw new Error('a remote script cannot carry a quote inside a quote (A16)');
   const shaped = 'program' in command ? { program: command.program, args: [...command.args] } : { program: '/bin/sh', args: ['-c', command.sh, 'sh', ...command.args] };
   if (!shaped.program.startsWith('/')) throw new Error(`a remote program is named by its absolute path (A16): ${shaped.program}`);
-  for (const value of [shaped.program, ...shaped.args]) if (unquotable(value)) throw new Error('a remote command cannot carry a quote inside a quote (A16)');
+  const values = 'program' in command ? [shaped.program, ...shaped.args] : [shaped.program, ...command.args];
+  for (const value of values) if (unquotable(value)) throw new Error('a remote command cannot carry a quote inside a quote (A16)');
   return shaped;
 }

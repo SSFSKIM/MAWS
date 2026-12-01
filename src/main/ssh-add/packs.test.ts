@@ -145,4 +145,41 @@ describe('packSource', () => {
     await source().fetch('x64');
     expect(readdirSync(cacheDir)).toEqual([SHA]);
   });
+
+  it('lets two attempts download at once, each into its own part, and keeps one whole archive', async () => {
+    const [a, b] = await Promise.all([source().fetch('x64'), source().fetch('x64')]);
+    expect(a.archive).toBe(b.archive);
+    expect(readFileSync(a.archive)).toEqual(X64);
+    expect(readdirSync(join(cacheDir, SHA)).sort()).toEqual([`mawsd-${SHA}-linux-x64.tar.gz`, `mawsd-${SHA}.json`]);
+  });
+
+  it('stops a download at the caller’s signal, as `download`, and leaves no part', async () => {
+    const stop = new AbortController();
+    let pull = 0;
+    const slow = (async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).endsWith('.json')) return fetch(url, init);
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (++pull === 2) stop.abort();
+          controller.enqueue(new Uint8Array(4));
+        },
+      });
+      return new Response(body, { status: 200 });
+    }) as typeof globalThis.fetch;
+    await expect(source({ fetch: slow }).fetch('x64', undefined, { signal: stop.signal })).rejects.toMatchObject({ reason: 'download', technical: 'the download was stopped' });
+    expect(readdirSync(join(cacheDir, SHA))).toEqual([`mawsd-${SHA}.json`]);
+    // and a stop during the schedule's wait ends the wait
+    const stopped = new AbortController();
+    replies.set(`${AT}/mawsd-${SHA}.json`, [{ status: 404 }]);
+    rmSync(cacheDir, { recursive: true, force: true });
+    const waiting = source({ sleep: () => new Promise(() => undefined) }).manifest({ signal: stopped.signal });
+    stopped.abort();
+    await expect(waiting).rejects.toMatchObject({ reason: 'download', technical: 'the download was stopped' });
+  });
+
+  it('answers download, not an error of the file system, when the cache cannot be written', async () => {
+    const root = join(cacheDir, '..', 'a-file');
+    writeFileSync(root, 'not a directory');
+    await expect(source({ cacheDir: join(root, 'mawsd-packs') }).fetch('x64')).rejects.toMatchObject({ reason: 'download', technical: expect.stringContaining('the cache could not keep the manifest') });
+  });
 });

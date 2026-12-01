@@ -56,15 +56,30 @@ describe('readProbe: each fact, by key (A17)', () => {
       status: null,
       keys: null,
       claude: false,
+      unusualPath: false,
+      diagnostic: null,
     } satisfies MachineFacts);
   });
 
   it('reads the wrapper, the identity file’s ref, lingering, Claude Code and the unit’s profile, plain or quoted', () => {
-    const facts = readProbe(linux('wrapper=/home/probe/.config/MAWS/mawsd/bin/mawsd', `identity_ref=${REF}`, 'linger=yes', 'claude=yes', 'unit_env=MAWS_USER_DATA=/home/probe/.config/MAWS'));
+    const facts = readProbe(linux('wrapper=/home/probe/.config/MAWS/mawsd/bin/mawsd', `identity_ref=${REF}`, 'linger=yes', 'claude=yes', 'unit_load=loaded', 'unit_environment=MAWS_USER_DATA=/home/probe/.config/MAWS'));
     expect(facts).toMatchObject({ wrapper: '/home/probe/.config/MAWS/mawsd/bin/mawsd', ref: REF, linger: true, claude: true, unitProfile: '/home/probe/.config/MAWS' });
-    // systemd's quoted word, as src/mawsd/units/systemd.ts writes a path with a space, a quote or a `%`
-    expect(readProbe(linux('unit_env="MAWS_USER_DATA=/home/probe/my files/100%%/\\"x\\"/MAWS"')).unitProfile).toBe('/home/probe/my files/100%/"x"/MAWS');
-    expect(readProbe(linux('unit_env=OTHER=1')).unitProfile).toBeNull();
+  });
+
+  it('reads the unit’s profile from the manager’s merged environment: quoted, several, the last ruling', () => {
+    const unit = (environment: string, load = 'loaded') => readProbe(linux(`unit_load=${load}`, `unit_environment=${environment}`)).unitProfile;
+    expect(unit('"MAWS_USER_DATA=/home/probe/my files/\\"x\\"/MAWS" PATH=/usr/bin')).toBe('/home/probe/my files/"x"/MAWS');
+    expect(unit("'MAWS_USER_DATA=/home/probe/my files/MAWS' OTHER=1")).toBe('/home/probe/my files/MAWS');
+    expect(unit('MAWS_USER_DATA=/home/probe/.config/MAWS OTHER=1 MAWS_USER_DATA=/srv/maws/')).toBe('/srv/maws'); // a drop-in's, after the unit's
+    expect(unit('OTHER=1')).toBeNull();
+    expect(unit('MAWS_USER_DATA=/srv/maws', 'not-found')).toBeNull();
+    expect(readProbe(linux('unit_environment=MAWS_USER_DATA=/srv/maws')).unitProfile).toBeNull(); // no load state: no unit known
+  });
+
+  it('reads paths as join leaves them, and a path the script would not print', () => {
+    expect(readProbe(linux('profile=/home/probe/cfg//MAWS/', 'wrapper=/home/probe/cfg//MAWS/mawsd/bin/mawsd')).profile).toBe('/home/probe/cfg/MAWS');
+    expect(readProbe(linux('wrapper=/home/probe/cfg//MAWS/mawsd/bin/mawsd')).wrapper).toBe('/home/probe/cfg/MAWS/mawsd/bin/mawsd');
+    expect(readProbe('os=Linux\narch=x86_64\nuser=probe\nunusual_path=yes\n')).toMatchObject({ unusualPath: true, home: '', profile: '' });
   });
 
   it('reads the three states of what is installed', () => {
@@ -144,9 +159,28 @@ describe('the probe script under this machine’s /bin/sh', () => {
     }
     // Each stand-in reads its stdin to the end: were the script read line by line with its commands on the same stdin,
     // the first of them would eat the rest of it and the later facts would be missing.
-    stub(bin, 'systemctl', 'cat >/dev/null; [ "$1 $2" = "--user show-environment" ]');
+    systemd(bin, null);
     stub(bin, 'loginctl', 'cat >/dev/null; echo yes');
   };
+  // The user manager, as `systemctl --user` answers for mawsd.service: none installed, or loaded with the environment
+  // systemd merged from the unit and its drop-ins.
+  const systemd = (bin: string, environment: string | null) =>
+    stub(
+      bin,
+      'systemctl',
+      [
+        'cat >/dev/null',
+        'case "$*" in',
+        '  "--user show-environment") exit 0 ;;',
+        `  "--user show mawsd.service -p LoadState --value") echo ${environment === null ? 'not-found' : 'loaded'} ;;`,
+        '  "--user show mawsd.service -p Environment --value") cat <<"EOF"',
+        environment ?? '',
+        'EOF',
+        '  ;;',
+        '  *) exit 1 ;;',
+        'esac',
+      ].join('\n'),
+    );
 
   it('reads a Linux host’s facts in a home with a space, with an identified release, and writes nothing', async () => {
     const { home, bin } = scratch();
@@ -157,8 +191,7 @@ describe('the probe script under this machine’s /bin/sh', () => {
     writeFileSync(wrapper, '#!/bin/sh\nexit 3\n');
     chmodSync(wrapper, 0o700);
     writeFileSync(join(profile, 'machine.json'), JSON.stringify({ version: 1, ref: REF, mintedAt: '2026-12-01T00:00:00.000Z' }, null, 2));
-    mkdirSync(join(home, '.config', 'systemd', 'user'), { recursive: true });
-    writeFileSync(join(home, '.config', 'systemd', 'user', 'mawsd.service'), `[Service]\nExecStart=/x run\nEnvironment="MAWS_USER_DATA=${profile}"\n`);
+    systemd(bin, `"MAWS_USER_DATA=${profile}"`);
     const releases = join(home, '.local', 'share', 'maws', 'mawsd');
     mkdirSync(join(releases, 'releases', 'r1', 'runtime', 'bin'), { recursive: true });
     symlinkSync(process.execPath, join(releases, 'releases', 'r1', 'runtime', 'bin', 'node'));
@@ -169,7 +202,8 @@ describe('the probe script under this machine’s /bin/sh', () => {
     chmodSync(join(home, '.local', 'bin', 'claude'), 0o755);
     const before = tree(home);
 
-    const session = localSession({ HOME: home, PATH: `${bin}:/usr/bin:/bin`, XDG_CONFIG_HOME: 'relative/is/ignored', SHELL: '/bin/sh' });
+    // an XDG_CONFIG_HOME with a trailing slash names the profile `join` makes of it, the unit's own
+    const session = localSession({ HOME: home, PATH: `${bin}:/usr/bin:/bin`, XDG_CONFIG_HOME: `${home}/.config/`, SHELL: '/bin/sh' });
     const facts = await probeMachine(session);
     expect(facts).toMatchObject({
       os: 'Linux',
@@ -188,16 +222,47 @@ describe('the probe script under this machine’s /bin/sh', () => {
       status: { running: false, commit: null, ref: REF },
       keys: null,
       claude: true,
+      unusualPath: false,
+      diagnostic: null,
     });
     expect(facts.freeBytes).toBeGreaterThan(0);
+    expect(refuseMachine(facts, { glibc: '2.28' })).toBeNull();
     expect(tree(home)).toEqual(before);
+  });
+
+  it('refuses a unit whose drop-in points it at another profile, as the manager reports it', async () => {
+    const { home, bin } = scratch();
+    linuxHost(bin, 'glibc');
+    const profile = join(home, '.config', 'MAWS');
+    systemd(bin, `"MAWS_USER_DATA=${profile}" MAWS_USER_DATA=/srv/maws`); // the unit's line, then a drop-in's
+    const facts = await probeMachine(localSession({ HOME: home, PATH: `${bin}:/usr/bin:/bin`, SHELL: '/bin/sh' }));
+    expect(facts.unitProfile).toBe('/srv/maws');
+    expect(refuseMachine(facts, { glibc: '2.28' })).toMatchObject({ reason: 'other-profile', values: { profile: '/srv/maws' } });
+  });
+
+  it.each([
+    ['a newline', 'home\nline'],
+    ['a single quote', "o'home"],
+  ])('flags a home with %s before printing any path, and runs nothing through a wrapper', async (_case, name) => {
+    const { root, bin } = scratch();
+    linuxHost(bin, 'glibc');
+    const home = join(root, name);
+    mkdirSync(join(home, '.config', 'MAWS', 'mawsd', 'bin'), { recursive: true });
+    writeFileSync(join(home, '.config', 'MAWS', 'mawsd', 'bin', 'mawsd'), '#!/bin/sh\nexit 0\n');
+    chmodSync(join(home, '.config', 'MAWS', 'mawsd', 'bin', 'mawsd'), 0o700);
+    const session = localSession({ HOME: home, PATH: `${bin}:/usr/bin:/bin`, SHELL: '/bin/sh' });
+    expect((await session.run({ script: PROBE_SCRIPT })).stdout).toBe('os=Linux\narch=x86_64\nuser=probe\nunusual_path=yes\n');
+    const facts = await probeMachine(session);
+    expect(facts).toMatchObject({ unusualPath: true, wrapper: null, status: null });
+    expect(refuseMachine(facts, { glibc: '2.28' })).toMatchObject({ reason: 'unusual-home' });
+    expect(session.ran.filter(({ command }) => command !== 'sh')).toEqual([]);
   });
 
   it('reads musl, a fresh home with nothing of MAWS, and a release whose package.json names no identity', async () => {
     const { home, bin } = scratch();
     linuxHost(bin, 'musl');
-    const session = localSession({ HOME: home, PATH: `${bin}:/usr/bin:/bin`, SHELL: '/bin/sh' });
-    expect(await probeMachine(session)).toMatchObject({ libc: { kind: 'musl' }, wrapper: null, ref: null, installed: { state: 'absent' }, status: null, keys: null, unitProfile: null, claude: false });
+    const session = localSession({ HOME: home, PATH: `${bin}:/usr/bin:/bin`, XDG_CONFIG_HOME: 'relative/is/ignored', SHELL: '/bin/sh' });
+    expect(await probeMachine(session)).toMatchObject({ profile: join(home, '.config', 'MAWS'), libc: { kind: 'musl' }, wrapper: null, ref: null, installed: { state: 'absent' }, status: null, keys: null, unitProfile: null, claude: false });
 
     const releases = join(home, '.local', 'share', 'maws', 'mawsd');
     mkdirSync(join(releases, 'releases', 'old', 'runtime', 'bin'), { recursive: true });
@@ -268,9 +333,25 @@ describe('probeMachine through a session', () => {
     expect((await probeMachine(session)).keys).toBeNull();
   });
 
-  it('reads a status it cannot parse, or a failing one, as not running', async () => {
+  it('reads a failing status as not running, and says what it printed', async () => {
     const session = scriptedSession((command) => (command === 'sh' ? { code: 0, stdout: MAC } : { code: 1, stderr: 'the daemon speaks another protocol' }));
-    expect((await probeMachine(session)).status).toEqual({ running: false, commit: null, ref: REF });
+    const facts = await probeMachine(session);
+    expect(facts.status).toEqual({ running: false, commit: null, ref: REF });
+    expect(facts.diagnostic).toBe('mawsd status --json exited 1: the daemon speaks another protocol');
+  });
+
+  it('checks the script’s exit before reading it, and keeps a bounded account of a failure', async () => {
+    const session = scriptedSession(() => ({ code: 127, stdout: 'os=Linux\n', stderr: `sh: not found ${'x'.repeat(10_000)}` }));
+    const facts = await probeMachine(session);
+    expect(facts.os).toBe(''); // nothing read from a script that did not finish
+    expect(facts.diagnostic).toMatch(/^the probe script exited 127: …x+\nos=Linux$/);
+    expect(facts.diagnostic!.length).toBeLessThan(4_100);
+    expect(refuseMachine(facts, null)).toMatchObject({ reason: 'unsupported' });
+  });
+
+  it('says a keys that failed, and leaves keys unread', async () => {
+    const session = scriptedSession((command) => (command === 'sh' ? { code: 0, stdout: MAC } : command.includes("'status'") ? { code: 0, stdout: RUNNING } : { code: 1, stderr: 'daemon.endpoint failed' }));
+    expect(await probeMachine(session)).toMatchObject({ keys: null, diagnostic: 'mawsd keys --json exited 1: daemon.endpoint failed' });
   });
 
   it('runs no wrapper command whose path a quote would break, and runs none where there is no wrapper', async () => {
@@ -284,7 +365,7 @@ describe('probeMachine through a session', () => {
 
   it('reads a wrapper that outlives its bound as not running', async () => {
     const session = scriptedSession((command) => (command === 'sh' ? { code: 0, stdout: MAC } : new SshTimeout(30_000)));
-    expect(await probeMachine(session)).toMatchObject({ status: { running: false, commit: null, ref: REF }, keys: null });
+    expect(await probeMachine(session)).toMatchObject({ status: { running: false, commit: null, ref: REF }, keys: null, diagnostic: 'mawsd status --json did not answer within 30 s' });
   });
 
   it('lets a lost connection through', async () => {

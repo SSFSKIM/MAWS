@@ -32,19 +32,22 @@ function config(name: string): string {
   return path(name);
 }
 
-// ssh run plainly under a helper that records each question (its SSH_ASKPASS_PROMPT and its text) and answers it.
+// ssh run plainly under a helper that records each question (its SSH_ASKPASS_PROMPT and its text) and answers it. The
+// helper is fixed text: where it logs and what it answers reach it as data, through its environment and two files.
 function recorded(server: Server): Array<{ hint: string; text: string }> {
   const log = path(`${server}.asked`);
-  const helper = path(`${server}.askpass`);
+  const helper = path('recorder');
+  writeFileSync(path('answer-passphrase'), `${input.passphrase}\n`, { mode: 0o600 });
+  writeFileSync(path('answer-password'), `${input.password}\n`, { mode: 0o600 });
   writeFileSync(
     helper,
     [
       '#!/bin/sh',
-      `printf '%s\\001%s\\002' "\${SSH_ASKPASS_PROMPT-unset}" "$1" >> '${log}'`,
+      'printf "%s\\001%s\\002" "${SSH_ASKPASS_PROMPT-unset}" "$1" >> "$RECORD_LOG"',
       'case "$1" in',
-      "  *'(yes/no'*) echo yes ;;",
-      `  'Enter passphrase for key'*) echo '${input.passphrase}' ;;`,
-      `  *) echo '${input.password}' ;;`,
+      '  *"(yes/no"*) echo yes ;;',
+      '  "Enter passphrase for key"*) cat "$RECORD_ANSWERS/answer-passphrase" ;;',
+      '  *) cat "$RECORD_ANSWERS/answer-password" ;;',
       'esac',
       '',
     ].join('\n'),
@@ -52,7 +55,7 @@ function recorded(server: Server): Array<{ hint: string; text: string }> {
   chmodSync(helper, 0o700);
   writeFileSync(log, '');
   const ran = spawnSync('/usr/bin/ssh', ['-F', config(`plain-${server}`), '-o', 'BatchMode=no', '-T', '-p', String(port(server)), '--', 'probe@127.0.0.1', 'echo signed-in'], {
-    env: { ...env, SSH_ASKPASS: helper, SSH_ASKPASS_REQUIRE: 'force' },
+    env: { ...env, SSH_ASKPASS: helper, SSH_ASKPASS_REQUIRE: 'force', RECORD_LOG: log, RECORD_ANSWERS: root },
     stdio: ['ignore', 'pipe', 'pipe'],
     encoding: 'utf8',
     timeout: 30_000,

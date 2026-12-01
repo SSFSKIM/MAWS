@@ -27,15 +27,15 @@
 // The commits' committer times are read from this checkout. The setup (Concrete Steps, and the M4 report) makes the
 // account, its key, its password, its sudo, and the two sshds.
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { build } from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { openSshSession, SSH_PROGRAM, type SshPrompt, type SshSession, type SshTarget } from '../../src/main/ssh';
 import { classifyPrompt } from '../../src/main/ssh/prompts';
-import { installMawsd, orderBuilds, PACKS_BASE, packSource, probeMachine, PROBE_SCRIPT, refuseMachine, remoteCommand, type FetchedPack, type MachineFacts } from '../../src/main/ssh-add';
+import { installMawsd, isMachineFailure, orderBuilds, PACKS_BASE, packSource, probeMachine, PROBE_SCRIPT, refuseMachine, remoteCommand, type FetchedPack, type MachineFacts, type Manifest } from '../../src/main/ssh-add';
+import { lineagePack } from './support/ssh-add-lineage';
 
 const LIVE = process.env.MAWS_SSH_ADD_LIVE === '1';
 const HOST = process.env.MAWS_SSH_ADD_LIVE_HOST ?? '';
@@ -56,7 +56,6 @@ type Settings = {
 const ROOT = join(dirname(new URL(import.meta.url).pathname), '..', '..');
 const committedAt = (sha: string) => new Date(Number(spawnSync('git', ['show', '-s', '--format=%ct', sha], { cwd: ROOT, encoding: 'utf8' }).stdout.trim()) * 1000).toISOString();
 const short = (sha: string) => spawnSync('git', ['rev-parse', '--short=8', sha], { cwd: ROOT, encoding: 'utf8' }).stdout.trim();
-const sha256 = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
 
 describe.skipIf(!LIVE)('Add machine over SSH on a real host (M4)', { timeout: 600_000 }, () => {
   let settings: Settings;
@@ -86,33 +85,10 @@ describe.skipIf(!LIVE)('Add machine over SSH on a real host (M4)', { timeout: 60
   };
 
   // The packs as published, fetched as the app fetches its own (a pack source per build, the production base).
-  const published = async (sha: string, cacheDir: string): Promise<FetchedPack> =>
-    packSource({ base: PACKS_BASE, fetch: globalThis.fetch, build: { sha, order: null, committedAt: committedAt(sha) }, cacheDir }).fetch('x64');
-
-  // A published pack given an order on a lineage the test states: unpacked, `mawsd.order` written, packed again, and
-  // served from a pack source of the test's own, with its new size and hash in a manifest of its own.
-  async function ordered(sha: string, order: number, from: FetchedPack): Promise<FetchedPack> {
-    const dir = mkdtempSync(join(scratch, `order-${order}-`));
-    expect(spawnSync('tar', ['-xzf', from.archive, '-C', dir]).status).toBe(0);
-    const packageJson = join(dir, from.pack.release, 'package.json');
-    const manifest = JSON.parse(readFileSync(packageJson, 'utf8')) as { mawsd: { sha: string; order: number | null } };
-    expect(manifest.mawsd.sha).toBe(sha);
-    manifest.mawsd.order = order;
-    writeFileSync(packageJson, `${JSON.stringify(manifest, null, 2)}\n`);
-    const archive = join(dir, from.pack.file);
-    expect(spawnSync('tar', ['-czf', archive, '-C', dir, from.pack.release]).status).toBe(0);
-    const pack = { ...from.pack, sha256: sha256(archive), bytes: statSync(archive).size };
-    const time = committedAt(sha);
-    const day = `mawsd-packs-${time.slice(0, 10)}`;
-    const served = new Map<string, Buffer>([
-      [`lineage:/${day}/mawsd-${sha}.json`, Buffer.from(JSON.stringify({ version: 1, commit: sha, committedAt: time, order, packs: { 'linux-x64': pack, 'linux-arm64': pack } }))],
-      [`lineage:/${day}/${pack.file}`, readFileSync(archive)],
-    ]);
-    const fetchServed = (async (url: string | URL | Request) => {
-      const body = served.get(String(url));
-      return body === undefined ? new Response('Not Found', { status: 404 }) : new Response(new Uint8Array(body));
-    }) as typeof globalThis.fetch;
-    return packSource({ base: 'lineage:', fetch: fetchServed, build: { sha, order, committedAt: time }, cacheDir: join(dir, 'cache') }).fetch('x64');
+  async function published(sha: string, cacheDir: string): Promise<FetchedPack & { manifest: Manifest }> {
+    const source = packSource({ base: PACKS_BASE, fetch: globalThis.fetch, build: { sha, order: null, committedAt: committedAt(sha) }, cacheDir });
+    const fetched = await source.fetch('x64');
+    return { ...fetched, manifest: await source.manifest() };
   }
 
   beforeAll(async () => {
@@ -121,14 +97,15 @@ describe.skipIf(!LIVE)('Add machine over SSH on a real host (M4)', { timeout: 60
     mkdirSync(settings.out, { recursive: true });
     scratch = mkdtempSync(join(tmpdir(), 'maws-ssh-add-live-'));
     writeFileSync(settings.knownHosts, '');
-    probe = await open({ kind: 'alias', alias: HOST });
     admin = await open({ kind: 'alias', alias: settings.admin });
-    // The control: sudo would have worked for the account, and the journal query sees it when it does.
+    // The control: sudo would have worked for the account, and the journal query sees it when it does. The audit's
+    // start is taken after it, and before the account's own session opens.
     const before = Number((await sh(admin, 'date +%s')).stdout);
     expect((await sh(admin, 'sudo -n -u probe sudo -n true && echo yes')).stdout).toBe('yes');
     await new Promise((resolve) => setTimeout(resolve, 2_000)); // the journal's seconds
-    expect(Number((await sudoLines(before)).stdout)).toBeGreaterThan(0);
+    expect(await sudoLines(before)).toBeGreaterThan(0);
     since = Number((await sh(admin, 'sleep 1; date +%s')).stdout);
+    probe = await open({ kind: 'alias', alias: HOST });
   });
 
   afterAll(async () => {
@@ -137,17 +114,23 @@ describe.skipIf(!LIVE)('Add machine over SSH on a real host (M4)', { timeout: 60
     if (scratch) rmSync(scratch, { recursive: true, force: true });
   });
 
-  // sudo's own lines naming the account (`probe : … COMMAND=…`, and PAM's `… by probe(uid=…)`), since a second.
-  const sudoLines = (from: number) => sh(admin, `sudo journalctl _COMM=sudo --since @"$1" --no-pager -o cat | grep -cE '^ *probe : |by probe\\(uid=' || true`, [String(from)]);
+  // sudo's own lines naming the account (`probe : … COMMAND=…`, and PAM's `… by probe(uid=…)`), since a second. A
+  // journalctl that fails fails the count: only grep's own "no line" (exit 1) reads as none.
+  async function sudoLines(from: number): Promise<number> {
+    const ran = await sh(admin, ['lines=$(sudo -n journalctl _COMM=sudo --since "@$1" --no-pager -o cat) || exit 3', 'printf "%s\\n" "$lines" | grep -cE "^ *probe : |by probe\\(uid="', '[ $? -le 1 ]'].join('\n'), [String(from)]);
+    expect(ran.code, `the journal could not be read: ${ran.stderr}`).toBe(0);
+    return Number(ran.stdout);
+  }
 
   it('the first contact asked with the VM’s real fingerprint, and ssh wrote known_hosts', () => {
+    // the admin's session opened first; the account's, on the same host, found the key kept
     expect(asked[0]).toMatchObject({ kind: 'host-key', origin: { kind: 'host', destination: true }, fingerprint: settings.fingerprint, kept: true });
     expect(readFileSync(settings.knownHosts, 'utf8')).not.toBe('');
   });
 
   let facts: MachineFacts;
-  let newer: FetchedPack;
-  let older: FetchedPack;
+  let newer: FetchedPack & { manifest: Manifest };
+  let older: FetchedPack & { manifest: Manifest };
 
   it('reads the facts of a fresh account', async () => {
     record('probe-fresh.txt', (await probe.run({ script: PROBE_SCRIPT })).stdout);
@@ -158,16 +141,28 @@ describe.skipIf(!LIVE)('Add machine over SSH on a real host (M4)', { timeout: 60
     expect(facts.freeBytes).toBeGreaterThan(1_000_000_000);
     newer = await published(settings.packs.newer, join(scratch, 'cache-newer'));
     older = await published(settings.packs.older, join(scratch, 'cache-older'));
+    expect(asked.filter((prompt) => prompt.kind === 'host-key')).toHaveLength(1);
     expect(refuseMachine(facts, newer.pack)).toBeNull();
   });
 
   const releaseLink = () => sh(probe, 'readlink "$1"', [`${facts.home}/.local/share/maws/mawsd/current`]);
-  const releases = () => sh(probe, 'ls -1i "$1" | sort', [`${facts.home}/.local/share/maws/mawsd/releases`]);
+  // Every entry of the releases directory, the release's files included, with its inode, size and modification time.
+  const releases = () => sh(probe, 'cd "$1" && find . -printf "%i %s %T@ %p\\n" | sort -k4', [`${facts.home}/.local/share/maws/mawsd/releases`]);
 
   it('installs the published pack with no sudo: current, an active unit, lingering, and no upload left (Acceptance 6)', async () => {
     const phases = new Set<string>();
-    const done = await installMawsd(probe, facts, newer, (progress) => phases.add(progress.phase));
-    expect(done).toEqual({ change: 'installed', release: newer.pack.release });
+    // Whether this account may turn lingering on for itself (polkit's set-self-linger, for an SSH session) is the VM's:
+    // where it may not, the install ends `linger`, with the account named and `current` put back, and once lingering is
+    // on (the admin's `loginctl enable-linger`, the command the sheet gives) the next run completes it.
+    let done = await installMawsd(probe, facts, newer, (progress) => phases.add(progress.phase)).catch((failure: unknown) => failure);
+    record('linger.json', { selfLinger: !(isMachineFailure(done) && done.reason === 'linger'), first: done });
+    if (isMachineFailure(done) && done.reason === 'linger') {
+      expect(done.values).toEqual({ user: 'probe' });
+      expect((await sh(probe, 'readlink "$1" || echo none', [`${facts.home}/.local/share/maws/mawsd/current`])).stdout).toBe('none');
+      expect((await sh(admin, 'sudo -n loginctl enable-linger probe && echo on')).stdout).toBe('on');
+      done = await installMawsd(probe, facts, newer, () => undefined);
+    }
+    expect(done).toEqual({ change: 'installed', release: newer.pack.release, leftover: null });
     expect([...phases]).toEqual(['copy', 'install']);
     expect((await releaseLink()).stdout).toBe(`releases/${newer.pack.release}`);
     expect(newer.pack.release).toContain(`-${short(settings.packs.newer)}-`);
@@ -183,11 +178,27 @@ describe.skipIf(!LIVE)('Add machine over SSH on a real host (M4)', { timeout: 60
     facts = after;
   });
 
-  it('a second install copies nothing and ends the same', async () => {
+  it('a second install copies no release: every file of the release as it was, and the run ends the same', async () => {
     const before = await releases();
-    expect(await installMawsd(probe, facts, newer, () => undefined)).toEqual({ change: 'same', release: newer.pack.release });
+    expect(before.stdout.split('\n').length).toBeGreaterThan(100);
+    expect(await installMawsd(probe, facts, newer, () => undefined)).toEqual({ change: 'same', release: newer.pack.release, leftover: null });
     expect((await releases()).stdout).toBe(before.stdout);
     expect((await releaseLink()).stdout).toBe(`releases/${newer.pack.release}`);
+  });
+
+  it('reads the unit’s profile as the manager has it: a drop-in that points it elsewhere is refused (A20)', async () => {
+    expect(facts.unitProfile).toBe(facts.profile);
+    const dropIn = `${facts.home}/.config/systemd/user/mawsd.service.d`;
+    await sh(probe, 'mkdir -p "$1" && printf "[Service]\\nEnvironment=MAWS_USER_DATA=/srv/elsewhere/\\n" > "$1/zz-live.conf" && systemctl --user daemon-reload', [dropIn]);
+    try {
+      const pointed = await probeMachine(probe);
+      expect(pointed.unitProfile).toBe('/srv/elsewhere');
+      expect(refuseMachine(pointed, newer.pack)).toMatchObject({ reason: 'other-profile', values: { profile: '/srv/elsewhere' } });
+      record('facts-drop-in.json', pointed);
+    } finally {
+      await sh(probe, 'rm -rf "$1" && systemctl --user daemon-reload', [dropIn]);
+    }
+    expect((await probeMachine(probe)).unitProfile).toBe(facts.profile);
   });
 
   it('the VM’s own OpenSSH client asks through the M3 module, with texts M3’s fixtures read the same', async () => {
@@ -253,8 +264,8 @@ describe.skipIf(!LIVE)('Add machine over SSH on a real host (M4)', { timeout: 60
   });
 
   it('updates over an older pack, and refuses what it cannot replace, on a stated lineage (A27, A35)', async () => {
-    const first = await ordered(settings.packs.older, 1, older);
-    const second = await ordered(settings.packs.newer, 2, newer);
+    const first = await lineagePack({ published: older, manifest: older.manifest, order: 1, scratch });
+    const second = await lineagePack({ published: newer, manifest: newer.manifest, order: 2, scratch });
     // a clean slate: the as-published release of the newer commit shares the lineage copy's name, and a release is never
     // rewritten
     await sh(probe, 'systemctl --user stop mawsd.service; rm -rf "$1/current" "$1/releases"', [`${facts.home}/.local/share/maws/mawsd`]);
@@ -271,7 +282,7 @@ describe.skipIf(!LIVE)('Add machine over SSH on a real host (M4)', { timeout: 60
     expect((await releaseLink()).stdout).toBe(`releases/${first.pack.release}`);
     expect(orderBuilds({ sha: settings.packs.newer, order: null }, there.installed)).toBe('incomparable');
 
-    expect(await installMawsd(probe, there, second, () => undefined)).toEqual({ change: 'replaced', release: second.pack.release });
+    expect(await installMawsd(probe, there, second, () => undefined)).toEqual({ change: 'replaced', release: second.pack.release, leftover: null });
     there = await probeMachine(probe);
     expect(there.installed).toEqual({ state: 'identified', identity: { sha: settings.packs.newer, order: 2 } });
     expect(there.status).toMatchObject({ running: true, commit: short(settings.packs.newer) });
@@ -288,7 +299,7 @@ describe.skipIf(!LIVE)('Add machine over SSH on a real host (M4)', { timeout: 60
 
   it('the account started no sudo at any point of the run, where sudo -n would have succeeded', async () => {
     const lines = await sudoLines(since);
-    record('sudo-lines.txt', `${lines.stdout}\n`);
-    expect(lines.stdout).toBe('0');
+    record('sudo-lines.txt', `${lines}\n`);
+    expect(lines).toBe(0);
   });
 });

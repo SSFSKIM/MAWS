@@ -2,17 +2,22 @@
 // M4, A27, Interfaces 2 and 5; the root spec docs/charter.md, parent pin 254d00aa419ca4504aa17c4582d583837fca6990 at
 // 5fc131cb7).
 //
-// A27's steps after the fetch, in order, and nothing with sudo:
+// A27's steps after the fetch, and nothing with sudo:
 // 2. the free space the check read is compared with what the pack needs: the archive and twice its unpacked size;
-// 3. the archive is streamed on a channel's stdin into a directory made for this upload alone,
-//    `~/.local/share/maws/mawsd/upload/<32 random hex>/` (0700), and unpacked there with the machine's tar. Two Macs
-//    installing at once never share a directory, and a run removes only its own. It is beside the releases, not in
-//    /tmp, which may forbid running programs;
-// 4. `mawsd install --json --unprivileged --if-newer` runs from the unpacked pack with the pack's own Node; the machine
-//    decides there, under its install lock, whether this pack replaces what is installed. Its outcome is read from its
-//    JSON object, never from a sentence. The upload directory is removed whatever the outcome;
-// 5. `status --json` through the wrapper is read until it names the commit of the release that is now current, for up
-//    to 30 s. A release name's commit is git's abbreviation, as `status`'s is, so the two are compared as they are.
+// 3. and 4. on one channel, one `sh` script owns a directory made for this upload alone,
+//    `~/.local/share/maws/mawsd/upload/<32 random hex>/` (0700): it makes it, unpacks the archive streamed on its stdin
+//    into it with the machine's tar, runs `mawsd install --json --unprivileged --if-newer` from the unpacked pack with
+//    the pack's own Node, and removes the directory on its way out, by a trap on EXIT, HUP, INT and TERM, whatever the
+//    outcome: a dropped connection or a cancel included, since the script that owns the directory is the one that
+//    removes it, on the machine. Two Macs installing at once never share a directory, and a run removes only its own
+//    (the trap removes only a directory this script made). It is beside the releases, not in /tmp, which may forbid
+//    running programs. The machine decides there, under its install lock, whether this pack replaces what is
+//    installed; the outcome is read from install --json's object, and counts only with the exit code its contract
+//    gives (0 for a success, 1 or 2 for a refusal), never from a sentence. A directory the trap could not remove is
+//    said on stderr and reported (`leftover`, or in a failure's technical text), never in place of the outcome;
+// 5. `status --json` through the wrapper is read until it names the commit of the release that is now current, within
+//    30 s: each read and each wait is held to what is left of the 30 s. A release name's commit is git's abbreviation,
+//    as `status`'s is, so the two are compared as they are.
 import { randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import type { SshSession } from '../ssh';
@@ -20,7 +25,7 @@ import { SshTimeout } from '../ssh';
 import { remoteCommand, unquotable } from './commands';
 import type { FetchedPack } from './packs';
 import { readStatus, targetOf } from './probe';
-import { machineFailure, type InstallProgress, type MachineFacts } from './types';
+import { machineFailure, type InstallProgress, type MachineFacts, type MachineFailure } from './types';
 
 export interface InstallDeps {
   random?: () => string; // the upload's 32 hex
@@ -28,7 +33,8 @@ export interface InstallDeps {
   sleep?: (ms: number) => Promise<void>;
 }
 
-export type Installed = { change: 'installed' | 'replaced' | 'same'; release: string };
+/** The install's outcome; `leftover` names the upload directory the machine could not remove, when it said so. */
+export type Installed = { change: 'installed' | 'replaced' | 'same'; release: string; leftover: string | null };
 
 const START_WAIT_MS = 30_000;
 const STATUS_POLL_MS = 1_000;
@@ -39,9 +45,36 @@ const TAIL = 4_000;
 
 const tail = (text: string) => (text.length > TAIL ? text.slice(-TAIL) : text).trim();
 
-// Each line ends the upload if it fails; the directory is 0700 by the umask, its parents too.
-const UPLOAD = 'set -e; umask 077; mkdir -p "$1"; mkdir "$2"; tar -xzf - -C "$2"';
-const REMOVE = 'rm -rf -- "$1"';
+// The one script of steps 3 and 4: `$1` the upload root, `$2` this upload's directory, `$3` the pack's release. The
+// directory is 0700 by the umask, its parents too. 90 and 91: the directory or the unpack failed. Its last command's exit
+// is the install's, and the EXIT trap keeps it.
+export const UPLOAD_AND_INSTALL = [
+  'set -u',
+  'dir=$2',
+  'made=',
+  'finish() {',
+  '  code=$?',
+  '  trap - EXIT HUP INT TERM',
+  '  if [ -n "$made" ]; then',
+  '    left=$(rm -rf -- "$dir" 2>&1)',
+  '    if [ -e "$dir" ]; then printf "maws-upload-left %s\\n" "$left" >&2; fi',
+  '  fi',
+  '  exit "$code"',
+  '}',
+  'trap finish EXIT',
+  'trap "exit 129" HUP',
+  'trap "exit 130" INT',
+  'trap "exit 143" TERM',
+  'umask 077',
+  'mkdir -p "$1" || exit 90',
+  'mkdir "$dir" || exit 90',
+  'made=yes',
+  'tar -xzf - -C "$dir" || exit 91',
+  'printf "maws-upload-unpacked\\n" >&2',
+  '"$dir/$3/runtime/bin/node" "$dir/$3/out/main/mawsd.js" install --json --unprivileged --if-newer </dev/null',
+].join('\n');
+const UNPACKED = 'maws-upload-unpacked';
+const LEFT = /^maws-upload-left ?(.*)$/m;
 
 /** The commit a release name carries: `<version>-<commit>-<content>`. */
 export function releaseCommit(release: string): string | null {
@@ -69,7 +102,7 @@ function readAnswer(stdout: string): InstallAnswer | null {
   return null;
 }
 
-function refusalOf(answer: Extract<InstallAnswer, { ok: false }>) {
+function refusalOf(answer: Extract<InstallAnswer, { ok: false }>): MachineFailure {
   switch (answer.reason) {
     case 'newer':
     case 'incomparable':
@@ -88,61 +121,55 @@ export async function installMawsd(session: SshSession, facts: MachineFacts, fet
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   if (targetOf(facts)?.platform !== 'linux') throw new Error(`mawsd is installed over SSH on Linux only, not on ${facts.os}`);
-  if (unquotable(facts.home)) throw machineFailure('unusual-home', { home: facts.home });
+  if (facts.unusualPath || unquotable(facts.home)) throw machineFailure('unusual-home', { home: facts.home });
   const needs = pack.bytes + 2 * pack.unpackedBytes;
   if (facts.freeBytes !== null && facts.freeBytes < needs) throw machineFailure('no-room', { n: String(Math.ceil(needs / MB)) }, `${facts.freeBytes} bytes free; ${needs} needed`);
 
   const root = `${facts.home}/.local/share/maws/mawsd/upload`;
   const dir = `${root}/${deps.random?.() ?? randomBytes(16).toString('hex')}`;
-  const unpacked = `${dir}/${pack.release}`;
-  let answer: InstallAnswer | null;
-  let printed: string;
+  onProgress({ phase: 'copy', done: 0, total: pack.bytes });
+  let ran: { code: number; stdout: string; stderr: string };
   try {
-    onProgress({ phase: 'copy', done: 0, total: pack.bytes });
-    let copied: { code: number; stderr: string };
-    try {
-      copied = await session.run(remoteCommand({ sh: UPLOAD, args: [root, dir] }), {
-        stdin: createReadStream(archive),
-        onProgress: (bytes) => onProgress({ phase: 'copy', done: bytes, total: pack.bytes }),
-      });
-    } catch (error) {
-      if (error instanceof Error) throw machineFailure('copy', {}, error.message); // a timeout, or the archive could not be read; a lost connection is the session's own failure
-      throw error;
-    }
-    if (copied.code !== 0) throw machineFailure('copy', {}, tail(copied.stderr) || `the upload exited ${copied.code}`);
-
-    onProgress({ phase: 'install', done: 0, total: null });
-    let ran: { code: number; stdout: string; stderr: string };
-    try {
-      ran = await session.run(remoteCommand({ program: `${unpacked}/runtime/bin/node`, args: [`${unpacked}/out/main/mawsd.js`, 'install', '--json', '--unprivileged', '--if-newer'] }), { timeoutMs: INSTALL_MS });
-    } catch (error) {
-      if (error instanceof SshTimeout) throw machineFailure('install', {}, error.message);
-      throw error;
-    }
-    answer = readAnswer(ran.stdout);
-    printed = tail(`${ran.stdout}\n${ran.stderr}`) || `mawsd install exited ${ran.code}`;
-  } finally {
-    await session.run(remoteCommand({ sh: REMOVE, args: [dir] }), { timeoutMs: STATUS_MS }).catch(() => undefined);
+    ran = await session.run(remoteCommand({ sh: UPLOAD_AND_INSTALL, args: [root, dir, pack.release] }), {
+      stdin: createReadStream(archive),
+      timeoutMs: INSTALL_MS,
+      onProgress: (bytes) => onProgress(bytes < pack.bytes ? { phase: 'copy', done: bytes, total: pack.bytes } : { phase: 'install', done: 0, total: null }),
+    });
+  } catch (error) {
+    // a timeout ended the channel (the machine's trap removes the directory), or the archive could not be read; a lost
+    // connection is the session's own failure and passes through
+    if (error instanceof Error) throw machineFailure('copy', {}, error.message);
+    throw error;
   }
-  if (answer === null) throw machineFailure('install', {}, printed);
-  if (!answer.ok) throw refusalOf(answer);
+  const left = LEFT.exec(ran.stderr);
+  const leftover = left === null ? null : dir;
+  const failing = (failure: MachineFailure): MachineFailure =>
+    left === null ? failure : { ...failure, technical: `${failure.technical}\nThe upload directory ${dir} was not removed: ${left[1] || 'it is still there'}`.trim() };
+  const stderr = ran.stderr.replace(LEFT, '').replace(`${UNPACKED}\n`, '');
+  if (!ran.stderr.includes(UNPACKED)) throw failing(machineFailure('copy', {}, tail(stderr) || `the upload exited ${ran.code}`));
+  const answer = readAnswer(ran.stdout);
+  const printed = tail(`${ran.stdout}\n${stderr}`) || `mawsd install exited ${ran.code}`;
+  if (answer === null) throw failing(machineFailure('install', {}, printed));
+  if (!answer.ok) throw failing(ran.code === 1 || ran.code === 2 ? refusalOf(answer) : machineFailure('install', {}, `${printed} (a refusal with exit ${ran.code})`));
+  if (ran.code !== 0) throw failing(machineFailure('install', {}, `${printed} (a success with exit ${ran.code})`));
 
   const release = answer.release?.release ?? pack.release;
   const commit = releaseCommit(release);
   const wrapper = answer.wrapper.startsWith('/') && !unquotable(answer.wrapper) ? answer.wrapper : `${facts.profile}/mawsd/bin/mawsd`;
   const deadline = now() + START_WAIT_MS;
-  let last: string;
-  for (;;) {
+  let last = 'mawsd status was not read';
+  for (let remaining = deadline - now(); remaining > 0; remaining = deadline - now()) {
     try {
-      const status = await session.run(remoteCommand({ program: wrapper, args: ['status', '--json'] }), { timeoutMs: STATUS_MS });
+      const status = await session.run(remoteCommand({ program: wrapper, args: ['status', '--json'] }), { timeoutMs: Math.min(STATUS_MS, remaining) });
       const read = readStatus(status.stdout, null);
-      if (read.running && commit !== null && read.commit === commit) return { change: answer.change, release };
+      if (read.running && commit !== null && read.commit === commit && deadline - now() > 0) return { change: answer.change, release, leftover };
       last = tail(`${status.stdout}\n${status.stderr}`) || `mawsd status exited ${status.code}`;
     } catch (error) {
       if (!(error instanceof SshTimeout)) throw error;
       last = error.message;
     }
-    if (now() >= deadline) throw machineFailure('not-started', {}, `mawsd status did not name ${commit ?? release} within ${START_WAIT_MS / 1000} s: ${last}`);
-    await sleep(STATUS_POLL_MS);
+    const wait = Math.min(STATUS_POLL_MS, deadline - now());
+    if (wait > 0) await sleep(wait);
   }
+  throw machineFailure('not-started', {}, `mawsd status did not name ${commit ?? release} within ${START_WAIT_MS / 1000} s: ${last}`);
 }

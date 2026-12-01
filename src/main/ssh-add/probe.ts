@@ -9,6 +9,11 @@
 //
 // The script runs whole inside a function called with stdin from /dev/null: `sh` reads its script from the channel's
 // stdin as it goes, and a command that read stdin (systemctl, a release's node) would otherwise eat the rest of it.
+// It prints no path it cannot carry: a home or profile with a newline or a single quote is flagged (`unusual_path`,
+// refused `unusual-home`) before any path is printed, since a line would split and no remote command could quote it.
+// The profile an installed mawsd.service runs under is the user manager's own account of the unit (`systemctl --user
+// show`), so a drop-in, another search path or several `Environment=` lines count as systemd counts them; paths are
+// compared as `join` leaves them, so `XDG_CONFIG_HOME=/x/` names the same profile as `/x`.
 // It is written for any POSIX sh (dash, a Mac's bash 3.2), and it computes the default profile as mawsd does
 // (src/shared/daemon/profile.ts: `${XDG_CONFIG_HOME:-~/.config}/MAWS` on Linux, an absolute XDG_CONFIG_HOME only, and
 // `~/Library/Application Support/MAWS` on a Mac). An installed release's identity is read with that release's own Node
@@ -19,6 +24,7 @@
 // a Mac that runs MAWS; a unit of another profile is refused (A20), and so is a path no remote command can quote (A16).
 // `orderBuilds` is this Mac's early answer to how the machine's build stands to the app's (A35); the one that decides is
 // made on the machine, under the install's lock.
+import { posix } from 'node:path';
 import { compareIdentity } from '../../../scripts/build-identity.mjs';
 import { SshTimeout, type SshSession } from '../ssh';
 import { remoteCommand, unquotable } from './commands';
@@ -30,11 +36,14 @@ export const PROBE_SCRIPT = String.raw`probe() {
   say os "$os"
   say arch "$(uname -m 2>/dev/null)"
   say user "$(id -un 2>/dev/null)"
+  case "$XDG_CONFIG_HOME" in /*) config=$XDG_CONFIG_HOME ;; *) config=$HOME/.config ;; esac
+  if [ "$os" = Darwin ]; then profile="$HOME/Library/Application Support/MAWS"; else profile="$config/MAWS"; fi
+  nl='
+'
+  case "$HOME$profile" in *"$nl"*|*"'"*) say unusual_path yes; return 0 ;; esac
   say home "$HOME"
   if [ -d "$HOME" ] && [ -w "$HOME" ]; then say home_writable yes; else say home_writable no; fi
   say free_kb "$(df -Pk "$HOME" 2>/dev/null | awk 'NR == 2 { print $4 }')"
-  case "$XDG_CONFIG_HOME" in /*) config=$XDG_CONFIG_HOME ;; *) config=$HOME/.config ;; esac
-  if [ "$os" = Darwin ]; then profile="$HOME/Library/Application Support/MAWS"; else profile="$config/MAWS"; fi
   say profile "$profile"
   wrapper="$profile/mawsd/bin/mawsd"
   if [ -f "$wrapper" ] && [ -x "$wrapper" ]; then say wrapper "$wrapper"; fi
@@ -62,10 +71,14 @@ export const PROBE_SCRIPT = String.raw`probe() {
       *) say libc "" ;;
     esac
   fi
-  if systemctl --user show-environment >/dev/null 2>&1; then say user_manager yes; else say user_manager no; fi
+  if systemctl --user show-environment >/dev/null 2>&1; then
+    say user_manager yes
+    load=$(systemctl --user show mawsd.service -p LoadState --value 2>/dev/null) && say unit_load "$load"
+    environment=$(systemctl --user show mawsd.service -p Environment --value 2>/dev/null) && say unit_environment "$environment"
+  else
+    say user_manager no
+  fi
   linger=$(loginctl show-user "$(id -un)" --property=Linger --value 2>/dev/null) && say linger "$linger"
-  unit="$config/systemd/user/mawsd.service"
-  if [ -f "$unit" ]; then sed -n 's/^Environment=/unit_env=/p' "$unit"; fi
   current="$HOME/.local/share/maws/mawsd/current"
   if [ -L "$current" ]; then
     say installed link
@@ -96,21 +109,30 @@ function lines(stdout: string): Map<string, string> {
 
 const yesNo = (value: string | undefined): boolean | null => (value === 'yes' ? true : value === 'no' ? false : null);
 
-// One word of a unit file as src/mawsd/units/systemd.ts writes it: double-quoted with `\\` and `\"` escaped when it
-// holds a space or a quote; `%` doubled either way.
-function unitWord(text: string): string {
-  const quoted = /^"((?:[^"\\]|\\.)*)"$/.exec(text.trim());
-  const word = quoted ? quoted[1]!.replace(/\\(.)/g, '$1') : text.trim();
-  return word.replace(/%%/g, '%');
+/** A path as `join` leaves it (src/shared/daemon/profile.ts): no doubled or trailing slash, no `.` segment. */
+export function normalPath(path: string): string {
+  const normal = posix.normalize(path);
+  return normal.length > 1 && normal.endsWith('/') ? normal.slice(0, -1) : normal;
 }
 
-function unitProfileOf(stdout: string): string | null {
-  for (const line of stdout.split('\n')) {
-    if (!line.startsWith('unit_env=')) continue;
-    const word = unitWord(line.slice('unit_env='.length));
-    if (word.startsWith('MAWS_USER_DATA=')) return word.slice('MAWS_USER_DATA='.length);
+// The assignments of `systemctl show -p Environment --value`: words separated by spaces, each bare, double-quoted with
+// backslash escapes, or single-quoted, as systemd prints a value that holds a space or a quote.
+export function environmentWords(text: string): string[] {
+  const words: string[] = [];
+  const pattern = /\s*(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|(\S+))/g;
+  for (let match = pattern.exec(text); match !== null && match[0] !== ''; match = pattern.exec(text)) {
+    words.push(match[1] !== undefined ? match[1].replace(/\\(.)/g, '$1') : (match[2] ?? match[3]!));
   }
-  return null;
+  return words;
+}
+
+// The profile the manager's own mawsd.service runs under: its effective environment, drop-ins and every assignment
+// merged by systemd, the last MAWS_USER_DATA ruling. None for a unit the manager does not have.
+function unitProfileOf(values: Map<string, string>): string | null {
+  if (values.get('unit_load') !== 'loaded') return null;
+  const assigned = environmentWords(values.get('unit_environment') ?? '').filter((word) => word.startsWith('MAWS_USER_DATA='));
+  const last = assigned.at(-1);
+  return last === undefined || last.length === 'MAWS_USER_DATA='.length ? null : normalPath(last.slice('MAWS_USER_DATA='.length));
 }
 
 function identityOf(json: string | undefined): Identity | null {
@@ -157,14 +179,16 @@ export function readProbe(stdout: string): MachineFacts {
     libc: libcOf(values.get('libc')),
     userManager: yesNo(values.get('user_manager')),
     linger: yesNo(values.get('linger')),
-    unitProfile: unitProfileOf(stdout),
-    profile: values.get('profile') ?? '',
-    wrapper: values.get('wrapper') || null,
+    unitProfile: unitProfileOf(values),
+    profile: values.has('profile') ? normalPath(values.get('profile')!) : '',
+    wrapper: values.get('wrapper') ? normalPath(values.get('wrapper')!) : null,
+    unusualPath: values.get('unusual_path') === 'yes',
     ref: identityRef !== undefined && REF.test(identityRef) ? identityRef : null,
     installed: installedOf(values, os),
     status: null,
     keys: null,
     claude: values.get('claude') === 'yes',
+    diagnostic: null,
   };
 }
 
@@ -196,18 +220,40 @@ function readKeys(stdout: string): MachineFacts['keys'] {
   return { enrollment: enrollment as Enrollment, name: text(name), org: text(org), ref, delegated, keyId: text(keyId) };
 }
 
-export async function probeMachine(session: SshSession): Promise<MachineFacts> {
-  const facts = readProbe((await session.run({ script: PROBE_SCRIPT })).stdout);
-  const { wrapper } = facts;
-  if (wrapper === null || !wrapper.startsWith('/') || unquotable(wrapper)) return facts;
-  const status = await bounded(session, wrapper, 'status');
-  const read = status !== null && (status.code === 0 || status.code === 3) ? readStatus(status.stdout, facts.ref) : { running: false, commit: null, ref: facts.ref };
-  const keys = read.running ? await bounded(session, wrapper, 'keys') : null;
-  return { ...facts, status: read, ref: read.ref, keys: keys !== null && keys.code === 0 ? readKeys(keys.stdout) : null };
+const DIAGNOSTIC = 4_000;
+
+// What a command that did not answer as it should printed, its exit first, bounded.
+function diagnose(what: string, ran: { code: number; stdout: string; stderr: string } | null): string {
+  if (ran === null) return `${what} did not answer within ${STATUS_MS / 1000} s`;
+  const printed = `${ran.stderr}\n${ran.stdout}`.trim();
+  return `${what} exited ${ran.code}${printed === '' ? '' : `: ${printed.length > DIAGNOSTIC ? `…${printed.slice(-DIAGNOSTIC)}` : printed}`}`;
 }
 
-// A wrapper command, or null when it outlived its bound: a mawsd that does not answer is one that is not running.
-async function bounded(session: SshSession, wrapper: string, command: 'status' | 'keys'): Promise<{ code: number; stdout: string } | null> {
+/**
+ * The machine's facts. A command that did not answer as it should is read for what it did print, and said in
+ * `diagnostic`: the script's exit other than 0 (whose facts are then mostly unknown, and refused as such), a wrapper's
+ * status other than 0 or 3, a keys other than 0, or a wrapper that outlived its bound (a mawsd that does not answer is
+ * one that is not running). A lost connection is the session's failure, and passes through.
+ */
+export async function probeMachine(session: SshSession): Promise<MachineFacts> {
+  const script = await session.run({ script: PROBE_SCRIPT });
+  const facts = readProbe(script.code === 0 ? script.stdout : '');
+  const notes: string[] = script.code === 0 ? [] : [diagnose('the probe script', script)];
+  const done = (over: Partial<MachineFacts>) => ({ ...facts, ...over, diagnostic: notes.length === 0 ? null : notes.join('\n') });
+  const { wrapper } = facts;
+  if (wrapper === null || !wrapper.startsWith('/') || unquotable(wrapper)) return done({});
+  const status = await bounded(session, wrapper, 'status');
+  const answered = status !== null && (status.code === 0 || status.code === 3);
+  if (!answered) notes.push(diagnose('mawsd status --json', status));
+  const read = answered ? readStatus(status.stdout, facts.ref) : { running: false, commit: null, ref: facts.ref };
+  if (!read.running) return done({ status: read, ref: read.ref });
+  const keys = await bounded(session, wrapper, 'keys');
+  if (keys === null || keys.code !== 0) notes.push(diagnose('mawsd keys --json', keys));
+  return done({ status: read, ref: read.ref, keys: keys !== null && keys.code === 0 ? readKeys(keys.stdout) : null });
+}
+
+// A wrapper command, or null when it outlived its bound.
+async function bounded(session: SshSession, wrapper: string, command: 'status' | 'keys'): Promise<{ code: number; stdout: string; stderr: string } | null> {
   try {
     return await session.run(remoteCommand({ program: wrapper, args: [command, '--json'] }), { timeoutMs: STATUS_MS });
   } catch (error) {
@@ -238,7 +284,7 @@ const versionAtLeast = (found: string, floor: string): boolean => {
 export function refuseMachine(facts: MachineFacts, pack: { glibc: string } | null): MachineFailure | null {
   const target = targetOf(facts);
   if (target === null) return machineFailure('unsupported', { os: facts.os, arch: facts.arch });
-  if ([facts.home, facts.profile, facts.wrapper ?? ''].some(unquotable)) return machineFailure('unusual-home', { home: facts.home });
+  if (facts.unusualPath || [facts.home, facts.profile, facts.wrapper ?? ''].some(unquotable)) return machineFailure('unusual-home', { home: facts.home });
   if (target.platform === 'darwin') {
     if (facts.wrapper === null) return machineFailure('mac-no-maws');
     if (facts.status?.running !== true) return machineFailure('mac-not-running');

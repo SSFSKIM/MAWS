@@ -11,9 +11,12 @@
 // A fresh commit's manifest URL can answer 404 for about a minute after it is published (M2's discovery: GitHub serves a
 // stale 404 to a URL asked before its asset existed), so a failed ask is tried again on a schedule before the answer is
 // `no-pack` (a 404 to the end) or `download` (anything else). The cache is `<cacheDir>/<full commit>/`; the packs of
-// other commits are removed whenever this one is used. The base URL, the fetch, the build identity, the cache, the sleep
+// other commits are removed whenever this one is used. Each download writes a partial file of its own, hashed as it is
+// written, and only bytes that hold are renamed into place, so two attempts never share a file and the cache never holds
+// a part. A stop through the caller's signal ends a download at once and leaves no part. A failure of the cache's own
+// files is a `download` failure, never a raw error of the file system. The base URL, the fetch, the build identity, the cache, the sleep
 // and the schedule are injected: the product passes PACKS_BASE and `__MAWS_SOURCE__`, a test and the live test their own.
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -39,9 +42,12 @@ export type FetchedPack = { archive: string; pack: ManifestPack };
 
 export interface PackSource {
   /** The manifest of this build's commit (its floor and sizes are the check's); rejects no-pack, download, damaged. */
-  manifest(): Promise<Manifest>;
-  /** The archive for a processor, in the cache and checked; rejects no-pack, download, damaged. */
-  fetch(arch: PackArch, onProgress?: (progress: InstallProgress) => void): Promise<FetchedPack>;
+  manifest(options?: { signal?: AbortSignal }): Promise<Manifest>;
+  /**
+   * The archive for a processor, in the cache and checked; rejects no-pack, download, damaged. A stop through `signal`
+   * rejects `download` ("the download was stopped") and leaves no partial file.
+   */
+  fetch(arch: PackArch, onProgress?: (progress: InstallProgress) => void, options?: { signal?: AbortSignal }): Promise<FetchedPack>;
 }
 
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -74,23 +80,50 @@ export const tagFor = (committedAt: string): string => `mawsd-packs-${new Date(c
 const message = (error: unknown) => (error instanceof Error ? (error.cause instanceof Error ? `${error.message}: ${error.cause.message}` : error.message) : String(error));
 
 export function packSource(deps: PackSourceDeps): PackSource {
-  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const delays = deps.retryDelaysMs ?? RETRY_DELAYS_MS;
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+
+  const stopped = (signal: AbortSignal | undefined) => {
+    if (signal?.aborted) throw machineFailure('download', {}, 'the download was stopped');
+  };
+  // A wait on the schedule that a stop ends at once.
+  const pause = (ms: number, signal: AbortSignal | undefined) =>
+    new Promise<void>((resolve) => {
+      if (signal === undefined) return void sleep(ms).then(resolve);
+      const done = () => {
+        signal.removeEventListener('abort', done);
+        resolve();
+      };
+      signal.addEventListener('abort', done, { once: true });
+      void sleep(ms).then(done);
+    });
+  // A file operation of the cache; its failure is the download's, never a raw error of the file system.
+  async function io<T>(what: string, work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      throw machineFailure('download', {}, `${what}: ${message(error)}`);
+    }
+  }
+  // Each attempt writes a file of its own, so two never share one; the caller renames it into place once it holds.
+  const partialOf = (path: string) => `${path}.${randomBytes(6).toString('hex')}.part`;
 
   // Asks `url` until it answers 200 or the schedule runs out; the answer, or the reason it never came.
-  async function ask(url: string): Promise<Response> {
+  async function ask(url: string, signal: AbortSignal | undefined): Promise<Response> {
     let last: { notFound: boolean; why: string };
     for (let attempt = 0; ; attempt++) {
+      stopped(signal);
       try {
-        const response = await deps.fetch(url, { redirect: 'follow' });
+        const response = await deps.fetch(url, { redirect: 'follow', ...(signal && { signal }) });
         if (response.ok) return response;
         await response.body?.cancel();
         last = { notFound: response.status === 404, why: `${url}: ${response.status} ${response.statusText}`.trim() };
       } catch (error) {
+        stopped(signal);
         last = { notFound: false, why: `${url}: ${message(error)}` };
       }
       if (attempt >= delays.length) break;
-      await sleep(delays[attempt]!);
+      await pause(delays[attempt]!, signal);
     }
     throw machineFailure(last.notFound ? 'no-pack' : 'download', {}, last.why);
   }
@@ -118,77 +151,96 @@ export function packSource(deps: PackSourceDeps): PackSource {
     return manifest;
   }
 
+  // The packs of other commits, removed as far as they can be; what stays is only space.
   async function sweep(keep: string): Promise<void> {
     const names = await readdir(deps.cacheDir).catch(() => [] as string[]);
-    await Promise.all(names.filter((name) => name !== keep).map((name) => rm(join(deps.cacheDir, name), { recursive: true, force: true })));
+    await Promise.all(names.filter((name) => name !== keep).map((name) => rm(join(deps.cacheDir, name), { recursive: true, force: true }).catch(() => undefined)));
   }
 
-  async function manifest(): Promise<Manifest> {
+  async function manifest(options: { signal?: AbortSignal } = {}): Promise<Manifest> {
+    const { signal } = options;
     const { sha, committedAt } = build();
     const dir = join(deps.cacheDir, sha);
     const cached = join(dir, assetNames(sha).manifest);
     await sweep(sha);
     const held = await readFile(cached, 'utf8').then((text) => admit(text, sha, committedAt), () => null);
     if (held !== null && typeof held !== 'string') return held;
-    await rm(cached, { force: true });
-    const response = await ask(`${deps.base}/${tagFor(committedAt)}/${assetNames(sha).manifest}`);
+    const response = await ask(`${deps.base}/${tagFor(committedAt)}/${assetNames(sha).manifest}`, signal);
     let text: string;
     try {
       text = await response.text();
     } catch (error) {
+      stopped(signal);
       throw machineFailure('download', {}, message(error));
     }
     const admitted = admit(text, sha, committedAt);
     if (typeof admitted === 'string') throw machineFailure('damaged', {}, admitted);
-    await mkdir(dir, { recursive: true });
-    await writeFile(`${cached}.part`, text);
-    await rename(`${cached}.part`, cached);
+    const partial = partialOf(cached);
+    await io('the cache could not keep the manifest', async () => {
+      await mkdir(dir, { recursive: true });
+      await writeFile(partial, text, { mode: 0o600 });
+      await rename(partial, cached);
+    }).catch(async (error: unknown) => {
+      await rm(partial, { force: true }).catch(() => undefined);
+      throw error;
+    });
     return admitted;
   }
 
-  // Whether the file at `path` is the pack the manifest names: its size, then its sha256.
+  // Whether the file at `path` is the pack the manifest names: its size, then its sha256. A file that cannot be read
+  // is not held.
   async function holds(path: string, pack: ManifestPack): Promise<boolean> {
-    const size = await stat(path).then((s) => s.size, () => null);
-    if (size !== pack.bytes) return false;
-    const hash = createHash('sha256');
-    await pipeline(createReadStream(path), hash);
-    return hash.digest('hex') === pack.sha256;
+    try {
+      if ((await stat(path)).size !== pack.bytes) return false;
+      const hash = createHash('sha256');
+      await pipeline(createReadStream(path), hash);
+      return hash.digest('hex') === pack.sha256;
+    } catch {
+      return false;
+    }
   }
 
-  async function fetch(arch: PackArch, onProgress?: (progress: InstallProgress) => void): Promise<FetchedPack> {
-    const held = await manifest();
+  async function fetch(arch: PackArch, onProgress?: (progress: InstallProgress) => void, options: { signal?: AbortSignal } = {}): Promise<FetchedPack> {
+    const { signal } = options;
+    const held = await manifest({ signal });
     const { sha, committedAt } = build();
     const pack = held.packs[`linux-${arch}`];
     const archive = join(deps.cacheDir, sha, pack.file);
     if (await holds(archive, pack)) return { archive, pack };
-    await rm(archive, { force: true });
-    const partial = `${archive}.part`;
-    const response = await ask(`${deps.base}/${tagFor(committedAt)}/${pack.file}`);
+    const response = await ask(`${deps.base}/${tagFor(committedAt)}/${pack.file}`, signal);
+    const partial = partialOf(archive);
+    const hash = createHash('sha256');
     let done = 0;
     onProgress?.({ phase: 'download', done, total: pack.bytes });
     try {
       if (response.body === null) throw new Error('the response has no body');
-      const out = createWriteStream(partial, { mode: 0o600 });
       await pipeline(
         response.body,
         async function* (source: AsyncIterable<Uint8Array>) {
           for await (const chunk of source) {
             done += chunk.byteLength;
+            hash.update(chunk);
             onProgress?.({ phase: 'download', done, total: pack.bytes });
             yield chunk;
           }
         },
-        out,
+        createWriteStream(partial, { mode: 0o600 }),
+        signal ? { signal } : {},
       );
     } catch (error) {
-      await rm(partial, { force: true });
+      await rm(partial, { force: true }).catch(() => undefined);
+      stopped(signal);
       throw machineFailure('download', {}, message(error));
     }
-    if (!(await holds(partial, pack))) {
-      await rm(partial, { force: true });
-      throw machineFailure('damaged', {}, `${pack.file} is not the ${pack.bytes} bytes with sha256 ${pack.sha256} the manifest names`);
+    const sum = hash.digest('hex');
+    if (done !== pack.bytes || sum !== pack.sha256) {
+      await rm(partial, { force: true }).catch(() => undefined);
+      throw machineFailure('damaged', {}, `${pack.file} is ${done} bytes with sha256 ${sum}; the manifest names ${pack.bytes} bytes with sha256 ${pack.sha256}`);
     }
-    await rename(partial, archive);
+    await io('the cache could not keep the pack', () => rename(partial, archive)).catch(async (error: unknown) => {
+      await rm(partial, { force: true }).catch(() => undefined);
+      throw error;
+    });
     return { archive, pack };
   }
 

@@ -1,16 +1,18 @@
 // Installing mawsd on a Linux machine (board ticket 934, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M4,
 // A27, Interfaces 2 and 5; the root spec docs/charter.md, parent pin 254d00aa419ca4504aa17c4582d583837fca6990 at
-// 5fc131cb7): the room checked first, each upload in its own directory and only its own removed, whatever the outcome,
-// the install run from the pack with no sudo, `install --json`'s answers mapped to their reasons, and the wait for
-// `status` to name this build. Under a scripted session, and under a local one that unpacks a real archive with the
-// real tar into a scratch home and runs a stand-in pack's program.
-import { spawnSync } from 'node:child_process';
+// 5fc131cb7): the room checked first; one script that owns its upload directory unpacks, installs from the pack with no
+// sudo and removes the directory on its way out, by its trap, a hang-up and a failed remove included; `install --json`'s
+// answers mapped to their reasons only with the exit codes their contract gives; and the wait for `status` to name this
+// build, held to 30 s. Under a scripted session, and under a local one that runs the real script with the real tar in a
+// scratch home and a stand-in pack's program.
+import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { installMawsd, type InstallDeps } from './install';
+import { installMawsd, UPLOAD_AND_INSTALL, type InstallDeps } from './install';
 import { readProbe } from './probe';
+import { SshTimeout } from '../ssh';
 import { localSession, scriptedSession } from './session.fake';
 import type { InstallProgress, ManifestPack } from './types';
 
@@ -53,15 +55,16 @@ function clock(): Required<Pick<InstallDeps, 'now' | 'sleep'>> & { slept: number
   return state;
 }
 
-type Script = { upload?: { code: number; stderr?: string }; install?: { code: number; stdout?: string; stderr?: string }; statuses?: Array<{ code: number; stdout?: string }> };
+type Reply = { code: number; stdout?: string; stderr?: string };
+const UNPACKED = 'maws-upload-unpacked\n';
+const installed = (stdout = answer(), code = 0, stderr = UNPACKED): Reply => ({ code, stdout: `${stdout}\n`, stderr });
 
-function machine(script: Script = {}) {
-  const statuses = [...(script.statuses ?? [{ code: 0, stdout: running('1a2b3c4d') }])];
+// The machine: the one upload-and-install channel answers `channel`; status answers in turn, or by the clock.
+function machine(channel: Reply = installed(), statuses: Array<Reply> | ((now: number) => Reply) = [{ code: 0, stdout: running('1a2b3c4d') }], time?: { now(): number }) {
+  const queue = Array.isArray(statuses) ? [...statuses] : null;
   return scriptedSession((command) => {
-    if (command.startsWith(`'/bin/sh' '-c' 'set -e`)) return script.upload ?? { code: 0 };
-    if (command.includes(`'install' '--json'`)) return script.install ?? { code: 0, stdout: `${answer()}\n` };
-    if (command.startsWith(`'/bin/sh' '-c' 'rm -rf`)) return { code: 0 };
-    if (command === `'${WRAPPER}' 'status' '--json'`) return statuses.length > 1 ? statuses.shift()! : statuses[0]!;
+    if (command.startsWith(`'/bin/sh' '-c' 'set -u`)) return channel;
+    if (command === `'${WRAPPER}' 'status' '--json'`) return queue === null ? (statuses as (now: number) => Reply)(time!.now()) : queue.length > 1 ? queue.shift()! : queue[0]!;
     return { code: 127, stderr: `unexpected ${command}` };
   });
 }
@@ -69,24 +72,22 @@ function machine(script: Script = {}) {
 const install = (session: ReturnType<typeof machine>, over: Partial<InstallDeps> = {}, facts = FACTS, onProgress: (progress: InstallProgress) => void = () => undefined) =>
   installMawsd(session, facts, { archive: archiveFile(), pack: PACK }, onProgress, { ...clock(), random: () => 'f'.repeat(32), ...over });
 
-const UPLOAD_DIR = `${HOME}/.local/share/maws/mawsd/upload/${'f'.repeat(32)}`;
+const UPLOAD_ROOT = `${HOME}/.local/share/maws/mawsd/upload`;
+const UPLOAD_DIR = `${UPLOAD_ROOT}/${'f'.repeat(32)}`;
 
 describe('installMawsd under a scripted session', () => {
-  it('uploads into its own directory, installs from the pack with no sudo, removes its directory, and waits for this build', async () => {
+  it('sends the archive to one script that owns its directory and installs from it with no sudo, then waits for this build', async () => {
     const session = machine();
     const progress: InstallProgress[] = [];
-    expect(await install(session, {}, FACTS, (p) => progress.push(p))).toEqual({ change: 'installed', release: RELEASE });
+    expect(await install(session, {}, FACTS, (p) => progress.push(p))).toEqual({ change: 'installed', release: RELEASE, leftover: null });
     const commands = session.ran.map(({ command }) => command);
-    expect(commands).toHaveLength(4);
-    expect(commands[0]).toContain(`'${HOME}/.local/share/maws/mawsd/upload' '${UPLOAD_DIR}'`);
+    expect(commands).toEqual([`'/bin/sh' '-c' '${UPLOAD_AND_INSTALL}' 'sh' '${UPLOAD_ROOT}' '${UPLOAD_DIR}' '${RELEASE}'`, `'${WRAPPER}' 'status' '--json'`]);
     expect(session.ran[0]!.stdin).toBe(ARCHIVE_BYTES.toString('latin1'));
-    expect(commands[1]).toBe(`'${UPLOAD_DIR}/${RELEASE}/runtime/bin/node' '${UPLOAD_DIR}/${RELEASE}/out/main/mawsd.js' 'install' '--json' '--unprivileged' '--if-newer'`);
-    expect(commands[2]).toBe(`'/bin/sh' '-c' 'rm -rf -- "$1"' 'sh' '${UPLOAD_DIR}'`);
-    expect(commands[3]).toBe(`'${WRAPPER}' 'status' '--json'`);
-    expect(commands.some((command) => /sudo/.test(command))).toBe(false);
+    expect(UPLOAD_AND_INSTALL).toContain('install --json --unprivileged --if-newer');
+    expect(UPLOAD_AND_INSTALL).not.toMatch(/sudo/);
+    expect(UPLOAD_AND_INSTALL).not.toContain("'"); // A16's second form: a script with no single quote
     expect(progress[0]).toEqual({ phase: 'copy', done: 0, total: PACK.bytes }); // the manifest's size, which the archive was held to
     expect(progress).toContainEqual({ phase: 'copy', done: ARCHIVE_BYTES.length, total: PACK.bytes });
-    expect(progress.at(-1)).toEqual({ phase: 'install', done: 0, total: null });
   });
 
   it('gives each upload a directory of its own', async () => {
@@ -94,17 +95,15 @@ describe('installMawsd under a scripted session', () => {
     const ids = ['1'.repeat(32), '2'.repeat(32)];
     await install(session, { random: () => ids.shift()! });
     await install(session, { random: () => ids.shift() ?? 'x' });
-    const uploads = session.ran.filter(({ command }) => command.startsWith(`'/bin/sh' '-c' 'set -e`)).map(({ command }) => command);
-    const removals = session.ran.filter(({ command }) => command.includes('rm -rf')).map(({ command }) => command);
-    expect(uploads[0]).toContain(`/upload/${'1'.repeat(32)}'`);
-    expect(uploads[1]).toContain(`/upload/${'2'.repeat(32)}'`);
-    expect(removals).toEqual([`'/bin/sh' '-c' 'rm -rf -- "$1"' 'sh' '${HOME}/.local/share/maws/mawsd/upload/${'1'.repeat(32)}'`, `'/bin/sh' '-c' 'rm -rf -- "$1"' 'sh' '${HOME}/.local/share/maws/mawsd/upload/${'2'.repeat(32)}'`]);
+    const uploads = session.ran.filter(({ command }) => command.startsWith(`'/bin/sh'`)).map(({ command }) => command);
+    expect(uploads[0]).toContain(`'${UPLOAD_ROOT}/${'1'.repeat(32)}'`);
+    expect(uploads[1]).toContain(`'${UPLOAD_ROOT}/${'2'.repeat(32)}'`);
   });
 
   it('makes a random name of 32 hex by default', async () => {
     const session = machine();
     await installMawsd(session, FACTS, { archive: archiveFile(), pack: PACK }, () => undefined, clock());
-    expect(session.ran[0]!.command).toMatch(/\/upload\/[0-9a-f]{32}'$/);
+    expect(session.ran[0]!.command).toMatch(/\/upload\/[0-9a-f]{32}' '/);
   });
 
   it('refuses a home without room for the archive and twice its unpacked size, before it copies anything', async () => {
@@ -116,81 +115,96 @@ describe('installMawsd under a scripted session', () => {
     await install(session, {}, { ...FACTS, freeBytes: null }); // unknown: tried
   });
 
-  it('fails `copy` when the upload or the unpack fails, and still removes its directory', async () => {
-    const session = machine({ upload: { code: 2, stderr: 'tar: Unexpected EOF in archive\n' } });
-    await expect(install(session)).rejects.toMatchObject({ reason: 'copy', technical: expect.stringContaining('Unexpected EOF') });
-    expect(session.ran.map(({ command }) => command).at(-1)).toContain('rm -rf');
-    expect(session.ran.some(({ command }) => command.includes("'install'"))).toBe(false);
+  it('fails `copy` when the directory or the unpack fails, before anything was installed', async () => {
+    await expect(install(machine({ code: 91, stderr: 'tar: Unexpected EOF in archive\n' }))).rejects.toMatchObject({ reason: 'copy', technical: 'tar: Unexpected EOF in archive' });
+    await expect(install(machine({ code: 90, stderr: 'mkdir: Permission denied\n' }))).rejects.toMatchObject({ reason: 'copy' });
   });
 
   it.each([
-    ['newer', { ok: false, reason: 'newer', detail: '--if-newer: the installed release x is newer' }, { reason: 'newer', values: {} }],
-    ['incomparable', { ok: false, reason: 'incomparable', detail: 'd' }, { reason: 'incomparable', values: {} }],
-    ['unknown-release', { ok: false, reason: 'unknown-release', detail: 'd' }, { reason: 'unknown-release', values: {} }],
-    ['linger', { ok: false, reason: 'linger', detail: 'lingering could not be enabled for probe', user: 'probe' }, { reason: 'linger', values: { user: 'probe' } }],
-    ['no-user-manager', { ok: false, reason: 'no-user-manager', detail: 'd' }, { reason: 'no-user-manager', values: {} }],
-    ['failed', { ok: false, reason: 'failed', detail: 'EACCES: permission denied' }, { reason: 'install', values: {}, technical: 'EACCES: permission denied' }],
-  ])('maps install --json’s %s to its reason, and removes the upload', async (_case, refusal, expected) => {
-    const session = machine({ install: { code: 1, stdout: `${JSON.stringify(refusal)}\n` } });
-    await expect(install(session)).rejects.toMatchObject(expected);
-    expect(session.ran.map(({ command }) => command).at(-1)).toContain('rm -rf');
+    ['newer', 1, { ok: false, reason: 'newer', detail: '--if-newer: the installed release x is newer' }, { reason: 'newer', values: {} }],
+    ['incomparable', 1, { ok: false, reason: 'incomparable', detail: 'd' }, { reason: 'incomparable', values: {} }],
+    ['unknown-release', 1, { ok: false, reason: 'unknown-release', detail: 'd' }, { reason: 'unknown-release', values: {} }],
+    ['linger', 1, { ok: false, reason: 'linger', detail: 'lingering could not be enabled for probe', user: 'probe' }, { reason: 'linger', values: { user: 'probe' } }],
+    ['no-user-manager', 2, { ok: false, reason: 'no-user-manager', detail: 'd' }, { reason: 'no-user-manager', values: {} }],
+    ['failed', 1, { ok: false, reason: 'failed', detail: 'EACCES: permission denied' }, { reason: 'install', values: {}, technical: 'EACCES: permission denied' }],
+  ])('maps install --json’s %s to its reason', async (_case, code, refusal, expected) => {
+    await expect(install(machine(installed(JSON.stringify(refusal), code)))).rejects.toMatchObject(expected);
+  });
+
+  it('counts an answer only with the exit code its contract gives', async () => {
+    await expect(install(machine(installed(answer(), 1)))).rejects.toMatchObject({ reason: 'install', technical: expect.stringContaining('a success with exit 1') });
+    await expect(install(machine(installed(JSON.stringify({ ok: false, reason: 'newer', detail: 'd' }), 0)))).rejects.toMatchObject({ reason: 'install', technical: expect.stringContaining('a refusal with exit 0') });
+    await expect(install(machine(installed(JSON.stringify({ ok: false, reason: 'newer', detail: 'd' }), 143)))).rejects.toMatchObject({ reason: 'install' });
   });
 
   it('fails `install` on an answer that is not install --json’s, with what it printed', async () => {
-    const session = machine({ install: { code: 1, stdout: '', stderr: 'node: cannot execute binary file\n' } });
-    await expect(install(session)).rejects.toMatchObject({ reason: 'install', technical: expect.stringContaining('cannot execute binary file') });
-    const odd = machine({ install: { code: 0, stdout: '{"ok":true,"change":"sideways"}\n' } });
-    await expect(install(odd)).rejects.toMatchObject({ reason: 'install' });
+    await expect(install(machine(installed('', 126, `${UNPACKED}node: cannot execute binary file\n`)))).rejects.toMatchObject({ reason: 'install', technical: expect.stringContaining('cannot execute binary file') });
+    await expect(install(machine(installed('{"ok":true,"change":"sideways"}')))).rejects.toMatchObject({ reason: 'install' });
+  });
+
+  it('reports a directory the machine could not remove, beside the outcome and never in its place', async () => {
+    const left = `${UNPACKED}maws-upload-left rm: cannot remove 'x': Permission denied\n`;
+    expect(await install(machine(installed(answer(), 0, left)))).toEqual({ change: 'installed', release: RELEASE, leftover: UPLOAD_DIR });
+    await expect(install(machine(installed(JSON.stringify({ ok: false, reason: 'newer', detail: 'the installed release is newer' }), 1, left)))).rejects.toMatchObject({
+      reason: 'newer',
+      technical: `the installed release is newer\nThe upload directory ${UPLOAD_DIR} was not removed: rm: cannot remove 'x': Permission denied`,
+    });
+    await expect(install(machine({ code: 91, stderr: 'tar: short read\nmaws-upload-left \n' }))).rejects.toMatchObject({ reason: 'copy', technical: expect.stringContaining(`The upload directory ${UPLOAD_DIR} was not removed`) });
   });
 
   it('reads `same` and `replaced`, and waits for the commit of the release that is current', async () => {
-    const same = machine({ install: { code: 0, stdout: answer({ change: 'same', release: { release: OLD_RELEASE, previous: OLD_RELEASE, flipped: false, pruned: [] } }) }, statuses: [{ code: 0, stdout: running('99aa88bb') }] });
-    expect(await install(same)).toEqual({ change: 'same', release: OLD_RELEASE });
-    const replaced = machine({ install: { code: 0, stdout: answer({ change: 'replaced', release: { release: RELEASE, previous: OLD_RELEASE, flipped: true, pruned: [] } }) } });
-    expect(await install(replaced)).toEqual({ change: 'replaced', release: RELEASE });
+    const same = machine(installed(answer({ change: 'same', release: { release: OLD_RELEASE, previous: OLD_RELEASE, flipped: false, pruned: [] } })), [{ code: 0, stdout: running('99aa88bb') }]);
+    expect(await install(same)).toEqual({ change: 'same', release: OLD_RELEASE, leftover: null });
+    const replaced = machine(installed(answer({ change: 'replaced', release: { release: RELEASE, previous: OLD_RELEASE, flipped: true, pruned: [] } })));
+    expect(await install(replaced)).toMatchObject({ change: 'replaced', release: RELEASE });
   });
 
-  it('waits up to 30 s for status to name this build: not running, then the old build, then this one', async () => {
+  it('waits for status to name this build: not running, then the old build, then this one', async () => {
     const time = clock();
-    const session = machine({ statuses: [{ code: 3, stdout: '{"running":false,"machine":null}' }, { code: 0, stdout: running('99aa88bb') }, { code: 0, stdout: running('1a2b3c4d') }] });
+    const session = machine(installed(), [{ code: 3, stdout: '{"running":false,"machine":null}' }, { code: 0, stdout: running('99aa88bb') }, { code: 0, stdout: running('1a2b3c4d') }]);
     await install(session, time);
     expect(session.ran.filter(({ command }) => command.includes("'status'"))).toHaveLength(3);
-    expect(time.slept).toBeLessThan(30_000);
   });
 
-  it('fails `not-started` when status never names this build within 30 s', async () => {
+  it('fails `not-started` when this build answers only after the 30 s, and holds each read and wait to what is left', async () => {
     const time = clock();
-    const session = machine({ statuses: [{ code: 0, stdout: running('99aa88bb') }] });
+    const session = machine(installed(), (now) => ({ code: 0, stdout: running(now >= 30_000 ? '1a2b3c4d' : '99aa88bb') }), time);
     await expect(install(session, time)).rejects.toMatchObject({ reason: 'not-started', technical: expect.stringContaining('99aa88bb') });
-    expect(time.now()).toBeGreaterThanOrEqual(30_000);
-    expect(time.now()).toBeLessThan(32_000);
+    expect(time.now()).toBe(30_000);
+    const reads = session.ran.filter(({ command }) => command.includes("'status'"));
+    expect(reads.every(({ timeoutMs }, i) => timeoutMs! <= 30_000 - i * 1_000)).toBe(true);
+    expect(reads).toHaveLength(30);
   });
 
-  it('lets a lost connection through, after trying to remove its upload', async () => {
+  it('fails `not-started` for status reads that outlive the budget, and never waits past it', async () => {
+    const time = clock();
+    const session = scriptedSession(async (command) => {
+      if (command.startsWith(`'/bin/sh'`)) return installed();
+      time.sleep(12_000); // a read that takes 12 s before it times out
+      return new SshTimeout(10_000);
+    });
+    await expect(installMawsd(session, FACTS, { archive: archiveFile(), pack: PACK }, () => undefined, { ...time, random: () => 'f'.repeat(32) })).rejects.toMatchObject({ reason: 'not-started' });
+    const reads = session.ran.filter(({ command }) => command.includes("'status'"));
+    expect(reads.map(({ timeoutMs }) => timeoutMs)).toEqual([10_000, 10_000, 4_000]); // 30 s left, then 17 s, then 4 s (each read 12 s and a 1 s wait)
+  });
+
+  it('lets a lost connection through: the machine’s trap removes the directory', async () => {
     const lost = { reason: 'connection-lost', technical: 'gone' };
-    const session = scriptedSession((command) => (command.includes("'install'") ? { failure: lost } : { code: 0 }));
-    await expect(install(session)).rejects.toBe(lost);
-    expect(session.ran.at(-1)!.command).toContain('rm -rf');
+    await expect(install(scriptedSession(() => ({ failure: lost })))).rejects.toBe(lost);
   });
 
-  it('refuses a home a quote would break, and a host that is not Linux, before any command', async () => {
+  it('refuses a home a quote would break, an unusual path, and a host that is not Linux, before any command', async () => {
     const session = machine();
     await expect(install(session, {}, { ...FACTS, home: "/home/o'neil" })).rejects.toMatchObject({ reason: 'unusual-home' });
+    await expect(install(session, {}, { ...FACTS, unusualPath: true })).rejects.toMatchObject({ reason: 'unusual-home' });
     await expect(install(session, {}, { ...FACTS, os: 'Darwin' })).rejects.toThrow(/Linux/);
     expect(session.ran).toEqual([]);
   });
 });
 
-describe('installMawsd under a local session: the real tar, a stand-in pack', () => {
-  it('unpacks the archive in a scratch home, runs the pack’s program, and leaves no upload behind', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'maws-install-local-'));
-    roots.push(root);
-    const home = join(root, 'home dir');
-    const profile = join(home, '.config', 'MAWS');
-    const wrapper = join(profile, 'mawsd', 'bin', 'mawsd');
-    mkdirSync(home);
-    // The stand-in pack: its node writes a wrapper that answers status with this build, records its arguments, and
-    // answers install --json as mawsd does.
+describe('installMawsd under a local session: the real script and tar, a stand-in pack', () => {
+  // A stand-in pack whose node runs `body` before it answers as mawsd does; packed with the real tar.
+  function standIn(root: string, wrapper: string, body: string[] = []): string {
     const pack = join(root, 'src', RELEASE);
     mkdirSync(join(pack, 'runtime', 'bin'), { recursive: true });
     mkdirSync(join(pack, 'out', 'main'), { recursive: true });
@@ -199,8 +213,8 @@ describe('installMawsd under a local session: the real tar, a stand-in pack', ()
       join(pack, 'runtime', 'bin', 'node'),
       [
         '#!/bin/sh',
-        `printf '%s\\n' "$@" > '${join(root, 'args')}'`,
-        `mkdir -p '${join(profile, 'mawsd', 'bin')}'`,
+        ...body,
+        `mkdir -p '${dirname(wrapper)}'`,
         `printf '#!/bin/sh\\ncat <<"EOF"\\n%s\\nEOF\\n' '${running('1a2b3c4d')}' > '${wrapper}'`,
         `chmod 700 '${wrapper}'`,
         `echo '${answer({ wrapper })}'`,
@@ -210,14 +224,52 @@ describe('installMawsd under a local session: the real tar, a stand-in pack', ()
     chmodSync(join(pack, 'runtime', 'bin', 'node'), 0o755);
     const archive = join(root, 'pack.tar.gz');
     expect(spawnSync('tar', ['-czf', archive, '-C', join(root, 'src'), RELEASE]).status).toBe(0);
-    const bytes = readFileSync(archive);
+    return archive;
+  }
+  function scratchHome() {
+    const root = mkdtempSync(join(tmpdir(), 'maws-install-local-'));
+    roots.push(root);
+    const home = join(root, 'home dir');
+    mkdirSync(home);
+    const profile = join(home, '.config', 'MAWS');
+    return { root, home, profile, wrapper: join(profile, 'mawsd', 'bin', 'mawsd'), upload: join(home, '.local', 'share', 'maws', 'mawsd', 'upload') };
+  }
 
-    const upload = join(home, '.local', 'share', 'maws', 'mawsd', 'upload');
+  it('reports a directory its trap could not remove, and still answers the install', async () => {
+    const { root, home, profile, wrapper, upload } = scratchHome();
+    // the stand-in leaves a directory rm cannot empty: a file under a directory with no write permission
+    const archive = standIn(root, wrapper, ['locked="$(dirname "$0")/../../locked"', 'mkdir -p "$locked/x"', 'chmod 500 "$locked"']);
+    const session = localSession({ HOME: home, PATH: '/usr/bin:/bin' });
+    const done = await installMawsd(session, { ...FACTS, home, profile }, { archive, pack: { ...PACK, bytes: readFileSync(archive).length } }, () => undefined, { ...clock(), random: () => 'c'.repeat(32) });
+    const dir = join(upload, 'c'.repeat(32));
+    expect(done).toEqual({ change: 'installed', release: RELEASE, leftover: dir });
+    expect(existsSync(dir)).toBe(true);
+    chmodSync(join(dir, RELEASE, 'locked'), 0o700); // for the scratch's own removal
+  });
+
+  it('removes its own directory when it is hung up on mid-upload, as a dropped connection would', async () => {
+    const { root, upload } = scratchHome();
+    const archive = readFileSync(standIn(root, join(root, 'w')));
+    const dir = join(upload, 'd'.repeat(32));
+    const child = spawn('/bin/sh', ['-c', UPLOAD_AND_INSTALL, 'sh', upload, dir, RELEASE], { detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
+    child.stdin.write(archive.subarray(0, Math.floor(archive.length / 2))); // half of it, and the stream held open
+    const exit = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
+    for (let i = 0; i < 200 && !existsSync(dir); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(existsSync(dir)).toBe(true);
+    process.kill(-child.pid!, 'SIGHUP');
+    expect(await exit).toBe(129);
+    expect(readdirSync(upload)).toEqual([]);
+  });
+
+  it('unpacks the archive in a scratch home, runs the pack’s program, and leaves no upload behind', async () => {
+    const { root, home, profile, wrapper, upload } = scratchHome();
+    const archive = standIn(root, wrapper, [`printf '%s\\n' "$@" > '${join(root, 'args')}'`]);
+    const bytes = readFileSync(archive);
     mkdirSync(join(upload, 'b'.repeat(32)), { recursive: true }); // another Mac's upload, under way
     const facts = { ...FACTS, home, profile };
     const session = localSession({ HOME: home, PATH: '/usr/bin:/bin' });
     const done = await installMawsd(session, facts, { archive, pack: { ...PACK, bytes: bytes.length } }, () => undefined, { ...clock(), random: () => 'a'.repeat(32) });
-    expect(done).toEqual({ change: 'installed', release: RELEASE });
+    expect(done).toEqual({ change: 'installed', release: RELEASE, leftover: null });
     expect(readFileSync(join(root, 'args'), 'utf8').split('\n').slice(0, 5)).toEqual([join(upload, 'a'.repeat(32), RELEASE, 'out', 'main', 'mawsd.js'), 'install', '--json', '--unprivileged', '--if-newer']);
     expect(readdirSync(upload)).toEqual(['b'.repeat(32)]); // its own directory removed, and only its own
     expect(existsSync(wrapper)).toBe(true);

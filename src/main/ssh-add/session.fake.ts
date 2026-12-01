@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { renderRemoteCommand } from '../ssh/args';
 import type { RemoteCommand, SshSession } from '../ssh';
 
-export type Ran = { command: string; stdin: string | null; bytes: number };
+export type Ran = { command: string; stdin: string | null; bytes: number; timeoutMs?: number };
 type Answer = { code: number; stdout?: string; stderr?: string } | Error | { failure: unknown };
 
 const RESOLVED: SshSession['resolved'] = { hostname: 'build-box', user: 'dev', port: 22, proxyJump: null, floor: 'ask', keepsHostKeys: true };
@@ -36,7 +36,7 @@ export function scriptedSession(answer: (command: string, stdin: Buffer) => Answ
     async run(command: RemoteCommand, options = {}) {
       const rendered = renderRemoteCommand(command);
       const stdin = rendered.stdin !== null ? Buffer.from(rendered.stdin) : await drain(options.stdin, options.onProgress);
-      ran.push({ command: rendered.command, stdin: rendered.stdin ?? (options.stdin === undefined ? null : stdin.toString('latin1')), bytes: stdin.length });
+      ran.push({ command: rendered.command, stdin: rendered.stdin ?? (options.stdin === undefined ? null : stdin.toString('latin1')), bytes: stdin.length, ...(options.timeoutMs !== undefined && { timeoutMs: options.timeoutMs }) });
       const reply = await answer(rendered.command, stdin);
       if (reply instanceof Error) throw reply;
       if ('failure' in reply) throw reply.failure;
