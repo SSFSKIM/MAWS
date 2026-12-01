@@ -12,7 +12,8 @@
 //                                index.html is refused unless --no-page packs without it (a mawsd of such a pack reads
 //                                `no-bundle`), for the callers that pack what a main-only or an e2e build made
 //   node_modules/…               the production closure of the externals the bundle guard allows (zod, the MCP SDK,
-//                                node-pty), copied from the installed tree as Node would resolve them
+//                                node-pty), copied from the installed tree as Node would resolve them; node-pty only
+//                                as it loads on the pack's platform (trimNodePty)
 //   bin/maws-session-host        the session host for the pack's platform (docs/doperpowers/plans/2026-10-31-p5-o16-holder.md,
 //                                M1): the committed prebuild native/session-host/prebuilds/<platform>-<arch>/, mode 0755;
 //                                required on Linux, where every lane B launch runs under it; its `--version` is a
@@ -76,6 +77,29 @@ function resolvePackage(root, from, name) {
     if (existsSync(join(candidate, 'package.json'))) return candidate;
     if (dir === root || !dir.startsWith(root)) return null;
   }
+}
+
+// node-pty as it loads at run time (board ticket 934): its lib/utils.js takes the addon from build/Release, else
+// prebuilds/<platform>-<arch>, and on macOS lib/unixTerminal.js runs spawn-helper from the same directory. The pack
+// keeps package.json, LICENSE, lib/ (its tests and source maps aside) and, of that one directory, the addon and the
+// helper; the sources, winpty and conpty, the build's intermediates and every other platform's prebuild (59 MB of the
+// package's 64 on Linux) go. A package with no addon for the pack's platform refuses the pack.
+export function trimNodePty(dir, platform, arch) {
+  const native = ['build/Release', `prebuilds/${platform}-${arch}`].find((at) => existsSync(join(dir, at, 'pty.node')));
+  if (native === undefined) throw new Error(`node-pty has no addon for ${platform}-${arch} (build/Release/pty.node or prebuilds/${platform}-${arch}/pty.node)`);
+  const kept = (rel) => rel === 'package.json' || rel === 'LICENSE' || rel === `${native}/pty.node` || rel === `${native}/spawn-helper` || (rel.startsWith('lib/') && !/(\.test\.js|\.map)$/.test(rel));
+  const walk = (at) => {
+    for (const name of readdirSync(join(dir, at))) {
+      const rel = at === '' ? name : `${at}/${name}`;
+      if (lstatSync(join(dir, rel)).isDirectory()) {
+        walk(rel);
+        if (readdirSync(join(dir, rel)).length === 0) rmSync(join(dir, rel), { recursive: true });
+      } else if (!kept(rel)) {
+        rmSync(join(dir, rel));
+      }
+    }
+  };
+  walk('');
 }
 
 function commitOf(root) {
@@ -268,6 +292,7 @@ export async function pack({
       const from = join(root, dir);
       cpSync(from, join(staged, dir), { recursive: true, filter: (path) => relative(from, path).split('/')[0] !== 'node_modules' });
     }
+    trimNodePty(join(staged, 'node_modules', 'node-pty'), platform, arch);
     if (existsSync(electronManifest)) cpSync(electronManifest, join(staged, 'packaging', 'mawsd', 'electron.json')); // P5 O5 M6: the render runtime's pin
     else if (render) throw new Error(`--render needs the render runtime's pin, ${electronManifest}`);
     let node = null;
