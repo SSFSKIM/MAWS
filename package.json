@@ -119,6 +119,7 @@
     "e2e:desk-web": "pnpm --filter desk-web e2e",
     "e2e:sheet-page": "pnpm --filter sheet-page e2e",
     "e2e:board-live": "pnpm --filter sheet-page e2e:board-live",
+    "e2e:board-app-live": "scripts/e2e-build.sh plain && playwright test --config e2e/board-live.config.ts e2e/board-live.rig.ts",
     "e2e:desk-web-hub": "pnpm --filter desk-web e2e:hub",
     "e2e:document-scale": "scripts/e2e-build.sh plain && MAWS_HARNESS=0 MAWS_DOCUMENT_PERF=1 playwright test e2e/document-scale.spec.ts",
     "e2e:document-scale-repeat": "scripts/e2e-build.sh plain && MAWS_HARNESS=0 MAWS_DOCUMENT_PERF=1 MAWS_DOCUMENT_REPEAT=${MAWS_DOCUMENT_REPEAT:-40} playwright test e2e/document-scale.spec.ts -g \"5r: \"",
