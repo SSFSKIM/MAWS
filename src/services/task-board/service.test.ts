@@ -147,9 +147,11 @@ describe('the board’s service', { timeout: 30_000 }, () => {
     seedStore(home, 'revise', 'after');
     const before = readFileSync(join(home, 'tasks', 'state.json'), 'utf8');
     const rejected = (JSON.parse(readFileSync(join(TASK_BOARD_SET, 'examples/rejected.json'), 'utf8')) as { line: string }[]).map(({ line }) => line);
+    const invalid = (JSON.parse(readFileSync(join(TASK_BOARD_SET, 'examples/invalid.json'), 'utf8')) as { line: string }[]).map(({ line }) => line); // B6: a reopen the schema refuses
     const seen = `{"v":1,"key":"${KEY}","act":"seen","task":"t1","seq":1}`;
     const refused = [
       ...rejected.map((line) => [line]),
+      ...invalid.map((line) => [line]),
       [lineOf('shown-by-a-deliverer')],
       [lineOf('tell-sends-now')],
       [seen.replace('"seq":1', '"seq":0,"seq":1')], // a repeated member
@@ -431,5 +433,86 @@ describe('the board’s service for the waker (B3’s §20)', { timeout: 30_000 
     expect(await at(() => true)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, wakesMaws: true });
     expect(await at(() => false)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, wakesMaws: false });
     expect(await at(() => null)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] } });
+  });
+});
+
+// The Task Board's B6 (M2; docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md §25, W11 to W13): the
+// human's reopen goes to the door as the bytes it was given and its verdict comes back in `reopened`, beside the others;
+// each reader's `set` is passed on, by which a surface knows whether the door beside it takes a reopen.
+describe('the board’s service, a reopen and the reader’s set', { timeout: 30_000 }, () => {
+  const COMMENT = '0b0a0d00-0000-4000-8000-000000000003';
+  const REOPEN = '0b0a0d00-0000-4000-8000-000000000004';
+  const commentText = `{"v":1,"key":"${COMMENT}","act":"comment","task":"t2","text":"which one?","wake":null}`;
+  const reopenText = `{"v":1,"key":"${REOPEN}","act":"reopen","task":"t1","revision":2,"text":""}`;
+  const commentVerdict = { v: 1, key: COMMENT, act: 'comment', verdict: 'applied', task: 't2', revision: 1, state: 'open', outcome: 't2.1', told: 'next-start' };
+  const reopenVerdict = { v: 1, key: REOPEN, act: 'reopen', verdict: 'applied', task: 't1', revision: 3, state: 'open' };
+  const printing = (...verdicts: object[]) => shellStandIn(`cat > /dev/null; ${verdicts.map((verdict) => `echo '${JSON.stringify(verdict)}'`).join('; ')}`);
+  const playing = (version: number): Record<string, string> => {
+    const file = join(tempDir(), 'set');
+    writeFileSync(file, `${version}\n`);
+    return { FAKE_SMINOS_BOARD_SET: file };
+  };
+
+  it('hands the door a reopen line as the bytes it was given, and answers its verdict in `reopened`, the verdicts empty', async () => {
+    const heard = join(tempDir(), 'heard.jsonl');
+    const { home, board } = service(FAKE_SMINOS_BOARD, { shell: { FAKE_SMINOS_BOARD_HEARD: heard } });
+    seedStore(home, 'reopen-a-done');
+    stageStep(home, 'reopen-a-done');
+    const line = lineOf('reopen-a-done');
+    expect(await board.act([line])).toEqual({ ok: true, verdicts: [], reopened: [JSON.parse(boardStep('reopen-a-done').stdout)] });
+    expect(readFileSync(join(home, 'tasks', 'state.json'), 'utf8')).toBe(storeOf('reopen-a-done', 'after'));
+    expect(heardCalls(heard).filter((call) => call.argv.join(' ') === 'task act')).toEqual([{ argv: ['task', 'act'], stdin: `${line}\n` }]);
+  });
+
+  it('answers each answer the door gives a reopen the pin keeps a step of: open, stale, unknown, and the same line again', async () => {
+    for (const name of ['reopen-open', 'reopen-stale', 'reopen-unknown', 'reopen-same-line-twice']) {
+      const { home, board } = service(FAKE_SMINOS_BOARD);
+      seedStore(home, name);
+      stageStep(home, name);
+      expect(await board.act([lineOf(name)]), name).toEqual({ ok: true, verdicts: [], reopened: [JSON.parse(boardStep(name).stdout)] });
+      expect(readFileSync(join(home, 'tasks', 'state.json'), 'utf8'), name).toBe(storeOf(name, 'after'));
+    }
+  });
+
+  it('answers a call of a comment and a reopen one verdict in each list, each matched to its line by its key, whatever order the door printed them in', async () => {
+    const both = { ok: true, verdicts: [commentVerdict], reopened: [reopenVerdict] };
+    expect(await service(printing(commentVerdict, reopenVerdict)).board.act([commentText, reopenText])).toEqual(both);
+    expect(await service(printing(reopenVerdict, commentVerdict)).board.act([commentText, reopenText])).toEqual(both);
+    const second = { ...reopenVerdict, key: KEY, task: 't2', verdict: 'open' };
+    const twice = [reopenText, commentText, reopenText.replace(REOPEN, KEY).replace('"t1"', '"t2"')];
+    expect(await service(printing(second, commentVerdict, reopenVerdict)).board.act(twice)).toEqual({ ok: true, verdicts: [commentVerdict], reopened: [reopenVerdict, second] });
+  });
+
+  it('leaves `reopened` out of an answer to a call that held no reopen', async () => {
+    const answer = await service(printing(commentVerdict)).board.act([commentText]);
+    expect(answer).toEqual({ ok: true, verdicts: [commentVerdict] });
+    expect(answer).not.toHaveProperty('reopened');
+  });
+
+  it('reads a reopen’s verdict only under the reopen’s schema, and another act’s only under the others’: a verdict of the wrong kind is no answer', async () => {
+    const doneLike = { ...commentVerdict, key: REOPEN, act: 'done' };
+    expect(await service(printing(doneLike)).board.act([reopenText])).toMatchObject({ ok: false, why: 'failed' });
+    expect(await service(printing({ ...reopenVerdict, key: COMMENT, act: 'comment' })).board.act([commentText])).toMatchObject({ ok: false, why: 'failed' });
+    expect(await service(printing({ ...reopenVerdict, state: 'done' })).board.act([reopenText])).toMatchObject({ ok: false, why: 'failed' });
+  });
+
+  it('with the stand-in playing a sminos of version 5, a reopen line is refused whole and the store’s bytes do not move', async () => {
+    const { home, board } = service(FAKE_SMINOS_BOARD, { shell: playing(5) });
+    seedStore(home, 'reopen-a-done');
+    stageStep(home, 'reopen-a-done');
+    const before = readFileSync(join(home, 'tasks', 'state.json'), 'utf8');
+    expect(await board.act([lineOf('reopen-a-done')])).toMatchObject({ ok: false, why: 'refused' });
+    expect(readFileSync(join(home, 'tasks', 'state.json'), 'utf8')).toBe(before);
+  });
+
+  it('passes the reader’s `set` on, on the board, the closed tasks and one task, and none from a reader that gives none', async () => {
+    for (const [version, set] of [[6, 6], [5, undefined]] as const) {
+      const { home, board } = service(FAKE_SMINOS_BOARD, { shell: playing(version) });
+      seedStore(home, 'reopen-a-done', 'after'); // t1 reopened, open; t2 open
+      const open = await board.board();
+      const closed = await board.closed();
+      const one = await board.task('t1');
+      expect([open.ok && open.board.set, closed.ok && closed.board.set, one.ok && one.task !== null && one.set], String(version)).toEqual([set, set, set]);
+    }
   });
 });

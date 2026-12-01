@@ -472,7 +472,7 @@ describe('a transcript', () => {
   const rows: Row[] = [
     { type: 'user', message: { role: 'user', content: 'before the wake' } },
     { type: 'attachment', attachment: { type: 'hook_additional_context', hookName: 'SessionStart', content: ['The human acted on tasks you assigned: declined t3; marked t1 done.'] } },
-    { type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[tasks v1] The human marked t1 done, a task you assigned. Read it: sminos task show t1' }] } },
+    { type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[tasks v2] The human marked t1 done, a task you assigned: "logged in". The task whole: sminos task show t1' }] } },
     { type: 'assistant', message: { id: 'm1', model: 'claude-haiku-4-5', content: [{ type: 'tool_use', id: 'u1', name: 'Bash', input: { command: 'sminos task show t1' } }], usage: { input_tokens: 10, output_tokens: 1 } } },
     { type: 'assistant', message: { id: 'm1', model: 'claude-haiku-4-5', content: [], usage: { input_tokens: 10, output_tokens: 5 } } },
     { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'u1', content: 'note: logged in with account B' }] } },
@@ -480,7 +480,7 @@ describe('a transcript', () => {
   ];
 
   it('finds the first message put to the session from a row on, a tool’s result being none', () => {
-    expect(firstMessageFrom(rows, 1)).toEqual({ index: 2, text: '[tasks v1] The human marked t1 done, a task you assigned. Read it: sminos task show t1' });
+    expect(firstMessageFrom(rows, 1)).toEqual({ index: 2, text: '[tasks v2] The human marked t1 done, a task you assigned: "logged in". The task whole: sminos task show t1' });
     expect(firstMessageFrom(rows, 3)).toBeNull();
   });
 
@@ -581,16 +581,23 @@ describe('the timed steps', () => {
 });
 
 describe('step 9’s evidence', () => {
-  const text = '[tasks v1] The human marked t1 done, a task you assigned. Read it: sminos task show t1';
+  // B6 (the set's version 6): the notice carries the human's words as one JSON string; a note with a quotation mark and
+  // a line break is escaped in it, and read back whole
+  const note = 'logged in with "account B"\nthen out';
+  const text = `[tasks v2] The human marked t1 done, a task you assigned: ${JSON.stringify(note)}. The task whole: sminos task show t1`;
   const notice: LogEvent = { writer: 'm/1', seq: 4, kind: 'human', notice: 'tasks', to: [{ session: 'S', alias: 'a' }], text };
+  const want = { notice: { kind: 'done', task: 't1', words: note } as const, session: 'S' };
 
-  it('takes as the Done’s notice exactly one new event, its text word for word, to the asker alone', () => {
-    expect(doneNoticeProblems([notice], { text, session: 'S' })).toEqual([]);
-    expect(doneNoticeProblems([], { text, session: 'S' })).toEqual(['the log holds 0 new events, not one: none']);
-    expect(doneNoticeProblems([notice, { ...notice, seq: 5, kind: 'say' }], { text, session: 'S' })[0]).toMatch(/2 new events/);
-    expect(doneNoticeProblems([{ ...notice, text: `${text}!` }], { text, session: 'S' })[0]).toMatch(/its text is/);
-    expect(doneNoticeProblems([{ ...notice, to: [{ session: 'S' }, { session: 'T' }] }], { text, session: 'S' })[0]).toMatch(/not the asker S alone/);
-    expect(doneNoticeProblems([{ ...notice, notice: undefined }], { text, session: 'S' })[0]).toMatch(/not the board's notice/);
+  it('takes as the Done’s notice exactly one new event, the second form of that act with the human’s words whole, to the asker alone', () => {
+    expect(doneNoticeProblems([notice], want)).toEqual([]);
+    expect(doneNoticeProblems([], want)).toEqual(['the log holds 0 new events, not one: none']);
+    expect(doneNoticeProblems([notice, { ...notice, seq: 5, kind: 'say' }], want)[0]).toMatch(/2 new events/);
+    expect(doneNoticeProblems([{ ...notice, text: `${text}!` }], want)[0]).toMatch(/is not the notice of/);
+    expect(doneNoticeProblems([notice], { ...want, notice: { ...want.notice, words: 'logged in' } })[0]).toMatch(/is not the notice of/);
+    expect(doneNoticeProblems([notice], { ...want, notice: { ...want.notice, kind: 'comment' } })[0]).toMatch(/is not the notice of/);
+    expect(doneNoticeProblems([{ ...notice, text: '[tasks v1] The human marked t1 done, a task you assigned. Read it: sminos task show t1' }], want)[0]).toMatch(/is not the notice of/);
+    expect(doneNoticeProblems([{ ...notice, to: [{ session: 'S' }, { session: 'T' }] }], want)[0]).toMatch(/not the asker S alone/);
+    expect(doneNoticeProblems([{ ...notice, notice: undefined }], want)[0]).toMatch(/not the board's notice/);
   });
 
   it('holds the outcome a verdict named to its act, its showing and, for a wake, its sending', () => {

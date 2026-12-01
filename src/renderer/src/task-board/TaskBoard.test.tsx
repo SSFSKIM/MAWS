@@ -559,5 +559,5 @@ it('the tabs are tabs: arrow keys move between them, and the list is the panel e
 
 it('the pin’s own list draws as the command orders it', () => {
   render(<Surface host={recordingHost()} board={{ ok: true, board: PIN_LIST }} />);
-  expect([...document.querySelectorAll('[data-task-row]')].map((entry) => entry.getAttribute('data-task-row'))).toEqual(['t1', 't2']);
+  expect([...document.querySelectorAll('[data-task-row]')].map((entry) => entry.getAttribute('data-task-row'))).toEqual(['t1', 't2', 't3']);
 });

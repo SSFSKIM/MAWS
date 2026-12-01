@@ -1,0 +1,64 @@
+// The Task Board's notice as the live rigs read it (./task-notice.ts; docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md
+// §24): the pinned grammar's own pattern reads each of its second-form examples to its task and words, and none of its
+// near-misses nor any first-form text; a note holding a quotation mark and a line break is read back whole from a
+// message's decoded text, where a serialized row would have escaped its quotation twice.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { holdsNotice, NOTICE_V2, NOTICE_WORDS_MAX, noticesIn, readNotice } from './task-notice';
+
+const GRAMMAR = join(__dirname, '../fixtures/task-board/set/grammar');
+const examples = (JSON.parse(readFileSync(join(GRAMMAR, 'texts.examples.json'), 'utf8')) as { form: string; kind?: string; task?: string; text: string; words?: string; outcomeForm?: number | null }[]).filter((example) => example.form === 'notice');
+const nearMisses = JSON.parse(readFileSync(join(GRAMMAR, 'texts.near-misses.json'), 'utf8')) as { text: string; why: string }[];
+const notice = (head: string, task: string, words: string) => `[tasks v2] The human ${head}, a task you assigned: ${JSON.stringify(words)}. The task whole: sminos task show ${task}`;
+
+describe('the notice of the second form, as the pinned grammar gives it', () => {
+  it('is the pin’s pattern, whole, its one group the task', () => {
+    expect(NOTICE_V2.source.startsWith('^\\[tasks v2\\] ')).toBe(true);
+    expect(NOTICE_V2.source.endsWith('\\1$')).toBe(true);
+  });
+
+  it('reads each second-form example of the pin to its act, task and words, and no first-form one', () => {
+    const second = examples.filter((example) => example.outcomeForm === 2);
+    expect(second.length).toBeGreaterThanOrEqual(5);
+    for (const example of second) {
+      const read = readNotice(example.text);
+      expect(read, example.text.slice(0, 80)).not.toBeNull();
+      // the cut one keeps the words' first 1,499 code points and then "…"
+      const words = read!.cut ? `${[...example.words!].slice(0, NOTICE_WORDS_MAX - 1).join('')}…` : example.words;
+      expect({ kind: read!.kind, task: read!.task, words: read!.words }).toEqual({ kind: example.kind, task: example.task, words });
+    }
+    expect(second.some((example) => readNotice(example.text)!.cut)).toBe(true); // the cut one, at its 1,500 code points
+    for (const example of examples.filter((entry) => entry.outcomeForm !== 2)) expect(readNotice(example.text), example.text).toBeNull();
+  });
+
+  it('reads none of the pin’s near-misses', () => {
+    expect(nearMisses.length).toBeGreaterThan(0);
+    for (const { text, why } of nearMisses) expect(readNotice(text), why).toBeNull();
+  });
+
+  it('reads a note with a quotation mark and a line break back whole, and holds the words to the grammar’s bounds', () => {
+    const note = 'use "account B"\nthen sign out';
+    expect(readNotice(notice('marked t7 done', 't7', note))).toEqual({ kind: 'done', task: 't7', words: note, cut: false });
+    expect(readNotice(notice('declined t9', 't9', note))).toEqual({ kind: 'declined', task: 't9', words: note, cut: false });
+    expect(readNotice(notice('commented on t4', 't4', note))).toEqual({ kind: 'comment', task: 't4', words: note, cut: false });
+    expect(readNotice('[tasks v2] The human marked t5 done, a task you assigned. The task whole: sminos task show t5')).toEqual({ kind: 'done', task: 't5', words: '', cut: false });
+    expect(readNotice(notice('marked t7 done', 't7', 'x'.repeat(NOTICE_WORDS_MAX)))).not.toBeNull();
+    expect(readNotice(notice('marked t7 done', 't7', 'x'.repeat(NOTICE_WORDS_MAX + 1)))).toBeNull();
+    expect(readNotice(notice('marked t7 done', 't7', 'a \ud800 b'))).toBeNull(); // JSON.stringify writes a lone surrogate as an escape the pattern lets through
+    const short = `[tasks v2] The human marked t7 done, a task you assigned: "${'x'.repeat(10)}…". Their words are cut here; the rest is in the task: sminos task show t7`;
+    expect(readNotice(short)).toBeNull(); // cut, but not at 1,500
+  });
+
+  it('finds a notice on its own line of a message’s decoded text, and not in a serialized row, where it is escaped twice', () => {
+    const note = 'use "account B"\nthen sign out';
+    const text = notice('marked t7 done', 't7', note);
+    const envelope = `<cross-session-message from-name="tasks">\n${text}\n</cross-session-message>`;
+    expect(noticesIn([envelope])).toEqual([{ kind: 'done', task: 't7', words: note, cut: false }]);
+    expect(holdsNotice([envelope], { kind: 'done', task: 't7', words: note })).toBe(true);
+    expect(holdsNotice([envelope], { kind: 'done', task: 't7', words: 'use "account B"' })).toBe(false);
+    expect(holdsNotice([envelope], { kind: 'comment', task: 't7', words: note })).toBe(false);
+    expect(holdsNotice([envelope], { kind: 'done', task: 't70', words: note })).toBe(false);
+    expect(holdsNotice([JSON.stringify({ type: 'user', message: { content: envelope } })], { kind: 'done', task: 't7', words: note })).toBe(false);
+  });
+});
