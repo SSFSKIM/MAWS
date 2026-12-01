@@ -3,14 +3,16 @@
 // `mawsd.service` for the default label and `<label>.service` for any other. `KillMode=process`, so stopping or
 // restarting the unit ends `mawsd` alone and the hosts and their sessions stay; `Restart=on-failure`, so 75 or a crash
 // restarts it and 0 does not; lingering, so the user manager outlives the last logout. Every `systemctl --user`,
-// `loginctl` and `sudo -n` call goes through the injected runner.
+// `loginctl` and `sudo -n` call goes through the injected runner. Board ticket 934: `unprivileged` (`mawsd install
+// --unprivileged`, the app's install over SSH) never tries `sudo -n` for lingering: an install on someone's server does
+// not find out whether it has root there by trying.
 //
 // The program and runtime paths are the caller's: M8 installs a release directory and passes its `current` paths.
 import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DAEMON_FILES } from '@shared/daemon/files';
 import { configHome } from '@shared/daemon/profile';
-import { DEFAULT_LABEL, must, readIfPresent, restoreFile, UnitError, writeWhole, type Unit, type UnitDeps, type UnitSpec } from './unit';
+import { DEFAULT_LABEL, LingerError, must, readIfPresent, restoreFile, UnitError, writeWhole, type Unit, type UnitDeps, type UnitSpec } from './unit';
 
 export function systemdUnitName(label: string): string {
   return label === DEFAULT_LABEL ? 'mawsd.service' : `${label}.service`;
@@ -43,7 +45,7 @@ export function systemdUnitText({ profileDir, program }: UnitSpec): string {
   ].join('\n');
 }
 
-export function systemdUnit(label: string, deps: UnitDeps): Unit {
+export function systemdUnit(label: string, deps: UnitDeps, { unprivileged = false }: { unprivileged?: boolean } = {}): Unit {
   const name = systemdUnitName(label);
   const file = join(configHome(deps.env, deps.home), 'systemd', 'user', name);
   const ctl = (...args: string[]) => deps.run('systemctl', ['--user', ...args]);
@@ -56,9 +58,10 @@ export function systemdUnit(label: string, deps: UnitDeps): Unit {
   const linger = () => {
     const shown = deps.run('loginctl', ['show-user', deps.user, '--property=Linger', '--value']);
     if (shown.status === 0 && shown.stdout.trim() === 'yes') return;
-    if (deps.run('loginctl', ['enable-linger', deps.user]).status === 0) return;
-    const sudo = deps.run('sudo', ['-n', 'loginctl', 'enable-linger', deps.user]);
-    if (sudo.status !== 0) throw new UnitError(`lingering could not be enabled for ${deps.user}, so mawsd stops at logout: ${(sudo.stderr || sudo.stdout).trim()}`);
+    const plain = deps.run('loginctl', ['enable-linger', deps.user]);
+    if (plain.status === 0) return;
+    const last = unprivileged ? plain : deps.run('sudo', ['-n', 'loginctl', 'enable-linger', deps.user]);
+    if (last.status !== 0) throw new LingerError(`lingering could not be enabled for ${deps.user}, so mawsd stops at logout: ${(last.stderr || last.stdout).trim()}`, deps.user);
   };
   return {
     label,

@@ -17,7 +17,10 @@
 //                                M1): the committed prebuild native/session-host/prebuilds/<platform>-<arch>/, mode 0755;
 //                                required on Linux, where every lane B launch runs under it; its `--version` is a
 //                                smoke check (M4)
-//   package.json                 a minimal one, naming the release ({ mawsd: { release, commit, platform, arch, node } })
+//   package.json                 a minimal one, naming the release ({ mawsd: { release, commit, platform, arch, node, sha,
+//                                committedAt, order } }); `sha`, `committedAt` and `order` are the build's identity
+//                                (scripts/build-identity.mjs, board ticket 934), null each for a tree with no git, which
+//                                `mawsd install --if-newer` compares (src/mawsd/release.ts); outside the content hash
 //   runtime/                     on Linux only: the pinned Node (packaging/mawsd/node.json), downloaded from nodejs.org,
 //                                checked against its sha256 before it is unpacked, and put through the smoke checks
 //   packaging/mawsd/electron.json   the render runtime's pin (P5 O5 M6, Interfaces §J), which the release's mawsd reads
@@ -39,6 +42,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { buildIdentity } from './build-identity.mjs';
 
 export const EXTERNALS = ['zod', '@modelcontextprotocol/sdk', 'node-pty']; // src/engine-host/bundle-guard.test.ts's allowed externals
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -231,7 +235,8 @@ export async function pack({
   out = join(root, 'dist', 'mawsd'),
   platform = process.platform,
   arch = process.arch,
-  commit = commitOf(root),
+  identity = buildIdentity(root), // board ticket 934: the app's build computes its own with the same function
+  commit = identity === null ? commitOf(root) : identity.sha.slice(0, 8),
   build = true,
   page = true, // the question sheet's C4: false (--no-page) packs without out/sheet-page
   manifest = join(root, 'packaging', 'mawsd', 'node.json'),
@@ -273,7 +278,7 @@ export async function pack({
     addSessionHost({ root, into: staged, platform, arch });
     smokeSessionHost({ root, pack: staged });
     release = `${version}-${commit}-${contentId(staged)}`;
-    const packageJson = { name: 'maws-mawsd', version, private: true, main: 'out/main/mawsd.js', mawsd: { release, commit, platform, arch, node } };
+    const packageJson = { name: 'maws-mawsd', version, private: true, main: 'out/main/mawsd.js', mawsd: { release, commit, platform, arch, node, sha: identity?.sha ?? null, committedAt: identity?.committedAt ?? null, order: identity?.order ?? null } };
     writeFileSync(join(staged, 'package.json'), `${JSON.stringify(packageJson, null, 2)}\n`);
     // the output directory holds this pack alone (and the download cache)
     const zip = render ? await renderZip({ target: `linux-${arch}`, manifestPath: electronManifest, cache: join(out, DOWNLOADS), download, log }) : null;

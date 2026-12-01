@@ -10,10 +10,12 @@ import { afterEach, beforeEach, describe, expect, it, onTestFailed, vi } from 'v
 import { readOrMintMachineRef } from '@shared/machine/identity-file';
 import { fakePack, packProgram } from '../../test/support/fake-pack';
 import { FakeManagers } from '../../test/support/fake-units';
+import { MemoryLock } from '../../test/support/memory-lock';
 import { MawsdScene, sleep, until } from '../../test/support/mawsd-scene';
 import { runCli, sessionHostsLine, type CliDeps } from './cli';
 import { LazyEndpoint, NO_ENDPOINT_MODULE, type EndpointModule } from './endpoint-seam';
 import { REQUEST_TIMEOUT_MS } from './machine-client';
+import { ADMIT_MS, REDEEM_BUDGET_MS } from '@shared/machine/enroll-budgets';
 
 let scene: MawsdScene;
 let managers: FakeManagers;
@@ -58,6 +60,7 @@ async function cli(argv: string[], extra: Partial<CliDeps> = {}): Promise<Ran> {
     now: () => Date.now(),
     self: { runtime: '/opt/maws/node', entry: '/opt/maws/out/main/mawsd.js' },
     build: 'cli-test',
+    installLock: new MemoryLock().lock, // board ticket 934: a Linux pack install's lock, flock(1) in a real one
     ...extra,
   });
   return { code, out, err };
@@ -346,6 +349,35 @@ describe('mawsd enroll, keys and endpoint, through an endpoint module', () => {
     expect(`${out}${err}${scene.logs.join('\n')}`).not.toContain('CODE-SECRET-2');
   });
 
+  // board ticket 934 (docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, A28): without --wait the module may
+  // spend its redemption's and its admission's budgets before it answers exit 4, so the request waits that long and the
+  // default besides; --wait's seconds come on top. The test's clock runs the request's deadline and the module's answer.
+  it('enroll waits for the module as long as its redemption and admission may take, plus --wait’s seconds', async () => {
+    const endpoint = new FakeEndpoint();
+    endpoint.answer = { code: 4, out: 'hub confirmed; not yet listed in the org state' };
+    await scene.start({ endpoint });
+    const deadline = REDEEM_BUDGET_MS + ADMIT_MS + REQUEST_TIMEOUT_MS;
+    const stdin = { isTTY: false, read: async () => 'CODE-SECRET-6\n', prompt: async () => '' };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      // the module answers after `answerAtMs` of the test's clock from the request's arrival
+      const enroll = async (args: string[], answerAtMs: number) => {
+        endpoint.calls.length = 0;
+        endpoint.held = new Promise<void>((done) => setTimeout(done, answerAtMs));
+        const ran = cli(['enroll', ...args], { stdin });
+        await vi.waitFor(() => expect(endpoint.calls).toHaveLength(1));
+        await vi.advanceTimersByTimeAsync(answerAtMs + 1_000);
+        return ran;
+      };
+      expect(await enroll([], 12_000)).toEqual({ code: 4, out: 'hub confirmed; not yet listed in the org state\n', err: '' });
+      expect(await enroll([], deadline + 3_000)).toEqual({ code: 1, out: '', err: `mawsd did not answer daemon.endpoint within ${deadline / 1000} s\n` });
+      expect((await enroll(['--wait', '5'], deadline + 3_000)).code).toBe(4);
+      expect(endpoint.calls).toEqual([['enroll', ['--wait', '5'], 'CODE-SECRET-6']]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('enroll at a terminal reads its code from a hidden prompt', async () => {
     const endpoint = new FakeEndpoint();
     await scene.start({ endpoint });
@@ -597,6 +629,65 @@ describe('mawsd install and uninstall', () => {
 
   it('is not available where there is no unit manager', async () => {
     expect((await cli(['install', '--label', 'dev.maws.mawsd.e2e-9'], { platform: 'win32' })).code).toBe(2);
+  });
+});
+
+// Board ticket 934 (docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, A27, Interfaces 2): what the app's
+// install over SSH runs, `install --json --unprivileged --if-newer` from a pack: one object on stdout for every outcome,
+// a refusal included, and the exit codes kept
+describe('mawsd install --json, --if-newer and --unprivileged', () => {
+  const home = () => join(scene.root, 'home');
+  const linux = (self: { runtime: string; entry: string }) => ({ env: {}, platform: 'linux' as const, self });
+  const packed = (commit: string, order: number | null | undefined) => packProgram(fakePack(join(scene.root, 'packs', commit), commit, order === undefined ? {} : { identity: { order } }));
+  const FLAGS = ['install', '--json', '--unprivileged', '--if-newer'];
+  const json = async (argv: string[], self: { runtime: string; entry: string }) => {
+    const ran = await cli(argv, linux(self));
+    expect(ran.out.endsWith('\n') && ran.out.trimEnd().split('\n').length === 1, ran.out).toBe(true);
+    return { code: ran.code, err: ran.err, answer: JSON.parse(ran.out) as Record<string, unknown> };
+  };
+
+  it('answers a first install, an unchanged one and a replaced one', async () => {
+    const unitFile = join(home(), '.config', 'systemd', 'user', 'mawsd.service');
+    const wrapper = join(home(), '.config', 'MAWS', 'mawsd', 'bin', 'mawsd');
+    expect(await json(FLAGS, packed('aaaaaaaa', 1))).toEqual({
+      code: 0,
+      err: '',
+      answer: { ok: true, change: 'installed', release: { release: '0.0.0-aaaaaaaa', previous: null, flipped: true, pruned: [] }, unit: { name: 'mawsd.service', change: 'loaded', file: unitFile }, wrapper, ref: null },
+    });
+    expect((await json(FLAGS, packed('aaaaaaaa', 1))).answer).toMatchObject({ ok: true, change: 'same', release: { release: '0.0.0-aaaaaaaa', flipped: false }, unit: { change: 'unchanged' } });
+    expect((await json(FLAGS, packed('bbbbbbbb', 2))).answer).toMatchObject({ ok: true, change: 'replaced', release: { release: '0.0.0-bbbbbbbb', previous: '0.0.0-aaaaaaaa', flipped: true }, unit: { change: 'updated' } });
+    expect(managers.calls.filter((call) => call.startsWith('sudo'))).toEqual([]);
+  });
+
+  it('answers each refusal as one object, with its reason, and the exit code the text mode has', async () => {
+    await json(FLAGS, packed('bbbbbbbb', 2));
+    const refused = (reason: string) => ({ ok: false, reason, detail: expect.stringContaining('nothing was changed') });
+    expect(await json(FLAGS, packed('aaaaaaaa', 1))).toEqual({ code: 1, err: '', answer: refused('newer') });
+    expect((await json(FLAGS, packed('cccccccc', null))).answer).toEqual(refused('incomparable'));
+    expect((await json(FLAGS, packed('dddddddd', undefined))).answer).toEqual(refused('incomparable')); // a pack with no identity
+    // a release the pack script wrote before builds carried an identity
+    const before = packed('eeeeeeee', undefined);
+    expect((await json(['install', '--json'], before)).answer).toMatchObject({ ok: true, change: 'replaced' });
+    expect((await json(FLAGS, packed('ffffffff', 9))).answer).toEqual(refused('unknown-release'));
+  });
+
+  it('answers linger with the user where unprivileged lingering fails, never trying sudo; no user manager and any other failure keep their exit codes', async () => {
+    managers.lingerNeedsSudo = true;
+    expect(await json(FLAGS, packed('aaaaaaaa', 1))).toEqual({ code: 1, err: '', answer: { ok: false, reason: 'linger', detail: expect.stringContaining('lingering could not be enabled for u'), user: 'u' } });
+    expect(managers.calls.filter((call) => call.startsWith('sudo'))).toEqual([]);
+    managers.lingerNeedsSudo = false;
+    managers.userManager = false;
+    expect(await json(FLAGS, packed('aaaaaaaa', 1))).toEqual({ code: 2, err: '', answer: { ok: false, reason: 'no-user-manager', detail: expect.stringContaining('no user manager') } });
+    managers.userManager = true;
+    managers.script('systemctl --user restart mawsd.service', { status: 1, stderr: 'Job for mawsd.service failed.' });
+    expect(await json(FLAGS, packed('aaaaaaaa', 1))).toEqual({ code: 1, err: '', answer: { ok: false, reason: 'failed', detail: expect.stringContaining('Job for mawsd.service failed.') } });
+  });
+
+  it('the text mode says what it always said, and a lingering it cannot enable is its sentence', async () => {
+    managers.lingerNeedsSudo = true;
+    const ran = await cli(['install', '--unprivileged'], linux(packed('aaaaaaaa', 1)));
+    expect(ran).toMatchObject({ code: 1, out: '' });
+    expect(ran.err).toMatch(/^lingering could not be enabled for u, so mawsd stops at logout: /);
   });
 });
 

@@ -15,7 +15,8 @@ import { buildSync } from 'esbuild';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { RunningProcess } from './release';
 import { releasesRoot } from './release';
-import { flockFile, installRenderRuntime, renderRuntimeStatus, uninstallRenderRuntime, type FileLock, type RenderInstallDeps } from './render-install';
+import { flockFile, type FileLock } from './file-lock';
+import { installRenderRuntime, renderRuntimeStatus, uninstallRenderRuntime, type RenderInstallDeps } from './render-install';
 import { readRenderRuntime, renderCacheRoot, runtimeName, stagingName, type ElectronPin } from './render-runtime';
 
 let dir: string;
@@ -516,7 +517,7 @@ describe.runIf(process.platform === 'linux')('the cache lock', () => {
       stdin: {
         contents: [
           `import { spawnSync } from 'node:child_process';`,
-          `import { flockFile } from './render-install';`,
+          `import { flockFile } from './file-lock';`,
           `const [path, marker] = process.argv.slice(2);`,
           `await flockFile(path, () => {});`,
           `process.on('message', () => spawnSync('sh', ['-c', 'echo $$ > "$0.tmp" && mv "$0.tmp" "$0"; exec sleep 120', marker], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 300_000 }));`,

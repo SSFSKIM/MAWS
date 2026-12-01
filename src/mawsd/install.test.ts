@@ -7,12 +7,15 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readMachineRef, readOrMintMachineRef } from '@shared/machine/identity-file';
 import { MachineRefSchema } from '@shared/machine/ref';
-import { fakePack, packProgram } from '../../test/support/fake-pack';
+import { fakePack, packProgram, type FakeIdentity } from '../../test/support/fake-pack';
 import { FakeManagers } from '../../test/support/fake-units';
+import { MemoryLock } from '../../test/support/memory-lock';
 import { installDaemon, isDefaultProfile, resolveLabel, uninstallDaemon, wrapperPath, wrapperText, type InstallDeps } from './install';
+import { LingerError } from './units/unit';
 
 let home: string;
 let managers: FakeManagers;
+let memory: MemoryLock;
 const PROGRAM = { runtime: '/Applications/MAWS.app/Contents/MacOS/MAWS', entry: '/Applications/MAWS.app/Contents/Resources/app.asar/out/main/mawsd.js' };
 const DELEGATION = '0123456789abcdef0123456789abcdef';
 // a command line run from a pack (pnpm mawsd:pack's dist/mawsd/<release>), as devenv/setup.sh runs `mawsd install`
@@ -23,10 +26,11 @@ const CHECKOUT = { runtime: '/Users/u/src/MAWS/node_modules/electron/dist/Electr
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'maws-in-'));
   managers = new FakeManagers();
+  memory = new MemoryLock();
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
-const deps = (platform: NodeJS.Platform, env: NodeJS.ProcessEnv = {}): InstallDeps => ({ platform, run: managers.run, home, env, uid: 501, user: 'u', sleep: async () => {} });
+const deps = (platform: NodeJS.Platform, env: NodeJS.ProcessEnv = {}): InstallDeps => ({ platform, run: managers.run, home, env, uid: 501, user: 'u', sleep: async () => {}, lock: memory.lock });
 const darwinProfile = () => join(home, 'Library', 'Application Support', 'MAWS');
 const linuxProfile = () => join(home, '.config', 'MAWS');
 
@@ -342,5 +346,120 @@ describe('the canonical unit runs a packaged build only (residue 21)', () => {
       const profileDir = join(home, `scratch-${platform}`);
       await expect(installDaemon({ profileDir, label: 'dev.maws.mawsd.e2e-3', program: CHECKOUT }, deps(platform))).resolves.toMatchObject({ change: 'loaded' });
     }
+  });
+});
+
+// Board ticket 934 (docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, A27 and M1): `--if-newer` compares the
+// pack with the installed release under a lock on the machine and refuses what it cannot order or would downgrade;
+// `--unprivileged` never starts sudo.
+describe('install --if-newer, under the install lock', () => {
+  const releasesDir = () => join(home, '.local/share/maws/mawsd/releases');
+  const LOCK = () => join(home, '.local/share/maws/mawsd/install.lock');
+  // packs of one committer second: nothing may order them by time
+  const at = (commit: string, identity?: FakeIdentity, content?: string) => packProgram(fakePack(join(home, 'packs', commit, content ?? ''), commit, { identity, ...(content !== undefined && { content }) }));
+  const install = (program: ReturnType<typeof at>, extra: { ifNewer?: boolean; unprivileged?: boolean } = { ifNewer: true }) => installDaemon({ profileDir: linuxProfile(), label: 'dev.maws.mawsd', program, ...extra }, deps('linux'));
+  const refused = (reason: string) => expect.objectContaining({ name: 'InstallRefusal', reason });
+
+  it('two master builds of one second: the higher count replaces the lower, the lower over the higher is refused newer and changes nothing', async () => {
+    await expect(install(at('aaaaaaaa', { order: 1 }))).resolves.toMatchObject({ release: { release: '0.0.0-aaaaaaaa', previous: null, flipped: true } });
+    await expect(install(at('bbbbbbbb', { order: 2 }))).resolves.toMatchObject({ release: { release: '0.0.0-bbbbbbbb', previous: '0.0.0-aaaaaaaa', flipped: true } });
+    managers.calls.length = 0;
+    await expect(install(at('cccccccc', { order: 1 }))).rejects.toEqual(refused('newer'));
+    expect(readlinkSync(current())).toBe('releases/0.0.0-bbbbbbbb');
+    expect(readdirSync(releasesDir()).sort()).toEqual(['0.0.0-aaaaaaaa', '0.0.0-bbbbbbbb']); // nothing copied
+    expect(managers.calls).toEqual([]); // and no unit touched
+  });
+
+  it('the same full commit changes nothing, whatever the content or the orders, and makes sure the unit runs', async () => {
+    await install(at('aaaaaaaa', { order: 1 }, '0f0f0f0f'));
+    managers.active.delete('mawsd.service');
+    managers.calls.length = 0;
+    await expect(install(at('aaaaaaaa', { order: null }, '1e1e1e1e'))).resolves.toMatchObject({ release: { release: '0.0.0-aaaaaaaa-0f0f0f0f', previous: '0.0.0-aaaaaaaa-0f0f0f0f', flipped: false } });
+    expect(readlinkSync(current())).toBe('releases/0.0.0-aaaaaaaa-0f0f0f0f');
+    expect(readdirSync(releasesDir())).toEqual(['0.0.0-aaaaaaaa-0f0f0f0f']);
+    expect(managers.changes()).toEqual(['systemctl --user enable --now mawsd.service']);
+  });
+
+  it('an unordered pack over an ordered release, and two commits with one count, are refused incomparable', async () => {
+    await install(at('aaaaaaaa', { order: 5 }));
+    await expect(install(at('bbbbbbbb', { order: null }))).rejects.toEqual(refused('incomparable'));
+    await expect(install(at('cccccccc', { order: 5 }))).rejects.toEqual(refused('incomparable'));
+    await expect(install(at('dddddddd'))).rejects.toEqual(refused('incomparable')); // a pack with no identity at all
+    expect(readlinkSync(current())).toBe('releases/0.0.0-aaaaaaaa');
+  });
+
+  it('what is installed, in three states: none installs; a release of the pin’s pack script, or a package.json that does not parse, is refused unknown-release and left as it is', async () => {
+    await expect(install(at('aaaaaaaa', { order: 3 }))).resolves.toMatchObject({ release: { previous: null, flipped: true } });
+    // the package.json `pnpm mawsd:pack` wrote at the pin (scripts/mawsd-pack.mjs blob 6cee6e2098b148831ffb21a787746959005ab62c
+    // at master 5fc131cb7, line 276), copied literally: { release, commit, platform, arch, node } and no identity
+    const pinned = '{\n  "name": "maws-mawsd",\n  "version": "0.0.0",\n  "private": true,\n  "main": "out/main/mawsd.js",\n  "mawsd": {\n    "release": "0.0.0-aaaaaaaa",\n    "commit": "aaaaaaaa",\n    "platform": "linux",\n    "arch": "x64",\n    "node": "24.21.0"\n  }\n}\n';
+    const installedJson = join(releasesDir(), '0.0.0-aaaaaaaa', 'package.json');
+    writeFileSync(installedJson, pinned);
+    await expect(install(at('bbbbbbbb', { order: 4 }))).rejects.toEqual(refused('unknown-release'));
+    await expect(install(at('aaaaaaaa', { order: 3 }, '0f0f0f0f'))).rejects.toEqual(refused('unknown-release')); // its commit can't be read either
+    expect(readFileSync(installedJson, 'utf8')).toBe(pinned);
+    writeFileSync(installedJson, '{ "mawsd": ');
+    await expect(install(at('bbbbbbbb', { order: 4 }))).rejects.toEqual(refused('unknown-release'));
+    expect(readlinkSync(current())).toBe('releases/0.0.0-aaaaaaaa');
+    expect(readdirSync(releasesDir())).toEqual(['0.0.0-aaaaaaaa']);
+  });
+
+  it('a release with the pack’s own full commit and no order is the same', async () => {
+    await install(at('aaaaaaaa', { order: null }));
+    await expect(install(at('aaaaaaaa', { order: 9 }, '0f0f0f0f'))).resolves.toMatchObject({ release: { release: '0.0.0-aaaaaaaa', flipped: false } });
+  });
+
+  it('without --if-newer an install replaces as it always has, a downgrade included, under the same lock', async () => {
+    await install(at('bbbbbbbb', { order: 2 }));
+    await expect(install(at('aaaaaaaa', { order: 1 }), {})).resolves.toMatchObject({ release: { release: '0.0.0-aaaaaaaa', flipped: true } });
+    expect(memory.events).toEqual([`take ${LOCK()}`, `release ${LOCK()}`, `take ${LOCK()}`, `release ${LOCK()}`]);
+  });
+
+  it('the lock is Linux’s pack install’s alone: a Mac’s install and a scratch label’s take none', async () => {
+    await installDaemon({ profileDir: darwinProfile(), label: 'dev.maws.mawsd', program: PROGRAM }, deps('darwin'));
+    await installDaemon({ profileDir: join(home, 'scratch'), label: 'dev.maws.mawsd.e2e-4', program: linuxProgram() }, deps('linux'));
+    expect(memory.events).toEqual([]);
+    await installDaemon({ profileDir: linuxProfile(), label: 'dev.maws.mawsd', program: linuxProgram() }, deps('linux')); // unflagged
+    expect(memory.events).toEqual([`take ${LOCK()}`, `release ${LOCK()}`]);
+  });
+
+  it('a refused install and a failed activation each release the lock, after the rollback', async () => {
+    await install(at('bbbbbbbb', { order: 2 }));
+    await expect(install(at('aaaaaaaa', { order: 1 }))).rejects.toEqual(refused('newer'));
+    managers.script('systemctl --user restart mawsd.service', { status: 1, stderr: 'Job for mawsd.service failed.' });
+    await expect(install(at('cccccccc', { order: 3 }))).rejects.toThrow('Job for mawsd.service failed.');
+    expect(readlinkSync(current())).toBe('releases/0.0.0-bbbbbbbb');
+    expect(memory.events.filter((event) => event.startsWith('take')).length).toBe(3);
+    expect(memory.events.at(-1)).toBe(`release ${LOCK()}`);
+  });
+
+  it('two installs started together: the second waits, compares after the first finished, and current names one whole release, never the older', async () => {
+    const older = at('aaaaaaaa', { order: 1 });
+    const newer = at('bbbbbbbb', { order: 2 });
+    const [first, second] = await Promise.allSettled([install(newer), install(older)]);
+    expect(first).toMatchObject({ status: 'fulfilled' });
+    expect(second).toMatchObject({ status: 'rejected', reason: refused('newer') });
+    expect(memory.events).toEqual([`take ${LOCK()}`, `wait ${LOCK()}`, `release ${LOCK()}`, `take ${LOCK()}`, `release ${LOCK()}`]);
+    expect(readlinkSync(current())).toBe('releases/0.0.0-bbbbbbbb');
+
+    rmSync(join(home, '.local'), { recursive: true, force: true });
+    await Promise.all([install(older), install(newer)]); // the other order: the newer replaces the older once it holds the lock
+    expect(readlinkSync(current())).toBe('releases/0.0.0-bbbbbbbb');
+    expect(readdirSync(releasesDir()).sort()).toEqual(['0.0.0-aaaaaaaa', '0.0.0-bbbbbbbb']);
+    expect(existsSync(join(releasesDir(), '0.0.0-bbbbbbbb', 'out', 'main', 'mawsd.js'))).toBe(true);
+  });
+
+  it('--unprivileged starts no sudo where sudo -n would succeed, and a lingering it cannot enable answers linger with the user', async () => {
+    managers.lingerNeedsSudo = true; // sudoAllowed: sudo -n would work here
+    const failed = install(at('aaaaaaaa', { order: 1 }), { ifNewer: true, unprivileged: true });
+    await expect(failed).rejects.toBeInstanceOf(LingerError);
+    await expect(failed).rejects.toMatchObject({ user: 'u' });
+    expect(managers.calls.filter((call) => call.startsWith('sudo'))).toEqual([]);
+    expect(managers.linger).toBe(false);
+    expect(managers.active.has('mawsd.service')).toBe(true); // the unit already runs
+    // the plain install keeps its sudo -n fallback, and answers the same reason when that fails too
+    managers.sudoAllowed = false;
+    await expect(install(at('aaaaaaaa', { order: 1 }), {})).rejects.toBeInstanceOf(LingerError);
+    expect(managers.calls.filter((call) => call.startsWith('sudo'))).toEqual(['sudo -n loginctl enable-linger u']);
   });
 });

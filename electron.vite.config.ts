@@ -7,6 +7,7 @@ import react from '@vitejs/plugin-react';
 import { defineConfig } from 'electron-vite';
 import type { Rollup } from 'vite';
 import { latin1Bundles } from './scripts/latin1-bundles';
+import { buildIdentity } from './scripts/build-identity.mjs';
 // C8c start
 import { createRequire } from 'node:module';
 // C8c end
@@ -52,6 +53,10 @@ export default defineConfig(({ command }) => {
   // to main's CSP header. A build defines it as null and stamps nothing, so production carries no nonce at all.
   const devNonce = command === 'serve' ? randomBytes(16).toString('base64') : null;
   const build = buildStamp(); // E11 §2.7
+  // board ticket 934 (docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, A35): the build's full commit, its
+  // committer time and its place on master, the function the pack script uses too. A define of its own, beside the
+  // stamp, which nothing spreads: the stamp's two fields reach strict status schemas, and this stays out of them.
+  const source = buildIdentity(__dirname);
 
   // C6: the development harness (src/renderer/harness.html) is a second renderer entry, built by the dev server or
   // under MAWS_HARNESS=1 only, so a production build never contains it; its fixtures are read from the repo root.
@@ -74,6 +79,7 @@ export default defineConfig(({ command }) => {
         __MAWS_DEV_CSP_NONCE__: JSON.stringify(devNonce),
         __MAWS_VERSION__: JSON.stringify(version),
         __MAWS_BUILD__: JSON.stringify(build),
+        __MAWS_SOURCE__: JSON.stringify(source), // board ticket 934
         __MAWS_HARNESS_BUILD__: JSON.stringify(harnessInput !== null), // P5 O8 M4a Task 8: what only a harness build's main contains (index.ts)
         'process.env.WS_NO_BUFFER_UTIL': JSON.stringify('1'),
         'process.env.WS_NO_UTF_8_VALIDATE': JSON.stringify('1'),

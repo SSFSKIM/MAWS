@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { fakePack } from '../../test/support/fake-pack';
-import { currentRelease, installRelease, packOf, pruneReleases, releaseProgram, releasesRoot, restoreCurrent, type RunningProcess } from './release';
+import { currentRelease, ifNewer, installedBuild, installRelease, packOf, pruneReleases, releaseIdentity, releaseProgram, releasesRoot, restoreCurrent, type InstalledBuild, type RunningProcess } from './release';
 
 let home: string;
 let clock: number;
@@ -168,5 +168,49 @@ describe('installing a release', () => {
     const pack = fixturePack('aaaaaaaa', { runtime: false });
     expect(() => installRelease(packOf(entryOf(pack))!, home, { now })).toThrow(`the release 0.0.0-aaaaaaaa at ${pack} has no runtime/bin/node`);
     expect(existsSync(releasesRoot(home))).toBe(false);
+  });
+});
+
+// Board ticket 934 (docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, A27, A35): the identity a release
+// carries, read strictly, and `--if-newer`'s five steps, in their order
+describe('a release’s build identity', () => {
+  const SHA = 'a'.repeat(40);
+  const withMawsd = (mawsd: unknown) => {
+    const root = join(home, 'r');
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ mawsd }));
+    return releaseIdentity(root);
+  };
+
+  it('is a full commit and an order that is null or a positive integer, both present; anything else is none', () => {
+    expect(withMawsd({ sha: SHA, order: 12 })).toEqual({ sha: SHA, order: 12 });
+    expect(withMawsd({ sha: SHA, order: null })).toEqual({ sha: SHA, order: null });
+    for (const bad of [{ sha: SHA }, { sha: SHA, order: 0 }, { sha: SHA, order: '12' }, { sha: SHA, order: 1.5 }, { sha: 'a1b2c3d4', order: 1 }, { sha: SHA.toUpperCase(), order: 1 }, { order: 1 }]) expect(withMawsd(bad), JSON.stringify(bad)).toBeNull();
+    expect(releaseIdentity(join(home, 'nowhere'))).toBeNull();
+  });
+
+  it('what current names is absent, unknown or identified', () => {
+    expect(installedBuild(home)).toEqual({ state: 'absent' });
+    install(fixturePack('aaaaaaaa'));
+    expect(installedBuild(home)).toEqual({ state: 'unknown', release: '0.0.0-aaaaaaaa' });
+    install(fakePack(join(home, 'checkout', 'dist', 'mawsd'), 'bbbbbbbb', { identity: { order: 4 } }));
+    expect(installedBuild(home)).toEqual({ state: 'identified', release: '0.0.0-bbbbbbbb', identity: { sha: `bbbbbbbb${'0'.repeat(32)}`, order: 4 } });
+  });
+
+  it('--if-newer decides: absent installs; the same commit is same before any order; unknown is refused; older is replaced; the rest is refused', () => {
+    const A = 'a'.repeat(40);
+    const B = 'b'.repeat(40);
+    const there = (sha: string, order: number | null): InstalledBuild => ({ state: 'identified', release: 'r', identity: { sha, order } });
+    expect(ifNewer({ sha: A, order: 1 }, { state: 'absent' })).toBe('install');
+    expect(ifNewer(null, { state: 'absent' })).toBe('install');
+    expect(ifNewer({ sha: A, order: null }, there(A, 3))).toBe('same');
+    expect(ifNewer({ sha: A, order: 3 }, there(A, null))).toBe('same');
+    expect(ifNewer({ sha: A, order: 3 }, { state: 'unknown', release: 'r' })).toBe('unknown-release');
+    expect(ifNewer({ sha: A, order: 4 }, there(B, 3))).toBe('install');
+    expect(ifNewer({ sha: A, order: 2 }, there(B, 3))).toBe('newer');
+    expect(ifNewer({ sha: A, order: 3 }, there(B, 3))).toBe('incomparable');
+    expect(ifNewer({ sha: A, order: null }, there(B, 3))).toBe('incomparable');
+    expect(ifNewer({ sha: A, order: 3 }, there(B, null))).toBe('incomparable');
+    expect(ifNewer(null, there(B, 3))).toBe('incomparable');
   });
 });

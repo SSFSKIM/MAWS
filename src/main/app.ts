@@ -28,7 +28,7 @@ import { launchMode, scenarioPath } from '@shared/sessions/select-source'; // P5
 import { settingsPaths } from '@shared/settings/paths';
 import { startWithProfileLock } from './files/profile-lock';
 import { captureMainLog } from './log-file'; // P5 O15 M2b §H: main's log file
-import { describeMainBuild, loadedBundlePath, olderInstanceNotice, staleBuildCheck, type MainBuild } from './build-identity'; // E11 §2.7; F2b 2.7b
+import { describeMainBuild, loadedBundlePath, mainBuildOf, olderInstanceNotice, staleBuildCheck, type MainBuild } from './build-identity'; // E11 §2.7; F2b 2.7b
 import { builtAtLabel } from '@shared/app/build-time'; // E11 §2.7
 import { registerPtyOpenLink } from './pty-links'; // C9
 import { appUrl, createWindow, installContentSecurityPolicy, prepareHarness } from './window'; // C9: prepareHarness
@@ -191,7 +191,7 @@ app.on('window-all-closed', () => {});
 // E11 §2.7: main's own build (electron.vite.config.ts's stamp), logged once at startup so a log says which main ran, and
 // handed to the running instance by a second launch, which brings the running one forward and, when the launch is a
 // newer build, says the running one is older and offers to quit it (before, the second launch exited with no word).
-const MAIN_BUILD: MainBuild = { version: __MAWS_VERSION__, ...__MAWS_BUILD__ };
+const MAIN_BUILD: MainBuild = mainBuildOf(__MAWS_VERSION__, __MAWS_BUILD__);
 console.log(`[main] ${describeMainBuild(MAIN_BUILD)} · pid ${process.pid}`);
 let bringForward: () => BrowserWindow | null = () => null; // the started app's window, shown and focused (or opened)
 const OLDER = { quit: 'Quit MAWS', keep: 'Keep running' };

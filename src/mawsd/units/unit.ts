@@ -68,6 +68,18 @@ export class UnitError extends Error {
   }
 }
 
+// Lingering could not be enabled for `user`, so mawsd stops at their logout (systemd.ts; board ticket 934: `mawsd install
+// --json` answers it as `linger`, with the user, for the person to run the one command that needs root).
+export class LingerError extends UnitError {
+  constructor(
+    message: string,
+    readonly user: string,
+  ) {
+    super(message);
+    this.name = 'LingerError';
+  }
+}
+
 // Runs a command that must succeed, or throws naming it and what it said.
 export function must(run: CommandRunner, command: string, args: readonly string[]): CommandResult {
   const result = run(command, args);

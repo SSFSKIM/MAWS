@@ -20,6 +20,15 @@
 //
 // The label: `dev.maws.mawsd` (systemd: `mawsd.service`) for the default profile; any other profile, and every test,
 // names its own, which the wrapper then carries for the commands run through it.
+//
+// Board ticket 934 (docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, A27): an install that can change the
+// Linux `current` release (a pack under the default label, flagged or not) holds `install.lock` beside the releases
+// from its comparison to the end of its activation, the rollback of a failed one and the pruning included, so two
+// installs at once (two Macs over SSH, `devenv/setup.sh`, a rollback by hand) take turns and the second compares with
+// what the first left. No other install takes it: a Mac's has no release to change, and stock macOS has no flock(1).
+// `ifNewer` compares the pack's identity with the installed release's under that lock (release.ts's `ifNewer`) and
+// refuses what it would downgrade or cannot order, changing nothing; `unprivileged` reaches the systemd unit's
+// lingering step, which then never tries sudo.
 import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { DAEMON_FILES } from '@shared/daemon/files';
@@ -27,13 +36,29 @@ import { defaultProfileDir } from '@shared/daemon/profile';
 import { makePrivateDirectory } from '@shared/host/private-listen';
 import { readOrMintMachineRef } from '@shared/machine/identity-file';
 import type { MachineRef } from '@shared/machine/ref';
-import { installRelease, packOf, pruneReleases, releaseProgram, restoreCurrent, type InstalledRelease, type Pack } from './release';
+import { flockFile, type FileLock } from './file-lock';
+import { ifNewer, installedBuild, installRelease, packOf, pruneReleases, releaseIdentity, releaseProgram, releasesRoot, restoreCurrent, type IfNewerDecision, type InstalledBuild, type InstalledRelease, type Pack, type ReleaseFlip } from './release';
 import { launchdUnit } from './units/launchd';
 import { systemdUnit } from './units/systemd';
 import { DEFAULT_LABEL, UnitError, writeWhole, type Unit, type UnitChange, type UnitDeps, type UnitProgram, type UnitSpec } from './units/unit';
 
 export interface InstallDeps extends UnitDeps {
   platform: NodeJS.Platform;
+  lock?: FileLock; // the install lock (flock(1) unless a test gives its own); taken only by a Linux pack install
+  notice?(line: string): void; // a line for the person running the install (the command line's stderr)
+}
+
+export const INSTALL_LOCK = 'install.lock'; // beside the releases (release.ts's releasesRoot); never removed, a lock is on the file
+
+// `--if-newer` refused the pack: the installed release is newer, cannot be ordered against it, or has no identity
+export class InstallRefusal extends UnitError {
+  constructor(
+    readonly reason: Exclude<IfNewerDecision, 'install' | 'same'>,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'InstallRefusal';
+  }
 }
 
 // The environment variable the wrapper names its profile's label in; read only for MAWS_USER_DATA's own profile.
@@ -42,9 +67,9 @@ const LABEL_FORMAT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const DELEGATION_ID = /^[0-9a-f]{32}$/; // a devcloud delegation's id (RL5; the remote layer's Decision Log 25)
 
 // The unit manager for `label` on this platform; not available (code 2) where there is neither.
-export function unitFor(label: string, deps: InstallDeps): Unit {
+export function unitFor(label: string, deps: InstallDeps, { unprivileged = false }: { unprivileged?: boolean } = {}): Unit {
   if (deps.platform === 'darwin') return launchdUnit(label, deps);
-  if (deps.platform === 'linux') return systemdUnit(label, deps);
+  if (deps.platform === 'linux') return systemdUnit(label, deps, { unprivileged });
   throw new UnitError(`mawsd has no unit manager on ${deps.platform}`, 2);
 }
 
@@ -100,6 +125,8 @@ export interface InstallOptions {
   label: string;
   program: UnitProgram; // the program to run; on Linux under the default label, the pack to install as the release
   delegationId?: string;
+  ifNewer?: boolean; // board ticket 934: install the pack only over no release or an older one (A27)
+  unprivileged?: boolean; // board ticket 934: never sudo, lingering included
 }
 
 // Residue 21: the canonical unit never runs code from a working checkout. Under the default profile's label, a Mac's
@@ -128,18 +155,38 @@ export interface InstallResult {
 }
 
 export async function installDaemon(options: InstallOptions, deps: InstallDeps): Promise<InstallResult> {
-  const { profileDir, label, delegationId } = options;
+  const { label, delegationId } = options;
   if (delegationId !== undefined && !DELEGATION_ID.test(delegationId)) throw new UnitError(`a delegation id is 32 lower-case hex digits; refusing ${JSON.stringify(delegationId)}`);
-  const unit = unitFor(label, deps);
-  const unpackaged = unpackagedProgram({ label, profileDir, program: options.program }, deps.platform);
+  const unit = unitFor(label, deps, { unprivileged: options.unprivileged });
+  const unpackaged = unpackagedProgram({ label, profileDir: options.profileDir, program: options.program }, deps.platform);
   if (unpackaged !== null) throw new UnitError(`refusing to install ${unit.name} for a build that is not packaged: ${unpackaged}`);
   const pack: Pack | null = deps.platform === 'linux' && label === DEFAULT_LABEL ? packOf(options.program.entry) : null;
+  if (pack === null) return activate(options, deps, unit, null);
+
+  mkdirSync(releasesRoot(deps.home), { recursive: true });
+  const release = await (deps.lock ?? flockFile)(join(releasesRoot(deps.home), INSTALL_LOCK), () => deps.notice?.('waiting for another mawsd install to finish'));
+  try {
+    return await activate(options, deps, unit, pack);
+  } finally {
+    release();
+  }
+}
+
+// The install itself, under the lock when it has a pack: the comparison `--if-newer` asks for, then the release, the
+// profile, the wrappers and the unit, activated as one transition.
+async function activate(options: InstallOptions, deps: InstallDeps, unit: Unit, pack: Pack | null): Promise<InstallResult> {
+  const { profileDir, label, delegationId } = options;
+  const installed = pack !== null && options.ifNewer ? installedBuild(deps.home) : null;
+  const decision = pack !== null && installed !== null ? ifNewer(releaseIdentity(pack.root), installed) : 'install';
+  if (decision !== 'install' && decision !== 'same') throw refusal(decision, pack!, installed!);
 
   mkdirSync(profileDir, { recursive: true, mode: 0o700 });
   makePrivateDirectory(join(profileDir, DAEMON_FILES.dir));
   const ref = delegationId === undefined ? null : readOrMintMachineRef(profileDir, { prefix: delegationId });
   const ignoredDelegationId = delegationId !== undefined && ref !== null && !ref.startsWith(`${delegationId}_`) ? delegationId : null;
-  const flip = pack === null ? null : installRelease(pack, deps.home);
+  // `same`: the installed release stays current, whatever this pack's content; the unit is made sure to run
+  const kept = decision === 'same' && installed?.state === 'identified' ? installed.release : null;
+  const flip: ReleaseFlip | null = pack === null ? null : kept !== null ? { release: kept, previous: kept, flipped: false } : installRelease(pack, deps.home);
   const spec: UnitSpec = { label, profileDir, program: pack === null ? options.program : releaseProgram(deps.home) };
 
   const wrapper = wrapperPath(profileDir);
@@ -170,6 +217,16 @@ export async function installDaemon(options: InstallOptions, deps: InstallDeps):
   }
   const release = flip === null ? null : { ...flip, pruned: pruneReleases(deps.home) };
   return { unit, change, wrapper, linked, maws: { wrapper: mawsWrapper, linked: mawsLinked }, ref, ignoredDelegationId, release };
+}
+
+function refusal(reason: InstallRefusal['reason'], pack: Pack, installed: InstalledBuild): InstallRefusal {
+  const named = installed.state === 'absent' ? 'none' : installed.release;
+  const why = {
+    newer: `the installed release ${named} is newer than ${pack.release}`,
+    incomparable: `${pack.release} cannot be ordered against the installed release ${named}`,
+    'unknown-release': `the installed release ${named} names no build identity that can be read`,
+  }[reason];
+  return new InstallRefusal(reason, `--if-newer: ${why}; nothing was changed`);
 }
 
 export interface UninstallResult {

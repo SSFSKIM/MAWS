@@ -16,8 +16,15 @@
 // never pruned, however old: the release its executable lies under (`/proc/<pid>/exe`, resolved through `current` when
 // it was exec'd), or one its command line names as `releases/<release>/`. A command line naming `current/` is never
 // read against the link as it is now, which may have flipped since that process started.
+//
+// Board ticket 934 (docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, A27 and A35): a pack's package.json
+// carries the build's identity (`mawsd.sha`, the full commit; `mawsd.order`, its count on master's first-parent chain or
+// null), and a release keeps it, so `mawsd install --if-newer` can compare the pack with what `current` names. A
+// release whose package.json names no identity that can be read (one made before builds carried it, or a damaged file)
+// is `unknown`: never taken for older, nor for absent.
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync } from 'node:fs';
 import { basename, dirname, join, sep } from 'node:path';
+import { compareIdentity } from '../../scripts/build-identity.mjs';
 import { UnitError, type UnitProgram } from './units/unit';
 
 const RELEASE_NAME = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,127}$/; // `<version>-<commit>-<content>`: one path segment
@@ -37,20 +44,68 @@ export interface Pack {
   runtime: boolean; // it carries runtime/bin/node
 }
 
+// A build's identity as a pack or a release carries it (board ticket 934; scripts/build-identity.mjs)
+export interface ReleaseIdentity {
+  sha: string; // the full commit, 40 hex
+  order: number | null; // its first-parent count on master, a positive integer; null off master's chain
+}
+
+const SHA = /^[0-9a-f]{40}$/;
+
+// The package.json of the pack or release at `root`, or null when it does not read as an object
+function manifestOf(root: string): { mawsd?: Record<string, unknown> } | null {
+  try {
+    const parsed = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as unknown;
+    return typeof parsed === 'object' && parsed !== null ? (parsed as { mawsd?: Record<string, unknown> }) : null;
+  } catch {
+    return null;
+  }
+}
+
+// The identity the pack or release at `root` carries: `mawsd.sha` a full commit, and `mawsd.order` null or a positive
+// integer, both present; null when either is missing or anything else.
+export function releaseIdentity(root: string): ReleaseIdentity | null {
+  const mawsd = manifestOf(root)?.mawsd;
+  const sha = mawsd?.sha;
+  const order = mawsd?.order;
+  if (typeof sha !== 'string' || !SHA.test(sha)) return null;
+  if (order !== null && !(typeof order === 'number' && Number.isSafeInteger(order) && order > 0)) return null;
+  return { sha, order };
+}
+
 // The pack `entry` (`<pack>/out/main/mawsd.js`) belongs to, known by its package.json's `mawsd.release`; null for a
 // checkout's out/main or anything else.
 export function packOf(entry: string): Pack | null {
   if (basename(entry) !== 'mawsd.js' || basename(dirname(entry)) !== 'main' || basename(dirname(dirname(entry))) !== 'out') return null;
   const root = dirname(dirname(dirname(entry)));
-  let manifest: { mawsd?: { release?: unknown } };
-  try {
-    manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as typeof manifest;
-  } catch {
-    return null;
-  }
-  const release = manifest.mawsd?.release;
+  const release = manifestOf(root)?.mawsd?.release;
   if (typeof release !== 'string' || !RELEASE_NAME.test(release)) return null;
   return { root, release, runtime: existsSync(join(root, 'runtime', 'bin', 'node')) };
+}
+
+// What `current` names, in three states (A17): nothing; a release with no identity that can be read; or one with its
+// identity.
+export type InstalledBuild = { state: 'absent' } | { state: 'unknown'; release: string } | { state: 'identified'; release: string; identity: ReleaseIdentity };
+
+export function installedBuild(home: string): InstalledBuild {
+  const release = currentRelease(home);
+  if (release === null) return { state: 'absent' };
+  const identity = releaseIdentity(join(releasesRoot(home), 'current'));
+  return identity === null ? { state: 'unknown', release } : { state: 'identified', release, identity };
+}
+
+// `mawsd install --if-newer`'s decision (A27), made under the install lock: no installed release installs; the pack's
+// own full commit installed is `same`, before anything is asked of an order; an installed release with no identity is
+// refused `unknown-release`; an older one is replaced and a newer one refused `newer`; anything else, a pack with no
+// identity included, is refused `incomparable`.
+export type IfNewerDecision = 'install' | 'same' | 'newer' | 'incomparable' | 'unknown-release';
+
+export function ifNewer(pack: ReleaseIdentity | null, installed: InstalledBuild): IfNewerDecision {
+  if (installed.state === 'absent') return 'install';
+  if (installed.state === 'identified' && pack !== null && pack.sha === installed.identity.sha) return 'same';
+  if (installed.state === 'unknown') return 'unknown-release';
+  const stands = compareIdentity(pack, installed.identity);
+  return stands === 'newer' ? 'install' : stands === 'older' ? 'newer' : 'incomparable';
 }
 
 export interface ReleaseFlip {

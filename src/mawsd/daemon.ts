@@ -1046,7 +1046,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       pid: process.pid,
       startedAt,
       kind,
-      build: { ...options.build, buildId, engineHostBuildId: engineIdentity.buildId() },
+      // each field by name (board ticket 934): the schema is strict, so nothing a build's stamp gains reaches it
+      build: { version: options.build.version, commit: options.build.commit, builtAt: options.build.builtAt, buildId, engineHostBuildId: engineIdentity.buildId() },
       machine: ref,
       profile: profileDir,
       platform,

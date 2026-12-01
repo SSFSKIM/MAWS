@@ -33,15 +33,17 @@ import { SupervisorStatusSchema, type SupervisorStatus } from '@shared/ipc/schem
 import { readTolerant } from '@shared/ipc/tolerant';
 import { IDENTITY_FILE, readMachineRef } from '@shared/machine/identity-file';
 import { machineName } from '@shared/machine/identity';
+import { ADMIT_MS, REDEEM_BUDGET_MS } from '@shared/machine/enroll-budgets'; // board ticket 934: the budgets alone, not the endpoint
 import { SUPERVISOR_FILES } from '../engine-host/supervisor-files';
 import { PTY_HOST_FILES } from '../pty-host/files';
-import { installDaemon, resolveLabel, uninstallDaemon, unitFor, type InstallDeps } from './install';
+import { installDaemon, InstallRefusal, resolveLabel, uninstallDaemon, unitFor, type InstallDeps, type InstallResult } from './install';
 import { reachMachine, REQUEST_TIMEOUT_MS, type MachineLink } from './machine-client';
 import { packOf, procProcesses, releasesRoot, type InstalledRelease, type RunningProcess } from './release';
-import { downloadTo, installRenderRuntime, renderRuntimeStatus, uninstallRenderRuntime, type FileLock, type RenderInstallDeps } from './render-install'; // P5 O5 M6
+import { downloadTo, installRenderRuntime, renderRuntimeStatus, uninstallRenderRuntime, type RenderInstallDeps } from './render-install'; // P5 O5 M6
+import type { FileLock } from './file-lock';
 import { readElectronPin, readRenderRuntime, zipName } from './render-runtime';
 import { USAGE as RUN_USAGE } from './run-args';
-import { DEFAULT_LABEL, UnitError, type CommandRunner, type UnitProgram } from './units/unit';
+import { DEFAULT_LABEL, LingerError, UnitError, type CommandRunner, type UnitProgram } from './units/unit';
 
 export const EXIT = { done: 0, failed: 1, unavailable: 2, notRunning: 3, notListed: 4 } as const;
 const WAIT_DEFAULT_S = 300; // a bare `--wait`'s seconds, and `provision`'s wait when it is given none (the module's)
@@ -71,8 +73,9 @@ export const USAGE = `usage: mawsd <command> [--profile <dir>] [--label <label>]
                                    the provisioning code is read from stdin or a prompt (P5 O14)
   endpoint revoke|grant <file|->   a signed org state or grant, from a file or on stdin
   endpoint sync [--json]           the org state read from the hub now, a listed enrollment promoted (P5 O7 M10)
-  install [--delegation-id <id>] [--runtime <node>] [--entry <mawsd.js>]
-                                   on Linux the default profile's unit installs the pack it runs from (pnpm mawsd:pack)
+  install [--delegation-id <id>] [--runtime <node>] [--entry <mawsd.js>] [--json] [--unprivileged] [--if-newer]
+                                   on Linux the default profile's unit installs the pack it runs from (pnpm mawsd:pack);
+                                   --if-newer only over no release or an older one, --unprivileged never with sudo
   uninstall
   render install|uninstall|status [--json]
                                    the render runtime on Linux: the pinned Electron, its sandbox helper set with sudo -n
@@ -104,6 +107,7 @@ export interface CliDeps {
   download?(url: string, to: string): Promise<void>;
   processes?(): RunningProcess[];
   renderLock?: FileLock; // the render cache's lock (flock(1) unless a test gives its own)
+  installLock?: FileLock; // board ticket 934: a Linux pack install's lock (flock(1) unless a test gives its own)
 }
 
 interface Context {
@@ -500,12 +504,15 @@ async function endpoint(context: Context, args: readonly string[]): Promise<numb
   return withDaemon(context, async (link) => answered(context.deps, await link.request('daemon.endpoint', { command, args: [...rest] }, timeoutMs)));
 }
 
-// The commands that read a secret. A code's (`code`): the flags it passes to the module and how long the module waits
-// when no `--wait` is given (null: it does not wait, and the request keeps its default deadline). A source's (`source`):
-// its one `<file|->`, the content `-` names read from stdin to its end.
+// The commands that read a secret. A code's (`code`): the flags it passes to the module, how long the module waits
+// when no `--wait` is given (null: it does not wait), and how long its work may take before any wait (`workMs`); the
+// request's deadline is the work, the wait and the default. Board ticket 934 (A28): `enroll`'s work is the endpoint's
+// redemption and the admission of the credential it mints (src/shared/machine/enroll-budgets.ts), which an unwaited `enroll`
+// spends before it answers exit 4. A source's (`source`): its one `<file|->`, the content `-` names read from stdin to
+// its end.
 const SECRET_COMMANDS = {
-  enroll: { code: 'enrollment code', flags: ['--replace', '--json'], usage: '--name <name>, --replace, --wait [<seconds>] and --json', unwaitedS: null },
-  provision: { code: 'provisioning code', flags: ['--json'], usage: '--name <name>, --wait [<seconds>] and --json', unwaitedS: WAIT_DEFAULT_S },
+  enroll: { code: 'enrollment code', flags: ['--replace', '--json'], usage: '--name <name>, --replace, --wait [<seconds>] and --json', unwaitedS: null, workMs: REDEEM_BUDGET_MS + ADMIT_MS },
+  provision: { code: 'provisioning code', flags: ['--json'], usage: '--name <name>, --wait [<seconds>] and --json', unwaitedS: WAIT_DEFAULT_S, workMs: 0 },
   revoke: { source: 'signed org state' },
   grant: { source: 'signed grant' },
 } as const;
@@ -539,13 +546,13 @@ async function withSecret(context: Context, command: SecretCommand, rawArgs: rea
   const { deps } = context;
   const spec = SECRET_COMMANDS[command];
   if ('source' in spec) return withSource(context, command, spec.source, rawArgs);
-  const { code } = spec;
+  const { code, workMs } = spec;
   const { args, waitS } = secretFlags(command as CodeCommand, rawArgs);
   return withDaemon(context, async (link) => {
     const question = `${code[0]!.toUpperCase()}${code.slice(1)}: `;
     const secret = (deps.stdin.isTTY ? await deps.stdin.prompt(question) : await deps.stdin.read()).trim();
     if (secret === '') return failed(deps, `no ${code} was given (pipe it on stdin, or type it at the prompt)`);
-    const timeoutMs = waitS === null ? REQUEST_TIMEOUT_MS : waitS * 1000 + REQUEST_TIMEOUT_MS;
+    const timeoutMs = workMs + (waitS ?? 0) * 1000 + REQUEST_TIMEOUT_MS;
     return answered(deps, await link.request('daemon.endpoint', { command, args, secret }, timeoutMs));
   });
 }
@@ -643,9 +650,12 @@ async function sheet(context: Context, args: readonly string[]): Promise<number>
 
 // --- install and uninstall ---------------------------------------------------------------------------------------------
 
+// Board ticket 934 (docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, A27, Interfaces 2): `--json` prints one
+// object on stdout for a success and for a refusal, so the app reads a reason and never a sentence, and keeps the exit
+// codes; `--if-newer` and `--unprivileged` are installDaemon's (install.ts).
 async function install(context: Context, args: readonly string[]): Promise<number> {
   const { deps, profileDir } = context;
-  const given = options(args, ['--delegation-id', '--runtime', '--entry'], []);
+  const given = options(args, ['--delegation-id', '--runtime', '--entry'], ['--json', '--unprivileged', '--if-newer']);
   const path = (flag: string, fallback: string) => {
     const value = given.get(flag);
     if (value === undefined) return fallback;
@@ -657,14 +667,44 @@ async function install(context: Context, args: readonly string[]): Promise<numbe
   const label = requiredLabel(context);
   // P5 O2 M8: the default profile's Linux unit runs the release directory's `current`, with that release's own runtime
   if (deps.platform === 'linux' && label === DEFAULT_LABEL && given.has('--runtime')) throw new Usage(`${label}'s unit runs its release's own runtime; --runtime is for another --label`);
-  const result = await installDaemon({ profileDir, label, program, ...(typeof delegation === 'string' && { delegationId: delegation }) }, installDeps(deps));
+  const json = given.has('--json');
+  let result: InstallResult;
+  try {
+    result = await installDaemon({ profileDir, label, program, ...(typeof delegation === 'string' && { delegationId: delegation }), ifNewer: given.has('--if-newer'), unprivileged: given.has('--unprivileged') }, installDeps(deps));
+  } catch (error) {
+    if (!json) throw error;
+    deps.out(`${JSON.stringify(installRefusal(error))}\n`);
+    return error instanceof UnitError ? error.code : EXIT.failed;
+  }
+  if (result.ignoredDelegationId !== null) deps.err(`warning: ${join(profileDir, IDENTITY_FILE)} already holds the machine ref ${result.ref}, which is never re-minted; --delegation-id ${result.ignoredDelegationId} was ignored\n`); // O14 residue 9
+  if (json) {
+    deps.out(`${JSON.stringify(installAnswer(result))}\n`);
+    return EXIT.done;
+  }
   const change = { loaded: 'loaded', unchanged: 'unchanged', updated: 'updated and restarted' }[result.change];
   const linked = result.linked === null ? '' : result.linked === 'other' ? ` · ${join(deps.home, '.local', 'bin', 'mawsd')} is another mawsd, left as it is` : ` · linked from ${result.linked}`;
   const release = result.release === null ? [] : [releaseLine(result.release, deps.home)];
-  if (result.ignoredDelegationId !== null) deps.err(`warning: ${join(profileDir, IDENTITY_FILE)} already holds the machine ref ${result.ref}, which is never re-minted; --delegation-id ${result.ignoredDelegationId} was ignored\n`); // O14 residue 9
   const mawsLinked = result.maws.linked === null ? '' : result.maws.linked === 'other' ? ` · ${join(deps.home, '.local', 'bin', 'maws')} is another maws, left as it is` : ` · linked from ${result.maws.linked}`; // the project registry's M12
   deps.out([...release, `unit ${result.unit.name} ${change} (${result.unit.file})`, `wrapper ${result.wrapper}${linked}`, `wrapper ${result.maws.wrapper}${mawsLinked}`, ...(result.ref ? [`machine ${result.ref}`] : []), ''].join('\n'));
   return EXIT.done;
+}
+
+// `install --json`'s success: `change` is the release's (a first one installed, another replaced, or the same kept), and
+// for an install with no release (a Mac's, a scratch label's) the unit's
+function installAnswer(result: InstallResult) {
+  const { release, unit } = result;
+  const change = release !== null ? (!release.flipped ? 'same' : release.previous === null ? 'installed' : 'replaced') : ({ unchanged: 'same', loaded: 'installed', updated: 'replaced' } as const)[result.change];
+  return { ok: true, change, release, unit: { name: unit.name, change: result.change, file: unit.file }, wrapper: result.wrapper, ref: result.ref };
+}
+
+// `install --json`'s refusal: `--if-newer`'s reason, `linger` with the user, `no-user-manager` where a unit is not
+// available (exit 2), or `failed`
+function installRefusal(error: unknown) {
+  const detail = error instanceof Error ? error.message : String(error);
+  if (error instanceof InstallRefusal) return { ok: false, reason: error.reason, detail };
+  if (error instanceof LingerError) return { ok: false, reason: 'linger', detail, user: error.user };
+  if (error instanceof UnitError && error.code === EXIT.unavailable) return { ok: false, reason: 'no-user-manager', detail };
+  return { ok: false, reason: 'failed', detail };
 }
 
 function releaseLine({ release, previous, flipped, pruned }: InstalledRelease, home: string): string {
@@ -751,7 +791,7 @@ function labelOf(context: Context): string | null {
 }
 
 function installDeps(deps: CliDeps): InstallDeps {
-  return { platform: deps.platform, run: deps.run, home: deps.home, env: deps.env, uid: deps.uid, user: deps.user, sleep: deps.sleep };
+  return { platform: deps.platform, run: deps.run, home: deps.home, env: deps.env, uid: deps.uid, user: deps.user, sleep: deps.sleep, lock: deps.installLock, notice: (line) => deps.err(`${line}\n`) };
 }
 
 // One connection to the running daemon for `work`; exit 3 when nothing answers, 1 when another protocol does.

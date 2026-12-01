@@ -5,7 +5,7 @@
 // one unpacked and put through the smoke checks (the fixture's `node` is a shell script answering them).
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -100,8 +100,35 @@ test('the pack holds out/main, the closure and a package.json naming its release
     version: '1.2.3',
     private: true,
     main: 'out/main/mawsd.js',
-    mawsd: { release: basename(at), commit: 'a1b2c3d4', platform: 'darwin', arch: 'arm64', node: null },
+    mawsd: { release: basename(at), commit: 'a1b2c3d4', platform: 'darwin', arch: 'arm64', node: null, sha: null, committedAt: null, order: null }, // a tree with no git has no identity
   });
+});
+
+// board ticket 934 (docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, Interfaces 3): the pack carries the
+// build's identity, which `mawsd install --if-newer` compares; it is not content, so it names no other release
+const IDENTITY = { sha: `a1b2c3d4${'e'.repeat(32)}`, committedAt: '2026-12-01T05:14:09.000Z', order: 12345 };
+
+test('the package.json carries the build’s identity, its full commit naming the release’s short one, and the identity changes no release name', async () => {
+  const options = { root, platform: 'darwin', arch: 'arm64', build: false, ...quiet };
+  const at = await pack({ ...options, out: join(dir, 'one'), identity: IDENTITY });
+  assert.match(basename(at), /^1\.2\.3-a1b2c3d4-[0-9a-f]{8}$/);
+  assert.deepEqual(JSON.parse(readFileSync(join(at, 'package.json'), 'utf8')).mawsd, { release: basename(at), commit: 'a1b2c3d4', platform: 'darwin', arch: 'arm64', node: null, ...IDENTITY });
+  const unordered = await pack({ ...options, out: join(dir, 'two'), identity: { ...IDENTITY, order: null } });
+  assert.equal(basename(unordered), basename(at));
+  assert.equal(JSON.parse(readFileSync(join(unordered, 'package.json'), 'utf8')).mawsd.order, null);
+});
+
+test('by default the identity is the checkout’s own, as the app’s build reads it (scripts/build-identity.mjs)', async () => {
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'init.defaultBranch=master', ...args], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  git('init', '-q');
+  git('add', 'package.json');
+  git('commit', '-q', '-m', 'one');
+  git('update-ref', 'refs/remotes/origin/master', 'HEAD');
+  const head = git('rev-parse', 'HEAD');
+  const at = await pack({ root, out: join(dir, 'dist'), platform: 'darwin', arch: 'arm64', build: false, ...quiet });
+  const { mawsd } = JSON.parse(readFileSync(join(at, 'package.json'), 'utf8'));
+  assert.deepEqual({ sha: mawsd.sha, order: mawsd.order, commit: mawsd.commit }, { sha: head, order: 1, commit: head.slice(0, 8) });
+  assert.match(mawsd.committedAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z$/);
 });
 
 test('the release is named by its content: the same tree packs to the same name, a rebuild of one commit that changed anything to another', async () => {

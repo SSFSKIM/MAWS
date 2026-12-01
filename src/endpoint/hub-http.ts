@@ -5,6 +5,7 @@
 // answer may carry a token or a credential.
 import { historyAttestationsPath, historyInventoryPath, historyLogPath, type HistoryAttestation, type HistoryAttestations, type HistoryInventory, type HistoryLogPage, type Signed } from 'org-protocol';
 import { MACHINE_ORG_STATE_PATH, type OrgStateView } from 'desk-hub/protocol';
+import { ADMIT_MS } from '@shared/machine/enroll-budgets'; // board ticket 934: where the command line reads it too
 
 export type Credentials = { clientId: string; clientSecret: string };
 
@@ -86,7 +87,6 @@ export async function admittedRequest(deps: HubDeps, hub: string, path: string, 
   }
 }
 
-export const ADMIT_MS = 90_000;
 
 // History re-attestation's reads and its one write (O14 M4, Interfaces §D), as the machine.
 
