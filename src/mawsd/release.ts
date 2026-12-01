@@ -84,13 +84,19 @@ export function packOf(entry: string): Pack | null {
 }
 
 // What `current` names, in three states (A17): nothing; a release with no identity that can be read; or one with its
-// identity.
+// identity. Only a missing `current` is nothing: one that exists but is no link (a file, a directory) or cannot be read
+// is `unknown`, named `current`, so `--if-newer` refuses it rather than install over it.
 export type InstalledBuild = { state: 'absent' } | { state: 'unknown'; release: string } | { state: 'identified'; release: string; identity: ReleaseIdentity };
 
 export function installedBuild(home: string): InstalledBuild {
-  const release = currentRelease(home);
-  if (release === null) return { state: 'absent' };
-  const identity = releaseIdentity(join(releasesRoot(home), 'current'));
+  const current = join(releasesRoot(home), 'current');
+  let release: string;
+  try {
+    release = basename(readlinkSync(current));
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? { state: 'absent' } : { state: 'unknown', release: 'current' };
+  }
+  const identity = releaseIdentity(current);
   return identity === null ? { state: 'unknown', release } : { state: 'identified', release, identity };
 }
 

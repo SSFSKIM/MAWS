@@ -683,6 +683,18 @@ describe('mawsd install --json, --if-newer and --unprivileged', () => {
     expect(await json(FLAGS, packed('aaaaaaaa', 1))).toEqual({ code: 1, err: '', answer: { ok: false, reason: 'failed', detail: expect.stringContaining('Job for mawsd.service failed.') } });
   });
 
+  it('a profile with no unit label is one JSON refusal, exit 1; a usage error stays text', async () => {
+    const unlabelled = await cli(['install', '--json']); // MAWS_USER_DATA's profile, no --label: not the default profile
+    expect(unlabelled).toMatchObject({ code: 1, err: '' });
+    expect(JSON.parse(unlabelled.out)).toEqual({ ok: false, reason: 'failed', detail: expect.stringContaining('--label') });
+    const usage = await cli(['install', '--json', '--runtime', 'node']);
+    expect(usage).toMatchObject({ code: 1, out: '' });
+    expect(usage.err).toContain('--runtime needs an absolute path');
+    const runtime = await cli(['install', '--json', '--runtime', '/usr/bin/node'], linux(packed('aaaaaaaa', 1)));
+    expect(runtime).toMatchObject({ code: 1, out: '' });
+    expect(runtime.err).toContain('--runtime is for another --label');
+  });
+
   it('the text mode says what it always said, and a lingering it cannot enable is its sentence', async () => {
     managers.lingerNeedsSudo = true;
     const ran = await cli(['install', '--unprivileged'], linux(packed('aaaaaaaa', 1)));

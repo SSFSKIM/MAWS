@@ -1,6 +1,8 @@
 // An exclusive lock on a file, as flock(1) takes it (P5 O5 M6's render install, `render-install.ts`; board ticket 934's
 // `mawsd install` of a Linux release, `install.ts`). flock(1) is util-linux's: the locks are Linux's, and stock macOS has
 // none, so nothing on a Mac's path takes one.
+// Spec: docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M1.
+// Charter: docs/charter.md, parent pin blob 254d00aa419ca4504aa17c4582d583837fca6990 at master 5fc131cb7.
 import { spawn } from 'node:child_process';
 import { closeSync, openSync } from 'node:fs';
 

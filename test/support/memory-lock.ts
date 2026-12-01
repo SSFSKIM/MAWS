@@ -1,6 +1,8 @@
-// An in-process stand-in for flock(1) (src/mawsd/file-lock.ts), where a test has no util-linux (a Mac) or wants to see
-// the order of the takes: one holder at a time, the others queued in order, every take, wait and release recorded with
-// its path.
+// An in-process stand-in for flock(1) (src/mawsd/file-lock.ts; board ticket 934,
+// docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M1), where a test has no util-linux (a Mac) or wants to
+// see the order of the takes: one holder at a time, the others queued in order, every take, wait and release recorded
+// with its path.
+// Charter: docs/charter.md, parent pin blob 254d00aa419ca4504aa17c4582d583837fca6990 at master 5fc131cb7.
 import type { FileLock } from '../../src/mawsd/file-lock';
 
 export class MemoryLock {

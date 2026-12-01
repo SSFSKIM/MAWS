@@ -195,6 +195,9 @@ describe('a release’s build identity', () => {
     expect(installedBuild(home)).toEqual({ state: 'unknown', release: '0.0.0-aaaaaaaa' });
     install(fakePack(join(home, 'checkout', 'dist', 'mawsd'), 'bbbbbbbb', { identity: { order: 4 } }));
     expect(installedBuild(home)).toEqual({ state: 'identified', release: '0.0.0-bbbbbbbb', identity: { sha: `bbbbbbbb${'0'.repeat(32)}`, order: 4 } });
+    rmSync(join(releasesRoot(home), 'current'));
+    writeFileSync(join(releasesRoot(home), 'current'), ''); // exists, and is no link: not absent
+    expect(installedBuild(home)).toEqual({ state: 'unknown', release: 'current' });
   });
 
   it('--if-newer decides: absent installs; the same commit is same before any order; unknown is refused; older is replaced; the rest is refused', () => {

@@ -664,15 +664,15 @@ async function install(context: Context, args: readonly string[]): Promise<numbe
   };
   const program = { runtime: path('--runtime', deps.self.runtime), entry: path('--entry', deps.self.entry) };
   const delegation = given.get('--delegation-id');
-  const label = requiredLabel(context);
-  // P5 O2 M8: the default profile's Linux unit runs the release directory's `current`, with that release's own runtime
-  if (deps.platform === 'linux' && label === DEFAULT_LABEL && given.has('--runtime')) throw new Usage(`${label}'s unit runs its release's own runtime; --runtime is for another --label`);
   const json = given.has('--json');
   let result: InstallResult;
   try {
+    const label = requiredLabel(context); // a profile with no unit label is refused as a UnitError, in JSON under --json
+    // P5 O2 M8: the default profile's Linux unit runs the release directory's `current`, with that release's own runtime
+    if (deps.platform === 'linux' && label === DEFAULT_LABEL && given.has('--runtime')) throw new Usage(`${label}'s unit runs its release's own runtime; --runtime is for another --label`);
     result = await installDaemon({ profileDir, label, program, ...(typeof delegation === 'string' && { delegationId: delegation }), ifNewer: given.has('--if-newer'), unprivileged: given.has('--unprivileged') }, installDeps(deps));
   } catch (error) {
-    if (!json) throw error;
+    if (!json || error instanceof Usage) throw error; // a usage error stays the text it is, with the usage
     deps.out(`${JSON.stringify(installRefusal(error))}\n`);
     return error instanceof UnitError ? error.code : EXIT.failed;
   }

@@ -108,8 +108,8 @@ test('the pack holds out/main, the closure and a package.json naming its release
 // build's identity, which `mawsd install --if-newer` compares; it is not content, so it names no other release
 const IDENTITY = { sha: `a1b2c3d4${'e'.repeat(32)}`, committedAt: '2026-12-01T05:14:09.000Z', order: 12345 };
 
-test('the package.json carries the build’s identity, its full commit naming the release’s short one, and the identity changes no release name', async () => {
-  const options = { root, platform: 'darwin', arch: 'arm64', build: false, ...quiet };
+test('the package.json carries the build’s identity, and the identity changes no release name', async () => {
+  const options = { root, platform: 'darwin', arch: 'arm64', commit: 'a1b2c3d4', build: false, ...quiet };
   const at = await pack({ ...options, out: join(dir, 'one'), identity: IDENTITY });
   assert.match(basename(at), /^1\.2\.3-a1b2c3d4-[0-9a-f]{8}$/);
   assert.deepEqual(JSON.parse(readFileSync(join(at, 'package.json'), 'utf8')).mawsd, { release: basename(at), commit: 'a1b2c3d4', platform: 'darwin', arch: 'arm64', node: null, ...IDENTITY });
@@ -125,9 +125,10 @@ test('by default the identity is the checkout’s own, as the app’s build read
   git('commit', '-q', '-m', 'one');
   git('update-ref', 'refs/remotes/origin/master', 'HEAD');
   const head = git('rev-parse', 'HEAD');
+  const short = git('rev-parse', '--short=8', 'HEAD'); // git's own abbreviation, as the app's build stamp reads it
   const at = await pack({ root, out: join(dir, 'dist'), platform: 'darwin', arch: 'arm64', build: false, ...quiet });
   const { mawsd } = JSON.parse(readFileSync(join(at, 'package.json'), 'utf8'));
-  assert.deepEqual({ sha: mawsd.sha, order: mawsd.order, commit: mawsd.commit }, { sha: head, order: 1, commit: head.slice(0, 8) });
+  assert.deepEqual({ sha: mawsd.sha, order: mawsd.order, commit: mawsd.commit }, { sha: head, order: 1, commit: short });
   assert.match(mawsd.committedAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z$/);
 });
 

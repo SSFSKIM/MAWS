@@ -13,6 +13,7 @@
 //                on any other ref would look comparable and mean nothing.
 //
 // A directory that is not the top of a git work tree (no git, or one vendored inside another repository) has no identity.
+// Charter: docs/charter.md, parent pin blob 254d00aa419ca4504aa17c4582d583837fca6990 at master 5fc131cb7.
 import { spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 

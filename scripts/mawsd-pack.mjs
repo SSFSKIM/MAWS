@@ -236,7 +236,7 @@ export async function pack({
   platform = process.platform,
   arch = process.arch,
   identity = buildIdentity(root), // board ticket 934: the app's build computes its own with the same function
-  commit = identity === null ? commitOf(root) : identity.sha.slice(0, 8),
+  commit = commitOf(root), // git's own abbreviation, as the app's build stamp has it (it lengthens an ambiguous prefix); mawsd.sha is the full one
   build = true,
   page = true, // the question sheet's C4: false (--no-page) packs without out/sheet-page
   manifest = join(root, 'packaging', 'mawsd', 'node.json'),

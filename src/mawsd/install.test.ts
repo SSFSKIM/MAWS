@@ -404,6 +404,24 @@ describe('install --if-newer, under the install lock', () => {
     expect(readdirSync(releasesDir())).toEqual(['0.0.0-aaaaaaaa']);
   });
 
+  it('a current that exists but is no release pointer, a file or a directory, is unknown, and the pointer, the releases and the profile are left as they are', async () => {
+    const root = join(home, '.local/share/maws/mawsd');
+    const pointer = join(root, 'current');
+    mkdirSync(join(root, 'releases', 'kept'), { recursive: true });
+    writeFileSync(pointer, 'not a link\n');
+    await expect(install(at('aaaaaaaa', { order: 1 }))).rejects.toEqual(refused('unknown-release'));
+    expect(readFileSync(pointer, 'utf8')).toBe('not a link\n');
+    rmSync(pointer);
+    mkdirSync(join(pointer, 'out'), { recursive: true });
+    writeFileSync(join(pointer, 'package.json'), JSON.stringify({ mawsd: { sha: 'a'.repeat(40), order: 1 } })); // an identity, but not through a link
+    await expect(install(at('bbbbbbbb', { order: 2 }))).rejects.toEqual(refused('unknown-release'));
+    expect(lstatSync(pointer).isDirectory()).toBe(true);
+    expect(readdirSync(pointer).sort()).toEqual(['out', 'package.json']);
+    expect(readdirSync(releasesDir())).toEqual(['kept']);
+    expect(existsSync(linuxProfile())).toBe(false);
+    expect(managers.calls).toEqual([]);
+  });
+
   it('a release with the pack’s own full commit and no order is the same', async () => {
     await install(at('aaaaaaaa', { order: null }));
     await expect(install(at('aaaaaaaa', { order: 9 }, '0f0f0f0f'))).resolves.toMatchObject({ release: { release: '0.0.0-aaaaaaaa', flipped: false } });
