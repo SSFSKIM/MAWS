@@ -1,0 +1,106 @@
+# mawsd's Linux packs, built and published for every commit pushed to master or to a `packs/**` branch (board ticket
+# 934, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, A23 to A26 and M2; charter docs/charter.md, parent
+# pin blob 254d00aa419ca4504aa17c4582d583837fca6990 at master 5fc131cb7, §19's entry of 2026-12-01 amending P5 O2's
+# Decision 19). The app's Add machine… installs the pack of its own commit on a Linux host over SSH, so each commit's
+# linux-x64 and linux-arm64 packs, with node-pty built on the oldest glibc that can build it, are release assets the
+# app fetches by URL: `mawsd-<sha>-linux-<arch>.tar.gz` and their manifest `mawsd-<sha>.json`, uploaded last, on the
+# prerelease `mawsd-packs-<UTC day of the commit's committer time>`.
+#
+# This is a job on every push to master, which the gate offload took away for cost (its Decision Log 53,
+# docs/doperpowers/plans/2026-10-14-gate-offload.md). It stands because the repository is public now and GitHub's
+# hosted Linux minutes cost a public repository nothing; every job here names a literal hosted label, and nothing runs
+# on a self-hosted runner. A branch publishes its own packs by pushing its head to `packs/<name>`: a workflow that
+# exists only on a branch cannot be dispatched. A pack published off master's first-parent chain carries no order.
+#
+# One publication per commit: the concurrency group is the commit, and nothing is cancelled, so two pushes of one
+# commit publish one after the other, and the second finds the first's manifest and publishes nothing (A24;
+# .github/scripts/mawsd-packs-publish.mjs).
+name: mawsd packs
+
+on:
+  push:
+    branches: [master, 'packs/**']
+
+concurrency:
+  group: mawsd-packs-${{ github.sha }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      # the whole history and origin/master: a pack's order counts master's first-parent commits (scripts/build-identity.mjs)
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      # no app runs here, so no Electron binary (scripts/postinstall.mjs)
+      - run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: pnpm build:main-preload && pnpm --filter sheet-page build
+      - run: .github/scripts/mawsd-packs-build.sh dist/packs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mawsd-pack-linux-x64
+          path: dist/packs/
+          if-no-files-found: error
+          retention-days: 7
+
+  build-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: pnpm build:main-preload && pnpm --filter sheet-page build
+      - run: .github/scripts/mawsd-packs-build.sh dist/packs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mawsd-pack-linux-arm64
+          path: dist/packs/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [build-x64, build-arm64]
+    # the app reads this repository's releases alone; a fork's push publishes nothing
+    if: github.repository == 'SSFSKIM/MAWS'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: mawsd-pack-linux-*
+          path: dist/packs
+          merge-multiple: true
+      - run: node .github/scripts/mawsd-packs-publish.mjs publish dist/packs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      # the set as the app reads it: by URL, with no token
+      - run: node .github/scripts/mawsd-packs-verify.mjs "$GITHUB_SHA"
