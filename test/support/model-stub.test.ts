@@ -201,6 +201,60 @@ describe('the model stand-in’s forward under a cap', () => {
     expect(up.arrived).toBe(1);
   });
 
+  // round 8: a usage object short of its cache counters booked NaN, and every cap check after it read false
+  it('counts a usage’s missing cache counters as none, booking a finite cost, and goes on forwarding', async () => {
+    const up = await upstream();
+    const s = await stub(up, 0.4);
+    const first = post(s, 1_000);
+    await until(() => up.arrived === 1);
+    up.release((res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ type: 'message', model: 'claude-test', content: [], usage: { input_tokens: 10, output_tokens: 20 } }));
+    });
+    expect((await first).status).toBe(200);
+    await until(() => s.reservedUsd() === 0);
+    expect(Number.isFinite(s.spentUsd())).toBe(true);
+    expect(s.spentUsd()).toBeCloseTo((10 * 1 + 20 * 5) / 1_000_000, 12);
+    const second = post(s, 10);
+    await until(() => up.arrived === 2);
+    up.release(sse(USAGE, true));
+    expect((await second).status).toBe(200);
+  });
+
+  it.each([
+    ['a counter past any number (Infinity once read)', '{"type":"message","content":[],"usage":{"input_tokens":1e400,"output_tokens":1}}'],
+    ['a negative counter', '{"type":"message","content":[],"usage":{"input_tokens":10,"output_tokens":1,"cache_read_input_tokens":-5}}'],
+    ['a counter that is no number', '{"type":"message","content":[],"usage":{"input_tokens":10,"output_tokens":1,"cache_creation_input_tokens":null}}'],
+  ])('books the whole reservation and stops forwarding when a usage holds %s', async (_what, body) => {
+    const up = await upstream();
+    const s = await stub(up, 0.4);
+    const first = post(s, 1_000);
+    await until(() => up.arrived === 1);
+    const bound = s.reservedUsd();
+    up.release((res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(body);
+    });
+    await first;
+    await until(() => s.reservedUsd() === 0);
+    expect(s.spentUsd()).toBeCloseTo(bound, 12);
+    expect((await post(s, 10)).status).toBe(400);
+    expect(up.arrived).toBe(1);
+  });
+
+  it('books the whole reservation when a stream’s usage holds a counter that is no number', async () => {
+    const up = await upstream();
+    const s = await stub(up, 0.4);
+    const first = post(s, 1_000);
+    await until(() => up.arrived === 1);
+    const bound = s.reservedUsd();
+    up.release(sse({ ...USAGE, cache_read_input_tokens: -1 }, true));
+    await first;
+    await until(() => s.reservedUsd() === 0);
+    expect(s.spentUsd()).toBeCloseTo(bound, 12);
+    expect((await post(s, 10)).status).toBe(400);
+  });
+
   it('books nothing for an error answer, which the API does not bill, and goes on forwarding', async () => {
     const up = await upstream();
     const s = await stub(up, 0.4);

@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { GATEWAY_AUTH_TOKEN, RELAY_URL } from '../../src/engine-host/launch';
 import { lineText, readTellLine, tellLine } from '../../src/shared/task-board/lines';
-import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, boardAppConfig, doneNotice, doorActs, deliveredBy, dryReply, engineWrapper, machineNames, notesHidden, oneCall, pluginSkills, scratchDaemonProblems, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf } from './board-app-live';
+import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, boardAppConfig, doneNotice, doorActs, childSnapshot, deliveredBy, dryReply, engineWrapper, machineNames, SESSION_ALLOW, notesHidden, oneCall, pluginSkills, scratchDaemonProblems, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf } from './board-app-live';
 import { DOPERPOWERS_SOURCE, runKind, type ConfigDeps } from './board-live';
 
 const deps = (over: Partial<ConfigDeps> = {}): ConfigDeps => ({
@@ -83,7 +83,7 @@ describe('the engine MAWS launches', () => {
     const launch = (args: string[], over: Record<string, string> = {}, cwd = join(root, 'work')) => spawnSync(wrapper, args, { cwd, env: { ...env, ...over }, encoding: 'utf8', timeout: 5_000 });
     return { root, want, launch };
   }
-  const SESSION = ['--output-format', 'stream-json', '--input-format', 'stream-json', '--resume', 'abc'];
+  const SESSION = ['-p', '--output-format', 'stream-json', '--input-format', 'stream-json', '--resume', 'abc'];
 
   it('runs a session’s launch inside the scratch: the sminos home set, function hooks on, the run’s model pinned for subagents', () => {
     const { want, launch } = rig();
@@ -130,11 +130,45 @@ describe('the engine MAWS launches', () => {
     expect(launch(SESSION, {}, beside).stderr).toMatch(/work folder is outside/);
   });
 
-  it('passes any other run of the engine as it is: a version probe, a CLI read', () => {
+  it('passes a version or help probe as it is', () => {
     const { launch } = rig();
-    const ran = launch(['--version'], { HOME: '/home/someone' });
-    expect(ran.status).toBe(0);
-    expect(ran.stdout).toMatch(/args=--version\n$/);
+    for (const probe of [['--version'], ['-v'], ['--help']]) {
+      const ran = launch(probe, { HOME: '/home/someone' });
+      expect(ran.status, probe[0]).toBe(0);
+      expect(ran.stdout).toMatch(new RegExp(`args=${probe[0]}\n$`));
+    }
+  });
+
+  it('passes the plugin, MCP and agents commands that run no model, on the scratch’s configuration alone', () => {
+    const { launch } = rig();
+    for (const read of [['plugin', 'list', '--json'], ['plugin', 'disable', 'sminos@doperpowers', '--scope', 'user'], ['mcp', 'list'], ['agents', '--json', '--all']]) {
+      expect(launch(read).status, read.join(' ')).toBe(0);
+      const elsewhere = launch(read, { CLAUDE_CONFIG_DIR: '/home/someone/.claude' });
+      expect(elsewhere.status, `${read.join(' ')} on another configuration`).toBe(64);
+      expect(elsewhere.stderr).toMatch(/CLAUDE_CONFIG_DIR is not the scratch's/);
+    }
+  });
+
+  // round 8: the scratch's `claude` ran anything that was no stream-json launch, a headless `-p` that sminos's forks
+  // start with the stand-in's variables stripped among them
+  it.each([
+    ['a headless prompt', ['-p', 'Summarise the session']],
+    ['a headless prompt as --print', ['--print', 'hello']],
+    ['a fork of a session', ['-p', '--resume', 'abc', '--fork-session', '--safe-mode']],
+    ['stream-json input with no -p', ['--input-format', 'stream-json', '--output-format', 'stream-json']],
+    ['stream-json input as one word', ['-p', '--input-format=stream-json']],
+    ['an interactive session', []],
+    ['an interactive resume', ['--resume', 'abc']],
+    ['a background session', ['--bg', '--resume', 'abc']],
+    ['a log-in', ['auth', 'login']],
+    ['a token', ['setup-token']],
+    ['a background job’s stop', ['stop', 'abc']],
+  ])('refuses %s, running nothing', (_what, args) => {
+    const { launch } = rig();
+    const ran = launch(args);
+    expect(ran.status).toBe(64);
+    expect(ran.stdout).toBe('');
+    expect(ran.stderr).toMatch(/refuses this launch/);
   });
 });
 
@@ -393,5 +427,27 @@ describe('who pushed the notice to the started session (round 7)', () => {
     expect(deliveredBy(null, door)).toBeNull();
     expect(deliveredBy('2026-12-01T07:24:03.010Z', { sentAt: null, answeredAt: null })).toBeNull();
     expect(deliveredBy('2026-12-01T07:24:01.000Z', door)).toBe('before the door’s call: not this tell’s');
+  });
+});
+
+describe('the commands a session of the run may run unasked (round 8)', () => {
+  it('names the exact forms the steps prompt, and grants no command whole', () => {
+    expect(SESSION_ALLOW).toEqual(['Bash(command -v sminos task)', 'Bash(task assign-human:*)', 'Bash(sminos task show:*)', 'Read', 'Glob', 'Grep']);
+    expect(SESSION_ALLOW.filter((rule) => /^Bash\((sminos|task|claude)(:\*)?\)$|^Bash\(sminos:|^Bash\(claude/.test(rule))).toEqual([]);
+  });
+});
+
+describe('the private daemon’s identity, from one look at the child the run spawned (round 8)', () => {
+  const proc = { pid: 7, line: 'Python sminos.py daemon run HOME=/tmp/b3l.x/home', start: 'Mon Dec  1 07:17:01 2026' };
+  it('is the scan’s line and start for the pid, read while the child had not exited on either side of it', () => {
+    expect(childSnapshot(7, () => true, () => [proc])).toEqual({ line: proc.line, start: proc.start });
+  });
+  it('is none when the child exited before or during the look, or the look did not show it whole', () => {
+    expect(childSnapshot(7, () => false, () => [proc])).toBeNull();
+    let looks = 0;
+    expect(childSnapshot(7, () => looks++ === 0, () => [proc]), 'exited while the scan ran: the pid may be another process’s').toBeNull();
+    expect(childSnapshot(7, () => true, () => [{ pid: 7, line: proc.line }])).toBeNull();
+    expect(childSnapshot(7, () => true, () => [{ ...proc, pid: 8 }])).toBeNull();
+    expect(childSnapshot(7, () => true, () => null)).toBeNull();
   });
 });
