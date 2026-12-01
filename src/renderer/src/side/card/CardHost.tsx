@@ -312,7 +312,7 @@ function PlaceLine({ note, className, style }: { note: PlaceNote; className: str
 }
 
 function PendingLine({ note, className, style }: { note: Extract<PlaceNote, { kind: 'pending' }>; className: string; style?: CSSProperties }) {
-  const send = useLaneA((s) => s.pendingSends.get(note.appSessionId)?.find((held) => sameKey(held.key, note.key)) ?? null);
+  const send = useLaneA((s) => s.pendingSends.get(note.appSessionId)?.find((held) => sameKey(held.key, note.key) && held.hidden !== true) ?? null);
   if (send === null) return null; // its send left: the store turns the line into the sent one, or drops it
   return (
     <div role="status" data-pending-note={send.state} style={style} className={`flex min-w-0 items-baseline gap-2 text-ui-sm ${send.state === 'refused' ? 'text-danger' : 'text-fg-muted'} ${className}`}>

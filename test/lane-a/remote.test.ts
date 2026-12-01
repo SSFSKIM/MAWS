@@ -452,7 +452,7 @@ describe('remote lane A over a real link', { timeout: 30_000 }, () => {
     await until(() => l.plane.of('send').length === 1, 'the first send at sminos');
     const second = l.cmd('laneA.send', { appSessionId: 'la-1', text: 'and count them' });
     await until(() => stateNow(l)?.deliveries.length === 2, 'both sends in the state');
-    expect(stateNow(l)!.deliveries.map((d) => d.state)).toEqual(['submitted', 'queued']);
+    expect(stateNow(l)!.deliveries.map((d) => d.state), 'both on their way: no outcome yet says the bridge took either').toEqual(['queued', 'queued']);
     await sleep(300);
     // Not created: no copy of it reached the endpoint, so sminos was asked about none.
     expect(l.plane.of('send')).toHaveLength(1);

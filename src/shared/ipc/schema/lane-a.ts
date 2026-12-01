@@ -51,6 +51,7 @@ export type LaneASettled = z.infer<typeof LaneASettledSchema>;
 export const LaneADeliverySchema = z.strictObject({
   key: DeliveryKeySchema,
   at: z.string(), // when the send was taken (ISO-8601)
+  // `queued`: on its way; `submitted`: the session's bridge took it and has not named it entered (this machine's sends)
   state: z.enum(['queued', 'submitted', 'entered', 'refused', 'unconfirmed']),
   uuid: z.string().optional(), // the row it became (`entered`)
   reason: z.string().optional(), // why not (`refused`, `unconfirmed`)

@@ -416,11 +416,13 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(editor(page), 'the refused draft stays').toHaveText('refuse me');
     await clear(editor(page));
 
-    // held: the bridge takes the key and names no fate; at 5 s the composer clears and the strip keeps the words
+    // held: the bridge takes the key and names no fate; at 5 s the composer clears and the strip keeps the words, queued
+    // in the session (the bridge took them)
     bridge.answer('deliver', () => ({ status: 200, body: { ok: true, result: { submitted: true } } }));
     await typeAndSend(page, 'held words');
     const held = strip(page).locator('li', { hasText: 'held words' });
-    await expect(held).toHaveAttribute('data-pending-send', 'sending', { timeout: 15_000 });
+    await expect(held).toHaveAttribute('data-pending-send', 'queued', { timeout: 15_000 });
+    await expect(held).toContainText('Queued');
     await expect(editor(page)).toHaveText('');
     await editor(page).pressSequentially('a new draft');
     const heldKey = bodies(bridge, 'deliver').at(-1)!.key;
@@ -433,7 +435,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     // another held one, then entered: its entry leaves, the refused one stays
     await editor(page).press('Enter');
     const second = strip(page).locator('li', { hasText: 'a new draft' });
-    await expect(second).toHaveAttribute('data-pending-send', 'sending', { timeout: 15_000 });
+    await expect(second).toHaveAttribute('data-pending-send', 'queued', { timeout: 15_000 });
     bridge.emit({ type: 'delivered', key: bodies(bridge, 'deliver').at(-1)!.key, outcome: 'entered', uuid: randomUUID() });
     await expect(second).toHaveCount(0, { timeout: 10_000 });
     await expect(held).toHaveCount(1);
