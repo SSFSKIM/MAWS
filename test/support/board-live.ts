@@ -1,0 +1,602 @@
+// What the Task Board's live run (apps/sheet-page/e2e/board-live.rig.ts; docs/doperpowers/plans/
+// 2026-11-28-task-board-b2-local-page.md, M5) decides without a browser, an engine or a daemon: its variables, the
+// checks that it is pointed at no real home, how it reads a process's environment, the plugins' listing, the project's
+// log by identity and a transcript, the spend its cap watches, the bounds of its timed steps and step 9's evidence.
+// Pure, so the unit project holds each to a test (board-live.test.ts); the rig and its support
+// (apps/sheet-page/e2e/board-live.ts) do the running, and board-live-lifecycle.ts decides about its processes.
+import { createHash } from 'node:crypto';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { RELAY_URL } from '../../src/engine-host/relay-url';
+
+/** Where the run clones doperpowers from when BOARD_LIVE_DOPERPOWERS names nothing: the public repository. */
+export const DOPERPOWERS_SOURCE = 'https://github.com/SSFSKIM/doperpowers.git';
+/** The marketplace the clone declares, and the two plugins the scratch configuration installs from it at user scope. */
+export const MARKETPLACE = 'doperpowers';
+export const PLUGINS = ['sminos@doperpowers', 'task@doperpowers'] as const;
+/** Never the default daemon's port (47590) nor the sheet's live run's default (47591). */
+export const DEFAULT_PORT = 47592;
+/** launch.ts's GATEWAY_AUTH_TOKEN (D-19): a non-secret marker the relay replaces with the real token. */
+export const RELAY_TOKEN = 'claudeusage-local-gateway';
+
+/** The engine's variables that choose and authorize its model: what of the run's environment the sessions get. */
+export const MODEL_KEYS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY', 'ENABLE_TOOL_SEARCH'] as const;
+export const CREDENTIAL_KEYS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'];
+
+/** The run's last step: a run that stops before it (BOARD_LIVE_UNTIL) is partial, and no acceptance. */
+export const LAST_STEP = 11;
+/** The model every session of the run uses: Haiku, pinned, with no variable that names another. */
+export const PINNED_MODEL = 'haiku';
+
+/** What the run is given, every field with a default but the evidence's freshness. */
+export interface BoardLiveConfig {
+  doperpowers: string; // BOARD_LIVE_DOPERPOWERS: a git source (URL or path) the run clones; DOPERPOWERS_SOURCE
+  ref: string; // BOARD_LIVE_DOPERPOWERS_REF: the branch or commit checked out; main
+  out: string; // BOARD_LIVE_OUT: a new directory for the evidence; <checkout>/test-results/board-live
+  claude: string; // BOARD_LIVE_CLAUDE: the engine every session runs; `claude` on PATH, else ~/.local/bin/claude
+  model: string; // PINNED_MODEL, always: BOARD_LIVE_MODEL may only say it again
+  budget: number; // BOARD_LIVE_BUDGET: US$, the run's own cap on the sessions' spend, watched while they run; 1
+  port: number; // BOARD_LIVE_PORT: DEFAULT_PORT
+  until: number; // BOARD_LIVE_UNTIL: the last step to run; LAST_STEP
+  partial: boolean; // until short of LAST_STEP: the evidence says so and the run fails its acceptance
+  dry: boolean; // BOARD_LIVE_DRY=1: everything the run does that calls no model, no session started; never an acceptance
+  route: 'environment' | 'relay'; // the model's: the run's own variables (MODEL_KEYS), else ClaudeUsage's relay
+  modelEnv: Record<string, string>; // what every session and the daemon get of it, the model pinned in it
+}
+
+export interface ConfigDeps {
+  root: string; // the checkout
+  home: string; // the account's home, for the engine's usual place
+  tempRoots: string[]; // the real paths of the temporary directories an evidence directory may lie under
+  exists(path: string): boolean;
+  real(path: string): string; // a path's real form, its missing tail kept
+  onPath(name: string): string | null;
+}
+
+export function boardLiveConfig(env: Record<string, string | undefined>, deps: ConfigDeps): BoardLiveConfig {
+  const port = Number(env.BOARD_LIVE_PORT ?? DEFAULT_PORT);
+  if (!Number.isInteger(port) || port < 1024 || port > 65535 || port === 47590) throw new Error('BOARD_LIVE_PORT names a port of its own: 1024 to 65535, not 47590');
+  const budget = Number(env.BOARD_LIVE_BUDGET ?? 1);
+  if (!Number.isFinite(budget) || budget <= 0) throw new Error('BOARD_LIVE_BUDGET is the run’s cap in US$, a positive number');
+  const until = Number(env.BOARD_LIVE_UNTIL ?? LAST_STEP);
+  if (!Number.isInteger(until) || until < 0 || until > LAST_STEP) throw new Error(`BOARD_LIVE_UNTIL is the last step to run, a whole number from 0 to ${LAST_STEP}`);
+  if (env.BOARD_LIVE_MODEL && env.BOARD_LIVE_MODEL !== PINNED_MODEL) throw new Error(`BOARD_LIVE_MODEL names ${env.BOARD_LIVE_MODEL}: the run's model is ${PINNED_MODEL}, pinned, and no variable names another`);
+  const model = PINNED_MODEL;
+  if (env.BOARD_LIVE_DRY && env.BOARD_LIVE_DRY !== '1') throw new Error('BOARD_LIVE_DRY is 1 for a dry run, or unset');
+  const usual = resolve(deps.home, '.local/bin/claude');
+  const claude = env.BOARD_LIVE_CLAUDE || deps.onPath('claude') || (deps.exists(usual) ? usual : null);
+  if (claude === null) throw new Error('no `claude` on PATH nor in ~/.local/bin: name the terminal’s engine in BOARD_LIVE_CLAUDE');
+  const present = MODEL_KEYS.flatMap((key) => (env[key] ? [[key, env[key]!] as const] : []));
+  const route = present.some(([key]) => CREDENTIAL_KEYS.includes(key)) ? 'environment' : 'relay';
+  // the model pinned for every session, the woken one and its subagents included, whatever its launch names
+  const pin = { ANTHROPIC_MODEL: model, CLAUDE_CODE_SUBAGENT_MODEL: model };
+  const modelEnv = { ...(route === 'environment' ? Object.fromEntries(present) : { ANTHROPIC_BASE_URL: RELAY_URL, ANTHROPIC_AUTH_TOKEN: RELAY_TOKEN, ENABLE_TOOL_SEARCH: 'true' }), ...pin };
+  const out = resolve(deps.root, env.BOARD_LIVE_OUT || 'test-results/board-live');
+  if (deps.exists(out)) throw new Error(`BOARD_LIVE_OUT must name a directory that does not exist yet (${out} does)`);
+  const realOut = deps.real(out);
+  const results = deps.real(resolve(deps.root, 'test-results'));
+  if (!(deps.tempRoots.some((root) => within(realOut, root, false)) || within(realOut, results, false))) {
+    throw new Error(`BOARD_LIVE_OUT must lie under the checkout’s test-results/ (ignored by git) or a temporary directory: ${out}`);
+  }
+  return { doperpowers: env.BOARD_LIVE_DOPERPOWERS || DOPERPOWERS_SOURCE, ref: env.BOARD_LIVE_DOPERPOWERS_REF || 'main', out, claude, model, budget, port, until, partial: until < LAST_STEP, dry: env.BOARD_LIVE_DRY === '1', route, modelEnv };
+}
+
+/**
+ * Which run this is: a live gate's under MAWS_LIVE=1, or a dry one under BOARD_LIVE_DRY=1. Neither is refused: the run's
+ * one test would skip, and its job pass having run nothing, in a run the plan admits the group to without --live
+ * (gate.yml's DRY_E2E). Both are refused too: a job its launcher calls live would pass as a dry one, having proved nothing.
+ */
+export function runKind(env: Record<string, string | undefined>): 'live' | 'dry' {
+  const live = env.MAWS_LIVE === '1';
+  const dry = env.BOARD_LIVE_DRY === '1';
+  if (live && dry) throw new Error('MAWS_LIVE=1 (a live gate) and BOARD_LIVE_DRY=1 (a dry run) are both set: a run is one or the other');
+  if (dry) return 'dry';
+  if (live) return 'live';
+  throw new Error('the board’s live run runs under MAWS_LIVE=1 (a live gate: ci-gate.sh --live) or BOARD_LIVE_DRY=1 (a dry run, which spends nothing): neither is set');
+}
+
+/** Whether `path` is `dir` or lies under it (`orEqual` false: strictly under it). */
+export function within(path: string, dir: string, orEqual = true): boolean {
+  const rel = relative(resolve(dir), resolve(path));
+  if (rel === '') return orEqual;
+  return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+/**
+ * Why the run must not start, or null: each scratch home (the engine's configuration, the sminos home, MAWS's profile,
+ * the browser's, HOME itself) must lie under the run's own scratch root, and neither that root nor any of them may be,
+ * hold or lie under a real home (the account's home, its engine configuration, its sminos home, its MAWS profile).
+ */
+export function scratchRefusal(root: string, homes: Record<string, string>, real: string[]): string | null {
+  for (const r of real) if (within(root, r) || within(r, root)) return `the scratch root ${root} and the real home ${r} overlap`;
+  for (const [name, path] of Object.entries(homes)) {
+    if (!within(path, root, false)) return `the scratch ${name} (${path}) is not under the run’s scratch root`;
+    for (const r of real) if (within(path, r) || within(r, path)) return `the scratch ${name} (${path}) and the real home ${r} overlap`;
+  }
+  return null;
+}
+
+/**
+ * Whether one line of `ps -E -ww -o command=` (the command, then the environment it was started with, each `KEY=value`
+ * after a space) holds `key` at `value`. The values the run asks about are its own scratch paths and model variables,
+ * none of which holds a space.
+ */
+export function envHas(line: string, key: string, value: string): boolean {
+  const needle = ` ${key}=${value}`;
+  for (let at = line.indexOf(needle); at !== -1; at = line.indexOf(needle, at + 1)) {
+    const after = line[at + needle.length];
+    if (after === undefined || after === ' ' || after === '\n') return true;
+  }
+  return false;
+}
+
+/** The value of `key` in such a line where it is one of the run's own (no space in it), else null. */
+export function envValue(line: string, key: string): string | null {
+  return new RegExp(` ${key}=(\\S*)`).exec(line)?.[1] ?? null;
+}
+
+/** What is wrong with `claude plugin list --json` for the run's plugins: each installed at user scope and enabled. */
+export function pluginProblems(listing: unknown, required: readonly string[] = PLUGINS): string[] {
+  const rows = Array.isArray(listing) ? (listing as { id?: unknown; scope?: unknown; enabled?: unknown; installPath?: unknown }[]) : null;
+  if (rows === null) return ['`claude plugin list --json` did not answer a list'];
+  return required.flatMap((id) => {
+    const row = rows.find((r) => r?.id === id && r.scope === 'user');
+    if (row === undefined) return [`${id} is not installed at user scope`];
+    if (row.enabled !== true) return [`${id} is installed but not enabled`];
+    if (typeof row.installPath !== 'string' || row.installPath === '') return [`${id} names no install path`];
+    return [];
+  });
+}
+
+/**
+ * The directories a plugin of the scratch's own marketplace may run its commands from: its install path (the cache copy
+ * `installPath` names), and its source in the marketplace clone, where the engine puts a directory marketplace's plugin
+ * `bin` on PATH from (the first live run's finding: `command -v` found `<clone>/sminos/bin/sminos`). The source is the
+ * marketplace's own `source` for the plugin, a path inside the clone; any other kind of source gives none.
+ */
+export function pluginDirs(listing: unknown, marketplace: unknown, clone: string, id: string): string[] {
+  const name = id.split('@')[0];
+  const source = (marketplace as { plugins?: { name?: unknown; source?: unknown }[] } | null)?.plugins?.find((p) => p?.name === name)?.source;
+  const inClone = typeof source === 'string' && source.startsWith('./') ? resolve(clone, source) : null;
+  return [installPathOf(listing, id), ...(inClone !== null && within(inClone, clone, false) ? [inClone] : [])];
+}
+
+/**
+ * What is wrong with the lines a session's `command -v` printed for the run's commands: exactly one line per command and
+ * no other line, each the installed plugin's own, `<dir>/bin/<command>` for one of that plugin's directories
+ * (pluginDirs). Both that path and the one found are taken by their real paths (`real` resolves every link), and each
+ * must lie inside the scratch's root: a link out of it, on either side, is a problem, as is any other path.
+ */
+export function commandProblems(found: string[], wanted: { command: string; dirs: string[] }[], real: (path: string) => string, root: string): string[] {
+  const top = real(root);
+  const inside = (path: string) => isAbsolute(path) && within(real(path), top, false);
+  const ours = (line: string, command: string) => line.endsWith(`/${command}`);
+  const problems = found.filter((line) => !wanted.some(({ command }) => ours(line, command))).map((line) => `the session's shell printed a line that is none of the commands: ${line}`);
+  for (const { command, dirs } of wanted) {
+    const allowed = new Set(dirs.map((dir) => `${dir}/bin/${command}`).filter(inside).map(real));
+    const mine = found.filter((line) => ours(line, command));
+    if (mine.length === 0) problems.push(`the session's shell found no ${command}`);
+    else if (mine.length > 1) problems.push(`the session's shell found ${command} ${mine.length} times: ${mine.join(', ')}`);
+    else if (!inside(mine[0]!)) problems.push(`${command} at ${mine[0]} is outside the scratch (${real(mine[0]!)})`);
+    else if (!allowed.has(real(mine[0]!))) problems.push(`${command} at ${mine[0]} is no installed plugin's own (${[...allowed].join(' or ') || 'none of its directories lies inside the scratch'})`);
+  }
+  return problems;
+}
+
+/**
+ * `claude --bg` hands a session to a background engine daemon of its configuration, which keeps a directory under
+ * `/tmp/cc-daemon-<uid>/` (by uid, outside any HOME or TMPDIR, with no variable to move it) named by the first 8 hex of
+ * the sha256 of the configuration directory's resolved path, NFC (paid run 2's woken session made `6a6876c4`, its
+ * scratch configuration's). That name makes an entry the run's by construction.
+ */
+export const engineDaemonEntry = (config: string): string => createHash('sha256').update(resolve(config).normalize('NFC')).digest('hex').slice(0, 8);
+
+/**
+ * What changed in that directory between the run's start and now: whether the run's own entry (`ours`) is new, the
+ * other new entries (`foreign`, never the run's to delete), and the entries that went (`gone`: a starting daemon removes
+ * a stale sibling whose socket is dead).
+ */
+export function daemonEntryChanges(before: readonly string[], after: readonly string[], ours: string): { ours: boolean; foreign: string[]; gone: string[] } {
+  const had = new Set(before);
+  const has = new Set(after);
+  return { ours: has.has(ours) && !had.has(ours), foreign: after.filter((name) => !had.has(name) && name !== ours), gone: before.filter((name) => !has.has(name)) };
+}
+
+/**
+ * What is wrong with an engine daemon's environment, read from its `ps -E` line: the door's check (doorEnvProblems). A
+ * daemon's environment is its first launcher's, here the door's, and its sessions take the model's route from it (a
+ * session process's own `ps -E` shows only the spare worker's start, without the model's variables).
+ */
+export function daemonEnvProblems(line: string, want: DoorEnvWant, deps: DoorEnvDeps): string[] {
+  const keys = ['HOME', 'CLAUDE_CONFIG_DIR', 'SMINOS_HOME', 'CLAUDE_CODE_ENABLE_FUNCTION_HOOKS', 'PATH', 'CLODEX_SETTINGS', 'CLAUDE_CODE_SESSION_ID', ...Object.keys(want.modelEnv)];
+  const env = Object.fromEntries(keys.flatMap((key) => {
+    const value = envValue(line, key);
+    return value === null ? [] : [[key, value]];
+  }));
+  return doorEnvProblems(env, want, deps);
+}
+
+/** Whether an engine daemon's log names the session's bg job (`bg claimed-spare <short>`, `bg spawned <short>`), its short the id's first 8. */
+export function daemonLogNames(log: string, sid: string): boolean {
+  const short = sid.slice(0, 8);
+  return log.split('\n').some((line) => new RegExp(`\\bbg (claimed-spare|spawned) ${short} `).test(line));
+}
+
+/**
+ * `text` with each of `secrets` (the non-empty ones) replaced, for a log copied into the evidence: one pass, the longest
+ * first, so a secret that holds another is taken whole and no replacement is read again.
+ */
+export function redacted(text: string, secrets: readonly string[]): string {
+  const all = [...new Set(secrets.filter((secret) => secret !== ''))].sort((a, b) => b.length - a.length);
+  if (all.length === 0) return text;
+  return text.replace(new RegExp(all.map((secret) => secret.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g'), '[redacted]');
+}
+
+/**
+ * What stops the wake before the Done, from the scratch configuration's engine daemon: its check's problems, and a
+ * control socket in the scratch's entry whose owner is no running daemon proven the scratch's (an owner that cannot be
+ * identified or read never counts as no daemon).
+ */
+export function preWakeDaemonProblems(seen: { socket: boolean; verdict: { running: boolean; problems: string[] } }): string[] {
+  const problems = [...seen.verdict.problems];
+  if (seen.socket && !seen.verdict.running) problems.push('the scratch’s engine entry has a control socket whose owner is no running daemon proven the scratch’s');
+  return problems;
+}
+
+/** What is wrong with the woken session's model calls: none at all, or one on a model other than the pinned one. */
+export function pinnedModelProblems(rows: Row[], pinned: string): string[] {
+  const { calls, models } = modelCalls(rows);
+  if (calls === 0) return ['no model call in the woken session’s rows'];
+  return models.filter((model) => !model.includes(pinned)).map((model) => `a call on ${model}, not the pinned ${pinned}`);
+}
+
+/**
+ * The daemon's SHELL in the run. MAWS captures `$SHELL -ilc 'env -0'` and runs the door, and from it sminos's wake, with
+ * what that prints; a login shell runs the machine's profile into it (paid run 2: macOS's path_helper put the system's
+ * directories ahead of the scratch's engine, and the woken session ran with none of the run's model variables). This runs
+ * the captured command with no profile, so the capture is the daemon's own environment; any other use goes to /bin/sh
+ * as it came.
+ */
+export const CAPTURE_SHELL = [
+  '#!/bin/sh',
+  '# The Task Board live run\'s SHELL for its daemon (test/support/board-live.ts, CAPTURE_SHELL): the capture with no profile.',
+  'if [ "$#" -eq 2 ] && [ "$1" = -ilc ]; then exec /bin/sh -c "$2"; fi',
+  'exec /bin/sh "$@"',
+  '',
+].join('\n');
+
+/** `env -0`'s output: each NUL-terminated `KEY=value`, split at its first `=`. */
+export function parseEnv0(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const pair of text.split('\0')) {
+    const at = pair.indexOf('=');
+    if (at > 0) out[pair.slice(0, at)] = pair.slice(at + 1);
+  }
+  return out;
+}
+
+export interface DoorEnvDeps {
+  real(path: string): string; // a path's real form
+  exists(path: string): boolean;
+  firstOnPath(name: string, path: string): string | null; // the first `name` a PATH finds
+}
+
+/** The scratch's and the run's, as the door's environment must name them. */
+export interface DoorEnvWant {
+  home: string;
+  config: string;
+  sminosHome: string;
+  bin: string;
+  claude: string;
+  modelEnv: Record<string, string>;
+}
+
+/**
+ * What is wrong with the environment the door ran with (the barrier's record of it), which a session the door wakes
+ * inherits: the scratch's HOME, configuration and sminos home; every model variable the run's; function hooks on; the
+ * scratch's engine directory first on PATH and its `claude` the first found; no gateway settings for sminos's wake to
+ * drop the model's variables by (CLODEX_SETTINGS, or `.claude/clodex-settings.json` under HOME); no session's id. Names
+ * keys, never values, since a value may be a credential.
+ */
+export function doorEnvProblems(env: Record<string, string>, want: DoorEnvWant, deps: DoorEnvDeps): string[] {
+  const problems: string[] = [];
+  const same = (value: string | undefined, path: string) => value !== undefined && value !== '' && deps.real(value) === deps.real(path);
+  for (const [key, path] of [['HOME', want.home], ['CLAUDE_CONFIG_DIR', want.config], ['SMINOS_HOME', want.sminosHome]] as const) if (!same(env[key], path)) problems.push(`${key} is not the scratch’s`);
+  for (const [key, value] of Object.entries(want.modelEnv)) if (env[key] !== value) problems.push(`${key} is not the run’s`);
+  if (env.CLAUDE_CODE_ENABLE_FUNCTION_HOOKS !== '1') problems.push('CLAUDE_CODE_ENABLE_FUNCTION_HOOKS is not 1');
+  const path = env.PATH ?? '';
+  if (!same(path.split(':')[0], want.bin)) problems.push('PATH’s first entry is not the scratch’s engine directory');
+  const claude = deps.firstOnPath('claude', path);
+  if (claude === null || !same(claude, want.claude)) problems.push('the first claude on PATH is not the scratch’s');
+  if (env.CLODEX_SETTINGS !== undefined) problems.push('CLODEX_SETTINGS is set');
+  if (env.HOME && deps.exists(`${env.HOME}/.claude/clodex-settings.json`)) problems.push('HOME holds .claude/clodex-settings.json');
+  if (env.CLAUDE_CODE_SESSION_ID !== undefined) problems.push('CLAUDE_CODE_SESSION_ID is set');
+  return problems;
+}
+
+/**
+ * What is wrong with what a terminal's inert command saw (Terminals.openInert's `key=value` lines): it ran with the
+ * scratch's HOME, configuration, sminos home and temporary directory, in the project, with the scratch's own engine
+ * directory first on PATH and its `claude` the one PATH finds. Paths are compared by their real paths.
+ */
+export function inertProblems(seen: Record<string, string>, want: { home: string; config: string; sminosHome: string; tmp: string; work: string; bin: string; claude: string }, real: (path: string) => string): string[] {
+  const same = (key: string, path: string) => (seen[key] && real(seen[key]) === real(path) ? [] : [`${key} is ${JSON.stringify(seen[key] ?? null)}, not ${path}`]);
+  return [
+    ...(/^[1-9][0-9]*$/.test(seen.pid ?? '') ? [] : [`no pid: ${JSON.stringify(seen.pid ?? null)}`]),
+    ...same('home', want.home), ...same('config', want.config), ...same('sminos_home', want.sminosHome), ...same('tmpdir', want.tmp), ...same('pwd', want.work), ...same('path0', want.bin), ...same('claude', want.claude),
+  ];
+}
+
+/** The install path of a plugin in that listing (pluginProblems found none). */
+export const installPathOf = (listing: unknown, id: string): string => (listing as { id: string; scope: string; installPath: string }[]).find((r) => r.id === id && r.scope === 'user')!.installPath;
+
+/** The doperpowers commit the pinned set was copied from, read from the pin's PROVENANCE.md. */
+export function pinnedCommit(provenance: string): string {
+  const commit = /\|\s*`set\/`\s*\|\s*`([0-9a-f]{40})`/.exec(provenance)?.[1];
+  if (commit === undefined) throw new Error('PROVENANCE.md names no merge commit for set/');
+  return commit;
+}
+
+/** The line above the prompt as the tasks' mod writes it (doperpowers' sminos/hooks/mods/tasks-model.tsx, taskBandLine). */
+export function taskLine(count: number, blocking: number, url: string): string {
+  return `${count} task${count === 1 ? '' : 's'} for the human${blocking > 0 ? ` (${blocking} blocking)` : ''} · ${url}`;
+}
+
+/** Each line of `--json` output that parses; a blank or broken one is left out. */
+export function jsonLines<T = Record<string, unknown>>(text: string): T[] {
+  return text.split('\n').flatMap((line) => {
+    if (line.trim() === '') return [];
+    try {
+      return [JSON.parse(line) as T];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/** A project log's event, as `sminos chat --json` prints it: known by its writer and its `seq`. */
+export interface LogEvent {
+  writer: string;
+  seq: number | null;
+  kind: string;
+  text?: unknown;
+  notice?: unknown;
+  to?: unknown;
+}
+export const eventId = (e: LogEvent): string => `${e.writer}#${e.seq}`;
+
+/** The events of `after` that `baseline` does not hold, by writer and seq. */
+export function newEvents(baseline: LogEvent[], after: LogEvent[]): LogEvent[] {
+  const known = new Set(baseline.map(eventId));
+  return after.filter((e) => !known.has(eventId(e)));
+}
+
+/** Whether a log event is the Task Board's notice (a `human` event marked `notice: "tasks"`) addressed to `session`. */
+export function isNoticeTo(e: LogEvent, session: string): boolean {
+  return e.kind === 'human' && e.notice === 'tasks' && Array.isArray(e.to) && e.to.some((r: { session?: unknown }) => r?.session === session);
+}
+
+/** Every string anywhere in a value: where a note's text would be if an event carried it. */
+export function textsOf(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  if (Array.isArray(value)) return value.flatMap(textsOf);
+  if (value !== null && typeof value === 'object') return Object.values(value).flatMap(textsOf);
+  return [];
+}
+
+// ---- a transcript -------------------------------------------------------------------------------------------------
+/** A transcript row, as much of it as the run reads. */
+export interface Row {
+  type?: string;
+  timestamp?: string;
+  attachment?: { type?: string; hookName?: string; hookEvent?: string; content?: unknown; stdout?: unknown };
+  message?: { id?: string; role?: string; model?: string; content?: unknown; usage?: Record<string, number | undefined> };
+}
+
+const blocks = (row: Row): Record<string, unknown>[] => (Array.isArray(row.message?.content) ? (row.message.content as Record<string, unknown>[]) : []);
+export const textOf = (content: unknown): string =>
+  typeof content === 'string' ? content : Array.isArray(content) ? content.flatMap((b: { type?: string; text?: string; content?: unknown }) => (b?.type === 'text' && typeof b.text === 'string' ? [b.text] : b?.type === 'tool_result' ? [textOf(b.content)] : [])).join('\n') : '';
+
+/** The first message a person or sminos put to the session at or after row `from`: a user row that is no tool result. */
+export function firstMessageFrom(rows: Row[], from: number): { index: number; text: string } | null {
+  for (let i = from; i < rows.length; i++) {
+    const row = rows[i]!;
+    if (row.type !== 'user') continue;
+    if (blocks(row).some((b) => b.type === 'tool_result')) continue;
+    const text = textOf(row.message?.content);
+    if (text.trim() !== '') return { index: i, text };
+  }
+  return null;
+}
+
+/**
+ * The context hooks added at or after row `from`: a SessionStart hook's plain output, which the engine records as a
+ * `hook_success` attachment (its `content`, else its `stdout`), and a hook's JSON `additionalContext`
+ * (`hook_additional_context`). `saved`: the engine kept an output too large for the row in a file, the row holding only
+ * a "saved to:" pointer to it.
+ */
+export function hookContextFrom(rows: Row[], from: number): { hook: string; text: string; saved: boolean }[] {
+  return rows.slice(from).flatMap((row) => {
+    const a = row.type === 'attachment' ? row.attachment : undefined;
+    if (a === undefined) return [];
+    const content = a.type === 'hook_additional_context' ? a.content : a.type === 'hook_success' && a.hookEvent === 'SessionStart' ? (a.content ?? a.stdout) : undefined;
+    return (Array.isArray(content) ? content : [content]).flatMap((text) => (typeof text === 'string' ? [{ hook: a.hookName ?? '', text: text.trim(), saved: /\bsaved to: /.test(text) }] : []));
+  });
+}
+
+/** The rows after `from`, one JSON line each: its type, its attachment's type, hook and event, and the first 300 characters of its text, `secrets` redacted. */
+export function rowsDiagnostic(rows: Row[], from: number, secrets: readonly string[]): string {
+  return rows.slice(from).map((row) => {
+    const a = row.attachment;
+    const content = a ? (a.content ?? a.stdout) : row.message?.content;
+    const text = a ? (Array.isArray(content) ? content.filter((t) => typeof t === 'string').join('\n') : typeof content === 'string' ? content : '') : textOf(content);
+    return JSON.stringify({ type: row.type ?? null, attachment: a?.type ?? null, hookName: a?.hookName ?? null, hookEvent: a?.hookEvent ?? null, text: redacted(text, secrets).slice(0, 300) });
+  }).join('\n');
+}
+
+/** The Bash calls at or after row `from`: each command and its result's text (null while it runs). */
+export function bashCallsFrom(rows: Row[], from: number): { command: string; result: string | null }[] {
+  const results = new Map<string, string>();
+  const calls: { id: string; command: string }[] = [];
+  for (const row of rows.slice(from)) {
+    for (const b of blocks(row)) {
+      if (b.type === 'tool_use' && b.name === 'Bash') calls.push({ id: String(b.id), command: String((b.input as { command?: unknown })?.command ?? '') });
+      else if (b.type === 'tool_result') results.set(String(b.tool_use_id), textOf(b.content));
+    }
+  }
+  return calls.map(({ id, command }) => ({ command, result: results.get(id) ?? null }));
+}
+
+/** The model calls of a transcript: each assistant message counted once, by its id, at its last row. */
+export function modelCalls(rows: Row[]): { calls: number; models: string[]; usage: Record<string, number> } {
+  const last = new Map<string, Record<string, number | undefined>>();
+  const models = new Set<string>();
+  for (const row of rows) {
+    const id = row.message?.id;
+    if (row.type !== 'assistant' || id === undefined || !row.message?.usage) continue;
+    if (row.message.model && row.message.model !== '<synthetic>') models.add(row.message.model);
+    last.set(id, row.message.usage);
+  }
+  const usage: Record<string, number> = { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
+  for (const counted of last.values()) for (const key of Object.keys(usage)) usage[key]! += counted[key] ?? 0;
+  return { calls: last.size, models: [...models], usage };
+}
+
+// ---- the spend --------------------------------------------------------------------------------------------------
+/** US$ per million tokens: input, output, cache write, cache read. */
+type Rate = [number, number, number, number];
+/**
+ * What the Haiku models the `haiku` alias may name cost, by the name the transcript gives (Anthropic's list prices): a
+ * billed call of any other model, another family's above all, is unpriced, and the cap counts unpriced spend as past
+ * it. Claude Haiku 5.5's rate is its rate for a prompt of up to 100,000 tokens; a call whose prompt is longer is
+ * priced at its longer rate.
+ */
+export const PRICES: { model: RegExp; rate: Rate; long?: { over: number; rate: Rate } }[] = [
+  { model: /^claude-haiku-5-5(-|$)/, rate: [0.1, 0.5, 0.125, 0.01], long: { over: 100_000, rate: [0.5, 2.5, 0.625, 0.05] } },
+  { model: /^claude-haiku-4-5(-|$)/, rate: [1, 5, 1.25, 0.1] },
+];
+
+export interface Spend {
+  usd: number; // what the priced calls cost
+  calls: number; // the model calls, each assistant message once
+  models: string[];
+  unpriced: string[]; // the models of calls with usage that PRICES does not price
+  broken: number; // transcript rows that do not parse, each a call the count cannot see
+}
+
+const TOKENS = ['input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'] as const;
+
+/**
+ * The spend of the rows of every transcript the run's sessions wrote: each assistant message's usage counted once, by
+ * its id, at its last row, priced by its own model. A row the engine made itself (`<synthetic>`) that used no tokens is
+ * no call; any other call whose model is missing or not in PRICES is unpriced.
+ */
+export function spendOf(rows: Row[], broken = 0): Spend {
+  const last = new Map<string, { model: string; usage: Record<string, number | undefined> }>();
+  for (const row of rows) {
+    const id = row.message?.id;
+    if (row.type !== 'assistant' || id === undefined || !row.message?.usage) continue;
+    last.set(id, { model: row.message.model ?? '', usage: row.message.usage });
+  }
+  let usd = 0;
+  let calls = 0;
+  const models = new Set<string>();
+  const unpriced = new Set<string>();
+  for (const { model, usage } of last.values()) {
+    const tokens = TOKENS.map((key) => usage[key] ?? 0);
+    if (model === '<synthetic>' && tokens.every((n) => n === 0)) continue;
+    calls += 1;
+    models.add(model);
+    const price = PRICES.find((p) => p.model.test(model));
+    if (price === undefined) {
+      unpriced.add(model || '(no model named)');
+      continue;
+    }
+    const prompt = tokens[0]! + tokens[2]! + tokens[3]!;
+    const rate = price.long && prompt > price.long.over ? price.long.rate : price.rate;
+    usd += tokens.reduce((sum, n, i) => sum + n * rate[i]!, 0) / 1e6;
+  }
+  return { usd, calls, models: [...models], unpriced: [...unpriced], broken };
+}
+
+/**
+ * A transcript's rows, and how many of its lines do not parse. While its session runs (`live`), a last line with no
+ * newline after it may be one the engine is still writing, and is left out unread; every other line, and that one too
+ * once nothing writes, is a row or a broken one.
+ */
+export function transcriptRows(text: string, live: boolean): { rows: Row[]; broken: number } {
+  const lines = text.split('\n');
+  const open = lines.pop() ?? ''; // the text after the last newline: '' when the file ends with one
+  const rows: Row[] = [];
+  let broken = 0;
+  const read = (line: string, mayBeOpen: boolean) => {
+    if (line.trim() === '') return;
+    try {
+      rows.push(JSON.parse(line) as Row);
+    } catch {
+      if (!mayBeOpen) broken += 1;
+    }
+  };
+  for (const line of lines) read(line, false);
+  read(open, live);
+  return { rows, broken };
+}
+
+/** Why the spend stops the run, or null: a row it cannot read or a call no price is known for (the cap fails closed), or the cap passed. */
+export function spendBreach(spend: Spend, budget: number): string | null {
+  if (spend.broken > 0) return `${spend.broken} transcript row${spend.broken === 1 ? '' : 's'} of the sessions do not parse, so their calls cannot be counted: the run counts that as past its cap`;
+  if (spend.unpriced.length > 0) return `the sessions called a model the run cannot price (${spend.unpriced.join(', ')}), which it counts as past its cap`;
+  if (spend.usd > budget) return `the sessions' spend, US$${spend.usd.toFixed(4)}, passed the run's cap of US$${budget}`;
+  return null;
+}
+
+// ---- the timed steps and step 9's evidence ------------------------------------------------------------------------
+/** A bound timed from a moment the run saw (`from`): what is left of it, and how long since. */
+export function boundFrom(from: number, bound: number, now: () => number = Date.now) {
+  return {
+    left: () => Math.max(1, bound - (now() - from)),
+    elapsed: () => now() - from,
+  };
+}
+
+/** What is wrong with the log's events since the baseline, step 9's: exactly one, the Done's notice, word for word, to the asker alone. */
+export function doneNoticeProblems(fresh: LogEvent[], want: { text: string; session: string }): string[] {
+  if (fresh.length !== 1) return [`the log holds ${fresh.length} new events, not one: ${fresh.map((e) => `${eventId(e)} (${e.kind})`).join(', ') || 'none'}`];
+  const e = fresh[0]!;
+  const problems: string[] = [];
+  if (e.kind !== 'human' || e.notice !== 'tasks') problems.push(`the new event is a ${e.kind} event marked ${JSON.stringify(e.notice)}, not the board's notice`);
+  if (e.text !== want.text) problems.push(`its text is ${JSON.stringify(e.text)}, not ${JSON.stringify(want.text)}`);
+  const to = Array.isArray(e.to) ? (e.to as { session?: unknown }[]) : [];
+  if (to.length !== 1 || to[0]?.session !== want.session) problems.push(`it is addressed to ${JSON.stringify(e.to)}, not the asker ${want.session} alone`);
+  return problems;
+}
+
+/** An outcome of a task, as `sminos task show --json` holds it. */
+export interface Outcome {
+  key: string;
+  kind: string;
+  text?: string;
+  wake?: boolean | null;
+  shown?: { session: string } | null;
+  send?: Record<string, unknown> | null;
+}
+
+/** The answers a woken asker's notice may get from its delivery: sminos's PUSHED, those of a wake. */
+export const WOKEN_ANSWERS = ['woken', 'woken?'];
+
+/**
+ * What is wrong with the outcome a verdict named (its `outcome`), step 9's: the act's own kind and note, shown to the
+ * asker, and, where the act woke it, sent as a notice, not for the live alone, to the asker, answered by a wake.
+ */
+export function outcomeProblems(outcome: Outcome | undefined, want: { key: string; kind: string; text: string; session: string; woke: boolean }): string[] {
+  if (outcome === undefined) return [`no outcome ${want.key}`];
+  const problems: string[] = [];
+  if (outcome.kind !== want.kind || outcome.text !== want.text) problems.push(`${want.key} is a ${outcome.kind} with ${JSON.stringify(outcome.text)}, not a ${want.kind} with ${JSON.stringify(want.text)}`);
+  if (outcome.shown?.session !== want.session) problems.push(`${want.key} is shown to ${JSON.stringify(outcome.shown ?? null)}, not ${want.session}`);
+  if (want.woke) {
+    const send = outcome.send ?? {};
+    const expected: Record<string, unknown> = { state: 'sent', how: 'notice', liveOnly: false, session: want.session };
+    for (const [key, value] of Object.entries(expected)) if (send[key] !== value) problems.push(`${want.key}'s send has ${key} ${JSON.stringify(send[key])}, not ${JSON.stringify(value)}`);
+    if (!WOKEN_ANSWERS.includes(String(send.answer))) problems.push(`${want.key}'s send was answered ${JSON.stringify(send.answer)}, not a wake (${WOKEN_ANSWERS.join(' or ')})`);
+  }
+  return problems;
+}

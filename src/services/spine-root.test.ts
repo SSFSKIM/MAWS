@@ -353,7 +353,7 @@ describe('the spine and the checkouts composed under plain Node', () => {
     const heard = join(dir.path, 'heard.jsonl');
     const engineEnv = Promise.resolve<Record<string, string>>({ HOME: join(dir.path, 'home'), CLAUDE_CONFIG_DIR: join(dir.path, 'claude'), PATH: process.env.PATH ?? '', FAKE_SMINOS_BOARD_HEARD: heard }); // PATH: the stand-in's `env node`
     seedStore(sminos, 'done-current', 'after');
-    const { spine } = compose(await openSpineData(profile, { build: BUILD }), new FakeSpineHost(), fakeBus(), { engineEnv, env: { MAWS_SMINOS_CLI: FAKE_SMINOS_BOARD } });
+    const { spine } = compose(await openSpineData(profile, { build: BUILD }), new FakeSpineHost(), fakeBus(), { engineEnv, env: { MAWS_SMINOS_CLI: FAKE_SMINOS_BOARD, MAWS_TASK_BOARD: '0' } }); // the switch off: the board's watch, on by default since M5, would read the store by itself
     await engineEnv;
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(heardCalls(heard)).toEqual([]);

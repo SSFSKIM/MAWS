@@ -158,8 +158,8 @@ const replaceStore = (text = `{"v":1,"seq":${Date.now()}}`) => {
 const unreleased = () => holds.filter((hold) => !hold.released).length;
 
 describe('the switch (P3, §11)', () => {
-  it('is MAWS_TASK_BOARD in the daemon’s own environment first, then in the login shell, then the constant, which is off until M5', async () => {
-    expect(TASK_BOARD_DEFAULT_ON).toBe(false);
+  it('is MAWS_TASK_BOARD in the daemon’s own environment first, then in the login shell, then the constant, which is on since M5', async () => {
+    expect(TASK_BOARD_DEFAULT_ON).toBe(true);
     const cases: [Record<string, string>, Record<string, string>, boolean][] = [
       [{ MAWS_TASK_BOARD: '1' }, { MAWS_TASK_BOARD: '0' }, true],
       [{ MAWS_TASK_BOARD: '0' }, { MAWS_TASK_BOARD: '1' }, false],
@@ -391,6 +391,21 @@ describe('the board, off', () => {
     rmSync(join(home, 'tasks'), { recursive: true });
     await pause(heartbeatMs * 3);
     expect(existsSync(join(home, 'tasks'))).toBe(false);
+  });
+
+  it('checks the credential before the switch on its four data routes, as the sheet’s routes do: off is 404 only to a known credential', async () => {
+    const made = page({}, { MAWS_TASK_BOARD: '0' });
+    const port = await listening(made);
+    const revoked = await paired(made, port);
+    await made.unpair(revoked.id);
+    for (const credential of [revoked.credential, 'Q'.repeat(43)]) {
+      for (const target of BOARD_READS) expect((await boardRead(port, target, [bearer(credential)])).status, target).toBe(401);
+      expect((await boardAct(port, '{}\n', [ORIGIN(port), bearer(credential)])).status).toBe(401);
+    }
+    const browser = await paired(made, port);
+    for (const target of BOARD_READS) expect((await boardRead(port, target, [bearer(browser.credential)])).status, target).toBe(404);
+    expect((await boardAct(port, '{}\n', [ORIGIN(port), bearer(browser.credential)])).status).toBe(404);
+    expect(calls).toEqual([]);
   });
 });
 

@@ -149,7 +149,7 @@ describe.skipIf(!existsSync(MAWSD))('running and stopped without the app (T29)',
     if (!minted.ok) throw new Error(minted.why);
     const browser = jsonOf(await request(port, 'POST', '/api/pair', [HOST(port), ORIGIN(port), JSON_BODY], JSON.stringify({ code: minted.code }))) as { id: string; credential: string };
     const tab = await pairedTab(port, browser);
-    const ready = (await tab.next(2, 60_000)) as { t: string; sessions: { session: string; live: boolean | null }[] };
+    const ready = (await tab.sheetNext(2, 60_000)) as { t: string; sessions: { session: string; live: boolean | null }[] };
     expect(ready.t).toBe('ready');
     return { tab, ready };
   }

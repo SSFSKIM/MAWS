@@ -25,6 +25,9 @@ type Env = Record<string, string | undefined>;
 // The question sheet's C4 (T2): the sheet's local page forced off, and no port of the runner's, so a suite run from a
 // shell that opted in (MAWS_SHEET_PAGE=1), beside a bundle an earlier build left, opens no port and takes no
 // registration; the page's own rig is the one launcher that turns it on, with a scratch home and a port of its own.
+// The Task Board's switch is pinned to its default (on, docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md):
+// mawsd reads it from its environment before the login shell, which is the runner's, so a runner that set it off would
+// lose the sidebar's Tasks row that the shell's walks count on.
 export function launchEnvironment(runner: Env, userData: string, sminosHome?: string, keep: readonly string[] = []): Record<string, string> {
   const env = withoutClaudeVariables(runner);
   for (const key of Object.keys(env)) if (key.startsWith('ANTHROPIC_') && !keep.includes(key)) delete env[key];
@@ -41,6 +44,7 @@ export function launchEnvironment(runner: Env, userData: string, sminosHome?: st
     MAWS_CLAUDE_USAGE_DIR: join(userData, 'claude-usage'),
     MAWS_MACHINE_ROLE: 'laptop',
     MAWS_SHEET_PAGE: '0', // the question sheet's C4 (T2)
+    MAWS_TASK_BOARD: '1', // the Task Board's default, so its sidebar row is drawn on every runner; a spec's `env` may turn it off
     ...(sminosHome !== undefined && { SMINOS_HOME: sminosHome }),
   };
 }

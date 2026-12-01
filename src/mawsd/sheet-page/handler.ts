@@ -27,7 +27,8 @@
 //
 // The Task Board (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §9, §11; the holder's H2): its data
 // routes are board-routes.ts's, handed over after the credential's check as the sheet's are, and `/tasks` is the shell;
-// while the board is off, or its switch not yet decided, every one of them is 404 once the checks have let it through.
+// while the board is off, or its switch not yet decided, the shell is 404 once the checks have let it through, and a data
+// route is 404 once its credential has passed too (an unknown one is 401 whether the board is on or off).
 // Whether it is on and where the sminos home is are read through accessors at each use, since a pairing command can
 // load this chunk before the bind and the switch is asked after it. Its live message is board-live.ts's: a connection joins once its `paired` was written and leaves
 // where it ends, and nothing of the board touches the sheet's snapshot state or the connection's `heard`.
@@ -386,9 +387,9 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
           return refuse(res, refusal(400)); // admit refuses it first: a live connection arrives as an upgrade
       }
       if (isBoardRoute(route)) {
-        if (deps.boardOn() !== true) return refuse(res, refusal(404));
-        // rule 1, as for a sheet: nothing of the board is asked before the credential is checked
+        // rule 1, as for a sheet: the credential is checked first, so the switch answers only a known browser
         if (pairing.check(credential!) === null) return refuse(res, refusal(401));
+        if (deps.boardOn() !== true) return refuse(res, refusal(404));
         return void boardRoutes(route, req, res, () => pairing.check(credential!) !== null).catch(failed); // the act asks again before the door
       }
       if (!isSheetRoute(route)) return;

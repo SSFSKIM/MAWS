@@ -10,7 +10,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, s
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest';
 import { MawsdScene, until } from '../../test/support/mawsd-scene';
-import { HOST, JSON_BODY, ORIGIN, exchangeBytes, jsonOf, pairedTab, request, type Answer, type Headers } from '../../test/support/sheet-page-client';
+import { HOST, JSON_BODY, ORIGIN, exchangeBytes, framesOf, jsonOf, pairedTab, request, type Answer, type Headers } from '../../test/support/sheet-page-client';
 import type { DaemonOptions, RunningDaemon } from './daemon';
 import type { SpineEntry } from './spine-seam';
 
@@ -257,24 +257,52 @@ describe('the line’s author', () => {
 });
 
 describe('the snapshot and the changes (T14), with the real service', () => {
-  it('sends every record’s summary at paired, and one `changed` for a change of the record', async () => {
-    const { daemon, port } = await served();
-    const tab = await pairedTab(port, await pairBrowser(daemon, port));
-    const ready = (await tab.next(2, 30_000)) as { t: string; sessions: { session: string; open: number }[] };
-    expect(ready).toMatchObject({ t: 'ready', v: 1, door: expect.any(Object) });
-    expect(ready.sessions).toEqual([expect.objectContaining({ session: S, open: 2, unreadable: false })]);
-
-    // the agent withdrew q2: the record's state moves on
+  // The agent withdrew q2: the record's state moves on, by replace, as the writer does
+  function withdrawQ2(): void {
     const file = join(home, 'sheet', S, 'state.json');
     const state = JSON.parse(readFileSync(file, 'utf8')) as { seq: number; questions: { id: string }[]; closed: Record<string, unknown> };
     state.seq += 1;
     state.questions = state.questions.filter((question) => question.id !== 'q2');
     state.closed.q2 = { asker: 'main', at: '2026-11-24T10:00:00.000Z', header: 'Migration', how: 'withdrawn', question: 'Ship the migration today?', revision: 1 }; // as the pin's closed-withdrawn
     writeFileSync(`${file}.next`, JSON.stringify(state));
-    renameSync(`${file}.next`, file); // by replace, as the writer does
-    expect(await tab.next(3, 5_000)).toEqual({ t: 'changed', session: S, summary: expect.objectContaining({ session: S, open: 1 }) });
+    renameSync(`${file}.next`, file);
+  }
+
+  it('sends every record’s summary at paired, and one `changed` for a change of the record', async () => {
+    const { daemon, port } = await served();
+    const tab = await pairedTab(port, await pairBrowser(daemon, port));
+    const ready = (await tab.sheetNext(2, 30_000)) as { t: string; sessions: { session: string; open: number }[] };
+    expect(ready).toMatchObject({ t: 'ready', v: 1, door: expect.any(Object) });
+    expect(ready.sessions).toEqual([expect.objectContaining({ session: S, open: 2, unreadable: false })]);
+
+    withdrawQ2();
+    expect(await tab.sheetNext(3, 5_000)).toEqual({ t: 'changed', session: S, summary: expect.objectContaining({ session: S, open: 1 }) });
     await new Promise((done) => setTimeout(done, 500));
-    expect(tab.frames.slice(3)).toHaveLength(1);
+    expect(tab.sheetFrames().slice(3)).toHaveLength(1);
+    tab.ws.close();
+  });
+
+  // The Task Board's switch is unset here, as in every case of this suite: the board is on by default since its B2 M5
+  // (src/services/task-board/on.ts). A tab that reads only the sheet is also sent the board's message, which carries no
+  // task and asks it nothing; the sheet's own messages, their order and the flow of a change are the board-off daemon's.
+  // The board's message comes at paired from a stat of the store, the snapshot from a read of the records: neither
+  // waits on the other, so where `board` falls beside `ready` is not this case's to hold.
+  it('with the board on by default, a sheet-only tab is sent one `board` message beside the snapshot, and the sheet’s snapshot and change come as without it', async () => {
+    const { daemon, port } = await served();
+    const tab = await pairedTab(port, await pairBrowser(daemon, port));
+    const ready = (await tab.sheetNext(2, 30_000)) as { t: string; sessions: { session: string; open: number }[] };
+    expect(ready).toMatchObject({ t: 'ready', v: 1, door: expect.any(Object) });
+    expect(ready.sessions).toEqual([expect.objectContaining({ session: S, open: 2, unreadable: false })]);
+    await until(() => framesOf(tab, 'board').length === 1, 5_000, 'the board’s message');
+    expect(framesOf(tab, 'board')).toEqual([{ t: 'board', stamp: '-' }]); // this home has no store
+
+    withdrawQ2();
+    expect(await tab.sheetNext(3, 5_000)).toEqual({ t: 'changed', session: S, summary: expect.objectContaining({ session: S, open: 1 }) });
+    await new Promise((done) => setTimeout(done, 1_200)); // past two of the board's polls
+    expect(tab.sheetFrames().map((frame) => frame.t)).toEqual(['proof', 'paired', 'ready', 'changed']);
+    expect(framesOf(tab, 'board')).toHaveLength(1); // the stamp did not move: told once
+    expect(tab.closed).toBeNull();
+    expect(doorRan()).toBe(0); // the board read nothing through the command
     tab.ws.close();
   });
 });
@@ -286,7 +314,7 @@ describe('a spine that is refused (T15)', () => {
     expect((await ask(port, 'GET', '/', [HOST(port)])).status).toBe(200);
     const browser = await pairBrowser(daemon, port);
     const tab = await pairedTab(port, browser);
-    expect(await tab.next(2, 30_000)).toEqual({ t: 'unavailable', why: 'refused' });
+    expect(await tab.sheetNext(2, 30_000)).toEqual({ t: 'unavailable', why: 'refused' });
     const read = await ask(port, 'GET', `/api/sheets/${S}`, [HOST(port), bearer(browser.credential)]);
     expect(read.status).toBe(503);
     expect(jsonOf(read)).toEqual({ why: 'refused' });
