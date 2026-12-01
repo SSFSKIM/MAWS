@@ -230,6 +230,15 @@ and, exported from the endpoint's index beside `SheetWaitingSource`,
 
 In `src/endpoint/sheet-reach.ts` (new), a small owner of the beat that the `Endpoint` constructs when it has a sink and `sheetCardsOffered()`: it is given a function that answers R6's condition as `{ url, projects } | null`, calls the sink with it on the timer and when the `Endpoint` tells it to judge (the moments R6 lists; the two of the log plane reach it through the hook `relayed` already gives for an opened project and one beside it for the connection's end), and stops with a last `set(null)`. `HubLink` gains `relayedProjects(): string[]`, the keys of the map `relays` reads, so the list and the listing rule cannot disagree.
 
+**As M2 built it**, what M3's rig reads:
+
+- The beat owner is given `{origin, ref, relayed}`; `cardsUrl` and R8's cut (`reachProjects`) are pure functions in `src/endpoint/sheet-reach.ts`, and a url §S1 refuses is never written. `EndpointOptions.sheetReachBeatMs` is a suites' seam (the moment tests run with an hour's beat).
+- The moments, each judged synchronously in that step: the hub link's `welcome` and `ended` hooks (the second covers a cut socket, a dead link, a hub's verdict and `hub.stop()` in a key change or unenrolment), `keyChanged`, the end of every `#stand`, `#unenroll` (right after the state is unenrolled, before the link closes), `stop()` (first), RL10's `relayed`, and RL10's new `unrelayed?()` after both `relay.closeAll()` sites. A replaced RL10 connection briefly writes an empty list until its own hellos arrive.
+- The sink resolves the home only once it has a value to write; a removal that throws is tried again at the next null. One memoised `sheetHome()` in `daemon.ts` serves the watch and the sink; its failure line is `[sheet] no sminos home for the sheet watch or the cards registration (<why>)`.
+- The file is one line, `JSON.stringify` in §S1's field order and a newline, 0600 in 0700 directories; a scratch daemon's is `mawsd-<12 hex>-cards.json` beside its page's `mawsd-<12 hex>.json`.
+- `mawsd`'s log lines to time against (each prefixed by an ISO time with milliseconds): `[endpoint] endpoint: connected to the hub (generation <n>)`; `[sheet reach] the cards registration: written as <name>, naming <n> project(s), at each judgment`, logged at the first write and whenever the outcome (the count included) changes; `[sheet reach] the cards registration: removed (<name>)`, which at the link's end precedes `[endpoint] endpoint: the hub connection <why>; connecting again in <n> ms` in the same step.
+- The `docs` job runs only on a docs-only tree (`gate-plan.mjs`, `docsOnlyChange`), so on this branch the tracker's cells are checked by a docs-only tree of the branch's doc changes, gated on its own (the landing).
+
 ### §S5 · What each mix of versions does (M1, M2, M3)
 
 | plugin | MAWS | a session under SSH, setting on | a session at the Mac |
