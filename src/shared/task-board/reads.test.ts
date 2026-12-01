@@ -212,21 +212,24 @@ describe('the reader', () => {
     expect(s.applied.at(-1)!.mark).toEqual({ at: 3, fresh: 3 });
   });
 
-  it('applies nothing still out once the store has forgotten what it read, and what it reads after as before', async () => {
+  it('applies nothing still out once the store has forgotten what it read, and reads again at once after, nothing queued behind the forgotten', async () => {
     const s = store();
     s.open();
     s.read();
+    s.read(); // queued behind it
     const lane = s.reader.start();
     expect(lane.held()).toBe(true);
     s.reader.forget();
     expect(lane.held()).toBe(false);
+    s.read(); // no new connection: the kind is free, and this read goes now
+    expect(s.asks).toHaveLength(2);
     s.asks[0]!.done('forgotten');
     await flush();
-    expect(s.applied).toEqual([]);
-    s.open();
-    s.read();
+    expect(s.asks, 'the read queued before the forget does not start').toHaveLength(2);
     s.asks[1]!.done('after');
     await flush();
     expect(s.answers()).toEqual(['after']);
+    s.read();
+    expect(s.asks, 'the kind is free once its read lands').toHaveLength(3);
   });
 });

@@ -87,7 +87,7 @@ export interface Started {
 export interface Reader {
   next(): number; // a start or an end of the connection: a new generation, returned
   letGo(): void; // a connection's start: what was in flight before no longer holds a read of its kind back
-  forget(): void; // the store lets go of everything it read: no read started before is applied
+  forget(): void; // the store lets go of everything it read: no read started before is applied, and every kind is free to read again
   serial(): Serial; // a kind of read
   start(): Started; // a read started outside a kind, in the same order
   run<T>(serial: Serial, may: () => boolean, ask: () => Promise<T>, apply: (answer: T, mark: ReadMark) => void): void;
@@ -108,6 +108,13 @@ export function createReader(live: () => number | null): Reader {
       held: () => at.era === era,
       mark: () => ({ at: at.started, fresh: at.generation === generation && live() === generation ? generation : null }),
     };
+  }
+
+  function letGo(): void {
+    for (const serial of serials) {
+      serial.out = null;
+      serial.queued = false;
+    }
   }
 
   function run<T>(serial: Serial, may: () => boolean, ask: () => Promise<T>, apply: (answer: T, mark: ReadMark) => void): void {
@@ -134,14 +141,10 @@ export function createReader(live: () => number | null): Reader {
 
   return {
     next: () => (generation += 1),
-    letGo() {
-      for (const serial of serials) {
-        serial.out = null;
-        serial.queued = false;
-      }
-    },
+    letGo,
     forget() {
       era += 1;
+      letGo();
     },
     serial() {
       const serial: Serial = { asked: 0, applied: 0, out: null, queued: false };

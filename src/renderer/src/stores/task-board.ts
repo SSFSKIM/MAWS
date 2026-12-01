@@ -34,10 +34,10 @@ import type { MawsBridge } from '@shared/ipc/schema';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import type { BoardState } from '@shared/ipc/schema/task-board';
 import type { BoardRead, TaskRead } from '@shared/task-board/model';
-import { cardOf, createReader, type ReadMark, type ReadTrouble } from '@shared/task-board/reads';
+import { cardOf as cardOfReads, chosenOf as chosenOfReads, createReader, type ReadMark, type ReadTrouble } from '@shared/task-board/reads';
 import { EMPTY_BOARD_MEMORY, type BoardMemory } from '../task-board';
 
-export { cardOf, chosenOf, type ReadMark, type ReadTrouble } from '@shared/task-board/reads';
+export type { ReadMark, ReadTrouble } from '@shared/task-board/reads';
 
 export const BOARD_SHOWN_MS = 4_000; // B2's P8: a window showing the board reads it this often while visible
 
@@ -59,6 +59,12 @@ const NO_MARKS: TaskBoardState['marks'] = { board: null, closed: null, tasks: {}
 const empty = (): TaskBoardState => ({ state: null, stateTrouble: null, live: null, board: null, trouble: null, closed: null, closedTrouble: null, tasks: {}, taskTrouble: {}, memory: EMPTY_BOARD_MEMORY, marks: NO_MARKS });
 
 export const useTaskBoard = create<TaskBoardState>(() => empty());
+
+/** The task a card draws, over the window's store: @shared/task-board/reads' `cardOf`. */
+export const cardOf: (state: TaskBoardState, id: string) => ReturnType<typeof cardOfReads> = cardOfReads;
+
+/** What B2's `TaskBoard` is handed for a card, over the window's store: @shared/task-board/reads' `chosenOf`. */
+export const chosenOf: (state: TaskBoardState, id: string) => ReturnType<typeof chosenOfReads> = chosenOfReads;
 
 /** Q7: MAWS on this machine starts a MAWS-run session an act asked to wake, as the board's state last said; false while off or unknown. */
 export const wakesMawsOf = (state: Pick<TaskBoardState, 'state'>): boolean => state.state?.on === true && state.state.wakesMaws;

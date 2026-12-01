@@ -23,11 +23,11 @@
 // The memory (R/task-board's BoardMemory) is kept here, outside the components, for the page's life: it is never
 // stored in the browser (P11).
 import type { BoardRead, TaskRead } from '@shared/task-board/model';
-import { cardOf, createReader, type ReadMark, type Serial } from '@shared/task-board/reads';
+import { cardOf as cardOfReads, chosenOf as chosenOfReads, createReader, type ReadMark, type Serial } from '@shared/task-board/reads';
 import { EMPTY_BOARD_MEMORY, type BoardMemory } from '../../../../src/renderer/src/task-board';
 import type { BoardAnswer, BoardApi, TaskAnswer } from '../api';
 
-export { cardOf, chosenOf, type ReadMark } from '@shared/task-board/reads';
+export type { ReadMark } from '@shared/task-board/reads';
 
 export const BOARD_EVERY_MS = 4_000; // P8: within X3's five seconds seen on the page, a read's own time included
 
@@ -65,6 +65,12 @@ export interface BoardStoreDeps {
   visible?(): boolean; // the document is visible; the browser's own by default
   watchVisibility?(listener: () => void): () => void; // the document's visibility changed; the browser's own by default
 }
+
+/** The task a card draws, over this store's state: @shared/task-board/reads' `cardOf`. */
+export const cardOf: (state: BoardState, id: string) => ReturnType<typeof cardOfReads> = cardOfReads;
+
+/** What a card is handed, over this store's state: @shared/task-board/reads' `chosenOf`. */
+export const chosenOf: (state: BoardState, id: string) => ReturnType<typeof chosenOfReads> = chosenOfReads;
 
 /** P12: MAWS on this machine starts a MAWS-run session an act asked to wake, as the last snapshot read said; false where absent. */
 export const wakesMawsOf = (state: BoardState): boolean => state.board?.ok === true && state.board.wakesMaws === true;
@@ -193,7 +199,6 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
       pairing += 1;
       reader.forget();
       const live = reader.next();
-      reader.letGo();
       set({ on: false, board: null, trouble: null, closed: null, closedTrouble: null, tasks: {}, taskTrouble: {}, memory: EMPTY_BOARD_MEMORY, live: state.live === null ? null : live, marks: NO_MARKS });
       tick();
     },
