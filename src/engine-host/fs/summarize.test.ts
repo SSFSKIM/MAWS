@@ -514,7 +514,7 @@ describe('the launch folder past the head window', () => {
   const last = line({ type: 'assistant', uuid: 'a2', parentUuid: 'a1', cwd: '/tail', isSidechain: false, message: { role: 'assistant', content: 'done' } });
   const of = (bytes: Buffer, launchCwd: string | null) => {
     const { head, tail } = headAndTail(bytes);
-    return summarize(head, tail, { size: bytes.length, mtimeMs: 1, birthtimeMs: 0 }, '/p/S.jsonl', '-p', null, launchCwd);
+    return summarize(head, tail, { size: bytes.length, mtimeMs: 1, birthtimeMs: 0 }, '/p/S.jsonl', '-p', null, { launchCwd });
   };
 
   it('is the folder discovery found past the head, and unknown without one: never a later row\'s', () => {
@@ -620,6 +620,27 @@ describe('the continued-in row', () => {
     const before = conversation('u1') + row(X, Y);
     const tool = line({ type: 'progress-like', sessionId: X, data: { uuid: 'inner', input: { uuid: 'deeper' } } });
     expect(of(Buffer.from(before + tool)).continuedThenWrote).toBe(false);
+  });
+
+  // The review of M1 (§3, "A negative covers whole lines only"): a row being appended is a torn line, which may yet be a
+  // conversation row whose uuid is not written; nothing is said of the continuation until it is whole.
+  it('a window that ends in an incomplete line past the row carries no continuation fact', () => {
+    const torn = Buffer.from(conversation('u1') + row(X, Y) + '{"parentUuid":"u1","type":"assistant","message":{"content":"unfinish');
+    expect(continued(of(torn))).toEqual({ continuedIn: undefined, continuedAt: undefined, continuedThenWrote: undefined });
+    // the row itself as the last line, not yet ended by its newline, is no line past it
+    const last = Buffer.from(conversation('u1') + row(X, Y).trimEnd());
+    expect(continued(of(last))).toEqual({ continuedIn: Y, continuedAt: last.length, continuedThenWrote: false });
+  });
+
+  it('a tail window that begins exactly at a row’s start reads that row; one that begins inside a row drops its part', () => {
+    const lead = line({ type: 'assistant', uuid: 'u0', parentUuid: null, sessionId: X, message: { role: 'assistant', content: [{ type: 'text', text: 'x'.repeat(HEAD_TAIL_BYTES) }] } });
+    const window = Buffer.from(row(X, Y) + line({ type: 'cost-state', sessionId: X }));
+    const bytes = Buffer.concat([Buffer.from(lead), window]);
+    const stat = { size: bytes.length, mtimeMs: 1, birthtimeMs: 0 };
+    const head = bytes.subarray(0, HEAD_TAIL_BYTES);
+    const at = Buffer.byteLength(lead + row(X, Y));
+    expect(summarize(head, window, stat, pathOf(X), '-scratch-work', null, { tailStartsLine: true })).toMatchObject({ continuedIn: Y, continuedAt: at });
+    expect(summarize(head, window, stat, pathOf(X), '-scratch-work', null, { tailStartsLine: false }).continuedIn).toBeUndefined();
   });
 
   it('with a large conversation row on both sides of the row, the window shows no continuation and the leaf stays the head’s', () => {

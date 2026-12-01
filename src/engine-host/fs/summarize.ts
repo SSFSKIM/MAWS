@@ -26,13 +26,17 @@ export function summarize(
   path: string,
   slug: string,
   sidecarTitle: string | null = null, // `custom-title.json`'s `customTitle`, which discovery reads beside the transcript (M2)
-  launchCwd: string | null = null, // the first record's folder when it lies past the head window (discovery's scan past it)
-  launchRoot: MessageUuid | null = null, // board 940: the root row's uuid when it lies past the head window (the same scan)
+  {
+    launchCwd = null, // the first record's folder when it lies past the head window (discovery's scan past it)
+    launchRoot = null, // board 940: the root row's uuid when it lies past the head window (the same scan)
+    tailStartsLine = false, // board 940's review: the tail window begins exactly at a line's start (the byte before it is a newline)
+  }: { launchCwd?: string | null; launchRoot?: MessageUuid | null; tailStartsLine?: boolean } = {},
 ): TranscriptSummary {
   const headText = head.toString('utf8');
   const tailText = tail.toString('utf8');
+  const tailCut = stat.size > tail.length && !tailStartsLine; // the tail window begins inside a line, whose part says nothing
   const headRecords = parseWindow(headText, { dropLast: stat.size > head.length });
-  const tailRecords = parseWindow(tailText, { dropFirst: stat.size > tail.length });
+  const tailRecords = parseWindow(tailText, { dropFirst: tailCut });
   const tailReversed = [...tailRecords].reverse();
   const headReversed = [...headRecords].reverse();
 
@@ -52,7 +56,7 @@ export function summarize(
   const sessionKind = SESSION_KINDS.find((kind) => kind === firstWithParent?.sessionKind) ?? null;
   const sessionId = basename(path, '.jsonl') as SessionId;
   // Board 940 (§1): the tail window's last `continued-in` row, read where the window holds it, never inferred from it
-  const continuation = continuationInWindow(tail, stat.size - tail.length, sessionId, stat.size > tail.length);
+  const continuation = continuationInWindow(tail, stat.size - tail.length, sessionId, tailCut);
 
   return {
     sessionId,
@@ -129,11 +133,14 @@ export function continuationLine(bytes: Buffer, ownId: string): SessionId | null
 }
 
 // Board 940 (§1; M1's decisions): the last counting `continued-in` row of a window that starts at byte `start` of the
-// file, with the offset just past its line (the seam) and whether a line with a top-level `uuid` follows it in the window.
-// When the row is in the window the window holds every byte after it, so the answer is exact; with no such row in it,
-// null, whatever the file holds further up. `dropFirst`: the window begins mid-line, whose part contributes nothing.
+// file and ends at its end, with the offset just past its line (the seam) and whether a line with a top-level `uuid`
+// follows it in the window. When the row is in the window the window holds every byte after it, so the answer is exact;
+// with no such row in it, null, whatever the file holds further up. A window that ends in an incomplete line past the row
+// says nothing either (§3, "A negative covers whole lines only"): that line may be a conversation row whose `uuid` is not
+// written yet. `dropFirst`: the window begins mid-line, whose part contributes nothing.
 export function continuationInWindow(window: Buffer, start: number, ownId: string, dropFirst: boolean): { successor: SessionId; at: number; thenWrote: boolean } | null {
   if (!window.includes(CONTINUED_IN)) return null;
+  const torn = window.length > 0 && window[window.length - 1] !== 0x0a; // the last line is not ended yet
   let thenWrote = false;
   // Lines from the last: each is [from, to), `to` being the index of its '\n' or the window's end.
   for (let to = window.length; ; ) {
@@ -142,7 +149,10 @@ export function continuationInWindow(window: Buffer, start: number, ownId: strin
     if (from === 0 && dropFirst) return null;
     const bytes = window.subarray(from, to);
     const successor = continuationLine(bytes, ownId);
-    if (successor !== null) return { successor, at: start + to + (to < window.length ? 1 : 0), thenWrote };
+    if (successor !== null) {
+      if (torn && to < window.length) return null; // a line being written lies past the row
+      return { successor, at: start + to + (to < window.length ? 1 : 0), thenWrote };
+    }
     if (!thenWrote && isConversationLine(bytes)) thenWrote = true;
     if (newline === -1) return null;
     to = newline;

@@ -4,12 +4,30 @@
 // back from the end to the first line that decides whether the transcript ends with the row. Each line is read whole,
 // whatever its size, and judged by its top-level keys alone (`topLevel`), so a `uuid` inside a tool's input is no
 // conversation row. Read-only: flag 'r' only.
-import { open, type FileHandle } from 'node:fs/promises';
-import { basename } from 'node:path';
+import { constants } from 'node:fs';
+import { open, realpath, type FileHandle } from 'node:fs/promises';
+import { basename, sep } from 'node:path';
 import type { SessionId } from '@shared/graph/ids';
+import { Discovery } from './discovery';
+import type { StorePaths } from './paths';
 import { continuationLine, isConversationLine } from './summarize';
 
 const CHUNK_BYTES = 1024 * 1024;
+
+// A transcript the store does not hold: a link whose target lies outside its `projects/`, or not a regular file.
+export class NotInStore extends Error {}
+
+// A session's transcript, for the exact reads and the registry's `/background` rule alike: where `listed` says it lies,
+// else where a look under `projects/` finds it; null when it lies nowhere. Refused (NotInStore) when its realpath lies
+// outside the store's `projects/` (a link is judged by its target). The reads themselves refuse what is not a regular
+// file, without waiting on it.
+export async function storeTranscript(paths: StorePaths, sessionId: SessionId, listed?: string): Promise<string | null> {
+  const path = listed ?? (await new Discovery(paths).find(new Set([sessionId]))).get(sessionId);
+  if (path === undefined) return null;
+  const [real, root] = await Promise.all([realpath(path), realpath(paths.projects)]);
+  if (!real.startsWith(root + sep)) throw new NotInStore(`transcript outside the engine store: ${sessionId}`);
+  return path;
+}
 
 // The transcript's last counting `continued-in` row (its own id, naming another), with the offset just past its line
 // (the seam); null when it has none.
@@ -40,8 +58,9 @@ export async function readEndingContinuation(path: string, chunk = CHUNK_BYTES):
 }
 
 // Whether a line with a top-level `uuid` begins at or after `offset`, and the size read to: the end of the last whole
-// line looked at, so a torn last line that holds no `uuid` yet is looked at again from there. A file shorter than
-// `offset` is not the file the offset was taken in, and is refused.
+// line read, on either answer, so a torn last line, which may be a conversation row whose `uuid` is not written yet, is
+// read again from its start (§3, "A negative covers whole lines only"). A file shorter than `offset` is not the file the
+// offset was taken in, and is refused.
 export async function readConversationPast(path: string, offset: number, chunk = CHUNK_BYTES): Promise<{ rows: boolean; size: number }> {
   return withFile(path, async (file, size) => {
     if (size < offset) throw new Error(`${path} is shorter (${size} bytes) than the offset ${offset}`);
@@ -53,17 +72,21 @@ export async function readConversationPast(path: string, offset: number, chunk =
         if (whole) read = end + 1;
         continue;
       }
-      if (isConversationLine(bytes)) return { rows: true, size: whole ? end + 1 : end };
       if (whole) read = end + 1;
+      if (isConversationLine(bytes)) return { rows: true, size: read };
     }
     return { rows: false, size: read };
   });
 }
 
+// Opened without blocking, so a FIFO or a device under the transcript's name cannot stall the reader (or the registry's
+// serialized refresh behind it), and refused unless it is a regular file.
 async function withFile<T>(path: string, read: (file: FileHandle, size: number) => Promise<T>): Promise<T> {
-  const file = await open(path, 'r');
+  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
-    const { size } = await file.stat();
+    const info = await file.stat();
+    if (!info.isFile()) throw new NotInStore(`not a regular file: ${path}`);
+    const { size } = info;
     return await read(file, size);
   } finally {
     await file.close();

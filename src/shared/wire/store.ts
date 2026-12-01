@@ -130,13 +130,15 @@ export const TranscriptSummarySchema = z.strictObject({
   hasMessages: z.boolean(), // a `"parentUuid":` marker was seen in head or tail (the engine's own `bookkeepingOnly` negation)
   leafUuid: MessageUuidSchema.nullable(), // last uuid-bearing non-progress record in the tail
   // E3 (A-16's disk signal; E3 execution document, Interfaces "TranscriptSummary"): the first head record with
-  // `parentUuid: null`, which a `--fork-session` copy repeats from its parent; null when the head holds none
+  // `parentUuid: null`, which a `--fork-session` copy repeats from its parent; board 940: past a head that holds none, the
+  // first such row the scan past the head finds (a fork's head can be all copied snapshot rows); null when neither finds one
   rootUuid: MessageUuidSchema.nullable(),
   birthtimeMs: z.number(), // `stat().birthtimeMs`: orders a fork family, whose copied records keep the parent's timestamps
   // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §1): the last `continued-in` row in the tail
   // window that names another session under the file's own id: the successor, the byte offset just past the row (the
-  // seam), and whether a row with a `uuid` begins after it in the window. All three present or all absent; absent too
-  // from a producer of a build before it.
+  // seam), and whether a row with a `uuid` begins after it in the window. All three present or all absent; absent when the
+  // window ends in an incomplete line past the row (§3, "A negative covers whole lines only"), and from a producer of a
+  // build before it.
   continuedIn: SessionIdSchema.optional(),
   continuedAt: z.number().int().nonnegative().optional(),
   continuedThenWrote: z.boolean().optional(),

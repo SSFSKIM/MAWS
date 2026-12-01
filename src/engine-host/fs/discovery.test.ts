@@ -15,6 +15,8 @@ const S2 = '22222222-2222-4222-8222-222222222222';
 const S3 = '33333333-3333-4333-8333-333333333333';
 const S4 = '44444444-4444-4444-8444-444444444444';
 const S5 = '55555555-5555-4555-8555-555555555555';
+// The head's read (64 KiB) and the tail's (64 KiB and the byte before it, which says whether it begins a line)
+const WINDOW_READS = new Set([HEAD_TAIL_BYTES, HEAD_TAIL_BYTES + 1]);
 
 const user = (uuid: string, parentUuid: string | null, cwd: string, content: string) => ({
   type: 'user',
@@ -214,21 +216,37 @@ describe('discovery lists and summarises the store', () => {
       spy.read.mockImplementation(function (this: unknown, ...args: unknown[]) {
         const [buffer] = args as [Buffer];
         spy.reads.push({ position: args[3] as number, length: args[2] as number });
-        if (buffer.length !== HEAD_TAIL_BYTES && truncations > 0) { // the scan's chunk (the head's and the tail's are 64 KiB)
+        if (!WINDOW_READS.has(buffer.length) && truncations > 0) { // the scan's chunk (the head's is 64 KiB, the tail's one byte more)
           truncations -= 1;
           return Promise.resolve({ bytesRead: 0, buffer });
         }
         return spy.original.apply(this, args);
       });
       expect((await new Discovery(fixture.paths).summarizeOne(path))?.directory).toBe('/work/t');
-      expect(spy.reads.filter((r) => r.length !== HEAD_TAIL_BYTES)).toHaveLength(2); // the scan's chunk, read again
+      expect(spy.reads.filter((r) => !WINDOW_READS.has(r.length))).toHaveLength(2); // the scan's chunk, read again
       // a file that keeps shrinking: no summary of a stale stat, an error after the retries, never a loop
       truncations = Infinity;
       spy.reads.length = 0;
       await expect(new Discovery(fixture.paths).summarizeOne(path)).rejects.toThrow(/shrank/);
-      expect(spy.reads.filter((r) => r.length !== HEAD_TAIL_BYTES)).toHaveLength(3); // one per attempt
+      expect(spy.reads.filter((r) => !WINDOW_READS.has(r.length))).toHaveLength(3); // one per attempt
       expect(handles()).toBe(open0);
     });
+  });
+
+  // The review of M1: a tail window that begins exactly at a row's start reads that row (the byte before it is a newline).
+  it('reads the row a tail window begins with, when the window begins exactly at it', async () => {
+    const X = '4bdcf0aa-38c7-44c1-b663-ae13640302dd';
+    const Y = '37b56526-de2c-47fe-8a32-250a2a2166a2';
+    const json = (record: object) => JSON.stringify(record);
+    const lead = json({ ...user('u1', null, '/work/a', 'hi'), sessionId: X, pad: 'y'.repeat(HEAD_TAIL_BYTES) });
+    const moved = json({ type: 'continued-in', timestamp: '2026-12-01T18:00:00.000Z', sessionId: X, continuedInSessionId: Y });
+    const base = json({ type: 'cost-state', sessionId: X, pad: '' });
+    // the row and one bookkeeping row, padded so the two are exactly the tail window, newlines included
+    const pad = json({ type: 'cost-state', sessionId: X, pad: 'p'.repeat(HEAD_TAIL_BYTES - (moved.length + 1) - (base.length + 1)) });
+    expect(moved.length + 1 + pad.length + 1).toBe(HEAD_TAIL_BYTES);
+    const path = await fixture.addTranscript('/work/a', X, [lead, moved, pad]);
+    const summary = await new Discovery(fixture.paths).summarizeOne(path);
+    expect(summary).toMatchObject({ continuedIn: Y, continuedAt: lead.length + 1 + moved.length + 1, continuedThenWrote: false });
   });
 
   it('answers null for a transcript that no longer exists', async () => {

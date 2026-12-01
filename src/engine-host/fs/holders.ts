@@ -26,8 +26,7 @@ import { OWN_ENTRYPOINT } from '@shared/engine/entrypoint'; // what X6 launches 
 import type { SessionId } from '@shared/graph/ids';
 import type { ForeignHolder } from '@shared/graph/session';
 import { JobStateSchema, LiveSessionRecordSchema, type Holder, type JobState, type LiveSessionRecord } from '@shared/wire/store';
-import { readEndingContinuation } from './continuation';
-import { Discovery } from './discovery';
+import { NotInStore, readEndingContinuation, storeTranscript } from './continuation';
 import type { StorePaths } from './paths';
 import { isMissing, noteReadable, noteUnreadable, readJsonWithRetry } from './sidecars';
 import { SESSION_ID } from './watcher';
@@ -47,7 +46,8 @@ export interface HolderDeps {
   // the successor's holder, before the old session's `none`), and for every held pair at the first read after a start
   continued?: (sessionId: SessionId, successor: SessionId, jobId: string | null) => void;
   // The successor a session's transcript ends with (`readEndingContinuation`), or null: the `/background` rule's read;
-  // absent, the transcript is found under projects/
+  // absent, the transcript is found and opened as the exact reads find and open it (`storeTranscript`), a transcript the
+  // store does not hold answering null. A rejection is a failed read, which the rule tries again (`Departing`).
   endsWith?: (sessionId: SessionId) => Promise<SessionId | null>;
   now?: () => number; // the bound's clock (Date.now); tests move it
 }
@@ -97,6 +97,14 @@ interface Park {
   record: LiveSessionRecord;
   successor?: SessionId; // a `/background` exit's
 }
+
+// Board 940 (§2): a record that went whose `/background` decision could not be made (its transcript or its job's state
+// could not be read): its session keeps its last holder and the decision is tried at each refresh, until it is made or
+// PARK_RESOLVE_MS after `since`, when it is an ordinary exit.
+interface Departing {
+  record: LiveSessionRecord;
+  since: number;
+}
 export class HolderRegistry {
   private readonly ps: string;
   private readonly pollMs: number;
@@ -109,8 +117,9 @@ export class HolderRegistry {
   private readonly continuedSink: NonNullable<HolderDeps['continued']>;
   private readonly endsWith: NonNullable<HolderDeps['endsWith']>;
   private readonly now: () => number;
-  private readonly parked = new Map<number, Park>(); // board 940: live parked records, by pid
-  private readonly handoffs = new Map<SessionId, Park>(); // board 940: `/background` exits, by the session that exited
+  private parked = new Map<number, Park>(); // board 940: live parked records, by pid
+  private handoffs = new Map<SessionId, Park>(); // board 940: `/background` exits, by the session that exited
+  private departing = new Map<SessionId, Departing>(); // board 940: exits whose decision a failed read has put off
   private pairs = new Set<string>(); // board 940: the pairs held at the last recompute (pairKey)
   private readonly unknownKinds = new Set<string>(); // logged once each
   private live: LiveSessionRecord[] = []; // every live record as last checked, one per pid, MAWS's own included
@@ -132,12 +141,16 @@ export class HolderRegistry {
     this.contestSink = deps.contests ?? (() => {});
     this.continuedSink = deps.continued ?? (() => {});
     this.now = deps.now ?? Date.now;
-    const discovery = new Discovery(paths);
     this.endsWith =
       deps.endsWith ??
       (async (sessionId) => {
-        const path = (await discovery.find(new Set([sessionId]))).get(sessionId);
-        return path === undefined ? null : readEndingContinuation(path);
+        try {
+          const path = await storeTranscript(paths, sessionId);
+          return path === null ? null : await readEndingContinuation(path);
+        } catch (error) {
+          if (error instanceof NotInStore || isMissing(error)) return null;
+          throw error;
+        }
       });
   }
 
@@ -359,25 +372,34 @@ export class HolderRegistry {
     const live = verified.filter((record) => record.parkedJobId === undefined);
     const own = this.ownPids();
     const isOwn = (record: LiveSessionRecord) => isOwnWriter(record, own);
-    const before = this.foreign;
-    this.live = live;
-    this.foreign = live.filter((record) => !isOwn(record));
+    const foreign = live.filter((record) => !isOwn(record));
     const ownSessions = new Set(live.filter(isOwn).map((record) => record.sessionId as SessionId));
 
     const bySession = new Map<SessionId, LiveSessionRecord>();
-    for (const record of this.foreign) {
+    for (const record of foreign) {
       const sessionId = record.sessionId as SessionId;
       const previous = bySession.get(sessionId);
       if (!previous || (record.startedAt ?? 0) > (previous.startedAt ?? 0)) bySession.set(sessionId, record);
     }
 
+    // Everything this read decides is staged first and published together, so a read that fails or is cut short leaves
+    // the last snapshot whole, and a record that went is still among the candidates of the next read.
     const now = this.now();
-    await this.readParks(verified.filter((record) => record.parkedJobId !== undefined && !isOwn(record)), now);
-    await this.readHandoffs(before, verified, bySession, now);
+    const parked = await this.nextParks(verified.filter((record) => record.parkedJobId !== undefined && !isOwn(record)), now);
+    const exits = await this.nextExits([...this.foreign, ...[...this.departing.values()].map(({ record }) => record)], verified, bySession, now);
     if (this.stopped) return;
+    this.live = live;
+    this.foreign = foreign;
+    this.parked = parked;
+    this.handoffs = exits.handoffs;
+    this.departing = exits.departing;
 
     const next = new Map<SessionId, Held>();
     for (const [sessionId, record] of bySession) next.set(sessionId, { holder: this.holderFor(record, sessionId), registry: record, job: this.jobFor(sessionId)?.state ?? null });
+    for (const sessionId of this.departing.keys()) {
+      const held = this.held.get(sessionId);
+      if (held !== undefined && !next.has(sessionId)) next.set(sessionId, held); // undecided: as it was
+    }
     const pairs = new Map<string, { sessionId: SessionId; successor: SessionId; jobId: string }>();
     const parks: [Park, (park: Park) => void][] = [
       ...[...this.parked].map(([pid, park]): [Park, (park: Park) => void] => [park, () => this.parked.delete(pid)]),
@@ -435,43 +457,71 @@ export class HolderRegistry {
 
   // Board 940 (§2): the parked records as now read, each with when it was first read parked; a park whose job the table
   // lacks reads that job's state itself first, while custody may still come of it (`refresh` reads `sessions/`, not
-  // `jobs/`, and the two have separate watch events).
-  private async readParks(records: readonly LiveSessionRecord[], now: number): Promise<void> {
-    const seen = new Set<number>();
+  // `jobs/`, and the two have separate watch events). A job state that cannot be read leaves that park naming nothing
+  // for this read.
+  private async nextParks(records: readonly LiveSessionRecord[], now: number): Promise<Map<number, Park>> {
+    const parked = new Map<number, Park>();
     for (const record of records) {
-      seen.add(record.pid);
       const park = this.parked.get(record.pid);
-      if (park === undefined || park.sessionId !== record.sessionId || park.jobId !== record.parkedJobId) {
-        this.parked.set(record.pid, { sessionId: record.sessionId as SessionId, jobId: record.parkedJobId!, at: now, worked: false, record });
-      } else {
-        park.record = record;
-      }
+      const same = park !== undefined && park.sessionId === record.sessionId && park.jobId === record.parkedJobId;
+      parked.set(record.pid, same ? { ...park, record } : { sessionId: record.sessionId as SessionId, jobId: record.parkedJobId!, at: now, worked: false, record });
     }
-    for (const pid of this.parked.keys()) if (!seen.has(pid)) this.parked.delete(pid);
-    for (const park of this.parked.values()) if (!park.worked && now - park.at <= PARK_RESOLVE_MS && !this.jobs.has(park.jobId)) await this.readJob(park.jobId);
+    for (const park of parked.values()) if (!park.worked && now - park.at <= PARK_RESOLVE_MS && !this.jobs.has(park.jobId)) await this.tryReadJob(park.jobId);
+    return parked;
   }
 
   // Board 940 (§2, "`/background` hands off by exiting"): a live foreign record whose process went, leaving its session
   // held by nothing, is read as a park when the session's transcript ends with its `continued-in` row naming a successor
-  // and `jobs/<the successor's first eight characters>/state.json` names that successor. Anything else is an ordinary exit.
-  private async readHandoffs(before: readonly LiveSessionRecord[], verified: readonly LiveSessionRecord[], bySession: ReadonlyMap<SessionId, LiveSessionRecord>, now: number): Promise<void> {
+  // and `jobs/<the successor's first eight characters>/state.json`, read now, names that successor. Anything else is an
+  // ordinary exit. A read that fails puts the decision off (`Departing`).
+  private async nextExits(
+    candidates: readonly LiveSessionRecord[],
+    verified: readonly LiveSessionRecord[],
+    bySession: ReadonlyMap<SessionId, LiveSessionRecord>,
+    now: number,
+  ): Promise<{ handoffs: Map<SessionId, Park>; departing: Map<SessionId, Departing> }> {
+    const handoffs = new Map(this.handoffs);
+    const departing = new Map<SessionId, Departing>();
     const stillLive = new Set(verified.map((record) => `${record.pid}:${record.sessionId}`));
-    for (const record of before) {
+    for (const record of candidates) {
       const sessionId = record.sessionId as SessionId;
-      if (stillLive.has(`${record.pid}:${sessionId}`) || bySession.has(sessionId) || this.handoffs.has(sessionId)) continue;
+      if (stillLive.has(`${record.pid}:${sessionId}`) || bySession.has(sessionId) || handoffs.has(sessionId) || departing.has(sessionId)) continue;
       if (verified.some((other) => other.pid === record.pid && other.parkedJobId !== undefined)) continue; // parked in place: ←
+      const since = this.departing.get(sessionId)?.since ?? now;
+      const undecided = (what: string, error: unknown) => {
+        const after = now - since > PARK_RESOLVE_MS;
+        console.error(`[fs] cannot read ${what} of ${sessionId}, which exited; ${after ? 'its exit is an ordinary one' : 'deciding it again at the next read'}:`, error instanceof Error ? error.message : error);
+        if (!after) departing.set(sessionId, { record, since });
+      };
       let successor: SessionId | null;
       try {
         successor = await this.endsWith(sessionId);
       } catch (error) {
-        console.error(`[fs] cannot read how ${sessionId} ended; its exit is an ordinary one:`, error instanceof Error ? error.message : error);
-        successor = null;
+        undecided('the transcript', error);
+        continue;
       }
       if (successor === null || successor === sessionId) continue;
       const jobId = successor.slice(0, 8);
-      if (this.jobs.get(jobId)?.sessionId !== successor) await this.readJob(jobId);
+      const failure = await this.tryReadJob(jobId, false); // read now: the rule's precondition is the file as it is
+      if (failure !== null) {
+        undecided(`the job state ${jobId}`, failure);
+        continue;
+      }
       if (this.jobs.get(jobId)?.sessionId !== successor) continue;
-      this.handoffs.set(sessionId, { sessionId, jobId, at: now, worked: false, record, successor });
+      handoffs.set(sessionId, { sessionId, jobId, at: since, worked: false, record, successor });
+    }
+    return { handoffs, departing };
+  }
+
+  // A job state read for one decision: its failure is that decision's, never the whole read's. Answers the failure, or
+  // null; logged here unless `log` is false (the caller says what it decided).
+  private async tryReadJob(jobId: string, log = true): Promise<unknown> {
+    try {
+      await this.readJob(jobId);
+      return null;
+    } catch (error) {
+      if (log) console.error(`[fs] cannot read the job state ${jobId}:`, error instanceof Error ? error.message : error);
+      return error;
     }
   }
 

@@ -155,10 +155,14 @@ export class Discovery {
     }
     let head: Buffer, tail: Buffer, info;
     let past: { cwd: string | null; root: MessageUuid | null } = { cwd: null, root: null };
+    let tailStartsLine: boolean;
     try {
       info = await file.stat();
       head = await readWhole(file, 0, Math.min(HEAD_TAIL_BYTES, info.size), path);
-      tail = info.size <= HEAD_TAIL_BYTES ? head : await readWhole(file, info.size - HEAD_TAIL_BYTES, HEAD_TAIL_BYTES, path);
+      // The tail with the byte before it, which says whether the window begins exactly at a line's start (board 940's review)
+      const before = info.size <= HEAD_TAIL_BYTES ? null : await readWhole(file, info.size - HEAD_TAIL_BYTES - 1, HEAD_TAIL_BYTES + 1, path);
+      tail = before === null ? head : before.subarray(1);
+      tailStartsLine = before !== null && before[0] === 0x0a;
       const want = info.size > head.length ? { cwd: headCwd(head, info.size) === null, root: headRoot(head, info.size) === null } : null;
       if (want !== null && (want.cwd || want.root)) past = await this.pastHead(file, path, info, want);
     } finally {
@@ -166,7 +170,7 @@ export class Discovery {
     }
     const sessionId = basename(path, '.jsonl');
     const sidecarTitle = await this.readSidecarTitle(join(dirname(path), sessionId, 'custom-title.json'));
-    return summarize(head, tail, { size: info.size, mtimeMs: info.mtimeMs, birthtimeMs: info.birthtimeMs }, path, basename(dirname(path)), sidecarTitle, past.cwd, past.root);
+    return summarize(head, tail, { size: info.size, mtimeMs: info.mtimeMs, birthtimeMs: info.birthtimeMs }, path, basename(dirname(path)), sidecarTitle, { launchCwd: past.cwd, launchRoot: past.root, tailStartsLine });
   }
 
   // The first folder and the root row of a transcript whose head window lacks either (`want`: what it lacks, the same for

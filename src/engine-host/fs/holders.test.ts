@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { chmod, cp, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionId } from '@shared/graph/ids';
@@ -577,6 +577,104 @@ describe('a session moving to the background host', () => {
         log.length = 0;
         const { holders } = await exiting([...lines], options);
         expect(after(1)).toEqual([['holder', SLASH_X, { kind: 'none' }]]);
+        holders.stop();
+        await fixture.dispose();
+        fixture = await StoreFixture.create();
+      }
+    });
+    // The review of M1: a job state that cannot be read fails the one decision that needs it, which is tried again, and
+    // nothing else the read decides waits on it.
+    it('a job state that cannot be read at the exit: X keeps its holder, other holders still change, and the exit is decided once it reads', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        await fixture.addTranscript('/scratch/work', SLASH_X, [user('u1'), moved, cost]);
+        const terminalPid = live();
+        await fixture.addRegistryRecord(terminalPid, { sessionId: SLASH_X, kind: 'interactive', entrypoint: 'cli', cwd: '/scratch/work' });
+        await fixture.addJob(SLASH_J, { sessionId: SLASH_Y, state: 'working', template: 'bg' });
+        const holders = create();
+        await holders.start();
+        await chmod(join(fixture.paths.jobs, SLASH_J), 0o000);
+        try {
+          await fixture.removeRegistryRecord(terminalPid);
+          await end(terminalPid);
+          const otherPid = live();
+          await fixture.addRegistryRecord(otherPid, { sessionId: S1, kind: 'interactive', entrypoint: 'cli' });
+          await holders.refresh();
+          expect(after(1)).toEqual([['holder', S1, { kind: 'terminal', pid: otherPid }]]);
+          expect(holders.holderOf(SLASH_X)).toEqual({ kind: 'terminal', pid: terminalPid });
+          expect(errors.mock.calls.some((call) => call.join(' ').includes('EACCES'))).toBe(true);
+        } finally {
+          await chmod(join(fixture.paths.jobs, SLASH_J), 0o755);
+        }
+        await holders.refresh();
+        expect(after(2)).toEqual([['holder', SLASH_Y, slashCustody], ['continued', SLASH_X, SLASH_Y, SLASH_J], ['holder', SLASH_X, { kind: 'none' }]]);
+      } finally {
+        errors.mockRestore();
+      }
+    });
+
+    it('a job state that cannot be read past the bound: the exit is an ordinary one', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        await fixture.addTranscript('/scratch/work', SLASH_X, [user('u1'), moved, cost]);
+        const terminalPid = live();
+        await fixture.addRegistryRecord(terminalPid, { sessionId: SLASH_X, kind: 'interactive', entrypoint: 'cli', cwd: '/scratch/work' });
+        await fixture.addJob(SLASH_J, { sessionId: SLASH_Y, state: 'working', template: 'bg' });
+        const holders = create();
+        await holders.start();
+        await chmod(join(fixture.paths.jobs, SLASH_J), 0o000);
+        try {
+          await fixture.removeRegistryRecord(terminalPid);
+          await end(terminalPid);
+          await holders.refresh();
+          expect(after(1)).toEqual([]);
+          clock += PARK_RESOLVE_MS + 1;
+          await holders.refresh();
+          expect(after(1)).toEqual([['holder', SLASH_X, { kind: 'none' }]]);
+        } finally {
+          await chmod(join(fixture.paths.jobs, SLASH_J), 0o755);
+        }
+      } finally {
+        errors.mockRestore();
+      }
+    });
+
+    it('a job state the registry read once and that is gone at the exit does not make it a handoff', async () => {
+      await fixture.addTranscript('/scratch/work', SLASH_X, [user('u1'), moved, cost]);
+      const terminalPid = live();
+      await fixture.addRegistryRecord(terminalPid, { sessionId: SLASH_X, kind: 'interactive', entrypoint: 'cli', cwd: '/scratch/work' });
+      await fixture.addJob(SLASH_J, { sessionId: SLASH_Y, state: 'working', template: 'bg' });
+      const holders = create();
+      await holders.start();
+      await rm(join(fixture.paths.jobs, SLASH_J), { recursive: true }); // no jobChanged: the table still holds it
+      await fixture.removeRegistryRecord(terminalPid);
+      await end(terminalPid);
+      await holders.refresh();
+      expect(after(1)).toEqual([['holder', SLASH_X, { kind: 'none' }]]);
+    });
+
+    it('a transcript that is a link out of the store, or not a regular file, is not read: the exit is an ordinary one', async () => {
+      for (const make of ['link', 'fifo'] as const) {
+        log.length = 0;
+        const project = join(fixture.paths.projects, '-scratch-work');
+        await mkdir(project, { recursive: true });
+        const transcript = join(project, `${SLASH_X}.jsonl`);
+        if (make === 'link') {
+          const outside = join(fixture.configHome, 'outside.jsonl');
+          await writeFile(outside, [user('u1'), moved, cost].join('\n') + '\n');
+          await symlink(outside, transcript);
+        } else {
+          execFileSync('/usr/bin/mkfifo', [transcript]);
+        }
+        const terminalPid = live();
+        await fixture.addRegistryRecord(terminalPid, { sessionId: SLASH_X, kind: 'interactive', entrypoint: 'cli', cwd: '/scratch/work' });
+        await fixture.addJob(SLASH_J, { sessionId: SLASH_Y, state: 'working', template: 'bg' });
+        const holders = create();
+        await holders.start();
+        await fixture.removeRegistryRecord(terminalPid);
+        await end(terminalPid);
+        await holders.refresh();
+        expect(after(1), make).toEqual([['holder', SLASH_X, { kind: 'none' }]]);
         holders.stop();
         await fixture.dispose();
         fixture = await StoreFixture.create();

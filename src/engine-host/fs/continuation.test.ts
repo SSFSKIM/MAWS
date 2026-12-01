@@ -1,13 +1,23 @@
 // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §1 and M1): the exact reads of a transcript
 // that the summary's two windows cannot answer: its last `continued-in` row wherever it lies, whether a conversation row
 // begins past an offset, and whether the transcript ends with the row (the registry's `/background` rule, §2).
-import { copyFile, mkdtemp, rm, writeFile, appendFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { appendFile, copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FIXTURE_DIR } from '../../../test/support/fixtures';
 import { readContinuation, readConversationPast, readEndingContinuation } from './continuation';
+import { HEAD_TAIL_BYTES, summarize } from './summarize';
+
+// A file's summary from its two windows, as discovery reads them, the tail's start aligned when the byte before it ends a line.
+function summarizeFile(path: string) {
+  const bytes = readFileSync(path);
+  const head = bytes.subarray(0, Math.min(HEAD_TAIL_BYTES, bytes.length));
+  const start = Math.max(0, bytes.length - HEAD_TAIL_BYTES);
+  return summarize(head, bytes.subarray(start), { size: bytes.length, mtimeMs: 1, birthtimeMs: 0 }, path, '-p', null, { tailStartsLine: start === 0 || bytes[start - 1] === 0x0a });
+}
 
 const MOVE = join(FIXTURE_DIR, 'uxwave/bg-move');
 const X = '4bdcf0aa-38c7-44c1-b663-ae13640302dd';
@@ -53,7 +63,7 @@ describe('the exact reads of a transcript', () => {
     const path = await file(before + big('u3', 'u2'));
     const at = Buffer.byteLength(before);
     expect(await readContinuation(path)).toEqual({ successor: Y, at });
-    expect(await readConversationPast(path, at)).toMatchObject({ rows: true });
+    expect(await readConversationPast(path, at)).toEqual({ rows: true, size: Buffer.byteLength(before + big('u3', 'u2')) }); // read to the end of the row it found
     expect(await readEndingContinuation(path)).toBeNull(); // a resumed X: it no longer ends with the row
   });
 
@@ -77,7 +87,7 @@ describe('the exact reads of a transcript', () => {
     const path = await file(second + tail);
     expect(await readContinuation(path, 1024)).toEqual({ successor: OTHER, at: Buffer.byteLength(second) });
     expect(await readEndingContinuation(path, 1024)).toBe(OTHER);
-    expect(await readConversationPast(path, Buffer.byteLength(first), 1024)).toMatchObject({ rows: true });
+    expect(await readConversationPast(path, Buffer.byteLength(first), 1024)).toEqual({ rows: true, size: Buffer.byteLength(first + user('u2', 'u1')) });
     expect(await readConversationPast(path, Buffer.byteLength(second), 1024)).toEqual({ rows: false, size: Buffer.byteLength(second + tail) });
     expect(await readContinuation(await file(user('u1') + user('u2', 'u1')))).toBeNull();
   });
@@ -96,8 +106,32 @@ describe('the exact reads of a transcript', () => {
     const seam = Buffer.byteLength(user('u1') + row(X, Y));
     expect(await readConversationPast(path, seam)).toEqual({ rows: false, size: Buffer.byteLength(before) });
     await writeFile(path, before + '{"parentUuid":"u1","type":"user","uuid":"u9","message":{"content":"unfinish');
-    expect(await readConversationPast(path, seam)).toMatchObject({ rows: true });
+    expect(await readConversationPast(path, seam)).toEqual({ rows: true, size: Buffer.byteLength(before) }); // the last whole line read
     expect(await readEndingContinuation(path)).toBeNull();
+  });
+
+  // The review of M1 (§3, "A negative covers whole lines only"): a row read while it is being appended, before its uuid is
+  // written, is not passed over once it is whole, even when it is larger than the tail window.
+  it('a torn prefix past the seam, then the row completed larger than the window: the second read finds it', async () => {
+    const before = user('u1') + big('u2', 'u1') + row(X, Y);
+    const seam = Buffer.byteLength(before);
+    const prefix = '{"parentUuid":"u2","type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"';
+    const path = await file(before + prefix);
+    const summary = summarizeFile(path);
+    expect(summary.continuedIn).toBeUndefined(); // the window ends in a torn line past the row: no fact, the exact read is asked
+    const first = await readConversationPast(path, seam);
+    expect(first).toEqual({ rows: false, size: seam }); // the negative covers whole lines only
+    await appendFile(path, 'x'.repeat(114 * 1024) + '"}]},"uuid":"u3","sessionId":"' + X + '"}\n');
+    expect(summarizeFile(path).continuedIn).toBeUndefined(); // the marker is out of the window now
+    expect(await readConversationPast(path, first.size)).toMatchObject({ rows: true });
+  });
+
+  it('refuses a file that is not a regular file, without waiting on it', async () => {
+    const fifo = join(dir, `${OTHER}.jsonl`);
+    execFileSync('/usr/bin/mkfifo', [fifo]);
+    await expect(readContinuation(fifo)).rejects.toThrow(/not a regular file/);
+    await expect(readEndingContinuation(fifo)).rejects.toThrow(/not a regular file/);
+    await expect(readConversationPast(fifo, 0)).rejects.toThrow(/not a regular file/);
   });
 
   it('counts a row that begins at the offset, not one that began before it', async () => {

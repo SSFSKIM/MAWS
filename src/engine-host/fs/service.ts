@@ -9,7 +9,7 @@
 // the `process.exited` the terminal's transcript never holds.
 // Read-only: it never writes under the config home.
 import { createHash } from 'node:crypto';
-import { open, realpath, stat } from 'node:fs/promises';
+import { open, stat } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import type { SessionEvent } from '@shared/graph/events';
@@ -34,7 +34,7 @@ import type { PersistedTask, TranscriptSummary } from '@shared/wire/store';
 import { SearchTextReader } from './search-text';
 import { readSpill } from './artifacts';
 import { Bindings } from './bindings';
-import { readContinuation, readConversationPast } from './continuation';
+import { readContinuation, readConversationPast, storeTranscript } from './continuation';
 import type { FileReader } from './chain-follower';
 import { Discovery, mapConcurrent, matchesKnown, SUMMARY_CONCURRENCY, type ListedTranscript, type StoreHooks } from './discovery';
 import { Follow, FsFileReader, SNAPSHOT_WAIT_MS, type HistoryPage, type HistoryRequest } from './follow';
@@ -709,13 +709,11 @@ export class FsService {
     return readConversationPast(await this.storeTranscript(sessionId), offset);
   }
 
-  // A session's transcript where the listing holds it, else where a look under projects/ finds it; refused when its
-  // realpath (a link is judged by its target) lies outside the store's projects/.
+  // A session's transcript where the listing holds it, else under projects/ (`storeTranscript`, which the registry's
+  // `/background` rule shares); refused outside the store.
   private async storeTranscript(sessionId: SessionId): Promise<string> {
-    const path = this.listed.get(sessionId)?.path ?? (await this.discovery.find(new Set([sessionId]))).get(sessionId);
-    if (path === undefined) throw new Error(`Unknown transcript: ${sessionId}`);
-    const [real, root] = await Promise.all([realpath(path), realpath(this.paths.projects)]);
-    if (!real.startsWith(root + sep)) throw new Error(`transcript outside the engine store: ${sessionId}`);
+    const path = await storeTranscript(this.paths, sessionId, this.listed.get(sessionId)?.path);
+    if (path === null) throw new Error(`Unknown transcript: ${sessionId}`);
     return path;
   }
 
