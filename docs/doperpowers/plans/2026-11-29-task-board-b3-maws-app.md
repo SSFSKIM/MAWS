@@ -514,7 +514,9 @@ Added to B2's modules, each beside what is there and changing nothing B2's tests
     src/services/task-board/service.ts TaskBoardService gains
                                        waiting(): Promise<WaitingRead>             // sminos task waiting --json; B2's P9, a run of its own; exits read as §8's reads
                                        tell(lines: readonly string[]): Promise<BoardTellResult>  // one call of the door: at most BOARD_ACT_MAX lines, each a tell line's own text;
-                                                                                       // each line's own result (its verdict, or null while unknown), B2's `act` staying all-or-failed (M4's review)
+                                                                                       // each line's own result (its verdict, or null while unknown), with the last sending's
+                                                                                       // failure beside them when one left lines unknown (a start that failed makes the waker probe
+                                                                                       // again); B2's `act` staying all-or-failed (M4's review)
                                        setVersion(): Promise<number | null>        // the probe, below
                                        and board() answers `wakesMaws` (B2's optional field) from the waker's `running()`
     test/support/fake-sminos-board.mjs as built it replays a staged `tell-*` step as any door step and reads no `world`; M4 adds only a manifest beside it,
