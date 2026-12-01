@@ -16,6 +16,7 @@
 import { execFile } from 'node:child_process';
 import { readdir, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { OWN_ENTRYPOINT } from '@shared/engine/entrypoint'; // what X6 launches with; the transcript's records carry it too
 import type { SessionId } from '@shared/graph/ids';
 import type { ForeignHolder } from '@shared/graph/session';
 import { JobStateSchema, LiveSessionRecordSchema, type Holder, type JobState, type LiveSessionRecord } from '@shared/wire/store';
@@ -35,7 +36,6 @@ export interface HolderDeps {
   contests?: ContestSink;
 }
 
-export const OWN_ENTRYPOINT = 'sdk-ts'; // what X6 launches with (CLAUDE_CODE_ENTRYPOINT); the transcript's records carry it too
 
 type Writer = Record<string, unknown>;
 

@@ -67,6 +67,7 @@ export interface OpenRequest {
   path: string; // lexically normal, as the opener gave it
   main: boolean; // ⌘-click: the main area
   keep: boolean; // the opener keeps the tab (no preview)
+  apart?: boolean; // a kept tab of its own: the preview tab is left holding its file (the transcript's opens, 2026-12-01)
 }
 
 export type Placement =
@@ -78,7 +79,8 @@ export type Placement =
 // file: the main area. (3) The session's own list holds a tab of the file: that tab. (4) Its preview tab: reused.
 // (5) Its tree-only tab: reused (a pinned Files tab is among the pins, never the session's own list, so it is never
 // taken). (6) A new tab, in the group `groupForOpen` names for Files. `request.keep` decides what the tab is after the
-// placement, not where it goes.
+// placement, not where it goes; `request.apart` skips (4), so the preview tab keeps its file (the owner, 2026-12-01: a
+// file opened from the transcript adds a tab).
 export function placeOpen(state: LayoutState, request: OpenRequest): Placement {
   const { appSessionId, path } = request;
   if (appSessionId === null || request.main) return { to: 'main' };
@@ -87,7 +89,7 @@ export function placeOpen(state: LayoutState, request: OpenRequest): Placement {
   const files = filesTabs(state, appSessionId).map((ref) => ({ ref, held: fileOfTab(state.panelParams[ref.id]) }));
   const holding = files.find(({ held }) => held?.file === path);
   if (holding) return { to: 'side', tabId: holding.ref.id, how: 'select' };
-  const preview = files.find(({ held }) => held?.preview === true);
+  const preview = request.apart ? undefined : files.find(({ held }) => held?.preview === true);
   if (preview) return { to: 'side', tabId: preview.ref.id, how: 'reuse' };
   const tree = files.find(({ held }) => held === null);
   if (tree) return { to: 'side', tabId: tree.ref.id, how: 'reuse' };

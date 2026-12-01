@@ -9,9 +9,10 @@
 # change its `Affected:` trailers list can reach, or the whole suite where vitest's module graph cannot see (the plan
 # says which, and why, in its summary). Such a run is never landing evidence (ci-kit's test-history spec, M4). A `Lane:`
 # trailer (ci-gate.sh --lane vm or vm-trial) sends the run's MAC_VM_E2E groups to ci-kit's macOS guest alone. A job the
-# plan puts on the guest's labels never builds out/, which the guest's 4 GB cannot: the pool's e2e-build job builds the
-# variants those jobs need at the tested sha, and e2e-vm runs them, restoring out/ from its artifacts (ci-kit's mac-lane
-# concurrency spec, Decision Log "out/ is built on the pool"). On a macOS lane the eligible groups on HOSTED_MAC_E2E, or
+# plan puts on the guest's labels never builds out/, which the guest's 4 GB cannot: the e2e-build job, on class 1a's
+# Linux box (the pool's, or hosted Linux when class 1a is off the pool), builds the variants those jobs need at the
+# tested sha, and e2e-vm runs them, restoring out/ from its artifacts (ci-kit's mac-lane concurrency spec, Decision Log
+# "out/ is built on the pool"). On a macOS lane the eligible groups on HOSTED_MAC_E2E, or
 # every eligible group of a run under `Lane: hosted` (ci-gate.sh --lane hosted; `no-hosted` keeps them all here), run on
 # GitHub's hosted Macs. HOSTED_MAC_ROUTE (Hosted-Route: overrides it) defaults to mirror: e2e-hosted waits on the pool
 # for SSFSKIM/maws-app. With direct, e2e runs the group here on macos-26, without the filter, scan or waiter. The lists
@@ -135,8 +136,15 @@ env:
   # development surface (e2e/support/dev-surface.vite.config.mjs).
   # ask-interrupt-live is E11 S1, an interrupt during a blocking maws ask: a vitest file of the `live` project, skipped
   # by its gate unless MAWS_LIVE is 1, its spend held to its own US$0.15 over three attempts, its log under test-results/.
-  LIVE_E2E: library-live document-live document-provisional-live presentations-live presentations-provisional-live design-systems-live design-live dashboard-live available-live plugins-library-live plugins-live p1-live tools-live agents-live ask-interrupt-live tool-time-heavy-live
+  # board-live is the Task Board's B2 M5 (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md): a terminal
+  # session and a page in Playwright's Chromium beside a private mawsd, skipped unless MAWS_LIVE is 1, its spend under
+  # the run's own cap, its evidence under test-results/board-live.
+  LIVE_E2E: library-live document-live document-provisional-live presentations-live presentations-provisional-live design-systems-live design-live dashboard-live available-live plugins-library-live plugins-live p1-live tools-live agents-live ask-interrupt-live tool-time-heavy-live board-live
   LIVE_GUARD_E2E: tool-time-heavy-live
+  # The live groups a run that is not live may take: run with no run flag they call no model. board-live's dry run
+  # (BOARD_LIVE_DRY=1, given its job as `--e2e-env`) does everything the live run does but start a session, and its
+  # config refuses a run with neither MAWS_LIVE nor BOARD_LIVE_DRY at 1, which would pass having run nothing.
+  DRY_E2E: board-live
   # The timing-measured groups, whose bounds were calibrated on the mini at @2x with no viewer and no foreign load, so a
   # result read under another posture is void (Decision Log 75's posture go). On a Mac each job's first step is ci-kit's
   # measured-job guard (SSFSKIM/ci-kit/mac/settle, ci-kit's docs/mac-lane.md): it releases the job once two reads 30 s
@@ -198,7 +206,8 @@ env:
   # the spec's 20-minute case bound), so about 40 with its scenes, which its build and two settle guards outgrow in 60.
   # default's tests took 22 minutes on the host (run 43397387398, 2026-11-13); the guest runs 1.3-1.7x the host's time,
   # past the 30 a job on the guest's own label gets.
-  E2E_MINUTES: daemon-idle-render=90 p1-live=45 default=45
+  # board-live's steps stop at 50 minutes and its teardown is bounded within its test's 60, after the page's build.
+  E2E_MINUTES: daemon-idle-render=90 p1-live=45 default=45 board-live=70
   # The Mac jobs that may run beside another: e2e groups, and `unit:darwin`, that ask for ci-kit's shared instances
   # ([ci-kit-mac-shared], their only label), which run two jobs at a time on the mini's one desktop (ci-kit's mac-lane
   # concurrency spec, SSFSKIM/ci-kit docs/doperpowers/specs/2026-10-21-mac-lane-concurrency-design.md). Every other Mac
@@ -337,8 +346,9 @@ env:
   # The e2e groups that need what only the mini's exclusive instance has, so ask for [ci-kit-mac-home] whatever the lane
   # and never go to a hosted Mac: discover, whose sign-in case starts a real engine session through ClaudeUsage's relay on
   # 127.0.0.1:8641, which the mini runs and the EC2 Mac does not (there it answered `relay_unreachable` in runs
-  # 40429551303 and 40432481369).
-  MAC_HOME_E2E: discover
+  # 40429551303 and 40432481369); and board-live, whose dry run (DRY_E2E, not live) checks that relay before anything
+  # else and installs the plugins with the engine the mini has, as its live run, which takes the home Mac anyway.
+  MAC_HOME_E2E: discover board-live
   # Groups that install a KeepAlive unit daemon never run in the mini's home account, beside the owner's real mawsd.
   # Hosted Macs, EC2 and the disposable guest account are safe; off hosted, only an effective MAC_VM_E2E group
   # takes the guest alone (never a peer), otherwise EC2. MAC_EC2=off refuses that EC2 placement at plan time.
@@ -369,7 +379,7 @@ jobs:
     # GATE_RUNNER (linux, macos or pool), each e2e job its lane's runner or, for POOL_E2E, the pool's or hosted Linux's;
     # on the Mac, the exclusive instance's labels, the shared instances' for unit:darwin and the e2e groups on
     # MAC_SHARED_E2E, or [ci-kit-mac-solo] for those on MAC_VM_E2E (the guest's alone under a `Lane:`), which e2e-vm runs
-    # after e2e-build, on the pool, made their out/.
+    # after e2e-build, on class 1a's Linux box, made their out/.
     # A push to master runs nothing here (the warm job of Decision Log 26 left with Decision Log 53); master's class 1a
     # is the landing gate's.
     runs-on: ${{ vars.GATE_RUNNER == 'macos' && fromJSON('["self-hosted","macOS","ARM64"]') || vars.GATE_LIGHT_RUNNER || 'ubuntu-slim' }}
@@ -803,11 +813,12 @@ jobs:
           if-no-files-found: ignore
 
   # The out/ variants the guest-eligible e2e groups restore (the plan's e2e_build; ci-kit's mac-lane concurrency spec,
-  # Decision Log "out/ is built on the pool"), each built once at this sha on a pool box through scripts/e2e-build.sh's
-  # own build-and-store, into a cache of this job's own, and uploaded as the artifact e2e-build-<sha>-<variant>, which
-  # holds that cache's <sha>/<variant>/{out,digest}. Only when the plan puts an e2e job on the guest's labels; else the
-  # job does not run and the pool's minutes are as before. Kept a week, as the e2e reports are, so a rerun of an e2e-vm
-  # job finds its build; overwritten by a rerun of this job.
+  # Decision Log "out/ is built on the pool"), each built once at this sha through scripts/e2e-build.sh's own
+  # build-and-store, into a cache of this job's own, and uploaded as the artifact e2e-build-<sha>-<variant>, which holds
+  # that cache's <sha>/<variant>/{out,digest}. Only when the plan puts an e2e job on the guest's labels; else the job
+  # does not run. Its box follows class 1a: the pool's cpus-4, or hosted Linux when class 1a is linux or macos
+  # (gate-plan.mjs's E2E_BUILD_BOX), so a run routed off a pool that is down waits on no pool job. Kept a week, as the
+  # e2e reports are, so a rerun of an e2e-vm job finds its build; overwritten by a rerun of this job.
   e2e-build:
     needs: plan
     if: needs.plan.outputs.e2e_build != '[]'

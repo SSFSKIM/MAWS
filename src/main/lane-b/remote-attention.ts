@@ -34,6 +34,19 @@
 // - Fix wave 5: who speaks is one predicate, `fed` (the feed's snapshot came on its current opening): while it holds, the
 //   feed alone speaks for the machine's sessions (the renderer, a page's replay, the badge, the notifier); before it, and
 //   whenever no feed follows, their streams do, a feed that is opening (or reopening after a channel had none) included.
+// - The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md, §Q1, Z7 to Z9): this
+//   device lists `rl2.sheet`, so an endpoint that lists it too words the feed's bodies `{items, silent}` and
+//   `{appSessionId, items, silent}`, each read by its own shape (an array is today's snapshot); nothing is inferred from
+//   the capability lists, since the link moves the subscription across channels by itself. The feed keeps what the wire
+//   said (each wire group under the app session the machine's index joins its items to, in the wire's order, and the ids
+//   the machine holds silent) and derives from it, in one place (`place`), what it says: in the listed shape each sheet
+//   item goes under the row the org's listings give its session (`rowOfItem`; a terminal session's row is its engine
+//   session id, which no wire group names), and one with no row yet is held back (`unplaced`), told nowhere and counted
+//   nowhere, until the rows change (`rowsChanged`). A snapshot, a change and a move of the rows all go through that one
+//   derivation, and each row whose list moved is said as its `attention.changed`, every row's removals before any row's
+//   additions, so no item is said under two rows at once; a move of the held items alone is told the notifier (`held`),
+//   which meets them there. A body in today's shape places nothing and holds nothing back.
+import { questionOfItem } from '@shared/attention/sheet-item';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId } from '@shared/graph/ids';
 import { REGISTRY } from '@shared/ipc/registry';
@@ -58,9 +71,21 @@ export interface RemoteMachineAttention {
    * feed's once its snapshot came on the current opening (`fed`), else its sessions' streams' (`streamItems`).
    */
   readonly sessions: ReadonlyMap<string, readonly AttentionItem[]>;
+  /**
+   * The question sheet's C6.2 (Z8): the bare ids the machine holds silent, of the items in `sessions` and in `unplaced`
+   * (a snapshot's replace them whole, a change's its wire group's); empty for a body in today's shape and while unfed.
+   */
+  readonly silent: ReadonlySet<string>;
+  /** C6.2 (Z9): the sheet items no row places yet: in no session, counted nowhere, told nowhere, met by the notifier. */
+  readonly unplaced: readonly AttentionItem[];
+  /** C6.2 (Z8): the items came in the listed shape on the current opening: only such a body makes the machine's record of questions accounted for. */
+  readonly listed: boolean;
 }
-/** What changed: every session of the machine (a snapshot), one session (an `ev`), its greying, or the machine left. */
-export type RemoteAttentionChange = { machine: MachineRef; kind: 'snapshot' | 'greyed' | 'gone' } | { machine: MachineRef; kind: 'session'; app: string };
+/**
+ * What changed: every session of the machine (a snapshot), one session (an `ev`), its greying, the machine left, or (the
+ * question sheet's C6.2) the items no row places, or their silence, moved (`held`: for the notifier to meet them).
+ */
+export type RemoteAttentionChange = { machine: MachineRef; kind: 'snapshot' | 'greyed' | 'gone' | 'held' } | { machine: MachineRef; kind: 'session'; app: string };
 
 export interface RemoteAttention {
   machines(): readonly RemoteMachineAttention[];
@@ -84,6 +109,8 @@ export interface RemoteAttention {
   sayAgain(): void;
   /** Heard after each change has been said to the renderer. */
   onChange(listener: (change: RemoteAttentionChange) => void): () => void;
+  /** The question sheet's C6.2 (Z9): the org's rows or the app's lanes moved, so every fed machine's sheet items are placed again. */
+  rowsChanged(): void;
   /** Every feed closed and every link let go. */
   stop(): void;
 }
@@ -103,7 +130,26 @@ export interface RemoteAttentionDeps {
    * feed doesn't follow: what `remote.attention` says for it then, greyed at `down`.
    */
   streamItems(machine: MachineRef): AttentionItem[];
+  /** The question sheet's C6.2 (Z9): the lane the org's listed row of the machine's session is in, or null for none listed. */
+  laneOf(machine: MachineRef, session: string): 'A' | 'B' | null;
+  /** C6.2 (Z9): whether this app holds a lane open for the machine's app session (one it just spawned or resumed). */
+  holds(machine: MachineRef, app: string): boolean;
   log(line: string): void;
+}
+
+/**
+ * The question sheet's C6.2, Z9's table for one item of a body in the listed shape, sent in the wire group `group`: the
+ * row it is said under, or null where none places it yet (held back). Only a sheet item moves: a terminal session listed
+ * at its engine session takes it (the machine names a terminal session's item by its index's app session, which no
+ * listing carries); else the wire group's app session, where a MAWS-run session is listed there or this app holds it.
+ * Every other item stays in its wire group.
+ */
+export function rowOfItem(item: AttentionItem, group: string, placed: { laneOf(session: string): 'A' | 'B' | null; holds(app: string): boolean }): string | null {
+  const question = questionOfItem(item.id);
+  if (question === null) return group;
+  if (placed.laneOf(question.session) === 'A') return question.session;
+  if (placed.laneOf(group) === 'B' || placed.holds(group)) return group;
+  return null;
 }
 
 type Feed = {
@@ -113,7 +159,16 @@ type Feed = {
   backoffMs: number;
   /** The `h2` list of the channel that has no feed (an endpoint older than M6): not asked again while it is current. */
   refusedOn: readonly string[] | null;
+  /** What was said, by row: derived from `groups` (`place`), and in today's shape the wire groups themselves. */
   sessions: Map<string, AttentionItem[]>;
+  /** C6.2: what the feed sent, each wire group by its app session in the wire's order; the silent ids per wire group. */
+  groups: Map<string, AttentionItem[]>;
+  quiet: Map<string, ReadonlySet<string>>;
+  /** C6.2: the opening's snapshot came in the listed shape (`{items, silent}`). */
+  listed: boolean;
+  /** C6.2: the sheet items no row places (Z9), and every id of `quiet`. */
+  unplaced: AttentionItem[];
+  silent: ReadonlySet<string>;
   greyed: boolean;
   /** A `remote.attention` was said for the machine: its state goes on being said. */
   said: boolean;
@@ -135,6 +190,29 @@ type Feed = {
 const REOPENS: ReadonlySet<string> = new Set(['behind', 'unavailable']);
 const events = codecOf(REGISTRY);
 const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
+const NONE_SILENT: ReadonlySet<string> = new Set();
+const sameList = (a: readonly AttentionItem[] | undefined, b: readonly AttentionItem[] | undefined) => JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
+/**
+ * C6.2 (Z7): a snapshot's body by its own shape: today's array, or the listed `{items, silent}` (`silent` then the ids the
+ * machine holds silent); null for anything else. Its items are read per session by `readAttentionChange`. Exported for
+ * test/lane-b/sheet-wire.test.ts, which hands it what the real endpoint sends.
+ */
+export function readAttentionSnapshot(value: unknown): { items: unknown[]; silent: ReadonlySet<string> | null } | null {
+  if (Array.isArray(value)) return { items: value, silent: null };
+  if (isObject(value) && Array.isArray(value.items) && Array.isArray(value.silent)) {
+    return { items: value.items, silent: new Set(value.silent.filter((id): id is string => typeof id === 'string')) };
+  }
+  return null;
+}
+
+/**
+ * A session's items as the `attention.changed` schema reads them, its `silent` empty where the body carries none (today's
+ * shape); null for a body that doesn't read. Exported for test/lane-b/sheet-wire.test.ts.
+ */
+export function readAttentionChange(body: unknown): { app: string; items: AttentionItem[]; silent: readonly string[] } | null {
+  const payload = events.readEventPayload('attention.changed', body);
+  return payload.ok ? { app: payload.value.appSessionId, items: payload.value.items, silent: payload.value.silent ?? [] } : null;
+}
 
 export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttention {
   const retryMs = deps.timing?.feedRetryMs ?? [1000, 30_000];
@@ -152,7 +230,9 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     return sessions;
   };
   const effective = (machine: MachineRef, feed: Feed) => (feed.fed ? feed.sessions : streamSessions(machine));
-  const viewOf = (machine: MachineRef, feed: Feed): RemoteMachineAttention => ({ machine, name: feed.link.name, greyed: feed.greyed, sessions: effective(machine, feed) });
+  const viewOf = (machine: MachineRef, feed: Feed): RemoteMachineAttention => ({
+    machine, name: feed.link.name, greyed: feed.greyed, sessions: effective(machine, feed), silent: feed.fed ? feed.silent : NONE_SILENT, unplaced: feed.fed ? feed.unplaced : [], listed: feed.fed && feed.listed,
+  });
   /** The machine's state as it stands: the feed's cache once fed, else its streams' items (fix waves 3 and 4). */
   const say = (machine: MachineRef, feed: Feed) => (feed.fed ? sayAll(machine, feed) : sayStreams(machine, feed));
 
@@ -163,30 +243,91 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
   }
 
   /** A session's items as this build reads them, or null (logged) when they don't read. */
-  function read(feed: Feed, body: unknown): { app: string; items: AttentionItem[] } | null {
-    const payload = events.readEventPayload('attention.changed', body);
-    if (!payload.ok) {
-      deps.log(`lane B: ${feed.link.name}: an attention change doesn’t read; left out`);
-      return null;
+  function read(feed: Feed, body: unknown): { app: string; items: AttentionItem[]; silent: readonly string[] } | null {
+    const session = readAttentionChange(body);
+    if (session === null) deps.log(`lane B: ${feed.link.name}: an attention change doesn’t read; left out`);
+    return session;
+  }
+
+  /**
+   * C6.2 (Z9): what the feed says, derived from what the wire said: in the listed shape each sheet item under its row, in
+   * the order each row first appears in the wire's, and the items no row places held back; in today's shape the wire
+   * groups as they are.
+   */
+  function place(machine: MachineRef, feed: Feed): void {
+    feed.silent = new Set([...feed.quiet.values()].flatMap((ids) => [...ids]));
+    if (!feed.listed) {
+      feed.sessions = new Map(feed.groups);
+      feed.unplaced = [];
+      return;
     }
-    return { app: payload.value.appSessionId, items: payload.value.items };
+    const placed = { laneOf: (session: string) => deps.laneOf(machine, session), holds: (app: string) => deps.holds(machine, app) };
+    const sessions = new Map<string, AttentionItem[]>();
+    const unplaced: AttentionItem[] = [];
+    for (const [group, items] of feed.groups) {
+      for (const item of items) {
+        const row = rowOfItem(item, group, placed);
+        if (row === null) unplaced.push(item);
+        else sessions.set(row, [...(sessions.get(row) ?? []), row === item.appSessionId ? item : { ...item, appSessionId: row as AppSessionId }]);
+      }
+    }
+    feed.sessions = sessions;
+    feed.unplaced = unplaced;
+  }
+
+  /** C6.2: the held items and which of them are silent, as one string to compare. */
+  const heldOf = (feed: Feed) => JSON.stringify(feed.unplaced.map((item) => [item.id, feed.silent.has(item.id)]));
+  /**
+   * C6.2: placed again after the wire or the rows moved, each row whose list differs from what was said for it said as its
+   * `attention.changed`. Every row's removals go before any row's additions: a row that lost an item is said first, as it
+   * ends where it gained nothing, else as what it held less what it lost; then every row that gained or changed an item is
+   * said as it ends. So an item that changes rows is taken before it is given, also when its new row gives up another item
+   * at the same time. The notifier hears each row once, after its final list. Then the held items, where they or their
+   * silence moved, are told the notifier (`held`).
+   */
+  function placeAgain(machine: MachineRef, feed: Feed): void {
+    const before = feed.sessions;
+    const heldBefore = heldOf(feed);
+    place(machine, feed);
+    const after = feed.sessions;
+    const ids = (row: string, of: Map<string, AttentionItem[]>) => new Set((of.get(row) ?? []).map((item) => item.id));
+    const moved = [...new Set([...before.keys(), ...after.keys()])].filter((row) => !sameList(before.get(row), after.get(row)));
+    const lost = (row: string) => [...ids(row, before)].some((id) => !ids(row, after).has(id));
+    const gained = (row: string) => [...ids(row, after)].some((id) => !ids(row, before).has(id));
+    // the notifier hears a row once, at its final list: a fresh item of a row that also gave one up is told after it is said
+    const say = (row: string, items: AttentionItem[], final: boolean) => {
+      deps.emit(machine, 'attention.changed', { appSessionId: row as AppSessionId, items });
+      if (final) changed({ machine, kind: 'session', app: row });
+    };
+    for (const row of moved.filter(lost)) {
+      if (gained(row)) say(row, (before.get(row) ?? []).filter((item) => ids(row, after).has(item.id)), false);
+      else say(row, after.get(row) ?? [], true);
+    }
+    for (const row of moved.filter((row) => !lost(row) || gained(row))) say(row, after.get(row) ?? [], true);
+    if (heldOf(feed) !== heldBefore) changed({ machine, kind: 'held' });
   }
 
   /** The machine's items, as a snapshot says them: each session's read on its own, one that doesn't read left out. */
   function snapshot(machine: MachineRef, feed: Feed, value: unknown): void {
-    if (!Array.isArray(value)) return deps.log(`lane B: ${feed.link.name}: an attention snapshot doesn’t read; left out`);
+    const body = readAttentionSnapshot(value);
+    if (body === null) return deps.log(`lane B: ${feed.link.name}: an attention snapshot doesn’t read; left out`);
     const grouped = new Map<unknown, unknown[]>();
-    for (const raw of value) {
+    for (const raw of body.items) {
       const app = isObject(raw) ? raw.appSessionId : undefined;
       grouped.set(app, [...(grouped.get(app) ?? []), raw]);
     }
-    feed.sessions = new Map();
+    feed.groups = new Map();
+    feed.quiet = new Map();
+    feed.listed = body.silent !== null;
     for (const [app, items] of grouped) {
       const session = read(feed, { appSessionId: app, items });
-      if (session !== null && session.items.length > 0) feed.sessions.set(session.app, session.items);
+      if (session === null || session.items.length === 0) continue;
+      feed.groups.set(session.app, session.items);
+      if (body.silent !== null) feed.quiet.set(session.app, new Set(session.items.map((item) => item.id).filter((id) => body.silent!.has(id))));
     }
     feed.greyed = false;
     feed.fed = true;
+    place(machine, feed);
     sayAll(machine, feed);
     changed({ machine, kind: 'snapshot' });
   }
@@ -208,7 +349,9 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     feed.refusedOn = feed.link.peerCapabilities();
     feed.greyed = false;
     feed.fed = false;
-    if (feed.said || feed.sessions.size > 0) {
+    const had = feed.sessions.size > 0;
+    Object.assign(feed, { groups: new Map(), quiet: new Map(), listed: false, unplaced: [], silent: NONE_SILENT });
+    if (feed.said || had) {
       feed.sessions = new Map();
       sayStreams(machine, feed);
       changed({ machine, kind: 'snapshot' });
@@ -248,10 +391,19 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
           if (omitted(body)) return lost(machine, feed, 'a change');
           const session = read(feed, body);
           if (session === null) return;
-          if (session.items.length > 0) feed.sessions.set(session.app, session.items);
-          else feed.sessions.delete(session.app);
-          deps.emit(machine, 'attention.changed', { appSessionId: session.app as AppSessionId, items: session.items });
-          changed({ machine, kind: 'session', app: session.app });
+          if (session.items.length > 0) feed.groups.set(session.app, session.items);
+          else feed.groups.delete(session.app);
+          if (!feed.listed) {
+            // today's shape: the wire group is the row, said as it came
+            place(machine, feed);
+            deps.emit(machine, 'attention.changed', { appSessionId: session.app as AppSessionId, items: session.items });
+            changed({ machine, kind: 'session', app: session.app });
+            return;
+          }
+          // C6.2: the change's silent ids replace its wire group's and no other's
+          if (session.items.length > 0) feed.quiet.set(session.app, new Set(session.silent));
+          else feed.quiet.delete(session.app);
+          placeAgain(machine, feed);
         },
         paused: () => {},
         resumed: () => {},
@@ -340,6 +492,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     // carries the old one's: a machine that was up earlier in this run reconnects
     const feed: Feed = {
       link, sub: null, timer: null, backoffMs: retryMs[0], refusedOn: null, sessions: was?.sessions ?? new Map(), greyed: was?.greyed ?? false, said: was?.said ?? false, fed: was?.fed ?? false,
+      groups: was?.groups ?? new Map(), quiet: was?.quiet ?? new Map(), listed: was?.listed ?? false, unplaced: was?.unplaced ?? [], silent: was?.silent ?? NONE_SILENT,
       state: null, since: Date.now(), ups: was?.ups ?? 0, deadline: null, off: () => {},
     };
     feeds.set(machine, feed);
@@ -403,6 +556,10 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     onChange(listener) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
+    },
+    rowsChanged() {
+      if (stopped) return;
+      for (const [machine, feed] of feeds) if (feed.fed && feed.listed) placeAgain(machine, feed); // a body in today's shape places nothing
     },
     stop() {
       stopped = true;

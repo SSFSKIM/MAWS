@@ -17,6 +17,9 @@
 // state word the glyph's name and tooltip; the machine is named without how it is reached; owners by name, without
 // emails; the place line is the branch, the worktree's folder its tooltip; a held session reads who runs it, without a
 // pid. A listed session keeps "Stopped" on its line (N155): its glyph is Done's.
+// The Task Board's B3 M3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md, "What the frames do not show"; Q12):
+// a session whose shown item is a task shows the mark, "Task for you" and the task's title in the request's place, and a
+// button that opens this machine's board at the task; another machine's task has no board here, and no button.
 import { HoverCard as Radix } from 'radix-ui';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type FocusEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
@@ -47,6 +50,11 @@ import { COMPACTING_SESSION } from '../transcript/model/copy'; // UX wave U3b (M
 import { useLaneAState } from '../stores/lane-a'; // P5 O9 M5
 import { SidebarInteractionContext } from './interaction';
 import { SIDE_COPY } from '../side/copy'; // E3
+import { isBoardItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
+import { headingOf } from '@shared/attention/headings'; // the Task Board's B3 M3
+import { boardOpenOf } from '../attention/BoardLine'; // the Task Board's B3 M3
+import { TASKS } from '../task-board-app/copy'; // the Task Board's B3 M3
+import { useRegisteredActions } from '../transcript/view/registry'; // the Task Board's B3 M3
 
 export interface SidebarHoverCardProps {
   label: string; // the card's accessible name
@@ -295,7 +303,7 @@ function Body({ appSessionId, reply }: { appSessionId: AppSessionId; reply: Quic
       )}
       {waiting && (
         <div className="mt-1 border-t border-border pt-3">
-          <Request item={waiting.oldest} />
+          {isBoardItem(waiting.oldest.id) ? <TaskPreview item={waiting.oldest} /> : <Request item={waiting.oldest} />}
         </div>
       )}
       {!pending.some((item) => item.kind === 'question') && !record.archived && controlled &&
@@ -311,11 +319,14 @@ export function ListedHoverCard({ appId, title, open, onOpenChange, children }: 
 
 function ListedBody({ appId }: { appId: AppSessionId }) {
   const listed = useSessions((s) => s.listed.get(appId));
+  const pending = useAttention((s) => selectPendingOf(s, appId)); // its machine's feed, as its row reads it
   const machine = useMachineMark(appId);
   const now = useNow();
   const atRest = useContext(OpenedByKeyboard);
   if (!listed) return null;
-  const glyph = listedGlyph(listed.state);
+  const glyph = listedGlyph(listed.state, pending);
+  // The Task Board's B3: a task shown as the record's card shows it, with no Open (there is no board of its machine here)
+  const waiting = waitingItem(pending);
   const issued = Date.parse(listed.issued);
   // W77: the age alone, the state word the glyph's (at rest on a card the keyboard opened); N155: "Stopped" stays, since its glyph is Done's
   const meta = [atRest ? glyph.label : wordAtRest(glyph), Number.isFinite(issued) ? formatAgo(Math.max(0, now - issued), { narrow: true }) : null].filter(Boolean).join(' · ');
@@ -333,6 +344,11 @@ function ListedBody({ appId }: { appId: AppSessionId }) {
       </p>
       <Owners appId={appId} />
       <ReachLine address={appId} />
+      {waiting && isBoardItem(waiting.oldest.id) && (
+        <div className="mt-1 border-t border-border pt-3">
+          <TaskPreview item={waiting.oldest} />
+        </div>
+      )}
     </div>
   );
 }
@@ -379,6 +395,32 @@ function NamedGlyphMark({ glyph }: { glyph: Glyph }) {
 function lastSeen(since: string | null, now: number): string | null {
   const at = since === null ? Number.NaN : Date.parse(since);
   return Number.isFinite(at) ? `last seen ${formatAgo(Math.max(0, now - at), { narrow: true })}` : null;
+}
+
+// The Task Board's B3 M3: a task in the request's place (its mark, "Task for you", its title), and its Open
+function TaskPreview({ item }: { item: AttentionItem }) {
+  const heading = headingOf(item);
+  const open = boardOpenOf(useRegisteredActions(), item.id, ipc.localMachine);
+  return (
+    <div role="group" aria-label={`${heading.text}: ${item.summary}`} data-hover-task={item.id} className="flex flex-col gap-3 text-ui-sm text-fg">
+      <div className="flex items-center gap-1.5 text-warning">
+        <span aria-hidden>{heading.char}</span>
+        <span>{heading.text}</span>
+      </div>
+      <h3 className="m-0 text-ui font-semibold break-words">{item.summary}</h3>
+      {open !== null && (
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={open}
+            className="rounded-sm border border-border-strong px-2.5 py-1 whitespace-nowrap text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2"
+          >
+            {TASKS.openLine}
+          </button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function Request({ item }: { item: AttentionItem }) {

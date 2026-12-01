@@ -4,6 +4,7 @@
 // scrolling out of the virtualised list and back.
 import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
+import type { SheetSessionKnown } from '../../stores/sheet'; // the question sheet's C6.2
 import type { ArtifactLocation } from '@shared/artifacts/link'; // P4-B4
 import type { MachineRef } from '@shared/machine/ref';
 import type { ArtifactOpenAt } from '../../artifacts/open-at';
@@ -48,6 +49,10 @@ export interface TranscriptActions {
   // "Waiting for you" card, a notice's button, Needs you). The app's opens R/tools/sheet's tool; nothing else does (O-17).
   // A no-op in NO_ACTIONS: a mount with no side column (the desk) draws no Open.
   openSheet(appSessionId: AppSessionId, questionId: string | null): void;
+  // The Task Board's B3 M3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §19, Q12): this machine's board at
+  // that task, from a task's line (the "Waiting for you" card, an Overview card, the channel, the hover card). The app's
+  // is R/main/task-board.ts's. A no-op in NO_ACTIONS: a mount with no board of this machine (the desk) draws no Open.
+  openTaskBoard(task: string): void;
   openSideThread(parentAppSessionId: AppSessionId, childAppSessionId: AppSessionId): void; // E3: the Side pane on that thread (side/actions.ts, registered from App.tsx's E3 block)
   // E7 start: the Reply under a message from another session and the Message on a listing row (tools/agents/actions.ts,
   // registered with C8b's callbacks): one steer asking the session to SendMessage the text, and the walk of that ask
@@ -149,6 +154,7 @@ export const NO_ACTIONS: TranscriptActions = {
   openAsk: noop, openDelivered: () => Promise.resolve(null), revealDelivered: () => Promise.resolve(null), // E1
   openSideThread: noop, // E3
   openSheet: noop, // the question sheet's C3 M4
+  openTaskBoard: noop, // the Task Board's B3 M3
   replyToPeer: () => Promise.resolve(), peerReplies: NO_PEER_REPLIES, // E7
   openArtifact: noop, // E2; P3-L M6b
   // E4d start
@@ -265,6 +271,11 @@ export interface TranscriptContextValue {
   // additive (board ticket 789): keep a row where it is on screen for the given time while rows above it open or close;
   // the mounted list's, absent outside one
   keepInPlace?: (rowId: RowId, ms: number) => void;
+  // additive (the question sheet's C6.2, Z13): what a sheet row hands the sheet store's selector beside its session, so a
+  // session of another machine finds its sheet with no summary: whether it is a terminal session, and the engine session
+  // its record names. Filled by the app's panes; absent elsewhere (the desk, a row test), where a row finds its sheet by
+  // its summary alone
+  sheetSession?: SheetSessionKnown;
 }
 
 const TranscriptContext = createContext<TranscriptContextValue>({

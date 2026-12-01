@@ -69,6 +69,23 @@ describe('a sheet question', () => {
   });
 });
 
+// The Task Board's B3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §19, Q12): a board item, bare and
+// lifted. It names no call; listed, it is placed nowhere, so with only a task waiting the jump pill is the plain arrow.
+const boardBare = entry('board:t1', 'async_input', 13, { requestId: 't1' });
+const boardLifted = entry('machine-ref-0000000001/board:t4', 'async_input', 14, { requestId: 't4' });
+
+describe('a board item', () => {
+  it('is listed among the waiting requests, bare and lifted', () => {
+    expect(ids(waitingRequests([...ALL, boardBare, boardLifted])).slice(-2)).toEqual([boardBare.id, boardLifted.id]);
+  });
+
+  it('marks no call and is placed nowhere: beside a prompt, the prompt alone is placed; alone, nothing is', () => {
+    expect(calls(waitingForms([...ALL, boardBare, boardLifted]))).toEqual(calls(waitingForms(ALL)));
+    expect(placeWaiting([prompt, boardBare, boardLifted], new Set(), null).map(({ item }) => item.id)).toEqual(['prompt']);
+    expect(placeWaiting([boardBare, boardLifted], new Set(), null), 'nothing raises the jump pill').toEqual([]);
+  });
+});
+
 describe('waitingForms', () => {
   it('is the call of each question, plan and asynchronous question of the list; a prompt, a dialog, a form and a request with no call mark no row', () => {
     expect([...FORM_KINDS].sort()).toEqual(['async_input', 'plan', 'question']);

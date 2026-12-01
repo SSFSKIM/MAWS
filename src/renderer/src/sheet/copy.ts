@@ -8,6 +8,8 @@ export const SHEET_WORDS = {
   empty: 'No open questions', // the empty side sheet (frame 6)
   unreadable: 'This sheet was written by a newer sminos.', // a record this build cannot read (frame 6)
   unavailable: 'Answers cannot be sent from here: sminos was not found on this Mac.', // frame 6
+  // The question sheet's C6.2 (Z17): the same, for a sheet of another machine whose door is known not to run there
+  unavailableOn: (machine: string) => `Answers cannot be sent from here: sminos was not found on ${machine}.`,
   // Send's label carries the count of questions it sends (the composite's §8): "Send 2 answers", "Send 1 answer", "Send"
   send: (n: number) => (n === 0 ? 'Send' : `Send ${plural(n, 'answer', 'answers')}`),
   rest: (n: number) => `${n} more after this`, // Send's rest: confirmed drafts past one Send's fifty inbox lines

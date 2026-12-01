@@ -33,6 +33,7 @@ import { connectSheets, resetSheetStore, useSheets } from '../stores/sheet';
 import { SHEET_WORDS } from '../sheet';
 import { preloadOf } from '../test-support/preload-of';
 import type { SheetLine, SheetModel, SheetPutResult } from '@shared/sheet/model';
+import { registerTranscriptActions } from '../transcript/view/registry'; // the Task Board's B3 M3
 
 const SMNS = '1f0e2d3c-4b5a-4968-8776-a5b4c3d2e1f0';
 const KEY = `smns:${SMNS}` as OrgKey;
@@ -435,6 +436,29 @@ describe('Waiting on you', () => {
     } finally {
       off();
       resetSheetStore();
+    }
+  });
+
+  // The Task Board's B3 M3 (N9, Q12): a session's task is its bordered line, with Open, in place of a request card; it
+  // makes no sheet card
+  it('draws a task as its line under the session’s title, whose Open shows the board at it, and no sheet card', async () => {
+    const task = { ...askItemFor(askOpened({ requestId: 't7' as never }), at(mine.appId)), id: at('board:t7') as never, kind: 'async_input' as const, summary: 'Log in to the cloud console', request: { requestId: 't7' as never, toolUseId: null, taskId: null, agentId: null } };
+    useAttention.getState().applyChanged({ appSessionId: at(mine.appId), items: [askItemFor(event, at(mine.appId)), task] }, TEST_MACHINE);
+    install({ 'attention.request': { event }, 'maws.asks.list': { asks: [] } });
+    const boards: string[] = [];
+    const off = registerTranscriptActions({ openTaskBoard: (id) => void boards.push(id) });
+    try {
+      render(<ChannelView project={SMNS} />);
+      await act(() => fake.reply('org.channel.open', opened()));
+      const waiting = stream().querySelector<HTMLElement>('[data-channel-waiting]')!;
+      expect(waiting.querySelectorAll('[data-channel-card]')).toHaveLength(2);
+      const line = waiting.querySelector<HTMLElement>(`[data-board-line="${task.id}"]`)!;
+      expect(line.textContent).toBe('t7Log in to the cloud consoleOpen');
+      expect(waiting.querySelectorAll('[data-sheet-in-place]')).toHaveLength(0);
+      await userEvent.click(within(line).getByRole('button', { name: 'Open t7 on the task board' }));
+      expect(boards).toEqual(['t7']);
+    } finally {
+      off();
     }
   });
 

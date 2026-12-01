@@ -6,7 +6,7 @@
 // streaming now has its line under the run's, once the closing body that drew it has gone. The body mounts only while open, so a folded run mounts no call and asks
 // no ToolUse site.
 import { Fragment, useRef, type ReactNode } from 'react';
-import { ATTENTION_HEADINGS } from '@shared/attention/headings';
+import { headingOf } from '@shared/attention/headings';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { ToolUseId } from '@shared/graph/ids';
 import { selectWaitingByCall, useAttention } from '../../../stores/attention';
@@ -52,7 +52,7 @@ export function GroupRow({ row, renderCell, followCell }: { row: GroupRowData; r
   const draw: DrawCell = (cell) => (renderCell ? renderCell(cell) : <CellLine cell={cell} turnId={row.turnId} />);
   const bodyId = rowElementId(idPrefix, `${row.id}-body`);
   const live = streaming && !row.expanded ? runSegments(row.cells, true).at(-1) : undefined;
-  const heading = line.kind === 'waiting' ? ATTENTION_HEADINGS[line.item.kind] : null;
+  const heading = line.kind === 'waiting' ? headingOf(line.item) : null;
   const toggle = () => useTranscriptStore.getState().toggleGroup(storeKey, row.id);
   const head = useRef<HTMLButtonElement>(null);
   const foldOnClick = useFoldOnClick(row.expanded, toggle, head); // the owner's ruling (obs4): an open run folds at a click on its blank space, a call's own first

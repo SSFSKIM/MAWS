@@ -40,6 +40,7 @@ import { startMachines } from './machines'; // P5 O6 M3: the connection manager 
 import { localProjectActsSource, PROJECT_ACT_COMMANDS, refuseUnservedProjectActs } from './machines/project-acts-peer'; // panel scalpel-3#2
 import { joinCapabilitySources, localGitReadsSource } from './machines/git-reads-peer'; // UX wave U5b-2 (M8)
 import { refuseUnservedSideThreads, SIDE_THREAD_COMMANDS } from './machines/side-thread-peer'; // UX wave U5a, Decision Log 52
+import { refuseActsWithoutDaemon, TASK_BOARD_ACT_COMMANDS } from './machines/task-board-peer'; // the Task Board's B3 (Q5)
 import { createRecordSigner, createStateSigner, createStepUp, promptTouchIDConfirmation } from './device/step-up'; // P5 O7 M1: the development org session's signer; P5 O8 M1: the production session's; M3: its state signer; M4b: its record signer
 import { harnessConfirmation, sheetConfirmation } from './device/step-up-sheet'; // P5 O7 M2: the step-up sheet before Touch ID
 import { createDevOrgSession } from './org/dev-session'; // P5 O7 M1
@@ -76,6 +77,7 @@ import { createReach } from './net/reach'; // P5 O15 M2b: the window after a wak
 // C5 start (emit comes with C3's imports)
 import { notificationActions } from './attention/actions';
 import { startAttention } from './attention';
+import { openRemoteQuestions } from './attention/remote-questions'; // the question sheet's C6.2 (Z8)
 import { LayoutFileStore } from './layout/store';
 import { registerChatPanels } from './sessions/panel-lifetime';
 import { askToQuit, installQuitGuard, type BusyReport } from './lifecycle/quit-guard';
@@ -586,6 +588,9 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // UX wave U5a (Decision Log 52): a side thread of several comments the attached daemon predates is refused in the
   // card's words, never sent to be opened from its first comment alone (./machines/side-thread-peer.ts)
   beforeCommand(SIDE_THREAD_COMMANDS, refuseUnservedSideThreads(() => hosts.peer('machine'), localName));
+  // the Task Board's B3 (Q5): an act while main has no daemon on its link is refused, never held for the next one, which
+  // the window has not read on (./machines/task-board-peer.ts)
+  beforeCommand(TASK_BOARD_ACT_COMMANDS, refuseActsWithoutDaemon(() => hosts.peer('machine'), localName));
   // UX wave U6e (decision 9): an outside save and the chooser only for a live page of an app window, before any forwarding;
   // U6f: and the open, the listing and the pick of a file outside a session's folders on another machine
   guardCommand(APP_PAGE_ONLY, appPageOnly(appUrl)); // UX wave U6b-4a: and Open in; U11: a skill's Open in
@@ -1115,6 +1120,8 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     // P5 O7 M6: other machines' items, from remote lane B's attention feeds, titled by their listed rows
     remote: remoteLaneB.attention,
     remoteTitle: (machine, app) => remoteRows.rows().rows.find((row) => row.machine === machine && row.session === app)?.title ?? null,
+    // the question sheet's C6.2 (Z8): another machine's sheet questions told once, across the app's restarts
+    remoteQuestions: openRemoteQuestions(join(app.getPath('userData'), 'attention', 'remote-questions.json')),
   }); // P5 O3-C (readers R1, R2)
   // C12: the busy report asks C9's pty host (read only: pty.list and pty.foreground)
   const quitGuard = installQuitGuard(view, { // P5 O3-C (reader R3)

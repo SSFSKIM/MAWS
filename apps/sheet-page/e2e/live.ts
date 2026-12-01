@@ -9,6 +9,7 @@ import { execFile, execFileSync, spawn, spawnSync, type ChildProcess } from 'nod
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { request } from 'node:http';
 import { delimiter, dirname, join, resolve, sep } from 'node:path';
+import { refuseOnceHalted, settle, until } from '../../../test/support/live-waits';
 
 export const ROOT = resolve(import.meta.dirname, '../../..');
 export const MAWSD = join(ROOT, 'out/main/mawsd.js');
@@ -27,9 +28,12 @@ export interface LiveConfig {
   gateway: Record<string, string>; // the model gateway's variables of the run's environment, for the terminal alone
 }
 
+/** What the daemon and the terminals read of a run's configuration: the Task Board's live run (board-live.ts) has its own. */
+export type RunConfig = Pick<LiveConfig, 'claude' | 'model' | 'port'>;
+
 // C2's live check's GATEWAY_KEYS and BASE_KEYS (live-bridge-check.py): what of the caller's environment the terminal gets
 const GATEWAY_KEYS = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY'] as const;
-const BASE_KEYS = ['PATH', 'LANG', 'USER', 'LOGNAME'] as const; // not TMPDIR: the run's children get a scratch one
+export const BASE_KEYS = ['PATH', 'LANG', 'USER', 'LOGNAME'] as const; // not TMPDIR: the run's children get a scratch one
 
 export function liveConfig(env: NodeJS.ProcessEnv = process.env): LiveConfig {
   const need = (name: string) => {
@@ -65,20 +69,16 @@ export function freshUnderTemp(out: string): string {
 /** Playwright's own output for the run, which it clears before the test body: a directory made here, fresh. */
 export const runnerOutput = (): string => mkdtempSync(join(TEMP_ROOTS[0]!, 'qs4-runner.'));
 
-function onPath(name: string, path: string): string | null {
+export function onPath(name: string, path: string): string | null {
   for (const dir of path.split(delimiter)) if (dir && existsSync(join(dir, name))) return join(dir, name);
   return null;
 }
 
-export const until = async <T>(what: string, ms: number, check: () => T | null | undefined | false | Promise<T | null | undefined | false>, detail?: () => string): Promise<T> => {
-  for (const end = Date.now() + ms; ; await new Promise((wake) => setTimeout(wake, 250))) {
-    const got = await check();
-    if (got) return got;
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}${detail ? `\n${detail()}` : ''}`);
-  }
-};
+// The waits and the run's stop fence live in test/support/live-waits.ts, where the unit project holds them: `until`
+// (a step's wait, which stops once the run does), `settle` (a teardown's wait, which never does) and the fence.
+export { haltWaitsWhen, refuseOnceHalted, settle, until } from '../../../test/support/live-waits';
 
-const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+export const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
 /** The run's scratch: HOME (whose .claude is the config directory), the sminos home, the project, the profile, the env file. */
 export interface Scratch {
@@ -90,7 +90,7 @@ export interface Scratch {
   profile: string;
   envFile: string;
   sminos: string;
-  plugin: string;
+  plugin: string | null; // the plugin the terminal loads by --plugin-dir; null: the configuration's installed plugins alone
 }
 
 /** README.md of the scratch project: the file a question references. */
@@ -170,7 +170,7 @@ export class Daemon {
   private child: ChildProcess | null = null;
   output = '';
   constructor(
-    private readonly cfg: LiveConfig,
+    private readonly cfg: RunConfig,
     private readonly s: Scratch,
   ) {}
 
@@ -197,6 +197,8 @@ export class Daemon {
 
   /** Started (with `extra` over D's environment: the barrier's three), and listening on the run's port. */
   async start(extra: Record<string, string> = {}): Promise<void> {
+    refuseOnceHalted('mawsd');
+    if (this.child !== null && this.child.exitCode === null && this.child.signalCode === null) throw new Error(`mawsd ${this.child.pid} still runs: stop it before another start`);
     this.output = '';
     const running = spawn(process.execPath, ['--disable-sigusr1', MAWSD, 'run', '--private', '--dir', join(this.s.profile, 'mawsd')], { env: this.env(extra), stdio: ['ignore', 'pipe', 'pipe'] });
     this.child = running;
@@ -226,26 +228,26 @@ export class Daemon {
     return code === 0 ? (JSON.parse(out) as { sheetPage?: { state: string; url: string | null } }) : null;
   }
 
-  /** SIGTERM, a clean stop: the registration is removed. */
+  /** SIGTERM, a clean stop: the registration is removed. SIGKILL after 15 s; an exit not seen 10 s after that throws. */
   async stop(): Promise<void> {
-    const running = this.child;
-    this.child = null;
-    if (running === null || running.exitCode !== null || running.signalCode !== null) return;
-    const exited = new Promise<void>((done) => running.once('exit', () => done()));
-    running.kill('SIGTERM');
-    const late = setTimeout(() => running.kill('SIGKILL'), 15_000);
-    await exited;
-    clearTimeout(late);
+    await this.end('SIGTERM', 15_000);
   }
 
-  /** SIGKILL: a death, after which the registration stands. */
+  /** SIGKILL: a death, after which the registration stands; an exit not seen within 10 s throws. */
   async kill(): Promise<void> {
+    await this.end('SIGKILL', 0);
+  }
+
+  private async end(first: NodeJS.Signals, grace: number): Promise<void> {
     const running = this.child;
-    this.child = null;
-    if (running === null || running.exitCode !== null || running.signalCode !== null) return;
-    const exited = new Promise<void>((done) => running.once('exit', () => done()));
-    running.kill('SIGKILL');
-    await exited;
+    if (running === null) return;
+    if (running.exitCode !== null || running.signalCode !== null) return void (this.child === running && (this.child = null));
+    const exited = new Promise<boolean>((done) => running.once('exit', () => done(true)));
+    const within = (ms: number) => Promise.race([exited, new Promise<boolean>((done) => setTimeout(() => done(false), ms).unref())]);
+    running.kill(first);
+    if (first !== 'SIGKILL' && !(await within(grace))) running.kill('SIGKILL');
+    if (!(await within(10_000))) throw new Error(`mawsd ${running.pid} did not exit after SIGKILL`);
+    if (this.child === running) this.child = null; // a start since then holds its own process: the one who ended this clears only this
   }
 }
 
@@ -258,8 +260,9 @@ export class Terminals {
   private readonly env: Record<string, string>;
   private readonly engines = new Map<number, string>();
   constructor(
-    private readonly cfg: LiveConfig,
+    private readonly cfg: RunConfig,
     private readonly s: Scratch,
+    private readonly permissionMode = 'default', // the terminal's; a session the door may wake must run in one that asks for nothing
   ) {
     this.tmux = ['-L', `qs4-${process.pid}`, '-f', '/dev/null'];
     const sockets = join(s.root, 'tmux'); // the server's socket under the run's scratch, never the account's
@@ -268,15 +271,23 @@ export class Terminals {
   }
 
   private tmuxSync(args: string[]): string {
-    return execFileSync('tmux', [...this.tmux, ...args], { env: this.env, encoding: 'utf8' });
+    return execFileSync('tmux', [...this.tmux, ...args], { env: this.env, encoding: 'utf8', timeout: 10_000 });
+  }
+
+  /** A pane that starts from the env file alone (`env -i`, no startup file) in the project, then execs `command`. */
+  private launch(name: string, command: string): void {
+    refuseOnceHalted(`the terminal ${name}`);
+    const inner = `set -e; . ${quote(this.s.envFile)}; cd ${quote(this.s.work)}; exec ${command}`;
+    // the pane's command as an argv, which tmux runs without a shell; the server's own default shell is /bin/sh besides
+    this.tmuxSync(['new-session', '-d', '-s', name, '-x', '200', '-y', '50', '/usr/bin/env', '-i', '/bin/bash', '--noprofile', '--norc', '-c', inner]);
   }
 
   /** A pane running `claude` in the project with the checkout's plugin; its session id once its bridge answers. */
   async open(name: string, args: string[] = []): Promise<{ sid: string; pid: number }> {
+    refuseOnceHalted(`the terminal ${name}`);
     const known = new Set(presences(this.s).map((p) => p.pid));
-    const inner = `set -e; . ${quote(this.s.envFile)}; cd ${quote(this.s.work)}; exec ${quote(this.cfg.claude)} --plugin-dir ${quote(this.s.plugin)} --model ${quote(this.cfg.model)} --permission-mode default ${args.map(quote).join(' ')}`;
-    // the pane's command as an argv, which tmux runs without a shell; the server's own default shell is /bin/sh besides
-    this.tmuxSync(['new-session', '-d', '-s', name, '-x', '200', '-y', '50', '/usr/bin/env', '-i', '/bin/bash', '--noprofile', '--norc', '-c', inner]);
+    const plugin = this.s.plugin === null ? '' : ` --plugin-dir ${quote(this.s.plugin)}`;
+    this.launch(name, `${quote(this.cfg.claude)}${plugin} --model ${quote(this.cfg.model)} --permission-mode ${quote(this.permissionMode)} ${args.map(quote).join(' ')}`);
     const { pid, sid } = await until(`${name}'s session`, 120_000, () => presences(this.s).find((p) => !known.has(p.pid)) ?? null, () => this.pane(name));
     const identity = processIdentity(pid);
     if (identity !== null) this.engines.set(pid, identity);
@@ -284,31 +295,62 @@ export class Terminals {
     return { sid, pid };
   }
 
+  /**
+   * The same launch with an inert command in the engine's place (a run that starts no session: the board's dry run): it
+   * writes what its environment holds to `out` (`key=value` lines) and stays, as `sleep`, until closeAll ends it.
+   */
+  async openInert(name: string, out: string): Promise<Record<string, string>> {
+    const facts = ['pid=$$', 'home=$HOME', 'config=$CLAUDE_CONFIG_DIR', 'sminos_home=$SMINOS_HOME', 'tmpdir=$TMPDIR', 'path0=$(printf %s "$PATH" | cut -d: -f1)', 'pwd=$(pwd)']
+      .concat(['claude', 'sminos', 'task'].map((c) => `${c}=$(command -v ${c} || true)`));
+    const script = `{ ${facts.map((f) => `echo "${f}";`).join(' ')} } > ${quote(`${out}.part`)} && mv ${quote(`${out}.part`)} ${quote(out)} && exec sleep 3600`;
+    this.launch(name, `/bin/sh -c ${quote(script)}`);
+    const seen = await until(`${name}'s inert command`, 30_000, () => (existsSync(out) ? Object.fromEntries(readFileSync(out, 'utf8').split('\n').filter(Boolean).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)])) : null), () => this.pane(name));
+    const pid = Number(seen.pid);
+    // held once it is the sleep, whose command no later exec changes: closeAll waits for this process's exit
+    const identity = await until(`${name}'s inert command waiting`, 10_000, () => {
+      const id = processIdentity(pid);
+      return id !== null && / sleep 3600$/.test(id) ? id : null;
+    });
+    this.engines.set(pid, identity);
+    return seen;
+  }
+
   /** Text typed into the pane and sent, as a person types a prompt. */
   async say(name: string, text: string): Promise<void> {
+    refuseOnceHalted(`a prompt to ${name}`);
     this.tmuxSync(['send-keys', '-t', name, '-l', text]);
     await new Promise((wake) => setTimeout(wake, 600));
+    refuseOnceHalted(`a prompt to ${name}`); // the run may have begun to stop while the text was typed
     this.tmuxSync(['send-keys', '-t', name, 'Enter']);
   }
 
   pane(name: string): string {
-    return spawnSync('tmux', [...this.tmux, 'capture-pane', '-p', '-J', '-t', name], { env: this.env, encoding: 'utf8' }).stdout ?? '';
+    return spawnSync('tmux', [...this.tmux, 'capture-pane', '-p', '-J', '-t', name], { env: this.env, encoding: 'utf8', timeout: 10_000 }).stdout ?? '';
   }
 
   close(name: string): void {
-    spawnSync('tmux', [...this.tmux, 'kill-session', '-t', name], { env: this.env });
+    spawnSync('tmux', [...this.tmux, 'kill-session', '-t', name], { env: this.env, timeout: 10_000 });
   }
 
+  /** The tmux server ended and each pane's engine seen to exit, SIGKILL after 20 s; one whose exit is not seen 10 s later throws. */
   async closeAll(): Promise<void> {
-    spawnSync('tmux', [...this.tmux, 'kill-server'], { env: this.env });
+    spawnSync('tmux', [...this.tmux, 'kill-server'], { env: this.env, timeout: 10_000 });
     const running = () => {
       for (const [pid, identity] of this.engines) if (processIdentity(pid) !== identity) this.engines.delete(pid);
       return this.engines.size;
     };
+    // the teardown's own waits: unfenced, since the run's stop is latched by the time it closes the terminals
     try {
-      await until('the terminals’ engines ended', 20_000, () => running() === 0);
+      await settle('the terminals’ engines ended', 20_000, () => running() === 0);
     } catch {
-      for (const [pid, identity] of this.engines) if (processIdentity(pid) === identity) process.kill(pid, 'SIGKILL');
+      for (const [pid, identity] of this.engines) {
+        try {
+          if (processIdentity(pid) === identity) process.kill(pid, 'SIGKILL');
+        } catch {
+          // exited meanwhile
+        }
+      }
+      await settle('the terminals’ engines killed', 10_000, () => running() === 0);
     }
   }
 }
@@ -510,4 +552,20 @@ export function usageOf(s: Scratch): { models: string[]; usage: Required<Usage> 
   walk(join(s.config, 'projects'));
   for (const counted of last.values()) for (const key of Object.keys(usage) as (keyof Usage)[]) usage[key] += counted[key] ?? 0;
   return { models: [...models], usage };
+}
+
+// What a small model's tokens cost, per million, by the model the transcript names (input, output, cache write, cache read)
+const PRICES: [RegExp, [number, number, number, number]][] = [
+  [/haiku-4-5/, [1, 5, 1.25, 0.1]],
+  [/haiku-5-5/, [0.1, 0.5, 0.125, 0.01]],
+];
+
+/** usageOf priced: null where it cannot be (a model the table does not hold, or more than one). */
+export function spendOf(s: Scratch): { models: string[]; usd: number | null; usage: ReturnType<typeof usageOf>['usage'] } {
+  const { models, usage } = usageOf(s);
+  const price = models.length === 1 ? PRICES.find(([match]) => match.test(models[0]!))?.[1] : undefined;
+  if (models.length === 0) return { models, usd: 0, usage };
+  if (price === undefined) return { models, usd: null, usage };
+  const usd = (usage.input_tokens * price[0] + usage.output_tokens * price[1] + usage.cache_creation_input_tokens * price[2] + usage.cache_read_input_tokens * price[3]) / 1e6;
+  return { models, usd, usage };
 }

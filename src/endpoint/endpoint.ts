@@ -1087,8 +1087,11 @@ export class Endpoint implements EndpointModule {
   }
 
   /**
-   * A `state {version}` notice: read until the head reaches `version` (a read in flight may have begun before it). A head
-   * still short of it after that, the read having failed or served less, is read again on the link's backoff
+   * A `state {version}` notice: a read that begins after it (`#syncAfter`), then reads until the head reaches `version`.
+   * A read in flight may have begun before the hub's head moved, and a notice at the head's own version (the hub's
+   * sibling of a state an admin delivered straight to the machine: a fork, or a recovered line's first state) leaves the
+   * head short of nothing, so only a read begun after the notice sees what it announces. A head still short of it after
+   * that, the read having failed or served less, is read again on the link's backoff
    * (`#retries`, key `sync`), toward the highest version announced, until the head reaches it or the link ends; the next
    * welcome reads anyway, and the periodic read stays the backstop. A revocation is a new version, so this is how one
    * reaches the endpoint when its first read fails. Notices are unsigned: one the hub can't serve costs a read per step
@@ -1096,7 +1099,7 @@ export class Endpoint implements EndpointModule {
    */
   async #syncTo(version: number): Promise<void> {
     this.#target = Math.max(this.#target, version);
-    await this.syncNow();
+    await this.#syncAfter();
     if (this.#short()) await this.syncNow();
     this.#chase();
   }

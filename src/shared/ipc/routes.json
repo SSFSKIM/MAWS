@@ -514,6 +514,7 @@
   "engine.relayHealth",
   "engine.relayHealth.cached",
   "engine.sessions",
+  "engine.sheetOwed",
   "engine.shutdown",
   "fs.state",
   "fs.tasks",
@@ -594,6 +595,11 @@
   "spaces.delete",
   "spaces.instructions",
   "spaces.list",
-  "spaces.setInstructions"
+  "spaces.setInstructions",
+  "taskBoard.act",
+  "taskBoard.board",
+  "taskBoard.closed",
+  "taskBoard.state",
+  "taskBoard.task"
  ]
 }

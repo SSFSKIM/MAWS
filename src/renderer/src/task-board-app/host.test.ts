@@ -1,0 +1,155 @@
+// The app's TaskBoardHost (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §18; Q5, Q7; B2's P10, P11): one
+// line a call as `lineText` writes it, no new line for a task that is not current, the same bytes again for a line the
+// door gave no verdict, and the wake's word read from the store each time.
+import { describe, expect, it } from 'vitest';
+import { doneLine, lineText } from '@shared/task-board/lines';
+import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
+import { fakeClient } from '../../../../test/support/fake-client';
+import { answered, EMPTY_BOARD_MEMORY, press, taskMemory, wakeChoice } from '../task-board';
+import { pinTask } from '../task-board/test-support/pin';
+import { TASKS } from './copy';
+import { appTaskBoardHost } from './host';
+
+const PRESSED = '5eed0000-0000-4000-8000-00000000c001'; // a press's key, in the pin's own form
+const line = (key = PRESSED) => doneLine({ key, task: 't1', revision: 2, text: 'logged in with account B', wake: null });
+const wakeOf = (pressed: BoardActLine) => ('wake' in pressed ? pressed.wake : undefined);
+const applied = (key = PRESSED): BoardActResult => ({ ok: true, verdicts: [{ v: 1, key, act: 'done', verdict: 'applied', task: 't1', revision: 2, state: 'done', outcome: 't1.1', told: 'next-start' }] });
+
+function setup(current = true, wakesMaws = false) {
+  const fake = fakeClient();
+  const store = { current: () => current, wakesMaws: () => wakesMaws };
+  return { fake, store, host: appTaskBoardHost(fake.client, store) };
+}
+
+describe('appTaskBoardHost', () => {
+  it('hands the door one line, as lineText writes it, and answers its result', async () => {
+    const { fake, host } = setup();
+    const answered = host.act(line());
+    expect(fake.invoked('taskBoard.act')).toEqual([{ lines: [lineText(line())] }]);
+    await fake.reply('taskBoard.act', applied());
+    expect(await answered).toEqual(applied());
+  });
+
+  it('makes no call for a new line on a task that is not current, and answers it failed', async () => {
+    const { fake, host } = setup(false);
+    expect(await host.act(line())).toEqual({ ok: false, why: 'failed', message: TASKS.notRead });
+    expect(fake.invoked('taskBoard.act')).toEqual([]);
+    expect(host.current('t1')).toBe(false);
+  });
+
+  it('sends a line the door gave no verdict again as the same bytes, current or not, until a verdict', async () => {
+    const { fake, store, host } = setup();
+    const first = host.act(line());
+    await fake.fail('taskBoard.act', 'taskBoard.act did not answer within its budget', 'timeout');
+    expect(await first).toEqual({ ok: false, why: 'failed', message: 'taskBoard.act did not answer within its budget' });
+    store.current = () => false; // the link lost meanwhile: the line pressed before is offered as it was
+    const second = host.act({ ...line(), text: 'something else' }); // whatever the card has become, the kept line goes
+    await fake.reply('taskBoard.act', { ok: false, why: 'busy', message: 'the store is locked' });
+    await second;
+    const third = host.act(line());
+    await fake.reply('taskBoard.act', applied());
+    expect(await third).toEqual(applied());
+    const sent = fake.invoked('taskBoard.act') as { lines: string[] }[];
+    expect(sent.map((call) => call.lines)).toEqual([[lineText(line())], [lineText(line())], [lineText(line())]]);
+    expect(await host.act(line()), 'answered: a new line again, which is not current').toMatchObject({ ok: false, message: TASKS.notRead });
+  });
+
+  // Q5's gap: main lost its link to the daemon before the window heard it, so a card still current was pressed. Main
+  // refuses the act there, marked as never sent (@shared/ipc/unsent), rather than hold it for the next connection. The
+  // door never saw it: the host answers it `refused` and forgets its key, so B2's memory drops the line, and the next
+  // press, once the card reads the new link, builds a new line from what the card now shows, the wake choice included.
+  it('answers refused a line main never sent, so the card builds a new one from the task as it reads again', async () => {
+    const { fake, store, host } = setup();
+    const running = pinTask({}, 't1'); // blocking, its asker running: no box, `wake: null`
+    const first = press(EMPTY_BOARD_MEMORY, running, 'done', host.newKey(), wakeChoice(running, undefined, false).wake);
+    expect(wakeOf(first.line)).toBeNull();
+    const pressed = host.act(first.line);
+    await fake.fail('taskBoard.act', "taskBoard.act: This Mac's daemon is not connected now", 'host_unavailable', { refusal: 'unsent' });
+    const result = await pressed;
+    expect(result).toEqual({ ok: false, why: 'refused', message: TASKS.unsent });
+    const memory = answered(first.memory, first.line.key, result);
+    expect(taskMemory(memory, 't1').pending, 'B2’s memory lets the line go').toBeNull();
+    store.current = () => false; // the window has heard the link go, and come back unread
+    expect(await host.act(first.line), 'the forgotten key is a new line: not before a read').toEqual({ ok: false, why: 'failed', message: TASKS.notRead });
+    expect(fake.invoked('taskBoard.act')).toHaveLength(1);
+    store.current = () => true; // the re-read landed: the asker has stopped, with a thread, and would be woken
+    const stopped = pinTask({ target: { state: 'stopped', wake: 'woken', thread: '7d000000-0000-4000-8000-0000000000b1' } }, 't1');
+    const choice = wakeChoice(stopped, taskMemory(memory, 't1'), false);
+    expect(choice).toEqual({ box: true, wake: true });
+    const second = press(memory, stopped, 'done', host.newKey(), choice.wake);
+    expect([second.line.key === first.line.key, wakeOf(second.line)]).toEqual([false, true]);
+    const going = host.act(second.line);
+    await fake.reply('taskBoard.act', applied(second.line.key));
+    await going;
+    expect((fake.invoked('taskBoard.act') as { lines: string[] }[]).map((call) => call.lines)).toEqual([[lineText(first.line)], [lineText(second.line)]]);
+  });
+
+  // The supervisor answers `host_unavailable` too, unmarked, for a call it sent when its link closed before the answer:
+  // the door may have applied it, so its line is kept and sent again as the same bytes, current or not
+  it('keeps a line whose call the link lost after sending it, and sends it again as the same bytes', async () => {
+    const { fake, store, host } = setup();
+    const first = host.act(line());
+    await fake.fail('taskBoard.act', 'machine was recycled before answering taskBoard.act', 'host_unavailable');
+    expect(await first).toMatchObject({ ok: false, why: 'failed' });
+    store.current = () => false;
+    const second = host.act({ ...line(), text: 'something else' });
+    await fake.reply('taskBoard.act', applied());
+    expect(await second).toEqual(applied());
+    expect((fake.invoked('taskBoard.act') as { lines: string[] }[]).map((call) => call.lines)).toEqual([[lineText(line())], [lineText(line())]]);
+  });
+
+  it('keeps a line let go before when main refuses its resend: the door may hold the first sending', async () => {
+    const { fake, store, host } = setup();
+    const first = host.act(line());
+    await fake.fail('taskBoard.act', 'taskBoard.act did not answer within its budget', 'timeout');
+    await first;
+    store.current = () => false;
+    const second = host.act(line());
+    await fake.fail('taskBoard.act', "taskBoard.act: This Mac's daemon is not connected now", 'host_unavailable', { refusal: 'unsent' });
+    expect(await second, 'still unknown: offered again as it was').toMatchObject({ ok: false, why: 'failed' });
+    const third = host.act(line()); // still not current: the kept line goes as it was
+    await fake.reply('taskBoard.act', applied());
+    expect(await third).toEqual(applied());
+    expect(fake.invoked('taskBoard.act')).toHaveLength(3);
+  });
+
+  it('lets a line go when the call was refused whole', async () => {
+    const { fake, store, host } = setup();
+    const refused = host.act(line());
+    await fake.reply('taskBoard.act', { ok: false, why: 'refused', message: 'more than fifty lines' });
+    await refused;
+    store.current = () => false;
+    expect(await host.act(line())).toMatchObject({ ok: false, message: TASKS.notRead });
+    expect(fake.invoked('taskBoard.act')).toHaveLength(1);
+  });
+
+  it('answers a call that rejects as failed', async () => {
+    const fake = fakeClient();
+    const client = { ...fake.client, invoke: () => Promise.reject(new Error('the bridge is gone')) };
+    const host = appTaskBoardHost(client, { current: () => true, wakesMaws: () => false });
+    expect(await host.act(line())).toEqual({ ok: false, why: 'failed', message: 'the bridge is gone' });
+  });
+
+  it('reads whether MAWS wakes a MAWS-run session from the store each time it is asked', () => {
+    let wakes = false;
+    const fake = fakeClient();
+    const host = appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => wakes });
+    expect(host.wakesMawsSessions).toBe(false);
+    wakes = true;
+    expect(host.wakesMawsSessions).toBe(true);
+  });
+
+  it('mints a lower-case UUID for each press', () => {
+    const { host } = setup();
+    const keys = [host.newKey(), host.newKey()];
+    for (const key of keys) expect(key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(keys[0]).not.toBe(keys[1]);
+  });
+
+  it('opens an http or https link in the system’s browser, and no other', () => {
+    const fake = fakeClient({ 'layout.openExternal': undefined });
+    const host = appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => false });
+    for (const url of ['https://console.example.com/login', 'http://localhost:3000/', 'mailto:someone@example.com', 'javascript:alert(1)', 'file:///etc/hosts', 'not a url']) host.openLink(url);
+    expect(fake.invoked('layout.openExternal')).toEqual([{ url: 'https://console.example.com/login' }, { url: 'http://localhost:3000/' }]);
+  });
+});

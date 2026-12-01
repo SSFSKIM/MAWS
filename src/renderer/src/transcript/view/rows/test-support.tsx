@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { vi } from 'vitest';
 import { at } from '../../../../../../test/support/machine';
 import { useTranscriptStore } from '../../../stores/transcript';
+import type { SheetSessionKnown } from '../../../stores/sheet';
 import type { Row, RowId } from '../../model/rows';
 import type { TranscriptSource } from '../../source/types';
 import { Disclosures, NO_ACTIONS, TranscriptProvider, type AnswerActionsSource, type RewindInterface, type TranscriptActions } from '../context';
@@ -39,6 +40,7 @@ export function spyActions(): TranscriptActions {
     openAsk: vi.fn(), openDelivered: vi.fn(async () => null), revealDelivered: vi.fn(async () => null), // E1
     openSideThread: vi.fn(), // E3
     openSheet: vi.fn(), // the question sheet's C3 M4
+    openTaskBoard: vi.fn(), // the Task Board's B3 M3
     replyToPeer: vi.fn(async () => {}), peerReplies: NO_ACTIONS.peerReplies, // E7
     openArtifact: vi.fn(), // E2; P3-L M6b
     // E4d start
@@ -59,6 +61,7 @@ export function renderRow(
     variant?: 'session' | 'child';
     answerActions?: AnswerActionsSource; // UX wave U3b: the mount's placement of the answers' action rows
     keepInPlace?: (rowId: RowId, ms: number) => void; // board ticket 789: the mounted list's anchor
+    sheetSession?: SheetSessionKnown; // the question sheet's C6.2: what the app's panes say of the session for its sheet
   } = {},
 ) {
   const actions = options.actions ?? spyActions();
@@ -68,6 +71,7 @@ export function renderRow(
     ...(options.sessionCwd !== undefined && { sessionCwd: options.sessionCwd }),
     ...(options.answerActions !== undefined && { answerActions: options.answerActions }),
     ...(options.keepInPlace !== undefined && { keepInPlace: options.keepInPlace }),
+    ...(options.sheetSession !== undefined && { sheetSession: options.sheetSession }),
   };
   const view = render(
     <TranscriptProvider value={value}>

@@ -12,9 +12,9 @@ import type { CommandSpec } from './common';
 export const HISTORY_LIMIT_MAX = 200; // a page's bound, and its size when none is asked
 
 // One entry. `id` is the journal's, a cursor for `history`'s `before`; `src` is the entry's origin, unique in the
-// journal (lane A: the host event's `<project>/<writer>/<seq>`; lane B: `<project>/lane-b/<appSessionId>/<anchor>`), so
-// a resend or a replay records nothing new. `at` is when it was said (a question asked, an answer given), normalized to
-// ISO-8601 in UTC.
+// journal (lane A: the host event's `<project>/<writer>/<seq>`; lane B: `<project>/lane-b/<appSessionId>/<anchor>`; a
+// sheet's question and its outcome, by either lane: `sheetSrc`), so a resend or a replay records nothing new. `at` is
+// when it was said (a question asked, an answer given), normalized to ISO-8601 in UTC.
 export const HostEntrySchema = z.strictObject({
   id: z.string().min(1),
   project: z.string().min(1),
@@ -28,6 +28,25 @@ export const HostEntrySchema = z.strictObject({
   src: z.string().min(1),
 });
 export type HostEntry = z.infer<typeof HostEntrySchema>;
+// The question sheet's C5 (F25, §Z): a sheet question's entry and its outcome's, whichever lane tells it first and
+// whoever holds the session (lane B from the live call and the record, lane A from sminos's `sheet:<session>:<id>`):
+// `<project>/sheet/<engine session>/<id>` and `…/answered`, each part URI-encoded as lane B's anchors are, so the
+// journal's unique `src` keeps the first arrival of each.
+export const sheetSrc = (project: string, engineSessionId: string, id: string, kind: 'question' | 'answered'): string =>
+  [project, 'sheet', engineSessionId, id, ...(kind === 'answered' ? ['answered'] : [])].map(encodeURIComponent).join('/');
+
+/** The parts of a `sheetSrc`, decoded; null for any other src. */
+export function sheetOfSrc(src: string): { project: string; engineSessionId: string; id: string; kind: 'question' | 'answered' } | null {
+  const parts = src.split('/');
+  if (parts[1] !== 'sheet' || !(parts.length === 4 || (parts.length === 5 && parts[4] === 'answered'))) return null;
+  try {
+    const [project, , engineSessionId, id] = parts.map(decodeURIComponent);
+    return { project: project!, engineSessionId: engineSessionId!, id: id!, kind: parts.length === 4 ? 'question' : 'answered' };
+  } catch {
+    return null; // not of the encoding sheetSrc writes
+  }
+}
+
 // What a source hands the journal: everything but the journal's own id.
 export const NewHostEntrySchema = HostEntrySchema.omit({ id: true });
 export type NewHostEntry = z.infer<typeof NewHostEntrySchema>;

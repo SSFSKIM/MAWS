@@ -345,6 +345,30 @@ describe('FileSessionStateStore: infrastructure (O16 D69)', () => {
   });
 });
 
+describe('FileSessionStateStore: the sheet’s hold (the question sheet’s C5, M4)', () => {
+  const file = () => join(userData, 'engine-host', 'state', `${ID}.json`);
+  it('reads empty until saved, then the keys, through the other writes and a new store; an empty hold removes the field', async () => {
+    const store = new FileSessionStateStore(userData);
+    expect(await store.loadSheetHold(ID)).toEqual([]);
+    await store.saveSheetHold(ID, ['k-main-0001', 'k-rest-0001']);
+    await Promise.all([store.saveOwedInterrupt(ID, true), store.saveQueue(ID, { entries: [entry()], paused: false })]);
+    expect(await new FileSessionStateStore(userData).loadSheetHold(ID)).toEqual(['k-main-0001', 'k-rest-0001']);
+    await store.saveSheetHold(ID, []);
+    expect(JSON.parse(await readFile(file(), 'utf8'))).not.toHaveProperty('sheetHold');
+    expect(await new FileSessionStateStore(userData).loadQueue(ID)).toMatchObject({ entries: [entry()] });
+  });
+
+  it('a hold this build cannot read is dropped, never a reason to move the state file aside', async () => {
+    const store = new FileSessionStateStore(userData);
+    await store.saveOwedInterrupt(ID, true);
+    await writeFile(file(), JSON.stringify({ ...JSON.parse(await readFile(file(), 'utf8')), sheetHold: 'k-main-0001' }));
+    const fresh = new FileSessionStateStore(userData, { warn: () => {} });
+    expect(await fresh.loadSheetHold(ID)).toEqual([]);
+    expect(await fresh.loadOwedInterrupt(ID)).toBe(true);
+    expect((await readdir(join(userData, 'engine-host', 'state'))).filter((name) => name.includes('corrupt'))).toEqual([]);
+  });
+});
+
 describe('FileSessionStateStore: the cron record (P5 O2 M2, P5 Decision Log 49)', () => {
   const record = { sessionCrons: [{ id: 'c1', schedule: '0 3 * * *', recurring: true, prompt: 'nightly' }], toolSinceStop: false };
   it('round-trips through a new instance; never written, it is null', async () => {

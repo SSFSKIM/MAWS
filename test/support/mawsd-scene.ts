@@ -3,7 +3,7 @@
 // layer and runtime on real Unix sockets (fake-supervisor.ts), spawned through a fake spawn with fake pids whose liveness
 // the test owns. Its clients are either a raw app (`RawApp`: the hello, then C1's envelope through the real SocketPort)
 // or main's own host supervisor over the relayed detached transport (`appHosts`).
-import type { SpawnOptions } from 'node:child_process';
+import { ChildProcess, type SpawnOptions } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createConnection, type Socket } from 'node:net';
@@ -27,6 +27,7 @@ import { registerAttachment } from '../../src/engine-host/attachment';
 import { procStartOf } from '../../src/engine-host/supervisor-files';
 import { ptyHostSocketPath } from '../../src/pty-host/files';
 import { fakeProfile, FakeProcesses, FakeSupervisor, type FakeProfile, type FakeSupervisorOptions } from './fake-supervisor';
+import { exitOf, running } from './host-exit';
 
 // P5 O3-D M5b (D47): a raw app's hello lists what an app listed before the cutover (no `machine.spine`): the existing
 // daemon tests' apps, which a daemon with `claimSpine` off serves as before; a test of the cutover names its own list
@@ -38,11 +39,11 @@ export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve
 // What the stand-in engine host serves: every command it is sent, read as received (z.unknown), so a test sees the
 // relay's inputs exactly; one event, `probe.event`, whose payload is anything (keys no registry names included).
 const ANY = { input: z.unknown(), output: z.unknown(), owner: 'engine-host' as const };
-export const ENGINE_COMMANDS = ['engine.ping', 'host.interest', 'host.stopAll', 'host.configure', 'host.exitWhenIdle', 'host.supervisorStatus', 'host.attachment' /* P5 O3-D M3 */, 'host.handover' /* P5 O16 M3b */, 'probe.newer', 'host.op', 'session.rewind' /* P5 O3-D M5a (D47): what reaches the host raw */, 'artifacts.content' /* P5 O5 M2: the artifact endpoint's lookup */, 'maws.artifact.captured', 'maws.artifact.exported' /* P5 O5 M4: the render seam's answers */, 'artifacts.get' /* P5 O5 M4: a render host's snapshot read */, 'maws.pane.answer', 'maws.artifact.datasetRefreshed', 'artifacts.datasetRefreshRequest' /* P5 O16 M3b fix wave 2: the completions a drain waits for */, 'host.browserWork' /* P5 O17 M3: mawsd's browser-work snapshot */, 'engine.models' /* P5 O7 M9: the older host's legacy key */] as const;
+export const ENGINE_COMMANDS = ['engine.ping', 'host.interest', 'host.stopAll', 'host.configure', 'host.exitWhenIdle', 'host.supervisorStatus', 'host.attachment' /* P5 O3-D M3 */, 'host.handover' /* P5 O16 M3b */, 'probe.newer', 'host.op', 'session.rewind' /* P5 O3-D M5a (D47): what reaches the host raw */, 'artifacts.content' /* P5 O5 M2: the artifact endpoint's lookup */, 'maws.artifact.captured', 'maws.artifact.exported' /* P5 O5 M4: the render seam's answers */, 'artifacts.get' /* P5 O5 M4: a render host's snapshot read */, 'maws.pane.answer', 'maws.artifact.datasetRefreshed', 'artifacts.datasetRefreshRequest' /* P5 O16 M3b fix wave 2: the completions a drain waits for */, 'host.browserWork' /* P5 O17 M3: mawsd's browser-work snapshot */, 'engine.models' /* P5 O7 M9: the older host's legacy key */, 'engine.sheetOwed' /* the question sheet's C5, M4: the teller's table */] as const;
 const ENGINE_REGISTRY = {
   commands: Object.fromEntries(ENGINE_COMMANDS.map((name) => [name, ANY])),
-  events: { 'probe.event': z.unknown(), 'maws.artifact.capture': z.unknown(), 'maws.artifact.export': z.unknown() /* P5 O5 M4: the bridges' requests */, 'session.status': z.unknown() /* P5 O5 M5: the cua socket's peer check reads it raw */, 'maws.pane.show': z.unknown() /* P5 O16 M3b fix wave 2 */, 'host.supervisorStatus': z.unknown() /* M3c fix wave 3: handOver's */, 'host.browserIdle': z.unknown() /* P5 O17 M5: the idle release's ask */, 'engine.prestart': z.unknown() /* ticket 851: a prestart's word, the endpoint's */ },
-  hostEvents: ['probe.event', 'maws.artifact.capture', 'maws.artifact.export', 'session.status', 'maws.pane.show', 'host.supervisorStatus', 'host.browserIdle', 'engine.prestart'],
+  events: { 'probe.event': z.unknown(), 'maws.artifact.capture': z.unknown(), 'maws.artifact.export': z.unknown() /* P5 O5 M4: the bridges' requests */, 'session.status': z.unknown() /* P5 O5 M5: the cua socket's peer check reads it raw */, 'maws.pane.show': z.unknown() /* P5 O16 M3b fix wave 2 */, 'host.supervisorStatus': z.unknown() /* M3c fix wave 3: handOver's */, 'host.browserIdle': z.unknown() /* P5 O17 M5: the idle release's ask */, 'engine.prestart': z.unknown() /* ticket 851: a prestart's word, the endpoint's */, 'session.eventBatch': z.unknown() /* the question sheet's C5, M4: a session's events, which load a cold spine */ },
+  hostEvents: ['probe.event', 'maws.artifact.capture', 'maws.artifact.export', 'session.status', 'maws.pane.show', 'host.supervisorStatus', 'host.browserIdle', 'engine.prestart', 'session.eventBatch'],
   ptyHostEvents: [],
   machineEvents: [],
   mainOnly: new Set<string>(),
@@ -80,7 +81,7 @@ export class StandIn {
     readonly kind: 'engine-host' | 'pty-host',
     answers: Record<string, (input: unknown) => unknown> = {},
   ) {
-    this.answers = kind === 'pty-host' ? { 'pty.list': () => ({ ptys: [] }), ...answers } : answers;
+    this.answers = kind === 'pty-host' ? { 'pty.list': () => ({ ptys: [] }), ...answers } : { 'engine.sheetOwed': () => ({ held: [] }), ...answers }; // the table taken, nothing held
   }
 
   private readonly answers: Record<string, (input: unknown) => unknown>;
@@ -185,6 +186,10 @@ export class MawsdScene {
   readonly apps: RawApp[] = [];
   readonly appSupervisors: HostSupervisor[] = [];
   readonly daemons: RunningDaemon[] = [];
+  // Every child process this process starts while the scene stands: among them the commands its daemon's services run
+  // (a stand-in `sminos` named in MAWS_SMINOS_CLI writes under the root as it starts), which the daemon's stop does not
+  // wait for. ChildProcess's own `spawn`, which execFile and spawn both call, is not in Node's types.
+  private readonly started = vi.spyOn(ChildProcess.prototype as ChildProcess & { spawn(options: SpawnOptions): void }, 'spawn');
   // What a spawn of each host starts (by default a StandIn served at once); null starts nothing
   engineSpawn: StandInOptions | null = {};
   ptySpawn: StandInOptions | HostBringUp | null = {};
@@ -338,6 +343,10 @@ export class MawsdScene {
     for (const hosts of this.appSupervisors) hosts.stop();
     await Promise.all(this.daemons.map((daemon) => daemon.stop('test over')));
     for (const supervisor of this.supervisors) await supervisor.die();
+    // A command still running writes on after the sweep has passed it, and the root's rmdir fails ENOTEMPTY: each is
+    // waited for until none runs, and the sweep, which is synchronous, follows in the same turn
+    const children = () => (this.started.mock.contexts as ChildProcess[]).filter(running);
+    for (let left = children(); left.length > 0; left = children()) await Promise.all(left.map(exitOf));
     rmSync(this.root, { recursive: true, force: true });
   }
 }

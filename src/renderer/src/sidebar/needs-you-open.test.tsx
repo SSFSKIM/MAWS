@@ -11,6 +11,9 @@ import { fakeClient } from '../../../../test/support/fake-client';
 import { at, TEST_MACHINE } from '../../../../test/support/machine';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import { useAttention } from '../stores/attention';
+import { useLayout } from '../stores/layout'; // the Task Board's B3 M3
+import { addressOf } from '@shared/machine/address'; // the Task Board's B3 M3
+import { OTHER_MACHINE } from '../../../../test/support/machine'; // the Task Board's B3 M3
 import { fillStores, pageScenario, resetShellStores, scenarioFile } from '../test-support/shell-stores';
 import { preloadOf } from '../test-support/preload-of';
 import { Sidebar } from './Sidebar';
@@ -101,5 +104,31 @@ describe('a Needs-you row’s open', () => {
     expect(mark().dataset.tone).toBe('warning');
     view.unmount();
     off();
+  });
+
+  // The Task Board's B3 M3 (Q12; §19): a row whose item is this machine's task reads "Task for you" and opens the board at
+  // the task, moving no tab and going to no request; another machine's task is that machine's, and opens its session as
+  // any item of it does
+  it('a row of this machine’s task reads Task for you and opens the board at it, with no tab moved; another machine’s opens no board', () => {
+    const session = idOf('Fix sidebar drag');
+    const task = pageItem(session, 'async_input', '2026-09-01T00:00:00.000Z', { id: 'board:t7' as AttentionId, request: { requestId: 't7' as never, toolUseId: null, taskId: null, agentId: null }, summary: 'Log in to the cloud console' });
+    const later = pageItem(session, 'permission', '2026-09-02T00:00:00.000Z');
+    act(() => useAttention.getState().applyChanged({ appSessionId: session, items: [task, later] }, TEST_MACHINE));
+    const tabs = JSON.stringify(useLayout.getState().main);
+    const view = render(<Sidebar />);
+    expect(rowOf('Fix sidebar drag').getAttribute('aria-label')).toMatch(/ · Task for you$/);
+    fireEvent.click(rowOf('Fix sidebar drag'));
+    expect(useLayout.getState().destination).toEqual({ kind: 'taskBoard', task: 't7' });
+    expect(JSON.stringify(useLayout.getState().main), 'no tab opened or moved').toBe(tabs);
+    expect(shown).toEqual([]);
+    view.unmount();
+
+    act(() => useLayout.getState().closeDestination());
+    const theirs = { ...task, id: addressOf(OTHER_MACHINE, 'board:t7') as AttentionId };
+    act(() => useAttention.getState().applyChanged({ appSessionId: session, items: [theirs, later] }, TEST_MACHINE));
+    render(<Sidebar />);
+    fireEvent.click(rowOf('Fix sidebar drag'));
+    expect(useLayout.getState().destination, 'no board of this machine’s').toBeNull();
+    expect(shown, 'nothing of a transcript shows another store’s task').toEqual([]);
   });
 });

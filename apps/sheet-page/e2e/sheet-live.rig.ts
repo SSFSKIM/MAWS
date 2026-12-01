@@ -24,8 +24,8 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { SHEET_WORDS } from '../../../src/renderer/src/sheet/copy';
 import { PAIRING } from '../src/copy';
 import {
-  BARRIER, Daemon, envelopes, hasRecord, idle, inboxBytes, inboxLines, liveConfig, messagesAfter, NO_SURFACE, presences, README, recordState, removeScratch, ROOT, sheetCalls, sminos, surfaces,
-  Terminals, transcriptRows, until, uploadsOf, usageOf, writeScratch, type LiveConfig, type Scratch,
+  BARRIER, Daemon, envelopes, hasRecord, idle, inboxBytes, inboxLines, liveConfig, messagesAfter, NO_SURFACE, presences, README, recordState, removeScratch, ROOT, sheetCalls, sminos, spendOf, surfaces,
+  Terminals, transcriptRows, until, uploadsOf, writeScratch, type LiveConfig, type Scratch,
 } from './live';
 import { observe } from './observe';
 
@@ -39,20 +39,6 @@ const REWRITE = (id: string, question: string) =>
   `Call the tool ${'mcp__sminos__AskUserQuestion'} exactly once, with exactly this JSON as its input: ${JSON.stringify({ ask: [{ id, question, options: [{ label: 'Weekdays only' }, { label: 'Every day' }] }] })} . Then reply with only the first line of the tool's result.`;
 const ASK_LATE = `Call the tool mcp__sminos__AskUserQuestion exactly once, with exactly this JSON as its input: ${JSON.stringify({ ask: [{ question: 'Should the importer skip a route whose CSV is empty?', options: [{ label: 'Skip it' }, { label: 'Fail loudly' }] }] })} . Then reply with only the result of the tool, word for word.`;
 const TYPED = { comment: 'The middle one, but only from spring.', second: 'Keep the North Quay stop.', third: 'Start with route R1.', draft: 'Only on weekdays, as the harbour office does it.', stale: 'Weekdays, please.', page: 'From the page.', queued: 'Queued from the page.', again: 'Answered again from the page.' };
-
-// What a small model's tokens cost, per million, by the model the transcript names (input, output, cache write, cache read)
-const PRICES: [RegExp, [number, number, number, number]][] = [
-  [/haiku-4-5/, [1, 5, 1.25, 0.1]],
-  [/haiku-5-5/, [0.1, 0.5, 0.125, 0.01]],
-];
-function spendOf(s: Scratch): { models: string[]; usd: number | null; usage: ReturnType<typeof usageOf>['usage'] } {
-  const { models, usage } = usageOf(s);
-  const price = models.length === 1 ? PRICES.find(([match]) => match.test(models[0]!))?.[1] : undefined;
-  if (models.length === 0) return { models, usd: 0, usage };
-  if (price === undefined) return { models, usd: null, usage };
-  const usd = (usage.input_tokens * price[0] + usage.output_tokens * price[1] + usage.cache_creation_input_tokens * price[2] + usage.cache_read_input_tokens * price[3]) / 1e6;
-  return { models, usd, usage };
-}
 
 const cards = (page: Page) => page.locator('[data-sheet-question]');
 const card = (page: Page, id: string) => page.locator(`[data-sheet-question="${id}"]`);

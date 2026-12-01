@@ -56,6 +56,7 @@ import { SectionHeading } from './SectionHeading';
 import { HubNotice } from './HubNotice'; // P5 O7 M2
 import { hiddenNodeId, moreNodeId, projectNodeId, sessionNodeId, treeCommand, TreeContext, type TreeNode } from './tree';
 import { SEARCH_IN_CONVERSATIONS } from './copy';
+import { TasksRow } from '../task-board-app/TasksRow'; // the Task Board's B3 M2
 
 export function Sidebar() {
   const sessionsLoaded = useSessions((s) => s.loaded);
@@ -599,6 +600,7 @@ function SidebarDestinations({ children }: { children: ReactNode }) {
   return <nav aria-label="App destinations" className="shrink-0 px-2.5 pt-2.5 pb-1">
     {children}
     <NewChatRow />
+    <TasksRow /* the Task Board's B3 M2 (N1): drawn while the board is on */ />
     <DestinationRow kind="projects" />
     <ArtifactsRow />
     <DestinationRow kind="customize" />

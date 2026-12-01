@@ -183,8 +183,7 @@ export const TO_HUMAN_SUPPLEMENT = SUPPLEMENT.text;
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, Interfaces §F, D12): supplement 4, appended in place
 // of 3 beside the plugin's style for a session whose question tool is the engine's own (`question: 'engine'`), which
 // lists no `mcp__maws__ask`. A session's question tool is fixed at its start, so the supplement its prompt recorded is
-// always the one its launches want. Ticket 600 (sminos's question in a session MAWS runs) brings a supplement 5 that
-// names sminos's tool where it is registered.
+// the one its launches want, unless a host makes the launch a sheet launch, which appends supplement 5 (below).
 const ASK_ENGINE = 'Ask the human with the native AskUserQuestion; it waits for their answer. Neither `mcp__sminos__AskUserQuestion` nor `mcp__doperpowers__AskUserQuestion` is available here.';
 
 const SUPPLEMENT_4: ContractText = {
@@ -196,6 +195,22 @@ This session runs in MAWS. ${ASK_ENGINE}`,
 
 export const TO_HUMAN_SUPPLEMENT_ENGINE_VERSION = SUPPLEMENT_4.version;
 export const TO_HUMAN_SUPPLEMENT_ENGINE = SUPPLEMENT_4.text;
+
+// The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F6, §R; X18 as amended):
+// supplement 5, appended in place of 4 for a session whose question tool is the engine's on a host that makes it a sheet
+// launch (engine.questionSheet). MAWS cannot know whether the session's sminos took the sheet (not installed, its hooks
+// off, or a build that knows no form 2), so the text names sminos's tool where it is listed and the engine's own where it
+// is not; supplement 4's "is not available here" would be false in every session this serves. A session recorded under 4
+// and launched as a sheet launch has its prompt rendered anew (decideFlags).
+const ASK_SHEET = 'Ask the human with `mcp__sminos__AskUserQuestion` where it is listed: it puts your questions on this session\'s sheet and returns at once, and their answers reach you later, each naming its question by id and the options they picked by label. Where it is not listed, ask with the native AskUserQuestion, which waits for their answer. `mcp__doperpowers__AskUserQuestion` is not available here.';
+
+const SUPPLEMENT_5: ContractText = {
+  version: 5,
+  text: `${SUPPLEMENT_HEADER(5)}\n\nThis session runs in MAWS. ${ASK_SHEET}`,
+};
+
+export const TO_HUMAN_SUPPLEMENT_SHEET_VERSION = SUPPLEMENT_5.version;
+export const TO_HUMAN_SUPPLEMENT_SHEET = SUPPLEMENT_5.text;
 
 // P4-R7y's alias (2026-10-21, the owner's ask; withdrawn by P4-R7z): the text a SessionStart hook gave the model at
 // every start of a lane-on session, and P4-A2 appended to the system prompt under hooks off, saying the plugin's message

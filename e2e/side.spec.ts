@@ -372,6 +372,38 @@ async function commentOnLine(review: Locator, path: string, side: 'old' | 'new',
   return card;
 }
 
+// The owner, 2026-12-01: the side chat over the pane's corner is resized from its free edges, the left, the top and the
+// corner between them, its bottom right staying where it is; a drag that crosses the transcript selects none of it and
+// holds on outside the card; the edges take the pane resizers' keys; a double-click returns the default; and the one size
+// every side chat shares is kept under the layout key `btw.size`. The card is left at its default size.
+async function resizeAtCorner(page: Page, card: Locator): Promise<void> {
+  const stored = async () => (value(await invoke(page, 'layout.get', { key: 'btw.size' })) as { value: unknown }).value;
+  const box = async () => (await card.boundingBox())!;
+  const start = await box();
+  expect(Math.round(start.width), 'the default width').toBe(320);
+  const grip = (await card.locator('[data-btw-resize="corner"]').boundingBox())!;
+  await page.mouse.move(grip.x + 4, grip.y + 4);
+  await page.mouse.down();
+  await page.mouse.move(grip.x - 116, grip.y - 96, { steps: 8 }); // out of the card, over the transcript
+  await page.mouse.up();
+  const dragged = await box();
+  const near = (actual: number, expected: number, what: string) => expect(Math.abs(actual - expected), `${what}: ${actual} against ${expected}`).toBeLessThanOrEqual(1);
+  near(dragged.width, 440, '120 px wider');
+  near(dragged.height, Math.max(200, Math.round(start.height)) + 100, '100 px taller (from 200 px, the least, for a shorter card)');
+  near(dragged.x + dragged.width, start.x + start.width, 'its right edge where it was');
+  near(dragged.y + dragged.height, start.y + start.height, 'its bottom edge where it was');
+  expect(await page.evaluate(() => String(window.getSelection())), 'no text selected by the drag').toBe('');
+  const width = card.getByRole('separator', { name: 'Resize side chat width' });
+  await width.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(async () => Math.round((await box()).width), { message: 'a key 8 px wider' }).toBe(448);
+  await expect.poll(stored, { message: 'kept under btw.size' }).toEqual({ version: 1, w: 448, h: Math.round(dragged.height) });
+  await width.dblclick();
+  await expect.poll(async () => Math.round((await box()).width), { message: 'the default again' }).toBe(320);
+  near((await box()).height, start.height, 'its content’s height again');
+  await expect.poll(stored, { message: 'the default kept' }).toEqual({ version: 1, w: null, h: null });
+}
+
 test.describe('side threads, Send to main and /btw (E3)', () => {
   test('1. the gutter’s comment mark opens the sheet: titled by the line, "Send to main" unchecked (a side thread), Send disabled until text', async () => {
     const c = await begin((cwd, dir) => [parentJournal(cwd).write(dir, 'parent')]);
@@ -702,11 +734,15 @@ test.describe('side threads, Send to main and /btw (E3)', () => {
     await expect(corner).toBeVisible();
     await expect(corner.locator('[data-side-exchange="answered"]').first()).toContainText('ZEBRA');
     await expect(foot).toHaveCount(0);
+    await resizeAtCorner(page, corner);
     await pressSessionCards(page);
     await expect(column).toBeVisible();
     await expect(foot).toBeVisible();
     await expect(corner).toHaveCount(0);
     await expect(foot.locator('[data-side-exchange="answered"]').first()).toContainText('ZEBRA');
+    // at the foot the card keeps the column's width: its top edge alone resizes it
+    await expect(foot.getByRole('separator', { name: 'Resize side chat height' })).toHaveCount(1);
+    await expect(foot.getByRole('separator', { name: 'Resize side chat width' })).toHaveCount(0);
     // Turned on again, the column is mounted anew, and the git store keeps nothing of a checkout its last holder let go
     // (`stores/git.ts`), so the first card draws without its branch and change rows until git answers. The boxes are
     // compared once the card holds what it held; the comparison itself stays one reading.

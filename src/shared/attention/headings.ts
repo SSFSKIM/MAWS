@@ -1,6 +1,7 @@
 // The kind line of an attention item (C5's copy): the glyph, its tone and the words, so the Needs-you row, the hover
 // preview and C7's request card read alike. Typed per kind, so a new kind fails typecheck until it has a line.
 import type { AttentionItem } from '../graph/attention';
+import { BOARD_HEADING, isBoardItem } from './board-item';
 
 export type AttentionTone = 'warning' | 'info' | 'danger' | 'accent'; // P2-C (2026-10-10): accent, the must-read's
 
@@ -19,3 +20,10 @@ export const ATTENTION_HEADINGS: Readonly<Record<AttentionItem['kind'], { char: 
   essential_unread: { char: '◆', tone: 'accent', text: 'Must read' },
   // P2-C end
 };
+
+/**
+ * An item's line: its kind's, but for a board item (the Task Board's B3, Q8), which is of kind `async_input` and reads
+ * the task's mark and "Task for you". Every reader that draws an item's words reads them here.
+ */
+export const headingOf = (item: Pick<AttentionItem, 'id' | 'kind'>): { readonly char: string; readonly tone: AttentionTone; readonly text: string } =>
+  isBoardItem(item.id) ? BOARD_HEADING : ATTENTION_HEADINGS[item.kind];

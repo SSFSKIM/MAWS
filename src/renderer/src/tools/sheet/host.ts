@@ -4,7 +4,15 @@
 // are and saved under the record's `uploads/` (`sheet.upload`), a link opens as the transcript's open, and a reference's
 // file opens beside the chat in the session's own folder. `appSessionId` is the session the sheet is of: a file opens
 // on its machine and a loopback link in its in-app browser.
+//
+// The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md Z15, Z6): a session of
+// another machine gets that machine's host. It says `by: 'maws'` and mints keys as this one does; a Send is `sheet.put`
+// at the machine (main's adapter makes it one act there and answers it in the sheet's own terms), a body `sheet.body`
+// there, a body the machine could not send to this device `{ kind: 'too-large' }`. It has no `saveImage` (a paste is not
+// offered for another machine in this unit) and no `openFile` (a reference's file lives on the other Mac).
 import type { AppSessionId } from '@shared/graph/ids';
+import { isAddress, machineOf } from '@shared/machine/address';
+import type { MachineRef } from '@shared/machine/ref';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { SheetImageType, SheetPutResult } from '@shared/sheet/model';
 import { downscaleImage } from '../../composer/editor/attachments';
@@ -16,6 +24,7 @@ import { registeredActions } from '../../transcript/view/registry';
 const failed = (message: string): SheetPutResult => ({ ok: false, why: 'failed', message });
 
 export function appSheetHost(appSessionId: AppSessionId | null, client: MawsBridge = ipc): SheetHost {
+  if (appSessionId !== null && isAddress(appSessionId) && machineOf(appSessionId) !== client.localMachine) return remoteSheetHost(appSessionId, machineOf(appSessionId), client);
   return {
     by: 'maws',
     newKey: () => `maws-${crypto.randomUUID()}`,
@@ -40,5 +49,25 @@ export function appSheetHost(appSessionId: AppSessionId | null, client: MawsBrid
       }
     },
     openFile: (abs, line) => void openFile(appSessionId, abs, line),
+  };
+}
+
+// Z15: another machine's session's host.
+function remoteSheetHost(appSessionId: AppSessionId, machine: MachineRef, client: MawsBridge): SheetHost {
+  return {
+    by: 'maws',
+    newKey: () => `maws-${crypto.randomUUID()}`,
+    // main answers a put it could make in the sheet's own terms; an invoke that failed is `failed`, held to be sent again
+    send: async (session, lines) => {
+      const result = await client.invoke('sheet.put', { session, lines }, { machine }).catch((error: unknown) => ({ ok: false as const, error: { message: error instanceof Error ? error.message : String(error) } }));
+      return result.ok ? result.value : failed(result.error.message);
+    },
+    openLink: (url) => registeredActions().openExternal(url, appSessionId),
+    // Z6: the refusal `too-large` is the one failure that is not `gone`, as the local host answers a failed read
+    body: async (session, of) => {
+      const result = await client.invoke('sheet.body', { session, of }, { machine }).catch(() => null);
+      if (result?.ok) return result.value;
+      return (result?.error.issues as { refusal?: unknown } | undefined)?.refusal === 'too-large' ? { kind: 'too-large' } : { kind: 'gone' };
+    },
   };
 }

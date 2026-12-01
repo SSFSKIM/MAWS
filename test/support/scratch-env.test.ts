@@ -24,7 +24,14 @@ describe('launchEnvironment', () => {
       MAWS_E2E: '1', MAWS_USER_DATA: '/tmp/maws-e2e-x', CLAUDE_CONFIG_DIR: '/tmp/maws-e2e-x/claude-config', MAWS_CLAUDE_USAGE_DIR: '/tmp/maws-e2e-x/claude-usage',
       MAWS_MACHINE_ROLE: 'laptop', // P5 O2 M2: the idle release keeps main's idle time on every runner
       MAWS_SHEET_PAGE: '0', // the question sheet's C4 (T2)
+      MAWS_TASK_BOARD: '1', // the Task Board's default, whatever the runner's shell says
     });
+  });
+
+  // The Task Board's switch, pinned to its default (on since its B2 M5): the sidebar's Tasks row is drawn on every runner,
+  // where the runner's own environment or login shell (which the spine reads) could otherwise turn it off
+  it('pins the Task Board on, over a runner whose environment turns it off', () => {
+    expect(launchEnvironment({ ...RUNNER, MAWS_TASK_BOARD: '0' }, '/tmp/maws-e2e-x').MAWS_TASK_BOARD).toBe('1');
   });
 
   // The question sheet's C4 (T2): a runner whose shell opted in to the sheet's page starts no daemon that serves it

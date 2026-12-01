@@ -176,7 +176,12 @@ const sameReceipt = (a: Receipt | undefined, b: Receipt): boolean => a !== undef
 // its changes buffered while its snapshot is outstanding.
 interface Partition {
   sessions: Set<AppSessionId>;
-  mirrored: Set<AppSessionId>; // U1a: those of its sessions whose list the mirror writes (`applyMirrored`), which no snapshot replaces
+  // U1a: those of its sessions whose list the mirror writes (`applyMirrored`), with the mirror's items, which no snapshot
+  // replaces. The question sheet's C6.2 (Z11): such a session's list is the mirror's items followed by the feed's (`feed`),
+  // since the feed now says a terminal session's sheet items under the same address; each writer replaces its own part.
+  mirrored: Map<AppSessionId, AttentionItem[]>;
+  feed: Map<AppSessionId, AttentionItem[]>; // C6.2: what the feed, a snapshot or a change, last wrote for each session
+
   buffer: Map<AppSessionId, AttentionItem[]> | null;
   greyed: boolean; // P5 O7 M6: as main last said it in `remote.attention`
   // P5 O7 M6 (M6c fix wave 1): main's feed speaks for this machine (a first `remote.attention` came), for the page's life:
@@ -196,8 +201,17 @@ export function createAttentionStore() {
   const partitions = new Map<MachineRef, Partition>();
   const partition = (machine: MachineRef): Partition => {
     let p = partitions.get(machine);
-    if (!p) partitions.set(machine, (p = { sessions: new Set(), mirrored: new Set(), buffer: null, greyed: false, fed: false }));
+    if (!p) partitions.set(machine, (p = { sessions: new Set(), mirrored: new Map(), feed: new Map(), buffer: null, greyed: false, fed: false }));
     return p;
+  };
+  // C6.2 (Z11): a session's list, `current` kept where it holds the same items: a mirrored session's is the mirror's items
+  // followed by the feed's; any other's is the feed's as written
+  const listOf = (p: Partition, id: AppSessionId, current: AttentionItem[] | undefined): AttentionItem[] | undefined => {
+    const mine = p.mirrored.get(id);
+    const theirs = p.feed.get(id);
+    if (mine === undefined) return theirs;
+    const next = theirs === undefined || theirs.length === 0 ? mine : [...mine, ...theirs];
+    return current !== undefined && current.length === next.length && current.every((item, i) => item === next[i]) ? current : next;
   };
   // Every outstanding snapshot's buffer, as the state shows them.
   const buffered = (): Map<AppSessionId, AttentionItem[]> | null => {
@@ -212,15 +226,25 @@ export function createAttentionStore() {
       if (p.greyed) for (const id of p.sessions) greyed.add(id);
       return greyed;
     };
-    // The partition's sessions replaced by `items`, grouped per session, into `bySession`; a mirrored session's list stands.
+    // The partition's sessions replaced by `items`, grouped per session, into `bySession`; a mirrored session keeps the
+    // mirror's items, followed by what `items` holds of it (C6.2, Z11: only sheet items arrive from the feed for one).
     const replace = (p: Partition, bySession: Map<AppSessionId, AttentionItem[]>, items: AttentionItem[]) => {
       for (const id of p.sessions) if (!p.mirrored.has(id)) bySession.delete(id);
-      p.sessions = new Set(p.mirrored);
-      for (const item of items) {
-        if (p.mirrored.has(item.appSessionId)) continue; // the feed carries no terminal session's item; the mirror's list is the session's
-        bySession.set(item.appSessionId, [...(bySession.get(item.appSessionId) ?? []), item]);
-        p.sessions.add(item.appSessionId);
+      p.sessions = new Set(p.mirrored.keys());
+      p.feed = new Map();
+      for (const item of items) p.feed.set(item.appSessionId, [...(p.feed.get(item.appSessionId) ?? []), item]);
+      for (const id of p.mirrored.keys()) bySession.set(id, listOf(p, id, bySession.get(id))!);
+      for (const [id, list] of p.feed) {
+        if (p.mirrored.has(id)) continue;
+        bySession.set(id, list);
+        p.sessions.add(id);
       }
+    };
+    // C6.2 (Z11): one session's list as the feed wrote it, laid after a mirror's items where it has one
+    const writeFeed = (p: Partition, bySession: Map<AppSessionId, AttentionItem[]>, id: AppSessionId, items: AttentionItem[]) => {
+      p.feed.set(id, items);
+      bySession.set(id, listOf(p, id, bySession.get(id))!);
+      p.sessions.add(id);
     };
     // The machine's snapshot over its own sessions: `items` null keeps what it holds; its buffer replays over it.
     const settle = (machine: MachineRef, items: AttentionItem[] | null) => {
@@ -229,10 +253,7 @@ export function createAttentionStore() {
       const before = [...p.sessions];
       const bySession = new Map(get().bySession);
       if (items !== null) replace(p, bySession, items);
-      for (const [appSessionId, replacement] of p.buffer ?? []) {
-        bySession.set(appSessionId, replacement);
-        p.sessions.add(appSessionId);
-      }
+      for (const [appSessionId, replacement] of p.buffer ?? []) writeFeed(p, bySession, appSessionId, replacement);
       p.buffer = null;
       set({ bySession, version: get().version + 1, loaded: true, pendingReplacements: buffered(), greyed: greyedAfter(p, before), ...forgetSettled(get(), bySession), ...forgetClosedDrafts(get(), bySession), ...forgetClosedDeliveries(get().deliveries, bySession) });
     };
@@ -265,17 +286,20 @@ export function createAttentionStore() {
           set({ pendingReplacements: buffered() });
           return;
         }
-        p.sessions.add(appSessionId);
-        const bySession = new Map(get().bySession).set(appSessionId, items);
+        const bySession = new Map(get().bySession);
+        writeFeed(p, bySession, appSessionId, items);
         const greyed = p.greyed && !get().greyed.has(appSessionId) ? greyedAfter(p, []) : get().greyed;
         set({ bySession, greyed, version: get().version + 1, ...forgetSettled(get(), bySession), ...forgetClosedDrafts(get(), bySession), ...forgetClosedDeliveries(get().deliveries, bySession) });
       },
       applyMirrored({ appSessionId, items }, machine) {
         const p = partition(machine);
         if (items.length === 0) p.mirrored.delete(appSessionId);
-        else p.mirrored.add(appSessionId);
+        else p.mirrored.set(appSessionId, items);
         p.sessions.add(appSessionId);
-        const bySession = new Map(get().bySession).set(appSessionId, items);
+        // C6.2 (Z11): the feed's part stands, after the mirror's items or, the mirror emptied, alone
+        const theirs = p.feed.get(appSessionId);
+        const list = items.length === 0 ? (theirs !== undefined && theirs.length > 0 ? theirs : items) : listOf(p, appSessionId, undefined)!;
+        const bySession = new Map(get().bySession).set(appSessionId, list);
         const greyed = p.greyed && !get().greyed.has(appSessionId) ? greyedAfter(p, []) : get().greyed;
         set({ bySession, greyed, version: get().version + 1, ...forgetSettled(get(), bySession), ...forgetClosedDrafts(get(), bySession), ...forgetClosedDeliveries(get().deliveries, bySession) });
       },

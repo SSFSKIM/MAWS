@@ -12,6 +12,8 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest';
+import { PEER_CAPABILITIES } from '@shared/host/socket-protocol';
+import { exitOf } from '../../test/support/host-exit';
 import { MawsdScene, until } from '../../test/support/mawsd-scene';
 import { BOARD_READS, HOST, JSON_BODY, ORIGIN, bearer, boardAct, boardRead, exchangeBytes, framesOf, jsonOf, pairedTab, request, type Answer, type Headers } from '../../test/support/sheet-page-client';
 import { surfaceSchemaErrors } from '../../test/support/surface-schema';
@@ -105,6 +107,18 @@ describe('the board’s data, as the command gives it (B.a)', () => {
   it('answers the snapshot, the closed tasks and one task the stand-in prints for the seeded store', async () => {
     seedStore(home, 'done-current', 'after'); // t1 done, t2 open
     const { daemon, port } = await served();
+    // The spine's watch (B3's §17) lists the board once the spine loads while the board is on: the spine is loaded first,
+    // and its read waited for, so that what the page's reads ran is counted alone after it
+    const app = await scene.app('machine', { capabilities: [...PEER_CAPABILITIES.app] });
+    await vi.waitFor(
+      async () => {
+        const state = (await app.request('taskBoard.state', {}, 5_000)) as { ok: boolean; value?: { on: boolean; seq?: number | null } };
+        if (state.value?.on !== true || state.value.seq !== 4) throw new Error(`the watch has not read the store: ${JSON.stringify(state)}`);
+      },
+      { timeout: 20_000, interval: 100 },
+    );
+    const runs = () => heardCalls(heard).filter((call) => call.argv[0] === 'task').map((call) => call.argv.join(' '));
+    expect(runs()).toEqual(['task list --json']); // the watch's
     const browser = await pairBrowser(daemon, port);
     const open = await kept(boardRead(port, '/api/tasks', [bearer(browser.credential)]));
     expect(open.status).toBe(200);
@@ -113,7 +127,7 @@ describe('the board’s data, as the command gives it (B.a)', () => {
     expect(jsonOf(closed)).toMatchObject({ ok: true, board: { v: 1, seq: 4, tasks: [{ id: 't1', state: 'done' }] } });
     expect(jsonOf(await kept(boardRead(port, '/api/tasks/t1', [bearer(browser.credential)])))).toMatchObject({ ok: true, seq: 4, task: { id: 't1', state: 'done' } });
     expect(jsonOf(await kept(boardRead(port, '/api/tasks/t9', [bearer(browser.credential)])))).toEqual({ ok: true, task: null });
-    expect(heardCalls(heard).filter((call) => call.argv[0] === 'task').map((call) => call.argv.join(' '))).toEqual(['task list --json', 'task list --closed --json', 'task show t1 --json', 'task show t9 --json']);
+    expect(runs().slice(1)).toEqual(['task list --json', 'task list --closed --json', 'task show t1 --json', 'task show t9 --json']); // each read the page made, one run each
     expect(new Set(types)).toEqual(new Set(['application/json; charset=utf-8']));
   });
 });
@@ -381,9 +395,12 @@ describe.skipIf(!existsSync(MAWSD))('the registration across a stop and a kill o
   beforeEach(() => {
     scratch = realpathSync(mkdtempSync(join(tmpdir(), 'maws-spbd-built-')));
   });
-  afterEach(() => {
-    for (const child of children.splice(0)) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-    rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  // a built mawsd a failed case left running is killed and its exit waited for before its profile is removed
+  afterEach(async () => {
+    const left = children.splice(0);
+    for (const child of left) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    await Promise.all(left.map(exitOf));
+    rmSync(scratch, { recursive: true, force: true });
   });
 
   it('stands while mawsd runs, is removed by a clean stop, and after a kill stays naming a pid that is gone', async () => {

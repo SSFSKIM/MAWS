@@ -152,6 +152,8 @@ describe('following records', () => {
     await vi.waitFor(() => expect(reads).toBeGreaterThanOrEqual(before + 16)); // two busy reads of eight
     expect(of(t.emitted, TWO)).toHaveLength(2);
     expect(await t.service.read(TWO)).toEqual(model); // busy again: the last verified model
+    expect(await t.service.readStatus(TWO)).toEqual({ status: 'busy' }); // the launch's read says so (C5, F5)
+    expect(model).not.toBeNull();
     moving = false;
     await vi.waitFor(() => expect(of(t.emitted, TWO)).toHaveLength(3)); // read again at a later tick, with no file event
     expect(of(t.emitted, TWO)[2]!.summary).toMatchObject({ queued: 1 });
@@ -165,6 +167,17 @@ describe('following records', () => {
     await vi.waitFor(() => expect(of(t.emitted, TWO)).toHaveLength(1));
     expect(of(t.emitted, TWO)[0]!.summary).toMatchObject({ unreadable: true, open: 0 });
     expect(await t.service.read(TWO)).toBeNull();
+    expect(await t.service.readStatus(TWO)).toEqual({ status: 'unreadable', why: 'The record’s state is of a version this build does not read.' }); // C5, F5
+  });
+
+  // The question sheet's C5 (F5): a launch's read says what the read found, where `read` answers a model or null alone.
+  it('answers a read with its status: the model read, or none for no record and for a name that is no session', async () => {
+    const t = start();
+    seedRecord(t.home, 'two-surfaces');
+    await vi.waitFor(() => expect(of(t.emitted, TWO)).toHaveLength(1));
+    expect(await t.service.readStatus(TWO)).toEqual({ status: 'ok', model: await t.service.read(TWO) });
+    expect(await t.service.readStatus(OTHER)).toEqual({ status: 'none' });
+    expect(await t.service.readStatus('not-a-session')).toEqual({ status: 'none' });
   });
 });
 

@@ -10,7 +10,11 @@ import { slashCommandLine } from '@shared/wire/local-command';
 import { denialKindOf, INTERRUPT_MARKER } from '../normalizer-support';
 import { apiRetryOfApiError } from '../normalizer-system';
 import { messageText, parsePeerMessage, peerEventsOf } from '@shared/engine/peer-envelope'; // E7
-import { commandEntry, commandFactsOf, nothingOpen, readConsents, readNext, sheetEntry, sheetFactsOf, type Arrival, type OpenArrivals } from '@shared/engine/arrival'; // UX wave U3 (UC-2); U1c, readConsents
+import { commandEntry, commandFactsOf, nothingOpen, readConsents, readNext, ringEntry, sheetEntry, sheetFactsOf, type Arrival, type OpenArrivals } from '@shared/engine/arrival'; // UX wave U3 (UC-2); U1c, readConsents; the question sheet's C5, ringEntry
+import { OWN_ENTRYPOINT } from '@shared/engine/entrypoint'; // the question sheet's C5, M5
+import { sheetCarried } from '@shared/engine/sheet-carrier'; // the question sheet's C5, M5
+import { isRingDrop, SHEET_RING } from '@shared/maws/sheet-ring'; // the question sheet's C5, M5
+import type { SheetDelivery } from '@shared/sheet/delivery'; // the question sheet's C5, M5
 import { splitPersonsMessage } from '@shared/engine/persons-message'; // UX wave, ticket 704
 import { localCommandText } from '@shared/engine/engine-markers';
 import { isBridgeRow, isMirrorLine } from '@shared/engine/sminos-delivery';
@@ -81,6 +85,10 @@ export interface BackfillContext {
   arrivals: OpenArrivals;
   appendedLast: boolean;
   commandLast: MessageUuid | null;
+  // The question sheet's C5, M5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, §Y): a user record that
+  // may be MAWS's ring, held until the next record that is not an attachment, and the attachments read since (their
+  // parents), by which a hook's context is bound to it through the attachments the engine files between (`budget_usd`)
+  ring: { record: TranscriptRecord; parents: Map<string, string | null> } | null;
 }
 
 // What the bridge delivered while no turn ran (withWaitingWords), placed when a turn starts: the owner's words (`words`
@@ -121,6 +129,7 @@ export function createBackfillContext(init: {
     arrivals: init.arrivals ?? nothingOpen,
     appendedLast: false,
     commandLast: null,
+    ring: null, // the question sheet's C5, M5
   };
 }
 
@@ -131,6 +140,61 @@ export function eventBase(ctx: BackfillContext, id: string): EventBase {
 
 export function recordToEvents(record: TranscriptRecord, ctx: BackfillContext): SessionEvent[] {
   if (typeof record.uuid !== 'string') return [];
+  // The question sheet's C5, M5 (§Y): MAWS's ring is a user record of the ring's text under MAWS's entrypoint to which a
+  // hook's context holding a sheet's block is bound; what is bound is known only at a later record, so such a record is
+  // held, and decided at the first record after it that is not an attachment: the ring, drawn as the sheet's line with
+  // that context's deliveries (the context itself yields nothing more), or a person's message, as any
+  const held = ctx.ring;
+  if (held !== null) {
+    if (record.type === 'attachment') {
+      if (boundToRing(record, held)) {
+        ctx.ring = null;
+        return mapRecord(held.record, ctx, sheetCarried(record));
+      }
+      held.parents.set(record.uuid, typeof record.parentUuid === 'string' ? record.parentUuid : null);
+      return mapRecord(record, ctx);
+    }
+    ctx.ring = null;
+    return [...mapRecord(held.record, ctx), ...recordToEvents(record, ctx)];
+  }
+  if (mayBeRing(record)) {
+    ctx.ring = { record, parents: new Map() };
+    return [];
+  }
+  return mapRecord(record, ctx);
+}
+
+/**
+ * The events of a record still held as a possible ring when the rows end (a one-shot reading, a gap's reseed): a ring
+ * is known only by its bound context, so with none read it is a person's message (§Y), unless the caller has MAWS's own
+ * evidence that it is the ring (`ring`, the journal's uuid), when it is the sheet's line naming no question.
+ */
+export function releaseHeldRing(ctx: BackfillContext, ring: (uuid: string) => boolean = () => false): SessionEvent[] {
+  const held = ctx.ring;
+  if (held === null) return [];
+  ctx.ring = null;
+  return mapRecord(held.record, ctx, ring(held.record.uuid as string) ? [] : undefined);
+}
+
+// A user record that may be MAWS's ring: of a person's origin, written under MAWS's entrypoint, its whole text the ring's
+// own, the mark included. Under any other entrypoint it is a person's, whatever is attached to it.
+function mayBeRing(record: TranscriptRecord): boolean {
+  return record.type === 'user' && record.isMeta !== true && record.entrypoint === OWN_ENTRYPOINT && (record.origin as { kind?: unknown } | undefined)?.kind === 'human' && singleText(record) === SHEET_RING;
+}
+
+// A hook's context of the prompt hook (`prompt.submit`) that holds a sheet's block, whose first ancestor that is not an
+// attachment is the held record: the engine files a `budget_usd` attachment under the prompt and the context under that
+// (the wire sitting's W1), so the direct parent is not the test.
+function boundToRing(record: TranscriptRecord, held: NonNullable<BackfillContext['ring']>): boolean {
+  const attachment = record.attachment as { type?: unknown; hookName?: unknown } | undefined;
+  if (attachment?.type !== 'hook_additional_context' || attachment.hookName !== 'prompt.submit' || sheetCarried(record).length === 0) return false;
+  let parent = typeof record.parentUuid === 'string' ? record.parentUuid : null;
+  for (let hops = 0; parent !== null && held.parents.has(parent) && hops <= held.parents.size; hops++) parent = held.parents.get(parent) ?? null;
+  return parent === held.record.uuid;
+}
+
+// One record's events. `ring`: the record is MAWS's ring, with the deliveries of the context bound to it.
+function mapRecord(record: TranscriptRecord, ctx: BackfillContext, ring?: SheetDelivery[]): SessionEvent[] {
   const uuid = record.uuid as MessageUuid;
   if (typeof record.timestamp === 'string') ctx.lastAt = record.timestamp;
   // UX wave U3 (UC-2): what this record carries from elsewhere, read in order, so an arrival with two carriers is read
@@ -170,6 +234,10 @@ export function recordToEvents(record: TranscriptRecord, ctx: BackfillContext): 
 
   switch (record.type) {
     case 'user':
+      if (ring !== undefined) {
+        ringEvents(record, uuid, ring, ctx, base, events); // the question sheet's C5, M5
+        break;
+      }
       if (arrivals.length === 0) noteBridgeRow(record, uuid, ctx);
       if (firesMeta !== null) firesMetaEvents(firesMeta, uuid, ctx, base, events);
       else userEvents(record, uuid, arrivals, ctx, base, events);
@@ -574,6 +642,14 @@ function arrivalAttachment(record: TranscriptRecord, uuid: MessageUuid, arrivals
   return true;
 }
 
+// The question sheet's C5, M5 (§Y; F39): MAWS's ring opens its turn, as the tool's own prompt in a terminal session does,
+// and is drawn as the sheet's line, never a message of the person's: the deliveries of the context bound to it.
+function ringEvents(record: TranscriptRecord, uuid: MessageUuid, deliveries: SheetDelivery[], ctx: BackfillContext, base: Base, events: SessionEvent[]): void {
+  openTurn(uuid, 'task-notification', ctx, base, events);
+  const content = messageContent(record) as string | unknown[];
+  events.push({ ...base(), kind: 'user.message', messageUuid: uuid, content: typeof content === 'string' ? content : content.filter(isContentBlock), isReplay: false, isSynthetic: true, origin: 'task-notification', bash: null, arrival: ringEntry(deliveries) });
+}
+
 // A turn that opens at a record: the person's, a peer's or the engine's, named by its prompt's uuid.
 function openTurn(uuid: MessageUuid, origin: string | null, ctx: BackfillContext, base: Base, events: SessionEvent[]): void {
   ctx.lastTurnUserUuid = uuid;
@@ -875,6 +951,8 @@ function systemEvents(record: TranscriptRecord, arrivals: Arrival[], afterAppend
       return;
     }
     case 'informational': {
+      // the question sheet's C5, M5 (§Y): the tool's drop of a ring is no notice; the file names the outcome so
+      if (isRingDrop((record.promptSubmitEnding as { ending?: unknown } | undefined)?.ending)) return;
       // UX wave U3 (UC-2, rule 5): the bridge's mirror of a delivery it appended is that delivery's second carrier
       if (afterAppended && isMirrorLine(record)) return;
       if (sminosDelivery(record, ctx, base, events)) return;

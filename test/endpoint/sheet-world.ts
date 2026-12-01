@@ -37,7 +37,7 @@ import type { SheetBindingSource, SheetIndexed } from '../../src/endpoint/target
 import { registerMachineOps } from '../../src/services/machine-ops';
 import { registerSheetRemote, type SheetBindings } from '../../src/services/sheet/remote';
 import { createSheetService, registerSheet, type SheetService } from '../../src/services/sheet/service';
-import { fakeBus } from '../support/fake-bus';
+import { fakeBus, type FakeBus } from '../support/fake-bus';
 import { FAKE_SMINOS } from '../support/sheet-records';
 import { SheetDevice } from '../support/sheet-device';
 import { dialDirect } from './carriers';
@@ -135,6 +135,8 @@ export type Held = { reached: Promise<void>; release(): void };
 
 export type SheetWorld = {
   endpoint: Endpoint;
+  /** The spine's bus: a suite registers a stand-in read on it (the question sheet's C6.2: `attention.snapshot`) or emits. */
+  bus: FakeBus;
   services: FakeServices;
   ref: string;
   org: Org;
@@ -156,8 +158,8 @@ export type SheetWorld = {
   door: { hold(): void; release(): void };
   /** The inbox of a session's record, as the stand-in door appended it. */
   inbox(session: string): { key: string; by: string; kind: string; batch?: string }[];
-  /** A device of the org on a sealed channel, listing `capabilities` in its `h1`. */
-  open(who: TestDevice, member: string, capabilities?: string[]): Promise<SheetDevice>;
+  /** A device of the org on a sealed channel, listing `capabilities` in its `h1` (none by default). */
+  open(who: TestDevice, member: string, capabilities?: readonly string[]): Promise<SheetDevice>;
   /** C6.3: the engine host's running sessions, by app session id (any other: `unknown session`). */
   engine: Map<string, { launchId: string; engineSessionId: string }>;
   /** C6.3: an event of the machine (or of `owner`), as the services' `onEvent` hands it the endpoint. */
@@ -186,10 +188,14 @@ export async function stopSheetWorlds(): Promise<void> {
 /**
  * `env`: the endpoint's environment beside the direct listener's switch (C6.3: a capability withheld). `sheets` (C6.3's
  * walk): the count's seam over the spine's sheet service, so the endpoint counts sheets and joins MAWS-run members.
+ * Every event the sheet service emits reaches the endpoint, as `mawsd`'s services front hands its events on (C6.3);
+ * `feeds` (the question sheet's C6.2) adds the bus's `attention.changed`, so a device's `attention` feed hears an event a
+ * suite emits on `bus`.
  */
 export async function sheetWorld(
   options: {
     putMs?: number;
+    feeds?: boolean;
     env?: Record<string, string>;
     recheckRetryMs?: number[];
     sheets?: SheetWaitingSource;
@@ -230,6 +236,8 @@ export async function sheetWorld(
   registerSheet(service, bus.register);
   registerSheetRemote(service, bus.register, { bindings: index.spine });
   registerMachineOps(bus, OpLedger.open(opsDir, 'spine-ops.jsonl'));
+  // the service's `sheet.changed` already reaches the endpoint through its `emit`; `feeds` adds what a suite emits itself
+  if (options.feeds === true) bus.onEmitted('attention.changed', (payload) => tell('attention.changed', payload));
 
   const asked: string[] = [];
   const trace: string[] = [];
@@ -317,6 +325,7 @@ export async function sheetWorld(
 
   return {
     endpoint,
+    bus,
     services,
     ref,
     org,
@@ -352,7 +361,7 @@ export async function sheetWorld(
     async open(who, member, capabilities = []) {
       const clientClass = who.device.class;
       const device = new Device({
-        identity: { org: ORG, member, device: who.device.id, clientClass, channelKey: who.channel, build: 'sheet-world', capabilities },
+        identity: { org: ORG, member, device: who.device.id, clientClass, channelKey: who.channel, build: 'sheet-world', capabilities: [...capabilities] },
         org: memoryOrgView({ chain: [...chain] }),
         ...(clientClass === 'web-cards' ? { authenticator: org.passkey } : { stepUpKey: who.stepUp }),
       });

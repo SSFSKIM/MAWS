@@ -26,7 +26,7 @@ const flush = () => new Promise((r) => setImmediate(r));
 // `turn` stands in for the normaliser's open turn (a write opens one, as the out row does). `onWrite` runs when a frame
 // reached the pipe, before the write resolves (where the real writer's settle drains the inbound frames it held);
 // `cancelAnswer`, when set, is what the engine's answer to a cancel waits on.
-async function harness(opts: { store?: MemorySessionStateStore; failWrite?: (frame: UserInputFrame) => boolean; holdWrites?: boolean; recovered?: boolean; holdAllDeadlineMs?: number; unsettled?: () => Promise<MessageUuid[]> /* P2-C */; prepare?: (content: SendContent) => Promise<Prepared> /* P4-A3 */; holdsSequence?: () => boolean /* ticket 790 */; mainTurnOpen?: () => boolean /* ticket 790 */ } = {}) {
+async function harness(opts: { store?: MemorySessionStateStore; failWrite?: (frame: UserInputFrame) => boolean; holdWrites?: boolean; recovered?: boolean; holdAllDeadlineMs?: number; unsettled?: () => Promise<MessageUuid[]> /* P2-C */; prepare?: (content: SendContent) => Promise<Prepared> /* P4-A3 */; holdsSequence?: () => boolean /* ticket 790 */; mainTurnOpen?: () => boolean /* ticket 790 */; sheet?: { registered?: (uuid: MessageUuid) => void; personWrote?: () => void; settled?: () => void } /* the question sheet's C5, M4 */ } = {}) {
   const store = opts.store ?? new MemorySessionStateStore();
   const writes: UserInputFrame[] = [];
   const rows: Record<string, unknown>[] = [];
@@ -46,6 +46,7 @@ async function harness(opts: { store?: MemorySessionStateStore; failWrite?: (fra
       if (opts.holdWrites) await new Promise<void>((r) => held.push(r));
       if (opts.failWrite?.(frame)) throw new Error('EPIPE');
       writes.push(frame);
+      writeOpts?.flushed?.(); // the out row; the rows the writer then drains are `onWrite`'s
       if (frame.shouldQuery !== false) h.turn = true;
       h.onWrite?.(frame);
     },
@@ -74,6 +75,7 @@ async function harness(opts: { store?: MemorySessionStateStore; failWrite?: (fra
     prepare: opts.prepare, // P4-A3
     holdsSequence: opts.holdsSequence, // ticket 790
     mainTurnOpen: opts.mainTurnOpen, // ticket 790
+    ...opts.sheet, // the question sheet's C5, M4
   });
   if (opts.recovered !== false) await queue.recover(); // what the session does before `ready`
   return { ...h, h, queue };
@@ -2103,5 +2105,307 @@ describe('sendNow (UX wave U4a)', () => {
     expect(t.queue.state).toEqual(before);
     t.h.sendNowFor = null;
     await expect(t.queue.sendNow(t.messageUuid)).resolves.toEqual({ outcome: 'delivering' });
+  });
+});
+
+// The question sheet's C5, M4 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, §V): the host's own
+// steer (the ring), the Stop's withdrawal of it, its settling, and a person's text, under the regression table's rows.
+// The question sheet's C5, the branch review's finding 1: the one question the ringer asks of the queue holds from the
+// host's acceptance of a person's message until that message is the engine's turn and the turn has ended
+describe('ringWaits, the ringer’s one question of the queue (question sheet C5, the branch review)', () => {
+  it('reads true before recovery, for a queued entry, and false only for an empty, idle, recovered queue', async () => {
+    const before = await harness({ recovered: false });
+    expect(before.queue.ringWaits()).toBe(true);
+    await before.queue.recover();
+    expect(before.queue.ringWaits()).toBe(false);
+    before.h.turn = true;
+    await before.queue.send('behind the turn');
+    before.h.turn = false;
+    expect(before.queue.busy).toBe(false);
+    expect(before.queue.ringWaits()).toBe(true); // a queued entry waits, the queue idle
+  });
+
+  it('holds while a turn’s end saves the queue before releasing the next entry: the ring never goes ahead of it', async () => {
+    const store = new MemorySessionStateStore();
+    const t = await harness({ store });
+    t.h.turn = true;
+    await t.queue.send('first'); // held behind the open turn
+    await t.queue.send('second');
+    t.h.turn = false;
+    await t.queue.onTurnEnded(turnEnded()); // `first` written
+    expect(t.writes.map((frame) => frame.message.content)).toEqual(['first']);
+    let land!: () => void;
+    const saved = new Promise<void>((resolve) => (land = resolve));
+    const save = store.saveQueue.bind(store);
+    store.saveQueue = async (id, state) => {
+      await saved;
+      await save(id, state);
+    };
+    t.h.turn = false; // `first`'s turn ends; its entry goes and the queue saves before releasing `second`
+    const ending = t.queue.onTurnEnded(turnEnded({ userMessageUuids: [t.writes[0]!.uuid as MessageUuid] }));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(t.queue.busy).toBe(false); // the window the review found: the turn closed, `second` still queued
+    expect(t.queue.ringWaits()).toBe(true);
+    land();
+    await ending;
+    expect(t.writes.map((frame) => frame.message.content)).toEqual(['first', 'second']);
+  });
+
+  it('holds from a person’s steer’s registration until its flush, before the normaliser has it', async () => {
+    const t = await harness({ holdWrites: true });
+    const steering = t.queue.steer('a steer', { priority: 'next', person: true });
+    expect(t.queue.busy).toBe(false); // the window the review found: registered, unflushed, no turn open
+    expect(t.queue.ringWaits()).toBe(true);
+    for (let i = 0; i < 10 && t.held.length === 0; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    expect(t.queue.ringWaits()).toBe(true);
+    t.held.shift()!();
+    await steering;
+    t.h.turn = false;
+    expect(t.queue.ringWaits()).toBe(false);
+  });
+
+  // The narrow confirmation, item 1: the engine's `cancelled` for a steer being held ends its unstarted count before the
+  // cancel's reply (pass3/steer-next-cancelled), and the app entry comes only after that reply
+  it('holds while a person’s steer is being withdrawn into the app queue, between the engine’s cancelled and the entry', async () => {
+    const t = await harness();
+    t.h.turn = true;
+    const { messageUuid } = await t.queue.steer('then this', { priority: 'next', person: true });
+    let answer!: () => void;
+    t.h.cancelAnswer = new Promise<void>((resolve) => (answer = resolve));
+    const holding = t.queue.hold(messageUuid);
+    await flush();
+    t.queue.onLifecycle(lifecycle(messageUuid, 'cancelled'));
+    t.h.turn = false; // the running turn ended too; the steer is no longer among the unstarted prompts
+    expect(t.queue.busy).toBe(false);
+    expect(t.queue.state.entries).toEqual([]);
+    expect(t.queue.ringWaits()).toBe(true);
+    answer();
+    await holding;
+    expect(t.queue.ringWaits()).toBe(true); // the entry, released or queued, replaces the claim
+  });
+
+  // The narrow confirmation, item 2: a removal deletes the entry before its save, and puts it back if the save fails
+  it('holds while the removal of the only queued message is being saved', async () => {
+    const store = new MemorySessionStateStore();
+    const t = await harness({ store });
+    t.h.turn = true;
+    const { entry } = await t.queue.send('only one');
+    t.h.turn = false;
+    let fail!: (error: Error) => void;
+    const saving = new Promise<void>((_resolve, reject) => (fail = reject));
+    store.saveQueue = async () => saving;
+    const removing = t.queue.remove(entry.queueId);
+    await flush();
+    expect(t.queue.state.entries).toEqual([]);
+    expect(t.queue.ringWaits()).toBe(true); // the outcome is unknown: the entry may come back
+    fail(new Error('disk full'));
+    await expect(removing).rejects.toThrow('disk full');
+    expect(t.queue.state.entries.map((e) => e.content)).toEqual(['only one']);
+    expect(t.queue.ringWaits()).toBe(true);
+  });
+});
+
+describe('the host’s own steer, the sheet’s ring (question sheet C5)', () => {
+  const RING = 'The human answered questions on your sheet.\u2060';
+  type Harness = Awaited<ReturnType<typeof harness>>;
+  const ring = async (t: Harness) => (await t.queue.steer(RING, { priority: 'next', host: true, preface: (uuid) => [{ event: 'sheet_ring', messageUuid: uuid }] })).messageUuid;
+
+  it('tells its uuid before the write, journals its preface made from that uuid, and is in no published state', async () => {
+    const seen: { uuid: MessageUuid; written: number }[] = [];
+    const t: Harness = await harness({ sheet: { registered: (uuid) => void seen.push({ uuid, written: t.writes.length }) } });
+    const uuid = await ring(t);
+    expect(seen).toEqual([{ uuid, written: 0 }]);
+    expect(t.writes).toEqual([{ type: 'user', uuid, message: { role: 'user', content: RING }, parent_tool_use_id: null, origin: { kind: 'human' }, priority: 'next' }]);
+    expect(t.prefaces.at(-1)).toEqual([{ event: 'sheet_ring', messageUuid: uuid }]);
+    expect(t.queue.state.steers).toBeUndefined();
+    expect(t.changes.every((change) => change.steers === undefined)).toBe(true);
+  });
+
+  it('is never held, cancelled or sent now by the person’s commands', async () => {
+    const t = await harness();
+    const uuid = await ring(t);
+    await expect(t.queue.hold(uuid)).rejects.toThrow('already reached the running turn');
+    await expect(t.queue.cancelSteer(uuid)).resolves.toEqual({ outcome: 'already_started' });
+    await expect(t.queue.sendNow(uuid)).resolves.toEqual({ outcome: 'nothing_waiting' });
+    expect(t.cancels).toEqual([]);
+  });
+
+  it('is refused while a Stop is in progress', async () => {
+    const t = await harness();
+    let during: Promise<unknown> = Promise.resolve();
+    await t.queue.stop({ hold: false }, async () => {
+      during = ring(t).catch((error: unknown) => error);
+    });
+    expect(String(await during)).toContain('a Stop is in progress');
+    expect(t.writes).toEqual([]);
+  });
+
+  it('A2: every Stop withdraws an unstarted ring, whatever its options: `cancel` journaled, never appended to the queue', async () => {
+    for (const hold of [true, false]) {
+      const t = await harness();
+      const uuid = await ring(t);
+      await t.queue.stop({ hold }, async () => {});
+      expect(t.cancels, `hold ${hold}`).toEqual([uuid]);
+      expect(t.rows.filter((row) => row.event === 'queue' && row.action === 'cancel')).toEqual([{ event: 'queue', action: 'cancel', messageUuid: uuid }]);
+      expect(t.queue.state.entries).toEqual([]);
+      expect(t.queue.state.withdrawn).toBeUndefined();
+    }
+  });
+
+  it('a Stop leaves a started ring alone: nothing is cancelled', async () => {
+    const t = await harness();
+    const uuid = await ring(t);
+    t.queue.onLifecycle(lifecycle(uuid, 'started'));
+    await t.queue.stop({ hold: true }, async () => {});
+    expect(t.cancels).toEqual([]);
+  });
+
+  it('A10: a ring unstarted, a person’s message waiting; the tool drops the ring: the message goes out once with no further gesture', async () => {
+    const settled: number[] = [];
+    const t: Harness = await harness({ sheet: { settled: () => void settled.push(t.writes.length) } });
+    const uuid = await ring(t); // the harness's write opens a turn: the ring is unstarted and the queue busy
+    const { disposition } = await t.queue.send('from the person');
+    expect(disposition).toBe('queued');
+    t.queue.ringSettled(uuid); // the drop's warning: the ring's turn is still open
+    await flush();
+    expect(t.writes).toHaveLength(1);
+    t.h.turn = false; // the zero-turn result closes the ring's turn and publishes nothing
+    t.queue.onLifecycle(lifecycle(uuid, 'completed'));
+    await flush();
+    expect(t.writes.map((frame) => frame.message.content)).toEqual([RING, 'from the person']);
+    expect(settled).toEqual([1, 2]); // considered at the drop and again at the ring's end
+  });
+
+  it('D3: W12’s order, the warning, the zero-turn result, the ring’s completed: the message is written at the third and not before', async () => {
+    const t = await harness();
+    const uuid = await ring(t);
+    await t.queue.send('waits behind the ring');
+    t.queue.ringSettled(uuid); // 1: the warning, the ring's turn open
+    await flush();
+    expect(t.writes).toHaveLength(1);
+    t.h.turn = true; // 2: the result names only the ring; the normaliser closes the turn (§Y) but the engine has not completed it
+    await flush();
+    expect(t.writes).toHaveLength(1);
+    t.h.turn = false;
+    t.queue.onLifecycle(lifecycle(uuid, 'completed')); // 3
+    await flush();
+    expect(t.writes.map((frame) => frame.message.content)).toEqual([RING, 'waits behind the ring']);
+  });
+
+  it('B3a: the engine discards, refuses or cancels a ring before start: the queue forgets it and considers its head, posting no notice', async () => {
+    for (const state of ['discarded', 'refused', 'cancelled'] as const) {
+      const t = await harness();
+      const uuid = await ring(t);
+      await t.queue.send('next');
+      t.h.turn = false;
+      t.queue.onLifecycle(lifecycle(uuid, state));
+      await flush();
+      expect(t.writes.map((frame) => frame.message.content), state).toEqual([RING, 'next']);
+      expect(notices(t.rows), state).toEqual([]);
+      expect(t.queue.isPaused, state).toBe(false);
+    }
+  });
+
+  it('releases nothing at its end while a Stop’s pause holds the queue', async () => {
+    const t = await harness();
+    const uuid = await ring(t);
+    await t.queue.send('held by the stop');
+    await t.queue.pause('interrupt');
+    t.h.turn = false;
+    t.queue.onLifecycle(lifecycle(uuid, 'cancelled'));
+    await flush();
+    expect(t.writes).toHaveLength(1);
+  });
+
+  it('is abandoned as a row at the process’s exit', async () => {
+    const t = await harness();
+    const uuid = await ring(t);
+    await t.queue.onProcessExited('crash');
+    expect(t.rows).toContainEqual({ event: 'queue', action: 'abandon', messageUuid: uuid });
+  });
+
+  it('is restored as the host’s own by an adoption, and a Stop after it withdraws it', async () => {
+    const t = await harness({ recovered: false });
+    const uuid = 'ring-adopted-1' as MessageUuid;
+    await t.queue.adopt({ written: new Set([uuid]), unended: [uuid], ended: new Set(), hostSteers: [uuid] });
+    await t.queue.stop({ hold: false }, async () => {});
+    expect(t.cancels).toEqual([uuid]);
+  });
+
+  it('stopOwns: from the Stop’s start until the interrupted turn ends, past the interrupt’s answer', async () => {
+    const t: Harness = await harness({ mainTurnOpen: () => t.h.turn });
+    t.h.turn = true;
+    let during = false;
+    await t.queue.stop({ hold: false }, async () => void (during = t.queue.stopOwns()));
+    expect(during).toBe(true);
+    expect(t.queue.stopOwns()).toBe(true); // answered, the turn not ended: `stoppedTurn`
+    t.h.turn = false;
+    await t.queue.onTurnEnded(turnEnded({ terminalReason: 'aborted_streaming' }));
+    expect(t.queue.stopOwns()).toBe(false);
+  });
+});
+
+describe('a person’s text is never the ring (question sheet C5, C2)', () => {
+  const MARK = '\u2060';
+  const SENTENCE = 'The human answered questions on your sheet.';
+  const IMAGE = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } };
+
+  it('C2: a submission’s text that holds the sentence with the mark has every mark taken out; the entry keeps what was typed', async () => {
+    const cases: { typed: SendContent; written: SendContent }[] = [
+      { typed: SENTENCE + MARK, written: SENTENCE },
+      { typed: [{ type: 'text', text: `  ${SENTENCE}${MARK}\n` }, IMAGE], written: [{ type: 'text', text: `  ${SENTENCE}\n` }, IMAGE] },
+      { typed: `${MARK}x ${SENTENCE}${MARK}${MARK} y${MARK}`, written: `x ${SENTENCE} y` },
+      { typed: [{ type: 'text', text: SENTENCE }, { type: 'text', text: MARK }], written: [{ type: 'text', text: SENTENCE }, { type: 'text', text: MARK }] }, // the two-block form: no ring to the tool (P9)
+      { typed: `a mark${MARK} and no sentence`, written: `a mark${MARK} and no sentence` },
+    ];
+    for (const { typed, written } of cases) {
+      const t = await harness();
+      const { entry } = await t.queue.send(typed);
+      expect(t.writes[0]!.message.content, JSON.stringify(typed)).toEqual(written);
+      expect(entry.content).toEqual(typed);
+    }
+  });
+
+  it('C2: a released entry and a promoted one are written so too; each write ends the hold, a host steer does not', async () => {
+    let wrote = 0;
+    const t = await harness({ sheet: { personWrote: () => void (wrote += 1) } });
+    t.h.turn = true;
+    await t.queue.send(SENTENCE + MARK);
+    await t.queue.send(`and ${SENTENCE}${MARK}`);
+    t.h.turn = false;
+    await t.queue.onTurnEnded(turnEnded());
+    expect(t.writes.map((frame) => frame.message.content)).toEqual([SENTENCE]);
+    expect(wrote).toBe(1);
+    const second = t.queue.state.entries.find((entry) => entry.state === 'queued')!;
+    await t.queue.promote(second.queueId);
+    expect(t.writes.map((frame) => frame.message.content)).toEqual([SENTENCE, `and ${SENTENCE}`]);
+    expect(wrote).toBe(2);
+    await t.queue.steer(SENTENCE + MARK, { priority: 'next', host: true });
+    await t.queue.steer('an ask’s answer', { priority: 'next' });
+    expect(wrote).toBe(2);
+  });
+
+  it('a write that fails ends no hold', async () => {
+    let wrote = 0;
+    const t = await harness({ failWrite: () => true, sheet: { personWrote: () => void (wrote += 1) } });
+    await t.queue.send('lost');
+    expect(wrote).toBe(0);
+  });
+
+  // M4 fix wave 1: the writer drains the engine's rows after the out row and before the write resolves; an aborted end
+  // read there takes a hold, which this write must not clear, so the hold ends at the flush, before that drain
+  it('ends the hold at the flush, before the rows the writer drains: a release, a promotion, a person’s steer', async () => {
+    const order: string[] = [];
+    const t = await harness({ sheet: { personWrote: () => void order.push('hold ended') } });
+    t.h.onWrite = (frame) => void order.push(`drained after ${String(frame.message.content)}`);
+    t.h.turn = true;
+    await t.queue.send('two');
+    await t.queue.send('three');
+    t.h.turn = false;
+    await t.queue.onTurnEnded(turnEnded());
+    await t.queue.promote(t.queue.state.entries.find((entry) => entry.state === 'queued')!.queueId);
+    await t.queue.steer('four', { priority: 'next', person: true });
+    await t.queue.steer('an ask’s answer', { priority: 'next' });
+    expect(order).toEqual(['hold ended', 'drained after two', 'hold ended', 'drained after three', 'hold ended', 'drained after four', 'drained after an ask’s answer']);
   });
 });

@@ -115,6 +115,10 @@ export class SessionService {
   private readonly starting = new Set<string>(); // ids with a start in flight (guards through the end of the setup)
   private readonly startingNames = new Set<string>(); // new-worktree directory names a start in flight holds (claimWorktreeName)
   private readonly resumeMessages = new Map<string, FirstMessage>(); // a resume's message, retained behind a card
+  // The question sheet's C5 (the branch review, finding 5): told when a message retained for a session is let go with no
+  // change to its record ("Back to editing", a discard, a guard that hands it back), so the sheet's teller, whose start
+  // was refused for that message, may start the session for an answer owed
+  private readonly messageClearedListeners = new Set<(appSessionId: AppSessionId) => void>();
   private readonly reconcileFailures = new Map<string, string>(); // ids whose start-time reconciliation failed
   // E10: the start-time recovery, deferred while the host's table cannot be read, re-run when the host streams again.
   // `unrecovered` is what the deferring boot left: its intents with their message and progress, and its bootstrap
@@ -228,6 +232,7 @@ export class SessionService {
       rewinds: this.rewinds, // P5 O3-D M4
       spawnerProofs: this.spawnerProofs, // P5 O12 M11
       hostLists: (capability) => this.hostLists(capability), // P5 O7 M9
+      sheet: this.deps.sheet ?? null, // the question sheet's C5
       systemRoot: this.deps.systemRoot, // P5 O7 M9
       aboveCeiling: (mode) => this.deps.aboveCeiling?.(mode) ?? true, // observation set 4's review
       askedElsewhere: this.askedElsewhere,
@@ -601,13 +606,25 @@ export class SessionService {
   // an intent nor a record is unknown.
   async release(appSessionId: AppSessionId): Promise<SetupIntent | null> {
     this.refuseWhileStarting(appSessionId);
-    return this.serial(appSessionId, async () => {
+    const released = await this.serial(appSessionId, async () => {
       await this.ready();
       this.refuseWhileStarting(appSessionId);
       if (this.deps.intents.get(appSessionId) === null && (this.resumeMessages.delete(appSessionId) || this.deps.index.sessions.get(appSessionId) !== null)) return null;
       const intent = this.intentOf(appSessionId);
       return this.putIntent({ ...intent, message: null, updatedAt: this.now() });
     });
+    this.messageCleared(appSessionId);
+    return released;
+  }
+
+  /** The question sheet's C5 (the branch review, finding 5): a message retained for the session was let go. */
+  onMessageCleared(listener: (appSessionId: AppSessionId) => void): () => void {
+    this.messageClearedListeners.add(listener);
+    return () => void this.messageClearedListeners.delete(listener);
+  }
+
+  private messageCleared(appSessionId: AppSessionId): void {
+    for (const listener of [...this.messageClearedListeners]) listener(appSessionId);
   }
 
   // `session.intent.discard`: the intent (and its draft) goes; a bootstrap id no longer reserved is forgotten, and so
@@ -621,7 +638,9 @@ export class SessionService {
     const gone = { intent: false };
     const unfence = this.prestarts.fence(appSessionId);
     try {
-      return await this.discardFenced(appSessionId, gone);
+      const discarded = await this.discardFenced(appSessionId, gone);
+      if (gone.intent) this.messageCleared(appSessionId); // the branch review, finding 5: its message went with it
+      return discarded;
     } finally {
       this.endFence(appSessionId, unfence, false, gone.intent);
     }
@@ -892,7 +911,7 @@ export class SessionService {
     try {
       return await guardResumeStart(s, record, args, this.resumeMessages);
     } catch (error) {
-      this.resumeMessages.delete(record.appId); // a guard that could not answer hands the message back
+      if (this.resumeMessages.delete(record.appId)) this.messageCleared(record.appId); // a guard that could not answer hands the message back
       throw error;
     }
   }

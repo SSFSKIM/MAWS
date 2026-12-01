@@ -445,7 +445,7 @@ describe('the server’s proof (T28) and the live connection (Acceptance 11, “
     expect(await tab.next(0)).toEqual({ t: 'proof', mac: macOf(browser.credential, browser.id, once, port) });
     tab.send({ t: 'credential', credential: browser.credential });
     expect(await tab.next(1)).toEqual({ t: 'paired' });
-    expect(await tab.next(2)).toEqual({ t: 'unavailable', why: 'no-service' }); // this suite's sheets are none
+    expect(await tab.sheetNext(2)).toEqual({ t: 'unavailable', why: 'no-service' }); // this suite's sheets are none
     expect(daemon.sheetPage.status().connections).toBe(1);
   });
 

@@ -336,6 +336,41 @@ describe('a mirrored session of another machine', () => {
     store.getState().applyRemote({ machine: OTHER_MACHINE, items: [], greyed: false });
     expect(store.getState().bySession.has(T)).toBe(false);
   });
+
+  // The question sheet's C6.2 M1 (Z11): main's feed now says a terminal session's sheet items under its row, the address
+  // the mirror writes; each writer replaces its own part of the session's list and neither removes the other's
+  describe('with the feed’s sheet items under the same address', () => {
+    const sheetQ = (question: string) => item(T, 'async_input', '2026-09-28T09:30:00Z', { id: addressOf(OTHER_MACHINE, `sheet:5eed0000-0000-4000-8000-0000000000a1:${question}`) as never });
+
+    it('holds the mirror’s items followed by the feed’s, whichever writes first', () => {
+      const store = createAttentionStore();
+      const q1 = sheetQ('q1');
+      store.getState().applyRemote({ machine: OTHER_MACHINE, items: [fed, q1], greyed: false });
+      store.getState().applyMirrored({ appSessionId: T, items: [asked] }, OTHER_MACHINE);
+      expect(store.getState().bySession.get(T)).toEqual([asked, q1]);
+      const q2 = sheetQ('q2');
+      store.getState().applyChanged({ appSessionId: T, items: [q1, q2] }, OTHER_MACHINE);
+      expect(store.getState().bySession.get(T)).toEqual([asked, q1, q2]);
+      expect(store.getState().bySession.get(fed.appSessionId)).toEqual([fed]);
+    });
+
+    it('keeps the feed’s once the mirror empties, and the mirror’s through a snapshot without the feed’s', () => {
+      const store = createAttentionStore();
+      const q1 = sheetQ('q1');
+      store.getState().applyMirrored({ appSessionId: T, items: [asked] }, OTHER_MACHINE);
+      store.getState().applyRemote({ machine: OTHER_MACHINE, items: [q1], greyed: false });
+      expect(store.getState().bySession.get(T)).toEqual([asked, q1]);
+      store.getState().setDraft(asked.id, draft);
+      store.getState().applyRemote({ machine: OTHER_MACHINE, items: [], greyed: false });
+      expect(store.getState().bySession.get(T)).toEqual([asked]);
+      expect(store.getState().drafts.get(asked.id)).toBe(draft);
+      store.getState().applyChanged({ appSessionId: T, items: [q1] }, OTHER_MACHINE);
+      store.getState().applyMirrored({ appSessionId: T, items: [] }, OTHER_MACHINE);
+      expect(store.getState().bySession.get(T)).toEqual([q1]);
+      store.getState().applyChanged({ appSessionId: T, items: [] }, OTHER_MACHINE);
+      expect(store.getState().bySession.get(T)).toEqual([]);
+    });
+  });
 });
 
 // P5 O6 M4 (OX2): a machine's snapshot answers for that machine's sessions only, and buffers that machine's changes.

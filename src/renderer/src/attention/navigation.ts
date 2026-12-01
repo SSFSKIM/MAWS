@@ -10,6 +10,9 @@
 // UX wave U1b (M5; its document's Interfaces §E and §I): once the session is in front, ⌘⇧J goes to its oldest waiting
 // request, and an open that names a request that waits on an answer (a notification's, its fallback toast's) to that
 // request, through `showWaiting`, the one way to a request from outside its transcript.
+// The Task Board's B3 M3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §19, Q12): this machine's board item
+// is dispatched first and opens the board at its task, with no session opened in any pane; another machine's goes on as
+// any item of that machine's session does.
 import { waits, waitsOnAnswer } from '@shared/attention/kinds';
 import { previewLine } from '@shared/owner/preview';
 import type { AttentionItem } from '@shared/graph/attention';
@@ -37,6 +40,8 @@ import { openListed } from '../sessions/remote-openers'; // P5 O7 M6
 import { panelInMain } from '../app/regions'; // P3-G
 import { openCardSession } from '../shell/floating'; // P3-G
 import { showWaiting } from '../request-card/show-waiting'; // UX wave U1b
+import { localTaskOf } from '@shared/attention/board-item'; // the Task Board's B3 M3
+import { openTaskBoard } from '../main/task-board'; // the Task Board's B3 M3
 
 const openInFocusedPane = (appSessionId: AppSessionId) => {
   const layout = useLayout.getState();
@@ -67,6 +72,8 @@ function navigate({ appSessionId, attentionId }: EventPayload<'attention.navigat
 // P2-C start (2026-10-10; M6): an owner-channel item opens at its anchor in the report (anchor.ts); any other, its session
 // UX wave U1b: and then its request, `request` (null: its oldest waiting; absent: none)
 function openItem(appSessionId: AppSessionId, item: AttentionItem | undefined, request?: AttentionId | null): void {
+  const task = item === undefined ? null : localTaskOf(item.id, ipc.localMachine); // the Task Board's B3 M3
+  if (task !== null) return openTaskBoard(task);
   const anchor = item === undefined ? null : ownerAnchorOf(item);
   if (anchor !== null) openAnchor(appSessionId, anchor);
   else {

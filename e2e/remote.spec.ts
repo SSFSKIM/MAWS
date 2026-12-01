@@ -58,7 +58,7 @@
 // No wall-clock bound beyond Playwright's own timeouts: the measured numbers are M7's.
 // Run by `pnpm e2e:remote` (MAWS_REMOTE_E2E=1).
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto'; // UX wave U6f: the files service's content hash, for a save asked by hand
+import { createHash, randomUUID } from 'node:crypto'; // UX wave U6f: the files service's content hash, for a save asked by hand (C6.2: a transcript row's uuid)
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -103,7 +103,10 @@ import { backgroundAgentRecords, backgroundBashRecords, turnEndRecords, userReco
 import { seedTranscript, SIDE_QUESTION, SideJournal, slugOf, transcript } from './support/side-replay';
 import { newChatIn, openProject, projectLine, projectRow, showProjectList, sidebarOf } from './support/sidebar';
 import { clickRevealed } from './support/hover'; // P5 O7 M8
-import { REMOTE_UNAVAILABLE } from '../src/shared/ipc/remote-unavailable'; // P5 O7 M8
+import { REMOTE_UNAVAILABLE, SHEET_CAPABILITY } from '../src/shared/ipc/remote-unavailable'; // P5 O7 M8; the question sheet's C6.2: its capability
+import type { AttentionItem } from '../src/shared/graph/attention'; // the question sheet's C6.2
+import { SHEET_WORDS } from '../src/renderer/src/sheet/copy'; // the question sheet's C6.2
+import { FAKE_SMINOS, asked, closedAnswered, oneCall, rewriteState, seedRecord, withdrawn } from '../test/support/sheet-records'; // the question sheet's C6.2
 import { withNativeClipboard } from './support/clipboard'; // the UX wave, U9 (A4)
 import { remoteSessionActions, SESSION_ACTIONS } from '../src/renderer/src/app/session-actions'; // the UX wave, U9 (the architect's ruling of 2026-11-13)
 import { sendNowJournal, steerStopJournal } from './support/c7-replay'; // the UX wave, U4b: U4a's journals, run on B
@@ -4897,4 +4900,618 @@ test('U6f: with B’s endpoint listing no rl2.outside-files, Open File… is dis
     rmSync(aUserData, { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// ---- The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md, M4, Z19) ----------
+// The acceptance in the app, for a session of B's of each kind: a terminal session (listed by sminos as lane A, its
+// transcript served from the fake's plane and written in B's engine store before B starts, so B's index binds its engine
+// session and tells its questions) and a session MAWS runs on B (its replayed engine started over B's machine.sock, as
+// `laneBOpened`'s). B's sheets are real records under B's sminos home (profile-daemon.ts's `sminosHome`), seeded before
+// B starts or rewritten while it runs (test/support/sheet-records.ts), and B's door is the stand-in
+// (test/support/fake-sminos-cli.mjs) behind a launcher that logs each command it runs and holds a put at its barrier
+// while the case takes the barrier away. Each fixture is checked on B, over B's own socket, before anything of A's is
+// asserted: B's index binds the session's engine session and B's `attention.list` holds the questions the case starts
+// from; the scene checks every session's before A is launched, and a case checks again what it seeds and what a restart
+// of B leaves (the restart returns once B lists every restated session again).
+//
+// Cases 1 to 3 run once for each kind, in one scene per kind with a session per case; 4 and 7 for the terminal session
+// alone; 5 and 6 hold a session of each kind in a scene of their own, B restarted in place (`b.restart`). Notices are
+// read as the window hears them (`attention.notified`, the way e2e/c12-prerun.spec.ts collects them), A's window in front
+// from before A first hears of B: a sheet question of another machine is told in-app only, and only while the app is
+// focused.
+const SHEET_PROJECT = 'e2e-remote-sheet'; // sminos's project id for the folder of B's terminal sessions
+const SHEET_TOOL = 'mcp__sminos__AskUserQuestion';
+const SHEET_AT = '2026-11-30T09:00:00.000Z';
+// The app's quiet period, REMOTE_STARTUP_SILENCE_MS (src/main/attention/notifier.ts), whose module this project does not
+// typecheck (main's own imports)
+const SHEET_QUIET_MS = 30_000;
+type SheetKind = 'terminal' | 'run';
+type SheetAsk = { question: string; header: string; options: { label: string }[] };
+/** One session of B's: its kind, its engine session, its first turn, and the sheet call its transcript holds, if any. */
+interface SheetSession { kind: SheetKind; engine: string; title: string; prompt: string; reply: string; call?: { id: string; ask: SheetAsk[]; result: string } }
+const SHEET_AUTH: SheetAsk = { question: 'Which auth method should the login use?', header: 'Auth method', options: [{ label: 'OAuth' }, { label: 'Passkeys' }, { label: 'Magic link' }] };
+const SHEET_SHIP: SheetAsk = { question: 'Ship the migration today?', header: 'Migration', options: [{ label: 'Yes' }, { label: 'No' }] };
+// A session of B's by its kind and a number of its own: a terminal session's engine id, or the one a journal pins (each
+// journal's last digit its own, as SideJournal mints its uuids by it)
+function sheetSession(kind: SheetKind, n: number, title: string, call?: SheetSession['call']): SheetSession {
+  const engine = kind === 'terminal' ? `5eed0000-0000-4000-8000-0000000c62a${n}` : `b0c0d0e0-0000-4000-8000-0000000000e${n}`;
+  return { kind, engine, title, prompt: `Ask me what you need (${title}).`, reply: `${title}: the questions are on your sheet.`, ...(call !== undefined && { call }) };
+}
+const sheetCall = (n: number) => ({ id: `toolu_01C62Call000${n}`, ask: [SHEET_AUTH, SHEET_SHIP], result: 'Added q1, q2.' });
+
+/** A terminal session's transcript, as the engine writes it: the prompt, the sheet call and its result, the reply. */
+function sheetTerminalRows(s: SheetSession, cwd: string): PlaneRow[] {
+  const rows: PlaneRow[] = [];
+  const add = (type: 'user' | 'assistant', message: Record<string, unknown>) => {
+    rows.push({ parentUuid: rows.at(-1)?.uuid ?? null, isSidechain: false, type, uuid: randomUUID(), timestamp: new Date(Date.parse(SHEET_AT) + rows.length * 1000).toISOString(), sessionId: s.engine, cwd, version: '2.1.312', message });
+  };
+  const assistant = (content: unknown[], stop: string) => ({ id: `msg_c62${randomUUID().replaceAll('-', '').slice(0, 16)}`, type: 'message', role: 'assistant', model: 'claude-opus-5-5', content, stop_reason: stop, usage: { input_tokens: 1, output_tokens: 1 } });
+  add('user', { role: 'user', content: s.prompt });
+  if (s.call !== undefined) {
+    add('assistant', assistant([{ type: 'tool_use', id: s.call.id, name: SHEET_TOOL, input: { ask: s.call.ask } }], 'tool_use'));
+    add('user', { role: 'user', content: [{ type: 'tool_result', tool_use_id: s.call.id, is_error: false, content: s.call.result }] });
+  }
+  add('assistant', assistant([{ type: 'text', text: s.reply }], 'end_turn'));
+  return rows;
+}
+
+/** A session MAWS runs on B: its first turn, the sheet call in it if any, then the reply. */
+function sheetJournal(s: SheetSession, cwd: string): SideJournal {
+  const journal = new SideJournal(s.engine, cwd);
+  const prompt = journal.prompt();
+  if (s.call !== undefined) journal.sheetCall(prompt, s.call.id, { ask: s.call.ask }, s.call.result);
+  journal.reply(prompt, s.reply);
+  journal.completed(prompt);
+  return journal;
+}
+
+/** B's door: a launcher of the stand-in, which logs each command it runs (`$2`: `put`, `show`) and holds a put while its barrier is away. */
+interface SheetDoor { cli: string; puts(): number; hold(): void; release(): void }
+function sheetDoorOnB(dir: string): SheetDoor {
+  mkdirSync(dir, { recursive: true });
+  const [cli, ran, barrier] = ['sminos', 'ran', 'barrier'].map((name) => join(dir, name)) as [string, string, string];
+  writeFileSync(barrier, '');
+  writeFileSync(cli, ['#!/bin/sh', `printf '%s\\n' "$2" >> '${ran}'`, `FAKE_SMINOS_BARRIER='${barrier}' exec '${process.execPath}' '${FAKE_SMINOS}' "$@"`, ''].join('\n'), { mode: 0o755 });
+  return {
+    cli,
+    puts: () => (existsSync(ran) ? readFileSync(ran, 'utf8').split('\n').filter((op) => op === 'put').length : 0),
+    hold: () => rmSync(barrier, { force: true }),
+    release: () => writeFileSync(barrier, ''),
+  };
+}
+
+type InboxLine = { kind: string; id?: string; key: string; by: string; picks?: string[]; text?: string; target?: string };
+/** The lines B's door appended to a session's record (`<B's sminos home>/sheet/<engine session>/inbox.jsonl`). */
+function inboxOnB(b: RemoteScene['b'], engine: string): InboxLine[] {
+  const file = join(b.sminosHome, 'sheet', engine, 'inbox.jsonl');
+  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as InboxLine) : [];
+}
+const putsClaimedOnB = (b: RemoteScene['b']) => claimedOnB(b).filter((name) => name === 'sheet.put').length;
+/** The number of the latest channel B's endpoint relayed (its log's `channel relayed:<n>`): it moves at each channel a device opens through the hub. */
+const relayedChannelOnB = (b: RemoteScene['b']) => Math.max(0, ...[...b.log().matchAll(/channel relayed:(\d+)/g)].map((m) => Number(m[1])));
+
+/** Z19: the case's fixture on B, over B's own socket: B's index binds the engine session, and B's `attention.list` holds the questions `open`. Answers its app session. */
+async function sheetOnB(b: RemoteScene['b'], engine: string, open: readonly string[]): Promise<string> {
+  type Listed = { sessions: { appId: string; engineSessionId: string | null }[] };
+  let app = '';
+  await expect
+    .poll(async () => (app = (await b.request<Listed>('session.list', {})).sessions.find((s) => s.engineSessionId === engine)?.appId ?? ''), { timeout: 60_000, message: `B's index binds ${engine}\n${b.log().slice(-3000)}` })
+    .not.toBe('');
+  const prefix = `sheet:${engine}:`;
+  await expect
+    .poll(async () => (await b.request<AttentionItem[]>('attention.list')).flatMap((item) => (item.id.startsWith(prefix) ? [item.id.slice(prefix.length)] : [])).sort(), { timeout: 60_000, message: `B's attention.list holds ${engine}'s questions` })
+    .toEqual([...open].sort());
+  return app;
+}
+
+// What the window hears, from before A first hears of B: each notice (`attention.notified`), and each row's items as main
+// says them (a machine's `remote.attention` replaces its rows, an `attention.changed` one row). The raw bridge hands an
+// event over as main sent it, its ids bare and the machine it came from beside it, so each is kept under its address.
+async function keepSheetEvents(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __sheetNotified: { appSessionId: string; attentionId: string | null }[]; __sheetWaiting: Map<string, string[]> };
+    w.__sheetNotified = [];
+    w.__sheetWaiting = new Map();
+    const at = (machine: string | undefined, id: string) => (machine === undefined || id.includes('/') ? id : `${machine}/${id}`);
+    const bare = (id: string) => id.slice(id.indexOf('/') + 1);
+    window.maws.on('attention.notified', (n, machine) => void w.__sheetNotified.push({ appSessionId: at(machine, n.appSessionId), attentionId: n.attentionId === null ? null : bare(n.attentionId) }));
+    window.maws.on('remote.attention', (e) => {
+      for (const key of [...w.__sheetWaiting.keys()]) if (key.startsWith(`${e.machine}/`)) w.__sheetWaiting.delete(key);
+      for (const item of e.items) w.__sheetWaiting.set(at(e.machine, item.appSessionId), [...(w.__sheetWaiting.get(at(e.machine, item.appSessionId)) ?? []), bare(item.id)]);
+    });
+    window.maws.on('attention.changed', (e, machine) => void w.__sheetWaiting.set(at(machine, e.appSessionId), e.items.map((item) => bare(item.id))));
+  });
+}
+const questionsOf = (ids: readonly string[], engine: string) => ids.flatMap((id) => (id.startsWith(`sheet:${engine}:`) ? [id.slice(`sheet:${engine}:`.length)] : []));
+/** The questions of `engine` the window was told wait on the row at `address`. */
+const waitingOnA = async (page: Page, address: string, engine: string) =>
+  questionsOf(await page.evaluate((at) => [...((window as unknown as { __sheetWaiting: Map<string, string[]> }).__sheetWaiting.get(at) ?? [])], address), engine).sort();
+/** The questions of `engine` the window was told wait on any row. */
+const waitingAnywhere = async (page: Page, engine: string) => questionsOf(await page.evaluate(() => [...(window as unknown as { __sheetWaiting: Map<string, string[]> }).__sheetWaiting.values()].flat()), engine).sort();
+/** The questions of `engine` noticed on the row at `address`, in the order told. */
+const noticedOnA = async (page: Page, address: string, engine: string) =>
+  questionsOf(
+    await page.evaluate((at) => (window as unknown as { __sheetNotified: { appSessionId: string; attentionId: string | null }[] }).__sheetNotified.flatMap((n) => (n.appSessionId === at && n.attentionId !== null ? [n.attentionId] : [])), address),
+    engine,
+  );
+
+/** A's window brought to the front (shown, the app activated, the window key); whether it has the front. */
+const frontOf = (app: ElectronApplication) =>
+  app.evaluate(async ({ app: electron, BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows().find((candidate) => !candidate.isDestroyed());
+    if (win === undefined) return false;
+    win.show();
+    electron.focus({ steal: true });
+    win.focus();
+    for (let i = 0; i < 20 && !win.isFocused(); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    return win.isFocused();
+  });
+
+/** Whether A's window has the front now, asked without bringing it there. */
+const focusedOf = (app: ElectronApplication) => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((win) => !win.isDestroyed() && win.isFocused()));
+
+/** Opens the session at `address` from A's sidebar, past its machine's Show more where the row is behind it. */
+async function openRowOnA(page: Page, machine: MachineRef, address: string): Promise<void> {
+  await expandMachine(page, machine);
+  const row = sessionRow(page, address);
+  const more = sidebarOf(page).locator(`[data-tree-id="more:machine:${machine}"]`);
+  if (!(await row.isVisible()) && (await more.isVisible())) await more.click();
+  await expect(row, `${address}'s row in A's sidebar\n${mainSaid(page)}`).toBeVisible({ timeout: 30_000 });
+  await row.click();
+}
+
+const sheetToolOf = (page: Page) => page.locator('[data-sheet-tool]');
+const sheetLinesOf = (row: Locator) => row.locator('[data-sheet-line]').evaluateAll((lines) => lines.map((line) => Array.from(line.children, (cell) => cell.textContent).filter((text) => text !== '').join(' | ')));
+// A queued answer's sentence: the stopped session's where B's summary says the session is stopped, else the other
+const SHEET_QUEUED = new RegExp(`^(${escaped(SHEET_WORDS.queued)}|${escaped(SHEET_WORDS.queuedStopped)})$`);
+
+interface SheetScene {
+  scene: RemoteScene;
+  b: RemoteScene['b'];
+  a: MawsLaunch;
+  page: Page;
+  door: SheetDoor;
+  launchedAt: number; // once A's launch returned: its notifier started before it
+  address(s: SheetSession): string; // the session's row in A: a terminal session's engine session id, a MAWS-run one's app session
+  said(): string;
+}
+
+/**
+ * B with `sessions` (a terminal session's transcript in its engine store, a MAWS-run one started and its first turn
+ * over), the door, and `seed`'s records under its sminos home before it starts; each session listed through sminos, and
+ * the fixture checked on B (Z19: each session bound in B's index, `open` its questions B's `attention.list` holds); then
+ * A launched over the relay with its way to B cut, `beforeContact` run on it, the way restored, its link to B up and every
+ * session a row of A's.
+ */
+async function sheetScene(
+  opts: { root: string; aUserData: string; sessions: readonly SheetSession[]; open: (s: SheetSession) => readonly string[]; seed?: (home: string) => void; bEnv?: Record<string, string>; beforeContact?: (a: MawsLaunch) => Promise<void> },
+  held: TerminalHeld,
+): Promise<SheetScene> {
+  const terminalCwd = join(opts.root, 'b-terminal');
+  const runCwd = join(opts.root, 'b-checkout');
+  const journals = join(opts.root, 'journals');
+  for (const dir of [terminalCwd, runCwd, journals]) mkdirSync(dir);
+  const door = sheetDoorOnB(join(opts.root, 'door'));
+  const terminals = opts.sessions.filter((s) => s.kind === 'terminal');
+  const runs = opts.sessions.filter((s) => s.kind === 'run');
+  const rows = new Map(terminals.map((s) => [s.engine, sheetTerminalRows(s, terminalCwd)]));
+  const fixtures = runs.map((s, i) => sheetJournal(s, runCwd).write(journals, `sheet-${i + 1}`)).join(',');
+  const scene = (held.scene = await startRemoteScene({
+    scratch: join(opts.root, 'scene'),
+    aUserData: opts.aUserData,
+    b: {
+      root: '/tmp', // as laneBOpened's: the replay writes a session's transcript only into a config home that is its own real path
+      env: { MAWS_SMINOS_CLI: door.cli, ...(runs.length > 0 && { MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: fixtures, DISABLE_AUTOUPDATER: '1' }), ...opts.bEnv },
+      prepare: ({ claudeConfigDir, sminosHome }) => {
+        writeFileSync(join(claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [runCwd]: { hasTrustDialogAccepted: true } } }));
+        writeFileSync(join(claudeConfigDir, 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'default' } }));
+        for (const [engine, written] of rows) seedTranscript(claudeConfigDir, terminalCwd, engine, written); // B's index binds each terminal session
+        opts.seed?.(sminosHome);
+      },
+    },
+  }));
+  const { b } = scene;
+  const apps = new Map<string, string>();
+  if (runs.length > 0) {
+    await b.request('machineSettings.set', { patch: { gateway: { defaultRoute: 'direct' } } });
+    const project = await b.request<{ id: string }>('session.projects.add', { directory: runCwd });
+    type Status = { process: string; turn: unknown; engineSessionId: string | null };
+    for (const s of runs) {
+      const app = (await b.request<{ appSessionId: string }>('session.create', { projectId: project.id, location: null })).appSessionId;
+      await b.request('session.intent.patch', { appSessionId: app, patch: { gateway: 'direct' } });
+      const started = await b.request<{ status: string }>('session.start', { appSessionId: app, message: { content: s.prompt, display: s.prompt }, options: {} });
+      expect(started.status, `B's session starts: ${JSON.stringify(started)}`).not.toBe('needs_trust');
+      await expect
+        .poll(async () => {
+          const status = await b.request<Status>('session.status', { appSessionId: app }).catch(() => null);
+          return status !== null && status.process === 'ready' && status.turn === null ? status.engineSessionId : null;
+        }, { timeout: 60_000, message: `${s.title} ends its first turn on B\n${b.log().slice(-4000)}` })
+        .toBe(s.engine);
+      apps.set(s.engine, app);
+    }
+  }
+  // listed before A starts, so A's first snapshot of B finds each row
+  for (const s of terminals) scene.sminos.laneA(SHEET_PROJECT, { engine: s.engine, title: s.title, cwd: terminalCwd, owners: [scene.member], launch: `L-${s.engine.slice(-4)}`, main: rows.get(s.engine)!, agents: {}, subagents: [] });
+  const bProject = machineProjectId((await scene.org.chain()).org, B_NAME);
+  for (const s of runs) await scene.sminos.list({ engine: s.engine, app: apps.get(s.engine)!, owners: [scene.member], project: bProject, title: s.title, cwd: runCwd });
+  for (const s of opts.sessions) await sheetOnB(b, s.engine, opts.open(s)); // before anything of A's is asserted
+
+  // A starts with its way to B cut, so its window listens before it first hears of B: B's first snapshot and any notice
+  // of it are heard
+  scene.aHub.cut();
+  const a = (held.a = await launchMaws({ userData: opts.aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(false), MAWS_MACHINE_NAME: 'A' } }));
+  const launchedAt = Date.now();
+  keepMainLines(a);
+  const { page } = a;
+  await keepSheetEvents(page);
+  await opts.beforeContact?.(a);
+  scene.aHub.restore();
+  const said = () => `${mainSaid(page)}\nB's endpoint to sminos:\n${scene.sminos.said().split('\n').slice(-30).join('\n')}\nB's log:\n${b.log().slice(-3000)}`;
+  await expect.poll(async () => (await machineOf(page, b.ref))?.state ?? null, { timeout: 60_000, message: `A's link to B comes up over the relay\n${mainSaid(page)}` }).toBe('up');
+  const address = (s: SheetSession) => addressOf(b.ref, s.kind === 'terminal' ? s.engine : apps.get(s.engine)!);
+  for (const s of opts.sessions) {
+    await expect.poll(async () => (await rowsOf(page)).some((row) => row.machine === b.ref && row.session === bareOf(address(s))), { timeout: 60_000, message: `${s.title} is a row of A's\n${said()}` }).toBe(true);
+  }
+  return { scene, b, a, page, door, launchedAt, address, said };
+}
+
+/** A machine's entry in A: up, and whether its endpoint lists the sheet's capability. */
+const sheetServing = async (page: Page, ref: MachineRef) => {
+  const entry = await machineOf(page, ref);
+  return entry?.state !== 'up' || entry.capabilities === undefined ? null : entry.capabilities.includes(SHEET_CAPABILITY);
+};
+
+test.describe('the question sheet of a session on B (C6.2)', () => {
+  for (const kind of ['terminal', 'run'] as const) {
+    const which = kind === 'terminal' ? 'B’s terminal session' : 'a session MAWS runs on B';
+    test.describe(`${which}, one scene`, () => {
+      const one = sheetSession(kind, 1, `${kind} sheet one`);
+      const row = sheetSession(kind, 2, `${kind} sheet row`, sheetCall(2));
+      const cold = sheetSession(kind, 3, `${kind} sheet cold`, sheetCall(3));
+      const lost = sheetSession(kind, 4, `${kind} sheet lost`);
+      const resend = sheetSession(kind, 5, `${kind} sheet resend`);
+      const large = sheetSession(kind, 7, `${kind} sheet large`);
+      const sessions = kind === 'terminal' ? [one, row, cold, lost, resend, large] : [one, row, cold, lost];
+      const held: TerminalHeld = { scene: null, a: null };
+      const dirs: string[] = [];
+      let s: SheetScene;
+
+      test.beforeAll(async () => {
+        test.setTimeout(600_000);
+        const root = realpathSync(mkdtempSync(join(tmpdir(), `maws-remote-sheet-${kind}-`)));
+        const aUserData = mkdtempSync(join(tmpdir(), `maws-ra-sheet-${kind}-`));
+        dirs.push(aUserData, root);
+        s = await sheetScene({
+          root,
+          aUserData,
+          sessions,
+          open: (x) => (x === one || x === lost ? ['q1', 'q2', 'q3'] : x === row ? ['q2', 'q3'] : x === resend ? ['q1'] : []),
+          seed: (home) => {
+            seedRecord(home, 'batch', 'before', one.engine); // three open questions, a subagent's among them
+            // the row's call asked q1 and q2; q1 closed as answered, which a view lists nowhere
+            seedRecord(home, 'batch', 'before', row.engine);
+            rewriteState(home, row.engine, oneCall(row.call!.id));
+            rewriteState(home, row.engine, closedAnswered('q1', ['OAuth'], 'maws-c62b0001', SHEET_AT));
+            // the cold session's record: every question closed before A starts, so no summary of it is ever said to A
+            seedRecord(home, 'batch', 'before', cold.engine);
+            rewriteState(home, cold.engine, oneCall(cold.call!.id));
+            rewriteState(home, cold.engine, (state) => [closedAnswered('q1', ['OAuth'], 'maws-c62c0001', SHEET_AT), closedAnswered('q2', ['Yes'], 'maws-c62c0002', SHEET_AT), withdrawn('q3', SHEET_AT)].reduce((next, step) => step(next), state));
+            seedRecord(home, 'batch', 'before', lost.engine);
+            if (kind === 'terminal') seedRecord(home, 'two-surfaces', 'before', resend.engine);
+          },
+        }, held);
+      });
+      test.afterAll(async () => {
+        await held.a?.cleanup();
+        await held.scene?.stop();
+        for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+      });
+
+      test(`case 1 (B1, B2), ${which}: its row in Needs you is calm and counts three; it opens the side sheet at its question, the waiting card lists the three, one Send of two answers and a typed one reaches B’s record by MAWS, and a take-back reaches it too`, async () => {
+        const { page, b } = s;
+        const address = s.address(one);
+        await quoting(expect.poll(() => waitingOnA(page, address, one.engine), { timeout: 60_000, message: 'A counts the three on the session’s row' }).toEqual(['q1', 'q2', 'q3']), s.said);
+        if (kind === 'terminal') expect((await rowsOf(page)).find((r) => r.machine === b.ref && r.session === one.engine), 'the row is the terminal session’s own, listed').toMatchObject({ lane: 'A' });
+        const needs = needsYouRow(page, address);
+        await quoting(expect(needs.locator('[data-tone]'), 'the calm mark').toHaveAttribute('data-tone', 'calm', { timeout: 30_000 }), s.said);
+
+        await needs.click();
+        const sheet = sheetToolOf(page);
+        await quoting(expect(sheet.locator('[data-sheet-question="q1"]'), 'the side sheet, the keyboard on the first question’s card').toBeFocused({ timeout: 60_000 }), s.said);
+        const cards = await showSessionCards(page);
+        const waiting = cards.getByRole('region', { name: 'Waiting for you', exact: true });
+        const cardLines = waiting.locator('[data-waiting-card-line]');
+        await expect(cardLines, 'the waiting card lists three').toHaveCount(3, { timeout: 30_000 });
+        const onCard = await cardLines.evaluateAll((lines) => lines.map((line) => line.getAttribute('data-waiting-card-line') ?? ''));
+        expect(questionsOf(onCard.map((id) => id.slice(id.indexOf('/') + 1)), one.engine).sort(), `the waiting card’s lines: ${onCard.join(', ')}`).toEqual(['q1', 'q2', 'q3']);
+        await waiting.locator('[data-waiting-card-line$=":q2"]').click();
+        await expect(sheet.locator('[data-sheet-question="q2"]'), 'a line of it shows the sheet at its question').toBeFocused({ timeout: 30_000 });
+
+        await sheet.locator('[data-sheet-question="q1"]').getByRole('radio', { name: 'Passkeys', exact: true }).click();
+        await sheet.locator('[data-sheet-question="q2"]').getByRole('radio', { name: 'Yes', exact: true }).click();
+        await sheet.getByRole('textbox', { name: SHEET_WORDS.answerName('q3'), exact: true }).fill('Nothing here yet.');
+        await sheet.getByRole('button', { name: SHEET_WORDS.send(3), exact: true }).click();
+        await quoting(expect.poll(() => inboxOnB(b, one.engine).length, { timeout: 60_000, message: 'B’s inbox holds the Send' }).toBe(3), s.said);
+        const lines = inboxOnB(b, one.engine);
+        expect(lines.map((l) => [l.kind, l.id, l.by, l.picks ?? [], l.text ?? ''])).toEqual([
+          ['answer', 'q1', 'maws', ['Passkeys'], ''],
+          ['answer', 'q2', 'maws', ['Yes'], ''],
+          ['answer', 'q3', 'maws', [], 'Nothing here yet.'],
+        ]);
+        expect(lines.every((l) => /^maws-[0-9a-f-]{36}$/.test(l.key)) && new Set(lines.map((l) => l.key)).size === 3, `three keys the window minted: ${lines.map((l) => l.key).join(', ')}`).toBe(true);
+        await quoting(expect(sheet.getByText(SHEET_QUEUED), 'each card reads its answer queued').toHaveCount(3, { timeout: 60_000 }), s.said);
+
+        await sheet.locator('[data-sheet-question="q1"]').getByRole('button', { name: SHEET_WORDS.takeBack, exact: true }).click();
+        await quoting(expect.poll(() => inboxOnB(b, one.engine).length, { timeout: 60_000, message: 'the take-back reaches B’s inbox' }).toBe(4), s.said);
+        expect(inboxOnB(b, one.engine).at(-1)).toMatchObject({ kind: 'retract', by: 'maws', target: lines[0]!.key });
+        expect(s.a.consoleErrors()).toEqual([]);
+      });
+
+      test(`case 2 (B4), ${which}: the row of a call reads a closed question’s receipt through the lookup, and the next once it closes; a session whose questions were all closed before A started reads its receipts with no summary of it ever said`, async () => {
+        const { page, b } = s;
+        type Listed = { sessions: { session: string }[] };
+        const listed = async () => (await invoke<Listed>(page, 'sheet.list', {}, b.ref)).sessions.map((x) => x.session);
+        await quoting(expect.poll(listed, { timeout: 60_000, message: 'main holds B’s sheets' }).toContain(row.engine), s.said);
+        expect(await listed(), 'no summary of the cold session is said').not.toContain(cold.engine);
+
+        await openRowOnA(page, b.ref, s.address(row));
+        const rows = main(page).locator('.transcript-row[data-kind="sheet"]');
+        await quoting(expect(rows, 'the call’s row').toHaveCount(1, { timeout: 60_000 }), s.said);
+        await quoting(expect.poll(() => sheetLinesOf(rows.first()), { timeout: 60_000, message: 'q1 read through the lookup, q2 as the view lists it' }).toEqual(['q1 | Auth method | → OAuth', expect.stringMatching(/^q2 \| Migration \| (?!→)/)]), s.said);
+        rewriteState(b.sminosHome, row.engine, closedAnswered('q2', ['Yes'], 'maws-c62b0002', SHEET_AT));
+        await quoting(expect.poll(() => sheetLinesOf(rows.first()), { timeout: 60_000, message: 'q2 closed, after the feed’s change' }).toEqual(['q1 | Auth method | → OAuth', 'q2 | Migration | → Yes']), s.said);
+
+        await openRowOnA(page, b.ref, s.address(cold));
+        await quoting(expect(main(page).getByText(cold.reply).first(), 'the cold session’s transcript').toBeVisible({ timeout: 60_000 }), s.said);
+        await quoting(expect.poll(() => sheetLinesOf(rows.first()), { timeout: 60_000, message: 'the cold session’s receipts' }).toEqual(['q1 | Auth method | → OAuth', 'q2 | Migration | → Yes']), s.said);
+        expect(await listed(), 'still no summary of it').not.toContain(cold.engine);
+        expect(s.a.consoleErrors()).toEqual([]);
+      });
+
+      test(`case 3 (B3, a lost done), ${which}: a Send held at B’s door while A’s way to B is cut reads queued once the way is back, with one run of the door and no second press`, async () => {
+        const { page, b, door, scene } = s;
+        const needs = needsYouRow(page, s.address(lost));
+        await quoting(expect(needs).toBeVisible({ timeout: 60_000 }), s.said);
+        await needs.click();
+        const sheet = sheetToolOf(page);
+        const card = sheet.locator('[data-sheet-question="q1"]');
+        await quoting(expect(card).toBeFocused({ timeout: 60_000 }), s.said);
+        await card.getByRole('radio', { name: 'Passkeys', exact: true }).click();
+        const [claimed, put, channel] = [putsClaimedOnB(b), door.puts(), relayedChannelOnB(b)];
+        door.hold();
+        try {
+          await sheet.getByRole('button', { name: SHEET_WORDS.send(1), exact: true }).click();
+          await quoting(expect.poll(() => [putsClaimedOnB(b) - claimed, door.puts() - put], { timeout: 60_000, message: 'B’s ledger holds the put, and the door holds it at its barrier' }).toEqual([1, 1]), s.said);
+          expect(inboxOnB(b, lost.engine), 'nothing appended yet').toEqual([]);
+          scene.aHub.cut();
+          door.release();
+          await expect.poll(() => inboxOnB(b, lost.engine).length, { timeout: 30_000, message: 'the door appends while A is cut off' }).toBe(1);
+        } finally {
+          door.release();
+          scene.aHub.restore();
+        }
+        await quoting(expect(card.getByText(SHEET_QUEUED), 'the card reads queued with no second press').toBeVisible({ timeout: REMOTE_ACT_PENDING_MS }), s.said);
+        await expect(sheet.getByRole('button', { name: SHEET_WORDS.sendAgain, exact: true }), 'nothing held to be sent again').toHaveCount(0);
+        await quoting(expect.poll(() => relayedChannelOnB(b), { timeout: 60_000, message: 'the answer crossed a lost channel: A reaches B on a new one' }).toBeGreaterThan(channel), s.said);
+        // the Send's hold released by its answer: a draft of another question is taken, and Send counts it
+        await quoting(
+          expect(async () => {
+            await sheet.locator('[data-sheet-question="q2"]').getByRole('radio', { name: 'Yes', exact: true }).click({ timeout: 2_000 });
+            await expect(sheet.getByRole('button', { name: SHEET_WORDS.send(1), exact: true })).toBeEnabled({ timeout: 1_000 });
+          }).toPass({ timeout: REMOTE_ACT_PENDING_MS }),
+          s.said,
+        );
+        await expect(sheet.getByRole('button', { name: SHEET_WORDS.sendAgain, exact: true }), 'and never held to be sent again').toHaveCount(0);
+        expect([door.puts() - put, putsClaimedOnB(b) - claimed], 'one run of the door, one put on B').toEqual([1, 1]);
+        expect(inboxOnB(b, lost.engine).map((l) => [l.kind, l.id, l.by, l.picks])).toEqual([['answer', 'q1', 'maws', ['Passkeys']]]);
+      });
+
+      if (kind === 'terminal') {
+        test(`case 4 (B3, the person’s resend), ${which}: a Send whose answer the cut way loses past the pending bound is offered again with its lines; sent again once the way is back, it carries the same key`, async () => {
+          const { page, b, door, scene } = s;
+          const needs = needsYouRow(page, s.address(resend));
+          await quoting(expect(needs).toBeVisible({ timeout: 60_000 }), s.said);
+          await needs.click();
+          const sheet = sheetToolOf(page);
+          const card = sheet.locator('[data-sheet-question="q1"]');
+          await quoting(expect(card).toBeFocused({ timeout: 60_000 }), s.said);
+          await card.getByRole('radio', { name: 'Yes', exact: true }).click();
+          const [claimed, put] = [putsClaimedOnB(b), door.puts()];
+          const again = sheet.getByRole('button', { name: SHEET_WORDS.sendAgain, exact: true });
+          door.hold();
+          try {
+            await sheet.getByRole('button', { name: SHEET_WORDS.send(1), exact: true }).click();
+            await quoting(expect.poll(() => [putsClaimedOnB(b) - claimed, door.puts() - put], { timeout: 60_000, message: 'B’s ledger holds the put, and the door holds it at its barrier' }).toEqual([1, 1]), s.said);
+            scene.aHub.cut();
+            door.release();
+            await expect.poll(() => inboxOnB(b, resend.engine).length, { timeout: 30_000, message: 'the door appends while A is cut off' }).toBe(1);
+            await quoting(expect(again, 'past the pending bound, the lines held to be sent again').toBeVisible({ timeout: REMOTE_ACT_PENDING_MS + 60_000 }), s.said);
+          } finally {
+            door.release();
+            scene.aHub.restore();
+          }
+          await quoting(expect.poll(async () => (await machineOf(page, b.ref))?.state, { timeout: 120_000, message: 'A’s link to B comes up again' }).toBe('up'), s.said);
+          await again.click();
+          await quoting(expect.poll(() => door.puts() - put, { timeout: 60_000, message: 'the door runs a second time' }).toBe(2), s.said);
+          await expect.poll(() => inboxOnB(b, resend.engine).length, { timeout: 30_000 }).toBe(2);
+          const [first, second] = inboxOnB(b, resend.engine);
+          expect([first!.id, second!.id, second!.key], 'the two lines for q1 carry one key').toEqual(['q1', 'q1', first!.key]);
+        });
+
+        test(`case 7 (B8 in the app), ${which}: a question too large for a page draws its header and the sentence ahead of a small one drawn as a card; answering the small one sends one line`, async () => {
+          const { page, b } = s;
+          // C6.1's built record (test/endpoint/sheet-rows.test.ts, A10): a question past the view's page ahead of a small one
+          seedRecord(b.sminosHome, 'two-surfaces', 'before', large.engine, (state) => {
+            const q1 = state.questions.find((q) => q.id === 'q1')!;
+            return { ...state, nextId: 3, questions: [{ ...q1, id: 'q2', question: 'i'.repeat(600 * 1024), callId: 'toolu_01C62Large', importedFrom: { callId: 'toolu_01C62Large', index: 0 } }, q1] };
+          });
+          await sheetOnB(b, large.engine, ['q1', 'q2']);
+          const needs = needsYouRow(page, s.address(large));
+          await quoting(expect(needs).toBeVisible({ timeout: 60_000 }), s.said);
+          await needs.click();
+          const sheet = sheetToolOf(page);
+          const stub = sheet.locator('[data-sheet-question="q2"][data-sheet-too-large]');
+          await quoting(expect(stub, 'the large question drawn as its stub').toBeVisible({ timeout: 60_000 }), s.said);
+          await expect(stub).toContainText('Migration');
+          await expect(stub).toContainText(SHEET_WORDS.tooLarge);
+          await expect(stub.getByRole('radio'), 'nothing to answer in the stub').toHaveCount(0);
+          const card = sheet.locator('[data-sheet-question="q1"]');
+          await expect(card, 'the small one drawn as a card').toBeVisible();
+          await expect(card).not.toHaveAttribute('data-sheet-too-large');
+          expect(await sheet.locator('[data-sheet-question]').evaluateAll((drawn) => drawn.map((d) => d.getAttribute('data-sheet-question'))), 'the stub drawn ahead of the card').toEqual(['q2', 'q1']);
+          await card.getByRole('radio', { name: 'Yes', exact: true }).click();
+          await sheet.getByRole('button', { name: SHEET_WORDS.send(1), exact: true }).click();
+          await quoting(expect.poll(() => inboxOnB(b, large.engine).length, { timeout: 60_000, message: 'B’s inbox holds the answer' }).toBe(1), s.said);
+          expect(inboxOnB(b, large.engine).map((l) => [l.kind, l.id, l.by, l.picks])).toEqual([['answer', 'q1', 'maws', ['Yes']]]);
+          expect(s.a.consoleErrors()).toEqual([]);
+        });
+      }
+    });
+  }
+
+  test('case 5 (B5): B’s endpoint without rl2.sheet: a MAWS-run session’s question is in Needs you as today and opens no sheet, a terminal session’s is on no row, the link held; then B serving under an open sheet with a draft, restarted without it and serving again', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-sheet-b5-')));
+    const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-sheet-b5-'));
+    const held: TerminalHeld = { scene: null, a: null };
+    try {
+      const terminal = sheetSession('terminal', 8, 'terminal sheet old');
+      const run = sheetSession('run', 5, 'run sheet old');
+      const s = await sheetScene({
+        root,
+        aUserData,
+        sessions: [terminal, run],
+        open: () => ['q1'],
+        seed: (home) => {
+          seedRecord(home, 'two-surfaces', 'before', terminal.engine);
+          seedRecord(home, 'two-surfaces', 'before', run.engine);
+        },
+        bEnv: { MAWS_E2E_ENDPOINT_WITHOUT: SHEET_CAPABILITY },
+      }, held);
+      const { page, b } = s;
+      const SERVING = { MAWS_E2E_ENDPOINT_WITHOUT: '' };
+      const first = (await machineOf(page, b.ref))!;
+      const channel = relayedChannelOnB(b);
+      expect(first.capabilities ?? [], 'B’s endpoint lists no rl2.sheet').not.toContain(SHEET_CAPABILITY);
+      // Z19 again once B is back: its index binds each session and its attention.list holds the question
+      const onB = async () => {
+        for (const x of [terminal, run]) await sheetOnB(b, x.engine, ['q1']);
+      };
+
+      await test.step('without the name: the MAWS-run session’s question opens its session and no sheet; the terminal session’s is on no row', async () => {
+        const runRow = needsYouRow(page, s.address(run));
+        await quoting(expect(runRow, 'the MAWS-run session’s question in Needs you').toBeVisible({ timeout: 60_000 }), s.said);
+        await runRow.click();
+        await quoting(expect(main(page).getByText(run.reply).first(), 'its session opens').toBeVisible({ timeout: 60_000 }), s.said);
+        await page.waitForTimeout(2_000); // what the sheet would have opened by
+        await expect(sheetToolOf(page), 'no side sheet').toHaveCount(0);
+        await expect(needsYouRow(page, s.address(terminal)), 'no row for the terminal session').toHaveCount(0);
+        expect(await waitingAnywhere(page, terminal.engine), 'its question on no row').toEqual([]);
+        await page.waitForTimeout(10_000);
+        const now = (await machineOf(page, b.ref))!;
+        expect([now.state, now.generation, relayedChannelOnB(b)], 'A’s link to B held on one channel').toEqual(['up', first.generation, channel]);
+      });
+
+      const sheet = sheetToolOf(page);
+      await test.step('B serving: the terminal session’s sheet open, a draft typed', async () => {
+        await b.restart({ env: SERVING });
+        await onB();
+        await quoting(expect.poll(() => sheetServing(page, b.ref), { timeout: 120_000, message: 'B back, serving the sheet' }).toBe(true), s.said);
+        const tRow = needsYouRow(page, s.address(terminal));
+        await quoting(expect(tRow, 'the terminal session’s question on its row').toBeVisible({ timeout: 60_000 }), s.said);
+        await tRow.click();
+        const card = sheet.locator('[data-sheet-question="q1"]');
+        await quoting(expect(card).toBeFocused({ timeout: 60_000 }), s.said);
+        await card.getByRole('radio', { name: 'Yes', exact: true }).click();
+        await expect(sheet.getByRole('button', { name: SHEET_WORDS.send(1), exact: true })).toBeEnabled();
+      });
+
+      await test.step('B restarted without the name: no sheet and no Send under the open tab; the MAWS-run session’s question stays in Needs you', async () => {
+        await b.restart();
+        await onB();
+        await quoting(expect.poll(() => sheetServing(page, b.ref), { timeout: 120_000, message: 'B back, without the sheet' }).toBe(false), s.said);
+        // what the counts below read is A's open tab, listed again: B's listing kept on disk says only that B made it
+        await quoting(expect.poll(async () => (await rowsOf(page)).some((row) => row.machine === b.ref && row.session === terminal.engine), { timeout: 60_000, message: 'the terminal session a row of A’s again' }).toBe(true), s.said);
+        await quoting(expect(sheet, 'the side sheet’s tab still open, not reopened').toBeVisible({ timeout: 60_000 }), s.said);
+        await quoting(expect(sheet.locator('[data-sheet-question]'), 'no sheet drawn').toHaveCount(0, { timeout: 60_000 }), s.said);
+        await expect(sheet.getByRole('button', { name: /^Send/ }), 'no Send').toHaveCount(0);
+        await quoting(expect(needsYouRow(page, s.address(run)), 'the MAWS-run session’s question, as today').toBeVisible({ timeout: 60_000 }), s.said);
+      });
+
+      await test.step('B serving again: the sheet lists its questions again', async () => {
+        await b.restart({ env: SERVING });
+        await onB();
+        await quoting(expect.poll(() => sheetServing(page, b.ref), { timeout: 120_000, message: 'B back, serving the sheet' }).toBe(true), s.said);
+        await quoting(expect(sheet.locator('[data-sheet-question="q1"]'), 'the sheet lists its question again').toBeVisible({ timeout: 60_000 }), s.said);
+      });
+    } finally {
+      await held.a?.cleanup();
+      await held.scene?.stop();
+      rmSync(aUserData, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('case 6 (B6): one notice per question: none for questions waiting when A started, one for each added while B runs, none again after B restarts past A’s quiet period, one for a question asked while B was down, and one for the next', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-sheet-b6-')));
+    const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-sheet-b6-'));
+    const held: TerminalHeld = { scene: null, a: null };
+    try {
+      const terminal = sheetSession('terminal', 9, 'terminal sheet notices');
+      const run = sheetSession('run', 6, 'run sheet notices');
+      const both = [terminal, run];
+      const s = await sheetScene({
+        root,
+        aUserData,
+        sessions: both,
+        open: () => ['q1'],
+        seed: (home) => {
+          for (const x of both) seedRecord(home, 'two-surfaces', 'before', x.engine);
+        },
+        // the front taken while A's way to B is cut, so a notice at first contact would be told and seen
+        beforeContact: (a) => expect.poll(() => frontOf(a.app), { timeout: 10_000, message: `A’s window has the front before it first hears of B (Z19: without it this lane cannot show a notice)\n${mainSaid(a.page)}` }).toBe(true),
+      }, held);
+      const { page, b } = s;
+      // Z19: without the front, no sheet question of another machine is told, and the case cannot be shown on this lane
+      const front = async () => quoting(expect.poll(() => frontOf(s.a.app), { timeout: 10_000, message: 'A’s window has the front (Z19: without it this lane cannot show a notice)' }).toBe(true), s.said);
+      const askEach = (n: number, at: string) => {
+        for (const x of both) rewriteState(b.sminosHome, x.engine, asked(`Question ${n} of ${x.title}?`, at, `toolu_01C62Notice${n}${x.kind === 'terminal' ? 'T' : 'R'}`));
+      };
+      const noticed = async (expected: string[], message: string) => {
+        for (const x of both) await quoting(expect.poll(() => noticedOnA(page, s.address(x), x.engine), { timeout: 60_000, message: `${x.title}: ${message}` }).toEqual(expected), s.said);
+      };
+      for (const x of both) await quoting(expect.poll(() => waitingOnA(page, s.address(x), x.engine), { timeout: 60_000, message: `${x.title} on its row` }).toEqual(['q1']), s.said);
+      await page.waitForTimeout(3_000);
+      await noticed([], 'no notice for the question waiting when A started');
+      expect(await focusedOf(s.a.app), 'A’s window kept the front through first contact').toBe(true);
+
+      await test.step('a question of a second call added while B runs: one notice each', async () => {
+        askEach(2, '2026-11-30T09:10:00.000Z');
+        await front();
+        await noticed(['q2'], 'one notice for the second call');
+      });
+
+      await test.step('past A’s quiet period, B stopped, a third call’s question added, B back: one notice each, for the third alone', async () => {
+        const left = s.launchedAt + SHEET_QUIET_MS + 5_000 - Date.now();
+        if (left > 0) await page.waitForTimeout(left);
+        await b.restart({ between: () => askEach(3, '2026-11-30T09:20:00.000Z') });
+        for (const x of both) await sheetOnB(b, x.engine, ['q1', 'q2', 'q3']);
+        await front();
+        for (const x of both) await quoting(expect.poll(() => waitingOnA(page, s.address(x), x.engine), { timeout: 120_000, message: `${x.title} counts three again` }).toEqual(['q1', 'q2', 'q3']), s.said);
+        await noticed(['q2', 'q3'], 'one notice for the question asked while B was down');
+        await page.waitForTimeout(5_000);
+        await noticed(['q2', 'q3'], 'none again for the first two');
+      });
+
+      await test.step('a question of a fourth call added while B runs: one notice each', async () => {
+        askEach(4, '2026-11-30T09:30:00.000Z');
+        await front();
+        await noticed(['q2', 'q3', 'q4'], 'one notice for the fourth call');
+      });
+    } finally {
+      await held.a?.cleanup();
+      await held.scene?.stop();
+      rmSync(aUserData, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

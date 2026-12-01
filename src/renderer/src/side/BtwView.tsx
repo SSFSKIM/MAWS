@@ -38,9 +38,11 @@ import { askSide, beginPromotion, btwCardOf, clearSide, hasAnswer, promotable, p
 const COPY = SIDE_COPY.btw;
 const SHOWN = 50; // the most recent exchanges kept on screen
 
-// UX wave U6b-4b (R4): the file action an answer's Markdown is given, bound to the session asked; ⌘ opens a main tab.
+// UX wave U6b-4b (R4): the file action an answer's Markdown is given, bound to the session asked; ⌘ opens a main tab. A
+// side chat is part of the conversation, so a click opens a kept tab of its own, as the transcript's does (`apart`; U6b-1's
+// Decision Log 27).
 export const answerFiles = (appSessionId: AppSessionId): Partial<TranscriptActions> => ({
-  openFile: (path, line, _session, options) => void openFile(appSessionId, path, line, { main: options?.main === true }),
+  openFile: (path, line, _session, options) => void openFile(appSessionId, path, line, { main: options?.main === true, apart: true }),
 });
 
 // Asking, listing and the field of one session's side questions: the view's and the card's alike. `log` is for the

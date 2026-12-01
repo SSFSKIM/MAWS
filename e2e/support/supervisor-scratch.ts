@@ -55,11 +55,18 @@ export const PROMPT = firstPrompt(PERMISSION);
 // "Auto mode unavailable" item (nothing else derives it, the resync folds only the digest, and the first app never saw
 // the event). Every build of a cross-build pair derives it, build F (`f1852de3a`) included. UX wave U3a (decision 16):
 // until O-34 the item was a failed background task's, which this build no longer raises.
+// The session runs in auto mode up to the denial, as an engine that refuses a call this way does: the recording's
+// initialize answer and its first turn's system/init say `auto` (they recorded `default`). A spine that restores the item
+// from the index retires it at the first ready status it hears in another mode (the attention service's restore rule),
+// and across a handover that status is the kept host's or the successor's, whichever the new spine hears first. The
+// successor's re-initialize is answered by the stub's handshake prelude, which says `auto`, so a recording left in
+// `default` kept the item only when the successor's status came first (the handover crossing's flake of 2026-11-29).
 export const TAIL_TOOL_USE = 'toolu_e10tail01';
 export const TAIL_ITEM = 'Auto mode unavailable: switch out of auto mode to continue'; // the item's summary, the same at build F
 export function tailFixture(dir: string): string {
   const rows = readFileSync(join(REPO_ROOT, PERMISSION), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as JournalRow);
   const at = rows.findIndex(isRequestRow);
+  for (const row of rows.slice(0, at)) inAutoMode(row);
   const before = rows[at - 1]!;
   const denied = {
     type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: TAIL_TOOL_USE, content: 'Auto mode is unavailable for this session.', is_error: true }] },
@@ -70,6 +77,14 @@ export function tailFixture(dir: string): string {
   const path = join(dir, 'permission-tail-item.jsonl');
   writeFileSync(path, `${rows.map((row, k) => JSON.stringify({ ...row, seq: k + 1 })).join('\n')}\n`);
   return path;
+}
+// A row that states the session's permission mode (the initialize answer's `current_permission_mode`, a system/init's
+// `permissionMode`), made to state `auto`.
+function inAutoMode(row: JournalRow): void {
+  if (row.direction !== 'in') return;
+  const answer = (row.frame.response as { response?: Record<string, unknown> } | undefined)?.response;
+  if (row.frame.type === 'control_response' && answer && typeof answer.current_permission_mode === 'string') answer.current_permission_mode = 'auto';
+  if (row.frame.type === 'system' && row.frame.subtype === 'init' && typeof row.frame.permissionMode === 'string') row.frame.permissionMode = 'auto';
 }
 
 export interface Lock { pid: number; procStart: string; socketPath: string; buildId: string }
