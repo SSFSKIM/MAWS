@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { GATEWAY_AUTH_TOKEN, RELAY_URL } from '../../src/engine-host/launch';
 import { lineText, readTellLine, tellLine } from '../../src/shared/task-board/lines';
-import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, boardAppConfig, doneNotice, doorActs, engineWrapper, publicText, startedProcessProblems, startLineProblems, tellProblems, tellsOf, verdictOf } from './board-app-live';
+import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, boardAppConfig, doneNotice, doorActs, dryReply, engineWrapper, oneCall, publicText, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, verdictOf } from './board-app-live';
 import { DOPERPOWERS_SOURCE, runKind, type ConfigDeps } from './board-live';
 
 const deps = (over: Partial<ConfigDeps> = {}): ConfigDeps => ({
@@ -52,6 +52,7 @@ describe('the run’s variables', () => {
     [{ BOARD_APP_UNTIL: '9' }, /from 0 to 8/],
     [{ BOARD_APP_UNTIL: '1.5' }, /whole number/],
     [{ BOARD_APP_OUT: '/home/someone/evidence' }, /BOARD_APP_OUT must lie under the checkout’s test-results\//],
+    [{ MAWS_E2E_EXECUTABLE: 'dist/mac-arm64/MAWS.app/Contents/MacOS/MAWS' }, /MAWS_E2E_EXECUTABLE names a packaged app: the run is of the app built from this checkout/],
   ])('refuses %j', (env, why) => {
     expect(() => boardAppConfig(env, deps())).toThrow(why);
   });
@@ -72,13 +73,13 @@ describe('the engine MAWS launches', () => {
   function rig() {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'b3l-wrapper-')));
     roots.push(root);
-    const want = { engine: join(root, 'engine'), root, home: join(root, 'home'), config: join(root, 'home/.claude'), sminosHome: join(root, 's'), model: 'haiku' };
+    const want = { engine: join(root, 'engine'), root, home: join(root, 'home'), config: join(root, 'home/.claude'), sminosHome: join(root, 's'), model: 'haiku', relay: 'http://127.0.0.1:47001', tellMods: [join(root, 'mods/maws-tell'), join(root, 'link/mods/maws-tell')] };
     mkdirSync(join(root, 'work'));
     writeFileSync(want.engine, '#!/bin/sh\necho "home=$HOME sminos=$SMINOS_HOME hooks=$CLAUDE_CODE_ENABLE_FUNCTION_HOOKS model=$ANTHROPIC_MODEL sub=$CLAUDE_CODE_SUBAGENT_MODEL"\necho "args=$*"\n');
     chmodSync(want.engine, 0o755);
     const wrapper = join(root, 'wrapper');
     writeFileSync(wrapper, engineWrapper(want), { mode: 0o755 });
-    const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: want.home, CLAUDE_CONFIG_DIR: want.config };
+    const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: want.home, CLAUDE_CONFIG_DIR: want.config, ANTHROPIC_BASE_URL: want.relay };
     const launch = (args: string[], over: Record<string, string> = {}, cwd = join(root, 'work')) => spawnSync(wrapper, args, { cwd, env: { ...env, ...over }, encoding: 'utf8', timeout: 5_000 });
     return { root, want, launch };
   }
@@ -94,10 +95,22 @@ describe('the engine MAWS launches', () => {
     expect(launch(SESSION, { SMINOS_HOME: want.sminosHome }).status, 'the scratch’s sminos home, named by MAWS').toBe(0);
   });
 
+  it('lets MAWS’s own tell mod through, as MAWS’s launch names it, by either of its paths', () => {
+    const { want, launch } = rig();
+    for (const dir of want.tellMods) {
+      expect(launch([...SESSION, '--plugin-dir', dir]).status, dir).toBe(0);
+      expect(launch([...SESSION, `--plugin-dir=${dir}`]).status, `${dir}, as one word`).toBe(0);
+    }
+  });
+
   it.each([
     ['a model that is not the run’s', [...SESSION, '--model', 'sonnet'], {}, /a model that is not the run's/],
     ['a model that is not the run’s, as one word', [...SESSION, '--model=opus'], {}, /a model that is not the run's/],
-    ['a --plugin-dir', [...SESSION, '--plugin-dir', '/elsewhere'], {}, /a --plugin-dir/],
+    ['a --plugin-dir', [...SESSION, '--plugin-dir', '/elsewhere'], {}, /a --plugin-dir that is not MAWS's tell mod/],
+    ['a sminos plugin as a --plugin-dir', [...SESSION, '--plugin-dir=/tmp/dp/plugins/sminos'], {}, /a --plugin-dir that is not MAWS's tell mod/],
+    ['the tell mod beside a plugin', [...SESSION, '--plugin-dir', '/x/mods/maws-tell/../../sminos'], {}, /a --plugin-dir that is not MAWS's tell mod/],
+    ['another base URL', SESSION, { ANTHROPIC_BASE_URL: 'http://127.0.0.1:8641' }, /ANTHROPIC_BASE_URL is not the run's model stand-in/],
+    ['no base URL', SESSION, { ANTHROPIC_BASE_URL: '' }, /ANTHROPIC_BASE_URL is not the run's model stand-in/],
     ['another HOME', SESSION, { HOME: '/home/someone' }, /HOME is not the scratch's/],
     ['another configuration', SESSION, { CLAUDE_CONFIG_DIR: '/home/someone/.claude' }, /CLAUDE_CONFIG_DIR is not the scratch's/],
     ['another sminos home', SESSION, { SMINOS_HOME: '/home/someone/.sminos' }, /SMINOS_HOME is not the scratch's/],
@@ -126,7 +139,7 @@ describe('the engine MAWS launches', () => {
 });
 
 describe('a process the app started, read from itself', () => {
-  const want = { engine: '/tmp/b3l.x/engine-real', root: '/tmp/b3l.x', home: '/tmp/b3l.x/home', config: '/tmp/b3l.x/home/.claude', sminosHome: '/tmp/b3l.x/s', model: 'haiku', relay: RELAY_URL };
+  const want = { engine: '/tmp/b3l.x/engine-real', root: '/tmp/b3l.x', home: '/tmp/b3l.x/home', config: '/tmp/b3l.x/home/.claude', sminosHome: '/tmp/b3l.x/s', model: 'haiku', relay: RELAY_URL, tellMods: [] };
   const good = `/tmp/b3l.x/engine-real --output-format stream-json --input-format stream-json --resume 1f HOME=/tmp/b3l.x/home CLAUDE_CONFIG_DIR=/tmp/b3l.x/home/.claude SMINOS_HOME=/tmp/b3l.x/s CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 MAWS_LANE=B SMNS_MEMBER=4242 ANTHROPIC_BASE_URL=${RELAY_URL} ANTHROPIC_AUTH_TOKEN=${GATEWAY_AUTH_TOKEN} ANTHROPIC_MODEL=haiku CLAUDE_CODE_SUBAGENT_MODEL=haiku`;
 
   it('is a session the run started: the engine, inside the scratch, MAWS’s lane B launch on the relay and the run’s model', () => {
@@ -184,11 +197,52 @@ describe('what the door was handed', () => {
     const applied = '{"v":1,"key":"k2","act":"done","verdict":"applied","task":"t3","revision":3,"state":"done","outcome":"t3.1","told":"now"}';
     const refused = '{"v":1,"key":"k3","act":"done","verdict":"stale","task":"t2","revision":1}';
     const answer = `${applied}\nnot json\n${refused}\n`;
-    expect(verdictOf(answer, 'k2')).toEqual({ key: 'k2', act: 'done', verdict: 'applied', task: 't3', told: 'now', outcome: 't3.1' });
-    expect(verdictOf(answer, 'k3')).toEqual({ key: 'k3', act: 'done', verdict: 'stale', task: 't2', told: null, outcome: null });
+    expect(verdictOf(answer, 'k2')).toEqual({ key: 'k2', act: 'done', verdict: 'applied', task: 't3', told: 'now', outcome: 't3.1', reason: null });
+    expect(verdictOf(answer, 'k3')).toEqual({ key: 'k3', act: 'done', verdict: 'stale', task: 't2', told: null, outcome: null, reason: null });
+    expect(verdictOf('{"v":1,"key":"k6","act":"tell","verdict":"refused","reason":"not-running"}', 'k6')).toMatchObject({ act: 'tell', verdict: 'refused', reason: 'not-running' });
     expect(verdictOf(answer, 'k4'), 'no verdict of that key').toBeNull();
     expect(verdictOf(null, 'k2'), 'no answer recorded').toBeNull();
     expect(JSON.stringify(verdictOf('{"key":"k5","act":"comment","verdict":"applied","text":"a note"}', 'k5')), 'a note is never evidence').not.toContain('a note');
+  });
+});
+
+describe('a telling, as the door answered it and the store kept it (step 7)', () => {
+  const applied = { key: 'k1', act: 'tell', verdict: 'applied', task: 't4', told: 'now', outcome: null, reason: null };
+  const refused = { key: 'k2', act: 'tell', verdict: 'refused', task: null, told: null, outcome: null, reason: 'not-running' };
+
+  it('wants the outcome retold once a tell applied, and shown by no start line', () => {
+    expect(tellOutcomeProblems([refused, applied], { retold: '2026-12-01T00:00:00.000Z', shown: null })).toEqual([]);
+    expect(tellOutcomeProblems([applied], { retold: null, shown: null })).toEqual(['a tell applied, yet the outcome is not retold']);
+    expect(tellOutcomeProblems([applied], { retold: '2026-12-01T00:00:00.000Z', shown: { session: 's2' } })).toEqual(['the outcome is shown, with no start line to show it']);
+  });
+
+  it('wants it not retold only when every tell was refused, and each tell answered', () => {
+    expect(tellOutcomeProblems([refused, { ...refused, key: 'k3', reason: 'not-addressable' }], { retold: null, shown: null })).toEqual([]);
+    expect(tellOutcomeProblems([refused], { retold: '2026-12-01T00:00:00.000Z', shown: null })).toEqual(['every tell was refused, yet the outcome is retold']);
+    expect(tellOutcomeProblems([applied, null], { retold: '2026-12-01T00:00:00.000Z', shown: null })).toEqual(['1 tell has no answer from the door on record']);
+    expect(tellOutcomeProblems([{ ...refused, reason: 'not-target' }], { retold: null, shown: null })).toEqual(['a tell was refused as not-target, which no telling of the asker should meet']);
+    expect(tellOutcomeProblems([], { retold: null, shown: null })).toEqual(['the door was handed no tell line']);
+  });
+});
+
+describe('the dry run’s model (the stand-in’s script)', () => {
+  const user = (content: unknown) => ({ role: 'user', content });
+  const body = (...messages: unknown[]) => ({ model: 'haiku', messages });
+  const assign = 'task assign-human --class blocking --title "Log in to the console" --body-file console.md && task assign-human --class needed --title "Rotate the key"';
+
+  it('runs the one Bash call a step’s prompt gives, as the prompt gives it, wherever the engine put the prompt among its blocks', () => {
+    expect(dryReply(body(user(oneCall(assign, 'the three ids it printed'))))).toEqual({ bash: assign });
+    expect(dryReply(body(user([{ type: 'text', text: '<system-reminder>\nstart context\n</system-reminder>' }, { type: 'text', text: oneCall('command -v sminos task', 'its output') }])))).toEqual({ bash: 'command -v sminos task' });
+    expect(dryReply(body(user(`${oneCall('task assign-human --class blocking --title "Renew the domain"', 'the id it printed')}\n<system-reminder>more</system-reminder>`)))).toEqual({ bash: 'task assign-human --class blocking --title "Renew the domain"' });
+  });
+
+  it('answers text to everything else: the call’s result, a notice’s turn, a plain prompt, an old prompt earlier in the history', () => {
+    const asked = user(oneCall(assign, 'the three ids it printed'));
+    const called = { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: assign } }] };
+    expect(dryReply(body(asked, called, user([{ type: 'tool_result', tool_use_id: 'toolu_1', content: 't1\nt2' }])))).toEqual({ text: 'OK' });
+    expect(dryReply(body(asked, { role: 'assistant', content: 'OK' }, user(doneNotice('t3'))))).toEqual({ text: 'OK' });
+    expect(dryReply(body(user('Reply with only OK.')))).toEqual({ text: 'OK' });
+    expect(dryReply(body())).toEqual({ text: 'OK' });
   });
 });
 
