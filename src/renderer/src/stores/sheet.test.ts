@@ -803,6 +803,55 @@ describe('another machine’s sheets', () => {
     warn.mockRestore();
   });
 
+  // fix round 2 (the confirmation): only a failure to reach the machine is tried again, and no id the lookup's schema
+  // rejects is asked (a transcript's parser takes ids such as `q0`)
+  it('asks no id the lookup’s schema rejects: a row naming q0 beside q1 draws q1’s receipt, and q0 is never asked', async () => {
+    const fake = fakeClient();
+    const off = await serving(fake);
+    const key = elsewhere(T);
+    const sheet = watchSheet(key);
+    const row = watchSheet(key, ['q0', 'q1', 'q01']);
+    await fake.reply('sheet.view', page(T, []));
+    expect(fake.invoked('sheet.lookup')).toEqual([{ session: T, ids: ['q1'] }]);
+    await fake.reply('sheet.lookup', { seq: 2, sent: [], closed: { q1: answered('Yes') }, tooLarge: nothingLarge });
+    const read = selectSheetModel(useSheets.getState(), key)!;
+    expect(read.closed.q1).toMatchObject({ receipt: 'Yes' });
+    expect(read.closed.q0).toBeUndefined();
+    const more = watchSheet(key, ['q0']); // a lookup alone asks it neither
+    expect(fake.invoked('sheet.lookup')).toHaveLength(1);
+    more();
+    row();
+    sheet();
+    off();
+  });
+
+  it('tries a read that fails `invalid_input` or `internal` without a refusal nothing again, keeping what is shown; a `timeout` it does', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const fake = fakeClient();
+    const off = await serving(fake, summary(S));
+    const sheet = watchSheet(KEY);
+    await fake.reply('sheet.view', page(S, [open('q1')]));
+    const row = watchSheet(KEY, ['q4']);
+    vi.useFakeTimers();
+    void fake.fail('sheet.lookup', 'sheet.lookup: invalid input', 'invalid_input');
+    await vi.advanceTimersByTimeAsync(2 * SHEET_RETRY_MS.max);
+    expect(fake.invoked('sheet.view')).toHaveLength(1);
+    expect(ids(KEY)).toEqual(['q1']);
+    fake.event('sheet.changed', { session: S, summary: summary(S, { seq: 2 }) }, OTHER_MACHINE);
+    void fake.fail('sheet.view', 'sheet.view: invalid output', 'internal');
+    await vi.advanceTimersByTimeAsync(2 * SHEET_RETRY_MS.max);
+    expect(fake.invoked('sheet.view')).toHaveLength(2);
+    expect(ids(KEY)).toEqual(['q1']);
+    fake.event('sheet.changed', { session: S, summary: summary(S, { seq: 3 }) }, OTHER_MACHINE);
+    void fake.fail('sheet.view', 'sheet.view: machine Studio did not answer in time', 'timeout');
+    await vi.advanceTimersByTimeAsync(SHEET_RETRY_MS.first);
+    expect(fake.invoked('sheet.view')).toHaveLength(4);
+    row();
+    sheet();
+    off();
+    warn.mockRestore();
+  });
+
   it('tries nothing again after a refusal, the last unwatch or the machine forgotten', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const fake = fakeClient();

@@ -38,7 +38,7 @@ import type { DoorState } from '@shared/ipc/schema/sheet';
 import { addressOf, bareOf, isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import type { SheetClosed, SheetModel, SheetSent, SheetSummary } from '@shared/sheet/model';
-import { modelOfView, SHEET_LOOKUP_MAX, takePage, type HeldPages, type SheetTooLarge, type SheetViewWhole } from '@shared/sheet/view';
+import { modelOfView, SHEET_LOOKUP_MAX, SheetLookupIdsSchema, takePage, type HeldPages, type SheetTooLarge, type SheetViewWhole } from '@shared/sheet/view';
 import { EMPTY_MEMORY, type SheetMemory } from '../sheet/memory';
 
 /** What another machine's watched sheet holds beside its model (Z14): its stubs, its door, and the closings a lookup answered too large. */
@@ -170,7 +170,11 @@ const refused = (error: { issues?: unknown } | undefined): string | null => {
   const refusal = (error?.issues as { refusal?: unknown } | undefined)?.refusal;
   return typeof refusal === 'string' ? refusal : null;
 };
-type Failure = { ok: false; error: { message: string; issues?: unknown } };
+// A failure to reach the machine, tried again (`retryLater`): the link's lost channel or its timeout (main's
+// `refusalError`), or an invoke that threw. Any other failure (`invalid_input`, `internal` without a refusal) is final
+// for the read that met it: what is shown stays, and nothing is tried again until something reads the sheet again.
+const unreached = (error: { code?: string }): boolean => error.code === undefined || error.code === 'host_unavailable' || error.code === 'timeout';
+type Failure = { ok: false; error: { code?: string; message: string; issues?: unknown } };
 const thrown = (error: unknown): Failure => ({ ok: false, error: { message: error instanceof Error ? error.message : String(error) } });
 
 // A remote key's model, view and lookups gone, and every read of it in flight outdated; its memory too where `memory`.
@@ -247,8 +251,8 @@ export function forgetSheets(machine: MachineRef): void {
 }
 
 // The pages of one cut, from page 0, or why there is none: 'refused' when the machine refused the read, 'failed' when it
-// could not be read (no channel, a timeout, the link down), null when it was outdated or never held a whole cut. Neither
-// of the last two changes what is shown.
+// could not be reached (no channel, a timeout, the link down), null when it failed otherwise, was outdated or never held a
+// whole cut. Neither of the last two changes what is shown.
 async function readWhole(client: MawsBridge, machine: MachineRef, session: string, current: () => boolean): Promise<SheetViewWhole | 'refused' | 'failed' | null> {
   let held: HeldPages = null;
   let restarts = 0;
@@ -258,7 +262,8 @@ async function readWhole(client: MawsBridge, machine: MachineRef, session: strin
     if (!current()) return null;
     if (!result.ok) {
       console.warn(`[sheet] sheet.view of ${session} at ${machine} failed`, result.error.message);
-      return refused(result.error) === null ? 'failed' : 'refused';
+      if (refused(result.error) !== null) return 'refused';
+      return unreached(result.error) ? 'failed' : null;
     }
     if (held !== null && result.value.cut !== held.cut && result.value.page !== 0) {
       if (restarts === SHEET_READ_RESTARTS) return null; // the sheet moves faster than it is read: the next change reads again
@@ -289,14 +294,17 @@ function listedIds(whole: SheetViewWhole): Set<string> {
   return ids;
 }
 
-// The question ids the watchers of a key name.
-const namedIds = (key: string): Set<string> => new Set([...(named.get(key)?.values() ?? [])].flat());
+// The question ids the watchers of a key name that a lookup may ask: one the lookup's schema rejects (a transcript's
+// parser takes ids such as `q0`) is never asked, since it would fail its whole chunk; its line draws with no outcome.
+const askable = (id: string): boolean => SheetLookupIdsSchema.element.safeParse(id).success;
+const namedIds = (key: string): Set<string> => new Set([...(named.get(key)?.values() ?? [])].flat().filter(askable));
 
 type Answered = { sent: SheetSent[]; closed: Record<string, SheetClosed>; largeKeys: string[]; largeIds: string[] };
 
 // One lookup of the named keys and ids, in chunks of the wire's bound, each asked only while `current` holds: 'refused'
 // when the machine refused a chunk (as a refused view, the session is no longer this caller's to read); 'failed' when a
-// chunk could not be read, null when the read was outdated meanwhile (what was known stands either way).
+// chunk could not reach the machine, null when it failed otherwise or the read was outdated meanwhile (what was known
+// stands either way).
 async function lookup(client: MawsBridge, machine: MachineRef, session: string, keys: readonly string[], ids: readonly string[], current: () => boolean): Promise<Answered | 'refused' | 'failed' | null> {
   const answered: Answered = { sent: [], closed: {}, largeKeys: [], largeIds: [] };
   for (let at = 0; at < Math.max(keys.length, ids.length); at += SHEET_LOOKUP_MAX) {
@@ -308,7 +316,8 @@ async function lookup(client: MawsBridge, machine: MachineRef, session: string, 
       .catch(thrown);
     if (!result.ok) {
       console.warn(`[sheet] sheet.lookup of ${session} at ${machine} failed`, result.error.message);
-      return refused(result.error) === null ? 'failed' : 'refused';
+      if (refused(result.error) !== null) return 'refused';
+      return unreached(result.error) ? 'failed' : null;
     }
     answered.sent.push(...result.value.sent);
     Object.assign(answered.closed, result.value.closed);
@@ -403,7 +412,7 @@ function lookupAlone(client: MawsBridge, key: string, ids: readonly string[]): v
   const held = lookups.get(key);
   if (held === undefined || held.whole === null) return; // the read under way asks them
   const listed = listedIds(held.whole);
-  const fresh = ids.filter((id) => !held.answered.has(id) && !held.asking.has(id) && !listed.has(id) && !held.closed.has(id) && !held.largeIds.has(id));
+  const fresh = ids.filter((id) => askable(id) && !held.answered.has(id) && !held.asking.has(id) && !listed.has(id) && !held.closed.has(id) && !held.largeIds.has(id));
   if (fresh.length === 0) return;
   for (const id of fresh) held.asking.add(id);
   const machine = machineOf(key);
