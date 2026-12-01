@@ -16,7 +16,7 @@ import type { Me } from '../../hub/me';
 import { browserPushEnv, pushState, type PushState } from '../../push/device';
 import { registerServiceWorker } from '../../pwa/service-worker';
 import { bootDevice } from '../../cards/boot';
-import { deviceController, RegisterError, useDevice } from '../../cards/register';
+import { deviceController, deviceFor, RegisterError, useDevice } from '../../cards/register';
 import { CardsPasskeyError } from '../../cards/cards-passkey';
 import { HubRequestError } from '../../hub/http';
 import { SHEET_CARDS_WORDS } from '../../cards/sheet-words';
@@ -43,7 +43,7 @@ function explain(error: unknown): string {
 }
 
 export function DevicePanel({ me, onClose }: { me: Me; onClose: () => void }) {
-  const { loaded, record, fingerprint, head, refused, foreign = false } = useDevice();
+  const { loaded, record, fingerprint, head, refused, foreign = false } = deviceFor(useDevice(), me.member.id);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

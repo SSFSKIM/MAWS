@@ -35,12 +35,13 @@ import { cardId, type Card } from '../../cards/cards';
 import { cardsIdentity, followCards, openChannel, socketFor, type MachineChannel } from '../../cards/client';
 import type { DeviceRecord } from '../../cards/device-store';
 import { orgView } from '../../cards/org-store';
-import { syncOrg, useDevice } from '../../cards/register';
+import { deviceFor, syncOrg, useDevice } from '../../cards/register';
 import { fetchListings, followSessionListing, type Looked } from '../../cards/session-listing';
 import { deviceOrgStore, listingsStore, refreshOrg } from '../../cards/start';
 import { answerCard, attemptKey, newSet, noteCard, retryCard, useAttempts } from './attempts';
 import { ChannelCard } from './ChannelCard';
 import { SheetPart, type SheetPartState } from '../../cards/sheet-part';
+import { sheetCardsOn } from '../../cards/sheet-host';
 import { ChannelSheet } from './ChannelSheet';
 import { DeviceStanding } from './DeviceStanding';
 import { SheetGone } from './SheetGone';
@@ -65,7 +66,7 @@ function useSessionListing(machine: string, session: string, loaded: boolean): L
 export function ChannelCards({ me, machine, session, address = false, onDevice }: { me: Me; machine: string; session: string; address?: boolean; onDevice(): void }) {
   useEffect(() => void bootDevice(me), [me]);
   useEffect(() => refreshOrg('cards'), []);
-  const { loaded, record, foreign } = useDevice();
+  const { loaded, record, foreign } = deviceFor(useDevice(), me.member.id);
   const listed = record?.state.kind === 'listed';
   const looked = useSessionListing(machine, session, loaded && listed);
   const resolved = useCardsBoard((s) => s.machines.find((m) => m.ref === machine)?.name);
@@ -179,7 +180,9 @@ function Following({ me, device, machine, name, session, lane, title, live }: { 
         if (part.take(body)) setSheet(part.state);
       },
     });
+    part.follows(() => follow.refresh());
     return () => {
+      part.follows(null);
       follow.close();
       part.end();
       part.over(null);
@@ -226,7 +229,7 @@ function Following({ me, device, machine, name, session, lane, title, live }: { 
           Not connected to {name}: reconnecting…
         </p>
       )}
-      {shown.length === 0 && !sheetHolds(sheet) && <p className="m-0 text-ui-sm text-fg-muted">Nothing waits in this session.</p>}
+      {shown.length === 0 && !sheetHolds(sheet) && !sheetComing(sheet, channel) && <p className="m-0 text-ui-sm text-fg-muted">Nothing waits in this session.</p>}
       {shown.map(({ id, card, present }) => {
         const key = attemptKey(machine, session, id);
         const attempt = attempts[key] ?? null;
@@ -250,6 +253,14 @@ function Following({ me, device, machine, name, session, lane, title, live }: { 
       <ChannelSheet part={part} state={sheet} member={me.member.id} device={device} machine={machine} identity={identity} assert={assert} live={live} />
     </div>
   );
+}
+
+/**
+ * The sheet may yet hold something: the endpoint serves the phone's sheet and no whole view of it came yet, or the part
+ * says this Mac cannot show it now. "Nothing waits" is not claimed meanwhile; an endpoint without the sheet sends none.
+ */
+function sheetComing(sheet: SheetPartState, channel: MachineChannel | null): boolean {
+  return sheet.unavailable || (sheet.whole === null && sheetCardsOn(channel));
 }
 
 /** The part holds a sheet with something on it, or one it cannot read: the session's cards are not empty. */

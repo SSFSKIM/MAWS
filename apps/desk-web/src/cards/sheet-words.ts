@@ -20,6 +20,7 @@ export const SHEET_CARDS_WORDS = {
     passkey: 'The passkey was not confirmed.',
     notShown: 'This card is not shown whole on this phone.',
     noRoom: 'This browser has no room to keep the Send.',
+    notHeld: 'This Send is no longer held on this phone.',
     notConnected: 'Not connected to this Mac.',
     noWord: 'This Mac has not said what became of it.',
     expired: 'This Mac did not take it in time.',

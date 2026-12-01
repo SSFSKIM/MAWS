@@ -26,7 +26,7 @@ import { idbDeviceStore } from './device-store';
 import { browserDeviceHub } from './hub';
 import { ListingsStore } from './listings-store';
 import { activateOrgStore, idbOrgPersistence, OrgStore } from './org-store';
-import { activateDevice, DeviceController, deviceController, useDevice } from './register';
+import { activateDevice, DeviceController, deviceController, resetDevice, useDevice } from './register';
 import { sweepSheets } from './sheet-keys';
 import { watchCards } from './watch';
 
@@ -49,6 +49,8 @@ declare global {
 
 export function startDevice(me: Me): () => void {
   const org = me.org.id;
+  // Nothing of a member before stays drawn while this one's record loads
+  resetDevice();
   const orgStore = new OrgStore(org, { persistence: idbOrgPersistence(), source: browserDeviceHub.orgState });
   const controller = new DeviceController({ org, member: me.member.id, store: idbDeviceStore(), orgStore, hub: browserDeviceHub, passkey: createCardsPasskey, origin: location.origin, rpId: location.hostname });
   const store = new ListingsStore({
@@ -72,7 +74,9 @@ export function startDevice(me: Me): () => void {
   let bound: string | undefined;
   let unwatch: (() => void) | null = null;
   let swept: string | null = null;
-  const offView = useDevice.subscribe((view) => {
+  const offView = useDevice.subscribe((published) => {
+    // A record of another member is none of this start's (V23a): it watches, binds and sweeps nothing for it
+    const view = published.record !== null && published.record.member !== me.member.id ? { ...published, record: null } : published;
     const pairing = view.record === null ? null : `${view.record.member}.${view.record.deviceId}`;
     if (view.record !== null && pairing !== swept) sweepSheets(view.record.member, view.record.deviceId);
     swept = pairing;

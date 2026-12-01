@@ -5,25 +5,28 @@
 // file lives on the Mac.
 //
 // A Send is one act, `sheet.put`, under one passkey assertion over the action's digest, which covers the lines and their
-// bound: for each answer and each dismissal, the question's id, revision and digest as the part holds it (a Send held to
-// be sent again keeps the bound it was first sent with). Its entry is in storage, with the act's operation, before the
-// act's bytes leave (sheet-memory.ts, `markSend`). Its fate: the `ack` and the `done` (`ACK_MS`, `SHEET_DONE_MS`); a
+// bound: for each answer and each dismissal, the question's id, revision and digest as the person saw it when they
+// pressed (`shown`, captured at the press: a question rewritten before the call is made does not move the bound); a Send
+// held to be sent again keeps the bound it was first sent with. Its entry is in storage, with the act's operation,
+// before the act's bytes leave (sheet-memory.ts, `markSend`), and only while the memory still holds it; nothing is
+// written under a pairing forgotten while the act was in flight (`scopeLive`). Its fate: the `ack` and the `done` (`ACK_MS`, `SHEET_DONE_MS`); a
 // `done` that does not say, a missing word or a closed channel is asked by the act's query (`executor: 'machine'`)
 // every two seconds for at most `SHEET_QUERY_MS`, which needs no assertion; only then is the Send held to be sent again.
 // A reload's Send in the air is settled the same way (`settleStored`). What the door said of each key is stored
 // (`storeVerdicts`): the phone has no lookup. Every message a result carries is the reason alone: the components draw
 // their own "Not sent." above it.
 //
-// A body is the sealed call `sheet.body` of a reference, parsed as a remote body; anything else is drawn as gone.
+// A body is the sealed call `sheet.body` of a captured reference (`{ref}`), parsed as a remote body; anything else (an
+// upload's preview, a long answer's text file: the phone fetches neither) is drawn as gone, and nothing is asked.
 import { base64urlEncode, type ChannelMessage, type DeviceIdentity } from 'org-protocol';
 import { questionDigest } from '@shared/sheet/bind';
 import type { SheetBound } from '@shared/sheet/bound';
-import { SheetPutResultSchema, type SheetLine, type SheetModel, type SheetPutResult } from '@shared/sheet/model';
-import { RemoteSheetBodySchema, type RemoteSheetBody, type SheetTooLarge } from '@shared/sheet/view';
+import { SheetPutResultSchema, type SheetLine, type SheetPutResult, type SheetQuestion } from '@shared/sheet/model';
+import { RemoteSheetBodySchema, type RemoteSheetBody } from '@shared/sheet/view';
 import type { SheetHost } from '../../../../src/renderer/src/sheet';
 import { ACK_MS, seal, type Assert, type Operation } from './answers';
 import type { MachineChannel } from './client';
-import { markSend, readSend, storeVerdicts, type SheetScope } from './sheet-memory';
+import { markSend, readSend, scopeLive, storeVerdicts, type SheetScope } from './sheet-memory';
 import { refusedReason, SHEET_CARDS_WORDS } from './sheet-words';
 
 /** How long a Send waits for its `done` before it asks: the machine's own bound on a put (25 s) and a margin. */
@@ -45,8 +48,11 @@ export type DeskSheetDeps = {
   assert: Assert;
   /** Where a session's memory is kept. */
   scope(session: string): SheetScope;
-  /** What the part holds now: its model, its stubs, and its cut. */
-  held(): { model: SheetModel | null; tooLarge: SheetTooLarge; cut: string | null };
+  /**
+   * The questions of `lines` as the person saw them when they pressed (by id; a question shown as a stub, or not shown,
+   * absent); null when no press of these lines was seen.
+   */
+  shown(session: string, lines: readonly SheetLine[]): ReadonlyMap<string, SheetQuestion> | null;
   storage?: Storage | null;
   open?: (url: string, target: string, features: string) => unknown;
   now?: () => number;
@@ -114,7 +120,7 @@ export function deskSheetHost(deps: DeskSheetDeps): DeskSheetHost {
     if (outcome.state === 'done') {
       const read = SheetPutResultSchema.safeParse(outcome.result);
       if (!read.success) return failed(SHEET_CARDS_WORDS.sent.noWord);
-      if (read.data.ok) storeVerdicts(scope, read.data.results, deps.held().cut, { storage, now: now() });
+      if (read.data.ok) storeVerdicts(scope, read.data.results, { storage, now: now() });
       return read.data;
     }
     if (outcome.state === 'failed') return failed(SHEET_CARDS_WORDS.sent.noWord);
@@ -177,14 +183,13 @@ export function deskSheetHost(deps: DeskSheetDeps): DeskSheetHost {
       channel.send({ t: 'act', action }).catch(() => finish(null));
     });
 
-  /** The bound of `lines` from the model the part holds now, or null where a line's question is not held whole. */
-  const boundOf = async (session: string, lines: readonly SheetLine[]): Promise<SheetBound[] | null> => {
-    const { model, tooLarge } = deps.held();
+  /** The bound of `lines` from the questions as the press saw them, or null where a line's question was not shown whole. */
+  const boundOf = async (shown: ReadonlyMap<string, SheetQuestion> | null, lines: readonly SheetLine[]): Promise<SheetBound[] | null> => {
     const bound: SheetBound[] = [];
     for (const line of lines) {
       if (line.kind === 'retract') continue;
-      const question = model?.session === session ? model.open.find((open) => open.id === line.id) : undefined;
-      if (question === undefined || tooLarge.questions.has(question.id)) return null;
+      const question = line.id === undefined ? undefined : shown?.get(line.id);
+      if (question === undefined) return null;
       bound.push({ key: line.key, id: question.id, revision: question.revision, digest: await questionDigest(question) });
     }
     return bound;
@@ -195,8 +200,9 @@ export function deskSheetHost(deps: DeskSheetDeps): DeskSheetHost {
     newKey: newDeskKey,
     async send(session, lines) {
       const scope = deps.scope(session);
+      const shown = deps.shown(session, lines); // taken once, whichever bound the act carries
       const stored = readSend(scope, storage);
-      const bound = stored !== null && stored.bound !== null && sameKeys(stored.lines, lines) ? stored.bound : await boundOf(session, lines);
+      const bound = stored !== null && stored.bound !== null && sameKeys(stored.lines, lines) ? stored.bound : await boundOf(shown, lines);
       if (bound === null) return refused(SHEET_CARDS_WORDS.sent.notShown);
       const at = now();
       const operation: Operation = {
@@ -209,7 +215,9 @@ export function deskSheetHost(deps: DeskSheetDeps): DeskSheetHost {
         action: 'sheet.put',
         args: { session, lines, ...(bound.length === 0 ? {} : { bound }) },
       };
-      // The Send is kept, its act and bound with it, before anything leaves
+      // The Send is kept, its act and bound with it, before anything leaves; a hold gone meanwhile is not made again
+      const holding = readSend(scope, storage);
+      if (!scopeLive(scope) || holding === null || !sameKeys(holding.lines, lines)) return refused(SHEET_CARDS_WORDS.sent.notHeld);
       if (!markSend(scope, lines, { opId: operation.opId, opCreated: operation.opCreated, bound }, { storage, now: at })) return refused(SHEET_CARDS_WORDS.sent.noRoom);
       const channel = deps.channel();
       if (!sheetCardsOn(channel)) return failed(SHEET_CARDS_WORDS.sent.notConnected);
@@ -219,6 +227,8 @@ export function deskSheetHost(deps: DeskSheetDeps): DeskSheetHost {
       } catch {
         return refused(SHEET_CARDS_WORDS.sent.passkey);
       }
+      // Forgotten while the passkey was asked: nothing leaves
+      if (!scopeLive(scope)) return refused(SHEET_CARDS_WORDS.sent.notHeld);
       return (await exchange(channel, scope, action)) ?? query(scope, operation.opId, operation.opCreated);
     },
     async settleStored(session) {
@@ -230,10 +240,10 @@ export function deskSheetHost(deps: DeskSheetDeps): DeskSheetHost {
     openLink: (url) => void (deps.open ? deps.open(url, '_blank', 'noopener,noreferrer') : window.open(url, '_blank', 'noopener,noreferrer')),
     async body(session, of): Promise<RemoteSheetBody> {
       const channel = deps.channel();
-      if (!sheetCardsOn(channel)) return { kind: 'gone' };
+      if (!('ref' in of) || !sheetCardsOn(channel)) return { kind: 'gone' };
       const id = base64urlEncode(crypto.getRandomValues(new Uint8Array(12)));
       const answer = next(channel, (m) => m.t === 'result' && m.id === id, timing.bodyMs);
-      channel.send({ t: 'call', id, name: 'sheet.body', input: { session, of } }).catch(() => {});
+      channel.send({ t: 'call', id, name: 'sheet.body', input: { session, of: { ref: of.ref } } }).catch(() => {});
       const result = (await answer) as (ChannelMessage & { ok?: unknown; output?: unknown }) | null;
       if (result === null || result.ok !== true) return { kind: 'gone' };
       const read = RemoteSheetBodySchema.safeParse(result.output);

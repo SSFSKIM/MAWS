@@ -38,6 +38,29 @@ export function parsed(text: string | null): Record<string, unknown> | null {
   }
 }
 
+/**
+ * The pairings whose sheet keys were forgotten in this window (`<member>.<device>`), at Forget or when another member
+ * signed in: no write under them is made again, so a Send in flight then (its digests, its passkey, its answer awaited)
+ * recreates nothing (`scopeLive`).
+ */
+const revoked = new Set<string>();
+
+/** A pairing forgotten: every write under it from now on is refused. Called before its keys are removed. */
+export function revokeSheets(member: string, device: string): void {
+  revoked.add(`${member}.${device}`);
+}
+
+/**
+ * A pairing its own member's start loaded again (another member's sign-in had revoked it in this tab, V23a): its writes
+ * are taken again. A forgotten pairing is never loaded again (the next one has a new device id).
+ */
+export function restoreSheets(member: string, device: string): void {
+  revoked.delete(`${member}.${device}`);
+}
+
+/** Whether `scope`'s pairing may still be written under (it was not forgotten in this window). */
+export const scopeLive = (scope: Pick<SheetScope, 'member' | 'device'>): boolean => !revoked.has(`${scope.member}.${scope.device}`);
+
 /** Forget, or a browser whose pairing is another member's: every sheet key of every member and pairing goes. */
 export function forgetSheets(storage?: Storage | null): void {
   const store = storageOf(storage);

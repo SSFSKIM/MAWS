@@ -14,8 +14,9 @@
 // test/endpoint/sheet-world.ts builds them: the real sheet service over a scratch sminos home with the stand-in door, its
 // remote side over an index table the suite owns (`sheet.bind`, which is also the endpoint's bindings), and `machine.op`
 // over a real ledger, so a phone's put crosses every layer; every request the endpoint makes of the machine is logged
-// (`sheet.asked`). `without` withholds capabilities from the endpoint's `h2` (an older endpoint), and `pairing` pairs a
-// browser as B too.
+// (`sheet.asked`); `sheet.busyNext` answers the next put as a door that was busy (the stand-in door's own busy is fixed
+// when the service starts). `without` withholds capabilities from the endpoint's `h2` (an older endpoint), and `pairing`
+// pairs a browser as B too.
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -369,7 +370,7 @@ async function build(stops: Array<() => unknown>, stop: () => Promise<void>, opt
       const person = people.get(member);
       return { code, approve: () => (person === undefined ? approvePending(hub.person(), admin, k) : approvePending(hub.person(person.email), admin, k, { member, by: person.mac })) };
     },
-    sheet: { home: sheet.home, bind: (engine: string, app: string) => sheet.bindings.rows.set(engine, app), asked: sheet.asked },
+    sheet: { home: sheet.home, bind: (engine: string, app: string) => sheet.bindings.rows.set(engine, app), asked: sheet.asked, busyNext: sheet.busyNext },
     async removePhone() {
       const head = await admin.head();
       const device = head.state.members.find((m) => m.id === admin.id)?.devices.find((d) => d.id === phone.record.deviceId);
@@ -545,6 +546,13 @@ function sheetMachine(host: FakeEngineHost) {
     home,
     bindings,
     asked: [] as string[],
+    /** The next put is answered as a busy door answers it, and goes no further. */
+    busyNext: () => {
+      const off = bus.intercept('sheet.put', async () => {
+        off();
+        return { ok: false as const, why: 'busy' as const, message: 'The sheet is being written. Try again.' };
+      });
+    },
     serves: (owner: string, name: string) => owner === 'machine' && (name.startsWith('sheet.') || name === 'machine.op' || name === 'machine.opQuery'),
     dispatch: async (name: string, input: unknown, client?: ClientRef): Promise<HostResponse> => ({ t: 'res', id: '0', ...(await bus.main(name as CommandName, input, { client: client ?? asker, remote: true })) }) as HostResponse,
     stop: () => {

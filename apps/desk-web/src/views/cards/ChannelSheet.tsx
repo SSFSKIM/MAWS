@@ -4,10 +4,12 @@
 // (sheet-host.ts). Nothing is drawn of a sheet until a whole view of it is held; an unreadable record draws the
 // components' sentence; while the part says this Mac cannot show its sheets, or the door says it cannot take answers,
 // V24's sentence stands in Send's place and the last model's drafts stay; a sheet with nothing on it draws nothing (the
-// cards' own "Nothing waits in this session." stands). Each whole view is told to the memory, so an
-// act it no longer holds queued is settled (§Q6's second table). A Send stored by an earlier load and still in the air
-// is prepared with its act's query as its call before the sheet is drawn, so the components see it in the air and not
-// lost, and offer "Send again" only once its fate says so.
+// cards' own "Nothing waits in this session." stands). Each whole view is told to the memory, so an act it no longer
+// holds queued is settled (§Q6's second table), where the view was cut after its line was appended, and the latest is
+// judged again when the Send's hold is released; a view that cannot tell is followed by a fresh subscription's. A press
+// captures the questions as the person saw them, which the Send's bound is made of. A Send stored by an earlier load and
+// still in the air is prepared with its act's query as its call before the sheet is drawn, so the components see it in
+// the air and not lost, and offer "Send again" only once its fate says so.
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { DeviceIdentity } from 'org-protocol';
 import type { SheetSent } from '@shared/sheet/model';
@@ -17,8 +19,9 @@ import { isKnown, prepare } from '../../../../../src/renderer/src/sheet/attempts
 import { settle } from '../../../../../src/renderer/src/sheet/memory';
 import type { Assert } from '../../cards/cards-passkey';
 import { deskSheetHost, type DeskSheetHost } from '../../cards/sheet-host';
-import { knownSent, noteView, onSheetMemory, queuedIn, readMemory, readSend, scopePrefix, updateMemory, type SheetScope } from '../../cards/sheet-memory';
+import { knownSent, noteView, onSheetMemory, queuedIn, readMemory, readSend, scopePrefix, undecided, updateMemory, wordsOf, type SheetScope } from '../../cards/sheet-memory';
 import { viewOf, type SheetPart, type SheetPartState } from '../../cards/sheet-part';
+import { SheetPresses } from '../../cards/sheet-presses';
 import { SHEET_CARDS_WORDS } from '../../cards/sheet-words';
 
 type Snapshot = { memory: SheetMemory; known: SheetSent[] };
@@ -67,8 +70,11 @@ function settleLeftover(scope: SheetScope, memory: SheetMemory, host: DeskSheetH
   });
 }
 
+/** How long a view that cannot judge a queued act yet is waited on before a fresh one is asked for. */
+const UNDECIDED_MS = 2000;
+
 export type ChannelSheetProps = {
-  /** The part, read when the host is asked (its channel, what it holds then). */
+  /** The part, read when the host is asked (its channel), and asked to subscribe again (`refresh`). */
   part: SheetPart;
   /** What the part holds, as the last render was given it. */
   state: SheetPartState;
@@ -88,7 +94,8 @@ export function ChannelSheet({ part, state, member, device, machine, identity, a
   const { memory, known } = useSheetMemory(scope);
   const view = useMemo(() => viewOf(state, known), [state, known]);
 
-  // The host reads the part's channel and what it holds as they are when it is asked
+  // The host reads the part's channel when it is asked, and binds a Send to what its press saw
+  const [presses] = useState(() => new SheetPresses());
   const [host] = useState<DeskSheetHost>(() =>
     deskSheetHost({
       identity,
@@ -96,21 +103,25 @@ export function ChannelSheet({ part, state, member, device, machine, identity, a
       assert,
       channel: () => part.channel,
       scope: (id) => ({ member, device, machine, session: id }),
-      held: () => {
-        const now = part.state;
-        const held = now.whole === null ? [] : knownSent({ member, device, machine, session: now.whole.session });
-        const { model, tooLarge } = viewOf(now, held);
-        return { model, tooLarge, cut: now.whole?.cut ?? null };
-      },
+      shown: (_session, lines) => presses.take(lines),
     }),
   );
 
-  // Each whole view settles what it no longer holds queued of this surface's acts
+  // Each whole view settles what it no longer holds queued of this surface's acts, and the latest is judged again when
+  // the Send's hold is released; where it cannot judge (it may have been cut before a line was appended), a fresh view
+  // is asked for once the one held has had its time
+  const holding = memory.sending?.state === 'sending' ? memory.sending.attempt : null;
   useEffect(() => {
     if (scope === null || whole === null) return;
     const made = modelOfView(whole);
-    if (made !== null) noteView(scope, made.model, queuedIn(whole.items), whole.cut);
-  }, [scope, whole]);
+    if (made === null) return;
+    const queued = queuedIn(whole.items);
+    const fresh = { since: state.since, before: state.before };
+    noteView(scope, made.model, queued, fresh);
+    if (undecided(readMemory(scope), queued, fresh, wordsOf(scope)).length === 0) return;
+    const timer = setTimeout(() => part.refresh(), UNDECIDED_MS);
+    return () => clearTimeout(timer);
+  }, [scope, whole, state, holding, part]);
 
   if (scope === null) {
     return view.unavailable ? (
@@ -136,9 +147,16 @@ export function ChannelSheet({ part, state, member, device, machine, identity, a
 
   const door = whole?.door;
   const unavailable = view.unavailable || (door?.known === true && !door.available) ? SHEET_CARDS_WORDS.unavailable : null;
+  // A press is the update that takes the slot for a new attempt: what it saw is captured as it is applied
+  const onMemory = (update: (current: SheetMemory) => SheetMemory) =>
+    updateMemory(scope, (current) => {
+      const next = update(current);
+      if (next.sending?.state === 'sending' && next.sending.attempt !== current.sending?.attempt) presses.press(next.sending.lines, view);
+      return next;
+    });
   return (
     <div className="flex min-w-0 flex-col" data-testid="channel-sheet" data-session={scope.session}>
-      <SessionSheet model={model} memory={memory} onMemory={(update) => updateMemory(scope, update)} host={host} unavailable={unavailable} live={live} tooLarge={view.tooLarge} />
+      <SessionSheet model={model} memory={memory} onMemory={onMemory} host={host} unavailable={unavailable} live={live} tooLarge={view.tooLarge} />
     </div>
   );
 }

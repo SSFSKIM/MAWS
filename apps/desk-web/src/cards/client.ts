@@ -174,21 +174,29 @@ export function subscribeCards(channel: Channel, session: CardSession, listener:
 const FINAL = new Set(['removed', 'unavailable', 'class', 'grade', 'revoked', 'unknown-device', 'unknown-machine', 'wrong-machine', 'contested', 'bad-signature', 'bad-mac', 'protocol', 'state-too-old', 'not-offered']);
 
 export type FollowListener = CardsListener & {
-  /** The channel the cards now come over, to answer on; null while there is none. */
+  /** The channel a subscription of the cards is now asked for on, to answer on; null while there is none. */
   channel?(channel: MachineChannel | null): void;
 };
 
 /**
  * `session`'s cards over channels from `open`, one at a time: a channel that closes, or a subscription ended for a
  * passing reason, is followed by a new channel after backoff and a fresh snapshot; a final end stops it with its reason.
+ * `refresh` asks for them again on the channel held, on a new subscription (whose snapshots are read from then: the
+ * question sheet's C6.3, for a view cut after a line was appended), the channel told again first.
  */
-export function followCards(open: () => Promise<MachineChannel>, session: CardSession, listener: FollowListener, options: { delay?: (attempt: number) => number } = {}): { close(): void } {
+export function followCards(
+  open: () => Promise<MachineChannel>,
+  session: CardSession,
+  listener: FollowListener,
+  options: { delay?: (attempt: number) => number } = {},
+): { close(): void; refresh(): void } {
   const delay = options.delay ?? backoff;
   let stopped = false;
   let attempt = 0;
   let current: MachineChannel | null = null;
   let subscription: { close(): void } | null = null;
   let wake: (() => void) | null = null;
+  let renew: (() => void) | null = null;
 
   const pause = (ms: number) =>
     new Promise<void>((resolve) => {
@@ -212,18 +220,23 @@ export function followCards(open: () => Promise<MachineChannel>, session: CardSe
       }
       if (stopped) return channel.close('done');
       current = channel;
-      listener.channel?.(channel);
       const reason = await new Promise<string | null>((resolve) => {
         wake = () => resolve(null);
-        subscription = subscribeCards(channel, session, {
-          cards: (set) => {
-            attempt = 0;
-            listener.cards(set);
-          },
-          ended: resolve,
-          sheet: (body) => listener.sheet?.(body),
-        });
+        renew = () => {
+          subscription?.close();
+          listener.channel?.(channel);
+          subscription = subscribeCards(channel, session, {
+            cards: (set) => {
+              attempt = 0;
+              listener.cards(set);
+            },
+            ended: resolve,
+            sheet: (body) => listener.sheet?.(body),
+          });
+        };
+        renew();
       });
+      renew = null;
       subscription = null;
       current = null;
       if (stopped || reason === null) return;
@@ -243,6 +256,9 @@ export function followCards(open: () => Promise<MachineChannel>, session: CardSe
       subscription?.close();
       current?.close('done');
       wake?.();
+    },
+    refresh() {
+      if (!stopped) renew?.();
     },
   };
 }

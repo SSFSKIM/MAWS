@@ -29,7 +29,7 @@ import type { Me } from '../hub/me';
 import type { DeviceHub } from './hub';
 import type { DeviceRecord, DeviceState, DeviceStore } from './device-store';
 import type { OrgStore, SyncResult } from './org-store';
-import { forgetSheets } from './sheet-keys';
+import { forgetSheets, restoreSheets, revokeSheets } from './sheet-keys';
 
 /** How often a pending device reads the head while it waits for the Mac. */
 export const PENDING_POLL_MS = 5000;
@@ -56,6 +56,20 @@ export type DeviceView = {
 const EMPTY: DeviceView = { loaded: false, record: null, fingerprint: null, head: null, refused: null, foreign: false };
 
 export const useDevice = create<DeviceView>()(() => EMPTY);
+
+/**
+ * The view as the member signed in may use it (the question sheet's C6.3, V23a): a record of another member is none of
+ * theirs, said at once as the panel says it, before any controller has judged it. The app's views read the device
+ * through this, so a page whose member changed in the tab draws nothing of the record it still holds.
+ */
+export function deviceFor(view: DeviceView, member: string): DeviceView {
+  return view.record !== null && view.record.member !== member ? { ...EMPTY, loaded: view.loaded, foreign: true } : view;
+}
+
+/** The view emptied, as a start for a member finds it (nothing of the member before stays drawn while it loads). */
+export function resetDevice(): void {
+  useDevice.setState(EMPTY);
+}
 
 export type DeviceDeps = {
   /** The signed-in member's org, whose device this is. */
@@ -124,6 +138,11 @@ export class DeviceController {
     return this.deps.view ?? useDevice;
   }
 
+  /** The view changed, unless this controller was stopped (a superseded one publishes nothing). */
+  #set(change: Partial<DeviceView>): void {
+    if (!this.#stopped) this.#view.setState(change);
+  }
+
   get record(): DeviceRecord | null {
     return this.#foreign ? null : this.#record;
   }
@@ -137,12 +156,16 @@ export class DeviceController {
     });
     if (this.#foreign) {
       // V23a: another member's pairing starts nothing here, and its sheet keys go at once; Forget clears it
+      const held = this.#record!;
+      revokeSheets(held.member, held.deviceId);
       forgetSheets();
-      this.#view.setState({ ...EMPTY, loaded: true, foreign: true });
+      this.#set({ ...EMPTY, loaded: true, foreign: true });
       return;
     }
+    // Its own member's pairing: written under again, should another member's sign-in in this tab have revoked it
+    if (this.#record !== null) restoreSheets(this.#record.member, this.#record.deviceId);
     // A pending pairing whose TTL passed while the app was closed reads expired whether or not the hub answers.
-    await this.#judge({ loaded: true });
+    await this.#judge({ loaded: true, foreign: false });
     if (this.#record !== null) {
       this.#watchPending();
       await this.sync().catch((error: unknown) => console.error('desk: reading the org state', error));
@@ -206,7 +229,7 @@ export class DeviceController {
     const record = this.#record;
     if (record === null || this.#foreign) return null;
     const result = await this.deps.orgStore.sync(this.#pins(record));
-    this.#view.setState({ refused: result.refused ?? null });
+    this.#set({ refused: result.refused ?? null });
     await this.#judge();
     return this.#record?.state.kind ?? null;
   }
@@ -230,6 +253,8 @@ export class DeviceController {
    * browser keeps goes with it. */
   async forget(): Promise<void> {
     this.#stopPoll();
+    // The pairing's writes refused first, so a Send in flight recreates no key once they are removed
+    if (this.#record !== null) revokeSheets(this.#record.member, this.#record.deviceId);
     forgetSheets();
     await this.#serially(async () => {
       this.#record = null;
@@ -237,7 +262,7 @@ export class DeviceController {
       await this.deps.store.forget(this.deps.org);
       await this.deps.orgStore.forget();
     });
-    this.#view.setState({ ...EMPTY, loaded: true });
+    this.#set({ ...EMPTY, loaded: true });
   }
 
   stop(): void {
@@ -280,7 +305,7 @@ export class DeviceController {
       const fingerprint = record === null ? null : await pairingFingerprint(this.deps.org, record.member, deviceEntry(record));
       if (this.#record !== record) continue;
       const head = this.deps.orgStore.held()?.head ?? null;
-      this.#view.setState({ ...change, record, fingerprint, head: head === null ? null : { version: head.state.version, issued: head.state.issued } });
+      this.#set({ ...change, record, fingerprint, head: head === null ? null : { version: head.state.version, issued: head.state.issued } });
       return;
     }
   }

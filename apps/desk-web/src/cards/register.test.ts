@@ -3,8 +3,10 @@
 // made; the entry posted with its MAC under the code's secret, its fingerprint the package's; the device listed only
 // when the head carries its entry exactly; removed when a head drops it or its member; expired at its TTL; one device
 // at a time; Forget emptying the store. The question sheet's C6.3 (V23a): a record of another member than the one signed
-// in starts nothing and shows nothing but that, its sheet keys removed at once, until Forget; Forget removes every sheet
-// key this browser keeps.
+// in starts nothing and shows nothing but that, its sheet keys removed at once and written under no more, until Forget;
+// in the same tab, the view says so before any controller judged it (`deviceFor`), a controller stopped publishes
+// nothing, and the member's own start writes under their pairing again; Forget removes every sheet key this browser
+// keeps, and refuses a Send's writes still in flight.
 import {
   base64urlDecode,
   base64urlEncode,
@@ -26,7 +28,8 @@ import type { Me } from '../hub/me';
 import { adminDevice, endorsedBy, memberId, nextOf, rootedOrg, signedBy } from '../../test/org';
 import { memoryDeviceStore } from './device-store';
 import { memoryOrgPersistence, OrgStore } from './org-store';
-import { DeviceController, RegisterError, deviceEntry, type DeviceView } from './register';
+import { DeviceController, RegisterError, deviceEntry, deviceFor, type DeviceView } from './register';
+import { scopeLive } from './sheet-keys';
 
 const ORIGIN = 'https://desk.example';
 const TTL_MS = 600_000;
@@ -368,6 +371,41 @@ describe('a browser paired as another person (V23a)', () => {
     other.stop();
   });
 
+  it('in the same tab: drawn as another person’s at once, the controller before publishing nothing, the member’s own start writing again', async () => {
+    vi.stubGlobal('localStorage', new MemoryStorage());
+    const first = w.controller({ member: w.org.member });
+    await first.load();
+    await first.register(w.text, w.me);
+    await w.approve();
+    await first.sync();
+    const held = w.view.getState();
+    const pairing = { member: w.org.member, device: first.record!.deviceId };
+    // the view, as another member's page reads it before anything judged the record
+    expect(deviceFor(held, '0'.repeat(32))).toEqual({ loaded: true, record: null, fingerprint: null, head: null, refused: null, foreign: true });
+    expect(deviceFor(held, w.org.member)).toBe(held);
+    // a read of the controller before is in flight when the other member's start supersedes it
+    let open!: () => void;
+    w.hub.gate = new Promise<void>((resolve) => (open = resolve));
+    const late = first.sync();
+    first.stop();
+    const other = w.controller({ member: '0'.repeat(32) });
+    await other.load();
+    const foreign = w.view.getState();
+    expect(foreign).toMatchObject({ record: null, foreign: true });
+    expect(scopeLive(pairing)).toBe(false);
+    w.hub.gate = null;
+    open();
+    await late;
+    expect(w.view.getState()).toBe(foreign);
+    other.stop();
+    // the member signs in again in the tab: their own start takes their pairing's writes again
+    const again = w.controller({ member: w.org.member });
+    await again.load();
+    expect(w.view.getState()).toMatchObject({ foreign: false, record: { deviceId: pairing.device } });
+    expect(scopeLive(pairing)).toBe(true);
+    again.stop();
+  });
+
   it('Forget removes every sheet key this browser keeps', async () => {
     const storage = new MemoryStorage();
     vi.stubGlobal('localStorage', storage);
@@ -379,6 +417,7 @@ describe('a browser paired as another person (V23a)', () => {
     storage.setItem('desk.depth', '{}');
     await c.forget();
     expect(storage.keys()).toEqual(['desk.depth']);
+    expect(scopeLive({ member: w.org.member, device: w.posted.at(-1)!.deviceId })).toBe(false);
     c.stop();
   });
 });

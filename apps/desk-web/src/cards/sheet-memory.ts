@@ -11,27 +11,28 @@
 //                                                   .act.<key>          { v: 1, touchedAt, act }           a SentAct
 //                                                   .send               { v: 1, touchedAt, attempt, at, lines, state, note, opId, opCreated, bound }
 //                                                   .verdict.<key>      { v: 1, touchedAt, sent }          the door's or the query's word
-//                                                   .queued.<key>       { v: 1, touchedAt, cut }           the key was queued
+//                                                   .queued.<key>       { v: 1, touchedAt, at }            the key was queued by `at`
 //
 // One Send holds a session's memory at a time (the components' `sending`), so its entry is one per session: written at
 // its press, given the act's operation and its bound before the act's bytes leave (`markSend`), and removed when the
 // memory's `sending` no longer holds those lines, never by an outcome alone; a Send pressed again over the same keys
 // keeps the bound it was first sent with. The phone has no lookup, so what the door or a query said of a key is kept
 // (`verdict.`) until the act it is of leaves the memory, and is what the model's `sent` is made of (`knownSent`); a key
-// the door said was queued, or a whole view showed queued, is kept as such (`queued.`), with the cut it was last seen
-// under, so a later whole view that no longer holds it queued settles its act by what is true in every history
-// (`settleByView`). Forget and the device's start remove keys whole (sheet-keys.ts, which imports none of the sheet, so
-// the device's start does not load the components).
+// the door said was queued, or a whole view showed queued, is kept as such (`queued.`) with the time by which its line
+// was in the inbox, so a whole view cut after that, which no longer holds it queued, settles its act by what is true in
+// every history (`settleByView`). Forget and the device's start remove keys whole (sheet-keys.ts, which imports none of
+// the sheet, so the device's start does not load the components); a pairing forgotten is written under no more
+// (`scopeLive`), whatever was in flight.
 import { SheetSentSchema, type SheetLine, type SheetModel, type SheetPutEntry, type SheetSent } from '@shared/sheet/model';
 import { sentOfPut } from '@shared/sheet/cards';
 import { SheetBoundSchema, type SheetBound } from '@shared/sheet/bound';
 import { hasAnswer, type QuestionDraft } from '@shared/sheet/words';
 import { dropAttempt } from '../../../../src/renderer/src/sheet/attempts';
 import { EMPTY_MEMORY, type SentAct, type SheetMemory } from '../../../../src/renderer/src/sheet/memory';
-import { keysOf, parsed, scopePrefix, storageOf, type SheetScope } from './sheet-keys';
+import { keysOf, parsed, scopeLive, scopePrefix, storageOf, type SheetScope } from './sheet-keys';
 import { SHEET_CARDS_WORDS } from './sheet-words';
 
-export { forgetSheets, scopePrefix, SHEET_STORAGE_PREFIX, SHEET_SWEEP_MS, sweepSheets, type SheetScope } from './sheet-keys';
+export { forgetSheets, revokeSheets, scopeLive, scopePrefix, SHEET_STORAGE_PREFIX, SHEET_SWEEP_MS, sweepSheets, type SheetScope } from './sheet-keys';
 
 /** A Send as stored: the components' hold and the act that carries it now. */
 export type StoredSend = {
@@ -196,7 +197,7 @@ const changed = (scope: SheetScope) => globalThis.dispatchEvent?.(Object.assign(
  */
 export function updateMemory(scope: SheetScope, update: (current: SheetMemory) => SheetMemory, { storage, now = Date.now() }: { storage?: Storage | null; now?: number } = {}): void {
   const store = storageOf(storage);
-  if (store === null) return;
+  if (store === null || !scopeLive(scope)) return;
   const before = readMemory(scope, store);
   const after = update(before);
   if (after === before) return;
@@ -210,16 +211,17 @@ export function updateMemory(scope: SheetScope, update: (current: SheetMemory) =
 }
 
 /**
- * The act that carries the Send now, written into its entry before the act leaves: its operation and its bound. A Send
- * the memory does not hold (the host asked directly) is written as one pressed elsewhere. Whether storage kept it.
+ * The act that carries the Send now, written into its entry before the act leaves: its operation and its bound. Only
+ * into a Send the memory still holds over these lines, under a pairing not forgotten: a hold that went while the act
+ * was made (Forget, another tab's settling) is not made again. Whether it was written.
  */
 export function markSend(scope: SheetScope, lines: readonly SheetLine[], act: { opId: string; opCreated: string; bound: readonly SheetBound[] }, { storage, now = Date.now() }: { storage?: Storage | null; now?: number } = {}): boolean {
   const store = storageOf(storage);
-  if (store === null) return false;
+  if (store === null || !scopeLive(scope)) return false;
   const held = sendOf(store, scope);
-  const base = held !== null && sameKeys(held.lines, lines) ? held : { attempt: `desk:${act.opId}`, at: now, lines: [...lines], state: 'sending' as const, note: null };
+  if (held === null || !sameKeys(held.lines, lines)) return false;
   try {
-    store.setItem(keyOf(scope, 'send'), entry(now, { ...base, opId: act.opId, opCreated: act.opCreated, bound: act.bound }));
+    store.setItem(keyOf(scope, 'send'), entry(now, { ...held, opId: act.opId, opCreated: act.opCreated, bound: act.bound }));
   } catch {
     return false;
   }
@@ -227,15 +229,18 @@ export function markSend(scope: SheetScope, lines: readonly SheetLine[], act: { 
   return true;
 }
 
-/** What the door said of each line (`ok`'s entries): a verdict by its key, a `queued` as "this key was queued" under `cut`. */
-export function storeVerdicts(scope: SheetScope, results: readonly SheetPutEntry[], cut: string | null, { storage, now = Date.now() }: { storage?: Storage | null; now?: number } = {}): void {
+/**
+ * What the door said of each line (`ok`'s entries), as it arrives (`now`: its line was in the inbox by then): a verdict
+ * by its key, a `queued` as "this key was queued by `now`". Nothing under a pairing forgotten.
+ */
+export function storeVerdicts(scope: SheetScope, results: readonly SheetPutEntry[], { storage, now = Date.now() }: { storage?: Storage | null; now?: number } = {}): void {
   const store = storageOf(storage);
-  if (store === null) return;
+  if (store === null || !scopeLive(scope)) return;
   try {
     for (const result of results) {
       const sent = sentOfPut(result);
       if (sent !== null) store.setItem(keyOf(scope, 'verdict', result.key), entry(now, { sent }));
-      else if (result.state === 'queued') store.setItem(keyOf(scope, 'queued', result.key), entry(now, { cut }));
+      else if (result.state === 'queued') queuedBy(store, scope, result.key, now);
     }
   } catch (error) {
     console.error('desk: keeping a Send’s verdicts', error);
@@ -255,20 +260,39 @@ export function knownSent(scope: SheetScope, storage?: Storage | null): SheetSen
   return sent.sort((a, b) => (a.key < b.key ? -1 : 1));
 }
 
-/** What the page knows of the keys of a whole view: the keys it was told or saw queued (with the cut), and those with a verdict. */
-export type ViewWords = { queuedWords: ReadonlyMap<string, string | null>; verdicts: ReadonlySet<string> };
+/** Keeps "`key` was queued by `at`", unless an earlier time is kept already. */
+function queuedBy(store: Storage, scope: SheetScope, key: string, at: number): void {
+  const held = parsed(store.getItem(keyOf(scope, 'queued', key)))?.at;
+  if (typeof held === 'number' && held <= at) return;
+  store.setItem(keyOf(scope, 'queued', key), entry(at, { at }));
+}
+
+/** What the page knows of the keys of a whole view: by when each key queued was in the inbox, and the keys with a verdict. */
+export type ViewWords = { queuedAt: ReadonlyMap<string, number>; verdicts: ReadonlySet<string> };
+
+/**
+ * Where a whole view stands against the lines it may judge: `since`, when the subscription that sent it was asked for
+ * (each of its views was cut after), and `before`, the keys an earlier view of that subscription held queued (each later
+ * view was cut after their lines were appended).
+ */
+export type ViewFreshness = { since: number; before: ReadonlySet<string> };
+
+/** Whether `view` was cut after `key`'s line was appended: a verified boundary, never a cut's hash. */
+const cutAfter = (key: string, view: ViewFreshness, words: ViewWords): boolean => view.before.has(key) || view.since > (words.queuedAt.get(key) ?? Infinity);
 
 /**
  * The memory as a whole view leaves it (§Q6, "What the view no longer holds"): each act whose key was queued, by the
- * door's word or a view's, that this view (another cut than the one it was last seen under) no longer holds queued, and
- * that has no verdict, is settled by what is true in every history. An answer or a dismissal whose question is open
- * (at any revision) and not hidden was not applied: it leaves the memory, an answer's draft is put back where the card
- * holds none, and one note stands. One whose question is neither open nor hidden leaves with no note; so does a
- * retraction. An answer or a dismissal with a verdict whose question is neither open nor hidden leaves with no note too:
- * the phone has no lookup to retire it (its pending outcome's card shows a receipt). Acts whose lines the Send holds
- * are left; an act the door answered and no view has shown yet (still `sending` to the components) is judged as any.
+ * door's word or a view's, that this view no longer holds queued, and that has no verdict, is settled by what is true in
+ * every history, where the view was cut after the line was appended (`cutAfter`; a view that may have been cut before
+ * it judges nothing). An answer or a dismissal whose question is open (at any revision) and not hidden was not applied:
+ * it leaves the memory, an answer's draft is put back where the card holds none, and one note stands. One whose question
+ * is neither open nor hidden leaves with no note; one whose question is hidden (another line's dismissal) stays as it is;
+ * a retraction leaves with no note. An answer or a dismissal with a verdict whose question is neither open nor hidden
+ * leaves with no note too: the phone has no lookup to retire it (its pending outcome's card shows a receipt). Acts whose
+ * lines the Send holds are left; an act the door answered and no view has shown yet (still `sending` to the components)
+ * is judged as any.
  */
-export function settleByView(memory: SheetMemory, model: SheetModel, queued: ReadonlySet<string>, cut: string, words: ViewWords): SheetMemory {
+export function settleByView(memory: SheetMemory, model: SheetModel, queued: ReadonlySet<string>, view: ViewFreshness, words: ViewWords): SheetMemory {
   const open = new Set(model.open.map((question) => question.id));
   const hidden = new Set(model.hidden.map((entry) => entry.id));
   const held = new Set(memory.sending?.lines.map((line) => line.key) ?? []);
@@ -292,10 +316,23 @@ export function settleByView(memory: SheetMemory, model: SheetModel, queued: Rea
   function judged(act: SentAct): 'keep' | 'drop' | 'note' {
     const standing = act.id !== null && (open.has(act.id) || hidden.has(act.id));
     if (words.verdicts.has(act.key)) return act.kind !== 'retract' && !standing ? 'drop' : 'keep';
-    if (!words.queuedWords.has(act.key) || queued.has(act.key) || words.queuedWords.get(act.key) === cut) return 'keep';
+    if (!words.queuedAt.has(act.key) || queued.has(act.key) || !cutAfter(act.key, view, words)) return 'keep';
     if (act.kind === 'retract') return 'drop';
-    return act.id !== null && open.has(act.id) && !hidden.has(act.id) ? 'note' : 'drop';
+    if (act.id !== null && hidden.has(act.id)) return 'keep';
+    return act.id !== null && open.has(act.id) ? 'note' : 'drop';
   }
+}
+
+/**
+ * The keys of acts this view cannot judge yet: queued by the door's word (or an earlier view's), not held queued by this
+ * view, with no verdict and no note, and not held by the Send, where the view may have been cut before their lines were
+ * appended. A subscription asked for now answers with a view cut after them (`followCards`' `refresh`).
+ */
+export function undecided(memory: SheetMemory, queued: ReadonlySet<string>, view: ViewFreshness, words: ViewWords): string[] {
+  const held = new Set(memory.sending?.lines.map((line) => line.key) ?? []);
+  return memory.acts.flatMap((act) =>
+    !held.has(act.key) && act.note === null && !words.verdicts.has(act.key) && words.queuedAt.has(act.key) && !queued.has(act.key) && !cutAfter(act.key, view, words) ? [act.key] : [],
+  );
 }
 
 /** The keys a whole view holds queued: the page's half of "this key was queued". */
@@ -303,21 +340,32 @@ export function queuedIn(items: ReadonlyArray<{ part: string; sent?: SheetSent }
   return new Set(items.flatMap((item) => (item.part === 'sent' && item.sent?.state === 'queued' ? [item.sent.key] : [])));
 }
 
-/** A whole view taken (its model, the keys it holds queued, its cut): what it says of this surface's acts is written. */
-export function noteView(scope: SheetScope, model: SheetModel, queued: ReadonlySet<string>, cut: string, { storage, now = Date.now() }: { storage?: Storage | null; now?: number } = {}): void {
+/** What the memory keeps of a session's keys: by when each was queued, and which have a verdict. */
+export function wordsOf(scope: SheetScope, storage?: Storage | null): ViewWords {
   const store = storageOf(storage);
-  if (store === null) return;
+  const queuedAt = new Map<string, number>();
+  if (store === null) return { queuedAt, verdicts: new Set() };
+  for (const [name, value] of entriesOf(store, scope, 'queued')) if (typeof value.at === 'number') queuedAt.set(name, value.at);
+  return { queuedAt, verdicts: new Set(entriesOf(store, scope, 'verdict').keys()) };
+}
+
+/**
+ * A whole view taken (its model, the keys it holds queued, where it stands): the keys of this surface's acts it holds
+ * queued are kept as queued by `now` (they were appended before it was cut), and the memory is settled by it. Nothing
+ * under a pairing forgotten.
+ */
+export function noteView(scope: SheetScope, model: SheetModel, queued: ReadonlySet<string>, view: ViewFreshness, { storage, now = Date.now() }: { storage?: Storage | null; now?: number } = {}): void {
+  const store = storageOf(storage);
+  if (store === null || !scopeLive(scope)) return;
   const stored = readMemory(scope, store);
   const mine = new Set(stored.acts.map((act) => act.key));
   try {
-    for (const key of queued) if (mine.has(key)) store.setItem(keyOf(scope, 'queued', key), entry(now, { cut }));
+    for (const key of queued) if (mine.has(key)) queuedBy(store, scope, key, now);
   } catch (error) {
     console.error('desk: keeping what a view showed queued', error);
   }
-  const queuedWords = new Map<string, string | null>();
-  for (const [name, value] of entriesOf(store, scope, 'queued')) queuedWords.set(name, typeof value.cut === 'string' ? value.cut : null);
-  const verdicts = new Set(entriesOf(store, scope, 'verdict').keys());
-  updateMemory(scope, (current) => settleByView(current, model, queued, cut, { queuedWords, verdicts }), { storage: store, now });
+  const words = wordsOf(scope, store);
+  updateMemory(scope, (current) => settleByView(current, model, queued, view, words), { storage: store, now });
 }
 
 /** A session's memory changed, in this tab or (the storage event) in another. */

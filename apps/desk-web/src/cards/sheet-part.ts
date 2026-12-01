@@ -3,7 +3,8 @@
 // the phone's cut of the session's view, one snapshot a page, and says `unavailable` when this Mac cannot judge it now.
 // Pages are held through `takePage`, so a part of a cut is never handed to the components as the whole: until every page
 // of one cut is held, the model shown stays the one before (the components keep its drafts). An `unavailable` state
-// keeps that model too, and says so; a subscription that ends drops the model, and the memory stays in storage.
+// keeps that model too, and says so; a subscription that ends drops the model, and the memory stays in storage. A whole
+// view of the same cut is a change where its door moved (the cut names the items alone).
 //
 // The model is `modelOfView` of the whole with what this surface was told of its own acts (`known`, the stored verdicts:
 // the phone has no lookup), and `session` is the engine session id a put names.
@@ -27,10 +28,18 @@ export type SheetPartView = {
   session: string | null;
 };
 
-/** What the part holds now, replaced whole at each change (so a render keyed by it sees the change). */
-export type SheetPartState = { whole: SheetViewWhole | null; unreadable: boolean; unavailable: boolean };
+/**
+ * What the part holds now, replaced whole at each change (so a render keyed by it sees the change). `since`: when the
+ * subscription that sent `whole` was asked for (every view of it was cut after); `before`: the keys an earlier view of
+ * that subscription held queued (each view of it was cut after those). Together they are what tells a view cut after a
+ * line was appended from one that may have been cut before it (sheet-memory.ts, `settleByView`).
+ */
+export type SheetPartState = { whole: SheetViewWhole | null; unreadable: boolean; unavailable: boolean; since: number; before: ReadonlySet<string> };
 
-const NOTHING: SheetPartState = { whole: null, unreadable: false, unavailable: false };
+const NOTHING: SheetPartState = { whole: null, unreadable: false, unavailable: false, since: 0, before: new Set() };
+
+/** The keys a whole view holds queued. */
+const queuedOf = (whole: SheetViewWhole): string[] => whole.items.flatMap((item) => (item.part === 'sent' && item.sent.state === 'queued' ? [item.sent.key] : []));
 
 /** The model of `state`'s whole view, with `known`, the verdicts this surface was told of its own keys. */
 export function viewOf(state: SheetPartState, known: readonly SheetSent[]): SheetPartView {
@@ -43,6 +52,10 @@ export class SheetPart {
   #held: HeldPages = null;
   #state: SheetPartState = NOTHING;
   #channel: MachineChannel | null = null;
+  /** When the subscription the pages come on now was asked for, and the keys its views held queued so far. */
+  #since = 0;
+  #shown = new Set<string>();
+  #refresh: (() => void) | null = null;
 
   /**
    * One message of the part, as the cards client handed it (a snapshot whose body has a `sheet` field): whether what the
@@ -60,16 +73,22 @@ export class SheetPart {
     }
     const taken = takePage(this.#held, body.sheet.page);
     this.#held = taken.held;
-    if (taken.whole === null) return false;
-    const same = was.whole !== null && was.whole.cut === taken.whole.cut && was.unreadable === body.sheet.unreadable && !was.unavailable;
+    const whole = taken.whole;
+    if (whole === null) return false;
+    const before = new Set(this.#shown);
+    for (const key of queuedOf(whole)) this.#shown.add(key);
+    // The cut names the items alone: a door that moved (a Mac that can take answers again) is a change too
+    const same =
+      was.whole !== null && was.since === this.#since && was.whole.cut === whole.cut && JSON.stringify(was.whole.door) === JSON.stringify(whole.door) && was.unreadable === body.sheet.unreadable && !was.unavailable;
     if (same) return false;
-    this.#state = { whole: taken.whole, unreadable: body.sheet.unreadable, unavailable: false };
+    this.#state = { whole, unreadable: body.sheet.unreadable, unavailable: false, since: this.#since, before };
     return true;
   }
 
   /** The subscription ended: nothing of the part is held. */
   end(): void {
     this.#held = null;
+    this.#shown = new Set();
     this.#state = NOTHING;
   }
 
@@ -78,9 +97,26 @@ export class SheetPart {
     return this.#channel;
   }
 
-  /** The subscription's channel changed (null: it has none now). */
-  over(channel: MachineChannel | null): void {
+  /**
+   * A subscription is asked for on `channel` (null: there is none now). Pages of the one before are not joined to its
+   * pages; the whole view held stays shown until the new one sends a whole view.
+   */
+  over(channel: MachineChannel | null, now = Date.now()): void {
     this.#channel = channel;
+    if (channel === null) return;
+    this.#held = null;
+    this.#since = now;
+    this.#shown = new Set();
+  }
+
+  /** How the page asks the session's cards again on a new subscription (`followCards`' `refresh`); null while none. */
+  follows(refresh: (() => void) | null): void {
+    this.#refresh = refresh;
+  }
+
+  /** Asks for the session's cards on a new subscription, whose views are cut from now. */
+  refresh(): void {
+    this.#refresh?.();
   }
 
   get state(): SheetPartState {

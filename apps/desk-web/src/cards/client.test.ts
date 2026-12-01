@@ -21,6 +21,7 @@ import { duplexPair, SoftwareAuthenticator } from 'org-protocol/test-support';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { inputSha256 } from 'desk-hub/protocol';
 import type { SessionEvent } from '@shared/graph/events';
+import type { SheetLine } from '@shared/sheet/model';
 import { requestDigestOf } from '@shared/host/request-digest';
 import { FakeChannel } from '../../test/channel';
 import { endorsedBy, nextOf, rootedOrg, signedBy } from '../../test/org';
@@ -33,6 +34,9 @@ import { CARDS_CREDIT, followCards, openChannel, subscribeCards, type MachineCha
 import * as sheetHost from './sheet-host';
 import { BIND_VECTORS } from '../../../../test/support/sheet-bind-vectors';
 import { MemoryStorage } from '../../test/storage';
+import { startSend } from '../../../../src/renderer/src/sheet/memory';
+import { updateMemory } from './sheet-memory';
+import { SheetPresses } from './sheet-presses';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until<T>(probe: () => T | undefined | null | false, what: string, ms = 3000): Promise<T> {
@@ -220,6 +224,39 @@ describe('following a session’s cards', () => {
     expect(channels[1].closed).toBe(true);
   });
 
+  it('asks again on a new subscription over the channel held at `refresh`, the channel told again, the old one’s snapshots left', async () => {
+    const channels: FakeChannel[] = [];
+    const sets: string[][] = [];
+    const current: Array<MachineChannel | null> = [];
+    const follow = followCards(
+      async () => {
+        const c = new FakeChannel();
+        channels.push(c);
+        return c;
+      },
+      { lane: 'A', id: 'la-1' },
+      { cards: (set) => sets.push(ids(set) as string[]), ended: () => {}, channel: (c) => current.push(c) },
+      { delay: () => 10 },
+    );
+    await until(() => channels[0]?.of('sub').length === 1, 'the first sub');
+    const [first] = channels[0].of('sub');
+    follow.refresh();
+    expect(channels[0].of('unsub')).toEqual([{ t: 'unsub', sub: first.sub }]);
+    const [, second] = channels[0].of('sub');
+    expect(second).toMatchObject({ view: 'cards', cursor: null });
+    expect(second.sub).not.toBe(first.sub);
+    expect(current).toEqual([channels[0], channels[0]]);
+    for (const m of snap(first.sub as string, { raised: [RAISED], launch: 'L1' })) channels[0].deliver(m);
+    for (const m of snap(second.sub as string, { raised: [RAISED, ASKED], launch: 'L1' })) channels[0].deliver(m);
+    await until(() => sets.length === 1, 'the set');
+    await sleep(20);
+    expect(sets).toEqual([['toolu_1', 'toolu_2']]);
+    expect(channels).toHaveLength(1);
+    follow.close();
+    follow.refresh();
+    expect(channels[0].of('sub')).toHaveLength(2);
+  });
+
   it('stops at an end the session gives (`removed`, `unavailable`) or a refusal of the device, and retries what passes', async () => {
     const ended: string[] = [];
     const channels: FakeChannel[] = [];
@@ -386,24 +423,31 @@ describe('what the phone sends', () => {
     expect(sheetHost.sheetCardsOn(channel)).toBe(true);
     const question = BIND_VECTORS[0]!.question;
     const scope = { member: identity.member, device: identity.device, machine: machine.ref, session: 'sheet-1' };
+    const storage = new MemoryStorage();
+    const presses = new SheetPresses();
     const host = sheetHost.deskSheetHost({
       identity,
       machine: machine.ref,
       channel: () => channel,
       assert,
       scope: () => scope,
-      held: () => ({ model: { v: 1, session: 'sheet-1', seq: 1, open: [question], hidden: [], sent: [], pending: [], closed: {} }, tooLarge: { questions: new Set(), outcomes: new Set() }, cut: null }),
-      storage: new MemoryStorage(),
+      shown: (_session, lines) => presses.take(lines),
+      storage,
       timing: { queryEveryMs: 50 },
     });
     expect(await host.body('sheet-1', { ref: 'a'.repeat(64) })).toEqual({ kind: 'text', text: 'body\n' });
-    expect(await host.send('sheet-1', [{ v: 1, key: host.newKey(), kind: 'answer', id: question.id, revision: question.revision, picks: [], text: 'Yes', by: 'desk' }])).toEqual({ ok: true, results: [] });
+    const lines: SheetLine[] = [{ v: 1, key: host.newKey(), kind: 'answer', id: question.id, revision: question.revision, picks: [], text: 'Yes', by: 'desk' }];
+    updateMemory(scope, (m) => startSend(m, lines, 1, 'w-1', { drafts: m.drafts }), { storage }); // the press, as the components make it
+    presses.press(lines, { model: { v: 1, session: 'sheet-1', seq: 1, open: [question], hidden: [], sent: [], pending: [], closed: {} }, tooLarge: { questions: new Set(), outcomes: new Set() } });
+    expect(await host.send('sheet-1', lines)).toEqual({ ok: true, results: [] });
     expect(await host.settleStored('sheet-1')).toEqual({ ok: true, results: [] });
 
     // The follower, over the same endpoint.
     const followed: Card[][] = [];
     const follow = followCards(() => openChannel({ ref: machine.ref }, identity, memoryOrgView({ chain }), { socket: endpoint.socket }), { lane: 'B', id: APP }, { cards: (set) => followed.push(set), ended: () => {} });
     await until(() => followed.length === 1, 'the followed cards');
+    follow.refresh(); // a new subscription on the same channel: an unsub and a sub
+    await until(() => followed.length === 2, 'the cards again');
     follow.close();
     channel.close('done');
     await until(() => endpoint.received.filter((m) => m.t === 'close').length === 2, 'both closes');

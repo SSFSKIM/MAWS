@@ -2,14 +2,16 @@
 // §Q6, V23, V23a; M5's Proves): keys under the member, the pairing, the machine and the engine session; another member's
 // and another pairing's keys swept, everything forgotten at Forget; the same draft objects restored on a read; a Send's
 // entry written at its press, keeping the bound it was first sent with when pressed again, and gone only when the hold
-// is; the door's words kept until their act leaves; and what a whole view no longer holds queued settled by §Q6's
-// second table, on a sequence of views that skips the queued one and on one that shows it.
+// is, and written only into a Send still held, under a pairing not forgotten; the door's words kept until their act
+// leaves; and what a whole view no longer holds queued settled by §Q6's second table, only by a view verified to be cut
+// after the line was appended (an earlier view of its subscription showed it queued, or the subscription was asked for
+// after the door said so), in either order of the door's word and that view, an undecided act left for a fresh view.
 import { describe, expect, it, vi } from 'vitest';
 import type { SheetLine, SheetModel, SheetQuestion } from '@shared/sheet/model';
 import type { QuestionDraft } from '@shared/sheet/words';
 import { editDraft, EMPTY_MEMORY, reconcile, settle, startSend } from '../../../../src/renderer/src/sheet/memory';
 import { MemoryStorage } from '../../test/storage';
-import { forgetSheets, knownSent, markSend, noteView, readMemory, readSend, scopePrefix, storeVerdicts, sweepSheets, updateMemory, type SheetScope } from './sheet-memory';
+import { forgetSheets, knownSent, markSend, noteView, readMemory, readSend, revokeSheets, scopePrefix, storeVerdicts, sweepSheets, undecided, updateMemory, wordsOf, type SheetScope, type ViewFreshness } from './sheet-memory';
 
 const SESSION = '5eed0000-0000-4000-8000-0000000000c6';
 const scope: SheetScope = { member: 'm1', device: 'dev-1', machine: 'ref-1', session: SESSION };
@@ -89,12 +91,30 @@ describe('a Send’s entry', () => {
     expect(readSend(scope, storage)).toMatchObject({ attempt: 'w-2', state: 'sending', bound });
   });
 
+  it('is given its act only while the memory holds those lines, and nothing is written under a pairing forgotten', () => {
+    const storage = new MemoryStorage();
+    expect(markSend(scope, [answer('desk-key1')], { opId: 'op-1', opCreated: '2026-11-30T10:00:00.000Z', bound }, { storage })).toBe(false);
+    press(storage, [answer('desk-key1')], 'w-1');
+    expect(markSend(scope, [answer('desk-key2')], { opId: 'op-1', opCreated: '2026-11-30T10:00:00.000Z', bound }, { storage })).toBe(false);
+    expect(readSend(scope, storage)).toMatchObject({ opId: null });
+    const gone: SheetScope = { ...scope, device: 'dev-revoked' };
+    updateMemory(gone, (m) => startSend(m, [answer('desk-key1')], 1000, 'w-1', { drafts: m.drafts }), { storage });
+    const before = storage.keys();
+    revokeSheets(gone.member, gone.device);
+    expect(markSend(gone, [answer('desk-key1')], { opId: 'op-1', opCreated: '2026-11-30T10:00:00.000Z', bound }, { storage })).toBe(false);
+    storeVerdicts(gone, [{ key: 'desk-key1', state: 'queued' }], { storage });
+    updateMemory(gone, (m) => editDraft(m, question('q2'), draft()), { storage });
+    noteView(gone, modelOf({}), new Set(['desk-key1']), { since: 0, before: new Set() }, { storage });
+    expect(storage.keys()).toEqual(before);
+    expect(readSend(gone, storage)).toMatchObject({ opId: null });
+  });
+
   it('goes when the hold is released, never by an outcome alone', () => {
     const storage = new MemoryStorage();
     updateMemory(scope, (m) => editDraft(m, question('q1'), draft()), { storage });
     press(storage, [answer('desk-key1')], 'w-1');
     markSend(scope, [answer('desk-key1')], { opId: 'op-1', opCreated: '2026-11-30T10:00:00.000Z', bound }, { storage });
-    storeVerdicts(scope, [{ key: 'desk-key1', state: 'queued' }], 'cut-a', { storage });
+    storeVerdicts(scope, [{ key: 'desk-key1', state: 'queued' }], { storage });
     expect(readSend(scope, storage)).not.toBeNull();
     updateMemory(scope, (m) => settle(m, 'w-1', { ok: true, results: [{ key: 'desk-key1', state: 'queued' }] }), { storage });
     expect(readSend(scope, storage)).toBeNull();
@@ -119,7 +139,7 @@ describe('what the door said', () => {
     const storage = new MemoryStorage();
     updateMemory(scope, (m) => editDraft(m, question('q1'), draft()), { storage });
     press(storage, [answer('desk-key1')], 'w-1');
-    storeVerdicts(scope, [{ key: 'desk-key1', state: 'retracted', verdict: 'retracted', kind: 'answer', at: '2026-11-30T10:00:00.000Z', id: 'q1' }], 'cut-a', { storage });
+    storeVerdicts(scope, [{ key: 'desk-key1', state: 'retracted', verdict: 'retracted', kind: 'answer', at: '2026-11-30T10:00:00.000Z', id: 'q1' }], { storage });
     updateMemory(scope, (m) => settle(m, 'w-1', { ok: true, results: [] }), { storage });
     const known = knownSent(scope, storage);
     expect(known).toEqual([{ key: 'desk-key1', state: 'retracted', verdict: 'retracted', kind: 'answer', at: '2026-11-30T10:00:00.000Z', id: 'q1' }]);
@@ -133,7 +153,7 @@ describe('what the door said', () => {
     const storage = new MemoryStorage();
     updateMemory(scope, (m) => editDraft(m, question('q1'), draft()), { storage });
     press(storage, [answer('desk-key1')], 'w-1');
-    storeVerdicts(scope, [{ key: 'desk-key1', state: 'stale', verdict: 'stale', kind: 'answer', at: '2026-11-30T10:00:00.000Z', id: 'q1', current: 2 }], 'cut-a', { storage });
+    storeVerdicts(scope, [{ key: 'desk-key1', state: 'stale', verdict: 'stale', kind: 'answer', at: '2026-11-30T10:00:00.000Z', id: 'q1', current: 2 }], { storage });
     updateMemory(scope, (m) => settle(m, 'w-1', { ok: true, results: [] }), { storage });
     const model = modelOf({ open: [question('q1', 2)], sent: knownSent(scope, storage) });
     updateMemory(scope, (m) => reconcile(m, model), { storage });
@@ -145,30 +165,53 @@ describe('what the door said', () => {
 });
 
 describe('what a whole view no longer holds queued (§Q6’s second table)', () => {
-  /** A Send of `lines` pressed and answered `queued` by the door, under `cut-a`. */
+  /** When the door said the lines were queued. */
+  const DONE = 10_000;
+  /** A view of a subscription asked for after the door's word: cut after the lines were appended. */
+  const after: ViewFreshness = { since: DONE + 1, before: new Set() };
+  /** A view of a subscription asked for before it, that never showed them queued: it may have been cut before. */
+  const older: ViewFreshness = { since: DONE - 5_000, before: new Set() };
+
+  /** A Send of `lines` pressed, answered `queued` by the door at `DONE`, and its hold released. */
   function queuedSend(storage: MemoryStorage, lines: SheetLine[], targets?: Map<string, string>) {
     press(storage, lines, 'w-1', targets);
-    storeVerdicts(scope, lines.map((line) => ({ key: line.key, state: 'queued' as const })), 'cut-a', { storage });
+    storeVerdicts(scope, lines.map((line) => ({ key: line.key, state: 'queued' as const })), { storage, now: DONE });
     updateMemory(scope, (m) => settle(m, 'w-1', { ok: true, results: lines.map((line) => ({ key: line.key, state: 'queued' as const })) }), { storage });
   }
   const noteOf = (storage: MemoryStorage) => readMemory(scope, storage).acts.map((act) => act.note);
+  const view = (storage: MemoryStorage, model: SheetModel, queued: string[], freshness: ViewFreshness, now = DONE + 2_000) => noteView(scope, model, new Set(queued), freshness, { storage, now });
+  const undecidedOf = (storage: MemoryStorage, queued: string[], freshness: ViewFreshness) => undecided(readMemory(scope, storage), new Set(queued), freshness, wordsOf(scope, storage));
+
+  /**
+   * The view that settles: with `shown`, the next view of a subscription asked for before the door's word whose earlier
+   * view showed the keys queued; without, a view of a subscription asked for after it, the older one having judged nothing.
+   */
+  function settling(storage: MemoryStorage, keys: string[], shownAs: SheetModel | null): ViewFreshness {
+    if (shownAs !== null) {
+      view(storage, shownAs, keys, older, DONE + 1_000);
+      return { ...older, before: new Set(keys) };
+    }
+    view(storage, modelOf({ open: [question('q1')] }), [], older);
+    expect(undecidedOf(storage, [], older)).toEqual(keys);
+    return after;
+  }
 
   for (const shown of [false, true]) {
-    const label = shown ? 'after a view that showed it queued' : 'with no view that showed it queued';
+    const label = shown ? 'after a view of its subscription that showed it queued' : 'by a fresh subscription’s view, the older one having judged nothing';
     it(`an answer whose question is still open was not applied: its draft is back and one note stands (${label})`, () => {
       const storage = new MemoryStorage();
       updateMemory(scope, (m) => editDraft(m, question('q1'), draft()), { storage });
       queuedSend(storage, [answer('desk-key1')]);
+      let shownAs: SheetModel | null = null;
       if (shown) {
-        const queued = modelOf({ open: [{ ...question('q1'), queued: { key: 'desk-key1', kind: 'answer', picks: ['Yes'], text: '', images: [], revision: 1, by: 'desk' } }], sent: [{ key: 'desk-key1', state: 'queued', kind: 'answer', id: 'q1' }] });
+        shownAs = modelOf({ open: [{ ...question('q1'), queued: { key: 'desk-key1', kind: 'answer', picks: ['Yes'], text: '', images: [], revision: 1, by: 'desk' } }], sent: [{ key: 'desk-key1', state: 'queued', kind: 'answer', id: 'q1' }] });
+        const queued = shownAs;
         updateMemory(scope, (m) => reconcile(m, queued), { storage }); // the components' reconcile retires the draft it carried
-        noteView(scope, queued, new Set(['desk-key1']), 'cut-b', { storage });
-        expect(readMemory(scope, storage).drafts.has('q1')).toBe(false);
       }
-      // the same cut the door's word was kept under says nothing new
-      if (!shown) noteView(scope, modelOf({ open: [question('q1')] }), new Set(), 'cut-a', { storage });
+      const freshness = settling(storage, ['desk-key1'], shownAs);
+      if (shown) expect(readMemory(scope, storage).drafts.has('q1')).toBe(false);
       expect(noteOf(storage)).toEqual([null]);
-      noteView(scope, modelOf({ open: [question('q1')] }), new Set(), 'cut-c', { storage });
+      view(storage, modelOf({ open: [question('q1')] }), [], freshness);
       const memory = readMemory(scope, storage);
       expect(memory.drafts.get('q1')).toEqual(draft());
       expect(memory.acts.map((act) => act.note)).toEqual(['Your answer to q1 was not applied.']);
@@ -179,9 +222,9 @@ describe('what a whole view no longer holds queued (§Q6’s second table)', () 
       const storage = new MemoryStorage();
       updateMemory(scope, (m) => editDraft(m, question('q1'), draft()), { storage });
       queuedSend(storage, [answer('desk-key1')]);
-      if (shown) noteView(scope, modelOf({ open: [question('q1')] }), new Set(['desk-key1']), 'cut-b', { storage });
+      const freshness = settling(storage, ['desk-key1'], shown ? modelOf({ open: [question('q1')] }) : null);
       const rewritten = modelOf({ open: [question('q1', 2)] });
-      noteView(scope, rewritten, new Set(), 'cut-c', { storage });
+      view(storage, rewritten, [], freshness);
       const memory = reconcile(readMemory(scope, storage), rewritten);
       expect(memory.drafts.get('q1')).toEqual(draft(1)); // at the revision it was written against: the card shows it carried
       expect(memory.acts.some((act) => act.state === 'stale')).toBe(false);
@@ -191,8 +234,8 @@ describe('what a whole view no longer holds queued (§Q6’s second table)', () 
     it(`a dismissal whose question is open again was not dismissed (${label})`, () => {
       const storage = new MemoryStorage();
       queuedSend(storage, [dismiss('desk-key2')]);
-      if (shown) noteView(scope, modelOf({ hidden: [{ id: 'q1', key: 'desk-key2' }] }), new Set(['desk-key2']), 'cut-b', { storage });
-      noteView(scope, modelOf({ open: [question('q1')] }), new Set(), 'cut-c', { storage });
+      const freshness = settling(storage, ['desk-key2'], shown ? modelOf({ hidden: [{ id: 'q1', key: 'desk-key2' }] }) : null);
+      view(storage, modelOf({ open: [question('q1')] }), [], freshness);
       expect(noteOf(storage)).toEqual(['q1 was not dismissed.']);
     });
 
@@ -200,8 +243,8 @@ describe('what a whole view no longer holds queued (§Q6’s second table)', () 
       const storage = new MemoryStorage();
       updateMemory(scope, (m) => editDraft(m, question('q1'), draft()), { storage });
       queuedSend(storage, [answer('desk-key1'), dismiss('desk-key2', 'q2')]);
-      if (shown) noteView(scope, modelOf({ open: [question('q1')], hidden: [{ id: 'q2', key: 'desk-key2' }] }), new Set(['desk-key1', 'desk-key2']), 'cut-b', { storage });
-      noteView(scope, modelOf({}), new Set(), 'cut-c', { storage });
+      const freshness = settling(storage, ['desk-key1', 'desk-key2'], shown ? modelOf({ open: [question('q1')], hidden: [{ id: 'q2', key: 'desk-key2' }] }) : null);
+      view(storage, modelOf({}), [], freshness);
       expect(readMemory(scope, storage).acts).toEqual([]);
       expect(storage.keys().some((key) => key.includes('.queued.'))).toBe(false);
     });
@@ -209,21 +252,72 @@ describe('what a whole view no longer holds queued (§Q6’s second table)', () 
     it(`a retraction leaves with no note (${label})`, () => {
       const storage = new MemoryStorage();
       queuedSend(storage, [retract('desk-key3', 'cli-00000001')], new Map([['cli-00000001', 'q1']]));
-      if (shown) noteView(scope, modelOf({ open: [question('q1')] }), new Set(['desk-key3']), 'cut-b', { storage });
-      noteView(scope, modelOf({ open: [question('q1')] }), new Set(), 'cut-c', { storage });
+      const freshness = settling(storage, ['desk-key3'], shown ? modelOf({ open: [question('q1')] }) : null);
+      view(storage, modelOf({ open: [question('q1')] }), [], freshness);
       expect(readMemory(scope, storage).acts).toEqual([]);
     });
+
+    it(`an answer whose question another line hid stays as it is: it is neither open nor gone (${label})`, () => {
+      const storage = new MemoryStorage();
+      updateMemory(scope, (m) => editDraft(m, question('q1'), draft()), { storage });
+      queuedSend(storage, [answer('desk-key1')]);
+      const freshness = settling(storage, ['desk-key1'], shown ? modelOf({ open: [question('q1')] }) : null);
+      view(storage, modelOf({ hidden: [{ id: 'q1', key: 'cli-00000009' }] }), [], freshness);
+      expect(readMemory(scope, storage).acts.map((act) => [act.key, act.note])).toEqual([['desk-key1', null]]);
+    });
   }
+
+  it('a view that may have been cut before the line was appended judges nothing: no false "not applied"', () => {
+    const storage = new MemoryStorage();
+    updateMemory(scope, (m) => editDraft(m, question('q1'), draft()), { storage });
+    queuedSend(storage, [answer('desk-key1')]);
+    // a new subscription's first view (asked for before the door's word), however its cut differs from any held before
+    view(storage, modelOf({ open: [question('q1')] }), [], older);
+    view(storage, modelOf({ open: [question('q1')], seq: 2 }), [], older);
+    expect(noteOf(storage)).toEqual([null]);
+    expect(undecidedOf(storage, [], older)).toEqual(['desk-key1']);
+    expect(undecidedOf(storage, [], after)).toEqual([]);
+  });
+
+  it('a view cut after consumption that came before the door’s word is judged again when the hold is released', () => {
+    const storage = new MemoryStorage();
+    updateMemory(scope, (m) => editDraft(m, question('q1'), draft()), { storage });
+    press(storage, [answer('desk-key1')], 'w-1');
+    // the subscription showed the line queued, then a view without it, both while the Send is still held
+    view(storage, modelOf({ open: [question('q1')] }), ['desk-key1'], older, DONE - 1_000);
+    const later: ViewFreshness = { ...older, before: new Set(['desk-key1']) };
+    view(storage, modelOf({ open: [question('q1')] }), [], later, DONE - 500);
+    expect(noteOf(storage)).toEqual([null]);
+    // the door's word arrives, the hold is released: the same view, judged again, settles it
+    storeVerdicts(scope, [{ key: 'desk-key1', state: 'queued' }], { storage, now: DONE });
+    updateMemory(scope, (m) => settle(m, 'w-1', { ok: true, results: [{ key: 'desk-key1', state: 'queued' }] }), { storage });
+    view(storage, modelOf({ open: [question('q1')] }), [], later);
+    expect(noteOf(storage)).toEqual(['Your answer to q1 was not applied.']);
+  });
+
+  it('a view cut after consumption that came before the door’s word, with no view that showed it queued: left undecided until a fresh view', () => {
+    const storage = new MemoryStorage();
+    updateMemory(scope, (m) => editDraft(m, question('q1'), draft()), { storage });
+    press(storage, [answer('desk-key1')], 'w-1');
+    view(storage, modelOf({ open: [question('q1')] }), [], older, DONE - 500);
+    storeVerdicts(scope, [{ key: 'desk-key1', state: 'queued' }], { storage, now: DONE });
+    updateMemory(scope, (m) => settle(m, 'w-1', { ok: true, results: [{ key: 'desk-key1', state: 'queued' }] }), { storage });
+    view(storage, modelOf({ open: [question('q1')] }), [], older);
+    expect(noteOf(storage)).toEqual([null]);
+    expect(undecidedOf(storage, [], older)).toEqual(['desk-key1']);
+    view(storage, modelOf({ open: [question('q1')] }), [], after);
+    expect(noteOf(storage)).toEqual(['Your answer to q1 was not applied.']);
+  });
 
   it('leaves an act the Send holds, and one still held queued', () => {
     const storage = new MemoryStorage();
     updateMemory(scope, (m) => editDraft(m, question('q1'), draft()), { storage });
     press(storage, [answer('desk-key1')], 'w-1');
-    storeVerdicts(scope, [{ key: 'desk-key1', state: 'queued' }], 'cut-a', { storage });
-    noteView(scope, modelOf({ open: [question('q1')] }), new Set(), 'cut-b', { storage }); // its Send is still held
+    storeVerdicts(scope, [{ key: 'desk-key1', state: 'queued' }], { storage, now: DONE });
+    view(storage, modelOf({ open: [question('q1')] }), [], after); // its Send is still held
     expect(noteOf(storage)).toEqual([null]);
     updateMemory(scope, (m) => settle(m, 'w-1', { ok: true, results: [{ key: 'desk-key1', state: 'queued' }] }), { storage });
-    noteView(scope, modelOf({ open: [question('q1')] }), new Set(['desk-key1']), 'cut-c', { storage }); // still queued
+    view(storage, modelOf({ open: [question('q1')] }), ['desk-key1'], after); // still queued
     expect(noteOf(storage)).toEqual([null]);
   });
 });

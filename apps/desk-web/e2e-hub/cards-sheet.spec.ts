@@ -9,8 +9,10 @@
 // the app's own components; answers, a dismissal and a take back each leave under one passkey gesture (the virtual
 // authenticator's signature counter, read before and after) and reach the door stamped `desk`; a reference's body is
 // asked of the machine only once its viewer is opened; a two-page sheet draws every card, a too-large reference the
-// components' sentence. A Send whose acknowledgement was lost is settled by its query after a reload, and one that never
-// reached the machine is sent again under the same keys. The session's address opens its cards, or says it is not on
+// components' sentence. A Send whose acknowledgement was lost is settled by its query after a reload, its hold retired;
+// one that never reached the machine is sent again under the same keys; and one the door was busy for, sent again after
+// its question was rewritten and the page reloaded, carries the bound it was first sent with and is refused by the
+// machine, its draft kept. The session's address opens its cards, or says it is not on
 // this person's cards. A second member signed in to the same browser meets nothing of the first's, and pairs as
 // themself after Forget. Against an endpoint that does not list `rl2.sheet-cards`, the page asks nothing of the sheet
 // and the cards are answered as cards.spec.ts answers them.
@@ -40,6 +42,7 @@ const BIG = '5eed0000-0000-4000-8000-0000000000d6';
 const LOST = '5eed0000-0000-4000-8000-0000000000d7';
 const NEVER = '5eed0000-0000-4000-8000-0000000000d8';
 const OF_B = '5eed0000-0000-4000-8000-0000000000d9';
+const STALE = '5eed0000-0000-4000-8000-0000000000da';
 
 let harness: typeof import('../test/local/endpoint');
 
@@ -214,6 +217,8 @@ test.describe('the sheet on the cards screen', () => {
     terminal(world, LOST, 'Lost acknowledgement');
     questionRecord(home, NEVER, [question(1)]);
     terminal(world, NEVER, 'Never arrived');
+    questionRecord(home, STALE, [question(1)]);
+    terminal(world, STALE, 'Rewritten after a busy door');
     questionRecord(home, OF_B, [question(1, { question: 'Which way should B’s part go?' })]);
     terminal(world, OF_B, 'B’s terminal', 'idle', [world.B]);
     phone = await phoneOf(browser, world);
@@ -288,12 +293,18 @@ test.describe('the sheet on the cards screen', () => {
     expect(inboxOf(world.sheet.home, RUN)[0]).toMatchObject({ kind: 'answer', id: 'q1', picks: ['Way 1b'], by: 'desk' });
   });
 
-  test('a stopped MAWS-run session with no request card shows its sheet, and not “Nothing waits in this session.”', async () => {
+  test('a stopped MAWS-run session with no request card shows its sheet, not “Nothing waits in this session.”, and an answer reads queued under its engine session', async () => {
     world.host.sessions.delete(RUN_STOPPED_APP); // its process ended: the engine host holds no row for it
     await openCards(page, world, RUN_STOPPED_APP);
     await expect(card(page, 'q2')).toBeVisible({ timeout: 20_000 });
     await expect(page.locator('[data-card]')).toHaveCount(0);
     await expect(page.getByText('Nothing waits in this session.')).toHaveCount(0);
+    const before = await gestures(phone);
+    await card(page, 'q2').getByRole('radio', { name: 'Way 2b' }).click();
+    await foot(page).getByRole('button', { name: 'Send 1 answer' }).click();
+    await expect(card(page, 'q2').getByText('Queued. The session is stopped and gets this when it resumes.')).toBeVisible({ timeout: 20_000 });
+    expect(inboxOf(world.sheet.home, RUN_STOPPED)).toEqual([expect.objectContaining({ kind: 'answer', id: 'q2', picks: ['Way 2b'], by: 'desk' })]);
+    expect(await gestures(phone)).toBe(before + 1);
   });
 
   test('a two-page sheet draws every card; a too-large reference draws the components’ sentence', async () => {
@@ -319,6 +330,9 @@ test.describe('the sheet on the cards screen', () => {
     await expect(page.getByTestId('channel-cards-list')).toHaveAttribute('data-connected', 'true', { timeout: 20_000 });
     await expect(card(page, 'q1').getByText('Queued. The session has not picked it up yet.')).toBeVisible({ timeout: 30_000 });
     await expect(sheetOf(page).getByRole('button', { name: 'Send again' })).toHaveCount(0);
+    expect(asked(world, 'machine.opQuery')).toBeGreaterThan(0); // settled by the act's query
+    // the stored hold is retired: nothing is left to send again, and no second gesture was asked
+    await until(async () => (await page.evaluate((session) => Object.keys(localStorage).some((key) => key.includes(`.${session}.`) && key.endsWith('.send')), LOST)) === false, 'the hold retired');
     expect(inboxOf(world.sheet.home, LOST)).toHaveLength(1);
     expect(await gestures(phone)).toBe(before + 1);
   });
@@ -346,6 +360,39 @@ test.describe('the sheet on the cards screen', () => {
     await until(() => inboxOf(world.sheet.home, NEVER).length === 1, 'the answer sent again');
     expect(inboxOf(world.sheet.home, NEVER)[0]).toMatchObject({ key, kind: 'answer', id: 'q1', picks: ['Way 1b'], by: 'desk' });
     expect(await gestures(phone)).toBe(before + 2);
+  });
+
+  test('a Send the door was busy for, sent again after its question was rewritten and the page reloaded, keeps its first bound and is refused by the machine, its draft kept', async () => {
+    await openCards(page, world, STALE);
+    await expect(card(page, 'q1')).toBeVisible({ timeout: 20_000 });
+    const before = await gestures(phone);
+    await card(page, 'q1').getByRole('radio', { name: 'Way 1a' }).click();
+    world.sheet.busyNext();
+    await foot(page).getByRole('button', { name: 'Send 1 answer' }).click();
+    const again = sheetOf(page).getByRole('button', { name: 'Send again' });
+    await expect(again).toBeVisible({ timeout: 30_000 });
+    await expect(sheetOf(page).getByText('The sheet is being written. Try again.')).toBeVisible();
+    expect(inboxOf(world.sheet.home, STALE)).toEqual([]);
+    const bound = await page.evaluate((session) => {
+      const name = Object.keys(localStorage).find((key) => key.includes(`.${session}.`) && key.endsWith('.send'));
+      return name === undefined ? null : (JSON.parse(localStorage.getItem(name)!) as { bound: unknown }).bound;
+    }, STALE);
+    expect(bound).toEqual([expect.objectContaining({ id: 'q1', revision: 1 })]);
+    // the question is rewritten on the Mac, and the page reloads
+    const file = join(recordOf(world.sheet.home, STALE), 'state.json');
+    const state = JSON.parse(readFileSync(file, 'utf8')) as { seq: number; questions: Question[] };
+    writeFileSync(file, JSON.stringify({ ...state, seq: state.seq + 1, questions: [{ ...state.questions[0]!, revision: 2, question: 'Which way should part 1 go, now that it moved?' }] }));
+    await page.reload();
+    await expect(page.getByTestId('channel-cards-list')).toHaveAttribute('data-connected', 'true', { timeout: 20_000 });
+    await expect(card(page, 'q1')).toContainText('now that it moved', { timeout: 20_000 });
+    await expect(again).toBeVisible({ timeout: 30_000 });
+    await again.click();
+    await expect(sheetOf(page).getByText('Not sent: The sheet changed since this was shown. Nothing was sent.')).toBeVisible({ timeout: 30_000 });
+    expect(inboxOf(world.sheet.home, STALE)).toEqual([]);
+    expect(await gestures(phone)).toBe(before + 2);
+    // the draft is back on its card, as written against the question before
+    await expect(card(page, 'q1').getByText('You wrote this before the question changed.')).toBeVisible();
+    await expect(again).toHaveCount(0);
   });
 
   test('the session’s address opens its cards; an id the member’s listings do not name says it is not on their cards', async () => {
