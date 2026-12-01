@@ -3,7 +3,7 @@
 // layer and runtime on real Unix sockets (fake-supervisor.ts), spawned through a fake spawn with fake pids whose liveness
 // the test owns. Its clients are either a raw app (`RawApp`: the hello, then C1's envelope through the real SocketPort)
 // or main's own host supervisor over the relayed detached transport (`appHosts`).
-import type { SpawnOptions } from 'node:child_process';
+import { ChildProcess, type SpawnOptions } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createConnection, type Socket } from 'node:net';
@@ -27,6 +27,7 @@ import { registerAttachment } from '../../src/engine-host/attachment';
 import { procStartOf } from '../../src/engine-host/supervisor-files';
 import { ptyHostSocketPath } from '../../src/pty-host/files';
 import { fakeProfile, FakeProcesses, FakeSupervisor, type FakeProfile, type FakeSupervisorOptions } from './fake-supervisor';
+import { exitOf, running } from './host-exit';
 
 // P5 O3-D M5b (D47): a raw app's hello lists what an app listed before the cutover (no `machine.spine`): the existing
 // daemon tests' apps, which a daemon with `claimSpine` off serves as before; a test of the cutover names its own list
@@ -185,6 +186,10 @@ export class MawsdScene {
   readonly apps: RawApp[] = [];
   readonly appSupervisors: HostSupervisor[] = [];
   readonly daemons: RunningDaemon[] = [];
+  // Every child process this process starts while the scene stands: among them the commands its daemon's services run
+  // (a stand-in `sminos` named in MAWS_SMINOS_CLI writes under the root as it starts), which the daemon's stop does not
+  // wait for. ChildProcess's own `spawn`, which execFile and spawn both call, is not in Node's types.
+  private readonly started = vi.spyOn(ChildProcess.prototype as ChildProcess & { spawn(options: SpawnOptions): void }, 'spawn');
   // What a spawn of each host starts (by default a StandIn served at once); null starts nothing
   engineSpawn: StandInOptions | null = {};
   ptySpawn: StandInOptions | HostBringUp | null = {};
@@ -338,6 +343,10 @@ export class MawsdScene {
     for (const hosts of this.appSupervisors) hosts.stop();
     await Promise.all(this.daemons.map((daemon) => daemon.stop('test over')));
     for (const supervisor of this.supervisors) await supervisor.die();
+    // A command still running writes on after the sweep has passed it, and the root's rmdir fails ENOTEMPTY: each is
+    // waited for until none runs, and the sweep, which is synchronous, follows in the same turn
+    const children = () => (this.started.mock.contexts as ChildProcess[]).filter(running);
+    for (let left = children(); left.length > 0; left = children()) await Promise.all(left.map(exitOf));
     rmSync(this.root, { recursive: true, force: true });
   }
 }
