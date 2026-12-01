@@ -151,8 +151,8 @@ export const commands = {
   // Board 940 (§1), the index's two exact reads of a transcript, wherever in the file the answer lies; each rejects when
   // the transcript cannot be found or read, which its caller takes as no answer. `fs.continuation`: the transcript's last
   // `continued-in` row naming another session under its own id, its successor and the offset just past it (the seam), or
-  // null. `fs.conversationPast`: whether a row with a `uuid` begins at or after `offset`, and the size read to (the end of
-  // the last whole line looked at).
+  // null. `fs.conversationPast`: whether a row with a `uuid` begins at or after `offset`, and the size read to: the end of
+  // the last whole line read, on either answer, and never below `offset` (`offset` itself when no whole line was read).
   'fs.continuation': { input: z.strictObject({ sessionId: SessionIdSchema }), output: z.strictObject({ successor: SessionIdSchema, at: z.number().int().nonnegative() }).nullable(), owner: 'engine-host' },
   'fs.conversationPast': {
     input: z.strictObject({ sessionId: SessionIdSchema, offset: z.number().int().nonnegative() }),

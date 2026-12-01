@@ -140,6 +140,9 @@ describe('the exact reads of a transcript', () => {
     expect(await readConversationPast(path, Buffer.byteLength(lead))).toMatchObject({ rows: true });
     // an offset inside the second row: that row began before it, and nothing after it is a conversation row
     expect(await readConversationPast(path, Buffer.byteLength(lead) + 5)).toEqual({ rows: false, size: Buffer.byteLength(lead + user('u2', 'u1') + costState(1)) });
+    // an offset inside a last line not yet ended: no whole line read, and the size is the offset, never below it
+    const torn = await file(lead + '{"type":"cost-state","pad":"unfinish');
+    expect(await readConversationPast(torn, Buffer.byteLength(lead) + 5)).toEqual({ rows: false, size: Buffer.byteLength(lead) + 5 });
   });
 
   it('refuses a file that is missing, or shorter than the offset it is asked from', async () => {

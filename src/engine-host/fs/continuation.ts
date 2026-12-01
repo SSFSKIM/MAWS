@@ -59,8 +59,9 @@ export async function readEndingContinuation(path: string, chunk = CHUNK_BYTES):
 
 // Whether a line with a top-level `uuid` begins at or after `offset`, and the size read to: the end of the last whole
 // line read, on either answer, so a torn last line, which may be a conversation row whose `uuid` is not written yet, is
-// read again from its start (§3, "A negative covers whole lines only"). A file shorter than `offset` is not the file the
-// offset was taken in, and is refused.
+// read again from its start (§3, "A negative covers whole lines only"). The size never falls below `offset`: with no
+// whole line read past it (an offset inside a last line not yet ended, say), it is `offset` itself; the index only asks
+// from a whole line's end. A file shorter than `offset` is not the file the offset was taken in, and is refused.
 export async function readConversationPast(path: string, offset: number, chunk = CHUNK_BYTES): Promise<{ rows: boolean; size: number }> {
   return withFile(path, async (file, size) => {
     if (size < offset) throw new Error(`${path} is shorter (${size} bytes) than the offset ${offset}`);

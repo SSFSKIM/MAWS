@@ -582,38 +582,89 @@ describe('a session moving to the background host', () => {
         fixture = await StoreFixture.create();
       }
     });
-    // The review of M1: a job state that cannot be read fails the one decision that needs it, which is tried again, and
-    // nothing else the read decides waits on it.
-    it('a job state that cannot be read at the exit: X keeps its holder, other holders still change, and the exit is decided once it reads', async () => {
+    // The review of M1: the transcript ends with the row, but the job's state cannot be read as it is now. The exit is
+    // held as custody on X (§2's "nothing names Y yet"), which every guard's fresh read answers, and decided at a later read.
+    async function exitWithJob(breakJob: () => Promise<void>, repairJob: () => Promise<void>) {
+      await fixture.addTranscript('/scratch/work', SLASH_X, [user('u1'), moved, cost]);
+      const terminalPid = live();
+      await fixture.addRegistryRecord(terminalPid, { sessionId: SLASH_X, kind: 'interactive', entrypoint: 'cli', cwd: '/scratch/work' });
+      await fixture.addJob(SLASH_J, { sessionId: SLASH_Y, state: 'working', template: 'bg' });
+      const holders = create();
+      await holders.start(); // the job's state is in the table, read whole
+      await breakJob();
+      await fixture.removeRegistryRecord(terminalPid);
+      await end(terminalPid);
+      return { holders, terminalPid, repair: repairJob };
+    }
+    const jobDir = () => join(fixture.paths.jobs, SLASH_J);
+    const jobFile = () => join(jobDir(), 'state.json');
+    const breaks = {
+      'its folder cannot be listed (stat fails)': [() => chmod(jobDir(), 0o000), () => chmod(jobDir(), 0o755)],
+      'it stats but cannot be read': [() => chmod(jobFile(), 0o000), () => chmod(jobFile(), 0o644)],
+      'it stats but does not parse': [() => writeFile(jobFile(), '{"state":'), () => writeFile(jobFile(), JSON.stringify({ sessionId: SLASH_Y, state: 'working', template: 'bg' }))],
+    } as const;
+
+    for (const [how, [breakJob, repairJob]] of Object.entries(breaks)) {
+      it(`a job state that ${how} at the exit: X in custody, answered by the fresh read, and the handoff once it reads`, async () => {
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+          const { holders, repair } = await exitWithJob(breakJob, repairJob);
+          try {
+            const otherPid = live();
+            await fixture.addRegistryRecord(otherPid, { sessionId: S1, kind: 'interactive', entrypoint: 'cli' });
+            await holders.refresh();
+            expect(after(1)).toHaveLength(2); // two sessions' changes, in no order between them
+            expect(after(1)).toEqual(expect.arrayContaining([['holder', S1, { kind: 'terminal', pid: otherPid }], ['holder', SLASH_X, slashCustody]]));
+            // what Take over, delete and archive ask: a custody row for X, no departed pid anywhere
+            expect(await holders.liveNow({ sessionIds: [SLASH_X], directories: null })).toEqual([{ sessionId: SLASH_X, holder: slashCustody, cwd: '/scratch/work', entrypoint: 'cli' }]);
+            clock += 2_000;
+            await holders.refresh();
+            expect(after(3)).toEqual([]);
+          } finally {
+            await repair();
+          }
+          await holders.refresh();
+          expect(after(3)).toEqual([['holder', SLASH_Y, slashCustody], ['continued', SLASH_X, SLASH_Y, SLASH_J], ['holder', SLASH_X, { kind: 'none' }]]);
+        } finally {
+          errors.mockRestore();
+        }
+      });
+    }
+
+    it('a job state that cannot be read past the bound: X none', async () => {
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
       try {
-        await fixture.addTranscript('/scratch/work', SLASH_X, [user('u1'), moved, cost]);
-        const terminalPid = live();
-        await fixture.addRegistryRecord(terminalPid, { sessionId: SLASH_X, kind: 'interactive', entrypoint: 'cli', cwd: '/scratch/work' });
-        await fixture.addJob(SLASH_J, { sessionId: SLASH_Y, state: 'working', template: 'bg' });
-        const holders = create();
-        await holders.start();
-        await chmod(join(fixture.paths.jobs, SLASH_J), 0o000);
+        const { holders, repair } = await exitWithJob(...breaks['it stats but cannot be read']);
         try {
-          await fixture.removeRegistryRecord(terminalPid);
-          await end(terminalPid);
-          const otherPid = live();
-          await fixture.addRegistryRecord(otherPid, { sessionId: S1, kind: 'interactive', entrypoint: 'cli' });
           await holders.refresh();
-          expect(after(1)).toEqual([['holder', S1, { kind: 'terminal', pid: otherPid }]]);
-          expect(holders.holderOf(SLASH_X)).toEqual({ kind: 'terminal', pid: terminalPid });
-          expect(errors.mock.calls.some((call) => call.join(' ').includes('EACCES'))).toBe(true);
+          expect(after(1)).toEqual([['holder', SLASH_X, slashCustody]]);
+          clock += PARK_RESOLVE_MS + 1;
+          await holders.refresh();
+          expect(after(2)).toEqual([['holder', SLASH_X, { kind: 'none' }]]);
+          expect(await holders.liveNow({ sessionIds: [SLASH_X], directories: null })).toEqual([]);
         } finally {
-          await chmod(join(fixture.paths.jobs, SLASH_J), 0o755);
+          await repair();
         }
-        await holders.refresh();
-        expect(after(2)).toEqual([['holder', SLASH_Y, slashCustody], ['continued', SLASH_X, SLASH_Y, SLASH_J], ['holder', SLASH_X, { kind: 'none' }]]);
       } finally {
         errors.mockRestore();
       }
     });
 
-    it('a job state that cannot be read past the bound: the exit is an ordinary one', async () => {
+    it('a job state that reads, while X is in custody, and names another session: X none', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const { holders } = await exitWithJob(...breaks['it stats but cannot be read']);
+        await holders.refresh();
+        await chmod(jobFile(), 0o644);
+        await writeFile(jobFile(), JSON.stringify({ sessionId: S2, state: 'working', template: 'bg' }));
+        await holders.refresh();
+        expect(after(1)).toEqual([['holder', SLASH_X, slashCustody], ['holder', SLASH_X, { kind: 'none' }]]);
+      } finally {
+        errors.mockRestore();
+      }
+    });
+
+    it('a transcript that cannot be read at the exit: an ordinary exit at once', async () => {
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
       try {
         await fixture.addTranscript('/scratch/work', SLASH_X, [user('u1'), moved, cost]);
@@ -622,17 +673,14 @@ describe('a session moving to the background host', () => {
         await fixture.addJob(SLASH_J, { sessionId: SLASH_Y, state: 'working', template: 'bg' });
         const holders = create();
         await holders.start();
-        await chmod(join(fixture.paths.jobs, SLASH_J), 0o000);
+        await chmod(fixture.transcriptPath(SLASH_X), 0o000);
         try {
           await fixture.removeRegistryRecord(terminalPid);
           await end(terminalPid);
           await holders.refresh();
-          expect(after(1)).toEqual([]);
-          clock += PARK_RESOLVE_MS + 1;
-          await holders.refresh();
           expect(after(1)).toEqual([['holder', SLASH_X, { kind: 'none' }]]);
         } finally {
-          await chmod(join(fixture.paths.jobs, SLASH_J), 0o755);
+          await chmod(fixture.transcriptPath(SLASH_X), 0o644);
         }
       } finally {
         errors.mockRestore();

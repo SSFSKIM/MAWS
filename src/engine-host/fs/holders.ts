@@ -98,12 +98,14 @@ interface Park {
   successor?: SessionId; // a `/background` exit's
 }
 
-// Board 940 (§2): a record that went whose `/background` decision could not be made (its transcript or its job's state
-// could not be read): its session keeps its last holder and the decision is tried at each refresh, until it is made or
-// PARK_RESOLVE_MS after `since`, when it is an ordinary exit.
+// Board 940 (§2; the review of M1): a record that went whose session's transcript ends with its `continued-in` row naming
+// a successor, but whose job's state could not be read as it is now. Its session is in custody on the successor's job
+// (§2's row "nothing names Y yet, within the bound"), so every guard refuses it, and the decision is tried at each read:
+// the job's state naming the successor makes it the handoff, one that does not, or PARK_RESOLVE_MS after `since`, `none`.
 interface Departing {
   record: LiveSessionRecord;
   since: number;
+  jobId: string;
 }
 export class HolderRegistry {
   private readonly ps: string;
@@ -337,7 +339,10 @@ export class HolderRegistry {
     await Promise.all(names.map((jobId) => this.readJob(jobId)));
   }
 
-  private async readJob(jobId: string): Promise<void> {
+  // Reads one job's state into the table and says what this read found: `read` (parsed now), `absent` (no job), or
+  // `kept` (unreadable or unparseable now: the table keeps the state last read whole, which a caller that needs the
+  // file as it is must not take, board 940's exit rule). A `stat` that fails other than "missing" throws.
+  private async readJob(jobId: string): Promise<'read' | 'absent' | 'kept'> {
     const path = join(this.paths.jobs, jobId, 'state.json');
     let size: number;
     try {
@@ -347,17 +352,18 @@ export class HolderRegistry {
       // never liveness, so this is not the registry's strict reading.
       if (!isMissing(error) && (error as NodeJS.ErrnoException).code !== 'ENOTDIR') throw error;
       this.jobs.delete(jobId);
-      return;
+      return 'absent';
     }
     if (size > JOB_STATE_MAX_BYTES) {
       this.jobs.delete(jobId);
-      return;
+      return 'absent';
     }
     const job = await readJsonWithRetry(path, (raw) => JobStateSchema.parse(fitJob(raw)));
     if (job.status === 'ok') this.jobs.set(jobId, job.value);
     else if (job.status === 'absent') this.jobs.delete(jobId); // unparseable and unreadable keep the state last read whole
     if (job.status === 'unreadable') noteUnreadable(path, job.code);
     else noteReadable(path);
+    return job.status === 'ok' ? 'read' : job.status === 'absent' ? 'absent' : 'kept';
   }
 
   private async recompute(): Promise<void> {
@@ -396,9 +402,9 @@ export class HolderRegistry {
 
     const next = new Map<SessionId, Held>();
     for (const [sessionId, record] of bySession) next.set(sessionId, { holder: this.holderFor(record, sessionId), registry: record, job: this.jobFor(sessionId)?.state ?? null });
-    for (const sessionId of this.departing.keys()) {
-      const held = this.held.get(sessionId);
-      if (held !== undefined && !next.has(sessionId)) next.set(sessionId, held); // undecided: as it was
+    for (const [sessionId, { record, jobId }] of this.departing) {
+      // undecided: custody, which names no process (never the departed pid), with the departed record's folder for liveNow
+      if (!next.has(sessionId)) next.set(sessionId, { holder: { kind: 'background_job', pid: null, jobId }, registry: null, job: null, via: record });
     }
     const pairs = new Map<string, { sessionId: SessionId; successor: SessionId; jobId: string }>();
     const parks: [Park, (park: Park) => void][] = [
@@ -488,40 +494,40 @@ export class HolderRegistry {
       if (stillLive.has(`${record.pid}:${sessionId}`) || bySession.has(sessionId) || handoffs.has(sessionId) || departing.has(sessionId)) continue;
       if (verified.some((other) => other.pid === record.pid && other.parkedJobId !== undefined)) continue; // parked in place: ←
       const since = this.departing.get(sessionId)?.since ?? now;
-      const undecided = (what: string, error: unknown) => {
-        const after = now - since > PARK_RESOLVE_MS;
-        console.error(`[fs] cannot read ${what} of ${sessionId}, which exited; ${after ? 'its exit is an ordinary one' : 'deciding it again at the next read'}:`, error instanceof Error ? error.message : error);
-        if (!after) departing.set(sessionId, { record, since });
-      };
+      // The transcript decides at once: unreadable, not the store's, or not ending with the row, an ordinary exit
       let successor: SessionId | null;
       try {
         successor = await this.endsWith(sessionId);
       } catch (error) {
-        undecided('the transcript', error);
+        console.error(`[fs] cannot read how ${sessionId} ended; its exit is an ordinary one:`, error instanceof Error ? error.message : error);
         continue;
       }
       if (successor === null || successor === sessionId) continue;
+      // The job's state as it is now, parsed by this read: the rule's precondition is the file, never the table's memory
       const jobId = successor.slice(0, 8);
-      const failure = await this.tryReadJob(jobId, false); // read now: the rule's precondition is the file as it is
-      if (failure !== null) {
-        undecided(`the job state ${jobId}`, failure);
+      let found: 'read' | 'absent' | 'kept';
+      try {
+        found = await this.readJob(jobId);
+      } catch (error) {
+        console.error(`[fs] cannot read the job state ${jobId} for ${sessionId}'s exit:`, error instanceof Error ? error.message : error);
+        found = 'kept';
+      }
+      if (found === 'kept') {
+        if (now - since <= PARK_RESOLVE_MS) departing.set(sessionId, { record, since, jobId }); // custody, tried again
         continue;
       }
-      if (this.jobs.get(jobId)?.sessionId !== successor) continue;
+      if (found === 'absent' || this.jobs.get(jobId)?.sessionId !== successor) continue;
       handoffs.set(sessionId, { sessionId, jobId, at: since, worked: false, record, successor });
     }
     return { handoffs, departing };
   }
 
-  // A job state read for one decision: its failure is that decision's, never the whole read's. Answers the failure, or
-  // null; logged here unless `log` is false (the caller says what it decided).
-  private async tryReadJob(jobId: string, log = true): Promise<unknown> {
+  // A job state read for a park: a failure is that park's (it names nothing for this read), never the whole read's.
+  private async tryReadJob(jobId: string): Promise<void> {
     try {
       await this.readJob(jobId);
-      return null;
     } catch (error) {
-      if (log) console.error(`[fs] cannot read the job state ${jobId}:`, error instanceof Error ? error.message : error);
-      return error;
+      console.error(`[fs] cannot read the job state ${jobId}:`, error instanceof Error ? error.message : error);
     }
   }
 
