@@ -288,6 +288,13 @@ test.describe('the sheet on the cards screen', () => {
     await openCards(page, world, RUN_APP); // `/cards/<ref>/<appSessionId>`, as a push's tap lands
     await expect(page.locator('[data-card="rq-run"]')).toBeVisible({ timeout: 20_000 });
     await expect(card(page, 'q1')).toBeVisible({ timeout: 20_000 });
+    // The owner's look (2026-12-01): the sheet's cards line up with the request cards' edges, and so does its Send
+    const request = (await page.locator('[data-card="rq-run"]').boundingBox())!;
+    const question = (await card(page, 'q1').boundingBox())!;
+    const send = (await foot(page).getByRole('button', { name: /^Send/ }).boundingBox())!;
+    expect(question.x).toBeCloseTo(request.x, 1);
+    expect(question.x + question.width).toBeCloseTo(request.x + request.width, 1);
+    expect(send.x + send.width).toBeCloseTo(request.x + request.width, 1);
     await card(page, 'q1').getByRole('radio', { name: 'Way 1b' }).click();
     await foot(page).getByRole('button', { name: 'Send 1 answer' }).click();
     await until(() => inboxOf(world.sheet.home, RUN).length === 1, 'the answer');

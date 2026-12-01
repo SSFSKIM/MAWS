@@ -33,6 +33,29 @@ describe('a pending outcome mapped for the phone', () => {
   });
 });
 
+// The owner's look (2026-12-01): a cut receipt ends with an ellipsis, in the app and on the phone alike, drawn only where
+// the answer really ran past it
+describe('a cut receipt', () => {
+  const answerText = (of: SheetOutcome): string | null => {
+    const { container } = render(<OutcomeCard outcome={of} />);
+    const text = container.querySelector('.transcript-question-answer')?.textContent ?? null;
+    cleanup();
+    return text;
+  };
+
+  it('ends with an ellipsis where the answer ran past it, from the whole text or from the phone’s word', () => {
+    const long = outcome([], 'x'.repeat(200));
+    expect(answerText(long)).toBe(`${'x'.repeat(80)}…`);
+    expect(answerText(cardsOutcome(long))).toBe(`${'x'.repeat(80)}…`);
+  });
+
+  it('draws no mark for a text of 80 code points, for picks, or for a receipt that carries no word of a cut', () => {
+    expect(answerText(outcome([], 'x'.repeat(80)))).toBe('x'.repeat(80));
+    expect(answerText(outcome(['Keep both'], 'y'.repeat(200)))).toBe('Keep both');
+    expect(answerText({ ...cardsOutcome(outcome([], 'x'.repeat(200))), receiptCut: undefined } as SheetOutcome)).toBe('x'.repeat(80)); // an older endpoint's
+  });
+});
+
 describe('a door’s word as the model’s sent', () => {
   it('settles the act that sent its key, as the components settle one from a lookup', () => {
     const draft: QuestionDraft = { revision: 1, picks: ['Yes'], text: '', images: [] };

@@ -34,6 +34,8 @@ Each picture is `<browser>-<nn>-<scene>.png`, `<browser>` being `webkit` or `chr
 
 The sentences of V24 and §Q6 (scenes 11, 13 and 14, and the Device panel's "This browser is paired as another person. Forget that pairing to use it as you.", not pictured) are the owner's to approve or change; a change is made in `apps/desk-web/src/cards/sheet-words.ts` or desk-web's layout, never in the components, and the rig is run again.
 
+One exception, by the owner's ruling of 2026-12-01 on scene 08: a cut receipt ends with an ellipsis on the phone and in the app alike, so that change is made in the shared components (`OutcomeCard`, the transcript row, the page's outline) and `src/shared/sheet/words.ts`. The mark is drawn only; every receipt a record, a part or a delivery carries stays the text's first 80 code points with no mark in it. It is drawn only where the text is known to have run past them: the whole text is held, or the phone's part says so beside the receipt (`receiptCut`, set where the endpoint cuts the pending outcome). A closed question's receipt, which sminos writes alone, draws none (the tracker's row of 2026-12-01).
+
 ## The sitting on the real phone
 
 Arranged by the coordinator with the owner; it needs no one else.

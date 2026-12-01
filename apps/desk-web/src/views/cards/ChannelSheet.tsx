@@ -155,8 +155,10 @@ export function ChannelSheet({ part, state, member, device, machine, identity, a
       if (next.sending?.state === 'sending' && next.sending.attempt !== current.sending?.attempt) presses.press(next.sending.lines, view);
       return next;
     });
+  // The sheet's cards and its Send stand on the request cards' edges (the owner's look, 2026-12-01): the column's own
+  // inset is the cards'. The components keep theirs for the app's side sheet; a hidden row keeps its own inset.
   return (
-    <div className="flex min-w-0 flex-col" data-testid="channel-sheet" data-session={scope.session}>
+    <div className="flex min-w-0 flex-col [&_[data-sheet-foot]]:px-0 [&_[data-sheet-scroll]>*]:px-0" data-testid="channel-sheet" data-session={scope.session}>
       <SessionSheet model={model} memory={memory} onMemory={onMemory} host={host} unavailable={unavailable} live={live} tooLarge={view.tooLarge} />
     </div>
   );

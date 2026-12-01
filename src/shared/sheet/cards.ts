@@ -6,16 +6,22 @@
 import * as z from 'zod';
 import { SheetSentSchema, type SheetModel, type SheetOutcome, type SheetPutEntry, type SheetSent } from './model';
 import { SheetViewPageSchema, viewItems, type SheetViewItem, type SheetViewPage } from './view';
-import { receiptOf } from './words';
+import { outcomeReceiptCut, receiptOf } from './words';
 
 /**
  * A pending outcome as the phone's part carries it (V14): a dismissal as it is; an answer whose text is what its card's
  * receipt draws of it (nothing where it has picks, which the receipt draws instead; else the text's receipt), with no
- * image and no text file. `OutcomeCard` draws the same receipt from it as from the original.
+ * image and no text file, and `receiptCut` where that receipt cut a longer text, which the phone can no longer tell.
+ * `OutcomeCard` draws the same receipt, its cut's mark included, from it as from the original.
  */
 export function cardsOutcome(outcome: SheetOutcome): SheetOutcome {
   if (outcome.kind !== 'answer') return outcome;
-  const mapped = { ...outcome, text: outcome.picks.length > 0 ? '' : receiptOf([], outcome.text), images: [] };
+  const mapped = {
+    ...outcome,
+    text: outcome.picks.length > 0 ? '' : receiptOf([], outcome.text),
+    images: [],
+    ...(outcomeReceiptCut(outcome) ? { receiptCut: true as const } : {}),
+  };
   delete mapped.textFile;
   return mapped;
 }
