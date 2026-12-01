@@ -121,8 +121,9 @@ describe('a receipt reads the same from the block and from the record', () => {
   });
   // The fix round's finding 5: a typed answer that opens with spaces. The record keeps the text's first 80 characters
   // as its receipt (C2's I2, `receiptOf`); the transcript's block holds the whole text. The line stays answered from
-  // either, and reads the same.
-  it('an answer that opens with eighty spaces reads answered, the same from the block and from the record', () => {
+  // either. The owner's look (2026-12-01): the block, holding the text, draws the receipt's cut; the record's receipt is
+  // sminos's alone and draws none (the tracker's row of that date).
+  it('an answer that opens with eighty spaces reads answered from the block and from the record, the block’s marked cut', () => {
     const text = `${' '.repeat(80)}From the first of November.`;
     const asking = (b: Builder) => {
       b.turn('u-ask', 'Set the season.');
@@ -141,8 +142,8 @@ describe('a receipt reads the same from the block and from the record', () => {
     const summary: SheetSummary = { session: SESSION, appSessionId: APP, title: null, live: true, seq: 2, open: 0, queued: 0, pending: 0, hidden: 0, oldestAskedAt: null, unreadable: false };
     useSheets.setState({ summaries: new Map([[SESSION, summary]]), models: new Map([[SESSION, { v: 1, session: SESSION, seq: 2, open: [], hidden: [], sent: [], pending: [], closed: { q6: { how: 'answered', receipt: receiptOf([], text), places: [], at: '2026-11-23T09:05:00.000Z', revision: 1, asker: 'main' } } }]]) });
     const fromRecord = drawnLines(sheetRows(drawn(bare.events)));
-    expect(fromBlock).toEqual([`q6 | Season dates | → ${' '.repeat(80)}`]);
-    expect(fromRecord).toEqual(fromBlock);
+    expect(fromBlock).toEqual([`q6 | Season dates | → ${' '.repeat(80)}…`]);
+    expect(fromRecord).toEqual([`q6 | Season dates | → ${' '.repeat(80)}`]);
   });
 });
 

@@ -48,7 +48,7 @@ export const receiptCut = (labels: readonly string[], text: string): boolean =>
 
 /**
  * A receipt as a surface draws it: a cut one ends with an ellipsis. The mark is drawn only, never written: the record's
- * receipt, the phone's and the delivery's stay the text's first 80 code points.
+ * receipt and the phone's stay the text's first 80 code points.
  */
 export const drawnReceipt = (receipt: string, isCut: boolean): string => (isCut ? `${receipt}…` : receipt);
 
