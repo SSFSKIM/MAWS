@@ -29,7 +29,7 @@ import { IndexSessionSource } from './index/source';
 import { STREAM_GRACE_MS } from './lane-a/attention';
 import { ScmService } from './scm/service';
 import { transcriptPathOf } from './sessions/context';
-import { openSpineData, startSpine, type SpineData, type SpineRoot } from './spine-root';
+import { currentTranscriptOf, openSpineData, startSpine, type SpineData, type SpineRoot } from './spine-root';
 import { takeSpineLock } from './settings/spine-lock';
 
 const JOURNAL = join(FIXTURE_DIR, 'permission-roundtrip.jsonl');
@@ -1248,5 +1248,19 @@ describe('the spine and the checkouts composed under plain Node', () => {
     expect(await bus.invoke('connectors.servers', { artifactId: '11111111-1111-4111-8111-111111111111', tools: [] })).toMatchObject({ ok: true });
     expect(await bus.invoke('delivery.status', { target: 'drive', artifactId: '11111111-1111-4111-8111-111111111111' })).toEqual({ ok: true, value: { target: 'drive', state: 'absent' } }); // no gws on its PATH
     expect(await bus.invoke('delivery.receipts', undefined)).toEqual({ ok: true, value: { receipts: [] } });
+  });
+});
+
+describe('a session’s current transcript, as the teller, the board’s waker and the checkout reader read it', () => {
+  const env = { HOME: '/h', CLAUDE_CONFIG_DIR: '/h/.claude' };
+  const now = '22222222-2222-4222-8222-222222222222' as SessionId;
+  const earlier = '11111111-1111-4111-8111-111111111111' as SessionId;
+  it('keeps the index row’s path only while it names the current engine session, else reads where the engine writes it', async () => {
+    const written = await transcriptPathOf(env, '/r', now);
+    expect(await currentTranscriptOf(`/moved/${now}.jsonl`, { directory: '/r', engineSessionId: now }, env)).toBe(`/moved/${now}.jsonl`);
+    // a /clear or a fork: the row still names the earlier file, whose last writer is not the current session's
+    expect(await currentTranscriptOf(`/moved/${earlier}.jsonl`, { directory: '/r', engineSessionId: now }, env)).toBe(written);
+    expect(await currentTranscriptOf(undefined, { directory: '/r', engineSessionId: now }, env)).toBe(written);
+    expect(await currentTranscriptOf(`/moved/${earlier}.jsonl`, { directory: '/r', engineSessionId: null }, env)).toBeNull();
   });
 });

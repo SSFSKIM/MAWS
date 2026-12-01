@@ -106,6 +106,17 @@ import { stopParts, type Part } from './stop-parts';
 import { allSettling, Work, type Settling } from './work';
 import { startYield } from './sessions/yield';
 
+/**
+ * A session's current transcript: the index row's path while it names the session's current engine session id (a
+ * /clear or a fork leaves the row naming the earlier file), else where the engine writes that id's; null with no engine
+ * session. The teller's and the board waker's last-writer reads (B3's whole-branch review: a stale row's file could say
+ * MAWS wrote last while a terminal writes the current one) and the checkout reader's.
+ */
+export async function currentTranscriptOf(known: string | null | undefined, record: { directory: string; engineSessionId: SessionId | null }, engineEnv: NodeJS.ProcessEnv): Promise<string | null> {
+  if (record.engineSessionId === null) return null;
+  return known?.endsWith(`/${record.engineSessionId}.jsonl`) ? known : transcriptPathOf(engineEnv, record.directory, record.engineSessionId);
+}
+
 export interface SpineData {
   readonly lock: SpineLock;
   readonly refused: string | null; // why this run may not write the spine's files; null: it holds spine.lock
@@ -581,14 +592,11 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     // The question sheet's C5 (M4, §W): the teller, where the sheet service and the session service both are. It tells
     // the engine host what each session's sheet shows owed, and starts a session with no process that MAWS ran last; it
     // reads the link's welcome and never dispatches to learn it, and wakes a parked host only through `want`.
-    // a session's transcript, as the teller and the board's waker read who wrote it last: the index row's path, else
-    // where the engine writes it
+    // a session's transcript, as the teller and the board's waker read who wrote it last (currentTranscriptOf)
     const transcriptOf = async (appSessionId: AppSessionId): Promise<string | null> => {
       const record = index.sessions.get(appSessionId);
       if (record === null) return null;
-      const known = index.sessions.summaryOf(appSessionId)?.transcriptPath;
-      if (known) return known;
-      return record.engineSessionId === null ? null : transcriptPathOf(await engineEnv, record.directory, record.engineSessionId);
+      return currentTranscriptOf(index.sessions.summaryOf(appSessionId)?.transcriptPath, record, await engineEnv);
     };
     if (sheet !== undefined && index.unavailable === null) {
       const teller = startSheetTeller({
@@ -801,8 +809,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       if (spineView.view.unavailable() !== null) return null;
       const record = index.sessions.get(appId);
       if (!record?.engineSessionId) return null;
-      const known = index.sessions.summaryOf(appId)?.transcriptPath;
-      return known?.endsWith(`/${record.engineSessionId}.jsonl`) ? known : transcriptPathOf(await engineEnv, record.directory, record.engineSessionId);
+      return currentTranscriptOf(index.sessions.summaryOf(appId)?.transcriptPath, record, await engineEnv);
     },
     grants,
     links, // U6b-4c
