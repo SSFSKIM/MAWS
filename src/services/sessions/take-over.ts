@@ -36,6 +36,7 @@ export interface TakeOverDeps extends HolderDeps {
 }
 
 const MOVING = 'The session is moving to the background; try again in a moment.';
+const UNSETTLED = 'The session’s holder ended, but MAWS has not caught up with where its conversation now is; try again in a moment.';
 
 // The holder as the owner reads it in a refusal (the row's words).
 export function holderName(holder: ForeignHolder): string {
@@ -54,8 +55,11 @@ export async function releaseHolder(deps: TakeOverDeps, q: { engineSessionId: Se
   const waitMs = deps.waitMs ?? TAKE_OVER_WAIT_MS;
   const pollMs = deps.pollMs ?? TAKE_OVER_POLL_MS;
   const released = async (deadline = Date.now() + waitMs): Promise<TakeOverOutcome> => {
-    while (deps.settled !== undefined && !deps.settled() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, pollMs));
-    return { status: 'released' };
+    for (;;) {
+      if (deps.settled === undefined || deps.settled()) return { status: 'released' };
+      if (Date.now() >= deadline) return refused('timeout', UNSETTLED);
+      await new Promise((resolve) => setTimeout(resolve, pollMs));
+    }
   };
   const verdict = await authority();
   if (verdict.live === 'self') return refused('self', 'This session is already running in MAWS.');

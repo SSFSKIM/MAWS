@@ -124,7 +124,7 @@ describe('take over a session another process holds', () => {
 
   // Board 940 (§3, "Guards"): the resume that follows a take-over reads the record after the holder's end reached the
   // index, which undoes a continuation whose successor it ended
-  it('answers released only once the index has settled, or at the wait\'s end', async () => {
+  it('answers released only once the index has settled, and the timeout refusal when it has not by the wait\'s end', async () => {
     const h = host([JOB]);
     let settled = false;
     const runStop = vi.fn(async () => {
@@ -136,6 +136,8 @@ describe('take over a session another process holds', () => {
     expect(settled).toBe(true);
     expect(Date.now() - at).toBeGreaterThanOrEqual(35);
     const never = host([]);
-    expect(await releaseHolder(deps(never, { settled: () => false, waitMs: 30 }), { engineSessionId: S, appSessionId: APP, expected: JOB })).toEqual({ status: 'released' });
+    expect(await releaseHolder(deps(never, { settled: () => false, waitMs: 30 }), { engineSessionId: S, appSessionId: APP, expected: JOB })).toMatchObject({ status: 'refused', reason: 'timeout' });
+    const stopped = host([JOB]);
+    expect(await releaseHolder(deps(stopped, { runStop: async () => stopped.clear(), settled: () => false, waitMs: 30 }), { engineSessionId: S, appSessionId: APP, expected: JOB })).toMatchObject({ status: 'refused', reason: 'timeout' });
   });
 });
