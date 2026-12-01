@@ -556,7 +556,8 @@ const enteredIn = (lane: LaneAStore, appSessionId: AppSessionId, key: DeliveryKe
 
 // Each pending line and hand-off toast against the strip's entries: one whose send is still held stays (a line's words
 // follow the send's state where it is drawn, a toast's here); one whose send left becomes the sent line, or the sent
-// toast, if its delivery entered, and leaves otherwise. The subscription ends with the last one followed.
+// toast, if its delivery entered, and leaves otherwise. A send the strip's Dismiss hid has left, for these as for the
+// strip. The subscription ends with the last one followed.
 function settlePending(lane: LaneAStore): void {
   const { notes } = useCommentCard.getState();
   let next: Map<string, PlaceNote> | null = null;
@@ -564,7 +565,7 @@ function settlePending(lane: LaneAStore): void {
   let following = false;
   for (const [place, note] of notes) {
     if (note.kind !== 'pending') continue;
-    if (lane.pendingSends.get(note.appSessionId)?.some((send) => sameKey(send.key, note.key))) {
+    if (lane.pendingSends.get(note.appSessionId)?.some((send) => sameKey(send.key, note.key) && send.hidden !== true)) {
       following = true;
       continue;
     }
@@ -595,7 +596,7 @@ function settleToasts(lane: LaneAStore): boolean {
       handOffToasts.delete(id); // closed by the person, or acted on
       continue;
     }
-    const held = lane.pendingSends.get(followed.appSessionId)?.find((send) => sameKey(send.key, followed.key));
+    const held = lane.pendingSends.get(followed.appSessionId)?.find((send) => sameKey(send.key, followed.key) && send.hidden !== true);
     if (held) {
       following = true;
       const text = pendingWords(held, followed.title);

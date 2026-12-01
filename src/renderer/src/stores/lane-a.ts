@@ -33,13 +33,19 @@ import { ipc } from '../ipc/client';
 import { askUntilAnswered } from '../ipc/until-answered';
 import { useSessions } from './sessions';
 
-// One send the strip keeps: `sending` while the bridge has taken it but not said whether it entered, `refused` with the
-// bridge's reason, `unconfirmed` when the stream that would have said is gone ("may not have arrived").
+// One send the strip keeps: `sending` while it is on its way to the session's bridge; `queued` once the bridge has taken
+// it (its delivery `submitted`) and the session holds it until it can take it, since a bridge that took words during a
+// turn names them entered at once, and with no turn running hands them to the engine as a prompt of its own, which the
+// engine starts once it is idle; `refused` with the bridge's reason; `unconfirmed` when the stream that would have said
+// is gone ("may not have arrived").
 export interface PendingSend {
   key: DeliveryKey;
   text: string;
-  state: 'sending' | 'refused' | 'unconfirmed';
+  state: 'sending' | 'queued' | 'refused' | 'unconfirmed';
   reason: string | null;
+  // Dismissed while still open: the strip draws it no more, but it is kept, still waiting for the grant gate
+  // (`waitingGrants`), until its delivery settles
+  hidden?: true;
 }
 
 // P5 O9 M7: one upload the composer sent, each file with its state as the bridge says it (`queued` until it says one;
@@ -107,24 +113,31 @@ function fateOf(delivery: LaneADelivery | undefined): Pick<PendingSend, 'state' 
   if (delivery.state === 'entered') return 'entered';
   if (delivery.state === 'refused') return { state: 'refused', reason: delivery.reason ?? null };
   if (delivery.state === 'unconfirmed') return { state: 'unconfirmed', reason: delivery.reason ?? null };
-  return { state: 'sending', reason: null };
+  return { state: delivery.state === 'submitted' ? 'queued' : 'sending', reason: null };
 }
 
+const isOpen = (send: PendingSend): boolean => send.state === 'sending' || send.state === 'queued';
+
 // The strip's entries against the session's state now: an entered one leaves, another takes its delivery's fate; a
-// session gone from lane A leaves every send still on its way unconfirmed, since nothing will say what became of it.
+// session gone from lane A leaves every send still on its way, or still held, unconfirmed, since nothing will say what
+// became of it. A hidden one leaves once refused: the person dismissed it, and it waits no more. One that turns
+// unconfirmed shows again, since its words may still enter: it keeps a grant it holds waiting (U1c Design 5) and puts
+// the choice to send again or dismiss back in front of the person.
 function follow(sends: readonly PendingSend[], state: LaneAState | null): readonly PendingSend[] {
   let changed = false;
   const next: PendingSend[] = [];
   for (const send of sends) {
-    const fate = state === null ? (send.state === 'sending' ? { state: 'unconfirmed' as const, reason: null } : undefined) : fateOf(state.deliveries.find((d) => sameKey(d.key, send.key)));
-    if (fate === 'entered') {
+    const fate = state === null ? (isOpen(send) ? { state: 'unconfirmed' as const, reason: null } : undefined) : fateOf(state.deliveries.find((d) => sameKey(d.key, send.key)));
+    if (fate === 'entered' || (send.hidden === true && fate !== undefined && fate.state === 'refused')) {
       changed = true;
       continue;
     }
     if (fate === undefined || (fate.state === send.state && fate.reason === send.reason)) next.push(send);
     else {
       changed = true;
-      next.push({ ...send, ...fate });
+      const moved: PendingSend = { ...send, ...fate };
+      if (fate.state === 'unconfirmed') delete moved.hidden;
+      next.push(moved);
     }
   }
   return changed ? next : sends;
@@ -280,8 +293,12 @@ export function dismissUpload(appSessionId: AppSessionId, upload: string): void 
   });
 }
 
+// A settled send leaves; one still open (a queued one, whose words may yet arrive) is hidden and kept until it settles.
 export function dismissPendingSend(appSessionId: AppSessionId, key: DeliveryKey): void {
-  useLaneA.setState((s) => ({ pendingSends: withPending(s.pendingSends, appSessionId, (s.pendingSends.get(appSessionId) ?? []).filter((p) => !sameKey(p.key, key))) }));
+  useLaneA.setState((s) => {
+    const sends = (s.pendingSends.get(appSessionId) ?? []).flatMap((p): PendingSend[] => (!sameKey(p.key, key) ? [p] : isOpen(p) ? [{ ...p, hidden: true }] : []));
+    return { pendingSends: withPending(s.pendingSends, appSessionId, sends) };
+  });
 }
 
 // Subscribes, then lists this machine's sessions and each listed machine's; a change that raced its machine's list is
