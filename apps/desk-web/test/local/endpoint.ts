@@ -227,6 +227,8 @@ export type World = {
     bind(engine: string, app: string): void;
     /** Every request the endpoint made of the machine's services and hosts, `<owner> <name>`, in order. */
     asked: string[];
+    /** The next put is answered as a busy door answers it, and goes no further. */
+    busyNext(): void;
   };
   stop(): Promise<void>;
 };
