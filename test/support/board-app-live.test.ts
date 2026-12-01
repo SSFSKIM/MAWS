@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { GATEWAY_AUTH_TOKEN, RELAY_URL } from '../../src/engine-host/launch';
 import { lineText, readTellLine, tellLine } from '../../src/shared/task-board/lines';
-import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, boardAppConfig, doneNotice, doorActs, dryReply, engineWrapper, oneCall, publicText, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, verdictOf } from './board-app-live';
+import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, boardAppConfig, doneNotice, doorActs, dryReply, engineWrapper, oneCall, pluginSkills, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf } from './board-app-live';
 import { DOPERPOWERS_SOURCE, runKind, type ConfigDeps } from './board-live';
 
 const deps = (over: Partial<ConfigDeps> = {}): ConfigDeps => ({
@@ -271,6 +271,52 @@ describe('the dry run’s model (the stand-in’s script)', () => {
     expect(dryReply(body(asked, { role: 'assistant', content: 'OK' }, user(doneNotice('t3'))))).toEqual({ text: 'OK' });
     expect(dryReply(body(user('Reply with only OK.')))).toEqual({ text: 'OK' });
     expect(dryReply(body())).toEqual({ text: 'OK' });
+  });
+
+  // the engine's request ends on a message of role `system` after the person's (its environment block): dry run 3's red
+  const environment = { role: 'system', content: [{ type: 'text', text: '# Environment\nYou have been invoked in the following environment:' }] };
+  it('reads past the engine’s trailing system messages to the person’s prompt', () => {
+    const asked = user([{ type: 'text', text: '<system-reminder>context</system-reminder>' }, { type: 'text', text: oneCall('command -v sminos task', 'its output') }]);
+    expect(dryReply(body(asked, environment))).toEqual({ bash: 'command -v sminos task' });
+    const called = { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'command -v sminos task' } }] };
+    expect(dryReply(body(asked, { role: 'system', content: '# Environment' }, called, user([{ type: 'tool_result', tool_use_id: 'toolu_1', content: '/x/sminos' }])))).toEqual({ text: 'OK' });
+    expect(dryReply(body(asked, called, environment)), 'the model’s own turn last').toEqual({ text: 'OK' });
+  });
+
+  it('names a request’s shape for the evidence: its tools, its messages’ roles and the last message’s blocks', () => {
+    const asked = user([{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }]);
+    expect(requestShape({ tools: [{ name: 'Bash' }, { name: 'Read' }, { type: 'web_search_20250305' }], messages: [asked, environment] })).toEqual({ tools: ['Bash', 'Read', 'web_search_20250305'], roles: ['user', 'system'], lastBlocks: ['text'] });
+    expect(requestShape({ messages: [user('a title, please')] })).toEqual({ tools: [], roles: ['user'], lastBlocks: ['string'] });
+    expect(requestShape({})).toEqual({ tools: [], roles: [], lastBlocks: [] });
+  });
+});
+
+describe('what the started session’s transcript shows of the run’s plugins and its model', () => {
+  const listing = (names?: string[], content = '') => ({ type: 'attachment', attachment: { type: 'skill_listing', content, ...(names && { names }) } });
+
+  it('finds the installed plugins by their skills in the session’s skill listing', () => {
+    expect(pluginSkills([listing(['dataviz', 'sminos:sminos', 'task:tickets', 'task:human-tasks'])], ['sminos', 'task'])).toEqual({ listed: true, skills: ['sminos:sminos', 'task:tickets', 'task:human-tasks'], missing: [] });
+    expect(pluginSkills([listing(undefined, '- dataviz: charts\n- sminos:sminos: sminos’s reference: x\n- run: launch')], ['sminos', 'task'])).toEqual({ listed: true, skills: ['sminos:sminos'], missing: ['task'] });
+  });
+
+  it('says when the session listed no skills at all yet, apart from a listing that lacks the plugins', () => {
+    expect(pluginSkills([{ type: 'user', message: { role: 'user', content: 'hi' } }], ['sminos'])).toEqual({ listed: false, skills: [], missing: ['sminos'] });
+    expect(pluginSkills([listing(['dataviz'])], ['sminos'])).toEqual({ listed: true, skills: [], missing: ['sminos'] });
+  });
+
+  it('names a dry run’s model calls the stand-in did not answer, by the message id it issues', () => {
+    const call = (id: string, model = 'claude-haiku-5-5') => ({ type: 'assistant', message: { id, model, role: 'assistant', content: [], usage: { input_tokens: 1, output_tokens: 1 } } });
+    expect(unscriptedCalls([call('msg_stub_2'), call('msg_stub_2'), call('msg_stub_5')])).toEqual([]);
+    expect(unscriptedCalls([call('msg_stub_2'), call('msg_01AbCdEf'), call('msg_01AbCdEf')])).toEqual(['msg_01AbCdEf']);
+    expect(unscriptedCalls([call('0b4c-synthetic', '<synthetic>'), { type: 'assistant', message: { id: 'msg_01NoUsage', content: [] } }])).toEqual([]);
+  });
+});
+
+describe('what the sweep says of a process it found', () => {
+  it('names its program and the words its command line starts with, each by its last part, its environment left out', () => {
+    expect(processWords('/opt/py/Versions/3.14/Resources/Python.app/Contents/MacOS/Python /tmp/b3l.x/home/.claude/plugins/cache/doperpowers/sminos/skills/sminos/scripts/sminos.py bridge --session abc HOME=/tmp/b3l.x/home SMINOS_HOME=/tmp/b3l.x/sminos')).toBe('Python sminos.py bridge --session');
+    expect(processWords('claude HOME=/tmp/b3l.x/home')).toBe('claude');
+    expect(processWords('  node /x/y/server.js')).toBe('node server.js');
   });
 });
 
