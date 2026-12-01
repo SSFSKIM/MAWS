@@ -237,7 +237,7 @@ In `src/endpoint/sheet-reach.ts` (new), a small owner of the beat that the `Endp
 - The sink resolves the home only once it has a value to write; a removal that throws is tried again at the next null. One memoised `sheetHome()` in `daemon.ts` serves the watch and the sink; its failure line is `[sheet] no sminos home for the sheet watch or the cards registration (<why>)`.
 - The file is one line, `JSON.stringify` in §S1's field order and a newline, 0600 in 0700 directories; a scratch daemon's is `mawsd-<12 hex>-cards.json` beside its page's `mawsd-<12 hex>.json`.
 - `mawsd`'s log lines to time against (each prefixed by an ISO time with milliseconds): `[endpoint] endpoint: connected to the hub (generation <n>)`; `[sheet reach] the cards registration: written as <name>, naming <n> project(s), at each judgment`, logged at the first write and whenever the outcome (the count included) changes; `[sheet reach] the cards registration: removed (<name>)`, which at the link's end precedes `[endpoint] endpoint: the hub connection <why>; connecting again in <n> ms` in the same step.
-- The `docs` job runs only on a docs-only tree (`gate-plan.mjs`, `docsOnlyChange`), so on this branch the tracker's cells are checked by a docs-only tree of the branch's doc changes, gated on its own (the landing).
+- The `docs` job ran only on a docs-only tree when M2 was gated; master's #949 (merged here at `193808f36`) runs it beside static on every run that selects static, so the landing's class 1a checks the tracker's cells.
 
 ### §S5 · What each mix of versions does (M1, M2, M3)
 
