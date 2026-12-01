@@ -143,6 +143,8 @@ const RENDER_AUTHOR_SESSIONS = "a document comment actor's appSessionId → that
 const ORG_PROJECT_KEYS = "an org project id (one uuid org-wide, not a machine's ProjectId) → this device's row key (OrgKey)";
 const ORG_KEYS_MOVED = "a row key (OrgKey, a label) no project has any more → the key its tabs belong under now";
 const MACHINES_SEEN = 'a machine ref (the machine itself, not an address under one) → when it was last seen (ISO)';
+// Board ticket 934 (Add machine over SSH, Interfaces 6): a run's failure values, §12's placeholders by name
+const SSH_FAILURE_VALUES = "a failure's placeholder name (§12's {name}, {host}, {org}, …) → its text; no id";
 const REVIEWED_STRING_RECORDS: Readonly<Record<string, string>> = {
   'commands.artifacts.datasetRefreshRequest.output.request.args': TOOL_ARGUMENTS,
   'commands.artifacts.setDefaults.input.spaces': SPACE_SYSTEMS,
@@ -252,6 +254,8 @@ const REVIEWED_STRING_RECORDS: Readonly<Record<string, string>> = {
   'commands.session.update.output.launchedBy.action': JSON_OBJECT,
   'events.session.changed.record.launchedBy.action': JSON_OBJECT,
   'events.session.intent.changed.intent.launchedBy.action': JSON_OBJECT,
+  'commands.ssh.add.status.output.failure.values': SSH_FAILURE_VALUES,
+  'events.ssh.add.changed.failure.values': SSH_FAILURE_VALUES,
 };
 
 const isPlainString = (schema: z.ZodType): boolean => {
