@@ -425,7 +425,8 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('reach, and a session under SSH, 
         expect(resumed.sid).toBe(first.sid);
         expect(resumed.choice).toBe('sheet: sheet (terminal): the sheet holds questions, outcomes or queued lines');
         const want = `1 open question · the page is unreachable: sminos sheet show ${first.sid.slice(0, 8)}`;
-        const line = await until('the line above the prompt', 60_000, () => /\d+ open questions? · .*$/m.exec(terminals.pane('drain-ssh'))?.[0].trim() ?? null, () => terminals.pane('drain-ssh'));
+        // the line, up to the run of spaces that sets it off from what the terminal draws at its right edge
+        const line = await until('the line above the prompt', 60_000, () => /(\d+ open questions? · \S.*?)(?:\s{2,}.*)?$/m.exec(terminals.pane('drain-ssh'))?.[1] ?? null, () => terminals.pane('drain-ssh'));
         expect(line).toBe(want);
         await closePane('drain-ssh', resumed.pid);
         return { first: first.choice.replace(page!.name, '<page>'), resumed: resumed.choice, line: line.replace(first.sid.slice(0, 8), '<first 8>') };
