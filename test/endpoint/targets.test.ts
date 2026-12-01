@@ -263,6 +263,13 @@ class SminosRecords extends Records {
   handedOff(target: SessionTarget): boolean {
     return this.#members?.handedOff?.(target) ?? true;
   }
+  // C6.3 (the branch review): a decision's reads, forwarded to the real `Members` as production makes them
+  peek(target: SessionTarget): SessionRecord | null {
+    return this.#members?.peek?.(target) ?? null;
+  }
+  peekHandedOff(target: SessionTarget): boolean {
+    return this.#members?.peekHandedOff?.(target) ?? true;
+  }
 }
 
 const launchedBy = (member: string, opId = 'op-spawn-000000000001') => ({ member, device: 'b1', opId, action: null });
@@ -559,14 +566,35 @@ describe('the spawner as owner (P5 O12 M11)', () => {
       started.splice(started.indexOf(f), 1);
       f.host.heal('engine.sessions');
       const g = await startEndpoint(org, started, withSminosRecords(f));
+      // C6.3 (the branch review): the mark passes to its app session at the start, by the index's records, before any
+      // read and before sminos restates (a decision's read writes nothing), so a `/clear` after it is covered too
+      await until(() => handedOff(g).includes('app-u'), 'the mark passed to its app session at the start');
+      expect(marksOf(g)).toEqual({ version: 1, appSessionIds: ['app-u'], engineSessionIds: [] });
       const b = await openRemote(g, org.b1, org.B);
       expect(await statusOf(b, 'app-u')).toBe('grade');
-      // placed on that engine session, the mark passed to its app session, so a `/clear` after it is covered too
-      expect(marksOf(g)).toEqual({ version: 1, appSessionIds: ['app-u'], engineSessionIds: [] });
       const s = g.host.session('app-u');
       s.engineSessionId = 'eng-u2';
       g.spine.set('app-u', 'eng-u2', { launchedBy: launchedBy(org.B) });
       expect(await statusOf(b, 'app-u')).toBe('grade');
+    });
+
+    // C6.3 (the branch review): with the endpoint up, the index's word that the engine session runs under its app
+    // session (`session.changed`) passes the mark, where a decision's read no longer writes it
+    it('for a record the engine host could not place, once the index names its app session, a `/clear` after it included', async () => {
+      const f = await startEndpoint(org, started, withSminosRecords());
+      spawned(f, 'app-i', org.B, { recorded: 'eng-i', live: 'eng-i' });
+      f.host.fail('engine.sessions');
+      await sminos(f, [laneAMember(), laneBMember('eng-i', [org.C], { access: 'private' })]);
+      await until(() => marksOf(f).engineSessionIds.includes('eng-i'), 'the engine session marked');
+      const b = await openRemote(f, org.b1, org.B);
+      expect(await statusOf(b, 'app-i')).toBe('grade');
+      expect(handedOff(f)).not.toContain('app-i'); // the read wrote nothing
+      f.host.emitMachine('session.changed', { record: { appId: 'app-i', engineSessionId: 'eng-i', archived: false, title: { text: 'spawned', source: 'none' } } });
+      await until(() => handedOff(f).includes('app-i'), 'the mark passed by the index');
+      const s = f.host.session('app-i');
+      s.engineSessionId = 'eng-i2';
+      f.spine.set('app-i', 'eng-i2', { launchedBy: launchedBy(org.B) });
+      expect(await statusOf(b, 'app-i')).toBe('grade');
     });
 
     // the review's round 2: the sight is on disk before the join awaits the engine host, so a restart while the join is
