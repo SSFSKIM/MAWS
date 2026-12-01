@@ -1047,6 +1047,8 @@ describe('another machine’s sheet questions, placed by the org’s rows', () =
     const a = sheetItem('app-a', '5eed0000-0000-4000-8000-0000000000f2', 'q1', 'toolu_a', '2026-09-28T09:30:00Z');
     r.listed([z, t, a]);
     expect(told(h.emitFrom)).toEqual([z.id, t.id, a.id]);
+  });
+});
 
 // The Task Board's B3 M3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §19, Q10): a board item is told by
 // no notice of MAWS's, this Mac's or another machine's, focused or not: the asker's mod announces a new blocking task. Its
