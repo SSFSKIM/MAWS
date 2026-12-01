@@ -546,15 +546,15 @@ describe('a path in a side thread’s question answers (U6b-4b)', () => {
   it('a click opens the file beside the thread’s own chat at its line', async () => {
     const chip = await chipOf('See [a](/work/a.ts#L12).', '/work/a.ts');
     act(() => void fireEvent.click(chip));
-    expect(vi.mocked(openFile).mock.calls).toEqual([[ONE, '/work/a.ts', 12, { main: false }]]); // one open per click, the tabs' reuse aside
-    expect(filesBeside(ONE)).toEqual([{ file: '/work/a.ts', line: 12, preview: true }]);
+    expect(vi.mocked(openFile).mock.calls).toEqual([[ONE, '/work/a.ts', 12, { main: false, apart: true }]]); // one open per click, the tabs' reuse aside
+    expect(filesBeside(ONE)).toEqual([{ file: '/work/a.ts', line: 12 }]); // a kept tab, as from the transcript (U6b-1's Decision Log 27)
     expect(filesBeside(A)).toEqual([]);
   });
 
   it('⌘ opens a main tab for the thread at the line; a path outside the folders makes one read by name for the thread, refused as today', async () => {
     const chip = await chipOf('See [o](/elsewhere/o.md#L12).', '/elsewhere/o.md');
     act(() => void fireEvent.click(chip, { metaKey: true }));
-    expect(vi.mocked(openFile).mock.calls).toEqual([[ONE, '/elsewhere/o.md', 12, { main: true }]]);
+    expect(vi.mocked(openFile).mock.calls).toEqual([[ONE, '/elsewhere/o.md', 12, { main: true, apart: true }]]);
     const tab = allTabs(useLayout.getState().main).find((t): t is Extract<typeof t, { kind: 'file' }> => t.kind === 'file');
     expect(tab).toMatchObject({ path: '/elsewhere/o.md', line: 12, appSessionId: ONE });
     cleanup();

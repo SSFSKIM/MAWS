@@ -32,6 +32,7 @@ import { launchMaws, test, type MawsLaunch } from './support/launch';
 import { latencyBudgets, MEASURED_WAIT_MS } from './support/latency';
 import { activeMainTab, hideSurfaces, mainTabById, mainTabs, mountedTabs, moveSideTab, openSurface, pinSurfaceForSessions, sessionCard, sideColumn, sideGroup, sideTab, surface, unfoldSessionCard } from './support/shell';
 import { sidebarRow } from './support/sidebar';
+import { windowFactors, zoomOfPage } from './support/zoom'; // the owner's pinch, 2026-12-01: the window's zoom as it was
 
 const REFUSAL = "path outside the session's directories";
 const FOLDER_OUTSIDE = 'This folder is outside the folders this session works in.'; // UX wave U6b-4b: the Files list's notice of REFUSAL
@@ -729,6 +730,101 @@ test.describe('the product in stub mode over a scratch repository', () => {
         await expect(viewer.locator('[data-code-view] .cm-content')).toContainText(SVG_TEXT);
       },
       (scratch) => writeFileSync(scratch.path(NAME), readFileSync(scratch.path('img/label.svg'))),
+    );
+  });
+
+  // The owner, 2026-12-01: a trackpad pinch over a picture zooms it continuously, around the point under the pointer, as a
+  // Ctrl or ⌘ scroll wheel does; a plain scroll still pans; and no pinch, over the picture or anywhere else, zooms the page
+  // (its visual viewport) or the window (main's factor and the window's zoom store). The pinch is Chromium's own, made by
+  // DevTools' `Input.synthesizePinchGesture` (a touchpad's, which the page hears as wheels with ctrlKey); the wheels are
+  // Playwright's, a modifier held.
+  test('a pinch over an image zooms it smoothly around the pointer; a plain scroll pans; nothing else zooms, wherever the pinch is', async () => {
+    const SQUARE = 'img/square.svg';
+    await withProduct(
+      async (p) => {
+        const { page } = p;
+        const viewer = await openInViewer(p, SQUARE);
+        const stage = viewer.locator('[data-zoom-stage]');
+        const img = viewer.locator('[data-image-view] img');
+        const percent = viewer.locator('[data-zoom-percent]');
+        await expect(img).toHaveCount(1);
+        await expect(stage).toHaveAttribute('data-zoom', 'fit');
+        await expect(percent).toHaveText(/^\d+%$/);
+        const percentNow = async () => Number((await percent.textContent())!.slice(0, -1));
+        const fitPercent = await percentNow();
+        const scaleNow = async () => Number(await stage.getAttribute('data-zoom'));
+        const windowZoom = async () => ({ visual: await page.evaluate(() => window.visualViewport?.scale ?? 1), factors: (await windowFactors(p.maws.app)).map((w) => w.factor), store: await zoomOfPage(page) });
+        const before = await windowZoom();
+        expect(before.visual).toBe(1);
+        const cdp = await page.context().newCDPSession(page);
+        const centreOf = async (target: Locator) => {
+          const box = (await target.boundingBox())!;
+          return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+        };
+        const wheels = async (at: { x: number; y: number }, deltaY: number, events: number, key: 'Control' | 'Meta') => {
+          await page.mouse.move(at.x, at.y);
+          await page.keyboard.down(key);
+          for (let i = 0; i < events; i++) await page.mouse.wheel(0, deltaY);
+          await page.keyboard.up(key);
+        };
+
+        // a touchpad's pinch over the picture, spread to twice: the picture grows with it, off the ladder's rungs, the scale
+        // read live and rounded; the page and the window as they were
+        await cdp.send('Input.synthesizePinchGesture', { ...(await centreOf(stage)), scaleFactor: 2, gestureSourceType: 'mouse' });
+        await expect(stage).not.toHaveAttribute('data-zoom', 'fit');
+        await expect.poll(percentNow, { message: 'the pinch grew the picture' }).toBeGreaterThan(fitPercent * 1.3);
+        const pinched = await scaleNow();
+        expect([0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16], 'a scale between the rungs').not.toContain(pinched);
+        await expect(percent).toHaveText(`${Math.round(pinched * 100)}%`);
+        expect(await windowZoom(), 'the pinch zoomed neither the page nor the window').toEqual(before);
+
+        // grown past the pane both ways (+ goes on to the next rung), a Ctrl wheel keeps the point under the pointer under it
+        const overflows = () => stage.evaluate((el) => el.scrollWidth > el.clientWidth + 1 && el.scrollHeight > el.clientHeight + 1);
+        for (let i = 0; i < 6 && !(await overflows()); i++) await viewer.getByRole('button', { name: 'Zoom in', exact: true }).click();
+        expect(await overflows(), 'the picture past the pane both ways').toBe(true);
+        const stageBox = (await stage.boundingBox())!;
+        const pointer = { x: Math.round(stageBox.x + stageBox.width * 0.3), y: Math.round(stageBox.y + stageBox.height * 0.6) };
+        const under = async () => {
+          const box = (await img.boundingBox())!;
+          return { x: (pointer.x - box.x) / box.width, y: (pointer.y - box.y) / box.height, width: box.width, height: box.height };
+        };
+        const start = await under();
+        const rung = await scaleNow();
+        await wheels(pointer, -15, 4, 'Control');
+        await expect.poll(scaleNow, { message: 'the wheel zoomed in' }).toBeGreaterThan(rung);
+        await expect
+          .poll(async () => {
+            const now = await under();
+            return Math.max(Math.abs(now.x - start.x) * now.width, Math.abs(now.y - start.y) * now.height);
+          }, { message: 'the point under the pointer stays under it, within 2 px' })
+          .toBeLessThan(2);
+
+        // a plain scroll pans the stage and zooms nothing; ⌘ with the wheel zooms out
+        const scale = await stage.getAttribute('data-zoom');
+        const top = await stage.evaluate((el) => el.scrollTop);
+        await page.mouse.move(pointer.x, pointer.y);
+        await page.mouse.wheel(0, 80);
+        await expect.poll(() => stage.evaluate((el) => el.scrollTop), { message: 'a plain scroll pans' }).toBeGreaterThan(top);
+        await expect(stage).toHaveAttribute('data-zoom', scale!);
+        await wheels(pointer, 30, 2, 'Meta');
+        await expect.poll(scaleNow, { message: '⌘ and the wheel zoomed out' }).toBeLessThan(Number(scale));
+
+        // Fit is as it was
+        await viewer.getByRole('button', { name: 'Fit', exact: true }).click();
+        await expect(stage).toHaveAttribute('data-zoom', 'fit');
+        await expect(percent).toHaveText(`${fitPercent}%`);
+
+        // a pinch and a Ctrl wheel anywhere else (over the session's transcript) zoom nothing: not the picture, not the page,
+        // not the window
+        const elsewhere = await centreOf(page.locator('[data-region="main"]'));
+        await cdp.send('Input.synthesizePinchGesture', { ...elsewhere, scaleFactor: 2, gestureSourceType: 'mouse' });
+        await wheels(elsewhere, -40, 4, 'Control');
+        await expect(stage).toHaveAttribute('data-zoom', 'fit');
+        expect(await windowZoom(), 'a pinch elsewhere zoomed neither the page nor the window').toEqual(before);
+        await cdp.detach();
+      },
+      (scratch) =>
+        writeFileSync(scratch.path(SQUARE), '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200"><rect width="200" height="200" fill="#d0d0d0"/><rect x="40" y="110" width="30" height="30" fill="#303030"/></svg>\n'),
     );
   });
 
@@ -1761,15 +1857,15 @@ test.describe('UX wave U6b-1: a file opens beside the chat', () => {
         await expect(link('alpha.txt'), 'the transcript keeps its place').toBeVisible();
       };
 
-      // a path link in the transcript: the session's preview tab, its title in italics
+      // a path link in the transcript: a kept tab of its own, its title upright (the owner, 2026-12-01: U6b-1's Decision
+      // Log 27; before it, the session's preview tab)
       await link('alpha.txt').click();
       await besideTheChat('alpha.txt', 'a path link');
-      await expect(preview).toHaveCount(1);
-      const previewId = await preview.getAttribute('data-tab-id');
-      await expect(sideFileTab(page, 'alpha.txt')).toHaveAttribute('data-preview', 'true');
-      await expect(titleOf('alpha.txt'), 'the preview’s title in italics').toHaveCSS('font-style', 'italic');
+      await expect(preview, 'the transcript’s open is no preview').toHaveCount(0);
+      await expect(titleOf('alpha.txt')).toHaveCSS('font-style', 'normal');
 
-      // Review's Open: the same tab, now its file; Review's tab stays in its strip
+      // Review's Open: the session's preview tab, its title in italics, beside the link's kept tab; Review's tab stays in its
+      // strip
       await openSurface(page, 'Review');
       const review = surface(page, 'review').locator('[data-review]');
       const uncommitted = review.locator('[data-chip="uncommitted"]');
@@ -1778,14 +1874,19 @@ test.describe('UX wave U6b-1: a file opens beside the chat', () => {
       const readme = await selectReviewFile(review, 'README.md'); // UX wave U5b: each section of the stack has its Open file
       await readme.locator('[data-open-file]').click();
       await besideTheChat('README.md', 'Review’s Open');
-      await expect(preview, 'the preview tab reused').toHaveAttribute('data-tab-id', previewId!);
-      await expect(sideFileTab(page, 'alpha.txt'), 'the file it showed is no longer beside the chat').toHaveCount(0);
+      await expect(preview).toHaveCount(1);
+      const previewId = await preview.getAttribute('data-tab-id');
+      await expect(sideFileTab(page, 'README.md')).toHaveAttribute('data-preview', 'true');
+      await expect(titleOf('README.md'), 'the preview’s title in italics').toHaveCSS('font-style', 'italic');
+      await expect(sideFileTab(page, 'alpha.txt'), 'the path link’s tab stays').toHaveCount(1);
       await expect(sideTab(sideColumn(page), /^Review/), 'Review’s tab still in its strip').toHaveCount(1);
 
-      // a row of Files' tree: the same tab again
+      // a row of Files' tree: the preview tab reused, the path link's tab left as it is
       await treeRowOf('beta.txt').click();
       await besideTheChat('beta.txt', 'a row of the tree');
       await expect(preview, 'the preview tab reused').toHaveAttribute('data-tab-id', previewId!);
+      await expect(sideFileTab(page, 'README.md'), 'the file it showed is no longer beside the chat').toHaveCount(0);
+      await expect(sideFileTab(page, 'alpha.txt'), 'the path link’s tab stays').toHaveCount(1);
       await expect(treeRowOf('beta.txt'), 'its row marked').toHaveAttribute('aria-selected', 'true');
 
       // a double-click on the tab keeps it: its title no longer italic, and the next single click opens a second tab
@@ -1798,7 +1899,15 @@ test.describe('UX wave U6b-1: a file opens beside the chat', () => {
       await expect(sideFileTab(page, 'gamma.txt')).toHaveAttribute('data-preview', 'true');
       expect(await preview.getAttribute('data-tab-id'), 'a second tab, not the kept one').not.toBe(previewId);
 
-      // ⌘-click on a path link: a main tab, in front, and nothing of it beside the chat
+      // a second path link: another kept tab, added; the preview tab keeps its file and the first link's tab stays
+      await link('delta.txt').click();
+      await besideTheChat('delta.txt', 'a second path link');
+      await expect(sideFileTab(page, 'delta.txt'), 'a kept tab').not.toHaveAttribute('data-preview', 'true');
+      await expect(sideFileTab(page, 'gamma.txt'), 'the preview tab keeps its file').toHaveAttribute('data-preview', 'true');
+      await expect(sideFileTab(page, 'alpha.txt')).toHaveCount(1);
+      await expect(sideFileTab(page, 'beta.txt')).toHaveCount(1);
+
+      // ⌘-click on a path link whose file is beside the chat: a main tab, in front, and nothing of it beside the chat
       const mainFile = (name: string) => mainTabById(page, `file:${machine}:${repo.path(name)}`);
       await link('delta.txt').click({ modifiers: ['Meta'] });
       await expect(mainFile('delta.txt'), 'a main tab of the file, in front').toHaveAttribute('aria-selected', 'true', { timeout: 20_000 });

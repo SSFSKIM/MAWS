@@ -48,6 +48,7 @@ export { normalizeLexically, resolveRelative };
 export interface OpenFileOptions {
   main?: boolean; // ⌘-click: a main tab, every side tab of the file dropped (rule 3)
   keep?: boolean; // the tab is kept, not the preview
+  apart?: boolean; // kept, and never in the preview tab's place, which keeps its file (`placeOpen`'s `apart`)
   asked?: 'agent'; // not the person's act (UX wave U7b): no page closes, and what comes to the front comes behind it
   base?: string | null; // an absolute folder a relative path is resolved against; absent, the session's working folder; null, no resolution
   from?: LinkSource; // UX wave U6b-4c: where the clicked link stands; the daemon is asked to follow it before the tab reads
@@ -151,7 +152,8 @@ function place({ appSessionId, path, line, options }: Request): Opened {
   const layout = useLayout.getState();
   const machine = machineFor(appSessionId);
   const key = fileKey(machine, path);
-  const placement = placeOpen(layout, { appSessionId, path, main: options.main ?? false, keep: options.keep ?? false });
+  const keeps = options.keep === true || options.apart === true; // the opener's own keep
+  const placement = placeOpen(layout, { appSessionId, path, main: options.main ?? false, keep: keeps, apart: options.apart === true });
   const agent = options.asked === 'agent';
   if (placement.to === 'main') {
     holdSideViews(key);
@@ -170,9 +172,9 @@ function place({ appSessionId, path, line, options }: Request): Opened {
   // chat) opens kept, as its first edit keeps a preview: a preview of it could be replaced with no close question. U6e:
   // such a keep is no person's act, so it leaves the agent's mark; only the opener's own keep removes it
   const entry = useViewer.getState().entries.get(key);
-  const kept = (options.keep ?? false) || entry?.dirty === true || entry?.saving === true;
+  const kept = keeps || entry?.dirty === true || entry?.saving === true;
   let tabId: string;
-  let mark = agent && !options.keep; // the mark the tab holds after the open
+  let mark = agent && !keeps; // the mark the tab holds after the open
   if (placement.tabId === null) {
     tabId = panelHost.addTool(FILES_TOOL_ID, { appSessionId: session, params: params(!kept, mark), asked: options.asked });
   } else {
@@ -181,7 +183,7 @@ function place({ appSessionId, path, line, options }: Request): Opened {
     // loses it with a person's open or a keep
     const held = fileOfTab(layout.panelParams[placement.tabId]);
     const preview = placement.how === 'reuse' ? !kept : held?.preview === true && !kept;
-    mark = agent && !options.keep && (placement.how === 'reuse' || held?.agent === true);
+    mark = agent && !keeps && (placement.how === 'reuse' || held?.agent === true);
     layout.setPanelParams(placement.tabId, params(preview, mark));
     tabId = placement.tabId;
     showTab(session, tabId, options.asked);
@@ -239,7 +241,9 @@ export function sessionOfTurn(turnId: TurnId): AppSessionId | null {
 // The transcript's callbacks C8c supplies (K3), registered through C6's `registerTranscriptActions` from App.tsx's C8c
 // block: a receipt's "Review changes" (and a file row of it) opens Review on the turn, a path chip opens the viewer (a
 // path link's ⌘-click in the main area: UX wave U6b-1). UX wave U6b-4c (decision 9): a subagent's row opens with its agent's
-// id (its transcript's mount adds it), the source of a follow.
+// id (its transcript's mount adds it), the source of a follow. The owner, 2026-12-01 (U6b-1's Decision Log 27): a file a
+// person opens from the transcript (a path link, a Read or Edit chip, a prompt's anchor chip) opens as a kept tab of its
+// own (`apart`), so the file in the preview tab stays beside the chat.
 export const codeTranscriptActions: Pick<TranscriptActions, 'reviewChanges' | 'openFile'> = {
   reviewChanges(turnId, path) {
     const appSessionId = shownSession() ?? sessionOfTurn(turnId);
@@ -247,5 +251,5 @@ export const codeTranscriptActions: Pick<TranscriptActions, 'reviewChanges' | 'o
     panelHost.addTool('review', { appSessionId, params: { scope: 'turn', turnId, ...(path ? { path } : {}) } });
   },
   openFile: (path, line, appSessionId, options) =>
-    void openFile(appSessionId ?? shownSession(), path, line, { main: options?.main === true, ...(options?.agent !== undefined && { from: { agent: options.agent, ...(options.conversation !== undefined && { engineSessionId: options.conversation }) } }) }),
+    void openFile(appSessionId ?? shownSession(), path, line, { main: options?.main === true, apart: true, ...(options?.agent !== undefined && { from: { agent: options.agent, ...(options.conversation !== undefined && { engineSessionId: options.conversation }) } }) }),
 };
