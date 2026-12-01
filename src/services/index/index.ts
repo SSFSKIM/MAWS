@@ -71,6 +71,7 @@ export class Index {
     this.projects = new ProjectStore(this.db, stamp, (projectId, directory) => this.sessions.attachOrphans(projectId, directory), (from, to) => this.sessions.moveProject(from, to));
     this.sessionSearch = new SessionSearchStore(this.db);
     this.sessions = new SessionStore(this.db, this.projects, stamp);
+    if (!this.db.readOnly) this.sessions.rescanForContinuationsOnce(); // board 940: before this build writes a row
     this.projects.preserveUsedProjects();
     this.attention = new IndexAttentionStore(this.db);
     this.drafts = new DraftStore(this.db);

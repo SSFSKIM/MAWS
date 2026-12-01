@@ -351,11 +351,23 @@ describe('the index continues a session on one record', () => {
       expect(s().pendingFacts()).toEqual([]);
     });
 
-    it('sets every engine row\'s stored mtime to -1 once per index, so the next scan reads each transcript again', () => {
+    it('sets the stored mtime of every engine row an older build wrote to -1 once per index, so the next scan reads each transcript again', () => {
+      const mtimeOf = (appId: AppSessionId) => index.sessions.bindings().find((b) => b.appSessionId === appId)?.mtimeMs;
+      const reopen = () => {
+        index.close();
+        index = new Index(join(dir.path, 'index.sqlite'));
+      };
       const { record } = rowOf(X);
-      expect(s().bindings().find((b) => b.appSessionId === record.appId)?.mtimeMs).toBe(-1);
-      s().upsertFromSummary(at(X, { mtimeMs: 5_000 }));
-      expect(s().bindings().find((b) => b.appSessionId === record.appId)?.mtimeMs).toBe(5_000);
+      expect(mtimeOf(record.appId), 'a row this build wrote keeps its stat').toBe(1_000);
+      reopen();
+      expect(mtimeOf(record.appId), 'and is not marked at the next open').toBe(1_000);
+      // the file as a build before this one left it: no mark of the rescan
+      (index as unknown as { db: { run(sql: string): void } }).db.run("DELETE FROM index_meta WHERE key = 'continuationRescan'");
+      reopen();
+      expect(mtimeOf(record.appId)).toBe(-1);
+      index.sessions.upsertFromSummary(at(X, { mtimeMs: 5_000 }));
+      reopen();
+      expect(mtimeOf(record.appId), 'once').toBe(5_000);
     });
 
     it('the search reads a phase-1 row by its described transcript', () => {

@@ -398,7 +398,6 @@ export class SessionStore {
   // described transcript, with the record's engine id as `runsAs` where it is another.
   bindings(): Binding[] {
     this.rescanFolderlessOnce();
-    this.rescanForContinuationsOnce();
     return this.db
       .all<{ engine_session_id: string; described_session_id: string | null; app_id: string; transcript_path: string | null; transcript_size: number | null; transcript_mtime_ms: number | null }>(
         "SELECT engine_session_id, described_session_id, app_id, transcript_path, transcript_size, transcript_mtime_ms FROM sessions WHERE engine_session_id IS NOT NULL AND kind = 'engine'",
@@ -414,11 +413,9 @@ export class SessionStore {
 
   // Board 940 (§3, "One rescan"): a build before this one stored summaries without `continuedIn`, and a scan skips a
   // transcript whose size and mtime the index holds. Once per index every engine row's mtime is stored as -1, as
-  // migration 4 did, so the next scan summarises each transcript again (one head-and-tail read each, once).
-  private continuationsRescanned = false;
-  private rescanForContinuationsOnce(): void {
-    if (this.continuationsRescanned) return;
-    this.continuationsRescanned = true;
+  // migration 4 did, so the next scan summarises each transcript again (one head-and-tail read each, once). The index
+  // asks it as it opens, so only the rows a build before this one wrote are marked: a row this build writes is current.
+  rescanForContinuationsOnce(): void {
     this.db.transaction(() => {
       if (this.db.get<{ value: string }>('SELECT value FROM index_meta WHERE key = ?', CONTINUATION_RESCAN_KEY)) return;
       this.db.run("UPDATE sessions SET transcript_mtime_ms = -1 WHERE transcript_path IS NOT NULL AND kind = 'engine'");
