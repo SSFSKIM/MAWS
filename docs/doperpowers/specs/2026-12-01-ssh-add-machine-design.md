@@ -263,8 +263,8 @@ MAWS does not undo it, and it does not tell the person to. An undo would have to
 | What is found | The run ends | It says |
 |---|---|---|
 | the verified head lists the candidate's key | done (added) | "Added {name}.", whatever the approval answered |
-| the slot holds a state that lists it, and it is not a fork | done (pending) | "Signed. The hub hasn’t confirmed it yet." "It settles by itself; Settings › Org shows it as pending." |
-| the slot holds a state that lists it, as a fork, or the hub refused it | failed, left `signed-fork` | "Signed, but the hub holds another state at that version." "Settle or discard it under Settings › Org." |
+| the slot holds a state that lists it, and the signer has not judged it a fork | done (pending) | "Signed. The hub hasn’t confirmed it yet." "It settles by itself; Settings › Org shows it as pending." When the signer will not post it again by itself (hub use is blocked, or the hub refused it in a way the signer does not retry), the second sentence is only "Settings › Org shows it as pending." |
+| the slot holds a state that lists it, and the signer judged it a fork | failed, left `signed-fork` | "Signed, but the hub holds another state at that version." "Settle or discard it under Settings › Org." |
 | neither, and the signer proved it stopped before its durable write, or was never asked | failed, left `unsigned` | "{host} is enrolled with the hub as {name}, but it isn’t in your org. Nothing was signed." "The hub keeps {name} for this attempt, and MAWS can’t clear it yet." |
 | neither, and no such proof | failed, left `unsure` | "MAWS can’t tell whether {name} was signed in." "Check Settings › Org on this Mac: it is there, pending, or neither." |
 | the code was written, and nothing yet shows the machine redeemed it | failed, left `unknown` | "MAWS can’t tell how far {host} got." "Pick it again: the check will say." |
@@ -872,7 +872,7 @@ As built (M4), additions to the above: `MachineFacts` also carries `unitRunningP
       keys: { name: string; ref: string; keyId: string } | null     // set once they matched
       approval: 'open' | 'cancelled' | null
       outcome: { kind: 'added'; name: string; version: number; synced: boolean; claude: boolean }
-             | { kind: 'pending'; name: string } | { kind: 'already'; name: string } | { kind: 'updated' | 'current' } | null
+             | { kind: 'pending'; name: string; blocked: boolean } | { kind: 'already'; name: string } | { kind: 'updated' | 'current' } | null
       failure: { reason: string; step: StepId; values: Record<string, string>; technical: string; left: 'unsigned' | 'signed-fork' | 'unsure' | 'unknown' | null } | null
     }
 
@@ -955,6 +955,8 @@ A file that does not read is logged and read as empty, as `known-machines.json` 
 40. **2026-12-01, M2's review: a deletion needs an inventory one response holds (A24).** A rerun that lists a day's release page by page can miss the manifest while another commit's publisher shifts the pages, and GitHub serves a stale 404 to a download URL asked before its asset existed; together they could replace archives a published manifest vouches for. Deletion now needs two whole single-page listings with no manifest, and the URL only vetoes. The cost: past about 33 commits' packs in one UTC day, a half upload is not recovered by a rerun and needs a hand. The packs carry node-pty only as Linux loads it, which cut them from 77 MB to 62 MB; the Mac pack the remote bench builds stays whole.
 
 41. **2026-12-01, M4's review: a Cancel during Installing lets a started install finish (§11, §12).** OpenSSH does not signal a non-PTY remote command when its channel closes, and the install is this build's, under the machine's lock with `--if-newer`, and idempotent; killing it between copy and activation is the riskier act. The install's lock wait is bounded (`busy`, read as `install`), so a blocked install cannot activate long after. The coordinator's condition, adopted: the person is never told nothing was installed; the run ends `install-stopped`, "mawsd may still finish installing on {host}", and the next pick only enrolls.
+
+42. **2026-12-01, M5's review: what a hub refusal leaves (A34).** The first table sent "the hub refused it" to `signed-fork`, whose words say another state holds the version. A refusal is an HTTP answer, not a competing state: a 503 is reposted by the signer, and an Access block or a 403 `not-a-member` holds the state until access returns. So only the signer's own fork verdict ends `signed-fork`; any other held state ends done (pending), and where the signer will not post it again by itself the pending words drop "It settles by itself". Both send the person to Settings › Org, so a fork verdict that lags the head by a moment costs no wrong instruction.
 
 ## The charter's Decision Log entry
 
