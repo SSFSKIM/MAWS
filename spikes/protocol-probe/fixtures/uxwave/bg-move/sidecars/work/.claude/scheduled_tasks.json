@@ -1,0 +1,17 @@
+{
+  "tasks": [
+    {
+      "id": "04ddfd4b",
+      "cron": "0 9 * * *",
+      "prompt": "probe durable cron",
+      "createdAt": 1796144211448,
+      "recurring": true,
+      "maxAgeMs": 2592000000,
+      "createdBySessionId": "2066ab70-99b6-482d-82a2-12bc77b9ab8d",
+      "createdByPid": 85483,
+      "createdByProcStart": "Tue Dec  1 16:56:45 2026",
+      "createdInProject": "/scratch/work",
+      "createdUnderSignIn": "none"
+    }
+  ]
+}
