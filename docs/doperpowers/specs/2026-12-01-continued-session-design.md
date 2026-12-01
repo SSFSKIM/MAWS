@@ -437,7 +437,7 @@ Each item is behaviour someone can check. M5, the last milestone, runs all of th
 - **The tokens guard.** A bare `#940` in a renderer source file reads to the guard as a hex colour. Code comments say "board 940".
 - **Copy.** New words follow `docs/doperpowers/specs/2026-11-16-word-cut-design.md`, "The pattern". The three strings are the owner's, as Interfaces writes them.
 - **Light theme, tokens only**, for anything drawn.
-- **Gates.** Each milestone ends green on class 1a: `scripts/ci-gate.sh <worktree> --gates static,unit,probes --class1a linux` (the Linux pool is down; `--class1a linux` names the hosted runner). Electron e2e groups run on the Mac lane only, never on a development laptop: `scripts/ci-gate.sh <worktree> --runner macos --gates e2e:<group>`, queued through CI-opt's queue. A touched unit file that is on the macOS-guarded list of `docs/doperpowers/plans/2026-10-14-gate-offload.md` adds `unit:darwin` to that run.
+- **Gates.** Each milestone ends green on class 1a: `scripts/ci-gate.sh <worktree> --gates static,unit,probes` (the ci-kit pool serves it again; the `--class1a linux` override this line once carried is no longer needed). A milestone that touches the renderer adds `,e2e:desk-web`. Electron e2e groups run on the Mac lane only, never on a development laptop (on the development MacBook `e2e/support/processes.ts`'s `ps` fails with ENOBUFS): they are queued through the dispatching session, which relays the full sha and the groups to the Mac lane's queue and returns the result. A touched unit file that is on the macOS-guarded list of `docs/doperpowers/plans/2026-10-14-gate-offload.md` adds `unit:darwin` to that run.
 - **A failing check** is weighed against the base: one master already shows is not this work's to fix and is logged, not chased.
 
 ## Plan of Work
@@ -651,7 +651,7 @@ All from the worktree's root.
 
 Class 1a, at the end of every milestone:
 
-    scripts/ci-gate.sh <worktree> --gates static,unit,probes --class1a linux
+    scripts/ci-gate.sh <worktree> --gates static,unit,probes
 
 It prints one line per gate and ends `GREEN <run-url>` or `RED <failed>/<total> <run-url>`.
 
@@ -666,7 +666,7 @@ After a wire change:
 
 `src/shared/ipc/wire.test.ts` then holds the new `WIRE_MINOR`; before the manifest is regenerated it fails naming the minor to set.
 
-The e2e groups, on the Mac lane (M5):
+The e2e groups, on the Mac lane (M5), queued through the dispatching session:
 
     scripts/ci-gate.sh <worktree> --runner macos --gates e2e:lane-a
     scripts/ci-gate.sh <worktree> --runner macos --gates e2e:remote
