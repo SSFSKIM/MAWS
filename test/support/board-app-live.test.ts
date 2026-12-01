@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { GATEWAY_AUTH_TOKEN, RELAY_URL } from '../../src/engine-host/launch';
 import { lineText, readTellLine, tellLine } from '../../src/shared/task-board/lines';
-import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, boardAppConfig, doneNotice, doorActs, dryReply, engineWrapper, machineNames, notesHidden, oneCall, pluginSkills, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf } from './board-app-live';
+import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, boardAppConfig, doneNotice, doorActs, dryReply, engineWrapper, machineNames, notesHidden, oneCall, pluginSkills, scratchDaemonProblems, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf } from './board-app-live';
 import { DOPERPOWERS_SOURCE, runKind, type ConfigDeps } from './board-live';
 
 const deps = (over: Partial<ConfigDeps> = {}): ConfigDeps => ({
@@ -353,5 +353,27 @@ describe('what a failure’s evidence leaves out', () => {
     const task = { id: 't1', title: 'Log in to the console', body: 'the body', outcomes: [{ key: 't1.1', kind: 'done', text: 'Done: the lease is signed', shown: null }], comments: [{ n: 1, text: 'a comment' }] };
     expect(notesHidden(task)).toEqual({ id: 't1', title: 'Log in to the console', body: '[8 chars]', outcomes: [{ key: 't1.1', kind: 'done', text: '[25 chars]', shown: null }], comments: [{ n: 1, text: '[9 chars]' }] });
     expect(notesHidden([{ text: null }, 'plain'])).toEqual([{ text: null }, 'plain']);
+  });
+});
+
+describe('the scratch’s own sminos daemon (round 6: an owed notice is the daemon’s to deliver)', () => {
+  const want = { pid: 4242, sminosHome: '/tmp/b3l.x/s', home: '/tmp/b3l.x/home' };
+  const line = (env = 'HOME=/tmp/b3l.x/home SMINOS_HOME=/tmp/b3l.x/s SMINOS_DERIVE_EVERY=0') => `/opt/py/Python /tmp/b3l.x/home/.claude/plugins/cache/dp/sminos/1/skills/sminos/scripts/sminos.py daemon run --interval 5 ${env}`;
+  const lock = 'pid 4242 since 2026-12-01T06:00:00Z';
+
+  it('is the run’s: the scratch’s homes, derivation off, and the scratch’s run lock naming it', () => {
+    expect(scratchDaemonProblems(line(), lock, want)).toEqual([]);
+  });
+
+  it('names each way it is not', () => {
+    expect(scratchDaemonProblems(line('HOME=/tmp/b3l.x/home SMINOS_HOME=/Users/someone/.sminos SMINOS_DERIVE_EVERY=0'), lock, want)).toEqual(['its SMINOS_HOME is not the scratch’s']);
+    expect(scratchDaemonProblems(line('HOME=/Users/someone SMINOS_HOME=/tmp/b3l.x/s SMINOS_DERIVE_EVERY=0'), lock, want)).toEqual(['its HOME is not the scratch’s']);
+    expect(scratchDaemonProblems(line('HOME=/tmp/b3l.x/home SMINOS_HOME=/tmp/b3l.x/s'), lock, want)).toEqual(['its derivation is on, which forks the engine outside the model stand-in']);
+    expect(scratchDaemonProblems('/opt/py/Python sminos.py tick HOME=/tmp/b3l.x/home SMINOS_HOME=/tmp/b3l.x/s SMINOS_DERIVE_EVERY=0', lock, want)).toEqual(['it is no `sminos daemon run`']);
+  });
+
+  it('is refused where the scratch’s run lock names another daemon, or none: the nudge would reach that one', () => {
+    expect(scratchDaemonProblems(line(), 'pid 999 since 2026-12-01T06:00:00Z', want)).toEqual(['the scratch’s daemon lock names another process (pid 999 since …)']);
+    expect(scratchDaemonProblems(line(), null, want)).toEqual(['the scratch’s daemon lock names no process']);
   });
 });
