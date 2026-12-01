@@ -16,7 +16,9 @@
 // over a real ledger, so a phone's put crosses every layer; every request the endpoint makes of the machine is logged
 // (`sheet.asked`); `sheet.busyNext` answers the next put as a door that was busy (the stand-in door's own busy is fixed
 // when the service starts). `without` withholds capabilities from the endpoint's `h2` (an older endpoint), and `pairing`
-// pairs a browser as B too.
+// pairs a browser as B too. For C6.3's screens rig (M6, e2e-hub/cards-sheet.shots.ts): `count` gives the endpoint the
+// seam that counts sheets toward the hub's number (what this service holds, read as `mawsd`'s seam reads it), so the
+// board lists a session its questions wait on; `sheet.ready` makes the bindings the endpoint reads not ready, as a Mac whose index cannot be read.
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -29,9 +31,10 @@ import type { HostResponse } from '@shared/ipc/host-protocol';
 import { OpLedger } from '@shared/host/op-ledger';
 import type { CommandInput, CommandName } from '@shared/ipc/schema';
 import { validateCommandInput } from '@shared/ipc/validate';
+import { liveIds, waitingIds } from '@shared/sheet/cards';
 import { judgeEntry } from '../../../desk-hub/deploy/admin';
 import { opCommands } from '../../../../src/engine-host/ops';
-import { createEndpoint, type Endpoint } from '../../../../src/endpoint';
+import { createEndpoint, type Endpoint, type SheetWaiting, type SheetWaitingSource } from '../../../../src/endpoint';
 import type { SheetBindingSource, SheetIndexed } from '../../../../src/endpoint/targets';
 import { registerMachineOps } from '../../../../src/services/machine-ops';
 import { registerSheetRemote, type SheetBindings } from '../../../../src/services/sheet/remote';
@@ -229,6 +232,8 @@ export type World = {
     asked: string[];
     /** The next put is answered as a busy door answers it, and goes no further. */
     busyNext(): void;
+    /** Whether the bindings the endpoint reads are ready (true at the start); false, as a Mac whose index cannot be read. */
+    ready(ready: boolean): void;
   };
   stop(): Promise<void>;
 };
@@ -242,6 +247,8 @@ export type WorldOptions = {
   localhost?: boolean;
   /** The question sheet's C6.3: capabilities withheld from the endpoint's `h2`, as an endpoint of an earlier build lists. */
   without?: string[];
+  /** C6.3's screens rig: the sheets' waiting questions counted toward the hub's number, read from this service as `mawsd`'s seam reads it. */
+  count?: boolean;
 };
 
 /** Starts the world; a failure on the way stops what was started. */
@@ -324,6 +331,7 @@ async function build(stops: Array<() => unknown>, stop: () => Promise<void>, opt
     env: options.without === undefined ? {} : { MAWS_E2E: '1', MAWS_E2E_ENDPOINT_WITHOUT: options.without.join(',') },
     authorization: { records, checkouts: { known: (path) => endpoint?.rl10.members.known(path) ?? false }, settingsMode: () => 'default' },
     sheetBindings: sheet.bindings.endpoint,
+    ...(options.count === true ? { sheets: sheet.waiting } : {}),
   });
   const started = endpoint;
   records.bindLaneA(started.rl10.members);
@@ -372,7 +380,7 @@ async function build(stops: Array<() => unknown>, stop: () => Promise<void>, opt
       const person = people.get(member);
       return { code, approve: () => (person === undefined ? approvePending(hub.person(), admin, k) : approvePending(hub.person(person.email), admin, k, { member, by: person.mac })) };
     },
-    sheet: { home: sheet.home, bind: (engine: string, app: string) => sheet.bindings.rows.set(engine, app), asked: sheet.asked, busyNext: sheet.busyNext },
+    sheet: { home: sheet.home, bind: (engine: string, app: string) => sheet.bindings.rows.set(engine, app), asked: sheet.asked, busyNext: sheet.busyNext, ready: (ready: boolean) => void (sheet.bindings.ready = ready) },
     async removePhone() {
       const head = await admin.head();
       const device = head.state.members.find((m) => m.id === admin.id)?.devices.find((d) => d.id === phone.record.deviceId);
@@ -500,6 +508,8 @@ async function approvePending(person: ReturnType<LocalHub['person']>, admin: Mem
 /** The index's rows, one table: engine session → its app session. The spine's `sheet.session` and the endpoint read it. */
 class SheetIndex {
   readonly rows = new Map<string, string>();
+  /** Whether the endpoint's side reads as ready; the spine's own `sheet.session` side always is. */
+  ready = true;
   readonly spine: SheetBindings = {
     ready: () => true,
     of: (session) => {
@@ -508,7 +518,7 @@ class SheetIndex {
     },
   };
   readonly endpoint: SheetBindingSource = {
-    ready: () => true,
+    ready: () => this.ready,
     of: (session): SheetIndexed => {
       const app = this.rows.get(session);
       return app === undefined ? null : { appSessionId: app };
@@ -544,9 +554,31 @@ function sheetMachine(host: FakeEngineHost) {
   registerSheetRemote(service, bus.register, { bindings: bindings.spine });
   registerMachineOps(bus, OpLedger.open(ops, 'spine-ops.jsonl'));
   const asker = endableClientRef('endpoint');
+  // What the service holds, as `mawsd`'s seam hands it to an endpoint that counts sheets (src/mawsd/sheet-seam.ts, which
+  // this harness does not import: its spine types reach the whole spine). The spine here is always loaded, so the watch
+  // outside the spine has nothing to do and no load to ask for.
+  const waitingOf = (session: string, stamp: string | null): SheetWaiting => {
+    const model = service.verified(session);
+    return model === null ? { ids: null, live: null, stamp } : { ids: waitingIds(model), live: liveIds(model), stamp };
+  };
+  const waiting: SheetWaitingSource = {
+    all() {
+      const held = service.held();
+      return held === null ? null : { complete: held.complete, records: new Map([...held.records].map(([session, stamp]) => [session, waitingOf(session, stamp)])) };
+    },
+    of(session) {
+      const held = service.held();
+      if (held === null) return null;
+      return held.records.has(session) ? waitingOf(session, held.records.get(session) ?? null) : undefined;
+    },
+    onInventory: (listener) => service.onInventory(listener),
+    watch: () => () => {},
+    load: () => {},
+  };
   return {
     home,
     bindings,
+    waiting,
     asked: [] as string[],
     /** The next put is answered as a busy door answers it, and goes no further. */
     busyNext: () => {
