@@ -146,6 +146,16 @@ test.describe('on a phone', () => {
     await scriptsOf(page, hub, load, 'a direct channel, cold');
   });
 
+  test("the grid's first load fetches no chunk of the question sheet, which waits behind the cards screen", async ({ page, hub }) => {
+    // The question sheet's C6.3 (M5): the app's sheet components, found by the string only their question card draws
+    await stageProject(hub);
+    await seedKey(page, hub);
+    const net = await throttle(page);
+    await timeTo(page, hub.url, '[data-testid="grid"] li');
+    await page.waitForTimeout(1000); // nothing fetched late
+    for (const { url, text } of await scriptsOf(page, hub, net.load(), 'the grid, for the sheet')) expect(text, url).not.toContain('data-sheet-question');
+  });
+
   test("a push's tap, cold: from the notification's URL to its card drawn and verified", async ({ page, hub }) => {
     await stageProject(hub);
     await seedKey(page, hub);

@@ -1,9 +1,9 @@
 // A question's words, a receipt, and the draft and the Send (§B `words.ts`): the contracts M3's surface and C4's page
 // build their Send on.
 import { describe, expect, it } from 'vitest';
-import type { SheetQuestion } from './model';
+import type { SheetOutcome, SheetQuestion } from './model';
 import { lineError } from './read';
-import { SEND_MAX_LINES, TEXT_MAX, confirmDraft, draftConflict, hasAnswer, isConfirmed, isTooLong, questionSentence, receiptOf, sendOf, type QuestionDraft } from './words';
+import { SEND_MAX_LINES, TEXT_MAX, confirmDraft, draftConflict, drawnReceipt, hasAnswer, isConfirmed, isTooLong, outcomeReceiptCut, questionSentence, receiptCut, receiptOf, sendOf, type QuestionDraft } from './words';
 
 function question(id: string, options: string[] = ['Yes', 'No'], fields: Partial<SheetQuestion> = {}): SheetQuestion {
   return {
@@ -70,6 +70,39 @@ describe('receiptOf', () => {
     expect(receiptOf([], 'Nothing waiting for you.')).toBe('Nothing waiting for you.');
     expect(receiptOf([], '\u{1F600}'.repeat(100))).toBe('\u{1F600}'.repeat(80));
     expect(receiptOf([], '')).toBe('');
+  });
+});
+
+// The owner's look (2026-12-01, C6.3's M6): a cut receipt ends with an ellipsis, drawn and never written. Whether it was
+// cut is known only where the whole text is: a receipt alone never says it, whatever its length.
+describe('a receipt’s cut', () => {
+  it('is cut where it reads the text and the text runs past 80 code points, never where it reads labels', () => {
+    expect(receiptCut([], 'x'.repeat(80))).toBe(false);
+    expect(receiptCut([], 'x'.repeat(81))).toBe(true);
+    expect(receiptCut([], '\u{1F600}'.repeat(80))).toBe(false); // 160 UTF-16 units, 80 code points
+    expect(receiptCut([], '\u{1F600}'.repeat(81))).toBe(true);
+    expect(receiptCut(['Keep it'], 'y'.repeat(500))).toBe(false);
+    expect(receiptCut([], '')).toBe(false);
+  });
+
+  it('is drawn with an ellipsis after the receipt, which stays the record’s, unmarked', () => {
+    expect(drawnReceipt('what happ', true)).toBe('what happ…');
+    expect(drawnReceipt('Short.', false)).toBe('Short.');
+    expect(receiptOf([], 'x'.repeat(81))).toBe('x'.repeat(80));
+  });
+
+  it('of a pending outcome: from its own text, or from the phone’s word where its text is already its receipt', () => {
+    const AT = '2026-12-01T10:00:00.000Z';
+    const answer = (text: string, picks: string[] = [], over: object = {}): SheetOutcome => ({
+      key: 'cli-0000c6a1', id: 'q3', revision: 1, by: 'cli', at: AT, acceptedAt: AT, recipient: 'main', taken: false, acrossStop: false,
+      kind: 'answer', images: [], picks, text, places: picks.map(() => 1), ...over,
+      question: { askedAt: AT, asker: 'main', multiSelect: false, options: ['Keep it'], question: 'Keep it?' },
+    }) as SheetOutcome;
+    expect(outcomeReceiptCut(answer('z'.repeat(81)))).toBe(true);
+    expect(outcomeReceiptCut(answer('z'.repeat(80)))).toBe(false); // 80 exactly: the whole text
+    expect(outcomeReceiptCut(answer('z'.repeat(80), [], { receiptCut: true }))).toBe(true); // the phone's word
+    expect(outcomeReceiptCut(answer('z'.repeat(500), ['Keep it']))).toBe(false);
+    expect(outcomeReceiptCut({ ...answer(''), kind: 'dismiss' } as SheetOutcome)).toBe(false);
   });
 });
 

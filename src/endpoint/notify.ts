@@ -33,15 +33,33 @@
 // and its first messages come together), until the listing is sent. A welcome drops what it still can't send for want of a listing.
 //
 // A count, likewise, is told once the session is listed: a listing just made tells what was held back for it.
+//
+// The question sheet's C6.3 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md §Q5, V15 to V21; the composite's
+// §6, "The count" and "The push"): a listing's number is the sum of two parts, its requests (all of the above, which
+// moves that part alone) and its sheets' waiting questions, by engine session, under the listing id the resolver gave
+// in this process (a sheet that places nowhere is in no sum). The frame's kind is chosen by what is new, not by the
+// number: a rise of the requests' part is `waiting` as before; a sheet's waiting question that is neither counted nor in
+// flight is `waiting` whatever the number does; anything else that moves the number is `settled`, which the hub keeps
+// without pushing. What each sheet contributes, and what the hub holds of it, is the tally's (sheet-tally.ts): a
+// question is counted from the hub's confirmation of the frame that told it, for as long as it is live, so the same ask
+// never pushes twice; a sheet not observed in this process keeps its confirmed part in every sum, the number the hub
+// already holds. The requests' part told is kept beside the whole, so a rise of it is judged against that part alone;
+// after a restart it is read from the confirmed snapshot where a sheet is counted (that number less the sheets' part),
+// and a listing whose last frame was never confirmed is told again once its requests restate. A sheet alone never makes
+// a first `settled 0`. With no sheet anywhere every frame is the rule above, unchanged.
 import type { NotifyFrame } from 'org-protocol';
-import type { NotifiedFile } from './state/store';
+import { SheetTally } from './sheet-tally';
+import type { NotifiedFile, SheetCountedFile } from './state/store';
 
 export type NotifyContext = {
-  send(frame: NotifyFrame): boolean;
+  /** The frame's number on its connection once sent (`true`: sent, with no number that a confirmation could name), false while it cannot go. */
+  send(frame: NotifyFrame): number | boolean;
   /** The project of a session listed now, its listing current at the hub, or null. */
   listed(session: string): { project: string } | null;
   /** The counts above 0 the hub was last told (`notified.json`). */
   store: { read(): NotifiedFile; write(file: NotifiedFile): void };
+  /** C6.3: `sheet-counted.json`, read and written whole (null: nothing kept). Absent while sheets are not counted. */
+  sheets?: { read(): SheetCountedFile | null; write(file: SheetCountedFile): void };
   log(line: string): void;
 };
 
@@ -73,15 +91,29 @@ export class Notifier {
   readonly #seen = new Set<string>();
   /** Sessions owed a `wrote`, oldest first. */
   #held: HeldWrote[] = [];
+  /** C6.3: the requests' part of the number the hub was last told of each listing (`#told` holds the whole). */
+  readonly #requestsTold = new Map<string, number>();
+  /** C6.3: the sheets' part (sheet-tally.ts). */
+  readonly #tally: SheetTally;
+  /** C6.3: the listings being told now (a move's first leg is told from inside the second's). */
+  readonly #telling = new Set<string>();
+  /**
+   * C6.3: listings to be told again whatever their number: a frame sent on a connection that ended (`flight`), or a
+   * restart that found `notified.json` and `sheet-counted.json` apart (`restore`, which waits for its requests' source to
+   * have restated in this process).
+   */
+  readonly #again = new Map<string, 'flight' | 'restore'>();
 
   constructor(ctx: NotifyContext) {
     this.#ctx = ctx;
+    this.#tally = new SheetTally(ctx.sheets, ctx.log);
     this.restore();
   }
 
   /**
    * Reads what the hub was told before a restart from the store: each session's count, in its project's set, and each
-   * `settled 0` still owed. At construction, and again by the module once its state is open, before anything is fed.
+   * `settled 0` still owed. At construction, again by the module once its state is open, before anything is fed, and
+   * when the enrollment ends (its files moved aside: nothing told, nothing kept).
    */
   restore(): void {
     this.#told.clear();
@@ -95,6 +127,17 @@ export class Notifier {
         if (lane === 'B') this.#laneB.add(session);
         else this.#sessionsOf(project).set(session, new Set());
       }
+    }
+    // C6.3: each sheet's confirmed entry; where a sheet is counted, the requests' part told is read from the confirmed
+    // snapshot (its number less the sheets' part in it), and a listing whose last frame sent is not that confirmed
+    // number is told again once its requests restate; elsewhere the requests' part is the number told
+    this.#tally.restore();
+    this.#again.clear();
+    this.#requestsTold.clear();
+    for (const [listing, told] of this.#told) this.#requestsTold.set(listing, told);
+    for (const [listing, { sum, part }] of this.#tally.confirmedAt()) {
+      this.#requestsTold.set(listing, Math.max(0, sum - part));
+      if (sum !== (this.#told.get(listing) ?? 0)) this.#again.set(listing, 'restore');
     }
   }
 
@@ -155,8 +198,13 @@ export class Notifier {
   withdrawn(session: string, project: string): void {
     const told = this.#told.get(session) ?? 0;
     this.#held = this.#held.filter((held) => held.session !== session);
+    this.#again.delete(session);
+    // C6.3: what its sheets held of it is zero at the hub; their counted ids stay, so a session listed again restates
+    // its number without a push
+    this.#tally.withdrawn(session);
     if (told > 0 && !this.#ctx.send({ t: 'notify', session, project, kind: 'settled', pending: 0 })) {
       this.#told.delete(session);
+      this.#requestsTold.delete(session);
       this.#owed.set(session, project);
       this.#ctx.store.write({ ...this.#ctx.store.read(), [session]: { project, pending: told, owed: true } });
       return;
@@ -169,6 +217,7 @@ export class Notifier {
     this.#counts.delete(session);
     for (const sessions of this.#requests.values()) sessions.delete(session);
     this.#laneB.delete(session);
+    this.#again.delete(session);
     if (!this.#owed.has(session)) this.#setTold(session, '', undefined);
   }
 
@@ -202,10 +251,77 @@ export class Notifier {
   welcome(): void {
     // Every `settled 0` owed goes first, listed again or not; a count known now is told after it.
     for (const [session, project] of this.#owed) {
-      if (this.#ctx.send({ t: 'notify', session, project, kind: 'settled', pending: 0 })) this.#setTold(session, project, 0);
+      if (this.#ctx.send({ t: 'notify', session, project, kind: 'settled', pending: 0 })) this.#setTold(session, project, 0, 0);
     }
-    for (const session of this.#counts.keys()) this.#tell(session);
+    for (const session of this.#listings()) this.#tell(session);
     this.#flush(null, true);
+  }
+
+  // ---- The question sheet's C6.3 (§Q5): the sheets' part, held by the tally (sheet-tally.ts) ----------------------
+
+  /** The connection ended (the hub link's hook, as it ends): what was in flight on it is dropped, and each listing it told is told again at the next welcome. Not at the welcome itself, which the endpoint calls once its listings went: a frame sent between is on the new connection. */
+  ended(): void {
+    for (const listing of this.#tally.ended()) if (this.#again.get(listing) !== 'restore') this.#again.set(listing, 'flight');
+  }
+
+  /**
+   * A sheet as the source reads it now, under the listing id the resolver gave in this process (null: it places
+   * nowhere). `ids` null: unknown (V20): nothing is told, and its stamp is taken.
+   */
+  sheet(session: string, listing: string | null, ids: readonly string[] | null, live: readonly string[] | null, stamp: string | null): void {
+    for (const told of this.#tally.observe(session, listing, ids, live, stamp)) this.#tell(told);
+    this.#tally.settle(session);
+  }
+
+  /** A sheet whose record is gone. */
+  sheetGone(session: string): void {
+    for (const told of this.#tally.gone(session)) this.#tell(told);
+    this.#tally.settle(session);
+  }
+
+  /**
+   * A whole set, from a scan that listed the root: every sheet `listed` does not name is gone; with nothing kept, what
+   * stands now is the baseline (taken once every listed record was given to `sheet()` in this process), its numbers told.
+   */
+  sheetSet(listed: ReadonlySet<string>): void {
+    if (this.#tally.baseline) {
+      const listings = this.#tally.takeBaseline(listed);
+      if (listings === null) return;
+      for (const listing of listings) this.#tell(listing);
+      for (const session of this.#tally.sessions()) this.#tally.settle(session);
+      return;
+    }
+    for (const session of this.#tally.sessions()) if (!listed.has(session)) this.sheetGone(session);
+  }
+
+  /** The hub link's word that the hub's relay has every frame numbered up to `upTo` on this connection (V16). */
+  confirmed(upTo: number): void {
+    this.#tally.confirmed(upTo);
+  }
+
+  /** For the watch: per engine session, the stamp observed in this process, else the confirmed one; null: nothing kept. */
+  sheetStamps(): ReadonlyMap<string, string> | null {
+    return this.#tally.stamps();
+  }
+
+  /** The listing id confirmed for an engine session with a part above zero (V21's hold); null otherwise. */
+  sheetListing(session: string): string | null {
+    return this.#tally.listingOf(session);
+  }
+
+  /** The sheets held, their records not gone: what a whole set that does not list one finds gone. */
+  sheetSessions(): string[] {
+    return this.#tally.sessions();
+  }
+
+  /** Every listing anything is known of: a requests' count, a sheet's, a listing to tell again. */
+  #listings(): Set<string> {
+    return new Set([...this.#counts.keys(), ...this.#tally.listings(), ...this.#again.keys()]);
+  }
+
+  /** The requests' part of a listing: its count, else (not restated in this process) what the hub was told of it. */
+  #requestsOf(listing: string): number {
+    return this.#counts.get(listing) ?? this.#requestsTold.get(listing) ?? 0;
   }
 
   /** Sends the held `wrote`s (of `only`, or all); one still unlisted is kept, unless `dropUnlisted`. */
@@ -222,9 +338,10 @@ export class Notifier {
         if (!dropUnlisted) kept.push(held);
         continue;
       }
-      const pending = this.#counts.get(session) ?? this.#told.get(session) ?? 0;
-      if (this.#ctx.send({ t: 'notify', session, project: listed.project, kind: 'wrote', pending })) {
-        this.#setTold(session, listed.project, pending);
+      const known = this.#counts.has(session) || this.#tally.bears(session);
+      const pending = known ? this.#sumOf(session) : (this.#told.get(session) ?? 0);
+      if (this.#ctx.send({ t: 'notify', session, project: listed.project, kind: 'wrote', pending }) !== false) {
+        this.#setTold(session, listed.project, pending, known ? this.#requestsOf(session) : undefined);
         held.sent?.();
       } else kept.push(held);
     }
@@ -237,20 +354,64 @@ export class Notifier {
     return sessions;
   }
 
-  #tell(session: string): void {
-    const count = this.#counts.get(session);
-    const listed = this.#ctx.listed(session);
-    if (count === undefined || listed === null) return;
-    const told = this.#told.get(session);
-    if (told === count) return;
-    const kind = count > (told ?? 0) ? 'waiting' : 'settled';
-    if (this.#ctx.send({ t: 'notify', session, project: listed.project, kind, pending: count })) this.#setTold(session, listed.project, count);
+  /** A listing's whole number now: its requests' part and its sheets'. */
+  #sumOf(listing: string): number {
+    return this.#requestsOf(listing) + this.#tally.partAt(listing);
   }
 
-  /** What the hub was told of a session (`undefined`: nothing to keep), and on disk when it is above 0. */
-  #setTold(session: string, project: string, count: number | undefined): void {
-    if (count === undefined) this.#told.delete(session);
-    else this.#told.set(session, count);
+  #tell(session: string): void {
+    if (this.#telling.has(session)) return;
+    this.#telling.add(session);
+    try {
+      // a sheet that moved here is told out of where the hub may still hold it first (a move's first leg)
+      for (const left of this.#tally.leftFor(session)) this.#tell(left);
+      this.#tellNow(session);
+    } finally {
+      this.#telling.delete(session);
+    }
+  }
+
+  #tellNow(session: string): void {
+    const listed = this.#ctx.listed(session);
+    if (listed === null) return;
+    const known = this.#counts.has(session);
+    const mark = this.#again.get(session);
+    // a listing whose two files were found apart (a frame sent and never confirmed) is told once its requests restated or
+    // a sheet of it was read in this process: until then its number would be a guess. (A source's set may never name it
+    // again: a `settled 0` removed its row from `notified.json`.)
+    if (mark === 'restore' && !known && !this.#tally.bears(session)) return;
+    const again = mark !== undefined;
+    if (!known && !again && !this.#tally.bears(session)) return;
+    const sum = this.#sumOf(session);
+    const fresh = this.#tally.fresh(session);
+    const told = this.#told.get(session);
+    const requests = this.#requestsOf(session);
+    // today's rule for the requests' part: a rise over what was told is `waiting`, also where the sheets' part fell by as
+    // much since (a question answered and a permission raised while the link was down leave the sum flat)
+    const requestsRose = known && requests > (this.#requestsTold.get(session) ?? 0);
+    if (told === sum && fresh.length === 0 && !again && !requestsRose) return;
+    // a sheet alone never makes a first frame of zero: the hub holds nothing of a listing it was never told
+    if (told === undefined && sum === 0 && !known && !again) return;
+    const kind = requestsRose || fresh.length > 0 ? 'waiting' : 'settled';
+    const frame = this.#ctx.send({ t: 'notify', session, project: listed.project, kind, pending: sum });
+    if (frame === false) return;
+    this.#setTold(session, listed.project, sum, requests);
+    this.#again.delete(session);
+    this.#tally.sent(session, frame === true ? Number.POSITIVE_INFINITY : frame, sum);
+  }
+
+  /**
+   * What the hub was told of a session (`undefined`: nothing to keep), and on disk when it is above 0; `requests`, the
+   * requests' part of it (`undefined`: unchanged).
+   */
+  #setTold(session: string, project: string, count: number | undefined, requests?: number): void {
+    if (count === undefined) {
+      this.#told.delete(session);
+      this.#requestsTold.delete(session);
+    } else {
+      this.#told.set(session, count);
+      if (requests !== undefined) this.#requestsTold.set(session, requests);
+    }
     this.#owed.delete(session);
     const file = this.#ctx.store.read();
     const kept = count !== undefined && count > 0;

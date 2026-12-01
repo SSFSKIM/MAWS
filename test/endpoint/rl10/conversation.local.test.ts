@@ -177,15 +177,15 @@ const fromHub = (events: unknown[]) => endpoint.rl10.relay.fromHub({ t: 'events'
  */
 async function decide(action: Action, member: string, shares: unknown): Promise<Decision> {
   const members = endpoint.rl10.members;
+  const withShares = (held: SessionRecord | null, target: { session: string }) => (held !== null && target.session === action.session ? { ...held, shares: shares as SessionRecord['shares'] } : held);
+  // a decision reads the record through `peek` (C6.3's branch review: a read that writes nothing); `record` as before
   const record = members.record.bind(members);
-  const shared = vi.spyOn(members, 'record').mockImplementation((target) => {
-    const held = record(target);
-    return held !== null && target.session === action.session ? { ...held, shares: shares as SessionRecord['shares'] } : held;
-  });
+  const peek = members.peek.bind(members);
+  const shared = [vi.spyOn(members, 'record').mockImplementation((target) => withShares(record(target), target)), vi.spyOn(members, 'peek').mockImplementation((target) => withShares(peek(target), target))];
   try {
     return await endpoint.authorizer.authorize({ kind: 'act', name: action.action, input: action.args, action }, { member, device: action.device, clientClass: 'native-mac' }, Date.now());
   } finally {
-    shared.mockRestore();
+    for (const spy of shared) spy.mockRestore();
   }
 }
 

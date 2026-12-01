@@ -17,11 +17,10 @@ import { SheetBodyRequestSchema, SheetLineSchema, isSheetSession, type SheetBody
 import { lineError, summaryOf } from '@shared/sheet/read';
 import { SEND_MAX_LINES } from '@shared/sheet/words';
 import { watchTree, type WatchTreeHandle } from '@shared/fs/watch-tree';
-import { stat } from 'node:fs/promises';
 import { DOOR_NOT_STARTED, putLines } from './door';
 import { GONE, imageTypeOfName, isInboxConfined, isRecord, readBody, writeUpload } from './files';
 import { locateSminos, type LocateDeps, type Located, type ProofCache } from './locate';
-import { UNREADABLE, listRecords, readRecord, recordIo, sheetRoot, type RecordIo } from './reader';
+import { UNREADABLE, listRecords, pruneSheetDirectory, readRecord, recordIo, recordStamp, sheetRoot, type RecordIo } from './reader';
 import { SHEET_TIMING, type SheetTiming } from './timing';
 import { NEUTRAL_DOOR } from '@shared/sheet/view';
 import { admitPut, byOf } from './remote'; // the question sheet's C6.1
@@ -46,15 +45,40 @@ export interface SheetServiceDeps {
 
 export type SheetListener = (summary: SheetSummary | null, session: string, was: SheetSummary | null) => void;
 
+/**
+ * What one read of a record verified (the question sheet's C6.3, §Q2): its model (null: no record, or one it cannot
+ * read), or `fresh: false` where the read could not pair the record's two files now (`busy`), which is no proof of what
+ * the record holds.
+ */
+export type VerifiedRead = { fresh: true; model: SheetModel | null } | { fresh: false };
+
+/**
+ * What the service holds after a scan (the question sheet's C6.3, §Q5): every record it holds or its last scan listed (a
+ * record its file watch read between two scans is held from that read on), with the stamp its last read of that record
+ * was made against (null: listed and never read to a verdict, or its last read could not pair its files); `complete`
+ * false where its last listing of the root failed, or it found no home, so `records` proves no absence.
+ */
+export type SheetHeld = { complete: boolean; records: ReadonlyMap<string, string | null> };
+
 export interface SheetService {
   list(): Promise<SheetSummary[]>;
-  read(session: string): Promise<SheetModel | null>;
+  // C6.3's walk (M4): `locate`, the phone's page: where the model can be answered and the door is not known, its location
+  // is waited on (within `timing.cardsDoorMs`, the probe at its own bound) before the answer, so the door the page states
+  // does not depend on which session was read first; past that bound it is told the door unknown and hears the first
+  // location as a read behind it does. Without it, located behind the answer as the view's and the window's reads are
+  read(session: string, options?: { locate?: boolean }): Promise<SheetModel | null>;
+  // C6.3: the model this call's own read verified; what admits a write or a body (what is drawn is `read`). `locate`, the
+  // phone's page (the branch review: its cut says whether it is fresh): a verified model's door is located as `read`'s is
+  readVerified(session: string, options?: { locate?: boolean }): Promise<VerifiedRead>;
   readStatus(session: string): Promise<SheetRecordRead>; // a read as `read` makes it, with what it found (the question sheet's C5, F5)
   put(session: string, lines: SheetLine[]): Promise<SheetPutResult>;
   body(session: string, of: SheetBodyRequest): Promise<SheetBody>;
   upload(session: string, image: { mediaType: SheetImageType; data: string }): Promise<{ ok: true; path: string } | { ok: false; why: string }>;
   onChange(listener: SheetListener): () => void; // what §H's items are made from
   verified(session: string): SheetModel | null; // the model last verified, as the last announcement stood: no read, nothing located (§H's items)
+  summary(session: string): SheetSummary | null; // C6.3: that one record's summary as the service holds it now: no read, no other record looked at
+  held(): SheetHeld | null; // C6.3 (§Q5): what it holds after its scans; null until its first scan is done. Reads nothing
+  onInventory(listener: () => void): () => void; // C6.3: after its first scan, and after any scan that changes `complete` or the set of records listed
   door(): DoorState; // what is known now; it starts nothing
   readonly ready: Promise<void>; // the first scan of the home has announced every record it found (at once with no home)
   stop(): void;
@@ -85,7 +109,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
   const io = deps.io ?? recordIo;
   const entries = new Map<string, Entry>();
   const listeners = new Set<SheetListener>();
-  const reading = new Map<string, { again: boolean; done: Promise<void> }>();
+  const reading = new Map<string, { again: boolean; done: Promise<VerifiedRead> }>();
   const found = new Map<string, SheetRecordRead>(); // what each record's latest read found: `readStatus`'s answer
   const debounces = new Map<string, NodeJS.Timeout>();
   const proofs: ProofCache = new Set();
@@ -95,8 +119,15 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
   let poll: NodeJS.Timeout | null = null;
   let rootPoll: NodeJS.Timeout | null = null; // while the root does not exist (or its watch failed)
   let scanning = false;
+  // C6.3 (§Q5): what the last scan listed and whether its listing succeeded; null before the first scan is done
+  let inventory: { complete: boolean; listed: readonly string[] } | null = null;
+  const inventoryListeners = new Set<() => void>();
   let doorState: DoorState = { known: false };
   let locating: Promise<Located> | null = null;
+  // C6.3's walk (M4): the records whose reads answered while the door was not known (and whether a list did), the ones
+  // the door's first location is announced for; a read that waited on the location was told the door it found
+  const toldUnknown = new Set<string>();
+  let listedUnknown = false;
 
   const factsOf = (session: string): Facts => deps.sessionOf(session) ?? NO_FACTS;
 
@@ -107,34 +138,29 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
   };
 
   // The record's files as the poll compares them: `state.json` and the inbox, each by size and modification time.
-  const stampOf = async (session: string): Promise<string> => {
-    const record = join(sheetRoot(home!), session);
-    const one = async (name: string) => {
-      const st = await stat(join(record, name), { bigint: true }).catch(() => null);
-      return st === null ? '-' : `${st.size}:${st.mtimeNs}`;
-    };
-    return `${await one('state.json')}|${await one('inbox.jsonl')}`;
-  };
+  const stampOf = (session: string): Promise<string> => recordStamp(home!, session);
   const inboxLength = (stamp: string): string => stamp.split('|')[1]!.split(':')[0]!;
 
   // One read of a record, and its announcement when it appeared, went, or its seq, its inbox's length, its count of
   // queued lines or its join to the index moved. A read that cannot pair changes nothing and is made again at the next
-  // tick.
-  async function readOnce(session: string): Promise<void> {
+  // tick. It answers what it verified (C6.3).
+  async function readOnce(session: string): Promise<VerifiedRead> {
     const stamp = await stampOf(session);
     const result = await readRecord(home!, session, io).catch(() => ({ unreadable: UNREADABLE.record }));
-    if (stopped) return;
+    if (stopped) return { fresh: false };
     const was = entries.get(session) ?? null;
     if (result === null) found.delete(session);
     else found.set(session, 'busy' in result ? BUSY : 'model' in result ? { status: 'ok', model: result.model } : { status: 'unreadable', why: result.unreadable });
     if (result === null) {
-      if (was === null) return;
-      entries.delete(session);
-      return announce(session, null, was.summary);
+      if (was !== null) {
+        entries.delete(session);
+        announce(session, null, was.summary);
+      }
+      return { fresh: true, model: null };
     }
     if ('busy' in result) {
       if (was !== null) was.stamp = null;
-      return;
+      return { fresh: false };
     }
     const facts = factsOf(session);
     const entry: Entry =
@@ -143,22 +169,25 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
         : { model: null, summary: { session, ...facts, seq: 0, open: 0, queued: 0, pending: 0, hidden: 0, oldestAskedAt: null, unreadable: true }, mark: `unreadable:${result.unreadable}`, stamp };
     entries.set(session, entry);
     if (was === null || was.mark !== entry.mark || !sameFacts(was.summary, entry.summary)) announce(session, entry.summary, was?.summary ?? null);
+    return { fresh: true, model: entry.model };
   }
 
-  // Reads a record, one read of it at a time: asked again while one is under way, it reads once more after.
-  function refresh(session: string): Promise<void> {
+  // Reads a record, one read of it at a time: asked again while one is under way, it reads once more after, so what it
+  // answers is what a read begun after the ask verified.
+  function refresh(session: string): Promise<VerifiedRead> {
     const current = reading.get(session);
     if (current !== undefined) {
       current.again = true;
       return current.done;
     }
-    const state = { again: false, done: Promise.resolve() };
+    const state: { again: boolean; done: Promise<VerifiedRead> } = { again: false, done: Promise.resolve<VerifiedRead>({ fresh: false }) };
     state.done = (async () => {
       try {
-        do {
+        for (;;) {
           state.again = false;
-          await readOnce(session);
-        } while (state.again && !stopped);
+          const read = await readOnce(session);
+          if (!state.again || stopped) return read;
+        }
       } finally {
         reading.delete(session);
       }
@@ -172,14 +201,21 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
     if (scanning || stopped || home === null) return;
     scanning = true;
     try {
-      const listed = await listRecords(home).catch(() => [] as string[]);
-      const reads: Promise<void>[] = [];
+      let complete = true;
+      const listed = await listRecords(home).catch(() => ((complete = false), [] as string[]));
+      const reads: Promise<unknown>[] = [];
       for (const session of listed) {
         const entry = entries.get(session);
         if (entry === undefined || entry.stamp === null || entry.stamp !== (await stampOf(session))) reads.push(refresh(session));
       }
       for (const session of entries.keys()) if (!listed.includes(session)) reads.push(refresh(session));
       await Promise.all(reads);
+      if (stopped) return;
+      const was = inventory;
+      inventory = { complete, listed };
+      if (was === null || was.complete !== complete || was.listed.join('\n') !== listed.join('\n')) {
+        for (const listener of [...inventoryListeners]) listener();
+      }
     } finally {
       scanning = false;
     }
@@ -191,7 +227,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
     if (watcher !== null || stopped || home === null) return;
     const root = sheetRoot(home);
     try {
-      watcher = watchTree(root, { prune: (dir) => dir.includes('/') || !isSheetSession(dir) }, (_event, filename) => {
+      watcher = watchTree(root, { prune: pruneSheetDirectory }, (_event, filename) => {
         if (filename === null) return void scan();
         const session = filename.split('/')[0]!;
         if (!isSheetSession(session)) return;
@@ -242,7 +278,12 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
       }, timing.pollMs);
       poll.unref();
     },
-    () => {}, // no sminos home here (a test runner's refusal): nothing to follow, nothing listed
+    () => {
+      // no sminos home here (a test runner's refusal): nothing to follow, nothing listed, and no absence proven (C6.3)
+      if (stopped) return;
+      inventory = { complete: false, listed: [] };
+      for (const listener of [...inventoryListeners]) listener();
+    },
   );
 
   // The index's join moved: each summary projected again from the model held, no file read.
@@ -264,10 +305,16 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
 
   // A move of the door's state reaches the windows as an announcement of every record held, its summary as it was: a
   // window re-reads what it watches and takes the door from that read, and the next list carries it. Only the windows
-  // hear it; nothing of a record changed, so the service's own listeners (§H) do not.
-  const announceDoor = () => {
+  // hear it; nothing of a record changed, so the service's own listeners (§H) do not. The door's first location (C6.3's
+  // walk, M4) is announced only for the records a read answered while it was not known, or every record where a list
+  // did: an announcement of a record nobody was told an unknown door for would make its readers read again on account of
+  // another record's read.
+  const announceDoor = (was: DoorState) => {
     if (stopped) return;
-    for (const [session, entry] of entries) deps.emit('sheet.changed', { session, summary: entry.summary });
+    const every = was.known || listedUnknown;
+    for (const [session, entry] of entries) if (every || toldUnknown.has(session)) deps.emit('sheet.changed', { session, summary: entry.summary });
+    toldUnknown.clear();
+    listedUnknown = false;
   };
 
   // The door's state, located again only while it is not known to be available, or at a put; one location at a time,
@@ -277,7 +324,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
       const located = await locateSminos({ env: deps.env, shell: await deps.shell, configHome: await deps.configHome, home: home!, proofs, probeMs, ...deps.locate });
       const was = doorState;
       doorState = located.ok ? { known: true, available: true } : { known: true, available: false, reason: located.detail };
-      if (!sameDoor(was, doorState)) announceDoor();
+      if (!sameDoor(was, doorState)) announceDoor(was);
       return located;
     })().finally(() => {
       locating = null;
@@ -301,6 +348,39 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
     }
   }
 
+  /**
+   * `model` as a read answers it, its door located: where it can be answered and the door is not known. `wait`, the
+   * phone's page (C6.3's walk): a door never located is waited on before the answer, within the page's bound; the probe
+   * keeps its own (the machine's state, which a shorter one would record as a failure for every reader). Past the bound
+   * the page was told the door unknown, so the first location is announced for it as for a read behind it. Else located
+   * behind the answer: the read answers within the host's deadline whatever the probe does, the door's state as it
+   * stands until the probe ends.
+   */
+  async function located(session: string, model: SheetModel | null, wait: boolean): Promise<SheetModel | null> {
+    if (model === null || !answerable(model) || (doorState.known && doorState.available)) return model;
+    if (wait && !doorState.known) {
+      await within(locate(), timing.cardsDoorMs).catch(() => null);
+      if (!doorState.known) toldUnknown.add(session);
+      return model;
+    }
+    if (!doorState.known) toldUnknown.add(session);
+    void locate().catch(() => {});
+    return model;
+  }
+
+  // `promise`, or null once `ms` passed first (the promise goes on).
+  async function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+    let timer: NodeJS.Timeout | undefined;
+    const outOfTime = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), ms);
+    });
+    try {
+      return await Promise.race([promise, outOfTime]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function modelOf(session: string): Promise<SheetModel | null> {
     if (!entries.has(session)) await refresh(session);
     return entries.get(session)?.model ?? null;
@@ -309,19 +389,26 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
   return {
     async list() {
       await ready;
+      if (!doorState.known) listedUnknown = true; // the list's door, as it stands
       return [...entries.values()].map((entry) => entry.summary).sort((a, b) => (a.session < b.session ? -1 : a.session > b.session ? 1 : 0));
     },
 
-    async read(session) {
+    async read(session, options) {
       if (!isSheetSession(session)) return null;
       await ready;
       if (home === null) return null;
       await refresh(session);
-      const model = entries.get(session)?.model ?? null;
-      // Located behind the answer: the read answers within the host's deadline whatever the probe does, the door's
-      // state as it stands until the probe ends.
-      if (model !== null && answerable(model) && !(doorState.known && doorState.available)) void locate().catch(() => {});
-      return model;
+      return located(session, entries.get(session)?.model ?? null, options?.locate === true);
+    },
+
+    async readVerified(session, options) {
+      if (!isSheetSession(session)) return { fresh: true, model: null };
+      await ready;
+      if (home === null) return { fresh: true, model: null };
+      const verified = await refresh(session);
+      // the phone's page draws a verified model and states its door as `read` would; an admission locates nothing
+      if (verified.fresh && options?.locate === true) await located(session, verified.model, true);
+      return verified;
     },
 
     async readStatus(session) {
@@ -412,6 +499,21 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
 
     verified: (session) => entries.get(session)?.model ?? null,
 
+    summary: (session) => entries.get(session)?.summary ?? null,
+
+    held() {
+      if (inventory === null) return null;
+      const records = new Map<string, string | null>();
+      for (const session of inventory.listed) records.set(session, entries.get(session)?.stamp ?? null);
+      for (const [session, entry] of entries) records.set(session, entry.stamp);
+      return { complete: inventory.complete, records };
+    },
+
+    onInventory(listener) {
+      inventoryListeners.add(listener);
+      return () => inventoryListeners.delete(listener);
+    },
+
     ready,
 
     door: () => doorState,
@@ -426,6 +528,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
       for (const timer of debounces.values()) clearTimeout(timer);
       debounces.clear();
       listeners.clear();
+      inventoryListeners.clear();
     },
   };
 }
@@ -447,13 +550,14 @@ export function registerSheet(service: SheetService, register: Register): void {
     const model = await service.read(session);
     return { model, door: service.door() };
   });
-  register('sheet.put', async ({ session, lines }, context) => {
-    if (!context.remote) return service.put(session, lines.map((line) => ({ ...line, by: 'maws' as const })));
+  register('sheet.put', async ({ session, lines, bound }, context) => {
+    if (!context.remote) return service.put(session, lines.map((line) => ({ ...line, by: 'maws' as const }))); // a local caller's `bound` is not read
     const op = context.op;
     if (op === undefined) return refused('A remote put is a claimed act.');
-    const refusal = admitPut(op.clientClass, session, lines);
+    // C6.3 (V8): the phone's lines checked against a model this act's own read verified, before the door
+    const refusal = await admitPut(op.clientClass, () => service.readVerified(session), lines, bound);
     if (refusal !== null) return refusal;
-    const by = byOf(op.clientClass!); // admitted: a claim with a native device's class
+    const by = byOf(op.clientClass!); // admitted: a claim of a native device's or the phone's class; the lines go without the bound
     return service.put(session, lines.map((line) => ({ ...line, by })));
   });
   register('sheet.body', ({ session, of }) => service.body(session, of));

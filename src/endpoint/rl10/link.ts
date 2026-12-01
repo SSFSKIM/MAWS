@@ -123,6 +123,8 @@ export type Identity = { org: string; hub: string; name: string; ref: string; en
 export type Rl10Context = {
   /** The module's state directory, once started. */
   stateDir(): string;
+  /** C6.3 (the branch review, round 3): the index's bindings, read synchronously (absent: none given). */
+  sheetBindings?: { ready(): boolean; of(engineSession: string): { appSessionId: string } | null };
   build: string;
   state(): EndpointState | null;
   /** The head and certificates; null before the first sync. */
@@ -133,11 +135,15 @@ export type Rl10Context = {
   hub: { openProject(project: string, handler: LogProject): () => void; send(frame: Frame): boolean; writable?(): Promise<void>; readonly capabilities?: readonly string[] };
   /** M3's listings and notify, which the session lane feeds. */
   listings: MembersContext['listings'] & { refresh(): Promise<void>; listedSessions(): readonly string[] };
+  /** C6.3's walk (M4): a project sminos opened; what waited on its relaying (a stopped session's join on its sheet's account) is asked again. */
+  relayed?(): void;
   notifier: {
     pendingSet(project: string, raised: ReadonlyArray<{ session: string; request: string }>): void;
     requestMessage(message: SessionLaneMessage): void;
     hostMessage(message: SessionLaneMessage, sent?: () => void): void;
     forget(session: string): void;
+    /** C6.3 (V21): the listing id kept for an engine session's sheet with a number above zero (`Members`' hold); absent, none. */
+    sheetListing?(engineSession: string): string | null;
   };
   machineOwners(): Promise<string[]>;
   dispatch: MembersContext['dispatch'];
@@ -229,6 +235,8 @@ export class Rl10 {
       listings: ctx.listings,
       listed: () => ctx.listings.listedSessions(),
       forget: (s) => ctx.notifier.forget(s),
+      keptListing: (s) => ctx.notifier.sheetListing?.(s) ?? null, // C6.3 (V21)
+      ...(ctx.sheetBindings === undefined ? {} : { bindings: ctx.sheetBindings }), // C6.3 (the branch review, round 3)
       log: ctx.log,
       now: ctx.now,
       // P5 O12 M11: the handed-off mark, in the state directory (`handed-off.json`); unread while the state is refused
@@ -268,7 +276,10 @@ export class Rl10 {
       legacy: this.legacy,
       hub: ctx.hub,
       toSminos: (frame) => this.send(frame),
-      opened: () => void ctx.listings.refresh(),
+      opened: () => {
+        void ctx.listings.refresh();
+        ctx.relayed?.();
+      },
       behind: () => ctx.behind?.(),
       now: ctx.now,
       log: ctx.log,

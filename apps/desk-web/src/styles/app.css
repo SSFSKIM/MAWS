@@ -9,6 +9,8 @@
 /* The MAWS directories the desk imports components from, as they stand: their utility classes are generated here. */
 @source "../../../../src/renderer/src/request-card";
 @source "../../../../src/renderer/src/transcript/view/markdown";
+/* The question sheet's components (C6.3, the composite's §6): the phone's cards draw a session's sheet with them. */
+@source "../../../../src/renderer/src/sheet";
 
 /* DC6: MAWS's transcript view draws the depth column, so its components' utility classes are generated here too
    (Tailwind scans only this app's own directory unless told). */

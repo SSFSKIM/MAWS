@@ -1,6 +1,6 @@
 // A question's words as a line shows them, a receipt as the record writes it, and the draft and the Send every surface
 // builds its answers with (§B `words.ts`; the composite's §4.1, §4.2 and §8). Pure.
-import type { SheetBy, SheetLine, SheetQuestion } from './model';
+import type { SheetBy, SheetLine, SheetOutcome, SheetQuestion } from './model';
 import { codePoints, cut } from './text';
 
 // A sentence ends at a run of `.`, `?` or `!` that whitespace or the line's end follows, or at a run of the full-width
@@ -33,8 +33,31 @@ export function questionSentence(text: string): string {
   return (sentences.find((sentence) => sentence.asks) ?? sentences[0])?.text ?? '';
 }
 
+const RECEIPT_MAX = 80;
+
 /** A receipt: the picked labels joined by ", ", or with none the text's first 80 characters (C2's I2, the record's). */
-export const receiptOf = (labels: readonly string[], text: string): string => (labels.length > 0 ? labels.join(', ') : cut(text, 80));
+export const receiptOf = (labels: readonly string[], text: string): string =>
+  labels.length > 0 ? labels.join(', ') : cut(text, RECEIPT_MAX);
+
+/**
+ * Whether `receiptOf(labels, text)` cut the text: it read the text and the text ran past 80 code points. Known only where
+ * the whole text is: a receipt alone never says it, whatever its length (the owner's look, 2026-12-01).
+ */
+export const receiptCut = (labels: readonly string[], text: string): boolean =>
+  labels.length === 0 && text.length > RECEIPT_MAX && codePoints(text) > RECEIPT_MAX;
+
+/**
+ * A receipt as a surface draws it: a cut one ends with an ellipsis. The mark is drawn only, never written: the record's
+ * receipt and the phone's stay the text's first 80 code points.
+ */
+export const drawnReceipt = (receipt: string, isCut: boolean): string => (isCut ? `${receipt}…` : receipt);
+
+/**
+ * Whether a pending outcome's receipt is cut: from its own text, or from the phone's `receiptCut`, where the endpoint
+ * sent the receipt as the text (`cardsOutcome`). A dismissal has no receipt.
+ */
+export const outcomeReceiptCut = (outcome: SheetOutcome): boolean =>
+  outcome.kind === 'answer' && (outcome.receiptCut === true || receiptCut(outcome.picks, outcome.text));
 
 /**
  * What the person typed for one question, and the revision they typed it against. `picks` are labels, `images` are

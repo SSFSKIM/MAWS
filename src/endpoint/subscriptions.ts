@@ -37,6 +37,12 @@
 // feed (M6) names no session, so it has no target to re-check: its plane hears every change of access instead
 // (`Plane.accessChanged`) and cuts what it carries to the member's sessions as it goes.
 //
+// The question sheet's C6.3 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md §Q4): a `cards` subscription
+// may carry a second stream beside its plane's, the session's sheet part (sheet-cards.ts: `SubscriptionsContext.parts`),
+// opened once its plane has it and closed with it, and told of every change of access. The part's messages wait for the
+// subscription's `subbed` (`whenSubbed`), and a plane that clears what is queued (`clear`, a stream past its backlog)
+// tells it (`onCleared`), so the part queues its latest cut again rather than leave it dropped unsaid.
+//
 // P5 O15 M2b §H: each `subbed` queued is a line with its mode, its position, the cursor its `sub` asked from and the
 // milliseconds since the table received that `sub` (§F's `J`), in the forms the app's own `subbed` line writes, so the
 // two can be paired.
@@ -91,6 +97,9 @@ export interface Plane<S extends Subscription = Subscription> {
 type Out = { message: EndpointMessage; cost: number; bytes: number; group?: number; key?: string; stands?: () => boolean };
 
 /** One subscription of one channel. */
+/** Who holds a subscription's stream (`Subscription.hold`). */
+export type Holder = 'access' | 'sheet';
+
 export class Subscription implements StreamSource {
   readonly id: string;
   readonly channel: RemoteChannel;
@@ -110,13 +119,21 @@ export class Subscription implements StreamSource {
    * ended (lane B reads on from the journal; a stale lane A cards view sends its set). Once per turn, after it.
    */
   onRoom: (() => void) | null = null;
+  /** C6.3: told when `clear()` dropped what was queued, so a second stream on it (the sheet part) queues its state again. */
+  onCleared: (() => void) | null = null;
   #waking = false;
+  /** C6.3: `subbed` was queued; what waits for it (`whenSubbed`) runs then. */
+  #subbedSent = false;
+  readonly #afterSubbed: Array<() => void> = [];
   #credit: number;
   readonly #out: Out[] = [];
   #backlog = 0;
   #ended = false;
-  /** Held while its access is checked again: nothing more goes until a current decision grants it. */
-  #held = false;
+  /**
+   * Who holds it: its access re-check (`access`, also a machine feed's own standing), and C6.3's sheet part while it
+   * prepares its check again (`sheet`). Nothing more goes while anyone does.
+   */
+  readonly #holds = new Set<Holder>();
   #groups = 0;
   /** The snapshot whose first page went and whose last hasn't: never cut, never replaced. */
   #started: number | null = null;
@@ -154,15 +171,14 @@ export class Subscription implements StreamSource {
     this.#wake();
   }
 
-  /** Its access is being checked again: the stream waits. */
-  hold(): void {
-    this.#held = true;
+  /** Its access is being checked again (or, `sheet`, its sheet part's check): the stream waits. */
+  hold(by: Holder = 'access'): void {
+    this.#holds.add(by);
   }
 
-  /** A current decision granted it: the stream goes on. */
-  unhold(): void {
-    if (!this.#held) return;
-    this.#held = false;
+  /** A current decision granted it (or, `sheet`, the part's check is prepared): the stream goes on once no one holds it. */
+  unhold(by: Holder = 'access'): void {
+    if (!this.#holds.delete(by) || this.#holds.size > 0) return;
     this.#window.ready(this);
     this.#wake();
   }
@@ -173,6 +189,15 @@ export class Subscription implements StreamSource {
     const message: EndpointMessage = { t: 'subbed', sub: this.id, mode, ...at };
     this.#push({ message, cost: 0, bytes: byteLength(message) });
     this.#answered(mode, at);
+    this.#subbedSent = true;
+    for (const run of this.#afterSubbed.splice(0)) if (!this.ended) run();
+  }
+
+  /** C6.3: `run` once `subbed` is queued (now, if it is), so a second stream on the subscription never goes before it. */
+  whenSubbed(run: () => void): void {
+    if (this.ended) return;
+    if (this.#subbedSent) run();
+    else this.#afterSubbed.push(run);
   }
 
   /**
@@ -221,6 +246,7 @@ export class Subscription implements StreamSource {
   /** What is queued and unsent is dropped (the stream starts over), but for the rest of a snapshot already begun. */
   clear(): void {
     this.#unqueue((out) => out.group === undefined || out.group !== this.#started);
+    if (!this.ended) this.onCleared?.();
   }
 
   /** The subscription ends with `reason` (`ended`); its plane lets go of it. */
@@ -240,7 +266,7 @@ export class Subscription implements StreamSource {
 
   /** The stream window's turn: the next message, if the device's credit (and no hold) allows one. */
   next(): { message: EndpointMessage; bytes: number } | null {
-    if (this.ended || this.#held || this.#out.length === 0) return null;
+    if (this.ended || this.#holds.size > 0 || this.#out.length === 0) return null;
     const head = this.#out[0];
     if (head.cost > 0 && this.#credit <= 0) return null;
     if (head.stands?.() === false) {
@@ -281,6 +307,7 @@ export class Subscription implements StreamSource {
   }
 
   #drop(): void {
+    this.#afterSubbed.length = 0;
     this.#out.length = 0;
     this.#backlog = 0;
     this.#started = null;
@@ -292,14 +319,27 @@ export type SessionSubscription = Subscription & { readonly session: SessionRef 
 
 /** Whether `sub` names its session (every one but the machine's `attention` feed). */
 export const namesSession = (sub: Subscription): sub is SessionSubscription => sub.session !== null;
+/** C6.3: a session's `cards` view (no feed), which may carry the sheet part. */
+const isCards = (sub: Subscription): sub is SessionSubscription => namesSession(sub) && sub.message.feed === undefined && sub.view === 'cards';
 
 /** A re-check answered `unavailable` is tried again after each of these; still unanswered after the last, it ends. */
 export const RECHECK_RETRY_MS: readonly number[] = [1000, 2000, 4000, 8000, 15000];
 /** A stream message the channel's carrier hasn't taken within this ends the carrier (stream-window.ts). */
 export const TRANSMIT_DEADLINE_MS = 30_000;
 
+/** C6.3: the sheet part a `cards` subscription may carry beside its plane's stream (sheet-cards.ts). */
+export interface CardsParts {
+  /** A `cards` subscription its plane has opened: the part decides whether its channel carries one. */
+  open(sub: SessionSubscription): void;
+  close(sub: SessionSubscription): void;
+  /** Access may have changed (a record, a new head): what the parts queue is judged again now. */
+  accessChanged(): void;
+}
+
 export type SubscriptionsContext = {
   authorize(request: AuthorizeRequest, who: Who, now: number): Promise<Decision>;
+  /** C6.3: the sheet part of a `cards` subscription; absent, none. */
+  parts?: CardsParts;
   /** Lane A's and lane B's sessions, and the feeds (P5 O7 M4). */
   planes: { A: Plane<SessionSubscription>; B: Plane<SessionSubscription>; feeds: Plane };
   interest: Interest;
@@ -355,6 +395,7 @@ export class Subscriptions {
     if (sub === undefined || sub.message !== m || sub.ended) return;
     sub.target = decision.target ?? null;
     this.#toPlane(sub, (plane, s) => plane.open(s));
+    if (isCards(sub) && !sub.ended) this.#ctx.parts?.open(sub);
     this.#report(channel);
   }
 
@@ -408,6 +449,7 @@ export class Subscriptions {
       }
     }
     this.#ctx.planes.feeds.accessChanged?.();
+    this.#ctx.parts?.accessChanged();
   }
 
   stop(): void {
@@ -461,6 +503,7 @@ export class Subscriptions {
     const subs = this.#channels.get(sub.channel);
     if (subs?.get(sub.id) === sub) subs.delete(sub.id);
     this.#toPlane(sub, (plane, s) => plane.close(s, false));
+    if (isCards(sub)) this.#ctx.parts?.close(sub);
     this.#report(sub.channel);
   }
 
@@ -471,6 +514,7 @@ export class Subscriptions {
     sub.close();
     // Opened by its plane once authorized: a session's with its target; the machine's feed with none.
     if (sub.target !== null || isMachineFeedSub(sub.message)) this.#toPlane(sub, (plane, s) => plane.close(s, retain));
+    if (isCards(sub)) this.#ctx.parts?.close(sub);
     this.#report(sub.channel);
   }
 

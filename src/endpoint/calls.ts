@@ -80,6 +80,11 @@
 //     the binding, the kind and the rank read then), else `grade`; a body whose encoding passes the channel's bound
 //     answers `{kind: 'too-large'}` (N17). `sheet.list`, admitted at `list`, keeps the summaries with something on them
 //     (N18) that the caller views in that step, and says the neutral door (N23).
+//   - The question sheet's C6.3 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md §Q3, V4): the phone's
+//     class reads a body as an owner of the session, at the admission and at the hand-over (`classFloor`, `class` for one
+//     who lost it or whose session's binding could not be read: `refusedAs`), and its call goes to the machine as `sheet.cardsBody`, never `sheet.body`: the machine serves only a
+//     reference of a question open now, and anything else, which it calls not allowed, is `class`; a failed read is
+//     `unavailable`, its message not told.
 // Every dispatch carries the asking channel's `ClientRef` (P5 O7 M2). A result over the channel's message limit answers
 // `too-large`. For a device that listed `rl2.bytes` (P5 O7 M5a), the input came decoded (gate.ts) and the output goes in the
 // bytes codec's tagged form (bytes.ts), measured so.
@@ -113,7 +118,7 @@ import { dispatchAs, type EndpointServices } from './services';
 import type { RecordSource, SessionTarget } from './sources';
 import { namedSessions, projectSessions, SESSION_NAMING, type SessionSafe } from './session-safe';
 import { firstAsked, inAskedOrder, prepareOver, sheetSessionOf, VIEWED, VIEWED_RUN } from './sheet-handover';
-import { judgedOnce, NO_SESSION, prepareSheetStanding, type SheetStanding, type SheetStandingContext } from './sheet-standing';
+import { classFloor, judgedOnce, NO_SESSION, prepareSheetStanding, refusedAs, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import { namesSession, type SessionSubscription, type Subscription } from './subscriptions';
 import { placeRecorded, recordedPlacement, SheetUnavailable, type Placement, type RecordPlacement, type SheetBindingSource } from './targets';
 
@@ -462,12 +467,13 @@ export class Calls {
         return null;
       }
     };
+    const floor = classFloor(channel.clientClass, 'view');
     const verdictOf = (step: SheetStanding): Result | null => {
-      const verdict = step(session, 'view');
+      const verdict = step(session, floor);
       if (verdict.is === 'moved') return null;
-      if (verdict.is === 'unavailable') return unavailable();
-      if (verdict.is === 'lost') return { ok: false, code: 'grade' };
-      return { ok: true, output: undefined };
+      if (verdict.is === 'holds') return { ok: true, output: undefined };
+      const word = refusedAs(channel.clientClass, verdict);
+      return word === 'unavailable' ? unavailable() : { ok: false, code: word };
     };
     // the admission, in the step the read is dispatched (rule 2: `moved` prepares again, once): a refusal here is the
     // answer, and nothing is read
@@ -481,7 +487,8 @@ export class Calls {
     }
     if (!admission.ok) return admission;
     // a machine that failed to answer is a failure as any other, told only to a caller who still views the session
-    const result = await this.#forward(dispatch, 'machine', m).catch((error: unknown) => this.#unanswered(m, error));
+    const read = channel.clientClass === 'web-cards' && m.name === 'sheet.body' ? this.#cardsBody(dispatch, session, m) : this.#forward(dispatch, 'machine', m);
+    const result = await read.catch((error: unknown) => this.#unanswered(m, error));
     const judge = (step: SheetStanding): Result | null => {
       const verdict = verdictOf(step);
       return verdict === null || !verdict.ok ? verdict : result;
@@ -537,6 +544,24 @@ export class Calls {
       return { ok: true, output: { sessions, door: NEUTRAL_DOOR } };
     };
     return judgedOnce(standing, prepare, judge, unavailable);
+  }
+
+  /**
+   * The question sheet's C6.3 (V4): the phone's body, asked of the machine as `sheet.cardsBody` with the reference's hash
+   * (step 3 let only that form through): the body where the machine allows it, `class` where it does not, and any failure
+   * `unavailable` with nothing of its message.
+   */
+  async #cardsBody(dispatch: EndpointServices['dispatch'], session: string, m: CallMessage): Promise<Result> {
+    const of = isObject(m.input) && isObject(m.input.of) ? m.input.of : null;
+    if (of === null || typeof of.ref !== 'string') return { ok: false, code: 'class' };
+    const response = await dispatch('machine', 'sheet.cardsBody', { session, ref: of.ref });
+    if (!response.ok) {
+      this.ctx.log(`endpoint: a phone's \`sheet.body\` was not read: ${response.error.code}`);
+      return { ok: false, code: 'unavailable' };
+    }
+    const answer = response.value;
+    if (isObject(answer) && answer.allowed === true && isObject(answer.body)) return { ok: true, output: answer.body };
+    return { ok: false, code: 'class' };
   }
 
   /** The question sheet's C6.1: a sheet read the machine never answered (its dispatch rejected), as the failure it is answered by. */

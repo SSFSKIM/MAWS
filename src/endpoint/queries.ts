@@ -31,6 +31,11 @@
 // `sheetPlacement`): an index that cannot answer is `unavailable`, an id no record names now is no binding (`grade`).
 // The reply is a publication of the sheet: once authorized, the standing check is prepared and the reply made in the step
 // it is sent, its state and outcome only while the asker views the session then, else `refused {reason: 'grade'}`.
+//
+// The question sheet's C6.3 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md V5): the phone's class may
+// query its member's put. Its query is placed by the same reads in the same order whatever it names (another member's
+// operation, an id no record names now, a session it owns), and every answer but a reply to an owner, at the decision
+// and at the hand-over, is `refused {reason: 'class'}`; a native asker's stay C6.1's.
 import { OP_HORIZON_S, type DeviceClass, type QueriedMessage, type QueryMessage } from 'org-protocol';
 import { ARTIFACT_TARGET, closedLedgerOf, outcomeOf, SHEET_TARGET } from './actions';
 import type { ArtifactTarget, AuthorizeRequest, Decision, QueryBinding, Who } from './authorize';
@@ -40,7 +45,7 @@ import type { EndpointActions } from './endpoint-actions';
 import type { QueryAnswer, Rl10 } from './rl10/link';
 import { dispatchAs, type EndpointServices } from './services';
 import type { SessionSafe } from './session-safe';
-import { judgedOnce, prepareSheetStanding, type SheetStanding, type SheetStandingContext } from './sheet-standing';
+import { classFloor, judgedOnce, prepareSheetStanding, refusedAs, UNREAD, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import type { SessionTarget } from './sources';
 import { askSheetSession, NO_SHEET_BINDINGS, resolveTarget, sheetPlacement, SheetUnavailable, type SheetIndexed, type Spawner } from './targets';
 
@@ -67,6 +72,8 @@ export type QueriesContext = {
   ranks?: SheetStandingContext['ranks'];
   bindings?: SheetStandingContext['bindings'];
   records?: SheetStandingContext['records'];
+  /** C6.3 (V5, V10): the endpoint serves the phone's sheet (`Endpoint.sheetCardsOffered`); absent, it does not. */
+  sheetCards?: boolean;
 };
 
 /**
@@ -124,8 +131,9 @@ export class Queries {
     if (answer.binding === 'class') return queried({ state: 'refused', reason: 'class' });
     if (answer.binding === null) return queried({ state: 'refused', reason: 'grade' });
     const { member, target, launchedBy, artifact } = answer.binding;
-    // P5 O12 M11: the placement's spawner; P5 O7 M5a: the artifact, placed by authorization
-    const input: QueryBinding = { member, target, ...(launchedBy === undefined ? {} : { launchedBy }), ...(artifact === undefined ? {} : { artifact }) };
+    // P5 O12 M11: the placement's spawner; P5 O7 M5a: the artifact, placed by authorization; C6.3 (V5): the phone's sheet act
+    const phoneSheet = who.clientClass === 'web-cards' && answer.binding.sheet !== undefined ? { sheet: answer.binding.sheet } : {};
+    const input: QueryBinding = { member, target, ...(launchedBy === undefined ? {} : { launchedBy }), ...(artifact === undefined ? {} : { artifact }), ...phoneSheet };
     // P5 O7 M5a2 fix wave 1: an artifact op's result tells the asker nothing of a session they don't view (session-safe.ts):
     // its reads made before the decision, so the decision and the projection are taken in the step the answer goes.
     const told = artifact === undefined ? () => answer.outcome : await this.#sessionSafe(who.member, answer.binding.name, answer.outcome, dispatchAs(this.ctx.dispatch, channel.client));
@@ -163,10 +171,11 @@ export class Queries {
       return unavailable();
     }
     const judge = (step: SheetStanding): QueriedMessage | null => {
-      const verdict = step(session, 'view');
+      const verdict = step(session, classFloor(channel.clientClass, 'view'));
       if (verdict.is === 'moved') return null;
-      if (verdict.is === 'unavailable') return unavailable();
-      return verdict.is === 'holds' ? reply : queried({ state: 'refused', reason: 'grade' });
+      if (verdict.is === 'holds') return reply;
+      const word = refusedAs(channel.clientClass, verdict);
+      return word === 'unavailable' ? unavailable() : queried({ state: 'refused', reason: word });
     };
     return judgedOnce(standing, prepare, judge, unavailable);
   }
@@ -206,10 +215,13 @@ export class Queries {
     // The question sheet's C6.1: a sheet act's target, placed again by the sheet's resolver (an id no record names now
     // places nowhere: no binding). Who may hear of it at all is judged first, from what the ledger stored and the asker's
     // own class, as authorization's `#query` would judge it: another member's op is `grade` and a web-cards asker's
-    // `class` whatever the session's binding now is, so neither answer, nor its time, depends on the index.
+    // `class` whatever the session's binding now is, so neither answer, nor its time, depends on the index. C6.3 (V5):
+    // where the endpoint serves the phone's sheet, a web-cards asker's query is placed alike whosever it is and handed to
+    // authorization with its placement (none, for an id placed nowhere), which reads the same for every one of them.
     if (owner === 'machine' && isText(value.target) && value.target.startsWith(SHEET_TARGET)) {
-      if (value.member !== asker.member) return { state: value.state as string, binding: null };
-      if (asker.clientClass === 'web-cards') return { state: value.state as string, binding: 'class' };
+      const phone = asker.clientClass === 'web-cards' && this.ctx.sheetCards === true;
+      if (!phone && value.member !== asker.member) return { state: value.state as string, binding: null };
+      if (!phone && asker.clientClass === 'web-cards') return { state: value.state as string, binding: 'class' };
       const sheet = value.target.slice(SHEET_TARGET.length);
       const records = this.ctx.records;
       if (records === undefined) return { state: value.state as string, binding: 'unplaceable' };
@@ -219,9 +231,15 @@ export class Queries {
       } catch (error) {
         if (!(error instanceof SheetUnavailable)) throw error;
         this.ctx.log(`endpoint: a sheet act's query not placed: ${error.message}`);
-        return { state: value.state as string, binding: 'unplaceable' };
+        // C6.3 (V1): to the class, the named session's own failure (the spine's mark, in this one request) is a session
+        // whose ownership could not be established (`refusedAs`): handed to authorization as one placed nowhere, so
+        // `class`, after the placement's read made as for one (its answer not used), so it costs what an absent id's does
+        if (!(phone && error.named && refusedAs(asker.clientClass, UNREAD) === 'class')) return { state: value.state as string, binding: 'unplaceable' };
+        sheetPlacement(sheet, null, records);
+        return { state: value.state as string, ...done, binding: { member: value.member, target: null, sheet, name: value.name } };
       }
       const placed = sheetPlacement(sheet, indexed, records);
+      if (phone) return { state: value.state as string, ...done, binding: { member: value.member, target: placed?.target ?? null, ...(placed?.launchedBy === undefined ? {} : { launchedBy: placed.launchedBy }), sheet, name: value.name } };
       if (placed === null) return { state: value.state as string, binding: null };
       return { state: value.state as string, ...done, binding: { member: value.member, target: placed.target, ...(placed.launchedBy === undefined ? {} : { launchedBy: placed.launchedBy }), sheet, name: value.name } };
     }

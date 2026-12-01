@@ -89,6 +89,8 @@ import { Interest } from './interest';
 import { LaneBPending } from './lane-b-pending';
 import { LocalDoor, type DoorCallAnswer } from './local-door';
 import { OFFERS, withoutSheet } from './offers';
+import { SheetCards } from './sheet-cards';
+import { SheetCount, type SheetWaitingSource } from './sheet-count';
 import { EndpointRecords, Listings, RecordRetries, type RecordsContext } from './listings';
 import { Notifier } from './notify';
 import { EndpointOrg, type OrgChange } from './org-sync';
@@ -107,7 +109,7 @@ import type { RelayContext } from './rl10/log-relay';
 import type { EndpointModule, EndpointServices } from './services';
 import { SessionSafe } from './session-safe';
 import { anyCheckout, type CheckoutSource, type RecordSource, type SessionTarget } from './sources';
-import { EndpointState } from './state/store';
+import { EndpointState, type SheetCountedFile } from './state/store';
 import { Streams } from './streams';
 import { Subscriptions } from './subscriptions';
 import { CheckoutBounds, NO_SHEET_BINDINGS, placeRecord, type RecordPlacement, type SheetBindingSource } from './targets';
@@ -148,6 +150,11 @@ export type EndpointOptions = {
    * (`mawsd` injects them: sheet-seam.ts). None, every sheet request is `unavailable`.
    */
   sheetBindings?: SheetBindingSource;
+  /**
+   * The question sheet's C6.3 (§Q5): what the sheet service holds, read synchronously, and the watch outside the spine
+   * (`mawsd` injects them: sheet-seam.ts). None, no sheet is counted.
+   */
+  sheets?: SheetWaitingSource;
 };
 
 /** The whole handshake of a direct connection is this long at most (M4). */
@@ -198,6 +205,10 @@ export class Endpoint implements EndpointModule {
   readonly forwards: Forwards;
   readonly planeA: PlaneA;
   readonly planeB: PlaneB;
+  /** The question sheet's C6.3: the sheet part of each `cards` subscription (sheet-cards.ts). */
+  readonly sheetCards: SheetCards;
+  /** C6.3 (§Q5): the sheets' contribution to the count, while this endpoint counts them and `mawsd` gave it the seam; else null. */
+  readonly sheetCount: SheetCount | null;
   /** The feeds (P5 O7 M4): a session's `checkout` feed; the machine's `attention` feed (M6). */
   readonly planeFeeds: PlaneFeeds;
   /** Lane B sessions' checkout bounds, which the `checkout` rule and the `checkout` feed both read. */
@@ -235,6 +246,18 @@ export class Endpoint implements EndpointModule {
    */
   sheetListed(channel: RemoteChannel): boolean {
     return !this.#withheld.has('rl2.sheet') && channel.capabilities.includes('rl2.sheet');
+  }
+  /**
+   * The question sheet's C6.3 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md §Q3, V10): this endpoint
+   * serves the phone's rows and counts sheets, `rl2.sheet-cards` not withheld (nor `rl2.sheet`, without which it is not
+   * listed either).
+   */
+  sheetCardsOffered(): boolean {
+    return !this.#withheld.has('rl2.sheet') && !this.#withheld.has('rl2.sheet-cards');
+  }
+  /** C6.3 (V10): both sides listed `rl2.sheet-cards` on this channel: the device in its `h1`, this endpoint in the `h2` it sent. */
+  sheetCardsListed(channel: RemoteChannel): boolean {
+    return this.sheetCardsOffered() && channel.capabilities.includes('rl2.sheet-cards');
   }
   /** P5 O8 M6b: the local door, this machine's own app's record acts and policy read, served by `mawsd` (local-door.ts). */
   readonly local: LocalDoor;
@@ -301,12 +324,14 @@ export class Endpoint implements EndpointModule {
           void this.listings.welcome().then(() => this.notifier.welcome());
         },
         ended: () => {
+          this.notifier.ended(); // C6.3 (V16): what is in flight on it is told again at the next welcome
           this.links.hub = { connected: false };
           this.#retries.clear();
           this.#target = 0;
           this.registry.hubEnded();
         },
         projects: (frame) => this.registry.hubFrame(frame),
+        confirmed: (upTo) => this.notifier.confirmed(upTo), // C6.3 (V16): the hub's relay took the frames up to `upTo`
         state: (version) => void this.#syncTo(version),
         stopped: () => this.#syncRl10(),
         refusal: (refusal) => {
@@ -330,9 +355,11 @@ export class Endpoint implements EndpointModule {
     this.listings = new Listings(records);
     this.endpointRecords = new EndpointRecords(records);
     this.notifier = new Notifier({
-      send: (frame) => this.hub.send(frame),
+      send: (frame) => (this.hub.send(frame) ? this.hub.sent : false), // C6.3: the frame's number, which the hub's confirmation names
       listed: (session) => this.listings.listed(session),
       store: { read: () => this.#state?.notified ?? {}, write: (file) => this.#state?.setNotified(file) },
+      // C6.3 (V17): what the hub holds of each sheet, only where this endpoint counts sheets (V10)
+      ...(this.sheetCardsOffered() ? { sheets: { read: () => this.#state?.sheetCounted ?? null, write: (file: SheetCountedFile) => this.#state?.setSheetCounted(file) } } : {}),
       log,
     });
     this.laneB = new LaneBPending({
@@ -344,6 +371,7 @@ export class Endpoint implements EndpointModule {
       log,
     });
     this.rl10 = new Rl10({
+      ...(options.sheetBindings === undefined ? {} : { sheetBindings: options.sheetBindings }),
       stateDir: () => {
         if (this.#services === null) throw new Error('the endpoint has not started');
         return this.#services.machine.stateDir;
@@ -363,8 +391,11 @@ export class Endpoint implements EndpointModule {
         report: (report) => this.listings.report(report),
         gone: (session) => this.listings.gone(session),
         refresh: () => this.listings.refresh(),
+        holds: (listing, report) => this.listings.holds(listing, report), // C6.3 (V21): a stopped session's listing held across a restart
+        qualifies: (report) => this.listings.qualifies(report), // C6.3's walk (M4): a sheet joins its member only where the hub would list it
         listedSessions: () => Object.entries(this.#state?.listings ?? {}).flatMap(([session, entry]) => (isListingGone(entry.record.body) ? [] : [session])),
       },
+      relayed: () => this.sheetCount?.relayed(), // C6.3's walk (M4): a join refused as not listable, asked again once its project relays
       notifier: this.notifier,
       machineOwners: () => this.#machineOwners(),
       dispatch: (owner, name, input) => {
@@ -437,6 +468,7 @@ export class Endpoint implements EndpointModule {
     // N20: an endpoint whose `rl2.sheet` is withheld offers none of the sheet's rows and not its feed, as a build without it
     const offers = this.#withheld.has('rl2.sheet') ? withoutSheet(authorization.offers ?? OFFERS) : authorization.offers;
     const sheetListed = (channel: RemoteChannel) => this.sheetListed(channel);
+    const sheetCardsListed = (channel: RemoteChannel) => this.sheetCardsListed(channel);
     this.authorizer = new Authorizer({
       ref: () => this.#services?.machine.ref ?? null,
       org: () => {
@@ -466,6 +498,7 @@ export class Endpoint implements EndpointModule {
       sminos: () => this.rl10.sminosCapabilities(), // P5 O8 M6b: the record acts, while sminos advertises `record`
       members: this.rl10.members, // P5 O8 M6b: the `record` rule's lane B placement
       offers,
+      sheetCards: this.sheetCardsOffered(), // C6.3 (V10): the phone's class names the sheet only from this build
       gradeOf: authorization.gradeOf,
       registry: authorization.registry,
     });
@@ -548,6 +581,7 @@ export class Endpoint implements EndpointModule {
       ranks, // the question sheet's C6.1: a sheet act's placement and its reply's standing check
       bindings: sheetBindings,
       records: recordSource,
+      sheetCards: this.sheetCardsOffered(), // C6.3 (V5, V10): the phone's class queries a put only from this build
       now: this.deps.now,
       log,
     });
@@ -601,7 +635,31 @@ export class Endpoint implements EndpointModule {
       backlogBytes: seams.backlogBytes,
       resumeMs: seams.resumeMs,
     });
-    this.planeB = new PlaneB({ dispatch, log, backlogBytes: seams.backlogBytes });
+    this.planeB = new PlaneB({ dispatch, log, backlogBytes: seams.backlogBytes, sheetCardsListed }); // C6.3 (V13): a stopped session's cards
+    // C6.3 (§Q4): the sheet part a `cards` subscription carries, by the one resolver at ownership
+    this.sheetCards = new SheetCards({ dispatch, ranks, bindings: sheetBindings, records: recordSource, sheetCardsListed, log, recheckRetryMs: seams.recheckRetryMs });
+    // C6.3 (§Q5): the sheets' waiting questions in the count, by the one resolver, from this build only (V10)
+    const sheets = options.sheets;
+    this.sheetCount =
+      sheets === undefined || !this.sheetCardsOffered()
+        ? null
+        : new SheetCount({
+            sheets,
+            bindings: sheetBindings,
+            records: recordSource,
+            notifier: this.notifier,
+            members: this.rl10.members,
+            retry: {
+              get: () => this.#state?.sheetCounted?.retry ?? null,
+              set: (retry) => {
+                const state = this.#state;
+                if (state === null || state.refusing !== null) return;
+                state.setSheetCounted({ v: 1, sheets: state.sheetCounted?.sheets ?? null, retry });
+              },
+            },
+            log,
+            ...(seams.recheckRetryMs === undefined ? {} : { recheckRetryMs: seams.recheckRetryMs }),
+          });
     // P5 O8 M7b fix wave: the channel's cursors, under a key in the endpoint's own state (channel-cursors.ts).
     const channelCursors = new ChannelCursors(() => {
       if (this.#state === null) throw new Error('the endpoint has not started');
@@ -632,6 +690,7 @@ export class Endpoint implements EndpointModule {
       transmitDeadlineMs: seams.transmitDeadlineMs,
       authorize: (request, who, now) => this.authorizer.authorize(request, who, now),
       planes: { A: this.planeA, B: this.planeB, feeds: this.planeFeeds },
+      parts: this.sheetCards, // C6.3
       interest: this.interest,
       records: recordSource,
       now: this.deps.now,
@@ -764,6 +823,8 @@ export class Endpoint implements EndpointModule {
         this.#artifactEvent(owner, message); // P5 O7 M5a: a relink, or a linked session's new placement, first
         this.planeB.event(owner, message);
         this.planeFeeds.event(owner, message);
+        this.sheetCards.event(owner, message); // C6.3: a sheet's announcement, or a hint that a binding moved
+        this.sheetCount?.event(owner, message); // C6.3 (§Q5): the same, for the count
         this.calls.event(owner, message); // P5 O7 M6: a record moved under an `each-session` call in flight
         // U9: a lane B session's listing follows its record (archived, its title)
         if (owner === 'machine' && message.name === 'session.changed') void this.rl10.members.recordChanged((message.payload as { record?: unknown } | null)?.record);
@@ -796,6 +857,9 @@ export class Endpoint implements EndpointModule {
     if (state.refusing !== null) return;
     // A provisioning interrupted mid-set (O14 M1) is whole again before anything below reads the directory.
     await completeProvisioning(state, org, log, () => this.rl10.forgetRecords());
+    // C6.3 (the branch review): the hand-off mark read and placed against the index now, a trusted transition, so no
+    // decision's read of a record starts a read of the spine or a write of the mark
+    this.rl10.members.startMarks();
     this.own.open();
     if (state.machineKey !== null) {
       try {
@@ -831,6 +895,8 @@ export class Endpoint implements EndpointModule {
     // No action more; those in flight record their results first (up to 2 s), then the subscriptions and channels close.
     await this.actions.stop();
     this.subscriptions.stop();
+    this.sheetCount?.stop(); // C6.3: the watch outside the spine stops with it
+    this.rl10.members.stopMarks();
     this.streams.stop();
     this.forwards.stop();
     this.leases.stop(); // P5 O7 M5c
@@ -944,6 +1010,10 @@ export class Endpoint implements EndpointModule {
     const parts = this.parts;
     if (parts === null) throw new Error('the endpoint has not started');
     const result = await parts.org.exclusive(() => parts.state.unenroll(this.deps.now()));
+    // C6.3 (§Q5): the count ends with the enrollment: its watch stops (nothing more is written of it), and the notifier
+    // reads the state as it is now (its files moved aside: nothing told, nothing kept), so a new enrollment counts anew
+    this.sheetCount?.stop();
+    this.notifier.restore();
     this.#judgments++;
     this.#speaks = false;
     this.#key = null;
@@ -1076,7 +1146,10 @@ export class Endpoint implements EndpointModule {
   #ensureLink(): void {
     if (this.#stopped) return;
     const enrollment = this.#state?.enrolled ? this.#state.enrollment : null;
-    if (enrollment?.state === 'org-listed' && this.#key !== null && this.#state?.refusing === null && this.links.refusing === undefined) this.hub.start();
+    if (enrollment?.state === 'org-listed' && this.#key !== null && this.#state?.refusing === null && this.links.refusing === undefined) {
+      this.hub.start();
+      this.sheetCount?.start(); // C6.3 (§Q5): sheets are counted, and watched outside the spine, while the machine can tell its hub
+    }
     if (this.#direct !== null && !this.#directStarted && this.#identity() !== null) {
       this.#directStarted = true;
       void this.#direct.start();
@@ -1086,7 +1159,7 @@ export class Endpoint implements EndpointModule {
   /** The machine as RL2's `h2` signs it, while it serves channels: it speaks for its ref, its state sound. */
   #identity(): MachineIdentity | null {
     if (this.#stopped || this.#services === null || this.#key === null || !this.#speaks || this.#state?.refusing !== null || this.#org?.ready !== true) return null;
-    return { ref: this.#services.machine.ref, key: this.#key, build: this.#options.build ?? 'unknown', capabilities: ENDPOINT_CAPABILITIES.filter((c) => !this.#withheld.has(c)) };
+    return { ref: this.#services.machine.ref, key: this.#key, build: this.#options.build ?? 'unknown', capabilities: ENDPOINT_CAPABILITIES.filter((c) => !this.#withheld.has(c) && (c !== 'rl2.sheet-cards' || this.sheetCardsOffered())) };
   }
 
   #listener(env: Record<string, string | undefined>): DirectListener {

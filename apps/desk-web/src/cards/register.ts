@@ -29,11 +29,15 @@ import type { Me } from '../hub/me';
 import type { DeviceHub } from './hub';
 import type { DeviceRecord, DeviceState, DeviceStore } from './device-store';
 import type { OrgStore, SyncResult } from './org-store';
+import { forgetSheets, restoreSheets, revokeSheets } from './sheet-keys';
 
 /** How often a pending device reads the head while it waits for the Mac. */
 export const PENDING_POLL_MS = 5000;
 
 export class RegisterError extends Error {}
+
+/** A Forget the browser's storage could not tell the other tabs of (it stays full with the sheet keys removed). */
+export const FORGET_UNTOLD = 'This browser’s storage is full, so its other tabs could not be told to stop using this pairing. The pairing is kept: close this app’s other tabs, or free some storage, and Forget again.';
 
 /** What the Device panel draws. `record` holds the channel key, a CryptoKey no script can read. */
 export type DeviceView = {
@@ -45,15 +49,36 @@ export type DeviceView = {
   head: { version: number; issued: string } | null;
   /** Why the last read of the hub's state adopted nothing it served; null when it did. */
   refused: string | null;
+  /**
+   * The question sheet's C6.3 (V23a): the record in this browser is another member's than the one signed in. Nothing of
+   * it is started or shown (`record` is null) until it is forgotten.
+   */
+  foreign?: boolean;
 };
 
-const EMPTY: DeviceView = { loaded: false, record: null, fingerprint: null, head: null, refused: null };
+const EMPTY: DeviceView = { loaded: false, record: null, fingerprint: null, head: null, refused: null, foreign: false };
 
 export const useDevice = create<DeviceView>()(() => EMPTY);
+
+/**
+ * The view as the member signed in may use it (the question sheet's C6.3, V23a): a record of another member is none of
+ * theirs, said at once as the panel says it, before any controller has judged it. The app's views read the device
+ * through this, so a page whose member changed in the tab draws nothing of the record it still holds.
+ */
+export function deviceFor(view: DeviceView, member: string): DeviceView {
+  return view.record !== null && view.record.member !== member ? { ...EMPTY, loaded: view.loaded, foreign: true } : view;
+}
+
+/** The view emptied, as a start for a member finds it (nothing of the member before stays drawn while it loads). */
+export function resetDevice(): void {
+  useDevice.setState(EMPTY);
+}
 
 export type DeviceDeps = {
   /** The signed-in member's org, whose device this is. */
   org: string;
+  /** The question sheet's C6.3 (V23a): the signed-in member; a record of another member is held and started for nothing. */
+  member?: string;
   store: DeviceStore;
   orgStore: OrgStore;
   hub: DeviceHub;
@@ -95,6 +120,8 @@ export class DeviceController {
   #record: DeviceRecord | null = null;
   #poll: ReturnType<typeof setInterval> | null = null;
   #stopped = false;
+  /** The record held is another member's than the one signed in (V23a). */
+  #foreign = false;
   /**
    * Every change of the device's record runs here, one after the other: a judgement that began before Forget either
    * wrote before Forget deleted, or finds no record once it runs, so nothing persists past Forget.
@@ -114,18 +141,36 @@ export class DeviceController {
     return this.deps.view ?? useDevice;
   }
 
+  /** The view changed, unless this controller was stopped (a superseded one publishes nothing). */
+  #set(change: Partial<DeviceView>): void {
+    if (!this.#stopped) this.#view.setState(change);
+  }
+
   get record(): DeviceRecord | null {
-    return this.#record;
+    return this.#foreign ? null : this.#record;
   }
 
   /** Reads what the device kept, and brings it up to date with the hub's state when there is a device. */
   async load(): Promise<void> {
     await this.#serially(async () => {
       this.#record = await this.deps.store.load(this.deps.org);
-      if (this.#record !== null) await this.deps.orgStore.load();
+      this.#foreign = this.#record !== null && this.deps.member !== undefined && this.#record.member !== this.deps.member;
+      if (this.#record !== null && !this.#foreign) await this.deps.orgStore.load();
     });
+    if (this.#foreign) {
+      // V23a: another member's pairing starts nothing here, and its sheet keys go at once; Forget clears it
+      const held = this.#record!;
+      const told = revokeSheets(held.member, held.deviceId, 'foreign');
+      forgetSheets();
+      // a full store refused the word to the other tabs: asked again now the sheet keys freed space
+      if (!told && !revokeSheets(held.member, held.deviceId, 'foreign')) console.error('desk: the other tabs could not be told this pairing is another person’s: the store is full');
+      this.#set({ ...EMPTY, loaded: true, foreign: true });
+      return;
+    }
+    // Its own member's pairing: written under again, should another member's sign-in in this tab have revoked it
+    if (this.#record !== null) restoreSheets(this.#record.member, this.#record.deviceId);
     // A pending pairing whose TTL passed while the app was closed reads expired whether or not the hub answers.
-    await this.#judge({ loaded: true });
+    await this.#judge({ loaded: true, foreign: false });
     if (this.#record !== null) {
       this.#watchPending();
       await this.sync().catch((error: unknown) => console.error('desk: reading the org state', error));
@@ -166,8 +211,9 @@ export class DeviceController {
       if (held !== null) await this.deps.orgStore.forget();
       await this.deps.store.save(this.deps.org, record);
       this.#record = record;
+      this.#foreign = false;
     });
-    await this.#publish({ refused: null });
+    await this.#publish({ refused: null, foreign: false });
     this.#watchPending();
     void this.sync().catch((error: unknown) => console.error('desk: reading the org state', error));
     return record;
@@ -178,6 +224,7 @@ export class DeviceController {
    * past it, then the hub read.
    */
   async check(): Promise<void> {
+    if (this.#foreign) return;
     await this.#judge();
     if (this.#record?.state.kind === 'pending') await this.sync();
   }
@@ -185,16 +232,16 @@ export class DeviceController {
   /** Reads the hub's state after the held head, verified against the device's pins; the device's state after it. */
   async sync(): Promise<DeviceState['kind'] | null> {
     const record = this.#record;
-    if (record === null) return null;
+    if (record === null || this.#foreign) return null;
     const result = await this.deps.orgStore.sync(this.#pins(record));
-    this.#view.setState({ refused: result.refused ?? null });
+    this.#set({ refused: result.refused ?? null });
     await this.#judge();
     return this.#record?.state.kind ?? null;
   }
 
   /** A `state` notice from the registry socket: read the state when it is newer than the head held. */
   noticed(version: number): void {
-    if (this.#record === null) return;
+    if (this.#record === null || this.#foreign) return;
     const held = this.deps.orgStore.held()?.head.state.version ?? 0;
     if (version > held) void this.sync().catch((error: unknown) => console.error('desk: reading the org state', error));
   }
@@ -202,20 +249,29 @@ export class DeviceController {
   /** Re-reads the state for `reason` (org-store.ts's `refresh`: at most once a minute for each reason). */
   refresh(reason: string): Promise<SyncResult | null> {
     const record = this.#record;
-    if (record === null) return Promise.resolve(null);
+    if (record === null || this.#foreign) return Promise.resolve(null);
     return this.deps.orgStore.refresh(reason, this.#pins(record));
   }
 
   /** Deletes the device's record, its keys with it, and the org state it held. Its entry in the org state stays until
-   * the owner's Mac removes it (`deployment admin remove-device`). */
+   * the owner's Mac removes it (`deployment admin remove-device`). The question sheet's C6.3: every sheet key this
+   * browser keeps goes with it. */
   async forget(): Promise<void> {
     this.#stopPoll();
+    // The pairing's writes refused first, in every tab, so a Send in flight in any of them recreates no key once they are
+    // removed. A full store may refuse that word to the other tabs: it is asked again once the sheet keys freed space,
+    // and a Forget the other tabs cannot be told of fails, the pairing kept, rather than leave them writing under it.
+    const held = this.#record;
+    const told = held === null || revokeSheets(held.member, held.deviceId);
+    forgetSheets();
+    if (held !== null && !told && !revokeSheets(held.member, held.deviceId)) throw new RegisterError(FORGET_UNTOLD);
     await this.#serially(async () => {
       this.#record = null;
+      this.#foreign = false;
       await this.deps.store.forget(this.deps.org);
       await this.deps.orgStore.forget();
     });
-    this.#view.setState({ ...EMPTY, loaded: true });
+    this.#set({ ...EMPTY, loaded: true });
   }
 
   stop(): void {
@@ -237,6 +293,7 @@ export class DeviceController {
 
   /** The device's state against the head now held and the local clock, kept when it moved. */
   async #judge(change: Partial<DeviceView> = {}): Promise<void> {
+    if (this.#foreign) return;
     await this.#serially(async () => {
       const record = this.#record;
       if (record === null) return;
@@ -257,7 +314,7 @@ export class DeviceController {
       const fingerprint = record === null ? null : await pairingFingerprint(this.deps.org, record.member, deviceEntry(record));
       if (this.#record !== record) continue;
       const head = this.deps.orgStore.held()?.head ?? null;
-      this.#view.setState({ ...change, record, fingerprint, head: head === null ? null : { version: head.state.version, issued: head.state.issued } });
+      this.#set({ ...change, record, fingerprint, head: head === null ? null : { version: head.state.version, issued: head.state.issued } });
       return;
     }
   }

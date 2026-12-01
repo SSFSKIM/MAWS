@@ -11,15 +11,52 @@
 // one kind reads `lane`), `lost` tells the caller what it is told of a session it holds nothing on, `moved` prepares the
 // check again and calls the step once more (`moved` again is `unavailable`), and `unavailable` (or a preparation's
 // SheetUnavailable) is `unavailable`. A path naming several sessions calls the step for each in the one step it sends.
+//
+// The question sheet's C6.3 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md §Q3, V1 and V2): the phone's
+// class stands on a sheet only by ownership, which is not a rank (a share at `manage` is not ownership). So the step also
+// judges the floor `'own'` (`SessionRanks.owns`), every read and order as for a rank, and a lane B verdict says the app
+// session it placed the engine session on. Which floor a channel takes on a sheet path, and the word a caller who lost
+// it hears, are `classFloor`, `lostAs` and `refusedAs`: no path chooses them itself.
+import type { DeviceClass } from 'org-protocol';
 import type { SessionRank } from '@shared/ipc/grades';
 import type { SessionRanks } from './authorize';
 import type { EndpointServices } from './services';
 import type { RecordSource } from './sources';
 import { askSheetSession, sheetPlacement, SheetUnavailable, type SheetBindingSource, type SheetIndexed } from './targets';
 
-export type SheetVerdict = { is: 'holds'; lane: 'A' | 'B' } | { is: 'lost' } | { is: 'moved' } | { is: 'unavailable' };
-export type SheetStanding = (session: string, grade: SessionRank) => SheetVerdict;
+/** What a sheet path is judged at: a session rank, or (C6.3's V1, the phone's class) ownership of the session. */
+export type SheetFloor = SessionRank | 'own';
+/** `unavailable` with `unread`: the bindings were ready and this session's own binding read failed (C6.3, V1). */
+export type SheetVerdict = { is: 'holds'; lane: 'A' } | { is: 'holds'; lane: 'B'; appSessionId: string } | { is: 'lost' } | { is: 'moved' } | { is: 'unavailable'; unread?: true };
+export type SheetStanding = (session: string, floor: SheetFloor) => SheetVerdict;
 export type SheetStandingContext = { ranks(member: string): Promise<SessionRanks>; dispatch: EndpointServices['dispatch']; bindings: SheetBindingSource; records: Pick<RecordSource, 'record'> };
+
+/**
+ * C6.3 (V2): the floor a channel of `clientClass` takes on a sheet path a native device takes at `grade`: ownership for
+ * the phone's class, whatever the rank; the rank itself for a native device.
+ */
+export function classFloor(clientClass: DeviceClass, grade: SessionRank): SheetFloor {
+  return clientClass === 'web-cards' ? 'own' : grade;
+}
+
+/** C6.3 (V1): what a caller of `clientClass` who does not stand at its floor on a sheet hears: `class` for the phone, else `grade`. */
+export function lostAs(clientClass: DeviceClass): 'class' | 'grade' {
+  return clientClass === 'web-cards' ? 'class' : 'grade';
+}
+
+/** C6.3 (V1): the verdict of a session whose own binding could not be read while the bindings were ready. */
+export const UNREAD = { is: 'unavailable', unread: true } as const;
+
+/**
+ * C6.3 (V1, V12): what a caller of `clientClass` is told for a verdict that is neither `holds` nor `moved`. `lost` is
+ * `lostAs`. `unavailable` is the bindings not readable, said as such to every caller; but where they were ready and this
+ * session's own binding could not be read, the caller's ownership was not established, which the phone's class hears
+ * as `class`. A native device hears `unavailable` for both, as C6.1 built it.
+ */
+export function refusedAs(clientClass: DeviceClass, verdict: { is: 'lost' } | { is: 'unavailable'; unread?: true }): 'class' | 'grade' | 'unavailable' {
+  if (verdict.is === 'lost') return lostAs(clientClass);
+  return verdict.unread === true && clientClass === 'web-cards' ? 'class' : 'unavailable';
+}
 
 /** The step asked with no session: what it answers before any session is looked at (`moved`, `unavailable`), else `lost`; no binding is read. */
 export const NO_SESSION = '';
@@ -33,7 +70,7 @@ export async function prepareSheetStanding(member: string, ctx: SheetStandingCon
 
 /** The step over ranks already read, capturing nothing else: each call reads the bindings, the kind and the rank as they are then. */
 export function standingOver(ranks: SessionRanks, ctx: Pick<SheetStandingContext, 'bindings' | 'records'>): SheetStanding {
-  return (session, grade) => {
+  return (session, floor) => {
     if (!ranks.current()) return { is: 'moved' };
     // asked before any session is looked at, so alike for every session and for none
     if (!ctx.bindings.ready()) return { is: 'unavailable' };
@@ -43,10 +80,12 @@ export function standingOver(ranks: SessionRanks, ctx: Pick<SheetStandingContext
     try {
       indexed = ctx.bindings.of(session);
     } catch {
-      return { is: 'unavailable' };
+      return { is: 'unavailable', unread: true };
     }
     const placement = sheetPlacement(session, indexed, ctx.records);
-    return placement !== null && ranks.holds(placement, grade) ? { is: 'holds', lane: placement.target.lane } : { is: 'lost' };
+    if (placement === null || !(floor === 'own' ? ranks.owns?.(placement) === true : ranks.holds(placement, floor))) return { is: 'lost' };
+    const { target } = placement;
+    return target.lane === 'A' ? { is: 'holds', lane: 'A' } : { is: 'holds', lane: 'B', appSessionId: target.appSessionId };
   };
 }
 

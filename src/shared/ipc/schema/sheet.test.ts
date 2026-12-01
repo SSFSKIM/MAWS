@@ -5,6 +5,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { MACHINE_EVENTS } from '../schema';
+import { classifyWireChange, type WireManifest } from '../wire';
 import { validateCommandInput, validateCommandOutput, validateEventPayload } from '../validate';
 import { commands, events } from './sheet';
 
@@ -13,10 +14,11 @@ const SESSION = '5eed0000-0000-4000-8000-000000000004';
 const summary = { session: SESSION, appSessionId: null, title: null, live: null, seq: 2, open: 1, queued: 0, pending: 0, hidden: 0, oldestAskedAt: '2026-11-23T09:59:00.000Z', unreadable: false };
 
 describe('the sheet namespace on the wire', () => {
-  it('is the machine’s, eight commands and one event, and the event is among the machine host’s', () => {
+  it('is the machine’s, ten commands and one event, and the event is among the machine host’s', () => {
     expect(Object.fromEntries(Object.entries(commands).map(([name, spec]) => [name, spec.owner]))).toEqual({
       'sheet.list': 'machine', 'sheet.read': 'machine', 'sheet.put': 'machine', 'sheet.body': 'machine', 'sheet.upload': 'machine',
       'sheet.view': 'machine', 'sheet.lookup': 'machine', 'sheet.session': 'machine', // the question sheet's C6.1
+      'sheet.cards': 'machine', 'sheet.cardsBody': 'machine', // the question sheet's C6.3
     });
     expect(Object.keys(events)).toEqual(['sheet.changed']);
     expect(MACHINE_EVENTS).toContain('sheet.changed');
@@ -62,5 +64,21 @@ describe('the sheet namespace on the wire', () => {
     expect(validateCommandOutput('sheet.upload', { ok: true, path: 'uploads/maws-0.png' }).ok).toBe(true);
     expect(validateEventPayload('sheet.changed', { session: SESSION, summary }).ok).toBe(true);
     expect(validateEventPayload('sheet.changed', { session: SESSION, summary: null }).ok).toBe(true);
+  });
+});
+
+// The question sheet's C6.3 (M1's Proves): what M1 added to the wire classifies as additions alone. The manifest before
+// M1 (6a04e7dc2's) is the committed one less what M1 added: its two commands and `sheet.put`'s `bound`, at minor 67;
+// the two were compared whole when this case was written, and differ in nothing else.
+describe('the phone’s additions to the wire', () => {
+  it('are additive against the manifest before them, with nothing breaking', () => {
+    const current = JSON.parse(readFileSync(join(__dirname, '../wire-manifest.json'), 'utf8')) as WireManifest;
+    const previous = structuredClone(current);
+    previous.minor = current.minor - 1;
+    delete previous.entries['commands.sheet.cards'];
+    delete previous.entries['commands.sheet.cardsBody'];
+    delete (previous.entries['commands.sheet.put'] as { input: { properties: Record<string, unknown> } }).input.properties.bound;
+    expect(classifyWireChange(previous, current)).toEqual({ additive: ['commands.sheet.cards', 'commands.sheet.cardsBody', 'commands.sheet.put.input.properties.bound'], breaking: [] });
+    expect(current.entries['commands.sheet.put']).toMatchObject({ input: { required: ['session', 'lines'] } });
   });
 });

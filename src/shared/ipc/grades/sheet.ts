@@ -16,4 +16,6 @@ export const grades = {
   'sheet.view': { floor: 'view', byEffect: true },
   'sheet.lookup': { floor: 'view', byEffect: true },
   'sheet.session': 'internal', // the endpoint's read of the index, as it asks machine.op
+  'sheet.cards': 'internal', // C6.3: the phone's cut of a view, the endpoint's for a `cards` subscription it admitted
+  'sheet.cardsBody': 'internal', // C6.3: an open question's reference's body, the endpoint's for a call it admitted
 } as const satisfies CommandGrades<'sheet'>;

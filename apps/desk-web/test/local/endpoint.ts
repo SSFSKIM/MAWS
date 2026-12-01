@@ -9,21 +9,40 @@
 //
 // The org: the owner (the local runner's admin, signed in by the stand-in's default identity), who owns the machine and
 // holds the admin device a1 and the phone; B, a second member with one Mac, who owns `la-b` and `app-b`.
+//
+// The question sheet's C6.3 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md M5): the machine's sheets, as
+// test/endpoint/sheet-world.ts builds them: the real sheet service over a scratch sminos home with the stand-in door, its
+// remote side over an index table the suite owns (`sheet.bind`, which is also the endpoint's bindings), and `machine.op`
+// over a real ledger, so a phone's put crosses every layer; every request the endpoint makes of the machine is logged
+// (`sheet.asked`); `sheet.busyNext` answers the next put as a door that was busy (the stand-in door's own busy is fixed
+// when the service starts). `without` withholds capabilities from the endpoint's `h2` (an older endpoint), and `pairing`
+// pairs a browser as B too. For C6.3's screens rig (M6, e2e-hub/cards-sheet.shots.ts): `count` gives the endpoint the
+// seam that counts sheets toward the hub's number (what this service holds, read as `mawsd`'s seam reads it), so the
+// board lists a session its questions wait on; `sheet.ready` makes the bindings the endpoint reads not ready, as a Mac whose index cannot be read.
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { base64urlEncode, encodePairingCode, endorseDevice, generateSigningKey, type Action, type ByteDuplex, type DeviceIdentity, type SignedOrgState } from 'org-protocol';
 import { SoftwareAuthenticator } from 'org-protocol/test-support';
 import { encodeEnrollmentCodeV2, ORG_STATE_PATH, PENDING_DEVICES_PATH, type EnrollmentIssued, type OrgStateView, type PendingDevice } from 'desk-hub/protocol';
 import { create } from 'zustand';
-import type { HandlerContext } from '@shared/ipc/client';
+import { endableClientRef, type ClientRef, type HandlerContext } from '@shared/ipc/client';
 import type { HostResponse } from '@shared/ipc/host-protocol';
 import { OpLedger } from '@shared/host/op-ledger';
-import type { CommandInput } from '@shared/ipc/schema';
+import type { CommandInput, CommandName } from '@shared/ipc/schema';
 import { validateCommandInput } from '@shared/ipc/validate';
+import { liveIds, waitingIds } from '@shared/sheet/cards';
 import { judgeEntry } from '../../../desk-hub/deploy/admin';
 import { opCommands } from '../../../../src/engine-host/ops';
-import { createEndpoint, type Endpoint } from '../../../../src/endpoint';
+import { createEndpoint, type Endpoint, type SheetWaiting, type SheetWaitingSource } from '../../../../src/endpoint';
+import type { SheetBindingSource, SheetIndexed } from '../../../../src/endpoint/targets';
+import { registerMachineOps } from '../../../../src/services/machine-ops';
+import { registerSheetRemote, type SheetBindings } from '../../../../src/services/sheet/remote';
+import { createSheetService, registerSheet } from '../../../../src/services/sheet/service';
+import { fakeBus } from '../../../../test/support/fake-bus';
 import { fakeServices, type FakeServices } from '../../../../test/endpoint/fake-services';
 import { startLocalHub, LOCAL_ORG, type LocalHub, type Member } from '../../../../test/endpoint/local-hub';
-import { newDevice, revokedDevice } from '../../../../test/endpoint/org-fixtures';
+import { newDevice, revokedDevice, type TestDevice } from '../../../../test/endpoint/org-fixtures';
 import type { FakeSminos } from '../../../../test/endpoint/rl10/fake-sminos';
 import { FakeEngineHost, laneAMember, plane, PROJECT, Records, sminos, type Fixture, type HostSession } from '../../../../test/endpoint/sub-harness';
 import type { Me } from '../../src/hub/me';
@@ -45,6 +64,9 @@ export async function until<T>(probe: () => T | null | false | undefined | Promi
     await sleep(10);
   }
 }
+
+/** The stand-in door (test/support/fake-sminos-cli.mjs), named by path: test/support/sheet-records.ts reads `__dirname`. */
+const FAKE_SMINOS = resolve(import.meta.dirname, '../../../../test/support/fake-sminos-cli.mjs');
 
 const ok = (value: unknown): HostResponse => ({ t: 'res', id: '0', ok: true, value });
 const no = (code: 'invalid_input'): HostResponse => ({ t: 'res', id: '0', ok: false, error: { code, message: code } });
@@ -196,9 +218,23 @@ export type World = {
   removePhone(): Promise<SignedOrgState>;
   /**
    * A pairing for another `web-cards` device (a browser's, M5): the code the owner's Mac would print for the hub at
-   * `url`, and its approval as `deployment admin pair` gives it once the device posted its entry.
+   * `url`, and its approval as `deployment admin pair` gives it once the device posted its entry. `member` B (the
+   * question sheet's C6.3): B's own pairing, approved by B's Mac.
    */
-  pairing(): Promise<{ code: string; approve(): Promise<void> }>;
+  pairing(member?: string): Promise<{ code: string; approve(): Promise<void> }>;
+  /** The question sheet's C6.3: the machine's sheets. */
+  sheet: {
+    /** The scratch sminos home whose `sheet/<engine session>/` records the sheet service reads. */
+    home: string;
+    /** The index's row: `engine` (an engine session) is MAWS-run, its record of the app session `app`. */
+    bind(engine: string, app: string): void;
+    /** Every request the endpoint made of the machine's services and hosts, `<owner> <name>`, in order. */
+    asked: string[];
+    /** The next put is answered as a busy door answers it, and goes no further. */
+    busyNext(): void;
+    /** Whether the bindings the endpoint reads are ready (true at the start); false, as a Mac whose index cannot be read. */
+    ready(ready: boolean): void;
+  };
   stop(): Promise<void>;
 };
 
@@ -209,6 +245,10 @@ export type WorldOptions = {
    * origin against the hub its enrollment named.
    */
   localhost?: boolean;
+  /** The question sheet's C6.3: capabilities withheld from the endpoint's `h2`, as an endpoint of an earlier build lists. */
+  without?: string[];
+  /** C6.3's screens rig: the sheets' waiting questions counted toward the hub's number, read from this service as `mawsd`'s seam reads it. */
+  count?: boolean;
 };
 
 /** Starts the world; a failure on the way stops what was started. */
@@ -237,8 +277,10 @@ async function build(stops: Array<() => unknown>, stop: () => Promise<void>, opt
   const url = options.localhost === true ? hub.url.replace('127.0.0.1', 'localhost') : hub.url;
   const admin = await hub.admin();
   const B = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+  const people = new Map<string, { email: string; mac: TestDevice }>();
   const b1 = await newDevice('b1');
   await admin.amend('member B', (s) => void s.members.push({ id: B, email: 'b@example.com', role: 'member', devices: [b1.device] }));
+  people.set(B, { email: 'b@example.com', mac: b1 });
 
   // The machine: the endpoint module enrolled the v2 way and listed as the owner's.
   const services = fakeServices();
@@ -269,12 +311,27 @@ async function build(stops: Array<() => unknown>, stop: () => Promise<void>, opt
     if (!checked.ok) return no('invalid_input');
     return ok(name === 'host.op' ? await ops.op(checked.value as CommandInput<'host.op'>, { client: {} } as HandlerContext) : await ops.opQuery(checked.value as CommandInput<'host.opQuery'>));
   };
+  const sheet = sheetMachine(host);
+  stops.push(() => sheet.stop());
+  const routed = services.dispatch;
+  services.dispatch = async (owner, name, input, client, reader) => {
+    sheet.asked.push(`${owner} ${name}`);
+    if (sheet.serves(owner, name)) return sheet.dispatch(name, input, client);
+    // As the engine host answers a session it holds no row for (a MAWS-run session whose process ended)
+    const app = (input as { appSessionId?: unknown } | null)?.appSessionId;
+    if (owner === 'engine-host' && (name === 'session.status' || name === 'session.pendingItems') && typeof app === 'string' && !host.sessions.has(app)) {
+      return { t: 'res', id: '0', ok: false, error: { code: 'internal', message: `unknown session ${app}` } };
+    }
+    return routed(owner, name, input, client, reader);
+  };
   let endpoint: Endpoint | null = null;
   endpoint = createEndpoint({
     build: 'cards-local',
     sleep: (ms) => sleep(Math.min(ms, 50)),
-    env: {},
+    env: options.without === undefined ? {} : { MAWS_E2E: '1', MAWS_E2E_ENDPOINT_WITHOUT: options.without.join(',') },
     authorization: { records, checkouts: { known: (path) => endpoint?.rl10.members.known(path) ?? false }, settingsMode: () => 'default' },
+    sheetBindings: sheet.bindings.endpoint,
+    ...(options.count === true ? { sheets: sheet.waiting } : {}),
   });
   const started = endpoint;
   records.bindLaneA(started.rl10.members);
@@ -316,12 +373,14 @@ async function build(stops: Array<() => unknown>, stop: () => Promise<void>, opt
       if (engine !== null) records.set({ lane: 'B', session: engine, owners }, appSessionId);
       return session;
     },
-    async pairing() {
+    async pairing(member = admin.id) {
       const k = crypto.getRandomValues(new Uint8Array(16));
       const head = await admin.head();
-      const code = encodePairingCode({ hub: url, org: LOCAL_ORG, member: admin.id, roots: head.state.root.keys, recoveryPub: head.state.root.recoveryPub, k: base64urlEncode(k) });
-      return { code, approve: () => approvePending(hub.person(), admin, k) };
+      const code = encodePairingCode({ hub: url, org: LOCAL_ORG, member, roots: head.state.root.keys, recoveryPub: head.state.root.recoveryPub, k: base64urlEncode(k) });
+      const person = people.get(member);
+      return { code, approve: () => (person === undefined ? approvePending(hub.person(), admin, k) : approvePending(hub.person(person.email), admin, k, { member, by: person.mac })) };
     },
+    sheet: { home: sheet.home, bind: (engine: string, app: string) => sheet.bindings.rows.set(engine, app), asked: sheet.asked, busyNext: sheet.busyNext, ready: (ready: boolean) => void (sheet.bindings.ready = ready) },
     async removePhone() {
       const head = await admin.head();
       const device = head.state.members.find((m) => m.id === admin.id)?.devices.find((d) => d.id === phone.record.deviceId);
@@ -426,19 +485,116 @@ async function registerPhone(hub: LocalHub, url: string, admin: Member, ref: str
   };
 }
 
-/** The Mac's side of a pairing: the one pending entry answering the secret `k`, judged, endorsed and signed in. */
-async function approvePending(person: ReturnType<LocalHub['person']>, admin: Member, k: Uint8Array): Promise<void> {
+/**
+ * The Mac's side of a pairing: the one pending entry answering the secret `k`, judged, endorsed and signed in. `of`
+ * (the question sheet's C6.3): another member's pairing, endorsed by that member's Mac, the admin signing it in.
+ */
+async function approvePending(person: ReturnType<LocalHub['person']>, admin: Member, k: Uint8Array, of?: { member: string; by: TestDevice }): Promise<void> {
+  const member = of?.member ?? admin.id;
+  const by = of?.by.stepUp ?? admin.device.stepUp;
   const { pending } = await person.json<{ pending: PendingDevice[] }>(PENDING_DEVICES_PATH);
   const listed = new Set((await admin.head()).state.members.flatMap((m) => m.devices.map((d) => d.id)));
   const answering = [];
   for (const entry of pending) {
-    const judged = await judgeEntry(entry, { org: LOCAL_ORG, member: admin.id, k, class: 'web-cards', listed });
+    const judged = await judgeEntry(entry, { org: LOCAL_ORG, member, k, class: 'web-cards', listed });
     if (judged.ok) answering.push(judged.device);
   }
   if (answering.length !== 1) throw new Error(`${answering.length} entries answered the pairing code`);
   const [device] = answering;
-  const endorsement = await endorseDevice(LOCAL_ORG, admin.id, device, admin.device.stepUp.privateKey, admin.device.stepUp.pub);
-  await admin.amend('a web-cards device listed', (s) => void s.members.find((m) => m.id === admin.id)!.devices.push({ ...device, endorsement }));
+  const endorsement = await endorseDevice(LOCAL_ORG, member, device, by.privateKey, by.pub);
+  await admin.amend('a web-cards device listed', (s) => void s.members.find((m) => m.id === member)!.devices.push({ ...device, endorsement }));
+}
+
+/** The index's rows, one table: engine session → its app session. The spine's `sheet.session` and the endpoint read it. */
+class SheetIndex {
+  readonly rows = new Map<string, string>();
+  /** Whether the endpoint's side reads as ready; the spine's own `sheet.session` side always is. */
+  ready = true;
+  readonly spine: SheetBindings = {
+    ready: () => true,
+    of: (session) => {
+      const app = this.rows.get(session);
+      return app === undefined ? null : { appSessionId: app, launchedBy: null };
+    },
+  };
+  readonly endpoint: SheetBindingSource = {
+    ready: () => this.ready,
+    of: (session): SheetIndexed => {
+      const app = this.rows.get(session);
+      return app === undefined ? null : { appSessionId: app };
+    },
+  };
+}
+
+/**
+ * The machine's sheets on the spine (test/endpoint/sheet-world.ts' assembly): the sheet service over a scratch sminos
+ * home and the stand-in door, its remote side over the index table, and `machine.op` over a ledger of its own; the
+ * service's announcements are the machine's events. `serves` says which `machine` requests are its.
+ */
+function sheetMachine(host: FakeEngineHost) {
+  const home = mkdtempSync(join(tmpdir(), 'desk-sheet-home-'));
+  const ops = mkdtempSync(join(tmpdir(), 'desk-sheet-ops-'));
+  const barrier = join(ops, 'door-open'); // the stand-in door's barrier, open
+  writeFileSync(barrier, '');
+  const bindings = new SheetIndex();
+  const bus = fakeBus();
+  const service = createSheetService({
+    home: Promise.resolve(home),
+    shell: Promise.resolve({ PATH: process.env.PATH ?? '', FAKE_SMINOS_BARRIER: barrier }),
+    env: { MAWS_SMINOS_CLI: FAKE_SMINOS },
+    configHome: Promise.resolve(join(home, 'no-config')),
+    sessionOf: () => null,
+    onSessionsChanged: () => () => {},
+    emit: (name, payload) => {
+      if (bus.emit(name, payload)) host.emitMachine(name, payload);
+    },
+    timing: { pollMs: 40, debounceMs: 10 },
+  });
+  registerSheet(service, bus.register);
+  registerSheetRemote(service, bus.register, { bindings: bindings.spine });
+  registerMachineOps(bus, OpLedger.open(ops, 'spine-ops.jsonl'));
+  const asker = endableClientRef('endpoint');
+  // What the service holds, as `mawsd`'s seam hands it to an endpoint that counts sheets (src/mawsd/sheet-seam.ts, which
+  // this harness does not import: its spine types reach the whole spine). The spine here is always loaded, so the watch
+  // outside the spine has nothing to do and no load to ask for.
+  const waitingOf = (session: string, stamp: string | null): SheetWaiting => {
+    const model = service.verified(session);
+    return model === null ? { ids: null, live: null, stamp } : { ids: waitingIds(model), live: liveIds(model), stamp };
+  };
+  const waiting: SheetWaitingSource = {
+    all() {
+      const held = service.held();
+      return held === null ? null : { complete: held.complete, records: new Map([...held.records].map(([session, stamp]) => [session, waitingOf(session, stamp)])) };
+    },
+    of(session) {
+      const held = service.held();
+      if (held === null) return null;
+      return held.records.has(session) ? waitingOf(session, held.records.get(session) ?? null) : undefined;
+    },
+    onInventory: (listener) => service.onInventory(listener),
+    watch: () => () => {},
+    load: () => {},
+  };
+  return {
+    home,
+    bindings,
+    waiting,
+    asked: [] as string[],
+    /** The next put is answered as a busy door answers it, and goes no further. */
+    busyNext: () => {
+      const off = bus.intercept('sheet.put', async () => {
+        off();
+        return { ok: false as const, why: 'busy' as const, message: 'The sheet is being written. Try again.' };
+      });
+    },
+    serves: (owner: string, name: string) => owner === 'machine' && (name.startsWith('sheet.') || name === 'machine.op' || name === 'machine.opQuery'),
+    dispatch: async (name: string, input: unknown, client?: ClientRef): Promise<HostResponse> => ({ t: 'res', id: '0', ...(await bus.main(name as CommandName, input, { client: client ?? asker, remote: true })) }) as HostResponse,
+    stop: () => {
+      service.stop();
+      rmSync(home, { recursive: true, force: true });
+      rmSync(ops, { recursive: true, force: true });
+    },
+  };
 }
 
 /** `channel`, keeping a copy of each action it sends as it left (for a replay, or another action's assertion). */

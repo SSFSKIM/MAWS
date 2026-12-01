@@ -5,6 +5,7 @@ export const SHEET_TIMING = {
   rootPollMs: 250, // while the sheet's root does not exist, how often it is looked for: its first record shows within a second
   debounceMs: 50, // a record re-read this long after a change under it
   probeMs: 10_000, // the locator's probe (`sminos sheet show`), at most
+  cardsDoorMs: 5_000, // C6.3's walk (M4): how long the phone's page waits on the door's first location, within a host read's 10 s
   putMs: 25_000, // one put, the probe and the door together: the door can wait on the record's lock and on the session's bridge, ten seconds each
 } as const;
 

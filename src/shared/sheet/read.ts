@@ -153,12 +153,16 @@ function bounded(outcome: StoredOutcome): SheetOutcome {
     asker: cutAsker(outcome.question.asker),
   };
   if (outcome.kind !== 'answer') return { ...outcome, question };
-  return {
+  // `receiptCut` is the phone's alone (`cardsOutcome` sets it from the whole text): a record's field of that name is not
+  // taken, so a later sminos field can neither draw a cut that never happened nor fail the model's schema.
+  const answer: SheetOutcome & { receiptCut?: unknown } = {
     ...outcome,
     question,
     places: outcome.picks.filter((pick) => labels.includes(pick)).map((pick) => labels.indexOf(pick) + 1),
     picks: outcome.picks.map((pick) => cut(pick, CUT_LABEL)),
   };
+  delete answer.receiptCut;
+  return answer;
 }
 
 // Every string of a value, keys included, with each lone surrogate written as U+FFFD (the README's "A reader never

@@ -583,6 +583,8 @@
   "settings.usageControls",
   "settings.userEngineDefaults",
   "sheet.body",
+  "sheet.cards",
+  "sheet.cardsBody",
   "sheet.list",
   "sheet.lookup",
   "sheet.put",

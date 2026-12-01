@@ -58,6 +58,27 @@ export async function listRecords(home: string): Promise<string[]> {
   return out.sort();
 }
 
+/**
+ * The directories a watch of the sheet's root does not descend into (`watchTree`'s prune, by the path under the root):
+ * anything below a record's own directory, and every directory that is no session id (`surfaces/`, which C4's page
+ * server writes every ten seconds, among them). The service's watch and C6.3's watch outside the spine both prune by it.
+ */
+export const pruneSheetDirectory = (dir: string): boolean => dir.includes('/') || !isSheetSession(dir);
+
+/**
+ * A record's stamp: `state.json` and the inbox, each by size and modification time (`-` for one that is not there). It
+ * says a record changed and nothing of what it holds. What the service's poll compares, and (C6.3, V18) what the watch
+ * outside the spine compares with the stamp the notifier kept.
+ */
+export async function recordStamp(home: string, session: string): Promise<string> {
+  const record = join(sheetRoot(home), session);
+  const one = async (name: string) => {
+    const st = await stat(join(record, name), { bigint: true }).catch(() => null);
+    return st === null ? '-' : `${st.size}:${st.mtimeNs}`;
+  };
+  return `${await one('state.json')}|${await one('inbox.jsonl')}`;
+}
+
 /** The file system as a reader touches it; a test moves a record under the reader through it. */
 export interface RecordIo {
   /** What `lstat` finds at a path; null only when nothing is there (ENOENT, ENOTDIR), and it throws on any other failure. */

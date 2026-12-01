@@ -7,21 +7,29 @@
 // the bindings the endpoint is made with, so the two never differ. A request to the machine can be held (`hold`), the
 // stand-in door can be held at its barrier (`door`), and every request is logged (`asked`).
 //
-// The org: A, an admin who owns the machine (a1); B, a member (b1, a Mac; bw, the phone's web-cards device); C, a member
-// (c1). Every session, record and text is invented.
+// The org: A, an admin who owns the machine (a1); B, a member (b1, a Mac; bw, the phone's web-cards device, with a passkey
+// in the org state and the authenticator that signs for it); C, a member (c1). Every session, record and text is invented.
+//
+// The question sheet's C6.3 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md M2): a device may list
+// capabilities (`open`'s third argument); the sheet service's events reach the endpoint as the machine's (`sheet.changed`),
+// and a suite says a hint of its own (`emit`); the machine answers `session.get` from the index table (a lane B
+// subscription's placement); and an engine host stands in for MAWS-run sessions (`engine`): one it runs answers
+// `session.status` and `session.pendingItems`, any other `unknown session`, as the real one does for a session it holds
+// no row for. A suite may connect sminos on RL10 (`sminos`), for a terminal session's bridge, and read every request and
+// every read of the records in one order (`trace`).
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { base64urlEncode, generateSigningKey, keyId, memoryOrgView, NO_CERTIFICATES, type SignedOrgState, type SigningKey } from 'org-protocol';
+import { base64urlEncode, type ByteDuplex, generateSigningKey, keyId, memoryOrgView, NO_CERTIFICATES, type SignedOrgState, type SigningKey } from 'org-protocol';
 import { SoftwareAuthenticator } from '../../apps/org-protocol/test-support/authenticator.ts';
 import { TestDevice as Device } from '../../apps/org-protocol/test-support/test-device.ts';
 import { OpLedger } from '@shared/host/op-ledger';
 import { endableClientRef } from '@shared/ipc/client';
 import type { HostResponse } from '@shared/ipc/host-protocol';
 import type { CommandName } from '@shared/ipc/schema';
-import { createEndpoint, type Endpoint } from '../../src/endpoint';
+import { createEndpoint, type Endpoint, type SheetWaitingSource } from '../../src/endpoint';
 import { EndpointOrg } from '../../src/endpoint/org-sync';
 import type { SessionRecord, SessionTarget } from '../../src/endpoint/sources';
 import { EndpointState } from '../../src/endpoint/state/store';
@@ -34,6 +42,8 @@ import { FAKE_SMINOS } from '../support/sheet-records';
 import { SheetDevice } from '../support/sheet-device';
 import { dialDirect } from './carriers';
 import { fakeServices, type FakeServices } from './fake-services';
+import type { FakeSminos } from './rl10/fake-sminos';
+import { PROJECT, sminos as connectSminos, type Fixture } from './sub-harness';
 import { endorsed, genesis, iso, memberId, newDevice, successor, type TestDevice } from './org-fixtures';
 
 const ORG = 'org-sheet';
@@ -66,6 +76,8 @@ export class IndexTable {
   endpointReads = 0;
   /** The endpoint's read fails (a SQLite error) while still `ready`, as the index's synchronous read can. */
   endpointFails = false;
+  /** C6.3: the spine's named read (`sheet.session` for a session) fails while still `ready`, as it can there too. */
+  spineFails = false;
   bind(session: string, appSessionId: string, launchedBy?: string): void {
     this.rows.set(session, { appSessionId, ...(launchedBy === undefined ? {} : { launchedBy }) });
   }
@@ -73,6 +85,7 @@ export class IndexTable {
   readonly spine: SheetBindings = {
     ready: () => this.ready,
     of: (session) => {
+      if (this.spineFails) throw new Error('SQLITE_IOERR: disk I/O error');
       const row = this.rows.get(session);
       return row === undefined ? null : { appSessionId: row.appSessionId, launchedBy: row.launchedBy ?? null };
     },
@@ -92,6 +105,8 @@ export class IndexTable {
 /** sminos's records as the endpoint reads them, and which app sessions were handed off (a record seen for them). */
 export class Records {
   readonly held = new Map<string, SessionRecord>();
+  /** Where each read of a record is said, `record <lane>` (the world's `trace`). */
+  trace: string[] | null = null;
   readonly handed = new Set<string>();
   readonly #listeners = new Set<(target: SessionTarget) => void>();
   set(record: SessionRecord, target: SessionTarget = record.lane === 'A' ? { lane: 'A', session: record.session } : { lane: 'B', session: record.session, appSessionId: '' }): void {
@@ -106,7 +121,10 @@ export class Records {
     for (const listener of [...this.#listeners]) listener(target);
   }
   readonly source = {
-    record: (target: SessionTarget) => this.held.get(`${target.lane}:${target.session}`) ?? null,
+    record: (target: SessionTarget) => {
+      this.trace?.push(`record ${target.lane}`);
+      return this.held.get(`${target.lane}:${target.session}`) ?? null;
+    },
     onChange: (listener: (target: SessionTarget) => void) => (this.#listeners.add(listener), () => void this.#listeners.delete(listener)),
     handedOff: (target: SessionTarget) => target.lane === 'B' && this.handed.has(target.appSessionId),
   };
@@ -128,6 +146,10 @@ export type SheetWorld = {
   records: Records;
   /** Every request the endpoint made of the machine's services and hosts, `<owner> <name>`, in order. */
   asked: string[];
+  /** `asked` and each read of sminos's records (`record <lane>`), in one order; a suite may add its own reads. */
+  trace: string[];
+  /** C6.3: sminos on RL10, reporting `members` (sub-harness' `laneAMember`), its pending set restated empty. */
+  sminos(members: Array<Record<string, unknown>>): Promise<FakeSminos>;
   /** Names whose next request of the machine rejects (its dispatch failed, as a front that went away), after any hold. */
   rejects: Set<string>;
   /** The `nth` request of `name` from now on is held once its answer is made (1: the next). */
@@ -138,17 +160,24 @@ export type SheetWorld = {
   inbox(session: string): { key: string; by: string; kind: string; batch?: string }[];
   /** A device of the org on a sealed channel, listing `capabilities` in its `h1` (none by default). */
   open(who: TestDevice, member: string, capabilities?: readonly string[]): Promise<SheetDevice>;
+  /** C6.3: the engine host's running sessions, by app session id (any other: `unknown session`). */
+  engine: Map<string, { launchId: string; engineSessionId: string }>;
+  /** C6.3: an event of the machine (or of `owner`), as the services' `onEvent` hands it the endpoint. */
+  emit(name: string, payload: unknown, owner?: 'engine-host' | 'pty-host' | 'machine'): void;
+  /** C6.3: the origin a web-cards assertion is made for (the hub's). */
+  origin: string;
   /** A new head, so every member's ranks read before it are no longer current. */
   newHead(): Promise<void>;
   /** The services' ledger's answer for an operation, as `machine.opQuery` gives it. */
   ledger(opId: string, opCreated: string): Promise<unknown>;
 };
 
-const worlds: Array<{ endpoint: Endpoint; services: FakeServices; service: SheetService; dirs: string[] }> = [];
+const worlds: Array<{ endpoint: Endpoint; services: FakeServices; service: SheetService; dirs: string[]; links: FakeSminos[] }> = [];
 
 /** Stops every world started since the last call (a suite's afterEach). */
 export async function stopSheetWorlds(): Promise<void> {
   for (const w of worlds.splice(0)) {
+    for (const link of w.links) link.close();
     await w.endpoint.stop();
     w.service.stop();
     w.services.cleanup();
@@ -157,10 +186,25 @@ export async function stopSheetWorlds(): Promise<void> {
 }
 
 /**
- * `feeds` (the question sheet's C6.2): the machine's `sheet.changed` and `attention.changed` reach the endpoint, as
- * `mawsd`'s services front hands its events on, so a device's `sheet` and `attention` feeds hear them.
+ * `env`: the endpoint's environment beside the direct listener's switch (C6.3: a capability withheld). `sheets` (C6.3's
+ * walk): the count's seam over the spine's sheet service, so the endpoint counts sheets and joins MAWS-run members.
+ * Every event the sheet service emits reaches the endpoint, as `mawsd`'s services front hands its events on (C6.3);
+ * `feeds` (the question sheet's C6.2) adds the bus's `attention.changed`, so a device's `attention` feed hears an event a
+ * suite emits on `bus`.
  */
-export async function sheetWorld(options: { putMs?: number; feeds?: boolean } = {}): Promise<SheetWorld> {
+export async function sheetWorld(
+  options: {
+    putMs?: number;
+    feeds?: boolean;
+    env?: Record<string, string>;
+    recheckRetryMs?: number[];
+    sheets?: SheetWaitingSource;
+    /** C6.3 (the branch review): authorization reads sminos's records from the endpoint's own `Members` (RL10's, `w.sminos`), and its hand-off mark from the endpoint's state, in place of `records`; the spine lists its records (`session.list`) from the index's rows. */
+    members?: true;
+    /** C6.3 (the branch review): the hand-off mark on disk before the endpoint starts (a restarted machine's). */
+    handedOff?: { appSessionIds: string[]; engineSessionIds: string[] };
+  } = {},
+): Promise<SheetWorld> {
   const org = await sheetOrg();
   const { A, B, C, a1, b1, bw, c1, recovery } = org;
   const services = fakeServices();
@@ -174,6 +218,11 @@ export async function sheetWorld(options: { putMs?: number; feeds?: boolean } = 
   const index = new IndexTable();
   const records = new Records();
   const bus = fakeBus();
+  type Owner = 'engine-host' | 'pty-host' | 'machine';
+  const listeners = new Set<(owner: Owner, message: { name: string; payload: unknown }) => void>();
+  const tell = (name: string, payload: unknown, owner: Owner = 'machine') => {
+    for (const listener of [...listeners]) listener(owner, { name, payload });
+  };
   const service = createSheetService({
     home: Promise.resolve(home),
     shell: Promise.resolve({ PATH: process.env.PATH ?? '', FAKE_SMINOS_BARRIER: barrier }),
@@ -181,27 +230,50 @@ export async function sheetWorld(options: { putMs?: number; feeds?: boolean } = 
     configHome: Promise.resolve(join(home, 'no-config')),
     sessionOf: () => null,
     onSessionsChanged: () => () => {},
-    emit: (name, payload) => void bus.emit(name, payload),
+    emit: (name, payload) => {
+      if (bus.emit(name, payload)) tell(name, payload);
+    },
     timing: { pollMs: 40, debounceMs: 10, ...(options.putMs === undefined ? {} : { putMs: options.putMs }) },
   });
   registerSheet(service, bus.register);
   registerSheetRemote(service, bus.register, { bindings: index.spine });
   registerMachineOps(bus, OpLedger.open(opsDir, 'spine-ops.jsonl'));
-  if (options.feeds === true) {
-    services.onEvent = (listener) => {
-      const offs = (['sheet.changed', 'attention.changed'] as const).map((name) => bus.onEmitted(name, (payload) => listener('machine', { name, payload })));
-      return () => offs.forEach((off) => off());
-    };
-  }
+  // the service's `sheet.changed` already reaches the endpoint through its `emit`; `feeds` adds what a suite emits itself
+  if (options.feeds === true) bus.onEmitted('attention.changed', (payload) => tell('attention.changed', payload));
 
   const asked: string[] = [];
+  const trace: string[] = [];
+  records.trace = trace;
   const rejects = new Set<string>();
   const holds: Array<{ name: string; left: number; reached: () => void; gate: Promise<void> }> = [];
   const endpointRef = endableClientRef('endpoint');
+  const engine = new Map<string, { launchId: string; engineSessionId: string }>();
+  services.onEvent = (listener) => (listeners.add(listener), () => void listeners.delete(listener));
+  // C6.3: the engine host as a lane B subscription reads it, and the index's record of an app session
+  const engineHost = (name: string, input: unknown): HostResponse => {
+    const app = (input as { appSessionId?: string } | null)?.appSessionId ?? '';
+    const running = engine.get(app);
+    if (name === 'session.status' || name === 'session.pendingItems') {
+      if (running === undefined) return { t: 'res', id: '0', ok: false, error: { code: 'internal', message: `unknown session ${app}` } };
+      return { t: 'res', id: '0', ok: true, value: name === 'session.status' ? { appSessionId: app, launchId: running.launchId, engineSessionId: running.engineSessionId, state: 'idle' } : { items: [] } };
+    }
+    return { t: 'res', id: '0', ok: false, error: { code: 'unknown_command', message: `no engine-host here (${name})` } };
+  };
+  const recordOf = (input: unknown): HostResponse => {
+    const app = (input as { appSessionId?: string } | null)?.appSessionId;
+    const row = [...index.rows].find(([, bound]) => bound.appSessionId === app);
+    if (row === undefined) return { t: 'res', id: '0', ok: false, error: { code: 'internal', message: `unknown session ${app}` } };
+    const [engineSessionId, bound] = row;
+    return { t: 'res', id: '0', ok: true, value: { appId: app, engineSessionId, ...(bound.launchedBy === undefined ? {} : { launchedBy: { member: bound.launchedBy } }) } };
+  };
   services.dispatch = async (owner, name, input, client): Promise<HostResponse> => {
     asked.push(`${owner} ${name}`);
+    trace.push(`${owner} ${name}`);
     let answer: HostResponse;
-    if (owner !== 'machine') answer = { t: 'res', id: '0', ok: false, error: { code: 'unknown_command', message: `no ${owner} here (${name})` } };
+    if (owner === 'engine-host') answer = engineHost(name, input);
+    else if (owner !== 'machine') answer = { t: 'res', id: '0', ok: false, error: { code: 'unknown_command', message: `no ${owner} here (${name})` } };
+    else if (name === 'session.get') answer = recordOf(input);
+    else if (name === 'session.list' && options.members === true) answer = { t: 'res', id: '0', ok: true, value: { sessions: [...index.rows].map(([engineSessionId, bound]) => ({ appId: bound.appSessionId, engineSessionId })), revision: 1 } };
     else answer = { t: 'res', id: '0', ...(await bus.main(name as CommandName, input, { client: client ?? endpointRef, remote: true })) } as HostResponse;
     for (const h of holds) if (h.name === name) h.left -= 1;
     const held = holds.find((h) => h.name === name && h.left === 0);
@@ -231,6 +303,7 @@ export async function sheetWorld(options: { putMs?: number; feeds?: boolean } = 
   state.setEnrollment({ version: 1, state: 'org-listed', name: 'mini', ref, org: ORG, hub: HUB, enrollment: 'e'.repeat(32), credentials: { clientId: 'id', clientSecret: 'secret' }, at: iso(Date.now()) });
   state.setOrg({ version: 1, org: ORG, pinned: { roots: s1.state.root.keys, recoveryPub: recovery.pub }, head: null, chain: [], hashes: [], certificates: NO_CERTIFICATES, acceptedTransitions: [], highWater: 0 });
   await new EndpointOrg(state, { log: () => {} }).adopt(chain, []);
+  if (options.handedOff !== undefined) state.setHandedOff(options.handedOff);
   let port = 0;
   const listen = (server: Server) =>
     new Promise<number>((resolve, reject) => {
@@ -239,13 +312,16 @@ export async function sheetWorld(options: { putMs?: number; feeds?: boolean } = 
     });
   const endpoint = createEndpoint({
     sleep: (ms) => sleep(Math.min(ms, 50)),
-    env: { MAWS_ENDPOINT_DIRECT: '1' },
+    env: { MAWS_ENDPOINT_DIRECT: '1', ...options.env },
     direct: { interfaces: () => ({ utun4: [{ address: TAILNET, family: 'IPv4', internal: false, netmask: '255.255.255.255', mac: '00:00:00:00:00:00', cidr: null }] }), listen },
-    authorization: { records: records.source, checkouts: { known: () => false }, settingsMode: () => 'default' },
+    authorization: { ...(options.members === true ? {} : { records: records.source }), checkouts: { known: () => false }, settingsMode: () => 'default' },
     sheetBindings: index.endpoint,
+    ...(options.sheets === undefined ? {} : { sheets: options.sheets }),
+    ...(options.recheckRetryMs === undefined ? {} : { subscriptions: { recheckRetryMs: options.recheckRetryMs } }),
   });
   await endpoint.start(services);
-  worlds.push({ endpoint, services, service, dirs });
+  const links: FakeSminos[] = [];
+  worlds.push({ endpoint, services, service, dirs, links });
   for (let i = 0; port === 0; i++) {
     if (i > 200) throw new Error('the direct listener never bound');
     await sleep(10);
@@ -262,6 +338,13 @@ export async function sheetWorld(options: { putMs?: number; feeds?: boolean } = 
     index,
     records,
     asked,
+    trace,
+    async sminos(members) {
+      const link = await connectSminos({ services, endpoint } as unknown as Fixture, members);
+      links.push(link);
+      link.send({ t: 'pending', project: PROJECT, raised: [] });
+      return link;
+    },
     rejects,
     hold(name, nth = 1) {
       let reached!: () => void;
@@ -276,6 +359,9 @@ export async function sheetWorld(options: { putMs?: number; feeds?: boolean } = 
       const file = join(home, 'sheet', session, 'inbox.jsonl');
       return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { key: string; by: string; kind: string; batch?: string }) : [];
     },
+    engine,
+    emit: tell,
+    origin: new URL(HUB).origin,
     async open(who, member, capabilities = []) {
       const clientClass = who.device.class;
       const device = new Device({
@@ -283,8 +369,26 @@ export async function sheetWorld(options: { putMs?: number; feeds?: boolean } = 
         org: memoryOrgView({ chain: [...chain] }),
         ...(clientClass === 'web-cards' ? { authenticator: org.passkey } : { stepUpKey: who.stepUp }),
       });
-      const channel = await device.open(() => dialDirect(`ws://127.0.0.1:${port}`), ref);
-      return new SheetDevice(device, channel, ref);
+      // the endpoint's `h2` kept as it arrived, before anything is sealed
+      const handshake: Array<Record<string, unknown>> = [];
+      const dial = async (): Promise<ByteDuplex> => {
+        const io = await dialDirect(`ws://127.0.0.1:${port}`);
+        return {
+          send: (bytes) => io.send(bytes),
+          close: (reason) => io.close(reason),
+          ...(io.onClose === undefined ? {} : { onClose: (listener: (reason: string) => void) => io.onClose!(listener) }),
+          onBytes: (listener) =>
+            io.onBytes((bytes) => {
+              const message = handshakeOf(bytes);
+              if (message !== null) handshake.push(message);
+              listener(bytes);
+            }),
+        };
+      };
+      const channel = await device.open(dial, ref);
+      const opened = new SheetDevice(device, channel, ref, clientClass === 'web-cards' ? new URL(HUB).origin : undefined);
+      opened.handshake = handshake;
+      return opened;
     },
     async newHead() {
       const next = await successor(chain[chain.length - 1]!, [a1], () => {});
@@ -297,4 +401,14 @@ export async function sheetWorld(options: { putMs?: number; feeds?: boolean } = 
       return answer.ok ? answer.value : answer;
     },
   };
+}
+
+/** A handshake message (`h2`) in the carrier's bytes, or null for anything else (a sealed frame is no JSON). */
+function handshakeOf(bytes: Uint8Array): Record<string, unknown> | null {
+  try {
+    const value = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+    return typeof value === 'object' && value !== null && (value as { t?: unknown }).t === 'h2' ? (value as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
 }

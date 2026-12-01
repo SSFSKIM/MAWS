@@ -1,18 +1,22 @@
 // The sheet service's remote side (the question sheet's C6.1, docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md
 // §P3; M1): a page of the view and a lookup read through the real service over records built in a scratch home, a
 // remote put stamped from its claim's class and refused for any class but a native device's before the stand-in door,
-// the model and an upload refused to a remote context, and the endpoint's read of a binding.
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+// the model and an upload refused to a remote context, and the endpoint's read of a binding. The question sheet's C6.3
+// (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md §Q2, M1): the phone's cut of a page, a body only of an
+// open question's reference, and a phone's put admitted line by line against a model its own read verified.
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HandlerContext, HandlerOp } from '@shared/ipc/client';
 import { validateCommandInput, validateCommandOutput } from '@shared/ipc/validate';
-import type { SheetLine, SheetModel } from '@shared/sheet/model';
+import { BOUND_REFUSED, questionDigest, type SheetBound } from '@shared/sheet/bind';
+import { SHEET_BINDING_UNREAD, type SheetBodyRequest, type SheetLine, type SheetModel } from '@shared/sheet/model';
 import { SHEET_VIEW_PAGE_BYTES, modelOfView, takePage, type HeldPages, type SheetViewItem, type SheetViewWhole } from '@shared/sheet/view';
 import { fakeBus } from '../../../test/support/fake-bus';
-import { FAKE_SMINOS, rewriteState, seedRecord } from '../../../test/support/sheet-records';
-import { admitPut, byOf, lookup, registerSheetRemote, viewPage, type SheetBindings } from './remote';
+import { FAKE_SMINOS, rewriteState, seedRecord, withdrawn } from '../../../test/support/sheet-records';
+import { recordIo, type RecordIo } from './reader';
+import { admitPut, byOf, cardsBody, cardsPage, lookup, registerSheetRemote, viewPage, type SheetBindings } from './remote';
 import { createSheetService, registerSheet, type SheetService } from './service';
 
 const scratch: string[] = [];
@@ -31,8 +35,8 @@ const TWO = '5eed0000-0000-4000-8000-000000000004'; // two-surfaces: q1 open, no
 const NONE = '5eed0000-0000-4000-8000-0000000000fe'; // no record
 const AT = '2026-11-23T10:00:00.000Z';
 
-// A service over a scratch home with the stand-in door, as the spine composes it.
-function start() {
+// A service over a scratch home with the stand-in door, as the spine composes it; `io` is the reader's seam.
+function start(io?: RecordIo) {
   const home = tempDir();
   const ran = join(tempDir(), 'ran');
   const service = createSheetService({
@@ -44,6 +48,7 @@ function start() {
     onSessionsChanged: () => () => {},
     emit: () => {},
     timing: { pollMs: 40, debounceMs: 10, putMs: 10_000 },
+    ...(io === undefined ? {} : { io }),
   });
   services.push(service);
   return {
@@ -251,23 +256,28 @@ describe('a remote put', () => {
     expect(t.inbox(TWO).map((line) => [line.key, line.by])).toEqual([['page-00000001', 'maws'], ['desk-00000002', 'maws'], ['page-00000003', 'maws']]);
   });
 
-  it('refuses a claim of the phone’s class and a remote put with no claim before the door, which never runs', async () => {
+  it('refuses a claim of the phone’s class without a bound and a remote put with no claim before the door, which never runs', async () => {
     const t = start();
     seedRecord(t.home, 'two-surfaces');
     const handlers = wire(t.service);
-    expect(await handlers.remote('sheet.put', { session: TWO, lines: [answer('desk-00000001', 'desk')] }, { clientClass: 'web-cards' })).toEqual({ ok: false, why: 'refused', message: 'This device cannot write to a sheet.' });
+    expect(await handlers.remote('sheet.put', { session: TWO, lines: [answer('desk-00000001', 'desk')] }, { clientClass: 'web-cards' })).toEqual({ ok: false, why: 'refused', message: BOUND_REFUSED });
     expect(await handlers.remote('sheet.put', { session: TWO, lines: [answer('maws-00000001', 'maws')] })).toEqual({ ok: false, why: 'refused', message: 'A remote put is a claimed act.' });
     expect(await handlers.remote('sheet.put', { session: TWO, lines: [answer('maws-00000002', 'maws')] }, {})).toEqual({ ok: false, why: 'refused', message: 'This device cannot write to a sheet.' });
     expect(t.inbox(TWO)).toEqual([]);
     expect(t.ran()).toEqual([]);
   });
 
-  it('says `desk` for the phone’s class and `maws` for a native device’s, and admits only the latter', () => {
+  it('says `desk` for the phone’s class and `maws` for a native device’s; admits the latter reading nothing, the former only as its binding holds', async () => {
     expect(byOf('web-cards')).toBe('desk');
     expect(byOf('native-mac')).toBe('maws');
-    expect(admitPut('native-mac', TWO, [])).toBeNull();
-    expect(admitPut('web-cards', TWO, [])).toMatchObject({ ok: false, why: 'refused' });
-    expect(admitPut(undefined, TWO, [])).toMatchObject({ ok: false, why: 'refused' });
+    const read = vi.fn(async () => ({ fresh: true as const, model: null }));
+    const failing: SheetBound[] = [{ key: 'desk-00000001', id: 'q1', revision: 9, digest: '0'.repeat(64) }];
+    expect(await admitPut('native-mac', read, [answer('desk-00000001', 'desk')], failing)).toBeNull();
+    expect(await admitPut(undefined, read, [], undefined)).toEqual({ ok: false, why: 'refused', message: 'This device cannot write to a sheet.' });
+    expect(read).not.toHaveBeenCalled(); // V9: a native claim's bound, and its record, are not read
+    expect(await admitPut('web-cards', read, [], undefined)).toEqual({ ok: false, why: 'refused', message: BOUND_REFUSED }); // no record
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(await admitPut('web-cards', async () => ({ fresh: false }), [answer('desk-00000001', 'desk')], failing)).toEqual({ ok: false, why: 'busy', message: 'The sheet is being written. Try again.' });
   });
 });
 
@@ -318,5 +328,274 @@ describe('sheet.session', () => {
     expect(await bus.main('sheet.session', {})).toEqual(refused);
     expect(await bus.main('sheet.session', { session: TWO })).toEqual(refused);
     expect(await bus.invoke('sheet.session', {})).toMatchObject({ ok: false, error: { code: 'forbidden_sender' } }); // main-only
+  });
+
+  // C6.3 (V1): the endpoint tells a named session's own binding unread from the index's outage by this one answer
+  it('fails a named session whose binding read throws once the index is ready marked as that, intact through the bus; no session is still answered', async () => {
+    const bus = fakeBus();
+    registerSheetRemote(start().service, bus.register, {
+      bindings: {
+        ready: () => true,
+        of: () => {
+          throw new Error('SQLITE_IOERR: disk I/O error');
+        },
+      },
+    });
+    expect(await bus.main('sheet.session', { session: TWO })).toEqual({ ok: false, error: { code: 'internal', message: "The session's binding could not be read: SQLITE_IOERR: disk I/O error", issues: SHEET_BINDING_UNREAD } });
+    expect(await bus.main('sheet.session', {})).toEqual({ ok: true, value: { placement: null } });
+  });
+});
+
+// The question sheet's C6.3 (§Q2, V8, B9 at the machine side): a phone's put admitted line by line against the record,
+// its lines stamped `desk` and passed to the door without the bound, or refused whole before the door
+describe('a phone’s put', () => {
+  const REFS = '5eed0000-0000-4000-8000-000000000019'; // references: q1 with three captured files, q2 with none
+  const boundOf = async (service: SheetService, session: string, key: string, id: string): Promise<SheetBound> => {
+    const question = (await service.read(session))!.open.find((open) => open.id === id)!;
+    return { key, id, revision: question.revision, digest: await questionDigest(question) };
+  };
+
+  it('reaches the door with every line stamped `desk`, whatever it said, and without the bound', async () => {
+    const t = start();
+    seedRecord(t.home, 'references');
+    const handlers = wire(t.service);
+    const lines: SheetLine[] = [answer('desk-00000001', 'page', 'q1'), { v: 1, key: 'desk-00000002', kind: 'dismiss', id: 'q2', by: 'maws' }];
+    const bound = [await boundOf(t.service, REFS, 'desk-00000001', 'q1'), await boundOf(t.service, REFS, 'desk-00000002', 'q2')];
+    expect(validateCommandInput('sheet.put', { session: REFS, lines, bound }).ok).toBe(true);
+    expect(await handlers.remote('sheet.put', { session: REFS, lines, bound }, { clientClass: 'web-cards' })).toMatchObject({ ok: true, results: [{ key: 'desk-00000001', state: 'queued' }, { key: 'desk-00000002', state: 'queued' }] });
+    const inbox = t.inbox(REFS) as unknown as Record<string, unknown>[];
+    expect(inbox.map((line) => [line.key, line.by])).toEqual([['desk-00000001', 'desk'], ['desk-00000002', 'desk']]);
+    expect(inbox.every((line) => !('bound' in line))).toBe(true);
+    expect(new Set(inbox.map((line) => line.batch)).size, 'one act, one call of the door').toBe(1);
+  });
+
+  it('is refused whole, before the door, for one line that does not match; the inbox is unchanged', async () => {
+    const t = start();
+    seedRecord(t.home, 'references');
+    const handlers = wire(t.service);
+    const good = await boundOf(t.service, REFS, 'desk-00000001', 'q1');
+    const batches: [string, SheetLine[], SheetBound[]][] = [
+      ['a dismissal of a question no record holds open', [answer('desk-00000001', 'desk', 'q1'), { v: 1, key: 'desk-00000002', kind: 'dismiss', id: 'q9', by: 'desk' }], [good, { key: 'desk-00000002', id: 'q9', revision: 1, digest: good.digest }]],
+      ['an answer at a revision the record does not hold', [{ ...answer('desk-00000001', 'desk', 'q1'), revision: 2 }], [{ ...good, revision: 2 }]],
+      ['a retraction of a key the record does not hold', [{ v: 1, key: 'desk-00000003', kind: 'retract', target: 'desk-00000009', by: 'desk' }], []],
+      ['an answer with no bound', [answer('desk-00000001', 'desk', 'q1')], []],
+    ];
+    for (const [name, lines, bound] of batches) expect(await handlers.remote('sheet.put', { session: REFS, lines, bound }, { clientClass: 'web-cards' }), name).toEqual({ ok: false, why: 'refused', message: BOUND_REFUSED });
+    expect(t.inbox(REFS), 'the stand-in door appends every put it runs').toEqual([]);
+  });
+
+  it('is refused whole for a retraction that names an image, a queued line in the record or not; the inbox is unchanged', async () => {
+    const t = start();
+    seedRecord(t.home, 'references');
+    const inbox = join(t.home, 'sheet', REFS, 'inbox.jsonl');
+    appendFileSync(inbox, `${JSON.stringify({ ...answer('cli-0000c6r1', 'cli', 'q1'), at: AT })}\n`); // an answer queued from the terminal
+    const handlers = wire(t.service);
+    const takeBack: SheetLine = { v: 1, key: 'desk-0000c6r2', kind: 'retract', target: 'cli-0000c6r1', by: 'desk' };
+    expect(validateCommandInput('sheet.put', { session: REFS, lines: [{ ...takeBack, images: ['uploads/sketch.png'] }] }).ok, 'the surface schema takes it').toBe(true);
+    expect(await handlers.remote('sheet.put', { session: REFS, lines: [{ ...takeBack, images: ['uploads/sketch.png'] }] }, { clientClass: 'web-cards' })).toEqual({ ok: false, why: 'refused', message: BOUND_REFUSED });
+    expect(t.inbox(REFS).map((line) => line.key)).toEqual(['cli-0000c6r1']);
+    expect(await handlers.remote('sheet.put', { session: REFS, lines: [takeBack] }, { clientClass: 'web-cards' }), 'the same retraction with no image').toMatchObject({ ok: true });
+    expect(t.inbox(REFS).map((line) => line.key)).toEqual(['cli-0000c6r1', 'desk-0000c6r2']);
+  });
+
+  it('is refused for a question replaced under the same id and revision since it was shown', async () => {
+    const t = start();
+    seedRecord(t.home, 'references');
+    const handlers = wire(t.service);
+    const shown = await boundOf(t.service, REFS, 'desk-00000001', 'q1');
+    rmSync(join(t.home, 'sheet', REFS), { recursive: true, force: true }); // the record removed and written again
+    seedRecord(t.home, 'references');
+    rewriteState(t.home, REFS, (state) => ({ ...state, questions: state.questions.map((q) => (q.id === 'q1' ? { ...q, question: 'Another question, under the same id?' } : q)) }));
+    expect((await t.service.read(REFS))!.open.find((q) => q.id === 'q1')).toMatchObject({ revision: shown.revision, question: 'Another question, under the same id?' });
+    expect(await handlers.remote('sheet.put', { session: REFS, lines: [answer('desk-00000001', 'desk', 'q1')], bound: [shown] }, { clientClass: 'web-cards' })).toEqual({ ok: false, why: 'refused', message: BOUND_REFUSED });
+    expect(t.inbox(REFS)).toEqual([]);
+  });
+
+  it('passes a line whose key the record knows to the door unchecked, which answers it with its fate', async () => {
+    const t = start();
+    seedRecord(t.home, 'references');
+    appendFileSync(join(t.home, 'sheet', REFS, 'inbox.jsonl'), `${JSON.stringify({ ...answer('desk-00000001', 'desk', 'q1'), at: AT })}\n`);
+    const handlers = wire(t.service);
+    const stale: SheetBound = { key: 'desk-00000001', id: 'q1', revision: 1, digest: '0'.repeat(64) }; // the bound a Send was first sent with, now off
+    expect(await handlers.remote('sheet.put', { session: REFS, lines: [answer('desk-00000001', 'desk', 'q1')], bound: [stale] }, { clientClass: 'web-cards' })).toMatchObject({ ok: true });
+    expect(t.inbox(REFS).map((line) => line.key), 'appended by the door again, for the step to answer').toEqual(['desk-00000001', 'desk-00000001']);
+  });
+
+  it('is admitted for a native claim and a local caller whatever its bound says, stamped `maws`', async () => {
+    const t = start();
+    seedRecord(t.home, 'references');
+    const handlers = wire(t.service);
+    const failing: SheetBound[] = [{ key: 'desk-00000001', id: 'q1', revision: 7, digest: '0'.repeat(64) }];
+    expect(await handlers.remote('sheet.put', { session: REFS, lines: [answer('desk-00000001', 'desk', 'q1')], bound: failing }, { clientClass: 'native-mac' })).toMatchObject({ ok: true });
+    expect(await handlers.local('sheet.put', { session: REFS, lines: [{ v: 1, key: 'page-00000002', kind: 'dismiss', id: 'q2', by: 'page' }], bound: [{ ...failing[0]!, key: 'page-00000002', id: 'q2' }] })).toMatchObject({ ok: true });
+    expect(t.inbox(REFS).map((line) => [line.key, line.by])).toEqual([['desk-00000001', 'maws'], ['page-00000002', 'maws']]);
+  });
+
+  it('carries at most fifty bound entries, each in its own shape', () => {
+    const entry = (n: number): SheetBound => ({ key: `desk-${String(n).padStart(8, '0')}`, id: 'q1', revision: 1, digest: 'a'.repeat(64) });
+    expect(validateCommandInput('sheet.put', { session: TWO, lines: [], bound: Array.from({ length: 50 }, (_, n) => entry(n)) }).ok).toBe(true);
+    expect(validateCommandInput('sheet.put', { session: TWO, lines: [], bound: Array.from({ length: 51 }, (_, n) => entry(n)) }).ok).toBe(false);
+    expect(validateCommandInput('sheet.put', { session: TWO, lines: [], bound: [{ ...entry(1), digest: 'A'.repeat(64) }] }).ok).toBe(false);
+    expect(validateCommandInput('sheet.put', { session: TWO, lines: [], bound: [{ ...entry(1), extra: true }] }).ok).toBe(false);
+  });
+});
+
+// The question sheet's C6.3 (§Q2, B6 at the cut): the phone's cut of a page
+describe('a page of the phone’s cut', () => {
+  const DOOR = { known: true, available: false, reason: 'No sminos is installed.' } as const;
+
+  it('is the view’s page for a model with nothing pending, and says the record is readable', async () => {
+    const t = start();
+    seedRecord(t.home, 'two-surfaces');
+    const model = await t.service.read(TWO);
+    const service = { read: async () => model, readVerified: async () => ({ fresh: true as const, model }), door: () => DOOR, summary: (session: string) => t.service.summary(session) };
+    expect(await cardsPage(service, TWO, 0)).toEqual({ page: await viewPage(service, TWO, 0), unreadable: false, fresh: true });
+    expect(validateCommandOutput('sheet.cards', await cardsPage(service, TWO, 0)).ok).toBe(true);
+  });
+
+  it('holds forty answers of 20,000 characters in one page, which the view needs several for', async () => {
+    const t = start();
+    seedRecord(t.home, 'two-surfaces');
+    rewriteState(t.home, TWO, (state) => ({ ...state, pending: Array.from({ length: 40 }, (_, n) => outcome(n, { text: 't'.repeat(20_000) })) }));
+    const handlers = wire(t.service);
+    const cards = (await handlers.remote('sheet.cards', { session: TWO })) as { page: Parameters<typeof takePage>[1]; unreadable: boolean };
+    expect(validateCommandOutput('sheet.cards', cards).ok).toBe(true);
+    expect(cards.page).toMatchObject({ page: 0, pages: 1, exists: true });
+    expect(parts(cards.page.items)).toEqual([...Array.from({ length: 40 }, (_, n) => `pending:q${100 + n}`), 'open:q1']);
+    for (const item of cards.page.items) if (item.part === 'pending' && item.outcome.kind === 'answer') expect(item.outcome.text).toBe('t'.repeat(80));
+    expect(((await handlers.remote('sheet.view', { session: TWO })) as { pages: number }).pages).toBeGreaterThan(1);
+  });
+
+  it('says a record the service holds unreadable is so, on the no-sheet page; no record is not', async () => {
+    const t = start();
+    const BAD = '5eed0000-0000-4000-8000-0000000c63ba';
+    seedRecord(t.home, 'two-surfaces', 'before', BAD);
+    writeFileSync(join(t.home, 'sheet', BAD, 'state.json'), '{ not json');
+    // Only that session's own summary is read: never the machine's list, whose cost grows with every sheet on it
+    const listed = vi.fn(async () => t.service.list());
+    const service = { read: (session: string) => t.service.read(session), readVerified: (session: string) => t.service.readVerified(session), door: () => t.service.door(), summary: (session: string) => t.service.summary(session), list: listed };
+    const unreadable = await cardsPage(service, BAD, 0);
+    expect(listed).not.toHaveBeenCalled();
+    expect(unreadable).toMatchObject({ unreadable: true, page: { exists: false, items: [], pages: 1, door: { known: false } } });
+    expect(validateCommandOutput('sheet.cards', unreadable).ok).toBe(true);
+    expect(await cardsPage(t.service, NONE, 0)).toMatchObject({ unreadable: false, page: { exists: false } });
+  });
+
+  it('says the door only for a sheet that can be answered, as the view does (N23)', async () => {
+    const t = start();
+    seedRecord(t.home, 'two-surfaces');
+    const open = await t.service.read(TWO);
+    const nothingAnswerable = { ...open!, open: [], hidden: [] };
+    const service = (model: SheetModel | null) => ({ read: async () => model, readVerified: async () => ({ fresh: true as const, model }), door: () => DOOR, summary: () => null });
+    expect((await cardsPage(service(open), TWO, 0)).page.door).toEqual(DOOR);
+    expect((await cardsPage(service(nothingAnswerable), TWO, 0)).page.door).toEqual({ known: false });
+    expect((await cardsPage(service(null), TWO, 0)).page.door).toEqual({ known: false });
+  });
+
+  // C6.3's walk (M4): the door the phone's page states does not depend on whether another record was read first
+  it('states the door located before the page on a machine where it was never located, as on one where it was', async () => {
+    const t = start();
+    seedRecord(t.home, 'two-surfaces');
+    await vi.waitFor(() => expect(t.service.summary(TWO)).not.toBeNull());
+    expect(t.service.door()).toEqual({ known: false });
+    const cold = (await wire(t.service).remote('sheet.cards', { session: TWO })) as { page: { door: unknown } };
+    expect(cold.page.door).toEqual({ known: true, available: true });
+    const warm = (await wire(t.service).remote('sheet.cards', { session: TWO })) as { page: { door: unknown } };
+    expect(warm.page.door).toEqual(cold.page.door);
+  });
+});
+
+// The question sheet's C6.3 (V4, B5 at the machine side): a body for the phone only of an open question's reference
+describe('a body for the phone', () => {
+  const REFS = '5eed0000-0000-4000-8000-000000000019';
+  // The service with every body it is asked for recorded: a body's file is opened only through `body`
+  const recording = (service: SheetService) => {
+    const asked: SheetBodyRequest[] = [];
+    return { asked, service: { readVerified: (session: string) => service.readVerified(session), body: (session: string, of: SheetBodyRequest) => (asked.push(of), service.body(session, of)) } };
+  };
+
+  it('serves a reference of an open question, and refuses a closed question’s, an answer’s text file, an unknown hash and no sheet, opening nothing', async () => {
+    const t = start();
+    seedRecord(t.home, 'references');
+    const readme = (await t.service.read(REFS))!.open.find((q) => q.id === 'q1')!.references.find((r) => r.path === 'README.md')!;
+    const r = recording(t.service);
+    expect(await cardsBody(r.service, REFS, readme.sha256)).toMatchObject({ allowed: true, body: { kind: 'text' } });
+    expect(r.asked).toEqual([{ ref: readme.sha256 }]);
+    expect(validateCommandOutput('sheet.cardsBody', await wire(t.service).remote('sheet.cardsBody', { session: REFS, ref: readme.sha256 })).ok).toBe(true);
+    r.asked.length = 0;
+    // an answer's long text, kept as a file of the record, named by its hash
+    const textHash = 'e'.repeat(64);
+    mkdirSync(join(t.home, 'sheet', REFS, 'texts'), { recursive: true });
+    writeFileSync(join(t.home, 'sheet', REFS, 'texts', `${textHash}.txt`), 'a long answer');
+    rewriteState(t.home, REFS, (state) => ({ ...state, pending: [outcome(1, { textFile: `texts/${textHash}.txt` })] }));
+    expect(await cardsBody(r.service, REFS, textHash)).toEqual({ allowed: false });
+    expect(await cardsBody(r.service, REFS, '0'.repeat(64))).toEqual({ allowed: false });
+    expect(await cardsBody(r.service, NONE, readme.sha256)).toEqual({ allowed: false });
+    rewriteState(t.home, REFS, withdrawn('q1', AT)); // its references now a closed question's alone
+    expect(await cardsBody(r.service, REFS, readme.sha256)).toEqual({ allowed: false });
+    expect(r.asked).toEqual([]);
+  });
+
+  it('takes a reference’s hash alone: no upload, no text file, no other form', () => {
+    expect(validateCommandInput('sheet.cardsBody', { session: REFS, ref: 'a'.repeat(64) }).ok).toBe(true);
+    for (const input of [{ session: REFS, of: { ref: 'a'.repeat(64) } }, { session: REFS, upload: 'uploads/a.png' }, { session: REFS, text: 'a'.repeat(64) }, { session: REFS, ref: 'uploads/a.png' }, { session: REFS, ref: 'A'.repeat(64) }]) {
+      expect(validateCommandInput('sheet.cardsBody', input).ok, JSON.stringify(input)).toBe(false);
+    }
+  });
+});
+
+// The question sheet's C6.3 (§Q2): what admits a write or a body is a read that verified the record now, never the
+// model an earlier read verified
+describe('a read that cannot verify the record now', () => {
+  it('answers not fresh where `read` answers the earlier model; a phone’s put is then busy and a body fails, the door not run and nothing opened; the phone’s cut draws that model and says it is not fresh', async () => {
+    let moving = false;
+    let seq = 100;
+    const io: RecordIo = {
+      ...recordIo,
+      async readState(path) {
+        const state = (await recordIo.readState(path)) as { seq: number };
+        return moving ? { ...state, seq: (seq += 1) } : state;
+      },
+    };
+    const t = start(io);
+    const REFS = seedRecord(t.home, 'references');
+    const model = await t.service.read(REFS);
+    expect(await t.service.readVerified(REFS)).toEqual({ fresh: true, model });
+    const bound: SheetBound = { key: 'desk-00000001', id: 'q1', revision: 1, digest: await questionDigest(model!.open[0]!) };
+    moving = true;
+    expect(await t.service.readVerified(REFS)).toEqual({ fresh: false });
+    expect(await t.service.read(REFS)).toEqual(model);
+    const handlers = wire(t.service);
+    expect(await handlers.remote('sheet.put', { session: REFS, lines: [answer('desk-00000001', 'desk', 'q1')], bound: [bound] }, { clientClass: 'web-cards' })).toEqual({ ok: false, why: 'busy', message: 'The sheet is being written. Try again.' });
+    // the phone's cut still draws, from the model last verified, and says it is not fresh (the branch review)
+    expect(await cardsPage(t.service, REFS, 0)).toMatchObject({ fresh: false, unreadable: false, page: { exists: true, seq: model!.seq } });
+    expect(await handlers.remote('sheet.cards', { session: REFS })).toMatchObject({ fresh: false, page: { exists: true } });
+    const r = { asked: 0 };
+    await expect(cardsBody({ readVerified: (s) => t.service.readVerified(s), body: async () => ((r.asked += 1), { kind: 'gone' as const }) }, REFS, model!.open[0]!.references[0]!.sha256)).rejects.toThrow(/being written/);
+    expect(r.asked).toBe(0);
+    expect(t.inbox(REFS), 'the door was not run').toEqual([]);
+    moving = false;
+    expect(await t.service.readVerified(REFS)).toMatchObject({ fresh: true, model: { session: REFS } });
+    expect(await cardsPage(t.service, REFS, 0)).toMatchObject({ fresh: true, page: { exists: true } });
+  });
+
+  it('answers no record as fresh and empty, for a session with none and a name that is no session', async () => {
+    const t = start();
+    expect(await t.service.readVerified(NONE)).toEqual({ fresh: true, model: null });
+    expect(await t.service.readVerified('../x')).toEqual({ fresh: true, model: null });
+  });
+});
+
+// The question sheet's C6.3 (§Q2): the phone's two reads are the endpoint's, as `sheet.session` is
+describe('sheet.cards and sheet.cardsBody', () => {
+  it('are refused to a client on the bus and served on its main path', async () => {
+    const t = start();
+    seedRecord(t.home, 'two-surfaces');
+    const bus = fakeBus();
+    registerSheetRemote(t.service, bus.register, { bindings: { ready: () => true, of: () => null } });
+    expect(await bus.invoke('sheet.cards', { session: TWO })).toMatchObject({ ok: false, error: { code: 'forbidden_sender' } });
+    expect(await bus.invoke('sheet.cardsBody', { session: TWO, ref: '0'.repeat(64) })).toMatchObject({ ok: false, error: { code: 'forbidden_sender' } });
+    expect(await bus.main('sheet.cards', { session: TWO })).toMatchObject({ ok: true, value: { unreadable: false, page: { session: TWO, exists: true } } });
+    expect(await bus.main('sheet.cardsBody', { session: TWO, ref: '0'.repeat(64) })).toEqual({ ok: true, value: { allowed: false } });
   });
 });

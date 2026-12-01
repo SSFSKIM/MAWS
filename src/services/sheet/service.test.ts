@@ -181,6 +181,82 @@ describe('following records', () => {
   });
 });
 
+describe('what it holds, for the count (the question sheet’s C6.3, §Q5)', () => {
+  it('holds nothing before its first scan; after it, every record listed with its stamp, and tells its inventories when the set or the listing’s success moves', async () => {
+    const home = tempDir();
+    seedRecord(home, 'two-surfaces');
+    let releaseHome!: (home: string) => void;
+    const service = createSheetService({
+      home: new Promise<string>((resolve) => (releaseHome = resolve)),
+      shell: Promise.resolve({}),
+      env: {},
+      configHome: Promise.resolve(join(home, 'no-config')),
+      sessionOf: () => null,
+      onSessionsChanged: () => () => {},
+      emit: () => {},
+      timing: { pollMs: 40, debounceMs: 10 },
+    });
+    services.push(service);
+    let inventories = 0;
+    service.onInventory(() => (inventories += 1));
+    expect(service.held()).toBeNull();
+    releaseHome(home);
+    await service.ready;
+    expect(inventories).toBe(1);
+    const held = service.held()!;
+    expect(held.complete).toBe(true);
+    expect([...held.records.keys()]).toEqual([TWO]);
+    expect(held.records.get(TWO)).toMatch(/^\d+:\d+\|\d+:\d+$|^\d+:\d+\|-$/);
+    await sleep(150); // polls that change nothing tell nothing
+    expect(inventories).toBe(1);
+    seedRecord(home, 'references');
+    await vi.waitFor(() => expect(inventories).toBe(2));
+    expect([...service.held()!.records.keys()].sort()).toEqual([TWO, REFS].sort());
+    rmSync(join(home, 'sheet', TWO), { recursive: true });
+    await vi.waitFor(() => expect([...service.held()!.records.keys()]).toEqual([REFS]));
+  });
+
+  it('a listing of the root that fails is not complete, and proves no record gone', async () => {
+    const t = start();
+    seedRecord(t.home, 'two-surfaces');
+    await t.service.ready;
+    await vi.waitFor(() => expect(t.service.held()?.records.has(TWO)).toBe(true));
+    chmodSync(join(t.home, 'sheet'), 0o000); // the root cannot be listed
+    try {
+      await vi.waitFor(() => expect(t.service.held()?.complete).toBe(false));
+      expect(t.service.held()!.records.has(TWO)).toBe(true);
+    } finally {
+      chmodSync(join(t.home, 'sheet'), 0o700);
+    }
+    await vi.waitFor(() => expect(t.service.held()?.complete).toBe(true));
+  });
+
+  it('holds a record its file watch read between two scans, from that read on', async () => {
+    const t = start({ timing: { pollMs: 60_000, debounceMs: 10 } });
+    mkdirSync(join(t.home, 'sheet')); // the root exists, so the service's watch follows it from its first scan
+    await t.service.ready;
+    expect([...t.service.held()!.records.keys()]).toEqual([]);
+    seedRecord(t.home, 'two-surfaces'); // no scan before the next minute's poll: the watch reads it
+    await vi.waitFor(() => expect(of(t.emitted, TWO)).toHaveLength(1));
+    expect(t.service.held()!.records.get(TWO)).not.toBeNull();
+  });
+
+  it('with no home, holds a scan that is not complete', async () => {
+    const service = createSheetService({
+      home: Promise.reject(new Error('no home under a test runner')),
+      shell: Promise.resolve({}),
+      env: {},
+      configHome: Promise.resolve('/nowhere'),
+      sessionOf: () => null,
+      onSessionsChanged: () => () => {},
+      emit: () => {},
+    });
+    services.push(service);
+    await service.ready;
+    expect(service.held()).toEqual({ complete: false, records: new Map() });
+  });
+});
+
 describe('following the index', () => {
   it('joins a record found before the index held its session when the index gains it, and hands a listener what it was', async () => {
     const t = start();
@@ -461,6 +537,50 @@ describe('the wire', () => {
 
   it('gives `sheet.put` a budget past the door’s own bound, so main does not answer a timeout while the door still runs', () => {
     expect(COMMAND_BUDGETS_MS['sheet.put']).toBeGreaterThan(SHEET_TIMING.putMs);
+  });
+
+  // C6.3's walk (M4): the door's first location is the machine's, and must not move what a reader of another record hears
+  it('waits on the door’s first location for a located read (the phone’s page), and announces it for no record nobody was told it unknown for', async () => {
+    const t = start();
+    const OTHER = '5eed0000-0000-4000-8000-0000000c63d0';
+    seedRecord(t.home, 'two-surfaces');
+    seedRecord(t.home, 'two-surfaces', 'before', OTHER);
+    await vi.waitFor(() => expect([of(t.emitted, TWO).length, of(t.emitted, OTHER).length]).toEqual([1, 1]));
+    expect(t.service.door()).toEqual({ known: false });
+    expect(await t.service.read(TWO, { locate: true })).toMatchObject({ session: TWO });
+    expect(t.service.door()).toEqual({ known: true, available: true }); // located before the answer
+    await sleep(150);
+    expect([of(t.emitted, TWO).length, of(t.emitted, OTHER).length]).toEqual([1, 1]); // nothing announced
+  });
+
+  it('leaves the probe its own bound past a located read’s wait, and announces its first location to that read’s record alone', async () => {
+    const t = start({ named: slowDoor({ show: 0.8 }), timing: { cardsDoorMs: 200, probeMs: 5000 } });
+    const OTHER = '5eed0000-0000-4000-8000-0000000c63d0';
+    seedRecord(t.home, 'two-surfaces');
+    seedRecord(t.home, 'two-surfaces', 'before', OTHER);
+    await vi.waitFor(() => expect([of(t.emitted, TWO).length, of(t.emitted, OTHER).length]).toEqual([1, 1]));
+    const asked = Date.now();
+    expect(await t.service.read(TWO, { locate: true })).toMatchObject({ session: TWO });
+    expect(Date.now() - asked).toBeLessThan(700); // the page's wait, not the probe's
+    expect(t.service.door()).toEqual({ known: false }); // the page states it unknown
+    // the probe ends at its own bound, available (a probe cut to the page's wait would have recorded a failure)
+    await vi.waitFor(() => expect(t.service.door()).toEqual({ known: true, available: true }), { timeout: 3000 });
+    await vi.waitFor(() => expect(of(t.emitted, TWO)).toHaveLength(2)); // the page told unknown hears the location
+    await sleep(150);
+    expect(of(t.emitted, OTHER)).toHaveLength(1);
+  });
+
+  it('announces the door’s first location for the record a read answered behind it, and not for another', async () => {
+    const t = start();
+    const OTHER = '5eed0000-0000-4000-8000-0000000c63d0';
+    seedRecord(t.home, 'two-surfaces');
+    seedRecord(t.home, 'two-surfaces', 'before', OTHER);
+    await vi.waitFor(() => expect([of(t.emitted, TWO).length, of(t.emitted, OTHER).length]).toEqual([1, 1]));
+    await t.service.read(OTHER); // answered at once, the door not known: located behind it
+    await vi.waitFor(() => expect(t.service.door()).toEqual({ known: true, available: true }));
+    await vi.waitFor(() => expect(of(t.emitted, OTHER)).toHaveLength(2));
+    await sleep(150);
+    expect(of(t.emitted, TWO)).toHaveLength(1);
   });
 
   it('answers the list and a read with the door’s state', async () => {

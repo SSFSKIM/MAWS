@@ -29,6 +29,13 @@
 // stall bound. That is read from the socket's own writes, not from what the hub sends: a hub's `hb-ack` says nothing of
 // whether it read anything else. A close the link chooses (a stop, a welcome refused) is sent after what the socket
 // holds, within the same stall bound.
+//
+// The question sheet's C6.3 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md V16): what the hub's relay
+// has taken. The link numbers every text frame it sends (one number per frame, however many parts it goes as, never
+// reused while the link lives), and each heartbeat remembers the number of the last frame sent before it. The hub takes
+// a connection's frames in their order and answers its heartbeats in theirs, so an `hb-ack` says the relay has every
+// frame up to the oldest unanswered heartbeat's number: `confirmed` hears it. One that answers out of turn confirms less
+// than it could, never more.
 import {
   CHANNEL_CLOSE,
   CHANNEL_HEADER_BYTES,
@@ -74,6 +81,8 @@ export type HubLinkHooks = {
   refusal?(refusal: Rl1Refusal): void;
   /** The link stopped for good. */
   stopped?(reason: HubStop): void;
+  /** C6.3 (V16): the hub's relay has taken every frame of this connection numbered up to `upTo` (`HubLink.sent`). */
+  confirmed?(upTo: number): void;
   /** A projects record (`projects`) or a page of the snapshot (`projects-all`), unverified, in the order they came. */
   projects?(frame: ProjectsRecordFrame | ProjectsPageFrame): void;
 };
@@ -146,6 +155,8 @@ type Attempt = {
   heartbeatMs: number;
   lastHeard: number;
   unacked: number;
+  /** C6.3: each heartbeat not yet answered, oldest first, as the number of the last frame sent before it. */
+  beats: number[];
   /** The kind of the last frame sent, for a close that names a frame (1009, 4412). */
   lastSent: string;
   parts: PartAssembler;
@@ -185,6 +196,8 @@ export class HubLink {
   #replacedAt: number | null = null;
   /** The last wait was an at-once retry after `stale-generation`: the next one backs off. */
   #retriedAtOnce = false;
+  /** C6.3: the number of the last text frame sent (0 before any), counted over the link's life. */
+  #frames = 0;
 
   constructor(options: HubLinkOptions) {
     this.#options = options;
@@ -272,6 +285,11 @@ export class HubLink {
     return this.#sendText(attempt, frame);
   }
 
+  /** C6.3 (V16): the number of the last text frame sent, which a later `confirmed` names once the hub has taken it. */
+  get sent(): number {
+    return this.#frames;
+  }
+
   /** The bytes the connection's socket holds unsent (0 with none). */
   get buffered(): number {
     return this.#attempt?.buffer.buffered ?? 0;
@@ -353,6 +371,7 @@ export class HubLink {
       heartbeatMs: DEFAULT_HEARTBEAT_MS,
       lastHeard: this.#now(),
       unacked: 0,
+      beats: [],
       lastSent: 'hello',
       parts: new PartAssembler({ now: this.#now }),
       buffer: new SendBuffer(socket, limits, (why) => {
@@ -426,9 +445,12 @@ export class HubLink {
     if (frame.t === 'welcome') return this.#welcomed(attempt, frame);
     if (!attempt.welcomed) return this.#once(`early:${frame.t}`, `endpoint: the hub sent \`${frame.t}\` before its welcome; ignored`);
     switch (frame.t) {
-      case 'hb-ack':
+      case 'hb-ack': {
         attempt.unacked = 0;
+        const upTo = attempt.beats.shift();
+        if (upTo !== undefined) this.#hooks.confirmed?.(upTo);
         return;
+      }
       case 'state':
         if (Number.isSafeInteger(frame.version) && (frame.version as number) >= 1) this.#hooks.state?.(frame.version as number);
         return;
@@ -462,6 +484,7 @@ export class HubLink {
     attempt.generation = frame.generation as number;
     attempt.heartbeatMs = Math.min(300_000, Math.max(100, heartbeat));
     attempt.unacked = 0;
+    attempt.beats = [];
     this.#lastGeneration = attempt.generation;
     this.#retriedAtOnce = false;
     attempt.beat = setInterval(() => this.#beat(attempt), attempt.heartbeatMs);
@@ -476,7 +499,8 @@ export class HubLink {
     if (attempt.unacked >= 2) return this.#end(attempt, { kind: 'dead', why: 'two heartbeats went unanswered' });
     if (this.#now() - attempt.lastHeard >= 3 * attempt.heartbeatMs) return this.#end(attempt, { kind: 'dead', why: 'nothing heard for three heartbeats' });
     attempt.unacked++;
-    this.#sendText(attempt, { t: 'hb', generation: attempt.generation });
+    const before = this.#frames;
+    if (this.#sendText(attempt, { t: 'hb', generation: attempt.generation })) attempt.beats.push(before);
   }
 
   #hello(project: string, handler: LogProject): void {
@@ -591,6 +615,7 @@ export class HubLink {
     try {
       for (const line of toWire(frame, RL1_MESSAGE_LIMIT)) if (!attempt.buffer.send(line, { binary: false })) return false;
       attempt.lastSent = frame.t;
+      this.#frames += 1;
       return true;
     } catch (error) {
       this.#options.log(`endpoint: a \`${frame.t}\` frame could not be sent: ${(error as Error).message}`);

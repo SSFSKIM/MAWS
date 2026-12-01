@@ -624,6 +624,9 @@ export async function startLocalHub(options: { script?: string } = {}) {
       expectedLogs.push(pattern);
     },
     runtimeLogs,
+    /** The directory Miniflare persists the hub's storage in (removed at `close`): a suite reads every byte the hub
+     * stored from it. */
+    persist,
     /** Stops the runtime and starts it again on its stored state, as a redeploy does: every object restarts and every
      * connection drops. */
     async restart() {

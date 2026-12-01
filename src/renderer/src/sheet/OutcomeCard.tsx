@@ -3,7 +3,7 @@
 // question sheet's C6.1 (N16, Y2): one a remote view sent as too large to show is its header and the sentence that says
 // so, with no answer.
 import type { SheetOutcome } from '@shared/sheet/model';
-import { receiptOf } from '@shared/sheet/words';
+import { drawnReceipt, outcomeReceiptCut, receiptOf } from '@shared/sheet/words';
 import { SHEET_WORDS } from './copy';
 
 export interface OutcomeCardProps {
@@ -23,7 +23,8 @@ export function OutcomeCard({ outcome, tooLarge = false }: OutcomeCardProps) {
       </div>
     );
   }
-  const receipt = outcome.kind === 'answer' ? receiptOf(outcome.picks, outcome.text) : SHEET_WORDS.dismissed;
+  const receipt =
+    outcome.kind === 'answer' ? drawnReceipt(receiptOf(outcome.picks, outcome.text), outcomeReceiptCut(outcome)) : SHEET_WORDS.dismissed;
   return (
     <div data-sheet-outcome={outcome.id} className="flex min-w-0 flex-col gap-0.5 rounded-md border border-border px-3 py-2 text-fg">
       <div className="flex min-w-0 items-baseline gap-1.5">
