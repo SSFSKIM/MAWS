@@ -391,7 +391,7 @@ describe('the board’s service for the waker (B3’s §20)', { timeout: 30_000 
       const log = join(tempDir(), 'acts');
       const cut = shellStandIn(`cat >> "${log}"; echo '${heardFirst}'; ${end}`);
       const { board } = service(cut, { timing: { doorAgainMs: 20 } });
-      expect(await board.tell([tellWith(KEY), second]), end).toEqual({ ok: true, verdicts: [JSON.parse(heardFirst), null] });
+      expect(await board.tell([tellWith(KEY), second]), end).toEqual({ ok: true, verdicts: [JSON.parse(heardFirst), null], failure: expect.objectContaining({ ok: false, why: 'failed' }) });
       // three sendings: both lines, then the one still unknown, twice, as its own bytes
       expect(readFileSync(log, 'utf8'), end).toBe(`${tellWith(KEY)}\n${second}\n${second}\n${second}\n`);
     }
