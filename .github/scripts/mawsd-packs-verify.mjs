@@ -71,9 +71,10 @@ function checkManifest(manifest, { sha, committedAt }) {
   return manifest;
 }
 
-// One asset's bytes. A release asset can answer a moment after its upload: a failed fetch is tried again, three times
-// in all, five seconds apart.
-async function download(url, { fetch, sleep, attempts = 3 }) {
+// One asset's bytes. GitHub keeps answering 404 at a release download URL for a while after its asset appears when the
+// URL was asked before (run 46708176528: still 404 18 s after the upload), so a failed fetch is tried again, six times
+// in all, 15 seconds apart.
+async function download(url, { fetch, sleep, attempts = 6 }) {
   let last;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
@@ -83,7 +84,7 @@ async function download(url, { fetch, sleep, attempts = 3 }) {
     } catch (error) {
       last = new Error(`${url}: ${error instanceof Error ? error.message : String(error)}`);
     }
-    if (attempt < attempts) await sleep(5_000);
+    if (attempt < attempts) await sleep(15_000);
   }
   throw last;
 }

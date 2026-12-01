@@ -94,7 +94,9 @@ test('a pack built from another identity than the checkout is refused', () => {
 test('a first publication makes the day’s release and uploads both archives, then the manifest last', async () => {
   const { api, releases, calls } = fakeReleases();
   assert.deepEqual(await run(api), { tag: 'mawsd-packs-2026-12-01', published: true });
-  assert.deepEqual(calls.filter(([kind]) => kind !== 'get' && kind !== 'list' && kind !== 'probe'), [['create', 'mawsd-packs-2026-12-01', SHA], ['upload', names.x64], ['upload', names.arm64], ['upload', names.manifest]]);
+  // nothing to delete, so the manifest's public URL is never asked before it exists: GitHub keeps a 404 there for a while,
+  // and the verify step and the app read that URL next
+  assert.deepEqual(calls.filter(([kind]) => kind !== 'get' && kind !== 'list'), [['create', 'mawsd-packs-2026-12-01', SHA], ['upload', names.x64], ['upload', names.arm64], ['upload', names.manifest]]);
   const [release] = releases;
   assert.deepEqual(release.assets.map((a) => [a.name, a.state]), [[names.x64, 'uploaded'], [names.arm64, 'uploaded'], [names.manifest, 'uploaded']]);
   assert.deepEqual(JSON.parse(release.assets[2].bytes.toString()), manifest());

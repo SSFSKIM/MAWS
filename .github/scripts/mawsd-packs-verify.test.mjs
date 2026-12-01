@@ -101,12 +101,23 @@ test('a manifest the app could not read fails before any archive is fetched', as
   }
 });
 
-test('a manifest that is not there fails, after a bounded retry', async () => {
+test('a manifest that is not there fails, after a bounded retry over more than a minute', async () => {
   let calls = 0;
+  const slept = [];
   const fetch = async () => {
     calls += 1;
     return new Response('Not Found', { status: 404 });
   };
-  await assert.rejects(run(fetch), /mawsd-a{40}\.json: 404/);
-  assert.equal(calls, 3);
+  await assert.rejects(verify({ sha: SHA, committedAt: COMMITTED_AT, fetch, sleep: async (ms) => slept.push(ms) }), /mawsd-a{40}\.json: 404/);
+  assert.equal(calls, 6);
+  assert.ok(slept.reduce((a, b) => a + b, 0) >= 60_000, String(slept));
+});
+
+// GitHub answers a release download URL asked before its asset existed with 404 for a while after the upload (run
+// 46708176528: 404 at 8, 13 and 18 s after the manifest's upload): the retry outlasts it.
+test('a manifest that answers 404 for a while after its upload is read once it answers', async () => {
+  const { fetch: served } = published();
+  let misses = 4;
+  const fetch = async (url) => (url.endsWith('.json') && misses-- > 0 ? new Response('Not Found', { status: 404 }) : served(url));
+  assert.match((await run(fetch)).line, /^verified /);
 });

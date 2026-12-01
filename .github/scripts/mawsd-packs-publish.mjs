@@ -175,14 +175,20 @@ export async function publish({ api, manifest, archive, log = (line) => process.
     log(`mawsd-packs: ${tag} already holds ${names.manifest}: the set is published, and nothing is uploaded or deleted`);
     return { tag, published: false };
   };
-  if (whole(await api.listAssets(release))) return stop();
-  // A paged listing can miss the manifest: another commit's publisher deleting an asset on an earlier page while this
-  // one pages moves it behind the cursor. Nothing is deleted on the listing's word alone: the manifest's own download
-  // URL, which pages nothing, must answer that it is absent; then the assets are listed again.
-  if (await api.published(tag, names.manifest)) return stop();
-  const assets = await api.listAssets(release);
-  if (whole(assets)) return stop();
   const ours = [names.x64, names.arm64, names.manifest];
+  let assets = await api.listAssets(release);
+  if (whole(assets)) return stop();
+  // A paged listing can miss the manifest: another commit's publisher deleting an asset on an earlier page while this
+  // one pages moves it behind the cursor. So nothing is deleted on the listing's word alone: the manifest's own
+  // download URL, which pages nothing, must answer that it is absent, and the assets are then listed again. The URL is
+  // asked only when there is something to delete: GitHub keeps a 404 there for a while after the asset appears (run
+  // 46708176528), and the verify step and the app read that URL next. Nothing to delete needs no proof: an upload over
+  // a name the release already holds is refused by GitHub, so a missed whole set fails the run and is not replaced.
+  if (assets.some((a) => ours.includes(a.name))) {
+    if (await api.published(tag, names.manifest)) return stop();
+    assets = await api.listAssets(release);
+    if (whole(assets)) return stop();
+  }
   for (const asset of assets.filter((a) => ours.includes(a.name))) {
     log(`mawsd-packs: deleting ${asset.name} (${asset.state}), which no manifest vouches for`);
     await api.deleteAsset(release, asset);
