@@ -1,8 +1,9 @@
 // Where the phone keeps each session's sheet in the browser's storage (the question sheet's C6.3,
 // docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md §Q6, V23, V23a), and the two removals that judge keys by
 // their place alone: `forgetSheets` (Forget, and a browser whose pairing is another member's) and `sweepSheets` (the
-// device's start). Apart from sheet-memory.ts, which reads and writes the entries, so the device's start and its Forget
-// load nothing of the sheet's components. Every key is `desk.sheet.<member>.<device>.<machine>.<session>.…`.
+// device's start); and which pairings no tab writes under any more (`revokeSheets`, published to every tab). Apart from
+// sheet-memory.ts, which reads and writes the entries, so the device's start and its Forget load nothing of the sheet's
+// components. Every key is `desk.sheet.<member>.<device>.<machine>.<session>.…`.
 
 export const SHEET_STORAGE_PREFIX = 'desk.sheet.';
 /** An entry untouched this long goes at the next start (the local page's rule). */
@@ -39,27 +40,101 @@ export function parsed(text: string | null): Record<string, unknown> | null {
 }
 
 /**
- * The pairings whose sheet keys were forgotten in this window (`<member>.<device>`), at Forget or when another member
- * signed in: no write under them is made again, so a Send in flight then (its digests, its passkey, its answer awaited)
- * recreates nothing (`scopeLive`).
+ * Why a pairing's sheet writes are refused: `forget`, it was forgotten (Forget, in any tab: never written under again);
+ * `foreign`, another member signed in to this browser (lifted when its own member's start loads it again, `restoreSheets`).
  */
-const revoked = new Set<string>();
+export type SheetRevoke = 'forget' | 'foreign';
 
-/** A pairing forgotten: every write under it from now on is refused. Called before its keys are removed. */
-export function revokeSheets(member: string, device: string): void {
-  revoked.add(`${member}.${device}`);
+/**
+ * Where the pairings whose sheet writes are refused are published to every tab of the origin: `{ [<member>.<device>]:
+ * SheetRevoke }`, the latest last. Outside `desk.sheet.`, so the removals below leave it. A tab hears it change by the
+ * `storage` event (`onSheetsRevoked`) and reads it before each write (`scopeLive`), so a Forget in one tab stops the
+ * other tabs' sheets, a Send's late receipt in them included.
+ */
+export const SHEET_REVOKED_KEY = 'desk.sheet-revoked';
+/** The pairings published at most: a pairing forgotten longer ago than this many is not open in any tab. */
+const REVOKED_MAX = 32;
+/** Told in this tab when it publishes (the `storage` event tells only the others). */
+const REVOKED_EVENT = 'desk-sheet-revoked';
+
+/** This window's own word, for a store that cannot be written (full) or a suite with none. */
+const revoked = new Map<string, SheetRevoke>();
+
+const pairingOf = (member: string, device: string) => `${member}.${device}`;
+
+function published(store: Storage | null): Record<string, SheetRevoke> {
+  if (store === null) return {};
+  try {
+    const value: unknown = JSON.parse(store.getItem(SHEET_REVOKED_KEY) ?? '{}');
+    return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, SheetRevoke>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function publish(store: Storage, next: Record<string, SheetRevoke>): void {
+  try {
+    store.setItem(SHEET_REVOKED_KEY, JSON.stringify(Object.fromEntries(Object.entries(next).slice(-REVOKED_MAX))));
+  } catch (error) {
+    console.error('desk: publishing a forgotten pairing to the other tabs', error);
+  }
+}
+
+const told = () => globalThis.dispatchEvent?.(new Event(REVOKED_EVENT));
+
+/**
+ * A pairing's sheet writes refused from now on, in this tab and every other: called before its keys are removed, so a
+ * Send in flight anywhere (its digests, its passkey, its answer awaited) recreates nothing. A forgotten pairing stays so.
+ */
+export function revokeSheets(member: string, device: string, why: SheetRevoke = 'forget', storage?: Storage | null): void {
+  const pairing = pairingOf(member, device);
+  if (revoked.get(pairing) !== 'forget') revoked.set(pairing, why);
+  const store = storageOf(storage);
+  if (store !== null) {
+    const held = published(store);
+    if (held[pairing] !== 'forget') {
+      delete held[pairing];
+      publish(store, { ...held, [pairing]: why });
+    }
+  }
+  told();
 }
 
 /**
- * A pairing its own member's start loaded again (another member's sign-in had revoked it in this tab, V23a): its writes
- * are taken again. A forgotten pairing is never loaded again (the next one has a new device id).
+ * A pairing its own member's start loaded again (another member's sign-in had revoked it, V23a): its writes are taken
+ * again, in every tab. A forgotten pairing is never loaded again (the next one has a new device id), and stays refused.
  */
-export function restoreSheets(member: string, device: string): void {
-  revoked.delete(`${member}.${device}`);
+export function restoreSheets(member: string, device: string, storage?: Storage | null): void {
+  const pairing = pairingOf(member, device);
+  if (revoked.get(pairing) === 'foreign') revoked.delete(pairing);
+  const store = storageOf(storage);
+  const held = published(store);
+  if (store !== null && held[pairing] === 'foreign') {
+    delete held[pairing];
+    publish(store, held);
+    told();
+  }
 }
 
-/** Whether `scope`'s pairing may still be written under (it was not forgotten in this window). */
-export const scopeLive = (scope: Pick<SheetScope, 'member' | 'device'>): boolean => !revoked.has(`${scope.member}.${scope.device}`);
+/** Whether `scope`'s pairing may still be written under: refused neither in this window nor, as published, in another. */
+export const scopeLive = (scope: Pick<SheetScope, 'member' | 'device'>, storage?: Storage | null): boolean => {
+  const pairing = pairingOf(scope.member, scope.device);
+  return !revoked.has(pairing) && !(pairing in published(storageOf(storage)));
+};
+
+/** Calls `listener` whenever the refused pairings may have changed, in this tab or (the storage event) in another. */
+export function onSheetsRevoked(listener: () => void): () => void {
+  const there = (event: Event) => {
+    const key = (event as StorageEvent).key;
+    if (key === null || key === SHEET_REVOKED_KEY) listener();
+  };
+  globalThis.addEventListener?.(REVOKED_EVENT, listener);
+  globalThis.addEventListener?.('storage', there);
+  return () => {
+    globalThis.removeEventListener?.(REVOKED_EVENT, listener);
+    globalThis.removeEventListener?.('storage', there);
+  };
+}
 
 /** Forget, or a browser whose pairing is another member's: every sheet key of every member and pairing goes. */
 export function forgetSheets(storage?: Storage | null): void {

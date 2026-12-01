@@ -14,8 +14,9 @@
 // its question was rewritten and the page reloaded, carries the bound it was first sent with and is refused by the
 // machine, its draft kept. The session's address opens its cards, or says it is not on
 // this person's cards. A second member signed in to the same browser meets nothing of the first's, and pairs as
-// themself after Forget. Against an endpoint that does not list `rl2.sheet-cards`, the page asks nothing of the sheet
-// and the cards are answered as cards.spec.ts answers them.
+// themself after Forget; and a Forget in one tab stops the same sheet open in another, whose late receipt writes
+// nothing. Against an endpoint that does not list `rl2.sheet-cards`, the page asks nothing of the sheet and the cards
+// are answered as cards.spec.ts answers them.
 //
 // The harness is MAWS's own TypeScript, loaded through Vite's module runner as cards.spec.ts loads it.
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -437,6 +438,60 @@ test.describe('the sheet on the cards screen', () => {
     await expect(card(page, 'q1').getByLabel('Your answer to q1')).toHaveValue('');
     const keys = await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('desk.sheet.')));
     expect(keys.every((key) => key.startsWith(`desk.sheet.${world.B}.`))).toBe(true);
+  });
+
+  test('Forget in one tab stops the same sheet in another: it is drawn no more, and a Send’s receipt arriving there after Forget writes nothing', async () => {
+    test.setTimeout(120_000);
+    // A second tab of the same browser on B's session, its passkey the same credential, its frames from the machine held
+    // when the test says
+    const other = await phone.context.newPage();
+    const held: Array<string | Buffer> = [];
+    let holding = false;
+    const sockets: WebSocketRoute[] = [];
+    await other.routeWebSocket(/\/api\/machines\/[^/]+\/socket$/, (ws) => {
+      sockets.push(ws);
+      const server = ws.connectToServer();
+      ws.onMessage((message) => server.send(message));
+      server.onMessage((message) => (holding ? held.push(message) : ws.send(message)));
+      ws.onClose(() => server.close());
+      server.onClose(() => ws.close());
+    });
+    const cdp = await phone.context.newCDPSession(other);
+    await cdp.send('WebAuthn.enable');
+    const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
+      options: { protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+    });
+    const { credentials } = await phone.cdp.send('WebAuthn.getCredentials', { authenticatorId: phone.authenticator });
+    for (const credential of credentials) await cdp.send('WebAuthn.addCredential', { authenticatorId, credential });
+    await other.goto(world.url);
+    await openCards(other, world, OF_B);
+    await expect(card(other, 'q1')).toBeVisible({ timeout: 20_000 });
+    await openCards(page, world, OF_B);
+    await expect(card(page, 'q1')).toBeVisible({ timeout: 20_000 });
+
+    // The other tab sends an answer; the machine's acknowledgement and receipt wait in the relay
+    await card(other, 'q1').getByRole('radio', { name: 'Way 1a' }).click();
+    holding = true;
+    await foot(other).getByRole('button', { name: 'Send 1 answer' }).click();
+    await until(() => inboxOf(world.sheet.home, OF_B).length === 1, 'the answer at the door');
+
+    // Forget in this tab: the other tab stops drawing the sheet at once, its pairing gone from the browser
+    await page.getByRole('button', { name: 'Device', exact: true }).click();
+    const panel = page.getByRole('dialog', { name: 'Device' });
+    await panel.getByRole('button', { name: 'Forget…' }).click();
+    await panel.getByRole('button', { name: 'Forget this device' }).click();
+    await expect(panel.getByLabel('Pairing code')).toBeVisible({ timeout: 10_000 });
+    await page.keyboard.press('Escape');
+    expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('desk.sheet.')))).toEqual([]);
+    await expect(sheetOf(other)).toHaveCount(0, { timeout: 10_000 });
+
+    // The receipt arrives in the other tab after Forget: nothing of the forgotten pairing is written again
+    holding = false;
+    for (const message of held.splice(0)) sockets.at(-1)!.send(message);
+    await other.waitForTimeout(2_000);
+    expect(await other.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('desk.sheet.')))).toEqual([]);
+    expect(inboxOf(world.sheet.home, OF_B)).toHaveLength(1);
+    await other.close();
   });
 });
 

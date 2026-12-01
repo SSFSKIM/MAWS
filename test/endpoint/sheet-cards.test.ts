@@ -433,7 +433,7 @@ function standIn(options: { pages?: number; credit?: number; filler?: number; su
     onClose: () => () => {},
   } as unknown as RemoteChannel;
   const S = session(0x941);
-  const state = { head: 1, cut: 'c1', pages: options.pages ?? 1, owns: true, reads: 0 };
+  const state = { head: 1, cut: 'c1', pages: options.pages ?? 1, owns: true, reads: 0, stale: new Set<number>() };
   const filler = options.filler === undefined ? {} : { filler: 'f'.repeat(options.filler) };
   const page = (cut: string, n: number) => ({ v: 1, session: S, exists: true, seq: 1, cut: cut.padEnd(32, '0'), page: n, pages: state.pages, items: [], door: { known: false }, ...filler });
   const ok = (value: unknown): HostResponse => ({ t: 'res', id: '0', ok: true, value });
@@ -442,7 +442,8 @@ function standIn(options: { pages?: number; credit?: number; filler?: number; su
     dispatch: async (_owner, name, input) => {
       if (name === 'sheet.session') return ok({ placement: null });
       state.reads += 1;
-      return ok({ page: page(state.cut, (input as { page?: number } | null)?.page ?? 0), unreadable: false });
+      const n = (input as { page?: number } | null)?.page ?? 0;
+      return ok({ page: page(state.cut, n), unreadable: false, fresh: !state.stale.has(n) });
     },
     ranks: async (): Promise<SessionRanks> => {
       const head = state.head;
@@ -483,10 +484,32 @@ function standIn(options: { pages?: number; credit?: number; filler?: number; su
   /** The frames of the part's snapshots, as sent. */
   const partFrames = () => sent.filter((m) => m.t === 'snap' && String(m.epoch).startsWith('sheet:'));
   const changed = () => parts.event('machine', { name: 'sheet.changed', payload: { session: S, summary: null } });
-  return { sent, state, parts, sub: () => opened!, answer: () => answer(opened!), changed, partFrames, bodies, cuts: () => sheets().flatMap((b) => (b.sheet.state === 'page' ? [b.sheet.page.cut.slice(0, 2)] : [])) };
+  return { sent, state, parts, sub: () => opened!, answer: () => answer(opened!), changed, partFrames, bodies, sheets, cuts: () => sheets().flatMap((b) => (b.sheet.state === 'page' ? [b.sheet.page.cut.slice(0, 2)] : [])) };
 }
 
 describe('the sheet part on a stand-in subscription', () => {
+  // the branch review: a page the machine drew from a model it did not verify by that read (`sheet.cards`' `fresh`)
+  it('says a cut is fresh only where every page of it was read fresh, and sends the same cut again once it is', async () => {
+    const s = standIn({ pages: 2 });
+    s.state.stale.add(1);
+    await until(() => s.cuts().length === 2, 'the first cut, both pages');
+    const said = () => s.sheets().map((b) => (b.sheet.state === 'page' ? [b.sheet.page.cut.slice(0, 2), b.sheet.page.page, b.sheet.fresh] : null));
+    expect(said()).toEqual([
+      ['c1', 0, false],
+      ['c1', 1, false],
+    ]);
+    s.state.stale.clear();
+    s.changed();
+    await until(() => s.cuts().length === 4, 'the cut again');
+    expect(said().slice(2)).toEqual([
+      ['c1', 0, true],
+      ['c1', 1, true],
+    ]);
+    s.changed(); // read again, as fresh: nothing new to send
+    await sleep(100);
+    expect(s.cuts()).toHaveLength(4);
+  });
+
   it('queues its cut again after the plane clears what was queued', async () => {
     const s = standIn();
     await until(() => s.cuts().length === 1, 'the first cut');

@@ -131,7 +131,8 @@ describe('a door’s word as the model’s sent holds it', () => {
 describe('the part’s message (§Q4)', () => {
   it('is a page with its unreadable flag, or the unavailable state, and nothing else', () => {
     const page = { v: 1, session: '5eed0000-0000-4000-8000-0000000c6302', exists: true, seq: 3, cut: '0'.repeat(32), page: 0, pages: 1, items: cardsItems(model({ open: [question('q1', [])] })), door: { known: false } };
-    expect(SheetCardsBodySchema.safeParse({ sheet: { state: 'page', page, unreadable: false } }).success).toBe(true);
+    expect(SheetCardsBodySchema.safeParse({ sheet: { state: 'page', page, unreadable: false, fresh: true } }).success).toBe(true);
+    expect(SheetCardsBodySchema.safeParse({ sheet: { state: 'page', page, unreadable: false } }).success).toBe(false); // the branch review: a page says whether it is fresh
     expect(SheetCardsBodySchema.safeParse({ sheet: { state: 'unavailable' } }).success).toBe(true);
     expect(SheetCardsBodySchema.safeParse({ sheet: { state: 'unavailable' }, pendingItems: [] }).success).toBe(false);
     expect(SheetCardsBodySchema.safeParse({ sheet: { state: 'page', page } }).success).toBe(false);

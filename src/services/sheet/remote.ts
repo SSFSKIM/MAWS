@@ -65,12 +65,17 @@ export function viewPage(service: Pick<SheetService, 'read' | 'door'>, session: 
  * One page of the phone's cut of a session's view (C6.3, §Q2): `viewPage` over `cardsItems`, so its cut, its pages, its
  * stubs and its door are the view's, and a pending outcome carries its receipt. `unreadable` where the service holds
  * the record as unreadable (its summary says so); the page is then the no-sheet page. Only this session's own summary
- * is looked at, never the machine's list, so what the page costs does not depend on any other sheet.
+ * is looked at, never the machine's list, so what the page costs does not depend on any other sheet. `fresh` (the
+ * branch review) where this read verified the record (`readVerified`); a read that could not (`busy`) still draws, from
+ * the model `read` last verified, and says so: such a cut is no proof that a line queued since is not in the record, so
+ * the page settles no act by its absence.
  */
-export async function cardsPage(service: Pick<SheetService, 'read' | 'door' | 'summary'>, session: string, page: number): Promise<{ page: SheetViewPage; unreadable: boolean }> {
+export async function cardsPage(service: Pick<SheetService, 'read' | 'readVerified' | 'door' | 'summary'>, session: string, page: number): Promise<{ page: SheetViewPage; unreadable: boolean; fresh: boolean }> {
   // C6.3's walk (M4): the door the page states is located first, so it is the same whichever session was read before
-  const view = await pageOf({ read: (id) => service.read(id, { locate: true }), door: () => service.door() }, session, page, cardsItems);
-  return { page: view, unreadable: !view.exists && service.summary(session)?.unreadable === true };
+  const verified = await service.readVerified(session, { locate: true });
+  const read = verified.fresh ? async () => verified.model : (id: string) => service.read(id, { locate: true });
+  const view = await pageOf({ read, door: () => service.door() }, session, page, cardsItems);
+  return { page: view, unreadable: !view.exists && service.summary(session)?.unreadable === true, fresh: verified.fresh };
 }
 
 /**

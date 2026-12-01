@@ -21,8 +21,8 @@
 // the door said was queued, or a whole view showed queued, is kept as such (`queued.`) with the time by which its line
 // was in the inbox, so a whole view cut after that, which no longer holds it queued, settles its act by what is true in
 // every history (`settleByView`). Forget and the device's start remove keys whole (sheet-keys.ts, which imports none of
-// the sheet, so the device's start does not load the components); a pairing forgotten is written under no more
-// (`scopeLive`), whatever was in flight.
+// the sheet, so the device's start does not load the components); a pairing forgotten, in this tab or another, is
+// written under no more (`scopeLive`, read before each write), whatever was in flight.
 import { SheetSentSchema, type SheetLine, type SheetModel, type SheetPutEntry, type SheetSent } from '@shared/sheet/model';
 import { sentOfPut } from '@shared/sheet/cards';
 import { SheetBoundSchema, type SheetBound } from '@shared/sheet/bound';
@@ -32,7 +32,7 @@ import { EMPTY_MEMORY, type SentAct, type SheetMemory } from '../../../../src/re
 import { keysOf, parsed, scopeLive, scopePrefix, storageOf, type SheetScope } from './sheet-keys';
 import { SHEET_CARDS_WORDS } from './sheet-words';
 
-export { forgetSheets, revokeSheets, scopeLive, scopePrefix, SHEET_STORAGE_PREFIX, SHEET_SWEEP_MS, sweepSheets, type SheetScope } from './sheet-keys';
+export { forgetSheets, onSheetsRevoked, restoreSheets, revokeSheets, scopeLive, scopePrefix, SHEET_REVOKED_KEY, SHEET_STORAGE_PREFIX, SHEET_SWEEP_MS, sweepSheets, type SheetRevoke, type SheetScope } from './sheet-keys';
 
 /** A Send as stored: the components' hold and the act that carries it now. */
 export type StoredSend = {
@@ -197,7 +197,7 @@ const changed = (scope: SheetScope) => globalThis.dispatchEvent?.(Object.assign(
  */
 export function updateMemory(scope: SheetScope, update: (current: SheetMemory) => SheetMemory, { storage, now = Date.now() }: { storage?: Storage | null; now?: number } = {}): void {
   const store = storageOf(storage);
-  if (store === null || !scopeLive(scope)) return;
+  if (store === null || !scopeLive(scope, store)) return;
   const before = readMemory(scope, store);
   const after = update(before);
   if (after === before) return;
@@ -217,7 +217,7 @@ export function updateMemory(scope: SheetScope, update: (current: SheetMemory) =
  */
 export function markSend(scope: SheetScope, lines: readonly SheetLine[], act: { opId: string; opCreated: string; bound: readonly SheetBound[] }, { storage, now = Date.now() }: { storage?: Storage | null; now?: number } = {}): boolean {
   const store = storageOf(storage);
-  if (store === null || !scopeLive(scope)) return false;
+  if (store === null || !scopeLive(scope, store)) return false;
   const held = sendOf(store, scope);
   if (held === null || !sameKeys(held.lines, lines)) return false;
   try {
@@ -235,7 +235,7 @@ export function markSend(scope: SheetScope, lines: readonly SheetLine[], act: { 
  */
 export function storeVerdicts(scope: SheetScope, results: readonly SheetPutEntry[], { storage, now = Date.now() }: { storage?: Storage | null; now?: number } = {}): void {
   const store = storageOf(storage);
-  if (store === null || !scopeLive(scope)) return;
+  if (store === null || !scopeLive(scope, store)) return;
   try {
     for (const result of results) {
       const sent = sentOfPut(result);
@@ -273,12 +273,16 @@ export type ViewWords = { queuedAt: ReadonlyMap<string, number>; verdicts: Reado
 /**
  * Where a whole view stands against the lines it may judge: `since`, when the subscription that sent it was asked for
  * (each of its views was cut after), and `before`, the keys an earlier view of that subscription held queued (each later
- * view was cut after their lines were appended).
+ * view was cut after their lines were appended); and `fresh` (the branch review), the machine verified the record by
+ * the read that cut it.
  */
-export type ViewFreshness = { since: number; before: ReadonlySet<string> };
+export type ViewFreshness = { since: number; before: ReadonlySet<string>; fresh: boolean };
 
-/** Whether `view` was cut after `key`'s line was appended: a verified boundary, never a cut's hash. */
-const cutAfter = (key: string, view: ViewFreshness, words: ViewWords): boolean => view.before.has(key) || view.since > (words.queuedAt.get(key) ?? Infinity);
+/**
+ * Whether `view` was cut after `key`'s line was appended: a verified boundary, never a cut's hash. A view the machine drew
+ * from the model it last verified (not `fresh`: the record was being written) is never: that model may predate the line.
+ */
+const cutAfter = (key: string, view: ViewFreshness, words: ViewWords): boolean => view.fresh && (view.before.has(key) || view.since > (words.queuedAt.get(key) ?? Infinity));
 
 /**
  * The memory as a whole view leaves it (§Q6, "What the view no longer holds"): each act whose key was queued, by the
@@ -356,7 +360,7 @@ export function wordsOf(scope: SheetScope, storage?: Storage | null): ViewWords 
  */
 export function noteView(scope: SheetScope, model: SheetModel, queued: ReadonlySet<string>, view: ViewFreshness, { storage, now = Date.now() }: { storage?: Storage | null; now?: number } = {}): void {
   const store = storageOf(storage);
-  if (store === null || !scopeLive(scope)) return;
+  if (store === null || !scopeLive(scope, store)) return;
   const stored = readMemory(scope, store);
   const mine = new Set(stored.acts.map((act) => act.key));
   try {

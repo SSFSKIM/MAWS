@@ -19,7 +19,7 @@ const open = (id: string): SheetViewItem => ({ part: 'open', question: question(
 const page = (cut: string, n: number, pages: number, items: SheetViewItem[], exists = true, door: DoorState = { known: false }): SheetViewPage => ({ v: 1, session: SESSION, exists, seq: 1, cut: cut.repeat(32), page: n, pages, items, door });
 const sentQueued = (key: string): SheetViewItem => ({ part: 'sent', sent: { key, state: 'queued', kind: 'answer', id: 'q1' } });
 const channel = {} as MachineChannel;
-const body = (p: SheetViewPage, unreadable = false) => ({ sheet: { state: 'page', page: p, unreadable } });
+const body = (p: SheetViewPage, unreadable = false, fresh = true) => ({ sheet: { state: 'page', page: p, unreadable, fresh } });
 const ids = (part: SheetPart) => part.view([]).model?.open.map((q) => q.id) ?? null;
 
 describe('the part as the page holds it', () => {
@@ -102,6 +102,19 @@ describe('the part as the page holds it', () => {
     part.follows(null);
     part.refresh();
     expect(asked).toBe(1);
+  });
+
+  // the branch review: a cut the machine drew from the model it last verified (the record being written) is drawn, says so,
+  // and the same cut verified is a change, so the page judges it then
+  it('says whether its whole view is fresh, and takes the same cut verified as a change', () => {
+    const part = new SheetPart();
+    part.over(channel, 1_000);
+    expect(part.take(body(page('a', 0, 1, [open('q1')]), false, false))).toBe(true);
+    expect(part.state).toMatchObject({ fresh: false });
+    expect(ids(part)).toEqual(['q1']);
+    expect(part.take(body(page('a', 0, 1, [open('q1')]), false, false))).toBe(false);
+    expect(part.take(body(page('a', 0, 1, [open('q1')])))).toBe(true);
+    expect(part.state).toMatchObject({ fresh: true });
   });
 
   it('says an unreadable record, with no model', () => {

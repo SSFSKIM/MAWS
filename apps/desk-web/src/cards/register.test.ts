@@ -29,7 +29,7 @@ import { adminDevice, endorsedBy, memberId, nextOf, rootedOrg, signedBy } from '
 import { memoryDeviceStore } from './device-store';
 import { memoryOrgPersistence, OrgStore } from './org-store';
 import { DeviceController, RegisterError, deviceEntry, deviceFor, type DeviceView } from './register';
-import { scopeLive } from './sheet-keys';
+import { scopeLive, SHEET_REVOKED_KEY } from './sheet-keys';
 
 const ORIGIN = 'https://desk.example';
 const TTL_MS = 600_000;
@@ -357,7 +357,9 @@ describe('a browser paired as another person (V23a)', () => {
     await other.load();
     expect(w.view.getState()).toEqual({ loaded: true, record: null, fingerprint: null, head: null, refused: null, foreign: true });
     expect(other.record).toBeNull();
-    expect(storage.keys()).toEqual(['desk.depth']);
+    // the first member's sheet keys gone, and its pairing's writes refused in every tab of the browser
+    expect(storage.keys()).toEqual(['desk.depth', SHEET_REVOKED_KEY]);
+    expect(JSON.parse(storage.getItem(SHEET_REVOKED_KEY)!)).toEqual({ [`${w.org.member}.${first.record!.deviceId}`]: 'foreign' });
     expect(await other.sync()).toBeNull();
     await other.check();
     other.noticed(99);
@@ -416,7 +418,9 @@ describe('a browser paired as another person (V23a)', () => {
     storage.setItem('desk.sheet.m2.dev-2.ref-1.s-2.send', JSON.stringify({ v: 1, touchedAt: 1 }));
     storage.setItem('desk.depth', '{}');
     await c.forget();
-    expect(storage.keys()).toEqual(['desk.depth']);
+    // every sheet key gone; what stays beside the app's own keys is the forgotten pairing, published to the other tabs
+    expect(storage.keys()).toEqual(['desk.depth', SHEET_REVOKED_KEY]);
+    expect(JSON.parse(storage.getItem(SHEET_REVOKED_KEY)!)).toEqual({ [`${w.org.member}.${w.posted.at(-1)!.deviceId}`]: 'forget' });
     expect(scopeLive({ member: w.org.member, device: w.posted.at(-1)!.deviceId })).toBe(false);
     c.stop();
   });
