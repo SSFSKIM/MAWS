@@ -3,10 +3,17 @@
 // media inside `ZoomStage`, which measures the pane (a ResizeObserver on the stage's content box) and lays the media out
 // at `drawn`; `ZoomControls` are the view's bar controls: zoom out, the scale, zoom in, actual size and fit. Fit, the
 // default, follows the pane as it resizes; a zoom keeps the point at the pane's centre where it was.
+//
+// The owner, 2026-12-01: a trackpad pinch over the stage, or a ⌘ or Ctrl scroll wheel, zooms continuously (`pinchedScale`)
+// and keeps the point under the pointer where it is (`anchorShift`); it leaves fit, and − and + go on from it to the next
+// rung. The stage's wheel listener is not passive, so it can take such a wheel from the page; every other wheel is left
+// alone, and a plain scroll pans the stage as before. The app's window has no zoom of its own to take a pinch: Electron's
+// visual zoom is off unless a page asks for it (`setVisualZoomLevelLimits`, which nothing here calls), and the window's
+// webContents has no `zoom-changed` handler (only the in-app browser's pages do), so a pinch elsewhere zooms nothing.
 import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Tip } from '../../../ui/tip';
 import { VIEWER_COPY } from '../copy';
-import { drawnSize, fitScale, ZOOM_STEPS, zoomedIn, zoomedOut, type Size, type Zoom } from './zoom';
+import { anchorShift, drawnSize, fitScale, pinchedScale, ZOOM_STEPS, zoomedIn, zoomedOut, type Size, type Zoom } from './zoom';
 
 export interface MediaZoom {
   zoom: Zoom;
@@ -28,32 +35,67 @@ export function useMediaZoom(key: string): MediaZoom {
   const zoom = zoomed.key === key ? zoomed.zoom : 'fit';
   const media = natural?.key === key ? natural.size : null;
 
-  // the stage: measured while mounted, scrolled by a zoom
+  // the stage: measured while mounted, scrolled by a zoom, and zoomed by a pinch (`pinch`, this render's handler)
   const stage = useRef<HTMLDivElement | null>(null);
+  const pinch = useRef<(event: WheelEvent) => void>(() => {});
   const attachStage = useCallback((element: HTMLDivElement | null) => {
     stage.current = element;
-    if (element === null || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(([entry]) => setBox({ width: entry.contentRect.width, height: entry.contentRect.height }));
-    observer.observe(element);
+    if (element === null) return;
+    const onWheel = (event: WheelEvent) => pinch.current(event);
+    element.addEventListener('wheel', onWheel, { passive: false });
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(([entry]) => setBox({ width: entry.contentRect.width, height: entry.contentRect.height }));
+    observer?.observe(element);
     return () => {
-      observer.disconnect();
+      element.removeEventListener('wheel', onWheel);
+      observer?.disconnect();
       stage.current = null;
     };
   }, []);
 
-  // the pane's centre as fractions of the scrolled content, taken before a zoom and restored after it draws
+  // A button's zoom keeps the pane's centre: its place as fractions of the scrolled content, taken before the zoom. A pinch
+  // keeps the point under the pointer: the pointer, and its place as fractions of the media's box (the stage's one child).
+  // Each is restored once the zoom has drawn, and dropped with every zoom drawn, one that ends at the scale it began from
+  // too (the effect follows the state, not the scale). `pinched`: the scale a pinch has reached ahead of its render, so the
+  // events of one frame compound.
   const centre = useRef<{ x: number; y: number } | null>(null);
+  const anchor = useRef<{ x: number; y: number; atX: number; atY: number } | null>(null);
+  const pinched = useRef<number | null>(null);
   useLayoutEffect(() => {
     const at = centre.current;
+    const pinned = anchor.current;
     const element = stage.current;
     centre.current = null;
-    if (at === null || element === null) return;
-    element.scrollLeft = at.x * element.scrollWidth - element.clientWidth / 2;
-    element.scrollTop = at.y * element.scrollHeight - element.clientHeight / 2;
-  }, [zoom]);
+    anchor.current = null;
+    pinched.current = null;
+    if (element === null) return;
+    const drawnBox = pinned && element.firstElementChild?.getBoundingClientRect();
+    if (pinned && drawnBox) {
+      element.scrollLeft += anchorShift(pinned.x, pinned.atX, drawnBox.left, drawnBox.width);
+      element.scrollTop += anchorShift(pinned.y, pinned.atY, drawnBox.top, drawnBox.height);
+    } else if (at !== null) {
+      element.scrollLeft = at.x * element.scrollWidth - element.clientWidth / 2;
+      element.scrollTop = at.y * element.scrollHeight - element.clientHeight / 2;
+    }
+  }, [zoomed]);
 
   const fit = media !== null && box !== null && box.width > 0 && box.height > 0 ? fitScale(media, box) : null;
   const scale = fit === null ? null : zoom === 'fit' ? fit : zoom;
+  useLayoutEffect(() => {
+    pinch.current = (event) => {
+      if (!event.ctrlKey && !event.metaKey) return; // a plain scroll pans the stage
+      event.preventDefault(); // nothing else zooms or scrolls for it
+      const from = pinched.current ?? scale;
+      if (from === null) return;
+      const next = pinchedScale(from, event.deltaY, event.deltaMode);
+      if (next === from) return;
+      const media = stage.current?.firstElementChild?.getBoundingClientRect();
+      if (anchor.current === null && media && media.width > 0 && media.height > 0) {
+        anchor.current = { x: event.clientX, y: event.clientY, atX: (event.clientX - media.left) / media.width, atY: (event.clientY - media.top) / media.height };
+      }
+      pinched.current = next;
+      setZoomed({ key, zoom: next });
+    };
+  });
   const set = (next: Zoom) => {
     const element = stage.current;
     if (element !== null && element.scrollWidth > 0 && element.scrollHeight > 0) {
@@ -80,7 +122,8 @@ export function useMediaZoom(key: string): MediaZoom {
   };
 }
 
-// The scrolling pane the media draws in: centred while it fits, scrolled from its edge when larger than the pane.
+// The scrolling pane the media draws in: centred while it fits, scrolled from its edge when larger than the pane. Its one
+// child is the media, whose box a pinch keeps under the pointer.
 export function ZoomStage({ zoom, className = '', children }: { zoom: MediaZoom; className?: string; children: ReactNode }) {
   const { attachStage, zoom: level } = zoom;
   return (

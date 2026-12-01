@@ -627,6 +627,7 @@ export const LayoutKeySchema = z.union([
   z.literal('destination'), // UX wave U7b (O-40): StoredDestinationSchema
   z.literal('files.tree'), // UX wave U6b-1 (M3): FilesTreeSchema
   z.literal('window.zoom'), // UX wave U6b-5b: WindowZoomSchema, main's own key
+  z.literal('btw.size'), // the owner, 2026-12-01: BtwSizeSchema
 ]);
 // P5 O8 M5 (docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, "The People toggle"): the sidebar rows (org projects'
 // and machines' row keys) whose People toggle is on, written by `stores/people.ts`; an absent key means every toggle off.
@@ -721,6 +722,11 @@ export const FilesTreeSchema = z.strictObject({
   sessions: z.record(z.string(), z.strictObject({ width: z.number().int().nullable(), folded: z.boolean(), expanded: z.array(z.string()).max(FILES_TREE_EXPANDED_MAX) })),
 });   // key `files.tree`
 export type FilesTree = z.infer<typeof FilesTreeSchema>;
+// The owner, 2026-12-01: the side chat card's size, one for every side chat (`side/btw-size.ts`), in px as dragged; null in
+// either: not dragged, that side at the card's default. Absent or invalid: both at the default. A key of its own, which an
+// older build never asks for and its main keeps whole through its own writes.
+export const BtwSizeSchema = z.strictObject({ version: z.literal(1), w: z.number().int().positive().nullable(), h: z.number().int().positive().nullable() });   // key `btw.size`
+export type BtwSize = z.infer<typeof BtwSizeSchema>;
 
 // C7 start: the composer's file picker and the near-limit banners' dismissals (C7 execution document, Interfaces "X2
 // additions"). A picked file carries its bytes (base64) only for an image up to 20 MiB or a PDF up to 32 MiB; anything
