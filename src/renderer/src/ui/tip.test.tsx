@@ -7,6 +7,7 @@ import { useRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { accessibleText } from '../test-support/accessible-text';
 import { fakeTimeouts, realTimeouts } from '../test-support/fake-timeouts';
+import { hover, unhover } from '../test-support/pointing';
 import { POINTING_DELAY_MS } from './pointing';
 import { Popover, RadioGroup } from 'radix-ui';
 import { focusedTipShowing, Tip, tipBoundaryOf, TipsAbove, UnavailableButton } from './tip';
@@ -43,7 +44,7 @@ describe('Tip', () => {
 
   it('shows on pointing after the short delay', async () => {
     render(<Chip />);
-    await user().hover(screen.getByText('Blocked in macOS'));
+    await hover(user(), screen.getByText('Blocked in macOS'));
     wait(POINTING_DELAY_MS - 1);
     expect(tooltip()).toBeNull();
     wait(1);
@@ -135,7 +136,7 @@ describe('Tip under the keyboard', () => {
   it('is not reopened by a pointing still in its delay once Escape has dismissed it', async () => {
     render(<Chip />);
     const keys = user();
-    await keys.hover(screen.getByText('Blocked in macOS'));
+    await hover(keys, screen.getByText('Blocked in macOS'));
     wait(POINTING_DELAY_MS / 3);
     await keys.tab(); // focus opens it before the pointing's delay has run
     expect(tooltip()).toBe(FACT);
@@ -168,19 +169,19 @@ describe('Tip pointed within a region', () => {
   it('shows on pointing anywhere in the region after the delay, stays while the pointer crosses it, and closes when it leaves', async () => {
     render(<Line />);
     const keys = user();
-    await keys.hover(action());
+    await hover(keys, action());
     wait(POINTING_DELAY_MS - 1);
     expect(tooltip()).toBeNull();
     wait(1);
     expect(tooltip()).toBe(FACT);
-    await keys.hover(screen.getByText('Blocked in macOS'));
+    await hover(keys, screen.getByText('Blocked in macOS'));
     expect(tooltip()).toBe(FACT); // crossing the region's children keeps it, at once
-    await keys.hover(action());
+    await hover(keys, action());
     expect(tooltip()).toBe(FACT);
-    await keys.hover(screen.getByRole('tooltip')); // the tip stays hoverable (WCAG 1.4.13)
+    await hover(keys, screen.getByRole('tooltip')); // the tip stays hoverable (WCAG 1.4.13)
     expect(tooltip()).toBe(FACT);
-    await keys.hover(action());
-    await keys.hover(screen.getByRole('button', { name: 'After' }));
+    await hover(keys, action());
+    await hover(keys, screen.getByRole('button', { name: 'After' }));
     expect(tooltip()).toBeNull();
   });
 
@@ -200,17 +201,107 @@ describe('Tip pointed within a region', () => {
   it('closes on a press of the region’s control, and a pointing still in its delay is dropped by it', async () => {
     render(<Line />);
     const keys = user();
-    await keys.hover(action());
+    await hover(keys, action());
     wait(POINTING_DELAY_MS);
     expect(tooltip()).toBe(FACT);
     await keys.click(action());
     expect(tooltip()).toBeNull();
-    await keys.unhover(action());
-    await keys.hover(action());
+    await unhover(keys, action());
+    await hover(keys, action());
     wait(POINTING_DELAY_MS / 2);
     await keys.click(action());
     wait(POINTING_DELAY_MS * 2);
     expect(tooltip()).toBeNull();
+  });
+});
+
+// Board 939: a tip arms only for a pointer that moved onto its owner. The comments rail's Deleted fold draws an orphan's
+// quote where its toggle was, under the pointer that pressed it; Chromium then sends the boundary events at the
+// pointer's unchanged position and no pointermove. user-event's pointing to the quote at that position sends an over
+// and a move there, neither of them a movement.
+describe('a tip whose owner arrives under a pointer at rest (board 939)', () => {
+  const REST = { clientX: 500, clientY: 40 };
+  function Region() {
+    const line = useRef<HTMLDivElement>(null);
+    return (
+      <div ref={line}>
+        <Tip content={FACT} pointedWithin={line}>
+          <span tabIndex={0}>Blocked in macOS</span>
+        </Tip>
+        <button type="button">Open tab</button>
+      </div>
+    );
+  }
+  function Fold({ region = false }: { region?: boolean }) {
+    const [open, setOpen] = useState(false);
+    return (
+      <>
+        {open && (region ? <Region /> : <Chip />)}
+        <button type="button" onClick={() => setOpen(true)}>
+          Deleted (1)
+        </button>
+      </>
+    );
+  }
+  const toggle = () => screen.getByRole('button', { name: 'Deleted (1)' });
+  const owner = () => screen.getByText('Blocked in macOS');
+  // the toggle pressed at REST opens the fold, and the pointer, left there, comes over `under`
+  async function arriveUnder(pointer: ReturnType<typeof user>, under: () => Element) {
+    await pointer.pointer([{ target: toggle(), coords: REST }, { keys: '[MouseLeft]' }]);
+    await pointer.pointer({ target: under(), coords: REST });
+    wait(POINTING_DELAY_MS * 2);
+    expect(tooltip()).toBeNull();
+  }
+
+  it('arms nothing for an over or a move at the position the pointer already had', async () => {
+    render(<Fold />);
+    await arriveUnder(user(), owner);
+    fireEvent.pointerMove(owner(), REST); // a move to the spot the pointer is on (Playwright's hover of it)
+    wait(POINTING_DELAY_MS * 2);
+    expect(tooltip()).toBeNull();
+  });
+
+  it('arms on the pointer’s next movement on it, the delay counted from that movement', async () => {
+    render(<Fold />);
+    const pointer = user();
+    await arriveUnder(pointer, owner);
+    await pointer.pointer({ target: owner(), coords: { clientX: REST.clientX + 1, clientY: REST.clientY } });
+    wait(POINTING_DELAY_MS - 1);
+    expect(tooltip()).toBeNull();
+    wait(1);
+    expect(tooltip()).toBe(FACT);
+  });
+
+  it('opens after the delay for a pointing onto it in one step, its over before its move at the same new position', async () => {
+    render(<Fold />);
+    const pointer = user();
+    await arriveUnder(pointer, owner);
+    await hover(pointer, toggle());
+    await hover(pointer, owner());
+    wait(POINTING_DELAY_MS - 1);
+    expect(tooltip()).toBeNull();
+    wait(1);
+    expect(tooltip()).toBe(FACT);
+  });
+
+  it('holds for a region: nothing at the resting position, then its next movement in the region, then a pointing onto it', async () => {
+    render(<Fold region />);
+    const pointer = user();
+    const action = () => screen.getByRole('button', { name: 'Open tab' });
+    await arriveUnder(pointer, action);
+    fireEvent.pointerMove(action(), REST);
+    wait(POINTING_DELAY_MS * 2);
+    expect(tooltip()).toBeNull();
+    await pointer.pointer({ target: action(), coords: { clientX: REST.clientX + 1, clientY: REST.clientY } });
+    wait(POINTING_DELAY_MS - 1);
+    expect(tooltip()).toBeNull();
+    wait(1);
+    expect(tooltip()).toBe(FACT);
+    await hover(pointer, toggle());
+    expect(tooltip()).toBeNull();
+    await hover(pointer, owner());
+    wait(POINTING_DELAY_MS);
+    expect(tooltip()).toBe(FACT);
   });
 });
 
@@ -278,9 +369,9 @@ describe('UnavailableButton', () => {
     );
     const view = render(<Commit reason={null} />);
     const pointer = user();
-    await pointer.hover(screen.getByRole('button', { name: 'Commit' }));
+    await hover(pointer, screen.getByRole('button', { name: 'Commit' }));
     wait(POINTING_DELAY_MS * 2);
-    await pointer.unhover(screen.getByRole('button', { name: 'Commit' }));
+    await unhover(pointer, screen.getByRole('button', { name: 'Commit' }));
     view.rerender(<Commit reason="Still busy" />);
     wait(POINTING_DELAY_MS * 2);
     expect(screen.getByRole('button', { name: 'Commit', description: 'Still busy' })).toBeTruthy();
@@ -301,7 +392,7 @@ describe('UnavailableButton', () => {
     const keys = user();
     await keys.tab(); // the chip's tooltip opens on focus
     expect(tips()).toEqual([FACT]);
-    await keys.hover(screen.getByRole('button', { name: 'Commit' }));
+    await hover(keys, screen.getByRole('button', { name: 'Commit' }));
     wait(POINTING_DELAY_MS / 2);
     view.rerender(<Pair reason={null} />); // cleared before the delay has run
     wait(POINTING_DELAY_MS * 2);
@@ -309,8 +400,8 @@ describe('UnavailableButton', () => {
     view.rerender(<Pair reason="Still busy" />); // back, with no new pointing or focus
     wait(POINTING_DELAY_MS * 2);
     expect(tips()).toEqual([FACT]);
-    await keys.unhover(screen.getByRole('button', { name: 'Commit' }));
-    await keys.hover(screen.getByRole('button', { name: 'Commit' })); // new pointing
+    await unhover(keys, screen.getByRole('button', { name: 'Commit' }));
+    await hover(keys, screen.getByRole('button', { name: 'Commit' })); // new pointing
     wait(POINTING_DELAY_MS);
     expect(tips()).toEqual(['Still busy']); // one tip at a time
   });
@@ -327,7 +418,7 @@ describe('UnavailableButton', () => {
     const keys = user();
     await keys.tab(); // the chip's tooltip opens on focus
     expect(tooltip()).toBe(FACT);
-    await keys.hover(screen.getByRole('button', { name: 'Commit' }));
+    await hover(keys, screen.getByRole('button', { name: 'Commit' }));
     wait(POINTING_DELAY_MS * 2);
     expect(document.activeElement).toBe(screen.getByText('Blocked in macOS'));
     expect(tooltip()).toBe(FACT);
@@ -367,7 +458,7 @@ describe('UnavailableButton', () => {
     );
     const button = screen.getByRole('button', { name: 'Commit', description: 'Write a commit message' });
     const keys = user();
-    await keys.hover(button);
+    await hover(keys, button);
     wait(POINTING_DELAY_MS);
     expect(tooltip()).toBe('Write a commit message');
     await keys.click(button);
@@ -418,7 +509,7 @@ describe('a tip over a Radix control', () => {
     );
     const states = () => [screen.getByRole('radio', { name: 'Pen' }), screen.getByRole('radio', { name: 'Box' }), screen.getByRole('button', { name: 'Location' })].map((element) => element.getAttribute('data-state'));
     expect(states()).toEqual(['checked', 'unchecked', 'open']);
-    await user().hover(screen.getByRole('radio', { name: 'Pen' }));
+    await hover(user(), screen.getByRole('radio', { name: 'Pen' }));
     wait(POINTING_DELAY_MS);
     expect(tooltip()).toBe('Pen');
     expect(states()).toEqual(['checked', 'unchecked', 'open']);
@@ -486,7 +577,7 @@ describe('a tip on focus the keyboard did not move', () => {
     expect(tooltip()).toBeNull();
     keyAt(more, 'Escape');
     expect(focusedTipShowing()).toBe(false);
-    await user().hover(more);
+    await hover(user(), more);
     wait(POINTING_DELAY_MS);
     expect(tooltip()).toBe('More actions');
   });

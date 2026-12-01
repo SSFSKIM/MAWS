@@ -3,6 +3,7 @@
 // summary section and the `openSubagent` adapter. The stores are the product singletons over the fake agent-work
 // client (`setAgentWorkClient`); C5's sessions and attention stores are seeded directly.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { SessionEvent } from '@shared/graph/events';
@@ -48,6 +49,7 @@ import { fakeClient, type FakeClient } from '../../../../../../test/support/fake
 import { preloadOf } from '../../../test-support/preload-of'; // UX wave U8d
 import { resetLaneAWatches } from '../../../lane-a/watches'; // UX wave U8d
 import { accessibleText } from '../../../test-support/accessible-text';
+import { hover } from '../../../test-support/pointing'; // board 939
 
 const M3 = REL.agoNarrow(3, 'minute'); // 3m ago, 3분 전
 
@@ -527,7 +529,7 @@ describe('subagents lists', () => {
     );
     const under = disclosure('p')!;
     expect(under.getAttribute('aria-describedby')).toBeNull();
-    fireEvent.pointerOver(under);
+    await hover(userEvent.setup(), under);
     expect((await screen.findByRole('tooltip')).textContent).toContain('Approval needed');
   });
 

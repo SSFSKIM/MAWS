@@ -7,8 +7,9 @@
 // tab); deleted, it is orphaned again and is resolved and reopened in the rail; a restore of the version brings the chart
 // back to its first tab with the thread live, every reply kept. Evidence shots go to test-results/dashboard-proof/.
 import { addDocumentSection } from './support/document-sections';
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { bindCsv, chart, closeDrawer, durable, edit, figures, insertBlocks, ok, openInPanel, paragraph, selectPanelSession, railOf, reply, selectChart, startApp, type DashboardApp } from './support/dashboards';
+import { POINTING_DELAY_MS } from '../src/renderer/src/ui/pointing';
 
 const PROOF = 'test-results/dashboard-proof';
 const SALES_CSV = 'region,total\nNorth,10\nSouth,20\nWest,15\n';
@@ -33,6 +34,14 @@ const replicaRead = (record: Locator, threadId: string) =>
       const tabs = Object.fromEntries([...doc.get('tabs').attrEntries()].map(([tabId, tab]) => [String((tab as Y).getAttr('title')), tabId]));
       return { tabs, tabId: thread?.getAttr('tabId') as string | undefined, blockId: thread?.getAttr('blockId') as string | undefined, anchor: thread?.getAttr('anchor'), status: thread?.getAttr('status') as string | undefined };
     }, threadId);
+
+// Board 939: opening Deleted takes the rail's empty note away, so the toggle moves up and the orphan's card is drawn
+// under the pointer the click left there. A tip arms only for a pointer that moved onto its owner: past the pointing
+// delay, the pointer still, no tooltip has opened (the quote's would stand over the toggle and take the next click).
+async function noTipUnderTheStillPointer(page: Page): Promise<void> {
+  await page.waitForTimeout(POINTING_DELAY_MS * 3);
+  await expect(page.getByRole('tooltip'), 'no tip opens under a pointer that did not move').toHaveCount(0);
+}
 
 test('a chart’s comment follows it through a cut and a paste into another tab, is orphaned with its quote when deleted, resolves and reopens, and a restore brings it back live with every reply', async () => {
   test.setTimeout(180_000);
@@ -91,6 +100,7 @@ test('a chart’s comment follows it through a cut and a paste into another tab,
     await showDeleted.click();
     await expect(item).toHaveAttribute('data-orphan', '');
     await expect(item.locator('.doc-thread-quote-text')).toHaveText(QUOTE);
+    await noTipUnderTheStillPointer(page);
     // Back to the default filter: pasting the target must show its thread without revealing deleted targets.
     await showDeleted.click();
     await expect(showDeleted).toHaveAttribute('aria-expanded', 'false');
@@ -129,6 +139,7 @@ test('a chart’s comment follows it through a cut and a paste into another tab,
     await showDeleted.click();
     await expect(item).toHaveAttribute('data-orphan', '');
     await expect(item.locator('.doc-thread-quote-text')).toHaveText(QUOTE);
+    await noTipUnderTheStillPointer(page);
     await item.getByRole('button', { name: 'Resolve' }).click();
     // under All a resolved thread on deleted text is Resolved's, listed there while Deleted is open (Resolved is open
     // at rest; opening Deleted opens it too when Deleted counts a resolved thread)

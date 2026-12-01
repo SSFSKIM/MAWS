@@ -137,6 +137,7 @@
     "src/renderer/src/sheet/copy.ts", // the question sheet's C3 M4: the lane A spec reads the sheet's own words
     "src/renderer/src/task-board-app/copy.ts", // the Task Board's B3 M2: the lane A spec reads the app's words around the board
     "src/renderer/src/task-board/copy.ts", // the Task Board's B3 M5: the live run reads the board's own words
+    "src/renderer/src/ui/pointing.ts", // board 939: the comments spec waits past the pointing delay
     "src/renderer/src/tools/agents/copy.ts",
     // UX wave U2a (M5): the reasoning scene reads the thinking tier from the transcript's copy (decision 17), with what
     // the copy imports

@@ -22,6 +22,7 @@ import { ARTIFACTS_TOOL_ID, artifactsTool, type ArtifactsHandle } from '../tools
 import { MainArea } from './MainArea';
 import { SHOW_IN_PANEL_COPY, Tab, useTabLabel } from './Tab';
 import { accessibleDescription } from '../test-support/accessible-text';
+import { hover, unhover } from '../test-support/pointing'; // board 939
 import type { SessionRecord } from '@shared/graph/session';
 import { record, remoteRow } from '../../../../test/support/builders';
 import { laneAState } from '../lane-a/test-support/lane-a-state'; // P5 O9
@@ -230,9 +231,9 @@ describe('a session tab driven through its holder’s bridge', () => {
     expect(accessibleDescription(tabElement())).toBe('Running in Terminal');
     expect(tabElement().getAttribute('aria-label'), 'the tab’s name is its title alone').toBe('Fix drag');
     // fix round 2: the glyph inserted once the bridge went live, after the tab mounted, still shows the line on pointing
-    await userEvent.setup().hover(marker()!);
+    await hover(userEvent.setup(), marker()!);
     expect((await screen.findByRole('tooltip', {}, { timeout: 2000 })).textContent).toBe('Running in Terminal');
-    await userEvent.setup().unhover(marker()!);
+    await unhover(userEvent.setup(), marker()!);
     act(() => applyLaneAState(A, null));
     expect(marker()).toBeNull();
     expect(tabElement().hasAttribute('aria-describedby')).toBe(false);
@@ -256,7 +257,7 @@ describe('a session tab driven through its holder’s bridge', () => {
     expect((await screen.findByRole('tooltip')).textContent).toBe('Running in Terminal');
     act(() => tabElement().blur());
     await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull());
-    await userEvent.setup().hover(marker()!);
+    await hover(userEvent.setup(), marker()!);
     expect((await screen.findByRole('tooltip', {}, { timeout: 2000 })).textContent).toBe('Running in Terminal');
   });
 });
