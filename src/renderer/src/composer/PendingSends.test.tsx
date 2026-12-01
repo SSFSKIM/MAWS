@@ -48,6 +48,25 @@ describe('the pending-send strip', () => {
     ]);
   });
 
+  // sminos 1.70.2: a queued send a panel in the terminal holds says how to let it in; one its bridge names no hold for
+  // (an older bridge's) says Queued alone
+  it('says how to let in a queued send that a panel open in the terminal holds, and nothing more for one without a hold', () => {
+    useLaneA.setState({ pendingSends: new Map([[APP, [{ key: { writer: 'w1', seq: 1 }, text: 'one', state: 'queued', reason: null, hold: 'panel' }, { key: { writer: 'w1', seq: 2 }, text: 'two', state: 'queued', reason: null }]]]) });
+    render(<PendingSends appSessionId={APP} />);
+    const rows = screen.getAllByRole('listitem');
+    expect(rows.map((row) => row.textContent)).toEqual([`oneQueued${PENDING_SEND.dismiss}${PENDING_SEND.panel}`, `twoQueued${PENDING_SEND.dismiss}`]);
+    expect(PENDING_SEND.panel).toBe('Close the panel open in the terminal (Esc) to send it.');
+  });
+
+  // sminos 1.70.2: a queued send that has waited past the time a prompt takes, with nothing the session says to explain it
+  // (a panel the engine reports as busy while a background agent runs), says what most likely holds it
+  it('says what most likely holds a queued send that has stalled', () => {
+    useLaneA.setState({ pendingSends: new Map([[APP, [{ key: { writer: 'w1', seq: 1 }, text: 'one', state: 'queued', reason: null, hold: 'stalled' }]]]) });
+    render(<PendingSends appSessionId={APP} />);
+    expect(screen.getAllByRole('listitem').map((row) => row.textContent)).toEqual([`oneQueued${PENDING_SEND.dismiss}${PENDING_SEND.stalled}`]);
+    expect(PENDING_SEND.stalled).toBe('Waiting for the terminal. A panel open there holds it; Esc closes it.');
+  });
+
   // the word cut (C79): a refused send says it was not sent, with the bridge's reason
   it('says Not sent with the reason a refused send has, and Not sent alone without one', () => {
     useLaneA.setState({ pendingSends: new Map([[APP, [{ key: { writer: 'w1', seq: 1 }, text: 'one', state: 'refused', reason: 'the prompt was cleared in the terminal' }, { key: { writer: 'w1', seq: 2 }, text: 'two', state: 'refused', reason: null }]]]) });
