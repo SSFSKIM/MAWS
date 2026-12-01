@@ -45,7 +45,8 @@ Method.
         - each registry record's identity (session, kind, spare, parked job, job);
         - each job's state naming its session;
         - each transcript's existence;
-        - the `continued-in` rows at the end of X's transcript.
+        - the `continued-in` rows at the end of X's transcript, and then, in the same poll, whether X's registry
+          record still exists (the /background sets recorded last; answer 3).
       What appeared or went is kept with the poll before (run.json `watch`). In most sets the watcher was between two
       of its 100 ms polls when the move key was sent. In those sets the first poll after the key spans up to 105 ms;
       that is the first figure in answer 2's order. The rig now wakes the watcher at the key.
@@ -139,44 +140,58 @@ Answers.
      `parkedJobId`.
    - The old bridge's socket goes with the process: its stream ends, a `deliver` finds no socket, and GET /status finds
      none.
-   - First observations in each run, in ms after Enter:
-       set           job's state   row       X's record gone in   worker's record
-       slash         by 79         by 437    (445, 453]           by 868
-       slash-r2      by 30         by 407    (415, 423]           by 714
-       slash-r3      by 63         by 403    (403, 410]           by 641
-       sheet-slash   by 73         by 755    (769, 776]           by 1199
-   - In every run the row was on disk at a poll that still found X's record. So the record went after the row, 0 to
-     14 ms after the row was first seen.
-   - The job's state naming Y was on disk well before X's record went.
-   - The record never went before the row, so there is no worst gap to report. The closest run was slash-r3: the row
-     and X's record were both on disk at the poll at 403 ms, and the record was gone by 410 ms.
-   - The worker's record appeared 224 to 423 ms after X's record went (bounds from the two polls). This supersedes the
-     632 ms of the first recording, which sampled about every 0.6 s.
+   - The four sets were recorded again with a positive observation of the order the handoff rule rests on.
+     - In each poll, once the watcher has seen the row at the end of X's transcript, it reads the registry again.
+     - If X's record is still there, it notes that the row was on disk while X was still registered
+       (`continued-in-while-registered`).
+     - A poll is stamped with its start (`t`) and end (`end`). A fact first seen in a poll reached disk after the
+       previous poll and by the end of this one.
+   - First observations in each run, in ms after Enter (each poll is about 1 ms long):
+       set           job's state   row (and X still registered after it)   X's record gone   worker's record
+       slash         (31, 40]      (407, 417]                              (416, 428]        (668, 677]
+       slash-r2      (24, 31]      (427, 438]                              (437, 446]        (680, 688]
+       slash-r3      (16, 25]      (398, 406]                              (412, 422]        (646, 653]
+       sheet-slash   (22, 31]      (448, 455]                              (455, 464]        (783, 792]
+   - In every run, the poll that first saw the row read X's record again after it and found it there. So the row was
+     on disk while X was still registered. This is a positive observation in all four runs, not an inference from two
+     polls.
+   - X's record was first missing at the next poll that read the registry, or the one after. Measured between first
+     observations, X's record went 11, 9, 15 and 8 ms after the row was first seen. Because the record was read after
+     the row within one poll, the order does not rest on these differences.
+   - The record never went before the row, so there is no gap for a grace to cover.
+   - The job's state naming Y was on disk by 25 to 40 ms, long before X's record went.
+   - The worker's record appeared 224 to 337 ms after X's record went (bounds from the polls on either side). This
+     supersedes the 632 ms of the first recording, which sampled about every 0.6 s.
    - So §1's first trigger holds for /background and its second does not exist: not a stop.
    - Under /background, X's holder ends with no parked record naming Y. In the order above, the job's state and the
      row are on disk when X's record goes. See the spec's §2, "/background hands off by exiting", and Decision Log 10.
 
 4. A turn running at the move (sets `busy-tool`, `busy-wait`, `busy-wait-r2`, `busy-stream`, `busy-stream-r2`,
    `agent`).
-   These are judged at the stated point of completion (scenarios.py `completion`), which is reached when:
+   The five busy-turn runs (`busy-tool`, both `busy-wait`, both `busy-stream`) are judged at the stated point of
+   completion (scenarios.py `completion`), which is reached when:
      - the turn running at the move has ended in the terminal's debug log; and
      - no turn the worker's process began is still open in its debug log; and
      - five seconds then pass with no write to either transcript.
-   The logs are read again after the quiet. Every set here reached that point: its `completion` entry has
-   `proven: true` and the log lines it rests on.
+   The logs are read again after the quiet. Each of the five reached that point: its `completion` entry has
+   `proven: true` and the log lines it rests on. The `agent` run has no such entry. It is judged by its own steps:
+   the agent's release, ten seconds, five quiet seconds, then a prompt to Y and five more quiet seconds.
    - A tool running (`busy-tool`: a Bash sleep).
        - The move waits for the tool. X writes a `system` row "Backgrounding after the current tool finishes…".
-       - The job, the park and the row come 5.37 s after ←.
+       - First seen after ←: the job's state at 5.366 s, the parked record at 5.374 s, the row at 5.793 s, and the
+         worker's record at 6.242 s.
        - The terminal's part of the turn ends at the tool (`turn 2 end … stop=tool_use`).
        - The worker carries the turn on and ends it (`stop=end_turn` in its log).
-       - Y's transcript is born before any prompt, holding the turn's next reply and its `turn_duration`.
+       - Y's transcript is written before any prompt is sent to it, 3.2 s after the worker's record is first seen. It
+         holds the turn's next reply and its `turn_duration`.
    - A request waiting on the model (`busy-wait`, both runs: the stub sends nothing for 8 s).
        - The move waits for the reply, which arrives in X. The park comes 5.55 s and 5.78 s after ←.
        - X's `stop_hook_summary` for that reply is written during the delay and is not copied to Y.
        - The next copied row (the cron carry) has its `parentUuid` re-linked past that summary.
        - That turn has no `turn_duration` in either transcript.
        - The worker runs no turn before the prompt sent to Y.
-       - Y's transcript is born at the worker's start (6.4 s and 6.8 s), holding X's copied chain.
+       - Y's transcript is written before any prompt is sent to it, 0.15 s after the worker's record is first seen
+         (6.4 s and 6.8 s after ←). It holds X's copied chain.
    - A reply partly streamed (`busy-stream`, both runs).
        - The stub sends the reply's first text, then holds the rest for 8 s. The move came 2.6 s and 2.7 s after the
          first part was sent.
@@ -191,7 +206,7 @@ Answers.
        - That turn ends in Y with a `turn_duration`.
        - Y's transcript is born when the worker resumes the reply, 1.1 s and 0.9 s after ←, before any prompt. The stub
          answers the resume with its whole scripted reply.
-   - A background agent running at the move does not delay it (`agent`; answer 6).
+   - A background agent running at the move does not delay it (`agent`, judged as above; answer 6).
    - In no run is a row with a `uuid` written to X after its `continued-in` row, and the row is always within X's last
      64 KiB.
    - Every conversation row of X is in Y, in order, except busy-wait's `stop_hook_summary`. That row comes before the

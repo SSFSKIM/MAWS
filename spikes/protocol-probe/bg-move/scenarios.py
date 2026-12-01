@@ -217,7 +217,20 @@ class Recorder:
                     continue
                 for y in re.findall(rb'"type":"continued-in"[^\n]*?"continuedInSessionId":"([0-9a-f-]{36})"', tail):
                     out.add("continued-in:%s:%s" % (sid, y.decode()))
+                    # read after the row was seen: does X's registry record still exist? A positive observation that
+                    # the row was on disk while X was still registered (only a record read whole and naming X counts)
+                    if self.registered(sid):
+                        out.add("continued-in-while-registered:%s:%s" % (sid, y.decode()))
         return out
+
+    def registered(self, sid):
+        for f in glob.glob(os.path.join(self.cfg, "sessions", "*.json")):
+            try:
+                if json.load(open(f)).get("sessionId") == sid:
+                    return True
+            except (OSError, ValueError):
+                pass
+        return False
 
     def watch_loop(self):
         """Each fact's first and last observation, to a few ms inside a dense window: an entry says what appeared and
@@ -227,7 +240,9 @@ class Recorder:
             now = time.time()
             facts = self.facts(seen)
             if facts != last:
-                self.watch.append({"t": now, "prev": prev, "appeared": sorted(facts - last), "gone": sorted(last - facts)})
+                # `t` is the poll's start and `end` its end: a fact first seen in this poll reached disk by `end`
+                self.watch.append({"t": now, "end": time.time(), "prev": prev, "appeared": sorted(facts - last),
+                                   "gone": sorted(last - facts)})
                 last = facts
             prev = now
             self.kick_watch.wait(WATCH_STEP if now < self.dense_until else 0.1)
@@ -1165,7 +1180,7 @@ def export(run_dir, name, report_only=False):
         return entry
     body = {k: v for k, v in report.items() if k not in ("paths", "t0")}
     for key in ("timeline", "samples", "stub", "watch"):
-        body[key] = [ms(dict(e), "t", "prev") for e in body.get(key, [])]
+        body[key] = [ms(dict(e), "t", "prev", "end") for e in body.get(key, [])]
     body["answers"] = [ms(dict(e), "t", "answered") for e in body["answers"]]
     body["streams"] = {k: dict(v, lines=[ms(dict(l), "t") for l in v["lines"]]) for k, v in body["streams"].items()}
     for probe in (body.get("probes") or {}).values():

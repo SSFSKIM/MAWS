@@ -200,6 +200,11 @@ for (const set of SLASH) {
     // first state without X's record, the row and the job's state are already there.
     const job = ids.y.slice(0, 8);
     const gone = firstWithout(run, recordOf(ids.x));
+    // the positive observation the handoff rule rests on: within one poll, X's registry record was read after the row
+    // had been seen, and it still existed. So the row was on disk while X was still registered.
+    const live = firstSeen(run, (f) => f === `continued-in-while-registered:${ids.x}:${ids.y}`);
+    assert.ok(live, 'the row was seen with X still registered');
+    assert.ok(live.t < gone.t, `${live.t} ${gone.t}`);
     assert.ok(gone.state.has(`continued-in:${ids.x}:${ids.y}`));
     assert.ok([...gone.state].some((f) => f.startsWith(`job:${job}:${ids.y}:`)));
     const worker = firstSeen(run, (f) => f === `record:${ids.y}:bg:job=${job}`);

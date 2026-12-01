@@ -1,6 +1,6 @@
 {
   "state": "working",
-  "detail": "ok",
+  "detail": "done ASK",
   "tempo": "idle",
   "inFlight": {
     "tasks": 0,
@@ -8,11 +8,11 @@
     "kinds": [],
     "drainableMonitors": 0
   },
-  "tokens": 3,
+  "tokens": 5,
   "output": null,
   "children": null,
-  "linkScanOffset": 183388,
-  "linkScanPath": "/scratch/run/home/.claude/projects/-scratch-work/7fba3631-8f4c-41f2-a00f-a24e4ea1ba3c.jsonl",
+  "linkScanOffset": 284760,
+  "linkScanPath": "/scratch/run/home/.claude/projects/-scratch-work/d6591a0b-9bf4-477a-bf3a-7790cd55c642.jsonl",
   "template": "bg",
   "respawnFlags": [
     "--plugin-dir",
@@ -24,10 +24,12 @@
     "--model",
     "claude-haiku-4-5"
   ],
-  "intent": "MKBEFORE the person's words before the move",
-  "sessionId": "7fba3631-8f4c-41f2-a00f-a24e4ea1ba3c",
-  "resumeSessionId": "7fba3631-8f4c-41f2-a00f-a24e4ea1ba3c",
-  "daemonShort": "7fba3631",
+  "intent": "RUN-ASK ask the person",
+  "name": "ok",
+  "nameSource": "auto",
+  "sessionId": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+  "resumeSessionId": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+  "daemonShort": "d6591a0b",
   "cliVersion": "2.1.333",
   "cwd": "/scratch/work",
   "bgIsolation": "none",
@@ -37,7 +39,7 @@
   },
   "interactiveLineage": true,
   "backend": "daemon",
-  "createdAt": "2026-12-01T18:12:00.981Z",
-  "updatedAt": "2026-12-01T18:12:03.283Z",
+  "createdAt": "2026-12-01T18:35:11.756Z",
+  "updatedAt": "2026-12-01T18:35:31.702Z",
   "firstTerminalAt": null
 }

@@ -12,7 +12,7 @@
   "output": null,
   "children": null,
   "linkScanOffset": 183388,
-  "linkScanPath": "/scratch/run/home/.claude/projects/-scratch-work/e711c001-80eb-4c25-bb5f-e4e1ff47f4ad.jsonl",
+  "linkScanPath": "/scratch/run/home/.claude/projects/-scratch-work/4627efe9-a074-4197-b2ca-573961939102.jsonl",
   "template": "bg",
   "respawnFlags": [
     "--plugin-dir",
@@ -25,9 +25,9 @@
     "claude-haiku-4-5"
   ],
   "intent": "MKBEFORE the person's words before the move",
-  "sessionId": "e711c001-80eb-4c25-bb5f-e4e1ff47f4ad",
-  "resumeSessionId": "e711c001-80eb-4c25-bb5f-e4e1ff47f4ad",
-  "daemonShort": "e711c001",
+  "sessionId": "4627efe9-a074-4197-b2ca-573961939102",
+  "resumeSessionId": "4627efe9-a074-4197-b2ca-573961939102",
+  "daemonShort": "4627efe9",
   "cliVersion": "2.1.333",
   "cwd": "/scratch/work",
   "bgIsolation": "none",
@@ -37,7 +37,7 @@
   },
   "interactiveLineage": true,
   "backend": "daemon",
-  "createdAt": "2026-12-01T17:59:24.386Z",
-  "updatedAt": "2026-12-01T17:59:26.585Z",
+  "createdAt": "2026-12-01T18:35:46.030Z",
+  "updatedAt": "2026-12-01T18:35:48.022Z",
   "firstTerminalAt": null
 }
