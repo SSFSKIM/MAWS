@@ -29,7 +29,8 @@
 // a line whose act it does not know. A staged `reopen-*` step is replayed as any door step.
 //
 // The door. A test stages one or more of the pin's steps, in order, under `<SMINOS_HOME>/tasks.next/<n>/` (each the
-// step's `case.json` and its `after/tasks/state.json`; test/support/task-board-records.ts). A call takes the first. The
+// step's `case.json`, its `after/tasks/state.json` and its `before/tasks/state.json`; test/support/task-board-records.ts).
+// A call takes the first. The
 // lines it is handed must be the step's own `stdin` lines with nothing changed but two things: the `key`, which the
 // first staged step that names a key binds to the key received (`tasks.next/bindings.json`), every later step meeting
 // it again under the same binding; and a `wake` the step has as null, which may come as `true` or `false` and is then
@@ -39,8 +40,9 @@
 // all, since the door answers a line sent again only when it is the same line. A call that does not meet its step
 // prints nothing, exits 1 and changes nothing, so a test cannot pass on a line the pin did not describe. One that meets
 // it prints the step's `stdout` and puts the step's `after` in place of the store (each of the step's keys replaced by
-// its binding), and the step's staging is removed; where that `after` is the store as it stands, the store is not
-// written at all, as the door writes nothing for a line it answers from its kept verdict, so its stamp stays. A step's
+// its binding), and the step's staging is removed; where that `after` is the store as it stands, or is the step's own
+// `before` (staged beside it), the store is not written at all, as the door writes nothing for a line it answers from
+// its kept verdict, so its stamp stays. A step's
 // `world` (the sessions and notices its door saw) is not read: the step's `stdout` and `after` already hold what the
 // door made of it. With nothing staged, a `seen` is applied as the README reads it (`seenSeq` raised to the line's
 // `seq`, never lowered and never past the store's; the verdict kept by its key), and any other line exits 1.
@@ -243,7 +245,12 @@ function replay(dir) {
     after = documentText(store);
   }
   writeFileSync(bindingsPath, JSON.stringify({ keys: bindings, lines: sent }));
-  if (!existsSync(storePath) || readFileSync(storePath, 'utf8') !== after) replaceStore(after);
+  // A step whose store the door left as it was (its `before` is its `after`: a line answered from its kept verdict, a
+  // key reused) writes nothing, whatever the store holds: a step staged after another may start from a `before` an older
+  // version of the set wrote, which the store as the earlier step left it is not, byte for byte
+  const before = join(dir, 'before', 'tasks', 'state.json');
+  const unwritten = existsSync(before) && readFileSync(before, 'utf8') === readFileSync(join(dir, 'after', 'tasks', 'state.json'), 'utf8');
+  if (!unwritten && (!existsSync(storePath) || readFileSync(storePath, 'utf8') !== after)) replaceStore(after);
   rmSync(dir, { recursive: true });
   process.stdout.write(stdout);
   process.exit(0);
