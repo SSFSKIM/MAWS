@@ -219,7 +219,7 @@ it('derives every turn once when the first mark streams in under the lane, and n
   for (let n = 0; n < 20; n++) act(() => store.push([delta(' next')]));
   expect(turnDerivations.count - before).toBe(0);
   view.unmount();
-});
+}, 20_000); // six turns of sixty blocks rendered: over 5 s on a 4-vCPU hosted runner (seen on four hosted class 1a runs, 2026-11-29 to 12-01)
 
 it.each(['session', 'child'] as const)('R4 presents detached marked commentary outside the fold (%s), preserving surrounding text in the same flow', async (variant) => {
   const b = builder(); b.turn('u'); b.text('first', 0, 'Working notes.\n<to-human>Report.</to-human>');
