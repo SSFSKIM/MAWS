@@ -25,7 +25,7 @@ describe('remoteCommand (A16)', () => {
     expect(() => remoteCommand({ program: "/home/o'neil/mawsd", args: [] })).toThrow(/quote/);
     expect(() => remoteCommand({ sh: 'true', args: ['/a\nb'] })).toThrow(/quote/);
     expect(() => remoteCommand({ sh: "echo 'x'", args: [] })).toThrow(/quote/);
-    expect(remoteCommand({ sh: 'set -u\ntrue', args: [] })).toEqual({ program: '/bin/sh', args: ['-c', 'set -u\ntrue', 'sh'] }); // a script of ours may span lines
+    expect(() => remoteCommand({ sh: 'set -u\ntrue', args: [] })).toThrow(/newline/); // a csh login shell refuses it
     expect(() => remoteCommand({ program: 'mawsd', args: [] })).toThrow(/absolute/);
     expect(unquotable("o'neil")).toBe(true);
     expect(unquotable('/Users/dev/Library/Application Support')).toBe(false);

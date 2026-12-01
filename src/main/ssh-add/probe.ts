@@ -11,9 +11,13 @@
 // stdin as it goes, and a command that read stdin (systemctl, a release's node) would otherwise eat the rest of it.
 // It prints no path it cannot carry: a home or profile with a newline or a single quote is flagged (`unusual_path`,
 // refused `unusual-home`) before any path is printed, since a line would split and no remote command could quote it.
-// The profile an installed mawsd.service runs under is the user manager's own account of the unit (`systemctl --user
-// show`), so a drop-in, another search path or several `Environment=` lines count as systemd counts them; paths are
-// compared as `join` leaves them, so `XDG_CONFIG_HOME=/x/` names the same profile as `/x`.
+// The profile an installed mawsd.service runs under (A20) is, while it runs, its main process's own MAWS_USER_DATA
+// (`/proc/<MainPID>/environ`); else the user manager's own account of the unit (`systemctl --user show`), so a
+// drop-in, another search path or several `Environment=` lines count as systemd counts them, and an `EnvironmentFile=`
+// overrides them, the last one ruling, as systemd has it. A host with the unit (the manager loaded it, or its file is in
+// the default place) whose account cannot be read whole (a query that fails, an environment file there but unreadable)
+// prints `unit_unreadable`, and is refused as of another profile. Paths are compared as `join` leaves them, so
+// `XDG_CONFIG_HOME=/x/` names the same profile as `/x`.
 // It is written for any POSIX sh (dash, a Mac's bash 3.2), and it computes the default profile as mawsd does
 // (src/shared/daemon/profile.ts: `${XDG_CONFIG_HOME:-~/.config}/MAWS` on Linux, an absolute XDG_CONFIG_HOME only, and
 // `~/Library/Application Support/MAWS` on a Mac). An installed release's identity is read with that release's own Node
@@ -73,8 +77,36 @@ export const PROBE_SCRIPT = String.raw`probe() {
   fi
   if systemctl --user show-environment >/dev/null 2>&1; then
     say user_manager yes
-    load=$(systemctl --user show mawsd.service -p LoadState --value 2>/dev/null) && say unit_load "$load"
-    environment=$(systemctl --user show mawsd.service -p Environment --value 2>/dev/null) && say unit_environment "$environment"
+    unit() { systemctl --user show mawsd.service -p "$1" --value 2>/dev/null; }
+    if load=$(unit LoadState); then say unit_load "$load"; else load=; fi
+    if [ "$load" = loaded ] || [ -e "$config/systemd/user/mawsd.service" ]; then
+      [ "$load" = loaded ] || say unit_unreadable "LoadState $load"
+      if environment=$(unit Environment); then say unit_environment "$environment"; else say unit_unreadable Environment; fi
+      if files=$(unit EnvironmentFiles); then
+        printf '%s\n' "$files" | while IFS= read -r line; do
+          file=$(printf '%s\n' "$line" | sed 's/ (ignore_errors=[a-z]*)$//')
+          [ -n "$file" ] && [ -e "$file" ] || continue
+          sed -n 's/^[[:space:]]*MAWS_USER_DATA[[:space:]]*=[[:space:]]*/unit_file_profile=/p' "$file" 2>/dev/null || say unit_unreadable "EnvironmentFile $file"
+        done
+      else
+        say unit_unreadable EnvironmentFiles
+      fi
+      if pid=$(unit MainPID); then
+        case "$pid" in
+          ''|0|*[!0-9]*) ;;
+          *)
+            if environ=$(tr '\000' '\n' <"/proc/$pid/environ" 2>/dev/null); then
+              running=$(printf '%s\n' "$environ" | sed -n 's/^MAWS_USER_DATA=//p' | tail -n 1)
+              if [ -n "$running" ]; then say unit_running_profile "$running"; else say unit_unreadable "MAWS_USER_DATA of process $pid"; fi
+            else
+              say unit_unreadable "/proc/$pid/environ"
+            fi
+            ;;
+        esac
+      else
+        say unit_unreadable MainPID
+      fi
+    fi
   else
     say user_manager no
   fi
@@ -126,10 +158,23 @@ export function environmentWords(text: string): string[] {
   return words;
 }
 
-// The profile the manager's own mawsd.service runs under: its effective environment, drop-ins and every assignment
-// merged by systemd, the last MAWS_USER_DATA ruling. None for a unit the manager does not have.
+// An environment file's value as systemd reads it: trailing blanks dropped, one pair of quotes taken off (a double-
+// quoted one's backslash escapes undone).
+function fileValue(raw: string): string {
+  const value = raw.trimEnd();
+  const quoted = /^"((?:[^"\\]|\\.)*)"$/.exec(value) ?? /^'([^']*)'$/.exec(value);
+  return quoted === null ? value : value.startsWith('"') ? quoted[1]!.replace(/\\(.)/g, '$1') : quoted[1]!;
+}
+
+// The profile mawsd.service runs under (A20): its running process's MAWS_USER_DATA; else the last environment file's,
+// which overrides the unit's own; else its effective environment, drop-ins and every assignment merged by systemd, the
+// last ruling. None for a unit the manager does not have, or one that names none.
 function unitProfileOf(values: Map<string, string>): string | null {
+  const running = values.get('unit_running_profile');
+  if (running !== undefined && running !== '') return normalPath(running);
   if (values.get('unit_load') !== 'loaded') return null;
+  const file = values.get('unit_file_profile');
+  if (file !== undefined && fileValue(file) !== '') return normalPath(fileValue(file));
   const assigned = environmentWords(values.get('unit_environment') ?? '').filter((word) => word.startsWith('MAWS_USER_DATA='));
   const last = assigned.at(-1);
   return last === undefined || last.length === 'MAWS_USER_DATA='.length ? null : normalPath(last.slice('MAWS_USER_DATA='.length));
@@ -180,6 +225,7 @@ export function readProbe(stdout: string): MachineFacts {
     userManager: yesNo(values.get('user_manager')),
     linger: yesNo(values.get('linger')),
     unitProfile: unitProfileOf(values),
+    unitUnreadable: values.get('unit_unreadable') ?? null,
     profile: values.has('profile') ? normalPath(values.get('profile')!) : '',
     wrapper: values.get('wrapper') ? normalPath(values.get('wrapper')!) : null,
     unusualPath: values.get('unusual_path') === 'yes',
@@ -203,11 +249,14 @@ function lastJson(stdout: string): unknown {
   }
 }
 
-/** `status --json`'s answer: a running daemon names its build's commit and its ref; one not running, the profile's ref. */
-export function readStatus(stdout: string, fallbackRef: string | null): NonNullable<MachineFacts['status']> {
-  const answer = lastJson(stdout) as { running?: unknown; build?: { commit?: unknown }; machine?: unknown } | null;
+/**
+ * `status --json`'s answer, read with its exit: a running daemon (exit 0) names its build's commit and its ref; exit 3
+ * is not running, and names the profile's ref. A running answer on any other exit, and any other exit, is not running.
+ */
+export function readStatus(ran: { code: number; stdout: string }, fallbackRef: string | null): NonNullable<MachineFacts['status']> {
+  const answer = ran.code === 0 || ran.code === 3 ? (lastJson(ran.stdout) as { running?: unknown; build?: { commit?: unknown }; machine?: unknown } | null) : null;
   const ref = typeof answer?.machine === 'string' && REF.test(answer.machine) ? answer.machine : fallbackRef;
-  if (answer?.running === true && typeof answer.build?.commit === 'string') return { running: true, commit: answer.build.commit, ref };
+  if (ran.code === 0 && answer?.running === true && typeof answer.build?.commit === 'string') return { running: true, commit: answer.build.commit, ref };
   return { running: false, commit: null, ref };
 }
 
@@ -232,7 +281,7 @@ function diagnose(what: string, ran: { code: number; stdout: string; stderr: str
 /**
  * The machine's facts. A command that did not answer as it should is read for what it did print, and said in
  * `diagnostic`: the script's exit other than 0 (whose facts are then mostly unknown, and refused as such), a wrapper's
- * status other than 0 or 3, a keys other than 0, or a wrapper that outlived its bound (a mawsd that does not answer is
+ * status other than 0 or 3 (or a running answer on exit 3), a keys other than 0, or a wrapper that outlived its bound (a mawsd that does not answer is
  * one that is not running). A lost connection is the session's failure, and passes through.
  */
 export async function probeMachine(session: SshSession): Promise<MachineFacts> {
@@ -243,9 +292,10 @@ export async function probeMachine(session: SshSession): Promise<MachineFacts> {
   const { wrapper } = facts;
   if (wrapper === null || !wrapper.startsWith('/') || unquotable(wrapper)) return done({});
   const status = await bounded(session, wrapper, 'status');
-  const answered = status !== null && (status.code === 0 || status.code === 3);
-  if (!answered) notes.push(diagnose('mawsd status --json', status));
-  const read = answered ? readStatus(status.stdout, facts.ref) : { running: false, commit: null, ref: facts.ref };
+  // Said when it is not an answer of exit 0 or 3, or is a running answer on another exit than 0.
+  const contradicted = status !== null && status.code !== 0 && (lastJson(status.stdout) as { running?: unknown } | null)?.running === true;
+  if (status === null || (status.code !== 0 && status.code !== 3) || contradicted) notes.push(diagnose('mawsd status --json', status));
+  const read = status === null ? { running: false, commit: null, ref: facts.ref } : readStatus(status, facts.ref);
   if (!read.running) return done({ status: read, ref: read.ref });
   const keys = await bounded(session, wrapper, 'keys');
   if (keys === null || keys.code !== 0) notes.push(diagnose('mawsd keys --json', keys));
@@ -293,6 +343,7 @@ export function refuseMachine(facts: MachineFacts, pack: { glibc: string } | nul
   if (facts.libc?.kind === 'musl') return machineFailure('old-glibc', { libc: 'musl' });
   if (pack !== null && (facts.libc === null || !versionAtLeast(facts.libc.version, pack.glibc))) return machineFailure('old-glibc', { found: facts.libc?.version ?? 'unknown', floor: pack.glibc });
   if (facts.userManager !== true) return machineFailure('no-user-manager');
+  if (facts.unitUnreadable !== null) return machineFailure('other-profile', {}, `mawsd.service's profile could not be read: ${facts.unitUnreadable}`);
   if (facts.unitProfile !== null && facts.unitProfile !== facts.profile) return machineFailure('other-profile', { profile: facts.unitProfile });
   return null;
 }

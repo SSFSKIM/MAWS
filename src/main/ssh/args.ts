@@ -73,8 +73,11 @@ export function controlArgs(target: SshTarget, socket: string, request: 'exit' |
   return ['-F', '/dev/null', '-S', socket, '-O', request, '--', destinationOf(target)];
 }
 
+// A word in single quotes. A quote would end it, and a newline inside single quotes is refused by a csh login shell
+// (`Unmatched '.`), so neither is carried: every remote command is one physical line.
 function quoted(value: string): string {
   if (value.includes("'")) throw new Error('a remote command cannot carry a quote inside a quote (A16)');
+  if (/[\n\r\0]/.test(value)) throw new Error('a remote command is one line: a csh login shell refuses a newline inside a quote (A16)');
   return `'${value}'`;
 }
 

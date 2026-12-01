@@ -139,6 +139,8 @@ describe('a remote command (A16)', () => {
     expect(() => renderRemoteCommand({ program: "/home/o'neil/bin/mawsd", args: [] })).toThrow(/quote/);
     expect(() => renderRemoteCommand({ program: '/bin/echo', args: ["it's"] })).toThrow(/quote/);
     expect(() => renderRemoteCommand({ sh: "echo 'x'" })).toThrow(/quote/);
+    expect(() => renderRemoteCommand({ sh: 'true\ntrue' })).toThrow(/one line/); // a csh login shell refuses it
+    expect(() => renderRemoteCommand({ program: '/bin/echo', args: ['a\nb'] })).toThrow(/one line/);
     expect(() => renderRemoteCommand({ program: 'mawsd', args: [] })).toThrow(/absolute/);
   });
 });

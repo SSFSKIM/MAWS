@@ -21,7 +21,8 @@ export type MachineFacts = {
   libc: { kind: 'glibc'; version: string } | { kind: 'musl' } | null; // Linux only
   userManager: boolean | null; // a systemd user manager answers; Linux only
   linger: boolean | null; // Linux only
-  unitProfile: string | null; // the profile an installed mawsd.service names; Linux only
+  unitProfile: string | null; // the profile an installed mawsd.service names: its running process's, else its files' and Environment's; Linux only
+  unitUnreadable: string | null; // what of a mawsd.service the host has could not be read, so its profile is not known (refused as A20's)
   profile: string; // the default profile directory, as mawsd computes it (src/shared/daemon/profile.ts)
   wrapper: string | null; // `<profile>/mawsd/bin/mawsd` when it is an executable file
   ref: string | null; // status's, else the identity file's

@@ -52,27 +52,21 @@ export const UPLOAD_AND_INSTALL = [
   'set -u',
   'dir=$2',
   'made=',
-  'finish() {',
-  '  code=$?',
-  '  trap - EXIT HUP INT TERM',
-  '  if [ -n "$made" ]; then',
-  '    left=$(rm -rf -- "$dir" 2>&1)',
-  '    if [ -e "$dir" ]; then printf "maws-upload-left %s\\n" "$left" >&2; fi',
-  '  fi',
-  '  exit "$code"',
-  '}',
+  'finish() { code=$?; trap - EXIT HUP INT TERM; if [ -n "$made" ]; then left=$(rm -rf -- "$dir" 2>&1); if [ -e "$dir" ]; then printf "maws-upload-left %s\\n" "$left" >&2; fi; fi; exit "$code"; }',
   'trap finish EXIT',
   'trap "exit 129" HUP',
   'trap "exit 130" INT',
   'trap "exit 143" TERM',
   'umask 077',
   'mkdir -p "$1" || exit 90',
-  'mkdir "$dir" || exit 90',
+  // the directory is claimed before it is made, so a signal between the two still removes it; a mkdir that fails
+  // drops the claim, since what is there then is not this script's (its 32 random hex make that another's only by chance)
   'made=yes',
+  'mkdir "$dir" || { made=; exit 90; }',
   'tar -xzf - -C "$dir" || exit 91',
   'printf "maws-upload-unpacked\\n" >&2',
   '"$dir/$3/runtime/bin/node" "$dir/$3/out/main/mawsd.js" install --json --unprivileged --if-newer </dev/null',
-].join('\n');
+].join('; '); // one physical line (A16): a csh login shell refuses a newline inside the quotes
 const UNPACKED = 'maws-upload-unpacked';
 const LEFT = /^maws-upload-left ?(.*)$/m;
 
@@ -111,6 +105,8 @@ function refusalOf(answer: Extract<InstallAnswer, { ok: false }>): MachineFailur
       return machineFailure(answer.reason, {}, answer.detail);
     case 'linger':
       return machineFailure('linger', { user: answer.user ?? '' }, answer.detail);
+    case 'busy': // --if-newer waited its bound for another install's lock: a failed install, said so
+      return machineFailure('install', {}, answer.detail || 'another mawsd install held the machine; nothing was changed');
     default:
       return machineFailure('install', {}, answer.detail);
   }
@@ -161,7 +157,7 @@ export async function installMawsd(session: SshSession, facts: MachineFacts, fet
   for (let remaining = deadline - now(); remaining > 0; remaining = deadline - now()) {
     try {
       const status = await session.run(remoteCommand({ program: wrapper, args: ['status', '--json'] }), { timeoutMs: Math.min(STATUS_MS, remaining) });
-      const read = readStatus(status.stdout, null);
+      const read = readStatus(status, null);
       if (read.running && commit !== null && read.commit === commit && deadline - now() > 0) return { change: answer.change, release, leftover };
       last = tail(`${status.stdout}\n${status.stderr}`) || `mawsd status exited ${status.code}`;
     } catch (error) {

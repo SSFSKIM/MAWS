@@ -177,6 +177,16 @@ describe('packSource', () => {
     await expect(waiting).rejects.toMatchObject({ reason: 'download', technical: 'the download was stopped' });
   });
 
+  it('stops at the caller’s signal before serving the cache, too', async () => {
+    await source().fetch('x64'); // a warm cache: the manifest and the archive
+    asked = [];
+    const stop = new AbortController();
+    stop.abort();
+    await expect(source().manifest({ signal: stop.signal })).rejects.toMatchObject({ reason: 'download', technical: 'the download was stopped' });
+    await expect(source().fetch('x64', undefined, { signal: stop.signal })).rejects.toMatchObject({ reason: 'download', technical: 'the download was stopped' });
+    expect(asked).toEqual([]);
+  });
+
   it('answers download, not an error of the file system, when the cache cannot be written', async () => {
     const root = join(cacheDir, '..', 'a-file');
     writeFileSync(root, 'not a directory');

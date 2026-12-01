@@ -10,6 +10,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { renderRemoteCommand } from '../ssh/args';
+import { remoteCommand } from './commands';
 import { installMawsd, UPLOAD_AND_INSTALL, type InstallDeps } from './install';
 import { readProbe } from './probe';
 import { SshTimeout } from '../ssh';
@@ -126,6 +128,8 @@ describe('installMawsd under a scripted session', () => {
     ['unknown-release', 1, { ok: false, reason: 'unknown-release', detail: 'd' }, { reason: 'unknown-release', values: {} }],
     ['linger', 1, { ok: false, reason: 'linger', detail: 'lingering could not be enabled for probe', user: 'probe' }, { reason: 'linger', values: { user: 'probe' } }],
     ['no-user-manager', 2, { ok: false, reason: 'no-user-manager', detail: 'd' }, { reason: 'no-user-manager', values: {} }],
+    ['busy', 1, { ok: false, reason: 'busy', detail: '--if-newer: another mawsd install held the machine for 120 s; nothing was changed' }, { reason: 'install', values: {}, technical: '--if-newer: another mawsd install held the machine for 120 s; nothing was changed' }],
+    ['busy with no detail', 1, { ok: false, reason: 'busy', detail: '' }, { reason: 'install', values: {}, technical: expect.stringContaining('another mawsd install held the machine') }],
     ['failed', 1, { ok: false, reason: 'failed', detail: 'EACCES: permission denied' }, { reason: 'install', values: {}, technical: 'EACCES: permission denied' }],
   ])('maps install --json’s %s to its reason', async (_case, code, refusal, expected) => {
     await expect(install(machine(installed(JSON.stringify(refusal), code)))).rejects.toMatchObject(expected);
@@ -164,6 +168,15 @@ describe('installMawsd under a scripted session', () => {
     const session = machine(installed(), [{ code: 3, stdout: '{"running":false,"machine":null}' }, { code: 0, stdout: running('99aa88bb') }, { code: 0, stdout: running('1a2b3c4d') }]);
     await install(session, time);
     expect(session.ran.filter(({ command }) => command.includes("'status'"))).toHaveLength(3);
+  });
+
+  it('counts this build as running only on exit 0: the same answer on exit 3 or 1 is waited past', async () => {
+    const time = clock();
+    const session = machine(installed(), [{ code: 3, stdout: running('1a2b3c4d') }, { code: 1, stdout: running('1a2b3c4d') }, { code: 0, stdout: running('1a2b3c4d') }]);
+    await install(session, time);
+    expect(session.ran.filter(({ command }) => command.includes("'status'"))).toHaveLength(3);
+    const never = machine(installed(), [{ code: 3, stdout: running('1a2b3c4d') }]);
+    await expect(install(never, clock())).rejects.toMatchObject({ reason: 'not-started' });
   });
 
   it('fails `not-started` when this build answers only after the 30 s, and holds each read and wait to what is left', async () => {
@@ -247,18 +260,39 @@ describe('installMawsd under a local session: the real script and tar, a stand-i
     chmodSync(join(dir, RELEASE, 'locked'), 0o700); // for the scratch's own removal
   });
 
+  // The remote login shell is unknown (A16): the rendered command, as ssh sends it, runs alike under sh and csh. A csh
+  // refuses a newline inside single quotes, so this is what keeps the command one physical line.
+  it.each(['/bin/sh', '/bin/csh'].filter((shell) => existsSync(shell)))('runs the rendered upload command whole under %s -c', async (shell) => {
+    const { root, home, wrapper, upload } = scratchHome();
+    const archive = standIn(root, wrapper);
+    const dir = join(upload, 'e'.repeat(32));
+    const { command } = renderRemoteCommand(remoteCommand({ sh: UPLOAD_AND_INSTALL, args: [upload, dir, RELEASE] }));
+    const ran = spawnSync(shell, ['-c', command], { input: readFileSync(archive), encoding: 'utf8', env: { HOME: home, PATH: '/usr/bin:/bin' } });
+    expect(ran.stderr).toBe('maws-upload-unpacked\n');
+    expect(ran.status).toBe(0);
+    expect(JSON.parse(ran.stdout)).toMatchObject({ ok: true, change: 'installed', wrapper });
+    expect(readdirSync(upload)).toEqual([]);
+  });
+
+  // A dropped connection hangs up on the command, if anything does, and ends its stdin: tar then ends, and whichever
+  // comes first (the hang-up's trap or tar's failure) the script exits through its EXIT trap, which removes the directory.
+  // (A hang-up that lands while the shell forks tar is held until tar ends, which the ended stdin makes it do.)
   it('removes its own directory when it is hung up on mid-upload, as a dropped connection would', async () => {
     const { root, upload } = scratchHome();
     const archive = readFileSync(standIn(root, join(root, 'w')));
-    const dir = join(upload, 'd'.repeat(32));
-    const child = spawn('/bin/sh', ['-c', UPLOAD_AND_INSTALL, 'sh', upload, dir, RELEASE], { detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
-    child.stdin.write(archive.subarray(0, Math.floor(archive.length / 2))); // half of it, and the stream held open
-    const exit = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
-    for (let i = 0; i < 200 && !existsSync(dir); i++) await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(existsSync(dir)).toBe(true);
-    process.kill(-child.pid!, 'SIGHUP');
-    expect(await exit).toBe(129);
-    expect(readdirSync(upload)).toEqual([]);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const dir = join(upload, String(attempt).repeat(32));
+      const child = spawn('/bin/sh', ['-c', UPLOAD_AND_INSTALL, 'sh', upload, dir, RELEASE], { detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
+      child.stdin.on('error', () => undefined);
+      child.stdin.write(archive.subarray(0, Math.floor(archive.length / 2))); // half of it, the stream held open
+      const exit = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
+      for (let i = 0; i < 200 && !existsSync(dir); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(existsSync(dir)).toBe(true);
+      process.kill(-child.pid!, 'SIGHUP');
+      child.stdin.end();
+      expect([129, 91]).toContain(await exit);
+      expect(readdirSync(upload)).toEqual([]);
+    }
   });
 
   it('unpacks the archive in a scratch home, runs the pack’s program, and leaves no upload behind', async () => {

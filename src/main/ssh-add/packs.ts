@@ -159,12 +159,16 @@ export function packSource(deps: PackSourceDeps): PackSource {
 
   async function manifest(options: { signal?: AbortSignal } = {}): Promise<Manifest> {
     const { signal } = options;
+    stopped(signal);
     const { sha, committedAt } = build();
     const dir = join(deps.cacheDir, sha);
     const cached = join(dir, assetNames(sha).manifest);
     await sweep(sha);
     const held = await readFile(cached, 'utf8').then((text) => admit(text, sha, committedAt), () => null);
-    if (held !== null && typeof held !== 'string') return held;
+    if (held !== null && typeof held !== 'string') {
+      stopped(signal); // a cache hit is still a step the caller may have stopped
+      return held;
+    }
     const response = await ask(`${deps.base}/${tagFor(committedAt)}/${assetNames(sha).manifest}`, signal);
     let text: string;
     try {
@@ -188,14 +192,15 @@ export function packSource(deps: PackSourceDeps): PackSource {
   }
 
   // Whether the file at `path` is the pack the manifest names: its size, then its sha256. A file that cannot be read
-  // is not held.
-  async function holds(path: string, pack: ManifestPack): Promise<boolean> {
+  // is not held; a stop through `signal` ends the hash, and rejects as the download's stop does.
+  async function holds(path: string, pack: ManifestPack, signal: AbortSignal | undefined): Promise<boolean> {
     try {
       if ((await stat(path)).size !== pack.bytes) return false;
       const hash = createHash('sha256');
-      await pipeline(createReadStream(path), hash);
+      await pipeline(createReadStream(path), hash, signal ? { signal } : {});
       return hash.digest('hex') === pack.sha256;
     } catch {
+      stopped(signal);
       return false;
     }
   }
@@ -206,7 +211,10 @@ export function packSource(deps: PackSourceDeps): PackSource {
     const { sha, committedAt } = build();
     const pack = held.packs[`linux-${arch}`];
     const archive = join(deps.cacheDir, sha, pack.file);
-    if (await holds(archive, pack)) return { archive, pack };
+    if (await holds(archive, pack, signal)) {
+      stopped(signal);
+      return { archive, pack };
+    }
     const response = await ask(`${deps.base}/${tagFor(committedAt)}/${pack.file}`, signal);
     const partial = partialOf(archive);
     const hash = createHash('sha256');

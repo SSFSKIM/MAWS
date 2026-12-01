@@ -117,7 +117,7 @@ describe.skipIf(!LIVE)('Add machine over SSH on a real host (M4)', { timeout: 60
   // sudo's own lines naming the account (`probe : … COMMAND=…`, and PAM's `… by probe(uid=…)`), since a second. A
   // journalctl that fails fails the count: only grep's own "no line" (exit 1) reads as none.
   async function sudoLines(from: number): Promise<number> {
-    const ran = await sh(admin, ['lines=$(sudo -n journalctl _COMM=sudo --since "@$1" --no-pager -o cat) || exit 3', 'printf "%s\\n" "$lines" | grep -cE "^ *probe : |by probe\\(uid="', '[ $? -le 1 ]'].join('\n'), [String(from)]);
+    const ran = await sh(admin, ['lines=$(sudo -n journalctl _COMM=sudo --since "@$1" --no-pager -o cat) || exit 3', 'printf "%s\\n" "$lines" | grep -cE "^ *probe : |by probe\\(uid="', '[ $? -le 1 ]'].join('; '), [String(from)]); // one line (A16)
     expect(ran.code, `the journal could not be read: ${ran.stderr}`).toBe(0);
     return Number(ran.stdout);
   }
@@ -186,19 +186,31 @@ describe.skipIf(!LIVE)('Add machine over SSH on a real host (M4)', { timeout: 60
     expect((await releaseLink()).stdout).toBe(`releases/${newer.pack.release}`);
   });
 
-  it('reads the unit’s profile as the manager has it: a drop-in that points it elsewhere is refused (A20)', async () => {
+  it('reads the unit’s profile by authority: the running daemon’s own, else a drop-in’s, else an environment file’s (A20)', async () => {
     expect(facts.unitProfile).toBe(facts.profile);
     const dropIn = `${facts.home}/.config/systemd/user/mawsd.service.d`;
+    const envFile = `${facts.home}/.config/maws-live.env`;
     await sh(probe, 'mkdir -p "$1" && printf "[Service]\\nEnvironment=MAWS_USER_DATA=/srv/elsewhere/\\n" > "$1/zz-live.conf" && systemctl --user daemon-reload', [dropIn]);
     try {
+      expect((await probeMachine(probe)).unitProfile).toBe(facts.profile); // it runs as it started, whatever the unit says now
+      await sh(probe, 'systemctl --user stop mawsd.service');
       const pointed = await probeMachine(probe);
       expect(pointed.unitProfile).toBe('/srv/elsewhere');
       expect(refuseMachine(pointed, newer.pack)).toMatchObject({ reason: 'other-profile', values: { profile: '/srv/elsewhere' } });
       record('facts-drop-in.json', pointed);
+      await sh(probe, 'printf "MAWS_USER_DATA=/srv/filed\\n" > "$2" && printf "EnvironmentFile=%s\\n" "$2" >> "$1/zz-live.conf" && systemctl --user daemon-reload', [dropIn, envFile]);
+      const filed = await probeMachine(probe);
+      expect(filed).toMatchObject({ unitProfile: '/srv/filed', unitUnreadable: null });
+      record('facts-env-file.json', filed);
     } finally {
-      await sh(probe, 'rm -rf "$1" && systemctl --user daemon-reload', [dropIn]);
+      await sh(probe, 'rm -rf "$1" "$2" && systemctl --user daemon-reload && systemctl --user start mawsd.service', [dropIn, envFile]);
     }
-    expect((await probeMachine(probe)).unitProfile).toBe(facts.profile);
+    let back = await probeMachine(probe);
+    for (let tries = 0; back.status?.running !== true && tries < 30; tries++) {
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      back = await probeMachine(probe);
+    }
+    expect(back).toMatchObject({ unitProfile: facts.profile, unitUnreadable: null, status: { running: true } });
   });
 
   it('the VM’s own OpenSSH client asks through the M3 module, with texts M3’s fixtures read the same', async () => {
