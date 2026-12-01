@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { GATEWAY_AUTH_TOKEN, RELAY_URL } from '../../src/engine-host/launch';
 import { lineText, readTellLine, tellLine } from '../../src/shared/task-board/lines';
-import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, boardAppConfig, doneNotice, doorActs, dryReply, engineWrapper, oneCall, pluginSkills, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf } from './board-app-live';
+import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, boardAppConfig, doneNotice, doorActs, dryReply, engineWrapper, machineNames, notesHidden, oneCall, pluginSkills, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf } from './board-app-live';
 import { DOPERPOWERS_SOURCE, runKind, type ConfigDeps } from './board-live';
 
 const deps = (over: Partial<ConfigDeps> = {}): ConfigDeps => ({
@@ -337,5 +337,21 @@ describe('evidence a public repository’s gate uploads', () => {
     const text = 'engine 2.1.312 at /Users/someone/.local/bin/claude, relay http://127.0.0.1:8641, token sk-secret-long and sk-secret; at 2026-11-30T10:00:00.000Z';
     expect(publicText(text, { secrets: ['sk-secret', 'sk-secret-long'], homes: ['/Users/someone'] })).toBe('engine [version] at [home]/.local/bin/claude, relay http://[version]:8641, token [redacted] and [redacted]; at 2026-11-30T10:00:00.000Z');
     expect(publicText('nothing to hide', { secrets: [''], homes: [] })).toBe('nothing to hide');
+  });
+});
+
+describe('what a failure's evidence leaves out', () => {
+  // dry run 4's rows named the runner's machine, as sminos's notice writer carries it (`tasks@<host>`)
+  it('names the machine by its host name and, where it says something, its first label', () => {
+    expect(machineNames('Mac-mini.local')).toEqual(['Mac-mini.local', 'Mac-mini']);
+    expect(machineNames('s.local')).toEqual(['s.local']);
+    expect(machineNames('build-host')).toEqual(['build-host']);
+    expect(machineNames('')).toEqual([]);
+  });
+
+  it('keeps a note’s place and length, never its words, wherever the board’s reads carry one', () => {
+    const task = { id: 't1', title: 'Log in to the console', body: 'the body', outcomes: [{ key: 't1.1', kind: 'done', text: 'Done: the lease is signed', shown: null }], comments: [{ n: 1, text: 'a comment' }] };
+    expect(notesHidden(task)).toEqual({ id: 't1', title: 'Log in to the console', body: '[8 chars]', outcomes: [{ key: 't1.1', kind: 'done', text: '[25 chars]', shown: null }], comments: [{ n: 1, text: '[9 chars]' }] });
+    expect(notesHidden([{ text: null }, 'plain'])).toEqual([{ text: null }, 'plain']);
   });
 });
