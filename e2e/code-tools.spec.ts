@@ -1761,15 +1761,15 @@ test.describe('UX wave U6b-1: a file opens beside the chat', () => {
         await expect(link('alpha.txt'), 'the transcript keeps its place').toBeVisible();
       };
 
-      // a path link in the transcript: the session's preview tab, its title in italics
+      // a path link in the transcript: a kept tab of its own, its title upright (the owner, 2026-12-01: U6b-1's Decision
+      // Log 27; before it, the session's preview tab)
       await link('alpha.txt').click();
       await besideTheChat('alpha.txt', 'a path link');
-      await expect(preview).toHaveCount(1);
-      const previewId = await preview.getAttribute('data-tab-id');
-      await expect(sideFileTab(page, 'alpha.txt')).toHaveAttribute('data-preview', 'true');
-      await expect(titleOf('alpha.txt'), 'the preview’s title in italics').toHaveCSS('font-style', 'italic');
+      await expect(preview, 'the transcript’s open is no preview').toHaveCount(0);
+      await expect(titleOf('alpha.txt')).toHaveCSS('font-style', 'normal');
 
-      // Review's Open: the same tab, now its file; Review's tab stays in its strip
+      // Review's Open: the session's preview tab, its title in italics, beside the link's kept tab; Review's tab stays in its
+      // strip
       await openSurface(page, 'Review');
       const review = surface(page, 'review').locator('[data-review]');
       const uncommitted = review.locator('[data-chip="uncommitted"]');
@@ -1778,14 +1778,19 @@ test.describe('UX wave U6b-1: a file opens beside the chat', () => {
       const readme = await selectReviewFile(review, 'README.md'); // UX wave U5b: each section of the stack has its Open file
       await readme.locator('[data-open-file]').click();
       await besideTheChat('README.md', 'Review’s Open');
-      await expect(preview, 'the preview tab reused').toHaveAttribute('data-tab-id', previewId!);
-      await expect(sideFileTab(page, 'alpha.txt'), 'the file it showed is no longer beside the chat').toHaveCount(0);
+      await expect(preview).toHaveCount(1);
+      const previewId = await preview.getAttribute('data-tab-id');
+      await expect(sideFileTab(page, 'README.md')).toHaveAttribute('data-preview', 'true');
+      await expect(titleOf('README.md'), 'the preview’s title in italics').toHaveCSS('font-style', 'italic');
+      await expect(sideFileTab(page, 'alpha.txt'), 'the path link’s tab stays').toHaveCount(1);
       await expect(sideTab(sideColumn(page), /^Review/), 'Review’s tab still in its strip').toHaveCount(1);
 
-      // a row of Files' tree: the same tab again
+      // a row of Files' tree: the preview tab reused, the path link's tab left as it is
       await treeRowOf('beta.txt').click();
       await besideTheChat('beta.txt', 'a row of the tree');
       await expect(preview, 'the preview tab reused').toHaveAttribute('data-tab-id', previewId!);
+      await expect(sideFileTab(page, 'README.md'), 'the file it showed is no longer beside the chat').toHaveCount(0);
+      await expect(sideFileTab(page, 'alpha.txt'), 'the path link’s tab stays').toHaveCount(1);
       await expect(treeRowOf('beta.txt'), 'its row marked').toHaveAttribute('aria-selected', 'true');
 
       // a double-click on the tab keeps it: its title no longer italic, and the next single click opens a second tab
@@ -1798,7 +1803,15 @@ test.describe('UX wave U6b-1: a file opens beside the chat', () => {
       await expect(sideFileTab(page, 'gamma.txt')).toHaveAttribute('data-preview', 'true');
       expect(await preview.getAttribute('data-tab-id'), 'a second tab, not the kept one').not.toBe(previewId);
 
-      // ⌘-click on a path link: a main tab, in front, and nothing of it beside the chat
+      // a second path link: another kept tab, added; the preview tab keeps its file and the first link's tab stays
+      await link('delta.txt').click();
+      await besideTheChat('delta.txt', 'a second path link');
+      await expect(sideFileTab(page, 'delta.txt'), 'a kept tab').not.toHaveAttribute('data-preview', 'true');
+      await expect(sideFileTab(page, 'gamma.txt'), 'the preview tab keeps its file').toHaveAttribute('data-preview', 'true');
+      await expect(sideFileTab(page, 'alpha.txt')).toHaveCount(1);
+      await expect(sideFileTab(page, 'beta.txt')).toHaveCount(1);
+
+      // ⌘-click on a path link whose file is beside the chat: a main tab, in front, and nothing of it beside the chat
       const mainFile = (name: string) => mainTabById(page, `file:${machine}:${repo.path(name)}`);
       await link('delta.txt').click({ modifiers: ['Meta'] });
       await expect(mainFile('delta.txt'), 'a main tab of the file, in front').toHaveAttribute('aria-selected', 'true', { timeout: 20_000 });
