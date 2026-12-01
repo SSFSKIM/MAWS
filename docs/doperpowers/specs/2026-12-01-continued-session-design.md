@@ -27,7 +27,7 @@ To see it working: the `e2e:lane-a` group plays a recorded move against a runnin
 - [x] (2026-12-01) The second round of both reviews: most of the first round confirmed resolved; eight items fixed here, and other machines' viewers moved out to a ticket of their own (Decision Log 7 and 8). Reread by its author.
 - [x] (2026-12-01) The third round: the send-order repair holds; four items on a resumed old session and on the order summaries arrive in, fixed by simplifying (Decision Log 9). Reread by its author.
 - [x] (2026-12-01) The probe rig committed under `spikes/protocol-probe/bg-move/` (`2ffd77d33`), the prerequisite of M0. Not yet run from the repository.
-- [ ] M0 — The move on disk: fixtures and the open facts.
+- [x] (2026-12-01) M0 — The move on disk: fixtures and the open facts. Reviewed clean after two fix rounds (`2e9b682c6`..`f87f30b80`). None of the four stop conditions holds. `/background` parks nothing, and its exit is recognised as a handoff (Decision Log 10). The fork copies no sidecars, so `earlier` is built. `ai-title` carry, idle-job retirement and workflow files stay unrecorded. On engine 2.1.333 the stream-json engine refuses `/background`.
 - [ ] M1 — The wire's shapes, and the engine host's facts.
 - [ ] M2 — The index: one record, re-pointed.
 - [ ] M3 — The transcript across the seam.

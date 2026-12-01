@@ -155,8 +155,8 @@ Answers.
    - In every run, the poll that first saw the row read X's record again after it and found it there. So the row was
      on disk while X was still registered. This is a positive observation in all four runs, not an inference from two
      polls.
-   - X's record was first missing at the next poll that read the registry, or the one after. Measured between first
-     observations, X's record went 11, 9, 15 and 8 ms after the row was first seen. Because the record was read after
+   - X's record was first missing at the next poll that read the registry, or the one after. The differences between the
+     starts of those polls are 11, 9, 15 and 8 ms (poll-start differences, not interval bounds). Because the record was read after
      the row within one poll, the order does not rest on these differences.
    - The record never went before the row, so there is no gap for a grace to cover.
    - The job's state naming Y was on disk by 25 to 40 ms, long before X's record went.
