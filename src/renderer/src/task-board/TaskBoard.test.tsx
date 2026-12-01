@@ -15,10 +15,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const applied = (line: BoardActLine): BoardVerdict =>
-  line.act === 'seen'
+const applied = (line: BoardActLine): BoardVerdict => {
+  if (line.act === 'reopen') throw new Error('a reopen’s verdict is answered in `reopened`, not among the verdicts (B6)');
+  return line.act === 'seen'
     ? { v: 1, key: line.key, act: 'seen', verdict: 'applied', task: line.task, revision: 2, state: 'open' }
     : { v: 1, key: line.key, act: line.act, verdict: 'applied', task: line.task, revision: 2, state: line.act === 'comment' ? 'open' : line.act === 'done' ? 'done' : 'declined', outcome: `${line.task}.1`, told: 'now' };
+};
 
 function recordingHost(changes: Partial<TaskBoardHost> = {}) {
   const lines: BoardActLine[] = [];
