@@ -273,6 +273,11 @@ export class HubLink {
     return this.#projects.has(project);
   }
 
+  /** The projects open on the log plane, the keys `relays` reads (the question sheet's C6.4: the cards registration's list). */
+  relayedProjects(): string[] {
+    return [...this.#projects.keys()];
+  }
+
   /** Where channels go (M4); unset, an app's channel is closed as it opens. */
   setChannels(handler: ChannelHandler | null): void {
     this.#channels = handler;
