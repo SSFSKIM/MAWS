@@ -252,7 +252,6 @@ describe('the started session’s first request (step 6)', () => {
     expect(startContextProblems([notice], notice, acts, notice)).toEqual(['the start context names no marked t3 done', 'the start context names no marked t2 done', 'the start context’s line for marked t1 done is the notice’s']);
   });
 });
-});
 
 describe('the dry run’s model (the stand-in’s script)', () => {
   const user = (content: unknown) => ({ role: 'user', content });
