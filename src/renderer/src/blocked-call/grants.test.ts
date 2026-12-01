@@ -180,6 +180,19 @@ describe('the grants the record holds unread outside the transcript (Design 5)',
     expect(useLaneA.getState().pendingSends.get(id) ?? []).toEqual([]);
   });
 
+  it('a dismissed Queued grant that turns unconfirmed (the bridge’s stream lost) still waits, and its row shows again', () => {
+    const id = at('waiting-dismissed-unconfirmed') as AppSessionId;
+    const key = { writer: 'maws/m', seq: 1 };
+    applyLaneAState(id, laneAState(id, { deliveries: [{ key, at: T0, state: 'submitted' }] }));
+    holdPendingSend(id, key, grant(BUILD));
+    dismissPendingSend(id, key);
+    applyLaneAState(id, laneAState(id, { deliveries: [{ key, at: T0, state: 'unconfirmed' }] }));
+    expect([...waitingGrants(id)], 'its words may still enter').toEqual([blockedKey(BUILD)]);
+    const [send] = useLaneA.getState().pendingSends.get(id) ?? [];
+    expect(send?.state).toBe('unconfirmed');
+    expect(send?.hidden, 'shown again').toBeUndefined();
+  });
+
   it('a waiting message that holds a grant line among other words waits for that key; one that only quotes it inside a sentence does not', () => {
     const id = at('waiting-words') as AppSessionId;
     queueOf(id, { entries: [entry(id, `Go ahead with this one.\n${grant(BUILD)}`)] });

@@ -120,20 +120,24 @@ const isOpen = (send: PendingSend): boolean => send.state === 'sending' || send.
 
 // The strip's entries against the session's state now: an entered one leaves, another takes its delivery's fate; a
 // session gone from lane A leaves every send still on its way, or still held, unconfirmed, since nothing will say what
-// became of it. A hidden one leaves at any settled fate: the person dismissed it, and it waits no more.
+// became of it. A hidden one leaves once refused: the person dismissed it, and it waits no more. One that turns
+// unconfirmed shows again, since its words may still enter: it keeps a grant it holds waiting (U1c Design 5) and puts
+// the choice to send again or dismiss back in front of the person.
 function follow(sends: readonly PendingSend[], state: LaneAState | null): readonly PendingSend[] {
   let changed = false;
   const next: PendingSend[] = [];
   for (const send of sends) {
     const fate = state === null ? (isOpen(send) ? { state: 'unconfirmed' as const, reason: null } : undefined) : fateOf(state.deliveries.find((d) => sameKey(d.key, send.key)));
-    if (fate === 'entered' || (send.hidden === true && fate !== undefined && (fate.state === 'refused' || fate.state === 'unconfirmed'))) {
+    if (fate === 'entered' || (send.hidden === true && fate !== undefined && fate.state === 'refused')) {
       changed = true;
       continue;
     }
     if (fate === undefined || (fate.state === send.state && fate.reason === send.reason)) next.push(send);
     else {
       changed = true;
-      next.push({ ...send, ...fate });
+      const moved: PendingSend = { ...send, ...fate };
+      if (fate.state === 'unconfirmed') delete moved.hidden;
+      next.push(moved);
     }
   }
   return changed ? next : sends;
