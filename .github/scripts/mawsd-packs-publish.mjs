@@ -176,20 +176,29 @@ export async function publish({ api, manifest, archive, log = (line) => process.
     return { tag, published: false };
   };
   const ours = [names.x64, names.arm64, names.manifest];
-  let assets = await api.listAssets(release);
+  // Whether the manifest is absent is decided by an inventory one response of the API gave whole: a listing of several
+  // pages is several snapshots, and another commit's publisher deleting an asset on an earlier page moves the manifest
+  // behind the cursor, so a set that is whole can show its archives and no manifest. A deletion needs a release of one
+  // page (fewer than 100 assets, no next link), and a second such listing just before it; a day holds about 20 commits
+  // of three assets. Where the release spans more pages, nothing is deleted and the run fails. The manifest's download
+  // URL only vetoes: GitHub keeps a 404 there for a while after the asset appears (run 46708176528), so its 404 never
+  // authorizes a deletion. It is asked only when there is something to delete, since the verify step and the app read
+  // that URL next. Nothing to delete needs no proof: GitHub refuses an upload over a name the release holds, so a set
+  // the listing missed fails the run and is not replaced.
+  const severalPages = (stale) =>
+    new Error(`${tag} spans more than one page of assets, and its listing shows ${stale.map((a) => `${a.name} (${a.state})`).join(', ')} with no whole ${names.manifest}: a listing of several pages can miss the manifest, so nothing is deleted. Check the release for ${names.manifest}; if it is not there, delete those assets by hand and run this again.`);
+  let { assets, onePage } = await api.listAssets(release);
   if (whole(assets)) return stop();
-  // A paged listing can miss the manifest: another commit's publisher deleting an asset on an earlier page while this
-  // one pages moves it behind the cursor. So nothing is deleted on the listing's word alone: the manifest's own
-  // download URL, which pages nothing, must answer that it is absent, and the assets are then listed again. The URL is
-  // asked only when there is something to delete: GitHub keeps a 404 there for a while after the asset appears (run
-  // 46708176528), and the verify step and the app read that URL next. Nothing to delete needs no proof: an upload over
-  // a name the release already holds is refused by GitHub, so a missed whole set fails the run and is not replaced.
-  if (assets.some((a) => ours.includes(a.name))) {
+  let stale = assets.filter((a) => ours.includes(a.name));
+  if (stale.length > 0) {
+    if (!onePage) throw severalPages(stale);
     if (await api.published(tag, names.manifest)) return stop();
-    assets = await api.listAssets(release);
+    ({ assets, onePage } = await api.listAssets(release));
     if (whole(assets)) return stop();
+    stale = assets.filter((a) => ours.includes(a.name));
+    if (!onePage) throw severalPages(stale);
   }
-  for (const asset of assets.filter((a) => ours.includes(a.name))) {
+  for (const asset of stale) {
     log(`mawsd-packs: deleting ${asset.name} (${asset.state}), which no manifest vouches for`);
     await api.deleteAsset(release, asset);
   }
@@ -209,7 +218,7 @@ export function githubApi({ repo, token, fetch = globalThis.fetch, api = 'https:
     const response = await fetch(url, { method, headers: type ? { ...headers, 'content-type': type } : headers, body });
     const text = await response.text();
     if (!ok.includes(response.status)) throw Object.assign(new Error(`${method} ${url}: ${response.status} ${text.slice(0, 500)}`), { status: response.status, text });
-    return { status: response.status, json: text ? JSON.parse(text) : null };
+    return { status: response.status, json: text ? JSON.parse(text) : null, link: response.headers.get('link') };
   };
   return {
     async getReleaseByTag(tag) {
@@ -232,12 +241,16 @@ export function githubApi({ repo, token, fetch = globalThis.fetch, api = 'https:
         throw error;
       }
     },
+    // every asset, and whether the first response held them all: fewer than 100 and no next link
     async listAssets(release) {
       const all = [];
+      let onePage = true;
       for (let page = 1; ; page++) {
-        const { json } = await call('GET', `${api}/repos/${repo}/releases/${release.id}/assets?per_page=100&page=${page}`);
+        const { json, link } = await call('GET', `${api}/repos/${repo}/releases/${release.id}/assets?per_page=100&page=${page}`);
         all.push(...json.map(({ id, name, state }) => ({ id, name, state })));
-        if (json.length < 100) return all;
+        const more = json.length >= 100 || /rel="next"/.test(link ?? '');
+        if (more) onePage = false;
+        if (!more) return { assets: all, onePage };
       }
     },
     async deleteAsset(_release, asset) {

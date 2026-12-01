@@ -22,7 +22,7 @@ const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 // One repository's releases as the API keeps them. `failUpload(name)` makes that upload throw after leaving the
 // half-written asset GitHub leaves (state `starter`).
-function fakeReleases({ failUpload = () => false, raceCreate = false, probe = null } = {}) {
+function fakeReleases({ failUpload = () => false, raceCreate = false, probe = null, onePage = null } = {}) {
   const releases = [];
   const calls = [];
   let next = 1;
@@ -43,9 +43,11 @@ function fakeReleases({ failUpload = () => false, raceCreate = false, probe = nu
       releases.push(release);
       return release;
     },
+    // the whole release, and whether one response of the API held it all
     async listAssets(release) {
       calls.push(['list', release.id]);
-      return releases.find((r) => r.id === release.id).assets.map(({ id, name, state }) => ({ id, name, state }));
+      const assets = releases.find((r) => r.id === release.id).assets.map(({ id, name, state }) => ({ id, name, state }));
+      return { assets, onePage: onePage ?? assets.length < 100 };
     },
     async deleteAsset(release, asset) {
       calls.push(['delete', asset.name]);
@@ -255,7 +257,9 @@ test('the API client: a lost race to create is null, assets are read page by pag
   const api = githubApi({ repo: 'o/r', token: 'tok', fetch });
   assert.equal(await api.getReleaseByTag('missing'), null);
   assert.equal(await api.createRelease('mawsd-packs-2026-12-01', SHA), null);
-  assert.equal((await api.listAssets({ id: 7 })).length, 101);
+  const listed = await api.listAssets({ id: 7 });
+  assert.equal(listed.assets.length, 101);
+  assert.equal(listed.onePage, false);
   await api.deleteAsset({ id: 7 }, { id: 3 });
   await api.uploadAsset({ id: 7 }, 'mawsd-x.json', Buffer.from('{}'));
   assert.deepEqual(seen.at(-1), ['POST', 'https://uploads.github.com/repos/o/r/releases/7/assets?name=mawsd-x.json', 'Bearer tok']);
@@ -268,7 +272,10 @@ test('a manifest the listing missed but its download URL serves stops the run be
   await run(api);
   // the listing, read while another commit's publisher changed the release, does not show the manifest
   const listAssets = api.listAssets;
-  api.listAssets = async (release) => (await listAssets(release)).filter((a) => a.name !== names.manifest);
+  api.listAssets = async (release) => {
+    const listed = await listAssets(release);
+    return { ...listed, assets: listed.assets.filter((a) => a.name !== names.manifest) };
+  };
   calls.length = 0;
   const before = releases[0].assets.map((a) => a.id);
   assert.deepEqual(await run(api), { tag: 'mawsd-packs-2026-12-01', published: false });
@@ -289,41 +296,97 @@ test('a download URL that answers neither present nor absent stops the run befor
   assert.deepEqual(calls.filter(([kind]) => kind === 'delete' || kind === 'upload'), []);
 });
 
-// The review's page-boundary case, over GitHub's routes: the manifest is on page 2 when page 1 is read; another
-// commit's publisher then deletes an asset of page 1, so page 2 starts one later and the manifest is on no page read.
-test('over the API: a manifest that moves to an earlier page while the assets are paged is never taken for absent', async () => {
+// A release over GitHub's routes, for the cases a fake API cannot state: `assets` is the release in the API's order,
+// `beforePage(page)` runs as a page of the listing is asked for (another commit's publisher changing the release), and
+// `manifestUrl()` is what the manifest's download URL answers.
+function httpRelease({ assets, beforePage = () => {}, afterPage = () => {}, manifestUrl, linkNext = () => false }) {
   const tag = 'mawsd-packs-2026-12-01';
-  const assets = [
-    ...Array.from({ length: 98 }, (_, i) => ({ id: i + 1, name: `mawsd-${'d'.repeat(40)}-${i}.tar.gz`, state: 'uploaded' })),
-    { id: 200, name: names.x64, state: 'uploaded' },
-    { id: 201, name: names.arm64, state: 'uploaded' },
-    { id: 202, name: names.manifest, state: 'uploaded' },
-  ];
   const seen = [];
+  let next = 1000;
   const fetch = async (url, init = {}) => {
     const method = init.method ?? 'GET';
     seen.push([method, url, init.headers?.authorization ?? null]);
     const { hostname, pathname, searchParams } = new URL(url);
-    if (hostname === 'github.com' && pathname === `/SSFSKIM/MAWS/releases/download/${tag}/${names.manifest}`) {
-      return assets.some((a) => a.name === names.manifest) ? new Response(null, { status: 302, headers: { location: 'https://objects.example/x' } }) : new Response('Not Found', { status: 404 });
-    }
+    if (hostname === 'github.com' && pathname === `/SSFSKIM/MAWS/releases/download/${tag}/${names.manifest}`) return manifestUrl();
     if (pathname === `/repos/SSFSKIM/MAWS/releases/tags/${tag}`) return new Response(JSON.stringify({ id: 7, tag_name: tag }), { status: 200 });
     if (pathname === '/repos/SSFSKIM/MAWS/releases/7/assets' && method === 'GET') {
       const page = Number(searchParams.get('page'));
+      beforePage(page);
       const body = assets.slice((page - 1) * 100, page * 100);
-      if (page === 1) assets.splice(0, 1); // the other publisher's deletion, just after page 1 was served
-      return new Response(JSON.stringify(body), { status: 200 });
+      afterPage(page);
+      const headers = linkNext(page) ? { link: `<https://api.github.com/repositories/1/releases/7/assets?per_page=100&page=${page + 1}>; rel="next"` } : {};
+      return new Response(JSON.stringify(body), { status: 200, headers });
+    }
+    if (method === 'DELETE' && pathname.startsWith('/repos/SSFSKIM/MAWS/releases/assets/')) {
+      const id = Number(pathname.split('/').at(-1));
+      assets.splice(assets.findIndex((a) => a.id === id), 1);
+      return new Response(null, { status: 204 });
+    }
+    if (hostname === 'uploads.github.com' && method === 'POST') {
+      assets.push({ id: next++, name: searchParams.get('name'), state: 'uploaded' });
+      return new Response('{}', { status: 201 });
     }
     return new Response('unexpected', { status: 500 });
   };
-  const api = githubApi({ repo: 'SSFSKIM/MAWS', token: 'tok', fetch });
-  // the manifest is the first asset of page 2 (index 100); the deletion moves it to index 99, on the page already read
-  assert.equal(assets.findIndex((a) => a.name === names.manifest), 100);
-  assert.deepEqual(await publish({ api, manifest: manifest(), archive: (name) => bytesOf[name], log: () => {} }), { tag, published: false });
-  assert.equal(seen.filter(([, url]) => url.includes('/assets?')).length, 2, 'the listing read two pages and missed it');
-  assert.deepEqual(seen.filter(([method]) => method !== 'GET'), []);
-  const probe = seen.find(([, url]) => url.startsWith('https://github.com/'));
-  assert.deepEqual(probe, ['GET', `https://github.com/SSFSKIM/MAWS/releases/download/${tag}/${names.manifest}`, null]);
+  const run = () => publish({ api: githubApi({ repo: 'SSFSKIM/MAWS', token: 'tok', fetch }), manifest: manifest(), archive: (name) => bytesOf[name], log: () => {} });
+  return { tag, seen, run, writes: () => seen.filter(([method]) => method !== 'GET') };
+}
+const others = (n) => Array.from({ length: n }, (_, i) => ({ id: i + 1, name: `mawsd-${'d'.repeat(40)}-${i}.tar.gz`, state: 'uploaded' }));
+const stale404 = () => new Response('Not Found', { status: 404 });
+
+// The re-review's case: the whole set is published, on page 2. Two other commits' publishers each delete an asset of
+// page 1 just after it is served, one in each listing, so each listing misses the manifest, and the manifest's URL
+// still answers a stale 404. Before, the publisher deleted both vouched archives and uploaded others under the old
+// manifest. A release of more than one page is never one inventory: nothing is deleted, and the run fails.
+test('over the API: a release of more than one page is never taken as an inventory, whatever its URL says', async () => {
+  const assets = [...others(98), { id: 200, name: names.x64, state: 'uploaded' }, { id: 201, name: names.arm64, state: 'uploaded' }, { id: 202, name: names.manifest, state: 'uploaded' }, ...others(3).map((a) => ({ ...a, id: a.id + 300 }))];
+  const release = httpRelease({ assets, afterPage: (page) => page === 1 && assets.splice(0, 1), manifestUrl: stale404 });
+  await assert.rejects(release.run(), /more than one page .* nothing is deleted/);
+  assert.deepEqual(release.writes(), []);
+  assert.deepEqual(assets.filter((a) => a.name.startsWith(`mawsd-${SHA}`)).map((a) => a.id), [200, 201, 202]);
+});
+
+test('over the API: archives with no manifest in view on a release of more than one page make no DELETE and fail', async () => {
+  const assets = [...others(120), { id: 200, name: names.x64, state: 'uploaded' }, { id: 201, name: names.arm64, state: 'starter' }];
+  const release = httpRelease({ assets, manifestUrl: stale404 });
+  await assert.rejects(release.run(), /more than one page/);
+  assert.deepEqual(release.writes(), []);
+  // a next link marks a listing of several pages even when the first page is short
+  const short = [...others(10), { id: 200, name: names.x64, state: 'uploaded' }];
+  const linked = httpRelease({ assets: short, manifestUrl: stale404, linkNext: (page) => page === 1 });
+  await assert.rejects(linked.run(), /more than one page/);
+  assert.deepEqual(linked.writes(), []);
+});
+
+test('over the API: a one-page release with a half upload and no manifest has it deleted and the set uploaded, the manifest last', async () => {
+  const assets = [...others(40), { id: 200, name: names.x64, state: 'uploaded' }, { id: 201, name: names.arm64, state: 'starter' }];
+  const release = httpRelease({ assets, manifestUrl: stale404 });
+  assert.deepEqual(await release.run(), { tag: release.tag, published: true });
+  assert.deepEqual(release.writes().map(([method, url]) => `${method} ${url.replace(/\?.*name=/, ' ')}`), [
+    'DELETE https://api.github.com/repos/SSFSKIM/MAWS/releases/assets/200',
+    'DELETE https://api.github.com/repos/SSFSKIM/MAWS/releases/assets/201',
+    `POST https://uploads.github.com/repos/SSFSKIM/MAWS/releases/7/assets ${names.x64}`,
+    `POST https://uploads.github.com/repos/SSFSKIM/MAWS/releases/7/assets ${names.arm64}`,
+    `POST https://uploads.github.com/repos/SSFSKIM/MAWS/releases/7/assets ${names.manifest}`,
+  ]);
+});
+
+test('over the API: on a one-page release, the manifest URL answering present vetoes the deletion', async () => {
+  const assets = [...others(40), { id: 200, name: names.x64, state: 'uploaded' }];
+  const release = httpRelease({ assets, manifestUrl: () => new Response(null, { status: 302, headers: { location: 'https://objects.example/x' } }) });
+  assert.deepEqual(await release.run(), { tag: release.tag, published: false });
+  assert.deepEqual(release.writes(), []);
+  const probe = release.seen.find(([, url]) => url.startsWith('https://github.com/'));
+  assert.deepEqual(probe, ['GET', `https://github.com/SSFSKIM/MAWS/releases/download/${release.tag}/${names.manifest}`, null]);
+});
+
+test('over the API: the second listing must be one page with no manifest too', async () => {
+  const assets = [...others(40), { id: 200, name: names.x64, state: 'uploaded' }];
+  let lists = 0;
+  // between the two listings the release grows past one page
+  const release = httpRelease({ assets, manifestUrl: stale404, beforePage: (page) => page === 1 && ++lists === 2 && assets.unshift(...others(70).map((a) => ({ ...a, id: a.id + 500 }))) });
+  await assert.rejects(release.run(), /more than one page/);
+  assert.deepEqual(release.writes(), []);
 });
 
 test('a pack whose floor is above glibc 2.31 is refused before anything is published (Acceptance 15)', () => {
