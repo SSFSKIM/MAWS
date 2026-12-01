@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { GATEWAY_AUTH_TOKEN, RELAY_URL } from '../../src/engine-host/launch';
 import { lineText, readTellLine, tellLine } from '../../src/shared/task-board/lines';
-import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, boardAppConfig, doneNotice, doorActs, dryReply, engineWrapper, oneCall, publicText, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, verdictOf } from './board-app-live';
+import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, boardAppConfig, doneNotice, doorActs, dryReply, engineWrapper, oneCall, publicText, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, verdictOf } from './board-app-live';
 import { DOPERPOWERS_SOURCE, runKind, type ConfigDeps } from './board-live';
 
 const deps = (over: Partial<ConfigDeps> = {}): ConfigDeps => ({
@@ -73,7 +73,7 @@ describe('the engine MAWS launches', () => {
   function rig() {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'b3l-wrapper-')));
     roots.push(root);
-    const want = { engine: join(root, 'engine'), root, home: join(root, 'home'), config: join(root, 'home/.claude'), sminosHome: join(root, 's'), model: 'haiku', relay: 'http://127.0.0.1:47001', tellMods: [join(root, 'mods/maws-tell'), join(root, 'link/mods/maws-tell')] };
+    const want = { engine: join(root, 'engine'), root, home: join(root, 'home'), config: join(root, 'home/.claude'), sminosHome: join(root, 's'), model: 'haiku', relay: 'http://127.0.0.1:47001', tellMods: [join(root, 'mods/maws-tell'), join(root, 'link/mods/maws-tell')], shell: join(root, 'shell'), bin: join(root, 'bin') };
     mkdirSync(join(root, 'work'));
     writeFileSync(want.engine, '#!/bin/sh\necho "home=$HOME sminos=$SMINOS_HOME hooks=$CLAUDE_CODE_ENABLE_FUNCTION_HOOKS model=$ANTHROPIC_MODEL sub=$CLAUDE_CODE_SUBAGENT_MODEL"\necho "args=$*"\n');
     chmodSync(want.engine, 0o755);
@@ -139,8 +139,8 @@ describe('the engine MAWS launches', () => {
 });
 
 describe('a process the app started, read from itself', () => {
-  const want = { engine: '/tmp/b3l.x/engine-real', root: '/tmp/b3l.x', home: '/tmp/b3l.x/home', config: '/tmp/b3l.x/home/.claude', sminosHome: '/tmp/b3l.x/s', model: 'haiku', relay: RELAY_URL, tellMods: [] };
-  const good = `/tmp/b3l.x/engine-real --output-format stream-json --input-format stream-json --resume 1f HOME=/tmp/b3l.x/home CLAUDE_CONFIG_DIR=/tmp/b3l.x/home/.claude SMINOS_HOME=/tmp/b3l.x/s CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 MAWS_LANE=B SMNS_MEMBER=4242 ANTHROPIC_BASE_URL=${RELAY_URL} ANTHROPIC_AUTH_TOKEN=${GATEWAY_AUTH_TOKEN} ANTHROPIC_MODEL=haiku CLAUDE_CODE_SUBAGENT_MODEL=haiku`;
+  const want = { engine: '/tmp/b3l.x/engine-real', root: '/tmp/b3l.x', home: '/tmp/b3l.x/home', config: '/tmp/b3l.x/home/.claude', sminosHome: '/tmp/b3l.x/s', model: 'haiku', relay: RELAY_URL, tellMods: [], shell: '/tmp/b3l.x/shell', bin: '/tmp/b3l.x/bin' };
+  const good = `/tmp/b3l.x/engine-real --output-format stream-json --input-format stream-json --resume 1f HOME=/tmp/b3l.x/home CLAUDE_CONFIG_DIR=/tmp/b3l.x/home/.claude SMINOS_HOME=/tmp/b3l.x/s CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 MAWS_LANE=B SMNS_MEMBER=4242 ANTHROPIC_BASE_URL=${RELAY_URL} ANTHROPIC_AUTH_TOKEN=${GATEWAY_AUTH_TOKEN} ANTHROPIC_MODEL=haiku CLAUDE_CODE_SUBAGENT_MODEL=haiku SHELL=/tmp/b3l.x/shell PATH=/tmp/b3l.x/bin:/usr/bin:/bin`;
 
   it('is a session the run started: the engine, inside the scratch, MAWS’s lane B launch on the relay and the run’s model', () => {
     expect(startedProcessProblems(good, want)).toEqual([]);
@@ -152,6 +152,12 @@ describe('a process the app started, read from itself', () => {
     expect(problems).toEqual(['its command is not the run’s engine', 'SMINOS_HOME is not the run’s', 'MAWS_LANE is not the run’s', 'ANTHROPIC_MODEL is not the run’s']);
     expect(problems.join(' ')).not.toMatch(/someone|opus/);
     expect(startedProcessProblems(null, want)).toEqual(['the process does not run, or its environment cannot be read']);
+  });
+
+  it('wants the woken process’s SHELL the scratch’s capture and its PATH led by the scratch’s engine directory', () => {
+    expect(startedProcessProblems(good.replace('SHELL=/tmp/b3l.x/shell', 'SHELL=/bin/zsh'), want)).toEqual(['SHELL is not the run’s']);
+    expect(startedProcessProblems(good.replace('PATH=/tmp/b3l.x/bin:/usr/bin:/bin', 'PATH=/usr/bin:/tmp/b3l.x/bin'), want)).toEqual(['PATH’s first entry is not the scratch’s engine directory']);
+    expect(startedProcessProblems(good.replace(' PATH=/tmp/b3l.x/bin:/usr/bin:/bin', ''), want)).toEqual(['PATH’s first entry is not the scratch’s engine directory']);
   });
 
   it('holds the app’s own processes to the scratch’s homes, its profile, its SHELL and the switches the run set', () => {
@@ -223,6 +229,29 @@ describe('a telling, as the door answered it and the store kept it (step 7)', ()
     expect(tellOutcomeProblems([{ ...refused, reason: 'not-target' }], { retold: null, shown: null })).toEqual(['a tell was refused as not-target, which no telling of the asker should meet']);
     expect(tellOutcomeProblems([], { retold: null, shown: null })).toEqual(['the door was handed no tell line']);
   });
+
+  it('takes only a tell’s own answers: applied told now, or refused for a reason a telling meets', () => {
+    expect(tellOutcomeProblems([{ ...applied, told: null }], { retold: '2026-12-01T00:00:00.000Z', shown: null })).toEqual(['a tell applied with told null, not now']);
+    expect(tellOutcomeProblems([{ ...refused, verdict: 'unknown', reason: null }], { retold: null, shown: null })).toEqual(['a tell was answered unknown, neither applied nor refused']);
+    expect(tellOutcomeProblems([{ ...refused, reason: 'key-reused' }], { retold: null, shown: null })).toEqual(['a tell was refused as key-reused, which no telling of the asker should meet']);
+    expect(tellOutcomeProblems([{ ...applied, act: 'done' }], { retold: '2026-12-01T00:00:00.000Z', shown: null })).toEqual(['an answer of done under a tell’s key']);
+  });
+});
+
+describe('the started session’s first request (step 6)', () => {
+  const notice = doneNotice('t1');
+  const context = ['Tasks you assigned, as the human left them:', '- the human marked t3 done (t3.1)', '- the human marked t2 done (t2.1)', '- the human marked t1 done (t1.2)'].join('\n');
+  const acts = ['marked t3 done', 'marked t2 done', 'marked t1 done'];
+
+  it('wants the start context’s line for each act in the request, apart from the notice', () => {
+    expect(startContextProblems([`<system-reminder>${context}</system-reminder>`, notice], context, acts, notice)).toEqual([]);
+  });
+
+  it('is not satisfied by the notice alone, which names the act it is for', () => {
+    expect(startContextProblems([notice], context, acts, notice)).toEqual(['the request does not carry the start context’s line for marked t3 done', 'the request does not carry the start context’s line for marked t2 done', 'the request does not carry the start context’s line for marked t1 done']);
+    expect(startContextProblems([notice], notice, acts, notice)).toEqual(['the start context names no marked t3 done', 'the start context names no marked t2 done', 'the start context’s line for marked t1 done is the notice’s']);
+  });
+});
 });
 
 describe('the dry run’s model (the stand-in’s script)', () => {

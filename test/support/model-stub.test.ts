@@ -5,7 +5,7 @@
 import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { startModelStub, type ModelStub, type StubPrice } from '../../e2e/support/model-stub';
+import { startModelStub, type ModelStub, type StubPrice, type StubTurn } from '../../e2e/support/model-stub';
 
 const PRICE: StubPrice = { input: 1, output: 5, cacheWrite: 1.25, cacheRead: 0.1 }; // per million tokens
 const USAGE = { input_tokens: 10, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
@@ -74,6 +74,38 @@ const until = async (fn: () => boolean) => {
 };
 
 describe('the model stand-in’s forward under a cap', () => {
+  // The Task Board's B3 M5: a paid run holds one request while it pictures the turn it belongs to, then lets it go on
+  it('holds a request its script answers with a promise until the promise settles, then forwards it when it settles to { forward }', async () => {
+    const up = await upstream();
+    let release: (answer: { forward: true }) => void = () => undefined;
+    const s = await startModelStub('ok', { script: () => new Promise<{ forward: true }>((resolve) => (release = resolve)), forward: { url: up.url, model: 'claude-test', price: PRICE, capUsd: 0.4 } });
+    closers.push(() => s.close());
+    const answer = post(s, 10);
+    await until(() => s.requests.length === 1);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(up.arrived, 'held: nothing went on').toBe(0);
+    expect(s.reservedUsd(), 'and nothing reserved while held').toBe(0);
+    release({ forward: true });
+    await until(() => up.arrived === 1);
+    expect(s.requests[0]!.answered).toBe('forwarded');
+    up.release(sse(USAGE, true));
+    expect((await answer).status).toBe(200);
+    await until(() => s.spentUsd() > 0);
+  });
+
+  it('answers a held request with the turn its promise settles to, as before', async () => {
+    let release: (turn: StubTurn) => void = () => undefined;
+    const s = await startModelStub('ok', { script: () => new Promise<StubTurn>((resolve) => (release = resolve)) });
+    closers.push(() => s.close());
+    const answer = post(s, 10);
+    await until(() => s.requests.length === 1);
+    release({ blocks: [{ type: 'text', text: 'held reply' }], stop: 'end_turn' });
+    const { status, text } = await answer;
+    expect(status).toBe(200);
+    expect(text).toContain('held reply');
+    expect(s.requests[0]!.answered).toBe('script');
+  });
+
   it('reserves a bound on each request before it goes on, the reservations in flight counted against the cap', async () => {
     const up = await upstream();
     // a prompt of 1,000 bytes and an answer of 1,000 tokens at most: about US$0.015, so one in flight fits a cap of
