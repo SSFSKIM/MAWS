@@ -79,7 +79,8 @@ describe('the side chat’s size, kept', () => {
     expect(fake.invoked('layout.set')).toHaveLength(1);
   });
 
-  it('keeps a change made before the read answered, and writes it once the read has', async () => {
+  // Review round 2, finding 3: an edit before the read answered wins for the sides it set, and the read keeps the other
+  it('keeps a change made before the read answered for the side it set, the other as read, and writes it once the read has', async () => {
     const fake = fakeClient({ 'layout.set': undefined });
     const store = createBtwSizeStore(fake.client, { writeDelayMs: DELAY });
     void store.getState().load();
@@ -87,9 +88,20 @@ describe('the side chat’s size, kept', () => {
     await wait();
     expect(fake.invoked('layout.set')).toEqual([]);
     await fake.reply('layout.get', { value: { version: 1, w: 500, h: 300 } });
-    expect(store.getState()).toMatchObject({ w: 400, h: null });
+    expect(store.getState()).toMatchObject({ w: 400, h: 300 });
     await wait();
-    expect(fake.invoked('layout.set')).toEqual([{ key: 'btw.size', value: { version: 1, w: 400, h: null } }]);
+    expect(fake.invoked('layout.set')).toEqual([{ key: 'btw.size', value: { version: 1, w: 400, h: 300 } }]);
+  });
+
+  it('a reset before the read answered is an edit of both sides: the read’s size is not taken', async () => {
+    const fake = fakeClient({ 'layout.set': undefined });
+    const store = createBtwSizeStore(fake.client, { writeDelayMs: DELAY });
+    void store.getState().load();
+    store.getState().reset();
+    await fake.reply('layout.get', { value: { version: 1, w: 500, h: 300 } });
+    expect(store.getState()).toMatchObject({ w: null, h: null });
+    await wait();
+    expect(fake.invoked('layout.set')).toEqual([{ key: 'btw.size', value: { version: 1, w: null, h: null } }]);
   });
 
   it('flushes a pending write when the page unloads', async () => {

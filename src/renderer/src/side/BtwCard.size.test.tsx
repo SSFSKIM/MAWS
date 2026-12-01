@@ -7,6 +7,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
+import type { SideExchange } from '@shared/side/question';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { record, status } from '../../../../test/support/builders';
 import { RESIZING_ATTRIBUTE } from '../app/Resizer';
@@ -44,8 +45,8 @@ afterEach(() => {
   delete (window as { maws?: unknown }).maws;
 });
 
-function stored(value: unknown) {
-  fake = fakeClient({ 'side.question.list': { exchanges: [] }, 'layout.get': { value }, 'layout.set': undefined });
+function stored(value: unknown, exchanges: SideExchange[] = []) {
+  fake = fakeClient({ 'side.question.list': { exchanges }, 'layout.get': { value }, 'layout.set': undefined });
   window.maws = fake.client as unknown as PreloadBridge;
 }
 
@@ -138,6 +139,19 @@ describe('the side chat over the pane’s corner, resized', () => {
     expect(useBtwSize.getState()).toMatchObject({ w: 360, h: null });
   });
 
+  // Review round 2, finding 1: a side is written only once its drawn size moves, so a slip along a side the pane holds at
+  // its cap writes nothing there
+  it('a corner drag that slips along a side held at the pane’s cap keeps that side as stored', async () => {
+    const { sizePane } = await opened();
+    act(() => useBtwSize.getState().resize({ w: 700 }));
+    sizePane({ width: 500, height: 700 }); // the width drawn at 476, the cap
+    const handle = corner();
+    fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: 300, clientY: 300 });
+    act(() => void fireEvent.pointerMove(handle, { pointerId: 1, clientX: 299, clientY: 240 })); // up, a pixel left
+    act(() => void fireEvent.pointerUp(handle, { pointerId: 1 }));
+    expect(useBtwSize.getState()).toMatchObject({ w: 700, h: 260 });
+  });
+
   it('holds to its pane less the corner’s insets, and reads the pane again when it shrinks', async () => {
     const { card, sizePane } = await opened();
     const user = userEvent.setup();
@@ -177,6 +191,31 @@ describe('the side chat over the pane’s corner, resized', () => {
     separator('height').focus();
     await user.keyboard('{Enter}');
     atDefault();
+  });
+});
+
+// Review round 2, finding 2: the log keeps the newest answer in view as the card shrinks, when it was at its end
+describe('the side chat’s log as the card is resized', () => {
+  it('stays at its end when it was there, and keeps its place when scrolled up to an older exchange', async () => {
+    stored(null, [{ id: 'op-1', question: 'What word?', state: 'answered', response: 'ZEBRA', synthetic: false, error: null, askedAt: '2026-11-13T09:59:00.000Z', answeredAt: '2026-11-13T09:59:02.000Z' }]);
+    await opened();
+    const log = await screen.findByRole('log', { name: 'Side questions' });
+    let clientHeight = 300;
+    Object.defineProperties(log, { scrollHeight: { get: () => 1000 }, clientHeight: { get: () => clientHeight } });
+    const scrolledTo = (top: number) => {
+      log.scrollTop = top;
+      act(() => void log.dispatchEvent(new Event('scroll')));
+    };
+    const shrunk = (height: number) => {
+      clientHeight = height;
+      resize(log, { width: 300, height });
+    };
+    scrolledTo(700); // at its end
+    shrunk(200);
+    expect(log.scrollTop, 'the newest answer still in view').toBeGreaterThanOrEqual(800);
+    scrolledTo(100); // up, at an older exchange
+    shrunk(150);
+    expect(log.scrollTop, 'its place kept').toBe(100);
   });
 });
 

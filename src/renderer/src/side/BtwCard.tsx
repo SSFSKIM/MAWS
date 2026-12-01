@@ -17,7 +17,7 @@
 // the column is not drawn for it, the corner draws it as before. One function says which (`useBtwPlace`), so the card is
 // drawn once. A move between the two is a remount, as a fold is: what it must keep (the field's text, the start in flight
 // and its refusal, the promotion in flight) is the store's.
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useState } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SideExchange } from '@shared/side/question';
 import { Icon, IconButton } from '../app/IconButton';
@@ -135,6 +135,25 @@ function OpenCard({ parent, placement }: { parent: AppSessionId; placement: BtwC
         ? `relative w-full ${h === null ? 'max-h-[min(360px,50vh)]' : 'max-h-[50vh]'} rounded-md ${CARD_SURFACE}`
         : `w-full max-h-[360px] rounded-lg ${SURFACE}`;
   const style = placement === 'corner' ? { width: w ?? BTW_WIDTH_DEFAULT, height: h ?? undefined } : h === null ? undefined : { height: h };
+  // As the card is resized, a log at its end stays there, the newest answer in view; one scrolled up keeps its place. A
+  // resize moves no scroll position, so no scroll event comes between the last one read and the resize.
+  const hasLog = shown.length > 0;
+  useLayoutEffect(() => {
+    const element = log.current;
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    let atEnd = true;
+    const read = () => void (atEnd = element.scrollHeight - element.scrollTop - element.clientHeight <= 1);
+    read();
+    element.addEventListener('scroll', read);
+    const observer = new ResizeObserver(() => {
+      if (atEnd) element.scrollTop = element.scrollHeight;
+    });
+    observer.observe(element);
+    return () => {
+      element.removeEventListener('scroll', read);
+      observer.disconnect();
+    };
+  }, [log, hasLog]);
   return (
     <section ref={setSelf} id={id} data-btw-card={placement} aria-label={COPY.card} style={style} className={`${box} flex min-h-0 flex-col overflow-hidden text-ui`}>
       <header className="flex h-9 shrink-0 items-center gap-0.5 border-b border-border pr-1 pl-3">

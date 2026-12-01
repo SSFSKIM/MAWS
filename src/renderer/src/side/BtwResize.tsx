@@ -64,9 +64,9 @@ export function BtwHandles({ card, controls, placement }: { card: HTMLElement | 
   );
 }
 
-// The top left corner: a drag moves both free edges, as each edge's drag moves its own. A side is written once the drag
-// has moved along it, so the other keeps what is stored (a width held smaller by a narrow pane; a height that is the
-// content's).
+// The top left corner: a drag moves both free edges, as each edge's drag moves its own. A side is written once its drawn
+// size has moved from where the drag began, so a side the drag leaves (or the pane's cap holds still) keeps what is
+// stored: a width held smaller by a narrow pane, a height that is the content's.
 function CornerHandle({ width, height, bounds }: { width: number; height: number; bounds: { w: Bounds; h: Bounds } }) {
   const drag = useRef<{ pointerId: number; x: number; y: number; width: number; height: number; movedX: boolean; movedY: boolean } | null>(null);
   // a handle removed mid-drag (the card folded or closed) takes its drag off the window's count, as a separator does
@@ -99,13 +99,12 @@ function CornerHandle({ width, height, bounds }: { width: number; height: number
       onPointerMove={(event) => {
         const current = drag.current;
         if (current?.pointerId !== event.pointerId) return;
-        current.movedX ||= event.clientX !== current.x;
-        current.movedY ||= event.clientY !== current.y;
         // anchored at the bottom right: left and up grow it
-        useBtwSize.getState().resize({
-          ...(current.movedX && { w: clampTo(current.width - (event.clientX - current.x), bounds.w) }),
-          ...(current.movedY && { h: clampTo(current.height - (event.clientY - current.y), bounds.h) }),
-        });
+        const w = clampTo(current.width - (event.clientX - current.x), bounds.w);
+        const h = clampTo(current.height - (event.clientY - current.y), bounds.h);
+        current.movedX ||= w !== current.width;
+        current.movedY ||= h !== current.height;
+        useBtwSize.getState().resize({ ...(current.movedX && { w }), ...(current.movedY && { h }) });
       }}
       onPointerUp={end}
       onPointerCancel={end}

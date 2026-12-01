@@ -1,7 +1,7 @@
 // The side chat card's size (the owner, 2026-12-01): dragged from the card's free edges, one size for every side chat, kept
 // across launches under the layout key `btw.size`: read once at first use (an absent or invalid value is the default) and
 // written 250 ms after the last change and at once when the page unloads, as `summary.sections` is; a change made before
-// the read answered wins over what it reads. Each side is null until dragged: the card's default, 320 px wide and as tall
+// the read answered wins over what it reads for the sides it set (a reset sets both), and the read gives the others. Each side is null until dragged: the card's default, 320 px wide and as tall
 // as its content up to 360 px. In its pane the card is held to `btwBounds`: at least 280 × 200, at most the pane less the
 // insets the corner keeps, so it shrinks with the pane and never overflows it; what is stored stays as dragged.
 import { create } from 'zustand';
@@ -44,7 +44,7 @@ const resets = new WeakMap<object, () => void>();
 export function createBtwSizeStore(client: MawsBridge, options: { writeDelayMs?: number } = {}) {
   const delay = options.writeDelayMs ?? BTW_SIZE_WRITE_DELAY_MS;
   let reading: Promise<void> | null = null;
-  let changed = false; // a change before the read answered wins over what it reads
+  let edited = { w: false, h: false }; // the sides changed before the read answered, which win over what it reads
   let timer: ReturnType<typeof setTimeout> | null = null;
   let unloadHooked = false;
 
@@ -56,12 +56,13 @@ export function createBtwSizeStore(client: MawsBridge, options: { writeDelayMs?:
       const failed = (error: unknown) => console.error(`[side] layout.set ${BTW_SIZE_KEY} failed`, error);
       void client.invoke('layout.set', { key: BTW_SIZE_KEY, value }).then((result) => void (!result.ok && failed(result.error)), failed);
     };
-    const changes = (next: Pick<BtwSizeStore, 'w' | 'h'>) => {
-      changed = true;
+    const changes = (next: Pick<BtwSizeStore, 'w' | 'h'>, sides: { w: boolean; h: boolean }) => {
       set(next);
-      if (!get().loaded) void get().load(); // written once the read answered, so it never races the read
-      else schedule();
+      if (get().loaded) return schedule();
+      edited = { w: edited.w || sides.w, h: edited.h || sides.h };
+      void get().load(); // written once the read answered, so it never races the read
     };
+    const owed = () => edited.w || edited.h;
     const schedule = () => {
       if (!unloadHooked && typeof window !== 'undefined') {
         unloadHooked = true;
@@ -83,13 +84,14 @@ export function createBtwSizeStore(client: MawsBridge, options: { writeDelayMs?:
             const stored = result.ok ? result.value.value : null;
             const parsed = stored === null ? null : BtwSizeSchema.safeParse(stored);
             if (parsed && !parsed.success) console.warn(`[side] ${BTW_SIZE_KEY} is not a valid value; the side chat at its default size`);
-            set({ loaded: true, ...(changed || !parsed?.success ? {} : { w: parsed.data.w, h: parsed.data.h }) });
-            if (changed) schedule();
+            const read = parsed?.success ? parsed.data : null;
+            set({ loaded: true, ...(read && { w: edited.w ? get().w : read.w, h: edited.h ? get().h : read.h }) });
+            if (owed()) schedule();
           },
           (error: unknown) => {
             console.error(`[side] layout.get ${BTW_SIZE_KEY} failed; the side chat at its default size`, error);
             set({ loaded: true });
-            if (changed) schedule();
+            if (owed()) schedule();
           },
         );
         return reading;
@@ -98,11 +100,12 @@ export function createBtwSizeStore(client: MawsBridge, options: { writeDelayMs?:
       resize(next) {
         const w = next.w === undefined ? get().w : Math.round(next.w);
         const h = next.h === undefined ? get().h : Math.round(next.h);
-        if (w !== get().w || h !== get().h) changes({ w, h });
+        if (w !== get().w || h !== get().h) changes({ w, h }, { w: next.w !== undefined, h: next.h !== undefined });
       },
 
       reset() {
-        if (get().w !== null || get().h !== null) changes({ w: null, h: null });
+        // before the read, the default is still an edit: what the read brings must not replace it
+        if (!get().loaded || get().w !== null || get().h !== null) changes({ w: null, h: null }, { w: true, h: true });
       },
     };
   });
@@ -110,7 +113,7 @@ export function createBtwSizeStore(client: MawsBridge, options: { writeDelayMs?:
     if (timer !== null) clearTimeout(timer);
     timer = null;
     reading = null;
-    changed = false;
+    edited = { w: false, h: false };
     store.setState({ w: null, h: null, loaded: false });
   });
   return store;
