@@ -24,7 +24,7 @@ How to see it working: on a Mac signed in as an admin whose Mac can sign, open a
 - [x] (2026-12-01) The revision to those reviews: the three open calls settled, the automatic undo and the inferred re-enrollment removed, and the reviews' other findings fixed, each with its test in the milestone that owns it (Decision Log 11 to 26). The system `ssh` probed again for three of them (Decision Log 27). The author's own review of the revision.
 - [x] (2026-12-01) The owner confirmed that the picker shows only what the file says (A6, Decision Log 21).
 - [x] (2026-12-01) The second round of both reviews, at `88d0a1800`: the first round confirmed resolved, ten items left, each revised here with its test in the milestone that owns it (Decision Log 28 to 37). The system `ssh` probed once more (Decision Log 28). The author's own review of this revision.
-- [ ] The owner's look at this design, which the ticket asks for before building.
+- [x] (2026-12-01) The owner's look at this design, which the ticket asks for before building: approved, and execution dispatched. The branch took master `d9af18a0a` before M1; nothing in the files this work touches had changed since the pin.
 - [ ] M1: `mawsd`'s side.
 - [ ] M2: the packs, built by CI and published.
 - [ ] M3: the SSH connection.
