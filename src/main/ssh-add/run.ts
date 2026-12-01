@@ -1,0 +1,872 @@
+// The run: adding a machine over SSH, or updating its mawsd (board ticket 934, Add machine over SSH:
+// docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M5, §4, §9, §10, §11, §12, A19, A21, A22, A28 to A30,
+// A34, A36, Interfaces 6; the root spec docs/charter.md, parent pin 254d00aa419ca4504aa17c4582d583837fca6990 at
+// 5fc131cb7).
+//
+// One run at a time, held in main, moved by §11's table: Connecting (one master, ssh's questions relayed to the sheet),
+// Checking the machine (its facts, A18 to A20, and A19's table against the verified head, read again before any row that
+// turns on the head not listing something), the name step (`ready`), Installing mawsd (this build's pack, with no sudo),
+// Enrolling (the code minted by the enrollment as its `ssh` owner and written to one channel's stdin, never anywhere
+// else), the keys compared over the same connection (A29), Approve (the signer's own confirmation and Touch ID, no press
+// of the sheet's before them, A30), Done. An update runs Connecting, Checking, Installing, Done, and asks nothing of the
+// org. Every continuation of an awaited step applies only while the run is still the current one and still at the step
+// that started it (`at`). Every change of the run goes through `publish`, which emits the whole status.
+//
+// Secrets: the code is a local of `enroll` alone, written to the channel's stdin; an answer to ssh's question goes from
+// `answer` to the helper and is not kept. After the code was written, nothing the machine printed is kept: its output is
+// reduced to bounded fields (enroll-output.ts) and the details are composed from them; a connection failure's text is
+// not kept either, since a channel's stderr is the machine's.
+//
+// A run that stops after the code says only what it knows and removes nothing (A34): it joins an approval in flight,
+// then classifies the exact candidate by its ref and key against the verified head, read again, and the signer's slot,
+// and says "nothing was signed" only when the signer was never asked or every answer it gave carried `kept: false`. It
+// cancels its own enrollment generation (the scoped cancel) unless the candidate was found signed, closes the master and
+// removes the run's directory; it unenrolls nothing, and calls no hub route of its own. Electron-free: the SSH session,
+// the probe, the packs, the install, the enrollment port, the links, the clock and the sleep are injected.
+import { isIP } from 'node:net';
+import { machineNameKey } from '../../../apps/org-protocol/src/index.ts';
+import type { ClientId } from '@shared/ipc/client';
+import type { SignResult } from '@shared/ipc/schema/org';
+import type { SshAddStartInput, SshAddStartResult, SshAddStatus, SshNameResult, SshPromptShown, StepId } from '@shared/ipc/schema/ssh';
+import { ADMIT_MS, REDEEM_BUDGET_MS } from '@shared/machine/enroll-budgets';
+import type { EnrollHead, EnrollPort } from '../org/enroll-port';
+import { parseTypedTarget, SshTimeout, type SshAsk, type SshPrompt, type SshSession, type SshTarget } from '../ssh';
+import { remoteCommand } from './commands';
+import { enrollTechnical, readEnroll, readKeysReduced, readSync, type KeysReading } from './enroll-output';
+import { installMawsd, type Installed as InstallOutcome } from './install';
+import { hostText, type LinkHost, type LinkRecord, type Links } from './links';
+import type { FetchedPack, PackSource } from './packs';
+import { orderBuilds, probeMachine, refuseMachine, targetOf } from './probe';
+import { isMachineFailure, type Identity, type InstallProgress, type MachineFacts, type ManifestPack } from './types';
+
+/** `enroll`'s channel: the redemption's and the admission's budgets, and room over the command line's own default. */
+export const ENROLL_COMMAND_MS = REDEEM_BUDGET_MS + ADMIT_MS + 30_000;
+/** A28: a result that is neither a success nor a known refusal is reconciled against `keys --json`, every 3 s, until 200 s after the code was written. */
+export const RECONCILE_MS = 200_000;
+export const RECONCILE_EVERY_MS = 3_000;
+/** A29: the hub shows the candidate within 60 s of the machine's answer, or the run fails `no-key`. */
+export const CANDIDATE_MS = 60_000;
+const POLL_MS = 500;
+const KEYS_MS = 30_000;
+const SYNC_MS = 60_000;
+
+type Platform = 'linux' | 'darwin';
+type Failure = NonNullable<NonNullable<SshAddStatus>['failure']>;
+type Outcome = NonNullable<NonNullable<SshAddStatus>['outcome']>;
+type Left = Failure['left'];
+
+export interface SshAddDeps {
+  port: EnrollPort;
+  /** `openSshSession` over the app's ssh, in production. */
+  open(target: SshTarget, ask: SshAsk, signal: AbortSignal): Promise<SshSession>;
+  probe?(session: SshSession): Promise<MachineFacts>;
+  packs: PackSource;
+  install?(session: SshSession, facts: MachineFacts, fetched: FetchedPack, onProgress: (progress: InstallProgress) => void): Promise<InstallOutcome>;
+  /** This app's build identity (`__MAWS_SOURCE__`); null for a tree with no git. */
+  app: Identity | null;
+  links: Links;
+  now?(): number;
+  sleep?(ms: number): Promise<void>;
+  log(line: string): void;
+}
+
+export interface SshAddRun {
+  /** A new run; refused `busy` while one is live, and, for an add, with `org.enroll.start`'s refusal or `sign-pending` before any process starts. Throws `TargetRefused` for a target that is not one. */
+  start(input: SshAddStartInput, asker: ClientId): Promise<SshAddStartResult>;
+  status(): SshAddStatus;
+  checkName(input: { run: number; name: string }): Promise<SshNameResult>;
+  /** Install or Enroll pressed at the name step: the name checked, then the run moves on. */
+  install(input: { run: number; name: string }): Promise<SshNameResult>;
+  answer(input: { run: number; prompt: number; answer: string | null }): void;
+  approve(input: { run: number }): void;
+  /** Cancel, or the sheet's close (§11): drops a run before the code, stops one after it; clears a run that ended. */
+  cancel(input: { run: number }): Promise<void>;
+  onChanged(listener: (status: SshAddStatus) => void): () => void;
+  /** The app quitting: every process ended, nothing waited for. */
+  close(): Promise<void>;
+}
+
+/** A target that is not one (A7): no option, no whitespace, nothing but `[user@]host[:port]` typed. */
+export class TargetRefused extends Error {}
+
+/** A22: the name the field is prefilled with. */
+export function prefillName(target: SshTarget): string {
+  const raw = target.kind === 'alias' ? target.alias : isIP(target.host) !== 0 ? '' : target.host.split('.')[0]!;
+  const name = raw.replace(/[^A-Za-z0-9._-]/g, '-').replace(/^[^A-Za-z0-9]+/, '').slice(0, 63);
+  return name === '' || ['hub', 'legacy'].includes(name.toLowerCase()) ? '' : name;
+}
+
+type Ask = { id: number; prompt: SshPrompt; resolve(answer: string | null): void };
+
+type Enrolling = {
+  generation: number | null;
+  /** The code went to the machine's stdin: from here a stop is A34's. */
+  written: boolean;
+  /** The machine's own `keys --json` showed an enrollment: its ref and key id. */
+  redeemed: { ref: string; keyId: string } | null;
+  candidate: { name: string; ref: string; keyId: string; digest: string } | null;
+  /** The signer was asked, and some answer did not prove it stopped before its slot. */
+  unproven: boolean;
+  approving: Promise<SignResult> | null;
+};
+
+type Run = {
+  id: number;
+  purpose: 'add' | 'update';
+  target: SshTarget;
+  host: string;
+  asker: ClientId;
+  link: LinkRecord | null;
+  step: StepId | 'ready' | 'failed';
+  steps: StepId[];
+  asks: Ask[];
+  /** The last question answered with a cancel, whose origin names a refused host key. */
+  refusedOrigin: string | null;
+  ready: NonNullable<SshAddStatus>['ready'];
+  progress: NonNullable<SshAddStatus>['progress'];
+  keys: NonNullable<SshAddStatus>['keys'];
+  approval: NonNullable<SshAddStatus>['approval'];
+  outcome: Outcome | null;
+  failure: Failure | null;
+  abort: AbortController;
+  session: SshSession | null;
+  facts: MachineFacts | null;
+  platform: Platform | null;
+  arch: 'x64' | 'arm64' | null;
+  pack: ManifestPack | null;
+  name: string | null;
+  enroll: Enrolling | null;
+  /** A stop is under way (a cancel after the code, the connection lost, a refusal): the first to finish the run wins. */
+  finishing: boolean;
+};
+
+const SSH_REASONS = new Set(['no-such-host', 'unreachable', 'refused-port', 'auth', 'host-key-refused', 'host-key-changed', 'host-key-strict', 'cancelled', 'connection-lost']);
+const sshFailureOf = (error: unknown): { reason: string; technical: string } | null =>
+  typeof error === 'object' && error !== null && SSH_REASONS.has((error as { reason?: string }).reason ?? '') && typeof (error as { technical?: unknown }).technical === 'string' && !('values' in error)
+    ? (error as { reason: string; technical: string })
+    : null;
+
+/** What a run may say of an error before the code was written: §12's reason, its values and the program's text. */
+function failureOf(error: unknown): { reason: string; values: Record<string, string>; technical: string } {
+  if (isMachineFailure(error)) return { reason: error.reason, values: error.values, technical: error.technical };
+  const ssh = sshFailureOf(error);
+  if (ssh !== null) return { reason: ssh.reason, values: {}, technical: ssh.technical };
+  return { reason: 'connection-lost', values: {}, technical: error instanceof Error ? error.message : String(error) };
+}
+
+export function createSshAddRun(deps: SshAddDeps): SshAddRun {
+  const { port } = deps;
+  const now = deps.now ?? Date.now;
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const probe = deps.probe ?? probeMachine;
+  const install = deps.install ?? installMawsd;
+  const listeners = new Set<(status: SshAddStatus) => void>();
+  let current: Run | null = null;
+  let runs = 0;
+  let prompts = 0;
+  let closed = false;
+  const log = (run: Run, line: string) => deps.log(`ssh-add: run ${run.id} (${run.purpose} ${run.host}): ${line}`);
+
+  // ---- the status ----
+
+  function marks(run: Run): NonNullable<SshAddStatus>['steps'] {
+    const { step, failure } = run;
+    const at = step === 'failed' ? run.steps.indexOf(failure!.step) : step === 'done' ? run.steps.length : step === 'ready' ? run.steps.indexOf('checking') + 1 : run.steps.indexOf(step);
+    return run.steps.map((id, i) => ({ id, state: i < at ? 'done' : i > at ? 'waiting' : step === 'failed' ? 'failed' : step === 'ready' ? 'waiting' : 'running' }));
+  }
+
+  function snapshot(run: Run | null): SshAddStatus {
+    if (run === null) return null;
+    const ask = run.asks[0];
+    return {
+      run: run.id,
+      purpose: run.purpose,
+      host: run.host,
+      step: run.step,
+      steps: marks(run),
+      prompt: ask === undefined ? null : ({ ...ask.prompt, id: ask.id } as SshPromptShown),
+      ready: run.ready,
+      progress: run.progress,
+      keys: run.keys,
+      approval: run.approval,
+      outcome: run.outcome,
+      failure: run.failure,
+    };
+  }
+
+  /** Every change of a run goes out from here, the whole status. */
+  function publish(): void {
+    const status = snapshot(current);
+    for (const listener of [...listeners]) {
+      try {
+        listener(status);
+      } catch (error) {
+        deps.log(`ssh-add: a listener failed: ${(error as Error).message}`);
+      }
+    }
+  }
+
+  /** `run` is still the current one, at `step`, and nothing is finishing it. */
+  const at = (run: Run, ...step: Array<Run['step']>): boolean => current === run && !run.finishing && step.includes(run.step);
+  const ended = (run: Run) => run.step === 'failed' || run.step === 'done';
+
+  function move(run: Run, step: Run['step'], patch: Partial<Run> = {}): void {
+    Object.assign(run, patch, { step });
+    if (step !== 'failed' && step !== 'done') log(run, step);
+    publish();
+  }
+
+  // ---- the ends ----
+
+  /** Closes the master and removes the run's directory; ends every question still open. */
+  async function release(run: Run): Promise<void> {
+    run.abort.abort();
+    for (const ask of run.asks.splice(0)) ask.resolve(null);
+    const session = run.session;
+    run.session = null;
+    await session?.close().catch((error: unknown) => log(run, `closing the connection failed: ${(error as Error).message}`));
+  }
+
+  function fail(run: Run, reason: string, step: StepId, options: { values?: Record<string, string>; technical?: string; left?: Left } = {}): void {
+    run.failure = { reason, step, values: { ...(run.name === null ? {} : { name: run.name }), ...options.values }, technical: options.technical ?? '', left: options.left ?? null };
+    run.progress = null;
+    log(run, `failed: ${reason}${options.left ? ` (left ${options.left})` : ''}`);
+    move(run, 'failed');
+    void release(run);
+  }
+
+  function done(run: Run, outcome: Outcome, steps?: StepId[]): void {
+    log(run, `done: ${outcome.kind}`);
+    run.progress = null;
+    if (steps !== undefined) run.steps = steps;
+    move(run, 'done', { outcome });
+    void release(run);
+  }
+
+  /** The run is dropped (§11): nothing on the sheet, nothing left running. */
+  async function drop(run: Run, why: string): Promise<void> {
+    if (current !== run) return;
+    log(run, `dropped: ${why}`);
+    current = null;
+    run.finishing = true;
+    const e = run.enroll;
+    if (e !== null && !e.written) port.cancelRun({ generation: e.generation }, run.asker);
+    publish();
+    await release(run);
+  }
+
+  // ---- the questions ----
+
+  const ask = (run: Run): SshAsk => (prompt, withdrawn) =>
+    new Promise<string | null>((resolve) => {
+      const entry: Ask = { id: ++prompts, prompt, resolve };
+      const settle = (answer: string | null) => {
+        const i = run.asks.indexOf(entry);
+        if (i < 0) return;
+        run.asks.splice(i, 1);
+        resolve(answer);
+        if (current === run) publish();
+      };
+      entry.resolve = settle;
+      if (withdrawn.aborted || current !== run) return resolve(null);
+      withdrawn.addEventListener('abort', () => settle(null), { once: true });
+      run.asks.push(entry);
+      if (run.asks.length === 1) publish();
+    });
+
+  // ---- the steps ----
+
+  function targetOfInput(input: SshAddStartInput, link: LinkRecord | null): { target: SshTarget; host: string } {
+    const host: LinkHost = input.purpose === 'update' ? link!.host : input.target;
+    if ('alias' in host) {
+      // A7: never an option, and no whitespace or control character in a name ssh is handed
+      // eslint-disable-next-line no-control-regex
+      if (!/^[^\s-][^\s]*$/.test(host.alias) || /[\0-\x1f\x7f]/.test(host.alias)) throw new TargetRefused(`${JSON.stringify(host.alias)} is not a host`);
+      return { target: { kind: 'alias', alias: host.alias }, host: host.alias };
+    }
+    const typed = parseTypedTarget(host.typed);
+    if (typed === null) throw new TargetRefused('Type a host as user@host or user@host:port.');
+    return { target: { kind: 'typed', ...typed }, host: host.typed.trim() };
+  }
+
+  async function connect(run: Run): Promise<boolean> {
+    try {
+      const session = await deps.open(run.target, ask(run), run.abort.signal);
+      if (current !== run || run.finishing) {
+        await session.close().catch(() => {});
+        return false;
+      }
+      run.session = session;
+      session.onLost((failure) => lost(run, failure.reason));
+      return true;
+    } catch (error) {
+      if (!at(run, 'connecting')) return false;
+      const failure = failureOf(error);
+      fail(run, failure.reason, 'connecting', { technical: failure.technical, values: failure.reason === 'host-key-refused' && run.refusedOrigin !== null ? { origin: run.refusedOrigin } : hostKeyValues(run, failure.reason) });
+      return false;
+    }
+  }
+
+  const hostKeyValues = (run: Run, reason: string): Record<string, string> =>
+    reason === 'host-key-changed' ? { hostname: run.target.kind === 'typed' ? run.target.host : run.target.alias } : {};
+
+  /** The connection ended under the run (§11): before the approval it fails the run; during it, the approval goes on. */
+  function lost(run: Run, reason: string): void {
+    if (current !== run || run.finishing || ended(run) || run.step === 'approving' || run.step === 'connecting') return;
+    log(run, `the connection closed: ${reason}`);
+    if (run.enroll?.written === true) return void stopAfterCode(run, { reason: 'connection-lost', step: 'enrolling', technical: 'the connection to the machine closed' });
+    const step: StepId = run.step === 'ready' ? (run.ready?.installs ? 'installing' : 'enrolling') : (run.step as StepId);
+    fail(run, 'connection-lost', step, { technical: 'the connection to the machine closed' });
+  }
+
+  async function check(run: Run): Promise<void> {
+    const session = run.session!;
+    let facts: MachineFacts;
+    try {
+      facts = await probe(session);
+    } catch (error) {
+      if (!at(run, 'checking')) return;
+      const failure = failureOf(error);
+      return fail(run, failure.reason, 'checking', { technical: failure.technical, values: failure.values });
+    }
+    if (!at(run, 'checking')) return;
+    run.facts = facts;
+    const target = targetOf(facts);
+    if (target === null) return fail(run, 'unsupported', 'checking', { values: { os: facts.os, arch: facts.arch }, technical: facts.diagnostic ?? '' });
+    run.platform = target.platform;
+    run.arch = target.arch;
+    if (run.purpose === 'update') return checkUpdate(run, facts);
+
+    // An add: what installs, the pack's floor when something does, A18 and A20, then A19's table.
+    const order = orderBuilds(deps.app, facts.installed);
+    const running = facts.status?.running === true;
+    const installs = target.platform === 'linux' && !(running && (order === 'same' || order === 'newer' || order === 'incomparable' || order === 'unknown'));
+    if (installs) {
+      try {
+        const manifest = await deps.packs.manifest({ signal: run.abort.signal });
+        if (!at(run, 'checking')) return;
+        run.pack = manifest.packs[`linux-${target.arch}`];
+      } catch (error) {
+        if (!at(run, 'checking')) return;
+        const failure = failureOf(error);
+        return fail(run, failure.reason, 'checking', { technical: failure.technical, values: failure.values });
+      }
+    }
+    const refused = refuseMachine(facts, installs ? run.pack : null);
+    if (refused !== null) return fail(run, refused.reason, 'checking', { values: refused.values, technical: [refused.technical, facts.diagnostic].filter(Boolean).join('\n') });
+    const decided = await decide(run, facts);
+    if (!at(run, 'checking')) return;
+    if (decided.kind === 'refused') return fail(run, decided.reason, 'checking', { values: decided.values });
+    if (decided.kind === 'already') return already(run, facts, decided.name);
+    const head = await port.head();
+    if (!at(run, 'checking')) return;
+    const bound = facts.ref === null ? null : (head?.boundName(facts.ref) ?? null);
+    if (!installs) run.steps = run.steps.filter((id) => id !== 'installing');
+    move(run, 'ready', { ready: { platform: target.platform, installs, name: bound ?? prefillName(run.target), nameLocked: bound !== null, claude: facts.claude } });
+  }
+
+  type Decision = { kind: 'new' } | { kind: 'already'; name: string } | { kind: 'refused'; reason: string; values: Record<string, string> };
+
+  /** A19's table, from the machine's own account and the verified head; read again before a row that turns on the head not listing the ref. */
+  async function decide(run: Run, facts: MachineFacts): Promise<Decision> {
+    const head = await port.head();
+    if (head === null) return { kind: 'refused', reason: 'start-refused', values: { reason: 'not-root' } };
+    const first = rows(head, facts);
+    if (first !== 'reread') return first;
+    await port.reread();
+    const again = await port.head();
+    if (again === null) return { kind: 'refused', reason: 'start-refused', values: { reason: 'not-root' } };
+    const second = rows(again, facts);
+    if (second !== 'reread') return second;
+    const keys = facts.keys;
+    if (keys === null || keys.enrollment === 'none') return { kind: 'new' };
+    // the fifth row: enrolled in this org, and the head, read again, does not list its ref
+    const named = { name: keys.name ?? '' };
+    if (keys.keyId !== null && port.signPending()) {
+      const classified = await port.classify(keys.ref, keys.keyId);
+      if (classified === 'listed') return { kind: 'already', name: (await port.head())?.lists(keys.ref)?.name ?? keys.name ?? '' };
+      if (classified !== 'none') return { kind: 'refused', reason: 'sign-pending', values: named };
+    }
+    return { kind: 'refused', reason: keys.enrollment === 'org-listed' ? 'listed-there' : 'left-enrolled', values: named };
+  }
+
+  /** The rows of A19 that can be read on `head`; 'reread' where the next row turns on it not listing the ref. */
+  function rows(head: EnrollHead, facts: MachineFacts): Decision | 'reread' {
+    const keys = facts.keys;
+    const ref = keys?.ref ?? facts.ref;
+    const listed = ref === null ? null : head.lists(ref);
+    const enrolled = keys !== null && keys.enrollment !== 'none';
+    if ((keys?.delegated === true && enrolled) || (ref !== null && head.certified(ref))) return { kind: 'refused', reason: 'certified', values: { name: listed?.name ?? keys?.name ?? '' } };
+    if (enrolled && keys.org !== head.org) return { kind: 'refused', reason: 'other-org', values: { org: keys.org ?? '' } };
+    if (listed !== null) {
+      if (enrolled && keys.keyId !== null && keys.keyId === listed.keyId) return { kind: 'already', name: listed.name };
+      // the machine's keys unread (its mawsd not running): the install reads them again (A19, read twice)
+      if (keys === null) return { kind: 'new' };
+      return { kind: 'refused', reason: 'listed-differs', values: { name: listed.name } };
+    }
+    // an unknown ref is listed nowhere: a new enrollment, with nothing to read again
+    return ref === null ? { kind: 'new' } : 'reread';
+  }
+
+  function linkOf(run: Run, facts: MachineFacts, ref: string, mawsd: LinkRecord['mawsd']): LinkRecord | null {
+    if (run.platform === null || run.arch === null) return null;
+    const host: LinkHost = run.target.kind === 'alias' ? { alias: run.target.alias } : { typed: run.host };
+    return { ref, host, platform: run.platform, arch: run.arch, mawsd: run.platform === 'darwin' ? null : mawsd };
+  }
+
+  function standing(facts: MachineFacts): LinkRecord['mawsd'] {
+    const order = orderBuilds(deps.app, facts.installed);
+    if (order === 'absent') return null;
+    return { sha: facts.installed.state === 'identified' ? facts.installed.identity.sha : null, stands: order, against: deps.app?.sha ?? '' };
+  }
+
+  function record(run: Run, link: LinkRecord | null): void {
+    if (link === null) return;
+    try {
+      deps.links.record(link);
+    } catch (error) {
+      log(run, `the link was not written: ${(error as Error).message}`);
+    }
+  }
+
+  function already(run: Run, facts: MachineFacts, name: string): void {
+    const ref = facts.keys?.ref ?? facts.ref;
+    if (ref !== null) record(run, linkOf(run, facts, ref, standing(facts)));
+    done(run, { kind: 'already', name }, ['connecting', 'checking', 'done']);
+  }
+
+  async function checkUpdate(run: Run, facts: MachineFacts): Promise<void> {
+    const link = run.link!;
+    const ref = facts.ref;
+    const head = await port.head();
+    if (!at(run, 'checking')) return;
+    const name = head?.lists(link.ref)?.name ?? hostText(link.host);
+    if (ref !== link.ref) return fail(run, 'other-machine', 'checking', { values: { name } });
+    const order = orderBuilds(deps.app, facts.installed);
+    if (order === 'same') {
+      record(run, linkOf(run, facts, ref, standing(facts)));
+      return done(run, { kind: 'current' }, ['connecting', 'checking', 'done']);
+    }
+    if (order === 'newer' || order === 'incomparable' || order === 'unknown') {
+      record(run, linkOf(run, facts, ref, standing(facts)));
+      return fail(run, order === 'unknown' ? 'unknown-release' : order, 'checking', { values: { name } });
+    }
+    try {
+      const manifest = await deps.packs.manifest({ signal: run.abort.signal });
+      if (!at(run, 'checking')) return;
+      run.pack = manifest.packs[`linux-${run.arch!}`];
+    } catch (error) {
+      if (!at(run, 'checking')) return;
+      const failure = failureOf(error);
+      return fail(run, failure.reason, 'checking', { technical: failure.technical, values: failure.values });
+    }
+    const refused = run.platform === 'darwin' ? { reason: 'unsupported', values: { os: facts.os, arch: facts.arch }, technical: '' } : refuseMachine(facts, run.pack);
+    if (refused !== null) return fail(run, refused.reason, 'checking', { values: refused.values, technical: refused.technical });
+    move(run, 'installing');
+    await installing(run);
+  }
+
+  async function installing(run: Run): Promise<void> {
+    const session = run.session!;
+    const facts = run.facts!;
+    const progress = (p: InstallProgress) => {
+      if (!at(run, 'installing')) return;
+      run.progress = p;
+      publish();
+    };
+    let outcome: InstallOutcome;
+    try {
+      const fetched = await deps.packs.fetch(run.arch!, progress, { signal: run.abort.signal });
+      if (!at(run, 'installing')) return;
+      outcome = await install(session, facts, fetched, progress);
+    } catch (error) {
+      if (!at(run, 'installing')) return;
+      const failure = failureOf(error);
+      const refusedNewer = failure.reason === 'newer' || failure.reason === 'incomparable' || failure.reason === 'unknown-release';
+      if (run.purpose === 'update') {
+        if (refusedNewer) record(run, linkOf(run, facts, run.link!.ref, { sha: null, stands: failure.reason === 'unknown-release' ? 'unknown' : (failure.reason as 'newer' | 'incomparable'), against: deps.app?.sha ?? '' }));
+        return fail(run, failure.reason, 'installing', { values: failure.values, technical: failure.technical });
+      }
+      // §11: an add whose mawsd runs enrolls with what is installed when the install will not replace it
+      if (refusedNewer && facts.status?.running === true) {
+        run.progress = null;
+        return afterInstall(run);
+      }
+      return fail(run, failure.reason, 'installing', { values: failure.values, technical: failure.technical });
+    }
+    if (!at(run, 'installing')) return;
+    log(run, `installed: ${outcome.change}${outcome.leftover === null ? '' : `; the upload directory ${outcome.leftover} was left`}`);
+    run.progress = null;
+    if (run.purpose === 'update') {
+      record(run, linkOf(run, facts, run.link!.ref, deps.app === null ? null : { sha: deps.app.sha, stands: 'same', against: deps.app.sha }));
+      return done(run, { kind: 'updated' });
+    }
+    await afterInstall(run);
+  }
+
+  /** A19 read again after the install, since a mawsd that was not running could not answer before. */
+  async function afterInstall(run: Run): Promise<void> {
+    let facts: MachineFacts;
+    try {
+      facts = await probe(run.session!);
+    } catch (error) {
+      if (!at(run, 'installing')) return;
+      const failure = failureOf(error);
+      return fail(run, failure.reason, 'installing', { technical: failure.technical, values: failure.values });
+    }
+    if (!at(run, 'installing')) return;
+    run.facts = facts;
+    const decided = await decide(run, facts);
+    if (!at(run, 'installing')) return;
+    if (decided.kind === 'refused') return fail(run, decided.reason, 'installing', { values: decided.values });
+    if (decided.kind === 'already') return already(run, facts, decided.name);
+    move(run, 'enrolling');
+    await enroll(run);
+  }
+
+  // ---- enrolling ----
+
+  async function enroll(run: Run): Promise<void> {
+    const name = run.name!;
+    // §11: both questions asked again before the code is minted, since minutes may have passed
+    const refused = port.mayEnroll() ?? port.checkName({ name });
+    if (refused !== null) return fail(run, 'start-refused', 'enrolling', { values: { reason: refused.reason } });
+    if (port.signPending()) return fail(run, 'sign-pending', 'enrolling');
+    const e: Enrolling = { generation: null, written: false, redeemed: null, candidate: null, unproven: false, approving: null };
+    run.enroll = e;
+    const started = await port.start({ name }, run.asker);
+    if (!at(run, 'enrolling')) {
+      if (started.ok && current !== run) port.cancelRun({ generation: started.generation }, run.asker);
+      return;
+    }
+    if (!started.ok) return fail(run, 'start-refused', 'enrolling', { values: { reason: started.reason } });
+    e.generation = started.generation;
+    const wrapper = wrapperOf(run);
+    let ran: { code: number; stdout: string; stderr: string } | null;
+    const writtenAt = now();
+    try {
+      e.written = true;
+      // A28: the code on this one channel's stdin, nowhere else; nothing this command prints is kept but its reduction
+      ran = await run.session!.run(remoteCommand({ program: wrapper, args: ['enroll', '--name', name, '--json'] }), { stdin: `${started.code}\n`, timeoutMs: ENROLL_COMMAND_MS });
+    } catch (error) {
+      if (!(error instanceof SshTimeout)) {
+        if (at(run, 'enrolling')) await stopAfterCode(run, { reason: 'connection-lost', step: 'enrolling', technical: 'the connection to the machine closed' });
+        return;
+      }
+      ran = null;
+    }
+    if (!at(run, 'enrolling')) return;
+    const reading = ran === null ? ({ kind: 'unknown', exit: -1 } as const) : readEnroll(ran);
+    log(run, `mawsd enroll answered: ${reading.kind}${reading.kind === 'refused' ? ` ${reading.reason}` : ''}`);
+    if (reading.kind === 'refused') return stopAfterCode(run, { reason: reading.reason, step: 'enrolling', technical: enrollTechnical(reading), values: reading.reason === 'hub-unreachable' ? { hub: (await port.head())?.hub ?? '' } : {} });
+    if (reading.kind === 'unknown') {
+      // A28: the machine's own account is the proof the work finished
+      const deadline = writtenAt + RECONCILE_MS;
+      for (;;) {
+        let keys: KeysReading | null;
+        try {
+          keys = await readKeys(run, Math.min(KEYS_MS, Math.max(1, deadline - now())));
+        } catch {
+          if (at(run, 'enrolling')) await stopAfterCode(run, { reason: 'connection-lost', step: 'enrolling', technical: 'the connection to the machine closed' });
+          return;
+        }
+        if (!at(run, 'enrolling')) return;
+        if (keys !== null && keys.enrollment !== 'none' && keys.keyId !== null) break;
+        if (now() + RECONCILE_EVERY_MS >= deadline) return stopAfterCode(run, { reason: 'enroll', step: 'enrolling', technical: `${enrollTechnical(reading)} · no enrollment showed within ${RECONCILE_MS / 1000} s` });
+        await sleep(RECONCILE_EVERY_MS);
+        if (!at(run, 'enrolling')) return;
+      }
+    }
+    await compare(run, now());
+  }
+
+  const wrapperOf = (run: Run): string => run.facts!.wrapper ?? `${run.facts!.profile}/mawsd/bin/mawsd`;
+
+  /** `keys --json` after the code was written, reduced; null for no answer. The redemption it shows is recorded as evidence. */
+  async function readKeys(run: Run, timeoutMs: number): Promise<KeysReading | null> {
+    try {
+      const ran = await run.session!.run(remoteCommand({ program: wrapperOf(run), args: ['keys', '--json'] }), { timeoutMs });
+      const keys = readKeysReduced(ran);
+      if (keys !== null && keys.enrollment !== 'none' && keys.keyId !== null && run.enroll !== null) run.enroll.redeemed = { ref: keys.ref, keyId: keys.keyId };
+      return keys;
+    } catch (error) {
+      if (error instanceof SshTimeout) return null;
+      throw error;
+    }
+  }
+
+  /** A29: the candidate the hub shows, compared with the machine's own keys over this connection. */
+  async function compare(run: Run, answered: number): Promise<void> {
+    const e = run.enroll!;
+    for (;;) {
+      const status = port.status();
+      if (status === null || status.generation !== e.generation) return stopAfterCode(run, { reason: 'enroll', step: 'enrolling', technical: 'the enrollment ended before the hub showed the key' });
+      if (status.problem !== null) return stopAfterCode(run, { reason: 'enroll-problem', step: 'enrolling', values: { reason: status.problem } });
+      if (status.candidate !== null) {
+        e.candidate = status.candidate;
+        break;
+      }
+      if (now() >= answered + CANDIDATE_MS) return stopAfterCode(run, { reason: 'no-key', step: 'enrolling' });
+      await sleep(POLL_MS);
+      if (!at(run, 'enrolling')) return;
+    }
+    let keys: KeysReading | null;
+    try {
+      keys = await readKeys(run, KEYS_MS);
+    } catch {
+      if (at(run, 'enrolling')) await stopAfterCode(run, { reason: 'connection-lost', step: 'enrolling', technical: 'the connection to the machine closed' });
+      return;
+    }
+    if (!at(run, 'enrolling')) return;
+    const c = e.candidate!;
+    const same = keys !== null && keys.name !== null && machineNameKey(keys.name) === machineNameKey(c.name) && keys.ref === c.ref && keys.keyId === c.keyId;
+    if (!same) {
+      log(run, "the machine's keys do not match the candidate: nothing is signed");
+      return stopAfterCode(run, { reason: 'keys-mismatch', step: 'enrolling' });
+    }
+    port.matched(e.generation!, c.digest);
+    move(run, 'approving', { keys: { name: c.name, ref: c.ref, keyId: c.keyId }, approval: 'open' });
+    await approving(run).catch(() => stopAfterCode(run, { reason: 'sign-refused', step: 'approving', values: { reason: 'invalid' } }));
+  }
+
+  // ---- approving ----
+
+  async function approving(run: Run): Promise<void> {
+    const e = run.enroll!;
+    const asked = port.approve({ generation: e.generation!, digest: e.candidate!.digest });
+    e.approving = asked;
+    let result: SignResult;
+    try {
+      result = await asked;
+    } finally {
+      if (e.approving === asked) e.approving = null;
+    }
+    // A34: only an answer carrying kept: false proves the signer stopped before its durable write
+    if (result.ok || result.kept !== false) e.unproven = true;
+    if (current !== run || ended(run) || run.finishing) return;
+    if (result.ok) return added(run, result.version);
+    const live = port.status();
+    if (result.reason === 'cancelled' && live !== null && live.generation === e.generation && live.problem === null) {
+      // the confirmation or Touch ID cancelled: the step stays, and Approve… opens the same confirmation again
+      log(run, 'the approval was cancelled; Approve… is offered');
+      run.approval = 'cancelled';
+      return publish();
+    }
+    await stopAfterCode(run, { reason: 'sign-refused', step: 'approving', values: { reason: result.reason } });
+  }
+
+  async function added(run: Run, version: number): Promise<void> {
+    const synced = await sync(run);
+    if (current !== run || ended(run)) return;
+    const facts = run.facts!;
+    const c = run.enroll!.candidate!;
+    record(run, linkOf(run, facts, c.ref, standing(facts)));
+    done(run, { kind: 'added', name: c.name, version, synced, claude: facts.claude });
+  }
+
+  /** A30: the machine reads the new state now; a sync that fails or cannot run does not fail the run. */
+  async function sync(run: Run): Promise<boolean> {
+    const session = run.session;
+    if (session === null) return false;
+    try {
+      return readSync(await session.run(remoteCommand({ program: wrapperOf(run), args: ['endpoint', 'sync', '--json'] }), { timeoutMs: SYNC_MS }));
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * A34: a run that stops after the code. An approval in flight is joined, then the candidate (or what the machine said
+   * it redeemed) is classified against the head read again and the slot. Its own generation is cancelled unless the
+   * candidate was found signed.
+   */
+  type Why = { reason: string; step: StepId; values?: Record<string, string>; technical?: string };
+  async function stopAfterCode(run: Run, why: Why): Promise<void> {
+    if (current !== run || run.finishing || ended(run)) return;
+    run.finishing = true;
+    await settleAfterCode(run, why);
+  }
+
+  /** The body of a stop after the code, once the run is `finishing`, which nothing then moves but this. */
+  async function settleAfterCode(run: Run, why: Why): Promise<void> {
+    const e = run.enroll!;
+    if (e.approving !== null) {
+      const result = await e.approving.catch(() => null);
+      if (result === null || result.ok || result.kept !== false) e.unproven = true;
+    }
+    if (current !== run) return;
+    const shown = port.status();
+    const candidate = e.candidate ?? (shown !== null && shown.generation === e.generation ? shown.candidate : null);
+    const evidence = candidate ?? e.redeemed;
+    let left: Left;
+    let outcome: Outcome | null = null;
+    const name = candidate?.name ?? run.name ?? '';
+    if (evidence === null) left = 'unknown';
+    else {
+      const classified = await port.classify(evidence.ref, evidence.keyId).catch(() => 'none' as const);
+      if (current !== run) return;
+      if (classified === 'listed') outcome = { kind: 'added', name, version: (await port.head())?.version ?? 1, synced: false, claude: run.facts?.claude ?? true };
+      else if (classified === 'pending') outcome = { kind: 'pending', name };
+      left = classified === 'fork' ? 'signed-fork' : e.unproven ? 'unsure' : 'unsigned';
+    }
+    const signed = outcome !== null || left === 'signed-fork';
+    if (!signed && e.generation !== null) port.cancelRun({ generation: e.generation }, run.asker);
+    if (outcome?.kind === 'added') {
+      outcome.synced = await sync(run);
+      if (current !== run) return;
+      record(run, linkOf(run, run.facts!, evidence!.ref, standing(run.facts!)));
+      return done(run, outcome);
+    }
+    if (outcome !== null) return done(run, outcome);
+    fail(run, why.reason, why.step, { values: { ...why.values, ...(name === '' ? {} : { name }) }, technical: why.technical ?? '', left });
+  }
+
+  // ---- the commands ----
+
+  async function start(input: SshAddStartInput, asker: ClientId): Promise<SshAddStartResult> {
+    const no = (reason: Extract<SshAddStartResult, { ok: false }>['reason'], detail: string): SshAddStartResult => ({ ok: false, reason, detail });
+    if (closed) return no('busy', 'the app is closing');
+    if (current !== null && !ended(current)) return no('busy', 'another machine is being added');
+    let link: LinkRecord | null = null;
+    if (input.purpose === 'update') {
+      const head = await port.head();
+      link = deps.links.read(head === null ? null : (ref) => head.lists(ref) !== null).find((l) => l.ref === input.machine) ?? null;
+      if (link === null || link.platform !== 'linux') return no('no-link', 'this Mac added no Linux machine by that ref over SSH');
+    } else {
+      // §11: whether this Mac may enroll, asked before anything connects, apart from the name
+      const refused = port.mayEnroll();
+      if (refused !== null) return no(refused.reason, refused.detail ?? '');
+      if (port.signPending()) return no('sign-pending', 'a signed state is still waiting for the hub');
+    }
+    const { target, host } = targetOfInput(input, link);
+    if (current !== null && !ended(current)) return no('busy', 'another machine is being added');
+    const previous = current;
+    const steps: StepId[] = input.purpose === 'update' ? ['connecting', 'checking', 'installing', 'done'] : ['connecting', 'checking', 'installing', 'enrolling', 'approving', 'done'];
+    const run: Run = {
+      id: ++runs,
+      purpose: input.purpose,
+      target,
+      host,
+      asker,
+      link,
+      step: 'connecting',
+      steps,
+      asks: [],
+      refusedOrigin: null,
+      ready: null,
+      progress: null,
+      keys: null,
+      approval: null,
+      outcome: null,
+      failure: null,
+      abort: new AbortController(),
+      session: null,
+      facts: null,
+      platform: null,
+      arch: null,
+      pack: null,
+      name: null,
+      enroll: null,
+      finishing: false,
+    };
+    current = run;
+    if (previous !== null) void release(previous);
+    log(run, 'connecting');
+    publish();
+    void (async () => {
+      if (!(await connect(run))) return;
+      if (!at(run, 'connecting')) return;
+      move(run, 'checking');
+      await check(run);
+    })().catch((error: unknown) => {
+      if (current === run && !ended(run)) fail(run, 'connection-lost', run.step === 'ready' || run.step === 'failed' || run.step === 'done' ? 'checking' : run.step, { technical: (error as Error).message });
+    });
+    return { ok: true, run: run.id };
+  }
+
+  const nameRefusal = (run: Run | null, id: number, name: string): Extract<SshNameResult, { ok: false }> | null => {
+    if (run === null || run.id !== id || !at(run, 'ready')) return { ok: false, reason: 'busy', detail: 'that run is not at its name step' };
+    if (run.ready!.nameLocked) {
+      // the org's own binding: no refusal is shown under a locked field, and the read after the install judges a listed ref (A19)
+      return machineNameKey(name) === machineNameKey(run.ready!.name) ? null : { ok: false, reason: 'shape', detail: `the org binds this machine to the name ${run.ready!.name}` };
+    }
+    if (run.purpose === 'update') return null;
+    const refused = port.checkName({ name });
+    return refused === null ? null : { ok: false, reason: refused.reason, detail: refused.detail ?? '' };
+  };
+
+  return {
+    start,
+    status: () => snapshot(current),
+    async checkName({ run: id, name }) {
+      return nameRefusal(current, id, name) ?? { ok: true };
+    },
+    async install({ run: id, name }) {
+      const run = current;
+      const refused = nameRefusal(run, id, name);
+      if (refused !== null) return refused;
+      const r = run!;
+      r.name = name;
+      if (r.ready!.installs) {
+        move(r, 'installing', { progress: null });
+        void installing(r).catch((error: unknown) => at(r, 'installing') && fail(r, 'install', 'installing', { technical: (error as Error).message }));
+      } else {
+        move(r, 'enrolling');
+        void enroll(r).catch((error: unknown) => {
+          if (!at(r, 'enrolling')) return;
+          if (r.enroll?.written === true) void stopAfterCode(r, { reason: 'enroll', step: 'enrolling' });
+          else fail(r, 'enroll', 'enrolling', { technical: (error as Error).message });
+        });
+      }
+      return { ok: true };
+    },
+    answer({ run: id, prompt, answer }) {
+      const run = current;
+      if (run === null || run.id !== id) return;
+      const asked = run.asks.find((a) => a.id === prompt);
+      if (asked === undefined) return;
+      if (answer === null && asked.prompt.kind === 'host-key' && asked.prompt.origin.kind === 'host') run.refusedOrigin = asked.prompt.origin.host;
+      asked.resolve(answer);
+    },
+    approve({ run: id }) {
+      const run = current;
+      if (run === null || run.id !== id || !at(run, 'approving') || run.approval !== 'cancelled') return;
+      run.approval = 'open';
+      publish();
+      void approving(run).catch(() => stopAfterCode(run, { reason: 'sign-refused', step: 'approving', values: { reason: 'invalid' } }));
+    },
+    async cancel({ run: id }) {
+      const run = current;
+      if (run === null || run.id !== id) return;
+      if (ended(run)) {
+        current = null;
+        publish();
+        return;
+      }
+      if (run.step === 'installing') {
+        // Decision Log 41: a started install may finish on the machine; the person is never told nothing was installed
+        return fail(run, 'install-stopped', 'installing');
+      }
+      if (run.enroll?.written === true) {
+        if (run.finishing) return; // already stopping: its own end is said
+        run.finishing = true;
+        // an approval in flight is joined, and keeps the connection for the sync after it; a step waiting on the machine is cut
+        if (run.step !== 'approving') await release(run);
+        return settleAfterCode(run, { reason: 'stopped', step: run.step === 'approving' ? 'approving' : 'enrolling' });
+      }
+      await drop(run, 'cancelled');
+    },
+    onChanged(listener) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    async close() {
+      closed = true;
+      const run = current;
+      if (run === null) return;
+      if (run.enroll !== null && run.enroll.approving === null && !ended(run)) port.cancelRun({ generation: run.enroll.generation }, run.asker);
+      current = null;
+      await release(run);
+    },
+  };
+}

@@ -1,0 +1,6 @@
+// X2 `ssh.*` names without their schemas, which the preload bridges (`../names.ts`). Exactly the keys of
+// `../schema/ssh.ts`, pinned at compile time in `../schema.ts` and per namespace in `../schema.test.ts`. Board ticket 934
+// (Add machine over SSH, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, Interfaces 6).
+export const commands = ['ssh.hosts', 'ssh.links', 'ssh.add.start', 'ssh.add.status', 'ssh.add.checkName', 'ssh.add.install', 'ssh.add.answer', 'ssh.add.approve', 'ssh.add.cancel'] as const;
+
+export const events = ['ssh.add.changed', 'ssh.links.changed'] as const;

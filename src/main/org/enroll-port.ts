@@ -15,6 +15,7 @@ import type { Enrollment, EnrollRefusal } from './enroll';
 
 /** The verified head as the run reads it: its org and hub, and per ref what it lists, certifies and binds. */
 export type EnrollHead = {
+  version: number;
   org: string;
   hub: string;
   lists(ref: string): { name: string; keyId: string } | null;
@@ -94,6 +95,7 @@ export function createEnrollPort(deps: EnrollPortDeps): EnrollPort {
       const certs = view.certificates();
       const listed = new Map(await Promise.all(state.machines.map(async (m) => [m.ref, { name: m.name, keyId: await keyId(m.pub) }] as const)));
       return {
+        version: state.version,
         org: state.org,
         hub,
         lists: (ref) => listed.get(ref) ?? null,

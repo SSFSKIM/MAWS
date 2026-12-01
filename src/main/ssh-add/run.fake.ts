@@ -1,0 +1,516 @@
+// The run's world for its tests (board ticket 934, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M5; the
+// root spec docs/charter.md, parent pin 254d00aa419ca4504aa17c4582d583837fca6990 at 5fc131cb7). Test-only: nothing in
+// the product imports it.
+//
+// The app's side is real: the enrollment (enroll.ts) and the state signer (signer.ts over signing-store.ts, step-up.ts's
+// `createStateSigner`) over a held view in a scratch profile, their confirmation composed as src/main/app.ts composes it
+// (`sheetConfirmation` over the Touch ID confirmation, the dialog's and Touch ID's functions injected and counted), and
+// the port the org session gives the run (enroll-port.ts). The hub is a small model that mints enrollments, keeps each
+// one's posted key and judges each post with `verifySuccessor`. The machine is a model too: its facts (in place of the
+// probe script M4 proves), and a session scripted from it, whose `enroll` redeems the code as `mawsd enroll` does (its key
+// posted under the code's secret) and whose `keys --json` says what it holds. The clock is the run's own: each sleep
+// moves it.
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  base64urlDecode,
+  base64urlEncode,
+  decodeEnrollmentCodeV2,
+  enrollmentMac,
+  generateSigningKey,
+  keyId,
+  NO_CERTIFICATES,
+  signOrgState,
+  stateHash,
+  verifySuccessor,
+  type Device,
+  type OrgState,
+  type SignedOrgState,
+  type SigningKey,
+} from '../../../apps/org-protocol/src/index.ts';
+import type { ClientId } from '@shared/ipc/client';
+import type { SshAddStatus } from '@shared/ipc/schema/ssh';
+import { sheetConfirmation } from '../device/step-up-sheet';
+import { createStateSigner, type Confirmation, type StepUpPrompt } from '../device/step-up';
+import { createEnrollment, type Enrollment } from '../org/enroll';
+import { createEnrollPort, type EnrollPort } from '../org/enroll-port';
+import { orgFiles } from '../org/files';
+import { startHeldOrg, type HeldOrg } from '../org/held';
+import type { EnrollmentKey, HubClient, HubResult, MintedEnrollment, Served } from '../org/hub-client';
+import { heldOrgSession, type SignedIn } from '../org/session';
+import { createOrgSigner, type OrgSigner, type SignOutcome } from '../org/signer';
+import { createSigningStore, type SigningStore } from '../org/signing-store';
+import type { SshAsk, SshPrompt, SshSession, SshTarget } from '../ssh';
+import { scriptedSession, type Ran } from './session.fake';
+import { openLinks, type Links } from './links';
+import type { PackSource } from './packs';
+import { createSshAddRun, type SshAddRun } from './run';
+import type { Identity, Installed, MachineFacts, Manifest } from './types';
+
+export const ORG = 'org-ssh-add';
+export const HUB = 'https://hub.example.test';
+export const APP: Identity = { sha: 'a'.repeat(40), order: 200 };
+export const WINDOW = 'window-a' as ClientId;
+export const OTHER_WINDOW = 'window-b' as ClientId;
+const DAY = 86_400_000;
+const iso = (ms: number) => new Date(ms).toISOString();
+const hex = (bytes: number) => Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, '0')).join('');
+export const newRef = () => base64urlEncode(crypto.getRandomValues(new Uint8Array(16)));
+
+export const MANIFEST: Manifest = {
+  version: 1,
+  commit: APP.sha,
+  committedAt: '2026-12-01T05:14:09.000Z',
+  order: APP.order,
+  packs: {
+    'linux-x64': { file: `mawsd-${APP.sha}-linux-x64.tar.gz`, sha256: 'f'.repeat(64), bytes: 62_000_000, unpackedBytes: 191_000_000, release: '0.0.0-aaaaaaaa-content', glibc: '2.28' },
+    'linux-arm64': { file: `mawsd-${APP.sha}-linux-arm64.tar.gz`, sha256: 'e'.repeat(64), bytes: 61_000_000, unpackedBytes: 188_000_000, release: '0.0.0-aaaaaaaa-content', glibc: '2.28' },
+  },
+};
+
+/** The hub as the enrollment and the signer meet it. `postAnswer`: what the next post answers instead of judging it. */
+export class FakeHub implements HubClient {
+  mints: Array<{ ttl_s: number; machine?: string }> = [];
+  enrollments: MintedEnrollment[] = [];
+  keys = new Map<string, EnrollmentKey>();
+  posts: SignedOrgState[] = [];
+  /** Answers the next post with this, after keeping the state as the hub's when `keep` says so. */
+  postAnswer: { answer: HubResult<{ version: number }>; keep: boolean } | null = null;
+  /** Holds the next post until released. */
+  hold: { armed: boolean; release: (() => void) | null } = { armed: false, release: null };
+  constructor(public states: SignedOrgState[]) {}
+
+  async mintEnrollment(body: { ttl_s: number; machine?: string }): Promise<HubResult<MintedEnrollment>> {
+    this.mints.push(body);
+    const minted = { id: hex(16), expires: iso(Date.now() + body.ttl_s * 1000), token: base64urlEncode(crypto.getRandomValues(new Uint8Array(32))) };
+    this.enrollments.push(minted);
+    return { ok: true, value: minted };
+  }
+
+  async enrollmentKey(id: string): Promise<HubResult<EnrollmentKey>> {
+    const key = this.keys.get(id);
+    return key === undefined ? { ok: false, kind: 'status', status: 404, error: 'no-key' } : { ok: true, value: structuredClone(key) };
+  }
+
+  async postState(signed: SignedOrgState): Promise<HubResult<{ version: number }>> {
+    this.posts.push(signed);
+    if (this.hold.armed) {
+      this.hold.armed = false;
+      await new Promise<void>((release) => (this.hold.release = release));
+    }
+    const scripted = this.postAnswer;
+    if (scripted !== null) {
+      this.postAnswer = null;
+      if (scripted.keep) this.states.push(signed);
+      return scripted.answer;
+    }
+    const verdict = await verifySuccessor(this.states.at(-1)!, signed, []);
+    if (!verdict.ok) return { ok: false, kind: 'status', status: 409, error: verdict.code };
+    this.states.push(signed);
+    return { ok: true, value: { version: signed.state.version } };
+  }
+
+  async chain(since: number): Promise<HubResult<Served>> {
+    return { ok: true, value: { chain: this.states.filter((s) => s.state.version > since), head: this.states.at(-1)!, transitions: [], certificates: NO_CERTIFICATES } };
+  }
+
+  me(): never {
+    throw new Error('unused');
+  }
+  state(): never {
+    throw new Error('unused');
+  }
+  postPending(): never {
+    throw new Error('unused');
+  }
+  pendingOf(): never {
+    throw new Error('unused');
+  }
+  machines(): never {
+    throw new Error('unused');
+  }
+  deleteMachine(): never {
+    throw new Error('unused');
+  }
+}
+
+/** A machine as the run meets it over SSH. */
+export type Machine = {
+  os: 'Linux' | 'Darwin';
+  arch: string;
+  wrapper: boolean;
+  running: boolean;
+  claude: boolean;
+  ref: string;
+  enrollment: 'none' | 'hub-confirmed' | 'org-listed';
+  name: string | null;
+  org: string | null;
+  key: SigningKey | null;
+  delegated: boolean;
+  installed: Installed;
+  /** What `enroll` does in place of redeeming the code as mawsd does; `redeem()` does what mawsd does. */
+  enroll?: (code: string, redeem: () => Promise<void>) => Promise<{ code: number; stdout?: string; stderr?: string } | Error>;
+  /** What `keys --json` answers in place of the machine's own account, read by its count. */
+  keys?: (read: number) => { code: number; stdout?: string; stderr?: string } | null;
+};
+
+export type Harness = {
+  hub: FakeHub;
+  held: HeldOrg;
+  signer: OrgSigner;
+  store: SigningStore;
+  enrollment: Enrollment;
+  port: EnrollPort;
+  run: SshAddRun;
+  machine: Machine;
+  session: (SshSession & { ran: Ran[] }) | null;
+  /** Every session the run opened, and whether each was closed. */
+  opens: Array<{ target: SshTarget; closed: boolean }>;
+  /** The questions the scripted opening asks, in order, before it answers; each answer is recorded. */
+  questions: SshPrompt[];
+  answers: Array<string | null>;
+  /** The opening fails with this, after its questions. */
+  openFailure: { reason: string; technical: string } | null;
+  /** The opening never answers until aborted. */
+  openHangs: boolean;
+  installs: number;
+  installAnswer: ((machine: Machine) => Promise<{ change: 'installed' | 'replaced' | 'same'; release: string; leftover: null }>) | null;
+  installHangs: boolean;
+  dialogs: number;
+  dialogAnswer: number;
+  touchIds: StepUpPrompt[];
+  touchAnswer: Confirmation;
+  /** Every status the run published, and the last one. */
+  statuses: SshAddStatus[];
+  logs: string[];
+  clock: { now: number };
+  self: { member: string; device: string };
+  members: { OWNER: string; BEA: string };
+  online: boolean;
+  links: Links;
+  linksFile: string;
+  /** A successor of the hub's head signed by the admin's device, adopted here. */
+  moveHead(edit: (s: OrgState) => void): Promise<void>;
+  /** A successor of the hub's head that this Mac does not adopt: the hub is ahead of it. */
+  moveHeadOnHubOnly(edit?: (s: OrgState) => void): Promise<void>;
+  /** Waits until `check` holds, on the real clock (the enrollment's poll is real). */
+  until(check: () => boolean | Promise<boolean>, what: string, ms?: number): Promise<void>;
+  status(): NonNullable<SshAddStatus>;
+  cleanup(): void;
+};
+
+export const freshMachine = (patch: Partial<Machine> = {}): Machine => ({
+  os: 'Linux',
+  arch: 'x86_64',
+  wrapper: false,
+  running: false,
+  claude: true,
+  ref: newRef(),
+  enrollment: 'none',
+  name: null,
+  org: null,
+  key: null,
+  delegated: false,
+  installed: { state: 'absent' },
+  ...patch,
+});
+
+/** The machine's facts as the probe reads them (A17). */
+export function factsOf(m: Machine, machineKeyId: string | null): MachineFacts {
+  const home = m.os === 'Darwin' ? '/Users/dev' : '/home/dev';
+  const profile = m.os === 'Darwin' ? `${home}/Library/Application Support/MAWS` : `${home}/.config/MAWS`;
+  return {
+    os: m.os,
+    arch: m.arch,
+    user: 'dev',
+    home,
+    homeWritable: true,
+    freeBytes: 40_000_000_000,
+    libc: m.os === 'Linux' ? { kind: 'glibc', version: '2.31' } : null,
+    userManager: m.os === 'Linux' ? true : null,
+    linger: m.os === 'Linux' ? m.running : null,
+    unitProfile: m.os === 'Linux' && m.running ? profile : null,
+    unitRunningProfile: m.os === 'Linux' && m.running ? profile : null,
+    unitUnreadable: null,
+    profile,
+    wrapper: m.wrapper ? `${profile}/mawsd/bin/mawsd` : null,
+    ref: m.wrapper ? m.ref : null,
+    installed: m.os === 'Linux' ? m.installed : { state: 'absent' },
+    status: m.wrapper ? { running: m.running, commit: m.running ? APP.sha.slice(0, 8) : null, ref: m.ref } : null,
+    keys: m.wrapper && m.running ? { enrollment: m.enrollment, name: m.name, org: m.org, ref: m.ref, delegated: m.delegated, keyId: machineKeyId } : null,
+    claude: m.claude,
+    unusualPath: false,
+    diagnostic: null,
+  };
+}
+
+type Org = { state: OrgState; admin: { device: Device; stepUp: SigningKey }; app: { device: Device; stepUp: SigningKey }; recovery: SigningKey; chain: SignedOrgState[] };
+
+async function org(): Promise<Org & { OWNER: string; BEA: string }> {
+  const device = async (id: string) => {
+    const channel = await generateSigningKey();
+    const stepUp = await generateSigningKey();
+    return { stepUp, device: { id, class: 'native-mac' as const, keyStorage: 'software', channelPub: channel.pub, stepUpPub: stepUp.pub } };
+  };
+  const admin = await device('dev-admin');
+  const app = await device('dev-app');
+  const bea = await device('dev-bea');
+  const recovery = await generateSigningKey();
+  const delegation = await generateSigningKey();
+  const OWNER = hex(16);
+  const BEA = hex(16);
+  const state: OrgState = {
+    org: ORG,
+    version: 1,
+    prev: null,
+    issued: iso(Date.now() - 10 * DAY),
+    root: { keys: [await keyId(admin.stepUp.pub), await keyId(app.stepUp.pub)], recoveryPub: recovery.pub },
+    members: [
+      { id: OWNER, email: 'owner@example.com', role: 'admin', devices: [admin.device, app.device] },
+      { id: BEA, email: 'bea@example.com', role: 'member', devices: [bea.device] },
+    ],
+    machines: [],
+    machineNames: [],
+    retired: [],
+    revoked: [],
+    delegations: [{ id: hex(16), pub: delegation.pub, prefix: 'dc-', expires: iso(Date.now() + 30 * DAY), maxUses: 10, offlineRevokeS: 0, owners: 'org' }],
+    projects: [],
+  };
+  return { state, admin, app, recovery, chain: [await signOrgState(state, [admin.stepUp])], OWNER, BEA };
+}
+
+export async function harness(options: { machine?: Partial<Machine> } = {}): Promise<Harness> {
+  const o = await org();
+  const dir = mkdtempSync(join(tmpdir(), 'maws-ssh-add-run-'));
+  const files = orgFiles({ userData: dir, log: () => {} });
+  await files.ensure();
+  const started = await startHeldOrg({ files, anchor: null, saveAnchor: async () => {}, pins: { roots: o.state.root.keys, recoveryPub: o.recovery.pub }, first: { chain: o.chain, transitions: [], certificates: NO_CERTIFICATES }, log: () => {} });
+  if (!started.ok) throw new Error(started.reason);
+  const held = started.held;
+  let commits: Promise<unknown> = Promise.resolve();
+  const commit = <T>(body: () => Promise<T>): Promise<T> => {
+    const turn = commits.then(body);
+    commits = turn.catch(() => {});
+    return turn;
+  };
+  const registration: { signing?: true } = {};
+  const store = await createSigningStore({
+    files,
+    commit,
+    registration: () => registration,
+    markRegistration: async () => {
+      await files.write('registration.json', { signing: true });
+      registration.signing = true;
+    },
+  });
+  const session = heldOrgSession({} as SignedIn);
+  held.onAdopted(() => session.changed());
+  const hub = new FakeHub([...o.chain]);
+  const linksFile = join(dir, 'ssh-machines.json');
+  const h = {
+    hub,
+    held,
+    store,
+    machine: freshMachine(options.machine),
+    session: null,
+    opens: [],
+    questions: [],
+    answers: [],
+    openFailure: null,
+    openHangs: false,
+    installs: 0,
+    installAnswer: null,
+    installHangs: false,
+    dialogs: 0,
+    dialogAnswer: 0,
+    touchIds: [],
+    touchAnswer: { ok: true },
+    statuses: [],
+    logs: [],
+    clock: { now: Date.parse('2026-12-01T12:00:00.000Z') },
+    self: { member: o.OWNER, device: o.app.device.id },
+    members: { OWNER: o.OWNER, BEA: o.BEA },
+    online: true,
+    links: openLinks({ file: linksFile, log: (line) => void h.logs.push(line) }),
+    linksFile,
+    cleanup: () => rmSync(dir, { recursive: true, force: true }),
+  } as unknown as Harness;
+
+  // The confirmation as src/main/app.ts composes it: the step-up sheet, then Touch ID after its Continue.
+  const confirm = sheetConfirmation({
+    window: () => null,
+    dialog: {
+      showMessageBox: (async () => {
+        h.dialogs++;
+        return { response: h.dialogAnswer, checkboxChecked: false };
+      }) as never,
+    },
+    prompt: async (prompt) => {
+      h.touchIds.push(prompt);
+      return h.touchAnswer;
+    },
+  });
+  const stateSigner = await createStateSigner({ key: o.app.stepUp, confirm });
+  h.signer = createOrgSigner({
+    session,
+    held: () => held,
+    signer: () => stateSigner,
+    marked: () => true,
+    hub: () => (h.online ? hub : null),
+    store,
+    deliveries: { obligation: () => null, send: async () => {} },
+    log: () => {},
+  });
+  const result = (outcome: SignOutcome) =>
+    outcome.ok
+      ? outcome
+      : outcome.reason === 'refused'
+        ? { ok: false as const, reason: 'refused' as const, detail: outcome.findings.map((f) => f.detail).join('; '), ...(outcome.kept === false ? { kept: false as const } : {}) }
+        : { ok: false as const, reason: outcome.reason, ...(outcome.detail === undefined ? {} : { detail: outcome.detail }), ...(outcome.kept === false ? { kept: false as const } : {}) };
+  const statusListeners = new Set<() => void>();
+  h.enrollment = createEnrollment({
+    context: () => ({ hub: HUB, self: h.self, head: held.head(), certificates: held.certificates(), maySign: h.signer.maySign(), client: h.online ? hub : null }),
+    busy: () => false,
+    sign: async (edit) => result(await h.signer.sign(edit)),
+    changed: () => statusListeners.forEach((l) => l()),
+    timing: { ENROLL_POLL_MS: 10 },
+    log: () => {},
+  });
+  h.port = createEnrollPort({
+    enrollment: h.enrollment,
+    view: () => held,
+    hub: () => HUB,
+    slot: () => {
+      const file = store.get();
+      const pending = h.signer.pending();
+      if (file === 'damaged' || file.pending === null || pending === null) return null;
+      return { state: file.pending.signed.state, fork: pending.fork, refused: pending.refused !== null };
+    },
+    reread: async () => {
+      const read = await hub.chain(held.head().state.version);
+      if (read.ok) await held.adoptServed(read.value);
+    },
+    onChanged: (listener) => {
+      statusListeners.add(listener);
+      return () => void statusListeners.delete(listener);
+    },
+  });
+
+  const packs: PackSource = {
+    manifest: async () => MANIFEST,
+    fetch: async (arch, onProgress) => {
+      onProgress?.({ phase: 'download', done: MANIFEST.packs[`linux-${arch}`].bytes, total: MANIFEST.packs[`linux-${arch}`].bytes });
+      return { archive: '/nonexistent/pack.tar.gz', pack: MANIFEST.packs[`linux-${arch}`] };
+    },
+  };
+
+  let keysReads = 0;
+  const wrapperSession = () => {
+    const s = scriptedSession(async (command, stdin) => {
+      const m = h.machine;
+      if (command.includes("'keys' '--json'")) {
+        const scripted = m.keys?.(++keysReads) ?? null;
+        if (scripted !== null) return scripted;
+        return { code: 0, stdout: `${JSON.stringify({ enrollment: m.enrollment, ...(m.name === null ? {} : { name: m.name, org: m.org }), ref: m.ref, delegated: m.delegated, ...(m.key === null ? {} : { keyId: await keyId(m.key.pub), heldKeys: 1 }) })}\n` };
+      }
+      if (command.includes("'enroll'")) {
+        const code = stdin.toString('utf8').trim();
+        const name = /'--name' '([^']*)'/.exec(command)![1]!;
+        const redeem = async () => {
+          const decoded = decodeEnrollmentCodeV2(code);
+          const minted = hub.enrollments.find((e) => e.token === decoded.token)!;
+          m.key = await generateSigningKey();
+          const mac = await enrollmentMac(base64urlDecode(decoded.k), { name, machinePub: m.key.pub, ref: m.ref, tokenId: minted.id });
+          hub.keys.set(minted.id, { machine: name, ref: m.ref, pub: m.key.pub, mac });
+          Object.assign(m, { enrollment: 'hub-confirmed', name, org: ORG });
+        };
+        if (m.enroll !== undefined) return m.enroll(code, redeem);
+        await redeem();
+        return { code: 4, stdout: `${JSON.stringify({ enrollment: 'hub-confirmed', name, org: ORG, ref: m.ref })}\n` };
+      }
+      if (command.includes("'endpoint' 'sync'")) {
+        if (m.enrollment === 'hub-confirmed') m.enrollment = 'org-listed';
+        return { code: 0, stdout: '{"enrollment":"org-listed"}\n' };
+      }
+      return { code: 127, stderr: `not scripted: ${command}` };
+    });
+    const lost = new Set<(failure: { reason: 'connection-lost'; technical: string }) => void>();
+    const record = { closed: false };
+    const wrapped = Object.assign(s, {
+      onLost: (listener: (failure: { reason: 'connection-lost'; technical: string }) => void) => void lost.add(listener),
+      close: async () => void (record.closed = true),
+      /** The master ends under the run. */
+      drop: () => lost.forEach((l) => l({ reason: 'connection-lost', technical: 'master gone' })),
+    });
+    return { session: wrapped, record };
+  };
+
+  h.run = createSshAddRun({
+    port: h.port,
+    open: async (target: SshTarget, ask: SshAsk, signal: AbortSignal) => {
+      const opened = { target, closed: false };
+      h.opens.push(opened);
+      for (const question of h.questions) {
+        const answer = await ask(question, signal);
+        h.answers.push(answer);
+        if (answer === null) throw { reason: question.kind === 'host-key' ? 'host-key-refused' : 'cancelled', technical: 'cancelled' };
+      }
+      if (h.openHangs) await new Promise<void>((_, reject) => signal.addEventListener('abort', () => reject({ reason: 'cancelled', technical: 'stopped' })));
+      if (h.openFailure !== null) throw h.openFailure;
+      const { session: s, record } = wrapperSession();
+      h.session = s;
+      Object.defineProperty(opened, 'closed', { get: () => record.closed });
+      return s;
+    },
+    probe: async () => factsOf(h.machine, h.machine.key === null ? null : await keyId(h.machine.key.pub)),
+    packs,
+    install: async () => {
+      h.installs++;
+      if (h.installHangs) await new Promise<never>(() => {});
+      if (h.installAnswer !== null) return h.installAnswer(h.machine);
+      Object.assign(h.machine, { wrapper: true, running: true, installed: { state: 'identified', identity: APP } });
+      return { change: 'installed' as const, release: MANIFEST.packs['linux-x64'].release, leftover: null };
+    },
+    app: APP,
+    links: h.links,
+    now: () => h.clock.now,
+    sleep: async (ms) => {
+      h.clock.now += ms;
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    },
+    log: (line) => void h.logs.push(line),
+  });
+  h.run.onChanged((status) => void h.statuses.push(structuredClone(status)));
+
+  const successor = async (edit: (s: OrgState) => void) => {
+    const parent = hub.states.at(-1)!;
+    const next = structuredClone(parent.state);
+    next.version += 1;
+    next.prev = await stateHash(parent.state);
+    next.issued = iso(Math.max(Date.now(), Date.parse(parent.state.issued)));
+    edit(next);
+    const signed = await signOrgState(next, [o.admin.stepUp]);
+    hub.states.push(signed);
+    return signed;
+  };
+  h.moveHead = async (edit) => {
+    const signed = await successor(edit);
+    const adopted = await held.adoptServed({ chain: [signed], head: null, transitions: [], certificates: null });
+    if (held.head().state.version !== signed.state.version) throw new Error(`the moved head was not adopted: ${JSON.stringify(adopted)}`);
+  };
+  h.moveHeadOnHubOnly = async (edit = () => {}) => void (await successor(edit));
+  h.until = async (check, what, ms = 5_000) => {
+    const end = Date.now() + ms;
+    while (!(await check())) {
+      if (Date.now() > end) throw new Error(`timed out waiting for ${what}: ${JSON.stringify(h.run.status())}`);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  };
+  h.status = () => {
+    const s = h.run.status();
+    if (s === null) throw new Error('no run');
+    return s;
+  };
+  return h;
+}

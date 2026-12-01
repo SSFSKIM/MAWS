@@ -39,6 +39,7 @@ import { grades as browserEngine } from './grades/browser-engine'; // P5 O17
 import { grades as channel } from './grades/channel'; // P5 O8 M7b
 import { grades as endpoint } from './grades/endpoint'; // P5 O8 M6b
 import { grades as projects } from './grades/projects'; // the project registry's M12
+import { grades as ssh } from './grades/ssh'; // board ticket 934, Add machine over SSH
 import { grades as library } from './grades/library';
 import { grades as marketplaces } from './grades/marketplaces';
 import { grades as maws } from './grades/maws';
@@ -88,6 +89,7 @@ export const NAMESPACE_GRADES = {
   channel, // P5 O8 M7b
   endpoint, // P5 O8 M6b
   projects, // the project registry's M12
+  ssh, // board ticket 934, Add machine over SSH
   sheet, // the question sheet's C3 M2
   taskBoard, // the Task Board's B3 M1
 } as const satisfies { readonly [N in Namespace]: NamespaceGrades<CommandsOf<N>> };
