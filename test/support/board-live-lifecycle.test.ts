@@ -117,6 +117,18 @@ describe('the sweep of the scratch’s processes', () => {
     expect(killMarked(account({}, { scanFails: true }).ops, MARKS)).toBeNull();
   });
 
+  it('kills a marked process only while its pid is still that process: one replaced since the scan, or whose start was not read, is not signalled', () => {
+    const { ops, signals, reuse } = account({ 20: { line: ours(), identity: 'A' }, 21: { line: ours(), identity: 'B' }, 23: { line: ours(), identity: null } });
+    const scan = ops.scan;
+    ops.scan = () => {
+      const found = scan();
+      reuse(20, { line: 'zsh HOME=/home/someone', identity: 'A2' }); // the pid freed and taken by another process after the scan
+      return found;
+    };
+    expect(killMarked(ops, MARKS)).toEqual(['21 claude']);
+    expect(signals).toEqual(['21 SIGKILL']);
+  });
+
   it('reads a marked process as a mark on its environment’s words, not on a prefix of one', () => {
     expect(marked(`x SMINOS_HOME=${SMINOS}`, MARKS)).toBe(true);
     expect(marked(`x SMINOS_HOME=${SMINOS}2 PATH=/bin`, MARKS)).toBe(false);

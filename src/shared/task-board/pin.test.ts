@@ -6,8 +6,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { lineText, readLine } from './lines';
-import { BoardActLineSchema, BoardShownSchema, BoardSnapshotSchema, BoardTaskSchema, BoardVerdictSchema, BoardWaitingSchema } from './model';
+import { lineText, readLine, readTellLine } from './lines';
+import { BoardActLineSchema, BoardShownSchema, BoardSnapshotSchema, BoardTaskSchema, BoardTellLineSchema, BoardVerdictSchema, BoardWaitingSchema } from './model';
 
 const PIN = join(__dirname, '../../../test/fixtures/task-board');
 const SET = join(PIN, 'set');
@@ -152,5 +152,26 @@ describe('the pin’s door steps under the model', () => {
       }
     }
     for (const verdict of linesOf(step.stdout)) expect(BoardVerdictSchema.safeParse(JSON.parse(verdict)).error, verdict).toBeUndefined();
+  });
+
+  // B3's M4 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §20): the waker's line is the pin's `tell`
+  const tellSteps = doorSteps.filter((step) => (step.stdin ?? '').includes('"act":"tell"'));
+  it('holds a `tell` step for each of the door’s answers to one', () => {
+    expect(tellSteps.map((step) => step.name)).toEqual(['tell-after-none', 'tell-after-shown', 'tell-again', 'tell-new-key-after-not-running', 'tell-not-addressable', 'tell-not-running', 'tell-not-the-target', 'tell-passes-over-no-wake', 'tell-sends-now']);
+  });
+
+  it.each(tellSteps)('$name: its `tell` line reads as the waker’s, and the waker writes it byte for byte', (step) => {
+    for (const text of linesOf(step.stdin ?? '')) {
+      const line = readTellLine(text);
+      expect(line, text).not.toBeNull();
+      expect(lineText(line!)).toBe(text);
+    }
+  });
+
+  it('reads the examples’ `tell` line as the waker’s, and no other line as one', () => {
+    for (const line of readJson('examples/lines.json') as { act: string }[]) {
+      expect(BoardTellLineSchema.safeParse(line).success, JSON.stringify(line)).toBe(line.act === 'tell');
+      if (line.act === 'tell') expect(readTellLine(lineText(BoardTellLineSchema.parse(line))), JSON.stringify(line)).toEqual(line);
+    }
   });
 });
