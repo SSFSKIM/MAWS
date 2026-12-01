@@ -1182,6 +1182,8 @@ export class SessionStore {
       ...(existing.lineage_source === 'disk' ? { lineage: null, lineage_source: null } : {}),
     };
     const family = familyKey(existing); // E3
+    // board 940: the conversation's facts the row carried across its continuations, which go with them
+    const conversation = { first_prompt: existing.first_prompt, custom_title: existing.custom_title, ai_title: existing.ai_title, root_uuid: existing.root_uuid, transcript_birthtime_ms: existing.transcript_birthtime_ms };
     this.write(existing, { engine_session_id: sessionId, ...(rebinding ? forgotten : {}) });
     this.changed(existing.app_id as AppSessionId, cause);
     this.bindingChanged(existing.app_id as AppSessionId);
@@ -1192,7 +1194,18 @@ export class SessionStore {
       if ('record' in history && history.created && typeof existing.maws_tools === 'string') this.db.update('sessions', 'app_id', history.record.appId, { maws_tools: existing.maws_tools });
       if ('record' in history && moving.length > 0) {
         for (const entry of moving) this.db.insert('session_continuations', { ...entry, app_id: history.record.appId });
+        // as phase 2 carried them (applySummary): the history row is the continued conversation, born when X was
+        const row = this.row(history.record.appId);
+        const before = familyKey(row);
+        this.write(row, {
+          first_prompt: conversation.first_prompt ?? row.first_prompt,
+          custom_title: row.custom_title ?? conversation.custom_title,
+          ai_title: row.ai_title ?? conversation.ai_title,
+          root_uuid: conversation.root_uuid ?? row.root_uuid,
+          transcript_birthtime_ms: earliest(conversation.transcript_birthtime_ms, row.transcript_birthtime_ms),
+        });
         this.changed(history.record.appId, 'facts');
+        this.refoldFamilyOf(row, before);
       }
     }
     if (other?.summary) this.applySummary(JSON.parse(other.summary) as TranscriptSummary);

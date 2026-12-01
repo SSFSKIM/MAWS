@@ -314,6 +314,19 @@ describe('the index continues a session on one record', () => {
       expect(s().get(record.appId)!.continuedFrom).toBeUndefined();
       expect(s().get(record.appId)!.engineSessionId).toBe(N);
     });
+
+    it('and the conversation\'s facts with them: the history row keeps X\'s birth time, root, first prompt and titles, and a fork born between X and Y stays its fork', () => {
+      const { record } = s().upsertFromSummary(at(X, { birthtimeMs: 1_000, firstPrompt: 'how it began', aiTitle: 'A generated title' }));
+      const fork = s().upsertFromSummary(at(F, { birthtimeMs: 2_000 })).record;
+      s().continueSession(X, Y, 'registry');
+      s().upsertFromSummary(at(Y, { birthtimeMs: 9_000, rootUuid: null, firstPrompt: null, aiTitle: null }));
+      s().bindEngineId(record.appId, N);
+      const history = s().getByEngineId(Y)!;
+      expect(raw().get('SELECT transcript_birthtime_ms AS b, root_uuid AS r, first_prompt AS p FROM sessions WHERE app_id = ?', history.appId)).toEqual({ b: 1_000, r: ROOT, p: 'how it began' });
+      expect(history.title).toEqual({ text: 'A generated title', source: 'generated' });
+      expect(history.lineage).toBeNull();
+      expect(s().get(fork.appId)!.lineage).toMatchObject({ kind: 'fork', parentAppSessionId: history.appId });
+    });
   });
 
   describe('deletion', () => {
