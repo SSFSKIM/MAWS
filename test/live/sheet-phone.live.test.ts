@@ -852,21 +852,14 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('the sheet on the phone, live (C6
         // the app's own setting of its idle (a short one, so the park comes in seconds); where machine.sock does not take
         // it from this client, the default ten minutes stand and the wait covers them
         note.idle = await call('host.configure', { idleExitMs: 15_000 }).then(() => '15 s', (error: unknown) => `default (${String(error).slice(0, 200)})`);
-        // parked: the daemon asks the host to exit when idle once no app and no interest held it for the idle time (the
-        // phone's cards subscription holds 120 s past its close), and the host leaves once no row is live. What the host
-        // says of itself is sampled while the wait runs, for the record where it does not leave.
-        let hostSaid: unknown = null;
-        let sampled = 0;
-        const parked = await until('the engine host parked', note.idle === '15 s' ? 6 * 60_000 : 14 * 60_000, async () => {
-          const since = daemon.log().slice(parkFrom);
-          const exited = /supervisor pid (\d+) exited/.exec(since);
-          if (exited !== null && !(supervisorPid() !== undefined && isAlive(supervisorPid()!))) return exited[0];
-          if (Date.now() - sampled >= 15_000) {
-            sampled = Date.now();
-            hostSaid = await call('host.status', undefined).catch((error: unknown) => String(error).slice(0, 300));
-          }
-          return null;
-        }, () => [`the host said: ${JSON.stringify(hostSaid)}`, `the host's pid ${supervisorPid()} alive: ${supervisorPid() !== undefined && isAlive(supervisorPid()!)}`, `under the scratch: ${processesUnder(scratch.root).map((q) => q.command.replaceAll(scratch.root, '<scratch>').slice(0, 200)).join(' | ')}`, daemon.log().slice(parkFrom).slice(-4_000)].join('\n'));
+        // parked: once no app and no interest held it for the idle time (the phone's cards subscription holds 120 s past
+        // its close), the daemon asks the host to exit when idle, and the host leaves once no row is live. The host's own
+        // exit is the park: a host this daemon spawned is logged exiting, one it adopted across step 8's restart is not
+        // (its exit is no child's), so the asked pid's death is read off the process table.
+        const parked = await until('the engine host parked', note.idle === '15 s' ? 6 * 60_000 : 14 * 60_000, () => {
+          const asked = /asked supervisor pid (\d+) to exit idle/.exec(daemon.log().slice(parkFrom));
+          return asked !== null && !isAlive(Number(asked[1])) ? asked[0] : null;
+        }, () => [`under the scratch: ${processesUnder(scratch.root).map((q) => q.command.replaceAll(scratch.root, '<scratch>').slice(0, 200)).join(' | ')}`, daemon.log().slice(parkFrom).slice(-4_000)].join('\n'));
         note.parked = parked.replace(/\d+/, '<pid>');
 
         // the open question answered from the phone: queued; then resumed, the agent receives it. The answer itself
