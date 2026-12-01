@@ -5,7 +5,7 @@
 import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { startModelStub, type ModelStub, type StubPrice, type StubTurn } from '../../e2e/support/model-stub';
+import { holdOne, startModelStub, textTurn, type ModelStub, type StubPrice, type StubTurn } from '../../e2e/support/model-stub';
 
 const PRICE: StubPrice = { input: 1, output: 5, cacheWrite: 1.25, cacheRead: 0.1 }; // per million tokens
 const USAGE = { input_tokens: 10, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
@@ -45,9 +45,10 @@ async function stub(up: Upstream, capUsd: number): Promise<ModelStub> {
   return s;
 }
 
-// One Messages request to the stand-in, answered as { status, text }; `bytes` pads the prompt to that size
-function post(s: ModelStub, maxTokens: number | undefined, bytes = 1_000): Promise<{ status: number; text: string }> {
-  const body = JSON.stringify({ model: 'x', stream: true, ...(maxTokens === undefined ? {} : { max_tokens: maxTokens }), messages: [{ role: 'user', content: 'p'.repeat(bytes) }] });
+// One Messages request to the stand-in, answered as { status, text }; `bytes` pads the prompt to that size, and `main`
+// sends the engine's main loop's tool list
+function post(s: ModelStub, maxTokens: number | undefined, bytes = 1_000, main = false): Promise<{ status: number; text: string }> {
+  const body = JSON.stringify({ model: 'x', stream: true, ...(maxTokens === undefined ? {} : { max_tokens: maxTokens }), ...(main && { tools: [{ name: 'Bash' }] }), messages: [{ role: 'user', content: 'p'.repeat(bytes) }] });
   return new Promise((resolve, reject) => {
     const req = request(`${s.url}/v1/messages`, { method: 'POST', headers: { 'content-type': 'application/json' } }, (res) => {
       const chunks: Buffer[] = [];
@@ -91,6 +92,25 @@ describe('the model stand-in’s forward under a cap', () => {
     up.release(sse(USAGE, true));
     expect((await answer).status).toBe(200);
     await until(() => s.spentUsd() > 0);
+  });
+
+  it('sends nothing on for a held request whose engine gave up on it before it settled to { forward }', async () => {
+    const up = await upstream();
+    let release: (answer: { forward: true }) => void = () => undefined;
+    const s = await startModelStub('ok', { script: () => new Promise<{ forward: true }>((resolve) => (release = resolve)), forward: { url: up.url, model: 'claude-test', price: PRICE, capUsd: 0.4 } });
+    closers.push(() => s.close());
+    const req = request(`${s.url}/v1/messages`, { method: 'POST', headers: { 'content-type': 'application/json' } });
+    req.on('error', () => undefined);
+    req.end(JSON.stringify({ model: 'x', stream: true, max_tokens: 10, messages: [{ role: 'user', content: 'p' }] }));
+    await until(() => s.requests.length === 1);
+    req.destroy(); // the engine's Stop, or its kill
+    await new Promise((r) => setTimeout(r, 200));
+    release({ forward: true });
+    await until(() => s.requests[0]!.error !== undefined);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(up.arrived, 'nothing went on').toBe(0);
+    expect(s.reservedUsd(), 'nothing reserved').toBe(0);
+    expect(s.requests[0]!.answered).toBe('script');
   });
 
   it('answers a held request with the turn its promise settles to, as before', async () => {
@@ -214,5 +234,97 @@ describe('the model stand-in’s forward under a cap', () => {
     await until(() => s.reservedUsd() === 0);
     expect(s.spentUsd()).toBeCloseTo(bound, 12);
     expect((await post(s, 10)).status).toBe(400);
+  });
+});
+
+// The Task Board's B3 M5: the run's one held request, armed by the step that pictures the turn it belongs to. Once the
+// run stops nothing is held or sent on, whichever way the stop and the hold meet.
+describe('the run’s one held request', () => {
+  const forwarding = async (stopped: () => string | null) => {
+    const up = await upstream();
+    const hold = holdOne(stopped);
+    const s = await startModelStub('ok', { script: hold.around(() => ({ forward: true })), forward: { url: up.url, model: 'claude-test', price: PRICE, capUsd: 0.4 } });
+    closers.push(() => s.close());
+    return { up, hold, s };
+  };
+
+  it('holds the one main request it was armed for, and lets it go as it would have gone', async () => {
+    const { up, hold, s } = await forwarding(() => null);
+    const unarmed = post(s, 10, 10, true);
+    await until(() => up.arrived === 1); // unarmed: not held
+    expect(hold.holding).toBe(false);
+    up.release(sse(USAGE, true));
+    await unarmed;
+    hold.arm();
+    const side = post(s, 10, 10); // a side request is never held
+    await until(() => up.arrived === 2);
+    up.release(sse(USAGE, true));
+    await side;
+    const answer = post(s, 10, 10, true);
+    await until(() => hold.holding);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(up.arrived, 'held: nothing went on').toBe(2);
+    hold.release();
+    expect(hold.holding).toBe(false);
+    await until(() => up.arrived === 3);
+    up.release(sse(USAGE, true));
+    expect((await answer).status).toBe(200);
+  });
+
+  it('answers the request it holds with the stop’s text when the run stops, never sending it on', async () => {
+    let stopping: string | null = null;
+    const { up, hold, s } = await forwarding(() => stopping);
+    hold.arm();
+    const answer = post(s, 10, 10, true);
+    await until(() => hold.holding);
+    stopping = 'the deadline';
+    hold.stop();
+    const { status, text } = await answer;
+    expect(status).toBe(200);
+    expect(text).toContain('OK');
+    expect(hold.holding).toBe(false);
+    hold.release(); // a step's own release after the stop finds nothing
+    expect(up.arrived).toBe(0);
+    expect(s.reservedUsd()).toBe(0);
+  });
+
+  it('answers with the stop’s text, not as it would have gone, a release that comes after the stop', async () => {
+    let stopping: string | null = null;
+    const { up, hold, s } = await forwarding(() => stopping);
+    hold.arm();
+    const answer = post(s, 10, 10, true);
+    await until(() => hold.holding);
+    stopping = 'the deadline'; // the stop seen, its own cancel not yet run: the step's release races it
+    hold.release();
+    const { status, text } = await answer;
+    expect(status).toBe(200);
+    expect(text).toContain('OK');
+    expect(up.arrived).toBe(0);
+  });
+
+  it('holds nothing and sends nothing on once the run stopped, armed before the stop or after it', async () => {
+    let stopping: string | null = null;
+    const { up, hold, s } = await forwarding(() => stopping);
+    hold.arm(); // armed, and no request reached it before the stop
+    stopping = 'the run is ending';
+    hold.stop();
+    hold.arm();
+    const late = await post(s, 10, 10, true); // a request that reaches the stand-in in the teardown
+    expect(late.status).toBe(200);
+    expect(late.text).toContain('OK');
+    expect(hold.holding).toBe(false);
+    expect(up.arrived).toBe(0);
+    expect(s.requests[0]!.answered).toBe('script');
+  });
+
+  it('lets a scripted turn go as scripted, unchanged', async () => {
+    const hold = holdOne(() => null);
+    const s = await startModelStub('ok', { script: hold.around(() => textTurn('scripted reply')) });
+    closers.push(() => s.close());
+    hold.arm();
+    const answer = post(s, 10, 10, true);
+    await until(() => hold.holding);
+    hold.release();
+    expect((await answer).text).toContain('scripted reply');
   });
 });
