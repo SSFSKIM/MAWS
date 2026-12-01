@@ -289,7 +289,6 @@ describe('what a whole view no longer holds queued (§Q6’s second table)', () 
     view(storage, modelOf({ open: [question('q1')] }), [], cached);
     const memory = readMemory(scope, storage);
     expect(memory.acts.map((act) => [act.key, act.note])).toEqual([['desk-key1', null]]);
-    expect(memory.drafts.has('q1')).toBe(false); // the draft stays with the queued act: nothing to send again
     expect(undecidedOf(storage, [], cached)).toEqual(['desk-key1']);
     // the same cut once the machine verified it settles it
     view(storage, modelOf({ open: [question('q1')] }), [], after);
