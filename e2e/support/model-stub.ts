@@ -8,7 +8,8 @@
 //
 // The question sheet's C5, M6 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, M6 "Decisions"): a
 // script of replies in stub-api.mjs's manner. `script` is asked for each request (`main` tells a side request) and answers one turn (text
-// blocks and tool calls), a promise of one (a reply the stand-in holds until the test lets it go), `{ forward }` (the
+// blocks and tool calls), a promise of one (a reply the stand-in holds until the test lets it go; the Task Board's B3 M5: or of `{ forward }`, the
+// request held, then sent on), `{ forward }` (the
 // request goes on to a real Messages API, the gateway's, and its answer comes back as it streams), or nothing (the fixed
 // text). A forwarded request is sent under `forward.model` whatever the engine asked for, its usage numbers are read as
 // they stream and priced (`forward.price`). M6's fix wave 1: none can spend past `forward.capUsd`. Before a request goes
@@ -56,7 +57,8 @@ export interface ModelRequest {
   error?: string;
 }
 
-export type StubAnswer = StubTurn | Promise<StubTurn> | { forward: true } | undefined;
+// A promise holds the request until it settles: to a turn, answered as one, or (the Task Board's B3 M5) to { forward }, sent on then
+export type StubAnswer = StubTurn | Promise<StubTurn | { forward: true }> | { forward: true } | undefined;
 
 export interface ModelStubOptions {
   sideText?: string;
@@ -188,7 +190,7 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
       if (answer === undefined) return reply(textTurn(main ? text : (opts.sideText ?? text)));
       record.answered = 'script';
       if ('then' in answer) {
-        answer.then(reply, (error: unknown) => {
+        answer.then((settled) => ('forward' in settled ? forward(record, req.headers, res) : reply(settled)), (error: unknown) => {
           record.error = String(error);
           reply(textTurn(text));
         });

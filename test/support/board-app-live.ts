@@ -4,7 +4,7 @@
 // a log may go into evidence a public repository's gate uploads. Pure but for the wrapper's text, which its test runs;
 // held by board-app-live.test.ts. B2's run's equivalents, which this reuses, are board-live.ts's.
 import { commandOf } from './board-live-lifecycle';
-import { DOPERPOWERS_SOURCE, engineOf, envHas, freshEvidence, PINNED_MODEL, RELAY_TOKEN, type ConfigDeps } from './board-live';
+import { DOPERPOWERS_SOURCE, engineOf, envHas, envValue, freshEvidence, PINNED_MODEL, RELAY_TOKEN, type ConfigDeps } from './board-live';
 
 /** The rig's last step that a run may stop after (BOARD_APP_UNTIL): Concrete Steps' M5 list to step 8, the switch. */
 export const APP_LAST_STEP = 8;
@@ -53,6 +53,8 @@ export interface EngineWant {
   model: string; // the run's model: a launch may name only it (any id that names it), and subagents run on it
   relay: string; // the run's model stand-in, the only ANTHROPIC_BASE_URL a launch may carry (MAWS_RELAY_URL)
   tellMods: string[]; // MAWS's built-in tell mod (launch.ts's tellModDir) by each path it may be named by: the one --plugin-dir a launch may carry
+  shell: string; // SHELL as the app was launched with it, which MAWS hands a session on: the scratch's capture, no login profile
+  bin: string; // the scratch's engine directory, first on the PATH MAWS hands a session on
 }
 
 const q = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
@@ -115,7 +117,8 @@ exec "$engine" "$@"
 /**
  * What is wrong with a session's process MAWS started, read from the process itself (its `ps -E -ww -o command=` line:
  * the command, then the environment it was started with): it is the engine, it ran with the scratch's HOME,
- * configuration and sminos home and with function hooks on, MAWS launched it on lane B, and it reaches the model by
+ * configuration and sminos home, the scratch's SHELL and its engine directory first on PATH, and with function hooks on,
+ * MAWS launched it on lane B, and it reaches the model by
  * MAWS's gateway route (ClaudeUsage's relay, `relay`, with MAWS's marker token) on the run's model. Names keys, never
  * values: a value may be a credential.
  */
@@ -125,8 +128,14 @@ export function startedProcessProblems(line: string | null, want: EngineWant): s
   const expected: [string, string][] = [
     ['HOME', want.home], ['CLAUDE_CONFIG_DIR', want.config], ['SMINOS_HOME', want.sminosHome], ['CLAUDE_CODE_ENABLE_FUNCTION_HOOKS', '1'],
     ['MAWS_LANE', 'B'], ['ANTHROPIC_BASE_URL', want.relay], ['ANTHROPIC_AUTH_TOKEN', RELAY_TOKEN], ['ANTHROPIC_MODEL', want.model], ['CLAUDE_CODE_SUBAGENT_MODEL', want.model],
+    ['SHELL', want.shell],
   ];
-  return [...problems, ...expected.filter(([key, value]) => !envHas(line, key, value)).map(([key]) => `${key} is not the run’s`)];
+  const path = envValue(line, 'PATH');
+  return [
+    ...problems,
+    ...expected.filter(([key, value]) => !envHas(line, key, value)).map(([key]) => `${key} is not the run’s`),
+    ...(path?.split(':')[0] === want.bin ? [] : ['PATH’s first entry is not the scratch’s engine directory']),
+  ];
 }
 
 /** The scratch the app's own processes (main, mawsd, its hosts) must run in, and the switches the run set. */
@@ -245,22 +254,48 @@ export function tellProblems(tells: readonly DoorAct[], want: { task: string; se
 }
 
 /**
- * What is wrong with a telling the door answered (step 7, a launch with no hook): each tell answered on record; the
- * outcome retold once a tell applied, and not retold only when every tell was refused, each for a reason the waker
- * meets in a telling of the asker (not-running, not-addressable); and shown to no session, since no start line ran.
+ * What is wrong with a telling the door answered (step 7, a launch with no hook): each tell answered on record, and by
+ * one of a tell's own answers alone (applied, told now; or refused as not-running or not-addressable, which a telling
+ * of the asker meets); the outcome retold once a tell applied, and not retold only when every tell was so refused; and
+ * shown to no session, since no start line ran.
  */
 export function tellOutcomeProblems(verdicts: readonly (DoorVerdict | null)[], outcome: { retold?: string | null; shown: unknown }): string[] {
   if (verdicts.length === 0) return ['the door was handed no tell line'];
   const problems: string[] = [];
   const unanswered = verdicts.filter((v) => v === null).length;
   if (unanswered > 0) problems.push(`${unanswered} tell${unanswered === 1 ? ' has' : 's have'} no answer from the door on record`);
-  const answered = verdicts.filter((v): v is DoorVerdict => v !== null);
-  for (const v of answered) if (v.verdict === 'refused' && v.reason !== 'not-running' && v.reason !== 'not-addressable') problems.push(`a tell was refused as ${v.reason}, which no telling of the asker should meet`);
-  const applied = answered.some((v) => v.verdict === 'applied');
+  let applied = false;
+  for (const v of verdicts) {
+    if (v === null) continue;
+    if (v.act !== 'tell') problems.push(`an answer of ${v.act} under a tell’s key`);
+    else if (v.verdict === 'applied') {
+      applied = true;
+      if (v.told !== 'now') problems.push(`a tell applied with told ${v.told}, not now`);
+    } else if (v.verdict === 'refused') {
+      if (v.reason !== 'not-running' && v.reason !== 'not-addressable') problems.push(`a tell was refused as ${v.reason}, which no telling of the asker should meet`);
+    } else problems.push(`a tell was answered ${v.verdict}, neither applied nor refused`);
+  }
   if (applied && !outcome.retold) problems.push('a tell applied, yet the outcome is not retold');
-  if (!applied && unanswered === 0 && outcome.retold) problems.push('every tell was refused, yet the outcome is retold');
+  if (!applied && problems.length === 0 && outcome.retold) problems.push('every tell was refused, yet the outcome is retold');
   if (outcome.shown !== null && outcome.shown !== undefined) problems.push('the outcome is shown, with no start line to show it');
   return problems;
+}
+
+/**
+ * What is wrong with the first request a started session sent the model (step 6): for each act, the start context's
+ * own line naming it (`context`, the SessionStart hook's output as the transcript kept it) is among the request's
+ * texts. The notice names its own act too, so a line is the start context's only where it is not the notice's, and the
+ * notice in the request satisfies nothing here.
+ */
+export function startContextProblems(requestTexts: readonly string[], context: string, acts: readonly string[], notice: string): string[] {
+  const lines = context.split('\n').map((line) => line.trim()).filter(Boolean);
+  const all = requestTexts.join('\n');
+  return acts.flatMap((act) => {
+    const line = lines.find((l) => l.includes(act));
+    if (line === undefined) return [`the start context names no ${act}`];
+    if (notice.includes(line) || line.includes(notice)) return [`the start context’s line for ${act} is the notice’s`];
+    return all.includes(line) ? [] : [`the request does not carry the start context’s line for ${act}`];
+  });
 }
 
 // ---- the dry run's model -----------------------------------------------------------------------------------------------
