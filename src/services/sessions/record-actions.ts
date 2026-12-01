@@ -70,8 +70,8 @@ export async function deleteRecord(
   appSessionId: AppSessionId,
   stopIfLive: boolean,
 ): Promise<DeleteOutcome> {
-  const record = recordOf(s, appSessionId);
-  let verdict = await authorityOf(s, record);
+  const seen = recordOf(s, appSessionId);
+  let verdict = await authorityOf(s, seen);
   if (verdict.live === 'foreign') return { status: 'held', holder: verdict.holder };
   if (verdict.live === 'self') {
     if (!stopIfLive) return { status: 'live' };
@@ -79,9 +79,12 @@ export async function deleteRecord(
       const stopped = await hostCall(s.dispatch, 'session.stop', { appSessionId, reason: 'archive' });
       if (!stopped.exited) return { status: 'stop_unconfirmed', detail: 'the session has not exited yet; try again in a moment' };
     }
-    verdict = await authorityOf(s, record);
+    verdict = await authorityOf(s, seen);
     if (verdict.live !== 'none') return { status: 'held', holder: verdict.holder };
   }
+  const settled = await stillItsOwn(s, appSessionId, seen);
+  if ('held' in settled) return { status: 'held', holder: settled.held };
+  const record = settled.record;
 
   const existing = await io.manifests.get(appSessionId);
   const paths = record.engineSessionId === null ? [] : await enumerateConversation(projectDirOf(s, record), record.engineSessionId);
@@ -101,6 +104,33 @@ export async function deleteRecord(
   s.sessions.remove(appSessionId);
   await io.manifests.remove(appSessionId);
   return { status: 'deleted', trashed };
+}
+
+// Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §3, "Guards"): the session may move to the
+// background while the guard is out. The fresh read can then find the old engine session released and its successor
+// held, before the index re-points the record, and trashing the old transcript would take the whole conversation while
+// the successor runs. So the record is read again, and a changed engine session is asked about afresh; and a transcript
+// that ends naming a successor, through an edge the index has not set apart, is refused while that successor is held
+// (custody included). A transcript that cannot be read names none: there is nothing of it to lose.
+const ROUNDS = 4; // a record moves at most once per hop; more rounds than that is a chain moving under the delete
+async function stillItsOwn(s: Setup, appSessionId: AppSessionId, seen: SessionRecord): Promise<{ record: SessionRecord } | { held: Extract<DeleteOutcome, { status: 'held' }>['holder'] }> {
+  let record = seen;
+  for (let round = 0; round < ROUNDS; round += 1) {
+    const now = recordOf(s, appSessionId);
+    if (now.engineSessionId !== record.engineSessionId) {
+      record = now;
+      const verdict = await authorityOf(s, record);
+      if (verdict.live !== 'none') return { held: verdict.holder };
+      continue;
+    }
+    if (record.engineSessionId === null) return { record };
+    const next = await hostCall(s.dispatch, 'fs.continuation', { sessionId: record.engineSessionId }).catch(() => null);
+    if (next === null || s.sessions.continuation(record.engineSessionId, next.successor)?.state === 'apart') return { record };
+    const verdict = await holderAuthority({ dispatch: s.dispatch, sessions: s.sessions }, { engineSessionId: next.successor, appSessionId });
+    if (verdict.live !== 'none') return { held: verdict.holder };
+    if (recordOf(s, appSessionId).engineSessionId === record.engineSessionId) return { record };
+  }
+  return { held: { kind: 'background_job', pid: null, jobId: null } };
 }
 
 // The engine's store as the delete sheet names it: the config home the engine reads (C4's `resolveStorePaths` over the

@@ -890,6 +890,46 @@ describe('session service', () => {
       expect(h.trashed).toEqual([]);
     });
 
+    it('a move landing while the delete\'s guard is out stops the delete before anything is trashed', async () => {
+      // the fresh read finds the old session released and its successor in custody; the index has not re-pointed yet
+      h.trustDirectory(h.work);
+      const transcript = h.writeTranscript(h.work, OLD);
+      const record = h.index.sessions.upsertFromSummary(summary({ sessionId: OLD, directory: h.work, transcriptPath: transcript, slug: '-work' })).record;
+      h.host.onCall = (name) => {
+        if (name !== 'fs.holders' || h.host.continuations.has(OLD)) return;
+        h.host.continuations.set(OLD, { successor: NEXT, at: 480 });
+        h.host.hold(NEXT, CUSTODY, h.work);
+      };
+      expect(await h.service.remove(record.appId, false)).toEqual({ status: 'held', holder: CUSTODY });
+      expect(h.trashed).toEqual([]);
+      expect(existsSync(transcript)).toBe(true);
+      expect(h.index.sessions.get(record.appId)).not.toBeNull();
+    });
+
+    it('and when the index re-points the record meanwhile, the delete asks about the successor afresh', async () => {
+      h.trustDirectory(h.work);
+      const transcript = h.writeTranscript(h.work, OLD);
+      const record = h.index.sessions.upsertFromSummary(summary({ sessionId: OLD, directory: h.work, transcriptPath: transcript, slug: '-work' })).record;
+      h.host.onCall = (name) => {
+        if (name !== 'fs.holders' || h.host.continuations.has(OLD)) return;
+        h.host.continuations.set(OLD, { successor: NEXT, at: 480 });
+        h.host.hold(NEXT, CUSTODY, h.work);
+        h.index.sessions.continueSession(OLD, NEXT, 'registry', { holder: CUSTODY });
+      };
+      expect(await h.service.remove(record.appId, false)).toEqual({ status: 'held', holder: CUSTODY });
+      expect(h.host.calledWith('fs.holders').at(-1)).toEqual({ sessionIds: [NEXT], directories: null });
+      expect(h.trashed).toEqual([]);
+      expect(existsSync(transcript)).toBe(true);
+    });
+
+    it('a transcript naming a successor that nothing holds, or one set apart, is deleted as before', async () => {
+      h.trustDirectory(h.work);
+      const transcript = h.writeTranscript(h.work, OLD);
+      const record = h.index.sessions.upsertFromSummary(summary({ sessionId: OLD, directory: h.work, transcriptPath: transcript, slug: '-work' })).record;
+      h.host.continuations.set(OLD, { successor: NEXT, at: 480 });
+      expect(await h.service.remove(record.appId, false)).toEqual({ status: 'deleted', trashed: [transcript] });
+    });
+
     it('a delete trashes the current transcript alone: the older one stays on disk under its tombstone', async () => {
       const { record, transcript } = continued();
       const next = h.writeTranscript(h.work, NEXT);

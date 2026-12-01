@@ -57,6 +57,7 @@ export class FakeEngineHost {
   readonly table = new Map<string, EngineSessionStatus>();
   readonly events = new Map<string, SessionEvent[]>();
   readonly forgotten: string[] = [];
+  readonly continuations = new Map<string, { successor: SessionId; at: number } | null>(); // board 940: fs.continuation's answers; absent, no transcript
   relay: RelayHealth = OK_RELAY;
   capabilities: readonly string[] | null = PEER_CAPABILITIES.engineHost; // P5 O7 M9: the welcome's list; null, no host connected
   script: (spec: LaunchSpec) => LaunchScript = () => ({});
@@ -240,6 +241,11 @@ export class FakeEngineHost {
           if ((ids === null && dirs === null) || ids?.has(row.sessionId) || (cwd !== null && dirs?.has(cwd))) holders.push({ ...row, cwd });
         }
         return { refreshedAt: T0, holders };
+      }
+      case 'fs.continuation': { // board 940: the successor a transcript's last `continued-in` row names
+        const next = this.continuations.get((input as { sessionId: string }).sessionId);
+        if (next === undefined) throw new Error('no transcript');
+        return next;
       }
       case 'fs.unfollow':
         if (this.unfollowError !== null) throw new Error(this.unfollowError);
