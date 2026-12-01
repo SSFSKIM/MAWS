@@ -14,6 +14,7 @@ import { CAPTURE_SHELL, MARKETPLACE, pinnedCommit, scratchRefusal } from '../../
 import { commandOf, processOps } from '../../test/support/board-live-lifecycle';
 import { cloneDoperpowers, gitEnv, installPlugins, run, SetupFault } from '../../test/support/board-live-run';
 import { refuseOnceHalted } from '../../test/support/live-waits';
+import { TELL_MOD } from '../../src/shared/maws/tell';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './launch';
 import { ping, type Scratch } from './sheet-live';
 
@@ -54,6 +55,7 @@ export interface AppScratch {
   door: string; // the command MAWS_SMINOS_CLI names: the barrier, copied into a plugin's layout whose types/ are the installed plugin's
   doorEnv: string; // where the door records the environment of its latest call (SMINOS_ENV_RECORD), owner-only
   doorActs: string; // where the door records each `task act` it was handed, one file a call (SMINOS_ACT_RECORD)
+  relay: string; // the run's model stand-in, MAWS_RELAY_URL: the only base URL a session's launch may carry
   marks: string[]; // KEY=value pairs only the run's own processes carry (board-live-lifecycle.ts, marked)
 }
 
@@ -64,21 +66,21 @@ const settings = (model: string) => ({ model, permissions: { defaultMode: PERMIS
 export const CONSOLE = ['Sign in to [the console](https://console.harbour-office.example/login) with the shared account.', '', 'It is done when the console shows the harbour dashboard.', ''].join('\n');
 
 /**
- * The run's scratch, made whole or not at all. Refuses before it writes anything of a configuration when a home it would
- * use is a real one.
+ * The run's scratch, made whole or not at all, its engine wrapper bound to `relay` (the run's model stand-in). Refuses
+ * before it writes anything of a configuration when a home it would use is a real one.
  */
-export function writeAppScratch(cfg: BoardAppConfig): AppScratch {
+export function writeAppScratch(cfg: BoardAppConfig, relay: string): AppScratch {
   // short, under /tmp, by its real path (a bridge's socket path under the sminos home must fit 103 bytes)
   const root = realpathSync(mkdtempSync('/tmp/b3l.'));
   try {
-    return appScratchIn(root, cfg);
+    return appScratchIn(root, cfg, relay);
   } catch (error) {
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     throw error;
   }
 }
 
-function appScratchIn(root: string, cfg: BoardAppConfig): AppScratch {
+function appScratchIn(root: string, cfg: BoardAppConfig, relay: string): AppScratch {
   const home = join(root, 'home');
   const config = join(home, '.claude');
   const s = { root, home, config, sminosHome: join(root, 's'), work: join(root, 'work'), profile: join(root, 'p'), tmp: join(root, 'tmp'), bin: join(root, 'bin'), shell: join(root, 'shell'), engine: join(root, 'engine'), clone: join(root, 'dp'), doorDir: join(root, 'door'), doorEnv: join(root, 'door-env'), doorActs: join(root, 'door-acts') };
@@ -116,14 +118,14 @@ function appScratchIn(root: string, cfg: BoardAppConfig): AppScratch {
   if (!existsSync(join(s.doorDir, 'types', 'tasks', 'MANIFEST.json'))) throw new SetupFault('the installed sminos plugin ships no types/tasks/MANIFEST.json beside its command: the app could not learn that it knows `tell`');
 
   // the engine MAWS launches: the run's, inside the scratch, or not at all
-  const want: EngineWant = { engine: engineReal, root, home, config, sminosHome: s.sminosHome, model: cfg.model };
+  const want = engineWantOf({ engineReal, root, home, config, sminosHome: s.sminosHome, relay }, cfg.model);
   writeFileSync(s.engine, engineWrapper(want), { mode: 0o755 });
 
   // the project
   writeFileSync(join(s.work, 'README.md'), '# Harbour office\n\nThe office’s errands, which the agent hands the human.\n');
   writeFileSync(join(s.work, 'console.md'), CONSOLE);
   execFileSync('git', ['-c', 'init.defaultBranch=main', 'init', '-q', s.work], { env: gitEnv(home) });
-  const scratch: AppScratch = { root, home, config, sminosHome: s.sminosHome, work: s.work, profile: s.profile, tmp: s.tmp, bin: s.bin, claude, engine: s.engine, engineReal, shell: s.shell, clone: s.clone, commit, ...installed, door, doorEnv: s.doorEnv, doorActs: s.doorActs, marks: [`CLAUDE_CONFIG_DIR=${config}`, `SMINOS_HOME=${s.sminosHome}`, `MAWS_USER_DATA=${s.profile}`, `HOME=${home}`] };
+  const scratch: AppScratch = { root, home, config, sminosHome: s.sminosHome, work: s.work, profile: s.profile, tmp: s.tmp, bin: s.bin, claude, engine: s.engine, engineReal, shell: s.shell, clone: s.clone, commit, ...installed, door, doorEnv: s.doorEnv, doorActs: s.doorActs, relay, marks: [`CLAUDE_CONFIG_DIR=${config}`, `SMINOS_HOME=${s.sminosHome}`, `MAWS_USER_DATA=${s.profile}`, `HOME=${home}`] };
   run('sminos project init', scratch.sminos, ['project', 'init', '--name', PROJECT], { cwd: scratch.work, env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, CLAUDE_CONFIG_DIR: config, SMINOS_HOME: s.sminosHome, LANG: process.env.LANG ?? 'en_US.UTF-8' }, timeout: 60_000 });
   return scratch;
 }
@@ -136,8 +138,19 @@ export function setSminosPlugin(s: AppScratch, enabled: boolean): void {
   run(`${enabled ? 'enabling' : 'disabling'} the sminos plugin`, s.claude, ['plugin', enabled ? 'enable' : 'disable', `sminos@${MARKETPLACE}`, '--scope', 'user'], { env: engineEnv(s) });
 }
 
-/** The engine a check of a started process wants: the run's, inside the scratch. */
-export const engineWant = (s: AppScratch, model: string): EngineWant => ({ engine: s.engineReal, root: s.root, home: s.home, config: s.config, sminosHome: s.sminosHome, model });
+/**
+ * MAWS's built-in tell mod, as the engine host of the app built from this checkout names it (launch.ts's tellModDir:
+ * `<checkout>/mods/maws-tell`), by its path and its real path: the one --plugin-dir a session's launch may carry.
+ */
+function tellMods(): string[] {
+  const dir = join(REPO_ROOT, 'mods', TELL_MOD);
+  return [...new Set([dir, existsSync(dir) ? realpathSync(dir) : dir])];
+}
+
+const engineWantOf = (s: Pick<AppScratch, 'engineReal' | 'root' | 'home' | 'config' | 'sminosHome' | 'relay'>, model: string): EngineWant => ({ engine: s.engineReal, root: s.root, home: s.home, config: s.config, sminosHome: s.sminosHome, model, relay: s.relay, tellMods: tellMods() });
+
+/** The engine a session's launch must be, and a check of a started process wants: the run's, inside the scratch, on the run's stand-in. */
+export const engineWant = (s: AppScratch, model: string): EngineWant => engineWantOf(s, model);
 
 /** The session's bridge under the scratch sminos home, by C2's ping (sheet-live.ts): its state, or null while none answers. */
 export const bridgeOf = (s: AppScratch, sid: string) => ping({ sminosHome: s.sminosHome } as Scratch, sid);
@@ -157,12 +170,13 @@ export function engineProcessOf(s: AppScratch, sid: string): { pid: number; line
  * The app's environment over the launcher's (launchEnvironment's: the runner's without its CLAUDE* and ANTHROPIC*
  * variables, the e2e mark, the profile): every home the scratch's, SHELL the scratch's capture with no login profile, so
  * mawsd's door and the engine host's sessions run with this environment and not the machine's profile; the scratch's
- * engine first on PATH; the engine MAWS launches the run's wrapper; the model reached through `relay` (the run's model
- * stand-in, which forwards to ClaudeUsage's relay under the run's cap); the door the barrier in front of the installed
+ * engine first on PATH; the engine MAWS launches the run's wrapper; the model reached through the scratch's `relay` (the
+ * run's model stand-in: scripted in a dry run, forwarding to ClaudeUsage's relay under the run's cap in a paid one); the
+ * door the barrier in front of the installed
  * sminos; the board on, and the wake switch as `wake` says; the sheet's page off; an invented machine name; the spine
  * kept loaded through the run, as an owner's is while the app is open.
  */
-export function appEnv(s: AppScratch, wake: '1' | '0', relay: string): Record<string, string> {
+export function appEnv(s: AppScratch, wake: '1' | '0'): Record<string, string> {
   return {
     HOME: s.home,
     CLAUDE_CONFIG_DIR: s.config,
@@ -173,11 +187,12 @@ export function appEnv(s: AppScratch, wake: '1' | '0', relay: string): Record<st
     CLAUDE_CODE_ENABLE_FUNCTION_HOOKS: '1',
     DISABLE_AUTOUPDATER: '1',
     MAWS_E2E_ENGINE_BIN: s.engine,
-    MAWS_RELAY_URL: relay,
+    MAWS_RELAY_URL: s.relay,
     MAWS_SMINOS_CLI: s.door,
     SMINOS_REAL: s.sminos,
     SMINOS_ENV_RECORD: s.doorEnv,
     SMINOS_ACT_RECORD: s.doorActs,
+    SMINOS_BARRIER: '', // B2's run's hold on the door's acts, which this run never sets: a runner's would hold every act (the barrier reads it only when non-empty)
     MAWS_TASK_BOARD: '1',
     MAWS_TASK_BOARD_WAKE: wake,
     MAWS_SHEET_PAGE: '0',
@@ -187,9 +202,9 @@ export function appEnv(s: AppScratch, wake: '1' | '0', relay: string): Record<st
 }
 
 /** The app launched over the scratch's profile, which its cleanup keeps (the scratch is the run's to remove). */
-export function launchApp(s: AppScratch, wake: '1' | '0', relay: string): Promise<MawsLaunch> {
+export function launchApp(s: AppScratch, wake: '1' | '0'): Promise<MawsLaunch> {
   refuseOnceHalted('the app');
-  return launchMaws({ userData: s.profile, keepConfigHome: true, defaultRoute: 'gateway', env: appEnv(s, wake, relay) });
+  return launchMaws({ userData: s.profile, keepConfigHome: true, defaultRoute: 'gateway', env: appEnv(s, wake) });
 }
 
 // ---- what the door was handed ------------------------------------------------------------------------------------------

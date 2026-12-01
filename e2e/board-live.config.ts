@@ -30,6 +30,7 @@ export default defineConfig({
   retries: 0,
   fullyParallel: false,
   timeout: 70 * 60_000,
+  reporter: [['list']], // no HTML report in the checkout: the evidence is BOARD_APP_OUT's
   outputDir: mkdtempSync(join(realpathSync('/tmp'), 'b3l-runner.')),
   use: { trace: 'off' },
 });
