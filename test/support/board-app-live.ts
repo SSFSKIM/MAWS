@@ -60,23 +60,38 @@ export interface EngineWant {
 const q = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
 /**
- * The engine MAWS_E2E_ENGINE_BIN names. A session's launch (the stream-json wire) runs the engine by `exec`, so the
- * engine's parent is still MAWS's host (sminos's membership reads it), and only inside the run's scratch: a work folder
- * under its root, HOME and the configuration the scratch's as MAWS passed them, the sminos home the scratch's, the model
- * reached through the run's own stand-in, no --plugin-dir but MAWS's own tell mod (the plugins are the configuration's
- * own, as the owner's are) and no model but the run's. Anything else is refused before the engine runs, exit 64. It turns function hooks on (sminos's bridge is one) and pins the model for
- * subagents too. Any other run of the engine (a version probe, a CLI read) is the engine as it is.
+ * The engine MAWS_E2E_ENGINE_BIN names, and the scratch's `claude`: every engine a process of the run finds. It runs
+ * the engine by `exec` (so a session's engine's parent is still MAWS's host, which sminos's membership reads) for the
+ * forms it approves, and refuses every other, exit 64, before the engine runs (round 8: a headless `-p`, which sminos's
+ * forks start with the stand-in's variables stripped, would have reached a model outside the cap):
+ * - a version or help probe;
+ * - the plugin, MCP and agents commands, which run no model, on the scratch's configuration alone;
+ * - a session's launch on the stream-json wire (`-p --input-format stream-json`), only inside the run's scratch: a work
+ *   folder under its root, HOME and the configuration the scratch's as MAWS passed them, the sminos home the
+ *   scratch's, the model reached through the run's own stand-in, no --plugin-dir but MAWS's own tell mod (the plugins
+ *   are the configuration's own, as the owner's are) and no model but the run's. It turns function hooks on (sminos's
+ *   bridge is one) and pins the model for subagents too.
  */
 export function engineWrapper(w: EngineWant): string {
   return `#!/bin/sh
 # The Task Board MAWS-app live run's engine (test/support/board-app-live.ts, engineWrapper): a session's launch runs the
 # engine inside the run's scratch, or not at all.
 engine=${q(w.engine)}
-case " $* " in
-  *" --input-format "*) ;;
-  *) exec "$engine" "$@" ;;
-esac
 refuse() { echo "the board's live run refuses this launch: $1" >&2; exit 64; }
+case "\${1:-}" in
+  --version|-v|-V|--help|-h) exec "$engine" "$@" ;;
+  plugin|plugins|mcp|agents)
+    [ "$CLAUDE_CONFIG_DIR" = ${q(w.config)} ] || refuse "CLAUDE_CONFIG_DIR is not the scratch's"
+    exec "$engine" "$@" ;;
+esac
+case " $* " in
+  *" --input-format stream-json "*) ;;
+  *) refuse "it is no session's launch on the stream-json wire, nor a probe or a command that runs no model" ;;
+esac
+case " $* " in
+  *" -p "*|*" --print "*) ;;
+  *) refuse "it is no session's launch on the stream-json wire, nor a probe or a command that runs no model" ;;
+esac
 case "$PWD/" in
   ${q(`${w.root}/`)}*) ;;
   *) refuse "its work folder is outside the run's scratch" ;;
@@ -385,6 +400,25 @@ export function deliveredBy(pushedAt: string | null, door: { sentAt: string | nu
   if (at < Date.parse(door.sentAt)) return 'before the door’s call: not this tell’s';
   if (door.answeredAt === null || at <= Date.parse(door.answeredAt)) return 'the door’s call (board_notice’s deliver_next)';
   return 'a later pass (the scratch’s sminos daemon)';
+}
+
+/**
+ * What a session of the run may run unasked (its mode, dontAsk, refuses the rest): the exact forms the steps prompt
+ * (`command -v sminos task`, `task assign-human …`) and the read the board's notice names (`sminos task show <id>`).
+ * No command is granted whole (round 8: `sminos:*` let a session run `sminos find`, whose fork starts a headless engine).
+ */
+export const SESSION_ALLOW: readonly string[] = ['Bash(command -v sminos task)', 'Bash(task assign-human:*)', 'Bash(sminos task show:*)', 'Read', 'Glob', 'Grep'];
+
+/**
+ * A process the run spawned, in one look: the scan's line and start for its pid, taken while the child had not exited
+ * before the look nor after it (an unreaped child's pid is not another process's), so the identity kept for its end is
+ * the very process whose line was checked. Null when it exited, or the look did not show it whole.
+ */
+export function childSnapshot(pid: number, running: () => boolean, scan: () => { pid: number; line: string; start?: string }[] | null): { line: string; start: string } | null {
+  if (!running()) return null;
+  const seen = scan()?.find((p) => p.pid === pid);
+  if (seen === undefined || seen.start === undefined || !running()) return null;
+  return { line: seen.line, start: seen.start };
 }
 
 /** The names of the machine a run's evidence must not carry (sminos's notice writer is `tasks@<host>`): its host name and, when it says something, its first label. */

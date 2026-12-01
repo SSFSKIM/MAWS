@@ -6,10 +6,10 @@
 // app's launch over that scratch, by the e2e launcher, on a profile of the scratch's own. What is decided without
 // running anything is test/support's, held by its unit tests. Nothing here names a machine, an account or a home.
 import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
-import { boardAppConfig, engineWrapper, type BoardAppConfig, type EngineWant } from '../../test/support/board-app-live';
+import { boardAppConfig, engineWrapper, SESSION_ALLOW, type BoardAppConfig, type EngineWant } from '../../test/support/board-app-live';
 import { CAPTURE_SHELL, MARKETPLACE, pinnedCommit, scratchRefusal } from '../../test/support/board-live';
 import { commandOf, processOps } from '../../test/support/board-live-lifecycle';
 import { cloneDoperpowers, gitEnv, installPlugins, run, SetupFault, sminosEnv } from '../../test/support/board-live-run';
@@ -60,7 +60,7 @@ export interface AppScratch {
 }
 
 /** The sessions' settings: the run's model, and the commands the steps ask for run without a prompt, and nothing else does. */
-const settings = (model: string) => ({ model, permissions: { defaultMode: PERMISSION_MODE, allow: ['Bash(task:*)', 'Bash(sminos:*)', 'Bash(command -v:*)', 'Read', 'Glob', 'Grep'] } });
+const settings = (model: string) => ({ model, permissions: { defaultMode: PERMISSION_MODE, allow: [...SESSION_ALLOW] } });
 
 /** The first task's body (step 1): an https link and the sentence that says when it is done. */
 export const CONSOLE = ['Sign in to [the console](https://console.harbour-office.example/login) with the shared account.', '', 'It is done when the console shows the harbour dashboard.', ''].join('\n');
@@ -96,8 +96,12 @@ function appScratchIn(root: string, cfg: BoardAppConfig, relay: string): AppScra
   mkdirSync(s.tmp);
   mkdirSync(s.bin);
   const engineReal = realpathSync(cfg.claude);
+  // the engine MAWS launches and the scratch's `claude` alike: the wrapper, the one engine any process of the run finds
+  // (the app's MAWS_E2E_ENGINE_BIN, and first on the PATH of the app, its sessions, the door and the daemon)
+  const want = engineWantOf({ engineReal, root, home, config, sminosHome: s.sminosHome, relay, shell: s.shell, bin: s.bin }, cfg.model);
+  writeFileSync(s.engine, engineWrapper(want), { mode: 0o755 });
   const claude = join(s.bin, 'claude');
-  symlinkSync(engineReal, claude);
+  symlinkSync(s.engine, claude);
   writeFileSync(s.shell, CAPTURE_SHELL, { mode: 0o755 });
 
   // the clone, at the run's ref, holding the commit the set is pinned at
@@ -118,10 +122,6 @@ function appScratchIn(root: string, cfg: BoardAppConfig, relay: string): AppScra
   chmodSync(door, 0o755);
   symlinkSync(join(installed.sminosPlugin, 'types'), join(s.doorDir, 'types'));
   if (!existsSync(join(s.doorDir, 'types', 'tasks', 'MANIFEST.json'))) throw new SetupFault('the installed sminos plugin ships no types/tasks/MANIFEST.json beside its command: the app could not learn that it knows `tell`');
-
-  // the engine MAWS launches: the run's, inside the scratch, or not at all
-  const want = engineWantOf({ engineReal, root, home, config, sminosHome: s.sminosHome, relay, shell: s.shell, bin: s.bin }, cfg.model);
-  writeFileSync(s.engine, engineWrapper(want), { mode: 0o755 });
 
   // the project
   writeFileSync(join(s.work, 'README.md'), '# Harbour office\n\nThe office’s errands, which the agent hands the human.\n');
@@ -238,13 +238,13 @@ export function doorCalls(s: AppScratch): { lines: string; answer: string | null
  * answered nothing), nudged by a file under the scratch's sminos home. Its pid: the run proves it the scratch's
  * (scratchDaemonProblems) and ends it by its held identity.
  */
-export function startScratchDaemon(s: AppScratch): number {
+export function startScratchDaemon(s: AppScratch): ChildProcess {
   const out = openSync(join(s.root, 'sminos-daemon.out'), 'a');
   const child = spawn(s.sminos, ['daemon', 'run', '--interval', '5'], { cwd: s.work, env: sminosEnv(s, { PATH: [s.bin, process.env.PATH ?? '/usr/bin:/bin'].join(delimiter), SMINOS_DERIVE_EVERY: '0' }), stdio: ['ignore', out, out] });
   closeSync(out);
   child.on('error', () => undefined); // a spawn that fails shows as no process, which the run's proof says
   if (child.pid === undefined) throw new SetupFault('the scratch’s sminos daemon did not start');
-  return child.pid;
+  return child;
 }
 
 /**

@@ -96,6 +96,29 @@ function sse(id: string, model: unknown, turn: StubTurn): string {
   return out + event('message_stop', {});
 }
 
+const COUNTERS = ['input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'] as const;
+
+/**
+ * A usage as the API reported it, made whole before it is booked (the Task Board's B3 M5, round 8): input and output
+ * counts given, a cache counter missing counted as none, and any counter given that is not a finite count of zero or
+ * more (NaN booked from a short usage turned every cap check after it false) makes the usage unusable: null, which books
+ * the request's whole bound and stops forwarding.
+ */
+export function usageOf(raw: unknown): StubUsage | null {
+  if (raw === null || typeof raw !== 'object') return null;
+  const given = raw as Record<string, unknown>;
+  if (given.input_tokens === undefined || given.output_tokens === undefined) return null;
+  const counts: Record<string, number> = {};
+  for (const key of COUNTERS) {
+    const value = given[key] === undefined ? 0 : given[key];
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
+    counts[key] = value;
+  }
+  const hour = (given.cache_creation as { ephemeral_1h_input_tokens?: unknown } | undefined)?.ephemeral_1h_input_tokens;
+  if (hour !== undefined && (typeof hour !== 'number' || !Number.isFinite(hour) || hour < 0)) return null;
+  return { ...(counts as unknown as StubUsage), ...(hour !== undefined && { cache_creation: { ephemeral_1h_input_tokens: hour } }) };
+}
+
 /** A forwarded request's cost by its usage numbers (a prompt past 100K tokens at the long-context rates, ×5 and ×5). */
 export function costOf(usage: StubUsage, price: StubPrice): number {
   const prompt = usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens;
@@ -129,7 +152,7 @@ function streamedUsage(text: string): { usage: StubUsage | null; model: string |
     try {
       const data = JSON.parse(line.slice(6)) as { type?: string; message?: { model?: string; usage?: Partial<StubUsage> }; usage?: Partial<StubUsage> };
       if (data.type === 'message_start' && data.message?.usage) {
-        usage = { ...STUB_USAGE, output_tokens: 0, input_tokens: 0, ...data.message.usage } as StubUsage;
+        usage = { input_tokens: 0, output_tokens: 0, ...data.message.usage } as StubUsage;
         model = data.message.model ?? null;
       } else if (data.type === 'message_delta' && data.usage && usage) {
         usage = { ...usage, ...Object.fromEntries(Object.entries(data.usage).filter(([, v]) => typeof v === 'number')) } as StubUsage;
@@ -139,7 +162,7 @@ function streamedUsage(text: string): { usage: StubUsage | null; model: string |
       // a line cut across chunks is read whole at the end
     }
   }
-  return { usage: final ? usage : null, model };
+  return { usage: final ? usageOf(usage) : null, model }; // made whole, or unusable
 }
 
 export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): Promise<ModelStub> {
@@ -259,7 +282,7 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
         else {
           try {
             const parsed = JSON.parse(whole) as { usage?: StubUsage; model?: string };
-            usage = typeof parsed.usage?.input_tokens === 'number' && typeof parsed.usage.output_tokens === 'number' ? parsed.usage : null;
+            usage = usageOf(parsed.usage);
             servedBy = parsed.model ?? null;
           } catch {
             // an error's body

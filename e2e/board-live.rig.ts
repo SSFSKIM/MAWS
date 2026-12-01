@@ -42,7 +42,7 @@
 // run should start one, so a new entry of the scratch's name is a fault, removed only once the run's last step settled,
 // nothing of the scratch runs and every containment check held; an entry not the run's, and one that went, is reported
 // and left as it is.
-import { spawnSync } from 'node:child_process';
+import { spawnSync, type ChildProcess } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, loadavg } from 'node:os';
 import { join } from 'node:path';
@@ -52,9 +52,9 @@ import { TASK_MARK } from '../src/shared/task-board/counts';
 import { RELAY_URL } from '../src/engine-host/relay-url';
 import { BOARD_WORDS } from '../src/renderer/src/task-board/copy';
 import { TASKS } from '../src/renderer/src/task-board-app/copy';
-import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, deliveredBy, doneNotice, doorActs, dryReply, machineNames, notesHidden, oneCall, pluginSkills, scratchDaemonProblems, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf, type BoardAppConfig, type DoorAct } from '../test/support/board-app-live';
+import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, deliveredBy, childSnapshot, doneNotice, doorActs, dryReply, machineNames, notesHidden, oneCall, pluginSkills, scratchDaemonProblems, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf, type BoardAppConfig, type DoorAct } from '../test/support/board-app-live';
 import { bashCallsFrom, commandProblems, daemonEntryChanges, engineDaemonEntry, firstMessageFrom, hookContextFrom, isNoticeTo, modelCalls, newEvents, rowsDiagnostic, spendBreach, textsOf, type Row } from '../test/support/board-live';
-import { end as endHeld, marked, processOps, removal, sweep, type Held } from '../test/support/board-live-lifecycle';
+import { marked, processOps, removal, sweep, type Held } from '../test/support/board-live-lifecycle';
 import { boardSminos, chatSince, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, logFileEvents, membersOf, openTasks, rowsOf, sessionsOf, SetupFault, sminosJson, SpendGuard, spendNow, taskOf, type StoreTask } from '../test/support/board-live-run';
 import { relayDown } from '../test/support/board-live-relay';
 import { haltWaitsWhen, refuseOnceHalted, until } from '../test/support/live-waits';
@@ -134,7 +134,8 @@ interface Made {
   maws: MawsLaunch | null;
   sessions: Map<string, Session>;
   daemonBefore: string[] | null;
-  sminosDaemon: Held | null; // the scratch's own sminos daemon, by the identity it was proven under
+  sminosDaemonChild: ChildProcess | null; // the scratch's own sminos daemon as the run spawned it: what its end signals
+  sminosDaemon: Held | null; // and its identity, kept only once the one look at it passed every check
   contained: boolean; // the proof the shared engine-daemon entry may be removed on: true only once every step ran and passed, and cleared by any step's failure, a late one included
 }
 
@@ -143,7 +144,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
   const startedAt = Date.now();
   let failure: unknown = null;
   let cfg: BoardAppConfig | null = null;
-  const made: Made = { s: null, stub: null, guard: null, maws: null, sessions: new Map(), daemonBefore: null, sminosDaemon: null, contained: false };
+  const made: Made = { s: null, stub: null, guard: null, maws: null, sessions: new Map(), daemonBefore: null, sminosDaemonChild: null, sminosDaemon: null, contained: false };
   // the run's stop: the steps' deadline, the spend's cap passed, or the run's end. Every step races it, and from then
   // on every start refuses (the app, a prompt, an act) and every wait stops (live-waits.ts): the step it left running
   // settles, and the teardown waits for that before its final scan
@@ -468,20 +469,21 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       }));
       guard.start();
       // the scratch's own sminos daemon, as every machine the board serves runs one: what a call leaves owed is its to
-      // deliver. Proven the scratch's before anything leans on it, and held by its identity for the teardown to end
-      const daemonPid = startScratchDaemon(scratch);
+      // deliver. Its line and start from one look at the child the run spawned (childSnapshot), proven the scratch's,
+      // and its identity kept only then; the teardown ends it through the child itself
+      const daemonChild = (made.sminosDaemonChild = startScratchDaemon(scratch));
+      const daemonPid = daemonChild.pid!;
+      const daemonRuns = () => daemonChild.exitCode === null && daemonChild.signalCode === null;
       const daemon = await until('the scratch’s sminos daemon, holding its run lock', 30_000, () => {
-        const line = processOps.line(daemonPid);
+        const seen = childSnapshot(daemonPid, daemonRuns, () => processOps.scan());
         const lock = scratchDaemonLock(scratch);
-        return line !== null && lock?.startsWith(`pid ${daemonPid} `) ? { line, lock } : null;
-      }, () => `its process ${processOps.line(daemonPid) === null ? 'is gone' : 'runs'}, the lock reads ${JSON.stringify(scratchDaemonLock(scratch))}`).catch((error: unknown) => {
+        return seen !== null && lock?.startsWith(`pid ${daemonPid} `) ? { ...seen, lock } : null;
+      }, () => `its process ${daemonRuns() ? 'runs' : 'exited'}, the lock reads ${JSON.stringify(scratchDaemonLock(scratch))}`).catch((error: unknown) => {
         throw new SetupFault(`the scratch’s sminos daemon did not come up: ${String(error)}`);
       });
-      const identity = processOps.identity(daemonPid);
-      if (identity === null) throw new SetupFault('the scratch’s sminos daemon’s start could not be read, so it could not be ended by its identity');
-      made.sminosDaemon = { pid: daemonPid, identity, command: processWords(daemon.line, 4) };
       const daemonWrong = scratchDaemonProblems(daemon.line, daemon.lock, { pid: daemonPid, sminosHome: scratch.sminosHome, home: scratch.home });
       if (daemonWrong.length > 0) throw new SetupFault(`the run’s sminos daemon is not the scratch’s own: ${daemonWrong.join('; ')}`);
+      made.sminosDaemon = { pid: daemonPid, identity: daemon.start, command: processWords(daemon.line, 4) };
       await launch(scratch, '1');
       const processes = appProcesses(scratch, '1');
       // the board on, read through the door, and the waker running: the probe read the installed plugin's manifest
@@ -997,10 +999,24 @@ async function teardown(made: Made, cfg: BoardAppConfig | null, record: (line: R
   }
   await attempt('removing the door’s records', 5_000, () => removeDoorRecords(s));
   // the scratch's sminos daemon, ended by the identity it was proven under (SIGTERM ends it after the tick in hand)
-  if (made.sminosDaemon !== null) {
-    const held = made.sminosDaemon;
-    const ended = await endHeld(processOps, held, { termMs: 15_000, killMs: 5_000 });
-    record({ step: 'sminos-daemon', pid: held.pid, words: held.command, ended });
+  // the scratch's sminos daemon, ended through the child the run spawned: an unreaped child's pid is no other process's,
+  // and a reaped one is signalled no more (SIGTERM ends it after the tick in hand, then SIGKILL)
+  if (made.sminosDaemonChild !== null) {
+    const child = made.sminosDaemonChild;
+    const exited = () => child.exitCode !== null || child.signalCode !== null;
+    const exit = (ms: number) => new Promise<void>((done) => {
+      if (exited()) return done();
+      const timer = setTimeout(done, ms);
+      child.once('exit', () => {
+        clearTimeout(timer);
+        done();
+      });
+    });
+    if (!exited()) child.kill('SIGTERM');
+    await exit(15_000);
+    if (!exited()) child.kill('SIGKILL');
+    await exit(5_000);
+    record({ step: 'sminos-daemon', pid: child.pid ?? null, words: made.sminosDaemon?.command ?? null, proven: made.sminosDaemon !== null, ended: exited() ? 'exited' : 'running' });
     if (cfg !== null) {
       const words = scratchDaemonWords(s);
       await attempt('keeping the sminos daemon’s words', 5_000, () => writeFileSync(join(cfg.out, 'sminos-daemon.log'), publicText(`${[...words.log.map((line) => `log ${line}`), ...words.out.map((line) => `out ${line}`)].join('\n')}\n`, { secrets: machineNames(hostname()), homes: [homedir()] })));
