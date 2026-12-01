@@ -167,8 +167,10 @@ export function sideRowStatus(row: { state: 'opened' | 'finished' | 'failed'; te
   return row.state === 'failed' ? SIDE_COPY.row.failed(row.text, row.turns) : SIDE_COPY.row.finished(row.text, row.turns);
 }
 
-// UX wave U5a (§E, decision 8): the pending line's words for its pending send's state, the session named.
-export function pendingWords(send: { state: 'sending' | 'refused' | 'unconfirmed'; reason: string | null }, title: string): string {
+// UX wave U5a (§E, decision 8): the pending line's words for its pending send's state, the session named; one the
+// session's bridge took and the session holds reads as a queued one does.
+export function pendingWords(send: { state: 'sending' | 'queued' | 'refused' | 'unconfirmed'; reason: string | null }, title: string): string {
   if (send.state === 'sending') return SIDE_COPY.place.sending(title);
+  if (send.state === 'queued') return SIDE_COPY.place.queued(title);
   return send.state === 'refused' ? SIDE_COPY.place.refused(title, send.reason) : SIDE_COPY.place.unconfirmed(title);
 }

@@ -61,14 +61,14 @@ function newestTurnStopped(appSessionId: AppSessionId): boolean {
 
 const keysIn = (content: string | readonly ContentBlock[]): string[] => personsGrants(messageText(content as string | ContentBlock[])).map(blockedKey);
 
-/** The keys of the grants the record holds unread outside the transcript, read by `personsGrants`: the queue's entries that are not released, its steers, a terminal session's pending sends that are sending or unconfirmed. */
+/** The keys of the grants the record holds unread outside the transcript, read by `personsGrants`: the queue's entries that are not released, its steers, a terminal session's pending sends that are not refused. */
 export function waitingGrants(appSessionId: AppSessionId): ReadonlySet<string> {
   const queue = useQueueStore.getState().bySession.get(appSessionId);
   const pending = useLaneA.getState().pendingSends.get(appSessionId) ?? [];
   return new Set([
     ...(queue?.entries ?? []).filter((entry) => entry.state !== 'released').flatMap((entry) => keysIn(entry.content)),
     ...(queue?.steers ?? []).flatMap((steer) => keysIn(steer.content)),
-    ...pending.filter((send) => send.state === 'sending' || send.state === 'unconfirmed').flatMap((send) => keysIn(send.text)),
+    ...pending.filter((send) => send.state !== 'refused').flatMap((send) => keysIn(send.text)),
   ]);
 }
 

@@ -30,6 +30,17 @@ describe('the pending-send strip', () => {
     expectNoGrantSent(send.mock.calls[0]![0] as string);
   });
 
+  // A send on its way says so; one the session's bridge took and the session holds until it can take it is queued, and
+  // has no Send again or Dismiss: it is the session's now, and nothing here can take it back
+  it('says Sending… for a send on its way and Queued for one the session holds, neither with Send again or Dismiss', () => {
+    useLaneA.setState({ pendingSends: new Map([[APP, [{ key: { writer: 'w1', seq: 1 }, text: 'one', state: 'sending', reason: null }, { key: { writer: 'w1', seq: 2 }, text: 'two', state: 'queued', reason: null }]]]) });
+    render(<PendingSends appSessionId={APP} />);
+    const rows = screen.getAllByRole('listitem');
+    expect(rows.map((row) => row.textContent)).toEqual(['oneSending…', 'twoQueued']);
+    expect(rows.map((row) => row.getAttribute('data-pending-send'))).toEqual(['sending', 'queued']);
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
   // the word cut (C79): a refused send says it was not sent, with the bridge's reason
   it('says Not sent with the reason a refused send has, and Not sent alone without one', () => {
     useLaneA.setState({ pendingSends: new Map([[APP, [{ key: { writer: 'w1', seq: 1 }, text: 'one', state: 'refused', reason: 'the prompt was cleared in the terminal' }, { key: { writer: 'w1', seq: 2 }, text: 'two', state: 'refused', reason: null }]]]) });

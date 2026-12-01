@@ -105,7 +105,7 @@ describe('the states', () => {
 
 describe('the pending-send strip', () => {
   it('keeps a send by its key until it enters; a refusal and an unconfirmed fate stay with their reason', () => {
-    applyLaneAState(A, laneAState(A, { deliveries: [{ key, at: 't', state: 'submitted' }] }));
+    applyLaneAState(A, laneAState(A, { deliveries: [{ key, at: 't', state: 'queued' }] }));
     holdPendingSend(A, key, 'first words');
     expect(useLaneA.getState().pendingSends.get(A)).toEqual([{ key, text: 'first words', state: 'sending', reason: null }]);
     applyLaneAState(A, laneAState(A, { deliveries: [{ key, at: 't', state: 'refused', reason: 'the session was busy' }] }));
@@ -129,11 +129,27 @@ describe('the pending-send strip', () => {
     expect(useLaneA.getState().pendingSends.get(A)?.[0]).toMatchObject({ state: 'refused', reason: 'no' });
   });
 
-  it('reads a send still sending as unconfirmed once its session leaves lane A', () => {
-    applyLaneAState(A, laneAState(A, { deliveries: [{ key, at: 't', state: 'submitted' }] }));
+  it('reads a send still sending, or still held by the session, as unconfirmed once its session leaves lane A', () => {
+    for (const [delivery, held] of [['queued', 'sending'], ['submitted', 'queued']] as const) {
+      applyLaneAState(A, laneAState(A, { deliveries: [{ key, at: 't', state: delivery }] }));
+      holdPendingSend(A, key, 'words');
+      expect(useLaneA.getState().pendingSends.get(A)?.[0]).toMatchObject({ state: held });
+      applyLaneAState(A, null);
+      expect(useLaneA.getState().pendingSends.get(A)?.[0], delivery).toMatchObject({ state: 'unconfirmed' });
+      dismissPendingSend(A, key);
+    }
+  });
+
+  // A terminal's bridge that took words with no turn running hands them to its engine as a prompt of its own, which the
+  // engine starts once it is idle: the delivery stays `submitted` until then, and the message is the session's, queued
+  it('reads a send as sending while it is on its way, and as queued once the session’s bridge has taken it, until it enters', () => {
+    applyLaneAState(A, laneAState(A, { deliveries: [{ key, at: 't', state: 'queued' }] }));
     holdPendingSend(A, key, 'words');
-    applyLaneAState(A, null);
-    expect(useLaneA.getState().pendingSends.get(A)?.[0]).toMatchObject({ state: 'unconfirmed' });
+    expect(useLaneA.getState().pendingSends.get(A)).toEqual([{ key, text: 'words', state: 'sending', reason: null }]);
+    applyLaneAState(A, laneAState(A, { deliveries: [{ key, at: 't', state: 'submitted' }] }));
+    expect(useLaneA.getState().pendingSends.get(A)).toEqual([{ key, text: 'words', state: 'queued', reason: null }]);
+    applyLaneAState(A, laneAState(A, { deliveries: [{ key, at: 't', state: 'entered', uuid: 'row-7' }] }));
+    expect(useLaneA.getState().pendingSends.get(A) ?? []).toEqual([]);
   });
 });
 

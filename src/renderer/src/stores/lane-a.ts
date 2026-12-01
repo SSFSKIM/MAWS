@@ -33,12 +33,15 @@ import { ipc } from '../ipc/client';
 import { askUntilAnswered } from '../ipc/until-answered';
 import { useSessions } from './sessions';
 
-// One send the strip keeps: `sending` while the bridge has taken it but not said whether it entered, `refused` with the
-// bridge's reason, `unconfirmed` when the stream that would have said is gone ("may not have arrived").
+// One send the strip keeps: `sending` while it is on its way to the session's bridge; `queued` once the bridge has taken
+// it (its delivery `submitted`) and the session holds it until it can take it, since a bridge that took words during a
+// turn names them entered at once, and with no turn running hands them to the engine as a prompt of its own, which the
+// engine starts once it is idle; `refused` with the bridge's reason; `unconfirmed` when the stream that would have said
+// is gone ("may not have arrived").
 export interface PendingSend {
   key: DeliveryKey;
   text: string;
-  state: 'sending' | 'refused' | 'unconfirmed';
+  state: 'sending' | 'queued' | 'refused' | 'unconfirmed';
   reason: string | null;
 }
 
@@ -107,16 +110,18 @@ function fateOf(delivery: LaneADelivery | undefined): Pick<PendingSend, 'state' 
   if (delivery.state === 'entered') return 'entered';
   if (delivery.state === 'refused') return { state: 'refused', reason: delivery.reason ?? null };
   if (delivery.state === 'unconfirmed') return { state: 'unconfirmed', reason: delivery.reason ?? null };
-  return { state: 'sending', reason: null };
+  return { state: delivery.state === 'submitted' ? 'queued' : 'sending', reason: null };
 }
 
 // The strip's entries against the session's state now: an entered one leaves, another takes its delivery's fate; a
-// session gone from lane A leaves every send still on its way unconfirmed, since nothing will say what became of it.
+// session gone from lane A leaves every send still on its way, or still held, unconfirmed, since nothing will say what
+// became of it.
 function follow(sends: readonly PendingSend[], state: LaneAState | null): readonly PendingSend[] {
   let changed = false;
   const next: PendingSend[] = [];
   for (const send of sends) {
-    const fate = state === null ? (send.state === 'sending' ? { state: 'unconfirmed' as const, reason: null } : undefined) : fateOf(state.deliveries.find((d) => sameKey(d.key, send.key)));
+    const open = send.state === 'sending' || send.state === 'queued';
+    const fate = state === null ? (open ? { state: 'unconfirmed' as const, reason: null } : undefined) : fateOf(state.deliveries.find((d) => sameKey(d.key, send.key)));
     if (fate === 'entered') {
       changed = true;
       continue;

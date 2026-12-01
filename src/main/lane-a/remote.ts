@@ -43,7 +43,9 @@
 // - Sends are `sminos.send` in either turn state, one in flight per session: the next act is created only once the one
 //   before it has its outcome (sminos runs each RPC on its own worker, so two accepted sends could reach the bridge in
 //   either order). At most 8 wait. A send's fate is its outcome; `laneA.send` answers at it or at 5 s, and the fate
-//   follows in `LaneAState.deliveries` under a key minted here (nothing on the wire names it). The lane is the session's,
+//   follows in `LaneAState.deliveries` under a key minted here (nothing on the wire names it). Until its outcome a send
+//   is `queued`, its act out or not: `submitted` says the session's bridge took it, which no outcome short of the fate
+//   tells this side (the strip reads `submitted` as queued in the session). The lane is the session's,
 //   not a watch's: a session whose last watch ended stays held while a send or an act is still out, so a reopen finds
 //   the same lane.
 // - The gaps: `stopTask` and `media` are refused `unsupported` with their reasons (`stop` isn't offered remotely, P5
@@ -519,8 +521,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
         entry.timer = null;
         if (entry.answer === null) return;
         entry.answer = null;
-        const d = session.deliveries.get(keyOf(key));
-        resolve({ key, state: d?.state === 'submitted' ? 'submitted' : 'queued' });
+        resolve({ key, state: 'queued' });
       }, timing.sendAnswerMs);
       session.sends.push(entry);
       changed(session);
@@ -539,10 +540,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
         if (!('s' in live)) {
           const r = live as Extract<ControlResult, { state: 'refused' }>;
           fate = { state: 'refused', reason: r.message, code: r.code };
-        } else {
-          setDelivery(s, head.key, { state: 'submitted' });
-          fate = sendFate(await act(live, 'send', { text: head.text }), s.link.name);
-        }
+        } else fate = sendFate(await act(live, 'send', { text: head.text }), s.link.name);
         const { code, ...delivery } = fate;
         setDelivery(s, head.key, delivery);
         s.sends.shift();

@@ -1,8 +1,11 @@
 // The pending-send strip (P5 O9 M5, docs/doperpowers/plans/2026-10-28-p5-o9-lane-a.md, "Send in the composer"): above
 // a lane A composer, each send whose fate the bridge had not named when `laneA.send` answered, with its own text, so no
-// words are lost and the draft typed since is never touched. An entry leaves once its words entered; a refused one shows
-// the bridge's reason, and one whose stream went before it said shows "may not have arrived", each with Send again (a
-// new key) and Dismiss. The lane A store keeps the entries (`pendingSends`), following the session's deliveries.
+// words are lost and the draft typed since is never touched. One on its way reads "Sending…"; one the session's bridge
+// took and the session holds until it can take it reads "Queued" (a terminal's engine starts a prompt handed to it with
+// no turn running only once it is idle, which can be long after the send). An entry leaves once its words entered; a
+// refused one shows the bridge's reason, and one whose stream went before it said shows "may not have arrived", each with
+// Send again (a new key) and Dismiss. The lane A store keeps the entries (`pendingSends`), following the session's
+// deliveries.
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { ipc } from '../ipc/client';
@@ -13,6 +16,7 @@ import { toast } from '../stores/notices';
 export const PENDING_SEND = {
   label: 'Messages not confirmed yet',
   sending: 'Sending…',
+  queued: 'Queued', // the app's word for a message the session holds to read later (the sidebar's quick reply says it too)
   refused: (reason: string | null) => (reason ? `Not sent: ${reason}` : 'Not sent'), // the word cut (C79)
   unconfirmed: 'May not have arrived',
   again: 'Send again',
@@ -45,9 +49,9 @@ export function PendingSends({ appSessionId, client = ipc }: { appSessionId: App
             {send.text}
           </span>
           <span className={`shrink-0 ${send.state === 'refused' ? 'text-danger' : 'text-fg-muted'}`}>
-            {send.state === 'sending' ? PENDING_SEND.sending : send.state === 'refused' ? PENDING_SEND.refused(send.reason) : PENDING_SEND.unconfirmed}
+            {send.state === 'sending' ? PENDING_SEND.sending : send.state === 'queued' ? PENDING_SEND.queued : send.state === 'refused' ? PENDING_SEND.refused(send.reason) : PENDING_SEND.unconfirmed}
           </span>
-          {send.state !== 'sending' && (
+          {(send.state === 'refused' || send.state === 'unconfirmed') && (
             <>
               <button type="button" className={BUTTON} onClick={() => void sendAgain(appSessionId, send, client)}>
                 {PENDING_SEND.again}

@@ -157,13 +157,13 @@ describe('the grants the record holds unread outside the transcript (Design 5)',
     expect(waitingGrants(id).has(blockedKey(BUILD)), 'another key').toBe(false);
   });
 
-  it('a terminal session’s pending send while sending or unconfirmed, not once refused', () => {
+  it('a terminal session’s pending send while sending, queued or unconfirmed, not once refused', () => {
     const id = at('waiting-lane-a') as AppSessionId;
     holdPendingSend(id, { writer: 'maws/m', seq: 1 }, grant(BUILD));
     expect([...waitingGrants(id)], 'sending').toEqual([blockedKey(BUILD)]);
-    for (const state of ['unconfirmed', 'refused'] as const) {
+    for (const state of ['queued', 'unconfirmed', 'refused'] as const) {
       useLaneA.setState({ pendingSends: new Map([[id, [{ key: { writer: 'maws/m', seq: 1 }, text: grant(BUILD), state, reason: null }]]]) });
-      expect([...waitingGrants(id)], state).toEqual(state === 'unconfirmed' ? [blockedKey(BUILD)] : []);
+      expect([...waitingGrants(id)], state).toEqual(state === 'refused' ? [] : [blockedKey(BUILD)]);
     }
   });
 
