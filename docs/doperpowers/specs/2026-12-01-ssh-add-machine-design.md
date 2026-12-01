@@ -328,9 +328,12 @@ One run at a time, held in main; a second start is refused `busy`. Its states an
 | approving | any other answer | the candidate is classified against the verified head and the slot (A34): done (added), done (pending), or failed with what is known |
 | any step before approving | the connection drops | failed `connection-lost` |
 | approving | the connection drops | approving: the approval does not need it |
-| any step before the code is written | Cancel, the sheet closed, the sign-in ended, the app quitting | the run is dropped |
+| installing | Cancel or the sheet's close | failed `install-stopped`; the sheet stays until it is closed again |
+| any other step before the code is written | Cancel, the sheet closed, the sign-in ended, the app quitting | the run is dropped |
 | enrolling, once the code is written | Cancel or the sheet's close | failed `stopped`, with A34's words for what is known; the sheet stays until it is closed again |
 | approving | Cancel or the sheet's close | an approval in flight is joined, then the candidate is classified (A34): done, or failed `stopped` with what is known |
+
+**A Cancel during Installing does not undo it.** OpenSSH does not signal a remote command without a terminal when its channel closes, so an install that has started on the machine can run on after the person cancelled. It is this build's pack, installed under the machine's lock with `--if-newer`, and idempotent, so letting it finish is safer than killing it between steps; the lock's wait is bounded, so an install blocked behind another cannot activate long after. What the person sees says so: the run ends `install-stopped`, never with words that say or imply nothing was installed. The next pick of that host finds it ("{host} already runs mawsd. Nothing is installed.") and only enrolls.
 
 Every continuation of an awaited step applies only if the run is still the current one and still at the step that started it, as `src/main/org/enroll.ts` guards its own (`live`). A run that ends, however it ends, cancels its own enrollment generation unless the classification of A34 found its candidate signed, then closes the master and removes the run's directory; it unenrolls nothing and deletes nothing at the hub. A failed run holds no connection. It stays on the sheet with its failure until the person closes it or presses Try again, which starts a new run for the same host.
 
@@ -384,6 +387,7 @@ Each failure has its own words, in Claude Desktop's pattern: a title, one fix, a
 | `enroll` | `enroll` fails any other way, or never shows an enrollment | {host} couldn’t be enrolled | Try again. |
 | `no-key` | A29 | The hub hasn’t shown {host}’s key | Try again. |
 | `keys-mismatch` | A29 | The keys don’t match | The key the hub shows isn’t the one on {host}. Nothing was signed. If it happens again, don’t add this machine. |
+| `install-stopped` | Cancel or the sheet's close during Installing | Stopped | mawsd may still finish installing on {host}. Pick {host} again to enroll it. |
 | `stopped` | Cancel after the code was written | Stopped | (A34's words for what is known) |
 
 A failure after the code was written carries, under its fix, A34's words for what is known. The enrollment's own ends keep their words: `expired`, `not-yours`, `unknown-enrollment`, `key-changed` and `machine-names` read as `ORG.enrollProblems` says them, a refused start as `ORG.enrollRefusals`, and a refused sign as `ORG.signReasons`. A password that was not accepted is not a failure: ssh asks again, and the dialog then reads "That password wasn’t accepted." above the field (a passphrase: "That passphrase wasn’t accepted.").
@@ -947,6 +951,8 @@ A file that does not read is logged and read as empty, as `known-machines.json` 
 39. **2026-12-01, M3's review: the master's lifecycle is forced, and a cancel ends the opening (A11, A15, §12).** A configured `BatchMode yes` would silence the questions and a configured `ForkAfterAuthentication yes` would background the master, so both are forced off on the master (the second only from OpenSSH 8.7, read from `ssh -V`, so the floor stays 8.4: macOS 12, which Electron 44 still runs on, ships 8.6). A cancel latches: ssh could otherwise try another key and ask again, or come up live after Cancel. A server can reflect an answer into its later messages, so after the first answer a connection failure's details hold only ssh's matched words; a server's later question stays its own text, shown as the server's, since redacting it would mean keeping answers. The older OpenSSH texts of the prompt fixtures are composed from source; M4's VM records a second generation live.
 
 40. **2026-12-01, M2's review: a deletion needs an inventory one response holds (A24).** A rerun that lists a day's release page by page can miss the manifest while another commit's publisher shifts the pages, and GitHub serves a stale 404 to a download URL asked before its asset existed; together they could replace archives a published manifest vouches for. Deletion now needs two whole single-page listings with no manifest, and the URL only vetoes. The cost: past about 33 commits' packs in one UTC day, a half upload is not recovered by a rerun and needs a hand. The packs carry node-pty only as Linux loads it, which cut them from 77 MB to 62 MB; the Mac pack the remote bench builds stays whole.
+
+41. **2026-12-01, M4's review: a Cancel during Installing lets a started install finish (§11, §12).** OpenSSH does not signal a non-PTY remote command when its channel closes, and the install is this build's, under the machine's lock with `--if-newer`, and idempotent; killing it between copy and activation is the riskier act. The install's lock wait is bounded (`busy`, read as `install`), so a blocked install cannot activate long after. The coordinator's condition, adopted: the person is never told nothing was installed; the run ends `install-stopped`, "mawsd may still finish installing on {host}", and the next pick only enrolls.
 
 ## The charter's Decision Log entry
 
