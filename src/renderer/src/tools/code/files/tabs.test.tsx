@@ -125,6 +125,10 @@ describe('where an open goes (placeOpen)', () => {
     { name: 'a kept tab of another file only: a new tab', own: [tab('k', '/r/k.ts')], expected: { to: 'side', tabId: null, group: 'upper' } },
     { name: 'a pinned tree-only tab is never taken: a new tab', pins: [{ ...tab('t'), pinned: true }], expected: { to: 'side', tabId: null, group: 'upper' } },
     { name: 'keep does not move where it goes', own: [tab('p', '/r/b.ts', true)], request: { keep: true }, expected: { to: 'side', tabId: 'files:p', how: 'reuse' } },
+    // the owner, 2026-12-01 (U6b-1's Decision Log 27): a kept open apart from the preview tab, the transcript's
+    { name: 'apart: the preview tab is passed over for a new tab', own: [tab('p', '/r/b.ts', true)], request: { keep: true, apart: true }, expected: { to: 'side', tabId: null, group: 'upper' } },
+    { name: 'apart: the tree-only tab is still taken, the preview passed over', own: [tab('t'), tab('p', '/r/b.ts', true)], request: { keep: true, apart: true }, expected: { to: 'side', tabId: 'files:t', how: 'reuse' } },
+    { name: 'apart: a tab of the file is still selected, the preview one too', own: [tab('p', '/r/a.ts', true)], request: { keep: true, apart: true }, expected: { to: 'side', tabId: 'files:p', how: 'select' } },
     { name: 'two groups, Files below: a new tab below', own: [tab('k', '/r/k.ts')], twoGroups: 'files below', expected: { to: 'side', tabId: null, group: 'lower' } },
     { name: 'two groups, Files above: a new tab above', own: [tab('k', '/r/k.ts')], twoGroups: 'files above', expected: { to: 'side', tabId: null, group: 'upper' } },
     { name: 'another session’s tab of the file is not this one’s', expected: { to: 'side', tabId: null, group: 'upper' } },
@@ -254,10 +258,43 @@ describe('opening a file beside the chat (openFile)', () => {
 
   it('the transcript’s path link opens beside the shown session’s chat, and its ⌘-click as a main tab, leaving no side tab', () => {
     act(() => codeTranscriptActions.openFile('/r/a.ts', 2));
-    expect(filesOf(A).map((tab) => paramsOf(tab.id))).toEqual([{ file: '/r/a.ts', line: 2, preview: true }]);
+    expect(filesOf(A).map((tab) => paramsOf(tab.id))).toEqual([{ file: '/r/a.ts', line: 2 }]); // kept (Decision Log 27)
     act(() => codeTranscriptActions.openFile('/r/a.ts', 2, A, { main: true }));
     expect(mainFiles()).toEqual([KEY('/r/a.ts')]);
     expect(filesOf(A)).toEqual([]);
+  });
+
+  // The owner, 2026-12-01 (U6b-1's Decision Log 27): a file opened from the transcript opens as a kept tab of its own; the
+  // tree's single click and the agent's open keep the preview tab, which never takes a transcript's file.
+  describe('a file opened from the transcript is a kept tab (Decision Log 27)', () => {
+    const held = () => filesOf(A).map((tab) => paramsOf(tab.id));
+
+    it('two transcript opens of different files leave two kept tabs, beside the preview tab, which keeps its file', () => {
+      act(() => void openFile(A, '/r/c.ts')); // the tree's single click: the preview tab
+      act(() => codeTranscriptActions.openFile('/r/a.ts', 3));
+      act(() => codeTranscriptActions.openFile('/r/b.ts'));
+      expect(held()).toEqual([{ file: '/r/c.ts', line: null, preview: true }, { file: '/r/a.ts', line: 3 }, { file: '/r/b.ts', line: null }]);
+      expect(inView(A)).toEqual([filesOf(A)[2].id]);
+      // a file that has a tab: that tab selected, no second one
+      act(() => codeTranscriptActions.openFile('/r/a.ts', 7));
+      expect(held()).toEqual([{ file: '/r/c.ts', line: null, preview: true }, { file: '/r/a.ts', line: 7 }, { file: '/r/b.ts', line: null }]);
+      expect(inView(A)).toEqual([filesOf(A)[1].id]);
+    });
+
+    it('after a transcript open, the tree’s single click still opens the preview tab and the next one replaces it', () => {
+      act(() => codeTranscriptActions.openFile('/r/a.ts'));
+      act(() => void openFile(A, '/r/b.ts'));
+      act(() => void openFile(A, '/r/c.ts'));
+      expect(held()).toEqual([{ file: '/r/a.ts', line: null }, { file: '/r/c.ts', line: null, preview: true }]);
+    });
+
+    it('after a transcript open, an open the agent asked for is the preview tab, marked, and the next one reuses it', () => {
+      act(() => codeTranscriptActions.openFile('/r/a.ts'));
+      act(() => void openFile(A, '/r/b.ts', null, { asked: 'agent' }));
+      expect(held()).toEqual([{ file: '/r/a.ts', line: null }, { file: '/r/b.ts', line: null, preview: true, agent: true }]);
+      act(() => void openFile(A, '/r/c.ts', null, { asked: 'agent' }));
+      expect(held()).toEqual([{ file: '/r/a.ts', line: null }, { file: '/r/c.ts', line: null, preview: true, agent: true }]);
+    });
   });
 
   it('with no session the file opens as a main tab, as today', () => {
@@ -323,7 +360,7 @@ describe('a relative path opens against the session’s working folder (U6b-4b, 
     const [preview] = filesOf(A);
     await waitFor(() => expect(document.querySelector('[data-files-tab]')?.getAttribute('data-file')).toBe('/r/a.ts'));
     act(() => codeTranscriptActions.openFile('src/../a.ts', 4, A));
-    expect(filesOf(A).map((tab) => [tab.id, paramsOf(tab.id)])).toEqual([[preview.id, { file: '/r/a.ts', line: 4, preview: true }]]);
+    expect(filesOf(A).map((tab) => [tab.id, paramsOf(tab.id)])).toEqual([[preview.id, { file: '/r/a.ts', line: 4 }]]); // kept by the transcript's open (Decision Log 27)
     expect(sideFileKeys(useLayout.getState())).toEqual(new Set([KEY('/r/a.ts')]));
     expect(main.callsOf('files.read').map((input) => input.path)).toEqual(['/r/a.ts']);
     expect(document.querySelector('[data-refusal]')).toBeNull();
@@ -371,14 +408,14 @@ describe('a relative path opens against the session’s working folder (U6b-4b, 
     const main = mainFor({ '/r/a.ts': 'a\n' });
     render(<TestHost />);
     act(() => codeTranscriptActions.openFile('src/./a.ts', 4, X));
-    expect(filesOf(X).map((tab) => paramsOf(tab.id))).toEqual([{ file: 'src/a.ts', line: 4, preview: true }]);
+    expect(filesOf(X).map((tab) => paramsOf(tab.id))).toEqual([{ file: 'src/a.ts', line: 4 }]);
     // UX wave U6b-4b (M3): the notice's last row, the command's words under it
     await waitFor(() => expect([...document.querySelectorAll('[data-refusal] p')].map((p) => p.textContent)).toEqual(['This file could not be opened.', 'src/a.ts', 'path must be absolute']));
     expect(main.callsOf('files.read')).toEqual([expect.objectContaining({ appSessionId: bareOf(X), path: 'src/a.ts' })]);
     expect(screen.queryByRole('tree')).toBeNull(); // the preview's place, never the tree
     // the control: the same chip for the session in front is resolved against its folder
     act(() => codeTranscriptActions.openFile('src/./a.ts', 4, B));
-    expect(filesOf(B).map((tab) => paramsOf(tab.id))).toEqual([{ file: '/r/src/a.ts', line: 4, preview: true }]);
+    expect(filesOf(B).map((tab) => paramsOf(tab.id))).toEqual([{ file: '/r/src/a.ts', line: 4 }]);
   });
 });
 

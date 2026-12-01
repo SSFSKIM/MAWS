@@ -140,6 +140,9 @@ export const SIDE_COPY = {
     promote: 'Continue as thread',
     promoting: 'Starting…',
     log: 'Side questions',
+    // the owner, 2026-12-01: the card's two edge handles (BtwResize.tsx)
+    resizeWidth: 'Resize side chat width',
+    resizeHeight: 'Resize side chat height',
   },
   // A thread's name where it has no anchor label: a promoted `/btw` exchange, or one whose `opened` is not seen yet.
   label: (label: string | null, openedBy: 'comment' | 'btw' | 'fork' | null) => label ?? (openedBy === 'btw' ? 'Side question' : 'Side thread'),
