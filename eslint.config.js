@@ -364,8 +364,9 @@ module.exports = defineConfig(
   },
   // Question sheet C6.1 M4: the live rig proves the built mawsd's endpoint with the endpoint's own harness (its hub,
   // carriers, org fixtures and fake sminos), as process-endpoint.test.ts does, so it leaves out ENDPOINT_PATTERNS too.
+  // C6.3 M7's live rig (the phone) is built on it the same way.
   {
-    files: ['test/live/sheet-remote.live.test.ts'],
+    files: ['test/live/sheet-remote.live.test.ts', 'test/live/sheet-phone.live.test.ts'],
     rules: { 'no-restricted-imports': 'off' },
   },
   // P5 O7 M1 (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, "Proves"): the app's RL2 link is proved against
