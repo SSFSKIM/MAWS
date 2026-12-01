@@ -196,26 +196,84 @@ describe('the side chat over the pane’s corner, resized', () => {
 
 // Review round 2, finding 2: the log keeps the newest answer in view as the card shrinks, when it was at its end
 describe('the side chat’s log as the card is resized', () => {
-  it('stays at its end when it was there, and keeps its place when scrolled up to an older exchange', async () => {
+  // The log as a browser holds it: 1000 px of content, a viewport of `height`, its scroll offset held to what the content
+  // allows (a write past the end, or a viewport that grows, clamps it, and such a change is heard as a scroll event a frame
+  // later); the window's frames run by hand. A resize is its layout (`laidOut`) and then its observer's notice
+  // (`noticed`), so a scroll event can come between them, as it does in a drag.
+  async function sizedLog() {
     stored(null, [{ id: 'op-1', question: 'What word?', state: 'answered', response: 'ZEBRA', synthetic: false, error: null, askedAt: '2026-11-13T09:59:00.000Z', answeredAt: '2026-11-13T09:59:02.000Z' }]);
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => void (frames[id - 1] = () => {}));
     await opened();
     const log = await screen.findByRole('log', { name: 'Side questions' });
-    let clientHeight = 300;
-    Object.defineProperties(log, { scrollHeight: { get: () => 1000 }, clientHeight: { get: () => clientHeight } });
-    const scrolledTo = (top: number) => {
-      log.scrollTop = top;
-      act(() => void log.dispatchEvent(new Event('scroll')));
+    let height = 300;
+    let top = 0;
+    const end = () => 1000 - height;
+    Object.defineProperties(log, {
+      scrollHeight: { get: () => 1000 },
+      clientHeight: { get: () => height },
+      scrollTop: { get: () => top, set: (value: number) => void (top = Math.max(0, Math.min(value, end()))) },
+    });
+    return {
+      log,
+      top: () => top,
+      scrolled: (to: number) => {
+        top = Math.max(0, Math.min(to, end()));
+        act(() => void log.dispatchEvent(new Event('scroll')));
+      },
+      heard: () => act(() => void log.dispatchEvent(new Event('scroll'))), // a scroll event delivered late
+      laidOut: (next: number) => {
+        height = next;
+        top = Math.min(top, end());
+      },
+      noticed: () => resize(log, { width: 300, height }),
+      frame: () => act(() => frames.splice(0).forEach((callback) => callback(performance.now()))),
     };
-    const shrunk = (height: number) => {
-      clientHeight = height;
-      resize(log, { width: 300, height });
-    };
-    scrolledTo(700); // at its end
-    shrunk(200);
-    expect(log.scrollTop, 'the newest answer still in view').toBeGreaterThanOrEqual(800);
-    scrolledTo(100); // up, at an older exchange
-    shrunk(150);
-    expect(log.scrollTop, 'its place kept').toBe(100);
+  }
+
+  it('stays at its end when it was there, and keeps its place when scrolled up to an older exchange', async () => {
+    const view = await sizedLog();
+    view.scrolled(700); // at its end
+    view.laidOut(200);
+    view.noticed();
+    expect(view.top(), 'the newest answer still in view').toBe(800);
+    view.frame();
+    view.scrolled(100); // the person scrolls up, to an older exchange
+    view.laidOut(150);
+    view.noticed();
+    expect(view.top(), 'its place kept').toBe(100);
+  });
+
+  // Review round 3: only the person's scrolling changes what the log keeps in view; the scroll events of a drag's resizes
+  // (the pin written here, a clamp), delivered late, change nothing.
+  it('keeps its end across resizes in a row whose scroll events come late', async () => {
+    const view = await sizedLog();
+    view.scrolled(700);
+    view.laidOut(200);
+    view.noticed(); // pinned at 800; its scroll event not yet heard
+    view.laidOut(150); // the next shrink of the drag laid out first
+    view.heard();
+    view.noticed();
+    expect(view.top(), 'the newest answer still in view').toBe(850);
+  });
+
+  it('a log scrolled up stays up across a grow, whose clamp is heard late, and a shrink; the person’s scroll to the end is kept', async () => {
+    const view = await sizedLog();
+    view.scrolled(300); // the person scrolls up
+    view.frame();
+    view.laidOut(800); // the card grows: the offset clamped to the end, heard late
+    view.noticed();
+    view.heard();
+    view.laidOut(200); // and shrinks
+    view.noticed();
+    expect(view.top(), 'not pulled to the newest answer').toBe(200);
+    view.frame();
+    view.scrolled(800); // the person scrolls to the end, so it is kept there again
+    view.frame();
+    view.laidOut(150);
+    view.noticed();
+    expect(view.top()).toBe(850);
   });
 });
 

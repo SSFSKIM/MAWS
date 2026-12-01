@@ -135,23 +135,31 @@ function OpenCard({ parent, placement }: { parent: AppSessionId; placement: BtwC
         ? `relative w-full ${h === null ? 'max-h-[min(360px,50vh)]' : 'max-h-[50vh]'} rounded-md ${CARD_SURFACE}`
         : `w-full max-h-[360px] rounded-lg ${SURFACE}`;
   const style = placement === 'corner' ? { width: w ?? BTW_WIDTH_DEFAULT, height: h ?? undefined } : h === null ? undefined : { height: h };
-  // As the card is resized, a log at its end stays there, the newest answer in view; one scrolled up keeps its place. A
-  // resize moves no scroll position, so no scroll event comes between the last one read and the resize.
+  // As the card is resized, a log at its end stays there, the newest answer in view; one scrolled up keeps its place. Only
+  // the person's scrolling says which: a resize's own scroll events (the pin written here, or the offset a viewport's
+  // change clamps) are dispatched in the frame after it, so every scroll event until a frame has passed since the last
+  // resize is the resize's and leaves the intent as it was.
   const hasLog = shown.length > 0;
   useLayoutEffect(() => {
     const element = log.current;
     if (!element || typeof ResizeObserver === 'undefined') return;
     let atEnd = true;
-    const read = () => void (atEnd = element.scrollHeight - element.scrollTop - element.clientHeight <= 1);
+    let settling = 0; // the frame request that ends the last resize's scroll events; 0 once it has run
+    const read = () => {
+      if (settling === 0) atEnd = element.scrollHeight - element.scrollTop - element.clientHeight <= 1;
+    };
     read();
     element.addEventListener('scroll', read);
     const observer = new ResizeObserver(() => {
       if (atEnd) element.scrollTop = element.scrollHeight;
+      cancelAnimationFrame(settling);
+      settling = requestAnimationFrame(() => void (settling = 0));
     });
     observer.observe(element);
     return () => {
       element.removeEventListener('scroll', read);
       observer.disconnect();
+      cancelAnimationFrame(settling);
     };
   }, [log, hasLog]);
   return (
