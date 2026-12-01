@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest';
 import { PEER_CAPABILITIES } from '@shared/host/socket-protocol';
+import { exitOf } from '../../test/support/host-exit';
 import { MawsdScene, until } from '../../test/support/mawsd-scene';
 import { BOARD_READS, HOST, JSON_BODY, ORIGIN, bearer, boardAct, boardRead, exchangeBytes, framesOf, jsonOf, pairedTab, request, type Answer, type Headers } from '../../test/support/sheet-page-client';
 import { surfaceSchemaErrors } from '../../test/support/surface-schema';
@@ -394,9 +395,12 @@ describe.skipIf(!existsSync(MAWSD))('the registration across a stop and a kill o
   beforeEach(() => {
     scratch = realpathSync(mkdtempSync(join(tmpdir(), 'maws-spbd-built-')));
   });
-  afterEach(() => {
-    for (const child of children.splice(0)) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-    rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  // a built mawsd a failed case left running is killed and its exit waited for before its profile is removed
+  afterEach(async () => {
+    const left = children.splice(0);
+    for (const child of left) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    await Promise.all(left.map(exitOf));
+    rmSync(scratch, { recursive: true, force: true });
   });
 
   it('stands while mawsd runs, is removed by a clean stop, and after a kill stays naming a pid that is gone', async () => {

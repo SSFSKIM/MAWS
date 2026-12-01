@@ -20,6 +20,7 @@ import { encodeEnrollmentCodeV2, type EnrollmentIssued, type EnrollmentKey, type
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { TestDevice as Device } from '../../apps/org-protocol/test-support/test-device.ts';
 import { readLock } from '../engine-host/supervisor-files';
+import { endHostProcess, exitOf } from '../../test/support/host-exit';
 import { RelayDialer, dialDirect } from '../../test/endpoint/carriers';
 import { ADMIN, credentials, ORG, startMiniflareHub, type LocalHub } from '../../test/endpoint/miniflare-hub';
 import { genesis, newDevice, successor, type TestDevice } from '../../test/endpoint/org-fixtures';
@@ -82,18 +83,15 @@ net.Server.prototype.listen = function (...args) {
   await publish(await genesis(ORG, A, a1, await generateSigningKey()));
 });
 
-afterEach(() => {
-  for (const child of daemons.splice(0)) if (child.exitCode === null) child.kill('SIGKILL');
-  // A host something woke is the profile's to end (nothing here should wake one).
+// Each daemon, and a host something woke (nothing here should wake one), is ended and its exit waited for: one still
+// writing under its profile when afterAll removes the scratch fails the removal ENOTEMPTY.
+afterEach(async () => {
+  const left = daemons.splice(0);
+  for (const child of left) if (child.exitCode === null) child.kill('SIGKILL');
+  await Promise.all(left.map(exitOf));
   for (const profile of profiles.splice(0)) {
     const pid = readLock(join(profile, 'supervisor'))?.pid;
-    if (pid !== undefined) {
-      try {
-        process.kill(pid, 'SIGTERM');
-      } catch {
-        // gone
-      }
-    }
+    if (pid !== undefined) await endHostProcess(pid);
   }
 });
 

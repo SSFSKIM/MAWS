@@ -9,7 +9,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest';
-import { endHostProcess } from '../../test/support/host-exit';
+import { endHostProcess, exitOf } from '../../test/support/host-exit';
 import { writeReplayEngine } from '../../test/support/replay-engine';
 import { HOST, JSON_BODY, ORIGIN, jsonOf, pairedTab, request } from '../../test/support/sheet-page-client';
 import { slugOf } from '../engine-host/fs/paths';
@@ -71,10 +71,14 @@ afterEach(async () => {
     await daemon?.stop('test over');
     const pid = readLock(join(dirs.profile, 'supervisor'))?.pid;
     if (pid !== undefined) await endHostProcess(pid);
-    for (const child of children.splice(0)) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    // a built mawsd a failed case left running is killed and its exit waited for: one writing under the profile after
+    // rmSync's sweep has passed it fails the removal ENOTEMPTY, whatever retries it is given
+    const left = children.splice(0);
+    for (const child of left) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    await Promise.all(left.map(exitOf));
   } finally {
     vi.restoreAllMocks();
-    rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(scratch, { recursive: true, force: true });
   }
 });
 
