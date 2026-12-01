@@ -25,7 +25,7 @@ What closes the child is its acceptance in the composite, cut into clauses under
 - [x] (2026-11-30) Before M4: `origin/master` at `99caf19e2` merged (`cb4eb9289`): C5 (WIRE_MINOR 68; its `post` rule for a sheet item MAWS holds, which the merge keeps in-app only for another machine's item) and the pool-outage fix (`e2e-build` follows `--class1a`). The composite's pin is unchanged.
 - [x] (2026-11-30) M4 — The remote e2e group: the acceptance as written.
 - [x] (2026-11-30) The branch review (medium rung): four findings (two on the persisted set's pruning, two on a watched read's recovery), fixed in `441924fb7`; its one narrow confirmation found one more (a retry of a permanent error), fixed in `e9523d4cc`.
-- [ ] The landing (M1 to M4, one pull request).
+- [x] (2026-12-01) The landing: `origin/master` at `bdc3e2e5c` (the Task Board's B3 and B2) merged (`73dd6adb0`, its suite's closing restored in `d7f410d6b`); `--gates all` run 46550400291 with class 1a again on the fixed head (46556496586); the two reds left are not this change's (the pull request's Validation Evidence). One pull request, M1 to M4, handed to the coordinating session.
 
 ## Words this document adds
 
