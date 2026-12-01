@@ -40,7 +40,7 @@ import { fetchListings, followSessionListing, type Looked } from '../../cards/se
 import { deviceOrgStore, listingsStore, refreshOrg } from '../../cards/start';
 import { answerCard, attemptKey, newSet, noteCard, retryCard, useAttempts } from './attempts';
 import { ChannelCard } from './ChannelCard';
-import { SheetPart } from '../../cards/sheet-part';
+import { SheetPart, type SheetPartState } from '../../cards/sheet-part';
 import { ChannelSheet } from './ChannelSheet';
 import { DeviceStanding } from './DeviceStanding';
 import { SheetGone } from './SheetGone';
@@ -135,9 +135,9 @@ const recordOf = (device: string): DeviceRecord | null => {
 function Following({ me, device, machine, name, session, lane, title, live }: { me: Me; device: string; machine: string; name: string; session: string; lane: 'A' | 'B'; title: string; live: boolean | null }) {
   const [channel, setChannel] = useState<MachineChannel | null>(null);
   const [shown, setShown] = useState<Shown[] | null>(null);
-  // The session's sheet, a part of the same subscription; `partVersion` moves with what it holds
+  // The session's sheet, a part of the same subscription; `sheet` is what it holds, set at each change
   const [part] = useState(() => new SheetPart());
-  const [partVersion, setPartVersion] = useState(0);
+  const [sheet, setSheet] = useState<SheetPartState>(() => part.state);
   const [ended, setEnded] = useState<string | null>(null);
   const [round, setRound] = useState(0);
   const attempts = useAttempts((s) => s.attempts);
@@ -162,24 +162,27 @@ function Following({ me, device, machine, name, session, lane, title, live }: { 
       },
       ended: (reason) => {
         part.end();
-        setPartVersion((n) => n + 1);
+        part.over(null);
+        setSheet(part.state);
         setChannel(null);
         setEnded(reason);
       },
       channel: (now) => {
+        part.over(now);
         if (now === null) {
           part.end();
-          setPartVersion((n) => n + 1);
+          setSheet(part.state);
         }
         setChannel(now);
       },
       sheet: (body) => {
-        if (part.take(body)) setPartVersion((n) => n + 1);
+        if (part.take(body)) setSheet(part.state);
       },
     });
     return () => {
       follow.close();
       part.end();
+      part.over(null);
     };
   }, [me.org.id, device, machine, session, lane, round, part]);
 
@@ -223,7 +226,7 @@ function Following({ me, device, machine, name, session, lane, title, live }: { 
           Not connected to {name}: reconnecting…
         </p>
       )}
-      {shown.length === 0 && !sheetHolds(part) && <p className="m-0 text-ui-sm text-fg-muted">Nothing waits in this session.</p>}
+      {shown.length === 0 && !sheetHolds(sheet) && <p className="m-0 text-ui-sm text-fg-muted">Nothing waits in this session.</p>}
       {shown.map(({ id, card, present }) => {
         const key = attemptKey(machine, session, id);
         const attempt = attempts[key] ?? null;
@@ -244,13 +247,12 @@ function Following({ me, device, machine, name, session, lane, title, live }: { 
           />
         );
       })}
-      <ChannelSheet part={part} version={partVersion} member={me.member.id} device={device} machine={machine} identity={identity} assert={assert} channel={channel} live={live} />
+      <ChannelSheet part={part} state={sheet} member={me.member.id} device={device} machine={machine} identity={identity} assert={assert} live={live} />
     </div>
   );
 }
 
 /** The part holds a sheet with something on it, or one it cannot read: the session's cards are not empty. */
-function sheetHolds(part: SheetPart): boolean {
-  const whole = part.whole;
-  return whole !== null && (whole.items.length > 0 || part.view([]).unreadable);
+function sheetHolds(sheet: SheetPartState): boolean {
+  return sheet.whole !== null && (sheet.whole.items.length > 0 || sheet.unreadable);
 }

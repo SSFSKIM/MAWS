@@ -83,9 +83,9 @@ describe('the part as the page holds it', () => {
 
   it('makes the model’s `sent` of what this surface was told of its keys, before the view’s queued lines', () => {
     const part = new SheetPart();
-    const queued: SheetViewItem = { part: 'sent', sent: { key: 'cli-1', state: 'queued', kind: 'answer', id: 'q1' } };
+    const queued: SheetViewItem = { part: 'sent', sent: { key: 'cli-00000001', state: 'queued', kind: 'answer', id: 'q1' } };
     part.take(body(page('a', 0, 1, [queued, open('q1')])));
-    const told = { key: 'desk-k1', state: 'accepted' as const, verdict: 'applied' as const, kind: 'answer' as const, at: '2026-11-30T10:00:00.000Z', id: 'q2' };
-    expect(part.view([told]).model!.sent.map((s) => s.key)).toEqual(['desk-k1', 'cli-1']);
+    const told = { key: 'desk-key1', state: 'accepted' as const, verdict: 'applied' as const, kind: 'answer' as const, at: '2026-11-30T10:00:00.000Z', id: 'q2' };
+    expect(part.view([told]).model!.sent.map((s) => s.key)).toEqual(['desk-key1', 'cli-00000001']);
   });
 });

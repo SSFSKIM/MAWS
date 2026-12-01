@@ -69,10 +69,10 @@ describe('the bound', () => {
   it('names each answer and dismissal by the question the part holds, and a retraction by nothing', async () => {
     const channel = channelOf((m, c) => m.t === 'act' && (ack(c, (m.action as Action).opId), done(c, (m.action as Action).opId, { state: 'done', result: { ok: true, results: [] } })));
     const { host } = hostOf(channel);
-    await host.send(SESSION, [answer('desk-k1'), { v: 1, key: 'desk-k2', kind: 'retract', target: 'cli-1', by: 'desk' }]);
+    await host.send(SESSION, [answer('desk-key1'), { v: 1, key: 'desk-key2', kind: 'retract', target: 'cli-00000001', by: 'desk' }]);
     const [action] = acted(channel);
     expect(action!.action).toBe('sheet.put');
-    expect(action!.args).toEqual({ session: SESSION, lines: [answer('desk-k1'), { v: 1, key: 'desk-k2', kind: 'retract', target: 'cli-1', by: 'desk' }], bound: [{ key: 'desk-k1', id: 'q1', revision: 1, digest: BIND_VECTORS[0]!.digest }] });
+    expect(action!.args).toEqual({ session: SESSION, lines: [answer('desk-key1'), { v: 1, key: 'desk-key2', kind: 'retract', target: 'cli-00000001', by: 'desk' }], bound: [{ key: 'desk-key1', id: 'q1', revision: 1, digest: BIND_VECTORS[0]!.digest }] });
     expect(action!.context).toBeUndefined();
     expect(action!.requestDigest).toBeUndefined();
     expect(action!.webauthn).toBeDefined();
@@ -81,9 +81,9 @@ describe('the bound', () => {
   it('refuses a line whose question the part does not hold whole, before anything leaves', async () => {
     const channel = channelOf();
     const { host, gestures } = hostOf(channel, modelOf([]));
-    expect(await host.send(SESSION, [answer('desk-k1')])).toEqual({ ok: false, why: 'refused', message: 'This card is not shown whole on this phone.' });
+    expect(await host.send(SESSION, [answer('desk-key1')])).toEqual({ ok: false, why: 'refused', message: 'This card is not shown whole on this phone.' });
     const stub = hostOf(channel, modelOf([q1]), { held: () => ({ model: modelOf([q1]), tooLarge: { questions: new Set(['q1']), outcomes: new Set() }, cut: null }) });
-    expect((await stub.host.send(SESSION, [answer('desk-k1')])).ok).toBe(false);
+    expect((await stub.host.send(SESSION, [answer('desk-key1')])).ok).toBe(false);
     expect(channel.sent).toEqual([]);
     expect(gestures).toEqual([]);
   });
@@ -99,13 +99,13 @@ describe('a Send kept before it leaves', () => {
       opId = (m.action as Action).opId;
       seen = readSend(scope, holder.storage);
       ack(c, opId);
-      done(c, opId, { state: 'done', result: { ok: true, results: [applied('desk-k1')] } });
+      done(c, opId, { state: 'done', result: { ok: true, results: [applied('desk-key1')] } });
     });
     const { host, storage } = hostOf(channel);
     holder.storage = storage;
-    updateMemory(scope, (m) => startSend(m, [answer('desk-k1')], 1, 'w-1', { drafts: m.drafts }), { storage });
-    await host.send(SESSION, [answer('desk-k1')]);
-    expect(seen).toMatchObject({ attempt: 'w-1', opId, bound: [{ key: 'desk-k1', id: 'q1', revision: 1, digest: BIND_VECTORS[0]!.digest }] });
+    updateMemory(scope, (m) => startSend(m, [answer('desk-key1')], 1, 'w-1', { drafts: m.drafts }), { storage });
+    await host.send(SESSION, [answer('desk-key1')]);
+    expect(seen).toMatchObject({ attempt: 'w-1', opId, bound: [{ key: 'desk-key1', id: 'q1', revision: 1, digest: BIND_VECTORS[0]!.digest }] });
   });
 
   it('held to be sent again (the door was busy), leaves again with the bound it was first sent with though the question was rewritten', async () => {
@@ -116,13 +116,13 @@ describe('a Send kept before it leaves', () => {
       done(c, opId, { state: 'done', result: { ok: false, why: 'busy', message: 'The sheet is being written. Try again.' } });
     });
     const first = hostOf(channel);
-    updateMemory(scope, (m) => startSend(m, [answer('desk-k1')], 1, 'w-1', { drafts: m.drafts }), { storage: first.storage });
-    expect(await first.host.send(SESSION, [answer('desk-k1')])).toEqual({ ok: false, why: 'busy', message: 'The sheet is being written. Try again.' });
+    updateMemory(scope, (m) => startSend(m, [answer('desk-key1')], 1, 'w-1', { drafts: m.drafts }), { storage: first.storage });
+    expect(await first.host.send(SESSION, [answer('desk-key1')])).toEqual({ ok: false, why: 'busy', message: 'The sheet is being written. Try again.' });
     expect(readSend(scope, first.storage)?.bound).not.toBeNull();
     // the page reloaded (a new host over the same storage), the question rewritten since
     const rewritten = { ...q1, question: 'Ship it today?', revision: 2 };
     const again = deskSheetHost({ identity, machine: 'ref-1', channel: () => channel, assert: async () => ({}) as WebAuthnAssertion, scope: (s) => ({ ...scope, session: s }), held: () => ({ model: modelOf([rewritten]), tooLarge: { questions: new Set(), outcomes: new Set() }, cut: null }), storage: first.storage, timing: TIMING });
-    await again.send(SESSION, [answer('desk-k1')]);
+    await again.send(SESSION, [answer('desk-key1')]);
     const [one, two] = acted(channel);
     expect(two!.args.bound).toEqual(one!.args.bound);
     expect(two!.opId).not.toBe(one!.opId);
@@ -133,7 +133,7 @@ describe('what came back (§Q6’s outcome table)', () => {
   it('the passkey cancelled: refused, nothing left', async () => {
     const channel = channelOf();
     const { host } = hostOf(channel, modelOf([q1]), { assert: () => Promise.reject(new CardsPasskeyError('cancelled', 'cancelled')) });
-    expect(await host.send(SESSION, [answer('desk-k1')])).toEqual({ ok: false, why: 'refused', message: 'The passkey was not confirmed.' });
+    expect(await host.send(SESSION, [answer('desk-key1')])).toEqual({ ok: false, why: 'refused', message: 'The passkey was not confirmed.' });
     expect(channel.sent).toEqual([]);
   });
 
@@ -147,31 +147,31 @@ describe('what came back (§Q6’s outcome table)', () => {
   ] as const) {
     it(`\`ack refused\` ${reason}: refused, the reason alone`, async () => {
       const channel = channelOf((m, c) => m.t === 'act' && ack(c, (m.action as Action).opId, { state: 'refused', reason }));
-      expect(await hostOf(channel).host.send(SESSION, [answer('desk-k1')])).toEqual({ ok: false, why: 'refused', message });
+      expect(await hostOf(channel).host.send(SESSION, [answer('desk-key1')])).toEqual({ ok: false, why: 'refused', message });
     });
   }
 
   it('`ack refused` unavailable: failed, held to be sent again', async () => {
     const channel = channelOf((m, c) => m.t === 'act' && ack(c, (m.action as Action).opId, { state: 'refused', reason: 'unavailable' }));
-    expect(await hostOf(channel).host.send(SESSION, [answer('desk-k1')])).toEqual({ ok: false, why: 'failed', message: 'This Mac cannot take it now.' });
+    expect(await hostOf(channel).host.send(SESSION, [answer('desk-key1')])).toEqual({ ok: false, why: 'failed', message: 'This Mac cannot take it now.' });
   });
 
   it('`done` with the door’s result: that result, an `ok`’s verdicts stored by key', async () => {
     for (const result of [
-      { ok: true, results: [applied('desk-k1')] },
+      { ok: true, results: [applied('desk-key1')] },
       { ok: false, why: 'refused', message: 'The sheet changed since this was shown. Nothing was sent.' },
       { ok: false, why: 'no-sheet', message: 'No sheet.' },
       { ok: false, why: 'busy', message: 'The sheet is being written. Try again.' },
     ]) {
       const channel = channelOf((m, c) => m.t === 'act' && (ack(c, (m.action as Action).opId), done(c, (m.action as Action).opId, { state: 'done', result })));
       const { host, storage } = hostOf(channel);
-      expect(await host.send(SESSION, [answer('desk-k1')])).toEqual(result);
-      if (result.ok) expect(knownSent(scope, storage)).toEqual([{ ...applied('desk-k1'), state: 'accepted' }]);
+      expect(await host.send(SESSION, [answer('desk-key1')])).toEqual(result);
+      if (result.ok) expect(knownSent(scope, storage)).toEqual([{ ...applied('desk-key1'), state: 'accepted' }]);
     }
   });
 
   it('`done` unknown, no `ack`, no `done`, or the channel closed: the query says, and needs no gesture', async () => {
-    const queried = (m: ChannelMessage, c: FakeChannel) => m.t === 'query' && c.deliver({ t: 'queried', opId: m.opId, state: 'done', outcome: { state: 'done', result: { ok: true, results: [applied('desk-k1')] } } });
+    const queried = (m: ChannelMessage, c: FakeChannel) => m.t === 'query' && c.deliver({ t: 'queried', opId: m.opId, state: 'done', outcome: { state: 'done', result: { ok: true, results: [applied('desk-key1')] } } });
     const cases: Array<[string, Answer]> = [
       ['done unknown', (m, c) => (m.t === 'act' ? (ack(c, (m.action as Action).opId), done(c, (m.action as Action).opId, { state: 'unknown', reason: 'internal' })) : queried(m, c))],
       ['no ack', (m, c) => m.t !== 'act' && queried(m, c)],
@@ -180,7 +180,7 @@ describe('what came back (§Q6’s outcome table)', () => {
     for (const [name, respond] of cases) {
       const channel = channelOf(respond);
       const { host, gestures } = hostOf(channel);
-      expect(await host.send(SESSION, [answer('desk-k1')]), name).toEqual({ ok: true, results: [applied('desk-k1')] });
+      expect(await host.send(SESSION, [answer('desk-key1')]), name).toEqual({ ok: true, results: [applied('desk-key1')] });
       expect(gestures, name).toHaveLength(1);
       const [query] = channel.of('query');
       expect(query, name).toEqual({ t: 'query', opId: acted(channel)[0]!.opId, opCreated: acted(channel)[0]!.opCreated, executor: 'machine' });
@@ -196,7 +196,7 @@ describe('what came back (§Q6’s outcome table)', () => {
     });
     const { host, setChannel } = hostOf(first);
     swap.to = setChannel;
-    expect(await host.send(SESSION, [answer('desk-k1')])).toEqual({ ok: true, results: [applied('desk-k1')] });
+    expect(await host.send(SESSION, [answer('desk-key1')])).toEqual({ ok: true, results: [applied('desk-key1')] });
     expect(second.of('query')).not.toHaveLength(0);
   });
 
@@ -210,7 +210,7 @@ describe('what came back (§Q6’s outcome table)', () => {
         c.deliver({ t: 'queried', opId: m.opId, ...next });
       };
     };
-    const send = async (respond: Answer) => hostOf(channelOf(respond), modelOf([q1]), { timing: { ...TIMING, ackMs: 10 } }).host.send(SESSION, [answer('desk-k1')]);
+    const send = async (respond: Answer) => hostOf(channelOf(respond), modelOf([q1]), { timing: { ...TIMING, ackMs: 10 } }).host.send(SESSION, [answer('desk-key1')]);
     expect(await send(queriedAs([{ state: 'refused', reason: 'class' }]))).toEqual({ ok: false, why: 'refused', message: 'This phone may not answer this session.' });
     expect(await send(queriedAs([{ state: 'not-received' }]))).toEqual({ ok: false, why: 'failed', message: 'This Mac has not said what became of it.' });
     expect(await send(queriedAs([{ state: 'expired' }]))).toEqual({ ok: false, why: 'failed', message: 'This Mac did not take it in time.' });
@@ -221,14 +221,14 @@ describe('what came back (§Q6’s outcome table)', () => {
   });
 
   it('a reload’s Send in the air is settled by its act’s query', async () => {
-    const channel = channelOf((m, c) => m.t === 'query' && c.deliver({ t: 'queried', opId: m.opId, state: 'done', outcome: { state: 'done', result: { ok: true, results: [applied('desk-k1')] } } }));
+    const channel = channelOf((m, c) => m.t === 'query' && c.deliver({ t: 'queried', opId: m.opId, state: 'done', outcome: { state: 'done', result: { ok: true, results: [applied('desk-key1')] } } }));
     const { host, storage, gestures } = hostOf(channel);
-    updateMemory(scope, (m) => startSend(m, [answer('desk-k1')], 1, 'w-gone', { drafts: m.drafts }), { storage });
+    updateMemory(scope, (m) => startSend(m, [answer('desk-key1')], 1, 'w-gone', { drafts: m.drafts }), { storage });
     expect(await host.settleStored(SESSION)).toEqual({ ok: false, why: 'failed', message: 'This Mac has not said what became of it.' }); // no act was stored: nothing to ask
     expect(channel.of('query')).toEqual([]);
     // an act stored, as `send` stores it before it leaves
-    markSend(scope, [answer('desk-k1')], { opId: 'op-reload', opCreated: AT, bound: [] }, { storage });
-    expect(await host.settleStored(SESSION)).toEqual({ ok: true, results: [applied('desk-k1')] });
+    markSend(scope, [answer('desk-key1')], { opId: 'op-reload', opCreated: AT, bound: [] }, { storage });
+    expect(await host.settleStored(SESSION)).toEqual({ ok: true, results: [applied('desk-key1')] });
     expect(channel.of('query')[0]).toMatchObject({ opId: 'op-reload', opCreated: AT, executor: 'machine' });
     expect(gestures).toEqual([]);
   });
@@ -256,7 +256,7 @@ describe('a body, and an endpoint without the phone’s sheet', () => {
     const channel = channelOf(() => {}, []);
     const { host, gestures } = hostOf(channel);
     expect(await host.body(SESSION, { ref: 'a'.repeat(64) })).toEqual({ kind: 'gone' });
-    expect((await host.send(SESSION, [answer('desk-k1')])).ok).toBe(false);
+    expect((await host.send(SESSION, [answer('desk-key1')])).ok).toBe(false);
     expect(await host.settleStored(SESSION)).toMatchObject({ ok: false });
     expect(channel.sent).toEqual([]);
     expect(gestures).toEqual([]);

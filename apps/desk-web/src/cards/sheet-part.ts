@@ -10,6 +10,7 @@
 import type { SheetModel, SheetSent } from '@shared/sheet/model';
 import { SheetCardsBodySchema } from '@shared/sheet/cards';
 import { modelOfView, takePage, type HeldPages, type SheetTooLarge, type SheetViewWhole } from '@shared/sheet/view';
+import type { MachineChannel } from './client';
 
 const NONE_TOO_LARGE: SheetTooLarge = { questions: new Set(), outcomes: new Set() };
 
@@ -26,11 +27,22 @@ export type SheetPartView = {
   session: string | null;
 };
 
+/** What the part holds now, replaced whole at each change (so a render keyed by it sees the change). */
+export type SheetPartState = { whole: SheetViewWhole | null; unreadable: boolean; unavailable: boolean };
+
+const NOTHING: SheetPartState = { whole: null, unreadable: false, unavailable: false };
+
+/** The model of `state`'s whole view, with `known`, the verdicts this surface was told of its own keys. */
+export function viewOf(state: SheetPartState, known: readonly SheetSent[]): SheetPartView {
+  const { whole } = state;
+  const made = whole === null ? null : modelOfView(whole, { sent: [...known], closed: {} });
+  return { model: made?.model ?? null, tooLarge: made?.tooLarge ?? NONE_TOO_LARGE, unreadable: state.unreadable, unavailable: state.unavailable, session: whole?.session ?? null };
+}
+
 export class SheetPart {
   #held: HeldPages = null;
-  #whole: SheetViewWhole | null = null;
-  #unreadable = false;
-  #unavailable = false;
+  #state: SheetPartState = NOTHING;
+  #channel: MachineChannel | null = null;
 
   /**
    * One message of the part, as the cards client handed it (a snapshot whose body has a `sheet` field): whether what the
@@ -40,38 +52,48 @@ export class SheetPart {
     const read = SheetCardsBodySchema.safeParse(message);
     if (!read.success) return false;
     const body = read.data;
+    const was = this.#state;
     if (body.sheet.state === 'unavailable') {
-      const was = this.#unavailable;
-      this.#unavailable = true;
-      return !was;
+      if (was.unavailable) return false;
+      this.#state = { ...was, unavailable: true };
+      return true;
     }
     const taken = takePage(this.#held, body.sheet.page);
     this.#held = taken.held;
     if (taken.whole === null) return false;
-    const same = this.#whole !== null && this.#whole.cut === taken.whole.cut && this.#unreadable === body.sheet.unreadable && !this.#unavailable;
-    this.#whole = taken.whole;
-    this.#unreadable = body.sheet.unreadable;
-    this.#unavailable = false;
-    return !same;
+    const same = was.whole !== null && was.whole.cut === taken.whole.cut && was.unreadable === body.sheet.unreadable && !was.unavailable;
+    if (same) return false;
+    this.#state = { whole: taken.whole, unreadable: body.sheet.unreadable, unavailable: false };
+    return true;
   }
 
   /** The subscription ended: nothing of the part is held. */
   end(): void {
     this.#held = null;
-    this.#whole = null;
-    this.#unreadable = false;
-    this.#unavailable = false;
+    this.#state = NOTHING;
+  }
+
+  /** The channel the subscription's messages come over now (null while there is none): a put and a body go on it. */
+  get channel(): MachineChannel | null {
+    return this.#channel;
+  }
+
+  /** The subscription's channel changed (null: it has none now). */
+  over(channel: MachineChannel | null): void {
+    this.#channel = channel;
+  }
+
+  get state(): SheetPartState {
+    return this.#state;
   }
 
   /** The whole view held now, or null. */
   get whole(): SheetViewWhole | null {
-    return this.#whole;
+    return this.#state.whole;
   }
 
-  /** The model of the whole view held now, with `known`, the verdicts this surface was told of its own keys. */
+  /** The model of the whole view held now, with `known` (`viewOf`). */
   view(known: readonly SheetSent[]): SheetPartView {
-    const whole = this.#whole;
-    const made = whole === null ? null : modelOfView(whole, { sent: [...known], closed: {} });
-    return { model: made?.model ?? null, tooLarge: made?.tooLarge ?? NONE_TOO_LARGE, unreadable: this.#unreadable, unavailable: this.#unavailable, session: whole?.session ?? null };
+    return viewOf(this.#state, known);
   }
 }
