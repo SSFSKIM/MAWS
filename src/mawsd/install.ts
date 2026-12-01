@@ -36,7 +36,7 @@ import { defaultProfileDir } from '@shared/daemon/profile';
 import { makePrivateDirectory } from '@shared/host/private-listen';
 import { readOrMintMachineRef } from '@shared/machine/identity-file';
 import type { MachineRef } from '@shared/machine/ref';
-import { flockFile, type FileLock } from './file-lock';
+import { flockFile, LockTimeout, type FileLock } from './file-lock';
 import { ifNewer, installedBuild, installRelease, packOf, pruneReleases, releaseIdentity, releaseProgram, releasesRoot, restoreCurrent, type IfNewerDecision, type InstalledBuild, type InstalledRelease, type Pack, type ReleaseFlip } from './release';
 import { launchdUnit } from './units/launchd';
 import { systemdUnit } from './units/systemd';
@@ -51,9 +51,11 @@ export interface InstallDeps extends UnitDeps {
 export const INSTALL_LOCK = 'install.lock'; // beside the releases (release.ts's releasesRoot); never removed, a lock is on the file
 
 // `--if-newer` refused the pack: the installed release is newer, cannot be ordered against it, or has no identity
+const IF_NEWER_LOCK_MS = 120_000; // board ticket 934: how long --if-newer waits for another install's lock
+
 export class InstallRefusal extends UnitError {
   constructor(
-    readonly reason: Exclude<IfNewerDecision, 'install' | 'same'>,
+    readonly reason: Exclude<IfNewerDecision, 'install' | 'same'> | 'busy',
     message: string,
   ) {
     super(message);
@@ -164,7 +166,16 @@ export async function installDaemon(options: InstallOptions, deps: InstallDeps):
   if (pack === null) return activate(options, deps, unit, null);
 
   mkdirSync(releasesRoot(deps.home), { recursive: true });
-  const release = await (deps.lock ?? flockFile)(join(releasesRoot(deps.home), INSTALL_LOCK), () => deps.notice?.('waiting for another mawsd install to finish'));
+  // board ticket 934: --if-newer is the app's install over SSH, whose remote command lives on when its channel closes
+  // (OpenSSH signals no command without a terminal): its wait is bounded, so an install a person cancelled cannot take the
+  // lock and activate long after; a wait past it is refused `busy`, which changes nothing
+  let release: () => void;
+  try {
+    release = await (deps.lock ?? flockFile)(join(releasesRoot(deps.home), INSTALL_LOCK), () => deps.notice?.('waiting for another mawsd install to finish'), options.ifNewer ? { timeoutMs: IF_NEWER_LOCK_MS } : {});
+  } catch (error) {
+    if (error instanceof LockTimeout) throw new InstallRefusal('busy', `--if-newer: another mawsd install held the machine for ${Math.ceil(error.timeoutMs / 1000)} s; nothing was changed`);
+    throw error;
+  }
   try {
     return await activate(options, deps, unit, pack);
   } finally {
@@ -219,7 +230,7 @@ async function activate(options: InstallOptions, deps: InstallDeps, unit: Unit, 
   return { unit, change, wrapper, linked, maws: { wrapper: mawsWrapper, linked: mawsLinked }, ref, ignoredDelegationId, release };
 }
 
-function refusal(reason: InstallRefusal['reason'], pack: Pack, installed: InstalledBuild): InstallRefusal {
+function refusal(reason: Exclude<InstallRefusal['reason'], 'busy'>, pack: Pack, installed: InstalledBuild): InstallRefusal {
   const named = installed.state === 'absent' ? 'none' : installed.release;
   const why = {
     newer: `the installed release ${named} is newer than ${pack.release}`,

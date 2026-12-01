@@ -4,7 +4,7 @@
 // up and down, and the secret-reading commands' path, `enroll`'s and `endpoint provision`'s (stdin or a prompt, never
 // argv; sent as `secret`; never logged or printed).
 import { createHash } from 'node:crypto';
-import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest';
 import { readOrMintMachineRef } from '@shared/machine/identity-file';
@@ -14,6 +14,7 @@ import { MemoryLock } from '../../test/support/memory-lock';
 import { MawsdScene, sleep, until } from '../../test/support/mawsd-scene';
 import { runCli, sessionHostsLine, type CliDeps } from './cli';
 import { LazyEndpoint, NO_ENDPOINT_MODULE, type EndpointModule } from './endpoint-seam';
+import { LockTimeout, type FileLock } from './file-lock';
 import { REQUEST_TIMEOUT_MS } from './machine-client';
 import { ADMIT_MS, REDEEM_BUDGET_MS } from '@shared/machine/enroll-budgets';
 
@@ -681,6 +682,17 @@ describe('mawsd install --json, --if-newer and --unprivileged', () => {
     managers.userManager = true;
     managers.script('systemctl --user restart mawsd.service', { status: 1, stderr: 'Job for mawsd.service failed.' });
     expect(await json(FLAGS, packed('aaaaaaaa', 1))).toEqual({ code: 1, err: '', answer: { ok: false, reason: 'failed', detail: expect.stringContaining('Job for mawsd.service failed.') } });
+  });
+
+  it('answers busy, exit 1, where another install holds the machine past the wait, and changes nothing', async () => {
+    const held: FileLock = async (path, _waiting, options) => {
+      expect(options).toEqual({ timeoutMs: 120_000 });
+      throw new LockTimeout(path, options!.timeoutMs!);
+    };
+    const ran = await cli(FLAGS, { ...linux(packed('aaaaaaaa', 1)), installLock: held });
+    expect(ran.code).toBe(1);
+    expect(JSON.parse(ran.out)).toEqual({ ok: false, reason: 'busy', detail: expect.stringContaining('another mawsd install held the machine for 120 s; nothing was changed') });
+    expect(existsSync(join(home(), '.local/share/maws/mawsd/current'))).toBe(false);
   });
 
   it('a profile with no unit label is one JSON refusal, exit 1; a usage error stays text', async () => {

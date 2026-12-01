@@ -10,6 +10,7 @@ import { MachineRefSchema } from '@shared/machine/ref';
 import { fakePack, packProgram, type FakeIdentity } from '../../test/support/fake-pack';
 import { FakeManagers } from '../../test/support/fake-units';
 import { MemoryLock } from '../../test/support/memory-lock';
+import { LockTimeout, type FileLock } from './file-lock';
 import { installDaemon, isDefaultProfile, resolveLabel, uninstallDaemon, wrapperPath, wrapperText, type InstallDeps } from './install';
 import { LingerError } from './units/unit';
 
@@ -439,6 +440,22 @@ describe('install --if-newer, under the install lock', () => {
     expect(memory.events).toEqual([]);
     await installDaemon({ profileDir: linuxProfile(), label: 'dev.maws.mawsd', program: linuxProgram() }, deps('linux')); // unflagged
     expect(memory.events).toEqual([`take ${LOCK()}`, `release ${LOCK()}`]);
+  });
+
+  // board ticket 934: the app's install over SSH lives on when its channel closes, so its wait for the lock is bounded
+  it('--if-newer waits 120 s for the lock and is then refused busy, changing nothing; an unflagged install waits as it did', async () => {
+    const asked: Array<{ timeoutMs?: number } | undefined> = [];
+    const held: FileLock = async (path, _waiting, options) => {
+      asked.push(options);
+      if (options?.timeoutMs !== undefined) throw new LockTimeout(path, options.timeoutMs);
+      return () => undefined;
+    };
+    const busy = { ...deps('linux'), lock: held };
+    await expect(installDaemon({ profileDir: linuxProfile(), label: 'dev.maws.mawsd', program: at('aaaaaaaa', { order: 1 }), ifNewer: true }, busy)).rejects.toEqual(refused('busy'));
+    expect(existsSync(current())).toBe(false);
+    expect(managers.calls).toEqual([]);
+    await installDaemon({ profileDir: linuxProfile(), label: 'dev.maws.mawsd', program: at('aaaaaaaa', { order: 1 }) }, busy);
+    expect(asked).toEqual([{ timeoutMs: 120_000 }, {}]);
   });
 
   it('a refused install and a failed activation each release the lock, after the rollback', async () => {

@@ -500,6 +500,16 @@ describe('the cache lock’s flock(1) calls', () => {
     release();
   });
 
+  // board ticket 934: `mawsd install --if-newer`'s bounded wait
+  it('held elsewhere, with a timeout: waits with --wait in whole seconds, and past it rejects LockTimeout', async () => {
+    writeFileSync(join(dir, 'busy'), '');
+    const release = await flockFile(join(dir, '.install-lock'), () => {}, { timeoutMs: 119_500 });
+    expect(flockCalls()).toEqual(['--exclusive --nonblock 3', '--exclusive --wait 120 3']);
+    release();
+    Object.assign(process.env, { FLOCK_EXIT: '1' }); // flock's exit past --wait
+    await expect(flockFile(join(dir, '.install-lock'), () => {}, { timeoutMs: 120_000 })).rejects.toEqual(expect.objectContaining({ name: 'LockTimeout', timeoutMs: 120_000 }));
+  });
+
   it('any other failure of flock refuses with its exit and what it said', async () => {
     Object.assign(process.env, { FLOCK_EXIT: '71', FLOCK_SAY: 'flock: 3: Bad file descriptor' });
     await expect(flockFile(join(dir, '.install-lock'), () => {})).rejects.toThrow(/cannot lock .*\.install-lock: flock exited 71: flock: 3: Bad file descriptor/);
