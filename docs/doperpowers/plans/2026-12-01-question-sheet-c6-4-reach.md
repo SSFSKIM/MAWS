@@ -201,6 +201,15 @@ and the reason for the sheet stays `the surface <name> is alive and suits`.
 
 **The line** (`bandLine`) is unchanged: with a cards registration it reads `<n> open question(s) · <origin>/cards/<machine ref>/s/<session>`.
 
+**As M1 built it** (doperpowers branch `question-sheet-c6-4`), what M3's rig reads:
+
+- `sminos sheet surfaces --json` prints `{"surfaces": [...]}`, each entry the fields of its version plus `alive`, its `url` with one trailing slash taken off; the plain print is unchanged (`<name>  <url>  <reach>  alive|stale`).
+- `sminos sheet probe` prints `{record, open, pending, queued, surface, surfaces, remotes[, facts]}`; `facts` is absent where they were not read (no alive version-2 registration reached, a local one suited first, or the record holds work) and `null` where read and unknown. A `--launch` that is not 32 hex digits exits 1.
+- The choice's debug lines are `sheet: <choice>[ (terminal)]: <why>` with §S3's reasons verbatim; a version-1 `remote` registration alone under SSH gives `no remote surface is alive`.
+- The mod reads the session's directory and the launch id once per `session.start` (`$.env.get('SMINOS_LAUNCH')`: the engine's loader takes only a literal name) and sends both on the probe and on every step event.
+- The privacy rule for a session with no record is `sminos.record_candidate`, the candidate rule taken out of `ensure_record`, which calls it. Beyond R10's list the facts are also unknown for derive's own fork, a pending launch file that is not a whole provenance, and a `streams.json` that is not an object.
+- The Task Board's `board_of` had called the sheet's `suiting`; it keeps the old version-1 rule as its own (the board's registration has no second version), so the board's link and the sheet's choice no longer share a suiting function.
+
 ### §S4 · The writer (M2)
 
 In `src/mawsd/sheet-reach.ts` (new, on the daemon's run path: Node builtins, `./sheet-page/confined-file` and `registrationName`):
