@@ -76,8 +76,9 @@ export async function takesForkOption(deps: SshDeps, env: NodeJS.ProcessEnv, sig
   signal?.addEventListener('abort', stop, { once: true });
   if (signal?.aborted) stop();
   try {
-    const { stderr } = await collect(child);
+    const { code, stderr, error } = await collect(child);
     if (signal?.aborted) throw failure('cancelled', '');
+    if (error !== null || code !== 0) return false; // a -V that failed says nothing of the version
     return takesForkAfterAuthentication(readSshVersion(stderr));
   } finally {
     signal?.removeEventListener('abort', stop);

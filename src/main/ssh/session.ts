@@ -234,14 +234,13 @@ export async function openSshSession(target: SshTarget, deps: SshDeps, ask: SshA
       if (timedOut) throw new SshTimeout(options.timeoutMs!);
       if (fed.failure !== null) throw fed.failure.error;
       if (error !== null) throw failure('connection-lost', error.message);
-      if (code === null || code === 255) {
-        if (code === 255 && !closing && (await masterAlive())) return { code, stdout, stderr };
+      if (code === null || (code === 255 && (closing || !(await masterAlive())))) {
         const gone = failure('connection-lost', classifySshFailure(stderr, null).technical);
         markLost(gone);
         throw lost ?? gone;
       }
       if (stdoutClipped) throw new Error(`the command printed more than ${OUTPUT_LIMIT} bytes`);
-      return { code, stdout, stderr };
+      return { code, stdout, stderr }; // a 255 here is the command's own: the master lives
     },
 
     onLost(listener) {

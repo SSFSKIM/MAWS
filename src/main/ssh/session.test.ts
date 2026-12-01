@@ -135,6 +135,14 @@ describe('openSshSession under a fake ssh', { timeout: 20_000 }, () => {
     }
   });
 
+  it('takes a -V that failed for an older ssh, whatever it printed', async () => {
+    const { deps, entries } = rig({ evaluation: evaluation(), version: 'OpenSSH_10.5p1, LibreSSL 3.3.6\n', versionExit: 255 });
+    const session = await openSshSession(BUILD_BOX, deps, answering(), never);
+    const lists = entries().flatMap((entry) => (entry.argv ? [entry.argv] : []));
+    for (const list of [lists.find((argv) => argv.includes('-G'))!, lists.find(isMaster)!]) expect(list).not.toContain('ForkAfterAuthentication=no');
+    await session.close();
+  });
+
   it('stops while it reads the version and joins it, even when it ignores SIGTERM, and starts nothing after', async () => {
     const { deps, entries, leftovers } = rig({ evaluation: evaluation(), versionHang: true });
     const stop = new AbortController();
@@ -445,9 +453,11 @@ describe('openSshSession under a fake ssh', { timeout: 20_000 }, () => {
   });
 
   it('fails a command whose output passed the limit instead of handing back a clipped stdout', async () => {
-    const { deps } = rig({ evaluation: evaluation(), channels: { "sh -c 'big'": { code: 0, stdout: 'x'.repeat(4 * 1024 * 1024 + 10) } } });
+    const big = 'x'.repeat(4 * 1024 * 1024 + 10);
+    const { deps } = rig({ evaluation: evaluation(), channels: { "sh -c 'big'": { code: 0, stdout: big }, "sh -c 'big255'": { code: 255, stdout: big } } });
     const session = await openSshSession(BUILD_BOX, deps, answering(), never);
     await expect(session.run({ sh: 'big' })).rejects.toThrow(/more than/);
+    await expect(session.run({ sh: 'big255' })).rejects.toThrow(/more than/); // the command's own 255, with the master alive
     await session.close();
   });
 

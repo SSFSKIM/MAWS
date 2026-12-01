@@ -16,17 +16,25 @@
 // are under the system temporary directory, as in the product, where the control socket's path stays under the Unix
 // limit.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { channelArgs } from './args';
+import { channelArgs, readSshVersion } from './args';
 import { listConfigHosts } from './config-hosts';
 import { openSshSession, SSH_PROGRAM } from './session';
 import type { SshAsk, SshPrompt, SshSession, SshTarget } from './types';
 
 const SSHD = '/usr/sbin/sshd';
+
+// From OpenSSH 9.8 sshd refuses a source address for a while after it failed to sign in, and this file fails sign-ins
+// from 127.0.0.1 on purpose; an older sshd does not know the option and refuses it as fatal. macOS's sshd and ssh are
+// one OpenSSH build, so the client's version stands for the server's.
+function penalties(): string[] {
+  const version = readSshVersion(spawnSync(SSH_PROGRAM, ['-V'], { encoding: 'utf8' }).stderr);
+  return version !== null && (version.major > 9 || (version.major === 9 && version.minor >= 8)) ? ['PerSourcePenalties no'] : [];
+}
 
 // Everything sshd_config(5) would otherwise look for under the account's home, pointed into scratch or turned off.
 function serverConfig(path: (name: string) => string, forwarding: 'no' | 'local'): string[] {
@@ -68,7 +76,6 @@ describe.skipIf(process.platform !== 'darwin')('the SSH connection against real 
   const listeners: Server[] = [];
   const ports = { destination: 0, jump: 0, closed: 0, silent: 0 };
   const fingerprints: Record<string, string> = {};
-  let personKnownHosts: number | null = null;
   const env: NodeJS.ProcessEnv = { ...process.env };
   delete env.SSH_AUTH_SOCK;
 
@@ -84,7 +91,7 @@ describe.skipIf(process.platform !== 'darwin')('the SSH connection against real 
     writeFileSync(
       path(`${name}.sshd`),
       [
-        `Port ${port}`, 'ListenAddress 127.0.0.1', `HostKey ${path(hostKey)}`, ...serverConfig(path, name === 'jump' ? 'local' : 'no'), '',
+        `Port ${port}`, 'ListenAddress 127.0.0.1', `HostKey ${path(hostKey)}`, ...serverConfig(path, name === 'jump' ? 'local' : 'no'), ...penalties(), '',
       ].join('\n'),
     );
     const child = spawn(SSHD, ['-D', '-e', '-f', path(`${name}.sshd`)], { stdio: ['ignore', 'ignore', 'pipe'] });
@@ -105,7 +112,6 @@ describe.skipIf(process.platform !== 'darwin')('the SSH connection against real 
     mkdirSync(scratch, { recursive: true });
     root = mkdtempSync(join(scratch, 'sshd-'));
     runs = mkdtempSync(join(tmpdir(), 'st-'));
-    personKnownHosts = mtimeOf(join(homedir(), '.ssh', 'known_hosts'));
     keygen('host-a');
     keygen('host-a-replaced');
     keygen('host-b');
@@ -124,11 +130,18 @@ describe.skipIf(process.platform !== 'darwin')('the SSH connection against real 
     ports.silent = (silent.address() as { port: number }).port;
   }, 60_000);
 
-  afterAll(async () => {
+  afterAll(() => {
     for (const { child } of servers) child.kill('SIGTERM');
     for (const server of listeners) server.close();
+    const hostKeys = ['host-a', 'host-a-replaced', 'host-b'].map((key) => textOf(path(`${key}.pub`)).split(' ')[1]).filter(Boolean);
     if (root) rmSync(root, { recursive: true, force: true });
     if (runs) rmSync(runs, { recursive: true, force: true });
+    // The person's known files hold none of the scratch host keys. By content, not mtime: the person or another
+    // session may write their own known_hosts while this runs.
+    for (const file of ['known_hosts', 'known_hosts2']) {
+      const text = textOf(join(homedir(), '.ssh', file));
+      expect(hostKeys.filter((key) => text.includes(key))).toEqual([]);
+    }
   });
 
   const sessions: SshSession[] = [];
@@ -137,10 +150,6 @@ describe.skipIf(process.platform !== 'darwin')('the SSH connection against real 
     expect(readdirSync(runs)).toEqual([]); // every run's directory removed
     expect(processesUnder(runs)).toEqual([]); // and every ssh and helper ended
     expect(processesUnder(root).filter((line) => !line.includes('.sshd'))).toEqual([]); // a jump's ssh, which names the config
-  });
-
-  afterAll(() => {
-    expect(mtimeOf(join(homedir(), '.ssh', 'known_hosts'))).toBe(personKnownHosts); // the person's known_hosts untouched
   });
 
   let configs = 0;
@@ -405,11 +414,11 @@ describe.skipIf(process.platform !== 'darwin')('the SSH connection against real 
   });
 });
 
-function mtimeOf(file: string): number | null {
+function textOf(file: string): string {
   try {
-    return statSync(file).mtimeMs;
+    return readFileSync(file, 'utf8');
   } catch {
-    return null;
+    return '';
   }
 }
 
@@ -430,10 +439,14 @@ function processesUnder(dir: string): string[] {
 
 function masterPid(socket: string): number {
   const line = processesUnder(socket).find((entry) => entry.includes(' -M '));
-  if (!line) throw new Error(`no master: ${JSON.stringify(processesUnder('ssh'))} ${socket}`);
+  if (!line) throw new Error('no master found under the run’s scratch directory'); // nothing of the machine's other processes
   return Number(line.trim().split(/\s+/)[0]);
 }
 
-async function until(condition: () => boolean): Promise<void> {
-  while (!condition()) await new Promise((resolve) => setTimeout(resolve, 20));
+async function until(condition: () => boolean, limitMs = 20_000): Promise<void> {
+  const deadline = Date.now() + limitMs;
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error(`still waiting after ${limitMs} ms`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 }
