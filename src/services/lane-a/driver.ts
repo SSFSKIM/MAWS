@@ -423,7 +423,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
             return stateEnded(s, stream, 'the bridge’s stream lost events');
           } else if (line.type === 'delivered') {
             const key = record(line.key) ?? {};
-            s.lane.fate(key, String(line.outcome), typeof line.uuid === 'string' ? line.uuid : undefined, typeof line.reason === 'string' ? line.reason : undefined);
+            s.lane.fate(key, String(line.outcome), typeof line.uuid === 'string' ? line.uuid : undefined, typeof line.reason === 'string' ? line.reason : undefined, line.hold === 'panel' ? 'panel' : undefined);
           } else if (line.type === 'agent') s.agents.event(line);
           else if (s.fold.event(line)) dirty = true;
         }

@@ -117,6 +117,29 @@ describe('the delivery lane', () => {
     expect(await idle).toEqual({ key: { writer: 'maws/ref', seq: 2 }, state: 'refused', reason: 'the prompt was dropped: queue full' });
   });
 
+  // sminos 1.70.2's `delivered held`: why a submitted send waits, a panel open in the terminal, until the bridge says it
+  // no longer does or the send settles; not a fate, and an outcome no bridge has yet is ignored
+  it('carries a submitted send’s hold until the bridge clears it, and drops it once the send settles', async () => {
+    const { lane, changes } = laneWith(async () => submitted);
+    const key = { writer: 'maws/ref', seq: 1 };
+    await lane.send('one');
+    const before = changes();
+    lane.fate(key, 'held', undefined, undefined, 'panel');
+    expect(lane.entries()).toEqual([expect.objectContaining({ state: 'submitted', hold: 'panel' })]);
+    expect(changes()).toBe(before + 1);
+    lane.fate(key, 'held', undefined, undefined, 'panel'); // said again: nothing changes
+    expect(changes()).toBe(before + 1);
+    lane.fate(key, 'held');
+    expect(lane.entries()[0]).not.toHaveProperty('hold');
+    lane.fate(key, 'held', undefined, undefined, 'panel');
+    lane.fate(key, 'waiting-for-something-new');
+    expect(lane.entries()[0]).toMatchObject({ state: 'submitted', hold: 'panel' });
+    lane.fate(key, 'entered', 'row-1');
+    expect(lane.entries()).toEqual([{ key, at: expect.any(String), state: 'entered', uuid: 'row-1' }]);
+    lane.fate(key, 'held', undefined, undefined, 'panel'); // late, for a settled send
+    expect(lane.entries()[0]).not.toHaveProperty('hold');
+  });
+
   it('answers a send still submitted at its bound, its later fate arriving in the entries', async () => {
     const { lane } = laneWith(async () => submitted);
     expect(await lane.send('one')).toEqual({ key: { writer: 'maws/ref', seq: 1 }, state: 'submitted' });

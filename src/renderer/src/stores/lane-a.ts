@@ -43,6 +43,8 @@ export interface PendingSend {
   text: string;
   state: 'sending' | 'queued' | 'refused' | 'unconfirmed';
   reason: string | null;
+  // `queued` only: why the session holds it, as its bridge says (`panel`: a panel open in the terminal holds its input)
+  hold?: 'panel';
   // Dismissed while still open: the strip draws it no more, but it is kept, still waiting for the grant gate
   // (`waitingGrants`), until its delivery settles
   hidden?: true;
@@ -108,12 +110,13 @@ export const useLaneACatalog = (appSessionId: AppSessionId): LaneACatalog | null
 export const sameKey = (a: DeliveryKey, b: DeliveryKey): boolean => a.writer === b.writer && a.seq === b.seq;
 
 // A held send's fate as its delivery says it; undefined: the delivery says nothing new (no entry, or still on its way).
-function fateOf(delivery: LaneADelivery | undefined): Pick<PendingSend, 'state' | 'reason'> | 'entered' | undefined {
+function fateOf(delivery: LaneADelivery | undefined): Pick<PendingSend, 'state' | 'reason' | 'hold'> | 'entered' | undefined {
   if (!delivery) return undefined;
   if (delivery.state === 'entered') return 'entered';
   if (delivery.state === 'refused') return { state: 'refused', reason: delivery.reason ?? null };
   if (delivery.state === 'unconfirmed') return { state: 'unconfirmed', reason: delivery.reason ?? null };
-  return { state: delivery.state === 'submitted' ? 'queued' : 'sending', reason: null };
+  if (delivery.state === 'submitted') return { state: 'queued', reason: null, ...(delivery.hold !== undefined && { hold: delivery.hold }) };
+  return { state: 'sending', reason: null };
 }
 
 const isOpen = (send: PendingSend): boolean => send.state === 'sending' || send.state === 'queued';
@@ -132,10 +135,11 @@ function follow(sends: readonly PendingSend[], state: LaneAState | null): readon
       changed = true;
       continue;
     }
-    if (fate === undefined || (fate.state === send.state && fate.reason === send.reason)) next.push(send);
+    if (fate === undefined || (fate.state === send.state && fate.reason === send.reason && fate.hold === send.hold)) next.push(send);
     else {
       changed = true;
       const moved: PendingSend = { ...send, ...fate };
+      if (fate.hold === undefined) delete moved.hold;
       if (fate.state === 'unconfirmed') delete moved.hidden;
       next.push(moved);
     }

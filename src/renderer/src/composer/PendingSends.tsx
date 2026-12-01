@@ -3,8 +3,10 @@
 // words are lost and the draft typed since is never touched. One on its way reads "Sending…"; one the session's bridge
 // took and the session holds until it can take it reads "Queued" (a terminal's engine starts a prompt handed to it with
 // no turn running only once it is idle, which can be long after the send), with Dismiss alone, which hides it: the
-// words may yet arrive, and the bridge names no entry for two held with one text, so only the person can clear such a
-// row. An entry leaves once its words entered; a refused one shows the bridge's reason, and one whose stream went before
+// words may yet arrive, and a bridge before sminos 1.70.1 names no entry for two held with one text, so only the person
+// can clear such a row. While the bridge says a panel open in the terminal holds it (/usage, /model, ...: the engine
+// starts nothing queued until a key closes the panel, and typing there goes to the panel), the row says how to let it
+// in (sminos 1.70.2's `delivered held`; an older bridge's row says Queued alone). An entry leaves once its words entered; a refused one shows the bridge's reason, and one whose stream went before
 // it said shows "may not have arrived", each with Send again (a new key) and Dismiss. The lane A store keeps the entries
 // (`pendingSends`), following the session's deliveries.
 import type { AppSessionId } from '@shared/graph/ids';
@@ -18,6 +20,7 @@ export const PENDING_SEND = {
   label: 'Messages not confirmed yet',
   sending: 'Sending…',
   queued: 'Queued', // the app's word for a message the session holds to read later (the sidebar's quick reply says it too)
+  panel: 'Close the panel open in the terminal (Esc) to send it.', // why a queued one waits: a panel there holds its input
   refused: (reason: string | null) => (reason ? `Not sent: ${reason}` : 'Not sent'), // the word cut (C79)
   unconfirmed: 'May not have arrived',
   again: 'Send again',
@@ -46,22 +49,29 @@ export function PendingSends({ appSessionId, client = ipc }: { appSessionId: App
   return (
     <ul aria-label={PENDING_SEND.label} className="m-0 flex list-none flex-col gap-1 p-0">
       {sends.map((send) => (
-        <li key={`${send.key.writer}:${send.key.seq}`} data-pending-send={send.state} className="flex min-w-0 items-baseline gap-2 rounded-md border border-border bg-bg-raised px-2.5 py-1.5 text-ui-sm">
-          <span className="min-w-0 flex-1 truncate text-fg" title={send.text}>
-            {send.text}
-          </span>
-          <span className={`shrink-0 ${send.state === 'refused' ? 'text-danger' : 'text-fg-muted'}`}>
-            {send.state === 'sending' ? PENDING_SEND.sending : send.state === 'queued' ? PENDING_SEND.queued : send.state === 'refused' ? PENDING_SEND.refused(send.reason) : PENDING_SEND.unconfirmed}
-          </span>
-          {(send.state === 'refused' || send.state === 'unconfirmed') && (
-            <button type="button" className={BUTTON} onClick={() => void sendAgain(appSessionId, send, client)}>
-              {PENDING_SEND.again}
-            </button>
-          )}
-          {send.state !== 'sending' && (
-            <button type="button" className={BUTTON} onClick={() => dismissPendingSend(appSessionId, send.key)}>
-              {PENDING_SEND.dismiss}
-            </button>
+        <li key={`${send.key.writer}:${send.key.seq}`} data-pending-send={send.state} className="flex min-w-0 flex-col gap-0.5 rounded-md border border-border bg-bg-raised px-2.5 py-1.5 text-ui-sm">
+          <div className="flex min-w-0 items-baseline gap-2">
+            <span className="min-w-0 flex-1 truncate text-fg" title={send.text}>
+              {send.text}
+            </span>
+            <span className={`shrink-0 ${send.state === 'refused' ? 'text-danger' : 'text-fg-muted'}`}>
+              {send.state === 'sending' ? PENDING_SEND.sending : send.state === 'queued' ? PENDING_SEND.queued : send.state === 'refused' ? PENDING_SEND.refused(send.reason) : PENDING_SEND.unconfirmed}
+            </span>
+            {(send.state === 'refused' || send.state === 'unconfirmed') && (
+              <button type="button" className={BUTTON} onClick={() => void sendAgain(appSessionId, send, client)}>
+                {PENDING_SEND.again}
+              </button>
+            )}
+            {send.state !== 'sending' && (
+              <button type="button" className={BUTTON} onClick={() => dismissPendingSend(appSessionId, send.key)}>
+                {PENDING_SEND.dismiss}
+              </button>
+            )}
+          </div>
+          {send.state === 'queued' && send.hold === 'panel' && (
+            <p data-pending-hold="panel" className="m-0 text-fg-muted">
+              {PENDING_SEND.panel}
+            </p>
           )}
         </li>
       ))}

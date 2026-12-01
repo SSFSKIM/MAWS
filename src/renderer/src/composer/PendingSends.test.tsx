@@ -48,6 +48,16 @@ describe('the pending-send strip', () => {
     ]);
   });
 
+  // sminos 1.70.2: a queued send a panel in the terminal holds says how to let it in; one its bridge names no hold for
+  // (an older bridge's) says Queued alone
+  it('says how to let in a queued send that a panel open in the terminal holds, and nothing more for one without a hold', () => {
+    useLaneA.setState({ pendingSends: new Map([[APP, [{ key: { writer: 'w1', seq: 1 }, text: 'one', state: 'queued', reason: null, hold: 'panel' }, { key: { writer: 'w1', seq: 2 }, text: 'two', state: 'queued', reason: null }]]]) });
+    render(<PendingSends appSessionId={APP} />);
+    const rows = screen.getAllByRole('listitem');
+    expect(rows.map((row) => row.textContent)).toEqual([`oneQueued${PENDING_SEND.dismiss}${PENDING_SEND.panel}`, `twoQueued${PENDING_SEND.dismiss}`]);
+    expect(PENDING_SEND.panel).toBe('Close the panel open in the terminal (Esc) to send it.');
+  });
+
   // the word cut (C79): a refused send says it was not sent, with the bridge's reason
   it('says Not sent with the reason a refused send has, and Not sent alone without one', () => {
     useLaneA.setState({ pendingSends: new Map([[APP, [{ key: { writer: 'w1', seq: 1 }, text: 'one', state: 'refused', reason: 'the prompt was cleared in the terminal' }, { key: { writer: 'w1', seq: 2 }, text: 'two', state: 'refused', reason: null }]]]) });
