@@ -13,6 +13,10 @@
 // - the fate is tracked by the key: `submitted` at the post's answer, then `entered` or `refused` from the state stream;
 //   a send still `submitted` when that stream ends is `unconfirmed` once its fresh snapshot arrives, since the stream
 //   that would have named its fate is gone. Settled entries are kept a while for the renderer;
+// - while a taken send waits, the stream may say why (`delivered held`, sminos 1.70.2: `hold: "panel"`, a panel open in the
+//   terminal holding the session's input, or `"stalled"`, waiting past the time a prompt takes; `null` once not); the
+//   entry carries it until it settles or the stream is lost.
+//   It is no fate, and a hold this app does not know is ignored;
 // - a bridge lost for a while refuses only what waits: the send being posted keeps retrying on the same lane, so no later
 //   key passes the bridge's mark first. The lane's final close (the session gone) posts nothing more.
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -134,10 +138,28 @@ export class DeliveryLane {
     else if (outcome === 'refused') this.settle(send, 'refused', { reason: reason ?? 'the session refused it' });
   }
 
+  // A `delivered held` from the state stream, no fate: why an open send waits (`panel`, `stalled`), or that it no longer
+  // does (null).
+  hold(key: { writer?: unknown; seq?: unknown }, hold: 'panel' | 'stalled' | null): void {
+    const send = this.sends.find((s) => sameKey(s.key, key));
+    if (!send || FINAL.has(send.state) || (send.hold ?? null) === hold) return;
+    if (hold === null) delete send.hold;
+    else send.hold = hold;
+    this.options.changed();
+  }
+
   // The state stream ended: a submitted send, and the one whose post is out, may have had their fate on it.
   streamLost(): void {
     this.down = true;
-    for (const s of this.sends) if (s.state === 'submitted' || s === this.head) s.lost = 'lost';
+    let held = false;
+    for (const s of this.sends) {
+      if (s.state === 'submitted' || s === this.head) s.lost = 'lost';
+      if (s.hold !== undefined) {
+        delete s.hold; // the stream that would say it ended is gone
+        held = true;
+      }
+    }
+    if (held) this.options.changed();
   }
 
   // Its fresh snapshot came: a submitted send whose fate went with the lost stream is unconfirmed; the one whose post is
@@ -152,7 +174,7 @@ export class DeliveryLane {
   }
 
   entries(): LaneADelivery[] {
-    return this.sends.map(({ key, at, state, uuid, reason }) => ({ key, at, state, ...(uuid !== undefined && { uuid }), ...(reason !== undefined && { reason }) }));
+    return this.sends.map(({ key, at, state, uuid, reason, hold }) => ({ key, at, state, ...(uuid !== undefined && { uuid }), ...(reason !== undefined && { reason }), ...(hold !== undefined && { hold }) }));
   }
 
   // The bridge went away: what is waiting behind the send being posted is refused. The lane stays, so a send still
@@ -216,6 +238,7 @@ export class DeliveryLane {
 
   private settle(send: Send, state: 'entered' | 'refused' | 'unconfirmed', extra: { uuid?: string; reason?: string; code?: string }): void {
     send.state = state;
+    delete send.hold; // a settled send waits on nothing
     if (state === 'entered') {
       delete send.reason; // an unconfirmed send's doubt, answered
       delete send.code;

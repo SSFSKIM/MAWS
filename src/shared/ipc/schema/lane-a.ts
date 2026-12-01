@@ -55,6 +55,11 @@ export const LaneADeliverySchema = z.strictObject({
   state: z.enum(['queued', 'submitted', 'entered', 'refused', 'unconfirmed']),
   uuid: z.string().optional(), // the row it became (`entered`)
   reason: z.string().optional(), // why not (`refused`, `unconfirmed`)
+  // Why a taken send waits, while the bridge says so (sminos 1.70.2's `delivered held`): `panel`, the session says a panel
+  // open in the terminal (/usage, /model, ...) holds its input until a key closes it; `stalled`, it has waited past the
+  // time a prompt takes with nothing the session says to explain it (a panel the engine reports as busy while a
+  // background agent runs). Absent from an older bridge's.
+  hold: z.enum(['panel', 'stalled']).optional(),
 });
 export type LaneADelivery = z.infer<typeof LaneADeliverySchema>;
 

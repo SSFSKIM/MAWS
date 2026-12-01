@@ -1372,6 +1372,24 @@ describe('sends', () => {
     expect(await h.driver.send(APP, 'words')).toEqual({ key: { writer, seq: 1 }, state: 'refused', reason: 'the row was refused: a hook denied it' });
   });
 
+  it('reads the bridge’s `delivered held` as the hold of a submitted send, and its clearing as none', async () => {
+    const { b, h } = await liveBridge();
+    b.answer('deliver', () => ({ status: 200, body: { ok: true, result: { submitted: true } } }));
+    await h.driver.send(APP, 'words');
+    await expect.poll(() => h.state()?.deliveries[0]?.state).toBe('submitted');
+    b.emit({ type: 'delivered', key: { writer, seq: 1 }, outcome: 'held', hold: 'panel' });
+    await expect.poll(() => h.state()?.deliveries[0]?.hold).toBe('panel');
+    // a hold this app does not know (a newer bridge's) is ignored: it neither names nor clears one
+    b.emit({ type: 'delivered', key: { writer, seq: 1 }, outcome: 'held', hold: 'a-dialog-of-a-newer-bridge' });
+    b.emit({ type: 'delivered', key: { writer, seq: 1 }, outcome: 'held' });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(h.state()?.deliveries[0]?.hold).toBe('panel');
+    b.emit({ type: 'delivered', key: { writer, seq: 1 }, outcome: 'held', hold: 'stalled' });
+    await expect.poll(() => h.state()?.deliveries[0]?.hold).toBe('stalled');
+    b.emit({ type: 'delivered', key: { writer, seq: 1 }, outcome: 'held', hold: null });
+    await expect.poll(() => h.state()?.deliveries[0]).not.toHaveProperty('hold');
+  });
+
   it('makes a send unconfirmed when the state stream is lost while it is submitted', async () => {
     const { b, h } = await liveBridge();
     b.answer('deliver', () => ({ status: 200, body: { ok: true, result: { submitted: true } } })); // the fate never comes
