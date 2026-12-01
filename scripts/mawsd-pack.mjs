@@ -12,8 +12,8 @@
 //                                index.html is refused unless --no-page packs without it (a mawsd of such a pack reads
 //                                `no-bundle`), for the callers that pack what a main-only or an e2e build made
 //   node_modules/…               the production closure of the externals the bundle guard allows (zod, the MCP SDK,
-//                                node-pty), copied from the installed tree as Node would resolve them; node-pty only
-//                                as it loads on the pack's platform (trimNodePty)
+//                                node-pty), copied from the installed tree as Node would resolve them; on Linux,
+//                                node-pty only as it loads there (trimNodePty)
 //   bin/maws-session-host        the session host for the pack's platform (docs/doperpowers/plans/2026-10-31-p5-o16-holder.md,
 //                                M1): the committed prebuild native/session-host/prebuilds/<platform>-<arch>/, mode 0755;
 //                                required on Linux, where every lane B launch runs under it; its `--version` is a
@@ -79,11 +79,13 @@ function resolvePackage(root, from, name) {
   }
 }
 
-// node-pty as it loads at run time (board ticket 934): its lib/utils.js takes the addon from build/Release, else
-// prebuilds/<platform>-<arch>, and on macOS lib/unixTerminal.js runs spawn-helper from the same directory. The pack
-// keeps package.json, LICENSE, lib/ (its tests and source maps aside) and, of that one directory, the addon and the
-// helper; the sources, winpty and conpty, the build's intermediates and every other platform's prebuild (59 MB of the
-// package's 64 on Linux) go. A package with no addon for the pack's platform refuses the pack.
+// node-pty in a Linux pack, as it loads there (board ticket 934): the pack is uploaded to a host over SSH, and of node-pty's
+// 64 MB, 59 are other platforms' prebuilds. Its lib/utils.js tries build/Release, then build/Debug, then
+// prebuilds/<platform>-<arch>, and takes the first that loads; on Linux node-pty ships no prebuild, so the addon is the
+// one CI built, in build/Release. The pack keeps package.json, LICENSE, lib/ (its tests and source maps aside) and, of
+// that one directory, the addon (and spawn-helper, where a platform has one); the sources, winpty and conpty, the
+// build's intermediates and every prebuild go. A package with no addon there refuses the pack. A Mac pack is not
+// trimmed: its loader's fallback from a stale build to the prebuild (the remote bench's packs) needs both.
 export function trimNodePty(dir, platform, arch) {
   const native = ['build/Release', `prebuilds/${platform}-${arch}`].find((at) => existsSync(join(dir, at, 'pty.node')));
   if (native === undefined) throw new Error(`node-pty has no addon for ${platform}-${arch} (build/Release/pty.node or prebuilds/${platform}-${arch}/pty.node)`);
@@ -292,7 +294,7 @@ export async function pack({
       const from = join(root, dir);
       cpSync(from, join(staged, dir), { recursive: true, filter: (path) => relative(from, path).split('/')[0] !== 'node_modules' });
     }
-    trimNodePty(join(staged, 'node_modules', 'node-pty'), platform, arch);
+    if (platform === 'linux') trimNodePty(join(staged, 'node_modules', 'node-pty'), platform, arch); // a Mac pack keeps node-pty whole
     if (existsSync(electronManifest)) cpSync(electronManifest, join(staged, 'packaging', 'mawsd', 'electron.json')); // P5 O5 M6: the render runtime's pin
     else if (render) throw new Error(`--render needs the render runtime's pin, ${electronManifest}`);
     let node = null;

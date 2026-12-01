@@ -362,10 +362,10 @@ esac
   assert.equal(readFileSync(dest, 'utf8'), 'pack zip bytes');
 });
 
-// board ticket 934 (docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, A23): node-pty in the pack is what loads
-// at run time. Its lib/utils.js loads the addon from build/Release, then prebuilds/<platform>-<arch>, and on macOS its
-// lib/unixTerminal.js runs spawn-helper beside it; everything else in the package (the sources, winpty and conpty, the
-// build's intermediates and every other platform's prebuild, 59 MB of 64) is uploaded over SSH for nothing.
+// board ticket 934 (docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, A23): node-pty in a Linux pack is what
+// loads there, the addon CI built in build/Release and the code that loads it; everything else in the package (the
+// sources, winpty and conpty, the build's intermediates and every prebuild, 59 MB of 64) is uploaded over SSH for
+// nothing. A Mac pack keeps it whole.
 function nodePtyAsInstalled({ built }) {
   const at = (path) => join(root, 'node_modules/node-pty', path);
   rmSync(at('build'), { recursive: true, force: true });
@@ -398,11 +398,11 @@ test('a Linux pack’s node-pty is its own build’s addon and the code that loa
   assert.ok(!existsSync(join(pty, 'prebuilds')));
 });
 
-test('a Mac pack from node-pty’s prebuild keeps that prebuild alone, its spawn-helper executable', async () => {
-  nodePtyAsInstalled({ built: false });
+test('a Mac pack keeps node-pty whole, as installed: its loader falls back from a stale build to the prebuild', async () => {
+  nodePtyAsInstalled({ built: true });
   const at = await pack({ root, out: join(dir, 'dist'), platform: 'darwin', arch: 'arm64', commit: 'a1b2c3d4', build: false, ...quiet });
   const pty = join(at, 'node_modules/node-pty');
-  assert.deepEqual(listing(pty), ['LICENSE', ...KEPT_LIB, 'package.json', 'prebuilds', 'prebuilds/darwin-arm64', 'prebuilds/darwin-arm64/pty.node', 'prebuilds/darwin-arm64/spawn-helper'].sort());
+  assert.deepEqual(listing(pty), listing(join(root, 'node_modules/node-pty')));
   assert.equal(statSync(join(pty, 'prebuilds/darwin-arm64/spawn-helper')).mode & 0o111, 0o111);
 });
 

@@ -22,7 +22,7 @@ const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 // One repository's releases as the API keeps them. `failUpload(name)` makes that upload throw after leaving the
 // half-written asset GitHub leaves (state `starter`).
-function fakeReleases({ failUpload = () => false, raceCreate = false } = {}) {
+function fakeReleases({ failUpload = () => false, raceCreate = false, probe = null } = {}) {
   const releases = [];
   const calls = [];
   let next = 1;
@@ -51,6 +51,13 @@ function fakeReleases({ failUpload = () => false, raceCreate = false } = {}) {
       calls.push(['delete', asset.name]);
       const held = releases.find((r) => r.id === release.id);
       held.assets = held.assets.filter((a) => a.id !== asset.id);
+    },
+    // the token-free download URL: a whole asset answers, anything else is not there
+    async published(tag, name) {
+      calls.push(['probe', name]);
+      if (probe) return probe(tag, name);
+      const release = releases.find((r) => r.tag === tag);
+      return Boolean(release?.assets.some((a) => a.name === name && a.state === 'uploaded'));
     },
     async uploadAsset(release, name, bytes) {
       calls.push(['upload', name]);
@@ -87,7 +94,7 @@ test('a pack built from another identity than the checkout is refused', () => {
 test('a first publication makes the day’s release and uploads both archives, then the manifest last', async () => {
   const { api, releases, calls } = fakeReleases();
   assert.deepEqual(await run(api), { tag: 'mawsd-packs-2026-12-01', published: true });
-  assert.deepEqual(calls.filter(([kind]) => kind !== 'get' && kind !== 'list'), [['create', 'mawsd-packs-2026-12-01', SHA], ['upload', names.x64], ['upload', names.arm64], ['upload', names.manifest]]);
+  assert.deepEqual(calls.filter(([kind]) => kind !== 'get' && kind !== 'list' && kind !== 'probe'), [['create', 'mawsd-packs-2026-12-01', SHA], ['upload', names.x64], ['upload', names.arm64], ['upload', names.manifest]]);
   const [release] = releases;
   assert.deepEqual(release.assets.map((a) => [a.name, a.state]), [[names.x64, 'uploaded'], [names.arm64, 'uploaded'], [names.manifest, 'uploaded']]);
   assert.deepEqual(JSON.parse(release.assets[2].bytes.toString()), manifest());
@@ -252,4 +259,75 @@ test('the API client: a lost race to create is null, assets are read page by pag
   assert.deepEqual(seen.at(-1), ['POST', 'https://uploads.github.com/repos/o/r/releases/7/assets?name=mawsd-x.json', 'Bearer tok']);
   assert.deepEqual(seen.at(-2), ['DELETE', 'https://api.github.com/repos/o/r/releases/assets/3', 'Bearer tok']);
   assert.ok(seen.every(([, , auth]) => auth === 'Bearer tok'));
+});
+
+test('a manifest the listing missed but its download URL serves stops the run before any deletion', async () => {
+  const { api, releases, calls } = fakeReleases({ probe: () => true });
+  await run(api);
+  // the listing, read while another commit's publisher changed the release, does not show the manifest
+  const listAssets = api.listAssets;
+  api.listAssets = async (release) => (await listAssets(release)).filter((a) => a.name !== names.manifest);
+  calls.length = 0;
+  const before = releases[0].assets.map((a) => a.id);
+  assert.deepEqual(await run(api), { tag: 'mawsd-packs-2026-12-01', published: false });
+  assert.deepEqual(calls.filter(([kind]) => kind === 'delete' || kind === 'upload'), []);
+  assert.deepEqual(releases[0].assets.map((a) => a.id), before);
+});
+
+test('a download URL that answers neither present nor absent stops the run before any deletion', async () => {
+  let failArm64 = true;
+  const { api, calls } = fakeReleases({ failUpload: (name) => failArm64 && name === names.arm64 });
+  await assert.rejects(run(api));
+  failArm64 = false;
+  api.published = async () => {
+    throw new Error('GET …/mawsd-c.json: 502');
+  };
+  calls.length = 0;
+  await assert.rejects(run(api), /502/);
+  assert.deepEqual(calls.filter(([kind]) => kind === 'delete' || kind === 'upload'), []);
+});
+
+// The review's page-boundary case, over GitHub's routes: the manifest is on page 2 when page 1 is read; another
+// commit's publisher then deletes an asset of page 1, so page 2 starts one later and the manifest is on no page read.
+test('over the API: a manifest that moves to an earlier page while the assets are paged is never taken for absent', async () => {
+  const tag = 'mawsd-packs-2026-12-01';
+  const assets = [
+    ...Array.from({ length: 98 }, (_, i) => ({ id: i + 1, name: `mawsd-${'d'.repeat(40)}-${i}.tar.gz`, state: 'uploaded' })),
+    { id: 200, name: names.x64, state: 'uploaded' },
+    { id: 201, name: names.arm64, state: 'uploaded' },
+    { id: 202, name: names.manifest, state: 'uploaded' },
+  ];
+  const seen = [];
+  const fetch = async (url, init = {}) => {
+    const method = init.method ?? 'GET';
+    seen.push([method, url, init.headers?.authorization ?? null]);
+    const { hostname, pathname, searchParams } = new URL(url);
+    if (hostname === 'github.com' && pathname === `/SSFSKIM/MAWS/releases/download/${tag}/${names.manifest}`) {
+      return assets.some((a) => a.name === names.manifest) ? new Response(null, { status: 302, headers: { location: 'https://objects.example/x' } }) : new Response('Not Found', { status: 404 });
+    }
+    if (pathname === `/repos/SSFSKIM/MAWS/releases/tags/${tag}`) return new Response(JSON.stringify({ id: 7, tag_name: tag }), { status: 200 });
+    if (pathname === '/repos/SSFSKIM/MAWS/releases/7/assets' && method === 'GET') {
+      const page = Number(searchParams.get('page'));
+      const body = assets.slice((page - 1) * 100, page * 100);
+      if (page === 1) assets.splice(0, 1); // the other publisher's deletion, just after page 1 was served
+      return new Response(JSON.stringify(body), { status: 200 });
+    }
+    return new Response('unexpected', { status: 500 });
+  };
+  const api = githubApi({ repo: 'SSFSKIM/MAWS', token: 'tok', fetch });
+  // the manifest is the first asset of page 2 (index 100); the deletion moves it to index 99, on the page already read
+  assert.equal(assets.findIndex((a) => a.name === names.manifest), 100);
+  assert.deepEqual(await publish({ api, manifest: manifest(), archive: (name) => bytesOf[name], log: () => {} }), { tag, published: false });
+  assert.equal(seen.filter(([, url]) => url.includes('/assets?')).length, 2, 'the listing read two pages and missed it');
+  assert.deepEqual(seen.filter(([method]) => method !== 'GET'), []);
+  const probe = seen.find(([, url]) => url.startsWith('https://github.com/'));
+  assert.deepEqual(probe, ['GET', `https://github.com/SSFSKIM/MAWS/releases/download/${tag}/${names.manifest}`, null]);
+});
+
+test('a pack whose floor is above glibc 2.31 is refused before anything is published (Acceptance 15)', () => {
+  const high = { ...fragments()['linux-arm64'], glibc: '2.32' };
+  assert.throws(() => composeManifest(IDENTITY, { 'linux-x64': { identity: IDENTITY, pack: fragments()['linux-x64'] }, 'linux-arm64': { identity: IDENTITY, pack: high } }), /linux-arm64 needs glibc 2\.32, above the floor of 2\.31/);
+  const tenth = { ...fragments()['linux-x64'], glibc: '2.4' };
+  assert.doesNotThrow(() => composeManifest(IDENTITY, { 'linux-x64': { identity: IDENTITY, pack: tenth }, 'linux-arm64': { identity: IDENTITY, pack: fragments()['linux-arm64'] } }));
+  assert.throws(() => composeManifest(IDENTITY, { 'linux-x64': { identity: IDENTITY, pack: { ...fragments()['linux-x64'], glibc: '3.0' } }, 'linux-arm64': { identity: IDENTITY, pack: fragments()['linux-arm64'] } }), /linux-x64 needs glibc 3\.0/);
 });

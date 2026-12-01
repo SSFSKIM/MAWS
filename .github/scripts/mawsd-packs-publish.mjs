@@ -110,6 +110,13 @@ export function describe({ pack, out, objdump = objdumpT, tar = 'tar' }) {
   return fragment;
 }
 
+// The highest floor a pack may have: glibc 2.31 keeps Ubuntu 20.04 and Debian 11 (Acceptance 15).
+export const MAX_FLOOR = '2.31';
+const newer = (a, b) => {
+  const [x, y] = [a.split('.').map(Number), b.split('.').map(Number)];
+  return x[0] !== y[0] ? x[0] > y[0] : x[1] > y[1];
+};
+
 /** The manifest of Interfaces 1, from the checkout's identity and each target's fragment, which must carry the same. */
 export function composeManifest(identity, byTarget) {
   if (!identity) throw new Error('the checkout has no build identity');
@@ -118,6 +125,7 @@ export function composeManifest(identity, byTarget) {
     const fragment = byTarget[target];
     if (!fragment) throw new Error(`no ${target} pack`);
     if (!same(fragment.identity, identity)) throw new Error(`${target} was packed from ${JSON.stringify(fragment.identity)}, the checkout is ${JSON.stringify(identityOf(identity))}`);
+    if (newer(fragment.pack.glibc, MAX_FLOOR)) throw new Error(`${target} needs glibc ${fragment.pack.glibc}, above the floor of ${MAX_FLOOR} the packs must keep (Acceptance 15: Ubuntu 20.04, Debian 11)`);
     packs[target] = fragment.pack;
   }
   return { version: 1, commit: identity.sha, committedAt: identity.committedAt, order: identity.order, packs };
@@ -162,11 +170,18 @@ export async function publish({ api, manifest, archive, log = (line) => process.
   const names = assetNames(manifest.commit);
   const tag = tagFor(manifest.committedAt);
   const release = await dayRelease(api, tag, manifest.commit, sleep);
-  const assets = await api.listAssets(release);
-  if (assets.some((asset) => asset.name === names.manifest && asset.state === 'uploaded')) {
+  const whole = (assets) => assets.some((asset) => asset.name === names.manifest && asset.state === 'uploaded');
+  const stop = () => {
     log(`mawsd-packs: ${tag} already holds ${names.manifest}: the set is published, and nothing is uploaded or deleted`);
     return { tag, published: false };
-  }
+  };
+  if (whole(await api.listAssets(release))) return stop();
+  // A paged listing can miss the manifest: another commit's publisher deleting an asset on an earlier page while this
+  // one pages moves it behind the cursor. Nothing is deleted on the listing's word alone: the manifest's own download
+  // URL, which pages nothing, must answer that it is absent; then the assets are listed again.
+  if (await api.published(tag, names.manifest)) return stop();
+  const assets = await api.listAssets(release);
+  if (whole(assets)) return stop();
   const ours = [names.x64, names.arm64, names.manifest];
   for (const asset of assets.filter((a) => ours.includes(a.name))) {
     log(`mawsd-packs: deleting ${asset.name} (${asset.state}), which no manifest vouches for`);
@@ -181,8 +196,8 @@ export async function publish({ api, manifest, archive, log = (line) => process.
   return { tag, published: true };
 }
 
-/** The four release routes `publish` uses, over GitHub's REST API with the workflow's token. */
-export function githubApi({ repo, token, fetch = globalThis.fetch, api = 'https://api.github.com', uploads = 'https://uploads.github.com' }) {
+/** The release routes `publish` uses, over GitHub's REST API with the workflow's token, and the token-free download URL. */
+export function githubApi({ repo, token, fetch = globalThis.fetch, api = 'https://api.github.com', uploads = 'https://uploads.github.com', download = `https://github.com/${repo}/releases/download` }) {
   const headers = { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'user-agent': 'maws-mawsd-packs' };
   const call = async (method, url, { body, type, ok = [200] } = {}) => {
     const response = await fetch(url, { method, headers: type ? { ...headers, 'content-type': type } : headers, body });
@@ -221,6 +236,16 @@ export function githubApi({ repo, token, fetch = globalThis.fetch, api = 'https:
     },
     async deleteAsset(_release, asset) {
       await call('DELETE', `${api}/repos/${repo}/releases/assets/${asset.id}`, { ok: [204, 404] });
+    },
+    // whether a whole asset answers at its token-free download URL, as the app fetches it: a redirect to the file or
+    // the file is there, 404 is absent, and any other answer is no answer
+    async published(tag, name) {
+      const url = `${download}/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`;
+      const response = await fetch(url, { method: 'GET', redirect: 'manual', headers: { 'user-agent': headers['user-agent'] } });
+      await response.body?.cancel();
+      if (response.status === 404) return false;
+      if (response.status === 200 || (response.status >= 301 && response.status <= 308)) return true;
+      throw new Error(`GET ${url}: ${response.status}, neither the asset nor its absence`);
     },
     async uploadAsset(release, name, bytes) {
       await call('POST', `${uploads}/repos/${repo}/releases/${release.id}/assets?name=${encodeURIComponent(name)}`, { body: bytes, type: name.endsWith('.json') ? 'application/json' : 'application/gzip', ok: [201] });

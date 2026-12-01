@@ -29,6 +29,8 @@ permissions:
   contents: read
 
 jobs:
+  # Two jobs, one per literal hosted label (workflow-triggers.test.mjs reads an expression as a label anyone's runner
+  # could carry); their steps are the local action's.
   build-x64:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -37,23 +39,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: pnpm
-      # no app runs here, so no Electron binary (scripts/postinstall.mjs)
-      - run: pnpm install --frozen-lockfile
-        env:
-          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-      - run: pnpm build:main-preload && pnpm --filter sheet-page build
-      - run: .github/scripts/mawsd-packs-build.sh dist/packs
-      - uses: actions/upload-artifact@v7
-        with:
-          name: mawsd-pack-linux-x64
-          path: dist/packs/
-          if-no-files-found: error
-          retention-days: 7
+      - uses: ./.github/actions/mawsd-pack
 
   build-arm64:
     runs-on: ubuntu-24.04-arm
@@ -62,22 +48,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-        env:
-          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-      - run: pnpm build:main-preload && pnpm --filter sheet-page build
-      - run: .github/scripts/mawsd-packs-build.sh dist/packs
-      - uses: actions/upload-artifact@v7
-        with:
-          name: mawsd-pack-linux-arm64
-          path: dist/packs/
-          if-no-files-found: error
-          retention-days: 7
+      - uses: ./.github/actions/mawsd-pack
 
   publish:
     needs: [build-x64, build-arm64]
