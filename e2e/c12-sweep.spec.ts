@@ -90,7 +90,7 @@ test('Worktrees…: every checkout with its state and bound session; New chat he
   expect(intent.location).toEqual({ kind: 'existingWorktree', repoRoot: repo.root, path: bound });
   dialog = await openWorktrees(page, project.id, project.name);
   await expect(rowOf(dialog, 'bound')).toHaveAttribute('data-state', 'busy');
-  await expect(rowOf(dialog, 'bound').getByText('An unstarted tab uses this checkout')).toBeVisible();
+  await expect(rowOf(dialog, 'bound').getByText('An unstarted tab uses this checkout').filter({ visible: true })).toBeVisible(); // drawn, besides Remove…'s hidden description
   await expect(rowOf(dialog, 'bound').getByRole('button', { name: 'Remove…' })).toBeDisabled();
   await page.screenshot({ path: test.info().outputPath('worktrees-dialog.png') });
 
