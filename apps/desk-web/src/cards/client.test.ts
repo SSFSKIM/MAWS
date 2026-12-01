@@ -122,6 +122,29 @@ describe('a cards subscription', () => {
     expect(sets[0]).toEqual(await laneBCards(APP, LANE_B_BODY));
   });
 
+  it('hands a snapshot of the sheet’s part to the sheet’s listener, its pages joined, and never to the cards (the question sheet’s C6.3)', async () => {
+    const channel = new FakeChannel();
+    const sets: Card[][] = [];
+    const sheets: unknown[] = [];
+    subscribeCards(channel, { lane: 'A', id: 'la-1' }, { cards: (set) => sets.push(set), ended: () => {}, sheet: (body) => sheets.push(body) });
+    const sub = channel.of('sub')[0].sub as string;
+    const part = { sheet: { state: 'unavailable' } };
+    for (const m of snap(sub, part, 2)) channel.deliver({ ...m, epoch: 'sheet:e', seq: 1 });
+    for (const m of snap(sub, LANE_A_BODY)) channel.deliver(m);
+    await until(() => sets.length === 1, 'the cards');
+    expect(sheets).toEqual([part]);
+    expect(sets[0]).toEqual((await laneACards(LANE_A_BODY)).cards);
+    // A listener without one leaves the part
+    const other = new FakeChannel();
+    const drawn: Card[][] = [];
+    subscribeCards(other, { lane: 'A', id: 'la-1' }, { cards: (set) => drawn.push(set), ended: () => {} });
+    const otherSub = other.of('sub')[0].sub as string;
+    for (const m of snap(otherSub, part)) other.deliver(m);
+    for (const m of snap(otherSub, LANE_A_BODY)) other.deliver(m);
+    await until(() => drawn.length === 1, 'the cards');
+    expect(drawn[0]).toEqual((await laneACards(LANE_A_BODY)).cards);
+  });
+
   it('tops its credit up once half of it is spent, by what was spent', async () => {
     const channel = new FakeChannel();
     subscribeCards(channel, { lane: 'A', id: 'la-1' }, { cards: () => {}, ended: () => {} });

@@ -9,10 +9,10 @@
 //
 // Nothing but cards crosses (Constraints): the handshake (the package's `connectChannel`, one carrier per catch-up
 // page), `sub` with view `cards`, `credit`, `unsub`, `act` of the three answers (answers.ts), `pong` to the endpoint's
-// `ping`, and `close`; and the sheet's three (below): a `call` of `sheet.body`, an `act` of `sheet.put`, a `query` of the
-// machine's ledger. No other call, query or action, no `full` view; `client.test.ts` pins the set. From the endpoint the channel takes `caps` (read for its state version
-// only), the cards stream, the answers' `ack` and `done`, and `state`, whose successors the org store adopts as it does
-// the hub's.
+// `ping`, and `close`; and the sheet's three (above): a `call` of `sheet.body`, an `act` of `sheet.put`, a `query` of the
+// machine's ledger. No other call, query or action, no `full` view; `client.test.ts` pins the set. From the endpoint the
+// channel takes `caps` (read for its state version only), the cards stream, the answers' `ack` and `done`, and `state`,
+// whose successors the org store adopts as it does the hub's.
 //
 // A subscription is always a snapshot (O10 M8): `snap` replaces the card set whole, lane A's `ev` of `raised` adds and
 // `settled` removes between snapshots, `ended {reason}` ends it. Its credit, 1 MiB, is topped up once half is spent,
