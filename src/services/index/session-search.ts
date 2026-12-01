@@ -6,7 +6,11 @@ import type { Db } from './db';
 export interface SessionSearchHit { appSessionId: AppSessionId; snippet: string | null }
 interface TextStamp { appId: AppSessionId; sessionId: SessionId; size: number; mtimeMs: number }
 const TITLE = "coalesce(json_extract(s.title_override, '$.text'), s.custom_title, s.ai_title, s.first_prompt, '')";
-const SAME_STAMP = 'st.session_id = s.engine_session_id AND st.size = s.transcript_size AND st.mtime_ms = s.transcript_mtime_ms';
+// Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §3): a row's text is its described
+// transcript's, which is its engine session's but between a continuation and the successor's first summary
+const DESCRIBED = 'coalesce(s.described_session_id, s.engine_session_id)';
+const SAME_STAMP = `st.session_id = ${DESCRIBED} AND st.size = s.transcript_size AND st.mtime_ms = s.transcript_mtime_ms`;
+const BOUND = `SELECT 1 FROM sessions s WHERE s.app_id = ? AND ${DESCRIBED} = ?`;
 // session.search accepts at most 1000 UTF-16 code units. Retaining that much of
 // the preceding text makes every accepted literal searchable across page edges.
 const OVERLAP = 1000;
@@ -31,13 +35,13 @@ export class SessionSearchStore {
   }
   // Where a ready text ended, for the next pass to resume at; null when the text is not ready, or was written without one.
   resume(appId: AppSessionId, sessionId: SessionId): SearchCheckpoint | null {
-    const row = this.db.get<{ resume: string | null }>("SELECT st.resume FROM session_text_state st JOIN sessions s ON s.app_id = st.app_id AND s.engine_session_id = st.session_id WHERE st.app_id = ? AND st.session_id = ? AND st.status = 'ready'", appId, sessionId);
+    const row = this.db.get<{ resume: string | null }>(`SELECT st.resume FROM session_text_state st JOIN sessions s ON s.app_id = st.app_id AND ${DESCRIBED} = st.session_id WHERE st.app_id = ? AND st.session_id = ? AND st.status = 'ready'`, appId, sessionId);
     return row?.resume ? JSON.parse(row.resume) as SearchCheckpoint : null;
   }
   replace(appId: AppSessionId, sessionId: SessionId, size: number, mtimeMs: number, body: string, complete = true, checkpoint: SearchCheckpoint | null = null): void {
     this.db.transaction(() => {
       // A deleted/rebound session must never get an old in-flight read attached to it.
-      if (!this.db.get('SELECT 1 FROM sessions WHERE app_id = ? AND engine_session_id = ?', appId, sessionId)) return;
+      if (!this.db.get(BOUND, appId, sessionId)) return;
       this.db.run("INSERT INTO session_text_state(app_id, session_id, size, mtime_ms, status) VALUES (?, ?, ?, ?, 'indexing') ON CONFLICT(app_id) DO UPDATE SET session_id=excluded.session_id, size=excluded.size, mtime_ms=excluded.mtime_ms, status='indexing', tail='', resume=NULL", appId, sessionId, size, mtimeMs);
       this.db.run('DELETE FROM session_text_chunks WHERE app_id = ?', appId);
       this.append(appId, sessionId, body, complete, checkpoint);
@@ -57,7 +61,7 @@ export class SessionSearchStore {
   }
   append(appId: AppSessionId, sessionId: SessionId, body: string, complete: boolean, checkpoint: SearchCheckpoint | null = null): void {
     this.db.transaction(() => {
-      const state = this.db.get<{ tail: string }>("SELECT st.tail FROM session_text_state st JOIN sessions s ON s.app_id = st.app_id AND s.engine_session_id = st.session_id WHERE st.app_id = ? AND st.session_id = ? AND st.status = 'indexing'", appId, sessionId);
+      const state = this.db.get<{ tail: string }>(`SELECT st.tail FROM session_text_state st JOIN sessions s ON s.app_id = st.app_id AND ${DESCRIBED} = st.session_id WHERE st.app_id = ? AND st.session_id = ? AND st.status = 'indexing'`, appId, sessionId);
       if (!state) return;
       const text = state.tail + body;
       if (body) {
@@ -69,7 +73,7 @@ export class SessionSearchStore {
     });
   }
   fail(appId: AppSessionId, sessionId: SessionId, size: number, mtimeMs: number): void {
-    if (!this.db.get('SELECT 1 FROM sessions WHERE app_id = ? AND engine_session_id = ?', appId, sessionId)) return;
+    if (!this.db.get(BOUND, appId, sessionId)) return;
     try {
       this.db.run("INSERT INTO session_text_state(app_id, session_id, size, mtime_ms, status) VALUES (?, ?, ?, ?, 'error') ON CONFLICT(app_id) DO UPDATE SET session_id=excluded.session_id, size=excluded.size, mtime_ms=excluded.mtime_ms, status='error'", appId, sessionId, size, mtimeMs);
     } catch (error) { this.unpersisted.set(appId, { appId, sessionId, size, mtimeMs }); throw error; }
@@ -82,13 +86,13 @@ export class SessionSearchStore {
     const pending = `FROM sessions s LEFT JOIN session_text_state st ON st.app_id = s.app_id
       WHERE s.archived = 0 AND s.transcript_path IS NOT NULL AND (st.app_id IS NULL OR NOT (${SAME_STAMP}) OR st.status = 'indexing')`;
     if (this.unpersisted.size === 0) return this.db.get(`SELECT 1 ${pending} LIMIT 1`) !== null;
-    return this.db.all<TextStamp>(`SELECT s.app_id AS appId, s.engine_session_id AS sessionId, s.transcript_size AS size, s.transcript_mtime_ms AS mtimeMs ${pending}`)
+    return this.db.all<TextStamp>(`SELECT s.app_id AS appId, ${DESCRIBED} AS sessionId, s.transcript_size AS size, s.transcript_mtime_ms AS mtimeMs ${pending}`)
       .some((stamp) => !this.failedWrite(stamp.appId, stamp.sessionId, stamp.size, stamp.mtimeMs));
   }
   incomplete(): boolean {
     if (this.db.get(`SELECT 1 FROM sessions s JOIN session_text_state st ON st.app_id = s.app_id
       WHERE s.archived = 0 AND s.transcript_path IS NOT NULL AND ${SAME_STAMP} AND st.status = 'error' LIMIT 1`) !== null) return true;
-    for (const stamp of this.unpersisted.values()) if (this.db.get('SELECT 1 FROM sessions WHERE app_id = ? AND engine_session_id = ? AND transcript_size = ? AND transcript_mtime_ms = ? AND archived = 0 AND transcript_path IS NOT NULL', stamp.appId, stamp.sessionId, stamp.size, stamp.mtimeMs)) return true;
+    for (const stamp of this.unpersisted.values()) if (this.db.get(`SELECT 1 FROM sessions s WHERE s.app_id = ? AND ${DESCRIBED} = ? AND s.transcript_size = ? AND s.transcript_mtime_ms = ? AND s.archived = 0 AND s.transcript_path IS NOT NULL`, stamp.appId, stamp.sessionId, stamp.size, stamp.mtimeMs)) return true;
     return false;
   }
   // `sessions` (P5 O7 M6): only these sessions are searched, applied before the limit in both queries, so the limit is
@@ -107,7 +111,7 @@ export class SessionSearchStore {
       SELECT s.app_id AS appSessionId, s.updated_at, c.id, ${snippet} AS snippet
       FROM session_text JOIN session_text_chunks c ON c.id = session_text.rowid
       JOIN session_text_state st ON st.app_id = c.app_id
-      JOIN sessions s ON s.app_id = st.app_id AND s.engine_session_id = st.session_id
+      JOIN sessions s ON s.app_id = st.app_id AND ${DESCRIBED} = st.session_id
       WHERE s.archived = 0 AND ${where} AND instr(lower(${TITLE}), lower(?)) = 0 ${only}
     ) SELECT appSessionId, snippet FROM (
       SELECT *, row_number() OVER (PARTITION BY appSessionId ORDER BY id) AS ordinal FROM matches

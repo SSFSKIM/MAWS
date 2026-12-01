@@ -667,7 +667,7 @@ describe('session records in the index', () => {
     expect(rebound).toMatchObject({ appId, engineSessionId: b, pinned: true, title: { text: 'Named in MAWS', source: 'user' } });
     // The app session no longer describes A's transcript: nothing tells the host A's size and mtime under this app id.
     expect(index.sessions.summaryOf(appId)).toBeNull();
-    expect(index.sessions.bindings().find((binding) => binding.appSessionId === appId)).toEqual({ sessionId: b, appSessionId: appId, size: null, mtimeMs: null });
+    expect(index.sessions.bindings().find((binding) => binding.appSessionId === appId)).toEqual({ sessionId: b, appSessionId: appId, size: null, mtimeMs: null, runsAs: null });
     const history = index.sessions.getByEngineId(a.sessionId)!;
     expect(history.appId).not.toBe(appId);
     expect(history).toMatchObject({ pinned: false, title: { text: 'Before clear', source: 'user' } });
@@ -855,7 +855,7 @@ describe('session records in the index', () => {
     const s = summary();
     const { record } = index.sessions.upsertFromSummary(s);
     expect(index.sessions.markTranscriptRemoved(s.sessionId)).toMatchObject({ appId: record.appId, archived: true });
-    expect(index.sessions.bindings()).toEqual([{ sessionId: s.sessionId, appSessionId: record.appId, size: null, mtimeMs: null }]);
+    expect(index.sessions.bindings()).toEqual([{ sessionId: s.sessionId, appSessionId: record.appId, size: null, mtimeMs: null, runsAs: null }]);
     expect(index.sessions.markTranscriptRemoved(sessionIdFor(12345))).toBeNull();
   });
 

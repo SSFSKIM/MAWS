@@ -14,6 +14,13 @@
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, Interfaces §E): a record's set of MAWS's tools
 // (`maws_tools`) is written once, when its first launch's record is made, and only when it is not the full set; nothing
 // updates it after, but a `/clear`, whose record for the old transcript takes the same set.
+//
+// Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §3): when the engine moves a conversation to
+// a new session id (the background host's successor), the record is re-pointed to it and keeps its app id. The table
+// `session_continuations` holds one edge per move; `continuedFrom` is a row's joined old ids. Between the re-point and
+// the successor's first summary the row's facts still describe the old transcript (`described_session_id`), and the
+// binding names that transcript with the record's own id beside it (`runsAs`). Nothing here deletes a row: a
+// continuation only decides where a transcript lands before a second row is made, and two rows that exist stay two.
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import type { AppSessionId, MessageUuid, ProjectId, SessionId } from '@shared/graph/ids';
@@ -33,6 +40,7 @@ import { FolderReads, factsOf, folderColumns } from './folder-facts'; // UX wave
 import { MawsToolSetSchema, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
 
 const FOLDERLESS_RESCAN_KEY = 'folderlessRescan'; // rescanFolderlessOnce
+const CONTINUATION_RESCAN_KEY = 'continuationRescan'; // board 940: rescanForContinuationsOnce
 
 // The home directory as `locate` answers it (realpathed), which discovery never makes a project of; read once.
 let home: string | null | undefined;
@@ -94,7 +102,62 @@ interface SessionRow {
   launch_folder?: string | null;
   agent_folder?: string | null;
   maws_tools?: string | null; // board ticket 421 (an added column): the set of MAWS's tools its launch served, JSON; null at the full set
+  described_session_id?: string | null; // board 940 (an added column): the transcript the facts describe, while not the engine id's
 }
+
+// Board 940: one edge of `session_continuations` (§3, "The store").
+interface EntryRow {
+  engine_session_id: string;
+  successor: string;
+  app_id: string | null;
+  state: 'joined' | 'apart';
+  seam_at: number | null;
+  clear_to: number | null;
+  summary: string | null;
+  source: ContinuationSource;
+  at: string;
+}
+
+export type ContinuationSource = 'transcript' | 'registry';
+
+// An edge X → Y as the index holds it: `appId` is the row a joined edge is keyed to, null for a tombstone (its row was
+// deleted) and for an apart edge.
+export interface Continuation {
+  from: SessionId;
+  to: SessionId;
+  appId: AppSessionId | null;
+  state: 'joined' | 'apart';
+  seamAt: number | null;
+  clearTo: number | null;
+  summary: TranscriptSummary | null;
+  source: ContinuationSource;
+  at: string;
+}
+
+export type Upserted = { record: SessionRecord; created: boolean; advanced: boolean };
+
+export type ContinueOutcome = 'continued' | 'recorded' | 'apart' | 'kept-two' | 'none';
+
+// What `continueSession` is given beside the edge: the successor's holder as the registry last reported it (written in
+// the re-point's transaction), X's seam and how far X is known clear past it, and X's summary when it is at hand.
+export interface ContinueOptions {
+  holder?: Holder;
+  seamAt?: number | null;
+  clearTo?: number | null;
+  summary?: TranscriptSummary | null;
+}
+
+// A fact a stored summary states that no entry has taken yet: the source's waiting facts at its start.
+export interface PendingFact {
+  from: SessionId;
+  to: SessionId;
+  seamAt: number | null;
+  clearTo: number | null;
+  summary: TranscriptSummary;
+}
+
+const NO_HOLDER: Holder = { kind: 'none' };
+const CHAIN_LIMIT = 64; // the most edges a path is followed through, against a cycle no engine writes
 
 export interface LaunchInit {
   appSessionId?: AppSessionId; // C10's: the id it allocated for the unstarted tab (UUID v4); allocated here when absent
@@ -118,17 +181,21 @@ export interface LaunchInit {
 }
 
 // What the engine host needs to know of a record's engine id: bound (fs.scan's `known` when a transcript is on disk).
+// Board 940: `sessionId` is the described transcript's id, and `runsAs` the record's engine id where it is another.
 export interface Binding {
   sessionId: SessionId;
   appSessionId: AppSessionId;
   size: number | null;
   mtimeMs: number | null;
+  runsAs: SessionId | null;
 }
 
-// A committed change of a record's engine-id binding: the id it is bound to now (null: unbound, or the record removed).
+// A committed change of a record's engine-id binding: the id it is bound to now (null: unbound, or the record removed);
+// board 940: the described transcript's id, with the record's engine id as `runsAs` where it is another.
 export interface BindingChange {
   appSessionId: AppSessionId;
   sessionId: SessionId | null;
+  runsAs: SessionId | null;
 }
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -206,7 +273,7 @@ function titleOf(row: SessionRow): SessionRecord['title'] {
   return { text: '', source: 'none' };
 }
 
-function toRecord(row: SessionRow): SessionRecord {
+function toRecord(row: SessionRow, continuedFrom: readonly SessionId[] = []): SessionRecord {
   return {
     appId: row.app_id as AppSessionId,
     engineSessionId: row.engine_session_id as SessionId | null,
@@ -234,6 +301,7 @@ function toRecord(row: SessionRow): SessionRecord {
     ...(typeof row.launched_by === 'string' && { launchedBy: JSON.parse(row.launched_by) as LaunchedBy }), // P5 O7 M4
     ...mawsToolsOfRow(row), // board ticket 421
     ...factsOf(row), // UX wave U8c-2: each fact only while its stamp is the row's size and mtime
+    ...(continuedFrom.length > 0 && { continuedFrom: [...continuedFrom] }), // board 940
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -281,7 +349,8 @@ export class SessionStore {
   // the session row's, the machine owners'. The same for `get`, `markSeen`, `setUnread` and `setPinned`.
   list(opts: { includeArchived?: boolean } = {}, reader: Reader = 'owner'): SessionRecord[] {
     const where = opts.includeArchived ? '' : 'WHERE archived = 0';
-    const records = this.db.all<SessionRow>(`SELECT * FROM sessions ${where} ORDER BY last_record_at DESC, created_at DESC`).map(toRecord);
+    const chains = this.chains(); // board 940: one read per listing
+    const records = this.db.all<SessionRow>(`SELECT * FROM sessions ${where} ORDER BY last_record_at DESC, created_at DESC`).map((row) => toRecord(row, chains.get(row.app_id)));
     if (reader === 'owner') return records;
     const states = new Map(this.db.all<ReaderRow & { app_session_id: string }>('SELECT * FROM reader_state WHERE member = ?', reader).map((row) => [row.app_session_id, row]));
     return records.map((record) => readAs(record, states.get(record.appId)));
@@ -307,35 +376,54 @@ export class SessionStore {
   get(appId: AppSessionId, reader: Reader = 'owner'): SessionRecord | null {
     const row = this.db.get<SessionRow>('SELECT * FROM sessions WHERE app_id = ?', appId);
     if (!row) return null;
-    return reader === 'owner' ? toRecord(row) : readAs(toRecord(row), this.readerRow(appId, reader));
+    return reader === 'owner' ? this.record(row) : readAs(this.record(row), this.readerRow(appId, reader));
   }
 
   // P5 O7 M4: the record a remote spawn claimed under `opId` launched (its `launchedBy.opId`), or null: how the services'
   // ledger reads back the outcome of a spawn whose process ended before it could keep it (machine-ops.ts).
   getByLaunchOp(opId: string): SessionRecord | null {
     const row = this.db.get<SessionRow>("SELECT * FROM sessions WHERE launched_by IS NOT NULL AND json_extract(launched_by, '$.opId') = ?", opId);
-    return row ? toRecord(row) : null;
+    return row ? this.record(row) : null;
   }
 
+  // Board 940: the row with that engine id, else the row its joined continuation is keyed to (a superseded id resolves to
+  // the session that went on). The store's own writes match the exact id or the described transcript, never through here.
   getByEngineId(sessionId: SessionId): SessionRecord | null {
-    const row = this.db.get<SessionRow>('SELECT * FROM sessions WHERE engine_session_id = ?', sessionId);
-    return row ? toRecord(row) : null;
+    const row = this.resolveRow(sessionId);
+    return row ? this.record(row) : null;
   }
 
   // Every engine session's record bound to an engine id, with its transcript's size and mtime while one is on disk.
-  // Replay records are not among them: their ids live only as long as the host's runner.
+  // Replay records are not among them: their ids live only as long as the host's runner. Board 940: bound by the
+  // described transcript, with the record's engine id as `runsAs` where it is another.
   bindings(): Binding[] {
     this.rescanFolderlessOnce();
+    this.rescanForContinuationsOnce();
     return this.db
-      .all<{ engine_session_id: string; app_id: string; transcript_path: string | null; transcript_size: number | null; transcript_mtime_ms: number | null }>(
-        "SELECT engine_session_id, app_id, transcript_path, transcript_size, transcript_mtime_ms FROM sessions WHERE engine_session_id IS NOT NULL AND kind = 'engine'",
+      .all<{ engine_session_id: string; described_session_id: string | null; app_id: string; transcript_path: string | null; transcript_size: number | null; transcript_mtime_ms: number | null }>(
+        "SELECT engine_session_id, described_session_id, app_id, transcript_path, transcript_size, transcript_mtime_ms FROM sessions WHERE engine_session_id IS NOT NULL AND kind = 'engine'",
       )
       .map((row) => ({
-        sessionId: row.engine_session_id as SessionId,
+        sessionId: (row.described_session_id ?? row.engine_session_id) as SessionId,
         appSessionId: row.app_id as AppSessionId,
         size: row.transcript_path === null ? null : row.transcript_size,
         mtimeMs: row.transcript_path === null ? null : row.transcript_mtime_ms,
+        runsAs: runsAsOf(row),
       }));
+  }
+
+  // Board 940 (§3, "One rescan"): a build before this one stored summaries without `continuedIn`, and a scan skips a
+  // transcript whose size and mtime the index holds. Once per index every engine row's mtime is stored as -1, as
+  // migration 4 did, so the next scan summarises each transcript again (one head-and-tail read each, once).
+  private continuationsRescanned = false;
+  private rescanForContinuationsOnce(): void {
+    if (this.continuationsRescanned) return;
+    this.continuationsRescanned = true;
+    this.db.transaction(() => {
+      if (this.db.get<{ value: string }>('SELECT value FROM index_meta WHERE key = ?', CONTINUATION_RESCAN_KEY)) return;
+      this.db.run("UPDATE sessions SET transcript_mtime_ms = -1 WHERE transcript_path IS NOT NULL AND kind = 'engine'");
+      this.db.run("INSERT INTO index_meta (key, value) VALUES (?, '1')", CONTINUATION_RESCAN_KEY);
+    });
   }
 
   // Once per index (2026-11-23): discovery once stopped at the head window and stored no folder for a transcript whose
@@ -355,10 +443,41 @@ export class SessionStore {
   // Discovery: the record for the summary's engine id, created (with a fresh app id) when there is none. Overwrites the
   // engine-sourced columns; never pin, archive or read state; touches the title override only by the Title rule.
   // `advanced` is true when the transcript's last record moved past the one the index held (the unread rule's input);
-  // a first sighting is not an advance.
-  upsertFromSummary(summary: TranscriptSummary): { record: SessionRecord; created: boolean; advanced: boolean } {
+  // a first sighting is not an advance. Board 940: the row is the one whose engine id is the summary's, else the one whose
+  // facts describe that transcript (phase 1); a superseded transcript no row describes is ignored (the source has checked
+  // that it did not diverge), its summary kept in its entry. The successor's first summary on a row that still describes
+  // the old transcript is phase 2. A continued row keeps its first prompt, the engine titles the summary does not carry,
+  // its root and the earliest birth time its chain has shown.
+  // `upsertFromSummary` is for a summary the caller knows is no superseded transcript's (it throws for one); the source,
+  // which meets every summary, asks `applySummary`, which answers `{ ignored: true }` instead.
+  upsertFromSummary(summary: TranscriptSummary): Upserted {
+    const result = this.applySummary(summary);
+    if ('ignored' in result) throw new Error(`the transcript of ${summary.sessionId} is superseded; its summary is ignored`);
+    return result;
+  }
+
+  applySummary(summary: TranscriptSummary): Upserted | { ignored: true } {
     return this.db.transaction(() => {
-      const existing = this.db.get<SessionRow>('SELECT * FROM sessions WHERE engine_session_id = ?', summary.sessionId);
+      const existing = this.rowFor(summary.sessionId);
+      if (existing === null) {
+        const superseded = this.joinedFrom(summary.sessionId);
+        if (superseded !== null) {
+          this.keepSummary(superseded, summary);
+          return { ignored: true as const };
+        }
+      }
+      // Board 940, phase 2: the successor's first summary on a row whose facts are still the old transcript's
+      const phase2 = existing !== null && existing.engine_session_id === summary.sessionId && existing.described_session_id != null && existing.described_session_id !== summary.sessionId;
+      let split: TranscriptSummary | null = null; // the old transcript's summary, when the roots say Y does not repeat it
+      if (existing !== null && phase2) {
+        const previous = existing.summary === null ? null : (JSON.parse(existing.summary) as TranscriptSummary);
+        const path = this.path(existing);
+        if (existing.root_uuid !== null && summary.rootUuid !== null && existing.root_uuid !== summary.rootUuid) {
+          // §3, "The check": Y does not repeat X's history, so the two are kept apart, which is `/clear`'s outcome
+          for (const entry of path) this.db.run("UPDATE session_continuations SET state = 'apart', app_id = NULL WHERE engine_session_id = ? AND successor = ?", entry.engine_session_id, entry.successor);
+          split = previous;
+        } else if (previous !== null && path.length > 0) this.keepSummary(path[0], previous);
+      }
       // A summary that names no folder (a transcript read before its first row landed: writeFile creates the file empty,
       // and the watcher can hear it so) says nothing of where the session is: a record's membership and the columns
       // located from its folder stay as stored, and nothing is located for it. Locating the stored folder instead could
@@ -390,6 +509,8 @@ export class SessionStore {
               // and where its agent is, stamped with the size and mtime this write stores
               ...folderColumns(summary, location, stored, this.db.scoped('folder-reads', () => new FolderReads())),
             };
+      // Board 940 (§3, "The first prompt and the titles", "The family"): carried across on a continued row
+      const carried = existing !== null && this.hasJoined(existing.app_id);
       const facts: Record<string, Value> = {
         ...located,
         branch,
@@ -407,7 +528,15 @@ export class SessionStore {
         summary: JSON.stringify(summary),
         root_uuid: summary.rootUuid ?? null, // E3 (A-16)
         transcript_birthtime_ms: summary.birthtimeMs ?? null, // E3
+        ...(phase2 && { described_session_id: null }), // board 940: the row describes its own engine session again
       };
+      if (carried && existing !== null) {
+        facts.first_prompt = existing.first_prompt ?? summary.firstPrompt ?? null;
+        facts.custom_title = summary.customTitle ?? existing.custom_title;
+        facts.ai_title = summary.aiTitle ?? existing.ai_title;
+        facts.root_uuid = existing.root_uuid ?? summary.rootUuid ?? null;
+        facts.transcript_birthtime_ms = earliest(existing.transcript_birthtime_ms, summary.birthtimeMs ?? null);
+      }
 
       if (!existing) {
         const appId = randomUUID() as AppSessionId;
@@ -428,7 +557,7 @@ export class SessionStore {
         facts.removed_at = null;
       }
       // A terminal `/rename` after a MAWS rename wins: the override yields once the engine's custom title moves.
-      if (existing.title_override !== null && summary.customTitle !== existing.title_override_engine_title) {
+      if (existing.title_override !== null && facts.custom_title !== existing.title_override_engine_title) {
         facts.title_override = null;
         facts.title_override_engine_title = null;
       }
@@ -440,18 +569,22 @@ export class SessionStore {
       if ((projectId !== null && existing.transcript_path === null) || existing.project_id !== projectId) this.projects.sessionPresenceChanged();
       const family = familyKey(existing); // E3: the family it was in, before the write
       if (this.write(existing, facts)) this.changed(appId, 'facts');
+      if (phase2) this.bindingChanged(appId); // board 940: the binding moves to the successor's transcript
       if (projectId !== null && existing.project_id !== projectId) this.projects.sessionJoined(projectId); // the project registry
       this.refoldFamilyOf(existing, family); // E3
+      if (split !== null) this.applySummary(split); // board 940: the old transcript is a row of its own
       return { record: this.requireRecord(appId), created: false, advanced };
     });
   }
 
   // `fs.sessionRemoved`: the transcript is gone (retention sweep, quarantine, the first half of a relocation). The
   // record stays, archived, with no path; `removed_at` marks the archive as the removal's, so a transcript that comes
-  // back lifts it. A record the owner had archived already keeps the owner's archive, unmarked.
+  // back lifts it. A record the owner had archived already keeps the owner's archive, unmarked. Board 940: the row whose
+  // facts describe the transcript; a tombstone of the transcript goes with its file.
   markTranscriptRemoved(sessionId: SessionId): SessionRecord | null {
     return this.db.transaction(() => {
-      const existing = this.db.get<SessionRow>('SELECT * FROM sessions WHERE engine_session_id = ?', sessionId);
+      this.db.run("DELETE FROM session_continuations WHERE engine_session_id = ? AND state = 'joined' AND app_id IS NULL", sessionId);
+      const existing = this.rowFor(sessionId);
       if (!existing) return null;
       const values: Record<string, Value> = { archived: true, transcript_path: null };
       if (existing.archived === 0) values.removed_at = new Date().toISOString();
@@ -650,6 +783,186 @@ export class SessionStore {
     });
   }
 
+  // Board 940 start (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §3)
+
+  // The fact "`from` continues in `to`", applied (§3's first table) after the source's rule allowed it. Idempotent: an
+  // edge already recorded, `from` joined to another successor (the source sets that edge apart first when `from`
+  // diverged), a row MAWS itself holds, and `from` equal to `to` are each nothing. A row at `from` and none at `to`: the
+  // row is re-pointed to `to`, with `to`'s holder (`opts.holder`, else none) in the same transaction, and keeps
+  // describing its transcript until `to`'s first summary. No row at `from` and one `to` resolves to: the edge is recorded
+  // against that row, which takes the chain's first prompt, titles, root and earliest birth time where it lacks them;
+  // roots that are both known and differ set the edge apart instead and make `from`'s summary a row of its own. A row at
+  // both ends: two rows stay, nothing recorded.
+  continueSession(from: SessionId, to: SessionId, source: ContinuationSource, opts: ContinueOptions = {}): { outcome: ContinueOutcome; appId: AppSessionId | null } {
+    return this.db.transaction(() => {
+      const none = { outcome: 'none' as const, appId: null };
+      if (from === to || this.entry(from, to) !== null || this.joinedFrom(from) !== null) return none;
+      const rx = this.db.get<SessionRow>('SELECT * FROM sessions WHERE engine_session_id = ?', from);
+      if (rx !== null && (JSON.parse(rx.holder) as Holder).kind === 'self') return none;
+      const ty = this.resolveRow(to);
+      if (rx !== null && ty === null) {
+        const appId = rx.app_id as AppSessionId;
+        const stored = rx.described_session_id == null && rx.summary !== null ? (JSON.parse(rx.summary) as TranscriptSummary) : null;
+        this.insertEntry(from, to, appId, 'joined', source, evidenceOf(from, to, opts, stored), null);
+        this.write(rx, { engine_session_id: to, described_session_id: rx.described_session_id ?? from, holder: JSON.stringify(opts.holder ?? NO_HOLDER) });
+        this.changed(appId, 'facts');
+        this.bindingChanged(appId);
+        return { outcome: 'continued' as const, appId };
+      }
+      if (rx === null && ty !== null) {
+        const appId = ty.app_id as AppSessionId;
+        const old = opts.summary ?? null;
+        if (old?.rootUuid != null && ty.root_uuid !== null && old.rootUuid !== ty.root_uuid) {
+          this.insertEntry(from, to, null, 'apart', source, evidenceOf(from, to, opts, old), old);
+          if (this.rowFor(from) === null) this.applySummary(old);
+          return { outcome: 'apart' as const, appId: null };
+        }
+        this.insertEntry(from, to, appId, 'joined', source, evidenceOf(from, to, opts, old), old);
+        const family = familyKey(ty);
+        const carry: Record<string, Value> =
+          old === null
+            ? {}
+            : {
+                first_prompt: old.firstPrompt ?? ty.first_prompt,
+                custom_title: ty.custom_title ?? old.customTitle,
+                ai_title: ty.ai_title ?? old.aiTitle,
+                root_uuid: ty.root_uuid ?? old.rootUuid ?? null,
+                transcript_birthtime_ms: earliest(ty.transcript_birthtime_ms, old.birthtimeMs ?? null),
+              };
+        this.write(ty, carry);
+        this.changed(appId, 'facts');
+        this.refoldFamilyOf(ty, family);
+        return { outcome: 'recorded' as const, appId };
+      }
+      return rx !== null && ty !== null ? { outcome: 'kept-two' as const, appId: null } : none;
+    });
+  }
+
+  // The edge `from` → `to` is apart, for good, and `from` is its own session again (§3, "A superseded session that runs
+  // again"): a row in phase 1 names `from` again (holder none, for the source to put `from`'s on) and takes `summary`;
+  // otherwise `from` becomes a row of its own from `summary` or the one its entry kept, unless it has a row already. An
+  // edge never recorded is recorded apart, and `from`'s row, if any, is left as it is. Answers `from`'s row, or null.
+  setApart(from: SessionId, to: SessionId, summary: TranscriptSummary | null): SessionRecord | null {
+    return this.db.transaction(() => {
+      const entry = this.entry(from, to);
+      if (entry === null) {
+        this.insertEntry(from, to, null, 'apart', 'registry', { seamAt: null, clearTo: null }, summary);
+        return this.ownRow(from, summary);
+      }
+      if (entry.state === 'apart') return this.exactRecord(from);
+      const owner = entry.app_id === null ? null : this.db.get<SessionRow>('SELECT * FROM sessions WHERE app_id = ?', entry.app_id);
+      if (owner !== null && owner.described_session_id === from) {
+        for (const edge of this.path(owner)) this.db.run('DELETE FROM session_continuations WHERE engine_session_id = ? AND successor = ?', edge.engine_session_id, edge.successor);
+        this.insertEntry(from, to, null, 'apart', entry.source, { seamAt: entry.seam_at, clearTo: entry.clear_to }, summary ?? parsed(entry.summary));
+        this.write(owner, { engine_session_id: from, described_session_id: null, holder: JSON.stringify(NO_HOLDER) });
+        this.changed(owner.app_id as AppSessionId, 'facts');
+        this.bindingChanged(owner.app_id as AppSessionId);
+        if (summary !== null) this.applySummary(summary);
+        return this.requireRecord(owner.app_id as AppSessionId);
+      }
+      const kept = summary ?? parsed(entry.summary);
+      this.db.run("UPDATE session_continuations SET state = 'apart', app_id = NULL, summary = ? WHERE engine_session_id = ? AND successor = ?", kept === null ? null : JSON.stringify(kept), from, to);
+      if (owner !== null) this.changed(owner.app_id as AppSessionId, 'facts');
+      return this.ownRow(from, kept);
+    });
+  }
+
+  // §3, "A phase-1 continuation whose successor stops being held is undone": a row that describes another transcript
+  // than its engine session's names that transcript's session again with `holder`, and the entries between the two are
+  // deleted. Null, and nothing done, for any other row.
+  withdrawContinuation(appId: AppSessionId, holder: Holder = NO_HOLDER): SessionRecord | null {
+    return this.db.transaction(() => {
+      const row = this.db.get<SessionRow>('SELECT * FROM sessions WHERE app_id = ?', appId);
+      if (row === null || row.described_session_id == null || row.described_session_id === row.engine_session_id) return null;
+      for (const edge of this.path(row)) this.db.run('DELETE FROM session_continuations WHERE engine_session_id = ? AND successor = ?', edge.engine_session_id, edge.successor);
+      this.write(row, { engine_session_id: row.described_session_id, described_session_id: null, holder: JSON.stringify(holder) });
+      this.changed(appId, 'facts');
+      this.bindingChanged(appId);
+      return this.requireRecord(appId);
+    });
+  }
+
+  // The id of the transcript the record's facts describe: its engine session's, but in phase 1; null with no engine session.
+  describedSessionOf(appId: AppSessionId): SessionId | null {
+    const row = this.db.get<{ engine_session_id: string | null; described_session_id: string | null }>('SELECT engine_session_id, described_session_id FROM sessions WHERE app_id = ?', appId);
+    return ((row?.described_session_id ?? row?.engine_session_id) ?? null) as SessionId | null;
+  }
+
+  // The row whose engine id is `sessionId` (no superseded id resolves here).
+  getExact(sessionId: SessionId): SessionRecord | null {
+    return this.exactRecord(sessionId);
+  }
+
+  // The row whose facts describe the transcript of `sessionId`: the row with that engine id, else one in phase 1.
+  describing(sessionId: SessionId): SessionRecord | null {
+    const row = this.rowFor(sessionId);
+    return row === null ? null : this.record(row);
+  }
+
+  // The summary the index holds of the transcript of `sessionId`, when a row describes it.
+  summaryOfTranscript(sessionId: SessionId): TranscriptSummary | null {
+    const row = this.rowFor(sessionId);
+    const summary = parsed(row?.summary ?? null);
+    return summary?.sessionId === sessionId ? summary : null;
+  }
+
+  // The engine sessions of the rows that could be a transcript's predecessor (§3, "A new transcript looks for its
+  // predecessor"): rows describing their own transcript with this root uuid, born no later than `bornBy`.
+  withRoot(rootUuid: string, bornBy: number | null): SessionId[] {
+    return this.db
+      .all<{ engine_session_id: string }>(
+        "SELECT engine_session_id FROM sessions WHERE root_uuid = ? AND engine_session_id IS NOT NULL AND described_session_id IS NULL AND kind = 'engine' AND (? IS NULL OR transcript_birthtime_ms IS NULL OR transcript_birthtime_ms <= ?)",
+        rootUuid,
+        bornBy,
+        bornBy,
+      )
+      .map((row) => row.engine_session_id as SessionId);
+  }
+
+  // The edge `from` → `to`, joined or apart, or null.
+  continuation(from: SessionId, to: SessionId): Continuation | null {
+    const entry = this.entry(from, to);
+    return entry === null ? null : continuationOf(entry);
+  }
+
+  // `from`'s joined edge (a tombstone included): `from` is superseded while it has one.
+  continuationFrom(from: SessionId): Continuation | null {
+    const entry = this.joinedFrom(from);
+    return entry === null ? null : continuationOf(entry);
+  }
+
+  // The joined edges from the transcript a phase-1 row describes to its engine session, in order; empty for a row that
+  // describes its own.
+  pathOf(appId: AppSessionId): Continuation[] {
+    const row = this.db.get<SessionRow>('SELECT * FROM sessions WHERE app_id = ?', appId);
+    return row === null ? [] : this.path(row).map(continuationOf);
+  }
+
+  // What is known of `from` past its seam: the seam where it was estimated and is now read (never moved back), and how far
+  // `from` is clear (never moved back).
+  noteClear(from: SessionId, to: SessionId, evidence: { seamAt?: number | null; clearTo: number }): void {
+    this.db.run(
+      'UPDATE session_continuations SET seam_at = coalesce(?, seam_at), clear_to = max(coalesce(clear_to, 0), ?) WHERE engine_session_id = ? AND successor = ?',
+      evidence.seamAt ?? null,
+      evidence.clearTo,
+      from,
+      to,
+    );
+  }
+
+  // §3, "When a fact is applied": the facts a scan will not bring again, read back at the source's start. Every row whose
+  // stored summary carries a continuation with nothing written after it, and no entry for that edge.
+  pendingFacts(): PendingFact[] {
+    const rows = this.db.all<{ summary: string }>("SELECT summary FROM sessions WHERE summary IS NOT NULL AND json_extract(summary, '$.continuedIn') IS NOT NULL");
+    return rows.flatMap(({ summary: text }) => {
+      const summary = JSON.parse(text) as TranscriptSummary;
+      const to = summary.continuedIn;
+      if (to === undefined || summary.continuedThenWrote !== false || this.entry(summary.sessionId, to) !== null) return [];
+      return [{ from: summary.sessionId, to, seamAt: summary.continuedAt ?? null, clearTo: summary.size, summary }];
+    });
+  }
+  // Board 940 end
+
   // Deletes the row (its drafts and attention items go with it). Removing an id with no row does nothing.
   remove(appId: AppSessionId): void {
     this.db.transaction(() => {
@@ -735,6 +1048,94 @@ export class SessionStore {
     return this.db.get<ReaderRow>('SELECT pinned, last_seen_uuid, last_seen_at, unread FROM reader_state WHERE app_session_id = ? AND member = ?', appId, member) ?? undefined;
   }
 
+  // Board 940 start: the store's lookups. `rowFor`: the row whose engine id is `sessionId`, else the one whose facts
+  // describe it (phase 1); the store's own writes match through it. `resolveRow`: the row with that engine id, else the
+  // one its joined edge is keyed to (T(Y) in §3).
+  private rowFor(sessionId: SessionId): SessionRow | null {
+    return this.db.get<SessionRow>('SELECT * FROM sessions WHERE engine_session_id = ?', sessionId) ?? this.db.get<SessionRow>('SELECT * FROM sessions WHERE described_session_id = ?', sessionId);
+  }
+
+  private resolveRow(sessionId: SessionId): SessionRow | null {
+    return (
+      this.db.get<SessionRow>('SELECT * FROM sessions WHERE engine_session_id = ?', sessionId) ??
+      this.db.get<SessionRow>("SELECT s.* FROM sessions s JOIN session_continuations c ON c.app_id = s.app_id WHERE c.engine_session_id = ? AND c.state = 'joined'", sessionId)
+    );
+  }
+
+  private entry(from: SessionId, to: SessionId): EntryRow | null {
+    return this.db.get<EntryRow>('SELECT * FROM session_continuations WHERE engine_session_id = ? AND successor = ?', from, to);
+  }
+
+  private joinedFrom(from: SessionId): EntryRow | null {
+    return this.db.get<EntryRow>("SELECT * FROM session_continuations WHERE engine_session_id = ? AND state = 'joined'", from);
+  }
+
+  private hasJoined(appId: string): boolean {
+    return this.db.get("SELECT 1 AS present FROM session_continuations WHERE app_id = ? AND state = 'joined' LIMIT 1", appId) !== null;
+  }
+
+  private insertEntry(from: SessionId, to: SessionId, appId: AppSessionId | null, state: 'joined' | 'apart', source: ContinuationSource, evidence: { seamAt: number | null; clearTo: number | null }, summary: TranscriptSummary | null): void {
+    this.db.insert('session_continuations', {
+      engine_session_id: from,
+      successor: to,
+      app_id: appId,
+      state,
+      seam_at: evidence.seamAt,
+      clear_to: evidence.clearTo,
+      summary: summary === null ? null : JSON.stringify(summary),
+      source,
+      at: new Date().toISOString(),
+    });
+  }
+
+  private keepSummary(entry: EntryRow, summary: TranscriptSummary): void {
+    this.db.run('UPDATE session_continuations SET summary = ? WHERE engine_session_id = ? AND successor = ?', JSON.stringify(summary), entry.engine_session_id, entry.successor);
+  }
+
+  // The joined edges keyed to `row` from the transcript it describes to its engine session, in order.
+  private path(row: SessionRow): EntryRow[] {
+    const edges: EntryRow[] = [];
+    if (row.described_session_id == null) return edges;
+    for (let at = row.described_session_id; at !== row.engine_session_id && edges.length < CHAIN_LIMIT; ) {
+      const edge = this.db.get<EntryRow>("SELECT * FROM session_continuations WHERE engine_session_id = ? AND app_id = ? AND state = 'joined'", at, row.app_id);
+      if (edge === null) break;
+      edges.push(edge);
+      at = edge.successor;
+    }
+    return edges;
+  }
+
+  // `from`'s row; else one made from `summary` when `from` is not superseded by another edge; else null.
+  private ownRow(from: SessionId, summary: TranscriptSummary | null): SessionRecord | null {
+    const own = this.exactRecord(from);
+    if (own !== null || summary === null || this.joinedFrom(from) !== null) return own;
+    const made = this.applySummary(summary);
+    return 'record' in made ? made.record : null;
+  }
+
+  private exactRecord(sessionId: SessionId): SessionRecord | null {
+    const row = this.db.get<SessionRow>('SELECT * FROM sessions WHERE engine_session_id = ?', sessionId);
+    return row === null ? null : this.record(row);
+  }
+
+  private record(row: SessionRow): SessionRecord {
+    return toRecord(row, this.chains(row.app_id).get(row.app_id));
+  }
+
+  // Each row's `continuedFrom`: its joined edges' old ids, an id before its successor where both are among them, else in
+  // the order the edges were made.
+  private chains(appId?: string): Map<string, SessionId[]> {
+    const where = appId === undefined ? 'app_id IS NOT NULL' : 'app_id = ?';
+    const edges = this.db.all<{ app_id: string; engine_session_id: string; successor: string }>(
+      `SELECT app_id, engine_session_id, successor FROM session_continuations WHERE ${where} AND state = 'joined' ORDER BY at, rowid`,
+      ...(appId === undefined ? [] : [appId]),
+    );
+    const byRow = new Map<string, { from: string; to: string }[]>();
+    for (const edge of edges) byRow.set(edge.app_id, [...(byRow.get(edge.app_id) ?? []), { from: edge.engine_session_id, to: edge.successor }]);
+    return new Map([...byRow].map(([id, list]) => [id, chainOrder(list)]));
+  }
+  // Board 940 end
+
   private set(appId: AppSessionId, values: Record<string, Value>, cause: ChangeCause): SessionRecord {
     return this.db.transaction(() => {
       if (this.write(this.row(appId), values)) this.changed(appId, cause);
@@ -756,7 +1157,12 @@ export class SessionStore {
     if (other) this.deleteRow(toRecord(other));
     const rebinding = existing.engine_session_id !== null;
     const previous = rebinding && existing.summary !== null ? (JSON.parse(existing.summary) as TranscriptSummary) : null;
+    // Board 940 (§3, "A later `/clear` takes the old ids with the history"): the row's continuations go with the old
+    // transcript to its history row, or are deleted when none is made
+    const moving = rebinding ? this.db.all<EntryRow>("SELECT * FROM session_continuations WHERE app_id = ? AND state = 'joined'", existing.app_id) : [];
+    if (moving.length > 0) this.db.run("DELETE FROM session_continuations WHERE app_id = ? AND state = 'joined'", existing.app_id);
     const forgotten = {
+      described_session_id: null, // board 940
       transcript_path: null,
       transcript_size: null,
       transcript_mtime_ms: null,
@@ -779,11 +1185,15 @@ export class SessionStore {
     this.bindingChanged(existing.app_id as AppSessionId);
     if (rebinding && family !== null) this.refoldFamily(family); // E3: the old transcript left its family
     if (previous !== null) {
-      const history = this.upsertFromSummary(previous);
+      const history = this.applySummary(previous);
       // board ticket 421 (Interfaces §E): the old conversation resumes and forks under the set it was held under
-      if (history.created && typeof existing.maws_tools === 'string') this.db.update('sessions', 'app_id', history.record.appId, { maws_tools: existing.maws_tools });
+      if ('record' in history && history.created && typeof existing.maws_tools === 'string') this.db.update('sessions', 'app_id', history.record.appId, { maws_tools: existing.maws_tools });
+      if ('record' in history && moving.length > 0) {
+        for (const entry of moving) this.db.insert('session_continuations', { ...entry, app_id: history.record.appId });
+        this.changed(history.record.appId, 'facts');
+      }
     }
-    if (other?.summary) this.upsertFromSummary(JSON.parse(other.summary) as TranscriptSummary);
+    if (other?.summary) this.applySummary(JSON.parse(other.summary) as TranscriptSummary);
   }
 
   // A record discovery made and nobody has touched: no live MAWS process, and none of the owner's own state (pin,
@@ -865,7 +1275,7 @@ export class SessionStore {
 
   // not `require`: the services bundle guard reads every `require(` call as a module load (P5 O3-C M4)
   private requireRecord(appId: AppSessionId): SessionRecord {
-    return toRecord(this.row(appId));
+    return this.record(this.row(appId));
   }
 
   // One notification per record per transaction, after commit, with the first cause and the record as committed.
@@ -883,8 +1293,9 @@ export class SessionStore {
 
   private bindingChanged(appId: AppSessionId): void {
     this.db.defer(`binding:${appId}`, () => {
-      const row = this.db.get<{ engine_session_id: string | null }>('SELECT engine_session_id FROM sessions WHERE app_id = ?', appId);
-      const change: BindingChange = { appSessionId: appId, sessionId: (row?.engine_session_id ?? null) as SessionId | null };
+      const row = this.db.get<{ engine_session_id: string | null; described_session_id: string | null }>('SELECT engine_session_id, described_session_id FROM sessions WHERE app_id = ?', appId);
+      const bound = row?.engine_session_id == null ? null : ((row.described_session_id ?? row.engine_session_id) as SessionId);
+      const change: BindingChange = { appSessionId: appId, sessionId: bound, runsAs: row?.engine_session_id == null ? null : runsAsOf(row) };
       for (const listener of this.bindingListeners) listener(change);
     });
   }
@@ -933,3 +1344,52 @@ function jsonOrNull(text: string | null): unknown {
     return null;
   }
 }
+
+// Board 940 start: the module's helpers for continuations.
+function runsAsOf(row: { engine_session_id: string | null; described_session_id?: string | null }): SessionId | null {
+  return row.described_session_id != null && row.described_session_id !== row.engine_session_id ? (row.engine_session_id as SessionId) : null;
+}
+
+function earliest(a: number | null, b: number | null): number | null {
+  return a === null ? b : b === null ? a : Math.min(a, b);
+}
+
+function parsed(text: string | null): TranscriptSummary | null {
+  return text === null ? null : (JSON.parse(text) as TranscriptSummary);
+}
+
+function continuationOf(entry: EntryRow): Continuation {
+  return {
+    from: entry.engine_session_id as SessionId,
+    to: entry.successor as SessionId,
+    appId: entry.app_id as AppSessionId | null,
+    state: entry.state,
+    seamAt: entry.seam_at,
+    clearTo: entry.clear_to,
+    summary: parsed(entry.summary),
+    source: entry.source,
+    at: entry.at,
+  };
+}
+
+// The seam and how far X is clear past it: what the caller read, else what X's summary at hand shows (its
+// `continued-in` row naming `to` with nothing after it: the seam and its size), else X's size when the edge is made.
+function evidenceOf(from: SessionId, to: SessionId, opts: ContinueOptions, summary: TranscriptSummary | null): { seamAt: number | null; clearTo: number | null } {
+  const own = summary !== null && summary.sessionId === from ? summary : null;
+  const shown = own !== null && own.continuedIn === to && own.continuedThenWrote === false;
+  const seamAt = opts.seamAt ?? (shown ? (own.continuedAt ?? null) : (own?.size ?? null));
+  const clearTo = opts.clearTo ?? (shown ? own.size : seamAt);
+  return { seamAt, clearTo };
+}
+
+// Old ids in the order the edges were made, moved so that an id comes before its successor where both are among them.
+function chainOrder(edges: { from: string; to: string }[]): SessionId[] {
+  const left = [...edges];
+  const order: SessionId[] = [];
+  while (left.length > 0) {
+    const next = left.findIndex((edge) => !left.some((other) => other.to === edge.from));
+    order.push(left.splice(next === -1 ? 0 : next, 1)[0].from as SessionId);
+  }
+  return order;
+}
+// Board 940 end
