@@ -9,19 +9,29 @@
 // leaves the owner's ids as they are, and Radix's id of the open tooltip is then not added to them.
 //
 // The open state is the tip's own, handed to Radix as a controlled `open` that is true only while there is content.
-// Focus opens it through Radix at once; the pointing delay is the tip's own timer, armed on pointer enter and dropped
-// on leave, on a press and whenever the content goes away, so no pending opening outlives the content (Radix's own
-// delay, once armed, would fire its open and dismiss the other tooltips whatever the content). Radix's pointermove is
-// cancelled before its handler (which skips a prevented event), and so is its focus while there is no content: a tip
-// with no content opens nothing and closes no other tooltip. One tip shows at a time. Content that arrives while its
-// owner is already pointed at or focused shows on the next pointing or focus; it is in the owner's description at
-// once. The content stays hoverable (WCAG 1.4.13): Radix keeps it open while the pointer crosses into it. Escape, a
-// press and an activation of the owner (Enter or Space too) close it and drop a pointing still in its delay; any other
-// close Radix asks for while the owner still holds focus (its
-// close on an ancestor's scroll, which the focus itself causes when the owner was out of view) is not taken.
+// Focus opens it through Radix at once; the pointing delay is the tip's own timer, armed by the pointer's first
+// movement on the owner while there is content (below) and dropped on leave, on a press and whenever the content goes
+// away, so no pending opening outlives the content (Radix's own delay, once armed, would fire its open and dismiss the
+// other tooltips whatever the content). Radix's pointermove is cancelled before its handler (which skips a prevented
+// event), and so is its focus while there is no content: a tip with no content opens nothing and closes no other
+// tooltip. One tip shows at a time. Content that arrives while its owner is already pointed at shows on the pointer's
+// next movement on it, and while it is focused on the next focus; it is in the owner's description at once (a movement
+// while there was none arms nothing, so content that arrives under a pointer that has since stopped does not open on
+// the delay of a movement made before it). The content stays hoverable (WCAG 1.4.13): Radix keeps it open while the
+// pointer crosses into it. Escape, a press and an activation of the owner (Enter or Space too) close it and drop a
+// pointing still in its delay, and the pointer arms it again only once it has left the owner and come back; any other
+// close Radix asks for while the owner still holds focus (its close on an ancestor's scroll, which the focus itself
+// causes when the owner was out of view) is not taken.
+//
+// A tip arms only for a pointer that moved onto its owner (board 939). An owner that comes under a pointer at rest (a
+// fold opens, a row above it goes) is come over without a movement: Chromium dispatches the boundary events at the
+// pointer's unchanged position and no pointermove (a probe of Chromium 153), so the tip waits for the pointer's next
+// movement on it. A movement is a pointermove whose position differs from the last one the document saw; an over, or a
+// move to the position the pointer already had, is none (./pointer-movement.ts, which forgets the position when the
+// pointer leaves the window).
 //
 // `pointedWithin` widens the pointing to a region around the owner (a fact about a whole line, owned by its phrase):
-// pointing anywhere in it arms the delay and leaving it closes the tip, while the keyboard owner stays the one child and
+// a movement anywhere in it arms the delay and leaving it closes the tip, while the keyboard owner stays the one child and
 // the region's other controls stay outside the tip's trigger. A press within the region closes it as a press on the
 // owner does; a close Radix asks for while the pointer is still within the region (its leave of the owner) is not taken,
 // and a leave of the region into the tip keeps it open, as a leave of the owner into it does.
@@ -48,6 +58,7 @@
 // of the Tab order and out of the pointer's reach.
 import { Slot, Tooltip } from 'radix-ui';
 import { cloneElement, createContext, forwardRef, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactElement, type ReactNode, type RefObject, type SyntheticEvent } from 'react';
+import { pointerMoved } from './pointer-movement';
 import { POINTING_DELAY_MS } from './pointing';
 
 const TIP = 'z-50 max-w-[20rem] rounded-sm border border-border-strong bg-bg-overlay px-2 py-1 text-ui-sm leading-normal text-fg shadow-float [overflow-wrap:anywhere]';
@@ -123,14 +134,20 @@ export function Tip({ content, description, pointedWithin, side = 'top', childre
   const pointing = useRef<ReturnType<typeof setTimeout> | null>(null);
   const trigger = useRef<HTMLButtonElement>(null); // the owner, typed as Radix types its default element
   const dismissed = useRef(false); // Escape or a press: the person's close, which focus on the owner does not hold off
+  const pointed = useRef(false); // this stay of the pointer on the owner or in its region has armed the delay, or was closed
   const stopPointing = useCallback(() => {
     if (pointing.current !== null) clearTimeout(pointing.current);
     pointing.current = null;
   }, []);
+  // Escape or a press: a pointing still in its delay dropped, and no later movement in the same stay arms it again
+  const spend = useCallback(() => {
+    stopPointing();
+    pointed.current = true;
+  }, [stopPointing]);
   // A press or an activation of the owner: the person's close, which Radix asks for next (its own trigger handlers run
   // after these), and which a press that closes nothing does not carry later.
   const dismissByOwner = () => {
-    stopPointing();
+    spend();
     dismissed.current = true;
     queueMicrotask(() => (dismissed.current = false));
   };
@@ -147,7 +164,8 @@ export function Tip({ content, description, pointedWithin, side = 'top', childre
     },
     [],
   );
-  // Pointing at the owner, or anywhere in the region that stands for it: the delay armed on entering, dropped on leaving
+  // Pointing at the owner, or anywhere in the region that stands for it: the delay armed by the stay's first movement
+  // there, dropped on leaving
   const point = useCallback(() => {
     stopPointing();
     pointing.current = setTimeout(() => {
@@ -155,6 +173,15 @@ export function Tip({ content, description, pointedWithin, side = 'top', childre
       if (showsNow.current) setOpen(true);
     }, POINTING_DELAY_MS);
   }, [stopPointing]);
+  // the stay's first movement while there is content; one while there is none leaves the stay to the next
+  const pointMoved = useCallback(
+    (event: Event) => {
+      if (pointed.current || !showsNow.current || !pointerMoved(event)) return;
+      pointed.current = true;
+      point();
+    },
+    [point],
+  );
   const inRegion = useRef(false);
   const tip = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -177,23 +204,28 @@ export function Tip({ content, description, pointedWithin, side = 'top', childre
     const enter = () => {
       if (inRegion.current) return;
       inRegion.current = true;
+      pointed.current = false;
       document.addEventListener('pointerover', watch, true);
       document.documentElement.addEventListener('pointerleave', leave); // out of the window, where nothing is come over
-      point();
+    };
+    const move = (event: PointerEvent) => {
+      if (inRegion.current) pointMoved(event);
     };
     const press = () => {
-      stopPointing();
+      spend();
       setOpen(false);
     };
     region.addEventListener('pointerover', enter);
+    region.addEventListener('pointermove', move);
     region.addEventListener('pointerdown', press);
     return () => {
       region.removeEventListener('pointerover', enter);
+      region.removeEventListener('pointermove', move);
       region.removeEventListener('pointerdown', press);
       document.removeEventListener('pointerover', watch, true);
       document.documentElement.removeEventListener('pointerleave', leave);
     };
-  }, [pointedWithin, point, stopPointing]);
+  }, [pointedWithin, pointMoved, spend, stopPointing]);
   const drawn = open && shows;
   useEffect(() => {
     if (!drawn) return;
@@ -233,11 +265,14 @@ export function Tip({ content, description, pointedWithin, side = 'top', childre
           ref={trigger}
           asChild
           {...guard}
-          onPointerMove={cancel}
+          onPointerMove={(event) => {
+            cancel(event);
+            if (!pointedWithin) pointMoved(event.nativeEvent);
+          }}
           onFocus={(event) => {
             if (!shows || !(event.target instanceof Element) || !focusVisible(event.target)) cancel(event); // the element focused (a box inside a label owner); focus the keyboard did not move opens nothing
           }}
-          onPointerEnter={pointedWithin ? undefined : point}
+          onPointerEnter={pointedWithin ? undefined : () => void (pointed.current = false)} // a new stay, armed by its first movement
           onPointerLeave={pointedWithin ? undefined : stopPointing}
           onPointerDown={dismissByOwner}
           onClick={dismissByOwner} // an activation by the keyboard, which keeps the focus (a disclosure's chevron)
@@ -254,7 +289,7 @@ export function Tip({ content, description, pointedWithin, side = 'top', childre
               collisionBoundary={boundary ?? []}
               className={TIP}
               onEscapeKeyDown={() => {
-                stopPointing(); // a dismissed tip is not reopened by a pointing still in its delay
+                spend(); // a dismissed tip is not reopened by a pointing still in its delay, nor by a movement in the same stay
                 dismissed.current = true;
               }}
             >
