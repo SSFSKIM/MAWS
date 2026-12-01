@@ -4,7 +4,7 @@
 // entry written at its press, keeping the bound it was first sent with when pressed again, and gone only when the hold
 // is; the door's words kept until their act leaves; and what a whole view no longer holds queued settled by §Q6's
 // second table, on a sequence of views that skips the queued one and on one that shows it.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { SheetLine, SheetModel, SheetQuestion } from '@shared/sheet/model';
 import type { QuestionDraft } from '@shared/sheet/words';
 import { editDraft, EMPTY_MEMORY, reconcile, settle, startSend } from '../../../../src/renderer/src/sheet/memory';
@@ -104,7 +104,10 @@ describe('a Send’s entry', () => {
     const storage = new MemoryStorage();
     updateMemory(scope, (m) => editDraft(m, question('q1'), draft()), { storage });
     storage.full = true;
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {});
     press(storage, [answer('desk-key1')], 'w-1');
+    expect(said).toHaveBeenCalledWith('desk: keeping the sheet’s memory', expect.any(DOMException));
+    said.mockRestore();
     storage.full = false;
     expect(readSend(scope, storage)).toBeNull();
     expect(readMemory(scope, storage).sending).toBeNull();
