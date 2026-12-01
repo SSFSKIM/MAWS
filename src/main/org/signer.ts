@@ -93,11 +93,15 @@ export type HeldSigned = { ok: true; version: number; hash: string };
  */
 export type PublishOutcome = SignOutcome & { published?: true };
 
+/**
+ * `kept: false` (board ticket 934, A34): the sign returned before its slot was written, so nothing was signed or kept. A
+ * refusal without it cannot say: a failed write of the slot, or anything after the slot holds the proposal (a hub's).
+ */
 export type SignOutcome =
   | { ok: true; version: number }
   | HeldSigned
-  | { ok: false; reason: 'not-root' | 'unmarked' | 'signing' | 'cancelled' | 'pending' | 'invalid' | 'hub' | 'busy' | 'stale'; detail?: string }
-  | { ok: false; reason: 'refused'; findings: Finding[] };
+  | { ok: false; reason: 'not-root' | 'unmarked' | 'signing' | 'cancelled' | 'pending' | 'invalid' | 'hub' | 'busy' | 'stale'; detail?: string; kept?: false }
+  | { ok: false; reason: 'refused'; findings: Finding[]; kept?: false };
 
 /**
  * A discard, in `abandon-pending`'s distinctions (admin.ts:1168-1196), for the Org section to word: `unsent`, never
@@ -607,7 +611,12 @@ export function createOrgSigner(deps: OrgSignerDeps): OrgSigner {
     return null;
   }
 
-  async function signLocked(edit: Edit, asked: number, options: SignOptions): Promise<SignOutcome> {
+  /**
+   * Where a sign stands to its slot's write: `before` it, `writing` (the store's update in flight or thrown, so whether
+   * it wrote cannot be said), or `after` it. A refusal while `before` carries `kept: false`.
+   */
+  type SlotPhase = { at: 'before' | 'writing' | 'after' };
+  async function signLocked(edit: Edit, asked: number, options: SignOptions, phase: SlotPhase): Promise<SignOutcome> {
     if (!live(asked)) return stopped('nothing was signed');
     const before = standing();
     if (before !== null) return before;
@@ -689,6 +698,7 @@ export function createOrgSigner(deps: OrgSignerDeps): OrgSigner {
     // Right before the enqueue (the verdict and the obligation were awaits): a close since refuses the store's queue, and
     // a sign-out since keeps nothing, so either reads as the stopped sign it is.
     if (!live(asked)) return stopped('what was signed was not kept or sent');
+    phase.at = 'writing';
     try {
       kept = await store.update((f) => {
         // A sign-out since the person was asked: what was signed is never kept, so nothing can post it later.
@@ -707,6 +717,7 @@ export function createOrgSigner(deps: OrgSignerDeps): OrgSigner {
     } catch (error) {
       return { ok: false, reason: 'signing', detail: (error as Error).message };
     }
+    phase.at = kept === 'kept' ? 'after' : 'before';
     if (kept === 'pending') return { ok: false, reason: 'pending' };
     if (kept === 'moved') return { ok: false, reason: 'invalid', detail: 'not-head' };
     if (kept === 'stopped') return stopped('what was signed was not kept or sent');
@@ -726,16 +737,19 @@ export function createOrgSigner(deps: OrgSignerDeps): OrgSigner {
     maySign: () => isRoot() && deps.marked() && store.get() !== 'damaged',
     pending,
     async sign(edit, options = {}) {
-      if (signing) return { ok: false, reason: 'busy' };
+      if (signing) return { ok: false, reason: 'busy', kept: false };
       signing = true;
       const asked = epoch;
+      const phase: SlotPhase = { at: 'before' };
+      // board ticket 934 (A34): a refusal that came before the slot's write says so
+      const unkept = (outcome: SignOutcome): SignOutcome => (outcome.ok || phase.at !== 'before' ? outcome : { ...outcome, kept: false });
       try {
-        return await exclusive(() => signLocked(edit, asked, options));
+        return unkept(await exclusive(() => signLocked(edit, asked, options, phase)));
       } catch (error) {
         // Only the signing store throws here (a damaged file, a failed write): the slot's state is what it reads back.
-        if (error instanceof SigningDamaged) return { ok: false, reason: 'signing' };
+        if (error instanceof SigningDamaged) return unkept({ ok: false, reason: 'signing' });
         log(`signing failed: ${(error as Error).message}`);
-        return { ok: false, reason: 'signing', detail: (error as Error).message };
+        return unkept({ ok: false, reason: 'signing', detail: (error as Error).message });
       } finally {
         signing = false;
         await refreshNow();

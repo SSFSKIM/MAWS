@@ -47,6 +47,17 @@ export interface OrgPageFixtureInstall {
 
 type FixtureCommand = Exclude<keyof typeof commands, 'org.rows' | 'org.policy.get' | 'org.projects' | `org.projectActs${string}` | `org.channel.${string}`>;
 
+/**
+ * Board ticket 934 (A36): a seeded enrollment carries its owner; one the file seeds with none (as the scenes written
+ * before owners do) is the enrollment sheet's.
+ */
+function withOwner(file: unknown): unknown {
+  const enrolling = (file as { status?: { enrolling?: unknown } } | null)?.status?.enrolling;
+  if (typeof enrolling !== 'object' || enrolling === null || 'owner' in enrolling) return file;
+  const { status } = file as { status: object };
+  return { ...(file as object), status: { ...status, enrolling: { ...enrolling, owner: 'sheet' } } };
+}
+
 /** Null unless the fixture is asked for; throws, naming the file, when the schemas refuse it. Returns the uninstall. */
 export function installOrgPageFixture(deps: OrgPageFixtureInstall): (() => void) | null {
   const path = deps.env[ORG_PAGE_FIXTURE_ENV];
@@ -60,7 +71,7 @@ export function installOrgPageFixture(deps: OrgPageFixtureInstall): (() => void)
       holdGrantSave: z.literal(true).optional(),
       provisioningSecret: ProvisioningSecretReadingSchema.optional(),
     })
-    .safeParse(JSON.parse(readFileSync(path, 'utf8')));
+    .safeParse(withOwner(JSON.parse(readFileSync(path, 'utf8'))));
   if (!parsed.success) throw new Error(`${ORG_PAGE_FIXTURE_ENV}: ${path} is not an Org page fixture: ${parsed.error.message}`);
   const { status, view, grants = {}, holdGrantSave, provisioningSecret = null } = parsed.data;
   deps.unpublish();

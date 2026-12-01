@@ -2548,7 +2548,7 @@ describe('M4b: org.enroll.*', () => {
     const started = await enrollStarted(session, 'box');
     expect(hub.enrollments.map((e) => e.body)).toEqual([{ ttl_s: 3600 }]);
     expect(decodeEnrollmentCodeV2(started.code)).toMatchObject({ hub: HUB, roots: hub.head.state.root.keys, machine: 'box' });
-    expect(registered(session).enrolling).toEqual({ generation: 1, name: 'box', replace: null, expires: started.expires, candidate: null, problem: null });
+    expect(registered(session).enrolling).toEqual({ generation: 1, name: 'box', replace: null, expires: started.expires, candidate: null, problem: null, owner: 'sheet' });
 
     const key = await postKey(started.code, 'box');
     await until(() => registered(session).enrolling?.candidate != null, 'the candidate');

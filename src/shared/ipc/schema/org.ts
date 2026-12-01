@@ -116,7 +116,9 @@ export type OrgPairingStatus = z.infer<typeof OrgPairingStatusSchema>;
  * its key id to compare with `mawsd keys --json` on the machine and the digest `org.enroll.approve` names. Never the code,
  * its token or its secret: those are in `org.enroll.start`'s answer alone. `problem`: why it ended (`expired`, the hub's
  * `not-yours` and `unknown-enrollment`, `key-changed`: another key posted after the one shown, `machine-names`: the
- * name is bound to another ref for the life of the org).
+ * name is bound to another ref for the life of the org). `owner` (board ticket 934, Add machine over SSH, A36): who started
+ * it, `sheet` (the enrollment sheet, `org.enroll.*`) or `ssh` (the SSH run, `ssh.add.*`), the one path that may approve or
+ * cancel it.
  */
 export const ENROLL_PROBLEMS = ['expired', 'not-yours', 'unknown-enrollment', 'key-changed', 'machine-names'] as const;
 export const OrgEnrollingStatusSchema = z
@@ -127,6 +129,7 @@ export const OrgEnrollingStatusSchema = z
     expires: z.string(),
     candidate: z.strictObject({ name: z.string(), ref: z.string(), keyId: z.string(), digest: z.string() }).nullable(),
     problem: z.enum(ENROLL_PROBLEMS).nullable(),
+    owner: z.enum(['sheet', 'ssh']),
   })
   .nullable();
 export type OrgEnrollingStatus = z.infer<typeof OrgEnrollingStatusSchema>;
@@ -186,11 +189,13 @@ const DiscardInputSchema = z.strictObject({ confirmed: z.literal(true), hash: z.
  * `unsent`, signed and held unsent, its code not stored (`detail` says why, and the delegation's row offers "Write the
  * code again" while this run holds its key pair, else Discard). A create's success carries `secret`: the Secret Manager
  * version its code went to, and that version's `createTime` (ISO millis when gcloud's own reads as an instant).
+ * `kept: false` (board ticket 934, A34): the refusal came before the signer's slot was written, so nothing was signed or
+ * kept; absent, the refusal cannot say (a hub's refusal of a state already kept, among others).
  */
 export const SIGN_REASONS = ['not-root', 'unmarked', 'signing', 'cancelled', 'pending', 'invalid', 'hub', 'busy', 'refused', 'stale', 'secret-store', 'unsent'] as const;
 export const SignResultSchema = z.union([
   z.strictObject({ ok: z.literal(true), version: z.number().int().positive(), secret: z.strictObject({ version: z.string(), createTime: z.string() }).optional() }),
-  z.strictObject({ ok: z.literal(false), reason: z.enum(SIGN_REASONS), detail: z.string().optional() }),
+  z.strictObject({ ok: z.literal(false), reason: z.enum(SIGN_REASONS), detail: z.string().optional(), kept: z.literal(false).optional() }),
 ]);
 export type SignResult = z.infer<typeof SignResultSchema>;
 /**

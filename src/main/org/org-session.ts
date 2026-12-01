@@ -158,6 +158,7 @@ import { composeChange, normalizeChange, type ChangeEdit, type EditSelf } from '
 import { rereadFrom, startHeldOrg, type HeldOrg } from './held';
 import { hubClient, type HubClient, type HubResult, type Me, type ProvisioningKeyRoutes, type Served } from './hub-client';
 import { createEnrollment } from './enroll';
+import { createEnrollPort, type EnrollPort } from './enroll-port';
 import { createGrants, type GrantDoor, type GrantLink } from './grants';
 import { createGrantsStore, type GrantsStore } from './grants-store';
 import { createPairing } from './pairing';
@@ -216,6 +217,8 @@ export interface OrgSessionService extends OrgSession {
   enrollApprove(input: { generation: number; digest: string }): Promise<SignResult>;
   /** A window's cancel of the enrollment it owns (enroll.ts's `cancelRun`). */
   enrollCancel(input: { generation: number | null }, asker: ClientId): EnrollCancelResult;
+  /** Board ticket 934 (Add machine over SSH): the same enrollment as the SSH run takes it, its owner `ssh` (enroll-port.ts). */
+  enrollPort(): EnrollPort;
   /** M4b: a dropped machine's hub row deleted again (`hubRowsLeft`), the route alone. */
   dropRetry(name: string): Promise<DropRetryResult>;
   /** M4c: the create transaction (delegations.ts): the one Touch ID; the code goes from here to Secret Manager alone. */
@@ -1072,8 +1075,9 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
 
   function signResult(outcome: SignOutcome): SignResult {
     if (outcome.ok) return outcome;
-    if (outcome.reason === 'refused') return { ok: false, reason: 'refused', detail: outcome.findings.filter((f) => f.level === 'refuse').map((f) => f.detail).join('; ') };
-    return outcome.detail === undefined ? { ok: false, reason: outcome.reason } : { ok: false, reason: outcome.reason, detail: outcome.detail };
+    const kept = outcome.kept === false ? { kept: false as const } : {}; // board ticket 934 (A34): nothing was signed
+    if (outcome.reason === 'refused') return { ok: false, reason: 'refused', detail: outcome.findings.filter((f) => f.level === 'refuse').map((f) => f.detail).join('; '), ...kept };
+    return outcome.detail === undefined ? { ok: false, reason: outcome.reason, ...kept } : { ok: false, reason: outcome.reason, detail: outcome.detail, ...kept };
   }
 
   const notSigning: SignResult = { ok: false, reason: 'not-root', detail: 'this Mac is not signed in to the org' };
@@ -1344,6 +1348,27 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
     timing: deps.timing,
     now: deps.now,
     log,
+  });
+
+  // Board ticket 934 (Add machine over SSH, A36): the enrollment as the SSH run takes it, its head read again through the
+  // feed's own sync, and the signer's slot as the run classifies a stopped run's candidate by it (A34).
+  const enrollPort = createEnrollPort({
+    enrollment,
+    view: () => heldView(),
+    hub: () => registration?.hub ?? null,
+    slot: () => {
+      if (composed === null) return null;
+      const file = composed.store.get();
+      const pending = composed.signer.pending();
+      if (file === 'damaged' || file.pending === null || pending === null) return null;
+      return { state: file.pending.signed.state, fork: pending.fork, refused: pending.refused !== null };
+    },
+    reread: () => sync(),
+    onChanged: (listener) => {
+      const told = () => listener();
+      statusListeners.add(told);
+      return () => void statusListeners.delete(told);
+    },
   });
 
   // ---- M4c: the delegations ----
@@ -2143,9 +2168,11 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
     pairStart: (input) => pairing.start(input),
     pairApprove: (input) => pairing.approve(input),
     pairCancel: () => pairing.cancel(),
-    enrollStart: (input, asker) => enrollment.start(input, asker),
-    enrollApprove: (input) => enrollment.approve(input),
-    enrollCancel: (input, asker) => enrollment.cancelRun(input, asker),
+    // `org.enroll.*` is the enrollment sheet's path (A36); the SSH run's is `enrollPort`
+    enrollStart: (input, asker) => enrollment.start(input, asker, 'sheet'),
+    enrollApprove: (input) => enrollment.approve(input, 'sheet'),
+    enrollCancel: (input, asker) => enrollment.cancelRun(input, asker, 'sheet'),
+    enrollPort: () => enrollPort,
     dropRetry,
     delegationCreate: (input) => delegations.create(input),
     delegationRewrite: (input) => delegations.rewrite(input),

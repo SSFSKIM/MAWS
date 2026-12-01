@@ -24,7 +24,7 @@ afterEach(() => {
 const CODE = 'mawsenroll2.eyJodWIiOiJodHRwczovL2h1YiJ9-the-secret-k-within';
 const EXPIRES = '2026-10-28T13:00:00.000Z';
 const CANDIDATE = { name: 'gpu-box', ref: 'GpuBoxRef00000000011', keyId: 'gpuBoxKeyId0011', digest: 'candidateDigest0011' };
-const enrolling = (patch: Partial<NonNullable<OrgEnrollingStatus>> = {}): OrgEnrollingStatus => ({ generation: 1, name: 'gpu-box', replace: null, expires: EXPIRES, candidate: null, problem: null, ...patch });
+const enrolling = (patch: Partial<NonNullable<OrgEnrollingStatus>> = {}): OrgEnrollingStatus => ({ generation: 1, name: 'gpu-box', replace: null, expires: EXPIRES, candidate: null, problem: null, owner: 'sheet', ...patch });
 const started: EnrollStartResult = { ok: true, code: CODE, expires: EXPIRES, generation: 1 };
 const DURING = 'The enrollment ended while Touch ID was open. Nothing was signed.';
 const BEFORE = 'The enrollment ended, or its key changed, before Touch ID. Nothing was signed.';
