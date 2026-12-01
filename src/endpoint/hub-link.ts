@@ -496,6 +496,9 @@ export class HubLink {
     this.#options.log(`endpoint: connected to the hub (generation ${attempt.generation})`);
     attempt.capabilities = isCapabilities(frame.capabilities) ? [...frame.capabilities] : [];
     for (const [project, handler] of this.#projects) this.#hello(project, handler);
+    // The replay can end this attempt (its hellos past the send buffer's ceiling end it at once, and `ended` is told):
+    // a welcome is then told for no connection, so nothing that reads `connected` is told the link is up
+    if (this.#attempt !== attempt) return;
     this.#hooks.welcome?.({ generation: attempt.generation, heartbeatMs: attempt.heartbeatMs, capabilities: attempt.capabilities });
   }
 

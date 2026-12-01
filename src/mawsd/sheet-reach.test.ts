@@ -107,6 +107,18 @@ describe('the file (§S1)', () => {
     }
     expect(surfaceSchemaErrors(Object.fromEntries(Object.entries(good).filter(([key]) => key !== 'projects')), V2)).toEqual(['projects is missing']);
   });
+
+  it('the test’s reader refuses a schema with a keyword it does not know, nested in `items` too, whatever the value holds', () => {
+    const pinned = JSON.parse(readFileSync(join(PIN, 'schema', V2), 'utf8')) as { properties: { projects: { items: Record<string, unknown> } } };
+    const nested = structuredClone(pinned);
+    nested.properties.projects.items.format = 'uuid';
+    const file = join(scratch, 'nested.schema.json');
+    writeFileSync(file, JSON.stringify(nested));
+    const empty = { v: 2, name: NAME, pid: 1, url: CARDS, reach: 'remote', heartbeatAt: '2026-12-01T10:00:00.000Z', projects: [] };
+    expect(() => surfaceSchemaErrors(empty, file)).toThrow("the surface schema's projects[] uses format, which this reader does not know");
+    expect(() => surfaceSchemaErrors(null, file)).toThrow(/uses format/);
+    expect(surfaceSchemaErrors(empty, V2)).toEqual([]);
+  });
 });
 
 describe('the sink (§S4)', () => {

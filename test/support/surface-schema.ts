@@ -4,7 +4,7 @@
 // when it moves. No JSON Schema validator joins the dependencies (C3's S4): this reads the few keywords those schemas
 // use, and refuses a schema that uses any other, so it cannot pass a value by not knowing a rule.
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 const SCHEMAS = join(__dirname, '../fixtures/sheet/set/schema');
 
@@ -23,10 +23,14 @@ const KNOWN_TOP = new Set(['$defs', '$schema', 'additionalProperties', 'properti
 const KNOWN_RULE = new Set(['type', 'pattern', 'enum', 'const', 'minimum', 'minLength', 'maxLength', 'items', 'maxItems']);
 const KNOWN_TYPE = new Set(['string', 'integer', 'array']);
 
-/** What of `value` the pin's surface schema refuses; empty when it holds. `schemaFile` names the schema under `schema/`. */
+/**
+ * What of `value` the pin's surface schema refuses; empty when it holds. `schemaFile` names the schema under `schema/` (a
+ * path elsewhere: a test's own schema). The schema's keywords are checked whole before the value is read.
+ */
 export function surfaceSchemaErrors(value: unknown, schemaFile = 'surface.schema.json'): string[] {
-  const schema = JSON.parse(readFileSync(join(SCHEMAS, schemaFile), 'utf8')) as { type: string; additionalProperties: boolean; properties: Record<string, Rule>; required: string[] };
+  const schema = JSON.parse(readFileSync(resolve(SCHEMAS, schemaFile), 'utf8')) as { type: string; additionalProperties: boolean; properties: Record<string, Rule>; required: string[] };
   for (const key of Object.keys(schema)) if (!KNOWN_TOP.has(key)) throw new Error(`the surface schema uses ${key}, which this reader does not know`);
+  for (const [name, rule] of Object.entries(schema.properties)) known(rule, name); // the whole schema, whatever the value holds
   if (schema.type !== 'object' || typeof value !== 'object' || value === null || Array.isArray(value)) return ['not an object'];
   const record = value as Record<string, unknown>;
   const errors: string[] = [];
@@ -42,9 +46,14 @@ export function surfaceSchemaErrors(value: unknown, schemaFile = 'surface.schema
   return errors;
 }
 
-function ruleErrors(rule: Rule, field: unknown, name: string): string[] {
+/** Throws where `rule`, or a rule nested in it, uses a keyword or a type this reader does not know. */
+function known(rule: Rule, name: string): void {
   for (const key of Object.keys(rule)) if (!KNOWN_RULE.has(key)) throw new Error(`the surface schema's ${name} uses ${key}, which this reader does not know`);
   if (rule.type !== undefined && !KNOWN_TYPE.has(rule.type)) throw new Error(`the surface schema's ${name} is of type ${rule.type}, which this reader does not know`);
+  if (rule.items !== undefined) known(rule.items, `${name}[]`);
+}
+
+function ruleErrors(rule: Rule, field: unknown, name: string): string[] {
   const errors: string[] = [];
   if (rule.type === 'string' && typeof field !== 'string') errors.push(`${name} is not a string`);
   if (rule.type === 'integer' && !Number.isInteger(field)) errors.push(`${name} is not an integer`);
