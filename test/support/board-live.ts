@@ -7,6 +7,7 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { RELAY_URL } from '../../src/engine-host/relay-url';
+import { readNotice, type Notice } from './task-notice';
 
 /** Where the run clones doperpowers from when BOARD_LIVE_DOPERPOWERS names nothing: the public repository. */
 export const DOPERPOWERS_SOURCE = 'https://github.com/SSFSKIM/doperpowers.git';
@@ -578,13 +579,17 @@ export function boundFrom(from: number, bound: number, now: () => number = Date.
   };
 }
 
-/** What is wrong with the log's events since the baseline, step 9's: exactly one, the Done's notice, word for word, to the asker alone. */
-export function doneNoticeProblems(fresh: LogEvent[], want: { text: string; session: string }): string[] {
+/**
+ * What is wrong with the log's events since the baseline, step 9's: exactly one, the Done's notice, to the asker alone,
+ * its text a notice of the second form (the pinned grammar's, ./task-notice.ts) for that act with the human's words whole.
+ */
+export function doneNoticeProblems(fresh: LogEvent[], want: { notice: Omit<Notice, 'cut'>; session: string }): string[] {
   if (fresh.length !== 1) return [`the log holds ${fresh.length} new events, not one: ${fresh.map((e) => `${eventId(e)} (${e.kind})`).join(', ') || 'none'}`];
   const e = fresh[0]!;
   const problems: string[] = [];
   if (e.kind !== 'human' || e.notice !== 'tasks') problems.push(`the new event is a ${e.kind} event marked ${JSON.stringify(e.notice)}, not the board's notice`);
-  if (e.text !== want.text) problems.push(`its text is ${JSON.stringify(e.text)}, not ${JSON.stringify(want.text)}`);
+  const read = typeof e.text === 'string' ? readNotice(e.text) : null;
+  if (read === null || read.cut || read.kind !== want.notice.kind || read.task !== want.notice.task || read.words !== want.notice.words) problems.push(`its text ${JSON.stringify(e.text)} is not the notice of ${JSON.stringify(want.notice)}`);
   const to = Array.isArray(e.to) ? (e.to as { session?: unknown }[]) : [];
   if (to.length !== 1 || to[0]?.session !== want.session) problems.push(`it is addressed to ${JSON.stringify(e.to)}, not the asker ${want.session} alone`);
   return problems;

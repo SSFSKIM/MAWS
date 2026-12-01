@@ -13,10 +13,15 @@
 // reader `waiting`, the deliverer's `tell` (lines `readTellLine` reads, which `act` goes on refusing), and the version
 // of the published set the installed command ships beside itself (`setVersion`), read from a file and never by running
 // the command. A board read carries `wakesMaws` where the spine gives the waker's answer.
+//
+// The Task Board's B6 (M2; docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md §25, W11 and W12): a
+// surface may hand `act` the human's reopen, which goes to the door as its own bytes like any line; its verdict is read
+// under the reopen's own schema and answered in `reopened`, beside the others' `verdicts`. Every reader's `set` is passed
+// on as the command printed it, `task` carrying it beside the task.
 import { readFile, realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { BOARD_ACT_MAX, readLine, readTellLine } from '@shared/task-board/lines';
-import { BoardShownSchema, BoardSnapshotSchema, BoardVerdictSchema, BoardWaitingSchema, isTaskId, type BoardActResult, type BoardRead, type BoardUnreadable, type BoardVerdict, type BoardTellResult, type TaskRead, type WaitingRead } from '@shared/task-board/model';
+import { BoardReopenVerdictSchema, BoardShownSchema, BoardSnapshotSchema, BoardVerdictSchema, BoardWaitingSchema, isTaskId, type BoardActResult, type BoardRead, type BoardReopenVerdict, type BoardUnreadable, type BoardVerdict, type BoardTellResult, type TaskRead, type WaitingRead } from '@shared/task-board/model';
 import { locateCommand, locateSminos, type LocateDeps, type Located, type ProofCache, type SminosCli } from '../sheet/locate';
 import { SHEET_TIMING } from '../sheet/timing';
 import { boardEnvironment, runBoard, type BoardRun } from './cli';
@@ -60,6 +65,8 @@ export interface TaskBoardService {
 }
 
 type Cannot = { ok: false; why: BoardUnreadable; detail: string };
+// A line handed to the door, as its verdict is matched and read: by its key, under a reopen's schema or the others'
+type ActLine = { key: string; reopen: boolean };
 
 // Each a sentence a card can show, holding no path.
 const DETAIL = {
@@ -221,25 +228,32 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
     }),
   );
 
-  // Exit 0's standard output: one verdict a line, each under the model, matched to the lines by key and returned in
-  // the lines' order; anything else is not an answer to this call.
-  function verdictsOf(stdout: string, keys: readonly string[]): BoardActResult {
+  // Exit 0's standard output: one verdict a line, matched to the lines by key, each read under the schema of its line's
+  // act (a reopen's under its own), and returned in the lines' order, a reopen's in `reopened` and every other in
+  // `verdicts`; anything else is not an answer to this call.
+  function verdictsOf(stdout: string, lines: readonly ActLine[]): BoardActResult {
     const unreadable: BoardActResult = { ok: false, why: 'failed', message: MESSAGE.answer };
     const printed = stdout.split('\n').filter((line) => line.trim() !== '');
-    if (printed.length !== keys.length) return unreadable;
-    const verdicts: (BoardVerdict | null)[] = printed.map((line) => {
-      const parsed = BoardVerdictSchema.safeParse(parsedJson(line));
-      return parsed.success ? parsed.data : null;
-    });
-    const ordered: BoardVerdict[] = [];
+    if (printed.length !== lines.length) return unreadable;
+    const answers = printed.map(parsedJson);
+    const verdicts: BoardVerdict[] = [];
+    const reopened: BoardReopenVerdict[] = [];
     const taken = new Set<number>();
-    for (const key of keys) {
-      const at = verdicts.findIndex((verdict, i) => verdict !== null && verdict.key === key && !taken.has(i));
+    for (const { key, reopen } of lines) {
+      const at = answers.findIndex((answer, i) => !taken.has(i) && typeof answer === 'object' && answer !== null && (answer as { key?: unknown }).key === key);
       if (at < 0) return unreadable;
       taken.add(at);
-      ordered.push(verdicts[at]!);
+      if (reopen) {
+        const parsed = BoardReopenVerdictSchema.safeParse(answers[at]);
+        if (!parsed.success) return unreadable;
+        reopened.push(parsed.data);
+      } else {
+        const parsed = BoardVerdictSchema.safeParse(answers[at]);
+        if (!parsed.success) return unreadable;
+        verdicts.push(parsed.data);
+      }
     }
-    return { ok: true, verdicts: ordered };
+    return reopened.length > 0 ? { ok: true, verdicts, reopened } : { ok: true, verdicts };
   }
 
   // Each line's verdict among what the door printed, by its key, or null: a reply cut short, or one with a line that
@@ -254,25 +268,26 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
     return keys.map((key) => byKey.get(key) ?? null);
   }
 
-  // One run of the door with `texts`, each one line, read by §8's table; `keys` are the lines' keys in their order
-  async function door(texts: readonly string[], keys: readonly string[], allowed?: () => boolean): Promise<BoardActResult> {
-    return (await doorRun(texts, keys, allowed)).result;
+  // One run of the door with `texts`, each one line, read by §8's table; `lines` are the lines' keys, and whether each is
+  // a reopen, in their order
+  async function door(texts: readonly string[], lines: readonly ActLine[], allowed?: () => boolean): Promise<BoardActResult> {
+    return (await doorRun(texts, lines, allowed)).result;
   }
 
   // The door's run, and what it printed (empty where it did not run): `tell` reads each line's own verdict from it
-  async function doorRun(texts: readonly string[], keys: readonly string[], allowed?: () => boolean): Promise<{ result: BoardActResult; stdout: string }> {
+  async function doorRun(texts: readonly string[], lines: readonly ActLine[], allowed?: () => boolean): Promise<{ result: BoardActResult; stdout: string }> {
     if (stopped) return { result: { ok: false, why: 'failed', message: DETAIL.stopped }, stdout: '' };
     const ran = await run(['task', 'act'], texts.map((text) => `${text}\n`).join(''), timing.actMs, allowed);
     if (ran === 'not-allowed') return { result: { ok: false, why: 'refused', message: MESSAGE.notAllowed }, stdout: '' };
     if ('ok' in ran) return { result: { ok: false, why: ran.why === 'unreadable' ? 'failed' : ran.why, message: ran.detail }, stdout: '' };
-    return { result: doorResult(ran, keys), stdout: ran.overflowed ? '' : ran.stdout };
+    return { result: doorResult(ran, lines), stdout: ran.overflowed ? '' : ran.stdout };
   }
 
-  function doorResult(ran: Extract<BoardRun, { started: true }>, keys: readonly string[]): BoardActResult {
+  function doorResult(ran: Extract<BoardRun, { started: true }>, lines: readonly ActLine[]): BoardActResult {
     if (ran.timedOut) return { ok: false, why: 'failed', message: MESSAGE.noAnswer };
     switch (ran.code) {
       case 0:
-        return verdictsOf(ran.stdout, keys);
+        return verdictsOf(ran.stdout, lines);
       case 2:
         return { ok: false, why: 'refused', message: MESSAGE.refused };
       case 75:
@@ -301,7 +316,9 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
         ['task', 'show', id, '--json'],
         (printed) => {
           const parsed = BoardShownSchema.safeParse(printed);
-          return parsed.success ? { ok: true, seq: parsed.data.seq, task: parsed.data.task } : null;
+          if (!parsed.success) return null;
+          const { seq, task, set } = parsed.data;
+          return set === undefined ? { ok: true, seq, task } : { ok: true, seq, task, set };
         },
         { 3: { ok: true, task: null } },
       );
@@ -313,13 +330,13 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
       // Each line read as it came, before anything runs; the keys are what the verdicts are matched by. A copy of the
       // caller's array, so what is handed to the door is what was checked.
       const texts = [...lines];
-      const keys: string[] = [];
+      const read: ActLine[] = [];
       for (const [i, text] of texts.entries()) {
         const line = readLine(text);
         if (line === null) return { ok: false, why: 'refused', message: MESSAGE.line(i + 1) };
-        keys.push(line.key);
+        read.push({ key: line.key, reopen: line.act === 'reopen' });
       }
-      return door(texts, keys, allowed);
+      return door(texts, read, allowed);
     },
 
     async tell(lines) {
@@ -340,7 +357,7 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
       for (let sending = 1; ; sending += 1) {
         const open = heard.flatMap((verdict, i) => (verdict === null ? [i] : []));
         const openKeys = open.map((i) => keys[i]!);
-        const { result, stdout } = await doorRun(open.map((i) => texts[i]!), openKeys);
+        const { result, stdout } = await doorRun(open.map((i) => texts[i]!), openKeys.map((key) => ({ key, reopen: false })));
         const answered = result.ok ? result.verdicts : heardOf(stdout, openKeys);
         for (const [at, i] of open.entries()) heard[i] = answered[at] ?? null;
         failure = result.ok ? null : result;

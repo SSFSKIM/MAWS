@@ -52,8 +52,9 @@ import { TASK_MARK } from '../src/shared/task-board/counts';
 import { RELAY_URL } from '../src/engine-host/relay-url';
 import { BOARD_WORDS } from '../src/renderer/src/task-board/copy';
 import { TASKS } from '../src/renderer/src/task-board-app/copy';
-import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, deliveredBy, childSnapshot, doneNotice, doorActs, dryReply, machineNames, notesHidden, oneCall, pluginSkills, scratchDaemonProblems, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf, type BoardAppConfig, type DoorAct } from '../test/support/board-app-live';
+import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, deliveredBy, childSnapshot, doorActs, dryReply, machineNames, notesHidden, oneCall, pluginSkills, scratchDaemonProblems, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf, type BoardAppConfig, type DoorAct } from '../test/support/board-app-live';
 import { bashCallsFrom, commandProblems, daemonEntryChanges, engineDaemonEntry, firstMessageFrom, hookContextFrom, isNoticeTo, modelCalls, newEvents, rowsDiagnostic, spendBreach, textsOf, type Row } from '../test/support/board-live';
+import { holdsNotice, type Notice } from '../test/support/task-notice';
 import { marked, processOps, removal, sweep, type Held } from '../test/support/board-live-lifecycle';
 import { boardSminos, chatSince, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, logFileEvents, membersOf, openTasks, rowsOf, sessionsOf, SetupFault, sminosJson, SpendGuard, spendNow, taskOf, type StoreTask } from '../test/support/board-live-run';
 import { relayDown } from '../test/support/board-live-relay';
@@ -80,6 +81,9 @@ const MODEL_PRICE = { input: 0.1, output: 0.5, cacheWrite: 0.125, cacheRead: 0.0
 const TITLES = { console: 'Log in to the console', rotate: 'Rotate the key', billing: 'Confirm the billing address', domain: 'Renew the domain', lease: 'Sign the lease' };
 const TYPED = { billing: 'Confirmed the billing address on the portal.', done: 'logged in with account B', domain: 'Renewed it for a year.', lease: 'Signed and scanned.' };
 const TASK_FOR_YOU = 'Task for you'; // the board item's heading (§19's BOARD_HEADING)
+// A Done's notice as the run looks for it: the second form (the set's version 6, B6), its note the human's words
+type DoneNotice = Omit<Notice, 'cut'>;
+const doneOf = (task: string, note: string): DoneNotice => ({ kind: 'done', task, words: note });
 
 const boardPage = (page: Page) => page.locator('[data-region="page"][data-destination="taskBoard"]');
 const tasksRow = (page: Page) => sidebarOf(page).locator('[data-tasks-row]');
@@ -421,7 +425,10 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       writeFileSync(join(config.out, `${label}-FAILED-board.json`), publicText(JSON.stringify(dump, null, 1), hide));
     };
     /** The model requests the stand-in took since `since` whose body holds `text`. */
-    const requestsHolding = (text: string, since: number) => made.stub!.requests.filter((r) => Date.parse(r.at) >= since && r.raw.includes(text));
+    // A Done's notice (B6: the second form, its note the words), read on a request's decoded texts, never its raw body,
+    // where the words' quotation is escaped again
+    const requestsHolding = (notice: DoneNotice, since: number) => made.stub!.requests.filter((r) => Date.parse(r.at) >= since && holdsNotice(textsOf(r.body), notice));
+    const rowsHold = (from: Row[], notice: DoneNotice) => from.some((r) => holdsNotice(textsOf(r), notice));
     const listed = async () => Object.fromEntries((await openTasks(made.s!)).map((task) => [task.id, task])) as Record<string, StoreTask>;
     const outcomeOf = async (task: string, key: string) => ((await taskOf(made.s!, task)).outcomes ?? []).find((o) => o.key === key);
     const waitingKeys = async () => (await sminosJson<{ waiting: { key: string; task: string }[] }>(made.s!, ['task', 'waiting', '--json'])).waiting;
@@ -650,9 +657,9 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       const closed = await boardSminos(scratch, ['task', 'list', '--closed']);
       expect(closed.stdout, 'the closed list holds it').toMatch(new RegExp(`\\b${ids.billing}\\b`));
       // the notice reaches the running session as a peer's arrival and starts its turn: in the model's request, then the transcript
-      const notice = doneNotice(ids.billing);
+      const notice = doneOf(ids.billing, TYPED.billing);
       await until('a model request holding the notice', TURN_MS, () => requestsHolding(notice, before.at).length > 0);
-      await until('the notice in S1’s transcript', 60_000, () => rows(sess).slice(before.rows).some((r) => JSON.stringify(r).includes(notice)));
+      await until('the notice in S1’s transcript', 60_000, () => rowsHold(rows(sess).slice(before.rows), notice));
       await idle(sess);
       const sentOutcome = await until('the notice sent', 60_000, async () => {
         const o = await outcomeOf(ids.billing, outcome.key);
@@ -791,7 +798,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       });
       try {
         const pid = await until('S1’s engine process', 60_000, () => engineProcessOf(scratch, sess.sid) ?? null).then(() => proven(sess));
-        const notice = doneNotice(ids.console);
+        const notice = doneOf(ids.console, TYPED.done);
         // what reaches a started session, in order, each with its own wait: the waker's tell handed to the door, the
         // door's applied verdict, the notice in the project's log for S1, and only then the engine's rows (a resumed
         // engine writes nothing until a message opens a turn)
@@ -802,7 +809,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
         await until('the notice to S1 in the project’s log', 60_000, async () => newEvents(baseline, await chatSince(scratch, since)).some((e) => isNoticeTo(e, sess.sid)), () => 'the door applied the tell, and no notice to S1 was appended to the project’s log within 60 s');
         await until('S1’s transcript under the scratch configuration', TURN_MS, () => rows(sess).length > before.rows, () => 'the notice to S1 is in the project’s log, and S1’s started engine wrote nothing: no turn opened');
         const first = await until('the started session’s first message', TURN_MS, () => firstMessageFrom(rows(sess), before.rows));
-        expect(first.text, 'its first message is the notice').toContain(notice);
+        expect(holdsNotice([first.text], notice), `its first message is the notice: ${first.text.slice(0, 300)}`).toBe(true);
         // the start context: a SessionStart hook's output, recorded as the session resumes, on some paths after the
         // notice's row, so waited for; it names the three acts, with no title and no note
         const context = await until('the start line naming the act', TURN_MS, () => {
@@ -814,8 +821,8 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
         const opening = await until('the started session’s first model request', TURN_MS, () => made.stub!.requests.find((r) => Date.parse(r.at) >= before.at && r.main) ?? null);
         expect(opening.answered, dry ? 'answered by the script' : 'forwarded to the model, not refused').toBe(dry ? 'script' : 'forwarded');
         const asked = textsOf(opening.body);
-        expect(asked.some((text) => text.includes(notice)), 'its first request carries the notice').toBe(true);
-        expect(startContextProblems(asked, context, [`marked ${ids.billing} done`, `marked ${ids.rotate} done`, `marked ${ids.console} done`], notice), 'and the start context, apart from the notice').toEqual([]);
+        expect(holdsNotice(asked, notice), 'its first request carries the notice').toBe(true);
+        expect(startContextProblems(asked, context, [`marked ${ids.billing} done`, `marked ${ids.rotate} done`, `marked ${ids.console} done`]), 'and the start context, apart from the notice').toEqual([]);
         await idle(sess);
         expect(mawsWrote(sess), 'MAWS sent no message of its own').toBe(before.wrote);
         expect(await tabIds(page()), 'started in the background: no tab moved').toEqual(before.tabs);
@@ -833,12 +840,13 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
           expect(o?.shown?.session, `${id}’s outcome shown by the same start`).toBe(sess.sid);
         }
         expect((await waitingKeys()).filter((w) => Object.values(ids).includes(w.task)), 'nothing of the three waits').toEqual([]);
-        // the project's log: exactly one new notice, the Done's, to S1; the note nowhere in it
+        // the project's log: exactly one new notice, the Done's, to S1; the note, the notice's words (B6), in no other event
         const after = await chatSince(scratch, since);
         const fresh = newEvents(baseline, after).filter((e) => e.kind === 'human' && e.notice === 'tasks');
         expect(fresh, 'one notice past the cursor').toHaveLength(1);
-        expect(isNoticeTo(fresh[0]!, sess.sid) && fresh[0]!.text === notice, 'the Done’s notice, to S1').toBe(true);
-        expect(logFileEvents(scratch).filter((e) => textsOf(e).some((text) => text.includes(TYPED.done))), 'the note in no event of the log').toEqual([]);
+        const theNotice = (e: (typeof fresh)[number]) => e.kind === 'human' && e.notice === 'tasks' && typeof e.text === 'string' && holdsNotice([e.text], notice);
+        expect(isNoticeTo(fresh[0]!, sess.sid) && theNotice(fresh[0]!), 'the Done’s notice, to S1').toBe(true);
+        expect(logFileEvents(scratch).filter((e) => !theNotice(e) && textsOf(e).some((text) => text.includes(TYPED.done))), 'the note in no event of the log but the notice').toEqual([]);
         // and nothing more: no second process, notice or tell
         const counts = { launches: launches(sess), tells: told.length, notices: fresh.length };
         await quiet(QUIET_MS, () => (launches(sess) !== counts.launches ? 'a second process of S1' : tells().length !== counts.tells ? 'a second tell' : null));
@@ -902,7 +910,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       expect(tellOutcomeProblems(verdicts, outcome), 'the telling, as the door answered it and the store kept it').toEqual([]);
       expect(launches(s2), 'S2 started once').toBe(before.launches + 1);
       expect(mawsWrote(s2), 'MAWS wrote no message').toBe(before.wrote);
-      const reached = rows(s2).slice(before.rows).some((r) => JSON.stringify(r).includes(doneNotice(t4)));
+      const reached = rowsHold(rows(s2).slice(before.rows), doneOf(t4, TYPED.domain));
       // the totals just checked, kept through the stop: a start or a tell the stop itself set off is counted
       const checked = { launches: before.launches + 1, tells: before.tells + told.length };
       await stopSession(s2);

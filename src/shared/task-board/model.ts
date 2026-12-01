@@ -7,8 +7,14 @@
 // What MAWS reads is parsed openly: a field the model does not know, on a task, a target, an outcome or a verdict, is
 // dropped and never an error, since a newer sminos adds fields; a field it knows must be of its type. A field a later
 // version of the set added (`project_name` in version 3; an outcome's `retold` and a due sending's `seq` in version 4;
-// a waiting row's `shown` and `retold` in version 5) is optional where MAWS reads it, so one build reads a sminos of
-// either side of it. What MAWS sends is exact: a line is the pin's closed shape, and its strings are well formed.
+// a waiting row's `shown` and `retold` in version 5; a reader's `set`, a task's `updatedAt` and `reopens` and an
+// outcome's `form` in version 6) is optional where MAWS reads it, so one build reads a sminos of either side of it. What
+// MAWS sends is exact: a line is the pin's closed shape, and its strings are well formed.
+//
+// The Task Board's B6 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md §25, W10 to W12): from the
+// set's version 6 every reader's answer says which set it implements (`set`), and a surface reads a task's `updatedAt`
+// and `reopens`, and offers a reopen, only from an answer whose `set` says so (`setTakesReopen`), never from a field's
+// presence: a reader older than 6 hands on an `updatedAt` a newer command stored and it has not kept current.
 import * as z from 'zod';
 import { codePoints, hasLoneSurrogate } from '@shared/sheet/text';
 
@@ -45,6 +51,18 @@ const CommentSchema = z.object({
   outcome: nullable(OutcomeKey),
 });
 const ClosedSchema = z.object({ how: z.enum(['done', 'declined', 'withdrawn']), seq: Int1, at: Time, text: text(0, 10_000) });
+// The set's version 6: the human's reopen of a closed task, with its reason ("" for none) and the closing it undid
+const ReopenSchema = z.object({ seq: Int1, at: Time, text: text(0, 10_000), was: ClosedSchema });
+export type BoardReopen = z.infer<typeof ReopenSchema>;
+
+/** The set's version from which the door takes a reopen and a reader gives a task's `updatedAt` and `reopens`. */
+export const SET_REOPENS = 6;
+
+/**
+ * Whether a read whose answer carried `set` (absent: a reader older than the set's version 6) is of a command that
+ * takes a reopen and keeps a task's `updatedAt` and `reopens`. Nothing else decides it (W10, W18).
+ */
+export const setTakesReopen = (set: number | undefined): boolean => set !== undefined && set >= SET_REOPENS;
 
 /** What was sent for an outcome and what sminos answered then: a report of the sending, never of a reading. */
 export const BoardSendSchema = nullable(
@@ -68,6 +86,7 @@ const OutcomeSchema = z.object({
   retold: nullable(Time).optional(), // the set's version 4: when a deliverer's `tell` reopened the sending; null while unset
   send: BoardSendSchema,
   endedLine: nullable(Time),
+  form: Int1.optional(), // the set's version 6: the notice's form its telling takes (1 where the store has none)
 });
 export type BoardOutcome = z.infer<typeof OutcomeSchema>;
 
@@ -108,15 +127,17 @@ export const BoardTaskSchema = z.object({
   outcomes: z.array(OutcomeSchema),
   target: BoardTargetSchema,
   updated: z.boolean(),
+  updatedAt: Time.optional(), // the set's version 6: when the task last changed; read only under setTakesReopen
+  reopens: z.array(ReopenSchema).optional(), // the set's version 6: the human's reopens, oldest first; likewise
 });
 export type BoardTask = z.infer<typeof BoardTaskSchema>;
 
 /** `sminos task list --json`, and `list --closed --json`. */
-export const BoardSnapshotSchema = z.object({ v: z.literal(1), seq: Int0, tasks: z.array(BoardTaskSchema) });
+export const BoardSnapshotSchema = z.object({ v: z.literal(1), seq: Int0, tasks: z.array(BoardTaskSchema), set: Int1.optional() });
 export type BoardSnapshot = z.infer<typeof BoardSnapshotSchema>;
 
 /** `sminos task show <id> --json`. */
-export const BoardShownSchema = z.object({ v: z.literal(1), seq: Int0, task: BoardTaskSchema });
+export const BoardShownSchema = z.object({ v: z.literal(1), seq: Int0, task: BoardTaskSchema, set: Int1.optional() });
 export type BoardShown = z.infer<typeof BoardShownSchema>;
 
 /**
@@ -141,8 +162,10 @@ export const BoardWaitingSchema = z.object({
       send: BoardSendSchema,
       retold: nullable(Time).optional(),
       target: BoardTargetSchema,
+      form: Int1.optional(), // the set's version 6
     }),
   ),
+  set: Int1.optional(), // the set's version 6
 });
 export type BoardWaiting = z.infer<typeof BoardWaitingSchema>;
 
@@ -162,6 +185,9 @@ export const BoardActLineSchema = z.discriminatedUnion('act', [
   z.strictObject({ ...head, act: z.literal('decline'), revision: Int1, text: actText(1), wake: Wake }),
   z.strictObject({ ...head, act: z.literal('comment'), text: actText(1), wake: Wake }),
   z.strictObject({ ...head, act: z.literal('seen'), seq: Int0 }),
+  // The set's version 6 (W11): the human's reopen of a closed task, naming the revision its card showed, with a reason
+  // that may be empty and no `wake`, there being nobody to wake. A door older than 6 refuses the whole call that holds one.
+  z.strictObject({ ...head, act: z.literal('reopen'), revision: Int1, text: actText(0) }),
 ]);
 export type BoardActLine = z.infer<typeof BoardActLineSchema>;
 
@@ -193,6 +219,20 @@ export const BoardVerdictSchema = z.union([
 ]);
 export type BoardVerdict = z.infer<typeof BoardVerdictSchema>;
 
+/**
+ * The door's verdict on a reopen (the set's version 6, §23): applied and `open` (it was open already) with the task's
+ * revision and its state, open; `stale` (reopened and closed again since the card was read) with its revision and closed
+ * state; `unknown`; refused, `too-many-open` or `key-reused`. It stands apart from BoardVerdictSchema, whose members it
+ * would change, since the wire takes a changed union for a break (W12): it rides `reopened`, beside the verdicts.
+ */
+export const BoardReopenVerdictSchema = z.union([
+  z.object({ v: z.literal(1), key: Uuid, act: z.literal('reopen'), verdict: z.enum(['applied', 'open']), task: TaskId, revision: Int1, state: z.literal('open') }),
+  z.object({ v: z.literal(1), key: Uuid, act: z.literal('reopen'), verdict: z.literal('stale'), task: TaskId, revision: Int1, state: z.enum(['done', 'declined', 'withdrawn']) }),
+  z.object({ v: z.literal(1), key: Uuid, act: z.literal('reopen'), verdict: z.literal('unknown'), task: TaskId }),
+  z.object({ v: z.literal(1), key: Uuid, act: z.literal('reopen'), verdict: z.literal('refused'), reason: z.enum(['too-many-open', 'key-reused']) }),
+]);
+export type BoardReopenVerdict = z.infer<typeof BoardReopenVerdictSchema>;
+
 /** Why the board could not be read: no sminos, one that cannot run, one older than the board, a store or an answer that cannot be read, or no answer. */
 export const BoardUnreadableSchema = z.enum(['not-installed', 'not-runnable', 'old-sminos', 'unreadable', 'failed']);
 export type BoardUnreadable = z.infer<typeof BoardUnreadableSchema>;
@@ -211,12 +251,15 @@ export const BoardReadSchema = z.union([z.object({ ok: z.literal(true), board: B
 export type BoardRead = z.infer<typeof BoardReadSchema>;
 
 /** One task, none (the store holds no such task), or why it cannot be read. */
-export const TaskReadSchema = z.union([z.object({ ok: z.literal(true), seq: Int0, task: BoardTaskSchema }), z.object({ ok: z.literal(true), task: z.null() }), z.object(cannot)]);
+export const TaskReadSchema = z.union([z.object({ ok: z.literal(true), seq: Int0, task: BoardTaskSchema, set: Int1.optional() }), z.object({ ok: z.literal(true), task: z.null() }), z.object(cannot)]);
 export type TaskRead = z.infer<typeof TaskReadSchema>;
 
-/** What became of a call of the door: a verdict for each line in the lines' order, or why none was given. */
+/**
+ * What became of a call of the door: a verdict for each line, or why none was given. A reopen's verdict is in `reopened`
+ * and every other in `verdicts`, each list in its lines' order; `reopened` is absent where the call held no reopen (W12).
+ */
 export const BoardActResultSchema = z.union([
-  z.object({ ok: z.literal(true), verdicts: z.array(BoardVerdictSchema) }),
+  z.object({ ok: z.literal(true), verdicts: z.array(BoardVerdictSchema), reopened: z.array(BoardReopenVerdictSchema).optional() }),
   z.object({ ok: z.literal(false), why: z.enum(['refused', 'busy', 'failed', 'not-installed', 'not-runnable', 'old-sminos']), message: z.string() }),
 ]);
 export type BoardActResult = z.infer<typeof BoardActResultSchema>;
