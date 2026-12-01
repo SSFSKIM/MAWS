@@ -21,7 +21,7 @@ import { Members, type Marks } from '../../src/endpoint/rl10/members';
 import type { RecordSource, SessionRecord, SessionTarget } from '../../src/endpoint/sources';
 import { EndpointState } from '../../src/endpoint/state/store';
 import { fakeServices } from './fake-services';
-import { act, CHECKOUT, done, evs, laneAMember, makeOrg, of, openRemote, PROJECT, Records, sminos, startEndpoint, stopAll, subscribe, until, waitFor, type Fixture, type HostSession, type Msg, type Org, type Remote } from './sub-harness';
+import { act, CHECKOUT, done, evs, FakeEngineHost, laneAMember, makeOrg, of, openRemote, PROJECT, Records, sminos, startEndpoint, stopAll, subscribe, until, waitFor, type Fixture, type HostSession, type Msg, type Org, type Remote } from './sub-harness';
 
 let org: Org;
 const started: Fixture[] = [];
@@ -617,11 +617,15 @@ describe('the spawner as owner (P5 O12 M11)', () => {
     });
   });
 
-  it('prunes the mark of the app sessions the spine no longer holds, when first read', async () => {
+  // C6.3 (the branch review): read and pruned at the endpoint's start, a trusted transition, against the spine's records
+  // as they stand then (a decision's read starts nothing)
+  it('prunes the mark of the app sessions the spine no longer holds, at the start', async () => {
     const services = fakeServices();
     EndpointState.open(services.machine.stateDir).setHandedOff({ appSessionIds: ['app-deleted', 'app-kept'], engineSessionIds: [] });
-    const f = await startEndpoint(org, started, { ...withSminosRecords(), services });
-    spawned(f, 'app-kept', org.B, { recorded: 'eng-k', live: 'eng-k' });
+    const host = new FakeEngineHost();
+    host.add('app-kept', 'eng-k');
+    host.spine!.set('app-kept', 'eng-k', { launchedBy: launchedBy(org.B) });
+    const f = await startEndpoint(org, started, { ...withSminosRecords(), services, host });
     const b = await openRemote(f, org.b1, org.B);
     expect(await statusOf(b, 'app-kept')).toBe('grade'); // handed off before this start: no bridge
     await until(() => !handedOff(f).includes('app-deleted'), 'the deleted app session pruned');
