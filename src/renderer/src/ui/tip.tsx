@@ -10,12 +10,14 @@
 //
 // The open state is the tip's own, handed to Radix as a controlled `open` that is true only while there is content.
 // Focus opens it through Radix at once; the pointing delay is the tip's own timer, armed by the pointer's first
-// movement on the owner (below) and dropped on leave, on a press and whenever the content goes away, so no pending
-// opening outlives the content (Radix's own delay, once armed, would fire its open and dismiss the other tooltips
-// whatever the content). Radix's pointermove is cancelled before its handler (which skips a prevented event), and so is
-// its focus while there is no content: a tip with no content opens nothing and closes no other tooltip. One tip shows
-// at a time. Content that arrives while its owner is already pointed at or focused shows on the next pointing or focus;
-// it is in the owner's description at once. The content stays hoverable (WCAG 1.4.13): Radix keeps it open while the
+// movement on the owner while there is content (below) and dropped on leave, on a press and whenever the content goes
+// away, so no pending opening outlives the content (Radix's own delay, once armed, would fire its open and dismiss the
+// other tooltips whatever the content). Radix's pointermove is cancelled before its handler (which skips a prevented
+// event), and so is its focus while there is no content: a tip with no content opens nothing and closes no other
+// tooltip. One tip shows at a time. Content that arrives while its owner is already pointed at shows on the pointer's
+// next movement on it, and while it is focused on the next focus; it is in the owner's description at once (a movement
+// while there was none arms nothing, so content that arrives under a pointer that has since stopped does not open on
+// the delay of a movement made before it). The content stays hoverable (WCAG 1.4.13): Radix keeps it open while the
 // pointer crosses into it. Escape, a press and an activation of the owner (Enter or Space too) close it and drop a
 // pointing still in its delay, and the pointer arms it again only once it has left the owner and come back; any other
 // close Radix asks for while the owner still holds focus (its close on an ancestor's scroll, which the focus itself
@@ -25,10 +27,8 @@
 // fold opens, a row above it goes) is come over without a movement: Chromium dispatches the boundary events at the
 // pointer's unchanged position and no pointermove (a probe of Chromium 153), so the tip waits for the pointer's next
 // movement on it. A movement is a pointermove whose position differs from the last one the document saw; an over, or a
-// move to the position the pointer already had, is none. That position is read from pointermoves, presses and releases
-// and not from boundary events: one input's pointerover comes before its pointermove, at the same new position, and
-// would leave that move at an unchanged one (Playwright's hover and click, which move in one step, arm as a hand's
-// movement does).
+// move to the position the pointer already had, is none (./pointer-movement.ts, which forgets the position when the
+// pointer leaves the window).
 //
 // `pointedWithin` widens the pointing to a region around the owner (a fact about a whole line, owned by its phrase):
 // a movement anywhere in it arms the delay and leaving it closes the tip, while the keyboard owner stays the one child and
@@ -58,6 +58,7 @@
 // of the Tab order and out of the pointer's reach.
 import { Slot, Tooltip } from 'radix-ui';
 import { cloneElement, createContext, forwardRef, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactElement, type ReactNode, type RefObject, type SyntheticEvent } from 'react';
+import { pointerMoved } from './pointer-movement';
 import { POINTING_DELAY_MS } from './pointing';
 
 const TIP = 'z-50 max-w-[20rem] rounded-sm border border-border-strong bg-bg-overlay px-2 py-1 text-ui-sm leading-normal text-fg shadow-float [overflow-wrap:anywhere]';
@@ -110,18 +111,6 @@ function focusVisible(focused: Element): boolean {
     return true;
   }
 }
-
-// The pointermoves that moved the pointer (above: board 939), judged once per event in the capture phase, before any
-// handler reads it.
-const movements = new WeakSet<Event>();
-let pointerAt: { x: number; y: number } | null = null;
-function seen(event: Event) {
-  const { clientX: x, clientY: y } = event as PointerEvent;
-  if (pointerAt !== null && pointerAt.x === x && pointerAt.y === y) return;
-  pointerAt = { x, y };
-  if (event.type === 'pointermove') movements.add(event);
-}
-if (typeof document !== 'undefined') for (const type of ['pointermove', 'pointerdown', 'pointerup']) document.addEventListener(type, seen, true);
 
 // The tip that shows, closed when another opens (Radix's own signal for that fires only for the openings it makes).
 let showing: { close(): void; owner: RefObject<HTMLElement | null> } | null = null;
@@ -184,9 +173,10 @@ export function Tip({ content, description, pointedWithin, side = 'top', childre
       if (showsNow.current) setOpen(true);
     }, POINTING_DELAY_MS);
   }, [stopPointing]);
+  // the stay's first movement while there is content; one while there is none leaves the stay to the next
   const pointMoved = useCallback(
     (event: Event) => {
-      if (pointed.current || !movements.has(event)) return;
+      if (pointed.current || !showsNow.current || !pointerMoved(event)) return;
       pointed.current = true;
       point();
     },

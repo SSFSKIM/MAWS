@@ -305,6 +305,67 @@ describe('a tip whose owner arrives under a pointer at rest (board 939)', () => 
   });
 });
 
+// The medium review of board 939: what counts as the pointer's movement around the edges of a stay.
+describe('a tip’s movements (board 939, the medium review)', () => {
+  const owner = () => screen.getByText('Blocked in macOS');
+
+  it('opens for a pointer that left the window and came back to the spot it left', async () => {
+    render(<Chip />);
+    const SPOT = { clientX: 3, clientY: 3 };
+    await user().pointer({ target: owner(), coords: SPOT });
+    // out of the window within the delay, as Chromium sends it: the owner's pointerout with nothing related and the html
+    // element's pointerleave, at the outside position, and no pointermove
+    fireEvent.pointerOut(owner(), { clientX: -20, clientY: -20 });
+    fireEvent.pointerLeave(document.documentElement, { clientX: -20, clientY: -20 });
+    wait(POINTING_DELAY_MS * 2);
+    expect(tooltip()).toBeNull();
+    // back at the spot it left: its over, then its move
+    fireEvent.pointerOver(owner(), SPOT);
+    fireEvent.pointerMove(owner(), SPOT);
+    wait(POINTING_DELAY_MS - 1);
+    expect(tooltip()).toBeNull();
+    wait(1);
+    expect(tooltip()).toBe(FACT);
+  });
+
+  it('arms nothing on a movement while there is no content: content that arrives once the pointer has stopped waits for its next movement', async () => {
+    // a running row under the pointer, its tip (the run's duration) still to come
+    function Row({ fact }: { fact: string | null }) {
+      const row = useRef<HTMLDivElement>(null);
+      return (
+        <div ref={row}>
+          <Tip content={fact} pointedWithin={row}>
+            <span tabIndex={0}>Running</span>
+          </Tip>
+          <button type="button">Open tab</button>
+        </div>
+      );
+    }
+    const view = render(<Row fact={null} />);
+    const pointer = user();
+    const action = () => screen.getByRole('button', { name: 'Open tab' });
+    await hover(pointer, action());
+    await hover(pointer, action()); // a nudge within the row
+    wait(POINTING_DELAY_MS / 2);
+    view.rerender(<Row fact={FACT} />); // the duration arrives, the pointer still
+    wait(POINTING_DELAY_MS * 2);
+    expect(tooltip()).toBeNull();
+    await hover(pointer, action()); // the next movement
+    wait(POINTING_DELAY_MS - 1);
+    expect(tooltip()).toBeNull();
+    wait(1);
+    expect(tooltip()).toBe(FACT);
+  });
+
+  // No case's pointing depends on where the one before it left the pointer (the happy-dom setup forgets it)
+  it.each(['first', 'second'])('opens for a pointing at the same spot as another case’s (the %s)', async () => {
+    render(<Chip />);
+    await user().pointer({ target: owner(), coords: { clientX: 7, clientY: 7 } });
+    wait(POINTING_DELAY_MS);
+    expect(tooltip()).toBe(FACT);
+  });
+});
+
 describe('Tip without a description of its own', () => {
   it('leaves its owner described by the open tooltip on focus', async () => {
     render(
