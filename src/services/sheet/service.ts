@@ -67,7 +67,9 @@ export interface SheetService {
   // does not depend on which session was read first; past that bound it is told the door unknown and hears the first
   // location as a read behind it does. Without it, located behind the answer as the view's and the window's reads are
   read(session: string, options?: { locate?: boolean }): Promise<SheetModel | null>;
-  readVerified(session: string): Promise<VerifiedRead>; // C6.3: the model this call's own read verified; what admits a write or a body (what is drawn is `read`)
+  // C6.3: the model this call's own read verified; what admits a write or a body (what is drawn is `read`). `locate`, the
+  // phone's page (the branch review: its cut says whether it is fresh): a verified model's door is located as `read`'s is
+  readVerified(session: string, options?: { locate?: boolean }): Promise<VerifiedRead>;
   put(session: string, lines: SheetLine[]): Promise<SheetPutResult>;
   body(session: string, of: SheetBodyRequest): Promise<SheetBody>;
   upload(session: string, image: { mediaType: SheetImageType; data: string }): Promise<{ ok: true; path: string } | { ok: false; why: string }>;
@@ -340,6 +342,26 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
     }
   }
 
+  /**
+   * `model` as a read answers it, its door located: where it can be answered and the door is not known. `wait`, the
+   * phone's page (C6.3's walk): a door never located is waited on before the answer, within the page's bound; the probe
+   * keeps its own (the machine's state, which a shorter one would record as a failure for every reader). Past the bound
+   * the page was told the door unknown, so the first location is announced for it as for a read behind it. Else located
+   * behind the answer: the read answers within the host's deadline whatever the probe does, the door's state as it
+   * stands until the probe ends.
+   */
+  async function located(session: string, model: SheetModel | null, wait: boolean): Promise<SheetModel | null> {
+    if (model === null || !answerable(model) || (doorState.known && doorState.available)) return model;
+    if (wait && !doorState.known) {
+      await within(locate(), timing.cardsDoorMs).catch(() => null);
+      if (!doorState.known) toldUnknown.add(session);
+      return model;
+    }
+    if (!doorState.known) toldUnknown.add(session);
+    void locate().catch(() => {});
+    return model;
+  }
+
   // `promise`, or null once `ms` passed first (the promise goes on).
   async function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
     let timer: NodeJS.Timeout | undefined;
@@ -370,28 +392,17 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
       await ready;
       if (home === null) return null;
       await refresh(session);
-      const model = entries.get(session)?.model ?? null;
-      if (model === null || !answerable(model) || (doorState.known && doorState.available)) return model;
-      // The phone's page (C6.3's walk): a door never located is waited on before the answer, within the page's bound; the
-      // probe keeps its own (the machine's state, which a shorter one would record as a failure for every reader). Past the
-      // bound the page was told the door unknown, so the first location is announced for it as for a read behind it.
-      if (options?.locate === true && !doorState.known) {
-        await within(locate(), timing.cardsDoorMs).catch(() => null);
-        if (!doorState.known) toldUnknown.add(session);
-        return model;
-      }
-      // Located behind the answer: the read answers within the host's deadline whatever the probe does, the door's
-      // state as it stands until the probe ends.
-      if (!doorState.known) toldUnknown.add(session);
-      void locate().catch(() => {});
-      return model;
+      return located(session, entries.get(session)?.model ?? null, options?.locate === true);
     },
 
-    async readVerified(session) {
+    async readVerified(session, options) {
       if (!isSheetSession(session)) return { fresh: true, model: null };
       await ready;
       if (home === null) return { fresh: true, model: null };
-      return refresh(session);
+      const verified = await refresh(session);
+      // the phone's page draws a verified model and states its door as `read` would; an admission locates nothing
+      if (verified.fresh && options?.locate === true) await located(session, verified.model, true);
+      return verified;
     },
 
     async put(session, lines) {

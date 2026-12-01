@@ -63,7 +63,7 @@ export const commands = {
     owner: 'machine',
   },
   // C6.3 (§Q2): the phone's cut of a page, and whether the service holds the record as unreadable
-  'sheet.cards': { input: z.strictObject({ ...session, page: z.number().int().min(0).optional() }), output: z.strictObject({ page: SheetViewPageSchema, unreadable: z.boolean() }), owner: 'machine' },
+  'sheet.cards': { input: z.strictObject({ ...session, page: z.number().int().min(0).optional() }), output: z.strictObject({ page: SheetViewPageSchema, unreadable: z.boolean(), fresh: z.boolean().optional() }), owner: 'machine' },
   // C6.3 (V4): a reference's body only where its hash is a reference of a question open now
   'sheet.cardsBody': {
     input: z.strictObject({ ...session, ref: SheetBodyRequestSchema.options[0].shape.ref }),

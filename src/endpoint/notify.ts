@@ -385,11 +385,14 @@ export class Notifier {
     const sum = this.#sumOf(session);
     const fresh = this.#tally.fresh(session);
     const told = this.#told.get(session);
-    if (told === sum && fresh.length === 0 && !again) return;
+    const requests = this.#requestsOf(session);
+    // today's rule for the requests' part: a rise over what was told is `waiting`, also where the sheets' part fell by as
+    // much since (a question answered and a permission raised while the link was down leave the sum flat)
+    const requestsRose = known && requests > (this.#requestsTold.get(session) ?? 0);
+    if (told === sum && fresh.length === 0 && !again && !requestsRose) return;
     // a sheet alone never makes a first frame of zero: the hub holds nothing of a listing it was never told
     if (told === undefined && sum === 0 && !known && !again) return;
-    const requests = this.#requestsOf(session);
-    const kind = (known && requests > (this.#requestsTold.get(session) ?? 0)) || fresh.length > 0 ? 'waiting' : 'settled';
+    const kind = requestsRose || fresh.length > 0 ? 'waiting' : 'settled';
     const frame = this.#ctx.send({ t: 'notify', session, project: listed.project, kind, pending: sum });
     if (frame === false) return;
     this.#setTold(session, listed.project, sum, requests);

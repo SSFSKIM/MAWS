@@ -92,11 +92,12 @@ type Part = {
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isCount = (value: unknown, min: number): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= min;
 /** A `sheet.cards` answer as the part reads it. */
-function pageOf(value: unknown): { page: SheetViewPage; unreadable: boolean } | null {
+function pageOf(value: unknown): { page: SheetViewPage; unreadable: boolean; fresh: boolean } | null {
   if (!isObject(value) || !isObject(value.page) || typeof value.unreadable !== 'boolean') return null;
   const page = value.page;
   if (typeof page.cut !== 'string' || !isCount(page.page, 0) || !isCount(page.pages, 1) || !Array.isArray(page.items)) return null;
-  return { page: page as unknown as SheetViewPage, unreadable: value.unreadable };
+  // the branch review: a page the machine drew from a model it did not verify by that read is not fresh, nor is a spine's that does not say
+  return { page: page as unknown as SheetViewPage, unreadable: value.unreadable, fresh: value.fresh === true };
 }
 
 export class SheetCards implements CardsParts {
@@ -350,12 +351,14 @@ export class SheetCards implements CardsParts {
   async #readCut(part: Part): Promise<SheetCardsBody[] | 'failed' | 'judge' | 'deferred'> {
     const dispatch = dispatchAs(this.#ctx.dispatch, part.sub.channel.client);
     let cut: string | null = null;
-    const got = new Map<number, SheetCardsBody>();
+    const got = new Map<number, { page: SheetViewPage; unreadable: boolean }>();
+    // the cut is fresh only where every page of it was (the branch review): its pages say it alike
+    let fresh = true;
     let page = 0;
     for (let restarts = 0; restarts <= RESTARTS_MAX; ) {
       const standing = part.standing;
       if (standing === null || !this.#admits(part, standing(part.session, 'own'))) return 'judge';
-      let answer: { page: SheetViewPage; unreadable: boolean } | null;
+      let answer: { page: SheetViewPage; unreadable: boolean; fresh: boolean } | null;
       try {
         const response = await dispatch('machine', 'sheet.cards', { session: part.session, page });
         answer = response.ok ? pageOf(response.value) : null;
@@ -371,6 +374,7 @@ export class SheetCards implements CardsParts {
         // another cut: what was held of the last is of no use, and a page past 0 of it starts the read over
         if (got.size > 0) restarts += 1;
         got.clear();
+        fresh = true;
         if (read.page !== 0) {
           cut = null;
           page = 0;
@@ -379,9 +383,11 @@ export class SheetCards implements CardsParts {
         }
         cut = read.cut;
       }
-      if (read.page < read.pages && !got.has(read.page)) got.set(read.page, { sheet: { state: 'page', page: read, unreadable: answer.unreadable } });
-      else restarts += 1; // a page that adds nothing
-      if (got.size === read.pages) return [...got.keys()].sort((a, b) => a - b).map((n) => got.get(n)!);
+      if (read.page < read.pages && !got.has(read.page)) {
+        got.set(read.page, { page: read, unreadable: answer.unreadable });
+        fresh &&= answer.fresh;
+      } else restarts += 1; // a page that adds nothing
+      if (got.size === read.pages) return [...got.keys()].sort((a, b) => a - b).map((n) => ({ sheet: { state: 'page' as const, ...got.get(n)!, fresh } }));
       page = 0;
       while (got.has(page)) page += 1;
     }

@@ -157,7 +157,7 @@ export class DeviceController {
     if (this.#foreign) {
       // V23a: another member's pairing starts nothing here, and its sheet keys go at once; Forget clears it
       const held = this.#record!;
-      revokeSheets(held.member, held.deviceId);
+      revokeSheets(held.member, held.deviceId, 'foreign');
       forgetSheets();
       this.#set({ ...EMPTY, loaded: true, foreign: true });
       return;
@@ -253,7 +253,7 @@ export class DeviceController {
    * browser keeps goes with it. */
   async forget(): Promise<void> {
     this.#stopPoll();
-    // The pairing's writes refused first, so a Send in flight recreates no key once they are removed
+    // The pairing's writes refused first, in every tab, so a Send in flight in any of them recreates no key once they are removed
     if (this.#record !== null) revokeSheets(this.#record.member, this.#record.deviceId);
     forgetSheets();
     await this.#serially(async () => {

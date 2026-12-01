@@ -104,7 +104,7 @@ describe('a Send’s entry', () => {
     expect(markSend(gone, [answer('desk-key1')], { opId: 'op-1', opCreated: '2026-11-30T10:00:00.000Z', bound }, { storage })).toBe(false);
     storeVerdicts(gone, [{ key: 'desk-key1', state: 'queued' }], { storage });
     updateMemory(gone, (m) => editDraft(m, question('q2'), draft()), { storage });
-    noteView(gone, modelOf({}), new Set(['desk-key1']), { since: 0, before: new Set() }, { storage });
+    noteView(gone, modelOf({}), new Set(['desk-key1']), { since: 0, before: new Set(), fresh: true }, { storage });
     expect(storage.keys()).toEqual(before);
     expect(readSend(gone, storage)).toMatchObject({ opId: null });
   });
@@ -168,9 +168,9 @@ describe('what a whole view no longer holds queued (§Q6’s second table)', () 
   /** When the door said the lines were queued. */
   const DONE = 10_000;
   /** A view of a subscription asked for after the door's word: cut after the lines were appended. */
-  const after: ViewFreshness = { since: DONE + 1, before: new Set() };
+  const after: ViewFreshness = { since: DONE + 1, before: new Set(), fresh: true };
   /** A view of a subscription asked for before it, that never showed them queued: it may have been cut before. */
-  const older: ViewFreshness = { since: DONE - 5_000, before: new Set() };
+  const older: ViewFreshness = { since: DONE - 5_000, before: new Set(), fresh: true };
 
   /** A Send of `lines` pressed, answered `queued` by the door at `DONE`, and its hold released. */
   function queuedSend(storage: MemoryStorage, lines: SheetLine[], targets?: Map<string, string>) {
@@ -277,6 +277,22 @@ describe('what a whole view no longer holds queued (§Q6’s second table)', () 
     expect(noteOf(storage)).toEqual([null]);
     expect(undecidedOf(storage, [], older)).toEqual(['desk-key1']);
     expect(undecidedOf(storage, [], after)).toEqual([]);
+  });
+
+  // the branch review: a recovery subscription's cut drawn from the model the machine last verified while the record was
+  // being written may predate the queued line; settled by it, the draft would come back and the next press queue a second answer
+  it('a cut the machine did not verify by its read judges nothing, also one asked for after the door’s word: no false "not applied", and a fresh view is asked for', () => {
+    const storage = new MemoryStorage();
+    updateMemory(scope, (m) => editDraft(m, question('q1'), draft()), { storage });
+    queuedSend(storage, [answer('desk-key1')]);
+    const cached: ViewFreshness = { ...after, fresh: false };
+    view(storage, modelOf({ open: [question('q1')] }), [], cached);
+    const memory = readMemory(scope, storage);
+    expect(memory.acts.map((act) => [act.key, act.note])).toEqual([['desk-key1', null]]);
+    expect(undecidedOf(storage, [], cached)).toEqual(['desk-key1']);
+    // the same cut once the machine verified it settles it
+    view(storage, modelOf({ open: [question('q1')] }), [], after);
+    expect(noteOf(storage)).toEqual(['Your answer to q1 was not applied.']);
   });
 
   it('a view cut after consumption that came before the door’s word is judged again when the hold is released', () => {

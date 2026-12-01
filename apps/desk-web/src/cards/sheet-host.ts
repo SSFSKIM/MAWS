@@ -9,7 +9,8 @@
 // pressed (`shown`, captured at the press: a question rewritten before the call is made does not move the bound); a Send
 // held to be sent again keeps the bound it was first sent with. Its entry is in storage, with the act's operation,
 // before the act's bytes leave (sheet-memory.ts, `markSend`), and only while the memory still holds it; nothing is
-// written under a pairing forgotten while the act was in flight (`scopeLive`). Its fate: the `ack` and the `done` (`ACK_MS`, `SHEET_DONE_MS`); a
+// written under a pairing forgotten while the act was in flight, in this tab or another (`scopeLive`), and such a
+// pairing's sheet asks the channel nothing more. Its fate: the `ack` and the `done` (`ACK_MS`, `SHEET_DONE_MS`); a
 // `done` that does not say, a missing word or a closed channel is asked by the act's query (`executor: 'machine'`)
 // every two seconds for at most `SHEET_QUERY_MS`, which needs no assertion; only then is the Send held to be sent again.
 // A reload's Send in the air is settled the same way (`settleStored`). What the door said of each key is stored
@@ -132,6 +133,8 @@ export function deskSheetHost(deps: DeskSheetDeps): DeskSheetHost {
   const query = async (scope: SheetScope, opId: string, opCreated: string): Promise<SheetPutResult> => {
     const until = now() + timing.queryMs;
     while (now() < until) {
+      // Forgotten meanwhile (here or in another tab): its fate is asked no more
+      if (!scopeLive(scope, storage)) return refused(SHEET_CARDS_WORDS.sent.notHeld);
       const asked = now();
       const channel = deps.channel();
       if (sheetCardsOn(channel)) {
@@ -217,7 +220,7 @@ export function deskSheetHost(deps: DeskSheetDeps): DeskSheetHost {
       };
       // The Send is kept, its act and bound with it, before anything leaves; a hold gone meanwhile is not made again
       const holding = readSend(scope, storage);
-      if (!scopeLive(scope) || holding === null || !sameKeys(holding.lines, lines)) return refused(SHEET_CARDS_WORDS.sent.notHeld);
+      if (!scopeLive(scope, storage) || holding === null || !sameKeys(holding.lines, lines)) return refused(SHEET_CARDS_WORDS.sent.notHeld);
       if (!markSend(scope, lines, { opId: operation.opId, opCreated: operation.opCreated, bound }, { storage, now: at })) return refused(SHEET_CARDS_WORDS.sent.noRoom);
       const channel = deps.channel();
       if (!sheetCardsOn(channel)) return failed(SHEET_CARDS_WORDS.sent.notConnected);
@@ -227,8 +230,8 @@ export function deskSheetHost(deps: DeskSheetDeps): DeskSheetHost {
       } catch {
         return refused(SHEET_CARDS_WORDS.sent.passkey);
       }
-      // Forgotten while the passkey was asked: nothing leaves
-      if (!scopeLive(scope)) return refused(SHEET_CARDS_WORDS.sent.notHeld);
+      // Forgotten while the passkey was asked, here or in another tab: nothing leaves
+      if (!scopeLive(scope, storage)) return refused(SHEET_CARDS_WORDS.sent.notHeld);
       return (await exchange(channel, scope, action)) ?? query(scope, operation.opId, operation.opCreated);
     },
     async settleStored(session) {
@@ -240,7 +243,7 @@ export function deskSheetHost(deps: DeskSheetDeps): DeskSheetHost {
     openLink: (url) => void (deps.open ? deps.open(url, '_blank', 'noopener,noreferrer') : window.open(url, '_blank', 'noopener,noreferrer')),
     async body(session, of): Promise<RemoteSheetBody> {
       const channel = deps.channel();
-      if (!('ref' in of) || !sheetCardsOn(channel)) return { kind: 'gone' };
+      if (!('ref' in of) || !sheetCardsOn(channel) || !scopeLive(deps.scope(session), storage)) return { kind: 'gone' };
       const id = base64urlEncode(crypto.getRandomValues(new Uint8Array(12)));
       const answer = next(channel, (m) => m.t === 'result' && m.id === id, timing.bodyMs);
       channel.send({ t: 'call', id, name: 'sheet.body', input: { session, of: { ref: of.ref } } }).catch(() => {});

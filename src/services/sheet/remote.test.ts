@@ -448,8 +448,8 @@ describe('a page of the phone’s cut', () => {
     const t = start();
     seedRecord(t.home, 'two-surfaces');
     const model = await t.service.read(TWO);
-    const service = { read: async () => model, door: () => DOOR, summary: (session: string) => t.service.summary(session) };
-    expect(await cardsPage(service, TWO, 0)).toEqual({ page: await viewPage(service, TWO, 0), unreadable: false });
+    const service = { read: async () => model, readVerified: async () => ({ fresh: true as const, model }), door: () => DOOR, summary: (session: string) => t.service.summary(session) };
+    expect(await cardsPage(service, TWO, 0)).toEqual({ page: await viewPage(service, TWO, 0), unreadable: false, fresh: true });
     expect(validateCommandOutput('sheet.cards', await cardsPage(service, TWO, 0)).ok).toBe(true);
   });
 
@@ -473,7 +473,7 @@ describe('a page of the phone’s cut', () => {
     writeFileSync(join(t.home, 'sheet', BAD, 'state.json'), '{ not json');
     // Only that session's own summary is read: never the machine's list, whose cost grows with every sheet on it
     const listed = vi.fn(async () => t.service.list());
-    const service = { read: (session: string) => t.service.read(session), door: () => t.service.door(), summary: (session: string) => t.service.summary(session), list: listed };
+    const service = { read: (session: string) => t.service.read(session), readVerified: (session: string) => t.service.readVerified(session), door: () => t.service.door(), summary: (session: string) => t.service.summary(session), list: listed };
     const unreadable = await cardsPage(service, BAD, 0);
     expect(listed).not.toHaveBeenCalled();
     expect(unreadable).toMatchObject({ unreadable: true, page: { exists: false, items: [], pages: 1, door: { known: false } } });
@@ -486,7 +486,7 @@ describe('a page of the phone’s cut', () => {
     seedRecord(t.home, 'two-surfaces');
     const open = await t.service.read(TWO);
     const nothingAnswerable = { ...open!, open: [], hidden: [] };
-    const service = (model: SheetModel | null) => ({ read: async () => model, door: () => DOOR, summary: () => null });
+    const service = (model: SheetModel | null) => ({ read: async () => model, readVerified: async () => ({ fresh: true as const, model }), door: () => DOOR, summary: () => null });
     expect((await cardsPage(service(open), TWO, 0)).page.door).toEqual(DOOR);
     expect((await cardsPage(service(nothingAnswerable), TWO, 0)).page.door).toEqual({ known: false });
     expect((await cardsPage(service(null), TWO, 0)).page.door).toEqual({ known: false });
@@ -547,7 +547,7 @@ describe('a body for the phone', () => {
 // The question sheet's C6.3 (§Q2): what admits a write or a body is a read that verified the record now, never the
 // model an earlier read verified
 describe('a read that cannot verify the record now', () => {
-  it('answers not fresh where `read` answers the earlier model; a phone’s put is then busy and a body fails, the door not run and nothing opened', async () => {
+  it('answers not fresh where `read` answers the earlier model; a phone’s put is then busy and a body fails, the door not run and nothing opened; the phone’s cut draws that model and says it is not fresh', async () => {
     let moving = false;
     let seq = 100;
     const io: RecordIo = {
@@ -567,12 +567,16 @@ describe('a read that cannot verify the record now', () => {
     expect(await t.service.read(REFS)).toEqual(model);
     const handlers = wire(t.service);
     expect(await handlers.remote('sheet.put', { session: REFS, lines: [answer('desk-00000001', 'desk', 'q1')], bound: [bound] }, { clientClass: 'web-cards' })).toEqual({ ok: false, why: 'busy', message: 'The sheet is being written. Try again.' });
+    // the phone's cut still draws, from the model last verified, and says it is not fresh (the branch review)
+    expect(await cardsPage(t.service, REFS, 0)).toMatchObject({ fresh: false, unreadable: false, page: { exists: true, seq: model!.seq } });
+    expect(await handlers.remote('sheet.cards', { session: REFS })).toMatchObject({ fresh: false, page: { exists: true } });
     const r = { asked: 0 };
     await expect(cardsBody({ readVerified: (s) => t.service.readVerified(s), body: async () => ((r.asked += 1), { kind: 'gone' as const }) }, REFS, model!.open[0]!.references[0]!.sha256)).rejects.toThrow(/being written/);
     expect(r.asked).toBe(0);
     expect(t.inbox(REFS), 'the door was not run').toEqual([]);
     moving = false;
     expect(await t.service.readVerified(REFS)).toMatchObject({ fresh: true, model: { session: REFS } });
+    expect(await cardsPage(t.service, REFS, 0)).toMatchObject({ fresh: true, page: { exists: true } });
   });
 
   it('answers no record as fresh and empty, for a session with none and a name that is no session', async () => {

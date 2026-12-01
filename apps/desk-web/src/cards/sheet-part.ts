@@ -32,11 +32,13 @@ export type SheetPartView = {
  * What the part holds now, replaced whole at each change (so a render keyed by it sees the change). `since`: when the
  * subscription that sent `whole` was asked for (every view of it was cut after); `before`: the keys an earlier view of
  * that subscription held queued (each view of it was cut after those). Together they are what tells a view cut after a
- * line was appended from one that may have been cut before it (sheet-memory.ts, `settleByView`).
+ * line was appended from one that may have been cut before it (sheet-memory.ts, `settleByView`). `fresh` (the branch
+ * review): the machine verified the record by the read that cut `whole`; one drawn from the model it last verified,
+ * while the record was being written, may predate a line queued since, and settles nothing.
  */
-export type SheetPartState = { whole: SheetViewWhole | null; unreadable: boolean; unavailable: boolean; since: number; before: ReadonlySet<string> };
+export type SheetPartState = { whole: SheetViewWhole | null; unreadable: boolean; unavailable: boolean; since: number; before: ReadonlySet<string>; fresh: boolean };
 
-const NOTHING: SheetPartState = { whole: null, unreadable: false, unavailable: false, since: 0, before: new Set() };
+const NOTHING: SheetPartState = { whole: null, unreadable: false, unavailable: false, since: 0, before: new Set(), fresh: false };
 
 /** The keys a whole view holds queued. */
 const queuedOf = (whole: SheetViewWhole): string[] => whole.items.flatMap((item) => (item.part === 'sent' && item.sent.state === 'queued' ? [item.sent.key] : []));
@@ -79,9 +81,15 @@ export class SheetPart {
     for (const key of queuedOf(whole)) this.#shown.add(key);
     // The cut names the items alone: a door that moved (a Mac that can take answers again) is a change too
     const same =
-      was.whole !== null && was.since === this.#since && was.whole.cut === whole.cut && JSON.stringify(was.whole.door) === JSON.stringify(whole.door) && was.unreadable === body.sheet.unreadable && !was.unavailable;
+      was.whole !== null &&
+      was.since === this.#since &&
+      was.whole.cut === whole.cut &&
+      JSON.stringify(was.whole.door) === JSON.stringify(whole.door) &&
+      was.unreadable === body.sheet.unreadable &&
+      was.fresh === body.sheet.fresh &&
+      !was.unavailable;
     if (same) return false;
-    this.#state = { whole, unreadable: body.sheet.unreadable, unavailable: false, since: this.#since, before };
+    this.#state = { whole, unreadable: body.sheet.unreadable, unavailable: false, since: this.#since, before, fresh: body.sheet.fresh };
     return true;
   }
 

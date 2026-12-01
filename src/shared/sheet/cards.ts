@@ -52,8 +52,12 @@ export function sentOfPut(entry: SheetPutEntry): SheetSent | null {
   return sent.success ? sent.data : null;
 }
 
-/** One message of the part on a `cards` subscription (§Q4). */
-export type SheetCardsBody = { sheet: { state: 'page'; page: SheetViewPage; unreadable: boolean } | { state: 'unavailable' } };
+/**
+ * One message of the part on a `cards` subscription (§Q4). A page's `fresh` (the branch review): every page of its cut
+ * was read from a model the machine verified by that read (`sheet.cards`' `fresh`); a cut that is not fresh is drawn and
+ * settles no act by what it no longer holds.
+ */
+export type SheetCardsBody = { sheet: { state: 'page'; page: SheetViewPage; unreadable: boolean; fresh: boolean } | { state: 'unavailable' } };
 export const SheetCardsBodySchema: z.ZodType<SheetCardsBody> = z.strictObject({
-  sheet: z.discriminatedUnion('state', [z.strictObject({ state: z.literal('page'), page: SheetViewPageSchema, unreadable: z.boolean() }), z.strictObject({ state: z.literal('unavailable') })]),
+  sheet: z.discriminatedUnion('state', [z.strictObject({ state: z.literal('page'), page: SheetViewPageSchema, unreadable: z.boolean(), fresh: z.boolean() }), z.strictObject({ state: z.literal('unavailable') })]),
 });

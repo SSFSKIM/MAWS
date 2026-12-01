@@ -128,6 +128,33 @@ describe('a stopped MAWS-run session’s listing across a restart (V21)', () => 
     }
   });
 
+  it('held after a restart, is withdrawn when a later member frame makes the session private, moves its project or changes its owners, and is not sent again at a welcome', async () => {
+    for (const fields of [{ access: 'private' }, { project: P2 }, { owners: ['m-other'] }]) {
+      const m = machine({ before: { [APP]: { project: P, owners: ['m-owner'] } }, kept: { [S1]: APP } });
+      m.members.welcome();
+      await m.members.member(memberFrame(S1));
+      await m.members.restated();
+      expect(m.withdrawn, JSON.stringify(fields)).toEqual([]); // held
+      await m.members.member(memberFrame(S1, fields)); // sminos's live change, after the restatement
+      expect(m.withdrawn, JSON.stringify(fields)).toEqual([APP]);
+      expect([...m.listed.keys()], JSON.stringify(fields)).toEqual([]); // nothing left for `Listings.welcome()` to resend
+      expect(m.reports, JSON.stringify(fields)).toEqual([]); // still unjoined: nothing signed for it
+      // the member restated as it was at the next welcome: the listing is gone, so nothing is held again
+      m.members.welcome();
+      await m.members.member(memberFrame(S1));
+      await m.members.restated();
+      expect([...m.listed.keys()], JSON.stringify(fields)).toEqual([]);
+    }
+    // a frame that changes nothing the listing says keeps the hold
+    const k = machine({ before: { [APP]: { project: P, owners: ['m-owner'] } }, kept: { [S1]: APP } });
+    k.members.welcome();
+    await k.members.member(memberFrame(S1));
+    await k.members.restated();
+    await k.members.member(memberFrame(S1, { title: 'renamed' }));
+    expect(k.withdrawn).toEqual([]);
+    expect([...k.listed.keys()]).toEqual([APP]);
+  });
+
   it('ends when the source finds the sheet gone or placed elsewhere (`releaseKept`), and when the member goes', async () => {
     const m = machine({ before: { [APP]: { project: P, owners: ['m-owner'] } }, kept: { [S1]: APP } });
     m.members.welcome();

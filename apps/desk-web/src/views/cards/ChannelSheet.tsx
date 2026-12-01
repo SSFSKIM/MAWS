@@ -9,7 +9,8 @@
 // judged again when the Send's hold is released; a view that cannot tell is followed by a fresh subscription's. A press
 // captures the questions as the person saw them, which the Send's bound is made of. A Send stored by an earlier load and
 // still in the air is prepared with its act's query as its call before the sheet is drawn, so the components see it in
-// the air and not lost, and offer "Send again" only once its fate says so.
+// the air and not lost, and offer "Send again" only once its fate says so. A pairing forgotten in this tab or another
+// draws no sheet: Forget is published to every tab (sheet-keys.ts, `onSheetsRevoked`).
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { DeviceIdentity } from 'org-protocol';
 import type { SheetSent } from '@shared/sheet/model';
@@ -19,7 +20,7 @@ import { isKnown, prepare } from '../../../../../src/renderer/src/sheet/attempts
 import { settle } from '../../../../../src/renderer/src/sheet/memory';
 import type { Assert } from '../../cards/cards-passkey';
 import { deskSheetHost, type DeskSheetHost } from '../../cards/sheet-host';
-import { knownSent, noteView, onSheetMemory, queuedIn, readMemory, readSend, scopePrefix, undecided, updateMemory, wordsOf, type SheetScope } from '../../cards/sheet-memory';
+import { knownSent, noteView, onSheetMemory, onSheetsRevoked, queuedIn, readMemory, readSend, scopeLive, scopePrefix, undecided, updateMemory, wordsOf, type SheetScope } from '../../cards/sheet-memory';
 import { viewOf, type SheetPart, type SheetPartState } from '../../cards/sheet-part';
 import { SheetPresses } from '../../cards/sheet-presses';
 import { SHEET_CARDS_WORDS } from '../../cards/sheet-words';
@@ -93,6 +94,8 @@ export function ChannelSheet({ part, state, member, device, machine, identity, a
   const scope = useMemo<SheetScope | null>(() => (session === null ? null : { member, device, machine, session }), [member, device, machine, session]);
   const { memory, known } = useSheetMemory(scope);
   const view = useMemo(() => viewOf(state, known), [state, known]);
+  // The pairing forgotten, in this tab or another: the sheet is drawn no more, and asks and writes nothing
+  const paired = useSyncExternalStore(onSheetsRevoked, () => scopeLive({ member, device }));
 
   // The host reads the part's channel when it is asked, and binds a Send to what its press saw
   const [presses] = useState(() => new SheetPresses());
@@ -112,17 +115,18 @@ export function ChannelSheet({ part, state, member, device, machine, identity, a
   // is asked for once the one held has had its time
   const holding = memory.sending?.state === 'sending' ? memory.sending.attempt : null;
   useEffect(() => {
-    if (scope === null || whole === null) return;
+    if (!paired || scope === null || whole === null) return;
     const made = modelOfView(whole);
     if (made === null) return;
     const queued = queuedIn(whole.items);
-    const fresh = { since: state.since, before: state.before };
-    noteView(scope, made.model, queued, fresh);
-    if (undecided(readMemory(scope), queued, fresh, wordsOf(scope)).length === 0) return;
+    const freshness = { since: state.since, before: state.before, fresh: state.fresh };
+    noteView(scope, made.model, queued, freshness);
+    if (undecided(readMemory(scope), queued, freshness, wordsOf(scope)).length === 0) return;
     const timer = setTimeout(() => part.refresh(), UNDECIDED_MS);
     return () => clearTimeout(timer);
-  }, [scope, whole, state, holding, part]);
+  }, [paired, scope, whole, state, holding, part]);
 
+  if (!paired) return null;
   if (scope === null) {
     return view.unavailable ? (
       <p className="m-0 text-ui-sm text-fg-muted" role="status" data-testid="channel-sheet-unavailable">

@@ -250,8 +250,10 @@ const standingOf = (record: SessionRecord | null) => (record === null ? null : J
  * member whose app session the source has never seen a record for, the bridge, its spawner its only owner.
  */
 function recordOf(records: RecordSource, target: SessionTarget, launchedBy: Spawner | undefined): SessionRecord | null {
-  const record = records.record(target);
-  if (record !== null || target.lane !== 'B' || launchedBy === undefined || records.handedOff?.(target) !== false) return record;
+  // C6.3 (the branch review): a decision's reads write nothing (`peek`), so no caller, below the floor or not, causes a write
+  const record = records.peek !== undefined ? records.peek(target) : records.record(target);
+  if (record !== null || target.lane !== 'B' || launchedBy === undefined) return record;
+  if ((records.peekHandedOff !== undefined ? records.peekHandedOff(target) : records.handedOff?.(target)) !== false) return record;
   return { session: target.session, lane: 'B', owners: [launchedBy.member], access: 'private' };
 }
 const QUERYABLE_BY_WEB_CARDS: ReadonlySet<string> = new Set(['session.answer', 'sminos.answer', 'sminos.decide']);

@@ -187,7 +187,16 @@ export async function stopSheetWorlds(): Promise<void> {
  * `env`: the endpoint's environment beside the direct listener's switch (C6.3: a capability withheld). `sheets` (C6.3's
  * walk): the count's seam over the spine's sheet service, so the endpoint counts sheets and joins MAWS-run members.
  */
-export async function sheetWorld(options: { putMs?: number; env?: Record<string, string>; recheckRetryMs?: number[]; sheets?: SheetWaitingSource } = {}): Promise<SheetWorld> {
+export async function sheetWorld(
+  options: {
+    putMs?: number;
+    env?: Record<string, string>;
+    recheckRetryMs?: number[];
+    sheets?: SheetWaitingSource;
+    /** C6.3 (the branch review): authorization reads sminos's records from the endpoint's own `Members` (RL10's, `w.sminos`), and its hand-off mark from the endpoint's state, in place of `records`. */
+    members?: true;
+  } = {},
+): Promise<SheetWorld> {
   const org = await sheetOrg();
   const { A, B, C, a1, b1, bw, c1, recovery } = org;
   const services = fakeServices();
@@ -293,7 +302,7 @@ export async function sheetWorld(options: { putMs?: number; env?: Record<string,
     sleep: (ms) => sleep(Math.min(ms, 50)),
     env: { MAWS_ENDPOINT_DIRECT: '1', ...options.env },
     direct: { interfaces: () => ({ utun4: [{ address: TAILNET, family: 'IPv4', internal: false, netmask: '255.255.255.255', mac: '00:00:00:00:00:00', cidr: null }] }), listen },
-    authorization: { records: records.source, checkouts: { known: () => false }, settingsMode: () => 'default' },
+    authorization: { ...(options.members === true ? {} : { records: records.source }), checkouts: { known: () => false }, settingsMode: () => 'default' },
     sheetBindings: index.endpoint,
     ...(options.sheets === undefined ? {} : { sheets: options.sheets }),
     ...(options.recheckRetryMs === undefined ? {} : { subscriptions: { recheckRetryMs: options.recheckRetryMs } }),
