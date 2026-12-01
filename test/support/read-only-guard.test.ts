@@ -26,6 +26,8 @@ describe('filesystem service never imports a write API', () => {
     expect(apis(`import { open } from 'node:fs/promises';\nawait open(path, "a+");`)).toEqual(["open(…, 'a+')"]);
     expect(apis(`import { openSync } from 'node:fs';\nopenSync(path, flags);`)).toEqual(['open(…, flags)']);
     expect(apis(`import * as fs from 'node:fs/promises';\nawait fs.open(path, 'r+');`)).toEqual(["open(…, 'r+')"]);
+    expect(apis(`import { open } from 'node:fs/promises';\nawait open(path, constants.O_RDONLY | constants.O_CREAT);`)).toEqual(['open(…, constants.O_RDONLY | constants.O_CREAT)']);
+    expect(apis(`import { open } from 'node:fs/promises';\nawait open(path, constants.O_WRONLY | constants.O_NONBLOCK);`)).toEqual(['open(…, constants.O_WRONLY | constants.O_NONBLOCK)']);
   });
 
   it('fails on a require or dynamic import of fs, which it cannot inspect', () => {
@@ -42,6 +44,7 @@ describe('filesystem service never imports a write API', () => {
       `import type { Stats } from 'node:fs';`,
       `const handle = await open(join(dir, name), 'r');`,
       `const again = await open(path);`,
+      `const nonblocking = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);`, // board 940: a read that cannot stall
       `const label = 'rename';`,
     ].join('\n');
     expect(findWriteApis(source)).toEqual([]);
