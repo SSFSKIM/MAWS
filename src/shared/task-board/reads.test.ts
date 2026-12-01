@@ -51,6 +51,17 @@ describe('cardOf', () => {
     expect(cardOf(state, 't1')).toEqual({ task: DONE, seq: 4, current: false });
   });
 
+  it('carries the `set` of the one read the card is drawn from, and none where that read printed none (B6, §27; W18)', () => {
+    const six = (read: BoardRead): BoardRead => (read.ok ? { ...read, board: { ...read.board, set: 6 } } : read);
+    const later = task({ title: 'its own read, later' });
+    const marks = { board: mark(1), closed: mark(3), tasks: { t1: mark(2) } };
+    expect(cardOf(reads({ board: six(listed(3, [T1])), marks }), 't1')).toEqual({ task: T1, seq: 3, current: true, set: 6 });
+    expect(cardOf(reads({ board: six(listed(3, [T1])), tasks: { t1: own(4, later) }, marks }), 't1'), 'the own read printed no set').toEqual({ task: later, seq: 4, current: true });
+    expect(cardOf(reads({ board: listed(3, [T1]), tasks: { t1: { ok: true, seq: 4, task: later, set: 6 } }, marks }), 't1')).toEqual({ task: later, seq: 4, current: true, set: 6 });
+    expect(cardOf(reads({ board: listed(3, [T1]), closed: six(listed(5, [DONE])), marks }), 't1')).toEqual({ task: DONE, seq: 5, current: false, set: 6 });
+    expect(chosenOf({ ...reads({ board: six(listed(3, [T1])), marks }), taskTrouble: {} }, 't1')).toEqual({ task: T1, seq: 3, set: 6 });
+  });
+
   it('is null where no read carries the task; a read not had, and a task read that found none, carry nothing', () => {
     expect(cardOf(reads({ board: listed(3, [T1]), marks: { board: mark(1), closed: null, tasks: {} } }), 't404')).toBeNull();
     expect(cardOf(reads({ board: UNREAD, closed: UNREAD, tasks: { t1: { ok: true, task: null } } }), 't1')).toBeNull();

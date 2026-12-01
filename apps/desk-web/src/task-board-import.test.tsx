@@ -5,6 +5,7 @@
 // says so to the consumer.
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
+import { DEFAULT_BOARD_VIEW } from '@shared/task-board/view';
 import { EMPTY_BOARD_MEMORY, TaskBoard, type TaskBoardHost } from '../../../src/renderer/src/task-board';
 import { PIN_LIST } from '../../../src/renderer/src/task-board/test-support/pin';
 
@@ -21,7 +22,7 @@ const host: TaskBoardHost = {
 describe('the board in the desk', () => {
   it('draws the pin’s list as the board, and reports a row chosen', () => {
     const chosen: (string | null)[] = [];
-    render(<TaskBoard board={{ ok: true, board: PIN_LIST }} closed={null} card={() => null} chosen={null} onChoose={(task) => chosen.push(task)} host={host} memory={EMPTY_BOARD_MEMORY} onMemory={() => {}} />);
+    render(<TaskBoard board={{ ok: true, board: PIN_LIST }} closed={null} card={() => null} chosen={null} onChoose={(task) => chosen.push(task)} host={host} memory={EMPTY_BOARD_MEMORY} onMemory={() => {}} view={DEFAULT_BOARD_VIEW} onView={() => {}} />);
     expect([...document.querySelectorAll('[data-task-row]')].map((row) => row.getAttribute('data-task-row'))).toEqual(PIN_LIST.tasks.map((task) => task.id));
     expect(document.querySelector('[data-task-row="t1"]')!.textContent).toContain(PIN_LIST.tasks[0]!.title);
     fireEvent.click(document.querySelector('[data-task-row="t2"] button')!);
