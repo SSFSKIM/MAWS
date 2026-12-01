@@ -190,7 +190,11 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
       if (answer === undefined) return reply(textTurn(main ? text : (opts.sideText ?? text)));
       record.answered = 'script';
       if ('then' in answer) {
-        answer.then((settled) => ('forward' in settled ? forward(record, req.headers, res) : reply(settled)), (error: unknown) => {
+        answer.then((settled) => {
+          if (!('forward' in settled)) return reply(settled);
+          if (res.destroyed || req.socket.destroyed) return void (record.error = 'the engine gave up on it while it was held, so it was not sent on');
+          return forward(record, req.headers, res);
+        }, (error: unknown) => {
           record.error = String(error);
           reply(textTurn(text));
         });
@@ -304,5 +308,39 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
         server.closeAllConnections();
         server.close(() => resolve());
       }),
+  };
+}
+
+/**
+ * The Task Board's B3 M5: one main request held at the stand-in, armed by a step that pictures the turn it belongs to,
+ * then let go as `around`'s answer would have answered it (a turn, or `{ forward }`). Once `stopped()` names the run's
+ * stop nothing is held or sent on: every request, and the one held when the stop came, is answered `stopText`, whether
+ * the stop's own `stop()` or the step's `release()` reaches it first.
+ */
+export function holdOne(stopped: () => string | null, stopText = 'OK') {
+  let armed = false;
+  let held: { settle: (answer: StubTurn | { forward: true }) => void; reply: StubTurn | { forward: true } } | null = null;
+  const letGo = (instead?: StubTurn) => {
+    const h = held;
+    held = null;
+    h?.settle(instead ?? (stopped() === null ? h.reply : textTurn(stopText)));
+  };
+  return {
+    around: (answer: (request: ModelRequest) => StubAnswer) => (request: ModelRequest): StubAnswer => {
+      if (stopped() !== null) return textTurn(stopText);
+      const reply = answer(request);
+      if (!armed || !request.main || reply === undefined || 'then' in reply) return reply;
+      armed = false;
+      return new Promise<StubTurn | { forward: true }>((settle) => (held = { settle, reply }));
+    },
+    arm: () => void (armed = stopped() === null),
+    get holding() {
+      return held !== null;
+    },
+    release: () => letGo(),
+    stop: () => {
+      armed = false;
+      letGo(textTurn(stopText));
+    },
   };
 }

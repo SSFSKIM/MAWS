@@ -14,7 +14,8 @@
 // check of the started processes, the hooks, the door, the waker's starts and tells, and the teardown run as they run
 // paid. Only the model stand-in differs: it is given no forward target at all (no route, no token), and its script
 // (dryReply) answers each session's request, the one Bash call a step's prompt gives or the text "OK"; the teardown
-// fails the run if it forwarded anything. A step that branches on the kind of run says so in its evidence. The dry
+// fails the run if it forwarded anything, or if a session's transcript holds a call whose id the stand-in did not
+// issue (its scripted turns are priced at the usage it reports, and are its own). A step that branches on the kind of run says so in its evidence. The dry
 // run's evidence says DRY in each step's line, in a file of its own and in its acceptance line, which never accepts.
 //
 // This file is no *.spec.ts, so no suite collects it; its own config, board-live.config.ts, is its whole selection. Every
@@ -50,7 +51,7 @@ import { TASK_MARK } from '../src/shared/task-board/counts';
 import { RELAY_URL } from '../src/engine-host/relay-url';
 import { BOARD_WORDS } from '../src/renderer/src/task-board/copy';
 import { TASKS } from '../src/renderer/src/task-board-app/copy';
-import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, doneNotice, doorActs, dryReply, oneCall, publicText, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, verdictOf, type BoardAppConfig, type DoorAct } from '../test/support/board-app-live';
+import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, doneNotice, doorActs, dryReply, oneCall, pluginSkills, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf, type BoardAppConfig, type DoorAct } from '../test/support/board-app-live';
 import { bashCallsFrom, commandProblems, daemonEntryChanges, engineDaemonEntry, firstMessageFrom, hookContextFrom, isNoticeTo, modelCalls, newEvents, rowsDiagnostic, spendBreach, textsOf, type Row } from '../test/support/board-live';
 import { marked, processOps, removal, sweep } from '../test/support/board-live-lifecycle';
 import { boardSminos, chatSince, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, logFileEvents, membersOf, openTasks, rowsOf, sessionsOf, SetupFault, sminosJson, SpendGuard, spendNow, taskOf, type StoreTask } from '../test/support/board-live-run';
@@ -59,7 +60,7 @@ import { haltWaitsWhen, refuseOnceHalted, until } from '../test/support/live-wai
 import { appConfig, bridgeOf, engineProcessOf, engineWant, launchApp, removeDoorRecords, setSminosPlugin, writeAppScratch, doorCalls, PERMISSION_MODE, type AppScratch } from './support/board-app-live';
 import { invoke, value } from './support/c7-replay';
 import type { MawsLaunch } from './support/launch';
-import { startModelStub, textTurn, toolTurn, type ModelRequest, type ModelStub, type StubAnswer, type StubTurn } from './support/model-stub';
+import { holdOne, startModelStub, textTurn, toolTurn, type ModelRequest, type ModelStub, type StubAnswer } from './support/model-stub';
 import { composer, newChatTab } from './support/prestart';
 import { mawsJournal, outUsers, spawnRows } from './support/sheet-live';
 import { backToTabs, mainTabs, pageTitle, showSessionCards } from './support/shell';
@@ -147,14 +148,15 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
   let rejectStopped: (error: Error) => void = () => undefined;
   const stopped = new Promise<never>((_, reject) => (rejectStopped = reject));
   stopped.catch(() => undefined);
+  // one main request held at the model stand-in, armed by a step that pictures a turn while it runs (step 2's pulse),
+  // then let go as it would have gone, scripted or forwarded alike; from the stop on nothing is held or sent on
+  const hold = holdOne(() => stopping);
   const stopRun = (why: string) => {
     stopping ??= why;
+    hold.stop();
     rejectStopped(new Error(why));
   };
   haltWaitsWhen(() => stopping);
-  // one main request held at the model stand-in, armed by a step that pictures a turn while it runs (step 2's pulse),
-  // then let go as it would have gone, scripted or forwarded alike
-  const hold: { armed: boolean; held: { release: (instead?: StubTurn) => void } | null } = { armed: false, held: null };
   let active: Promise<void> | null = null; // the step running now, settled or not
   const deadline = setTimeout(() => stopRun(`the steps ran past their ${STEPS_MS / 60_000} minutes; the teardown has the rest`), STEPS_MS);
   // what any evidence line may carry: no home of the account's, no version of the runner's software, no credential
@@ -369,13 +371,14 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
         const down = await relayDown(RELAY_URL);
         if (down !== null) throw new SetupFault(`no model: ${down}`);
       }
-      const answer = (request: ModelRequest): StubAnswer => (dry ? dryScript(request) : { forward: true });
-      const script = (request: ModelRequest): StubAnswer => {
-        const reply = answer(request);
-        if (!hold.armed || !request.main || reply === undefined || 'then' in reply) return reply;
-        hold.armed = false;
-        return new Promise<StubTurn | { forward: true }>((settle) => (hold.held = { release: (instead) => settle(instead ?? reply) }));
+      // each request's shape and how it was answered, kept as it comes: a reply the script did not give names its cause
+      const answer = (request: ModelRequest): StubAnswer => {
+        const reply = dry ? dryScript(request) : { forward: true as const };
+        const how = reply === undefined ? 'fixed text' : 'then' in reply ? 'held' : 'forward' in reply ? 'forward' : reply.stop === 'tool_use' ? 'the prompt’s Bash call' : 'text';
+        appendFileSync(join(config.out, 'stand-in-requests.jsonl'), `${publicText(JSON.stringify({ n: request.n, at: request.at, main: request.main, ...requestShape(request.body), answer: how }), hide)}\n`);
+        return reply;
       };
+      const script = hold.around(answer);
       made.stub = await startModelStub('OK', dry ? { script } : { script, forward: { url: RELAY_URL, model: MODEL_ID, price: MODEL_PRICE, capUsd: config.budget } });
       const scratch = (made.s = writeAppScratch(config, made.stub.url));
       if (made.daemonBefore.includes(engineDaemonEntry(scratch.config))) throw new SetupFault(`${ENGINE_DAEMON_DIR}/${engineDaemonEntry(scratch.config)} was there before the run: what is in it could not be told the run’s`);
@@ -398,12 +401,21 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       // installed plugins' own (sminos's start guide needs an enrolled machine identity, which a scratch home has none of,
       // B2's M5; what its start hooks put in its context is kept as seen)
       const s1 = await startSession('S1', oneCall('command -v sminos task', 'its output'));
+      // the installed plugins reached the engine MAWS launched, first: their skills in S1's listing, and sminos's start
+      // hook made S1 a member with its bridge up (its start guide says nothing to an unenrolled machine, so no hook row
+      // proves it). Without them nothing after is the product's, so the run stops here and says so
+      const listed = await until('S1’s skill listing', 60_000, () => {
+        const seen = pluginSkills(rows(s1), ['sminos', 'task']);
+        return seen.listed ? seen : null;
+      });
+      if (listed.missing.length > 0) throw new SetupFault(`the scratch configuration’s plugins did not reach the engine MAWS launched: S1 lists no skill of ${listed.missing.join(', ')}`);
+      const member = await until('S1 a member of the scratch project', 60_000, async () => (await membersOf(scratch)).find((m) => m.session === s1.sid) ?? null).catch(() => {
+        throw new SetupFault('S1, started with no --plugin-dir of the plugins, is no member of the scratch project: sminos’s start hook did not run in the engine MAWS launched');
+      });
+      if ((await bridgeOf(scratch, s1.sid)) === null) throw new SetupFault('S1’s bridge under the scratch sminos home does not answer');
       const call = await until('S1’s `command -v`', TURN_MS, () => bashCallsFrom(rows(s1), 0).find((c) => c.command.includes('command -v') && c.result !== null));
       await idle(s1);
       const pid = proven(s1);
-      const member = (await membersOf(scratch)).find((m) => m.session === s1.sid);
-      if (member === undefined) throw new SetupFault('S1, started with no --plugin-dir of the plugins, is no member of the scratch project: the installed plugin did not load');
-      if ((await bridgeOf(scratch, s1.sid)) === null) throw new SetupFault('S1’s bridge under the scratch sminos home does not answer');
       const found = call.result!.split('\n').map((l) => l.trim()).filter(Boolean);
       const wrong = commandProblems(found, [{ command: 'sminos', dirs: scratch.commandDirs.sminos }, { command: 'task', dirs: scratch.commandDirs.task }], (p) => (existsSync(p) ? realpathSync(p) : p), scratch.root);
       if (wrong.length > 0) throw new SetupFault(`S1’s shell does not run the installed plugins’ commands: ${wrong.join('; ')}`);
@@ -414,7 +426,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       return {
         model: dry ? 'scripted by the stand-in, with no forward target (DRY)' : config.model,
         commit: scratch.commit, commandDirs: scratch.commandDirs.sminos.length, processes, state, doorEnv, permissionMode: PERMISSION_MODE, engineDaemon: engineDaemonEntry(scratch.config),
-        session: s1.sid, pid, member: { alias: member.alias, state: member.state, engine: member.engine?.kind ?? null }, bridge: true, found: found.length,
+        session: s1.sid, pid, plugins: listed.skills, member: { alias: member.alias, state: member.state, engine: member.engine?.kind ?? null }, bridge: true, found: found.length,
         starts: starts.map((c) => ({ hook: c.hook, text: c.text.slice(0, 300) })),
         ...(dry && { branch: 'DRY: the relay not looked at, and the stand-in given no forward target' }),
       };
@@ -463,13 +475,12 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       await picture('2a-sidebar');
       // the mark pulses while S1 works: a turn whose reply the stand-in holds, pictured, then let go (N5)
       const mark = row.getByRole('img', { name: TASK_FOR_YOU });
-      hold.armed = true;
+      hold.arm();
       await say(sess, 'Reply with only OK.');
-      await until('S1’s reply held at the stand-in', TURN_MS, () => hold.held !== null);
+      await until('S1’s reply held at the stand-in', TURN_MS, () => hold.holding);
       await expect(mark, 'the mark pulses while S1 works').toHaveClass(/animate-pulse/, { timeout: 15_000 });
       await picture('2a-working-pulse');
-      hold.held!.release();
-      hold.held = null;
+      hold.release();
       await idle(sess);
       await expect(mark, 'and rests once the turn ends').not.toHaveClass(/animate-pulse/, { timeout: 15_000 });
       await shot(mainTabs(p), '2b-tab-strip');
@@ -774,13 +785,14 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       expect(launches(sess), 'no start of S1, from the press on').toBe(before.launches);
       return { off, processes, on, t5 };
     }, { model: true });
-    made.contained = true; // every step the run took ran and passed: each containment check among them held
+    // every step ran and passed, each containment check among them held; a partial run's later steps never ran, so it
+    // proves nothing and leaves the shared entry
+    made.contained = !config.partial;
   } catch (error) {
     failure = error;
   } finally {
     clearTimeout(deadline);
     stopRun('the run is ending'); // from here nothing starts, and a step left running stops at its next look
-    hold.held?.release(textTurn('OK')); // a request still held is answered here, never sent on
     const faults = await teardown(made, cfg, record, active);
     if (failure === null && faults.length > 0) failure = new Error(`the teardown failed: ${faults.join('; ')}`);
   }
@@ -820,10 +832,12 @@ async function teardown(made: Made, cfg: BoardAppConfig | null, record: (line: R
     return faults;
   }
   await attempt('removing the door’s records', 5_000, () => removeDoorRecords(s));
+  // what of the scratch still runs, by its program and first words, before the sweep ends it
+  const found = processOps.scan()?.filter((p) => marked(p.line, s.marks)).map((p) => `${p.pid} ${processWords(p.line)}`) ?? null;
   const swept = await sweep(processOps, s.marks);
   await attempt('removing the door’s records', 5_000, () => removeDoorRecords(s)); // nothing writes them now
   made.guard?.stop();
-  record({ step: 'sweep', ...swept, settled });
+  record({ step: 'sweep', found, ...swept, settled });
   // the engine daemon's directory, shared with every engine of the account: nothing of this run starts one, so the
   // run's entry there (its name is the scratch configuration's hash) is a fault, removed only once the run's last step
   // settled, every containment check held and no process of the scratch runs; any other new entry, and any that went,
@@ -849,14 +863,18 @@ async function teardown(made: Made, cfg: BoardAppConfig | null, record: (line: R
   try {
     const final = spendNow(s, false);
     const sessions = Object.fromEntries(sessionsOf(s).map((id) => [id, modelCalls(rowsOf(s, id))]));
+    // a dry run's transcripts hold the stand-in's own turns (priced at the usage it reports), and nothing else
+    const unscripted = cfg?.dry ? sessionsOf(s).flatMap((id) => unscriptedCalls(rowsOf(s, id))) : [];
     const stub = made.stub === null ? null : { spentUsd: made.stub.spentUsd(), requests: made.stub.requests.length, forwarded: made.stub.requests.filter((r) => r.answered === 'forwarded').length, refused: made.stub.requests.filter((r) => r.answered === 'refused').map((r) => r.error?.slice(0, 300) ?? '') };
-    record({ step: 'spend', transcripts: final, stub, budget: cfg?.budget, sessions });
+    record({ step: 'spend', transcripts: final, stub, budget: cfg?.budget, sessions, ...(cfg?.dry && { unscripted, transcriptsAre: 'the stand-in’s scripted turns, at the usage it reports' }) });
     console.log(`[board-app-live] spend: US$${(stub?.spentUsd ?? final.usd).toFixed(4)} over ${stub?.forwarded ?? final.calls} model requests (transcripts: US$${final.usd.toFixed(4)}, ${final.calls} calls)`);
     const breach = cfg ? spendBreach(final, cfg.budget) : null;
     if (breach !== null) faults.push(breach);
     if (stub !== null && cfg !== null && stub.spentUsd > cfg.budget) faults.push(`the stand-in booked US$${stub.spentUsd.toFixed(4)}, past the cap of US$${cfg.budget}`);
     // a dry run's stand-in has nothing to forward to: any request forwarded, or any spend booked, is a fault of the run
     if (cfg?.dry && (stub === null || stub.forwarded > 0 || stub.spentUsd > 0)) faults.push(`a dry run reached a real model: ${stub?.forwarded ?? 'unknown'} requests forwarded, US$${stub?.spentUsd ?? 'unknown'} booked`);
+    // and a session's call the stand-in did not answer came from a model the run never routed it to
+    if (unscripted.length > 0) faults.push(`a dry run's session was answered by a model other than the stand-in: ${unscripted.length} calls (${unscripted.slice(0, 5).join(', ')})`);
   } catch (error) {
     faults.push(`the spend could not be counted: ${String(error)}`);
   }
