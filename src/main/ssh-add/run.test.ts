@@ -865,14 +865,14 @@ describe('updates (§10)', () => {
   it('the same commit ends "up to date"; newer, unorderable and unreadable are refused, recorded with the app commit and the build seen, and install nothing', async () => {
     for (const [mawsd, end, stands, build] of [
       [APP, 'current', 'same', undefined],
-      [{ sha: 'd'.repeat(40), order: 300 }, 'newer', 'newer', 'dddddddd'],
-      [{ sha: 'd'.repeat(40), order: null }, 'incomparable', 'incomparable', 'dddddddd'],
-      [null, 'unknown-release', 'unknown', 'eeeeeee'],
+      [{ sha: 'd'.repeat(40), order: 300 }, 'newer', 'newer', undefined],
+      [{ sha: 'd'.repeat(40), order: null }, 'incomparable', 'incomparable', undefined],
+      [null, 'unknown-release', 'unknown', 'eeeeeeee'], // the commit read over SSH, before the handshake's
     ] as const) {
       const h = await world();
       await linked(h, mawsd);
       h.machine.runningCommit = mawsd === null ? 'eeeeeeee' : undefined;
-      if (mawsd === null) h.observed.set(h.machine.ref, '0.1.0+eeeeeee'); // the handshake's build first
+      if (mawsd === null) h.observed.set(h.machine.ref, '0.1.0+fffffff'); // a handshake that may be stale
       await update(h);
       await settled(h);
       if (end === 'current') expect(h.status()).toMatchObject({ step: 'done', outcome: { kind: 'current' } });
@@ -921,7 +921,7 @@ describe('updates (§10)', () => {
     await update(h);
     await settled(h);
     expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'newer', step: 'installing' } });
-    expect(h.links.read(null)[0]!.mawsd).toEqual({ sha: newer.sha, stands: 'newer', against: APP.sha, build: newer.sha.slice(0, 8) });
+    expect(h.links.read(null)[0]!.mawsd).toEqual({ sha: newer.sha, stands: 'newer', against: APP.sha });
 
     const g = await world();
     await linked(g, { sha: 'c'.repeat(40), order: 100 });
@@ -932,6 +932,52 @@ describe('updates (§10)', () => {
     await update(g);
     await settled(g);
     expect(g.links.read(null)[0]!.mawsd).toEqual({ sha: 'c'.repeat(40), stands: 'older', against: APP.sha }); // the check's
+  });
+
+  it('the lock refusing newer A while the handshake still names older B hides the mark for A alone; B back shows it', async () => {
+    const A = { sha: 'a1'.repeat(20), order: 300 };
+    const B = { sha: 'b2'.repeat(20), order: 100 };
+    const h = await world();
+    await linked(h, B);
+    h.observed.set(h.machine.ref, `0.1.0+${B.sha.slice(0, 7)}`); // the RL2 handshake, stale
+    h.installAnswer = async (m) => {
+      m.installed = { state: 'identified', identity: A };
+      throw { reason: 'newer', values: {}, technical: 'newer there' };
+    };
+    await update(h);
+    await settled(h);
+    const [link] = h.links.read(null);
+    expect(link!.mawsd).toEqual({ sha: A.sha, stands: 'newer', against: APP.sha });
+    const app = { sha: APP.sha, commit: APP.sha.slice(0, 7) };
+    expect(updateOffered({ link: link!, machine: { state: 'up', build: `0.1.0+${A.sha.slice(0, 7)}` }, certified: false, app })).toBe(false);
+    expect(updateOffered({ link: link!, machine: { state: 'up', build: `0.1.0+${B.sha.slice(0, 7)}` }, certified: false, app })).toBe(true);
+  });
+
+  it("a lock-time `unknown-release` after an identified older check records `unknown` against the commit running, which hides the mark for that build", async () => {
+    const h = await world();
+    await linked(h, { sha: 'c'.repeat(40), order: 100 });
+    h.installAnswer = async (m) => {
+      Object.assign(m, { installed: { state: 'unknown' }, runningCommit: '9a9a9a9a' }); // its release unreadable, its commit read
+      throw { reason: 'unknown-release', values: {}, technical: 'no readable release there' };
+    };
+    await update(h);
+    await settled(h);
+    expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'unknown-release', step: 'installing' } });
+    const [link] = h.links.read(null);
+    expect(link!.mawsd).toEqual({ sha: null, stands: 'unknown', against: APP.sha, build: '9a9a9a9a' });
+    const app = { sha: APP.sha, commit: APP.sha.slice(0, 7) };
+    expect(updateOffered({ link: link!, machine: { state: 'up', build: '0.1.0+9a9a9a9' }, certified: false, app })).toBe(false);
+    expect(updateOffered({ link: link!, machine: { state: 'up', build: '0.1.0+c0c0c0c' }, certified: false, app })).toBe(true);
+    // a `newer` whose release is not re-established keeps the check's identity, which hides nothing
+    const g = await world();
+    await linked(g, { sha: 'c'.repeat(40), order: 100 });
+    g.installAnswer = async (m) => {
+      Object.assign(m, { installed: { state: 'unknown' }, runningCommit: '9a9a9a9a' });
+      throw { reason: 'newer', values: {}, technical: 'newer there' };
+    };
+    await update(g);
+    await settled(g);
+    expect(g.links.read(null)[0]!.mawsd).toEqual({ sha: 'c'.repeat(40), stands: 'older', against: APP.sha });
   });
 
   it('a failed or stopped update refreshes the link with what its check established', async () => {

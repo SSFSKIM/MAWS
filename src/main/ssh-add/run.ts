@@ -420,17 +420,25 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     return { ref, host, platform: run.platform, arch: run.arch, mawsd: run.platform === 'darwin' ? null : mawsd };
   }
 
-  /** How the machine's mawsd stood to this build; one that hides the mark names the build seen running (Acceptance 12). */
+  /**
+   * How the machine's mawsd stood to this build. A record that hides the mark names its build by the full commit when the
+   * release identity read; only when it did not, by the commit seen running: the one read over this connection first
+   * (`status`), else the RL2 handshake's, which may be stale (Acceptance 12).
+   */
   function standing(facts: MachineFacts, ref: string): LinkRecord['mawsd'] {
     const order = orderBuilds(deps.app, facts.installed);
     if (order === 'absent') return null;
     const sha = facts.installed.state === 'identified' ? facts.installed.identity.sha : null;
     const against = deps.app?.sha ?? '';
-    if (order !== 'newer' && order !== 'incomparable' && order !== 'unknown') return { sha, stands: order, against };
-    const status = facts.status?.commit ?? null;
-    const build = buildCommit(deps.observedBuild?.(ref) ?? undefined) ?? (status !== null && /^[0-9a-f]{7,40}$/.test(status) ? status : null);
-    return { sha, stands: order, against, build };
+    if (sha !== null || (order !== 'newer' && order !== 'incomparable' && order !== 'unknown')) return { sha, stands: order, against };
+    return { sha, stands: order, against, build: runningCommit(facts) ?? buildCommit(deps.observedBuild?.(ref) ?? undefined) };
   }
+
+  /** The commit the machine's mawsd reports running, read over this connection; null when it reads none. */
+  const runningCommit = (facts: MachineFacts): string | null => {
+    const commit = facts.status?.commit ?? null;
+    return commit !== null && /^[0-9a-f]{7,40}$/.test(commit) ? commit : null;
+  };
 
   function record(run: Run, link: LinkRecord | null): void {
     if (link === null) return;
@@ -501,7 +509,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
       if (run.purpose === 'update') {
         // the machine's lock refused over a build the check did not see: its identity read again, so the link records
         // that very build; an identity that does not read leaves the check's, which hides nothing
-        if (refusedNewer) await reidentify(run);
+        if (refusedNewer) await reidentify(run, failure.reason);
         if (!at(run, 'installing')) return;
         return fail(run, failure.reason, 'installing', { values: failure.values, technical: failure.technical });
       }
@@ -522,11 +530,17 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     await afterInstall(run);
   }
 
-  /** The machine's facts read again after an install refused; kept only when they name the linked machine's build. */
-  async function reidentify(run: Run): Promise<void> {
+  /**
+   * The machine's facts read again after the lock refused the install, kept as evidence when they are the linked
+   * machine's: an identified release; or, for `unknown-release`, an identity that does not read beside a running commit
+   * that does, recorded as `unknown` against that commit. Otherwise the check's identity stands, which hides nothing.
+   */
+  async function reidentify(run: Run, reason: string): Promise<void> {
     try {
       const again = await probe(run.session!);
-      if (again.ref === run.link?.ref && again.installed.state === 'identified') run.facts = again;
+      if (again.ref !== run.link?.ref) return;
+      if (again.installed.state === 'identified') run.facts = again;
+      else if (reason === 'unknown-release' && again.installed.state === 'unknown' && runningCommit(again) !== null) run.facts = again;
     } catch {
       // the check's identity stands
     }

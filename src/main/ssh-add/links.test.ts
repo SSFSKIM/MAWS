@@ -90,6 +90,16 @@ describe('Update mawsd (§10)', () => {
     expect(updateOffered({ link: link({ mawsd: { sha: NEWER, stands: 'newer', against: APP } }), machine: up('c'.repeat(40)), certified: false, app })).toBe(true);
   });
 
+  it('a record names its build by the full commit when it has one, and by the commit seen running only when it has none', () => {
+    const seen = 'e'.repeat(8);
+    const withSha = link({ mawsd: { sha: NEWER, stands: 'newer', against: APP, build: seen } });
+    expect(updateOffered({ link: withSha, machine: up(seen.padEnd(40, 'e')), certified: false, app })).toBe(true);
+    expect(updateOffered({ link: withSha, machine: up(NEWER), certified: false, app })).toBe(false);
+    const unread = link({ mawsd: { sha: null, stands: 'unknown', against: APP, build: seen } });
+    expect(updateOffered({ link: unread, machine: up(seen.padEnd(40, 'e')), certified: false, app })).toBe(false);
+    expect(updateOffered({ link: unread, machine: up(NEWER), certified: false, app })).toBe(true);
+  });
+
   it('a record made by another build of the app says nothing to this one', () => {
     const record = link({ mawsd: { sha: NEWER, stands: 'newer', against: 'd'.repeat(40) } });
     expect(updateOffered({ link: record, machine: up(NEWER), certified: false, app })).toBe(true);
