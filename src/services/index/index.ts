@@ -126,6 +126,11 @@ export class Index {
     return this.db.transaction(fn);
   }
 
+  // Board 940: runs `fn` should the open transaction roll back (the source's in-memory state a failed write consumed).
+  onRollback(fn: () => void): void {
+    this.db.onRollback(fn);
+  }
+
   // P5 O6 M5 (docs/doperpowers/plans/2026-10-27-p5-o6-machine-dimension.md, "Persisting and refreshing"): every project's
   // org project, derived again off main's thread at each start, ORG_CONCURRENCY at a time, each change written to its
   // row and told as a project change; from then on a project made is derived once it is committed. A `.smns` added or a

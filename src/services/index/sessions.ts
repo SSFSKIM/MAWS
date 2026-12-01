@@ -903,17 +903,19 @@ export class SessionStore {
     return summary?.sessionId === sessionId ? summary : null;
   }
 
-  // The engine sessions of the rows that could be a transcript's predecessor (§3, "A new transcript looks for its
-  // predecessor"): those of the rows with this root uuid, born no later than `bornBy`.
+  // The transcripts of the rows that could be a transcript's predecessor (§3, "A new transcript looks for its
+  // predecessor"): those the rows with this root uuid describe (a phase-1 row's is the old session's), born no later
+  // than `bornBy`, while on disk.
   withRoot(rootUuid: string, bornBy: number | null): SessionId[] {
     return this.db
-      .all<{ engine_session_id: string }>(
-        "SELECT engine_session_id FROM sessions WHERE root_uuid = ? AND engine_session_id IS NOT NULL AND kind = 'engine' AND (? IS NULL OR transcript_birthtime_ms IS NULL OR transcript_birthtime_ms <= ?)",
+      .all<{ described: string }>(
+        `SELECT coalesce(described_session_id, engine_session_id) AS described FROM sessions WHERE root_uuid = ? AND engine_session_id IS NOT NULL AND kind = 'engine' AND transcript_path IS NOT NULL
+          AND (? IS NULL OR transcript_birthtime_ms IS NULL OR transcript_birthtime_ms <= ?)`,
         rootUuid,
         bornBy,
         bornBy,
       )
-      .map((row) => row.engine_session_id as SessionId);
+      .map((row) => row.described as SessionId);
   }
 
   // The edge `from` → `to`, joined or apart, or null.

@@ -32,17 +32,20 @@ const at = (sessionId: SessionId, over: Partial<TranscriptSummary> = {}) => summ
 // a transcript whose `continued-in` row naming `to` is its last word
 const moved = (sessionId: SessionId, to: SessionId, over: Partial<TranscriptSummary> = {}) => at(sessionId, { size: 500, continuedIn: to, continuedAt: 480, continuedThenWrote: false, ...over });
 
-function scriptedHost(disk: Map<SessionId, File>, holders: { sessionId: SessionId; holder: Holder }[] = []) {
+type Registry = { sessionId: SessionId; holder: Holder }[];
+function scriptedHost(disk: Map<SessionId, File>, holders: Registry | Promise<Registry> = []) {
   const listeners = new Map<string, Set<Listener>>();
   const reads: { name: CommandName; sessionId: SessionId }[] = [];
+  let readsHeld: Promise<void> | null = null; // the exact reads wait while it is out
   const host: SourceHost = {
     dispatch: vi.fn(async (_owner, name, input) => {
       const ok = (value: unknown) => ({ ok: true, value }) as CommandResult<CommandName>;
       if (name === 'fs.scan') return ok({ projects: 0, sessions: 0, changed: 0, durationMs: 1 });
-      if (name === 'fs.state') return ok({ configHome: '/cfg', watching: true, projects: 0, sessions: 0, bound: 0, followed: [], holders: holders.map((h) => ({ ...h, appSessionId: null })), lastScanAt: null, lastScan: null });
+      if (name === 'fs.state') return ok({ configHome: '/cfg', watching: true, projects: 0, sessions: 0, bound: 0, followed: [], holders: (await holders).map((h) => ({ ...h, appSessionId: null })), lastScanAt: null, lastScan: null });
       if (name === 'fs.continuation' || name === 'fs.conversationPast') {
         const { sessionId, offset } = input as { sessionId: SessionId; offset?: number };
         reads.push({ name, sessionId });
+        if (readsHeld !== null) await readsHeld;
         const file = disk.get(sessionId);
         if (file === undefined) return { ok: false, error: ipcError('internal', `no transcript for ${sessionId}`) } as CommandResult<CommandName>;
         if (name === 'fs.continuation') return ok(file.row);
@@ -62,6 +65,15 @@ function scriptedHost(disk: Map<SessionId, File>, holders: { sessionId: SessionI
   return {
     host,
     reads,
+    // the exact reads asked from now on wait until the answer is released
+    holdReads(): () => void {
+      let release: () => void = () => {};
+      readsHeld = new Promise((resolve) => (release = resolve));
+      return () => {
+        readsHeld = null;
+        release();
+      };
+    },
     fire<N extends EventName>(name: N, payload: EventPayload<N>) {
       const checked = validateEventPayload(name, payload);
       if (!checked.ok) throw new Error(`invalid ${name}: ${JSON.stringify(checked.issues)}`);
@@ -99,12 +111,26 @@ describe('the source continues a session', () => {
   const s = () => index.sessions;
   const rows = () => s().list({ includeArchived: true });
   // A started source whose first sync has folded the registry (`holders`), so the registry has spoken.
-  const begin = async (holders: { sessionId: SessionId; holder: Holder }[] = [], successorHoldMs = 10_000) => {
+  const begin = async (holders: Registry = [], successorHoldMs = 10_000) => {
     const fake = scriptedHost(disk, holders);
     source = new IndexSessionSource(index, fake.host, { emit: () => true, tickMs: 1, successorHoldMs, warmLinkedWorktrees: async () => {} });
     stop = source.start(writer);
     await until(() => expect(source!.holdersFolded()).toBe(true));
     return fake;
+  };
+  // A started source whose registry snapshot (`fs.state`) is answered only when `fold` is called, with what it is given.
+  const beginUnfolded = async () => {
+    let answer: (registry: Registry) => void = () => {};
+    const fake = scriptedHost(disk, new Promise<Registry>((resolve) => (answer = resolve)));
+    source = new IndexSessionSource(index, fake.host, { emit: () => true, tickMs: 1, successorHoldMs: 10_000, warmLinkedWorktrees: async () => {} });
+    stop = source.start(writer);
+    await settle();
+    const fold = async (registry: Registry) => {
+      answer(registry);
+      await until(() => expect(source!.holdersFolded()).toBe(true));
+      await settle();
+    };
+    return { fake, fold };
   };
   const discover = async (fake: ReturnType<typeof scriptedHost>, ...summaries: TranscriptSummary[]) => {
     for (const one of summaries) {
@@ -274,42 +300,85 @@ describe('the source continues a session', () => {
       expect(s().continuation(X, Y)).toMatchObject({ seamAt: 480, clearTo: 500 }); // the seam read when the row came
     });
 
-    // A7's index half: over every order of one move's events (the registry's own order kept, the two summaries anywhere),
-    // each announced record names the successor only with a holder the registry reported for it.
+    // A7's index half: over every order of one move's events (the registry's own order kept, its snapshot at the source's
+    // start between two of its reads, the two summaries anywhere), each announced record names X with X's holder, or the
+    // successor with a holder the registry had reported for it by then. The source starts cold: X's row keeps the holder
+    // its last run saw, and the registry speaks only at the snapshot. The decision on `fs.continued` reads X's file, and
+    // the events after it arrive while those reads are out. Custody, `fs.continued` and X's `none` are one read's (§2,
+    // "The order of events within one recompute"), so no snapshot falls between them.
     const registry = ['custody', 'continued', 'X none', 'worker'] as const;
     const orders: string[][] = [];
-    for (let i = 0; i <= registry.length; i += 1)
-      for (let j = 0; j <= registry.length; j += 1)
-        for (const first of ['X summary', 'Y summary']) {
-          const order: string[] = [...registry];
-          const second = first === 'X summary' ? 'Y summary' : 'X summary';
-          order.splice(i, 0, first);
-          order.splice(Math.max(i + 1, j + 1), 0, second);
-          if (!orders.some((o) => o.join() === order.join())) orders.push(order);
-        }
+    for (const f of [0, 3, 4]) {
+      const events: string[] = [...registry];
+      events.splice(f, 0, 'snapshot');
+      for (let i = 0; i <= events.length; i += 1)
+        for (let j = 0; j <= events.length; j += 1)
+          for (const first of ['X summary', 'Y summary']) {
+            const order = [...events];
+            const second = first === 'X summary' ? 'Y summary' : 'X summary';
+            order.splice(i, 0, first);
+            order.splice(Math.max(i + 1, j + 1), 0, second);
+            if (!orders.some((o) => o.join() === order.join())) orders.push(order);
+          }
+    }
     it.each(orders.map((order) => [order.join(', '), order]))('every order of one move\'s events: %s', async (_name, order) => {
       const own = s().upsertFromSummary(at(X)).record.appId;
-      const fake = await begin([{ sessionId: X, holder: TERMINAL }]);
-      announced = [];
+      s().setHolder(X, TERMINAL); // as the last run left it
       disk.set(X, { row: { successor: Y, at: 480 }, size: 500 });
-      const reported = new Set<string>();
+      const live = new Map<SessionId, Holder>([[X, TERMINAL]]); // the registry as it stands
+      const reportedY = new Set<string>(); // what it has reported for Y so far
+      const seen: { engineSessionId: SessionId | null; holder: Holder; reportedY: string[] }[] = [];
+      index.sessions.onChange((record) => seen.push({ engineSessionId: record.engineSessionId, holder: record.holder, reportedY: [...reportedY] }));
+      const { fake, fold } = await beginUnfolded();
+      let release: (() => void) | null = null;
+      const answer = async () => {
+        release?.();
+        release = null;
+        await settle();
+      };
       for (const step of order as string[]) {
+        if (step === 'snapshot') {
+          const snapshot = [...live].map(([sessionId, holder]) => ({ sessionId, holder }));
+          if (release === null) await fold(snapshot);
+          else {
+            void fold(snapshot); // folded once the decision is in
+            await settle(); // its answer reaches the source before the registry's next event
+          }
+        }
         if (step === 'custody') {
-          reported.add(JSON.stringify(CUSTODY));
+          live.set(Y, CUSTODY);
+          reportedY.add(JSON.stringify(CUSTODY));
           await holder(fake, Y, CUSTODY);
         }
-        if (step === 'continued') await continued(fake, X, Y);
-        if (step === 'X none') await holder(fake, X, NONE);
+        if (step === 'continued') {
+          release = fake.holdReads();
+          await continued(fake, X, Y);
+        }
+        if (step === 'X none') {
+          live.delete(X);
+          await holder(fake, X, NONE);
+        }
         if (step === 'worker') {
-          reported.add(JSON.stringify(WORKER));
+          live.set(Y, WORKER);
+          reportedY.add(JSON.stringify(WORKER));
           await holder(fake, Y, WORKER);
         }
-        if (step === 'X summary') await discover(fake, moved(X, Y));
-        if (step === 'Y summary') await discover(fake, at(Y, { size: 2_000, birthtimeMs: 2_000 }));
+        if (step === 'X summary') {
+          await answer();
+          await discover(fake, moved(X, Y));
+        }
+        if (step === 'Y summary') {
+          await answer();
+          await discover(fake, at(Y, { size: 2_000, birthtimeMs: 2_000 }));
+        }
       }
-      for (const [record] of announced) {
-        if (record.engineSessionId === Y) expect(reported).toContain(JSON.stringify(record.holder));
-        else expect(record.engineSessionId).toBe(X);
+      await answer();
+      await until(() => expect(source!.holdersFolded()).toBe(true));
+      await settle();
+
+      for (const record of seen) {
+        if (record.engineSessionId === Y) expect(record.reportedY).toContain(JSON.stringify(record.holder));
+        else expect(record).toMatchObject({ engineSessionId: X, holder: TERMINAL });
       }
       expect(rows().map((r) => [r.appId, r.engineSessionId, r.holder])).toEqual([[own, Y, WORKER]]);
       expect(s().summaryOf(own)?.sessionId).toBe(Y);
@@ -481,6 +550,119 @@ describe('the source continues a session', () => {
       await discover(fake, moved(X, Y, { size: 700 }));
       release();
       await until(() => expect(index.sessionSearch.search('pelican').map((hit) => hit.appSessionId)).toEqual([own as AppSessionId]));
+    });
+  });
+
+  // The review of M2: what a fact waits on, and what a read that is not answered settles
+  describe('the evidence a fact waits on', () => {
+    it('a newer summary of X that wrote past its row ends the fact waiting from it: Y held later re-points nothing', async () => {
+      const own = s().upsertFromSummary(at(X)).record.appId;
+      const fake = await begin();
+      await discover(fake, moved(X, Y)); // Y neither held nor written: the fact waits
+      expect(ids()).toEqual([X]);
+      disk.set(X, { row: { successor: Y, at: 480 }, size: 900, rowsFrom: 600 });
+      await discover(fake, moved(X, Y, { size: 900, continuedThenWrote: true }));
+      await holder(fake, Y, WORKER);
+      expect(rows().map((r) => [r.appId, r.engineSessionId])).toEqual([[own, X]]);
+      expect(s().continuation(X, Y)).toBeNull();
+    });
+
+    it('X\'s transcript joins T(Y) by the same rule: while X is held its summary makes no row and joins nothing, and X\'s end joins it', async () => {
+      const y = s().upsertFromSummary(at(Y, { birthtimeMs: 2_000 })).record.appId;
+      const fake = await begin([{ sessionId: X, holder: TERMINAL }]);
+      announced = [];
+      await discover(fake, moved(X, Y));
+      expect(s().continuation(X, Y)).toBeNull();
+      expect(rows().map((r) => r.appId)).toEqual([y]);
+      expect(announced).toEqual([]);
+      await holder(fake, X, NONE);
+      expect(s().continuation(X, Y)).toMatchObject({ state: 'joined', appId: y });
+      expect(rows().map((r) => [r.appId, r.engineSessionId, r.continuedFrom])).toEqual([[y, Y, [X]]]);
+    });
+
+    it('and before the registry has spoken, X\'s summary waits for its snapshot', async () => {
+      const y = s().upsertFromSummary(at(Y, { birthtimeMs: 2_000 })).record.appId;
+      const { fake, fold } = await beginUnfolded();
+      await discover(fake, moved(X, Y));
+      expect(s().continuation(X, Y)).toBeNull();
+      await fold([]);
+      expect(rows().map((r) => [r.appId, r.engineSessionId, r.continuedFrom])).toEqual([[y, Y, [X]]]);
+    });
+
+    it('a new transcript\'s look for its predecessor reads every candidate: nine rows of its root that X\'s file is not among', async () => {
+      const candidates = Array.from({ length: 9 }, (_, n) => sessionIdFor(0x940_200 + n));
+      for (const c of candidates) {
+        s().upsertFromSummary(at(c, { birthtimeMs: 500 }));
+        disk.set(c, { row: null, size: 300 });
+      }
+      const own = s().upsertFromSummary(at(X, { birthtimeMs: 900 })).record.appId; // read last of the ten
+      disk.set(X, { row: { successor: Y, at: 480 }, size: 500 });
+      const fake = await begin();
+      await discover(fake, at(Y, { birthtimeMs: 2_000 }));
+      expect(s().getByEngineId(Y)?.appId).toBe(own);
+      expect(rows()).toHaveLength(10);
+    });
+
+    it('a candidate whose read fails settles nothing: the new transcript makes no row, and its next summary, read again, joins', async () => {
+      const own = s().upsertFromSummary(at(X)).record.appId;
+      const fake = await begin(); // X's file cannot be read yet
+      announced = [];
+      await discover(fake, at(Y, { birthtimeMs: 2_000 }));
+      expect(rows().map((r) => r.engineSessionId)).toEqual([X]);
+      expect(announced).toEqual([]);
+      disk.set(X, { row: { successor: Y, at: 480 }, size: 500 });
+      await discover(fake, at(Y, { size: 400, birthtimeMs: 2_000 }));
+      expect(rows().map((r) => [r.appId, r.engineSessionId])).toEqual([[own, Y]]);
+      expect(s().summaryOf(own)?.size).toBe(400);
+    });
+
+    it('and once the hold has run out, the transcript is a row of its own as any is', async () => {
+      s().upsertFromSummary(at(X));
+      const fake = await begin([], 30);
+      await discover(fake, at(Y, { birthtimeMs: 2_000 }));
+      await until(() => expect(ids().sort()).toEqual([X, Y].sort()));
+    });
+
+    it('a removal is applied in the transcript\'s order: a summary queued before it that still owes a read is dropped, one after it stays', async () => {
+      s().upsertFromSummary(at(X));
+      disk.set(X, { row: null, size: 300 });
+      const fake = await begin();
+      const release = fake.holdReads();
+      fake.fire('fs.sessionChanged', { summary: at(Y, { birthtimeMs: 2_000 }), appSessionId: null }); // owes X's read
+      await settle();
+      fake.fire('fs.sessionRemoved', { sessionId: Y, appSessionId: null });
+      release();
+      await until(() => expect(source!.discoveryApplied()).toBe(true));
+      await settle();
+      expect(ids()).toEqual([X]);
+      await discover(fake, at(Y, { size: 600, birthtimeMs: 2_000 })); // the file back
+      expect(s().getByEngineId(Y)).toMatchObject({ engineSessionId: Y, archived: false });
+    });
+
+    it('a re-point that fails leaves the fact and the successor\'s kept summary as they were, for the next try', async () => {
+      const own = s().upsertFromSummary(at(X)).record.appId;
+      const fake = await begin([{ sessionId: X, holder: TERMINAL }]);
+      await discover(fake, moved(X, Y), at(Y, { size: 2_000, birthtimeMs: 2_000 })); // X held: Y's summary is kept
+      const store = s();
+      const real = store.applySummary.bind(store);
+      let failed = false;
+      vi.spyOn(store, 'applySummary').mockImplementation((one) => {
+        if (one.sessionId === Y && !failed) {
+          failed = true;
+          throw new Error('disk I/O error');
+        }
+        return real(one);
+      });
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      await holder(fake, Y, WORKER); // the re-point, rolled back
+      expect(failed).toBe(true);
+      expect(logged).toHaveBeenCalledWith('[index] fs.holderChanged could not be applied:', 'disk I/O error');
+      expect(ids()).toEqual([X]);
+      await holder(fake, X, NONE); // no new discovery: the fact and the kept summary are tried again
+      expect(rows().map((r) => [r.appId, r.engineSessionId, r.holder])).toEqual([[own, Y, WORKER]]);
+      expect(s().summaryOf(own)).toMatchObject({ sessionId: Y, size: 2_000 });
+      logged.mockRestore();
+      vi.mocked(store.applySummary).mockRestore();
     });
   });
 });

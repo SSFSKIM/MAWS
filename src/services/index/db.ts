@@ -17,6 +17,7 @@ export class Db {
   private deferred: Map<string, () => void> | null = null; // non-null exactly while a transaction is open
   private seen: Set<string> | null = null; // the keys `firstInTransaction` took in the open transaction
   private kept: Map<string, unknown> | null = null; // the values `scoped` made in the open transaction
+  private undo: (() => void)[] | null = null; // board 940: what `onRollback` asked to undo should the open transaction fail
 
   constructor(
     private readonly db: DatabaseSync,
@@ -75,6 +76,8 @@ export class Db {
     this.deferred = deferred;
     this.seen = new Set();
     this.kept = new Map();
+    const undo: (() => void)[] = [];
+    this.undo = undo;
     let result: T;
     try {
       result = fn();
@@ -83,12 +86,21 @@ export class Db {
       this.deferred = null;
       this.seen = null;
       this.kept = null;
+      this.undo = null;
       if (this.db.isTransaction) this.db.exec('ROLLBACK');
+      for (const run of undo.reverse()) {
+        try {
+          run();
+        } catch (failure) {
+          console.error('[index] undoing in-memory work after a rollback failed:', failure);
+        }
+      }
       throw error;
     }
     this.deferred = null;
     this.seen = null;
     this.kept = null;
+    this.undo = null;
     for (const [key, run] of deferred) {
       try {
         run();
@@ -103,6 +115,12 @@ export class Db {
   defer(key: string, fn: () => void): void {
     if (!this.deferred) fn();
     else if (!this.deferred.has(key)) this.deferred.set(key, fn);
+  }
+
+  // Board 940: runs `fn` should the open transaction roll back, after the rollback, the latest registered first; nothing
+  // outside one. For in-memory state a caller changed inside the transaction, which the rollback does not restore.
+  onRollback(fn: () => void): void {
+    this.undo?.push(fn);
   }
 
   // Whether `key` is new to the open transaction, which then holds it until the transaction ends; true every time
