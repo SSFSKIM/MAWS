@@ -50,7 +50,7 @@ import { TASK_MARK } from '../src/shared/task-board/counts';
 import { RELAY_URL } from '../src/engine-host/relay-url';
 import { BOARD_WORDS } from '../src/renderer/src/task-board/copy';
 import { TASKS } from '../src/renderer/src/task-board-app/copy';
-import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, doneNotice, doorActs, dryReply, oneCall, publicText, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, verdictOf, type BoardAppConfig, type DoorAct } from '../test/support/board-app-live';
+import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, doneNotice, doorActs, dryReply, oneCall, publicText, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, verdictOf, type BoardAppConfig, type DoorAct } from '../test/support/board-app-live';
 import { bashCallsFrom, commandProblems, daemonEntryChanges, engineDaemonEntry, firstMessageFrom, hookContextFrom, isNoticeTo, modelCalls, newEvents, rowsDiagnostic, spendBreach, textsOf, type Row } from '../test/support/board-live';
 import { marked, processOps, removal, sweep } from '../test/support/board-live-lifecycle';
 import { boardSminos, chatSince, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, logFileEvents, membersOf, openTasks, rowsOf, sessionsOf, SetupFault, sminosJson, SpendGuard, spendNow, taskOf, type StoreTask } from '../test/support/board-live-run';
@@ -59,7 +59,7 @@ import { haltWaitsWhen, refuseOnceHalted, until } from '../test/support/live-wai
 import { appConfig, bridgeOf, engineProcessOf, engineWant, launchApp, removeDoorRecords, setSminosPlugin, writeAppScratch, doorCalls, PERMISSION_MODE, type AppScratch } from './support/board-app-live';
 import { invoke, value } from './support/c7-replay';
 import type { MawsLaunch } from './support/launch';
-import { startModelStub, textTurn, toolTurn, type ModelRequest, type ModelStub, type StubAnswer } from './support/model-stub';
+import { startModelStub, textTurn, toolTurn, type ModelRequest, type ModelStub, type StubAnswer, type StubTurn } from './support/model-stub';
 import { composer, newChatTab } from './support/prestart';
 import { mawsJournal, outUsers, spawnRows } from './support/sheet-live';
 import { backToTabs, mainTabs, pageTitle, showSessionCards } from './support/shell';
@@ -124,9 +124,6 @@ interface Session {
   sid: string;
 }
 
-/** A setup fault of containment: something of the run was seen running outside its scratch or off its route. */
-class Uncontained extends SetupFault {}
-
 interface Made {
   s: AppScratch | null;
   stub: ModelStub | null;
@@ -134,7 +131,7 @@ interface Made {
   maws: MawsLaunch | null;
   sessions: Map<string, Session>;
   daemonBefore: string[] | null;
-  contained: boolean; // false once a check that the run's processes ran inside the scratch failed
+  contained: boolean; // the proof the shared engine-daemon entry may be removed on: true only once every step ran and passed, and cleared by any step's failure, a late one included
 }
 
 test('the board in the MAWS app, and the sessions MAWS runs told of what the owner did (B3, M5: C.a to C.j)', async () => {
@@ -142,7 +139,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
   const startedAt = Date.now();
   let failure: unknown = null;
   let cfg: BoardAppConfig | null = null;
-  const made: Made = { s: null, stub: null, guard: null, maws: null, sessions: new Map(), daemonBefore: null, contained: true };
+  const made: Made = { s: null, stub: null, guard: null, maws: null, sessions: new Map(), daemonBefore: null, contained: false };
   // the run's stop: the steps' deadline, the spend's cap passed, or the run's end. Every step races it, and from then
   // on every start refuses (the app, a prompt, an act) and every wait stops (live-waits.ts): the step it left running
   // settles, and the teardown waits for that before its final scan
@@ -155,6 +152,9 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     rejectStopped(new Error(why));
   };
   haltWaitsWhen(() => stopping);
+  // one main request held at the model stand-in, armed by a step that pictures a turn while it runs (step 2's pulse),
+  // then let go as it would have gone, scripted or forwarded alike
+  const hold: { armed: boolean; held: { release: (instead?: StubTurn) => void } | null } = { armed: false, held: null };
   let active: Promise<void> | null = null; // the step running now, settled or not
   const deadline = setTimeout(() => stopRun(`the steps ran past their ${STEPS_MS / 60_000} minutes; the teardown has the rest`), STEPS_MS);
   // what any evidence line may carry: no home of the account's, no version of the runner's software, no credential
@@ -167,8 +167,8 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     const config = cfg;
     const dry = config.dry;
     if (dry) {
-      writeFileSync(join(config.out, 'DRY.txt'), 'A dry run (BOARD_APP_DRY=1): no session started, no model called. Its evidence proves the run’s plumbing and is no acceptance of M5.\n');
-      console.log('[board-app-live] DRY run: everything but the sessions’ steps, no model called; no acceptance whatever it shows');
+      writeFileSync(join(config.out, 'DRY.txt'), 'A dry run (BOARD_APP_DRY=1): every step runs as the paid run does, its sessions started in the app, against the model stand-in’s scripted replies; the stand-in has no forward target, so no request goes upstream. It is not the paid acceptance of M5, whatever it shows.\n');
+      console.log('[board-app-live] DRY run: every step, against scripted replies; no request goes upstream; not the paid acceptance');
     }
     const spend = () => made.stub?.spentUsd() ?? 0;
     const daemonNew = () => {
@@ -194,12 +194,13 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
         }
         refuseOnceHalted(`step ${n}`);
         const running = test.step(label, body);
-        active = running.then(() => undefined, () => undefined);
+        // settled or not, a failure of the step (one the run's stop outran included) clears the containment proof
+        active = running.then(() => undefined, () => void (made.contained = false));
         const evidence = await Promise.race([running, stopped]);
         log(label, { ok: true, ...evidence });
       } catch (error) {
         const setup = error instanceof SetupFault;
-        if (error instanceof Uncontained) made.contained = false;
+        made.contained = false;
         log(label, { ok: false, setup, error: String(error).slice(0, 4_000) });
         if (made.maws !== null) for (const [i, window] of made.maws.app.windows().entries()) await bounded('the failure’s picture', 15_000, window.screenshot({ path: join(config.out, `${label}-FAILED-${i}.png`) })).catch(() => undefined);
         // each session's last transcript rows (after its start or wake), for what the failure left unexplained
@@ -237,13 +238,13 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       const ours = all.filter((p) => marked(p.line, [`MAWS_USER_DATA=${scratch.profile}`]));
       if (ours.length === 0) throw new SetupFault('no process of the app carries the scratch profile');
       const problems = ours.flatMap((p) => appProcessProblems(p.line, { home: scratch.home, config: scratch.config, sminosHome: scratch.sminosHome, profile: scratch.profile, shell: scratch.shell, wake }).map((why) => `${p.line.split(' ')[0]!.split('/').pop()} (${p.pid}): ${why}`));
-      if (problems.length > 0) throw new Uncontained(`the app’s processes are not the run’s: ${problems.join('; ')}`);
+      if (problems.length > 0) throw new SetupFault(`the app’s processes are not the run’s: ${problems.join('; ')}`);
       return ours.length;
     };
     /** The door's environment at its latest call, which every act of the board runs with: the scratch's, failing closed. */
     const doorEnvOk = (scratch: AppScratch, when: string) => {
       const { problems } = doorEnvVerdict(scratch, {});
-      if (problems.length > 0) throw new Uncontained(`the door’s environment ${when} is not the run’s: ${problems.join('; ')}`);
+      if (problems.length > 0) throw new SetupFault(`the door’s environment ${when} is not the run’s: ${problems.join('; ')}`);
       return { ok: true };
     };
     /** The board's state as the app answers it, once it is on and has read the store, its `wakesMaws` as `wakes` says. */
@@ -327,7 +328,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       if (found === undefined) throw new SetupFault('the account’s processes could not be scanned for the session’s engine');
       if (found === null) throw new SetupFault('no engine process of the session runs');
       const problems = startedProcessProblems(found.line, engineWant(made.s!, config.model));
-      if (problems.length > 0) throw new Uncontained(`the session’s process did not run inside the scratch: ${problems.join('; ')}`);
+      if (problems.length > 0) throw new SetupFault(`the session’s process did not run inside the scratch: ${problems.join('; ')}`);
       return found.pid;
     };
     /** The model requests the stand-in took since `since` whose body holds `text`. */
@@ -362,7 +363,14 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
         const down = await relayDown(RELAY_URL);
         if (down !== null) throw new SetupFault(`no model: ${down}`);
       }
-      made.stub = await startModelStub('OK', dry ? { script: dryScript } : { script: (): StubAnswer => ({ forward: true }), forward: { url: RELAY_URL, model: MODEL_ID, price: MODEL_PRICE, capUsd: config.budget } });
+      const answer = (request: ModelRequest): StubAnswer => (dry ? dryScript(request) : { forward: true });
+      const script = (request: ModelRequest): StubAnswer => {
+        const reply = answer(request);
+        if (!hold.armed || !request.main || reply === undefined || 'then' in reply) return reply;
+        hold.armed = false;
+        return new Promise<StubTurn | { forward: true }>((settle) => (hold.held = { release: (instead) => settle(instead ?? reply) }));
+      };
+      made.stub = await startModelStub('OK', dry ? { script } : { script, forward: { url: RELAY_URL, model: MODEL_ID, price: MODEL_PRICE, capUsd: config.budget } });
       const scratch = (made.s = writeAppScratch(config, made.stub.url));
       if (made.daemonBefore.includes(engineDaemonEntry(scratch.config))) throw new SetupFault(`${ENGINE_DAEMON_DIR}/${engineDaemonEntry(scratch.config)} was there before the run: what is in it could not be told the run’s`);
       const guard = (made.guard = new SpendGuard(scratch, config.budget, (why, killed) => {
@@ -444,9 +452,20 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       await row.click();
       const at = await addressed(p, sess.appId);
       await expect(row.getByRole('img', { name: TASK_FOR_YOU }), 'S1’s tree row').toHaveText(TASK_MARK, { timeout: 15_000 });
-      await expect(mainTabs(p).locator(`[role="tab"][data-tab-id="session:${at}"]`).getByRole('img', { name: TASK_FOR_YOU }), 'S1’s tab').toHaveText(TASK_MARK, { timeout: 15_000 });
+      await expect(p.locator(`[role="tab"][data-tab-id="session:${at}"]`).getByRole('img', { name: TASK_FOR_YOU }), 'S1’s tab').toHaveText(TASK_MARK, { timeout: 15_000 });
       await expect(sidebarOf(p).getByRole('list', { name: 'Needs you' }).locator(`[data-needs-you="${at}"]`), 'in Needs you').toHaveAccessibleName(/ · Task for you$/, { timeout: 15_000 });
       await picture('2a-sidebar');
+      // the mark pulses while S1 works: a turn whose reply the stand-in holds, pictured, then let go (N5)
+      const mark = row.getByRole('img', { name: TASK_FOR_YOU });
+      hold.armed = true;
+      await say(sess, 'Reply with only OK.');
+      await until('S1’s reply held at the stand-in', TURN_MS, () => hold.held !== null);
+      await expect(mark, 'the mark pulses while S1 works').toHaveClass(/animate-pulse/, { timeout: 15_000 });
+      await picture('2a-working-pulse');
+      hold.held!.release();
+      hold.held = null;
+      await idle(sess);
+      await expect(mark, 'and rests once the turn ends').not.toHaveClass(/animate-pulse/, { timeout: 15_000 });
       await shot(mainTabs(p), '2b-tab-strip');
       // its session cards' "Waiting for you": the task's line with the mark (N10)
       const cards = await showSessionCards(p);
@@ -487,9 +506,9 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       return {
         rows: Object.keys(tasks).length,
         surfaces: 'tree row, tab, Needs you, Waiting for you, hover card, Overview card, page at 1440 and 1200 px; one marked session (S1), the run has no other',
-        pulse: 'not seen live: the glyph’s pulse while a turn runs is M3’s unit tests’; the pictures show it at rest',
+        pulse: 'seen: the mark pulsing while a turn of S1 ran, its reply held at the stand-in, and at rest after',
       };
-    });
+    }, { model: true });
     // ---- 3. a task completed while its asker runs: the notice by sminos, a turn, nothing of MAWS (C.b, C.c) ---------
     await step(3, 'done-running', async () => {
       const sess = s1();
@@ -530,8 +549,8 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     let who = '';
     await step(4, 'ended', async () => {
       const sess = s1();
-      await stopSession(sess);
       const before = { launches: launches(sess), tells: tells().length };
+      await stopSession(sess);
       const gone = await until('t1’s target gone', 60_000, async () => {
         const t = (await listed())[ids.console];
         return t?.target.state === 'gone' ? t : null;
@@ -613,8 +632,10 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
         expect(startLineProblems(context, [`marked ${ids.console} done`, `marked ${ids.billing} done`, `marked ${ids.rotate} done`], [...Object.values(TITLES), TYPED.done, TYPED.billing]), 'the start line').toEqual([]);
         // the started session's first request to the model carries the notice and the start context together
         const opening = await until('the started session’s first model request', TURN_MS, () => made.stub!.requests.find((r) => Date.parse(r.at) >= before.at && r.main) ?? null);
-        expect(opening.raw.includes(notice), 'its first request carries the notice').toBe(true);
-        expect(opening.raw.includes(`marked ${ids.console} done`), 'and the start context').toBe(true);
+        expect(opening.answered, dry ? 'answered by the script' : 'forwarded to the model, not refused').toBe(dry ? 'script' : 'forwarded');
+        const asked = textsOf(opening.body);
+        expect(asked.some((text) => text.includes(notice)), 'its first request carries the notice').toBe(true);
+        expect(startContextProblems(asked, context, [`marked ${ids.billing} done`, `marked ${ids.rotate} done`, `marked ${ids.console} done`], notice), 'and the start context, apart from the notice').toEqual([]);
         await idle(sess);
         expect(mawsWrote(sess), 'MAWS sent no message of its own').toBe(before.wrote);
         expect(await tabIds(page()), 'started in the background: no tab moved').toEqual(before.tabs);
@@ -699,8 +720,10 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       expect(launches(s2), 'S2 started once').toBe(before.launches + 1);
       expect(mawsWrote(s2), 'MAWS wrote no message').toBe(before.wrote);
       const reached = rows(s2).slice(before.rows).some((r) => JSON.stringify(r).includes(doneNotice(t4)));
+      // the totals just checked, kept through the stop: a start or a tell the stop itself set off is counted
+      const checked = { launches: before.launches + 1, tells: before.tells + told.length };
       await stopSession(s2);
-      await quiet(QUIET_MS, nothingOf(s2, { launches: launches(s2), tells: tells().length }));
+      await quiet(QUIET_MS, nothingOf(s2, checked));
       // the plugin enabled again: S2 opened in the app, its start line names the act
       setSminosPlugin(scratch, true);
       await relaunch(scratch, '1');
@@ -745,11 +768,13 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       expect(launches(sess), 'no start of S1, from the press on').toBe(before.launches);
       return { off, processes, on, t5 };
     }, { model: true });
+    made.contained = true; // every step the run took ran and passed: each containment check among them held
   } catch (error) {
     failure = error;
   } finally {
     clearTimeout(deadline);
     stopRun('the run is ending'); // from here nothing starts, and a step left running stops at its next look
+    hold.held?.release(textTurn('OK')); // a request still held is answered here, never sent on
     const faults = await teardown(made, cfg, record, active);
     if (failure === null && faults.length > 0) failure = new Error(`the teardown failed: ${faults.join('; ')}`);
   }
@@ -805,7 +830,7 @@ async function teardown(made: Made, cfg: BoardAppConfig | null, record: (line: R
       const changes = daemonEntryChanges(made.daemonBefore, now, ours);
       if (changes.ours) {
         faults.push('the scratch configuration started an engine daemon, which no step of this run asks for');
-        const why = !settled ? 'the run’s last step did not settle' : !made.contained ? 'a containment check failed' : !swept.scanned || swept.left.length > 0 ? 'a process of the scratch may still run' : null;
+        const why = !settled ? 'the run’s last step did not settle' : !made.contained ? 'the run did not pass every step, so its containment is not proven' : !swept.scanned || swept.left.length > 0 ? 'a process of the scratch may still run' : null;
         if (why === null) await attempt(`removing the run’s entry ${ours}`, 10_000, () => rmSync(join(ENGINE_DAEMON_DIR, ours), { recursive: true, force: true }));
         else faults.push(`the run’s entry ${ours} is left in ${ENGINE_DAEMON_DIR}: ${why}`);
       }

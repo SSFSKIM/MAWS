@@ -16,7 +16,8 @@ import { appConfig } from './support/board-app-live';
 // the gate's scripts learn which specs a group collects) runs nothing, so it is not refused. Playwright's own output,
 // which it clears before the test body, is a directory this read makes fresh under /tmp; the evidence goes where
 // BOARD_APP_OUT says.
-if (!process.argv.includes('--list')) {
+const listing = process.argv.includes('--list');
+if (!listing) {
   runKind(process.env, APP_DRY);
   appConfig();
 }
@@ -31,6 +32,6 @@ export default defineConfig({
   fullyParallel: false,
   timeout: 70 * 60_000,
   reporter: [['list']], // no HTML report in the checkout: the evidence is BOARD_APP_OUT's
-  outputDir: mkdtempSync(join(realpathSync('/tmp'), 'b3l-runner.')),
+  outputDir: listing ? join(realpathSync('/tmp'), 'b3l-runner.list') : mkdtempSync(join(realpathSync('/tmp'), 'b3l-runner.')), // a listing writes nothing there
   use: { trace: 'off' },
 });

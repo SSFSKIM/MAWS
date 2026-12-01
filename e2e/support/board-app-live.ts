@@ -83,7 +83,9 @@ export function writeAppScratch(cfg: BoardAppConfig, relay: string): AppScratch 
 function appScratchIn(root: string, cfg: BoardAppConfig, relay: string): AppScratch {
   const home = join(root, 'home');
   const config = join(home, '.claude');
-  const s = { root, home, config, sminosHome: join(root, 's'), work: join(root, 'work'), profile: join(root, 'p'), tmp: join(root, 'tmp'), bin: join(root, 'bin'), shell: join(root, 'shell'), engine: join(root, 'engine'), clone: join(root, 'dp'), doorDir: join(root, 'door'), doorEnv: join(root, 'door-env'), doorActs: join(root, 'door-acts') };
+  // the project's folder is named as its sminos project: MAWS names a project by its folder and the sidebar's row by the
+  // sminos project's name, and a step finds the row (newChatIn) by the project's
+  const s = { root, home, config, sminosHome: join(root, 's'), work: join(root, PROJECT), profile: join(root, 'p'), tmp: join(root, 'tmp'), bin: join(root, 'bin'), shell: join(root, 'shell'), engine: join(root, 'engine'), clone: join(root, 'dp'), doorDir: join(root, 'door'), doorEnv: join(root, 'door-env'), doorActs: join(root, 'door-acts') };
   const realHomes = [homedir(), join(homedir(), '.claude'), join(homedir(), '.sminos'), join(homedir(), 'Library/Application Support/MAWS'), ...['CLAUDE_CONFIG_DIR', 'SMINOS_HOME', 'MAWS_USER_DATA'].flatMap((k) => (process.env[k] ? [resolve(process.env[k]!)] : []))];
   const refusal = scratchRefusal(root, { home, config, 'sminos home': s.sminosHome, profile: s.profile, project: s.work, 'temporary directory': s.tmp }, realHomes);
   if (refusal !== null) throw new SetupFault(`refused before anything was written: ${refusal}`);
@@ -118,7 +120,7 @@ function appScratchIn(root: string, cfg: BoardAppConfig, relay: string): AppScra
   if (!existsSync(join(s.doorDir, 'types', 'tasks', 'MANIFEST.json'))) throw new SetupFault('the installed sminos plugin ships no types/tasks/MANIFEST.json beside its command: the app could not learn that it knows `tell`');
 
   // the engine MAWS launches: the run's, inside the scratch, or not at all
-  const want = engineWantOf({ engineReal, root, home, config, sminosHome: s.sminosHome, relay }, cfg.model);
+  const want = engineWantOf({ engineReal, root, home, config, sminosHome: s.sminosHome, relay, shell: s.shell, bin: s.bin }, cfg.model);
   writeFileSync(s.engine, engineWrapper(want), { mode: 0o755 });
 
   // the project
@@ -147,7 +149,7 @@ function tellMods(): string[] {
   return [...new Set([dir, existsSync(dir) ? realpathSync(dir) : dir])];
 }
 
-const engineWantOf = (s: Pick<AppScratch, 'engineReal' | 'root' | 'home' | 'config' | 'sminosHome' | 'relay'>, model: string): EngineWant => ({ engine: s.engineReal, root: s.root, home: s.home, config: s.config, sminosHome: s.sminosHome, model, relay: s.relay, tellMods: tellMods() });
+const engineWantOf = (s: Pick<AppScratch, 'engineReal' | 'root' | 'home' | 'config' | 'sminosHome' | 'relay' | 'shell' | 'bin'>, model: string): EngineWant => ({ engine: s.engineReal, root: s.root, home: s.home, config: s.config, sminosHome: s.sminosHome, model, relay: s.relay, tellMods: tellMods(), shell: s.shell, bin: s.bin });
 
 /** The engine a session's launch must be, and a check of a started process wants: the run's, inside the scratch, on the run's stand-in. */
 export const engineWant = (s: AppScratch, model: string): EngineWant => engineWantOf(s, model);
