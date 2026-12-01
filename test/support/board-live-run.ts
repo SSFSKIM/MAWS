@@ -74,7 +74,7 @@ export interface SminosScratch {
   sminosHome: string;
 }
 
-const sminosEnv = (s: SminosScratch, extra: Record<string, string> = {}) => ({ PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: s.home, CLAUDE_CONFIG_DIR: s.config, SMINOS_HOME: s.sminosHome, LANG: process.env.LANG ?? 'en_US.UTF-8', ...extra });
+export const sminosEnv = (s: SminosScratch, extra: Record<string, string> = {}) => ({ PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: s.home, CLAUDE_CONFIG_DIR: s.config, SMINOS_HOME: s.sminosHome, LANG: process.env.LANG ?? 'en_US.UTF-8', ...extra });
 
 /**
  * The run's own `sminos` calls: the installed plugin's command over the scratch homes, `extra` over them, standard

@@ -355,6 +355,24 @@ export function unscriptedCalls(rows: Row[]): string[] {
   return [...new Set(ids)];
 }
 
+/**
+ * What is wrong with the run's own sminos daemon (`sminos daemon run`), by its process line and the scratch's run lock
+ * (`$SMINOS_HOME/daemon/run.lock`, `pid <n> since <at>`): the scratch's sminos home and HOME, derivation off (its
+ * forks would start the engine outside the model stand-in), and the lock naming this process. A sender nudges the
+ * daemon by a file under its own SMINOS_HOME, so the lock is what makes this daemon the one a scratch's call reaches.
+ */
+export function scratchDaemonProblems(line: string, lock: string | null, want: { pid: number; sminosHome: string; home: string }): string[] {
+  const problems: string[] = [];
+  if (!/ daemon run\b/.test(` ${processWords(line, 6)}`)) problems.push('it is no `sminos daemon run`');
+  if (envValue(line, 'SMINOS_HOME') !== want.sminosHome) problems.push('its SMINOS_HOME is not the scratch’s');
+  if (envValue(line, 'HOME') !== want.home) problems.push('its HOME is not the scratch’s');
+  if (envValue(line, 'SMINOS_DERIVE_EVERY') !== '0') problems.push('its derivation is on, which forks the engine outside the model stand-in');
+  const held = lock === null ? null : /^pid (\d+) /.exec(lock.trim() + ' ');
+  if (held === null) problems.push('the scratch’s daemon lock names no process');
+  else if (Number(held[1]) !== want.pid) problems.push(`the scratch’s daemon lock names another process (pid ${held[1]} since …)`);
+  return problems;
+}
+
 /** The names of the machine a run's evidence must not carry (sminos's notice writer is `tasks@<host>`): its host name and, when it says something, its first label. */
 export function machineNames(host: string): string[] {
   const first = host.split('.')[0] ?? '';

@@ -52,18 +52,18 @@ import { TASK_MARK } from '../src/shared/task-board/counts';
 import { RELAY_URL } from '../src/engine-host/relay-url';
 import { BOARD_WORDS } from '../src/renderer/src/task-board/copy';
 import { TASKS } from '../src/renderer/src/task-board-app/copy';
-import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, doneNotice, doorActs, dryReply, machineNames, notesHidden, oneCall, pluginSkills, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf, type BoardAppConfig, type DoorAct } from '../test/support/board-app-live';
+import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, doneNotice, doorActs, dryReply, machineNames, notesHidden, oneCall, pluginSkills, scratchDaemonProblems, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf, type BoardAppConfig, type DoorAct } from '../test/support/board-app-live';
 import { bashCallsFrom, commandProblems, daemonEntryChanges, engineDaemonEntry, firstMessageFrom, hookContextFrom, isNoticeTo, modelCalls, newEvents, rowsDiagnostic, spendBreach, textsOf, type Row } from '../test/support/board-live';
-import { marked, processOps, removal, sweep } from '../test/support/board-live-lifecycle';
+import { end as endHeld, marked, processOps, removal, sweep, type Held } from '../test/support/board-live-lifecycle';
 import { boardSminos, chatSince, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, logFileEvents, membersOf, openTasks, rowsOf, sessionsOf, SetupFault, sminosJson, SpendGuard, spendNow, taskOf, type StoreTask } from '../test/support/board-live-run';
 import { relayDown } from '../test/support/board-live-relay';
 import { haltWaitsWhen, refuseOnceHalted, until } from '../test/support/live-waits';
-import { appConfig, bridgeOf, engineProcessOf, engineWant, launchApp, removeDoorRecords, setSminosPlugin, writeAppScratch, doorCalls, PERMISSION_MODE, type AppScratch } from './support/board-app-live';
+import { appConfig, bridgeOf, engineProcessOf, engineWant, launchApp, removeDoorRecords, scratchDaemonLock, setSminosPlugin, startScratchDaemon, writeAppScratch, doorCalls, PERMISSION_MODE, type AppScratch } from './support/board-app-live';
 import { invoke, value } from './support/c7-replay';
 import type { MawsLaunch } from './support/launch';
 import { holdOne, startModelStub, textTurn, toolTurn, type ModelRequest, type ModelStub, type StubAnswer } from './support/model-stub';
 import { composer, newChatTab } from './support/prestart';
-import { mawsJournal, outUsers, spawnRows } from './support/sheet-live';
+import { mawsJournal, metaRows, outUsers, spawnRows } from './support/sheet-live';
 import { backToTabs, mainTabs, pageTitle, showSessionCards } from './support/shell';
 import { addressed } from './support/address';
 import { sidebarOf, sidebarRow } from './support/sidebar';
@@ -133,6 +133,7 @@ interface Made {
   maws: MawsLaunch | null;
   sessions: Map<string, Session>;
   daemonBefore: string[] | null;
+  sminosDaemon: Held | null; // the scratch's own sminos daemon, by the identity it was proven under
   contained: boolean; // the proof the shared engine-daemon entry may be removed on: true only once every step ran and passed, and cleared by any step's failure, a late one included
 }
 
@@ -141,7 +142,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
   const startedAt = Date.now();
   let failure: unknown = null;
   let cfg: BoardAppConfig | null = null;
-  const made: Made = { s: null, stub: null, guard: null, maws: null, sessions: new Map(), daemonBefore: null, contained: false };
+  const made: Made = { s: null, stub: null, guard: null, maws: null, sessions: new Map(), daemonBefore: null, sminosDaemon: null, contained: false };
   // the run's stop: the steps' deadline, the spend's cap passed, or the run's end. Every step races it, and from then
   // on every start refuses (the app, a prompt, an act) and every wait stops (live-waits.ts): the step it left running
   // settles, and the teardown waits for that before its final scan
@@ -187,6 +188,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     const shot = async (part: Locator, name: string) => void (await part.screenshot({ path: join(config.out, `${name}.png`), animations: 'disabled', caret: 'hide' }));
     // `model`: the step asks a session for a turn, so the spend's cap is looked at before it
     let stepAt = new Date().toISOString(); // the running step's start, less a second
+    let stepTimeline: (() => unknown) | null = null; // step 6's timeline of the launch, the tells and sminos's reading of the target
     const step = async (n: number, name: string, body: () => Promise<Record<string, unknown>>, { model = false }: { model?: boolean } = {}) => {
       if (n > config.until) return false;
       const label = `${n}-${name}`;
@@ -387,7 +389,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
         const parentLine = parent === null ? null : (scanned.find((q) => q.pid === parent)?.line ?? null);
         return { pid: p.pid, session, parent, parentCommand: parentLine === null ? null : processWords(parentLine, 2) };
       });
-      const dump = { since: stepAt, bridges, door, chat: await read(['chat', '--since', stepAt, '--json']), waiting: await read(['task', 'waiting', '--json']), list: listing, show: Object.fromEntries(await Promise.all([...new Set(taskIds)].map(async (id) => [id, await read(['task', 'show', id, '--json'])]))), processes, appLog: logs.slice(-300) };
+      const dump = { since: stepAt, timeline: stepTimeline?.() ?? null, bridges, door, chat: await read(['chat', '--since', stepAt, '--json']), waiting: await read(['task', 'waiting', '--json']), list: listing, show: Object.fromEntries(await Promise.all([...new Set(taskIds)].map(async (id) => [id, await read(['task', 'show', id, '--json'])]))), processes, appLog: logs.slice(-300) };
       writeFileSync(join(config.out, `${label}-FAILED-board.json`), publicText(JSON.stringify(dump, null, 1), hide));
     };
     /** The model requests the stand-in took since `since` whose body holds `text`. */
@@ -438,6 +440,21 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
         stopRun(`the run's spend cap stopped it: ${why}`);
       }));
       guard.start();
+      // the scratch's own sminos daemon, as every machine the board serves runs one: what a call leaves owed is its to
+      // deliver. Proven the scratch's before anything leans on it, and held by its identity for the teardown to end
+      const daemonPid = startScratchDaemon(scratch);
+      const daemon = await until('the scratch’s sminos daemon, holding its run lock', 30_000, () => {
+        const line = processOps.line(daemonPid);
+        const lock = scratchDaemonLock(scratch);
+        return line !== null && lock?.startsWith(`pid ${daemonPid} `) ? { line, lock } : null;
+      }, () => `its process ${processOps.line(daemonPid) === null ? 'is gone' : 'runs'}, the lock reads ${JSON.stringify(scratchDaemonLock(scratch))}`).catch((error: unknown) => {
+        throw new SetupFault(`the scratch’s sminos daemon did not come up: ${String(error)}`);
+      });
+      const identity = processOps.identity(daemonPid);
+      if (identity === null) throw new SetupFault('the scratch’s sminos daemon’s start could not be read, so it could not be ended by its identity');
+      made.sminosDaemon = { pid: daemonPid, identity, command: processWords(daemon.line, 4) };
+      const daemonWrong = scratchDaemonProblems(daemon.line, daemon.lock, { pid: daemonPid, sminosHome: scratch.sminosHome, home: scratch.home });
+      if (daemonWrong.length > 0) throw new SetupFault(`the run’s sminos daemon is not the scratch’s own: ${daemonWrong.join('; ')}`);
       await launch(scratch, '1');
       const processes = appProcesses(scratch, '1');
       // the board on, read through the door, and the waker running: the probe read the installed plugin's manifest
@@ -477,7 +494,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       return {
         model: dry ? 'scripted by the stand-in, with no forward target (DRY)' : config.model,
         commit: scratch.commit, commandDirs: scratch.commandDirs.sminos.length, processes, state, doorEnv, permissionMode: PERMISSION_MODE, engineDaemon: engineDaemonEntry(scratch.config),
-        session: s1.sid, pid, plugins: listed.skills, member: { alias: member.alias, state: member.state, engine: member.engine?.kind ?? null }, bridge: true, found: found.length,
+        sminosDaemon: { pid: made.sminosDaemon!.pid, words: made.sminosDaemon!.command }, session: s1.sid, pid, plugins: listed.skills, member: { alias: member.alias, state: member.state, engine: member.engine?.kind ?? null }, bridge: true, found: found.length,
         starts: starts.map((c) => ({ hook: c.hook, text: c.text.slice(0, 300) })),
         ...(dry && { branch: 'DRY: the relay not looked at, and the stand-in given no forward target' }),
       };
@@ -673,7 +690,38 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       const before = { rows: rows(sess).length, launches: launches(sess), wrote: mawsWrote(sess), tabs: await tabIds(page()), at: Date.now() };
       await expect(taskCard(page(), ids.console).getByRole('checkbox', { name: BOARD_WORDS.wake(who) })).toBeChecked();
       await noteField(page(), ids.console).fill(TYPED.done);
+      const pressedAt = Date.now();
       const sent = await press(ids.console, BOARD_WORDS.done);
+      // from the press on, how sminos reads t1's target, each change with its time: with the launch's time and each
+      // tell's time and verdict, the lag between a start and the door's reading it running (round 6's measure)
+      const seen: { at: string; state: string | null; runner: string | null }[] = [];
+      let watching = true;
+      const watcher = (async () => {
+        while (watching && stopping === null) {
+          const r = await boardSminos(scratch, ['task', 'waiting', '--json']).catch(() => null);
+          if (r?.status === 0) {
+            try {
+              const rowsOf1 = (JSON.parse(r.stdout) as { waiting: { task: string; target?: { state?: string; runner?: string } }[] }).waiting.filter((w) => w.task === ids.console);
+              const state = rowsOf1.length === 0 ? 'not waiting' : (rowsOf1[0]!.target?.state ?? null);
+              const runner = rowsOf1[0]?.target?.runner ?? null;
+              if (seen.at(-1)?.state !== state || seen.at(-1)?.runner !== runner) seen.push({ at: new Date().toISOString(), state, runner });
+            } catch {
+              // an unreadable answer is no change
+            }
+          }
+          await sleep(500);
+        }
+      })();
+      const iso = (ms: number | null | undefined) => (ms === null || ms === undefined ? null : new Date(ms).toISOString());
+      const timeline = () => {
+        const calls = doorCalls(scratch);
+        const launched = metaRows(journal(sess), 'spawn').slice(before.launches).map((r) => r.at);
+        const running = seen.find((x) => x.state === 'running' && x.runner === 'maws')?.at ?? null;
+        const tellsToS1 = tells().filter((t) => t.task === ids.console && t.session === sess.sid).map((t) => ({ key: t.key, sentAt: iso(calls[t.call]?.at), answeredAt: iso(calls[t.call]?.answeredAt), verdict: answerOf(t)?.verdict ?? null, reason: answerOf(t)?.reason ?? null }));
+        const first = launched[0] === undefined ? null : Date.parse(String(launched[0]));
+        return { pressedAt: iso(pressedAt), launchedAt: launched, firstRunningMaws: running, launchToRunningMs: first === null || running === null ? null : Date.parse(running) - first, tells: tellsToS1, target: seen };
+      };
+      stepTimeline = timeline;
       expect(sent.map(actEvidence), 'the box untouched: a wake').toMatchObject([{ act: 'done', task: ids.console, wake: true }]);
       expect(await verdict(sent[0]!), 'applied, told by MAWS').toMatchObject({ verdict: 'applied', told: 'maws' });
       const done = await until('t1 closed', 30_000, async () => {
@@ -745,10 +793,13 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
         await sleep(1_500);
         await picture('6-started-transcript');
         writeFileSync(join(config.out, '6-transcript-tail.txt'), publicText(rows(sess).slice(before.rows).map((r) => JSON.stringify({ type: r.type, attachment: r.attachment?.type ?? null, content: textsOf(r.message?.content ?? r.attachment?.content ?? '').join(' ').slice(0, 600) })).join('\n'), hide));
-        return { pid, doneKey, tells: told.map(actEvidence), verdicts: told.map((t) => answerOf(t)?.verdict ?? null), retold: Boolean(outcome.retold), notice: first.text.slice(0, 300), openingRequest: opening.n, proven: 'the started process is the run’s engine by its real path, with the scratch’s HOME, configuration and sminos home, function hooks on, MAWS’s lane B, the run’s model and the run’s own model stand-in as its base URL; its transcript lies under the scratch configuration' };
+        return { pid, doneKey, timeline: timeline(), tells: told.map(actEvidence), verdicts: told.map((t) => answerOf(t)?.verdict ?? null), retold: Boolean(outcome.retold), notice: first.text.slice(0, 300), openingRequest: opening.n, proven: 'the started process is the run’s engine by its real path, with the scratch’s HOME, configuration and sminos home, function hooks on, MAWS’s lane B, the run’s model and the run’s own model stand-in as its base URL; its transcript lies under the scratch configuration' };
       } catch (error) {
         await bounded('the started session’s rows', 15_000, Promise.resolve().then(() => writeFileSync(join(config.out, '6-started-rows.jsonl'), `${publicText(rowsDiagnostic(rows(sess), before.rows, []), hide)}\n`))).catch(() => undefined);
         throw error;
+      } finally {
+        watching = false;
+        await bounded('the target’s watch', 15_000, watcher).catch(() => undefined);
       }
     }, { model: true });
 
@@ -891,6 +942,12 @@ async function teardown(made: Made, cfg: BoardAppConfig | null, record: (line: R
     return faults;
   }
   await attempt('removing the door’s records', 5_000, () => removeDoorRecords(s));
+  // the scratch's sminos daemon, ended by the identity it was proven under (SIGTERM ends it after the tick in hand)
+  if (made.sminosDaemon !== null) {
+    const held = made.sminosDaemon;
+    const ended = await endHeld(processOps, held, { termMs: 15_000, killMs: 5_000 });
+    record({ step: 'sminos-daemon', pid: held.pid, words: held.command, ended });
+  }
   // what of the scratch still runs, by its program and first words, before the sweep ends it
   const found = processOps.scan()?.filter((p) => marked(p.line, s.marks)).map((p) => `${p.pid} ${processWords(p.line)}`) ?? null;
   const swept = await sweep(processOps, s.marks);

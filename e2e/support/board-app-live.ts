@@ -5,14 +5,14 @@
 // it was handed; the engine MAWS launches, which runs only inside the scratch (test/support/board-app-live.ts); and the
 // app's launch over that scratch, by the e2e launcher, on a profile of the scratch's own. What is decided without
 // running anything is test/support's, held by its unit tests. Nothing here names a machine, an account or a home.
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { boardAppConfig, engineWrapper, type BoardAppConfig, type EngineWant } from '../../test/support/board-app-live';
 import { CAPTURE_SHELL, MARKETPLACE, pinnedCommit, scratchRefusal } from '../../test/support/board-live';
 import { commandOf, processOps } from '../../test/support/board-live-lifecycle';
-import { cloneDoperpowers, gitEnv, installPlugins, run, SetupFault } from '../../test/support/board-live-run';
+import { cloneDoperpowers, gitEnv, installPlugins, run, SetupFault, sminosEnv } from '../../test/support/board-live-run';
 import { refuseOnceHalted } from '../../test/support/live-waits';
 import { TELL_MOD } from '../../src/shared/maws/tell';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './launch';
@@ -216,7 +216,7 @@ export function launchApp(s: AppScratch, wake: '1' | '0'): Promise<MawsLaunch> {
  * Each `task act` call the door was handed, in the order the calls were recorded (by the files' times, then names): the
  * lines it was handed, and what it answered once it exited (null while it runs).
  */
-export function doorCalls(s: AppScratch): { lines: string; answer: string | null }[] {
+export function doorCalls(s: AppScratch): { lines: string; answer: string | null; at: number; answeredAt: number | null }[] {
   const dirOf = dirname(s.doorActs);
   const prefix = `${basename(s.doorActs)}.`;
   if (!existsSync(dirOf)) return [];
@@ -224,11 +224,34 @@ export function doorCalls(s: AppScratch): { lines: string; answer: string | null
     .filter((name) => name.startsWith(prefix) && /^[0-9]+\.[0-9]+$/.test(name.slice(prefix.length)))
     .map((name) => ({ name, at: statSync(join(dirOf, name)).mtimeMs }))
     .sort((a, b) => a.at - b.at || a.name.localeCompare(b.name))
-    .map(({ name }) => {
+    .map(({ name, at }) => {
       const answer = join(dirOf, `${name}.answer`);
-      return { lines: readFileSync(join(dirOf, name), 'utf8'), answer: existsSync(answer) ? readFileSync(answer, 'utf8') : null };
+      const answered = existsSync(answer);
+      return { lines: readFileSync(join(dirOf, name), 'utf8'), answer: answered ? readFileSync(answer, 'utf8') : null, at, answeredAt: answered ? statSync(answer).mtimeMs : null };
     });
 }
+
+/**
+ * The scratch's own sminos daemon, as every machine the board serves runs one: the installed plugin's `sminos daemon run`
+ * under the scratch's environment (its homes, the scratch's engine directory first on PATH), derivation off, its output
+ * to a file of the scratch. It delivers what a call left owed (an event its writer's head holds back, a push that
+ * answered nothing), nudged by a file under the scratch's sminos home. Its pid: the run proves it the scratch's
+ * (scratchDaemonProblems) and ends it by its held identity.
+ */
+export function startScratchDaemon(s: AppScratch): number {
+  const out = openSync(join(s.root, 'sminos-daemon.out'), 'a');
+  const child = spawn(s.sminos, ['daemon', 'run', '--interval', '5'], { cwd: s.work, env: sminosEnv(s, { PATH: [s.bin, process.env.PATH ?? '/usr/bin:/bin'].join(delimiter), SMINOS_DERIVE_EVERY: '0' }), stdio: ['ignore', out, out] });
+  closeSync(out);
+  child.on('error', () => undefined); // a spawn that fails shows as no process, which the run's proof says
+  if (child.pid === undefined) throw new SetupFault('the scratch’s sminos daemon did not start');
+  return child.pid;
+}
+
+/** The scratch's daemon run lock as it reads now, or null. */
+export const scratchDaemonLock = (s: AppScratch): string | null => {
+  const path = join(s.sminosHome, 'daemon', 'run.lock');
+  return existsSync(path) ? readFileSync(path, 'utf8') : null;
+};
 
 /** The door's records, which hold the run's notes: removed at the teardown, kept scratch or not. */
 export function removeDoorRecords(s: AppScratch): void {
