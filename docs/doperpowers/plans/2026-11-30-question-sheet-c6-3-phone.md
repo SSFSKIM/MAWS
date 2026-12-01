@@ -23,8 +23,8 @@ How to see each of these is Concrete Steps. What closes the child is its accepta
 - [x] (2026-11-30) M3 — The count and the push, on a quiet machine and across a restart. `0fad5117c`..`2a75f87cc`, fixes `e85080834`..`dc9f899d2`; task review closed after two fix rounds and a narrow confirmation, whose one remaining finding (a mixed listing's unconfirmed zero across a stop: a badge one too many, never a lost push) is in the tracker. Gates green on `dc9f899d2`: class 1a, `e2e:remote`, `e2e:lane-a`; `e2e:daemon-idle-enrolled` green on `c70527185` (the watch unchanged since).
 - [x] (2026-11-30) M4 — The walk: every publication path the class can reach, against the floor. `191ed3320`..`ba94979ff`, fixes `2467a8053`..`5b9bb5500`; task review closed after two fix rounds and a narrow confirmation. Found and fixed by rule: a sheet-driven join that told a non-owner a sheet exists (now only while a question waits and the session qualifies for a hub listing: the scope of §6's count and push), and a door state that showed another session's read. Gates green on `dcb58b4f0`: class 1a, `e2e:remote`, `e2e:lane-a`, `e2e:desk-web-hub`, `e2e:cross-build`.
 - [x] (2026-12-01) M5 — The sheet on the phone's cards screen. `811cea20d`..`c8a910ff0`, fixes `d20ad0853`, `b96cfd606` (the work survived the executor's machine shutting down mid-milestone); task review closed after one fix round and a narrow confirmation, whose two remaining findings and one Minor are in the tracker. Gates green: `e2e:desk-web`, `e2e:desk-web-hub`, unit and probes on `d20ad0853`, static on `b96cfd606`.
-- [ ] The branch review (high rung).
-- [ ] M6 — The built screens, for the owner's look. The landing's merge waits on the owner's yes.
+- [ ] The branch review (high rung). Run once over `5e0f62e09`..`c9d946c2b` (2026-12-01): nine findings; four fixed with the `fresh` flag in one wave (the dispatcher's triage), four rare restart or tab races and the door's first-page latency (the machine's warm state) logged in the tracker.
+- [ ] M6 — The built screens, for the owner's look. The landing's merge waits on the owner's yes. The rig and the kit built (`60884fb0a`, `aab84a6c4`); 28 images made on the second Mac from `aab84a6c4` (2026-12-01), every scene reached in WebKit and Chromium; to be made again after the branch review's fix wave, then the owner's look.
 - [ ] M7 — Live on a Mac, the acceptance as written, the record (done: nothing; its MAWS-run step waits on the parent's C5).
 - [ ] The landing (M1 to M7's rig, one pull request).
 
@@ -721,6 +721,15 @@ Seven milestones. M1 changes nothing a remote caller can reach. M2 opens the end
 
 **Proves.** B19.
 
+**As built** (`60884fb0a`, `aab84a6c4`).
+
+- The rig runs on the second Mac, not through the gate: `e2e:desk-web-hub` collects `*.spec.ts` alone and runs Chrome without WebKit.
+- A software passkey stands in, in both browsers (Playwright's WebKit has no virtual authenticator): an init script answers `navigator.credentials.create` with a P-256 key and `get` with a real ES256 assertion the endpoint verifies. The passkey's own sheet is native and no picture shows it.
+- Playwright's WebKit cannot store a CryptoKey in IndexedDB, so an init script keeps the device record's keys in the document's memory; the rig therefore moves between screens by the app's own routes (`pushState` + `popstate`) and never reloads after pairing, which is why "Not sent" is made without the reload M5's spec uses.
+- The harness (`apps/desk-web/test/local/endpoint.ts`) gained two opt-in switches: `count` (sheet questions count, so a session reaches the board) and `sheet.ready` (the bindings read as not ready, for the unavailable scene). Existing specs are unchanged and `e2e:desk-web-hub` is green over it.
+- The content is invented; the references and the pending receipt reuse the pinned set's `references` and `long-text` records under the rig's own session ids, so the receipt is B6's case.
+- Seen in the images, for the owner's look: the pending receipt is cut mid-word with no ellipsis (V14's `receiptOf`); a disabled Send shows under a sheet with nothing to send; the sheet's cards sit inset from the request card above them by about one card padding each side.
+
 ### M7 — Live on a Mac, the acceptance as written, the record
 
 **At its end.** On the second Mac, a browser driven as a paired phone has read a real terminal session's sheet through a scratch endpoint and the hub in process, answered it under a virtual passkey, and the session's agent received the answer; a question asked while that Mac's spine was released pushed once; the times are written here. Every clause of the table above has its evidence named. After the parent's C5 has landed, the same run is made for a MAWS-run session, stopped and resumed.
@@ -826,7 +835,9 @@ RED first for the two tests M3's Decisions name. The second command runs on a Ma
 
 **M6.** On the second Mac, with the tree built from the branch's head (`pnpm install && pnpm build && pnpm --filter desk-web build`):
 
-    SHOTS_OUT=/tmp/<a new directory> pnpm --filter desk-web exec playwright test -c playwright.hub.config.ts e2e-hub/cards-sheet.shots.ts
+    SHOTS_OUT=/tmp/<a new directory> DESK_E2E_CHANNEL=chromium pnpm --filter desk-web exec playwright test -c playwright.sheet-shots.config.ts
+
+(WebKit installed once with `pnpm --filter desk-web exec playwright install webkit`. The hub config collects `*.spec.ts` alone, so the rig has a config of its own, as the words rig does.)
 
 Expect one image per scene of M6's list under `SHOTS_OUT`, in each browser. The images and the look kit go to the coordinator. The owner's answer is recorded in Progress with its date.
 
