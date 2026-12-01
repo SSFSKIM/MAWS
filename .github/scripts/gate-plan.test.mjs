@@ -116,6 +116,27 @@ for (const scenario of scenarios) {
   });
 }
 
+// The paragraph a run that selects static ends with: the docs job runs beside it (gate-plan.mjs; a docs-only diff swaps it instead).
+const BESIDE = '\nDocs runs beside static; every other selected gate is unchanged.\n';
+const BESIDE_STDOUT = 'docs runs beside static\n';
+// A summary or stdout as a run without the docs job would write it, for the tests that pin what a run says otherwise.
+const unbeside = (text) => text.endsWith(BESIDE) ? text.slice(0, -BESIDE.length) : text.endsWith(BESIDE_STDOUT) ? text.slice(0, -BESIDE_STDOUT.length) : text;
+
+test('the docs job runs beside static on a run that selects static, and a run without static gets none', () => {
+  for (const message of ['ci-gate: test\n\nGates: static', 'ci-gate: test\n\nGates: static,unit,probes', 'ci-gate: test']) {
+    const { outputs, summary, stdout } = plan({ ...ownLists(), HEAD_MESSAGE: message });
+    assert.equal(outputs.static, 'true', message);
+    assert.equal(outputs.docs, 'true', message);
+    assert.ok(summary.endsWith(BESIDE), summary);
+    assert.ok(stdout.endsWith(BESIDE_STDOUT), stdout);
+  }
+  for (const message of ['ci-gate: test\n\nGates: e2e:lane-a\nRunner: macos', 'ci-gate: test\n\nGates: unit,probes', 'ci-gate: test\n\nGates: e2e:daemon-idle-render\nRunner: macos']) {
+    const { outputs, summary, stdout } = plan({ ...ownLists(), HEAD_MESSAGE: message });
+    assert.equal(outputs.docs, undefined, message);
+    assert.doesNotMatch(summary + stdout, /docs/i, message);
+  }
+});
+
 test("the DefaultBeside: trailer's groups reach the e2e jobs, less default, e2e: prefixes and repeats; a dispatch has none", () => {
   const relaunch = 'ci-gate: test\n\nGates: e2e:default,e2e:side\nRunner: macos\nDefaultBeside: default,side, library e2e:tools,library';
   const { outputs, summary } = plan({ HEAD_MESSAGE: relaunch });
@@ -395,7 +416,7 @@ test("gate.yml's proven-VM groups run on Solo Mac, or the named VM lane alone; e
   assert.equal(outputs.unit_darwin_runner, JSON.stringify(mac));
   assert.deepEqual(JSON.parse(outputs.timeouts), { static: 30, unit: 30, probes: 30, unit_darwin: 40 });
   assert.doesNotMatch(summary, /Shared Mac|MAC_SHARED_E2E|MAC_VM_E2E|Lane/);
-  assert.match(summary, /\. Solo Mac \(the exclusive instance or the guest, whichever is free\): e2e:default, e2e:artifacts, e2e:library, e2e:side, e2e:tools, e2e:to-human, e2e:deliverables, e2e:panel, e2e:browser, e2e:browser-comment, e2e:browser-import, e2e:settings, e2e:transcript, e2e:code, e2e:agents, e2e:widgets, e2e:c7, e2e:scm, e2e:c12, e2e:available, e2e:document, e2e:document-app, e2e:presentations, e2e:design-systems, e2e:browser-cua, e2e:browser-chrome, e2e:dashboard, e2e:connectors, e2e:connectors-direct, e2e:connectors-oauth, e2e:delivery\. Out\/ built on the pool \(e2e-build\) for the guest-eligible jobs: harness, plain\.\n$/);
+  assert.match(summary, /\. Solo Mac \(the exclusive instance or the guest, whichever is free\): e2e:default, e2e:artifacts, e2e:library, e2e:side, e2e:tools, e2e:to-human, e2e:deliverables, e2e:panel, e2e:browser, e2e:browser-comment, e2e:browser-import, e2e:settings, e2e:transcript, e2e:code, e2e:agents, e2e:widgets, e2e:c7, e2e:scm, e2e:c12, e2e:available, e2e:document, e2e:document-app, e2e:presentations, e2e:design-systems, e2e:browser-cua, e2e:browser-chrome, e2e:dashboard, e2e:connectors, e2e:connectors-direct, e2e:connectors-oauth, e2e:delivery\. Out\/ built on the pool \(e2e-build\) for the guest-eligible jobs: harness, plain\.\n\nDocs runs beside static; every other selected gate is unchanged\.\n$/);
   for (const [lane, guest] of [['vm', vmMac], ['vm-trial', vmTrialMac]]) {
     const laned = plan({ ...own, GATE_RUNNER: 'pool', GATE_E2E_RUNNER: 'macos', HEAD_MESSAGE: `ci-gate: test\n\nLane: ${lane}` });
     const expected = Object.fromEntries(groups.map(([group, where]) => [group, proven.includes(group) ? [guest, guestOnly(group)] : where]));
@@ -404,7 +425,7 @@ test("gate.yml's proven-VM groups run on Solo Mac, or the named VM lane alone; e
     assert.deepEqual(JSON.parse(laned.outputs.timeouts), JSON.parse(outputs.timeouts), lane);
     for (const job of ['static', 'unit', 'probes']) assert.equal(laned.outputs[`${job}_runner`], outputs[`${job}_runner`], `${lane} ${job}`);
     assert.doesNotMatch(laned.summary, /Shared Mac|Solo Mac/);
-    assert.match(laned.summary, new RegExp(`\\. Lane: ${lane}, on \\[${guest[0]}\\] alone: e2e:default, e2e:artifacts, e2e:library, e2e:side, e2e:tools, e2e:to-human, e2e:deliverables, e2e:panel, e2e:browser, e2e:browser-comment, e2e:browser-import, e2e:settings, e2e:transcript, e2e:code, e2e:agents, e2e:widgets, e2e:c7, e2e:scm, e2e:c12, e2e:available, e2e:document, e2e:document-app, e2e:presentations, e2e:design-systems, e2e:browser-cua, e2e:browser-chrome, e2e:dashboard, e2e:connectors, e2e:connectors-direct, e2e:connectors-oauth, e2e:delivery\\. Lane: ${lane} moves only the MAC_VM_E2E groups, so off the mini: e2e:daemon-unit \\(EC2\\)\\. Out/ built on the pool \\(e2e-build\\) for the guest-eligible jobs: harness, plain\\.\\n$`), lane);
+    assert.match(laned.summary, new RegExp(`\\. Lane: ${lane}, on \\[${guest[0]}\\] alone: e2e:default, e2e:artifacts, e2e:library, e2e:side, e2e:tools, e2e:to-human, e2e:deliverables, e2e:panel, e2e:browser, e2e:browser-comment, e2e:browser-import, e2e:settings, e2e:transcript, e2e:code, e2e:agents, e2e:widgets, e2e:c7, e2e:scm, e2e:c12, e2e:available, e2e:document, e2e:document-app, e2e:presentations, e2e:design-systems, e2e:browser-cua, e2e:browser-chrome, e2e:dashboard, e2e:connectors, e2e:connectors-direct, e2e:connectors-oauth, e2e:delivery\\. Lane: ${lane} moves only the MAC_VM_E2E groups, so off the mini: e2e:daemon-unit \\(EC2\\)\\. Out/ built on the pool \\(e2e-build\\) for the guest-eligible jobs: harness, plain\\.\\n\\nDocs runs beside static; every other selected gate is unchanged\\.\\n$`), lane);
   }
   // composer and layout, outside the class-1 set, take the guest's labels when a run names them.
   const named = { ...own, GATE_RUNNER: 'pool', GATE_E2E_RUNNER: 'macos' };
@@ -871,7 +892,7 @@ test("Lane: hosted hosts every eligible group of the run, gate.yml's whole defau
   assert.deepEqual(JSON.parse(laned.outputs.e2e_build), ['plain']);
   const hostedGroups = groups.filter((group) => !(group in kept));
   assert.deepEqual(JSON.parse(laned.outputs.e2e_hosted).map((entry) => entry.group), hostedGroups);
-  assert.ok(laned.summary.endsWith(`${hostedNote(hostedGroups)} Lane: hosted, but never on a hosted Mac, so where it would be: e2e:default (default), e2e:desk-web (pool), e2e:connectors-oauth (secret), e2e:discover (secret, home), e2e:sheet-page (pool).\n`), laned.summary);
+  assert.ok(laned.summary.endsWith(`${hostedNote(hostedGroups)} Lane: hosted, but never on a hosted Mac, so where it would be: e2e:default (default), e2e:desk-web (pool), e2e:connectors-oauth (secret), e2e:discover (secret, home), e2e:sheet-page (pool).\n${BESIDE}`), laned.summary);
 });
 
 test("gate.yml's HOSTED_MAC_E2E groups are waiters on the default macOS set; every other group is where an empty list puts it", () => {
@@ -896,7 +917,7 @@ test('under Lane: hosted, default, a measured, a live, a secret and a POOL_E2E g
   assert.equal(live.outputs.e2e_hosted, '[]');
   assert.ok(live.summary.endsWith(' Lane: hosted, but never on a hosted Mac, so where it would be: e2e:library-live (live), e2e:tool-time-heavy-live (measured, live).\n'), live.summary);
   // A run with no e2e group says the lane hosted nothing.
-  assert.ok(plan({ HEAD_MESSAGE: 'ci-gate: test\n\nGates: static\nRunner: macos\nLane: hosted' }).summary.endsWith(' Lane: hosted, but no e2e group of this run is hosted.\n'));
+  assert.ok(plan({ HEAD_MESSAGE: 'ci-gate: test\n\nGates: static\nRunner: macos\nLane: hosted' }).summary.endsWith(` Lane: hosted, but no e2e group of this run is hosted.\n${BESIDE}`));
 });
 
 test('HOSTED_MAC_E2E naming a group that never goes to a hosted Mac is refused, naming the group and why, whatever the run', () => {
@@ -959,7 +980,7 @@ test('Lane: no-hosted hosts none and places the rest exactly as a run before the
   for (const scenario of [{ HEAD_MESSAGE: 'ci-gate: test\n\nLane: no-hosted' }, { HEAD_MESSAGE: 'ci-gate: test\n\nLane: NO-HOSTED' }, { EVENT: 'workflow_dispatch', INPUT_RUNNER: 'macos', INPUT_LANE: 'no-hosted' }]) {
     const { outputs, summary } = plan({ ...today, HOSTED_MAC_E2E: 'library document-app transcript', ...scenario });
     assert.deepEqual(outputs, before.outputs, JSON.stringify(scenario));
-    assert.equal(summary, before.summary.replace(/\n$/, ' Lane: no-hosted, so no group of this run is hosted.\n'), JSON.stringify(scenario));
+    assert.equal(summary, `${unbeside(before.summary).replace(/\n$/, ' Lane: no-hosted, so no group of this run is hosted.\n')}${BESIDE}`, JSON.stringify(scenario));
   }
 });
 
@@ -1485,9 +1506,11 @@ test('a run without the Selection: trailer writes the outputs and the summary it
     // The mini copies' guest jobs (no MiniCopy: trailer, so none).
     'e2e_copy=[]',
     'packaged_shards=[{"shard":"","slug":"","checks":true}]',
+    // The docs job, beside static (a docs-only git diff, which this run has none of, would swap it for static).
+    'docs=true',
   ];
   assert.equal(pushed.raw, `${outputs.join('\n')}\n`);
-  assert.equal(pushed.summary, '### Gates\n\n- `static`\n- `unit`\n- `probes`\n\nFrom: the `Gates:` trailer. Class 1a: pool. E2e lane: linux.\n');
+  assert.equal(pushed.summary, '### Gates\n\n- `static`\n- `unit`\n- `probes`\n\nFrom: the `Gates:` trailer. Class 1a: pool. E2e lane: linux.\n' + BESIDE);
   // A dispatch never reads the trailer, whatever the pushed commit says.
   const dispatched = plan({ EVENT: 'workflow_dispatch', INPUT_GATES: 'unit', HEAD_MESSAGE: selected(['M\tsrc/shared/a.ts']) });
   assert.equal(dispatched.outputs.selection, undefined);
@@ -1688,8 +1711,8 @@ test("a tree a minor from its peer takes the peer groups into any run that tests
       assert.deepEqual(e2e.find((entry) => entry.group === 'cross-build'), peerEntry, asked);
       assert.ok(JSON.parse(outputs.e2e_host).some((entry) => entry.group === 'cross-build'), asked);
       const line = `Peer: 01234567, wire ${peerWire}; this tree's ${wire}, a minor apart, so e2e:cross-build joined.`;
-      assert.ok(summary.trimEnd().endsWith(` ${line}`), summary);
-      assert.ok(stdout.endsWith(`${line}\n`), stdout);
+      assert.ok(unbeside(summary).trimEnd().endsWith(` ${line}`), summary);
+      assert.ok(unbeside(stdout).endsWith(`${line}\n`), stdout);
     }
   }
 });
@@ -1711,7 +1734,7 @@ test('the peer groups stay out of a run whose tree and peer share a minor, are a
   // a dispatch has no trailers to read
   assert.equal(plan({ ...lists, EVENT: 'workflow_dispatch', INPUT_GATES: 'static,unit,probes', HEAD_MESSAGE: peerTrailers('3.0', '3.1') }).outputs.e2e, '[]');
   // the same minor still names the peer in the summary
-  assert.match(plan({ ...lists, HEAD_MESSAGE: `ci-gate: test\n\nGates: static\n${peerTrailers('3.1', '3.1')}` }).summary, / Peer: 01234567, wire 3\.1; this tree's 3\.1\.\n$/);
+  assert.match(plan({ ...lists, HEAD_MESSAGE: `ci-gate: test\n\nGates: static\n${peerTrailers('3.1', '3.1')}` }).summary, / Peer: 01234567, wire 3\.1; this tree's 3\.1\.\n(?:\nDocs runs beside static[^\n]*\n)?$/);
 });
 
 test('a static or probes check of a tree a minor from its peer stays quick: the peer groups join only a run with unit or an e2e group', () => {
@@ -1720,8 +1743,8 @@ test('a static or probes check of a tree a minor from its peer stays quick: the 
     const { outputs, summary, stdout } = plan({ ...lists, HEAD_MESSAGE: `ci-gate: test\n\nGates: ${gates}\nClass1a: pool\n${peerTrailers('3.0', '3.1')}` });
     assert.equal(outputs.e2e, '[]', gates);
     const line = "Peer: 01234567, wire 3.0; this tree's 3.1, a minor apart, but the peer groups join only a run with unit or an e2e group.";
-    assert.ok(summary.trimEnd().endsWith(` ${line}`), summary);
-    assert.ok(stdout.endsWith(`${line}\n`), stdout);
+    assert.ok(unbeside(summary).trimEnd().endsWith(` ${line}`), summary);
+    assert.ok(unbeside(stdout).endsWith(`${line}\n`), stdout);
   }
 });
 
@@ -1847,7 +1870,9 @@ test('mirror keeps the pre-direct planner byte-identical with the captured admis
       }
       // Added after this capture too: a Lane:'s sentence naming the groups it leaves off the mini.
       const unlaned = (text) => text.replace(/ ?Lane: vm(?:-trial)? moves only the MAC_VM_E2E groups, so off the mini: [^.]*\./, '');
-      assert.equal(createHash('sha256').update(JSON.stringify({ outputs, summary: unlaned(summary), stdout: unlaned(stdout) })).digest('hex'), sha256, `${env.HEAD_MESSAGE}, ${route}`);
+      // And the docs job beside static, which came after it.
+      delete outputs.docs;
+      assert.equal(createHash('sha256').update(JSON.stringify({ outputs, summary: unlaned(unbeside(summary)), stdout: unlaned(unbeside(stdout)) })).digest('hex'), sha256, `${env.HEAD_MESSAGE}, ${route}`);
     }
   }
 });
