@@ -273,6 +273,11 @@ export function messageMore(row: Extract<Row, { kind: 'agent_message' }>): strin
 }
 // E7 end
 
+/** What a message's line opens onto: a hand-back's report, else the whole message. `AgentMessageRow` draws it. */
+export function messageWhole(_row: Extract<Row, { kind: 'agent_message' }>): string {
+  return '';
+}
+
 export type RowKind = Row['kind'];
 
 /**

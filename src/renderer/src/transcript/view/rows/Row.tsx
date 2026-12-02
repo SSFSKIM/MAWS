@@ -38,7 +38,7 @@ import { SubagentRow } from './Subagent';
 import { TimeRow } from './Time';
 import { ToHumanMessageRow } from '../../../owner/to-human/MessageRow'; // P4-R7
 
-function body(row: Row) {
+export function body(row: Row) {
   switch (row.kind) {
     case 'time': return <SurfaceFollower row={row}><TimeRow row={row} /></SurfaceFollower>; // UX wave U2b (§E): drawn while the row after it is
     case 'user': return <SurfaceUserRow row={row} />;
