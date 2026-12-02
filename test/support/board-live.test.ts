@@ -586,15 +586,16 @@ describe('step 9’s evidence', () => {
   const note = 'logged in with "account B"\nthen out';
   const text = `[tasks v2] The human marked t1 done, a task you assigned: ${JSON.stringify(note)}. The task whole: sminos task show t1`;
   const notice: LogEvent = { writer: 'm/1', seq: 4, kind: 'human', notice: 'tasks', to: [{ session: 'S', alias: 'a' }], text };
-  const want = { notice: { kind: 'done', task: 't1', words: note } as const, session: 'S' };
+  const want = { notice: { kind: 'done', task: 't1', words: note, clause: 'asker', agent: null } as const, session: 'S' };
 
-  it('takes as the Done’s notice exactly one new event, the second form of that act with the human’s words whole, to the asker alone', () => {
+  it('takes as the Done’s notice exactly one new event, the second form of that act with the human’s words whole and the asker’s clause, to the asker alone', () => {
     expect(doneNoticeProblems([notice], want)).toEqual([]);
     expect(doneNoticeProblems([], want)).toEqual(['the log holds 0 new events, not one: none']);
     expect(doneNoticeProblems([notice, { ...notice, seq: 5, kind: 'say' }], want)[0]).toMatch(/2 new events/);
     expect(doneNoticeProblems([{ ...notice, text: `${text}!` }], want)[0]).toMatch(/is not the notice of/);
     expect(doneNoticeProblems([notice], { ...want, notice: { ...want.notice, words: 'logged in' } })[0]).toMatch(/is not the notice of/);
     expect(doneNoticeProblems([notice], { ...want, notice: { ...want.notice, kind: 'comment' } })[0]).toMatch(/is not the notice of/);
+    expect(doneNoticeProblems([{ ...notice, text: text.replace('a task you assigned', 'a task assigned by the conversation this one replaced at a /clear') }], want)[0]).toMatch(/is not the notice of/);
     expect(doneNoticeProblems([{ ...notice, text: '[tasks v1] The human marked t1 done, a task you assigned. Read it: sminos task show t1' }], want)[0]).toMatch(/is not the notice of/);
     expect(doneNoticeProblems([{ ...notice, to: [{ session: 'S' }, { session: 'T' }] }], want)[0]).toMatch(/not the asker S alone/);
     expect(doneNoticeProblems([{ ...notice, notice: undefined }], want)[0]).toMatch(/not the board's notice/);

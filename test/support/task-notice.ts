@@ -24,13 +24,22 @@ export const NOTICE_V2: RegExp = (() => {
 /** The most code points of the human's words a notice quotes (the set's NOTICE_WORDS_MAX). */
 export const NOTICE_WORDS_MAX = 1_500;
 
-/** A notice of the second form, read: its act's kind, its task, and the human's words ('' for a done with none). */
+/**
+ * A notice of the second form, read: its act's kind, its task, the human's words ('' for a done with none), and its
+ * clause, the conversation it says assigned the task, named as the pin's examples name it: the asker's own ("a task you
+ * assigned"), the successor's of a /clear, or a subagent's, `agent` then that subagent's id (null for the other two).
+ */
 export interface Notice {
   kind: 'done' | 'declined' | 'comment';
   task: string;
   words: string;
+  clause: 'asker' | 'successor' | 'subagent';
+  agent: string | null;
   cut: boolean;
 }
+
+/** What a reader expects of a notice: everything it reads but whether the words were cut, which it expects not. */
+export type NoticeWant = Omit<Notice, 'cut'>;
 
 const KINDS = [
   ['[tasks v2] The human marked ', 'done'],
@@ -38,6 +47,9 @@ const KINDS = [
   ['[tasks v2] The human commented on ', 'comment'],
 ] as const;
 const CUT = '. Their words are cut here; the rest is in the task: sminos task show ';
+// The clause, after the head's ", a task ": the pattern matched already holds one of the three
+const SUCCESSOR = 'assigned by the conversation this one replaced at a /clear';
+const SUBAGENT = /^your subagent ([A-Za-z0-9_.@-]{1,128}) assigned/;
 
 const codePoints = (text: string): number => [...text].length;
 const wellFormed = (text: string): boolean => !/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(text);
@@ -47,6 +59,9 @@ export function readNotice(line: string): Notice | null {
   const found = NOTICE_V2.exec(line);
   if (found === null) return null;
   const kind = KINDS.find(([head]) => line.startsWith(head))![1];
+  const rest = line.slice(line.indexOf(', a task ') + ', a task '.length);
+  const agent = SUBAGENT.exec(rest)?.[1] ?? null;
+  const clause = rest.startsWith(SUCCESSOR) ? 'successor' : agent !== null ? 'subagent' : 'asker';
   // The words, where there are any, are the one JSON string: from the first `: "` (nothing before it holds one) to the
   // line's last quotation mark, since the tail holds none
   const open = line.indexOf(': "');
@@ -63,13 +78,17 @@ export function readNotice(line: string): Notice | null {
   const cut = open >= 0 && line.slice(close + 1).startsWith(CUT);
   const length = codePoints(words);
   if (length > NOTICE_WORDS_MAX || (cut && length !== NOTICE_WORDS_MAX) || !wellFormed(words)) return null;
-  return { kind, task: found[1]!, words, cut };
+  return { kind, task: found[1]!, words, clause, agent, cut };
 }
 
+/** Whether `notice` is `want`'s, uncut. */
+export const noticeIs = (notice: Notice, want: NoticeWant): boolean =>
+  !notice.cut && notice.kind === want.kind && notice.task === want.task && notice.words === want.words && notice.clause === want.clause && notice.agent === want.agent;
+
 /** Whether one whole text (a log event's) is the notice of `want`'s act, uncut: nothing before or after it on the text. */
-export function isNotice(text: string, want: { kind: Notice['kind']; task: string; words: string }): boolean {
+export function isNotice(text: string, want: NoticeWant): boolean {
   const notice = readNotice(text);
-  return notice !== null && notice.kind === want.kind && notice.task === want.task && notice.words === want.words && !notice.cut;
+  return notice !== null && noticeIs(notice, want);
 }
 
 /** Every notice of the second form among the lines of `texts`, each text decoded already (a message's, a request's). */
@@ -77,9 +96,9 @@ export function noticesIn(texts: readonly string[]): Notice[] {
   return texts.flatMap((text) => text.split('\n').flatMap((line) => readNotice(line.trim()) ?? []));
 }
 
-/** Whether `texts` hold the notice of `want`'s act: its kind, its task, and the human's words, whole. */
+/** Whether `texts` hold the notice of `want`'s act: its kind, its task, the human's words whole, and its clause. */
 // A wrapped message (a transcript's envelope, a request's text) is scanned line by line; a log event's text is a notice
 // whole or none (isNotice).
-export function holdsNotice(texts: readonly string[], want: { kind: Notice['kind']; task: string; words: string }): boolean {
-  return noticesIn(texts).some((notice) => notice.kind === want.kind && notice.task === want.task && notice.words === want.words && !notice.cut);
+export function holdsNotice(texts: readonly string[], want: NoticeWant): boolean {
+  return noticesIn(texts).some((notice) => noticeIs(notice, want));
 }

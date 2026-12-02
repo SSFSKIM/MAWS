@@ -26,7 +26,9 @@
 // version 5 (FAKE_SMINOS_BOARD_SET), it is an older sminos as such a one really reads: no `set`, a task's `updatedAt`
 // and `reopens` and an outcome's `form` handed on exactly as the store holds them and absent where it holds none, no
 // `form` on a waiting row, and a call of the door that holds a `reopen` exits 2 with nothing applied, as a door refuses
-// a line whose act it does not know. A staged `reopen-*` step is replayed as any door step.
+// a line whose act it does not know. Its door writes a staged step's `after` as a door of version 5 does: no `updatedAt`
+// or `form` added, a task's stored `updatedAt` and `reopens` and an outcome's stored `form` left as they were. A staged
+// `reopen-*` step is replayed as any door step.
 //
 // The door. A test stages one or more of the pin's steps, in order, under `<SMINOS_HOME>/tasks.next/<n>/` (each the
 // step's `case.json`, its `after/tasks/state.json` and its `before/tasks/state.json`; test/support/task-board-records.ts).
@@ -205,6 +207,24 @@ if (staged.length > 0) replay(join(next, staged[0]));
 else applySeen();
 
 // The first staged step, met by the lines or refused with nothing changed.
+// A step's after-image as a door of the set's version 5 writes it: it knows no `updatedAt`, `reopens` or outcome `form`,
+// so it adds none and leaves what the store held of them (a door of version 6 wrote it) as it was
+function asFive(text) {
+  const store = JSON.parse(text);
+  const held = readStore()?.tasks ?? {};
+  const keep = (into, from, name) => {
+    if (from !== undefined && name in from) into[name] = from[name];
+    else delete into[name];
+  };
+  for (const [id, task] of Object.entries(store.tasks)) {
+    const was = held[id];
+    keep(task, was, 'updatedAt');
+    keep(task, was, 'reopens');
+    for (const outcome of task.outcomes ?? []) keep(outcome, was?.outcomes?.find((o) => o.key === outcome.key), 'form');
+  }
+  return documentText(store);
+}
+
 function replay(dir) {
   const step = readJson(join(dir, 'case.json'));
   const expected = (step.stdin ?? '').split('\n').filter((line) => line !== '');
@@ -244,6 +264,7 @@ function replay(dir) {
     }
     after = documentText(store);
   }
+  if (!SIX) after = asFive(after);
   writeFileSync(bindingsPath, JSON.stringify({ keys: bindings, lines: sent }));
   // A step whose store the door left as it was (its `before` is its `after`: a line answered from its kept verdict, a
   // key reused) writes nothing, whatever the store holds: a step staged after another may start from a `before` an older
