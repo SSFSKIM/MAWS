@@ -37,6 +37,7 @@ import { SheetRow } from './SheetRow'; // the question sheet's C3 M5
 import { SubagentRow } from './Subagent';
 import { TimeRow } from './Time';
 import { ToHumanMessageRow } from '../../../owner/to-human/MessageRow'; // P4-R7
+import { isMessageStop } from '../../model/navigation'; // UX wave U3b, landing 2 (M7): the arrows read the mark alone
 
 // UX wave U3b, landing 2 (Interfaces §J): exported for find's detached drawing of a row (`view/find/words.ts`)
 export function body(row: Row) {
@@ -108,7 +109,7 @@ function RowFrame({ row, frameRef, children }: { row: Row; frameRef?: Ref<HTMLDi
   });
   const muted = mark !== null;
   return (
-    <div ref={frameRef} id={rowElementId(idPrefix, row.id)} className="thread-column transcript-row" data-kind={row.kind} data-turn-id={row.turnId ?? undefined} data-muted={muted ? '' : undefined} tabIndex={-1}>
+    <div ref={frameRef} id={rowElementId(idPrefix, row.id)} className="thread-column transcript-row" data-kind={row.kind} data-turn-id={row.turnId ?? undefined} data-muted={muted ? '' : undefined} data-message={isMessageStop(row) ? '' : undefined} tabIndex={-1}>
       {mark === 'opens' && <div className="transcript-not-in-context">{NOT_IN_CONTEXT}</div>}
       {children}
     </div>

@@ -643,6 +643,11 @@ button.transcript-glyph-overflow:hover { color: var(--fg); background: var(--bg-
 .transcript-boundary-words:focus-visible { outline-width: 2px; outline-style: solid; outline-offset: 2px; } /* the word cut (T50): its sentence's owner */
 .transcript-boundary .transcript-quiet-button { margin-top: 0; }
 .transcript-row[data-muted] { opacity: 0.55; }
+/* UX wave U3b, landing 2 (M7; decision 24): the bubble a prompt chord brought to the pane's top, tinted with the accent and
+   fading back over 1.2 s; none under reduced motion */
+.transcript-row[data-tint] .transcript-user-bubble { animation: transcript-prompt-tint 1.2s ease-out; }
+@keyframes transcript-prompt-tint { from { background-color: var(--accent-soft); } }
+@media (prefers-reduced-motion: reduce) { .transcript-row[data-tint] .transcript-user-bubble { animation: none; } }
 .transcript-not-in-context { padding-top: 6px; color: var(--fg-faint); font-size: var(--text-ui-sm); }
 
 /* Trouble: retries, reconnects, process exit, notices, errors */

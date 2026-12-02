@@ -602,26 +602,22 @@ async function exitWithin(exited: Promise<void>, ms: number, lines: () => string
   }
 }
 
-// UX wave U3b, landing 2 (docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md, M7's spike; decision 22;
-// Probes, 1; Proof, 7). Not a check: a hold for the hands-on check of the five transcript keys, which only real presses
-// can make (a scene's keys never reach the macOS menu, `e2e/support/menu.ts`). Skipped unless MAWS_U3B2_KEYS_HOLD=1. It
+// UX wave U3b, landing 2 (docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md, M7; decision 22; Probes,
+// 1; Proof, 7 and 12). Not a check: a hold for a person pressing the real transcript keys, which only real presses can
+// make (a scene's keys never reach the macOS menu, `e2e/support/menu.ts`). Skipped unless MAWS_U3B2_KEYS_HOLD=1. It
 // opens, in one foreground window, the scratch session's pane, an editable file beside the chat, the Browser surface on a
-// local page, and a document in a main tab (Settings is ⌘, by hand); forwards the renderer's `[u3b2-keys]` lines (the five
-// rows' handlers, `src/renderer/src/transcript/keys.ts`) to this run's stdout; and holds the app open for
-// MAWS_U3B2_KEYS_HOLD_MS (default 30 minutes) while a person presses keys. A surface that fails to open is reported as
-// `[u3b2-hold] <surface> not set up: …` and the hold goes on with the others.
+// local page, and a document in a main tab (Settings is ⌘, by hand), and holds the app open until the person quits it, or
+// for MAWS_U3B2_KEYS_HOLD_MS (default 30 minutes). What a key did is seen in the window. A surface that fails to open is
+// reported as `[u3b2-hold] <surface> not set up: …` and the hold goes on with the others.
 const KEYS_HOLD = process.env.MAWS_U3B2_KEYS_HOLD === '1';
 const KEYS_HOLD_MS = Number(process.env.MAWS_U3B2_KEYS_HOLD_MS ?? 30 * 60_000);
-test('M7 spike: holds a session, an editable file, a browser page and a document open for the hands-on key check', async () => {
+test('M7: holds a session, an editable file, a browser page and a document open for the hands-on key check', async () => {
   test.skip(!KEYS_HOLD, 'a hold for a person pressing keys: MAWS_U3B2_KEYS_HOLD=1');
   test.setTimeout(KEYS_HOLD_MS + 5 * 60_000);
   const server = await startBrowserServer();
   try {
     await withProduct(async (p) => {
       const { maws, page, panel, scratch } = p;
-      page.on('console', (message) => {
-        if (message.text().startsWith('[u3b2-keys]')) console.log(message.text());
-      });
       const step = async (name: string, body: () => Promise<void>) => {
         try {
           await body();
@@ -674,8 +670,10 @@ test('M7 spike: holds a session, an editable file, a browser page and a document
         await expect.poll(() => maws.app.windows().some((shown) => shown.url().endsWith('/a.html')), { timeout: 15_000 }).toBe(true);
       });
 
-      console.log(`[u3b2-hold] ready: holding ${Math.round(KEYS_HOLD_MS / 1000)} s; renderer lines under [u3b2-keys] follow`);
-      await new Promise((resolve) => setTimeout(resolve, KEYS_HOLD_MS));
+      console.log(`[u3b2-hold] ready: holding until the app quits, or ${Math.round(KEYS_HOLD_MS / 1000)} s`);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([new Promise((resolve) => (timer = setTimeout(resolve, KEYS_HOLD_MS))), new Promise((resolve) => maws.app.once('close', resolve))]);
+      clearTimeout(timer);
     }, (s) => Object.assign(s.env, { MAWS_E2E_FOREGROUND: '1' })); // a window a person can see, click and type into
   } finally {
     await server.close();

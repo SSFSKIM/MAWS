@@ -90,7 +90,19 @@ const SHELL_FOCUS_ACTIONS: ReadonlySet<ActionId> = new Set([
   'go.back', 'go.forward', // UX wave U6b-5a (M3): a step shows a tab, a page or the Overview, and a browser page keeps no keyboard over it
 ]);
 
-function dispatchAction(id: ActionId, arg: number | null, emit: Emit, menuWindow?: BaseWindow): void {
+// UX wave U3b, landing 2 (M7; the architect's key check of 2026-12-02): the transcript's five keys. A browser page that
+// holds the keyboard passes ⌘G, ⇧⌘G and the ⌥⌘ arrows to the menu unhandled, and the window's page cannot tell (its
+// document reads focused and its active element is whatever it last held), so from an accelerator these are dispatched
+// only while an app window's own page, or nothing, holds the keyboard. A click on the item is the person's own choice and
+// is dispatched.
+const PAGE_KEYS: ReadonlySet<ActionId> = new Set(['transcript.find', 'transcript.findNext', 'transcript.findPrevious', 'transcript.previousPrompt', 'transcript.nextPrompt']);
+function keptByOtherContents(): boolean {
+  const focused = webContents.getFocusedWebContents();
+  return focused !== null && !appWindows().some((win) => win.webContents === focused);
+}
+
+function dispatchAction(id: ActionId, arg: number | null, emit: Emit, menuWindow?: BaseWindow, byAccelerator = false): void {
+  if (byAccelerator && PAGE_KEYS.has(id) && keptByOtherContents()) return; // UX wave U3b, landing 2 (M7)
   const payload = { action: id, arg };
   if (!SHELL_FOCUS_ACTIONS.has(id)) {
     void emit('layout.action', payload);
@@ -117,7 +129,7 @@ export function menuTemplate(
     label,
     ...(accelerator ? { accelerator } : {}),
     enabled: enabled.has(id),
-    click: (_item, window) => dispatchAction(id, arg, emit, window),
+    click: (_item, window, event) => dispatchAction(id, arg, emit, window, event?.triggeredByAccelerator === true),
     ...extra,
   });
 

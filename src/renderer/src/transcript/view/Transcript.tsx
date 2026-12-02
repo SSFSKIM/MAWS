@@ -9,7 +9,7 @@
 // only returning to the bottom or Jump to latest resumes it. While following, structural changes and measurements
 // keep the end pinned.
 import { elementScroll, measureElement, useVirtualizer } from '@tanstack/react-virtual';
-import { memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from 'react';
 import 'katex/dist/katex.min.css';
 import 'streamdown/styles.css';
 import type { AgentId } from '@shared/graph/ids';
@@ -46,6 +46,8 @@ import { labelsOf } from '../../owner/view/label'; // UX wave U2b (M7)
 import { foldMoments, momentWatch, type FoldMoments } from '../../stores/folds'; // UX wave U2b (M7)
 import type { StoredRun } from '@shared/owner/folds'; // UX wave U2b (M7)
 import { followsOf, publishFollows } from '../surface/follow'; // UX wave U2b (M5)
+import { isMessageStop, isPromptStop, stepFrom } from '../model/navigation'; // UX wave U3b, landing 2 (M7)
+import { registerPaneControls } from './pane-controls'; // UX wave U3b, landing 2 (M7)
 import './transcript.css';
 
 // Leaving the end, and the logical end (the virtualiser's total against the committed sizer), are read within a pixel:
@@ -100,13 +102,21 @@ export function estimateRow(row: Row, answerActions = false): number {
 }
 
 export interface TranscriptListHandle {
-  scrollToIndex(index: number, align: 'start' | 'center' | 'end'): void;
+  // UX wave U3b, landing 2 (M7; Interfaces §G): `gap`, with 'start', lands the row's top that many pixels under the top
+  // inset; with no gap and no inset it does what it did
+  scrollToIndex(index: number, align: 'start' | 'center' | 'end', gap?: number): void;
   scrollToEnd(): void;
   readonly following: boolean;
   readonly scrollElement: HTMLDivElement | null;
   // board ticket 789: keep a row where it is on screen for the given time while rows above it open or close; mounted or
   // not, it is placed by the list's own offset for it (keep-in-place.ts)
   keepInPlace(rowId: string, ms: number): void;
+  // UX wave U3b, landing 2 (M7; Interfaces §G): the index in the drawn list of the first row whose box reaches below the
+  // pane's top inset, -1 for an empty list; the visible band in viewport coordinates (under the top inset, above the
+  // list's bottom edge); and the pixels at the pane's top that an overlay covers, under which a jump to `start` lands
+  firstVisibleIndex(): number;
+  band(): { top: number; bottom: number; left: number; right: number };
+  setTopInset(px: number): void;
 }
 
 export interface TranscriptListProps {
@@ -158,6 +168,11 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     onFollowChange?.(next);
   }, [onFollowChange]);
   const restoreAt = useRef<TranscriptScroll | null>(null); // P4-B3: the carried place, until the mount applies it
+  // UX wave U3b, landing 2 (M7; Interfaces §G): what a jump to `start` keeps clear above its row, the virtualiser's
+  // `scrollPaddingStart`: the pane's top inset (an overlay over it) and the last such jump's own gap
+  const topInset = useRef(0);
+  const startGap = useRef(0);
+  const [paddingStart, setPaddingStart] = useState(0); // the same sum, for the options each render gives
   // P2-C start (2026-10-09): the geometry as the follow rule last knew it. The end can move before a queued native
   // scroll event arrives; reaching the end observed before that movement still means the reader returned to latest.
   const known = useRef({ offset: 0, end: 0 });
@@ -234,6 +249,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     // End-follow deltas must not enter the virtualiser's iOS-deferred anchor accumulator: a later upward gesture
     // needs real above-reader compensation, but must never replay growth below the reader. The list owns end-follow.
     scrollEndThreshold: -1,
+    scrollPaddingStart: paddingStart, // UX wave U3b, landing 2 (M7): set at once by the handle below
     // Anchoring and explicit row jumps remain the virtualiser's; remember their clamped DOM offset immediately.
     scrollToFn: (offset, options, instance) => {
       readScroll(instance.getTotalSize());
@@ -465,10 +481,18 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     return () => observer.disconnect();
   }, [pinEnd, readScroll, virtualizer]);
 
+  // UX wave U3b, landing 2 (M7): the padding takes effect at once, since the handle's callers scroll before a render
+  const padStart = () => {
+    const padding = topInset.current + startGap.current;
+    virtualizer.options.scrollPaddingStart = padding;
+    setPaddingStart(padding);
+  };
   useImperativeHandle(handle, () => ({
-    scrollToIndex: (index, align) => {
+    scrollToIndex: (index, align, gap) => {
       dropAnchor();
       remember();
+      startGap.current = align === 'start' ? (gap ?? 0) : 0;
+      padStart();
       virtualizer.scrollToIndex(index, { align, behavior: 'instant' });
       leaveIfAway(virtualizer.getTotalSize()); // P2-C
     },
@@ -497,6 +521,19 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
         start,
         scrollTo: (offset) => virtualizer.scrollToOffset(offset, { behavior: 'instant' }),
       });
+    },
+    firstVisibleIndex: () => {
+      const element = scrollRef.current;
+      if (!element || rowsRef.current.length === 0) return -1;
+      return virtualizer.getVirtualItemForOffset(element.scrollTop + topInset.current)?.index ?? rowsRef.current.length - 1;
+    },
+    band: () => {
+      const rect = scrollRef.current?.getBoundingClientRect();
+      return rect ? { top: rect.top + topInset.current, bottom: rect.bottom, left: rect.left, right: rect.right } : { top: 0, bottom: 0, left: 0, right: 0 };
+    },
+    setTopInset: (px) => {
+      topInset.current = px;
+      padStart();
     },
   }));
 
@@ -622,6 +659,31 @@ const focusIsHereOrNowhere = (root: HTMLElement | null) => {
   const active = document.activeElement;
   return active === null || active === document.body || (root?.contains(active) ?? false);
 };
+
+// UX wave U3b, landing 2 (M7; decisions 24 and 25): the pixels kept above a prompt or message the keyboard brought to
+// the top; how long after a pointer press on a message its focus counts as the pointer's (Desktop's test); how long the
+// prompt's tint lasts, past its 1.2 s fade, before it is taken off where no animation ended it
+const KEYED_GAP = 20;
+const POINTER_FOCUS_MS = 500;
+const TINT_MS = 1300;
+const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+// A scroll input of the reader's own on the list: a wheel, a touch, a press on it (its scroll bar), or a key that
+// scrolls it unmodified
+const SCROLL_KEYS: ReadonlySet<string> = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
+// The tint on a row's bubble (`transcript.css`), taken off when its fade ends, or after it where no animation ran
+function tint(element: HTMLElement): void {
+  element.setAttribute('data-tint', '');
+  const ended = (event: AnimationEvent) => {
+    if (event.animationName === 'transcript-prompt-tint') off();
+  };
+  const timer = setTimeout(() => off(), TINT_MS);
+  element.addEventListener('animationend', ended);
+  function off() {
+    clearTimeout(timer);
+    element.removeEventListener('animationend', ended);
+    element.removeAttribute('data-tint');
+  }
+}
 
 const NO_TAIL: readonly Row[] = [];
 const NOTHING_WITHDRAWN: ReadonlySet<string> = new Set();
@@ -854,10 +916,85 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
     readerMoved.current = true;
   }, []);
 
+  // UX wave U3b, landing 2 (M7; decisions 24 and 25, Interfaces §I): the prompt chords and the message arrows, over the
+  // rows the list draws. A chord steps from the prompt it last jumped to while the reader has not moved the list since
+  // (no scroll input of theirs, no other jump), else from the first row in view.
+  const drawn = useRef<readonly Row[]>(NO_ROWS);
+  useLayoutEffect(() => {
+    drawn.current = requests.rows; // UX wave U3b, landing 2 (M7): what the keys step over
+  }, [requests.rows]);
+  const lastPrompt = useRef<{ id: RowId; asked: boolean } | null>(null);
+  const tinted = useRef<RowId | null>(null);
+  const pointed = useRef<{ row: Element | null; at: number }>({ row: null, at: -Infinity });
+  const pointerFocused = useRef<Element | null>(null);
+  const prompt = useCallback((direction: -1 | 1, from: 'transcript' | 'elsewhere') => {
+    const list = listRef.current;
+    if (!list) return;
+    const rows = drawn.current;
+    const last = lastPrompt.current;
+    const at = last === null || last.asked ? -1 : rows.findIndex((row) => row.id === last.id);
+    const to = stepFrom(rows, isPromptStop, at === -1 ? list.firstVisibleIndex() : at, direction);
+    if (to === -1) {
+      // past the last prompt, the list's end; at the first loaded one, the top of what is loaded
+      lastPrompt.current = null;
+      if (direction === 1) list.scrollToEnd();
+      else if (rows.length > 0) list.scrollToIndex(0, 'start');
+      return;
+    }
+    const id = rows[to]!.id;
+    lastPrompt.current = { id, asked: true };
+    tinted.current = id;
+    useTranscriptStore.getState().jumpTo(storeKey, id, { align: 'start', gap: KEYED_GAP, ...(from === 'elsewhere' && { focus: false as const }) });
+  }, [storeKey]);
+  // The reader's own scroll input ends the chord's place
+  const scrolledByReader = useCallback(() => {
+    lastPrompt.current = null;
+  }, []);
+  const pointerDown = useCallback((event: ReactPointerEvent) => {
+    moved();
+    scrolledByReader();
+    pointed.current = { row: event.target instanceof Element ? event.target.closest('[data-message]') : null, at: performance.now() };
+  }, [moved, scrolledByReader]);
+  // A message's focus is the pointer's when a pointer press on that message came in the 500 ms before it
+  const focused = useCallback((event: ReactFocusEvent) => {
+    const target = event.target;
+    if (!target.hasAttribute('data-message')) return;
+    const { row, at } = pointed.current;
+    pointerFocused.current = row === target && performance.now() - at <= POINTER_FOCUS_MS ? target : null;
+  }, []);
+  const keyDown = useCallback((event: ReactKeyboardEvent) => {
+    moved();
+    const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+    if (plain && SCROLL_KEYS.has(event.key)) scrolledByReader();
+    // ↑ and ↓ between messages: only on a message's own wrapper, focused from the keyboard (a jump), never the pointer
+    if (!plain || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
+    const target = event.target as Element;
+    if (target !== document.activeElement || !target.hasAttribute('data-message') || pointerFocused.current === target) return;
+    const rows = drawn.current;
+    const at = rows.findIndex((row) => rowElementId(idPrefix, row.id) === target.id);
+    if (at === -1) return;
+    event.preventDefault();
+    const to = stepFrom(rows, isMessageStop, at, event.key === 'ArrowUp' ? -1 : 1);
+    if (to !== -1) useTranscriptStore.getState().jumpTo(storeKey, rows[to]!.id, { align: 'start', gap: KEYED_GAP });
+  }, [moved, scrolledByReader, idPrefix, storeKey]);
+  const wheeled = useCallback(() => {
+    moved();
+    scrolledByReader();
+  }, [moved, scrolledByReader]);
+  // A session's transcript offers the keys its controls while mounted (the desk's too; nothing asks there)
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (variant !== 'session' || root === null) return;
+    return registerPaneControls({ root, prompt, find: null });
+  }, [variant, prompt]);
+
   // A jump (store.jumpTo): the store has already opened what holds the row; scroll it into place, then focus it once
   // the virtualiser has mounted it. A fold of its turn still running is called off (W8), or it would take the row away.
   useLayoutEffect(() => {
     if (!jump) return;
+    // UX wave U3b, landing 2 (M7): the chord's place is the prompt it asked for, and no other jump's
+    const chord = lastPrompt.current;
+    if (chord !== null) lastPrompt.current = chord.id === jump.rowId ? { id: chord.id, asked: false } : null;
     if (!jump.reissued) {
       readerMoved.current = false;
       handledFocus.current = null;
@@ -869,9 +1006,20 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
     const turn = index >= 0 ? rows[index].turnId : null;
     if (turn !== null) motion.unfold(turn);
     if (index >= 0) motion.unfoldRowsHolding(rows[index]); // board ticket 850: and a fold of the stretch or branch holding it
-    if (index >= 0) listRef.current?.scrollToIndex(index, jump.align);
+    if (index >= 0) listRef.current?.scrollToIndex(index, jump.align, jump.gap);
     const frame = requestAnimationFrame(() => {
       const element = document.getElementById(rowElementId(idPrefix, jump.rowId));
+      // UX wave U3b, landing 2 (M7; decision 24): a prompt a chord brought to the top is tinted, fading in 1.2 s
+      if (tinted.current === jump.rowId) {
+        tinted.current = null;
+        if (element && !reducedMotion()) tint(element);
+      }
+      // UX wave U3b, landing 2 (M7; Interfaces §G): a jump that leaves the keyboard where it is counts as shown once scrolled
+      if (jump.keepFocus) {
+        handledFocus.current = jump.focus;
+        useTranscriptStore.getState().jumpHandled(storeKey, jump.nonce);
+        return;
+      }
       // A cell, standalone (its id is also the row id) or inside a group, takes focus itself when it is focusable
       // (M4's denied cell), else through its own disclosure button; any other row focuses its wrapper.
       const cell = element?.querySelector<HTMLElement>(`[data-cell-id="${CSS.escape(jump.focus)}"]`);
@@ -919,7 +1067,7 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
       {context.actions.useRunningLaunch !== undefined && launchSession !== null && <RunningLaunch actions={context.actions} appSessionId={launchSession} store={editAbove} />}
       <WaitingViewProvider view={requests.view} settling={requests.settling}>
       {/* the history read's state, for a scene to settle on: `loading` from the read's start, not from the spinner's half second */}
-      <div ref={rootRef} className={`transcript relative min-h-0 ${className ?? ''}`} data-hydration={failed !== null ? 'failed' : reading ? 'loading' : 'ready'} onWheel={moved} onTouchMove={moved} onPointerDown={moved} onKeyDown={moved}>
+      <div ref={rootRef} className={`transcript relative min-h-0 ${className ?? ''}`} data-hydration={failed !== null ? 'failed' : reading ? 'loading' : 'ready'} onWheel={wheeled} onTouchMove={wheeled} onPointerDown={pointerDown} onKeyDown={keyDown} onFocus={focused}>
         <TranscriptList id={listElementId(idPrefix)} rows={requests.rows} renderRow={renderRow} onFollowChange={followChange} handle={listRef} className="h-full" takeCarried={takeCarried} onLeave={leave} estimate={estimate} onMounted={mountedChanged} />
         {reach !== null ? (
           // A jump to a message older than what is loaded: its pages on their way, with the reader able to give up, or
