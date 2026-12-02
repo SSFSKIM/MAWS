@@ -19,8 +19,10 @@ export interface ResumeReading {
 export interface CacheReading {
   fiveMinute: number;
   oneHour: number;
+  replies: number;
   read: number;
   skipped: number;
+  rootUnreadable: boolean;
   days: number;
   files: number;
 }

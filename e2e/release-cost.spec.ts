@@ -14,14 +14,16 @@
 //     reads `idle`); the row is opened again, a prompt typed and sent from the composer, and Send to the first painted row
 //     of the reply timed in the page (e2e/support/prestart-measure.ts's stamps), the resumed launch's spawn to its
 //     initialize row read from its journal by the real-profile reading's own rule (scripts/resume-times.mjs);
-//   - each resume's first request against the last request before the release, segment by segment in the cache's order
-//     up to the new user message, with each segment's size and the cache lifetime its markers name, and whether each
-//     server's tools reach the model before and after (test/support/release-cost.ts); the size's own control says what
-//     a live turn rewrites anyway, so that only what the live turn kept is put to the release.
-// Recorded with no bound: the medians, the per-request segment readings (sizes and lifetimes, no content, so a verdict can
+//   - each resume's first request against the last request before the release, block by block in the cache's order up
+//     to the new user message, with each block's size and its own marker's lifetime, and how each server's tools reach
+//     the model before and after (test/support/release-cost.ts: listed, deferred, named or absent); each size's live
+//     control turn is read the same way beside its runs.
+// Recorded with no bound: the medians, the per-request block readings (sizes and lifetimes, no content, so a verdict can
 // be recomputed), the controls and the verdict Design §3 asks for, in the log, as an annotation and in
-// test-results/release-cost.json. Asserted: both servers' tools reach the model before any release, and every run
-// released, resumed with its three hooks run, and painted its reply; a tool missing after a resume is recorded, not failed.
+// test-results/release-cost.json. Asserted: both servers answered `initialize` and `tools/list` before any release and
+// again on every resume, and every run released, resumed with its three hooks run, and painted its reply. How the tools
+// reach the model is recorded, never asserted: the pinned engine may defer them behind tool search, and then the tool
+// list's order, the likeliest break, is not exercised, which the record says.
 //
 // In the measured group e2e:prestart-engine (its script sets MAWS_PRESTART_ENGINE_PERF=1 and the foreground), whose gate
 // job provisions the pinned engine.
@@ -35,7 +37,7 @@ import { machineLoad } from '../test/support/latency-budget';
 import { markerOf } from '../test/support/latency-engine';
 import { writeLoadTranscript, type LoadTranscript } from '../test/support/load-transcript';
 import { markerHookCommand, publicText } from '../test/support/prestart-latency';
-import { cacheMarkers, comparePrefix, costAt, releaseCostVerdict, summarizeSize, toolVisibility, turnRequest, type CacheMarker, type PrefixReading, type ReleaseRun } from '../test/support/release-cost';
+import { cacheMarkers, comparePrefix, prefixAt, releaseCostVerdict, summarizeSize, toolVisibility, turnRequest, type CacheMarker, type PrefixReading, type ReleaseRun, type Visibility } from '../test/support/release-cost';
 import { invoke, value } from './support/c7-replay';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { startModelStub, textTurn, type ModelStub } from './support/model-stub';
@@ -70,12 +72,13 @@ const hooksIn = (dir: string) => HOOK_NUMBERS.map((n) => ({ type: 'command', com
 const tagOf = (k: number) => `⟨${k}⟩`;
 let turn = 0; // the turn being played, numbered across both sizes, so every reply's marker and every prompt's tag is its own
 
-type Visibility = ReturnType<typeof toolVisibility>;
+type Seen = Record<string, Visibility>;
 // Two requests compared: the prefix reading, each request's markers and how each MCP tool reaches the model in each
 interface Comparison {
   prefix: PrefixReading;
   markers: { before: CacheMarker[]; after: CacheMarker[] };
-  tools: { before: Visibility; after: Visibility };
+  tools: { before: Seen; after: Seen };
+  toolOrderExercised: boolean; // an MCP tool sat in the earlier request's tool list itself, so its order could break the prefix
 }
 interface Run {
   k: number;
@@ -84,7 +87,7 @@ interface Run {
   firstKeyToSendMs: number | null;
   launchToReadyMs: number | null;
   compared: Comparison | null;
-  serversConnected: Record<string, number> | null; // each server's `initialize` count over this resume: supporting evidence
+  serversUp: ServerCalls | null; // each server's `initialize` and `tools/list` over this resume
   error: string | null;
 }
 interface SizeRecord {
@@ -100,8 +103,14 @@ type Row = { direction?: string; frame?: { event?: string; reason?: unknown } };
 const rowsOf = (file: string): Row[] => (existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line) as Row]; } catch { return []; } }) : []);
 const status = async (page: Page, id: string) => value(await invoke(page, 'session.status', { appSessionId: id as never }));
 const record = async (page: Page, engineSessionId: string) => value(await invoke(page, 'session.list', { includeArchived: true })).sessions.find((r) => r.engineSessionId === engineSessionId) ?? null;
-// Each server's `initialize` requests in the servers' shared log
-const initializations = (log: string): Record<string, number> => Object.fromEntries(Object.keys(SERVERS).map((name) => [name, (existsSync(log) ? readFileSync(log, 'utf8').split('\n') : []).filter((line) => line.includes(`"server":"${name}"`) && line.includes('"method":"initialize"')).length]));
+// Each server's `initialize` and `tools/list` requests in the servers' shared log: the server up and its tools asked for
+type ServerCalls = Record<string, { initialize: number; toolsList: number }>;
+function serverCalls(log: string): ServerCalls {
+  const rows = (existsSync(log) ? readFileSync(log, 'utf8').split('\n') : []).flatMap((line) => { try { return [JSON.parse(line) as { server?: string; method?: string | null }]; } catch { return []; } });
+  return Object.fromEntries(Object.keys(SERVERS).map((name) => [name, { initialize: rows.filter((r) => r.server === name && r.method === 'initialize').length, toolsList: rows.filter((r) => r.server === name && r.method === 'tools/list').length }]));
+}
+const since = (now: ServerCalls, then: ServerCalls): ServerCalls => Object.fromEntries(Object.entries(now).map(([name, c]) => [name, { initialize: c.initialize - (then[name]?.initialize ?? 0), toolsList: c.toolsList - (then[name]?.toolsList ?? 0) }]));
+const down = (calls: ServerCalls) => Object.entries(calls).flatMap(([name, c]) => [...(c.initialize < 1 ? [`${name} answered no initialize`] : []), ...(c.toolsList < 1 ? [`${name} was asked no tools/list`] : [])]);
 
 // The session's row opened in a tab, its composer in front
 async function openTab(page: Page, id: string): Promise<void> {
@@ -167,9 +176,12 @@ function compare(stub: ModelStub, previous: number, k: number, split: number, la
     prefix: comparePrefix(before.body, after.body),
     markers: { before: cacheMarkers(before.body), after: cacheMarkers(after.body) },
     tools: { before: toolVisibility(before.body, TOOL_NAMES), after: toolVisibility(after.body, TOOL_NAMES) },
+    toolOrderExercised: TOOL_NAMES.some((name) => toolListOf(before.body).includes(name)),
   };
 }
-const unseen = (tools: Visibility) => Object.entries(tools).filter(([, how]) => how === 'absent').map(([name]) => name);
+const toolListOf = (body: Record<string, unknown>) => (Array.isArray(body.tools) ? body.tools : []).map((t: { name?: unknown }) => t?.name);
+const unseen = (tools: Seen) => Object.entries(tools).filter(([, how]) => how === 'absent').map(([name]) => name);
+const seenWords = (tools: Seen) => [...new Set(Object.values(tools))].map((how) => `${Object.values(tools).filter((h) => h === how).length} ${how}`).join(', ');
 
 async function measureSize(size: (typeof SIZES)[number], stub: ModelStub, roots: string[], open: (text: string) => string): Promise<SizeRecord> {
   const out: SizeRecord = { label: size.label, transcript: null, control: null, runs: [], error: null };
@@ -209,19 +221,19 @@ async function measureSize(size: (typeof SIZES)[number], stub: ModelStub, roots:
     await playTurn(maws, stub, id, first, { timed: false, label: `${size.label} first turn` });
     const split = stub.requests.length;
     await playTurn(maws, stub, id, first + 1, { timed: false, label: `${size.label} control turn` });
+    // the premise: both servers up, their tools asked for, before any release
+    const notUp = down(serverCalls(serverLog));
+    if (notUp.length > 0) throw new Error(`${size.label}: the premise failed before any release: ${notUp.join('; ')}`);
     out.control = compare(stub, first, first + 1, split, `${size.label} control`);
-    // the premise: both servers' tools reach the model, listed, deferred or named, before any release
-    const missing = [...new Set([...unseen(out.control.tools.before), ...unseen(out.control.tools.after)])];
-    if (missing.length > 0) throw new Error(`${size.label}: the premise failed: ${missing.join(', ')} did not reach the model before any release`);
     for (let i = 1; i <= RESUMES; i++) {
       const k = turn + 1;
       const label = `${size.label} resume ${i}`;
-      const run: Run = { k: i, sendToPaintMs: null, firstKeyToPaintMs: null, firstKeyToSendMs: null, launchToReadyMs: null, compared: null, serversConnected: null, error: null };
+      const run: Run = { k: i, sendToPaintMs: null, firstKeyToPaintMs: null, firstKeyToSendMs: null, launchToReadyMs: null, compared: null, serversUp: null, error: null };
       out.runs.push(run);
       try {
         await release(page, id, label);
         const stopAt = stub.requests.length;
-        const serversBefore = initializations(serverLog);
+        const callsBefore = serverCalls(serverLog);
         for (const n of HOOK_NUMBERS) rmSync(hookMarker(hooks, n), { force: true });
         await openTab(page, id);
         const timed = (await playTurn(maws, stub, id, k, { timed: true, label }))!;
@@ -231,8 +243,9 @@ async function measureSize(size: (typeof SIZES)[number], stub: ModelStub, roots:
         const launch = launchOf(rowsOf((await status(page, id)).journalPath));
         if (launch === null || !launch.resume) throw new Error(`${label}: the launch after the release did not resume the transcript`);
         run.launchToReadyMs = launch.readyMs;
-        const serversAfter = initializations(serverLog);
-        run.serversConnected = Object.fromEntries(Object.keys(SERVERS).map((name) => [name, serversAfter[name]! - serversBefore[name]!]));
+        run.serversUp = since(serverCalls(serverLog), callsBefore);
+        const notUp = down(run.serversUp);
+        if (notUp.length > 0) throw new Error(`${label}: on the resume ${notUp.join('; ')}`);
         const missingHooks = HOOK_NUMBERS.filter((n) => !existsSync(hookMarker(hooks, n)));
         if (missingHooks.length > 0) throw new Error(`${label}: SessionStart hook ${missingHooks.join(', ')} of 3 did not run on the resume`);
         run.compared = compare(stub, k - 1, k, stopAt, label);
@@ -258,15 +271,23 @@ async function measureSize(size: (typeof SIZES)[number], stub: ModelStub, roots:
 }
 
 const ms = (n: number | null) => (n === null ? 'none' : `${Math.round(n)} ms`);
-// A comparison in a few words: where it first differs, how many segments differ, and what the earlier request had cached
-// that would still be held `idleMs` later (a resume's: the default idle time; a live turn's: none) and the later one did
-// not repeat
+// A comparison in a few words: where it first differs, the earlier request's markers live and lapsed `idleMs` later (a
+// resume's: the default idle time; a live turn's: none) and the bytes of that still-live prefix the later one no longer
+// shares, and how the MCP tools reach the model
 function comparisonLine(c: Comparison | null, idleMs: number): string {
   if (c === null) return 'not compared';
-  const ttls = [...new Set([...c.markers.before, ...c.markers.after].map((m) => m.ttl))].join(', ') || 'none';
+  const live = prefixAt(c.prefix, idleMs);
   const gone = unseen(c.tools.after).filter((name) => !unseen(c.tools.before).includes(name));
-  const prefix = c.prefix.identical ? 'identical' : `differs at ${c.prefix.firstDifference} (${c.prefix.differences.length} segments; ${costAt(c.prefix, idleMs).lostBytes} bytes of live cache not repeated)`;
-  return `prefix ${prefix}, markers ${ttls}${gone.length === 0 ? '' : `, ${gone.join(', ')} no longer reach the model`}`;
+  const prefix = c.prefix.identical ? 'identical' : `differs at ${c.prefix.firstDifference} (${c.prefix.differences.length} blocks)`;
+  const markers = `${live.liveMarkers} live and ${live.lapsedMarkers} lapsed markers (${[...new Set(c.markers.before.map((m) => m.ttl))].join(', ') || 'none'})`;
+  const tools = `MCP tools ${seenWords(c.tools.before)}${c.toolOrderExercised ? '' : ', tool order not exercised'}`;
+  return `prefix ${prefix}, ${markers}, ${live.notSharedBytes} bytes of still-live prefix no longer shared, ${tools}${gone.length === 0 ? '' : `, ${gone.join(', ')} no longer reach the model`}`;
+}
+// Whether any comparison of the size had an MCP tool in the tool list itself, where its order could break the prefix
+function orderWords(size: SizeRecord): string {
+  const comparisons = [size.control, ...size.runs.map((r) => r.compared)].filter((c): c is Comparison => c !== null);
+  const exercised = comparisons.filter((c) => c.toolOrderExercised).length;
+  return exercised === 0 ? 'the tool list\'s order not exercised (no MCP tool was in it)' : `the tool list's order exercised in ${exercised} of ${comparisons.length} comparisons`;
 }
 const runLine = (run: Run) => `Send to first row ${ms(run.sendToPaintMs)} (first key to first row ${ms(run.firstKeyToPaintMs)}), launch to ready ${ms(run.launchToReadyMs)}, ${comparisonLine(run.compared, DEFAULT_IDLE_MS)}${run.error === null ? '' : `; failed: ${run.error.split('\n')[0]}`}`;
 
@@ -290,7 +311,7 @@ test('what a release costs: Send to first row after an idle release, and what th
     prefix: run.compared?.prefix ?? null, error: run.error,
   })), { control: s.control?.prefix ?? null, idleMs: DEFAULT_IDLE_MS }));
   const verdict = releaseCostVerdict(summaries, { idleMs: DEFAULT_IDLE_MS });
-  const line = `release-cost: ${summaries.map((s, i) => `${s.label} Send to first row median ${ms(s.medianSendToPaintMs)} (first key to first row ${ms(s.medianFirstKeyToPaintMs)}; launch to ready ${ms(s.medianLaunchToReadyMs)}; ${s.counted} of ${RESUMES} runs), prefix identical on ${s.identical} of ${s.compared}, its live control ${comparisonLine(sizes[i]!.control, 0)}, cache lifetimes ${s.lifetimes.join(', ') || 'none named'}`).join('; ')}. ${verdict.join(' ')}`;
+  const line = `release-cost: ${summaries.map((s, i) => `${s.label} Send to first row median ${ms(s.medianSendToPaintMs)} (first key to first row ${ms(s.medianFirstKeyToPaintMs)}; launch to ready ${ms(s.medianLaunchToReadyMs)}; ${s.counted} of ${RESUMES} runs), prefix identical on ${s.identical} of ${s.compared}, its live control ${comparisonLine(sizes[i]!.control, 0)}, cache lifetimes ${s.lifetimes.join(', ') || 'none named'}, ${orderWords(sizes[i]!)}`).join('; ')}. ${verdict.join(' ')}`;
   const info = test.info();
   mkdirSync(info.project.outputDir, { recursive: true });
   writeFileSync(join(info.project.outputDir, 'release-cost.json'), `${JSON.stringify({
@@ -304,7 +325,7 @@ test('what a release costs: Send to first row after an idle release, and what th
   info.annotations.push({ type: 'release-cost', description: line });
 
   const failures = sizes.flatMap((s) => [...(s.error === null ? [] : [`${s.label}: ${s.error}`]), ...s.runs.flatMap((r) => (r.error === null ? [] : [`${s.label} resume ${r.k}: ${r.error}`]))]);
-  expect(failures, 'both servers\' tools reached the model before any release, and every run released, resumed with its hooks, painted its reply, and was compared').toEqual([]);
+  expect(failures, 'both servers were up before any release and on every resume, and every run released, resumed with its hooks, painted its reply, and was compared').toEqual([]);
   expect(sizes.map((s) => s.runs.length), 'five resumes at each size').toEqual(SIZES.map(() => RESUMES));
 });
 

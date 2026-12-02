@@ -1,15 +1,16 @@
 // What a release costs (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, M16), proved before any Mac run:
-// the request prefix compared byte for byte in the cache's order, what of it the earlier request's markers keep cached
-// past the idle time, how a resume's difference is laid at the release's door or not, and the verdict the owner is shown.
+// the request prefix compared byte for byte in the cache's order, block by block, what of it the earlier request's
+// markers keep live past the idle time, each at its own block and lifetime, and the verdict the owner is shown, which
+// says only what the runs showed.
 import { describe, expect, it } from 'vitest';
-import { cacheMarkers, comparePrefix, costAt, lifetimeMs, releaseCostVerdict, summarizeSize, toolVisibility, turnRequest, type PrefixReading, type ReleaseRun } from './release-cost';
+import { cacheMarkers, comparePrefix, lifetimeMs, prefixAt, releaseCostVerdict, summarizeSize, toolVisibility, turnRequest, type PrefixReading, type ReleaseRun } from './release-cost';
 
 const tool = (name: string, extra: Record<string, unknown> = {}) => ({ name, description: `${name} tool`, input_schema: { type: 'object', properties: {} }, ...extra });
 const FIVE = { type: 'ephemeral' };
 const HOUR = { type: 'ephemeral', ttl: '1h' };
 const IDLE = 15 * 60_000;
 const TOOLS = ['Bash', 'Read', 'mcp__alpha__lookup', 'mcp__beta__annotate'];
-// A request as the engine sends one: tools (the last marked `toolMark`), system blocks, and messages
+// A request as the engine sends one: tools (the last marked `toolMark`), system blocks (the last kept 5 min), and messages
 const request = (messages: unknown[], over: { toolMark?: object; tools?: string[]; system?: string } = {}) => {
   const names = over.tools ?? TOOLS;
   return {
@@ -20,66 +21,74 @@ const request = (messages: unknown[], over: { toolMark?: object; tools?: string[
     stream: true,
   };
 };
-const user = (text: string, mark?: object) => ({ role: 'user', content: [{ type: 'text', text, ...(mark && { cache_control: mark }) }] });
-const assistant = (text: string) => ({ role: 'assistant', content: [{ type: 'text', text }] });
+const block = (text: string, mark?: object) => ({ type: 'text', text, ...(mark && { cache_control: mark }) });
+const user = (text: string, mark?: object) => ({ role: 'user', content: [block(text, mark)] });
+const assistant = (text: string) => ({ role: 'assistant', content: [block(text)] });
 const history = [user('first prompt'), assistant('first reply')];
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 const toolBytes = (names = TOOLS) => names.reduce((n, name) => n + bytes(tool(name)), 0);
-const systemBytes = bytes({ type: 'text', text: 'You are the engine.' }) + bytes({ type: 'text', text: 'The environment.' });
+const systemBytes = bytes(block('You are the engine.')) + bytes(block('The environment.'));
 const MOVED = ['Bash', 'Read', 'mcp__beta__annotate', 'mcp__alpha__lookup'];
 
 describe('the request prefix, before the stop against after the resume', () => {
-  it('is identical when every segment of the earlier request repeats at its place, markers set aside, and keeps each segment’s size and marker', () => {
+  it('is identical when every block of the earlier request repeats at its place, markers set aside, and keeps each block’s size, role and own marker', () => {
     const before = request([...history, user('prompt 1', FIVE)], { toolMark: HOUR });
     const after = request([...history, user('prompt 1'), assistant('reply'), user('prompt 2', FIVE)], { toolMark: HOUR });
     const reading = comparePrefix(before, after);
     expect(reading).toMatchObject({ identical: true, firstDifference: null, differences: [] });
-    expect(reading.beforeBytes).toBe(toolBytes() + systemBytes + [...history, user('prompt 1')].reduce((n, m) => n + bytes(m), 0));
+    expect(reading.beforeBytes).toBe(toolBytes() + systemBytes + bytes(block('first prompt')) + bytes(block('first reply')) + bytes(block('prompt 1')));
     expect(reading.sharedBytes).toBe(reading.beforeBytes);
-    expect(reading.before.map((s) => [s.where, s.ttl, s.same])).toEqual([
-      ['tools[0]', null, true], ['tools[1]', null, true], ['tools[2]', null, true], ['tools[3]', '1h', true],
-      ['system[0]', null, true], ['system[1]', '5m', true],
-      ['messages[0]', null, true], ['messages[1]', null, true], ['messages[2]', '5m', true],
+    expect(reading.before.map((s) => [s.where, s.role ?? null, s.ttl, s.same])).toEqual([
+      ['tools[0]', null, null, true], ['tools[1]', null, null, true], ['tools[2]', null, null, true], ['tools[3]', null, '1h', true],
+      ['system[0]', null, null, true], ['system[1]', null, '5m', true],
+      ['messages[0].content[0]', 'user', null, true], ['messages[1].content[0]', 'assistant', null, true], ['messages[2].content[0]', 'user', '5m', true],
     ]);
     expect(reading.before[0]!.bytes).toBe(bytes(tool('Bash')));
-    expect(reading.after.map((s) => s.where).at(-1)).toBe('messages[4]');
+    expect(reading.after.map((s) => s.where).at(-1)).toBe('messages[4].content[0]');
     expect(reading.tools).toEqual({ before: TOOLS, after: TOOLS });
   });
 
-  it('lists every segment not repeated at its place, not only the first', () => {
+  it('lists every block not repeated at its place, not only the first; a role is part of a block', () => {
     const before = request([...history, user('prompt 1', FIVE)]);
     const after = request([history[0], assistant('first reply, re-rendered'), user('prompt 1'), assistant('reply'), user('prompt 2')], { tools: MOVED });
     const reading = comparePrefix(before, after);
     expect(reading.firstDifference).toBe('tools[2]');
-    expect(reading.differences).toEqual(['tools[2]', 'tools[3]', 'messages[1]']);
+    expect(reading.differences).toEqual(['tools[2]', 'tools[3]', 'messages[1].content[0]']);
     expect(reading.sharedBytes).toBe(bytes(tool('Bash')) + bytes(tool('Read')));
-    expect(comparePrefix(before, request([user('prompt 2')])).differences).toEqual(['messages[0]', 'messages[1]', 'messages[2]']);
+    expect(comparePrefix(before, request([user('first prompt'), user('first reply'), user('prompt 1')])).differences).toEqual(['messages[1].content[0]']);
   });
 
   it('reads a string system prompt and string message content as one segment each', () => {
     const plain = { tools: [], system: 'You are the engine.', messages: [{ role: 'user', content: 'hello' }] };
-    expect(comparePrefix(plain, { ...plain, messages: [...plain.messages, { role: 'assistant', content: 'hi' }] })).toMatchObject({ identical: true, before: [{ where: 'system', ttl: null }, { where: 'messages[0]', ttl: null }] });
+    expect(comparePrefix(plain, { ...plain, messages: [...plain.messages, { role: 'assistant', content: 'hi' }] })).toMatchObject({ identical: true, before: [{ where: 'system', ttl: null }, { where: 'messages[0]', role: 'user', ttl: null }] });
   });
 });
 
-describe('what of the prefix is still cached at the idle time, and what the resume loses of it', () => {
+describe('the still-live prefix at the idle time, and what of it the resume no longer shares', () => {
   it('keeps only what a marker of the earlier request outlives the idle time with: a history change behind a 5 min marker loses nothing at 15 min', () => {
     const before = request([...history, user('prompt 1', FIVE)], { toolMark: HOUR }); // tools for an hour, the rest for 5 min
     const after = request([history[0], assistant('re-rendered'), user('prompt 1'), user('prompt 2')], { toolMark: HOUR });
     const reading = comparePrefix(before, after);
-    expect(reading.differences).toEqual(['messages[1]']);
-    expect(costAt(reading, IDLE)).toEqual({ liveCachedBytes: toolBytes(), lostBytes: 0, liveMarkers: ['tools[3]'] });
-    // with no idle time at all every marker is live, and the same change re-writes the history after it
-    expect(costAt(reading, 0).lostBytes).toBe(reading.beforeBytes - reading.sharedBytes);
-    // a tool order that moves, under the hour's marker, loses the tools' cached prefix past the change
+    expect(reading.differences).toEqual(['messages[1].content[0]']);
+    expect(prefixAt(reading, IDLE)).toEqual({ liveMarkers: 1, lapsedMarkers: 2, through: 'tools[3]', ttl: '1h', liveBytes: toolBytes(), notSharedBytes: 0 });
+    // with no idle time every marker is live, and the same change leaves the history after it unshared
+    expect(prefixAt(reading, 0)).toMatchObject({ liveMarkers: 3, lapsedMarkers: 0, notSharedBytes: reading.beforeBytes - reading.sharedBytes });
+    // a tool order that moves, under the hour's marker, leaves the tools' still-live prefix past the change unshared
     const moved = comparePrefix(before, request(after.messages, { toolMark: HOUR, tools: MOVED }));
-    expect(costAt(moved, IDLE)).toMatchObject({ liveCachedBytes: toolBytes(), lostBytes: toolBytes() - bytes(tool('Bash')) - bytes(tool('Read')) });
+    expect(prefixAt(moved, IDLE)).toMatchObject({ liveBytes: toolBytes(), notSharedBytes: toolBytes() - bytes(tool('Bash')) - bytes(tool('Read')) });
+  });
+
+  it('applies each marker at its own block: a message whose first block is kept an hour and second 5 min loses nothing at 15 min when only the second changes', () => {
+    const turn = (second: string) => ({ role: 'user', content: [block('the long context', HOUR), block(second, FIVE)] });
+    const reading = comparePrefix(request([turn('a note')]), request([turn('another note'), user('prompt 2')]));
+    expect(reading.differences).toEqual(['messages[0].content[1]']);
+    expect(prefixAt(reading, IDLE)).toMatchObject({ liveMarkers: 1, lapsedMarkers: 2, through: 'messages[0].content[0]', notSharedBytes: 0 });
   });
 
   it('claims nothing for a 1 h marker that appears only after the resume', () => {
     const before = request([...history, user('prompt 1', FIVE)]);
     const after = request([user('other'), user('prompt 2', HOUR)], { toolMark: HOUR, tools: ['Read', 'Bash', 'mcp__alpha__lookup', 'mcp__beta__annotate'] });
-    expect(costAt(comparePrefix(before, after), IDLE)).toEqual({ liveCachedBytes: 0, lostBytes: 0, liveMarkers: [] });
+    expect(prefixAt(comparePrefix(before, after), IDLE)).toEqual({ liveMarkers: 0, lapsedMarkers: 2, through: null, ttl: null, liveBytes: 0, notSharedBytes: 0 });
   });
 
   it('is computed again from a reading kept as JSON, with no content in it', () => {
@@ -88,7 +97,7 @@ describe('what of the prefix is still cached at the idle time, and what the resu
     const kept = JSON.parse(JSON.stringify(reading)) as PrefixReading;
     expect(JSON.stringify(kept)).not.toContain('secret');
     expect(JSON.stringify(kept)).not.toContain('first reply');
-    expect(costAt(kept, IDLE)).toEqual(costAt(reading, IDLE));
+    expect(prefixAt(kept, IDLE)).toEqual(prefixAt(reading, IDLE));
   });
 });
 
@@ -107,10 +116,16 @@ describe('the cache markers and their lifetime', () => {
 });
 
 describe('the MCP servers’ tools as the model sees them', () => {
-  it('reads each tool as listed, listed deferred, named only in the request’s text, or absent', () => {
-    const body = { tools: [tool('Bash'), tool('mcp__alpha__lookup'), tool('mcp__alpha__summarize', { defer_loading: true })], messages: [user('<available-deferred-tools>mcp__beta__annotate</available-deferred-tools>')] };
-    expect(toolVisibility(body, ['mcp__alpha__lookup', 'mcp__alpha__summarize', 'mcp__beta__annotate', 'mcp__beta__search'])).toEqual({
-      mcp__alpha__lookup: 'listed', mcp__alpha__summarize: 'deferred', mcp__beta__annotate: 'named', mcp__beta__search: 'absent',
+  it('reads each tool as listed, deferred (marked so in the list, or named in the engine’s deferred-tools reminder), named elsewhere, or absent', () => {
+    const body = {
+      tools: [tool('Bash'), tool('DeferredToolPlaceholder'), tool('mcp__alpha__lookup'), tool('mcp__alpha__summarize', { defer_loading: true })],
+      system: [block('You are the engine.')],
+      messages: [
+        { role: 'user', content: [block('<system-reminder>\nThe following deferred tools are now available via ToolSearch:\nmcp__beta__annotate\n</system-reminder>'), block('use mcp__gamma__ping please')] },
+      ],
+    };
+    expect(toolVisibility(body, ['mcp__alpha__lookup', 'mcp__alpha__summarize', 'mcp__beta__annotate', 'mcp__gamma__ping', 'mcp__beta__search'])).toEqual({
+      mcp__alpha__lookup: 'listed', mcp__alpha__summarize: 'deferred', mcp__beta__annotate: 'deferred', mcp__gamma__ping: 'named', mcp__beta__search: 'absent',
     });
   });
 });
@@ -133,58 +148,57 @@ describe('the turn’s request among the stand-in’s', () => {
   });
 });
 
-// Readings for the summaries: the earlier request with tools for an hour and the rest for 5 min
-const BEFORE = request([...history, user('prompt 1', FIVE)], { toolMark: HOUR });
+// Readings for the summaries. HOUR_TOOLS: the earlier request keeps its tools an hour and the rest 5 min; FIVE_ONLY:
+// every marker 5 min, as the first mini run's requests were
+const HOUR_TOOLS = request([...history, user('prompt 1', FIVE)], { toolMark: HOUR });
+const FIVE_ONLY = request([...history, user('prompt 1', FIVE)], { toolMark: FIVE });
 const NEXT = [...history, user('prompt 1'), assistant('reply'), user('prompt 2')];
-const SAME = comparePrefix(BEFORE, request(NEXT, { toolMark: HOUR }));
-const TOOLS_MOVED = comparePrefix(BEFORE, request(NEXT, { toolMark: HOUR, tools: MOVED }));
-const SYSTEM_CHANGED = comparePrefix(BEFORE, request(NEXT, { toolMark: HOUR, system: 'Another environment.' }));
-const HISTORY_CHANGED = comparePrefix(BEFORE, request([history[0], assistant('re-rendered'), ...NEXT.slice(2)], { toolMark: HOUR }));
+const SAME = comparePrefix(HOUR_TOOLS, request(NEXT, { toolMark: HOUR }));
+const SAME_5M = comparePrefix(FIVE_ONLY, request(NEXT, { toolMark: FIVE }));
+const TOOLS_MOVED = comparePrefix(HOUR_TOOLS, request(NEXT, { toolMark: HOUR, tools: MOVED }));
+const HISTORY_CHANGED = comparePrefix(HOUR_TOOLS, request([history[0], assistant('re-rendered'), ...NEXT.slice(2)], { toolMark: HOUR }));
 const run = (k: number, ms: number | null, prefix: PrefixReading | null, over: Partial<ReleaseRun> = {}): ReleaseRun => ({ k, sendToPaintMs: ms, firstKeyToPaintMs: ms === null ? null : ms + 400, launchToReadyMs: ms === null ? null : ms - 300, prefix, error: null, ...over });
 const five = (prefix: PrefixReading, ms = 2_000) => [1, 2, 3, 4, 5].map((k) => run(k, ms, prefix));
 const n = (value: number) => value.toLocaleString('en-US');
+const movedLoss = prefixAt(TOOLS_MOVED, IDLE).notSharedBytes;
 
 describe('a size’s summary', () => {
-  it('takes the medians of the runs that painted, and sorts each compared run by what the release can be held to', () => {
-    const s = summarizeSize('1 MB', 1 << 20, [run(1, 2_000, SAME), run(2, 2_400, TOOLS_MOVED), run(3, null, null, { error: 'no row' }), run(4, 2_200, HISTORY_CHANGED), run(5, 2_100, SYSTEM_CHANGED)], { control: SAME, idleMs: IDLE });
-    expect(s).toMatchObject({ label: '1 MB', runs: 5, counted: 4, compared: 4, identical: 1, medianSendToPaintMs: 2_150, medianFirstKeyToPaintMs: 2_550, medianLaunchToReadyMs: 1_850 });
-    expect(s.release).toEqual({ runs: [2], bytesMax: costAt(TOOLS_MOVED, IDLE).lostBytes, differences: ['tools[2]', 'tools[3]'] }); // the system's change sits behind a 5 min marker
-    expect(s.unattributed).toEqual({ runs: [], bytesMax: 0, differences: [] });
-    expect(s.lapsed).toEqual({ runs: [4, 5], differences: ['messages[1]', 'system[1]'] });
-    expect(s.control).toEqual({ identical: true, differences: [], rewriteBytes: 0 });
-  });
-
-  it('holds the release to nothing it cannot tell from a live turn, and lets no early run hide a later one', () => {
-    const s = summarizeSize('1 MB', 1 << 20, [run(1, 2_000, TOOLS_MOVED), run(2, 2_000, SAME), run(3, 2_000, comparePrefix(BEFORE, request(NEXT, { toolMark: HOUR, tools: ['Read', 'Bash', 'mcp__alpha__lookup', 'mcp__beta__annotate'] })))], { control: TOOLS_MOVED, idleMs: IDLE });
-    // the live turn also moved the tools at tools[2]: run 1, breaking there, is not the release's; run 3 broke earlier
-    expect(s.unattributed).toEqual({ runs: [1], bytesMax: costAt(TOOLS_MOVED, IDLE).lostBytes, differences: ['tools[2]', 'tools[3]'] });
-    expect(s.release.runs).toEqual([3]);
-    expect(s.release.differences).toEqual(['tools[0]', 'tools[1]']);
-    expect(s.control).toEqual({ identical: false, differences: ['tools[2]', 'tools[3]'], rewriteBytes: costAt(TOOLS_MOVED, 0).lostBytes });
+  it('takes the medians of the runs that painted, and reads each compared run on its own beside the control', () => {
+    const s = summarizeSize('1 MB', 1 << 20, [run(1, 2_000, SAME), run(2, 2_400, TOOLS_MOVED), run(3, null, null, { error: 'no row' }), run(4, 2_200, HISTORY_CHANGED)], { control: HISTORY_CHANGED, idleMs: IDLE });
+    expect(s).toMatchObject({ label: '1 MB', runs: 4, counted: 3, compared: 3, identical: 1, medianSendToPaintMs: 2_200, medianFirstKeyToPaintMs: 2_600, medianLaunchToReadyMs: 1_900, lifetimes: ['1h', '5m'] });
+    expect(s.readings.map((r) => [r.k, r.identical, r.firstDifference, r.liveMarkers, r.lapsedMarkers, r.notSharedBytes, r.earlierThanControl])).toEqual([
+      [1, true, null, 1, 2, 0, null],
+      [2, false, 'tools[2]', 1, 2, movedLoss, true],
+      [4, false, 'messages[1].content[0]', 1, 2, 0, false],
+    ]);
+    expect(s.control).toMatchObject({ identical: false, firstDifference: 'messages[1].content[0]', liveMarkers: 3, lapsedMarkers: 0, notSharedBytes: HISTORY_CHANGED.beforeBytes - HISTORY_CHANGED.sharedBytes });
   });
 });
 
 describe('the verdict the owner is shown', () => {
-  it('says plainly when the largest transcript’s median passes 5 s, and what a release re-sends at each size', () => {
-    const slow = summarizeSize('100 MB', 100 << 20, five(TOOLS_MOVED, 6_000), { control: SAME, idleMs: IDLE });
-    const fast = summarizeSize('1 MB', 1 << 20, five(SAME), { control: SAME, idleMs: IDLE });
+  it('on the first mini run’s data, every marker 5 min and every prefix whole: the 5 s statement and a lapsed cache', () => {
+    const slow = summarizeSize('100 MB', 100 << 20, five(SAME_5M, 6_000), { control: SAME_5M, idleMs: IDLE });
+    const fast = summarizeSize('1 MB', 1 << 20, five(SAME_5M), { control: SAME_5M, idleMs: IDLE });
     expect(releaseCostVerdict([fast, slow], { idleMs: IDLE })).toEqual([
       'The first reply on a released 100 MB session waits 6.0 s (median), over 5 s.',
-      'At 1 MB, every resume repeated what the cache still held at 15 min (the prefix through tools[3], kept 60 min): a release costs nothing in tokens. The live control repeated its prefix whole.',
-      `At 100 MB, 5 of 5 resumes re-sent a prefix the cache would still have held at 15 min: up to ${n(costAt(TOOLS_MOVED, IDLE).lostBytes)} bytes written to the cache again (differences at tools[2], tools[3]). The live control repeated its prefix whole.`,
+      'At 1 MB, in 5 of 5 runs no marker of the request before the release outlives 15 min (the markers name 5 min): its cache would have lapsed before the release, which adds no cache write. Its live control shared the whole prefix.',
+      'At 100 MB, in 5 of 5 runs no marker of the request before the release outlives 15 min (the markers name 5 min): its cache would have lapsed before the release, which adds no cache write. Its live control shared the whole prefix.',
     ]);
   });
 
-  it('says a lapsed cache adds nothing, and says what it cannot tell apart from a live turn', () => {
-    const lapsedOnly = request([...history, user('prompt 1', FIVE)]);
-    const lapsed = summarizeSize('1 MB', 1 << 20, [run(1, 1_000, comparePrefix(lapsedOnly, request([history[0], assistant('x'), user('prompt 1'), user('prompt 2')])))], { control: SAME, idleMs: IDLE });
-    expect(releaseCostVerdict([lapsed], { idleMs: IDLE })).toEqual([
-      'At 1 MB, no marker of the earlier request outlives 15 min (it names 5 min): the cache has lapsed before a release, which adds no cache write (1 of 1 resumes differed, at messages[1]). The live control repeated its prefix whole.',
+  it('counts run by run: a run with only 5 min markers and a run losing a prefix kept an hour are each said once, of the runs', () => {
+    const mixed = summarizeSize('1 MB', 1 << 20, [run(1, 2_000, SAME_5M), run(2, 2_000, TOOLS_MOVED)], { control: SAME, idleMs: IDLE });
+    expect(releaseCostVerdict([mixed], { idleMs: IDLE })).toEqual([
+      `At 1 MB, in 1 of 2 runs no marker of the request before the release outlives 15 min (the markers name 5 min): its cache would have lapsed before the release, which adds no cache write. In 1 of 2 runs the resume no longer shared part of the still-live prefix (run 2: ${n(movedLoss)} bytes of still-live prefix no longer shared from tools[2], 1 live and 2 lapsed markers). Run 2 stopped sharing earlier in the prefix than the live control did. Its live control shared the whole prefix.`,
     ]);
-    const shared = summarizeSize('1 MB', 1 << 20, [run(1, 1_000, TOOLS_MOVED), run(2, 1_000, HISTORY_CHANGED)], { control: TOOLS_MOVED, idleMs: IDLE });
+  });
+
+  it('says what a live turn cannot be told from, what was kept whole, and what is not known', () => {
+    const shared = summarizeSize('1 MB', 1 << 20, [run(1, 1_000, TOOLS_MOVED), run(2, 1_000, SAME)], { control: TOOLS_MOVED, idleMs: IDLE });
     expect(releaseCostVerdict([shared], { idleMs: IDLE })).toEqual([
-      `At 1 MB, 1 of 2 resumes did not repeat up to ${n(costAt(TOOLS_MOVED, IDLE).lostBytes)} bytes of what the cache still held at 15 min (differences at tools[2], tools[3]), but a live turn with no release broke there too, so this run cannot tell what the release adds. 1 of 2 differed only behind markers that lapse before 15 min (at messages[1]). The live control differed at tools[2], tools[3], re-writing ${n(costAt(TOOLS_MOVED, 0).lostBytes)} bytes.`,
+      `At 1 MB, in 1 of 2 runs the resume shared the whole still-live prefix (run 2 through tools[3], kept 1 h): no prefix the release lost was observed. In 1 of 2 runs the resume no longer shared part of the still-live prefix (run 1: ${n(movedLoss)} bytes of still-live prefix no longer shared from tools[2], 1 live and 2 lapsed markers). The live control stopped sharing at the same place or earlier than run 1, so these do not separate the release from a live turn. Its live control stopped sharing at tools[2] (differences at tools[2], tools[3]; ${n(prefixAt(TOOLS_MOVED, 0).notSharedBytes)} bytes of marked prefix no longer shared, 3 markers).`,
     ]);
+    expect(releaseCostVerdict([summarizeSize('1 MB', 1 << 20, [run(1, 1_000, TOOLS_MOVED)], { control: null, idleMs: IDLE })], { idleMs: IDLE })[0]).toContain('With no live control, run 1 cannot be told from a live turn. No live control was compared.');
     expect(releaseCostVerdict([summarizeSize('1 MB', 1 << 20, [run(1, null, null, { error: 'x' })], { control: null, idleMs: IDLE })], { idleMs: IDLE })).toEqual([
       'At 1 MB, no resume reached a comparison of its requests, so what a release re-sends is not known from this run. No live control was compared.',
     ]);

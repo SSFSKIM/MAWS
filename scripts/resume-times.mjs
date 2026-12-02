@@ -226,23 +226,28 @@ function transcriptsUnder(dir, out, failed) {
   }
 }
 
-const tokens = (value) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0);
+const tokens = (value) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null);
 
 /**
  * The tokens the engine store's recent transcripts wrote to the cache for five minutes and for an hour: the transcripts
- * changed in the last `days` days, at most the `files` most recent, each reply's usage counted once.
+ * changed in the last `days` days, at most the `files` most recent, each reply's usage counted once. `replies` counts the
+ * replies whose usage carried the split by lifetime; a file that fails, even partway, adds nothing and is counted in
+ * `skipped`; `rootUnreadable` says the store's projects directory itself could not be read.
  */
 export async function readCacheLifetimes({ claudeDir, days = CACHE_DAYS, files = CACHE_FILES, now = Date.now() }) {
   const found = [];
   const failed = { count: 0 };
   const projects = join(claudeDir, 'projects');
-  if (namesIn(projects) !== null) transcriptsUnder(projects, found, failed);
+  const rootUnreadable = namesIn(projects) === null;
+  if (!rootUnreadable) transcriptsUnder(projects, found, failed);
   const recent = found.filter((f) => f.mtimeMs >= now - days * 86_400_000).sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, files);
   let fiveMinute = 0;
   let oneHour = 0;
+  let replies = 0;
   let read = 0;
   for (const { path } of recent) {
     const seen = new Set(); // each reply's ids, this file only, so a reply recorded across lines counts once
+    const file = { fiveMinute: 0, oneHour: 0, replies: 0 };
     try {
       await eachLine(path, (line) => {
         if (!line.includes('"ephemeral_')) return true;
@@ -254,30 +259,45 @@ export async function readCacheLifetimes({ claudeDir, days = CACHE_DAYS, files =
         }
         const usage = row?.message?.usage?.cache_creation;
         if (usage === null || typeof usage !== 'object') return true;
+        const five = tokens(usage.ephemeral_5m_input_tokens);
+        const hour = tokens(usage.ephemeral_1h_input_tokens);
+        if (five === null && hour === null) return true;
         const id = `${row.message.id ?? ''}\u0000${row.requestId ?? ''}`;
         if (id !== '\u0000') {
           if (seen.has(id)) return true;
           seen.add(id);
         }
-        fiveMinute += tokens(usage.ephemeral_5m_input_tokens);
-        oneHour += tokens(usage.ephemeral_1h_input_tokens);
+        file.fiveMinute += five ?? 0;
+        file.oneHour += hour ?? 0;
+        file.replies += 1;
         return true;
       });
-      read += 1;
     } catch {
       failed.count += 1;
+      continue;
     }
+    fiveMinute += file.fiveMinute;
+    oneHour += file.oneHour;
+    replies += file.replies;
+    read += 1;
   }
-  return { fiveMinute, oneHour, read, skipped: failed.count, days, files };
+  return { fiveMinute, oneHour, replies, read, skipped: failed.count, rootUnreadable, days, files };
 }
 
-/** The printed reading of cache lifetimes: the two totals, with what they were read over. */
-export function cacheReport({ fiveMinute, oneHour, read, skipped, days, files }) {
+/**
+ * The printed reading of cache lifetimes: the two totals, with what they were read over; `unavailable` when the store
+ * could not be read or no reply carried the split, and `partial` when some files could not be read.
+ */
+export function cacheReport({ fiveMinute, oneHour, replies, read, skipped, rootUnreadable, days, files }) {
+  const n = (value) => value.toLocaleString('en-US');
+  const head = `cache-lifetime: tokens the engine wrote to the cache, over its transcripts changed in the last ${days} days (at most the ${n(files)} most recent; ${n(read)} read, ${n(replies)} replies with the split by lifetime)`;
+  const unavailable = rootUnreadable ? 'the engine store\u2019s projects directory could not be read' : replies === 0 ? 'no reply recorded the split by lifetime' : null;
+  if (unavailable !== null) return `${head}\nunavailable: ${unavailable}\n`;
   return `${[
-    `cache-lifetime: tokens the engine wrote to the cache, over its transcripts changed in the last ${days} days (at most the ${files.toLocaleString('en-US')} most recent; ${read.toLocaleString('en-US')} read)`,
-    ...skippedLine(skipped, 'transcript file or directory', 'transcript files or directories'),
-    `kept 5 minutes: ${fiveMinute.toLocaleString('en-US')}`,
-    `kept 1 hour: ${oneHour.toLocaleString('en-US')}`,
+    head,
+    ...(skipped > 0 ? [`partial (${n(skipped)} skipped): the totals leave out the transcript files or directories that could not be read`] : []),
+    `kept 5 minutes: ${n(fiveMinute)}`,
+    `kept 1 hour: ${n(oneHour)}`,
   ].join('\n')}\n`;
 }
 

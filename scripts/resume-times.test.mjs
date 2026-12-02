@@ -166,11 +166,11 @@ function cacheFixture() {
 test('the cache writes of the recent transcripts by lifetime, each reply once, nothing older than the window', async () => {
   cacheFixture();
   const reading = await readCacheLifetimes({ claudeDir: claude });
-  assert.deepEqual(reading, { fiveMinute: 1_200, oneHour: 800, read: 2, skipped: 0, days: 30, files: 2_000 });
+  assert.deepEqual(reading, { fiveMinute: 1_200, oneHour: 800, replies: 3, read: 2, skipped: 0, rootUnreadable: false, days: 30, files: 2_000 });
   assert.deepEqual(await readCacheLifetimes({ claudeDir: claude, files: 1, now: Date.now() + 1_000 }).then((r) => r.read), 1); // the most recent only
   const text = cacheReport(reading);
   assert.equal(text, [
-    'cache-lifetime: tokens the engine wrote to the cache, over its transcripts changed in the last 30 days (at most the 2,000 most recent; 2 read)',
+    'cache-lifetime: tokens the engine wrote to the cache, over its transcripts changed in the last 30 days (at most the 2,000 most recent; 2 read, 3 replies with the split by lifetime)',
     'kept 5 minutes: 1,200',
     'kept 1 hour: 800',
     '',
@@ -179,7 +179,18 @@ test('the cache writes of the recent transcripts by lifetime, each reply once, n
   assert.deepEqual(await cli(['cache', '--claude-dir', claude]), { code: 0, stdout: text, stderr: '' });
 });
 
-test('a transcript directory it cannot read is counted, never named', { skip: process.getuid?.() === 0 ? 'root reads an unreadable directory' : false }, async () => {
+test('no store, or no reply with the split by lifetime, reads as unavailable, not as zero', async () => {
+  const head = (read, replies) => `cache-lifetime: tokens the engine wrote to the cache, over its transcripts changed in the last 30 days (at most the 2,000 most recent; ${read} read, ${replies} replies with the split by lifetime)`;
+  assert.equal(cacheReport(await readCacheLifetimes({ claudeDir: claude })), `${head(0, 0)}\nunavailable: the engine store’s projects directory could not be read\n`);
+  const dir = join(claude, 'projects', slug(CWD1));
+  mkdirSync(dir, { recursive: true });
+  // a reply from before the split was recorded: its cache write has no lifetime
+  writeFileSync(join(dir, `${SID[0]}.jsonl`), `${JSON.stringify({ type: 'assistant', message: { id: 'msg_x', usage: { cache_creation_input_tokens: 700, cache_creation: { ephemeral_note: 'none' } } } })}\n`);
+  const none = await cli(['cache', '--claude-dir', claude]);
+  assert.deepEqual(none, { code: 0, stdout: `${head(1, 0)}\nunavailable: no reply recorded the split by lifetime\n`, stderr: '' });
+});
+
+test('a transcript directory it cannot read makes the totals partial, counted, never named', { skip: process.getuid?.() === 0 ? 'root reads an unreadable directory' : false }, async () => {
   cacheFixture();
   const locked = join(claude, 'projects', slug(CWD1), SID[0], 'subagents');
   chmodSync(locked, 0o000);
@@ -187,7 +198,7 @@ test('a transcript directory it cannot read is counted, never named', { skip: pr
     const result = await cli(['cache', '--claude-dir', claude]);
     assert.equal(result.code, 0);
     assert.equal(result.stderr, '');
-    assert.match(result.stdout, /^1 transcript file or directory could not be read and was skipped$/m);
+    assert.match(result.stdout, /^partial \(1 skipped\): the totals leave out the transcript files or directories that could not be read$/m);
     assert.match(result.stdout, /^kept 5 minutes: 1,000$/m);
     assertClean(result.stdout);
   } finally {
