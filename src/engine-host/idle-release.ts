@@ -76,7 +76,7 @@ export interface IdleReleaseDeps {
   browserIdleDue?(appSessionId: AppSessionId): void; // P5 O17 M7: a due row held by its headless tab alone, once per wait
   browserCheck?(): void; // P5 O17 M7 landing fix wave: a due row is about to wait on its hold; a dead producer's holds may settle first
   graceMs?: number; // M14: the attention's grace (attentionGraceMs of the host's environment unless given)
-  prestart?(session: EngineSession): boolean; // M14 (the panel's F1): a New chat's hidden row, held by any set its tab is in (prestart D9)
+  prestart?(appSessionId: AppSessionId): boolean; // M14 (the panel's F1): a New chat's hidden row, held by any set its tab is in (prestart D9)
 }
 
 interface RowClock { appSessionId: AppSessionId; since: number | null; kept: boolean; keptClearedAt: number | null }
@@ -86,7 +86,7 @@ export class IdleRelease {
   private readonly rows = new Map<EngineSession, RowClock>(); // live rows, with when each became eligible by state
   private readonly holders = new Map<string, Holding>(); // each holder's last report
   private readonly interestEnded = new Map<AppSessionId, number>(); // when each session last left the held set
-  private readonly openEnded = new Map<AppSessionId, number>(); // M14: when each id last left every set (a prestart's clock reads it)
+  private readonly openEnded = new Map<AppSessionId, number>(); // M14: when a tracked prestart's id last left every set, kept while its row is
   private readonly attentionEnded = new Map<AppSessionId, number>(); // M14: when each session last left the attended set
   private readonly handed = new WeakMap<EngineSession, RowClock>(); // M14: the clock of each row whose reap is under way (track keeps it)
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -126,9 +126,10 @@ export class IdleRelease {
     if (status === null || status.process === 'exited') {
       if (status !== null) {
         this.interestEnded.delete(status.appSessionId); // a later launch's eligibility comes after it
-        this.openEnded.delete(status.appSessionId);
         this.attentionEnded.delete(status.appSessionId); // M14: as is its attention
       }
+      const id = status?.appSessionId ?? this.rows.get(session)?.appSessionId;
+      if (id !== undefined) this.openEnded.delete(id); // M14: a prestart's close goes with its row
       this.endWait(session);
       this.handed.delete(session);
       if (this.rows.delete(session)) this.schedule();
@@ -272,7 +273,11 @@ export class IdleRelease {
   private noteEnds(before: Holds, after: Holds, now: number): void {
     for (const id of before.whole) if (!after.whole.has(id)) this.interestEnded.set(id, now);
     for (const id of before.attended) if (!after.attended.has(id)) this.attentionEnded.set(id, now);
-    for (const id of before.open) if (!after.open.has(id)) this.openEnded.set(id, now);
+    // M14: only a tracked prestart's close is kept (its clock reads it); any other tab leaves nothing behind
+    const closed = [...before.open].filter((id) => !after.open.has(id) && this.deps.prestart?.(id) === true);
+    if (closed.length === 0) return;
+    const tracked = new Set([...this.rows.values()].map((clock) => clock.appSessionId));
+    for (const id of closed) if (tracked.has(id)) this.openEnded.set(id, now);
   }
 
   // When a row's clock runs out, or null while it is held (not eligible by state, kept, interest held, attended) or the
@@ -283,7 +288,7 @@ export class IdleRelease {
     if (this.waits?.get(session) === true) return null; // P5 O17 M7: it waits for its hold to clear, with no timer
     // M14 (the panel's F1): a New chat's hidden row is held while its tab is open, focused or not (prestart D9), and its
     // clock runs from the tab's close; a tab has no record to attend
-    const prestart = this.deps.prestart?.(session) === true;
+    const prestart = this.deps.prestart?.(clock.appSessionId) === true;
     if (!ignoreInterest && (heldBy(holds, clock.appSessionId) || (prestart && holds.open.has(clock.appSessionId)))) return null;
     const closed = prestart ? (this.openEnded.get(clock.appSessionId) ?? -Infinity) : -Infinity;
     const due = Math.max(clock.since, this.interestEnded.get(clock.appSessionId) ?? -Infinity, closed, clock.keptClearedAt ?? -Infinity, activeSince) + idleMs;

@@ -28,7 +28,7 @@ function status(appSessionId: string, over: Partial<EngineSessionStatus> = {}): 
   });
 }
 
-function harness(policy: IdleReleasePolicy = LAPTOP, stateful: readonly string[] = []) {
+function harness(policy: IdleReleasePolicy = LAPTOP, stateful: readonly string[] = [], prestarts: ReadonlySet<string> = new Set()) {
   const statuses = new Map<EngineSession, EngineSessionStatus>();
   const released: string[] = [];
   const release = new IdleRelease({
@@ -36,6 +36,7 @@ function harness(policy: IdleReleasePolicy = LAPTOP, stateful: readonly string[]
     stateful: () => new Set(stateful),
     log: () => {},
     release: (session) => (released.push(statuses.get(session)!.appSessionId), true),
+    prestart: (id) => prestarts.has(id), // the panel's F1: a New chat's hidden row, by its id
   });
   release.setPolicy(policy);
   const sessions = new Map<string, EngineSession>();
@@ -218,3 +219,33 @@ describe('the idle release on a server (perf-under-load M14: unchanged)', () => 
   });
 });
 
+// M14's confirming review: a tab's close is kept only for a New chat's hidden row the release tracks, and only while it
+// does; every other id that leaves the window's sets leaves nothing behind
+describe('the close of a New chat tab (perf-under-load M14)', () => {
+  const closes = (h: ReturnType<typeof harness>) => (h.release as unknown as { openEnded: Map<string, number> }).openEnded;
+
+  it('keeps no close for a tab that is no tracked prestart, and drops a prestart’s with its row', async () => {
+    const h = harness(LAPTOP, [], new Set(['p']));
+    const app = endableClientRef('app');
+    h.live('p');
+    h.release.setInterest(app, ids('p', 'x', 'y'), { attended: [] });
+    h.release.setInterest(app, ids(), { attended: [] }); // every tab closed
+    expect([...closes(h).keys()]).toEqual(['p']);
+    h.release.track(h.sessions.get('p')!, { ...status('p'), process: 'exited' });
+    expect(closes(h).size).toBe(0);
+  });
+
+  it('a prestart is due an idle time after its tab’s close, not before', async () => {
+    const h = harness(LAPTOP, [], new Set(['p']));
+    const app = endableClientRef('app');
+    h.live('p');
+    h.release.setInterest(app, ids('p'), { attended: [] });
+    await minutes(20);
+    expect(h.released).toEqual([]);
+    h.release.setInterest(app, ids(), { attended: [] });
+    await minutes(14);
+    expect(h.released).toEqual([]);
+    await minutes(1);
+    expect(h.released).toEqual(['p']);
+  });
+});

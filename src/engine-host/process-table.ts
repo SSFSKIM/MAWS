@@ -237,7 +237,7 @@ export class ProcessTable {
         for (const listener of this.browserIdleListeners) this.safely('browser idle', () => listener(appSessionId));
       }, // P5 O17 M7
       browserCheck: () => this.browserCheck(), // P5 O17 M7 landing fix wave
-      prestart: (session) => this.isHiddenRow(session), // perf-under-load M14 (the panel's F1)
+      prestart: (appSessionId) => this.hiddenIds.has(appSessionId), // perf-under-load M14 (the panel's F1): by the id on the clock
     }); // P5 O2 M2
   }
 
