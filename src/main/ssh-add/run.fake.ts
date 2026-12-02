@@ -147,7 +147,7 @@ export type Machine = {
   arch: string;
   wrapper: boolean;
   running: boolean;
-  claude: boolean;
+  claude: boolean | null;
   ref: string;
   enrollment: 'none' | 'hub-confirmed' | 'org-listed';
   name: string | null;

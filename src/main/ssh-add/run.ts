@@ -461,6 +461,8 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
         return fail(run, failure.reason, 'checking', { technical: failure.technical, values: failure.values });
       }
     }
+    // not known is not "not installed": no install note is shown for it, and the log says why it is not known
+    if (facts.claude === null) log(run, "the login shell's Claude Code lookup did not finish: whether Claude Code is installed is not known");
     const refused = refuseMachine(facts, installs ? run.pack : null);
     if (refused !== null) return fail(run, refused.reason, 'checking', { values: refused.values, technical: [refused.technical, facts.diagnostic].filter(Boolean).join('\n') });
     // keys not read decide nothing: the read after the install does, and with nothing to install there is none
@@ -469,7 +471,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     if (!at(run, 'checking')) return;
     const bound = facts.ref === null ? null : (head?.boundName(facts.ref) ?? null);
     if (!installs) run.steps = run.steps.filter((id) => id !== 'installing');
-    move(run, 'ready', { ready: { platform: target.platform, installs, name: bound ?? prefillName(run.target), nameLocked: bound !== null, claude: facts.claude } });
+    move(run, 'ready', { ready: { platform: target.platform, installs, name: bound ?? prefillName(run.target), nameLocked: bound !== null, claude: facts.claude !== false } });
   }
 
   /** A19's table (table.ts) on the verified head, read again before the fifth row, which then looks at the signer's slot. */
@@ -817,7 +819,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     const facts = run.facts!;
     const c = run.enroll!.candidate!;
     record(run, linkOf(run, facts, c.ref, standing(facts, c.ref)));
-    done(run, { kind: 'added', name: c.name, version, synced, claude: facts.claude });
+    done(run, { kind: 'added', name: c.name, version, synced, claude: facts.claude !== false });
   }
 
   /** A30: the machine reads the new state now; a sync that fails or cannot run does not fail the run. */
@@ -859,7 +861,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
       const c = e.candidate!;
       const classified = await port.classify(c.ref, c.keyId).catch(() => ({ kind: 'none' }) as const);
       if (current !== run) return;
-      if (classified.kind === 'listed') outcome = { kind: 'added', name: c.name, version: classified.version, synced: false, claude: run.facts?.claude ?? true };
+      if (classified.kind === 'listed') outcome = { kind: 'added', name: c.name, version: classified.version, synced: false, claude: run.facts?.claude !== false };
       else if (classified.kind === 'pending') outcome = { kind: 'pending', name: c.name, waits: classified.waits };
       left = classified.kind === 'fork' ? 'signed-fork' : e.unproven > 0 ? 'unsure' : 'unsigned';
     }

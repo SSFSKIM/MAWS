@@ -146,6 +146,12 @@ describe('readProbe: each fact, by key (A17)', () => {
     expect(readProbe('os=Darwin\n').installed).toEqual({ state: 'absent' }); // a Mac has no Linux release
   });
 
+  it('reads Claude Code as there, not there, or not known when the login shell’s lookup did not finish', () => {
+    expect(readProbe(linux('claude=yes')).claude).toBe(true);
+    expect(readProbe(linux('claude=no')).claude).toBe(false);
+    expect(readProbe(linux('claude=unknown')).claude).toBeNull();
+  });
+
   it('takes the last value of a repeated key, and splits a line at its first `=`', () => {
     expect(readProbe(linux('home=/home/a=b', 'home=/home/c=d')).home).toBe('/home/c=d');
   });
@@ -453,20 +459,23 @@ describe('the probe script under this machine’s /bin/sh', () => {
   });
 
   // stock macOS has no timeout(1): the optional Claude Code lookup in a login shell is held to 10 s by the script itself
-  it('ends a login shell that stalls in its startup files, and reads no Claude Code from it', { timeout: 40_000 }, async () => {
+  it('ends a login shell that stalls in its startup files, with all it started, and says the lookup did not finish', { timeout: 40_000 }, async () => {
     const { root, home, bin } = scratch();
-    stub(bin, 'stalled-shell', 'exec sleep 600');
+    stub(bin, 'stalled-shell', 'sleep 6117 & exec sleep 6118'); // a startup file that leaves a process of its own behind
     // a PATH with the script's tools and no timeout(1), as a stock Mac's
     const tools = join(root, 'tools');
     mkdirSync(tools);
-    for (const tool of ['sh', 'uname', 'id', 'df', 'awk', 'sed', 'head', 'tr', 'sleep', 'cat', 'getconf']) {
+    for (const tool of ['sh', 'uname', 'id', 'df', 'awk', 'sed', 'head', 'tr', 'sleep', 'cat', 'getconf', 'setsid']) {
       const found = spawnSync('/bin/sh', ['-c', `command -v ${tool}`], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } }).stdout.trim();
       if (found !== '') symlinkSync(found, join(tools, tool));
     }
     const started = Date.now();
     const facts = await probeMachine(localSession({ HOME: home, PATH: tools, SHELL: join(bin, 'stalled-shell') }));
-    expect(facts).toMatchObject({ claude: false, home });
+    expect(facts).toMatchObject({ claude: null, home }); // not known, which is not "not installed"
+    expect(facts.diagnostic).toContain('did not finish within 10 s');
     expect(Date.now() - started).toBeLessThan(30_000);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(spawnSync('pgrep', ['-f', 'sleep 611[78]'], { encoding: 'utf8' }).stdout.trim()).toBe(''); // its whole process group ended
   });
 
   it('parses as a POSIX sh script, and is wrapped whole in a function before any command runs', () => {

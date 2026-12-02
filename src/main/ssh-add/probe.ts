@@ -29,6 +29,9 @@ import { SshTimeout, type SshFailure, type SshSession } from '../ssh';
 import { remoteCommand, unquotable } from './commands';
 import { machineFailure, type Enrollment, type Identity, type Installed, type MachineFacts, type MachineFailure } from './types';
 
+/** The bound on the login shell's Claude Code lookup, in seconds. */
+const LOOKUP_S = 10;
+
 export const PROBE_SCRIPT = String.raw`probe() {
   say() { printf '%s=%s\n' "$1" "$2"; }
   ${UNIT_FACTS_SH}
@@ -56,12 +59,23 @@ export const PROBE_SCRIPT = String.raw`probe() {
   if [ -x "$HOME/.local/bin/claude" ] || command -v claude >/dev/null 2>&1; then
     claude=yes
   else
-    "$shell" -l -c 'command -v claude' >/dev/null 2>&1 </dev/null &
+    # The lookup runs in a process group of its own, so what its startup files start ends with it: setsid where
+    # there is one, else job control (a sh without it, dash with no terminal, leaves only the shell to end).
+    if command -v setsid >/dev/null 2>&1; then
+      setsid "$shell" -l -c 'command -v claude' >/dev/null 2>&1 </dev/null &
+    else
+      set -m 2>/dev/null
+      "$shell" -l -c 'command -v claude' >/dev/null 2>&1 </dev/null &
+      set +m 2>/dev/null
+    fi
     lookup=$!
-    ( sleep 10; kill -9 "$lookup" ) >/dev/null 2>&1 </dev/null &
+    ( sleep ${LOOKUP_S}; kill -9 "-$lookup" || kill -9 "$lookup" ) >/dev/null 2>&1 </dev/null &
     watch=$!
-    if wait "$lookup"; then claude=yes; fi
+    { wait "$lookup"; } 2>/dev/null
+    code=$?
     kill "$watch" 2>/dev/null
+    kill -9 "-$lookup" 2>/dev/null
+    if [ "$code" -eq 0 ]; then claude=yes; elif [ "$code" -gt 128 ]; then claude=unknown; fi # ended by a signal: the bound
   fi
   say claude "$claude"
   [ "$os" = Linux ] || return 0
@@ -193,7 +207,7 @@ export function readProbe(stdout: string): MachineFacts {
     installed: installedOf(values, os),
     status: null,
     keys: null,
-    claude: values.get('claude') === 'yes',
+    claude: values.get('claude') === 'yes' ? true : values.get('claude') === 'unknown' ? null : false,
     diagnostic: null,
   };
 }
@@ -257,6 +271,7 @@ export async function probeMachine(session: SshSession): Promise<MachineFacts> {
   }
   const facts = readProbe(script.code === 0 ? script.stdout : '');
   const notes: string[] = script.code === 0 ? [] : [diagnose('the probe script', script)];
+  if (facts.claude === null) notes.push(`the login shell's Claude Code lookup did not finish within ${LOOKUP_S} s`);
   const done = (over: Partial<MachineFacts>) => ({ ...facts, ...over, diagnostic: notes.length === 0 ? null : notes.join('\n') });
   const { wrapper } = facts;
   if (wrapper === null || !wrapper.startsWith('/') || unquotable(wrapper)) return done({});

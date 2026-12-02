@@ -79,6 +79,16 @@ describe('§11: the run, step by step', () => {
     for (const status of h.statuses) SshAddStatusSchema.parse(status);
   });
 
+  it('a Claude Code lookup that did not finish is not "not installed": no install note, and the reason in the log', async () => {
+    const h = await world({ machine: { claude: null } });
+    const run = await ready(h);
+    expect(h.status().ready).toMatchObject({ claude: true });
+    expect(h.logs.some((line) => line.includes("the login shell's Claude Code lookup did not finish"))).toBe(true);
+    await pressed(h, run);
+    await settled(h);
+    expect(h.status()).toMatchObject({ step: 'done', outcome: { kind: 'added', claude: true } });
+  });
+
   it('a Mac that runs MAWS: Connecting, Checking, Enrolling, Approve, Done, nothing copied', async () => {
     const h = await world({ machine: { os: 'Darwin', arch: 'arm64', wrapper: true, running: true } });
     const run = await ready(h);
