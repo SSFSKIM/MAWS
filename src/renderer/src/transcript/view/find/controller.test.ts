@@ -9,11 +9,11 @@
 // drawn): entered through the find chunk instead, it can draw a row before its own module has finished evaluating.
 import '../rows/Row';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
-import { createFindController, PAGE_CHECK_MS, QUERY_QUIET_MS, RECOUNT_MS, type FindController } from './controller';
+import { createFindController, PAGE_CHECK_MS, QUERY_QUIET_MS, RECOUNT_MS, type FindController, type FindPages } from './controller';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId } from '@shared/graph/ids';
 import { TEST_MACHINE } from '../../../../../../test/support/machine';
-import type { OlderPagesController, OlderPagesView } from '../../../lane-a/view/older-pages';
+import type { OlderPagesView } from '../../../lane-a/view/older-pages';
 import { liveMarkedRowIds, mirrorRows } from '../../../owner/view/mirror';
 import { itemFor, type RequestEvent } from '../../../request-card/test-requests';
 import { useAttention } from '../../../stores/attention';
@@ -71,6 +71,11 @@ function testSource(events: SessionEvent[]) {
       history = [...older, ...history];
       rebuild?.();
     },
+    // the session read again as other words (a source rebuilt from its history)
+    replace(events: SessionEvent[]) {
+      history = events;
+      rebuild?.();
+    },
   };
 }
 
@@ -108,7 +113,8 @@ function drawnScope(scope: string, words: string): Element {
 
 interface Options {
   clock?: PassClock;
-  pages?: OlderPagesController | null;
+  pages?: FindPages | null;
+  frame?: () => Promise<void>;
   drawn?: (store: ReturnType<typeof createTranscriptStore>) => readonly Row[];
   reveal?: (range: Range, open: (disclosure: string) => void) => void;
 }
@@ -161,7 +167,7 @@ async function harness(events: SessionEvent[], options: Options = {}) {
     mounted: (row) => elements.get(row) ?? null,
     pages: () => options.pages ?? null,
     clock: options.clock ?? { now: () => 0, yield: () => Promise.resolve() },
-    frame: () => Promise.resolve(),
+    frame: options.frame ?? (() => Promise.resolve()),
     reveal: async (range, openClip) => {
       log.push(`reveal “${range.toString()}”`);
       options.reveal?.(range, openClip);
@@ -277,6 +283,19 @@ describe('the count and the current match (acceptance 17; decision 30)', () => {
     controller.close();
     controller.open();
     expect(controller.state().query, '⌘F opens an empty bar').toBe('');
+  });
+
+  it('a keystroke while the jump waits for its frame reveals nothing of the old match', async () => {
+    let frame: (() => void) | null = null;
+    const { controller, log, elements } = await harness(threeTurns(), { frame: () => new Promise<void>((resolve) => (frame = resolve)) });
+    elements.set(text('m1'), drawnScope('text', 'The gauge reads north.'));
+    controller.open();
+    await search(controller, 'gauge');
+    expect(log).toEqual([`jump ${text('m1')}`]);
+    controller.setQuery('north');
+    (frame as (() => void) | null)?.();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(log, 'the old match is not revealed').toEqual([`jump ${text('m1')}`]);
   });
 
   it('Enter before the keystroke’s quiet ends searches at once and goes to that query’s first match', async () => {
@@ -413,6 +432,16 @@ describe('the to-human view’s closed stretches (decision 28, on a master that 
     expect(ui().openStretches).toEqual(new Set([text('h-u2')]));
   });
 
+  it('a view whose top is a closed record line takes its current match from the rows the line folds', async () => {
+    const { controller, store, viewFrom } = await harness(markedTurns(), { drawn });
+    store.getState().setToHumanView(KEY, { lane: true, tailMessage: false });
+    const line = drawn(store).find((row) => row.kind === 'record_fold' && row.stretch === text('h-u1'))!;
+    viewFrom(line.id);
+    controller.open();
+    await search(controller, 'Unmarked answer');
+    expect(counted(controller), 'the first answer is folded under the line at the top').toMatchObject({ total: 2, current: 1 });
+  });
+
   it('a match in a closed head’s words outside its messages opens the head’s stretch, which the jump does not; one in its message opens nothing', async () => {
     const { controller, store, ui, log } = await harness(markedTurns(), { drawn });
     store.getState().setToHumanView(KEY, { lane: true, tailMessage: false });
@@ -538,6 +567,57 @@ describe('while the session streams (decision 29; acceptance 19)', () => {
     expect(derivedByCount, 'each of the four turns derived once').toBe(4);
   });
 
+  it('a keystroke stops the old query’s pass at once: its yield released within the quiet shows nothing of it', async () => {
+    let held: (() => void) | null = null;
+    let now = 0;
+    const clock: PassClock = { now: () => (now += 10), yield: () => new Promise<void>((resolve) => (held = resolve)) }; // always late
+    const { controller, log } = await harness(liveSession().events, { clock });
+    const drain = async () => {
+      for (let task = 0; task < 200; task += 1) {
+        const release = held as (() => void) | null;
+        held = null;
+        release?.();
+        await vi.advanceTimersByTimeAsync(0); // no time passes
+      }
+    };
+    const totals: number[] = [];
+    controller.subscribe(() => totals.push(controller.state().total));
+    controller.open();
+    await drain(); // the open's pass: every turn derived and every row read
+    controller.setQuery('gauge');
+    await vi.advanceTimersByTimeAsync(QUERY_QUIET_MS);
+    expect(held, 'the scan yielded after its first unit').not.toBeNull();
+    controller.setQuery('north');
+    await drain();
+    expect(totals, 'the old query’s count is never shown').not.toContain(2);
+    expect(controller.state()).toMatchObject({ query: 'north', phase: 'idle', total: 0 });
+    expect(log, 'nor is its match gone to').toEqual([]);
+    await vi.advanceTimersByTimeAsync(QUERY_QUIET_MS);
+    await drain();
+    expect(counted(controller)).toEqual({ total: 1, current: 1, phase: 'ready' });
+  });
+
+  it('when the current match’s words go, the match after them is current, and find goes there', async () => {
+    const session = (second: string) => {
+      const b = builder();
+      answered(b, 'u1', 'The gauge reads north.', 'm1');
+      answered(b, 'u2', second, 'm2');
+      answered(b, 'u3', 'Last gauge here.', 'm3');
+      return b.events;
+    };
+    const { controller, fake, log } = await harness(session('A gauge, and another gauge.'));
+    controller.open();
+    await search(controller, 'gauge');
+    controller.step(1);
+    expect(counted(controller)).toMatchObject({ total: 4, current: 2 });
+    log.length = 0;
+    fake.replace(session('A dial, and another dial.'));
+    await vi.advanceTimersByTimeAsync(RECOUNT_MS);
+    expect(counted(controller)).toMatchObject({ total: 2, current: 2 });
+    expect(currentRow(controller, [text('m1'), text('m3')])).toBe(text('m3'));
+    expect(log).toEqual([`jump ${text('m3')}`]);
+  });
+
   it('with the bar closed nothing of find runs', async () => {
     const b = liveSession();
     const { controller, fake } = await harness(b.events);
@@ -556,16 +636,27 @@ describe('while the session streams (decision 29; acceptance 19)', () => {
   });
 });
 
-// A pager whose pages the test releases one at a time
-function testPager() {
+// A pager whose pages the test releases one at a time, telling its listeners of each change as lane A's store does
+// (`polled`: as a MAWS source's pager does, which no one can listen to)
+function testPager({ polled = false } = {}) {
   let view: OlderPagesView = { phase: 'live', more: true, loadingOlder: false, olderFailed: null, source: 0 };
   let asks = 0;
-  const controller: OlderPagesController = {
+  const heard = new Set<() => void>();
+  const set = (next: Partial<OlderPagesView>) => {
+    view = { ...view, ...next };
+    for (const listener of [...heard]) listener();
+  };
+  const getState = () => view;
+  const subscribe = (listener: () => void) => {
+    heard.add(listener);
+    return () => void heard.delete(listener);
+  };
+  const controller: FindPages = {
     key: KEY,
-    state: { getState: () => view },
+    state: polled ? { getState } : { getState, subscribe },
     loadOlder: () => {
       asks += 1;
-      view = { ...view, loadingOlder: true, olderFailed: null };
+      set({ loadingOlder: true, olderFailed: null });
     },
   };
   return {
@@ -574,10 +665,14 @@ function testPager() {
       return asks;
     },
     landed(more: boolean) {
-      view = { ...view, loadingOlder: false, more, source: (view.source as number) + 1 };
+      set({ loadingOlder: false, more, source: (view.source as number) + 1 });
+    },
+    // a page whose rows the transcript held already, or none: the pager says only whether more remain
+    answered(more: boolean) {
+      set({ loadingOlder: false, more });
     },
     failed(error: string) {
-      view = { ...view, loadingOlder: false, olderFailed: error };
+      set({ loadingOlder: false, olderFailed: error });
     },
   };
 }
@@ -654,8 +749,8 @@ describe('earlier messages (decision 33; acceptance 20 and 21)', () => {
     expect(none.controller.state().earlier, 'no pager: nothing older').toBe(false);
   });
 
-  it('a link that is down: find counts and steps through what the store holds, and the walk ends at the pager’s failure', async () => {
-    const pager = testPager();
+  it('a link that is down: find counts and steps through what the store holds, and the walk ends at the pager’s failure, which a pager no one can listen to says at its next look', async () => {
+    const pager = testPager({ polled: true });
     const { controller } = await harness(newest(), { pages: pager.controller });
     controller.open();
     await search(controller, 'newest');
@@ -667,5 +762,56 @@ describe('earlier messages (decision 33; acceptance 20 and 21)', () => {
     await vi.advanceTimersByTimeAsync(PAGE_CHECK_MS);
     expect(controller.state()).toMatchObject({ phase: 'ready', total: 1, current: 1, earlier: true });
     expect(pager.asks).toBe(1);
+  });
+
+  it('the button follows the pager while the bar is open: a pager that runs out hides it at once', async () => {
+    const pager = testPager();
+    const { controller } = await harness(newest(), { pages: pager.controller });
+    controller.open();
+    await search(controller, 'gauge');
+    const heard = vi.fn();
+    controller.subscribe(heard);
+    pager.answered(false); // another view's page was the last
+    expect(controller.state().earlier).toBe(false);
+    expect(heard).toHaveBeenCalled();
+  });
+
+  it('a page that brings nothing new (none, or rows the transcript holds already) asks the next, and the walk ends once none remains', async () => {
+    const pager = testPager();
+    const { controller } = await harness(newest(), { pages: pager.controller });
+    controller.open();
+    await search(controller, 'gauge');
+    controller.searchEarlier();
+    pager.answered(true);
+    await vi.advanceTimersByTimeAsync(PAGE_CHECK_MS);
+    expect(pager.asks, 'the next page is asked').toBe(2);
+    expect(controller.state().phase).toBe('walking');
+    pager.answered(false);
+    await vi.advanceTimersByTimeAsync(PAGE_CHECK_MS);
+    expect(controller.state()).toMatchObject({ phase: 'ready', total: 1, current: 1, earlier: false });
+    expect(pager.asks).toBe(2);
+  });
+
+  it('a row that streams in during the walk neither ends it nor takes the current match: only the earlier rows count', async () => {
+    const pager = testPager();
+    const b = builder();
+    answered(b, 'u5', 'The newest gauge.', 'm5');
+    answered(b, 'u6', 'Nothing to see.', 'm6');
+    b.turn('u7', 'prompt u7');
+    const { controller, fake } = await harness(b.events, { pages: pager.controller });
+    controller.open();
+    await search(controller, 'gauge');
+    controller.searchEarlier();
+    const at = b.events.length;
+    b.text('m7', 0, 'A live gauge.');
+    fake.push(b.events.slice(at));
+    await vi.advanceTimersByTimeAsync(RECOUNT_MS);
+    expect(controller.state()).toMatchObject({ phase: 'walking', total: 2, current: 1 });
+    await land(fake, pager, quiet, true);
+    expect(pager.asks, 'nothing earlier matched: the next page is asked').toBe(2);
+    expect(controller.state()).toMatchObject({ phase: 'walking', total: 2, current: 1 });
+    await land(fake, pager, findings, true);
+    expect(controller.state()).toMatchObject({ phase: 'ready', total: 4, current: 2 });
+    expect(currentRow(controller, [text('m1'), text('m2'), text('m5'), text('m7')])).toBe(text('m2'));
   });
 });
