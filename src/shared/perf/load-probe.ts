@@ -389,7 +389,23 @@ function endCapture(probe: Running, which?: Capture): void {
   }
 }
 
-/** Main's `app` line field from `app.getAppMetrics()`: each process's type and pid, working set in KiB and CPU. */
-export function appProcesses(metrics: readonly { type: string; pid: number; memory: { workingSetSize: number }; cpu: { percentCPUUsage: number; cumulativeCPUUsage?: number } }[]): { type: string; pid: number; workingSetKiB: number; cpu: { percent: number; seconds: number | null } }[] {
-  return metrics.map((p) => ({ type: p.type, pid: p.pid, workingSetKiB: p.memory.workingSetSize, cpu: { percent: p.cpu.percentCPUUsage, seconds: p.cpu.cumulativeCPUUsage ?? null } }));
+/**
+ * Main's `app` line field from `app.getAppMetrics()`: each process's type and pid, working set in KiB and CPU, and
+ * `ext: true` on a pid of `extensions` (M17: the extension processes' footprint, Design §9).
+ */
+export function appProcesses(metrics: readonly { type: string; pid: number; memory: { workingSetSize: number }; cpu: { percentCPUUsage: number; cumulativeCPUUsage?: number } }[], extensions: ReadonlySet<number> = new Set()): { type: string; pid: number; workingSetKiB: number; cpu: { percent: number; seconds: number | null }; ext?: true }[] {
+  return metrics.map((p) => ({ type: p.type, pid: p.pid, workingSetKiB: p.memory.workingSetSize, cpu: { percent: p.cpu.percentCPUUsage, seconds: p.cpu.cumulativeCPUUsage ?? null }, ...(extensions.has(p.pid) && { ext: true as const }) }));
+}
+
+/** The pids hosting an extension among `contents` (`webContents.getAllWebContents()`): a background page, or a page at a `chrome-extension://` URL. Neither URL nor id is kept. */
+export function extensionPids(contents: readonly { getType(): string; getURL(): string; getOSProcessId(): number }[]): Set<number> {
+  const pids = new Set<number>();
+  for (const one of contents) {
+    try {
+      if (one.getType() === 'backgroundPage' || one.getURL().startsWith('chrome-extension://')) pids.add(one.getOSProcessId());
+    } catch {
+      // destroyed while read
+    }
+  }
+  return pids;
 }

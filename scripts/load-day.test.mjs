@@ -254,11 +254,13 @@ function writeDay(into) {
   const write = (name, rows) => writeFileSync(join(into, name), `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`, { mode: 0o600 });
   const minutes = Array.from({ length: 121 }, (_, minute) => minute);
   const app = [{ type: 'Browser', pid: 100, workingSetKiB: 200_000, cpu: { percent: 1, seconds: 3 } }, { type: 'Tab', pid: 101, workingSetKiB: 300_000, cpu: { percent: 1, seconds: 3 } }, { type: `Tab ${SECRET_PATH}`, pid: 103, workingSetKiB: 1, cpu: { percent: 0, seconds: 0 } }];
-  write('main-100.jsonl', minutes.filter((m) => m < 60).map((m) => line('main', 100, m, { app, title: TITLE, counters: { [`windows.out.session.eventBatch#${SESSION}`]: { n: m * 10, bytes: null } }, gauges: { 'views.loaded': 3, [`views.${SESSION}`]: 1 } })));
-  write('main-104.jsonl', minutes.filter((m) => m >= 61).map((m) => line('main', 104, m, { app: app.slice(0, 2), gauges: { 'views.loaded': 1 } })));
+  const extension = { type: 'Tab', pid: 105, workingSetKiB: 50_000, cpu: { percent: 0, seconds: 1 }, ext: true }; // an extension's page, marked by main
+  write('main-100.jsonl', minutes.filter((m) => m < 60).map((m) => line('main', 100, m, { app: [...app, extension], title: TITLE, counters: { [`windows.out.session.eventBatch#${SESSION}`]: { n: m * 10, bytes: null } }, gauges: { 'views.loaded': 3, [`views.${SESSION}`]: 1 } })));
+  // main again from minute 61, a second extension process with it; no browser tab loaded from minute 61 to 89
+  write('main-104.jsonl', minutes.filter((m) => m >= 61).map((m) => line('main', 104, m, { app: [...app.slice(0, 2), extension, { ...extension, pid: 106 }], gauges: { 'views.loaded': m < 90 ? 0 : 1 } })));
   write('mawsd-200.jsonl', minutes.map((m) => line('mawsd', 200, m, {
     counters: { 'spawn.git': { n: m * 2, bytes: null }, 'spawn.git.status': { n: m, bytes: null }, 'spawn.git.rev-parse': { n: m, bytes: null }, 'spawn.git.ms': { n: m * 30, bytes: null }, [`spawn.git.${SECRET_PATH}`]: { n: m, bytes: null }, 'socket.out.session.eventBatch#3': { n: m * 4, bytes: m * 4_096 } },
-    machine: { pressure: m >= 10 && m <= 14 ? 2 : 1, processes: [{ role: 'main', pid: 100, footprintKiB: 200_000 + m }, { role: 'mawsd', pid: 200, footprintKiB: 60_000 }, { role: 'engine-host', pid: 201, footprintKiB: 80_000 }, { role: 'app.Tab', pid: 101, footprintKiB: 150_000 }, { role: 'session-host', pid: 300, footprintKiB: null }, { role: SECRET_PATH, pid: 9, footprintKiB: 1 }, { role: `app.${TITLE}`, pid: 8, footprintKiB: 1 }] },
+    machine: { pressure: m >= 10 && m <= 14 ? 2 : 1, processes: [{ role: 'main', pid: 100, footprintKiB: 200_000 + m }, { role: 'mawsd', pid: 200, footprintKiB: 60_000 }, { role: 'engine-host', pid: 201, footprintKiB: 80_000 }, { role: 'app.Tab', pid: 101, footprintKiB: 150_000 }, { role: 'app.Tab', pid: 105, footprintKiB: 40_000 }, ...(m >= 61 ? [{ role: 'app.Tab', pid: 106, footprintKiB: 20_000 }] : []), { role: 'session-host', pid: 300, footprintKiB: null }, { role: SECRET_PATH, pid: 9, footprintKiB: 1 }, { role: `app.${TITLE}`, pid: 8, footprintKiB: 1 }] },
   })));
   // the engine host: its counters and histogram reset at minute 90 (the probe stopped and started again in the process)
   const engineMinute = (m) => (m < 90 ? m : m - 90);
@@ -283,7 +285,9 @@ test('the day\'s reduction: the parts of Interfaces §C from the probe\'s files'
   assert.equal(day.hours, 2);
   assert.deepEqual(day.processes, { main: 2, mawsd: 1, 'engine-host': 1, 'pty-host': 0, 'render-host': 0 });
   // footprint: the last reading of each hour, the forms footprint.ts writes kept and nothing else
-  assert.deepEqual(day.footprint.byHour[0], { hour: 0, total: 200_059 + 60_000 + 80_000 + 150_000, unread: 1, roles: { main: 200_059, mawsd: 60_000, 'engine-host': 80_000, 'app.Tab': 150_000 } });
+  assert.deepEqual(day.footprint.byHour[0], { hour: 0, total: 200_059 + 60_000 + 80_000 + 190_000, unread: 1, roles: { main: 200_059, mawsd: 60_000, 'engine-host': 80_000, 'app.Tab': 190_000 } });
+  // the extension processes (main's marked pids, joined to mawsd's footprint by pid), in total and with no tab loaded
+  assert.deepEqual(day.extensions, { unit: 'KiB', note: day.extensions.note, processes: 2, readings: 121, meanKiB: Math.round((61 * 40_000 + 60 * 60_000) / 121), maxKiB: 60_000, noTabLoaded: { readings: 29, meanKiB: 60_000, maxKiB: 60_000 } });
   assert.equal(day.footprint.byHour.length, 3);
   // heap: each hour's last line of each process; main's two processes never overlap
   assert.deepEqual(day.heap.byRole.main, [159, 219, 220]);
@@ -307,7 +311,7 @@ test('the day\'s reduction: the parts of Interfaces §C from the probe\'s files'
   assert.equal(day.spawns.byForm['git.status'].perMinute, 1);
   assert.equal(day.spawns.byForm.ps.msEach, 10);
   assert.deepEqual(day.resumes.list, [{ ms: 4_200, sizeMiB: 8 }]);
-  assert.deepEqual(day.app.byHour[0].main, { Browser: { count: 1, workingSetKiB: 200_000 }, Tab: { count: 1, workingSetKiB: 300_000 }, other: { count: 1, workingSetKiB: 1 } });
+  assert.deepEqual(day.app.byHour[0].main, { Browser: { count: 1, workingSetKiB: 200_000 }, Tab: { count: 2, workingSetKiB: 350_000 }, other: { count: 1, workingSetKiB: 1 } });
   assert.deepEqual(day.pressure.runs, [[0, 9, 1], [10, 14, 2], [15, 120, 1]]);
   assert.equal(day.gauges.main[1]['views.loaded'], 1);
   assert.equal(day.counters.byRole.main['windows.out.session.eventBatch'].perMinute, round3(590 / 120));

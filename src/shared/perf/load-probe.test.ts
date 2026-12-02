@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { machineProcesses, machineReading } from './footprint';
-import { appProcesses, bucketOf, collectCounts, count, gauge, lineEntry, lineField, observe, observePerSecond, probing, readProbe, sessionTag, startLoadProbe, stopLoadProbe, timed, SWITCH_FILE, SWITCH_MAX_AHEAD_MS } from './load-probe';
+import { appProcesses, bucketOf, extensionPids, collectCounts, count, gauge, lineEntry, lineField, observe, observePerSecond, probing, readProbe, sessionTag, startLoadProbe, stopLoadProbe, timed, SWITCH_FILE, SWITCH_MAX_AHEAD_MS } from './load-probe';
 
 // every subprocess the probe starts, seen through a pass-through spy (the machine reading's reader, and nothing else)
 const children = vi.hoisted(() => ({ execFile: [] as string[] }));
@@ -310,6 +310,26 @@ describe("main's app field", () => {
       { type: 'Browser', pid: 10, workingSetKiB: 2048, cpu: { percent: 1.5, seconds: 3 } },
       { type: 'Tab', pid: 11, workingSetKiB: 4096, cpu: { percent: 0, seconds: null } },
     ]);
+  });
+
+  it('marks a process that hosts an extension, and keeps nothing of its URL', () => {
+    const contents = (type: string, url: string, pid: number | (() => number)) => ({ getType: () => type, getURL: () => url, getOSProcessId: typeof pid === 'number' ? () => pid : pid });
+    const pids = extensionPids([
+      contents('backgroundPage', 'chrome-extension://abcdefghijklmnop/background.html', 21),
+      contents('webview', 'chrome-extension://abcdefghijklmnop/popup.html', 22),
+      contents('window', 'app://maws/index.html', 10),
+      contents('webview', 'https://example.test/', 11),
+      contents('backgroundPage', 'chrome-extension://gone/', () => {
+        throw new Error('destroyed');
+      }),
+    ]);
+    expect([...pids].sort()).toEqual([21, 22]);
+    const lines = appProcesses([{ type: 'Tab', pid: 11, memory: { workingSetSize: 1 }, cpu: { percentCPUUsage: 0 } }, { type: 'Tab', pid: 21, memory: { workingSetSize: 2 }, cpu: { percentCPUUsage: 0 } }], pids);
+    expect(lines).toEqual([
+      { type: 'Tab', pid: 11, workingSetKiB: 1, cpu: { percent: 0, seconds: null } },
+      { type: 'Tab', pid: 21, workingSetKiB: 2, cpu: { percent: 0, seconds: null }, ext: true },
+    ]);
+    expect(JSON.stringify(lines)).not.toMatch(/chrome-extension|abcdefghijklmnop/);
   });
 });
 

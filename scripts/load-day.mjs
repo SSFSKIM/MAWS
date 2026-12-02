@@ -818,6 +818,9 @@ export async function reduceDay(dir, heapByRole = {}) {
   const app = hourMap(); // hour → pid → { role, types }
   let resumes = [];
   let engineHostSeen = false;
+  const extensionSpans = new Map(); // a pid main marked as an extension's → [first, last] at
+  const views = []; // main's views.loaded: [at, value]
+  const appFootprints = []; // mawsd's readings of app.* processes: { at, entries: [pid, KiB] }
   for (const { role, pid, path } of files) {
     processes[role] += 1;
     const before = new Map(); // a cumulative value's last reading in this file, by key
@@ -879,6 +882,7 @@ export async function reduceDay(dir, heapByRole = {}) {
             else unread += 1;
           }
           footprint.set(hour, { roles, unread });
+          appFootprints.push({ at: line.at, entries: line.machine.processes.filter((entry) => typeof entry?.role === 'string' && entry.role.startsWith('app.') && typeof entry.footprintKiB === 'number').map((entry) => [entry.pid, entry.footprintKiB]) });
         }
       }
       if (role === 'engine-host') {
@@ -911,7 +915,16 @@ export async function reduceDay(dir, heapByRole = {}) {
           if (typeof entry.workingSetKiB === 'number') one.workingSetKiB += entry.workingSetKiB;
         }
         setAt(app, hour, pid, { role, types });
+        if (role === 'main') {
+          for (const entry of line.app) {
+            if (entry?.ext !== true || !Number.isInteger(entry.pid)) continue;
+            const span = extensionSpans.get(entry.pid);
+            if (span === undefined) extensionSpans.set(entry.pid, [line.at, line.at]);
+            else span[1] = line.at;
+          }
+        }
       }
+      if (role === 'main' && typeof line.gauges?.['views.loaded'] === 'number') views.push([line.at, line.gauges['views.loaded']]);
     }
   }
   const hours = Math.max(1, hourOf(last) + 1);
@@ -998,6 +1011,8 @@ export async function reduceDay(dir, heapByRole = {}) {
     return { hour, ...byRole };
   }) };
 
+  summary.extensions = processes.main === 0 ? { unavailable: 'no line from main' } : !machineSeen ? { unavailable: 'no machine reading from mawsd' } : extensionReading(extensionSpans, views, appFootprints);
+
   summary.gauges = Object.fromEntries(ROLES.filter((role) => gauges[role].size > 0).map((role) => [role, hourList.map((hour) => {
     const pids = gauges[role].get(hour);
     if (pids === undefined) return null;
@@ -1023,6 +1038,40 @@ export async function reduceDay(dir, heapByRole = {}) {
   })();
   summary.ranked = [...[...footprintRoles].map((role) => ({ role, meanKiB: meanFootprint(role), cpuPerHour: ROLES.includes(role) ? (summary.cpu.byRole[role]?.perHour ?? null) : null })), ...(enginesMean === null ? [] : [{ role: 'engines (resident)', meanKiB: enginesMean, cpuPerHour: null }])].sort((a, b) => (b.meanKiB ?? 0) - (a.meanKiB ?? 0));
   return summary;
+}
+
+// Design §9's live floor: the footprint of the app processes main marked as hosting an extension, at each machine reading
+// (a pid counts while main named it, give or take a minute, since mawsd reads main's last line), in total and over the
+// readings when main's views.loaded gauge last read 0 (no browser tab loaded)
+function extensionReading(spans, views, readings) {
+  if (spans.size === 0) return { processes: 0, note: 'main marked no extension process' };
+  views.sort((a, b) => a[0] - b[0]);
+  const viewsAt = (at) => {
+    let low = 0;
+    let high = views.length - 1;
+    let found = null;
+    while (low <= high) {
+      const mid = (low + high) >> 1;
+      if (views[mid][0] <= at) {
+        found = views[mid][1];
+        low = mid + 1;
+      } else high = mid - 1;
+    }
+    return found;
+  };
+  const all = [];
+  const noTab = [];
+  for (const { at, entries } of readings) {
+    let total = 0;
+    for (const [pid, footprintKiB] of entries) {
+      const span = spans.get(pid);
+      if (span !== undefined && at >= span[0] - MINUTE_MS && at <= span[1] + MINUTE_MS) total += footprintKiB;
+    }
+    all.push(total);
+    if (viewsAt(at) === 0) noTab.push(total);
+  }
+  const stats = (values) => (values.length === 0 ? { readings: 0, unavailable: 'no reading' } : { readings: values.length, meanKiB: Math.round(values.reduce((sum, n) => sum + n, 0) / values.length), maxKiB: Math.max(...values) });
+  return { unit: 'KiB', note: 'physical footprint of the processes main marked as hosting an extension, at each machine reading; noTabLoaded: the readings while no browser tab was loaded', processes: spans.size, ...stats(all), noTabLoaded: stats(noTab) };
 }
 
 // A machine reading's role, kept only in its known forms (footprint.ts's)
