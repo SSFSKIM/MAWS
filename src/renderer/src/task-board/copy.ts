@@ -30,6 +30,7 @@ export const BOARD_WORDS = {
     done: (id: string) => `${id} was already completed`,
     declined: (id: string) => `${id} was already declined`,
     withdrawn: (id: string) => `${id} was withdrawn by its session`,
+    open: (id: string) => `${id} was already reopened`, // B6's K28: a Reopen of a task already open
   },
   closeNote: 'Close', // own: the note's close button, its accessible name
   // K8: one field for the three acts
@@ -52,7 +53,8 @@ export const BOARD_WORDS = {
   gone: (asker: string) => `${asker} is not running. It reads what you did at its next start.`, // own: a terminal session that is gone
   unknown: (asker: string) => `This Mac cannot tell whether ${asker} is running. It reads what you did at its next start.`, // own: an `unknown` target
   // K12: a stale refusal, above the task's new text; the typed note stays
-  stale: { done: 'The task changed before your Done arrived, so nothing was applied. Your note is kept. Read it again, then choose Done.', decline: 'The task changed before your Decline arrived, so nothing was applied. Your reason is kept. Read it again, then choose Decline.' }, // the decline's own
+  // B6's K28: a Reopen's, which keeps its reason in the field
+  stale: { done: 'The task changed before your Done arrived, so nothing was applied. Your note is kept. Read it again, then choose Done.', decline: 'The task changed before your Decline arrived, so nothing was applied. Your reason is kept. Read it again, then choose Decline.', reopen: 'The task changed before your Reopen arrived, so nothing was applied. Read it again, then choose Reopen.' }, // the decline's own
   unknownTask: 'This task is no longer on this Mac’s board, so nothing was applied.', // own: a verdict `unknown`
   keyReused: 'Nothing was applied. Press it again to send it anew.', // own: a verdict `refused` (a key used before)
   // An act that did not reach the door, or that it never answered (P11): the same line is offered again
@@ -81,7 +83,7 @@ export const BOARD_WORDS = {
   // K7, K13: the history, and under each of the person's acts one faint line on what was sent
   history: 'History', // own: the history's accessible name
   you: 'You', // K7: the person's acts in the history
-  acted: { done: 'marked it done', declined: 'declined it', comment: 'commented' },
+  acted: { done: 'marked it done', declined: 'declined it', comment: 'commented', reopen: 'reopened it' }, // "reopened it": B6's K27
   sentTo: (who: string) => `Sent to ${who}`, // K13
   woken: (asker: string) => `${asker} was woken for it`, // K13
   owed: (who: string) => `A notice to ${who} was recorded; its delivery was not confirmed then`, // own: sminos appended it, and its delivery had not answered when the sending was recorded
@@ -113,4 +115,10 @@ export const BOARD_WORDS = {
   closedAge: (age: string) => `closed ${age}`, // own (K22): a closed row's second line
   createdAt: (when: string) => `Created ${when}`, // K23: the card's head
   updatedAt: (when: string) => `Updated ${when}`, // K23
+  // Reopen on a closed card (K26 to K28; the second K15 note and the stale note are with their kin above)
+  reopenField: 'Why you reopen it (optional)', // K26: the one-line field's placeholder
+  reopenFieldName: (id: string) => `Your reason to reopen ${id}`, // own: the field's accessible name
+  reopen: 'Reopen', // K26
+  tooManyOpen: 'The board holds its most open tasks. Close one, then reopen this.', // K28: a refusal `too-many-open`
+  reopenNotRead: 'Reading the board again before a Reopen can be sent.', // own: a host that no longer knows the door takes one, at the press (W19)
 } as const;

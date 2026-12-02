@@ -38,7 +38,7 @@ import type { MawsBridge } from '@shared/ipc/schema';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import type { BoardState } from '@shared/ipc/schema/task-board';
 import type { BoardRead, TaskRead } from '@shared/task-board/model';
-import { cardOf as cardOfReads, chosenOf as chosenOfReads, createReader, type ReadMark, type ReadTrouble } from '@shared/task-board/reads';
+import { cardOf as cardOfReads, chosenOf as chosenOfReads, createReader, takesReopenOf as takesReopenOfReads, type ReadMark, type ReadTrouble } from '@shared/task-board/reads';
 import { DEFAULT_BOARD_VIEW, readBoardView, type BoardView } from '@shared/task-board/view';
 import { EMPTY_BOARD_MEMORY, type BoardMemory } from '../task-board';
 
@@ -73,6 +73,9 @@ export const cardOf: (state: TaskBoardState, id: string) => ReturnType<typeof ca
 /** What B2's `TaskBoard` is handed for a card, over the window's store: @shared/task-board/reads' `chosenOf`. */
 export const chosenOf: (state: TaskBoardState, id: string) => ReturnType<typeof chosenOfReads> = chosenOfReads;
 
+/** B6's W19: the door takes a reopen, as a snapshot read of the link's present generation said (@shared/task-board/reads). */
+export const takesReopenOf: (state: TaskBoardState) => boolean = takesReopenOfReads;
+
 /** Q7: MAWS on this machine starts a MAWS-run session an act asked to wake, as the board's state last said; false while off or unknown. */
 export const wakesMawsOf = (state: Pick<TaskBoardState, 'state'>): boolean => state.state?.on === true && state.state.wakesMaws;
 
@@ -103,6 +106,8 @@ export const taskBoard = {
   acted: (task: string): void => controller?.acted(task),
   /** Q5: the read the task's card draws from is current. */
   current: (task: string): boolean => cardOf(useTaskBoard.getState(), task)?.current ?? false,
+  /** B6's W19: a snapshot read of the link's present generation says the door takes a reopen. */
+  takesReopen: (): boolean => takesReopenOf(useTaskBoard.getState()),
   /** The person changed the list's view: the window's at once, and kept (B6's W17). */
   setView: (view: BoardView): void => (controller === null ? useTaskBoard.setState({ view }) : controller.setView(view)),
   /** Applies an update to the board's memory as it stands now (B2's `onMemory`). */

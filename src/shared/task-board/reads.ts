@@ -1,8 +1,9 @@
 // One rule for a card (the Task Board's B6, M3; docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md
-// §26, W14): the read a card draws its task from, and the reader that queues a board store's reads. The local page's
+// §26, W14): the read a card draws its task from, whether the door the reads came from takes a reopen (§28, M5), and the
+// reader that queues a board store's reads. The local page's
 // store (apps/sheet-page/src/board/store.ts; B2's §12, P21) and the app's (src/renderer/src/stores/task-board.ts; B3's
 // §18, Q5) each held a copy of both; each now calls these and keeps its own exports.
-import type { BoardRead, BoardTask, TaskRead } from './model';
+import { setTakesReopen, type BoardRead, type BoardTask, type TaskRead } from './model';
 
 // What a store knows of an applied read: when it was started, in one order that only grows and that every kind of read
 // shares (never the order answers arrive in, which a held request can reverse), and the generation of the connection it
@@ -45,6 +46,17 @@ export function cardOf(reads: CardReads, id: string): { task: BoardTask; seq: nu
   }
   if (best === null) return null;
   return { task: best.task!, seq: best.seq, current: best.acts && reads.live !== null && best.mark?.fresh === reads.live, ...(best.set !== undefined && { set: best.set }) };
+}
+
+/**
+ * Whether the door beside the reader takes a reopen (B6's §28, W19): the last snapshot read applied carries the set's
+ * version 6 or more and was started and applied in the open connection's present generation. A read kept from before a
+ * reconnect does not vouch for a door that may have been replaced by an older one meanwhile, and a task's own read or the
+ * closed list does not stand in for the snapshot, which every connection reads first and keeps reading while the board
+ * shows: the latest word on the door is the snapshot's.
+ */
+export function takesReopenOf(reads: Pick<CardReads, 'live' | 'board' | 'marks'>): boolean {
+  return reads.live !== null && reads.board?.ok === true && setTakesReopen(reads.board.board.set) && reads.marks.board?.fresh === reads.live;
 }
 
 /**

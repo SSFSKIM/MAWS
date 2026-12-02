@@ -5,7 +5,7 @@
 // never of a reading (D9), and a session is woken only where sminos answered that it was. Dates and times are written
 // by the one display locale's module (src/shared/app/date-format.ts).
 import { dateFormats, formatClock, formatDateTime, formatDayTime, formatShortDate } from '@shared/app/date-format';
-import type { BoardOutcome, BoardTarget, BoardTask } from '@shared/task-board/model';
+import { setTakesReopen, type BoardOutcome, type BoardTarget, type BoardTask } from '@shared/task-board/model';
 import { BOARD_WORDS as W } from './copy';
 
 /** Who asked (K5): the asker's alias as it was when it assigned, or "session" and the first eight of its id. */
@@ -75,17 +75,23 @@ export function sentLine(task: BoardTask, outcome: BoardOutcome): string {
   return W.nextStart(asker);
 }
 
-/** One entry of a card's history (K7): an agent's comment, or one of the person's acts with its outcome. */
+/**
+ * One entry of a card's history (K7): an agent's comment, one of the person's acts with its outcome (a reopen has
+ * none), or a withdrawal the person's reopen undid (B6's K27), which is recorded nowhere else.
+ */
 export type HistoryEntry =
   | { kind: 'agent'; seq: number; at: string; who: string; text: string; isNew: boolean }
-  | { kind: 'person'; seq: number; at: string; act: BoardOutcome['kind']; text: string; outcome: BoardOutcome | null };
+  | { kind: 'person'; seq: number; at: string; act: BoardOutcome['kind'] | 'reopen'; text: string; outcome: BoardOutcome | null }
+  | { kind: 'withdrawn'; seq: number; at: string; text: string };
 
 /**
  * The history in the store's order: the agents' comments, and the person's acts (a comment, a done, a decline), but
  * for the act that closed the task, which `closingOf` draws. An agent's comment after `since` (the `seenSeq` the card's
- * viewing began from) is new (K11).
+ * viewing began from) is new (K11). Where the read the card is drawn from says the set's version 6 or more (`set`;
+ * B6's W18), the person's reopens too, each with its reason, and before one that undid a withdrawal, that withdrawal
+ * with its reason (K27); a done or a decline a reopen undid is already in the history as its outcome.
  */
-export function historyOf(task: BoardTask, since: number): HistoryEntry[] {
+export function historyOf(task: BoardTask, since: number, set?: number): HistoryEntry[] {
   const closing = closingOf(task)?.outcome?.key ?? null;
   const entries: HistoryEntry[] = [];
   const told = new Set<string>();
@@ -101,6 +107,10 @@ export function historyOf(task: BoardTask, since: number): HistoryEntry[] {
   for (const outcome of task.outcomes) {
     if (told.has(outcome.key) || outcome.key === closing || outcome.kind === 'comment') continue;
     entries.push({ kind: 'person', seq: outcome.seq, at: outcome.at, act: outcome.kind, text: outcome.text, outcome });
+  }
+  for (const reopen of setTakesReopen(set) ? (task.reopens ?? []) : []) {
+    if (reopen.was.how === 'withdrawn') entries.push({ kind: 'withdrawn', seq: reopen.was.seq, at: reopen.was.at, text: reopen.was.text });
+    entries.push({ kind: 'person', seq: reopen.seq, at: reopen.at, act: 'reopen', text: reopen.text, outcome: null });
   }
   return entries.sort((a, b) => a.seq - b.seq);
 }

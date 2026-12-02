@@ -103,7 +103,7 @@ describe('the history and what closed the task (K7, K11, K14)', () => {
 
   it('orders agents’ comments and the person’s acts by seq, marking an agent’s comment after the viewing’s start new', () => {
     const task = pinTask({ comments, outcomes: [outcome({ key: 't1.1', seq: 4, kind: 'comment', text: 'which account?' }), outcome({ key: 't1.2', seq: 5, kind: 'done', text: 'done it' })], state: 'open', closed: null });
-    expect(historyOf(task, 5).map((entry) => [entry.kind, entry.seq, entry.text, entry.kind === 'agent' ? entry.isNew : entry.outcome?.key])).toEqual([
+    expect(historyOf(task, 5).map((entry) => [entry.kind, entry.seq, entry.text, entry.kind === 'agent' ? entry.isNew : entry.kind === 'person' ? entry.outcome?.key : null])).toEqual([
       ['person', 4, 'which account?', 't1.1'],
       ['person', 5, 'done it', 't1.2'],
       ['agent', 6, 'the Work one', true],

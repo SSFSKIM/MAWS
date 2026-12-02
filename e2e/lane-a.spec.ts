@@ -2529,6 +2529,93 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
+  // The Task Board's B6, M5 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md §28; F.g, F.h; K26 to
+  // K28; W19): Reopen on a closed card over the stand-in staged with the pin's reopen steps. A line must be the step's
+  // own, so each case seeds the step's `before` and reopens the task its line names.
+  const reasonOf = (page: Page, id: string) => taskCard(page, id).getByLabel(`Your reason to reopen ${id}`, { exact: true });
+
+  test('the Task Board’s Reopen: a done task reopened with a reason hands the door one line, and within two seconds it is under Open, its card the open card with the reopen in its history; an answer the door gave `open` leaves the list’s note (B6: F.g; K26 to K28)', async () => {
+    const c = await begin(undefined, undefined, { env: boardEnv({ store: 'reopen-a-done' }) });
+    const { page } = c;
+    const board = boardOf(c);
+    await wideWindows(c);
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await boardPage(page).getByRole('tab', { name: 'Closed' }).click();
+    await expect(taskRow(page, 't1')).toBeVisible({ timeout: 10_000 });
+    await seeFirst(c, 't1'); // t1 reads Updated: its row's press sends the seen, with nothing staged
+    await expect(taskCard(page, 't1').locator('[data-task-closing="done"] + p')).toHaveText('It is kept for 30 days.');
+    await expect(reasonOf(page, 't1')).toHaveAttribute('placeholder', 'Why you reopen it (optional)');
+
+    board.stageOn('reopen-a-done', 't1');
+    await reasonOf(page, 't1').fill('the console still asks for a login');
+    await cardButton(page, 't1', 'Reopen').click();
+    const by = Date.now() + 2_000;
+    await expect.poll(() => board.acts().length, { timeout: 10_000 }).toBe(2);
+    expect(board.acts()[1]!.stdin.split('\n').filter((line) => line !== '')).toHaveLength(1);
+    expect(lineOf(board.acts()[1]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'reopen', task: 't1', revision: 2, text: 'the console still asks for a login' });
+    await expect(cardButton(page, 't1', 'Done')).toBeVisible({ timeout: Math.max(1, by - Date.now()) });
+    expect(board.task('t1').state).toBe('open');
+    const reopened = taskCard(page, 't1').locator('[data-task-event]').last();
+    await expect(reopened).toContainText('reopened it');
+    await expect(reopened).toContainText('the console still asks for a login');
+    await expect(taskRow(page, 't1'), 'gone from the closed tasks').toHaveCount(0, { timeout: 5_000 });
+    await boardPage(page).getByRole('tab', { name: /Open/ }).click();
+    await expect(taskRow(page, 't1')).toBeVisible();
+
+    // the same task closed again as the card reads it at revision 3, which the door finds open: the list's note (K28)
+    board.changed('reopen-open', 'before', 9, (tasks) => void Object.assign(tasks.t1!, { state: 'done', closed: (tasks.t1!.reopens as { was: unknown }[])[0]!.was, seenSeq: tasks.t1!.agentSeq }));
+    await boardPage(page).getByRole('tab', { name: 'Closed' }).click();
+    await expect(cardButton(page, 't1', 'Reopen')).toBeVisible({ timeout: 10_000 });
+    board.stageOn('reopen-open', 't1');
+    await cardButton(page, 't1', 'Reopen').click();
+    await expect(boardPage(page).locator('[data-task-second="t1"]')).toHaveText('t1 was already reopened', { timeout: 10_000 });
+    expect(lineOf(board.acts().at(-1)!)).toMatchObject({ act: 'reopen', task: 't1', revision: 3, text: '' });
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  test('the Task Board’s Reopen of a withdrawn task: the withdrawal with its reason before the reopen in its history (B6: K27)', async () => {
+    const c = await begin(undefined, undefined, { env: boardEnv({ store: 'reopen-a-withdrawn' }) });
+    const { page } = c;
+    const board = boardOf(c);
+    await wideWindows(c);
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await boardPage(page).getByRole('tab', { name: 'Closed' }).click();
+    await taskRow(page, 't2').getByRole('button').first().click();
+    await expect(taskCard(page, 't2').locator('[data-task-closing="withdrawn"]')).toContainText('Withdrawn by its session', { timeout: 10_000 });
+    board.stageOn('reopen-a-withdrawn', 't2');
+    await reasonOf(page, 't2').fill('it is needed after all'); // the pin's step carries this reason
+    await cardButton(page, 't2', 'Reopen').click();
+    await expect(cardButton(page, 't2', 'Done')).toBeVisible({ timeout: 10_000 });
+    expect(lineOf(board.acts().at(-1)!)).toMatchObject({ act: 'reopen', task: 't2', revision: 1, text: 'it is needed after all' });
+    const events = taskCard(page, 't2').locator('[data-task-event]');
+    await expect(events).toHaveCount(2);
+    await expect(events.nth(0)).toHaveAttribute('data-task-event', 'withdrawn');
+    await expect(events.nth(0)).toContainText('not needed after all');
+    await expect(events.nth(1)).toContainText('reopened it');
+    await expect(events.nth(1)).toContainText('it is needed after all');
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  test('the Task Board over a sminos older than the set’s version 6: a closed card offers no Reopen and the door is handed none (B6: F.h; W18)', async () => {
+    const c = await begin(undefined, undefined, { env: boardEnv({ store: 'reopen-a-declined', set: 5 }) });
+    const { page } = c;
+    const board = boardOf(c);
+    await wideWindows(c);
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await boardPage(page).getByRole('tab', { name: 'Closed' }).click();
+    await taskRow(page, 't2').getByRole('button').first().click();
+    await expect(taskCard(page, 't2').locator('[data-task-closing="declined"]')).toBeVisible({ timeout: 10_000 });
+    await expect(taskCard(page, 't2').locator('[data-task-closing="declined"] + p')).toHaveText('It is kept for 30 days.');
+    await expect.poll(() => board.heard().filter((call) => call.argv.join(' ') === 'task list --json').length, { timeout: 15_000 }).toBeGreaterThan(1); // a read since the card was drawn
+    await expect(cardButton(page, 't2', 'Reopen')).toHaveCount(0);
+    await expect(taskCard(page, 't2').locator('input, textarea')).toHaveCount(0);
+    expect(board.acts().filter((call) => call.stdin.includes('reopen'))).toEqual([]);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
   // The Task Board's B3 M3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md, M3's Proves; C.i, Q8 to Q13,
   // N4 to N11): the task's mark on the session the task's target names, the case's session given the pin's asker's id as
   // its engine id, so the stand-in's targets move its state. What the spine holds is read with `attention.list` (bare ids,

@@ -7,7 +7,8 @@
 // board's own, and no surface keeps them.
 //
 // What the person does goes through the surface's host and the memory's pure functions: a press builds its line from
-// the task as the card shows it under a key minted at the press, the door's answer is applied to the memory, and a
+// the task as the card shows it under a key minted at the press (a Reopen on a closed card among them, offered while
+// the host says the door takes one: B6's W19), the door's answer is applied to the memory, and a
 // line not sent is offered again as it was. A `seen` goes only for a deliberate act of the person's (P13): the press of
 // a row, or a pointer press or a key inside a card; `opened` is called from those two places and from nowhere else, so
 // a surface that mounts the board at an address writes nothing by doing so. A viewing begins when the person chooses a
@@ -184,8 +185,14 @@ export function TaskBoard(props: TaskBoardProps) {
   }
 
   function act(task: BoardTask, kind: TaskAct): void {
+    // A Reopen asks the host again at the press whether the door takes one (B6's W19); a reopened task keeps the tab it
+    // was chosen under, as a task that closes under its card does (P17), and the list shows it under Open
+    if (kind === 'reopen') {
+      if (taskMemory(memory, task.id).pending === null && !host.takesReopen) return;
+      setPicked({ tab, chosen: task.id });
+    }
     const key = host.newKey();
-    const { wake } = wakeChoice(task, taskMemory(memory, task.id), host.wakesMawsSessions);
+    const { wake } = kind === 'reopen' ? { wake: null } : wakeChoice(task, taskMemory(memory, task.id), host.wakesMawsSessions);
     const { line } = press(memory, task, kind, key, wake);
     onMemory((current) => press(current, task, kind, key, wake).memory);
     void send(line);
@@ -231,6 +238,7 @@ export function TaskBoard(props: TaskBoardProps) {
           cannot={failed?.cannot ? failed.message : boardCannot}
           trouble={failed !== undefined && !failed.cannot ? failed.message : null}
           unanswered={failed === undefined || !failed.answered}
+          canReopen={host.takesReopen}
           now={now}
           onNote={(note) => onMemory((current) => ({ ...current, tasks: { ...current.tasks, [task.id]: { ...taskMemory(current, task.id), note: cutTo(note, NOTE_MAX) } } }))}
           onWake={(wake) => onMemory((current) => ({ ...current, tasks: { ...current.tasks, [task.id]: { ...taskMemory(current, task.id), wake } } }))}

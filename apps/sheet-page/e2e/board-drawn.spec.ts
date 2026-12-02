@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import type { Page, Route } from '@playwright/test';
 import { storeOf } from '../../../test/support/task-board-records';
 import { BAR } from './fixtures';
-import { ASKER, expect, test } from './board';
+import { ASKER, boardRead, expect, test } from './board';
 import type { Mawsd } from './rig';
 
 const THREAD = '7d000000-0000-4000-8000-0000000000b9'; // a thread for the asker, so a stopped one can be woken
@@ -20,6 +20,8 @@ const row = (page: Page, id: string) => page.locator(`[data-task-row="${id}"]`);
 const card = (page: Page, id: string) => page.locator(`[data-task-card="${id}"]`);
 const field = (page: Page, id: string) => page.getByLabel(`Your note on ${id}`);
 const press = (page: Page, id: string, name: string) => card(page, id).getByRole('button', { name, exact: true });
+const reasonField = (page: Page, id: string) => card(page, id).getByLabel(`Your reason to reopen ${id}`, { exact: true });
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const lines = (call: { stdin: string }) => call.stdin.split('\n').filter((line) => line !== '');
 const lineOf = (call: { stdin: string }) => JSON.parse(lines(call)[0]!) as Record<string, unknown>;
 const storeTask = (mawsd: Mawsd, id: string) => (JSON.parse(mawsd.board.store()!) as { tasks: Record<string, { seenSeq: number; state: string }> }).tasks[id]!;
@@ -86,9 +88,9 @@ async function loseNextAnswer(page: Page, mawsd: Mawsd): Promise<void> {
   );
 }
 
-/** A store of the pin's `done-current` before its step, changed by `change`, put in place as the door replaces it. */
-function seedChanged(mawsd: Mawsd, change: (tasks: Record<string, Record<string, unknown>>) => void): void {
-  const store = JSON.parse(storeOf('done-current', 'before')!) as { tasks: Record<string, Record<string, unknown>> };
+/** A store of the pin's `done-current` before its step (or of the step named), changed by `change`, put in place as the door replaces it. */
+function seedChanged(mawsd: Mawsd, change: (tasks: Record<string, Record<string, unknown>>) => void, step = 'done-current'): void {
+  const store = JSON.parse(storeOf(step, 'before')!) as { tasks: Record<string, Record<string, unknown>> };
   change(store.tasks);
   mkdirSync(join(mawsd.home, 'tasks'), { recursive: true });
   const path = join(mawsd.home, 'tasks', 'state.json');
@@ -273,6 +275,8 @@ test.describe('the acts', () => {
     await expect(card(page, 't1').locator('[data-task-not-sent]')).toContainText('The answer to what you sent was not received.');
     await expect(card(page, 't1').locator('textarea')).toHaveCount(0);
     for (const name of ['Decline', 'Comment', 'Done']) await expect(press(page, 't1', name)).toHaveCount(0);
+    await expect(press(page, 't1', 'Reopen'), 'the unanswered Done comes first (B6’s W19)').toHaveCount(0);
+    await expect(reasonField(page, 't1')).toHaveCount(0);
     board.board.stage('same-line-twice');
     await press(page, 't1', 'Send again').click();
     await expect.poll(() => board.board.acts().length).toBe(3);
@@ -280,6 +284,17 @@ test.describe('the acts', () => {
     expect(second!.stdin).toBe(first!.stdin);
     await expect(card(page, 't1').locator('[data-task-not-sent]')).toHaveCount(0, { timeout: 10_000 });
     await expect(card(page, 't1').locator('[data-task-closing="done"]')).toBeVisible();
+
+    // the Done answered with the verdict it first gave its key: the card offers Reopen, whose line goes under a new key
+    await expect(press(page, 't1', 'Reopen')).toBeVisible();
+    board.board.stage('reopen-a-done');
+    await reasonField(page, 't1').fill('the console still asks for a login');
+    await press(page, 't1', 'Reopen').click();
+    await expect.poll(() => board.board.acts().length).toBe(4);
+    const reopen = lineOf(board.board.acts()[3]!);
+    expect(reopen).toMatchObject({ act: 'reopen', task: 't1', revision: 2, text: 'the console still asks for a login' });
+    expect(reopen.key).not.toBe(lineOf(first!).key);
+    await expect(press(page, 't1', 'Done')).toBeVisible({ timeout: 10_000 });
   });
 
   test('a task closed elsewhere while its card is open is drawn from the store, and an act on it leaves a note at the list’s head (K15)', async ({ page, board }) => {
@@ -299,7 +314,7 @@ test.describe('the acts', () => {
     await expect(page.locator('[data-task-second]')).toHaveCount(0);
   });
 
-  test('the Closed tab lists the closed tasks, and their cards offer no act (K6, K14)', async ({ page, board }) => {
+  test('the Closed tab lists the closed tasks, and their cards offer Reopen and no other act (K6, K14; B6’s K26)', async ({ page, board }) => {
     board.board.replace('done-current', 'after'); // t1 done
     await page.setViewportSize({ width: 1280, height: 860 });
     await open(page, board);
@@ -308,8 +323,9 @@ test.describe('the acts', () => {
     await expect(row(page, 't1').locator('[data-task-who]')).toHaveText('Done by you · quayside · session 5eed0000');
     await expect(page.getByText('A closed task is kept for 30 days.')).toBeVisible();
     await row(page, 't1').click();
-    await expect(card(page, 't1')).toContainText('The asker can reopen it. It is kept for 30 days.');
-    await expect(card(page, 't1').getByRole('button', { name: 'Done', exact: true })).toHaveCount(0);
+    await expect(press(page, 't1', 'Reopen')).toBeVisible({ timeout: 10_000 }); // the stand-in plays a door of the set's version 6
+    await expect(card(page, 't1').locator('[data-task-closing="done"] + p')).toHaveText('It is kept for 30 days.');
+    for (const name of ['Decline', 'Comment', 'Done']) await expect(press(page, 't1', name)).toHaveCount(0);
     await expect(card(page, 't1').locator('textarea')).toHaveCount(0);
   });
 
@@ -802,5 +818,209 @@ test.describe('over a sminos older than the set’s version 6 (B6: F.h; W18)', (
     await expect(card(page, 't1')).not.toContainText('the console still asks for a login');
     await expect(card(page, 't1')).not.toContainText(/reopen/i);
     expect(await menuOf(page, 'sort')).toEqual(['Board order', 'Newest', 'Oldest', 'Due date']);
+  });
+});
+
+// The Task Board's B6, M5 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md §28; F.g, F.h; K26 to
+// K28; W19): a closed card's Reopen over the stand-in staged with the pin's reopen steps. The stand-in decides nothing:
+// a line must be the step's own, so a case whose card must show another revision than the step's `before` seeds a store
+// of its own that reads at the line's revision, and the step's `after` then takes its place, as the door's write would.
+test.describe('Reopen on the closed card (B6: F.g; K26 to K28)', () => {
+  test.describe('a done task', () => {
+    test.use({ boardOptions: { store: 'reopen-a-done', side: 'before', targets: { [ASKER]: RUNNING } } });
+
+    test('Reopen with a typed reason hands the door exactly one line; within two seconds the task is under Open, its card the open card once read, its history the reopen with its reason (K26, K27)', async ({ page, board }) => {
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board);
+      await page.getByRole('tab', { name: 'Closed' }).click();
+      await expect(row(page, 't1')).toBeVisible({ timeout: 10_000 });
+      await seeFirst(page, board, 't1'); // t1 reads Updated: its row's press sends the seen, applied with nothing staged
+      await expect(card(page, 't1').locator('[data-task-closing="done"]')).toBeVisible();
+      await expect(card(page, 't1').locator('[data-task-closing="done"] + p')).toHaveText('It is kept for 30 days.');
+      await expect(reasonField(page, 't1')).toHaveAttribute('placeholder', 'Why you reopen it (optional)');
+      board.board.stage('reopen-a-done');
+      const before = board.board.acts().length;
+      await reasonField(page, 't1').fill('the console still asks for a login');
+      await press(page, 't1', 'Reopen').click();
+      const by = Date.now() + 2_000;
+      await expect.poll(() => board.board.acts().length).toBe(before + 1);
+      const call = board.board.acts().at(-1)!;
+      expect(lines(call)).toHaveLength(1);
+      expect(lineOf(call)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'reopen', task: 't1', revision: 2, text: 'the console still asks for a login' });
+      expect(Object.keys(lineOf(call)), 'the door’s order, and no wake').toEqual(['v', 'key', 'act', 'task', 'revision', 'text']);
+      expect(storeTask(board, 't1').state).toBe('open');
+
+      await expect(press(page, 't1', 'Done')).toBeVisible({ timeout: Math.max(1, by - Date.now()) });
+      await expect(page.getByRole('tab', { name: 'Closed' }), 'the tab it was chosen under stays').toHaveAttribute('aria-selected', 'true');
+      await expect(row(page, 't1'), 'gone from the closed tasks').toHaveCount(0, { timeout: 5_000 });
+      const reopened = card(page, 't1').locator('[data-task-event]').last();
+      await expect(reopened).toContainText('You');
+      await expect(reopened).toContainText('reopened it');
+      await expect(reopened).toContainText('the console still asks for a login');
+      await expect(card(page, 't1').locator('[data-task-closing]')).toHaveCount(0);
+      await page.getByRole('tab', { name: /Open/ }).click();
+      await expect(row(page, 't1')).toBeVisible();
+    });
+  });
+
+  test.describe('a declined task', () => {
+    test.use({ boardOptions: { store: 'reopen-a-declined', side: 'before', targets: { [ASKER]: RUNNING } } });
+
+    test('Reopen with no reason: its line’s text is empty, the task is under Open within two seconds, and its history says the human reopened it', async ({ page, board }) => {
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t2');
+      await expect(card(page, 't2').locator('[data-task-closing="declined"]')).toBeVisible({ timeout: 10_000 });
+      board.board.stage('reopen-a-declined');
+      await press(page, 't2', 'Reopen').click();
+      const by = Date.now() + 2_000;
+      await expect.poll(() => board.board.acts().length).toBe(1);
+      expect(lineOf(board.board.acts()[0]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'reopen', task: 't2', revision: 1, text: '' });
+      await expect(press(page, 't2', 'Done')).toBeVisible({ timeout: Math.max(1, by - Date.now()) });
+      const events = card(page, 't2').locator('[data-task-event]');
+      await expect(events).toHaveCount(2);
+      await expect(events.nth(0)).toContainText('declined it');
+      await expect(events.nth(1)).toContainText('reopened it');
+      await page.getByRole('tab', { name: /Open/ }).click();
+      await expect(row(page, 't2')).toBeVisible();
+    });
+
+    test('a reopen the stand-in was told to fail is offered again, and the second call is handed the first’s line byte for byte (P11)', async ({ page, board }) => {
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t2');
+      board.board.stage('reopen-a-declined');
+      board.board.fail(1);
+      await press(page, 't2', 'Reopen').click();
+      await expect(card(page, 't2').locator('[data-task-not-sent]')).toContainText('The answer to what you sent was not received.', { timeout: 10_000 });
+      await expect(press(page, 't2', 'Reopen')).toHaveCount(0);
+      await press(page, 't2', 'Send again').click();
+      await expect.poll(() => board.board.acts().length).toBe(2);
+      const [first, second] = board.board.acts();
+      expect(second!.stdin).toBe(first!.stdin);
+      expect(lineOf(second!)).toMatchObject({ act: 'reopen', task: 't2', revision: 1, text: '' });
+      await expect(press(page, 't2', 'Done')).toBeVisible({ timeout: 10_000 });
+    });
+
+    test('Reopen is offered only where a read of the present connection says the door takes it; a reopen pressed before a restart and not answered goes again as its bytes (W19)', async ({ page, board, playSet }) => {
+      test.setTimeout(150_000);
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t2');
+      await expect(press(page, 't2', 'Reopen')).toBeVisible({ timeout: 10_000 });
+      const reopens: string[] = [];
+      page.on('request', (request) => {
+        if (new URL(request.url()).pathname === '/api/tasks/act' && (request.postData() ?? '').includes('reopen')) reopens.push(request.postData()!);
+      });
+      const noSet = (read: { ok: boolean; board?: object }) => read.ok && read.board !== undefined && !('set' in read.board);
+      const atSix = (read: { ok: boolean; board?: object }) => read.ok && read.board !== undefined && (read.board as { set?: number }).set === 6;
+
+      // the daemon restarted over a door moved to 5, the new connection's first board read held: no Reopen
+      let reads = await holdReads(page);
+      await board.stop();
+      playSet(5);
+      let heldBefore = reads.held();
+      await board.restart();
+      await expect.poll(() => reads.held(), { timeout: 20_000 }).toBeGreaterThan(heldBefore);
+      await expect(press(page, 't2', 'Reopen')).toHaveCount(0, { timeout: 10_000 });
+      await expect(reasonField(page, 't2')).toHaveCount(0);
+      await expect(card(page, 't2').locator('[data-task-closing="declined"]')).toBeVisible();
+      // the read released, and the one after it: the door said nothing of a reopen, and none is offered
+      const released = boardRead(page, noSet, 20_000);
+      await reads.release();
+      await released;
+      await boardRead(page, noSet, 20_000);
+      await expect(press(page, 't2', 'Reopen')).toHaveCount(0);
+      // moved back to 6 and read again: offered
+      const six = boardRead(page, atSix, 20_000);
+      playSet(6);
+      await six;
+      await expect(press(page, 't2', 'Reopen')).toBeVisible({ timeout: 10_000 });
+      expect(reopens, 'no request carried a reopen while none was offered').toEqual([]);
+
+      // a reopen pressed and never answered; the daemon restarted, the new connection's first read held: it goes again
+      board.board.stage('reopen-a-declined');
+      board.board.fail(1);
+      await press(page, 't2', 'Reopen').click();
+      await expect(card(page, 't2').locator('[data-task-not-sent]')).toBeVisible({ timeout: 10_000 });
+      reads = await holdReads(page);
+      await board.stop();
+      heldBefore = reads.held();
+      await board.restart();
+      await expect.poll(() => reads.held(), { timeout: 20_000 }).toBeGreaterThan(heldBefore);
+      await press(page, 't2', 'Send again').click();
+      await expect.poll(() => board.board.acts().length).toBe(2);
+      const [first, second] = board.board.acts();
+      expect(second!.stdin).toBe(first!.stdin);
+      expect(reopens).toHaveLength(2);
+      await reads.release();
+      await expect(press(page, 't2', 'Done')).toBeVisible({ timeout: 10_000 });
+    });
+  });
+
+  test.describe('a withdrawn task', () => {
+    test.use({ boardOptions: { store: 'reopen-a-withdrawn', side: 'before', targets: { [ASKER]: RUNNING } } });
+
+    test('Reopen: its history has the withdrawal with its reason, then the reopen with its own (K27)', async ({ page, board }) => {
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t2');
+      await expect(card(page, 't2').locator('[data-task-closing="withdrawn"]')).toContainText('Withdrawn by its session', { timeout: 10_000 });
+      await expect(card(page, 't2').locator('[data-task-closing="withdrawn"] + p')).toHaveText('It is kept for 30 days.');
+      board.board.stage('reopen-a-withdrawn');
+      await reasonField(page, 't2').fill('it is needed after all'); // the pin's step carries this reason
+      await press(page, 't2', 'Reopen').click();
+      const by = Date.now() + 2_000;
+      await expect.poll(() => board.board.acts().length).toBe(1);
+      expect(lineOf(board.board.acts()[0]!)).toMatchObject({ act: 'reopen', task: 't2', revision: 1, text: 'it is needed after all' });
+      await expect(press(page, 't2', 'Done')).toBeVisible({ timeout: Math.max(1, by - Date.now()) });
+      const events = card(page, 't2').locator('[data-task-event]');
+      await expect(events).toHaveCount(2);
+      await expect(events.nth(0)).toHaveAttribute('data-task-event', 'withdrawn');
+      await expect(events.nth(0)).toContainText('Withdrawn by its session');
+      await expect(events.nth(0)).toContainText('not needed after all');
+      await expect(events.nth(1)).toContainText('reopened it');
+      await expect(events.nth(1)).toContainText('it is needed after all');
+    });
+  });
+
+  test.describe('what the door answered', () => {
+    test.use({ boardOptions: { targets: { [ASKER]: RUNNING } } });
+
+    test('open: the task was reopened already, and the list’s head says so (K28)', async ({ page, board }) => {
+      // the card reads t1 done at revision 3, as the pin's `reopen-open` line names it; its door finds it open
+      seedChanged(board, (tasks) => void Object.assign(tasks.t1!, { state: 'done', closed: (tasks.t1!.reopens as { was: unknown }[])[0]!.was, seenSeq: tasks.t1!.agentSeq }), 'reopen-open');
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      board.board.stage('reopen-open');
+      await press(page, 't1', 'Reopen').click();
+      await expect(page.locator('[data-task-second="t1"]')).toHaveText('t1 was already reopened', { timeout: 10_000 });
+      expect(lineOf(board.board.acts()[0]!)).toMatchObject({ act: 'reopen', task: 't1', revision: 3, text: '' });
+      await expect(press(page, 't1', 'Done')).toBeVisible({ timeout: 10_000 });
+    });
+
+    test('stale: the task was reopened and closed again since the card was read, and the card says so (K28)', async ({ page, board }) => {
+      // the card reads t1 done at revision 1, as the pin's `reopen-stale` line names it; its door finds it at 2
+      seedChanged(board, (tasks) => void Object.assign(tasks.t1!, { revision: 1, seenSeq: tasks.t1!.agentSeq }), 'reopen-stale');
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      board.board.stage('reopen-stale');
+      await press(page, 't1', 'Reopen').click();
+      await expect(card(page, 't1').locator('[data-task-stale]')).toHaveText('The task changed before your Reopen arrived, so nothing was applied. Read it again, then choose Reopen.', { timeout: 10_000 });
+      expect(lineOf(board.board.acts()[0]!)).toMatchObject({ act: 'reopen', task: 't1', revision: 1 });
+      await expect(card(page, 't1').locator('[data-task-closing="done"]')).toBeVisible();
+      await expect(press(page, 't1', 'Reopen'), 'a new press is a new act, at the revision read again').toBeEnabled();
+    });
+  });
+});
+
+test.describe('Reopen over a sminos older than the set’s version 6 (B6: F.h; W18)', () => {
+  test.use({ boardOptions: { store: 'reopen-a-declined', side: 'before', targets: { [ASKER]: RUNNING } }, boardSet: 5 });
+
+  test('a closed card has no field and no Reopen, and the stand-in is handed no reopen (K14 as built)', async ({ page, board }) => {
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t2');
+    await expect(card(page, 't2').locator('[data-task-closing="declined"]')).toBeVisible({ timeout: 10_000 });
+    await expect(card(page, 't2').locator('[data-task-closing="declined"] + p')).toHaveText('It is kept for 30 days.');
+    await boardRead(page, undefined, 10_000); // a read of this connection landed, and still none is offered
+    await expect(press(page, 't2', 'Reopen')).toHaveCount(0);
+    await expect(card(page, 't2').locator('input, textarea')).toHaveCount(0);
+    expect(board.board.acts().filter((call) => call.stdin.includes('reopen'))).toEqual([]);
   });
 });
