@@ -2,14 +2,17 @@
 // the PEER_E2E groups, run whole against a repository whose origin's master and branch hold wire manifests.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import process from 'node:process';
 import test from 'node:test';
 import { URL, fileURLToPath } from 'node:url';
+import { planOf } from '../.github/scripts/gate-plan.mjs';
+import { workflowEnv } from './ci-gate-alerts.mjs';
 
 const script = fileURLToPath(new URL('./ci-gate-peer.mjs', import.meta.url));
+const root = fileURLToPath(new URL('../', import.meta.url));
 const MANIFEST = 'src/shared/ipc/wire-manifest.json';
 const manifest = (major, minor) => `${JSON.stringify({ major, minor, capabilities: [], entries: {} })}\n`;
 
@@ -485,4 +488,31 @@ test('an exact peer that is the tested commit itself stays --peer-exact in the o
   assert.ok(override, run.stderr);
   assert.match(override, new RegExp(` --peer-exact machines .* --peer-exact ${base}$`));
   assert.doesNotMatch(override, / --peer (none|[0-9a-f])/);
+});
+
+// The swap gates' call, `--peer-exact <the installed build> --gates none`: the exact peer's trailers, named no group. The
+// plan this repository's own workflow and package scripts make of those trailers (the repository variables as they
+// stand): `Gates: none` itself is no gate, and beside a run that tests code e2e:cross-build alone takes the peer, and
+// joins only a minor apart.
+test('--peer-exact with --gates none gives the exact peer\'s trailers, and the plan of them takes e2e:cross-build alone', (t) => {
+  const lists = { ...workflowEnv(readFileSync(join(root, '.github/workflows/gate.yml'), 'utf8')), GATE_RUNNER: 'pool', GATE_E2E_RUNNER: 'macos' };
+  const { scripts } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  const planned = (message) => planOf({ ...lists, HEAD_MESSAGE: `ci-gate: test\n\n${message}` }, scripts, Date.now());
+  for (const [minor, apart] of [[2, ''], [3, ', a minor apart']]) {
+    const { peer, base } = repository(t, { master: { [MANIFEST]: manifest(3, 2) }, branch: { [MANIFEST]: manifest(3, minor) } });
+    const result = peer('--peer-exact', base, '--gates', 'none');
+    assert.deepEqual(result, {
+      status: 0,
+      trailers: [`Peer: ${base}`, 'Peer-Wire: 3.2', `Wire: 3.${minor}`],
+      notes: [`ci-gate: peer ${base} taken exactly (--peer-exact ${base}), not mapped to a first-parent master state: wire 3.2; this tree's 3.${minor}${apart}`],
+    });
+    const trailers = result.trailers.join('\n');
+    assert.throws(() => planned(`Gates: none\n${trailers}`), { message: 'no such gate: none (static, unit, unit:darwin, probes, packaged, e2e:default or e2e:<group> with a package.json script)' });
+    const crossBuild = `{"group":"cross-build","script":"e2e:cross-build","slug":"cross-build","build":false,"libreoffice":false,"poppler":false,"measured":false,"launchd":true,"runner":"[\\"self-hosted\\",\\"macOS\\",\\"ARM64\\",\\"ci-kit-mac-ec2\\"]","timeout":25,"peer":"${base}"}`;
+    // the entries that carry the peer, as the e2e job reads them: class 1a's unit, the default set, the group named
+    for (const [gates, peered] of [['Gates: unit\n', apart ? [crossBuild] : []], ['', apart ? [crossBuild] : []], ['Gates: e2e:cross-build\n', [crossBuild]]]) {
+      const e2e = JSON.parse(planned(`${gates}${trailers}`).outputs.e2e);
+      assert.deepEqual(e2e.filter((entry) => Object.hasOwn(entry, 'peer')).map((entry) => JSON.stringify(entry)), peered, `${gates || 'the default set\n'}wire 3.${minor}`);
+    }
+  }
 });
