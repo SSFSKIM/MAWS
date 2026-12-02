@@ -15,6 +15,7 @@ import { applyEvents, createState, RECEIPT_APPLIED, withAgents, withReaderState,
 import type { CellId, Row, RowId, TurnId } from '../transcript/model/rows';
 import { attachSource, type Attachment } from '../transcript/source/hydrate';
 import type { TranscriptSource } from '../transcript/source/types';
+import { timed } from '@shared/perf/counters'; // perf-under-load M0
 
 export interface JumpRequest {
   rowId: RowId; // the list row to scroll to (the group holding a cell, or the row itself)
@@ -334,7 +335,9 @@ export function createTranscriptStore() {
   const reaching = new Map<string, number>(); // each key's jump into history in progress, by its run
   const views = new Map<string, Set<ComposeView>>(); // UX wave U2b: each key's mounted views (`mountView`)
   let reachRun = 0;
-  return create<TranscriptStore>()((set, get, api) => {
+  return create<TranscriptStore>()((setState, get, api) => {
+    // perf-under-load M0 (board 951; Interfaces §A): every write's notification of the store's subscribers, timed
+    const set = ((...args: unknown[]) => timed('store.notify', () => (setState as (...a: unknown[]) => void)(...args))) as typeof setState;
     const entry = (key: string) => get().entries[key] as TranscriptEntry | undefined;
     const release = (attached: Attached) => {
       attached.source.older?.stopSeek?.();

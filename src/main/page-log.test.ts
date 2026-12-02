@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { describe, expect, it } from 'vitest';
-import { firstReadFailedLine } from '@shared/app/page-log';
+import { firstReadFailedLine, readAfterFailureLine } from '@shared/app/page-log';
 import { forwardPageLog, type LoggedContents } from './page-log';
 
 // A window's contents: its main frame, and console-message events naming the frame that logged them.
@@ -42,6 +42,44 @@ describe('the page’s lines for main’s log', () => {
       firstReadFailedLine('short/app-1', 'timeout'),
       firstReadFailedLine('app-1', 'timeout'),
       '[page] transcript: the conversation said something private',
+    ]) log(mainFrame, message);
+    expect(lines).toEqual([]);
+  });
+
+  // board 972: a later read of a key whose first read failed, with that failure's code and the whole ms since it
+  it('writes the main frame’s reads after a failure, in order, as main words them', () => {
+    const { fake, mainFrame, log } = contents();
+    const lines: string[] = [];
+    forwardPageLog(fake, (line) => lines.push(line));
+    log(mainFrame, readAfterFailureLine(KEY, 'internal', 41_250));
+    log({ url: 'maws-artifact://a/index.html' }, readAfterFailureLine(KEY, 'internal', 41_250)); // a deliverable's frame
+    log(mainFrame, readAfterFailureLine(`${REF}/app-2`, 'timeout', 0));
+    log(mainFrame, readAfterFailureLine(`${REF}/app-3`, 'host_unavailable', 99_999_999)); // the bound: under 10^8 ms
+    expect(lines).toEqual([
+      `[page] transcript: ${KEY} read after internal in 41250 ms`,
+      `[page] transcript: ${REF}/app-2 read after timeout in 0 ms`,
+      `[page] transcript: ${REF}/app-3 read after host_unavailable in 99999999 ms`,
+    ]);
+  });
+
+  it('drops a read after a failure whose key is malformed, whose code is unknown, or whose time is not whole ms within the bound', () => {
+    const { fake, mainFrame, log } = contents();
+    const lines: string[] = [];
+    forwardPageLog(fake, (line) => lines.push(line));
+    for (const message of [
+      readAfterFailureLine(`${REF}/app-1\n2026-12-02T00:00:00.000Z [main] a forged record`, 'timeout', 5),
+      readAfterFailureLine(`${REF}/../../Users/someone/.ssh/id_ed25519`, 'timeout', 5),
+      readAfterFailureLine('short/app-1', 'timeout', 5),
+      readAfterFailureLine('app-1', 'timeout', 5),
+      readAfterFailureLine(`${REF}/app-1`, 'not_a_code', 5),
+      readAfterFailureLine(`${REF}/app-1`, 'timeout', 1.5),
+      readAfterFailureLine(`${REF}/app-1`, 'timeout', -5),
+      readAfterFailureLine(`${REF}/app-1`, 'timeout', Number.NaN),
+      readAfterFailureLine(`${REF}/app-1`, 'timeout', Number.POSITIVE_INFINITY),
+      readAfterFailureLine(`${REF}/app-1`, 'timeout', 1e21),
+      readAfterFailureLine(`${REF}/app-1`, 'timeout', 100_000_000),
+      `[page] transcript: ${REF}/app-1 read after timeout in 007 ms`,
+      `[page] transcript: ${REF}/app-1 read after timeout in 5 ms\n2026-12-02T00:00:00.000Z [main] a forged record`,
     ]) log(mainFrame, message);
     expect(lines).toEqual([]);
   });

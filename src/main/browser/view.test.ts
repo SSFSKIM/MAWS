@@ -87,6 +87,10 @@ class FakeView {
       this.calls.push('capture');
       return this.capture();
     },
+    // perf-under-load M8: what the unseen suspension reads, and the return's restore
+    isCurrentlyAudible: () => false,
+    executeJavaScriptInIsolatedWorld: vi.fn(() => Promise.resolve([0, 0])),
+    navigationHistory: { getAllEntries: () => [{ url: 'https://a.test/', title: 'A', pageState: 'state' }], getActiveIndex: () => 0, restore: vi.fn(() => Promise.resolve()) },
   };
   setBounds(rect: Rect) {
     this.bounds = rect;
@@ -406,6 +410,39 @@ describe('the view manager: lastShownAt and the cap (Design §2)', () => {
     h.tick(1000);
     two.w.emit('close');
     expect(h.store.entry(b.tabId)!.tab.lastShownAt).toBe('2026-10-06T12:00:08.000Z');
+  });
+});
+
+describe('the view manager: a tab suspended unseen (perf-under-load M8, Design §4)', () => {
+  it('a pane that claims it loads it again from its kept history, on screen; its owner\'s later reports load nothing more', async () => {
+    const h = harness();
+    const { w, sender } = h.win();
+    const { tabId, view } = h.loaded();
+    h.store.update(tabId, { loading: false });
+    expect(await h.store.suspendUnseen(tabId, 0)).toBe(true);
+    expect(view.webContents.close).toHaveBeenCalled();
+    const made = h.views.length;
+    h.place(sender, tabId, 'p1', R, true);
+    expect(h.views).toHaveLength(made + 1);
+    const fresh = h.views.at(-1)!;
+    expect(fresh.webContents.navigationHistory.restore).toHaveBeenCalledWith({ entries: [{ url: 'https://a.test/', title: 'A', pageState: 'state' }], index: 0 });
+    expect(w.children.has(fresh)).toBe(true);
+    expect(fresh.bounds).toEqual(R);
+    h.store.navigationCommitted(tabId, { url: 'https://a.test/', canGoBack: false, canGoForward: false });
+    expect(fresh.visible).toBe(true);
+    h.place(sender, tabId, 'p1', { ...R, width: 320 });
+    expect(h.views).toHaveLength(made + 1);
+  });
+
+  it('a tab the cap suspended, or one restored at launch, is not loaded by a claim: its page offers Load', () => {
+    const h = harness();
+    const { sender } = h.win();
+    const { tabId } = h.loaded();
+    h.store.suspend(tabId);
+    const made = h.views.length;
+    h.place(sender, tabId, 'p1', R, true);
+    expect(h.views).toHaveLength(made);
+    expect(h.store.entry(tabId)!.tab.suspended).toBe(true);
   });
 });
 

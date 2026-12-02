@@ -6,8 +6,9 @@ description: >-
   and take pnpm through corepack, never pnpm/action-setup, as maws-app's hosted Macs do too. maws-app's hosted Macs cache nothing (a cache saved on a
   ci/hosted/ branch is that branch's alone), and their setup first sets the display to 1920x1080 at 1x and prints the
   desktop's line.
-  Every lane applies .github/ci-kit.yml; GitHub-hosted macOS groups omit LibreOffice and Poppler unless they need them.
-  Self-hosted Macs apply the full declaration. On Linux, e2e jobs also lift Electron's sandbox restriction, and groups
+  Every lane applies .github/ci-kit.yml; GitHub-hosted macOS groups omit LibreOffice and Poppler unless they need them,
+  and GitHub-hosted Linux jobs that render nothing omit its fonts and browser libraries. Self-hosted runners apply the
+  full declaration. On Linux, e2e jobs also lift Electron's sandbox restriction, and groups
   that render documents through LibreOffice install it separately.
 inputs:
   e2e:
@@ -19,11 +20,13 @@ inputs:
   poppler:
     description: Install the declared Poppler formula for this hosted Mac group (self-hosted Macs always apply the declaration).
     default: 'false'
-  fonts:
-    description: Install Linux runtime fonts; static checks do not render and can omit them.
+  renders:
+    description: >-
+      The job starts a browser or Electron. 'false' on a GitHub-hosted Linux runner: of ci-kit.yml's apt list, setup
+      takes only what `apt` names, none of the fonts and browser libraries.
     default: 'true'
   apt:
-    description: More apt packages for a Linux runner, space-separated.
+    description: Apt packages this job needs on a Linux runner, space-separated, installed where missing.
     default: ''
 runs:
   using: composite
@@ -126,14 +129,27 @@ runs:
       env:
         GH_TOKEN: ${{ github.token }}
       run: node scripts/electron-prefetch.mjs
+    # A hosted Linux job that renders nothing (renders: 'false') skips every declared apt package its own `apt` does not
+    # name. What the hosted image lacks of the list, the fonts and Playwright's WebKit libraries with their dependencies,
+    # came to 186 packages (186 MB), which a slow Ubuntu mirror stretched past the 30-minute job limit (runs 46855423052,
+    # 46861003965, 46866657364). The names are read from ci-kit.yml (.github/scripts/setup-skip.mjs).
+    - id: skip
+      if: runner.environment == 'github-hosted' && runner.os == 'Linux' && inputs.renders == 'false'
+      shell: bash
+      env:
+        KEEP: ${{ inputs.apt }}
+      run: |
+        read -ra keep <<<"$KEEP"
+        skip=$(node .github/scripts/setup-skip.mjs "${keep[@]}")
+        echo "apt=$skip" >>"$GITHUB_OUTPUT"
     - uses: SSFSKIM/ci-kit/setup@v1
       env:
         GH_TOKEN: ${{ github.token }}
       with:
         install: 'true'
-        # Only hosted per-group jobs have a complete dependency signal here. Self-hosted unit, packaged and default
-        # jobs can need these tools without setting the per-group inputs, so they keep the declaration's full presence check.
-        skip: ${{ runner.os == 'Linux' && inputs.fonts == 'false' && 'apt:fonts-noto-cjk apt:fonts-inter apt:fonts-jetbrains-mono' || runner.os == 'macOS' && runner.environment == 'github-hosted' && format('{0} {1}', inputs.libreoffice != 'true' && 'cask:libreoffice' || '', inputs.poppler != 'true' && 'brew:poppler' || '') || '' }}
+        # The inputs are a complete dependency signal only on hosted runners. Self-hosted unit, packaged and default jobs
+        # can need these tools without setting them, so they keep the declaration's full presence check.
+        skip: ${{ steps.skip.outputs.apt || runner.os == 'macOS' && runner.environment == 'github-hosted' && format('{0} {1}', inputs.libreoffice != 'true' && 'cask:libreoffice' || '', inputs.poppler != 'true' && 'brew:poppler' || '') || '' }}
     # An ephemeral hosted Mac must not stop at Gatekeeper on a cask's first launch (as in the mirror workflow).
     - if: runner.environment == 'github-hosted' && runner.os == 'macOS'
       name: unquarantine hosted casks

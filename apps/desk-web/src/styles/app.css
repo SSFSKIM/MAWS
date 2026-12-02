@@ -296,6 +296,12 @@
   margin-right: 0;
   margin-left: 8px;
 }
+/* Where nothing can point they stand under the bubble, at its left (transcript.css, board 842): no gap beside it. */
+@media (hover: none) {
+  .desk-chat-send[data-side="other"] .transcript-user-actions {
+    margin-left: 0;
+  }
+}
 .desk-chat-send > .desk-chat-head {
   padding-top: 0;
 }
