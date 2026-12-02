@@ -32,6 +32,15 @@ vi.mock('node:v8', async (importOriginal) => {
   };
 });
 
+// a hook run as the probe opens a file, before the open (a test's way into the moment between reading the switch file
+// and arming the probe)
+const opening = vi.hoisted(() => ({ hook: null as ((path: string) => void) | null }));
+vi.mock('node:fs', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:fs')>();
+  const openSync = ((path: string, ...rest: unknown[]) => (opening.hook?.(String(path)), (real.openSync as (...a: unknown[]) => number)(path, ...rest))) as typeof real.openSync;
+  return { ...real, default: { ...real, openSync }, openSync };
+});
+
 let root: string;
 let profile: string;
 let out: string;
@@ -49,6 +58,7 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
   children.execFile.length = 0;
   heap.next = null;
+  opening.hook = null;
 });
 
 const mode = (path: string) => statSync(path).mode & 0o777;
@@ -442,6 +452,40 @@ describe('the switch file', () => {
     rmSync(join(profile, SWITCH_FILE));
     process.emit('SIGUSR2', 'SIGUSR2');
     expect(probing()).toBe(false);
+  });
+
+  it('removed, or changed, while the probe runs: the probe stops at its next period with no signal, and writes nothing more', async () => {
+    for (const end of [() => rmSync(join(profile, SWITCH_FILE)), () => writeSwitch({ dir: out, until: Date.now() + 120_000 })]) {
+      writeSwitch({ dir: out, until: Date.now() + 60_000 });
+      startLoadProbe('engine-host', { env: env() });
+      await vi.waitFor(() => expect(lines().length).toBeGreaterThanOrEqual(1), { timeout: 3_000 });
+      end();
+      await vi.waitFor(() => expect(probing()).toBe(false), { timeout: 3_000 });
+      const written = lines().length;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(lines().length).toBe(written);
+      stopLoadProbe();
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
+
+  it('removed between its read and the probe\'s arming: nothing is armed and nothing is left, not even the directory', async () => {
+    writeSwitch({ dir: out, until: Date.now() + 60_000 });
+    opening.hook = (path) => {
+      if (path.endsWith('.jsonl')) rmSync(join(profile, SWITCH_FILE), { force: true }); // summarize removes it just then
+    };
+    startLoadProbe('engine-host', { env: env() });
+    expect(probing()).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(existsSync(out)).toBe(false);
+  });
+
+  it('a probe the environment switched on reads no switch file at its periods', async () => {
+    writeSwitch({ dir: out, until: Date.now() + 60_000 });
+    startLoadProbe('mawsd', { env: env({ MAWS_LOAD_PROBE_DIR: out }) });
+    rmSync(join(profile, SWITCH_FILE));
+    await vi.waitFor(() => expect(lines().length).toBeGreaterThanOrEqual(3), { timeout: 3_000 });
+    expect(probing()).toBe(true);
   });
 
   it('the signal leaves a probe the environment switched on as it is, and adds a listener beside any other', () => {

@@ -6,9 +6,12 @@
 // the app that starts them. A real profile, whose daemons launchd starts with an environment of its own, is switched by
 // `<the profile's data directory>/load-probe.json`, `{ "dir": <absolute>, "until": <ms since epoch> }`, at most
 // SWITCH_MAX_AHEAD_MS ahead: read at the start, and again on SIGUSR2 by a process already running (no timer watches for
-// it). The probe's SIGUSR2 listener is one beside any other (mawsd's e2e report, the spine's idle reading) and does
-// nothing else: the file read again starts the probe, moves its expiry, or stops it when the file is gone or no longer
-// valid, so a signal sent for another reason changes nothing. A probe past its expiry stops and writes nothing more.
+// it while off). The probe's SIGUSR2 listener is one beside any other (mawsd's e2e report, the spine's idle reading) and
+// does nothing else: the file read again starts the probe, moves its expiry, or stops it when the file is gone or no
+// longer valid, so a signal sent for another reason changes nothing. A probe the file started reads it again at every
+// period, before its line, and once more right after it opens its line file, before it arms: gone, changed or past its
+// expiry, the probe stops and writes nothing more, so removing the file stops every probe it started with no signal,
+// even one that read it just before the removal. A probe past its expiry stops and writes nothing more.
 //
 // While on, every period it appends one line to `<dir>/<role>-<pid>.jsonl` (synchronously: a line is small, and an
 // asynchronous write would be I/O in flight for the idle collector), and serves a request file found then:
@@ -22,7 +25,7 @@
 //
 // mawsd's line adds, about once a minute, the `machine` field: every MAWS process by role with its physical footprint,
 // and the memory pressure (./footprint.ts reads them; this file schedules and publishes).
-import { chmodSync, closeSync, constants, existsSync, fchmodSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync, writeSync, type Stats } from 'node:fs';
+import { chmodSync, closeSync, constants, existsSync, fchmodSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, rmdirSync, unlinkSync, writeFileSync, writeSync, type Stats } from 'node:fs';
 import { Session } from 'node:inspector';
 import { isAbsolute, join } from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
@@ -136,6 +139,12 @@ function reread(): void {
   start(wanted.dir, wanted.until, 'file');
 }
 
+// Whether the switch file still says what a probe was started under: there, unchanged and before its expiry
+function switchHolds(dir: string, until: number | null, now = Date.now()): boolean {
+  const wanted = readSwitch(config?.profileDir ?? null, now);
+  return wanted !== null && wanted.dir === dir && wanted.until === until;
+}
+
 function readSwitch(profileDir: string | null, now: number): { dir: string; until: number } | null {
   if (profileDir === null) return null;
   let body: unknown;
@@ -150,20 +159,21 @@ function readSwitch(profileDir: string | null, now: number): { dir: string; unti
 }
 
 // The output directory, the owner's alone. One the probe makes is made 0700. One that exists is taken only as it is: a
-// directory, not a symlink, this user's, and 0700; anything else is refused and left unchanged.
-function privateDir(dir: string): boolean {
+// directory, not a symlink, this user's, and 0700; anything else is refused and left unchanged. Answers whether it was
+// `made` now or `taken` as it was, or null when refused.
+function privateDir(dir: string): 'made' | 'taken' | null {
   const ours = (stat: Stats) => stat.isDirectory() && (process.getuid === undefined || stat.uid === process.getuid()) && (stat.mode & 0o777) === 0o700;
   try {
-    return ours(lstatSync(dir));
+    return ours(lstatSync(dir)) ? 'taken' : null;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false;
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return null;
   }
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     chmodSync(dir, 0o700); // the probe's own, made just now: the umask may have narrowed it
-    return ours(lstatSync(dir));
+    return ours(lstatSync(dir)) ? 'made' : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -190,9 +200,24 @@ function openLineFile(path: string): number | null {
 
 function start(dir: string, until: number | null, source: Running['source']): void {
   const { role, periodMs } = config!;
-  if (!privateDir(dir)) return;
-  const fd = openLineFile(join(dir, `${role}-${process.pid}.jsonl`));
+  const found = privateDir(dir);
+  if (found === null) return;
+  const path = join(dir, `${role}-${process.pid}.jsonl`);
+  const fd = openLineFile(path);
   if (fd === null) return;
+  // The switch file may have gone since it was read (summarize removed it, and read the directory): nothing is armed,
+  // and what this start made is taken back
+  if (source === 'file' && !switchHolds(dir, until)) {
+    const empty = fstatSync(fd).size === 0;
+    closeSync(fd);
+    try {
+      if (empty) unlinkSync(path);
+      if (found === 'made') rmdirSync(dir);
+    } catch {
+      // something else in it now: left as it is
+    }
+    return;
+  }
   let loop: LoopHistogram | null;
   try {
     loop = monitorEventLoopDelay({ resolution: 10 });
@@ -225,7 +250,7 @@ function tick(): void {
   const probe = running;
   if (probe === null || config === null) return;
   const now = Date.now();
-  if (probe.until !== null && now >= probe.until) return stopRunning();
+  if (probe.source === 'file' && !switchHolds(probe.dir, probe.until, now)) return stopRunning(); // gone, changed or expired
   const reading = readProbe(now);
   if (reading === null) return;
   const { rss, heapTotal, heapUsed, external, arrayBuffers } = process.memoryUsage();

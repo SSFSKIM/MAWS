@@ -208,8 +208,10 @@ test('start signals only a role the kernel shows catching SIGUSR2: an older one 
   assert.match(text, /The day has not started: a running process does not report/);
 });
 
-test('the caught-signal mask: SIGUSR2 is bit 30 of the kernel\'s p_sigcatch, and a pid not read is unknown', () => {
-  assert.deepEqual(parseCaught('967 60004602\n968 20004602\n999999 -\n'), new Map([[967, true], [968, false]]));
+test('the caught-signal mask: SIGUSR2 is bit 30 of the kernel\'s p_sigcatch, read only on a verified system and record size', () => {
+  const rows = '967 648 60004602\n968 648 20004602\n969 656 60004602\n999999 -\n';
+  assert.deepEqual(parseCaught(`abi 27 arm64\n${rows}`), new Map([[967, true], [968, false]])); // never 969, a record of another size, nor 999999, unread
+  for (const abi of ['abi 26 arm64', 'abi 28 arm64', 'abi 27 x86_64', 'abi - -', '']) assert.deepEqual(parseCaught(`${abi}\n${rows}`), new Map(), abi);
 });
 
 // Two throwaway node processes, one with a SIGUSR2 listener and one without, read through the developer tools' python3
@@ -472,11 +474,7 @@ test('summarize takes a heap snapshot of each daemon, stops the probe, deletes t
   writeFileSync(join(dir, 'mawsd-200-1.heapsnapshot'), 'a stale snapshot from before the request: never read');
   utimesSync(join(dir, 'mawsd-200-1.heapsnapshot'), new Date(Date.now() + 3_600_000), new Date(Date.now() + 3_600_000)); // newer than any request by its clock, but there before it
   writeFileSync(join(profile, 'load-probe.json'), JSON.stringify({ dir, until: ORIGIN + 3_600_000 }));
-  const { deps, kills, out, log } = fakeDeps({ gone: [100] });
-  deps.kill = ((kill) => (pid, signal) => {
-    if (pid === 100) return kill(pid, signal); // main is gone at the stop signal: ESRCH, and the summary goes on
-    kills.push([pid, signal]);
-  })(deps.kill);
+  const { deps, kills, out } = fakeDeps();
   const served = [];
   const sleep = deps.sleep;
   deps.sleep = async (ms) => {
@@ -490,8 +488,7 @@ test('summarize takes a heap snapshot of each daemon, stops the probe, deletes t
   };
   assert.equal(await summarize({ profile, dir: null, snapshotWaitMs: 10_000 }, deps), 0);
   assert.deepEqual(served, ['mawsd']);
-  assert.deepEqual(kills, [[200, 'SIGUSR2'], [201, 'SIGUSR2']]);
-  assert.match(log.join('\n'), /main \(pid 100\) was not signalled: it exited before the signal/);
+  assert.deepEqual(kills, []); // the stop is the switch file's removal: no signal
   assert.equal(existsSync(join(profile, 'load-probe.json')), false);
   assert.equal(existsSync(dir), false, 'the raw files are deleted');
   const text = out.join('');
@@ -502,7 +499,7 @@ test('summarize takes a heap snapshot of each daemon, stops the probe, deletes t
   for (const secret of [SESSION, '5eed0000', SECRET_PATH, TITLE, TEXT, 'Acme', 'secret-launch', 'somebody', 'Users', WORD, WORD2, FILE, 'roadmap', root, profile, dir, String(ORIGIN), 'hostPid', 'sessionId', 'cwd']) assert.equal(text.includes(secret), false, `the summary holds ${secret}`);
 });
 
-test('summarize revalidates before every signal: a daemon whose pid turned over during the snapshot wait is neither awaited nor signalled', async () => {
+test('summarize stops waiting for a daemon whose pid turned over during the snapshot wait, and signals nothing', async () => {
   mkdirSync(dir, { mode: 0o700 });
   writeDay(dir);
   writeFileSync(join(profile, 'load-probe.json'), JSON.stringify({ dir, until: ORIGIN + 3_600_000 }));
@@ -515,53 +512,57 @@ test('summarize revalidates before every signal: a daemon whose pid turned over 
     state.rows = state.rows.map((row) => (row.pid === 201 ? { ...row, start: 'Mon Jan  5 11:00:00 2026', args: '/usr/bin/git status --porcelain' } : row));
   };
   assert.equal(await summarize({ profile, dir: null, snapshotWaitMs: 10_000 }, deps), 0);
-  assert.deepEqual(kills, [[100, 'SIGUSR2'], [200, 'SIGUSR2']]);
+  assert.deepEqual(kills, []);
   const summary = JSON.parse(out.join(''));
   assert.deepEqual(summary.heapByOwner['engine-host'], { unavailable: 'it left before its snapshot arrived' });
   assert.deepEqual(summary.heapByOwner.mawsd, { unavailable: 'its snapshot did not arrive in time' });
 });
 
-test('summarize stops a replacement that started its probe from the switch during the wait', async () => {
-  mkdirSync(dir, { mode: 0o700 });
-  writeDay(dir);
-  writeFileSync(join(profile, 'load-probe.json'), JSON.stringify({ dir, until: ORIGIN + 3_600_000 }));
-  const { deps, kills, state } = fakeDeps();
-  const replacedAt = ORIGIN + 5_000;
+// A probe in `dir` writing a line at each sleep while `writes(now)` holds; answers when it wrote
+function probing(deps, file, writes) {
+  const wrote = [];
   const sleep = deps.sleep;
   deps.sleep = async (ms) => {
     await sleep(ms);
-    if (deps.now() < replacedAt || state.rows.some((row) => row.pid === 220)) return;
-    // mawsd restarts as pid 220, reads the switch file at its start and reports
-    state.rows = [...state.rows.filter((row) => row.pid !== 200), { pid: 220, ppid: 1, start: lstartOf(replacedAt), args: `${exe()} --disable-sigusr1 ${asar()}/out/main/mawsd.js run --unit --dir ${profile}/mawsd` }];
-    writeFileSync(join(dir, 'mawsd-220.jsonl'), `${JSON.stringify({ at: deps.now(), role: 'mawsd', pid: 220 })}\n`);
+    if (!writes(deps.now())) return;
+    writeFileSync(join(dir, file), `${JSON.stringify({ at: deps.now(), role: 'mawsd', pid: 220 })}\n`, { flag: 'a' });
+    wrote.push(deps.now());
   };
-  assert.equal(await summarize({ profile, dir: null, snapshotWaitMs: 30_000 }, deps), 0);
-  assert.deepEqual(kills.map(([pid]) => pid).sort(), [100, 201, 220]); // the replacement, not the pid that left
-});
+  return wrote;
+}
 
-test('summarize stops by evidence of probing, not by start time: in the removal\'s ps second, the one with a line file', async () => {
+test('summarize removes the switch file and reduces only once every line file is still, one that started near the removal too', async () => {
   mkdirSync(dir, { mode: 0o700 });
   writeDay(dir);
   writeFileSync(join(profile, 'load-probe.json'), JSON.stringify({ dir, until: ORIGIN + 3_600_000 }));
-  const { deps, kills, log, state } = fakeDeps({ uncaught: [201] });
-  const ps = deps.ps;
-  deps.ps = () => {
-    if (!existsSync(join(profile, 'load-probe.json')) && !state.rows.some((row) => row.pid === 220)) {
-      // at the removal: mawsd restarted as 220 800 ms before it, read the switch and wrote a line; a pty host started
-      // just after it, read none. ps prints both in the removal's second
-      const second = lstartOf(Math.floor(deps.now() / 1_000) * 1_000);
-      state.rows = [
-        ...state.rows.filter((row) => row.pid !== 200),
-        { pid: 220, ppid: 1, start: second, args: `${exe()} --disable-sigusr1 ${asar()}/out/main/mawsd.js run --unit --dir ${profile}/mawsd` },
-        { pid: 210, ppid: 220, start: second, args: `maws-pty-host --disable-sigusr1 ${asar()}/out/main/pty.js --detached ${profile}/mawsd/pty-host` },
-      ];
-      writeFileSync(join(dir, 'mawsd-220.jsonl'), `${JSON.stringify({ at: deps.now() - 800, role: 'mawsd', pid: 220 })}\n`);
-    }
-    return ps();
-  };
-  assert.equal(await summarize({ profile, dir: null, snapshotWaitMs: 10_000 }, deps), 0);
-  assert.deepEqual(kills.map(([pid]) => pid).sort(), [100, 220]); // never 210, which reads no switch; never 201, which catches no SIGUSR2
-  assert.match(log.join('\n'), /engine-host \(pid 201\) was not signalled: it catches no SIGUSR2 yet .*; its probe stops at its expiry/);
+  const { deps, kills, out } = fakeDeps();
+  let removedAt = null;
+  // a mawsd that restarted as 220 near the removal: it writes until its next period after it, 5 s on, then stops
+  const wrote = probing(deps, 'mawsd-220.jsonl', (now) => {
+    if (removedAt === null && !existsSync(join(profile, 'load-probe.json'))) removedAt = now;
+    return removedAt === null || now < removedAt + 5_000;
+  });
+  assert.equal(await summarize({ profile, dir: null, snapshotWaitMs: 10_000 }, deps), 0, out.join(''));
+  assert.deepEqual(kills, []);
+  assert.ok(wrote.at(-1) >= removedAt + 4_000, 'it wrote after the removal');
+  assert.ok(deps.now() >= wrote.at(-1) + 12_000, 'reduced only after its last line had been still for two periods and a margin');
+  assert.equal(existsSync(dir), false, 'the raw files are deleted');
+  assert.equal(JSON.parse(out.join('')).processes.mawsd, 2); // 200's file and 220's, both reduced
+});
+
+test('summarize states an error, keeps the raw files and still prints the summary when a line file never stops', async () => {
+  mkdirSync(dir, { mode: 0o700 });
+  writeDay(dir);
+  writeFileSync(join(profile, 'load-probe.json'), JSON.stringify({ dir, until: ORIGIN + 3_600_000 }));
+  const { deps, kills, out, log } = fakeDeps();
+  probing(deps, 'mawsd-220.jsonl', () => true); // a probe that never stops
+  assert.equal(await summarize({ profile, dir: null, snapshotWaitMs: 10_000 }, deps), 1);
+  assert.deepEqual(kills, []);
+  assert.match(log.join('\n'), /error: mawsd \(pid 220\) still writes 27 s after the switch file's removal; its probe has not stopped; to stop it, run `mawsd restart`/);
+  assert.match(log.join('\n'), /the raw files are kept in /);
+  assert.ok(existsSync(join(dir, 'mawsd-220.jsonl')) && existsSync(join(dir, 'main-100.jsonl')), 'the raw files are kept');
+  assert.equal(JSON.parse(out.join('')).version, 2, 'the summary is printed');
+  assert.equal(existsSync(join(profile, 'load-probe.json')), false);
 });
 
 test('summarize keeps a directory that holds anything but the probe\'s files', async () => {
@@ -570,7 +571,7 @@ test('summarize keeps a directory that holds anything but the probe\'s files', a
   writeFileSync(join(dir, 'notes.txt'), 'mine');
   const { deps, kills, out } = fakeDeps();
   assert.equal(await summarize({ profile, dir }, deps), 0);
-  assert.deepEqual(kills, []); // no switch file of this reading: nothing to stop
+  assert.deepEqual(kills, []);
   assert.deepEqual(readdirSync(dir), ['notes.txt']);
   assert.equal(JSON.parse(out.join('')).heapByOwner.mawsd.unavailable, 'the probe had stopped before summarize');
 });

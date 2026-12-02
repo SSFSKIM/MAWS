@@ -5,8 +5,10 @@
 //                                         and confirms each running one reports (M0's probe, src/shared/perf/)
 //   node scripts/load-day.mjs outside     one footprint snapshot of the running MAWS tree by role, read from outside
 //                                         with no probe (macOS's /usr/bin/footprint, as M0's machine reading)
-//   node scripts/load-day.mjs summarize   a heap snapshot of each daemon, the day reduced to its summary, the raw files
-//                                         deleted, the summary printed
+//   node scripts/load-day.mjs summarize   a heap snapshot of each daemon, the switch file removed (every probe it
+//                                         started stops at its next period, with no signal), the day reduced to its
+//                                         summary once every line file is still, the raw files deleted, the summary
+//                                         printed
 //
 // Options: --profile <dir> (the profile's data directory; default ~/Library/Application Support/MAWS), --dir <dir> (the
 // raw files; default <profile>/load-day), --hours <n> (start: the probe's life, at most 26; default 24).
@@ -20,7 +22,8 @@
 // and that file holds the probe's switch file name, which no build before M0 carries. Its identity is its pid, its start
 // time and its command line; right before each signal the table and the bundle are read again, and a process whose
 // identity moved (it exited, or its pid is another process now) is reported as having left and is not signalled. And
-// a process is signalled only when the kernel shows it catches SIGUSR2 (its `p_sigcatch` mask, read by `caughtMasks`),
+// a process is signalled only when the kernel shows it catches SIGUSR2 (its `p_sigcatch` mask, read by `caughtMasks` on
+// a verified system only),
 // so the signal cannot end it whatever it is doing: Node installs the handler when the probe adds its listener, and a
 // process still loading has none. One whose mask shows no handler, or cannot be read, is named with what restarts it;
 // restarted, it reads the switch file at its start.
@@ -46,6 +49,8 @@ export const DAEMONS = ['mawsd', 'engine-host', 'pty-host']; // the roles summar
 export const SWITCH_FILE = 'load-probe.json'; // src/shared/perf/load-probe.ts's SWITCH_FILE
 export const PROBE_MARKER = 'load-probe.json'; // the string a build with M0's probe carries and one without does not
 export const PERIOD_MS = 5_000; // the probe's period on a real profile (load-probe.ts's PROBE_PERIOD_MS)
+export const STILL_MS = 2 * PERIOD_MS + 2_000; // a line file unchanged this long has stopped
+export const STOP_WAIT_MS = 3 * PERIOD_MS + STILL_MS; // a line file that changed this late after the removal still writes
 export const MAX_HOURS = 26; // load-probe.ts's SWITCH_MAX_AHEAD_MS
 const HOUR_MS = 3_600_000;
 const MINUTE_MS = 60_000;
@@ -233,25 +238,52 @@ const sameProcess = (a, b) => a.pid === b.pid && a.start === b.start && a.args =
 
 export const SIGUSR2_BIT = 1 << 30; // signal 31's bit in a sigset_t
 
-// The kernel's record of each pid (sysctl CTL_KERN, KERN_PROC, KERN_PROC_PID: a 648-byte kinfo_proc whose extern_proc
-// has p_pid at byte 40 and p_sigcatch at 236), its caught-signal mask in hex, or `-` when it cannot be read. macOS's ps
-// prints no caught mask, and Node has no sysctl, so this runs in the developer tools' own python3.
-const CAUGHT_PY = `import ctypes, struct, sys
-libc = ctypes.CDLL('/usr/lib/libSystem.B.dylib')
+// The kernel record layouts this reader was verified against: macOS's major version and the machine, as the reader's
+// python3 reports them, and the size of the kinfo_proc record. A signal on a wrong reading could end the process, so
+// any other system reads no mask, and nothing is signalled.
+export const CAUGHT_ABI = [{ macos: '27', arch: 'arm64', size: 648 }];
+
+// The kernel's record of each pid (sysctl CTL_KERN, KERN_PROC, KERN_PROC_PID: a kinfo_proc, which opens with
+// <sys/proc.h>'s struct extern_proc, declared here through p_sigcatch), printed as `<pid> <record size> <p_sigcatch in
+// hex>`, or `<pid> -` when unread or another pid's; after a first line `abi <macOS major> <machine>`. macOS's ps prints
+// no caught mask, and Node has no sysctl, so this runs in the developer tools' own python3.
+const CAUGHT_PY = `import ctypes as c, platform, sys
+class Timeval(c.Structure):
+    _fields_ = [('tv_sec', c.c_long), ('tv_usec', c.c_int32)]
+class Links(c.Structure):
+    _fields_ = [('p_forw', c.c_void_p), ('p_back', c.c_void_p)]
+class Un(c.Union):
+    _fields_ = [('p_st1', Links), ('p_starttime', Timeval)]
+class ExternProc(c.Structure):
+    _fields_ = [('p_un', Un), ('p_vmspace', c.c_void_p), ('p_sigacts', c.c_void_p), ('p_flag', c.c_int), ('p_stat', c.c_char),
+                ('p_pid', c.c_int32), ('p_oppid', c.c_int32), ('p_dupfd', c.c_int), ('user_stack', c.c_void_p), ('exit_thread', c.c_void_p),
+                ('p_debugger', c.c_int), ('sigwait', c.c_int), ('p_estcpu', c.c_uint), ('p_cpticks', c.c_int), ('p_pctcpu', c.c_uint32),
+                ('p_wchan', c.c_void_p), ('p_wmesg', c.c_void_p), ('p_swtime', c.c_uint), ('p_slptime', c.c_uint),
+                ('p_realtimer', Timeval * 2), ('p_rtime', Timeval), ('p_uticks', c.c_uint64), ('p_sticks', c.c_uint64), ('p_iticks', c.c_uint64),
+                ('p_traceflag', c.c_int), ('p_tracep', c.c_void_p), ('p_siglist', c.c_int), ('p_textvp', c.c_void_p), ('p_holdcnt', c.c_int),
+                ('p_sigmask', c.c_uint32), ('p_sigignore', c.c_uint32), ('p_sigcatch', c.c_uint32)]
+libc = c.CDLL('/usr/lib/libSystem.B.dylib')
+print('abi', platform.mac_ver()[0].split('.')[0] or '-', platform.machine() or '-')
 for arg in sys.argv[1:]:
     pid = int(arg)
-    mib = (ctypes.c_int * 4)(1, 14, 1, pid)
-    size = ctypes.c_size_t(648)
-    buf = ctypes.create_string_buffer(648)
-    ok = libc.sysctl(mib, 4, buf, ctypes.byref(size), None, 0) == 0 and size.value == 648 and struct.unpack_from('<i', buf.raw, 40)[0] == pid
-    print(pid, '%08x' % struct.unpack_from('<I', buf.raw, 236)[0] if ok else '-')`;
+    mib = (c.c_int * 4)(1, 14, 1, pid)
+    size = c.c_size_t(4096)
+    buf = c.create_string_buffer(4096)
+    if libc.sysctl(mib, 4, buf, c.byref(size), None, 0) != 0 or size.value < c.sizeof(ExternProc):
+        print(pid, '-')
+        continue
+    proc = ExternProc.from_buffer_copy(buf.raw[:c.sizeof(ExternProc)])
+    print(pid, size.value, '%08x' % proc.p_sigcatch) if proc.p_pid == pid else print(pid, '-')`;
 
-/** `caughtMasks`' output as pid → whether SIGUSR2 is caught; a pid it could not read is absent. */
-export function parseCaught(text) {
+/** `caughtMasks`' output as pid → whether SIGUSR2 is caught: only on a system and a record size of `abis`; a pid not read is absent. */
+export function parseCaught(text, abis = CAUGHT_ABI) {
   const caught = new Map();
-  for (const line of text.split('\n')) {
-    const match = /^(\d+) ([0-9a-f]{8})$/.exec(line.trim());
-    if (match) caught.set(Number(match[1]), (Number.parseInt(match[2], 16) & SIGUSR2_BIT) !== 0);
+  const [head = '', ...rows] = text.split('\n');
+  const [, macos, arch] = /^abi (\S+) (\S+)$/.exec(head.trim()) ?? [];
+  const sizes = abis.filter((abi) => abi.macos === macos && abi.arch === arch).map(({ size }) => size);
+  for (const row of rows) {
+    const match = /^(\d+) (\d+) ([0-9a-f]{8})$/.exec(row.trim());
+    if (match && sizes.includes(Number(match[2]))) caught.set(Number(match[1]), (Number.parseInt(match[3], 16) & SIGUSR2_BIT) !== 0);
   }
   return caught;
 }
@@ -287,7 +319,7 @@ export function signalRoles(deps, profile, targets) {
   const caught = deps.caught(ready.map(({ pid }) => pid));
   for (const target of ready) {
     if (caught.get(target.pid) !== true) {
-      result.uncaught.push({ ...target, why: caught.has(target.pid) ? 'it catches no SIGUSR2 yet (its handler is not installed), so the signal could end it' : 'its caught-signal mask could not be read (the reader is the developer tools\' python3, from Xcode or the Command Line Tools)' });
+      result.uncaught.push({ ...target, why: caught.has(target.pid) ? 'it catches no SIGUSR2 yet (its handler is not installed), so the signal could end it' : 'its caught-signal mask could not be read (the reader needs the developer tools\' python3, from Xcode or the Command Line Tools, on a macOS version and machine it was verified on)' });
       continue;
     }
     try {
@@ -1031,16 +1063,34 @@ function snapshotOf(dir, { role, pid, before: existing, requestedAt }) {
   return null;
 }
 
-// Signals every role running for the profile now that has a line file in this run's directory, which is what shows it
-// probing (not only those found at the start: one that restarted during the wait started its probe from the switch
-// file); one with none, started at or after the removal, read no switch file and needs nothing. Read before the files go.
-function stopProbes(deps, profile, dir) {
-  const probing = identitiesOf(deps, profile).filter(({ role, pid }) => existsSync(join(dir, `${role}-${pid}.jsonl`)));
-  const { left, uncaught } = signalRoles(deps, profile, probing);
-  for (const one of [...left, ...uncaught]) deps.log(`load-day summarize: ${one.role} (pid ${one.pid}) was not signalled: ${one.why}; its probe stops at its expiry, or when it restarts`);
+// After the switch file is removed, every probe it started stops at its next period, and one that read it just before
+// stops before it arms (M0). Waits until each line file in `dir`, one appearing meanwhile too, has been unchanged for
+// STILL_MS, as this process sees its size; answers the names of those still changing STOP_WAIT_MS after the removal.
+async function stillLines(deps, dir) {
+  const removedAt = deps.now();
+  const seen = new Map(); // name → { size, changedAt }
+  for (;;) {
+    const now = deps.now();
+    for (const name of probeFiles(dir).filter((one) => LINE_FILE.test(one))) {
+      let size;
+      try {
+        size = lstatSync(join(dir, name)).size;
+      } catch {
+        continue; // gone meanwhile
+      }
+      const was = seen.get(name);
+      if (was === undefined || was.size !== size) seen.set(name, { size, changedAt: now });
+    }
+    const changing = [...seen].filter(([, { changedAt }]) => now - changedAt < STILL_MS).map(([name]) => name);
+    if (changing.length === 0 || now >= removedAt + STOP_WAIT_MS) return changing;
+    await deps.sleep(1_000);
+  }
 }
 
-/** Asks each daemon for a heap snapshot, stops the probe, reduces the day, deletes the raw files and prints the summary. */
+/**
+ * Asks each daemon for a heap snapshot, stops the probe, reduces the day, deletes the raw files and prints the summary.
+ * A line file still written to after the stop is an error: the summary is printed, and the raw files are kept.
+ */
 export async function summarize(options, deps) {
   const { profile } = options;
   const current = readSwitch(profile);
@@ -1083,11 +1133,9 @@ export async function summarize(options, deps) {
     if (waiting.length === 0 || deps.now() >= deadline) break;
     await deps.sleep(1_000);
   }
-  // the probe stopped: the switch file gone, and every process running the probe told to read it again
-  if (current !== null && current.dir === dir) {
-    unlinkSync(join(profile, SWITCH_FILE));
-    stopProbes(deps, profile, dir);
-  }
+  // the probe stopped: the switch file gone, and every line file still
+  if (current !== null && current.dir === dir) unlinkSync(join(profile, SWITCH_FILE));
+  const writing = await stillLines(deps, dir);
   const declared = new Set();
   for (const asar of new Set(verified.map((one) => one.asar).filter((path) => path !== null))) for (const name of declaredNames(asar)) declared.add(name);
   const names = vettedNames(declared);
@@ -1101,6 +1149,15 @@ export async function summarize(options, deps) {
     else heapByRole[role] = { unavailable: live ? 'not running' : 'the probe had stopped before summarize' };
   }
   const summary = await reduceDay(dir, heapByRole);
+  if (writing.length > 0) {
+    for (const name of writing) {
+      const [, role, pid] = LINE_FILE.exec(name);
+      deps.log(`load-day summarize: error: ${role} (pid ${pid}) still writes ${STOP_WAIT_MS / 1_000} s after the switch file's removal; its probe has not stopped; to stop it, ${RESTART[role]}`);
+    }
+    deps.log(`load-day summarize: the raw files are kept in ${dir}: delete it once nothing writes there`);
+    deps.out(`${JSON.stringify(summary, null, 2)}\n`);
+    return 1;
+  }
   for (const name of probeFiles(dir)) unlinkSync(join(dir, name)); // unlink removes a name, never what a link points at
   try {
     rmdirSync(dir); // only once empty: nothing but the probe's own files is removed
