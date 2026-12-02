@@ -8,10 +8,10 @@
 //   chat while that machine is among the machine menu's ready choices (read again as the roster changes), it is chosen
 //   for the chat as the menu chooses (`chooseSpawnTarget`: the machine already chosen keeps its place and setup);
 //   otherwise it can't be picked, with the menu's reason where the menu greys it. A machine the menu does not list (not
-//   up) has no reason in the menu's words, so its row says none. Its Update mawsd, when main offers it, is an option of
-//   its own on the same line.
-// - Any other row, or a typed target confirmed, starts the run (start.ts), whose sheet replaces this dialog; a refusal
-//   stays here, under the list.
+//   up) reads "Not connected" in that slot. Its Update mawsd, while main's live links (`ssh.links.changed`) offer it, is
+//   an option of its own on the same line: the hosts' read is a snapshot, the links follow the machine.
+// - Any other row, or a typed target confirmed, starts the run (start.ts), whose sheet replaces this dialog. A typed
+//   target main refuses, and the org's refusals, are said under the field; a call that failed, under what sent it (§13).
 // - The list is a listbox the field's keyboard drives as the machine menu's submenu does: ↓ enters it, ↑ from the first
 //   option returns, Esc clears a non-empty field before it closes.
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
@@ -26,10 +26,13 @@ import { PRIMARY } from '../sessions/ui';
 import { INPUT } from '../settings-tab/parts';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
+import { linkOf, useSshAdd } from '../stores/ssh-add';
 import { ADD } from './copy';
 import { startRun, unanswered } from './start';
 
 type Host = SshHosts['hosts'][number];
+/** What sent a start: a row's pick or its Update mawsd (by alias), or the typed target's Connect. */
+type Sender = { alias: string } | 'typed';
 
 /** A6: what an alias's own block writes of where it leads, `user@hostname` (`:port` when not 22); empty where it writes none. */
 export function hostDetail({ literal }: Pick<Host, 'literal'>): string {
@@ -64,7 +67,8 @@ export function Picker({ chat }: { chat: AddMachineChat | null }) {
   const [hostsFailed, setHostsFailed] = useState<string | null>(null); // the read itself failed, not the config
   const [typed, setTyped] = useState(false);
   const [text, setText] = useState('');
-  const [refusal, setRefusal] = useState<readonly string[] | null>(null);
+  const [refusal, setRefusal] = useState<readonly string[] | null>(null); // under the field
+  const [failed, setFailed] = useState<{ from: Sender; line: string } | null>(null); // a call that failed: under its sender
   const [starting, setStarting] = useState(false);
   const field = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -89,17 +93,18 @@ export function Picker({ chat }: { chat: AddMachineChat | null }) {
     };
   }, []);
 
-  const start = async (input: Parameters<typeof startRun>[0]) => {
+  const start = async (input: Parameters<typeof startRun>[0], from: Sender) => {
     if (starting) return;
     setStarting(true);
     setRefusal(null);
+    setFailed(null);
     if (opener?.isConnected) opener.focus({ preventScroll: true });
     const refused = await startRun(input, chat);
     setStarting(false);
-    if (refused !== null) {
-      setRefusal(refused);
-      field.current?.focus({ preventScroll: true });
-    }
+    if (refused === null) return;
+    if (refused[0] === ADD.couldNot) setFailed({ from, line: ADD.couldNot });
+    else setRefusal(refused);
+    field.current?.focus({ preventScroll: true });
   };
   const choose = (machine: NonNullable<Host['machine']>) => {
     const choice = choices?.find((c) => c.kind === 'ready' && c.target.machine === machine.ref);
@@ -116,6 +121,7 @@ export function Picker({ chat }: { chat: AddMachineChat | null }) {
   const toTyped = () => {
     setTyped(true);
     setRefusal(null);
+    setFailed(null);
     field.current?.focus();
   };
 
@@ -152,18 +158,27 @@ export function Picker({ chat }: { chat: AddMachineChat | null }) {
     event.preventDefault();
     setText('');
     setRefusal(null);
+    setFailed(null);
     field.current?.focus();
   };
   const submitTyped = () => {
     if (text.trim() === '') return;
-    void start({ target: { typed: text.trim() }, purpose: 'add' });
+    void start({ target: { typed: text.trim() }, purpose: 'add' }, 'typed');
   };
 
+  const failedFrom = (alias: string | null) => (failed !== null && (failed.from === 'typed' ? alias === null : failed.from.alias === alias) ? failed.line : null);
+  const typedFailed = failedFrom(null);
   const emptyLine = hosts === null ? null : hostsFailed !== null ? hostsFailed : hosts.problem !== null ? ADD.unread : hosts.hosts.length === 0 ? ADD.noHosts : shown.length === 0 ? ADD.noMatch : null;
 
   return (
     <Sheet title={ADD.pickerTitle} width="w-[min(480px,90vw)]" onEscapeKeyDown={escape} data-add-machine-picker="">
-      <SheetForm canSubmit={typed && text.trim() !== '' && !starting} onSubmit={submitTyped} submitLabel={typed ? ADD.connectButton : undefined} submitClass={PRIMARY}>
+      <SheetForm
+        canSubmit={typed && text.trim() !== '' && !starting}
+        onSubmit={submitTyped}
+        submitLabel={typed ? ADD.connectButton : undefined}
+        submitClass={PRIMARY}
+        after={typedFailed !== null && <FailedLine line={typedFailed} />}
+      >
         <div className="flex flex-col gap-2 text-ui-sm">
           <input
             ref={field}
@@ -172,6 +187,7 @@ export function Picker({ chat }: { chat: AddMachineChat | null }) {
             onChange={(event) => {
               setText(event.target.value);
               setRefusal(null);
+              setFailed(null);
             }}
             onKeyDown={fieldKeys}
             placeholder={typed ? ADD.typedPlaceholder : ADD.search}
@@ -198,7 +214,16 @@ export function Picker({ chat }: { chat: AddMachineChat | null }) {
                   {ADD.group}
                 </span>
                 {shown.map((host) => (
-                  <HostRow key={host.alias} host={host} chat={chat} choices={choices} onPick={() => void start({ target: { alias: host.alias }, purpose: 'add' })} onChoose={choose} onUpdate={(ref) => void start({ machine: ref, purpose: 'update' })} />
+                  <HostRow
+                    key={host.alias}
+                    host={host}
+                    chat={chat}
+                    choices={choices}
+                    failed={failedFrom(host.alias)}
+                    onPick={() => void start({ target: { alias: host.alias }, purpose: 'add' }, { alias: host.alias })}
+                    onChoose={choose}
+                    onUpdate={(ref) => void start({ machine: ref, purpose: 'update' }, { alias: host.alias })}
+                  />
                 ))}
                 {emptyLine !== null && <p className="m-0 px-2 py-1 text-fg-muted">{emptyLine}</p>}
               </div>
@@ -221,12 +246,30 @@ export function Picker({ chat }: { chat: AddMachineChat | null }) {
  * One alias. With no machine: an option that starts the run. With one (A4): chosen for the chat when the menu offers it
  * ready, else drawn as the menu draws a machine that can't be chosen, with the menu's reason; and its Update mawsd.
  */
-function HostRow({ host, chat, choices, onPick, onChoose, onUpdate }: { host: Host; chat: AddMachineChat | null; choices: MachineChoice[] | null; onPick(): void; onChoose(machine: NonNullable<Host['machine']>): void; onUpdate(ref: string): void }) {
+function HostRow({
+  host,
+  chat,
+  choices,
+  failed,
+  onPick,
+  onChoose,
+  onUpdate,
+}: {
+  host: Host;
+  chat: AddMachineChat | null;
+  choices: MachineChoice[] | null;
+  failed: string | null;
+  onPick(): void;
+  onChoose(machine: NonNullable<Host['machine']>): void;
+  onUpdate(ref: string): void;
+}) {
   const aliasId = useId();
   const reasonId = useId();
   const detail = hostDetail(host);
   const machine = host.machine;
   const up = useMachines((s) => machine !== null && upOverRl2(s.machines.get(machine.ref as MachineRef)));
+  // main's live word on Update mawsd (§10's rule is main's): it goes as the machine disconnects, not at the next open
+  const update = useSshAdd((s) => machine !== null && linkOf(s, machine.ref)?.update === true);
   const choice = machine === null ? undefined : choices?.find((c) => (c.kind === 'ready' ? c.target.machine : c.machine) === machine.ref);
   const ready = machine !== null && chat !== null && up && choice?.kind === 'ready';
   const notConnected = machine !== null && !up; // the coordinator's ruling: "Enrolled as {name} · Not connected"
@@ -259,23 +302,35 @@ function HostRow({ host, chat, choices, onPick, onChoose, onUpdate }: { host: Ho
     </span>
   );
   return (
-    <div role="presentation" data-ssh-host={host.alias} className="flex min-w-0 items-center gap-1 px-1">
-      <div
-        role="option"
-        aria-selected={false}
-        aria-disabled={closed || undefined}
-        aria-describedby={reason === null && !notConnected ? undefined : reasonId}
-        tabIndex={-1}
-        onClick={() => (machine === null ? onPick() : ready ? onChoose(machine) : undefined)}
-        className={`${OPTION} flex-1`}
-      >
-        {label}
-      </div>
-      {machine?.update === true && (
-        <div role="option" aria-selected={false} aria-describedby={aliasId} tabIndex={-1} onClick={() => onUpdate(machine.ref)} className={`${OPTION} shrink-0 text-fg-muted hover:text-fg`}>
-          {ADD.update}
+    <>
+      <div role="presentation" data-ssh-host={host.alias} className="flex min-w-0 items-center gap-1 px-1">
+        <div
+          role="option"
+          aria-selected={false}
+          aria-disabled={closed || undefined}
+          aria-describedby={reason === null && !notConnected ? undefined : reasonId}
+          tabIndex={-1}
+          onClick={() => (machine === null ? onPick() : ready ? onChoose(machine) : undefined)}
+          className={`${OPTION} flex-1`}
+        >
+          {label}
         </div>
-      )}
-    </div>
+        {machine !== null && update && (
+          <div role="option" aria-selected={false} aria-describedby={aliasId} tabIndex={-1} onClick={() => onUpdate(machine.ref)} className={`${OPTION} shrink-0 text-fg-muted hover:text-fg`}>
+            {ADD.update}
+          </div>
+        )}
+      </div>
+      {failed !== null && <FailedLine line={failed} indent />}
+    </>
+  );
+}
+
+/** §13: a call that failed, under the control that sent it. */
+function FailedLine({ line, indent = false }: { line: string; indent?: boolean }) {
+  return (
+    <p role="alert" data-failed-line="" className={`m-0 text-ui-sm text-warning ${indent ? 'px-3 pb-1' : ''}`}>
+      {line}
+    </p>
   );
 }

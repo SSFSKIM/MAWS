@@ -104,6 +104,12 @@ function Drawn({ status, retry, replacing, dismiss }: { status: Status; retry: R
   const [accepted, setAccepted] = useState<string | null>(null); // the latest name main accepted (A22)
   const [pressed, setPressed] = useState(false);
   const [refused, setRefused] = useState<readonly string[] | null>(null);
+  // a refused or failed call's line is about the step it was sent at: the next step, or the next press, clears it
+  const [refusedAt, setRefusedAt] = useState(status.step);
+  if (refusedAt !== status.step) {
+    setRefusedAt(status.step);
+    setRefused(null);
+  }
   const asked = useRef(0);
   const { run, host } = status;
   const name = typed ?? status.ready?.name ?? '';
@@ -112,6 +118,7 @@ function Drawn({ status, retry, replacing, dismiss }: { status: Status; retry: R
   const locked = ready?.nameLocked === true;
   const cancel = () => {
     if (replacing) return dismiss(); // a Try again waits: the sheet closes, and the run started for it is cancelled
+    setRefused(null);
     void ipc.invoke('ssh.add.cancel', { run }).then((result) => !result.ok && setRefused(unanswered('ssh.add.cancel', result.error)));
   };
   // A22: main judges each value, the latest answer only; Install or Enroll waits for its yes. A value past the command's
@@ -144,6 +151,7 @@ function Drawn({ status, retry, replacing, dismiss }: { status: Status; retry: R
   }, [prefill]);
   const install = () => {
     setPressed(true);
+    setRefused(null);
     void ipc.invoke('ssh.add.install', { run, name: locked ? ready!.name : name.trim() }).then((result) => {
       setPressed(false);
       if (!result.ok) return setRefused(unanswered('ssh.add.install', result.error));
@@ -153,7 +161,10 @@ function Drawn({ status, retry, replacing, dismiss }: { status: Status; retry: R
       }
     });
   };
-  const approve = () => void ipc.invoke('ssh.add.approve', { run }).then((result) => !result.ok && setRefused(unanswered('ssh.add.approve', result.error)));
+  const approve = () => {
+    setRefused(null);
+    void ipc.invoke('ssh.add.approve', { run }).then((result) => !result.ok && setRefused(unanswered('ssh.add.approve', result.error)));
+  };
   const tryAgain = () => {
     setRefused(null);
     void retry(againOf(status)).then(setRefused);

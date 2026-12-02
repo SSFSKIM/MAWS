@@ -107,8 +107,10 @@ afterEach(() => {
 });
 
 describe('the picker (§2, §3, A4 to A7)', () => {
+  // main's live links: gpu-1's machine, not up, is offered no update (§10's rule, main's)
   const open = async (chat: { appSessionId: AppSessionId; projectId: null; projectKey: null } | null = null, answers: Partial<Record<CommandName, Answer>> = {}) => {
     bridge({ 'ssh.hosts': () => HOSTS, 'ssh.add.start': () => ({ ok: true, run: 9 }), 'session.projects.list': () => ({ projects: [], revision: 1 }), ...answers });
+    if (useSshAdd.getState().links === null) useSshAdd.setState({ links: [{ ref: GPU, host: 'gpu-1', update: false }] });
     useDialogs.setState({ open: { kind: 'addMachine', chat } });
     render(<SessionDialogs />);
     const picker = screen.getByRole('dialog', { name: ADD.pickerTitle });
@@ -116,12 +118,18 @@ describe('the picker (§2, §3, A4 to A7)', () => {
     return picker;
   };
   const rows = (picker: HTMLElement) => [...picker.querySelectorAll('[data-ssh-host]')].map((row) => row.textContent);
+  const gpuUp: MachineState = { ref: GPU, name: 'gpu-1', local: false, state: 'up', since: '2026-12-01T00:00:00Z', generation: 1, carrier: 'relay' };
+  // gpu-1's machine up on another build: main's links offer its update
+  const updateOffered = () => {
+    useMachines.getState().applyRoster([gpuUp]);
+    useSshAdd.setState({ links: [{ ref: GPU, host: 'gpu-1', update: true }] });
+  };
 
   it('lists the config’s aliases with their literal details, the enrolled mark and Update mawsd, then the two ways on; the search holds the keyboard', async () => {
     const picker = await open();
     expect(document.activeElement).toBe(within(picker).getByRole('textbox', { name: ADD.search }));
     expect(within(picker).getByRole('group', { name: ADD.group })).toBeTruthy();
-    expect(rows(picker)).toEqual(['build-boxdev@build-box.example.com:2222', `gpu-1${ADD.enrolledAs('gpu-1')} · ${ADD.notConnected}${ADD.update}`, 'jump-1ops@jump-1.example.com']);
+    expect(rows(picker)).toEqual(['build-boxdev@build-box.example.com:2222', `gpu-1${ADD.enrolledAs('gpu-1')} · ${ADD.notConnected}`, 'jump-1ops@jump-1.example.com']);
     expect(within(picker).getAllByRole('option').map((o) => o.textContent).slice(-2)).toEqual([ADD.connect, ADD.withCode]);
     expect(hostDetail({ literal: { user: null, hostname: 'h', port: 22 } })).toBe('h');
     expect(sent('ssh.add.start'), 'opening starts nothing (A5)').toEqual([]);
@@ -172,6 +180,7 @@ describe('the picker (§2, §3, A4 to A7)', () => {
   });
 
   it('Update mawsd on an enrolled row starts an update; the row itself, from the Org page, chooses nothing', async () => {
+    updateOffered();
     const picker = await open();
     const gpu = within(picker).getByText('gpu-1').closest('[role="option"]')!;
     expect(gpu.getAttribute('aria-disabled'), 'no chat to choose it for').toBe('true');
@@ -179,6 +188,26 @@ describe('the picker (§2, §3, A4 to A7)', () => {
     expect(sent('ssh.add.start')).toEqual([]);
     fireEvent.click(within(picker).getByRole('option', { name: ADD.update }));
     await waitFor(() => expect(sent('ssh.add.start')).toEqual([{ machine: GPU, purpose: 'update' }]));
+  });
+
+  it('Update mawsd follows main’s live links: it goes as the machine disconnects, never beside Not connected', async () => {
+    updateOffered();
+    const picker = await open();
+    expect(rows(picker)[1]).toBe(`gpu-1${ADD.enrolledAs('gpu-1')}${ADD.update}`);
+    // the machine disconnects: main's ssh.links.changed says no update, as the roster says it is down
+    act(() => {
+      useMachines.getState().applyRoster([{ ...gpuUp, state: 'down' }]);
+      useSshAdd.setState({ links: [{ ref: GPU, host: 'gpu-1', update: false }] });
+    });
+    expect(within(picker).queryByRole('option', { name: ADD.update })).toBeNull();
+    expect(rows(picker)[1]).toBe(`gpu-1${ADD.enrolledAs('gpu-1')} · ${ADD.notConnected}`);
+    // back up on another build, main offers it again; the hosts were read once
+    act(() => {
+      useMachines.getState().applyRoster([gpuUp]);
+      useSshAdd.setState({ links: [{ ref: GPU, host: 'gpu-1', update: true }] });
+    });
+    expect(within(picker).getByRole('option', { name: ADD.update })).toBeTruthy();
+    expect(sent('ssh.hosts')).toHaveLength(1);
   });
 
   it('from a chat, an enrolled row whose machine the menu offers ready is chosen for that chat, as the menu chooses (A4)', async () => {
@@ -211,6 +240,7 @@ describe('the picker (§2, §3, A4 to A7)', () => {
     fireEvent.change(field, { target: { value: '-oProxyCommand=x' } });
     fireEvent.click(within(picker).getByRole('button', { name: ADD.connectButton }));
     expect(await within(picker).findByText(ADD.typedRefused)).toBeTruthy();
+    expect(document.getElementById(field.getAttribute('aria-describedby')!)?.textContent, 'the shape refused under its field').toBe(ADD.typedRefused);
     expect(useDialogs.getState().open?.kind).toBe('addMachine');
     fireEvent.change(field, { target: { value: 'dev@build-box.example.com:2222' } });
     expect(within(picker).queryByText(ADD.typedRefused), 'cleared as it is edited').toBeNull();
@@ -233,12 +263,23 @@ describe('the picker (§2, §3, A4 to A7)', () => {
     expect(useDialogs.getState().open?.kind).toBe('addMachine');
   });
 
-  it('a call that fails says so in this feature’s words: the start under the list, the hosts’ read in the list', async () => {
+  it('a call that fails says so in this feature’s words, under what sent it: a row’s start under that row, Connect’s under the buttons, the hosts’ read in the list', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const picker = await open();
-    (window.maws!.invoke as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: false, error: { code: 'internal', message: 'main went away' } });
+    const failOnce = () => (window.maws!.invoke as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: false, error: { code: 'internal', message: 'main went away' } });
+    failOnce();
     fireEvent.click(within(picker).getByText('build-box').closest('[role="option"]')!);
-    expect(await within(picker).findByText(ADD.couldNot)).toBeTruthy();
+    const line = await within(picker).findByText(ADD.couldNot);
+    expect(line.previousElementSibling?.getAttribute('data-ssh-host'), 'under the row that sent it').toBe('build-box');
+    expect(within(picker).getByRole('textbox', { name: ADD.search }).getAttribute('aria-describedby'), 'not the field’s').toBeNull();
+    fireEvent.click(within(picker).getByRole('option', { name: ADD.connect }));
+    expect(within(picker).queryByText(ADD.couldNot), 'cleared as the picker moves on').toBeNull();
+    fireEvent.change(within(picker).getByRole('textbox', { name: ADD.typedPlaceholder }), { target: { value: 'dev@build-box.example.com:2222' } });
+    failOnce();
+    fireEvent.click(within(picker).getByRole('button', { name: ADD.connectButton }));
+    const typedLine = await within(picker).findByText(ADD.couldNot);
+    expect(typedLine.previousElementSibling!.contains(within(picker).getByRole('button', { name: ADD.connectButton })), 'under Connect’s buttons').toBe(true);
+    expect(within(picker).getByRole('textbox', { name: ADD.typedPlaceholder }).getAttribute('aria-invalid'), 'the field itself is not refused').toBeNull();
     cleanup();
     bridge({});
     useDialogs.setState({ open: { kind: 'addMachine', chat: null } });
@@ -257,6 +298,7 @@ describe('the picker (§2, §3, A4 to A7)', () => {
   });
 
   it('an update whose link went before the press reads the links again and closes the picker, with no words', async () => {
+    updateOffered();
     const picker = await open(null, { 'ssh.add.start': () => ({ ok: false, reason: 'no-link', detail: 'main’s own detail' }), 'ssh.links': () => ({ links: [] }) });
     fireEvent.click(within(picker).getByRole('option', { name: ADD.update }));
     await waitFor(() => expect(useDialogs.getState().open).toBeNull());
@@ -459,6 +501,29 @@ describe('the sheet (§4, §11, A9, A22, A30)', () => {
     expect(within(sheet).getByText(ADD.couldNot).closest('[role="alert"]')!.previousElementSibling!.contains(installButton(sheet)), 'under the buttons').toBe(true);
     expect(screen.queryByText(/did not answer/)).toBeNull();
     expect(warn).toHaveBeenCalled();
+  });
+
+  it('a failed call’s line goes at the next press and at the next step: a failed Install, then one that goes through', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const sheet = openSheet(readyAs('build-box'));
+    await waitFor(() => expect(installButton(sheet).disabled).toBe(false));
+    (window.maws!.invoke as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: false, error: { code: 'internal', message: 'main went away' } });
+    fireEvent.click(installButton(sheet));
+    expect(await within(sheet).findByText(ADD.couldNot)).toBeTruthy();
+    await waitFor(() => expect(installButton(sheet).disabled).toBe(false));
+    fireEvent.click(installButton(sheet));
+    expect(within(sheet).queryByText(ADD.couldNot), 'gone at the press that tries again').toBeNull();
+    await waitFor(() => expect(sent('ssh.add.install'), 'the second, answered (the failed one never reached the bridge)').toEqual([{ run: 3, name: 'build-box' }]));
+    expect(within(sheet).queryByText(ADD.couldNot), 'and not back once it went through').toBeNull();
+    // a line left at one step does not outlive it: a failed Approve…, then the run moves on to Done
+    const keys = { name: 'build-box', ref: BOX, keyId: 'KeyIdBuildBox000000001' };
+    act(() => useSshAdd.setState({ status: status({ step: 'approving', keys, approval: 'cancelled' }) }));
+    (window.maws!.invoke as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: false, error: { code: 'internal', message: 'main went away' } });
+    fireEvent.click(within(sheet).getByRole('button', { name: ADD.approve }));
+    expect(await within(sheet).findByText(ADD.couldNot)).toBeTruthy();
+    act(() => useSshAdd.setState({ status: status({ step: 'done', steps: marks(['done', 'done', 'done', 'done', 'done', 'done']), keys, outcome: { kind: 'added', name: 'build-box', version: 8, synced: true, claude: true } }) }));
+    expect(within(sheet).getByRole('button', { name: ADD.done })).toBeTruthy();
+    expect(within(sheet).queryByText(ADD.couldNot), 'not on Done').toBeNull();
   });
 
   it('Try again: main’s answer before the new run is heard keeps the sheet until it is', async () => {
