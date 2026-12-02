@@ -25,6 +25,7 @@ How to see each of these is Concrete Steps. What closes the child is its accepta
   - [x] (2026-12-01) Built, task-reviewed and branch-reviewed (medium) clean after two fix waves, all in `reach_facts`'s boundary: a pending launch claimed between two reads re-reads the record; the 5 s bound is a `BaseException` a resolver's `except Exception` cannot swallow; in its own reads only ENOENT is absent (an inaccessible path, a dangling pending link are unknown); a version-2 file is taken only under `<name>.json`. Recorded, not fixed: on `/clear` with the classic hook first, the facts are erased until the next step (the line falls to `sminos sheet show` meanwhile). doperpowers PR #702 at `70da26475`, sminos 1.73.0, the set's digest `d7f861f45ab418fbd944638d8c2e34e22a066aadd96e08b2031ec512d98874e3`; awaiting the dispatcher's merge.
 - [x] (2026-12-02) M2 — MAWS: the pin moved to the set at version 2, and the endpoint's second registration. `be8da7231`..`1f90da33c`, task-reviewed clean after one fix wave: `HubLink` tells no `welcome` for an attempt its project replay ended (an overflow during the replay had set `connected` true again and kept the file renewed); the schema helper checks every keyword, under `items` too, before the value; an explicit no-sink negative. Class 1a, `e2e:remote` and `e2e:lane-a` green on `1f90da33c`; `e2e:daemon-idle-enrolled` green on `187bf583e` and, on `1f90da33c`, within budget three times but ruled invalid by the Mac's load each time, so it is owed a valid run at the landing's `--gates all`.
 - [ ] M3 — Live on the second Mac over a real SSH connection, the acceptance as written, the record.
+  - [x] (2026-12-02) The rig (`86eea852a`..`6a31a9489`) and the live run: steps 0 to 10 passed in one run on `bedbc3929` ("As run"), US$0.0183 of the cap spent over five runs; class 1a green on `6a31a9489`, the docs job with it (run 46777845594). In task review.
 - [ ] The MAWS landing (M2 and M3's rig, one pull request).
 
 ## Words this document adds
@@ -415,11 +416,15 @@ The pin's commit is green on its own before the writer is begun (it moves `deliv
 
 | step | time (ms) | beside which bound | on which heads |
 |---|---|---|---|
-| 1 · the welcome to the file | | `SHEET_REACH_BEAT_MS` 10,000 | |
-| 2 · the hello to the id in the file | | `SHEET_REACH_BEAT_MS` 10,000 | |
-| 4 · the put, gesture to `ack` | | `ACK_MS` 10,000 | |
-| 4 · the put, gesture to `done` | | `SHEET_DONE_MS` 40,000 | |
-| 9 · the link's end to the file gone | | 30,000 (X4) | |
+| 1 · the welcome to the file | 6 | `SHEET_REACH_BEAT_MS` 10,000 | MAWS `bedbc3929`; doperpowers `d2e1c5e9f` (new), `7802e4bc9` (old) |
+| 2 · the hello to the id in the file | 6 | `SHEET_REACH_BEAT_MS` 10,000 | same |
+| 4 · the put, gesture to `ack` | 37.9 | `ACK_MS` 10,000 | same |
+| 4 · the put, gesture to `done` | 467.2 | `SHEET_DONE_MS` 40,000 | same |
+| 9 · the link's end to the file gone | −1 (the removal is logged in the step that ends the link, before its line); the list read it absent 228 ms after | 30,000 (X4) | same |
+
+One run, 2026-12-01T23:42:50Z, every step passed and the teardown left nothing; times are from `mawsd`'s millisecond log lines (1, 2, 9) and the page (4). The hub in process closes its socket at once (1006), so step 9 measures the in-step removal, not R6's silent-link lag. The clauses' evidence: K1 and K2 steps 1 and 2 (`projects` empty before sminos's hello, the one id 6 ms after); K3 step 9 and step 10 (a clean stop leaves no registration); K4 step 3 (`<old>`'s probe `surface: null`, its list the page alone, its session `today: no remote surface is alive`); K5 and K6 step 4 (the pane's line exact, the browser opening the address cut from it, one push, one gesture, `by: 'desk'`, the agent quoting the answer); K7 steps 5 (today's dialog raised and dismissed in the pane) and 6; K8 step 7; K9 steps 7's first session and 8; K13 steps 3, 9 and 6's first session (the setting off). Five runs in all spent US$0.0183 of R15's US$0.25: two dry runs of steps 0 to 3 at nothing, and two that stopped on rig faults, fixed (below).
+
+What the run settled in the rig: the hop's `sshd` runs unprivileged on loopback (its audit and login-record warnings are harmless) and sets `HOME` and `ZDOTDIR` to the scratch, so the account's login files are never read; the rig refuses a `<new>` that is not `PROVENANCE.md`'s commit and an `<old>` that is not its first parent; the fake uplink keeps the welcome's capabilities through sminos's own `keep_capabilities`, as the real uplink does, without which `sminos access … private` refuses (the endpoint "advertised no `access`"); the phone is paired at step 4, so step 1's `h2` is shown by the file, which R6 writes only while the capability is listed, and by the page's `h2` at step 4; and step 7's line is read up to the spaces before the terminal's right-edge marker. C6.3's rig moved its shared pieces to `test/live/support/cards-phone.ts` and was type-checked and linted, not run live again.
 
 **The landing.** After M3's steps have passed on the head: the branch review, then the pull request for M2 and M3's rig with `--gates all` on its head. It is merged by the dispatcher. The merge is bound by no order; a machine's swap to a build from it is, and by the order C6.3's landing already set: the hub's deployed web app holds C6.3's session address (`/cards/<machine ref>/s/<session>`) and its sheet cards before a machine runs a build that writes the registration, since otherwise a terminal prints an address the deployed page does not know. A build that has this child has C6.3's count too, so the one condition holds both.
 
