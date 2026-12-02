@@ -3,7 +3,7 @@
 // markers keep live past the idle time, each at its own block and lifetime, and the verdict the owner is shown, which
 // says only what the runs showed.
 import { describe, expect, it } from 'vitest';
-import { cacheMarkers, comparePrefix, lifetimeMs, prefixAt, releaseCostVerdict, summarizeSize, toolVisibility, turnRequest, type PrefixReading, type ReleaseRun } from './release-cost';
+import { cacheMarkers, comparePrefix, followUpMarkers, lifetimeMs, prefixAt, releaseCostVerdict, summarizeSize, toolVisibility, turnRequest, type PrefixReading, type ReleaseRun } from './release-cost';
 
 const tool = (name: string, extra: Record<string, unknown> = {}) => ({ name, description: `${name} tool`, input_schema: { type: 'object', properties: {} }, ...extra });
 const FIVE = { type: 'ephemeral' };
@@ -157,7 +157,7 @@ const SAME = comparePrefix(HOUR_TOOLS, request(NEXT, { toolMark: HOUR }));
 const SAME_5M = comparePrefix(FIVE_ONLY, request(NEXT, { toolMark: FIVE }));
 const TOOLS_MOVED = comparePrefix(HOUR_TOOLS, request(NEXT, { toolMark: HOUR, tools: MOVED }));
 const HISTORY_CHANGED = comparePrefix(HOUR_TOOLS, request([history[0], assistant('re-rendered'), ...NEXT.slice(2)], { toolMark: HOUR }));
-const run = (k: number, ms: number | null, prefix: PrefixReading | null, over: Partial<ReleaseRun> = {}): ReleaseRun => ({ k, sendToPaintMs: ms, firstKeyToPaintMs: ms === null ? null : ms + 400, launchToReadyMs: ms === null ? null : ms - 300, prefix, error: null, ...over });
+const run = (k: number, ms: number | null, prefix: PrefixReading | null, over: Partial<ReleaseRun> = {}): ReleaseRun => ({ k, sendToPaintMs: ms, firstKeyToPaintMs: ms === null ? null : ms + 400, launchToInitializeMs: ms === null ? null : ms - 300, prefix, error: null, ...over });
 const five = (prefix: PrefixReading, ms = 2_000) => [1, 2, 3, 4, 5].map((k) => run(k, ms, prefix));
 const n = (value: number) => value.toLocaleString('en-US');
 const movedLoss = prefixAt(TOOLS_MOVED, IDLE).notSharedBytes;
@@ -165,7 +165,7 @@ const movedLoss = prefixAt(TOOLS_MOVED, IDLE).notSharedBytes;
 describe('a size’s summary', () => {
   it('takes the medians of the runs that painted, and reads each compared run on its own beside the control', () => {
     const s = summarizeSize('1 MB', 1 << 20, [run(1, 2_000, SAME), run(2, 2_400, TOOLS_MOVED), run(3, null, null, { error: 'no row' }), run(4, 2_200, HISTORY_CHANGED)], { control: HISTORY_CHANGED, idleMs: IDLE });
-    expect(s).toMatchObject({ label: '1 MB', runs: 4, counted: 3, compared: 3, identical: 1, medianSendToPaintMs: 2_200, medianFirstKeyToPaintMs: 2_600, medianLaunchToReadyMs: 1_900, lifetimes: ['1h', '5m'] });
+    expect(s).toMatchObject({ label: '1 MB', runs: 4, counted: 3, compared: 3, identical: 1, medianSendToPaintMs: 2_200, medianFirstKeyToPaintMs: 2_600, medianLaunchToInitializeMs: 1_900, lifetimes: ['1h', '5m'] });
     expect(s.readings.map((r) => [r.k, r.identical, r.firstDifference, r.liveMarkers, r.lapsedMarkers, r.notSharedBytes, r.earlierThanControl])).toEqual([
       [1, true, null, 1, 2, 0, null],
       [2, false, 'tools[2]', 1, 2, movedLoss, true],
@@ -175,28 +175,48 @@ describe('a size’s summary', () => {
   });
 });
 
+// board 951 panel: a resumed follow-up that repeats the prefix but drops a boundary the live follow-up keeps reads less
+// of a longer-lived cache, which equal content alone cannot show
+const MARKER_DROPPED = comparePrefix(HOUR_TOOLS, request(NEXT)); // the same content; the tools' hour-long marker gone
+
+describe('the follow-up’s cache markers, resumed against live', () => {
+  it('are read at their places relative to the request, a message block by its distance from the newest message', () => {
+    expect(followUpMarkers(SAME.after)).toEqual(['tools[3] 1h', 'system[1] 5m']);
+    const longer = comparePrefix(FIVE_ONLY, request([...NEXT, assistant('more'), user('prompt 3', FIVE)], { toolMark: FIVE }));
+    expect(followUpMarkers(longer.after)).toEqual(['tools[3] 5m', 'system[1] 5m', 'messages[-1].content[0] 5m']);
+  });
+
+  it('a run that repeats the whole still-live prefix but drops a marker the live follow-up keeps is not said to have lost nothing, and its markers are named', () => {
+    const s = summarizeSize('1 MB', 1 << 20, [run(1, 2_000, SAME), run(2, 2_000, MARKER_DROPPED)], { control: SAME, idleMs: IDLE });
+    expect(s.readings.map((r) => [r.k, r.identical, r.notSharedBytes, r.markersAsLive])).toEqual([[1, true, 0, true], [2, true, 0, false]]);
+    expect(releaseCostVerdict([s], { idleMs: IDLE })).toEqual([
+      'At 1 MB, in 1 of 2 runs the resume shared the whole still-live prefix (run 1 through tools[3], kept 1 h): no prefix the release lost was observed. Run 2 placed its cache markers otherwise than the live follow-up (resumed system[1] 5m; live tools[3] 1h, system[1] 5m), so its cache reads are not shown equal to a live turn\'s. Its live control shared the whole prefix.',
+    ]);
+  });
+});
+
 describe('the verdict the owner is shown', () => {
   it('on the first mini run’s data, every marker 5 min and every prefix whole: the 5 s statement and a lapsed cache', () => {
     const slow = summarizeSize('100 MB', 100 << 20, five(SAME_5M, 6_000), { control: SAME_5M, idleMs: IDLE });
     const fast = summarizeSize('1 MB', 1 << 20, five(SAME_5M), { control: SAME_5M, idleMs: IDLE });
     expect(releaseCostVerdict([fast, slow], { idleMs: IDLE })).toEqual([
       'The first reply on a released 100 MB session waits 6.0 s (median), over 5 s.',
-      'At 1 MB, in 5 of 5 runs no marker of the request before the release outlives 15 min (the markers name 5 min): its cache would have lapsed before the release, which adds no cache write. Its live control shared the whole prefix.',
-      'At 100 MB, in 5 of 5 runs no marker of the request before the release outlives 15 min (the markers name 5 min): its cache would have lapsed before the release, which adds no cache write. Its live control shared the whole prefix.',
+      'At 1 MB, in 5 of 5 runs no marker of the request before the release outlives 15 min (the markers name 5 min): its cache would have lapsed before the release, which adds no cache write. Every resumed request placed its cache markers as the live follow-up did (tools[3] 5m, system[1] 5m). Its live control shared the whole prefix.',
+      'At 100 MB, in 5 of 5 runs no marker of the request before the release outlives 15 min (the markers name 5 min): its cache would have lapsed before the release, which adds no cache write. Every resumed request placed its cache markers as the live follow-up did (tools[3] 5m, system[1] 5m). Its live control shared the whole prefix.',
     ]);
   });
 
   it('counts run by run: a run with only 5 min markers and a run losing a prefix kept an hour are each said once, of the runs', () => {
     const mixed = summarizeSize('1 MB', 1 << 20, [run(1, 2_000, SAME_5M), run(2, 2_000, TOOLS_MOVED)], { control: SAME, idleMs: IDLE });
     expect(releaseCostVerdict([mixed], { idleMs: IDLE })).toEqual([
-      `At 1 MB, in 1 of 2 runs no marker of the request before the release outlives 15 min (the markers name 5 min): its cache would have lapsed before the release, which adds no cache write. In 1 of 2 runs the resume no longer shared part of the still-live prefix (run 2: ${n(movedLoss)} bytes of still-live prefix no longer shared from tools[2], 1 live and 2 lapsed markers). Run 2 stopped sharing earlier in the prefix than the live control did. Its live control shared the whole prefix.`,
+      `At 1 MB, in 1 of 2 runs no marker of the request before the release outlives 15 min (the markers name 5 min): its cache would have lapsed before the release, which adds no cache write. In 1 of 2 runs the resume no longer shared part of the still-live prefix (run 2: ${n(movedLoss)} bytes of still-live prefix no longer shared from tools[2], 1 live and 2 lapsed markers). Run 2 stopped sharing earlier in the prefix than the live control did. Run 1 placed its cache markers otherwise than the live follow-up (resumed tools[3] 5m, system[1] 5m; live tools[3] 1h, system[1] 5m), so its cache reads are not shown equal to a live turn's. Its live control shared the whole prefix.`,
     ]);
   });
 
   it('says what a live turn cannot be told from, what was kept whole, and what is not known', () => {
     const shared = summarizeSize('1 MB', 1 << 20, [run(1, 1_000, TOOLS_MOVED), run(2, 1_000, SAME)], { control: TOOLS_MOVED, idleMs: IDLE });
     expect(releaseCostVerdict([shared], { idleMs: IDLE })).toEqual([
-      `At 1 MB, in 1 of 2 runs the resume shared the whole still-live prefix (run 2 through tools[3], kept 1 h): no prefix the release lost was observed. In 1 of 2 runs the resume no longer shared part of the still-live prefix (run 1: ${n(movedLoss)} bytes of still-live prefix no longer shared from tools[2], 1 live and 2 lapsed markers). The live control stopped sharing at the same place or earlier than run 1, so these do not separate the release from a live turn. Its live control stopped sharing at tools[2] (differences at tools[2], tools[3]; ${n(prefixAt(TOOLS_MOVED, 0).notSharedBytes)} bytes of marked prefix no longer shared, 3 markers).`,
+      `At 1 MB, in 1 of 2 runs the resume shared the whole still-live prefix (run 2 through tools[3], kept 1 h): no prefix the release lost was observed. In 1 of 2 runs the resume no longer shared part of the still-live prefix (run 1: ${n(movedLoss)} bytes of still-live prefix no longer shared from tools[2], 1 live and 2 lapsed markers). The live control stopped sharing at the same place or earlier than run 1, so these do not separate the release from a live turn. Every resumed request placed its cache markers as the live follow-up did (tools[3] 1h, system[1] 5m). Its live control stopped sharing at tools[2] (differences at tools[2], tools[3]; ${n(prefixAt(TOOLS_MOVED, 0).notSharedBytes)} bytes of marked prefix no longer shared, 3 markers).`,
     ]);
     expect(releaseCostVerdict([summarizeSize('1 MB', 1 << 20, [run(1, 1_000, TOOLS_MOVED)], { control: null, idleMs: IDLE })], { idleMs: IDLE })[0]).toContain('With no live control, run 1 cannot be told from a live turn. No live control was compared.');
     expect(releaseCostVerdict([summarizeSize('1 MB', 1 << 20, [run(1, null, null, { error: 'x' })], { control: null, idleMs: IDLE })], { idleMs: IDLE })).toEqual([

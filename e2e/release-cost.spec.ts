@@ -13,11 +13,13 @@
 //     (src/engine-host/idle-release.ts, its idle time set short by MAWS_E2E_SUPERVISOR_IDLE_MS; the journal's exit row
 //     reads `idle`); the row is opened again, a prompt typed and sent from the composer, and Send to the first painted row
 //     of the reply timed in the page (e2e/support/prestart-measure.ts's stamps), the resumed launch's spawn to its
-//     initialize row read from its journal by the real-profile reading's own rule (scripts/resume-times.mjs);
+//     initialize row read from its journal by the real-profile reading's own rule (scripts/resume-times.mjs), a lower
+//     bound on launch to ready, which no journal row marks;
 //   - each resume's first request against the last request before the release, block by block in the cache's order up
 //     to the new user message, with each block's size and its own marker's lifetime, and how each server's tools reach
 //     the model before and after (test/support/release-cost.ts: listed, deferred, named or absent); each size's live
-//     control turn is read the same way beside its runs.
+//     control turn is read the same way beside its runs, and each resumed request's own cache markers against the live
+//     control's follow-up's, place by place relative to the request.
 // Recorded with no bound: the medians, the per-request block readings (sizes and lifetimes, no content, so a verdict can
 // be recomputed), the controls and the verdict Design §3 asks for, in the log, as an annotation and in
 // test-results/release-cost.json. Asserted: both servers answered `initialize` and `tools/list` before any release and
@@ -85,7 +87,7 @@ interface Run {
   sendToPaintMs: number | null;
   firstKeyToPaintMs: number | null;
   firstKeyToSendMs: number | null;
-  launchToReadyMs: number | null;
+  launchToInitializeMs: number | null; // spawn to initialize: a lower bound on launch to ready, which the journal does not record
   compared: Comparison | null;
   serversUp: ServerCalls | null; // each server's `initialize` and `tools/list` over this resume
   error: string | null;
@@ -228,7 +230,7 @@ async function measureSize(size: (typeof SIZES)[number], stub: ModelStub, roots:
     for (let i = 1; i <= RESUMES; i++) {
       const k = turn + 1;
       const label = `${size.label} resume ${i}`;
-      const run: Run = { k: i, sendToPaintMs: null, firstKeyToPaintMs: null, firstKeyToSendMs: null, launchToReadyMs: null, compared: null, serversUp: null, error: null };
+      const run: Run = { k: i, sendToPaintMs: null, firstKeyToPaintMs: null, firstKeyToSendMs: null, launchToInitializeMs: null, compared: null, serversUp: null, error: null };
       out.runs.push(run);
       try {
         await release(page, id, label);
@@ -242,7 +244,7 @@ async function measureSize(size: (typeof SIZES)[number], stub: ModelStub, roots:
         run.firstKeyToSendMs = timed.firstKeyToSendMs;
         const launch = launchOf(rowsOf((await status(page, id)).journalPath));
         if (launch === null || !launch.resume) throw new Error(`${label}: the launch after the release did not resume the transcript`);
-        run.launchToReadyMs = launch.readyMs;
+        run.launchToInitializeMs = launch.initializeMs;
         run.serversUp = since(serverCalls(serverLog), callsBefore);
         const notUp = down(run.serversUp);
         if (notUp.length > 0) throw new Error(`${label}: on the resume ${notUp.join('; ')}`);
@@ -289,7 +291,7 @@ function orderWords(size: SizeRecord): string {
   const exercised = comparisons.filter((c) => c.toolOrderExercised).length;
   return exercised === 0 ? 'the tool list\'s order not exercised (no tool of either fixture server was listed)' : `the tool list's order exercised in ${exercised} of ${comparisons.length} comparisons`;
 }
-const runLine = (run: Run) => `Send to first row ${ms(run.sendToPaintMs)} (first key to first row ${ms(run.firstKeyToPaintMs)}), launch to ready ${ms(run.launchToReadyMs)}, ${comparisonLine(run.compared, DEFAULT_IDLE_MS)}${run.error === null ? '' : `; failed: ${run.error.split('\n')[0]}`}`;
+const runLine = (run: Run) => `Send to first row ${ms(run.sendToPaintMs)} (first key to first row ${ms(run.firstKeyToPaintMs)}), spawn to initialize ${ms(run.launchToInitializeMs)}, ${comparisonLine(run.compared, DEFAULT_IDLE_MS)}${run.error === null ? '' : `; failed: ${run.error.split('\n')[0]}`}`;
 
 test('what a release costs: Send to first row after an idle release, and what the resume re-sends, on the pinned engine at 1 MB and 100 MB (M16)', async () => {
   const engine = realEngine();
@@ -307,11 +309,11 @@ test('what a release costs: Send to first row after an idle release, and what th
 
   // each size against its own control, the verdict weighing the product's default idle time
   const summaries = sizes.map((s) => summarizeSize(s.label, SIZES.find((z) => z.label === s.label)!.bytes, s.runs.map((run): ReleaseRun => ({
-    k: run.k, sendToPaintMs: run.sendToPaintMs, firstKeyToPaintMs: run.firstKeyToPaintMs, launchToReadyMs: run.launchToReadyMs,
+    k: run.k, sendToPaintMs: run.sendToPaintMs, firstKeyToPaintMs: run.firstKeyToPaintMs, launchToInitializeMs: run.launchToInitializeMs,
     prefix: run.compared?.prefix ?? null, error: run.error,
   })), { control: s.control?.prefix ?? null, idleMs: DEFAULT_IDLE_MS }));
   const verdict = releaseCostVerdict(summaries, { idleMs: DEFAULT_IDLE_MS });
-  const line = `release-cost: ${summaries.map((s, i) => `${s.label} Send to first row median ${ms(s.medianSendToPaintMs)} (first key to first row ${ms(s.medianFirstKeyToPaintMs)}; launch to ready ${ms(s.medianLaunchToReadyMs)}; ${s.counted} of ${RESUMES} runs), prefix identical on ${s.identical} of ${s.compared}, its live control ${comparisonLine(sizes[i]!.control, 0)}, cache lifetimes ${s.lifetimes.join(', ') || 'none named'}, ${orderWords(sizes[i]!)}`).join('; ')}. ${verdict.join(' ')}`;
+  const line = `release-cost: ${summaries.map((s, i) => `${s.label} Send to first row median ${ms(s.medianSendToPaintMs)} (first key to first row ${ms(s.medianFirstKeyToPaintMs)}; spawn to initialize ${ms(s.medianLaunchToInitializeMs)}; ${s.counted} of ${RESUMES} runs), prefix identical on ${s.identical} of ${s.compared}, its live control ${comparisonLine(sizes[i]!.control, 0)}, cache lifetimes ${s.lifetimes.join(', ') || 'none named'}, ${orderWords(sizes[i]!)}`).join('; ')}. ${verdict.join(' ')}`;
   const info = test.info();
   mkdirSync(info.project.outputDir, { recursive: true });
   writeFileSync(join(info.project.outputDir, 'release-cost.json'), `${JSON.stringify({

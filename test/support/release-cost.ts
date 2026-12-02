@@ -14,6 +14,11 @@
 //     nothing.
 //   - the control: the same comparison across a live turn with no release, beside each size's runs. A run is said to
 //     stop sharing earlier than the live turn only when its first difference comes before the control's.
+//   - the follow-up's markers: where the resumed request places its own cache markers against where the live control's
+//     follow-up placed them, each at its place relative to the request (a message block by its distance from the newest
+//     message, so a transcript one turn longer compares at the same places) with its lifetime. Equal content does not
+//     show an equal cache read: a request that drops a boundary the live one keeps reads less of a longer-lived cache.
+//     A run is said to have lost nothing of the still-live prefix only when its markers are also the live follow-up's.
 // The verdict says plainly when the largest transcript's median passes 5 s, then what each size's runs showed, counted
 // run by run.
 
@@ -130,6 +135,16 @@ export function comparePrefix(before: Body, after: Body): PrefixReading {
   };
 }
 
+/**
+ * A request's cache markers, each as `<place> <ttl>` at its place relative to the request: a message block by its
+ * distance from the newest message (`messages[-1]`), tools and system as they are.
+ */
+export function followUpMarkers(segments: readonly SegmentRecord[]): string[] {
+  const messages = 1 + Math.max(-1, ...segments.map((segment) => Number(/^messages\[(\d+)\]/.exec(segment.where)?.[1] ?? -1)));
+  return segments.filter((segment) => segment.ttl !== null).map((segment) => `${segment.where.replace(/^messages\[(\d+)\]/, (_, i: string) => `messages[-${messages - Number(i)}]`)} ${segment.ttl}`);
+}
+const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((item, i) => item === b[i]);
+
 export interface LivePrefix {
   liveMarkers: number; // the earlier request's markers that outlive the idle time
   lapsedMarkers: number; // its markers that do not
@@ -197,7 +212,7 @@ export interface ReleaseRun {
   k: number;
   sendToPaintMs: number | null; // the page's Send press to its first painted row of the reply; null when none painted
   firstKeyToPaintMs: number | null; // the first key press in the composer to the same row (typing included)
-  launchToReadyMs: number | null; // the engine host's journal: the resumed launch's spawn row to its initialize row
+  launchToInitializeMs: number | null; // the engine host's journal: the resumed launch's spawn row to its initialize row, a lower bound on launch to ready (no row marks ready)
   prefix: PrefixReading | null; // null when not compared
   error: string | null;
 }
@@ -208,11 +223,14 @@ export interface RunReading extends LivePrefix {
   firstDifference: string | null;
   earlierThanControl: boolean | null; // its first difference comes before the control's; null with no control or no difference
   lifetimes: string[]; // what the earlier request's markers name
+  markers: string[]; // the resumed request's own markers (`followUpMarkers`)
+  markersAsLive: boolean | null; // they are the live control's follow-up's; null with no control
 }
 export interface ControlReading extends LivePrefix {
   identical: boolean;
   firstDifference: string | null;
   differences: string[];
+  markers: string[]; // the live follow-up's own markers (`followUpMarkers`)
 }
 
 export interface SizeSummary {
@@ -222,7 +240,7 @@ export interface SizeSummary {
   counted: number; // runs that painted their first row
   medianSendToPaintMs: number | null;
   medianFirstKeyToPaintMs: number | null;
-  medianLaunchToReadyMs: number | null;
+  medianLaunchToInitializeMs: number | null; // a lower bound on launch to ready
   compared: number;
   identical: number;
   readings: RunReading[]; // each compared run, at the idle time
@@ -254,17 +272,19 @@ export function summarizeSize(label: string, bytes: number, runs: readonly Relea
     counted: runs.filter((r) => r.sendToPaintMs !== null).length,
     medianSendToPaintMs: medianOf(runs, (r) => r.sendToPaintMs),
     medianFirstKeyToPaintMs: medianOf(runs, (r) => r.firstKeyToPaintMs),
-    medianLaunchToReadyMs: medianOf(runs, (r) => r.launchToReadyMs),
+    medianLaunchToInitializeMs: medianOf(runs, (r) => r.launchToInitializeMs),
     compared: compared.length,
     identical: compared.filter((r) => r.prefix.identical).length,
     readings: compared.map((r) => ({
       k: r.k, identical: r.prefix.identical, firstDifference: r.prefix.firstDifference,
       earlierThanControl: control === null || r.prefix.firstDifference === null ? null : control.firstDifference === null || placeOf(r.prefix.firstDifference) < placeOf(control.firstDifference),
       lifetimes: union([r.prefix.before.flatMap((seg) => (seg.ttl === null ? [] : [seg.ttl]))]),
+      markers: followUpMarkers(r.prefix.after),
+      markersAsLive: control === null ? null : sameList(followUpMarkers(r.prefix.after), followUpMarkers(control.after)),
       ...prefixAt(r.prefix, opts.idleMs),
     })),
     lifetimes: union(compared.map((r) => r.prefix.before.flatMap((s) => (s.ttl === null ? [] : [s.ttl])))),
-    control: control === null ? null : { identical: control.identical, firstDifference: control.firstDifference, differences: control.differences, ...prefixAt(control, 0) },
+    control: control === null ? null : { identical: control.identical, firstDifference: control.firstDifference, differences: control.differences, markers: followUpMarkers(control.after), ...prefixAt(control, 0) },
   };
 }
 
@@ -293,7 +313,7 @@ export function releaseCostVerdict(sizes: readonly SizeSummary[], opts: { idleMs
     if (s.compared === 0) said.push('no resume reached a comparison of its requests, so what a release re-sends is not known from this run.');
     else {
       const lapsed = s.readings.filter((r) => r.liveMarkers === 0);
-      const kept = s.readings.filter((r) => r.liveMarkers > 0 && r.notSharedBytes === 0);
+      const kept = s.readings.filter((r) => r.liveMarkers > 0 && r.notSharedBytes === 0 && r.markersAsLive !== false);
       const lost = s.readings.filter((r) => r.notSharedBytes > 0);
       if (lapsed.length > 0) {
         const named = union(lapsed.map((r) => r.lifetimes)).map(ttlWords).join(', ');
@@ -307,6 +327,13 @@ export function releaseCostVerdict(sizes: readonly SizeSummary[], opts: { idleMs
         const notEarlier = lost.filter((r) => r.earlierThanControl !== true).map((r) => r.k);
         if (earlier.length > 0) said.push(`${runs(earlier)} stopped sharing earlier in the prefix than the live control did.`);
         if (notEarlier.length > 0) said.push(s.control === null ? `With no live control, ${runs(notEarlier)} cannot be told from a live turn.` : `The live control stopped sharing at the same place or earlier than ${runs(notEarlier)}, so these do not separate the release from a live turn.`);
+      }
+      const moved = s.readings.filter((r) => r.markersAsLive === false);
+      const list = (markers: readonly string[]) => (markers.length === 0 ? 'none' : markers.join(', '));
+      if (s.control !== null && moved.length === 0) said.push(`Every resumed request placed its cache markers as the live follow-up did (${list(s.control.markers)}).`);
+      if (s.control !== null && moved.length > 0) {
+        const one = moved.length === 1;
+        said.push(`${runs(moved.map((r) => r.k)).replace(/^r/, 'R')} placed ${one ? 'its' : 'their'} cache markers otherwise than the live follow-up (${moved.map((r) => `${one ? '' : `run ${r.k} `}resumed ${list(r.markers)}`).join('; ')}; live ${list(s.control.markers)}), so ${one ? 'its' : 'their'} cache reads are not shown equal to a live turn's.`);
       }
     }
     const c = s.control;
