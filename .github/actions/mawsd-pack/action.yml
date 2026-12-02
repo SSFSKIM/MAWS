@@ -1,0 +1,31 @@
+name: mawsd pack
+description: >-
+  One Linux pack of the checked-out commit, for the runner's own architecture, uploaded as the artifact
+  mawsd-pack-linux-<x64|arm64> for .github/workflows/mawsd-packs.yml's publish job (board ticket 934,
+  docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, A23 and A26). Runs after a checkout with the whole
+  history: pnpm and Node 22 as the gates build, the frozen install with no Electron binary (no app runs here,
+  scripts/postinstall.mjs), main's build and the sheet page's, then .github/scripts/mawsd-packs-build.sh, which builds
+  node-pty and the pack in the manylinux_2_28 image and proves it on Debian 11. Charter: docs/charter.md, parent pin
+  blob 254d00aa419ca4504aa17c4582d583837fca6990 at master 5fc131cb7.
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@v6
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 22
+        cache: pnpm
+    - shell: bash
+      env:
+        ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      run: pnpm install --frozen-lockfile
+    - shell: bash
+      run: pnpm build:main-preload && pnpm --filter sheet-page build
+    - shell: bash
+      run: .github/scripts/mawsd-packs-build.sh dist/packs
+    - uses: actions/upload-artifact@v7
+      with:
+        name: mawsd-pack-linux-${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
+        path: dist/packs/
+        if-no-files-found: error
+        retention-days: 7

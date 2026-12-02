@@ -7,7 +7,11 @@
 // P5 O7 M2: another machine's lane B session (lane-b/remote-session.ts) gets lane B's port over main's remote lane B
 // adapter, with the overlay main says for it (`remote.session`'s controls). Board 525: on another member's session whose
 // machine refused the member's read or words at their grade (sessions/share/reader.ts), every control but a subagent's
-// rows is closed with why and whom to ask, and a send is refused in those words without going.
+// rows is closed with why and whom to ask, and a send is refused in those words without going. Board 940
+// (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §6): a held session keeps lane A's port while it moves
+// to its successor (its state `moving`, its bridge starting), so the composer stays through the move; the port opens
+// its send alone (session/controls/lane-a.ts).
+
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { SendContent } from '@shared/engine/session-state-store';
 import type { AttentionItem } from '@shared/graph/attention';
@@ -29,6 +33,8 @@ import { laneBControls, type LaneBFrame, type LaneBInputs } from './lane-b';
 import type { Capability, ControlResult, SessionControls } from './types';
 
 const heldElsewhere = (record: SessionRecord | null): boolean => record?.holder.kind === 'terminal' || record?.holder.kind === 'background_job';
+// Whether a held session's bridge drives it now: live, or (board 940) moving to its successor's
+const bridged = (laneA: LaneAState | null | undefined): laneA is LaneAState => laneA?.bridge === 'live' || laneA?.moving === true;
 
 // `record` null: an id the renderer holds no record for (a status-only session); lane B reaches it by its status.
 export function controlsFor(record: SessionRecord | null, laneA: LaneAState | null, inputs: LaneBInputs): SessionControls | null {
@@ -71,7 +77,7 @@ function portFor(record: SessionRecord | null, laneA: LaneAState | null, inputs:
   if (record === null && isRemoteLaneA(appSessionId)) {
     return laneAControls(laneA ?? startingRemoteState(appSessionId), null, { appSessionId, client, remote: { machine: remoteMachineName(appSessionId), capabilities: remoteMachineCapabilities(appSessionId) } });
   }
-  if (heldElsewhere(record)) return laneA?.bridge === 'live' ? laneAControls(laneA, record, { appSessionId, client }) : null;
+  if (heldElsewhere(record)) return bridged(laneA) ? laneAControls(laneA, record, { appSessionId, client }) : null;
   if (isRemoteLaneB(appSessionId)) return laneBControls(record, { ...inputs, remote: { state: remoteLaneBStateOf(appSessionId) } }); // P5 O7 M2
   return laneBControls(record, inputs);
 }
@@ -79,7 +85,7 @@ function portFor(record: SessionRecord | null, laneA: LaneAState | null, inputs:
 // Whether the session is driven through its terminal's bridge now (lane A): its ops' outcomes arrive as the watch's
 // `op` messages, not as the host's.
 export const drivenByBridge = (appSessionId: AppSessionId): boolean =>
-  (heldElsewhere(useSessions.getState().records.get(appSessionId) ?? null) && laneAStateOf(appSessionId)?.bridge === 'live') ||
+  (heldElsewhere(useSessions.getState().records.get(appSessionId) ?? null) && bridged(laneAStateOf(appSessionId))) ||
   (!useSessions.getState().records.has(appSessionId) && isRemoteLaneA(appSessionId));
 
 // UX wave U5a (docs/doperpowers/plans/2026-11-12-ux-wave-U5a-comment-card.md, decision 9): how many screenshots one

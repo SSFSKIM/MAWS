@@ -1286,6 +1286,17 @@ describe('sign out and sign in', () => {
     expect(keyLoads()).toBe(1);
   });
 
+  // Board ticket 934 (Add machine over SSH, §11): the SSH run hears the sign-in end through its port, and the session's close
+  it("tells the SSH run's port when the sign-in ends, and when the session closes", async () => {
+    const { session } = await signedIn();
+    let ended = 0;
+    session.enrollPort().onEnded(() => void ended++);
+    await session.signOut();
+    expect(ended).toBe(1);
+    await session.close();
+    expect(ended).toBe(2);
+  });
+
   it('a sign-in whose /api/me names another member is refused `not-member`, the old state standing', async () => {
     const { session } = await signedIn();
     await session.signOut();
@@ -2548,7 +2559,7 @@ describe('M4b: org.enroll.*', () => {
     const started = await enrollStarted(session, 'box');
     expect(hub.enrollments.map((e) => e.body)).toEqual([{ ttl_s: 3600 }]);
     expect(decodeEnrollmentCodeV2(started.code)).toMatchObject({ hub: HUB, roots: hub.head.state.root.keys, machine: 'box' });
-    expect(registered(session).enrolling).toEqual({ generation: 1, name: 'box', replace: null, expires: started.expires, candidate: null, problem: null });
+    expect(registered(session).enrolling).toEqual({ generation: 1, name: 'box', replace: null, expires: started.expires, candidate: null, problem: null, owner: 'sheet' });
 
     const key = await postKey(started.code, 'box');
     await until(() => registered(session).enrolling?.candidate != null, 'the candidate');
@@ -2609,6 +2620,27 @@ describe('M4b: org.enroll.*', () => {
     expect(hub.posted).toEqual([]);
     expect(await readFile(join(orgDir(), SIGNING_FILE), 'utf8').catch(() => null)).toBe(kept);
     expect(hub.head.state.version).toBe(before);
+  });
+
+  it("board 934: a Discard of the proposal an SSH run signed retires that run's enrollment, so the next may start", async () => {
+    const { session } = await signingRoot(enrollTiming);
+    const port = session.enrollPort();
+    const started = await port.start({ name: 'box' }, WINDOW);
+    if (!started.ok) throw new Error(JSON.stringify(started));
+    const code = decodeEnrollmentCodeV2(started.code);
+    secrets.push(started.code, code.k, code.token);
+    await postKey(started.code, 'box');
+    await until(() => port.status()?.candidate != null, 'the candidate');
+    const { generation, candidate } = port.status()!;
+    port.matched(generation, candidate!.digest);
+    // the hub refuses the post: the state stays in the slot, signed, and the run that asked has said `pending`
+    hub.postAnswer = () => worker(409, { error: 'key-purged' });
+    expect(await port.approve({ generation, digest: candidate!.digest })).toMatchObject({ ok: false, reason: 'hub' });
+    hub.postAnswer = undefined;
+    expect(port.status()).toMatchObject({ generation, owner: 'ssh' });
+    expect(await session.discardPending(true, signerOf(session).pending!.hash)).toMatchObject({ ok: true });
+    expect(port.status()).toBeNull();
+    expect(port.mayEnroll()).toBeNull();
   });
 
   it('close() while its poll is out resolves once the read ends, and nothing under org/ changes after it', async () => {

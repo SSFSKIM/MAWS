@@ -69,6 +69,41 @@ describe('controlsFor', () => {
     expect(controlsFor(record(APP), laneAState(APP), inputs())!.queue(), 'a session MAWS holds stays lane B').not.toBeNull();
   });
 
+  // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §6): the composer stays through the move.
+  // While the session moves to its successor (`moving`, its bridge starting) its send is open and waits in the
+  // successor's lane; every other control is closed with the state's reason. Starting without `moving` is as before.
+  it('keeps lane A’s port while the session moves to its successor: its send open, every other control closed with the reason', async () => {
+    const custody = record(APP, { holder: { kind: 'background_job', pid: null, jobId: 'job-1' } });
+    const moving = laneAState(APP, { bridge: 'starting', moving: true, reason: 'moved to the background; connecting', ops: [], controls: {}, turn: { running: false, unknown: true } });
+    useSessions.setState({ records: new Map([[APP, custody]]) });
+    applyLaneAState(APP, moving);
+    const fake = fakeClient({ 'laneA.send': { key: { writer: 'maws/m', seq: 9 }, state: 'entered', uuid: 'row-9' }, 'laneA.catalog': null });
+    const controls = controlsFor(custody, moving, { appSessionId: APP, client: fake.client })!;
+    expect(controls).not.toBeNull();
+    expect(controls.capability('send')).toEqual({ available: true });
+    const closed = { available: false, reason: 'Moved to the background; connecting' };
+    for (const key of ['interrupt', 'command', 'model', 'compact', 'btw', 'media', 'stop-task', 'stop-agent', 'take-over'] as const) expect(controls.capability(key), key).toEqual(closed);
+    expect(drivenByBridge(APP)).toBe(true);
+    expect(await controls.send('during the move', { origin: 'composer' })).toEqual({ disposition: 'sent', started: false, messageUuid: 'row-9' });
+    expect(fake.invoked('laneA.send')).toEqual([{ appSessionId: APP, text: 'during the move' }]);
+    expect(await controls.send('/rename later', { origin: 'composer' }), 'a command waits for the bridge').toEqual({ disposition: 'refused', started: false, reason: 'Moved to the background; connecting' });
+    expect(fake.invoked('laneA.command')).toEqual([]);
+    expect(controlsFor(custody, { ...moving, moving: undefined }, inputs()), 'starting with no move: the holder’s notice').toBeNull();
+  });
+
+  // Board 940: once the successor's worker registers (a job holder with a pid) and before its stream is ready, the move
+  // is still on; Take over here would stop the worker the session moved to, so it stays closed until the bridge is live.
+  it('offers no Take over while the session moves, even once the worker holding the successor has a pid', () => {
+    const worker = record(APP, { holder: { kind: 'background_job', pid: 5151, jobId: 'job-1' } });
+    const moving = laneAState(APP, { bridge: 'starting', moving: true, reason: 'moved to the background; connecting', ops: [], controls: {}, turn: { running: false, unknown: true } });
+    useSessions.setState({ records: new Map([[APP, worker]]) });
+    applyLaneAState(APP, moving);
+    const controls = controlsFor(worker, moving, inputs())!;
+    expect(controls.capability('take-over')).toEqual({ available: false, reason: 'Moved to the background; connecting' });
+    expect(controls.capability('send')).toEqual({ available: true });
+    expect(controlsFor(worker, laneAState(APP), inputs())!.capability('take-over'), 'once live, the worker is a holder like any').toEqual({ available: true });
+  });
+
   // P5 O9 M9: another machine's terminal session is a listed row of lane A (O8's R1, R2), with no record.
   it('gives another machine’s listed lane A row lane A’s port, starting until its watch’s first state; a lane B row stays lane B', () => {
     const remote = addressOf(OTHER_MACHINE, 'eng-r' as AppSessionId);

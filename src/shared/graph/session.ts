@@ -93,6 +93,10 @@ export const SessionRecordSchema = z.strictObject({
   // tools the session was launched with, written once at its first launch and only when it is not the full set; absent,
   // the full set (every record written before, and every default session's). A resume and a fork keep it (D1).
   mawsTools: MawsToolSetSchema.optional(),
+  // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §3; X1, additive): the engine session ids
+  // the app session had before its current one, oldest first, each superseded when the engine moved the conversation to
+  // a new session id in another process; absent, none.
+  continuedFrom: z.array(SessionIdSchema).min(1).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

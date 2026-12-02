@@ -362,7 +362,7 @@ describe('following a recovery before a sign', () => {
     h.hub.states = [h.genesis, recovered];
     h.hub.transitions = [t];
 
-    expect(await h.signer.sign(noChangeEdit())).toEqual({ ok: false, reason: 'not-root' });
+    expect(await h.signer.sign(noChangeEdit())).toEqual({ ok: false, reason: 'not-root', kept: false });
     expect(h.prompts).toHaveLength(2);
     expect(h.hub.posts).toHaveLength(2);
     expect(h.held.head()).toEqual(recovered);
@@ -421,7 +421,7 @@ describe('the checks and the verdict', () => {
     const stranger = await generateSigningKey();
     const endorsement = await endorseDevice(ORG, OWNER, fresh.device, stranger.privateKey, stranger.pub);
     const forged: Edit = { summary: 'pair a device', lines: [], apply: (draft) => void draft.members[0].devices.push({ ...fresh.device, endorsement }) };
-    expect(await h.signer.sign(forged)).toEqual({ ok: false, reason: 'invalid', detail: 'unknown-signer' });
+    expect(await h.signer.sign(forged)).toEqual({ ok: false, reason: 'invalid', detail: 'unknown-signer', kept: false });
     expect(h.prompts).toHaveLength(1);
     expect(h.hub.posts).toEqual([]);
     expect(h.disk()).toBeNull();
@@ -431,7 +431,7 @@ describe('the checks and the verdict', () => {
   it('keeps nothing when the head moved while the person was asked', async () => {
     const h = await harness();
     h.during = async () => void (await h.held.adoptServed({ chain: [await adminSuccessor(h.genesis)], head: null, transitions: [], certificates: null }));
-    expect(await h.signer.sign(noChangeEdit())).toEqual({ ok: false, reason: 'invalid', detail: 'not-head' });
+    expect(await h.signer.sign(noChangeEdit())).toEqual({ ok: false, reason: 'invalid', detail: 'not-head', kept: false });
     expect(h.hub.posts).toEqual([]);
     expect(h.disk()).toBeNull();
   });
@@ -440,7 +440,7 @@ describe('the checks and the verdict', () => {
     const h = await harness();
     const seen: Array<{ reads: number; prompts: number }> = [];
     const closed = await h.signer.sign(noChangeEdit(), { beforePrompt: async () => (seen.push({ reads: h.hub.reads, prompts: h.prompts.length }), false) });
-    expect(closed).toEqual({ ok: false, reason: 'cancelled', detail: 'not asked' });
+    expect(closed).toEqual({ ok: false, reason: 'cancelled', detail: 'not asked', kept: false });
     expect(seen).toEqual([{ reads: 1, prompts: 0 }]); // after the hub's chain was read
     expect(h.prompts).toEqual([]);
     expect(h.disk()).toBeNull();
@@ -452,7 +452,7 @@ describe('the checks and the verdict', () => {
   it('refuses `stale`, asking nothing, when the edit finds what it would sign is no longer what the person was shown', async () => {
     const h = await harness();
     const moved: Edit = { ...noChangeEdit(), apply: () => Promise.reject(new StaleEdit('the revocations changed since they were shown')) };
-    expect(await h.signer.sign(moved)).toEqual({ ok: false, reason: 'stale', detail: 'the revocations changed since they were shown' });
+    expect(await h.signer.sign(moved)).toEqual({ ok: false, reason: 'stale', detail: 'the revocations changed since they were shown', kept: false });
     expect(h.prompts).toEqual([]);
     expect(h.disk()).toBeNull();
   });
@@ -474,7 +474,7 @@ describe('the checks and the verdict', () => {
   it('refuses `cancelled` when the person declines, keeping nothing', async () => {
     const h = await harness();
     h.answer = { ok: false, reason: 'cancelled' };
-    expect(await h.signer.sign(noChangeEdit())).toEqual({ ok: false, reason: 'cancelled' });
+    expect(await h.signer.sign(noChangeEdit())).toEqual({ ok: false, reason: 'cancelled', kept: false });
     expect(h.hub.posts).toEqual([]);
     expect(h.disk()).toBeNull();
   });
@@ -648,7 +648,7 @@ describe('the pending slot', () => {
     const h = await harness({ hub: false });
     expect(await h.signer.sign(noChangeEdit())).toMatchObject({ ok: false, reason: 'hub' });
     expect(h.signer.pending()).toMatchObject({ version: 2, exposed: false, fork: false });
-    expect(await h.signer.sign(noChangeEdit())).toEqual({ ok: false, reason: 'pending' });
+    expect(await h.signer.sign(noChangeEdit())).toEqual({ ok: false, reason: 'pending', kept: false });
     expect(h.prompts).toHaveLength(1);
   });
 
@@ -658,7 +658,7 @@ describe('the pending slot', () => {
     h.during = () => new Promise<void>((resolve) => (release = resolve));
     const first = h.signer.sign(noChangeEdit());
     await vi.waitFor(() => expect(h.prompts).toHaveLength(1));
-    expect(await h.signer.sign(noChangeEdit())).toEqual({ ok: false, reason: 'busy' });
+    expect(await h.signer.sign(noChangeEdit())).toEqual({ ok: false, reason: 'busy', kept: false });
     release();
     expect(await first).toEqual({ ok: true, version: 2 });
   });
@@ -706,7 +706,7 @@ describe('the pending slot', () => {
     await next.signer.settle();
     expect(next.signer.pending()).toMatchObject({ version: 2, exposed: true, fork: true });
     expect(next.hub.posts).toHaveLength(1);
-    expect(await next.signer.sign(noChangeEdit())).toEqual({ ok: false, reason: 'pending' });
+    expect(await next.signer.sign(noChangeEdit())).toEqual({ ok: false, reason: 'pending', kept: false });
     expect(next.prompts).toHaveLength(1);
   });
 
@@ -1000,8 +1000,8 @@ describe('an unsent slot (M4c: `Edit.hold`, `publishHeld`)', () => {
     const hash = await signHeld(h);
     await h.signer.settle();
     await h.signer.settle();
-    expect(await h.signer.sign(noChangeEdit())).toEqual({ ok: false, reason: 'pending' });
-    expect(await h.signer.sign(heldEdit(await removeDevice('old'), 'dlg-other'))).toEqual({ ok: false, reason: 'pending' });
+    expect(await h.signer.sign(noChangeEdit())).toEqual({ ok: false, reason: 'pending', kept: false });
+    expect(await h.signer.sign(heldEdit(await removeDevice('old'), 'dlg-other'))).toEqual({ ok: false, reason: 'pending', kept: false });
     expect(h.prompts).toHaveLength(1);
     expect(h.hub.posts).toEqual([]);
     expect(h.disk()!.pending).toMatchObject({ hash, unsent: HOLD, exposed: { hub: false, machines: [] } });
@@ -1354,13 +1354,13 @@ describe('the signing file', () => {
     const missing = await h.restart();
     expect(missing.store.get()).toBe('damaged');
     expect(missing.signer.maySign()).toBe(false);
-    expect(await missing.signer.sign(noChangeEdit())).toEqual({ ok: false, reason: 'signing' });
+    expect(await missing.signer.sign(noChangeEdit())).toEqual({ ok: false, reason: 'signing', kept: false });
     expect(missing.prompts).toHaveLength(1);
 
     writeFileSync(join(h.dir, 'org', SIGNING_FILE), '{"version": 1, "pending": "half a wri', { mode: 0o600 });
     const unreadable = await h.restart();
     expect(unreadable.store.get()).toBe('damaged');
-    expect(await unreadable.signer.sign(noChangeEdit())).toEqual({ ok: false, reason: 'signing' });
+    expect(await unreadable.signer.sign(noChangeEdit())).toEqual({ ok: false, reason: 'signing', kept: false });
 
     await unreadable.signer.resetSigning(true);
     expect(unreadable.store.get()).toEqual({ version: 1, pending: null, deliveries: [], abandoned: [], lastAsked: null, lastNotified: null });
@@ -1404,5 +1404,49 @@ describe('the signing file', () => {
       [false, ['m-one', 'm-two']],
     ]);
     expect(file.pending?.signed.state.version).toBe(3);
+  });
+});
+
+// Add machine over SSH (board ticket 934, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M5, A34): a
+// refusal is proof that nothing was signed only when it came before the slot was written, and then it says so with
+// `kept: false`; a refusal after the slot holds the proposal (the hub's) carries no such word.
+describe('kept: false, on every refusal before the slot is written', () => {
+  it('not a root, unmarked, the checks refusing, an edit no longer live, the person declining, a slot already pending, another sign in flight', async () => {
+    const outsider = await harness({ appRoot: false });
+    expect(await outsider.signer.sign(noChangeEdit())).toMatchObject({ ok: false, reason: 'not-root', kept: false });
+    const unmarked = await harness({ marked: false });
+    expect(await unmarked.signer.sign(noChangeEdit())).toMatchObject({ ok: false, reason: 'unmarked', kept: false });
+    const h = await harness();
+    const emptied: Edit = { summary: 'empty the roots', lines: [], apply: (draft) => void (draft.root.keys = []) };
+    expect(await h.signer.sign(emptied)).toMatchObject({ ok: false, reason: 'refused', kept: false });
+    expect(await h.signer.sign({ ...noChangeEdit(), live: () => false })).toMatchObject({ ok: false, reason: 'stale', kept: false });
+    h.answer = { ok: false, reason: 'cancelled' };
+    expect(await h.signer.sign(noChangeEdit())).toEqual({ ok: false, reason: 'cancelled', kept: false });
+    h.answer = { ok: true };
+    let release!: () => void;
+    h.during = () => new Promise<void>((resolve) => (release = resolve));
+    const first = h.signer.sign(noChangeEdit());
+    await vi.waitFor(() => expect(h.prompts).toHaveLength(2));
+    expect(await h.signer.sign(noChangeEdit())).toEqual({ ok: false, reason: 'busy', kept: false });
+    release();
+    expect(await first).toEqual({ ok: true, version: 2 });
+    expect(h.disk()?.pending ?? null).toBeNull();
+  });
+
+  it('a slot already pending refuses `pending` with kept: false, while the hub refusing the kept state says nothing of it', async () => {
+    const h = await harness({ hub: false });
+    const kept = await h.signer.sign(noChangeEdit());
+    expect(kept).toMatchObject({ ok: false, reason: 'hub' });
+    expect(kept).not.toHaveProperty('kept');
+    expect(h.signer.pending()).toMatchObject({ version: 2 });
+    expect(await h.signer.sign(noChangeEdit())).toEqual({ ok: false, reason: 'pending', kept: false });
+  });
+
+  it("a hub's not-head after the slot was written carries no kept", async () => {
+    const h = await harness();
+    h.hub.beforePost = () => void (h.hub.states.length === 1 && h.hub.states.push(theirs));
+    const theirs = await adminSuccessor(h.genesis);
+    const outcome = await h.signer.sign(noChangeEdit());
+    expect(outcome).toEqual({ ok: false, reason: 'hub', detail: 'not-head' });
   });
 });

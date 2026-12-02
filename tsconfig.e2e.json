@@ -121,6 +121,7 @@
     // the UX wave, U9: e2e:remote reads a listed row's acts over the link by their own labels and order, and the module's registry
     "src/renderer/src/app/session-actions.ts",
     "src/renderer/src/keymap/registry.ts",
+    "src/renderer/src/sessions/holder-custody.ts", // board 940: the custody rule session-actions.ts reads
     "src/renderer/src/sessions/prestart.ts", // ticket 851, M5's review: e2e:remote reads the composer's prestart pace
     "src/renderer/src/composer/dev/resume-spec.ts",
     "src/renderer/src/harness/agents/api.ts",
@@ -139,6 +140,8 @@
     "src/renderer/src/task-board-app/copy.ts", // the Task Board's B3 M2: the lane A spec reads the app's words around the board
     "src/renderer/src/task-board/copy.ts", // the Task Board's B3 M5: the live run reads the board's own words
     "src/renderer/src/ui/pointing.ts", // board 939: the comments spec waits past the pointing delay
+    "src/renderer/src/machines-add/copy.ts", // board ticket 934: the SSH add spec reads the picker's and the sheet's own words
+    "src/main/ssh-add/links.ts", // board ticket 934: the SSH add spec writes the links file the update walk starts from
     "src/renderer/src/tools/agents/copy.ts",
     // UX wave U2a (M5): the reasoning scene reads the thinking tier from the transcript's copy (decision 17), with what
     // the copy imports
@@ -213,6 +216,7 @@
     "test/support/shell-home.ts",
     "test/support/spine-files.ts", // P5 O3-D M6: the spine's files and those a process holds open, shared with src/mawsd/process-yield.test.ts
     "test/support/store-fixture.ts",
+    "test/support/staged-move.ts", // board 940 (the continued session's M5): e2e:lane-a stages the engine's move
     "test/support/stub-engine-bin.ts", // P5 O16 M2b: the hosted supervisor scenes' engine (e2e/support/stub-engine.ts)
     "test/support/synth-transcript.ts",
     "test/support/terminal-lines.ts", // UX wave U8b (Addendum 5): the terminal spec reads soft-wrapped rows joined

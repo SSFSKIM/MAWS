@@ -46,6 +46,15 @@ export interface WorktreesDialogRef {
 }
 // C12 end
 
+// Board ticket 934 (Add machine over SSH, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M6): the chat
+// Add machine… was opened from (A4: a picked machine already enrolled is chosen for it), or null from the Org page.
+export interface AddMachineChat {
+  appSessionId: AppSessionId;
+  projectId: ProjectId | null;
+  /** The key the tab's machine choice is held under (the menu's `projectKey`). */
+  projectKey: string | null;
+}
+
 export type OpenDialog =
   | { kind: 'rename'; appSessionId: AppSessionId }
   | { kind: 'fork'; appSessionId: AppSessionId }
@@ -63,7 +72,12 @@ export type OpenDialog =
   | { kind: 'addProject'; into: string | null }
   | { kind: 'locateProject'; address: ProjectId; path: string }
   | { kind: 'renameProject'; address: ProjectId; name: string }
-  | { kind: 'enrollMachine' } // 2026-12-01: the machine menu's Add machine…, the Org page's enrollment sheet (EnrollSheet.tsx)
+  | { kind: 'enrollMachine' } // 2026-12-01: the picker's Enroll with a code…, the Org page's enrollment sheet (EnrollSheet.tsx)
+  // board 934: Add machine…'s picker (machines-add/Picker.tsx), and the sheet of a run over SSH (machines-add/RunSheet.tsx):
+  // `run` the run it shows (null: whichever run main holds, as the Org page's Show… takes it up); Try again starts the
+  // run's own target, as main's status says it
+  | { kind: 'addMachine'; chat: AddMachineChat | null }
+  | { kind: 'sshAdd'; chat: AddMachineChat | null; run: number | null }
   | ({ kind: 'confirm'; answer(yes: boolean): void } & ConfirmRequest);
 
 export const useDialogs = create<{ open: OpenDialog | null }>()(() => ({ open: null }));

@@ -74,4 +74,25 @@ describe('the pending-send strip', () => {
     expect(screen.getByText('Not sent: the prompt was cleared in the terminal')).toBeTruthy();
     expect(screen.getByText('Not sent')).toBeTruthy();
   });
+
+  // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §6): a send carried to the session's
+  // successor reads moved while its new delivery is on its way, sending or held by the session, a panel's hold still
+  // said below; refused there, it reads Not sent with its reason, as any other
+  it('says a carried send moved to the background while it is on its way, and Not sent once its new delivery is refused', () => {
+    expect(PENDING_SEND.moved).toBe('Moved to the background · sending again');
+    useLaneA.setState({
+      pendingSends: new Map([[APP, [
+        { key: { writer: 'w1', seq: 11 }, text: 'one', state: 'sending', reason: null, moved: true },
+        { key: { writer: 'w1', seq: 12 }, text: 'two', state: 'queued', reason: null, moved: true, hold: 'panel' },
+        { key: { writer: 'w1', seq: 13 }, text: 'three', state: 'refused', reason: 'the session was busy', moved: true },
+      ]]]),
+    });
+    render(<PendingSends appSessionId={APP} />);
+    expect(screen.getAllByRole('listitem').map((row) => row.textContent)).toEqual([
+      `one${PENDING_SEND.moved}`,
+      `two${PENDING_SEND.moved}${PENDING_SEND.dismiss}${PENDING_SEND.panel}`,
+      `threeNot sent: the session was busy${PENDING_SEND.again}${PENDING_SEND.dismiss}`,
+    ]);
+    expect(screen.getAllByRole('listitem').map((row) => row.getAttribute('data-pending-moved'))).toEqual(['', '', '']);
+  });
 });

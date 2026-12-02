@@ -12,6 +12,12 @@
 // it. While none is known it lists `sessions/` and stats each record, and re-reads only when that differs from what the
 // last read listed or that read failed: a record whose event FSEvents delayed or dropped (an overloaded fseventsd loses some outright) is
 // found within one period, for a readdir and a stat per record rather than a read of each and a `ps`.
+// Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §2): a record parked by ← ("for agents") is
+// never the holder of its own session; for at most PARK_RESOLVE_MS after it is first read parked it puts custody (the
+// holder `background_job` with its job's id and no pid) on the successor its job's state names, or on its own session
+// while nothing names one; a live worker's record holds the successor, and the pair is told (`continued`) once held. A
+// `/background` exit, which parks nothing, is read as such a park when the exiting session's transcript ends with its
+// `continued-in` row and the job's state names the successor.
 // Read-only: registry and job files are read, never written or removed.
 import { execFile } from 'node:child_process';
 import { readdir, realpath, stat } from 'node:fs/promises';
@@ -20,8 +26,10 @@ import { OWN_ENTRYPOINT } from '@shared/engine/entrypoint'; // what X6 launches 
 import type { SessionId } from '@shared/graph/ids';
 import type { ForeignHolder } from '@shared/graph/session';
 import { JobStateSchema, LiveSessionRecordSchema, type Holder, type JobState, type LiveSessionRecord } from '@shared/wire/store';
+import { NotInStore, readEndingContinuation, storeTranscript } from './continuation';
 import type { StorePaths } from './paths';
 import { isMissing, noteReadable, noteUnreadable, readJsonWithRetry } from './sidecars';
+import { SESSION_ID } from './watcher';
 
 export type HolderSink = (sessionId: SessionId, holder: Holder, registry: LiveSessionRecord | null, job: JobState | null) => void;
 // W7: a session MAWS runs that a foreign process holds too (`by`, with its record's `startedAt`), or no longer
@@ -34,6 +42,14 @@ export interface HolderDeps {
   // W7: the pids of MAWS's own live engine processes (the engine host's process table); absent, none
   ownPids?: () => ReadonlySet<number>;
   contests?: ContestSink;
+  // Board 940 (§2): a session continues in its successor, a background job's: told when the pair is first held (after
+  // the successor's holder, before the old session's `none`), and for every held pair at the first read after a start
+  continued?: (sessionId: SessionId, successor: SessionId, jobId: string | null) => void;
+  // The successor a session's transcript ends with (`readEndingContinuation`), or null: the `/background` rule's read;
+  // absent, the transcript is found and opened as the exact reads find and open it (`storeTranscript`), a transcript the
+  // store does not hold answering null. A rejection is a failed read, which the rule tries again (`Departing`).
+  endsWith?: (sessionId: SessionId) => Promise<SessionId | null>;
+  now?: () => number; // the bound's clock (Date.now); tests move it
 }
 
 
@@ -58,15 +74,39 @@ export function ownsTranscriptRecord(record: Writer, sessionId: SessionId, live:
 export const POLL_MS = 2_000;
 export const JOB_STATE_MAX_BYTES = 8 * 1024 * 1024; // the engine's own cap; a larger state.json is treated as absent
 const NONE: Holder = { kind: 'none' };
+// Board 940 (§2): how long after a park is first read custody may bridge the worker's start, checked at the poll.
+export const PARK_RESOLVE_MS = 10_000;
 const REGISTRY_FILE = /^(\d+)\.json$/;
 const UNLISTABLE = 'unlistable:';
 
 interface Held {
   holder: Holder;
-  registry: LiveSessionRecord;
+  registry: LiveSessionRecord | null; // null for custody on a successor, which no record of its own names
   job: JobState | null;
+  via?: LiveSessionRecord; // custody's: the record that gives it (the parked one, or the one whose exit handed off)
 }
 
+// Board 940 (§2): a move under way. A parked record's (by pid), or a `/background` exit's (by the session that exited,
+// its successor read from the transcript). `at`: when it was first read; `worked`: a worker's record was live for it, so
+// from then on only a live worker holds the successor.
+interface Park {
+  sessionId: SessionId;
+  jobId: string;
+  at: number;
+  worked: boolean;
+  record: LiveSessionRecord;
+  successor?: SessionId; // a `/background` exit's
+}
+
+// Board 940 (§2; the review of M1): a record that went whose session's transcript ends with its `continued-in` row naming
+// a successor, but whose job's state could not be read as it is now. Its session is in custody on the successor's job
+// (§2's row "nothing names Y yet, within the bound"), so every guard refuses it, and the decision is tried at each read:
+// the job's state naming the successor makes it the handoff, one that does not, or PARK_RESOLVE_MS after `since`, `none`.
+interface Departing {
+  record: LiveSessionRecord;
+  since: number;
+  jobId: string;
+}
 export class HolderRegistry {
   private readonly ps: string;
   private readonly pollMs: number;
@@ -76,6 +116,13 @@ export class HolderRegistry {
   private readonly records = new Map<number, LiveSessionRecord>();
   private readonly jobs = new Map<string, JobState>();
   private readonly held = new Map<SessionId, Held>();
+  private readonly continuedSink: NonNullable<HolderDeps['continued']>;
+  private readonly endsWith: NonNullable<HolderDeps['endsWith']>;
+  private readonly now: () => number;
+  private parked = new Map<number, Park>(); // board 940: live parked records, by pid
+  private handoffs = new Map<SessionId, Park>(); // board 940: `/background` exits, by the session that exited
+  private departing = new Map<SessionId, Departing>(); // board 940: exits whose decision a failed read has put off
+  private pairs = new Map<string, { sessionId: SessionId; successor: SessionId }>(); // board 940: the pairs held at the last recompute, by pairKey
   private readonly unknownKinds = new Set<string>(); // logged once each
   private live: LiveSessionRecord[] = []; // every live record as last checked, one per pid, MAWS's own included
   private foreign: LiveSessionRecord[] = []; // the live records that are not MAWS's own: what fs.holders filters (W7)
@@ -94,6 +141,19 @@ export class HolderRegistry {
     this.pollMs = deps.pollMs ?? POLL_MS;
     this.ownPids = deps.ownPids ?? (() => new Set());
     this.contestSink = deps.contests ?? (() => {});
+    this.continuedSink = deps.continued ?? (() => {});
+    this.now = deps.now ?? Date.now;
+    this.endsWith =
+      deps.endsWith ??
+      (async (sessionId) => {
+        try {
+          const path = await storeTranscript(paths, sessionId);
+          return path === null ? null : await readEndingContinuation(path);
+        } catch (error) {
+          if (error instanceof NotInStore || isMissing(error)) return null;
+          throw error;
+        }
+      });
   }
 
   ownsTranscriptRecord(sessionId: SessionId, record: Writer): boolean {
@@ -166,6 +226,18 @@ export class HolderRegistry {
     return this.live.filter((record) => record.sessionId === sessionId).length;
   }
 
+  // Board 940 (§4): whether a process runs `sessionId` itself now: a live record of it (MAWS's own included) or a holder
+  // (custody on it included). A held pair from it is not its own running: that is its successor's (`successorsOf`).
+  runs(sessionId: SessionId): boolean {
+    return this.liveCount(sessionId) > 0 || this.held.has(sessionId);
+  }
+
+  // Board 940 (§4): the successors of `sessionId`'s pairs the registry holds (one per move still held, so more than one
+  // when it moved again while an earlier successor still runs).
+  successorsOf(sessionId: SessionId): SessionId[] {
+    return [...this.pairs.values()].filter((pair) => pair.sessionId === sessionId).map((pair) => pair.successor);
+  }
+
   // Every session with a live foreign holder.
   holders(): { sessionId: SessionId; holder: Holder }[] {
     return [...this.held].map(([sessionId, { holder }]) => ({ sessionId, holder }));
@@ -183,11 +255,26 @@ export class HolderRegistry {
     const ids = filter.sessionIds === null ? null : new Set(filter.sessionIds);
     const directories = filter.directories === null ? null : new Set(await Promise.all(filter.directories.map(canonicalDirectory)));
     const answer: { sessionId: SessionId; holder: Holder; cwd: string | null; entrypoint?: string }[] = [];
-    for (const record of this.foreign) {
-      const sessionId = record.sessionId as SessionId;
+    const rows: { sessionId: SessionId; holder: Holder; record: LiveSessionRecord; fence?: true }[] = this.foreign.map((record) => ({ sessionId: record.sessionId as SessionId, holder: this.holderFor(record, record.sessionId as SessionId), record }));
+    // Board 940 (§2): custody names no process, but holds its session: a row under that session, with the folder and
+    // entrypoint of the record that gives it. It answers a read about that record's session too (the parked old one):
+    // a guard about X must not read it released while its session moves, before X's file names Y (M2's review)
+    for (const [sessionId, { holder, via }] of this.held) if (via !== undefined && isCustody(holder)) rows.push({ sessionId, holder, record: via });
+    // Once the worker's record holds the successor, a read about the old session still meets the move while it lasts
+    // (PARK_RESOLVE_MS from the park): the index may not have re-pointed the record yet, and a guard about X that read it
+    // released would resume X in a second process. That row fences the guard and names no process (custody's form): the
+    // worker is stopped only by a guard that asks about the successor itself (the panel's scalpel-2#1)
+    const now = this.now();
+    for (const park of [...this.parked.values(), ...this.handoffs.values()]) {
+      if (now - park.at > PARK_RESOLVE_MS) continue;
+      const worker = this.foreign.find((record) => record.jobId === park.jobId && record.sessionId !== park.sessionId);
+      if (worker !== undefined) rows.push({ sessionId: worker.sessionId as SessionId, holder: { kind: 'background_job', pid: null, jobId: park.jobId }, record: park.record, fence: true });
+    }
+    for (const { sessionId, holder, record, fence } of rows) {
       const cwd = record.cwd === undefined ? null : await canonicalDirectory(record.cwd);
-      const matches = (ids === null && directories === null) || ids?.has(sessionId) || (cwd !== null && directories?.has(cwd));
-      if (matches) answer.push({ sessionId, holder: this.holderFor(record, sessionId), cwd, ...(record.entrypoint === undefined ? {} : { entrypoint: record.entrypoint }) });
+      const giver = isCustody(holder) ? (record.sessionId as SessionId) : sessionId;
+      const matches = fence === true ? ids?.has(giver) === true : (ids === null && directories === null) || ids?.has(sessionId) || ids?.has(giver) || (cwd !== null && directories?.has(cwd));
+      if (matches) answer.push({ sessionId, holder, cwd, ...(record.entrypoint === undefined ? {} : { entrypoint: record.entrypoint }) });
     }
     return answer;
   }
@@ -276,7 +363,10 @@ export class HolderRegistry {
     await Promise.all(names.map((jobId) => this.readJob(jobId)));
   }
 
-  private async readJob(jobId: string): Promise<void> {
+  // Reads one job's state into the table and says what this read found: `read` (parsed now), `absent` (no job), or
+  // `kept` (unreadable or unparseable now: the table keeps the state last read whole, which a caller that needs the
+  // file as it is must not take, board 940's exit rule). A `stat` that fails other than "missing" throws.
+  private async readJob(jobId: string): Promise<'read' | 'absent' | 'kept'> {
     const path = join(this.paths.jobs, jobId, 'state.json');
     let size: number;
     try {
@@ -286,51 +376,103 @@ export class HolderRegistry {
       // never liveness, so this is not the registry's strict reading.
       if (!isMissing(error) && (error as NodeJS.ErrnoException).code !== 'ENOTDIR') throw error;
       this.jobs.delete(jobId);
-      return;
+      return 'absent';
     }
     if (size > JOB_STATE_MAX_BYTES) {
       this.jobs.delete(jobId);
-      return;
+      return 'absent';
     }
-    const job = await readJsonWithRetry(path, (raw) => JobStateSchema.parse(raw));
+    const job = await readJsonWithRetry(path, (raw) => JobStateSchema.parse(fitJob(raw)));
     if (job.status === 'ok') this.jobs.set(jobId, job.value);
     else if (job.status === 'absent') this.jobs.delete(jobId); // unparseable and unreadable keep the state last read whole
     if (job.status === 'unreadable') noteUnreadable(path, job.code);
     else noteReadable(path);
+    return job.status === 'ok' ? 'read' : job.status === 'absent' ? 'absent' : 'kept';
   }
 
   private async recompute(): Promise<void> {
-    const alive = [...this.records.values()].filter(
-      (record) => record.sessionId !== undefined && record.spare !== true && record.parkedJobId === undefined && isAlive(record.pid),
-    );
+    // Parked records are read for liveness too (board 940): a parked terminal's process gives custody while it lives.
+    const alive = [...this.records.values()].filter((record) => record.sessionId !== undefined && record.spare !== true && isAlive(record.pid));
     const checked = alive.filter((record) => record.procStart !== undefined);
     const tokens = checked.length > 0 ? await startTokens(this.ps, checked.map((record) => record.pid)) : new Map<number, string>();
     if (this.stopped) return;
     // A token that differs is a reused pid. When ps cannot run at all, liveness alone decides, as for a record that
     // carries no token (the engine's own probe treats a missing expected token the same way).
-    const live = alive.filter((record) => record.procStart === undefined || tokens === null || tokens.get(record.pid) === record.procStart);
-    this.live = live;
+    const verified = alive.filter((record) => record.procStart === undefined || tokens === null || tokens.get(record.pid) === record.procStart);
+    const live = verified.filter((record) => record.parkedJobId === undefined);
     const own = this.ownPids();
     const isOwn = (record: LiveSessionRecord) => isOwnWriter(record, own);
-    this.foreign = live.filter((record) => !isOwn(record));
+    const foreign = live.filter((record) => !isOwn(record));
     const ownSessions = new Set(live.filter(isOwn).map((record) => record.sessionId as SessionId));
 
     const bySession = new Map<SessionId, LiveSessionRecord>();
-    for (const record of this.foreign) {
+    for (const record of foreign) {
       const sessionId = record.sessionId as SessionId;
       const previous = bySession.get(sessionId);
       if (!previous || (record.startedAt ?? 0) > (previous.startedAt ?? 0)) bySession.set(sessionId, record);
     }
 
-    for (const sessionId of new Set([...this.held.keys(), ...bySession.keys()])) {
-      const record = bySession.get(sessionId) ?? null;
-      const job = this.jobFor(sessionId);
-      const holder = record ? this.holderFor(record, sessionId) : NONE;
-      const before = this.held.get(sessionId)?.holder ?? NONE;
-      if (record) this.held.set(sessionId, { holder, registry: record, job: job?.state ?? null });
-      else this.held.delete(sessionId);
-      if (!sameHolder(before, holder)) this.sink(sessionId, holder, record, job?.state ?? null);
+    // Everything this read decides is staged first and published together, so a read that fails or is cut short leaves
+    // the last snapshot whole, and a record that went is still among the candidates of the next read.
+    const now = this.now();
+    const parked = await this.nextParks(verified.filter((record) => record.parkedJobId !== undefined && !isOwn(record)), now);
+    const exits = await this.nextExits([...this.foreign, ...[...this.departing.values()].map(({ record }) => record)], verified, bySession, now);
+    if (this.stopped) return;
+    this.live = live;
+    this.foreign = foreign;
+    this.parked = parked;
+    this.handoffs = exits.handoffs;
+    this.departing = exits.departing;
+
+    const next = new Map<SessionId, Held>();
+    for (const [sessionId, record] of bySession) next.set(sessionId, { holder: this.holderFor(record, sessionId), registry: record, job: this.jobFor(sessionId)?.state ?? null });
+    for (const [sessionId, { record, jobId }] of this.departing) {
+      // undecided: custody, which names no process (never the departed pid), with the departed record's folder for liveNow
+      if (!next.has(sessionId)) next.set(sessionId, { holder: { kind: 'background_job', pid: null, jobId }, registry: null, job: null, via: record });
     }
+    const pairs = new Map<string, { sessionId: SessionId; successor: SessionId; jobId: string }>();
+    const parks: [Park, (park: Park) => void][] = [
+      ...[...this.parked].map(([pid, park]): [Park, (park: Park) => void] => [park, () => this.parked.delete(pid)]),
+      ...[...this.handoffs].map(([sessionId, park]): [Park, (park: Park) => void] => [park, () => this.handoffs.delete(sessionId)]),
+    ];
+    for (const [park, drop] of parks) {
+      const worker = this.foreign.find((record) => record.jobId === park.jobId);
+      if (worker !== undefined) {
+        // §2's first row: the worker's own record holds the successor
+        park.worked = true;
+        const successor = worker.sessionId as SessionId;
+        if (successor !== park.sessionId) pairs.set(pairKey(park.sessionId, successor), { sessionId: park.sessionId, successor, jobId: park.jobId });
+        continue;
+      }
+      // Custody only bridges the worker's start: once a worker has come and gone, or past the bound, the pointer holds
+      // nothing (a `/background` exit's is then forgotten: no record keeps it)
+      if (park.worked || now - park.at > PARK_RESOLVE_MS) {
+        if (park.successor !== undefined) drop(park);
+        continue;
+      }
+      const custody: Holder = { kind: 'background_job', pid: null, jobId: park.jobId };
+      const job = this.jobs.get(park.jobId) ?? null;
+      const named = park.successor ?? (job !== null && job.sessionId !== park.sessionId && SESSION_ID.test(job.sessionId) ? (job.sessionId as SessionId) : null);
+      if (named !== null) {
+        if (!next.has(named)) next.set(named, { holder: custody, registry: null, job, via: park.record });
+        pairs.set(pairKey(park.sessionId, named), { sessionId: park.sessionId, successor: named, jobId: park.jobId });
+      } else if (!next.has(park.sessionId)) {
+        next.set(park.sessionId, { holder: custody, registry: park.record, job, via: park.record });
+      }
+    }
+
+    // §2's order within one recompute: every holder that is not `none`, then each pair newly held, then every `none`
+    const changes: { sessionId: SessionId; held: Held | null }[] = [];
+    for (const sessionId of new Set([...this.held.keys(), ...next.keys()])) {
+      const held = next.get(sessionId) ?? null;
+      if (!sameHolder(this.held.get(sessionId)?.holder ?? NONE, held?.holder ?? NONE)) changes.push({ sessionId, held });
+      if (held) this.held.set(sessionId, held);
+      else this.held.delete(sessionId);
+    }
+    for (const { sessionId, held } of changes) if (held) this.sink(sessionId, held.holder, held.registry, held.job);
+    for (const [key, { sessionId, successor, jobId }] of pairs) if (!this.pairs.has(key)) this.continuedSink(sessionId, successor, jobId);
+    this.pairs = new Map(pairs);
+    for (const { sessionId, held } of changes) if (!held) this.sink(sessionId, NONE, null, null);
 
     // W7: a contest is a session with MAWS's own live record and a foreign holder; each start, change and end is told.
     for (const sessionId of new Set([...this.contested.keys(), ...ownSessions])) {
@@ -339,7 +481,77 @@ export class HolderRegistry {
       const before = this.contested.get(sessionId) ?? null;
       if (by === null) this.contested.delete(sessionId);
       else this.contested.set(sessionId, by);
-      if (!sameHolder(before ?? NONE, by ?? NONE)) this.contestSink(sessionId, by, by === null ? null : (this.held.get(sessionId)?.registry.startedAt ?? null));
+      if (!sameHolder(before ?? NONE, by ?? NONE)) this.contestSink(sessionId, by, by === null ? null : (this.held.get(sessionId)?.registry?.startedAt ?? null));
+    }
+  }
+
+  // Board 940 (§2): the parked records as now read, each with when it was first read parked; a park whose job the table
+  // lacks reads that job's state itself first, while custody may still come of it (`refresh` reads `sessions/`, not
+  // `jobs/`, and the two have separate watch events). A job state that cannot be read leaves that park naming nothing
+  // for this read.
+  private async nextParks(records: readonly LiveSessionRecord[], now: number): Promise<Map<number, Park>> {
+    const parked = new Map<number, Park>();
+    for (const record of records) {
+      const park = this.parked.get(record.pid);
+      const same = park !== undefined && park.sessionId === record.sessionId && park.jobId === record.parkedJobId;
+      parked.set(record.pid, same ? { ...park, record } : { sessionId: record.sessionId as SessionId, jobId: record.parkedJobId!, at: now, worked: false, record });
+    }
+    for (const park of parked.values()) if (!park.worked && now - park.at <= PARK_RESOLVE_MS && !this.jobs.has(park.jobId)) await this.tryReadJob(park.jobId);
+    return parked;
+  }
+
+  // Board 940 (§2, "`/background` hands off by exiting"): a live foreign record whose process went, leaving its session
+  // held by nothing, is read as a park when the session's transcript ends with its `continued-in` row naming a successor
+  // and `jobs/<the successor's first eight characters>/state.json`, read now, names that successor. Anything else is an
+  // ordinary exit. A read that fails puts the decision off (`Departing`).
+  private async nextExits(
+    candidates: readonly LiveSessionRecord[],
+    verified: readonly LiveSessionRecord[],
+    bySession: ReadonlyMap<SessionId, LiveSessionRecord>,
+    now: number,
+  ): Promise<{ handoffs: Map<SessionId, Park>; departing: Map<SessionId, Departing> }> {
+    const handoffs = new Map(this.handoffs);
+    const departing = new Map<SessionId, Departing>();
+    const stillLive = new Set(verified.map((record) => `${record.pid}:${record.sessionId}`));
+    for (const record of candidates) {
+      const sessionId = record.sessionId as SessionId;
+      if (stillLive.has(`${record.pid}:${sessionId}`) || bySession.has(sessionId) || handoffs.has(sessionId) || departing.has(sessionId)) continue;
+      if (verified.some((other) => other.pid === record.pid && other.parkedJobId !== undefined)) continue; // parked in place: ←
+      const since = this.departing.get(sessionId)?.since ?? now;
+      // The transcript decides at once: unreadable, not the store's, or not ending with the row, an ordinary exit
+      let successor: SessionId | null;
+      try {
+        successor = await this.endsWith(sessionId);
+      } catch (error) {
+        console.error(`[fs] cannot read how ${sessionId} ended; its exit is an ordinary one:`, error instanceof Error ? error.message : error);
+        continue;
+      }
+      if (successor === null || successor === sessionId) continue;
+      // The job's state as it is now, parsed by this read: the rule's precondition is the file, never the table's memory
+      const jobId = successor.slice(0, 8);
+      let found: 'read' | 'absent' | 'kept';
+      try {
+        found = await this.readJob(jobId);
+      } catch (error) {
+        console.error(`[fs] cannot read the job state ${jobId} for ${sessionId}'s exit:`, error instanceof Error ? error.message : error);
+        found = 'kept';
+      }
+      if (found === 'kept') {
+        if (now - since <= PARK_RESOLVE_MS) departing.set(sessionId, { record, since, jobId }); // custody, tried again
+        continue;
+      }
+      if (found === 'absent' || this.jobs.get(jobId)?.sessionId !== successor) continue;
+      handoffs.set(sessionId, { sessionId, jobId, at: since, worked: false, record, successor });
+    }
+    return { handoffs, departing };
+  }
+
+  // A job state read for a park: a failure is that park's (it names nothing for this read), never the whole read's.
+  private async tryReadJob(jobId: string): Promise<void> {
+    try {
+      await this.readJob(jobId);
+    } catch (error) {
+      console.error(`[fs] cannot read the job state ${jobId}:`, error instanceof Error ? error.message : error);
     }
   }
 
@@ -369,6 +581,22 @@ export class HolderRegistry {
     return null;
   }
 }
+
+// A job state with its named optional fields that do not have the type MAWS names them with left out: the engine's file is
+// loose, and engine 2.1.333 writes `updatedAt` as an ISO string (board 940's M0 fixtures), which would otherwise fail the
+// whole job and leave its session id unread.
+const JOB_REQUIRED: ReadonlySet<string> = new Set(['state', 'sessionId']);
+function fitJob(raw: unknown): unknown {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return raw;
+  const fitted: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
+  for (const [key, schema] of Object.entries(JobStateSchema.shape)) {
+    if (!JOB_REQUIRED.has(key) && key in fitted && !schema.safeParse(fitted[key]).success) delete fitted[key];
+  }
+  return fitted;
+}
+
+const isCustody = (holder: Holder): boolean => holder.kind === 'background_job' && holder.pid === null;
+const pairKey = (sessionId: SessionId, successor: SessionId) => `${sessionId}\0${successor}`;
 
 function sameHolder(a: Holder, b: Holder): boolean {
   return JSON.stringify(a) === JSON.stringify(b);

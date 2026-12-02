@@ -40,6 +40,9 @@ export interface CheckoutsDeps {
   // UX wave U6c (docs/doperpowers/plans/2026-11-12-ux-wave-U6c-linked-file.md, decision 13): where a session's transcript
   // is now, asked at every search; null when the session has none (or the index is not read)
   transcript: (appSessionId: AppSessionId) => Promise<string | null>;
+  // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §6): every engine session id the session's
+  // conversation has had, oldest first, which a subagent's follow may name (./files/named.ts); absent: its transcript's
+  chain?: (appSessionId: AppSessionId) => Promise<readonly string[]>;
   // UX wave U6e (docs/doperpowers/plans/2026-11-14-ux-wave-U6e-outside-file-editable.md, §B, Wiring): the grants of chosen
   // files (<profile>/sessions/file-grants.json; null in a run refused the spine, where nothing is chosen), whether the
   // session's agent sent a file, and MAWS's own folders, which no write of files reaches
@@ -60,7 +63,7 @@ export interface CheckoutsRoot extends Settling {
   stop(): void;
 }
 
-export function startCheckouts({ view, bus, clientPort, engineEnv, env, uploadRoots, transcript, grants, links, sent, own, where }: CheckoutsDeps): CheckoutsRoot {
+export function startCheckouts({ view, bus, clientPort, engineEnv, env, uploadRoots, transcript, chain, grants, links, sent, own, where }: CheckoutsDeps): CheckoutsRoot {
   // The read-only git service (C4 M6): git.* for any directory in a repository, and git.changed for watched roots
   const git = new GitService({ emit: (change) => void bus.emit('git.changed', change), log: (line) => console.log(line) }); // P5 O3-E: [git] lines in mawsd's log
   registerGitHandlers(git, bus);
@@ -86,7 +89,7 @@ export function startCheckouts({ view, bus, clientPort, engineEnv, env, uploadRo
   const ignore = createIgnoreCheck();
   // one search for the daemon: the session's own transcript (`names`) and, UX wave U6b-4c (Interfaces §E), one of its
   // subagents' for a follow that names the agent (`namesInAgent`), sharing its slot, its queue and its memory
-  const named = createNamedPaths({ transcript });
+  const named = createNamedPaths({ transcript, ...(chain !== undefined && { chain }) });
   const files = registerFilesHandlers(allowlistOf(view), {
     bus,
     emit: (payload) => void bus.emit('files.changed', payload),

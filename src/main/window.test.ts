@@ -21,6 +21,7 @@ vi.mock('electron', () => ({
   },
 }));
 vi.mock('../render/policies', () => ({ attributeConsole: () => {}, guardFrames: () => {}, guardWindowNavigation: () => {}, isCspExempt: () => false }));
+vi.mock('./page-log', () => ({ forwardPageLog: () => {} }));
 
 const { createWindow } = await import('./window');
 const { startZoom } = await import('./zoom');

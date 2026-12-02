@@ -122,6 +122,17 @@ export interface SessionWindows {
 const newestRecorded = (w: Windows): string | null =>
   [w.fiveHour, w.sevenDay, ...w.scoped.map((s) => s.window)].reduce<string | null>((newest, win) => (win && (newest === null || win.recordedAt > newest) ? win.recordedAt : newest), null);
 
+// The account a session is pinned to, by its engine id; board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md,
+// §6): failing that, by each id it had before the engine moved it (`continuedFrom`), newest first, a pin made before the
+// move being still the session's.
+function pinOf(pins: Readonly<Record<string, string>>, record: SessionRecord): string | undefined {
+  for (const id of [record.engineSessionId, ...[...(record.continuedFrom ?? [])].reverse()]) {
+    const pin = id === null ? undefined : pins[id];
+    if (pin !== undefined) return pin;
+  }
+  return undefined;
+}
+
 // Whose windows a session's status line shows (D-19): a direct session's are the engine's own (`get_usage`), since
 // ClaudeUsage's relay never sees its requests; a routed session's are its pinned account's, else the drain target's,
 // where the relay would send its next request. Without a live status, the record's `routed: false` says direct.
@@ -133,7 +144,7 @@ export function windowsFor(state: Pick<UsageState, 'windows' | 'snapshot' | 'pin
     return { source: 'direct', account: null, windows: reading?.windows ?? null, readAt: reading?.readAt ?? null };
   }
   const snapshot = state.snapshot?.available ? state.snapshot : null;
-  const pinned = record.engineSessionId === null ? undefined : state.pinsFor[record.engineSessionId];
+  const pinned = pinOf(state.pinsFor, record);
   const account = pinned === undefined ? undefined : snapshot?.accounts.find((a) => a.uuid === pinned);
   if (account) return { source: 'pinned', account, windows: account.windows, readAt: newestRecorded(account.windows) };
   const drain = snapshot?.accounts.find((a) => a.uuid === snapshot.drainTarget) ?? null;
@@ -165,8 +176,9 @@ export function connectUsage(client: MawsBridge = ipc, stores: UsageStores = { u
     const ids = new Set<string>();
     for (const tab of allTabs(stores.layout.getState().main)) { // W12: every project's tab set
       // P5 O6 M4: this machine's sessions only, whose account pins this machine's main holds (another's: O3)
-      const id = tab.kind === 'session' && machineOf(tab.appSessionId) === client.localMachine ? records.get(tab.appSessionId)?.engineSessionId : null;
-      if (id) ids.add(id);
+      const record = tab.kind === 'session' && machineOf(tab.appSessionId) === client.localMachine ? records.get(tab.appSessionId) : undefined;
+      if (record?.engineSessionId) ids.add(record.engineSessionId);
+      for (const earlier of record?.continuedFrom ?? []) ids.add(earlier); // board 940: a pin made before the move
     }
     return [...ids].sort().slice(0, MAX_ASKED_SESSIONS);
   };

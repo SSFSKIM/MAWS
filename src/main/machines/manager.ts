@@ -71,13 +71,15 @@ export interface ConnectionManagerDeps {
 
 /**
  * What a link of the second source says beyond its state (remote/link.ts): its carrier, its permanent refusal, and
- * (2026-11-06) its member's machine rights there (`caps`) and what the machine's endpoint listed (`h2`).
+ * (2026-11-06) its member's machine rights there (`caps`) and what the machine's endpoint listed (`h2`), and (board ticket
+ * 934) the build its handshake named.
  */
 type Described = MachineLink & {
   carrier?(): string | null;
   refusal?(): string | null;
   caps?(): { machine: { grades: readonly string[] } } | null;
   peerCapabilities?(): readonly string[] | null;
+  peerBuild?(): string | null;
   onCaps?(listener: () => void): () => void;
 };
 
@@ -132,6 +134,7 @@ export function createConnectionManager(deps: ConnectionManagerDeps): Connection
       const rl2Up = entry.state === 'up' && entry.dir === null;
       const grades = rl2Up ? (entry.link.caps?.()?.machine.grades ?? null) : null;
       const capabilities = rl2Up ? (entry.link.peerCapabilities?.() ?? null) : null;
+      const build = rl2Up ? (entry.link.peerBuild?.() ?? null) : null; // board ticket 934: the build its handshake named
       machines.push({
         ref: entry.ref!,
         name: entry.name,
@@ -143,6 +146,7 @@ export function createConnectionManager(deps: ConnectionManagerDeps): Connection
         ...(refusal === undefined ? {} : { refusal }),
         ...(grades === null ? {} : { rights: MACHINE_RIGHTS.filter((right) => grades.includes(right)) }),
         ...(capabilities === null ? {} : { capabilities: [...capabilities] }),
+        ...(build === null ? {} : { build }),
         ...(entry.dir === null && entry.owner !== undefined ? { owner: entry.owner } : {}), // U9: an RL2 machine's alone
       });
     }

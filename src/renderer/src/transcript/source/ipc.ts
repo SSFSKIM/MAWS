@@ -5,14 +5,17 @@
 import type { SessionEvent } from '@shared/graph/events';
 import { FOLLOW_RELEASED } from '@shared/graph/history-window';
 import type { AgentId, AppSessionId, EventId, MessageUuid, SessionId } from '@shared/graph/ids';
-import type { CommandName, CommandOutput, CommandResult, MawsBridge } from '@shared/ipc/schema';
+import type { CommandName, CommandOutput, CommandResult, IpcError, MawsBridge } from '@shared/ipc/schema';
 import { bareOf, isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { isAppSynthesised } from '@shared/sessions/app-events';
+import { firstReadFailedLine } from '@shared/app/page-log'; // the local read again (2026-12-02)
 import { ipc } from '../../ipc/client';
 import { useTranscriptStore } from '../../stores/transcript';
 import { useHosts } from '../../stores/hosts'; // the UX wave, U9 (O-11b)
 import { useSessions } from '../../stores/sessions'; // board 913: whether the index holds the session's transcript
+import { selectOffline, useMachines } from '../../stores/machines'; // board 952: a machine the roster says is not up
+import { linkPhaseNow, phaseWords } from '../../app/machine-mark'; // board 952: the link's words for it
 import { turnId as turnIdOf } from '../model/keys';
 import { opensTurn } from '../model/head'; // UX wave U4a: promptOf, a joined message
 import type { TranscriptState } from '../model/reduce';
@@ -72,6 +75,157 @@ interface KnownWatch {
 export const BACKFILL_WAIT_MS = 60_000;
 const backfilling = (page: CommandOutput<'session.events'>) => !page.complete && page.events.length === 0 && page.historyUnavailable !== true;
 
+// board 952: a snapshot's read of another machine's session that failed for a transport reason, as main words the link's
+// failures (`host_unavailable`: the machine not connected, or not reachable in time; `timeout`: it did not answer in
+// time; src/main/machines/remote/dispatch.ts), as a brief network change the link rides out without dropping leaves it,
+// is read again while the subscription lasts, the key hydrating (the pane's "Loading…"): at the link's first sign of
+// health (main's word that the link is up, its settled word for the machine, said again at each probe the link
+// answers, or a status or batch of the session, each a frame from the machine) or at the backoff's next step, whichever
+// comes first, one read per step. Any other answer stands at once (the machine's refusal, which a read again would not
+// change), as the last failure does once the steps are spent. A lane B session's read again goes once its machine's
+// generation has settled, as the first read does, and nothing is asked once the subscription ends.
+// The backoff is only for a link that still reports up. While the roster says the machine is not up nothing is asked,
+// a first read included (the link would hold it for its next channel and send it before the live streams' resumes), and
+// nothing polls: the read fails at once, in the link's own words for the machine's phase beside the pane's line that
+// says them, and the key is read once at the machine's next settled return (`readAgainAtReturn`).
+// The local read again (2026-12-02): a session on this Mac is read again on the same steps. Its engine host answers
+// `host_unavailable` while it is away (a restart, an update's handover), and main answers `timeout` past its bound while
+// the host is busy (a successor that says ready while it adopts sessions, reads their journals and scans), with no newer
+// ready to come. Its signs are its own: the host's ready at a revision newer than the one the latest read was asked at
+// (the hosts store), or a status or batch of the session. The roster and the link say nothing of this machine, so
+// nothing is parked and nothing waits for a settled word. Once the steps are spent, U9's read again at the host's next
+// ready takes over (`readAgainAtReady`, below).
+export const UNREACHABLE_REASK_MS = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000] as const;
+const unreachable = <N extends CommandName>(result: CommandResult<N>) => !result.ok && (result.error.code === 'host_unavailable' || result.error.code === 'timeout');
+
+// A read's wait listens until it returns or its subscription ends, whichever is first: a read still out when the key is
+// let go may settle only at main's bound (10 s), and nothing it would hear matters by then. The returned release is
+// called again as the wait returns, a no-op once done.
+function listening(ended: AbortSignal | null, offs: (() => void)[]): () => void {
+  const release = () => {
+    ended?.removeEventListener('abort', release);
+    for (const off of offs.splice(0)) off();
+  };
+  if (ended?.aborted) release();
+  else ended?.addEventListener('abort', release);
+  return release;
+}
+
+async function reaskedWhileUnreachable<N extends CommandName>(client: MawsBridge, appSessionId: AppSessionId, watch: KnownWatch | null, read: () => Promise<CommandResult<N>>): Promise<CommandResult<N>> {
+  const machine = machineOf(appSessionId);
+  const local = machine === client.localMachine;
+  let signalled = false;
+  let wake: (() => void) | null = null;
+  const signal = () => {
+    signalled = true;
+    wake?.();
+  };
+  let readAt = engineRevision(); // the local read again: the host's revision when the latest read was asked
+  const ask = () => {
+    readAt = engineRevision();
+    return read();
+  };
+  const newerReady = () => {
+    const host = engineHost();
+    return host?.state === 'ready' && host.revision > readAt;
+  };
+  const ended = watch?.ended.signal ?? null;
+  // listened for before the first read, so a sign while its failure is on its way is not missed
+  const release = listening(ended, [
+    client.on('session.status', (payload) => payload.appSessionId === appSessionId && signal()),
+    ...(local
+      ? [useHosts.subscribe(() => newerReady() && signal())]
+      : [
+          client.on('remote.session', ({ address, link }) => address === appSessionId && link.state === 'up' && signal()),
+          client.on('remote.settled', (payload) => payload.machine === machine && signal()),
+        ]),
+  ]);
+  const batch = watch?.batch ?? null; // the snapshot's own wait hears the batches too
+  if (watch) {
+    watch.batch = () => {
+      batch?.();
+      signal();
+    };
+  }
+  const down = () => !local && selectOffline(useMachines.getState(), machine);
+  // the roster says the machine is not up: its phase's words (a phase that is not `up` always has them)
+  const parked = (code: IpcError['code']): CommandResult<N> => {
+    readAgainAtReturn(appSessionId, machine);
+    return { ok: false, error: { code, message: phaseWords(linkPhaseNow(machine), remoteMachineName(appSessionId))! } };
+  };
+  try {
+    if (down()) return parked('host_unavailable'); // what the manager would answer, with no read the link holds
+    let result = await ask();
+    for (let step = 0; ; step += 1) {
+      if (result.ok || !unreachable(result) || ended?.aborted) return result;
+      if (down()) return parked(result.error.code);
+      if (step === UNREACHABLE_REASK_MS.length) {
+        // The local read again: U9's read again at a ready is armed only here, once the steps are spent, so it never
+        // reads beside them; it takes a ready newer than the last read's, one that came while that read was out included.
+        if (local) readAgainAtReady(appSessionId, readAt);
+        return result;
+      }
+      if (!signalled) {
+        // the step's time, a sign, the subscription's end, or the roster's word that the machine is not up
+        await new Promise<void>((resolve) => {
+          const stop = () => {
+            clearTimeout(timer);
+            ended?.removeEventListener('abort', stop);
+            offRoster();
+            wake = null;
+            resolve();
+          };
+          const timer = setTimeout(stop, UNREACHABLE_REASK_MS[step]);
+          const offRoster = local ? () => {} : useMachines.subscribe(() => down() && stop());
+          wake = stop;
+          ended?.addEventListener('abort', stop);
+        });
+      }
+      signalled = false;
+      if (!ended?.aborted && !down() && isRemoteLaneB(appSessionId) && !historyReadsNow(machine)) await whenHistoryReads(machine, ended);
+      if (ended?.aborted || down()) continue; // nothing is asked: the top returns the failure, or parks it
+      result = await ask();
+    }
+  } finally {
+    release();
+    if (watch) watch.batch = batch;
+  }
+}
+
+// board 952: a key whose read failed while its machine was not up is read again once at the machine's next settled
+// return (the roster's `up`, then its settled word or the backstop), unless it is let go, whole, or read again by someone
+// else meanwhile (a Retry, or the transcript hold at a return it saw), whose read waits for its own return. A return lost
+// again before it settles waits for the next.
+function readAgainAtReturn(key: string, machine: MachineRef): void {
+  const transcripts = () => useTranscriptStore.getState();
+  const gone = new AbortController();
+  let failed = false;
+  let returning = false;
+  const stop = () => {
+    gone.abort();
+    offMachines();
+    offTranscripts();
+  };
+  const check = () => {
+    if (gone.signal.aborted) return;
+    const phase = transcripts().entries[key]?.phase;
+    if (!transcripts().attached(key) || phase === 'live' || (failed && phase !== 'failed')) return stop();
+    if (phase !== 'failed') return;
+    failed = true;
+    if (returning || selectOffline(useMachines.getState(), machine)) return;
+    returning = true;
+    void whenHistoryReads(machine, gone.signal).then(() => {
+      returning = false;
+      if (gone.signal.aborted || selectOffline(useMachines.getState(), machine)) return;
+      stop();
+      void transcripts().retry(key);
+    });
+  };
+  const offMachines = useMachines.subscribe(check);
+  const offTranscripts = useTranscriptStore.subscribe(check);
+  check();
+}
+
 // Tail-first (2026-11-24): a session on this machine is read with `provisional`, so the engine host answers a long
 // transcript's newest window from its end while it reads it from the start (the source swaps that read's window in at
 // its `following`); another machine's history crosses its link as before.
@@ -82,20 +236,27 @@ async function eventsOnceKnown(client: MawsBridge, appSessionId: AppSessionId, w
     signalled = true;
     wake?.();
   };
-  const offs = [
+  const ended = watch?.ended.signal ?? null;
+  const release = listening(ended, [
     client.on('session.status', (payload) => payload.appSessionId === appSessionId && signal()),
     client.on('session.changed', (payload) => payload.record.appId === appSessionId && signal()),
     client.on('fs.followState', (payload) => payload.appSessionId === appSessionId && payload.agentId === null && payload.state !== 'backfilling' && signal()),
-  ];
+  ]);
   if (watch) watch.batch = signal;
-  const ended = watch?.ended.signal ?? null;
   const deadline = Date.now() + KNOWN_WAIT_MS;
   let backfillDeadline: number | null = null; // board 913: from the first incomplete answer, so re-asks before it spend none of it
   let reasks = 0; // board 913
+  let asked = false; // the local read again: a first read's failure is said in main's log, by its key and code alone
+  const read = async () => {
+    const result = await client.invoke('session.events', { appSessionId, afterSeq: null, limit: null, ...(provisional && { provisional: true as const }) });
+    if (!asked && !result.ok) console.info(firstReadFailedLine(appSessionId, result.error.code)); // main writes it, once checked (src/main/page-log.ts)
+    asked = true;
+    return result;
+  };
   try {
     for (;;) {
       signalled = false;
-      const result = await client.invoke('session.events', { appSessionId, afterSeq: null, limit: null, ...(provisional && { provisional: true as const }) });
+      const result = await reaskedWhileUnreachable(client, appSessionId, watch, read); // board 952
       const reading = result.ok && backfilling(result.value);
       if (!reading && (result.ok || !result.error.message.startsWith(UNKNOWN_SESSION) || ended?.aborted)) return result;
       const until = reading ? (backfillDeadline ??= Date.now() + BACKFILL_WAIT_MS) : deadline;
@@ -119,49 +280,29 @@ async function eventsOnceKnown(client: MawsBridge, appSessionId: AppSessionId, w
       if (!signalled) reasks += 1;
     }
   } finally {
-    for (const off of offs) off();
+    release();
     if (watch) watch.batch = null;
   }
 }
 
 // The UX wave, U9 (O-11b; docs/doperpowers/plans/2026-11-12-ux-wave-U9-other-machines.md, M3): a first read of a session
-// on this Mac that failed because its engine host was away (`host_unavailable`: a restart, an update's handover) is made
-// again at the host's next ready, once per ready, while the key stays hydrating (the pane's "Loading…"). The ready is the
-// engine host's state as the hosts store holds it, ordered by its revision: one newer than the read's start that is
-// already there when the failure is processed is that ready, taken at once. With no ready within HOST_RETURN_WAIT_MS, or a
-// second failure, the read fails as before ("Couldn’t load this conversation", with Retry), and a later ready still reads
-// it again. No timer retries: one read per ready cannot loop against a host that keeps failing. Another machine's session
-// heals at its link's return instead (the ticket on history read after a link's return), and any other failure fails at once.
-export const HOST_RETURN_WAIT_MS = 15_000;
+// on this Mac that failed because its engine host was away is made again at the host's next ready, while the key stays
+// hydrating (the pane's "Loading…"). The ready is the engine host's state as the hosts store holds it, ordered by its
+// revision: one newer than the read's start that is already there when the failure is processed is that ready, taken at
+// once. Another machine's session heals at its link's signs and return instead (board 952, above; the ticket on history
+// read after a link's return), and any other failure fails at once.
+// The local read again (2026-12-02): that ready is one of the transport backoff's signs (above), and the backoff's steps
+// replace U9's 15 s wait for it and the one read after it: kept after the backoff, that wait would take a ready the
+// backoff had already read at, and its read would run a second backoff. What stays is U9's fallback: once the steps are
+// spent, the key fails ("Couldn’t load this conversation", with Retry), a timeout's failure too, and a later ready reads
+// it again, once per ready. Nothing reads a failed key on a timer, so a host that keeps failing is asked once per ready.
 const engineHost = () => useHosts.getState().hosts.engine;
 const engineRevision = () => engineHost()?.revision ?? -1;
 
-// The revision of the first ready newer than `after`, or null at `ms` or when `ended` aborts first.
-function readyAfter(after: number, ms: number, ended: AbortSignal | null): Promise<number | null> {
-  return new Promise((resolve) => {
-    let off = () => {};
-    const done = (revision: number | null) => {
-      clearTimeout(timer);
-      off();
-      ended?.removeEventListener('abort', abort);
-      resolve(revision);
-    };
-    const abort = () => done(null);
-    const check = () => {
-      const host = engineHost();
-      if (host?.state === 'ready' && host.revision > after) done(host.revision);
-    };
-    const timer = setTimeout(() => done(null), ms);
-    ended?.addEventListener('abort', abort);
-    off = useHosts.subscribe(check);
-    check();
-  });
-}
-
 // After a read the host's absence failed for good: once the key has failed, it is read again at a ready newer than
-// `after` (the ready the failed read was made at, or the revision when the wait ran out), one already in the hosts store
-// when the key fails included (a ready that overtook the read), so each ready is taken once. Nothing is asked once the
-// key is let go, whole, or read again by someone else (a Retry), whose read waits for its own ready.
+// `after` (the revision the last read was asked at), one already in the hosts store when the key fails included (a ready
+// that overtook the read), so each ready is taken once. Nothing is asked once the key is let go, whole, or read again by
+// someone else (a Retry), whose read waits for its own ready.
 function readAgainAtReady(key: string, after: number): void {
   const transcripts = () => useTranscriptStore.getState();
   let failed = false;
@@ -180,29 +321,13 @@ function readAgainAtReady(key: string, after: number): void {
     const host = engineHost();
     if (host?.state !== 'ready' || host.revision <= after) return;
     stop();
+    // The local read again: the retry's hydration has a backoff of its own, steps and all. A newer revision is a new
+    // engine host, and a fresh bounded budget (about 61 s) for it is the intent; readies are rare.
     void transcripts().retry(key);
   };
   const offHosts = useHosts.subscribe(check);
   const offTranscripts = useTranscriptStore.subscribe(check);
   check();
-}
-
-async function eventsOnceHostIsBack(client: MawsBridge, appSessionId: AppSessionId, watch: KnownWatch | null): Promise<CommandResult<'session.events'>> {
-  const from = engineRevision();
-  const local = machineOf(appSessionId) === client.localMachine;
-  const first = await eventsOnceKnown(client, appSessionId, watch, local);
-  const away = (result: CommandResult<'session.events'>) => !result.ok && result.error.code === 'host_unavailable';
-  const ended = watch?.ended.signal ?? null;
-  if (!local || !away(first) || ended?.aborted) return first; // board 913: a key let go meanwhile waits for no ready
-  const ready = await readyAfter(from, HOST_RETURN_WAIT_MS, ended);
-  if (ended?.aborted) return first;
-  if (ready === null) {
-    readAgainAtReady(appSessionId, engineRevision());
-    return first;
-  }
-  const second = await eventsOnceKnown(client, appSessionId, watch, local);
-  if (away(second) && !ended?.aborted) readAgainAtReady(appSessionId, ready);
-  return second;
 }
 
 // The events main synthesises for a session (`isAppSynthesised`, as C10's `relay:direct_fallback` notice) are emitted
@@ -657,10 +782,12 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
         // the UX wave, U9 (M5, the ticket on history read after a link's return): another machine's history is read once main settled that machine's generation, or
         // at the backstop, never beside its live sessions' resumes; at once when either has passed or it is not up
         const machine = machineOf(appSessionId);
-        if (machine !== client.localMachine && isRemoteLaneB(appSessionId) && !historyReadsNow(machine)) await whenHistoryReads(machine);
-        const read = valueOf(await eventsOnceHostIsBack(client, appSessionId, subscription));
+        if (machine !== client.localMachine && isRemoteLaneB(appSessionId) && !historyReadsNow(machine)) await whenHistoryReads(machine, subscription?.ended.signal);
+        if (subscription?.ended.signal.aborted) return []; // board 952: let go while it waited; its hydration discards any answer
+        const read = valueOf(await eventsOnceKnown(client, appSessionId, subscription, machine === client.localMachine));
+        if (subscription?.ended.signal.aborted) return []; // let go while it was read: a late answer asks nothing more
         const answer = withOmittedBar(withHistoryGap(read, bareOf(appSessionId), tooLargeWords('newest')), bareOf(appSessionId), omittedWords); // P5 O7 M2: the gap bar at a page partly gone; M4: and the omitted bar after its rows
-        const app = valueOf(await client.invoke('session.appEvents', { appSessionId })).events;
+        const app = valueOf(await reaskedWhileUnreachable(client, appSessionId, subscription, () => client.invoke('session.appEvents', { appSessionId }))).events; // board 952
         const earlier = answer.earlier ?? null;
         const first = answer.events[0];
         const placed = earlier === null || first === undefined ? app : app.filter((event) => atOf(event) >= atOf(first));

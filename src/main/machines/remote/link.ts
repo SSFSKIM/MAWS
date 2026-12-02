@@ -118,6 +118,8 @@ export interface RemoteLink extends MachineLink {
   onCaps(listener: (caps: DeviceCaps) => void): () => void;
   /** The current channel's `h2` capabilities (capabilities.ts); null while no channel is current (P5 O7 M2). */
   peerCapabilities(): readonly string[] | null;
+  /** The current channel's handshake build text (`<version>+<commit>`); null while no channel is current (board ticket 934). Optional, as the links that stand in for one in tests say none. */
+  peerBuild?(): string | null;
   /**
    * `session` (P5 O7 M4): the session a path-class read is made from, sent as `call.session` only to a peer that listed
    * `rl2.call-session` (checked at each send, so a call carried to the next channel follows that channel's peer).
@@ -145,6 +147,11 @@ export interface RemoteLink extends MachineLink {
    * the reach's window; the others are today's probe in every mode.
    */
   probe(reason: ProbeReason): void;
+  /**
+   * board 952: a probe answered on the channel it pinged (anything heard there after its ping, as the probe reads an
+   * answer), which says the link is healthy where no state changes: a network change it rode out.
+   */
+  onProbed(listener: () => void): () => void;
   /**
    * P5 O15 M2b §F: a wake, `sleptMs` long. At WAKE_DROP_MS or over, every socket and attempt from before it is dropped
    * and the window opened; under it, today's probe, the window opened.
@@ -376,6 +383,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   let heard = false;
   let unanswered = 0;
   let received = 0;
+  let probeOn: number | null = null; // board 952: the channel a probe pinged, until anything is heard on it
   let nextCall = 0;
   let reported = `${REPORTED[state]}||`;
   const bucket = new TokenBucket(timing.DIRECT_BUCKET, now);
@@ -384,6 +392,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   const capsListeners = new Set<(caps: DeviceCaps) => void>();
   const clientListeners = new Set<(request: ClientRequest, answer: (answer: unknown) => void) => void>();
   const channelListeners = new Set<(event: 'current' | 'lost') => void>();
+  const probedListeners = new Set<() => void>(); // board 952
   const channelSaid = (event: 'current' | 'lost'): void => {
     for (const listener of [...channelListeners]) listener(event);
   };
@@ -697,6 +706,10 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   function receive(raw: ChannelMessage): void {
     received += 1;
     heard = true;
+    if (probeOn !== null && current?.serial === probeOn) {
+      probeOn = null;
+      for (const listener of [...probedListeners]) listener(); // board 952
+    }
     const read = readMessage('endpoint', raw);
     if (read.kind === 'unknown') return;
     if (read.kind === 'malformed') {
@@ -820,6 +833,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     settlePings();
     silenceTimer = clear(silenceTimer);
     probeTimer = clear(probeTimer);
+    probeOn = null;
     recheckTimer = clear(recheckTimer);
     acts.onLost();
     if (reason === 'removed') return refuse('removed');
@@ -990,6 +1004,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
       const mine = current;
       const before = received;
       sendOwnPing();
+      probeOn = mine.serial; // board 952
       probeTimer = clear(probeTimer);
       probeTimer = setTimeout(() => {
         probeTimer = null;
@@ -1590,6 +1605,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     ended,
     caps: () => caps,
     peerCapabilities,
+    peerBuild: () => current?.channel.peer.build ?? null,
     onCaps(listener) {
       capsListeners.add(listener);
       return () => void capsListeners.delete(listener);
@@ -1601,6 +1617,10 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     onChannel(listener) {
       channelListeners.add(listener);
       return () => void channelListeners.delete(listener);
+    },
+    onProbed(listener) {
+      probedListeners.add(listener);
+      return () => void probedListeners.delete(listener);
     },
     // The caller is the channel's member and device (RL §5.5): its ClientRef is not sent. P5 O7 M4: the session a
     // path-class read is made from goes as the call's `session`.

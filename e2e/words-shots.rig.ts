@@ -54,6 +54,11 @@
 //
 //   WORDS_OUT=$HOME/maws-words/t815 pnpm shots:words -g "board 815"
 //
+// Board ticket 934 (Add machine over SSH) added three launches and the `add-machine-` scenes: the picker, the run sheet
+// at its steps and ends, ssh's questions and the Update mawsd marks, for the owner's first sight of them; no before. Alone:
+//
+//   WORDS_OUT=$HOME/maws-words/add-machine WORDS_ONLY='add-machine-*' pnpm shots:words
+//
 // The owner's observation 3 (item 12: a computer-use call and a failed call joining their run) added launch o23 and the
 // `o23-` scenes, from an invented transcript. One launch alone, from either build, master's for the before pictures:
 //
@@ -113,6 +118,9 @@ import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { menu } from './support/menu';
 import { startModelStub } from './support/model-stub';
 import { sidebarRow } from './support/sidebar';
+import { BUILD_BOX_KEY, BUILD_BOX_REF, buildBoxLink, freshLinuxHost, GPU_1_REF, makeSshAddScene, memberRegistry, OLD_BUILD, SCENE_BUILD, sceneOrg, SSH_CHANGED_KEY, type FakeHost, type SceneEnroll, type SshAddScene } from './support/ssh-add-scene'; // board ticket 934's launches
+import { ADD, failureWords, pendingWords } from '../src/renderer/src/machines-add/copy'; // board ticket 934's launches
+import { LINKS_FILE } from '../src/main/ssh-add/links'; // board ticket 934's launches
 
 const OUT = process.env.WORDS_OUT ?? '';
 const ONLY = process.env.WORDS_ONLY ? new Set(process.env.WORDS_ONLY.split(',')) : null;
@@ -127,7 +135,7 @@ test.skip(!OUT, 'WORDS_OUT names the folder the captures go to');
 // box's; 'm3' one its M3 added for the panels beside the conversation; 'm4' one its M4 added for the window, the typed
 // dialogs and Customize; 'm5' one its M5 added for the library, an opened artifact and the editors. A folder is under
 // src/renderer/src, or from the repository's root when it starts with src/.
-type Meta = { id: string; title: string; how: string; state: string; folders: string[]; hover?: boolean; round?: 2 | 'm0' | 'm1' | 'm2' | 'm3' | 'm4' | 'm5' | 'rv' | 'tc' | 'qs' | 'o23' };
+type Meta = { id: string; title: string; how: string; state: string; folders: string[]; hover?: boolean; round?: 2 | 'm0' | 'm1' | 'm2' | 'm3' | 'm4' | 'm5' | 'rv' | 'tc' | 'qs' | 'o23' | 'sa' };
 const META: Meta[] = [];
 const results: { id: string; ok: boolean; error?: string; notes?: string[] }[] = [];
 const wanted = (id: string) => !ONLY || ONLY.has(id) || [...ONLY].some((o) => o.endsWith('*') && id.startsWith(o.slice(0, -1)));
@@ -8729,7 +8737,7 @@ function seededOrg(local: string, userData: string, now: number): { status: Regi
       entry: { id: kid(), class: 'native-mac', keyStorage: 'software', fingerprint: fingerprint(), digest: det(32).toString('hex') },
       problem: null,
     },
-    enrolling: { generation: 2, name: 'gpu-box-02', replace: null, expires: new Date(now + 50 * 60_000).toISOString(), candidate: null, problem: null }, // awaiting its key
+    enrolling: { generation: 2, name: 'gpu-box-02', replace: null, expires: new Date(now + 50 * 60_000).toISOString(), candidate: null, problem: null, owner: 'sheet' }, // awaiting its key
     hubRowsLeft: [{ name: 'old-render-01', ref: ref() }],
     delegations: { creating: false, rev: 0 },
   };
@@ -9737,5 +9745,410 @@ test('the machine menu: This Mac and Remote machine, the machines with a greyed 
     });
   } finally {
     await maws.cleanup();
+  }
+});
+
+// ======================================================================================================================
+// Board ticket 934 (Add machine over SSH, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M6 and M7's "The
+// owner's pictures") added the `add-machine-` scenes: the picker, the run sheet at each of its steps and ends, ssh's
+// questions, and the Update mawsd marks, for the owner's first sight of them. Master has no such window, so the scenes
+// have no before. Three launches, one alone:
+//
+//   WORDS_OUT=$HOME/maws-words/add-machine WORDS_ONLY='add-machine-*' pnpm shots:words
+//
+// Each launch is a harness build's main over the Org page's fixture, beside the SSH run's scene (src/main/ssh-add/
+// e2e-scene.ts, e2e/support/ssh-add-scene.ts): a fake `ssh` that plays the host each scene stages (its questions, its
+// facts, its mawsd, a hold that keeps the run at a step) and a scripted enrollment, read again at each start. The first
+// launch is an admin whose Mac signs, with no machine added over SSH yet; the second has build-box added on an older
+// build, for the update; the third a member, over the registry fixture, whose chip shows because a machine is up. Hosts
+// are the scene's own (build-box, gpu-1, gpu-2, jump-1); the picker lists the scene's scratch ~/.ssh/config. Each scene
+// stages its own host, so WORDS_ONLY=<id> runs any one alone. Order matters in the first launch: build-box stays
+// un-added until add-machine-done (then its row is an enrolled machine), and add-machine-done-pending, which leaves a
+// signed state in the signer's slot, is last. add-machine-keys-match holds its approval open and releases it after its
+// capture, so its run ends.
+// ======================================================================================================================
+const SA_ADD = ['add-machine-picker', 'add-machine-picker-search', 'add-machine-picker-empty', 'add-machine-picker-org', 'add-machine-typed', 'add-machine-typed-refused', 'add-machine-connecting', 'add-machine-host-key', 'add-machine-host-key-not-kept', 'add-machine-host-key-jump', 'add-machine-password', 'add-machine-password-again', 'add-machine-passphrase', 'add-machine-challenge', 'add-machine-ready-install', 'add-machine-ready-no-claude', 'add-machine-ready-enroll', 'add-machine-name-refused', 'add-machine-installing', 'add-machine-keys-match', 'add-machine-approve-again', 'add-machine-failed-unreachable', 'add-machine-failed-host-key-changed', 'add-machine-failed-unsupported', 'add-machine-failed-linger', 'add-machine-failed-keys-mismatch', 'add-machine-failed-no-key', 'add-machine-failed-left', 'add-machine-done-no-claude', 'add-machine-already', 'add-machine-done', 'add-machine-done-pending'];
+const SA_UPDATE = ['add-machine-org-row-update', 'add-machine-update', 'add-machine-updated'];
+const SA_MEMBER = ['add-machine-menu-greyed'];
+const SA_FOLDERS = ['machines-add', 'composer/frame', 'settings-tab/org', 'stores'];
+const sa = (meta: Omit<Meta, 'round' | 'folders'>): Meta => ({ ...meta, folders: SA_FOLDERS, round: 'sa' });
+const SA_HOLD = 600_000; // a step held past any scene
+const SA_EVALUATION = (host: string, knownHosts = '~/.ssh/known_hosts ~/.ssh/known_hosts2') => [`hostname ${host}`, 'port 22', 'user dev', 'proxyjump none', 'stricthostkeychecking ask', `userknownhostsfile ${knownHosts}`, ''].join('\n');
+const SA_HOST_KEY = (host: string, address: string, fingerprint: string) => `The authenticity of host '${host} (${address})' can't be established.\nED25519 key fingerprint is: SHA256:${fingerprint}\nThis key is not known by any other names.\nAre you sure you want to continue connecting (yes/no/[fingerprint])? `;
+const SA_PASSWORD = "dev@build-box.example.com's password: ";
+const SA_CURRENT = { sha: SCENE_BUILD.sha, order: SCENE_BUILD.order };
+// a host that asks nothing, Claude Code installed, and its enrollment matched: what most scenes start from
+const saQuiet = (over: Partial<FakeHost> = {}): FakeHost => freshLinuxHost({ questions: [], ...over });
+const saMatch = (host: FakeHost, over: Partial<SceneEnroll> = {}): SceneEnroll => ({ candidate: { ref: host.ref!, keyId: host.keyId! }, ...over });
+// another machine of the scene: its alias's evaluation and its own ref and key
+const saOther = (alias: 'gpu-1' | 'gpu-2' | 'jump-1', ref: string, keyId: string, over: Partial<FakeHost> = {}): FakeHost => saQuiet({ evaluation: SA_EVALUATION(`${alias}.example.com`), ref, keyId, ...over });
+
+test('board 934: Add machine over SSH, the picker, the run sheet, ssh’s questions and the Update mawsd marks', async () => {
+  test.setTimeout(1_200_000);
+  const harnessBuilt = existsSync(join(REPO_ROOT, 'out/renderer/harness.html'));
+  const picker = (page: Page) => page.getByRole('dialog', { name: ADD.pickerTitle, exact: true });
+  const sheet = (page: Page) => page.locator('[data-ssh-add-sheet]');
+  const question = (page: Page, kind: string) => page.locator(`[data-ssh-question="${kind}"]`);
+  const hostRow = (page: Page, alias: string) => picker(page).locator(`[data-ssh-host="${alias}"]`);
+  const step = (page: Page, id: string) => sheet(page).locator(`li[data-step="${id}"]`);
+  // the run main holds has ended (or none is held), so the next start is not refused busy
+  const settled = (page: Page) =>
+    expect
+      .poll(async () => {
+        const status = value(await invoke(page, 'ssh.add.status', undefined));
+        return status === null || status.step === 'done' || status.step === 'failed';
+      }, { timeout: 30_000, message: 'the last run ended' })
+      .toBe(true);
+  // New chat, its machine chip, Remote machine ›, Add machine…: the picker over the chat
+  const fromMenu = async (app: ElectronApplication, page: Page) => {
+    await closeOverlays(page);
+    await settled(page);
+    const chip = pane(page).locator('[data-project-row]').first().locator('button[aria-label^="Machine "]').first();
+    if (!(await chip.isVisible())) {
+      await menu(app, 'session.new');
+      await expect(chip, 'the new chat’s machine chip').toBeVisible({ timeout: 15_000 });
+    }
+    await dismissToasts(page);
+    await chip.click();
+    await page.getByRole('menu', { name: MM_WORDS.menu, exact: true }).locator('[aria-haspopup="menu"]').click();
+    await page.getByRole('menu', { name: MM_WORDS.machines, exact: true }).getByRole('menuitem', { name: MM_WORDS.add, exact: true }).click();
+    await expect(picker(page)).toBeVisible({ timeout: 5_000 });
+    await pointerAside(page);
+  };
+  const pick = async (page: Page, alias: string) => {
+    await hostRow(page, alias).getByRole('option').first().click();
+    await expect(sheet(page)).toBeVisible({ timeout: 10_000 });
+  };
+  const atStep = (page: Page, id: string, timeout = 60_000) => expect(sheet(page)).toHaveAttribute('data-ssh-add-step', id, { timeout });
+  const press = (page: Page, name: string) => sheet(page).getByRole('button', { name, exact: true }).click();
+
+  // ---- launch 1: an admin whose Mac signs, nothing added over SSH yet ----------------------------------------------
+  if (SA_ADD.some(wanted)) {
+    let scene: SshAddScene | null = null;
+    let maws: MawsLaunch | null = null;
+    try {
+      if (!harnessBuilt) throw new Error('the SSH run’s scene needs the harness build’s main (scripts/e2e-build.sh harness)');
+      const root = join(SCRATCH, 'add-machine');
+      rmSync(root, { recursive: true, force: true });
+      const userData = join(root, 'profile');
+      mkdirSync(userData, { recursive: true });
+      const fresh = freshLinuxHost();
+      scene = await makeSshAddScene(join(root, 'scene'), { host: fresh, org: sceneOrg({ local: readOrMintMachineRef(userData) }), enroll: saMatch(fresh) });
+      maws = await launchMaws({ userData, env: BASE_ENV(scene.env) });
+      const { app, page } = maws;
+      const s = scene;
+      await size(maws);
+      await light(page);
+      // a scene's host staged, its run started from the picker, and the run's sheet up
+      const run = async (host: FakeHost, alias = 'build-box', enroll: SceneEnroll = saMatch(host)) => {
+        s.stage(host, enroll);
+        await fromMenu(app, page);
+        await pick(page, alias);
+      };
+      const ready = async (host: FakeHost, enroll?: SceneEnroll) => {
+        await run(host, 'build-box', enroll);
+        await atStep(page, 'ready');
+      };
+      const installed = async (host: FakeHost, enroll: SceneEnroll, until: string) => {
+        await ready(host, enroll);
+        await press(page, ADD.install);
+        await atStep(page, until);
+      };
+      const config = join(s.dir, 'home', '.ssh', 'config');
+
+      await shot(page, sa({ id: 'add-machine-picker', title: 'Add a machine, the picker', how: 'New chat, the machine chip, Remote machine ›, Add machine…', state: 'The SSH Config group: build-box with dev@build-box.example.com:2222, gpu-1, gpu-2 and the included jump-1 (no pattern, no catch-all); + Connect to SSH Host… and Enroll with a code… under it; the search holding the keyboard' }), async () => {
+        await fromMenu(app, page);
+      }, { check: async () => {
+        await inView(hostRow(page, 'jump-1'), 'the included jump-1');
+        await expect(picker(page).locator('[data-ssh-host]')).toHaveCount(4);
+      }, after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-picker-search', title: 'Add a machine, the picker searched', how: 'As add-machine-picker, then “gpu” typed', state: 'gpu-1 and gpu-2 alone under SSH Config' }), async () => {
+        await fromMenu(app, page);
+        await page.keyboard.type('gpu');
+      }, { check: () => expect(picker(page).locator('[data-ssh-host]')).toHaveCount(2), after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-picker-empty', title: 'Add a machine, no hosts in the SSH config', how: 'As add-machine-picker, with no ~/.ssh/config', state: '“No hosts in ~/.ssh/config”, then + Connect to SSH Host… and Enroll with a code…' }), async () => {
+        if (existsSync(config)) renameSync(config, `${config}.away`);
+        await fromMenu(app, page);
+      }, { check: () => inView(picker(page).getByText(ADD.noHosts, { exact: true }), 'no hosts'), after: async () => {
+        await closeOverlays(page);
+        if (existsSync(`${config}.away`)) renameSync(`${config}.away`, config);
+      } });
+
+      await shot(page, sa({ id: 'add-machine-picker-org', title: 'Add a machine from Settings › Org', how: 'Settings › Org, Machines, Enroll a machine…', state: 'The same picker over Settings, opened from the Org page, with no chat to choose a machine for' }), async () => {
+        await settled(page);
+        await settingsAt(app, page, 'org');
+        await page.locator('[data-org-enroll]').getByRole('button', { name: ORG.enrollAction, exact: true }).click();
+        await expect(picker(page)).toBeVisible({ timeout: 5_000 });
+        await pointerAside(page);
+      }, { check: () => inView(hostRow(page, 'build-box'), 'build-box'), after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-typed', title: 'Add a machine, a host typed', how: 'As add-machine-picker, then + Connect to SSH Host… and dev@build-box.example.com typed', state: 'The field holding dev@build-box.example.com, Connect beside it' }), async () => {
+        await fromMenu(app, page);
+        await picker(page).getByRole('option', { name: ADD.connect, exact: true }).click();
+        await page.keyboard.type('dev@build-box.example.com');
+      }, { check: () => expect(picker(page).getByPlaceholder(ADD.typedPlaceholder)).toHaveValue('dev@build-box.example.com'), after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-typed-refused', title: 'Add a machine, a typed host refused', how: 'As add-machine-typed, with -oProxyCommand=x typed, then Enter', state: 'The refusal under the field: “Type a host as user@host or user@host:port.”; nothing started' }), async () => {
+        await fromMenu(app, page);
+        await picker(page).getByRole('option', { name: ADD.connect, exact: true }).click();
+        await page.keyboard.type('-oProxyCommand=x');
+        await page.keyboard.press('Enter');
+      }, { check: () => inView(picker(page).getByText(ADD.typedRefused, { exact: true }), 'the refusal'), after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-connecting', title: 'Add build-box, connecting', how: 'The picker, build-box, the host slow to answer', state: 'The sheet with Connecting running and the other steps waiting' }), async () => {
+        await run(saQuiet({ holds: { connecting: SA_HOLD } }));
+        await expect(step(page, 'connecting')).toHaveAttribute('data-state', 'running', { timeout: 15_000 });
+      }, { check: () => inView(sheet(page), 'the sheet'), after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-host-key', title: 'Add build-box, the first contact', how: 'The picker, build-box, never connected before', state: 'Connect to build-box.example.com for the first time? with the key type and fingerprint in their own box; Cancel, Trust and connect' }), async () => {
+        await run(freshLinuxHost());
+        await expect(question(page, 'host-key')).toBeVisible({ timeout: 20_000 });
+      }, { check: () => inView(question(page, 'host-key').getByRole('button', { name: ADD.trust, exact: true }), 'Trust and connect'), after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-host-key-not-kept', title: 'Add build-box, a host key the config does not keep', how: 'As add-machine-host-key, the host’s known hosts file /dev/null', state: 'The first contact saying MAWS asks each time, since the config keeps no key' }), async () => {
+        await run(freshLinuxHost({ evaluation: SA_EVALUATION('build-box.example.com', '/dev/null') }));
+        await expect(question(page, 'host-key')).toBeVisible({ timeout: 20_000 });
+      }, { check: () => inView(question(page, 'host-key').getByText(ADD.hostKeyNotKept, { exact: true }), 'not kept'), after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-host-key-jump', title: 'Add build-box, a jump host’s first contact', how: 'The picker, build-box, reached through jump-1, never connected before', state: 'Connect to jump-1.example.com for the first time?, “It is on the way to build-box.”' }), async () => {
+        await run(saQuiet({ questions: [{ text: SA_HOST_KEY('jump-1.example.com', '192.0.2.20', 'SnVtcE9uZUhvc3RLZXlGaW5nZXJwcmludDAwMDAwMDA'), expect: 'yes', failWith: 'Host key verification failed.\n' }] }));
+        await expect(question(page, 'host-key')).toBeVisible({ timeout: 20_000 });
+      }, { check: () => inView(question(page, 'host-key').getByText(ADD.onTheWay('build-box'), { exact: true }), 'on the way'), after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-password', title: 'Add build-box, a password', how: 'The picker, build-box, a host that asks for a password', state: 'build-box.example.com is asking for your password; the field; “MAWS doesn’t save it.”' }), async () => {
+        await run(saQuiet({ questions: [{ text: SA_PASSWORD, expect: 'e2e-password' }] }));
+        await expect(question(page, 'password')).toBeVisible({ timeout: 20_000 });
+      }, { check: () => inView(question(page, 'password').getByText(ADD.notSaved, { exact: true }), 'not saved'), after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-password-again', title: 'Add build-box, a password not accepted', how: 'As add-machine-password, a wrong password sent', state: 'The password asked again, “That password wasn’t accepted.” over the field' }), async () => {
+        await run(saQuiet({ questions: [{ text: SA_PASSWORD }, { text: SA_PASSWORD, expect: 'e2e-password' }] }));
+        await expect(question(page, 'password')).toBeVisible({ timeout: 20_000 });
+        await page.keyboard.type('not-the-password');
+        await page.keyboard.press('Enter');
+        await expect(question(page, 'password').getByText(ADD.passwordAgain, { exact: true })).toBeVisible({ timeout: 20_000 });
+      }, { check: () => inView(question(page, 'password'), 'the question'), after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-passphrase', title: 'Add build-box, a key’s passphrase', how: 'The picker, build-box, the key on this Mac locked', state: 'Passphrase for ~/.ssh/id_ed25519; “This unlocks a key on this Mac.”' }), async () => {
+        await run(saQuiet({ questions: [{ text: "Enter passphrase for key '~/.ssh/id_ed25519': ", expect: 'e2e-passphrase' }] }));
+        await expect(question(page, 'passphrase')).toBeVisible({ timeout: 20_000 });
+      }, { check: () => inView(question(page, 'passphrase').getByText(ADD.localKey, { exact: true }), 'this Mac’s key'), after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-challenge', title: 'Add build-box, a server’s own question', how: 'The picker, build-box, a host that asks for a verification code', state: 'build-box.example.com asks:, its words quoted under “From the server”, the field' }), async () => {
+        await run(saQuiet({ questions: [{ text: '(dev@build-box.example.com) Verification code: ', expect: '123456' }] }));
+        await expect(question(page, 'challenge')).toBeVisible({ timeout: 20_000 });
+      }, { check: () => inView(question(page, 'challenge').locator('[data-server-text]'), 'the server’s words'), after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-ready-install', title: 'Add build-box, the name step', how: 'The picker, build-box, a Linux host with no mawsd', state: 'Connecting and Checking the machine done; the name field holding build-box; what will happen; Install' }), async () => {
+        await ready(saQuiet());
+      }, { check: () => inView(sheet(page).getByText(ADD.willInstall('build-box'), { exact: true }), 'what will happen'), after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-ready-no-claude', title: 'Add build-box, the name step, no Claude Code', how: 'As add-machine-ready-install, the host without Claude Code', state: 'The name step with the note that Claude Code isn’t installed, its install command and Copy' }), async () => {
+        await ready(saQuiet({ facts: { os: 'Linux', arch: 'x86_64', user: 'dev', home: '/home/dev', claude: false } }));
+      }, { check: () => inView(sheet(page).getByText(ADD.claudeCommand, { exact: true }), 'the command'), after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-ready-enroll', title: 'Add build-box, the name step, mawsd already there', how: 'The picker, build-box, a host that runs this build’s mawsd, not enrolled', state: '“build-box already runs mawsd. Nothing is installed.”; Enroll' }), async () => {
+        await ready(saQuiet({ mawsd: { ref: BUILD_BOX_REF, running: true, commit: SCENE_BUILD.sha.slice(0, 9), installed: SA_CURRENT, keys: { enrollment: 'none', name: null, org: null, ref: BUILD_BOX_REF, delegated: false, keyId: null } } }));
+      }, { check: () => inView(sheet(page).getByRole('button', { name: ADD.enroll, exact: true }), 'Enroll'), after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-name-refused', title: 'Add build-box, a name taken', how: 'As add-machine-ready-install, gpu-1 typed in the name', state: 'The refusal under the name, Install greyed' }), async () => {
+        await ready(saQuiet());
+        await sheet(page).getByRole('textbox', { name: ORG.machineName }).fill('gpu-1');
+        await expect(sheet(page).getByText(ORG.enrollRefusals['machine-name-taken'], { exact: true })).toBeVisible({ timeout: 10_000 });
+      }, { check: () => expect(sheet(page).getByRole('button', { name: ADD.install, exact: true })).toBeDisabled(), after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-installing', title: 'Add build-box, installing', how: 'As add-machine-ready-install, Install pressed, the install slow', state: 'Installing mawsd running, its quiet line under it' }), async () => {
+        const host = saQuiet({ holds: { installing: SA_HOLD } });
+        await ready(host, saMatch(host));
+        await press(page, ADD.install);
+        await expect(step(page, 'installing')).toHaveAttribute('data-state', 'running', { timeout: 30_000 });
+      }, { check: () => inView(step(page, 'installing').getByText(ADD.installingLine, { exact: true }), 'the quiet line'), after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-keys-match', title: 'Add build-box, the keys matched', how: 'As add-machine-ready-install, Install pressed; the approval held open', state: 'Installing and Enrolling done, Keys match with the key, Approve running' }), async () => {
+        const host = saQuiet();
+        await installed(host, saMatch(host, { approvals: ['hold'] }), 'approving');
+      }, { check: () => inView(sheet(page).getByText(ADD.keysMatch, { exact: true }), 'the keys'), after: async () => {
+        s.releaseApproval(); // the held approval answers, so the run can end and the next scene start
+        await expect(sheet(page).getByRole('button', { name: ADD.approve, exact: true })).toBeVisible({ timeout: 10_000 });
+        await closeOverlays(page);
+      } });
+
+      await shot(page, sa({ id: 'add-machine-approve-again', title: 'Add build-box, the approval cancelled', how: 'As add-machine-keys-match, this Mac’s approval cancelled', state: 'Approve… offered again under the keys' }), async () => {
+        const host = saQuiet();
+        await installed(host, saMatch(host, { approvals: ['cancelled'] }), 'approving');
+        await expect(sheet(page).getByRole('button', { name: ADD.approve, exact: true })).toBeVisible({ timeout: 30_000 });
+      }, { check: () => inView(sheet(page).getByRole('button', { name: ADD.approve, exact: true }), 'Approve…'), after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-failed-unreachable', title: 'Add build-box, the host unreachable', how: 'The picker, build-box, the connection timing out', state: 'Connecting failed, its card: what happened and what to do, Technical details; Try again' }), async () => {
+        await run(saQuiet({ master: { fail: 'ssh: connect to host build-box.example.com port 22: Operation timed out\r\n' } }));
+        await atStep(page, 'failed');
+      }, { check: () => inView(sheet(page).locator('[data-failure="unreachable"]'), 'the card'), after: () => closeOverlays(page) });
+
+      // ssh's whole changed-key text, naming the entry it checked: the identity off port 22 and the scene's scratch file
+      const knownHosts = join(s.dir, 'home', '.ssh', 'known_hosts');
+      await shot(page, sa({ id: 'add-machine-failed-host-key-changed', title: 'Add build-box, its host key changed', how: 'The picker, build-box, a host whose key no longer matches line 3 of the scene’s known_hosts', state: 'Connecting failed, its card: the key has changed, and the ssh-keygen command naming that file and [build-box.example.com]:2222' }), async () => {
+        await run(saQuiet({ master: { fail: SSH_CHANGED_KEY(knownHosts) } }));
+        await atStep(page, 'failed');
+      }, { check: async () => {
+        const { fix } = failureWords({ reason: 'host-key-changed', values: { hostname: '[build-box.example.com]:2222', file: knownHosts } }, 'build-box');
+        expect(fix).toContain(`ssh-keygen -f '${knownHosts}' -R '[build-box.example.com]:2222'`);
+        await inView(sheet(page).locator('[data-failure="host-key-changed"]').getByText(fix!, { exact: true }), 'the command');
+      }, after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-failed-unsupported', title: 'Add build-box, a system MAWS does not run on', how: 'The picker, build-box, a FreeBSD host', state: 'Checking the machine failed, its card naming the system' }), async () => {
+        await run(saQuiet({ facts: { os: 'FreeBSD', arch: 'amd64', user: 'dev', home: '/home/dev' } }));
+        await atStep(page, 'failed');
+      }, { check: () => inView(sheet(page).locator('[data-failure="unsupported"]'), 'the card'), after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-failed-linger', title: 'Add build-box, lingering refused', how: 'As add-machine-ready-install, Install pressed; the machine would not let dev linger', state: 'Installing failed, its card: mawsd would stop at log out, and the sudo loginctl enable-linger dev command' }), async () => {
+        const host = saQuiet({ install: { ok: false, reason: 'linger', detail: 'Failed to enable lingering: Access denied', user: 'dev' } });
+        await installed(host, saMatch(host), 'failed');
+      }, { check: async () => {
+        const { fix } = failureWords({ reason: 'linger', values: { user: 'dev' } }, 'build-box');
+        expect(fix).toContain('sudo loginctl enable-linger dev');
+        await inView(sheet(page).locator('[data-failure="linger"]').getByText(fix!, { exact: true }), 'the command');
+      }, after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-failed-keys-mismatch', title: 'Add build-box, the keys don’t match', how: 'As add-machine-ready-install, Install pressed; the hub shows another key', state: 'Enrolling failed, its card and what was left: enrolled with the hub, not in the org, nothing signed' }), async () => {
+        const host = saQuiet();
+        await installed(host, { candidate: { ref: BUILD_BOX_REF, keyId: 'AnotherKeyId0000000001' } }, 'failed');
+      }, { check: () => inView(sheet(page).locator('[data-failure="keys-mismatch"]'), 'the card'), after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-failed-no-key', title: 'Add build-box, no key read from the machine', how: 'As add-machine-ready-install, Install pressed; the hub shows the key, and the machine’s keys name none', state: 'Enrolling failed no-key (never keys-mismatch): “MAWS couldn’t check build-box’s key”, its card and what was left' }), async () => {
+        await installed(saQuiet({ keyId: undefined }), saMatch(saQuiet()), 'failed');
+      }, { check: async () => {
+        const { title } = failureWords({ reason: 'no-key', values: {} }, 'build-box');
+        await inView(sheet(page).locator('[data-failure="no-key"]').getByText(title, { exact: true }), 'no-key’s title');
+      }, after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-failed-left', title: 'Add build-box, the approval refused', how: 'As add-machine-keys-match, the signing refused and nothing kept', state: 'Approve failed, its card and what was left' }), async () => {
+        const host = saQuiet();
+        await installed(host, saMatch(host, { approvals: [{ reason: 'stale', kept: false }] }), 'failed');
+      }, { check: () => inView(sheet(page).locator('[data-failure]'), 'the card'), after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-done-no-claude', title: 'Add gpu-2, added, no Claude Code', how: 'The picker, gpu-2, a host without Claude Code, Install', state: 'Added gpu-2., the note that Claude Code isn’t installed with its command; Done' }), async () => {
+        const host = saOther('gpu-2', 'gpu2abcdef0123456789xy', 'gpu2KeyId0000000000001', { facts: { os: 'Linux', arch: 'x86_64', user: 'dev', home: '/home/dev', claude: false } });
+        await run(host, 'gpu-2');
+        await atStep(page, 'ready');
+        await press(page, ADD.install);
+        await atStep(page, 'done');
+      }, { check: async () => {
+        await inView(sheet(page).getByText(ADD.added('gpu-2'), { exact: true }), 'Added');
+        await inView(sheet(page).getByText(ADD.claudeCommand, { exact: true }), 'the command');
+      }, after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-already', title: 'Add gpu-1, already in the org', how: 'The picker, gpu-1, a host the org already lists', state: '“gpu-1 is already enrolled as gpu-1.”; Done' }), async () => {
+        const host = saOther('gpu-1', GPU_1_REF, 'gpu1KeyId0000000000001', { mawsd: { ref: GPU_1_REF, running: true, commit: SCENE_BUILD.sha.slice(0, 9), installed: SA_CURRENT, keys: { enrollment: 'org-listed', name: 'gpu-1', org: 'e2e-org', ref: GPU_1_REF, delegated: false, keyId: 'gpu1KeyId0000000000001' } } });
+        await run(host, 'gpu-1');
+        await atStep(page, 'done');
+      }, { check: () => inView(sheet(page).getByText(ADD.already('gpu-1', 'gpu-1'), { exact: true }), 'already'), after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-done', title: 'Add build-box, added', how: 'As add-machine-ready-install, Install pressed and approved', state: 'Every step done, Added build-box.; Done' }), async () => {
+        const host = saQuiet();
+        await installed(host, saMatch(host), 'done');
+      }, { check: () => inView(sheet(page).getByText(ADD.added('build-box'), { exact: true }), 'Added'), after: () => closeOverlays(page) });
+      // last: it leaves a signed state in the signer's slot, which the scenes before it need empty
+      await shot(page, sa({ id: 'add-machine-done-pending', title: 'Add jump-1, signed, not yet confirmed', how: 'The picker, jump-1, Install; the hub refused the signed version and the signer holds it', state: 'Done, with what is pending and where Settings › Org shows it' }), async () => {
+        const host = saOther('jump-1', 'jump1abcdef0123456789x', 'jump1KeyId000000000001');
+        await run(host, 'jump-1', saMatch(host, { approvals: [{ reason: 'refused' }], slot: 'retrying' }));
+        await atStep(page, 'ready');
+        await press(page, ADD.install);
+        await atStep(page, 'done');
+      }, { check: async () => {
+        for (const line of pendingWords('retrying')) await inView(sheet(page).getByText(line, { exact: true }), line);
+      }, after: () => closeOverlays(page) });
+
+    } catch (error) {
+      launchStopped('board 934’s first launch', SA_ADD, error);
+    } finally {
+      await maws?.cleanup();
+      await scene?.close();
+    }
+  }
+
+  // ---- launch 2: build-box added over SSH on an older build --------------------------------------------------------
+  if (SA_UPDATE.some(wanted)) {
+    let scene: SshAddScene | null = null;
+    let maws: MawsLaunch | null = null;
+    try {
+      if (!harnessBuilt) throw new Error('the SSH run’s scene needs the harness build’s main (scripts/e2e-build.sh harness)');
+      const root = join(SCRATCH, 'add-machine-update');
+      rmSync(root, { recursive: true, force: true });
+      const userData = join(root, 'profile');
+      mkdirSync(userData, { recursive: true });
+      const old = OLD_BUILD.sha.slice(0, 9);
+      const host = saQuiet({ mawsd: { ref: BUILD_BOX_REF, running: true, commit: old, installed: { sha: OLD_BUILD.sha, order: OLD_BUILD.order }, keys: { enrollment: 'org-listed', name: 'build-box', org: 'e2e-org', ref: BUILD_BOX_REF, delegated: false, keyId: BUILD_BOX_KEY } }, install: { ok: true, change: 'replaced' } });
+      scene = await makeSshAddScene(join(root, 'scene'), { host, org: sceneOrg({ local: readOrMintMachineRef(userData), buildBox: true }), enroll: null, machines: [{ ref: BUILD_BOX_REF, build: `0.0.0+${old}` }] });
+      writeFileSync(join(userData, LINKS_FILE), JSON.stringify(buildBoxLink()));
+      maws = await launchMaws({ userData, env: BASE_ENV(scene.env) });
+      const { app, page } = maws;
+      await size(maws);
+      await light(page);
+      const row = () => page.locator(`#org-machine-${BUILD_BOX_REF}`);
+
+      await shot(page, sa({ id: 'add-machine-org-row-update', title: 'Settings › Org, a machine with Update mawsd', how: 'Settings › Org, Machines, build-box (added over SSH, on an older build)', state: 'build-box’s row with its visible Update mawsd' }), async () => {
+        await settingsAt(app, page, 'org');
+        await row().evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      }, { check: () => inView(row().getByRole('button', { name: ADD.update, exact: true }), 'Update mawsd'), after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-update', title: 'Add a machine, a host to update', how: 'New chat, the machine chip, Remote machine ›, Add machine…', state: 'build-box’s row: Enrolled as build-box, and Update mawsd on its line' }), async () => {
+        await fromMenu(app, page);
+      }, { check: () => inView(hostRow(page, 'build-box').getByRole('option', { name: ADD.update, exact: true }), 'Update mawsd'), after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-updated', title: 'Update mawsd on build-box, done', how: 'As add-machine-update, Update mawsd', state: 'Updated mawsd on build-box.; Done' }), async () => {
+        await fromMenu(app, page);
+        await hostRow(page, 'build-box').getByRole('option', { name: ADD.update, exact: true }).click();
+        await atStep(page, 'done');
+      }, { check: () => inView(sheet(page).getByText(ADD.updated('build-box'), { exact: true }), 'Updated'), after: () => closeOverlays(page) });
+    } catch (error) {
+      launchStopped('board 934’s update launch', SA_UPDATE, error);
+    } finally {
+      await maws?.cleanup();
+      await scene?.close();
+    }
+  }
+
+  // ---- launch 3: a member, a machine up --------------------------------------------------------------------------
+  if (SA_MEMBER.some(wanted)) {
+    let maws: MawsLaunch | null = null;
+    try {
+      if (!harnessBuilt) throw new Error('the seeded org needs the harness build’s main (scripts/e2e-build.sh harness)');
+      const root = join(SCRATCH, 'add-machine-member');
+      rmSync(root, { recursive: true, force: true });
+      const userData = join(root, 'profile');
+      mkdirSync(userData, { recursive: true });
+      const fixture = memberRegistry(root, readOrMintMachineRef(userData));
+      maws = await launchMaws({ userData, env: BASE_ENV({ MAWS_E2E_REGISTRY: fixture }) });
+      const { app, page } = maws;
+      await size(maws);
+      await light(page);
+      const machines = () => page.getByRole('menu', { name: MM_WORDS.machines, exact: true });
+
+      await shot(page, sa({ id: 'add-machine-menu-greyed', title: 'The machine menu for a member', how: 'New chat, the machine chip, Remote machine ›', state: 'gpu-1 listed; Add machine… greyed with why (“An admin enrolls machines from their Org page.”); no SSH list' }), async () => {
+        await menu(app, 'session.new');
+        const chip = pane(page).locator('[data-project-row]').first().locator('button[aria-label^="Machine "]').first();
+        await expect(chip).toBeVisible({ timeout: 15_000 });
+        // by the keyboard, the pointer aside first, as the machine menu's own scenes open it: a pointer moved off the
+        // submenu after a click closes it before the check
+        await pointerAside(page);
+        await chip.focus();
+        await page.keyboard.press('Enter');
+        const first = page.getByRole('menu', { name: MM_WORDS.menu, exact: true });
+        await expect(first).toBeVisible({ timeout: 5_000 });
+        await first.locator('[aria-haspopup="menu"]').focus();
+        await page.keyboard.press('ArrowRight');
+        await expect(machines()).toBeVisible({ timeout: 5_000 });
+      }, { check: async () => {
+        const add = machines().getByRole('menuitem', { name: MM_WORDS.add, exact: true });
+        await inView(add, 'Add machine…');
+        await expect(add).toHaveAttribute('aria-disabled', 'true');
+        await expect(add).toHaveAccessibleDescription(ORG.enrollAdmins);
+      }, after: () => closeOverlays(page) });
+    } catch (error) {
+      launchStopped('board 934’s member launch', SA_MEMBER, error);
+    } finally {
+      await maws?.cleanup();
+    }
   }
 });

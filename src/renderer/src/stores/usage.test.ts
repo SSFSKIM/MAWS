@@ -35,6 +35,16 @@ describe('usage store: windowsFor', () => {
     expect(usage.getState().windows).toEqual(windows(53, 63)); // C5's field: the drain target's
   });
 
+  // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §6): a pin made under an id the engine
+  // since moved the session from is still the session's: the current id's first, then each earlier one's, newest first
+  it('finds a continued session’s pin under its current id, else under each earlier one, newest first', () => {
+    const usage = createUsageStore();
+    usage.getState().applySnapshot({ ...SNAP, pinsFor: { 'eng-pinned': 'other', 'eng-middle': 'drain' } });
+    expect(windowsFor(usage.getState(), record('next', { continuedFrom: ['eng-pinned' as never] }), null)).toMatchObject({ source: 'pinned', account: { uuid: 'other' } });
+    expect(windowsFor(usage.getState(), record('next', { continuedFrom: ['eng-pinned', 'eng-middle'] as never[] }), null)).toMatchObject({ source: 'pinned', account: { uuid: 'drain' } });
+    expect(windowsFor(usage.getState(), record('middle', { continuedFrom: ['eng-pinned' as never] }), null), 'its own first').toMatchObject({ source: 'pinned', account: { uuid: 'drain' } });
+  });
+
   it('returns the direct fallback’s for gateway.mode direct, and for an exited session whose record says unrouted', () => {
     const usage = createUsageStore();
     usage.getState().applySnapshot(SNAP);
@@ -162,6 +172,16 @@ describe('usage store: connectUsage', () => {
     expect(fake.invoked('settings.usage')).toEqual([{ engineSessionIds: ['eng-a'] }]);
     await fake.reply('settings.usage', { ...SNAP, pinsFor: { 'eng-a': 'other' } });
     expect(usage.getState().pinsFor).toEqual({ 'eng-a': 'other' });
+    off();
+  });
+
+  // Board 940: and with each earlier id of a continued session, whose pin may have been made under one of them
+  it('asks with a continued session’s earlier engine ids beside its current one', async () => {
+    const { fake, usage, sessions, layout } = setup();
+    sessions.getState().applyList({ sessions: [record('d', { appId: at('d') as AppSessionId, continuedFrom: ['eng-old' as never] })], revision: 2 }, TEST_MACHINE);
+    layout.getState().openSession(at('d') as AppSessionId);
+    const off = connectUsage(fake.client, { usage, sessions, layout });
+    expect(fake.invoked('settings.usage')).toEqual([{ engineSessionIds: ['eng-d', 'eng-old'] }]);
     off();
   });
 

@@ -1,0 +1,43 @@
+{
+  "state": "working",
+  "detail": "ok",
+  "tempo": "blocked",
+  "inFlight": {
+    "tasks": 0,
+    "queued": 0,
+    "kinds": []
+  },
+  "needs": "send a prompt to start",
+  "output": null,
+  "children": null,
+  "linkScanOffset": 0,
+  "template": "bg",
+  "respawnFlags": [
+    "--plugin-dir",
+    "/scratch/run/probe-m",
+    "--plugin-dir",
+    "/scratch/sminos-plugin",
+    "--permission-mode",
+    "default",
+    "--model",
+    "claude-haiku-4-5"
+  ],
+  "providerEnv": {
+    "CLAUDE_CONFIG_DIR": "/scratch/run/home/.claude",
+    "CLAUDE_BG_SESSION_CREDENTIAL": "env-token"
+  },
+  "forkSourceAlive": true,
+  "forkBoundaryAt": "2026-12-01T18:05:17.794Z",
+  "forkSessionId": "3ec21053-f976-4629-a00d-ba297b7cbc58",
+  "forkParentSessionId": "3183f88e-1484-4fb1-8a2e-55d2654cb58a",
+  "interactiveLineage": true,
+  "intent": "WARMUP hello",
+  "sessionId": "3ec21053-f976-4629-a00d-ba297b7cbc58",
+  "resumeSessionId": "3ec21053-f976-4629-a00d-ba297b7cbc58",
+  "daemonShort": "3ec21053",
+  "cwd": "/scratch/work",
+  "createdAt": "2026-12-01T18:05:18.239Z",
+  "updatedAt": "2026-12-01T18:05:18.983Z",
+  "firstTerminalAt": null,
+  "backend": "daemon"
+}

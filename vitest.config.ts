@@ -57,6 +57,7 @@ const TIMING_NODE_TESTS = [
   'test/endpoint/hub-link.test.ts', // P5 O10 M3: reconnects on the hub link's backoff, timed against a stand-in hub
   'test/endpoint/hub-link.local.test.ts', // P5 O10 M3: RL1 against desk-hub's Worker in Miniflare (cuts, redeploys, leases)
   'test/endpoint/sheet-push.local.test.ts', // the question sheet's C6.3 M3: the sheet's count and push through desk-hub's Worker in Miniflare, its confirmation by the real hb-ack
+  'test/endpoint/sheet-reach.local.test.ts', // the question sheet's C6.4 M2: the cards registration judged at the moments an endpoint enrolled on desk-hub's Worker in Miniflare meets, its beat a real one
   'test/endpoint/sheet-hub-walk.local.test.ts', // the question sheet's C6.3 M4: what the endpoint tells desk-hub's Worker in Miniflare, and what the hub keeps, logs and pushes, with a sheet and without
   'test/endpoint/sheet-join-scope.test.ts', // the question sheet's C6.3 M4's review: a stopped MAWS-run session's join on its sheet's account, through real Members and RL10, its negatives a real wait
   'test/endpoint/sheet-class-walk.test.ts', // the question sheet's C6.3 M4: a phone's whole transcript in two worlds of real endpoints and sheet services, each step's quiet a real wait

@@ -12,12 +12,16 @@
 //                                index.html is refused unless --no-page packs without it (a mawsd of such a pack reads
 //                                `no-bundle`), for the callers that pack what a main-only or an e2e build made
 //   node_modules/…               the production closure of the externals the bundle guard allows (zod, the MCP SDK,
-//                                node-pty), copied from the installed tree as Node would resolve them
+//                                node-pty), copied from the installed tree as Node would resolve them; on Linux,
+//                                node-pty only as it loads there (trimNodePty)
 //   bin/maws-session-host        the session host for the pack's platform (docs/doperpowers/plans/2026-10-31-p5-o16-holder.md,
 //                                M1): the committed prebuild native/session-host/prebuilds/<platform>-<arch>/, mode 0755;
 //                                required on Linux, where every lane B launch runs under it; its `--version` is a
 //                                smoke check (M4)
-//   package.json                 a minimal one, naming the release ({ mawsd: { release, commit, platform, arch, node } })
+//   package.json                 a minimal one, naming the release ({ mawsd: { release, commit, platform, arch, node, sha,
+//                                committedAt, order } }); `sha`, `committedAt` and `order` are the build's identity
+//                                (scripts/build-identity.mjs, board ticket 934), null each for a tree with no git, which
+//                                `mawsd install --if-newer` compares (src/mawsd/release.ts); outside the content hash
 //   runtime/                     on Linux only: the pinned Node (packaging/mawsd/node.json), downloaded from nodejs.org,
 //                                checked against its sha256 before it is unpacked, and put through the smoke checks
 //   packaging/mawsd/electron.json   the render runtime's pin (P5 O5 M6, Interfaces §J), which the release's mawsd reads
@@ -39,6 +43,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { buildIdentity } from './build-identity.mjs';
 
 export const EXTERNALS = ['zod', '@modelcontextprotocol/sdk', 'node-pty']; // src/engine-host/bundle-guard.test.ts's allowed externals
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -72,6 +77,31 @@ function resolvePackage(root, from, name) {
     if (existsSync(join(candidate, 'package.json'))) return candidate;
     if (dir === root || !dir.startsWith(root)) return null;
   }
+}
+
+// node-pty in a Linux pack, as it loads there (board ticket 934): the pack is uploaded to a host over SSH, and of node-pty's
+// 64 MB, 59 are other platforms' prebuilds. Its lib/utils.js tries build/Release, then build/Debug, then
+// prebuilds/<platform>-<arch>, and takes the first that loads; on Linux node-pty ships no prebuild, so the addon is the
+// one CI built, in build/Release. The pack keeps package.json, LICENSE, lib/ (its tests and source maps aside) and, of
+// that one directory, the addon (and spawn-helper, where a platform has one); the sources, winpty and conpty, the
+// build's intermediates and every prebuild go. A package with no addon there refuses the pack. A Mac pack is not
+// trimmed: its loader's fallback from a stale build to the prebuild (the remote bench's packs) needs both.
+export function trimNodePty(dir, platform, arch) {
+  const native = ['build/Release', `prebuilds/${platform}-${arch}`].find((at) => existsSync(join(dir, at, 'pty.node')));
+  if (native === undefined) throw new Error(`node-pty has no addon for ${platform}-${arch} (build/Release/pty.node or prebuilds/${platform}-${arch}/pty.node)`);
+  const kept = (rel) => rel === 'package.json' || rel === 'LICENSE' || rel === `${native}/pty.node` || rel === `${native}/spawn-helper` || (rel.startsWith('lib/') && !/(\.test\.js|\.map)$/.test(rel));
+  const walk = (at) => {
+    for (const name of readdirSync(join(dir, at))) {
+      const rel = at === '' ? name : `${at}/${name}`;
+      if (lstatSync(join(dir, rel)).isDirectory()) {
+        walk(rel);
+        if (readdirSync(join(dir, rel)).length === 0) rmSync(join(dir, rel), { recursive: true });
+      } else if (!kept(rel)) {
+        rmSync(join(dir, rel));
+      }
+    }
+  };
+  walk('');
 }
 
 function commitOf(root) {
@@ -231,7 +261,8 @@ export async function pack({
   out = join(root, 'dist', 'mawsd'),
   platform = process.platform,
   arch = process.arch,
-  commit = commitOf(root),
+  identity = buildIdentity(root), // board ticket 934: the app's build computes its own with the same function
+  commit = commitOf(root), // git's own abbreviation, as the app's build stamp has it (it lengthens an ambiguous prefix); mawsd.sha is the full one
   build = true,
   page = true, // the question sheet's C4: false (--no-page) packs without out/sheet-page
   manifest = join(root, 'packaging', 'mawsd', 'node.json'),
@@ -263,6 +294,7 @@ export async function pack({
       const from = join(root, dir);
       cpSync(from, join(staged, dir), { recursive: true, filter: (path) => relative(from, path).split('/')[0] !== 'node_modules' });
     }
+    if (platform === 'linux') trimNodePty(join(staged, 'node_modules', 'node-pty'), platform, arch); // a Mac pack keeps node-pty whole
     if (existsSync(electronManifest)) cpSync(electronManifest, join(staged, 'packaging', 'mawsd', 'electron.json')); // P5 O5 M6: the render runtime's pin
     else if (render) throw new Error(`--render needs the render runtime's pin, ${electronManifest}`);
     let node = null;
@@ -273,7 +305,7 @@ export async function pack({
     addSessionHost({ root, into: staged, platform, arch });
     smokeSessionHost({ root, pack: staged });
     release = `${version}-${commit}-${contentId(staged)}`;
-    const packageJson = { name: 'maws-mawsd', version, private: true, main: 'out/main/mawsd.js', mawsd: { release, commit, platform, arch, node } };
+    const packageJson = { name: 'maws-mawsd', version, private: true, main: 'out/main/mawsd.js', mawsd: { release, commit, platform, arch, node, sha: identity?.sha ?? null, committedAt: identity?.committedAt ?? null, order: identity?.order ?? null } };
     writeFileSync(join(staged, 'package.json'), `${JSON.stringify(packageJson, null, 2)}\n`);
     // the output directory holds this pack alone (and the download cache)
     const zip = render ? await renderZip({ target: `linux-${arch}`, manifestPath: electronManifest, cache: join(out, DOWNLOADS), download, log }) : null;

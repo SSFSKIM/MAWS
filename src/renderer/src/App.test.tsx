@@ -159,6 +159,11 @@ function fakeMain(initial: SettingsState['settings']['theme'], { onAnnounce }: {
       // UX wave U6b-5b: the window's zoom read at connect (100 %)
       case 'layout.zoom':
         return { factor: 1 };
+      // board ticket 934: the SSH add store's first reads at connect (no run, no machine added over SSH)
+      case 'ssh.add.status':
+        return null;
+      case 'ssh.links':
+        return { links: [] };
       case 'pty.spawn':
         return { ptyId: 'p1', pid: 3333 };
       case 'pty.write':

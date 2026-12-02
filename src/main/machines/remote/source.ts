@@ -9,8 +9,8 @@
 // and is empty signed out.
 //
 // The network watch reads the non-internal interface addresses every NETWORK_POLL_MS while any link exists, and probes
-// every link (`network`) when the set changes. Electron-free: unlock and focus reach `probeAll` from index.ts, and a
-// wake (P5 O15 M2b) reaches `wakeAll` from the wake source there.
+// every link (`network`) when the set changes (`reachAddresses`: a local VM's interfaces left out). Electron-free:
+// unlock and focus reach `probeAll` from index.ts, and a wake (P5 O15 M2b) reaches `wakeAll` from the wake source there.
 import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os';
 import { join } from 'node:path';
 import { machineKeys, machineOwners, ownerMembers, verifyMachineCert } from '../../../../apps/org-protocol/src/index.ts';
@@ -78,10 +78,20 @@ export async function rosterOf(signedIn: SignedIn | null, local: MachineRef, now
   return roster.sort((a, b) => a.ref.localeCompare(b.ref));
 }
 
-/** The set of non-internal addresses, as one comparable string. */
-function addressesOf(table: NodeJS.Dict<NetworkInterfaceInfo[]>): string {
+/**
+ * board 952: the interfaces a local VM's start or stop adds or removes, macOS vmnet's bridges (bridge100 and on, made for
+ * Tart, UTM or Docker) and their members (vmenetN), which carry no route to another machine. Every other interface
+ * counts: bridge0 is the Thunderbolt bridge, which can reach another Mac, and a VPN's utunN changes what is reachable.
+ */
+const LOCAL_VM_INTERFACE = /^(?:bridge1\d\d|vmenet\d+)$/;
+
+/** The set of non-internal addresses, a local VM's interfaces left out, as one comparable string. */
+export function reachAddresses(table: NodeJS.Dict<NetworkInterfaceInfo[]>): string {
   const out: string[] = [];
-  for (const infos of Object.values(table)) for (const info of infos ?? []) if (!info.internal) out.push(info.address);
+  for (const [name, infos] of Object.entries(table)) {
+    if (LOCAL_VM_INTERFACE.test(name)) continue;
+    for (const info of infos ?? []) if (!info.internal) out.push(info.address);
+  }
   return out.sort().join(' ');
 }
 
@@ -106,9 +116,9 @@ export function createRemoteSource(deps: RemoteSourceDeps): RemoteSource & {
 
   function watchNetwork(): void {
     if (links.size > 0 && poll === null && !closed) {
-      seen = addressesOf(interfaces());
+      seen = reachAddresses(interfaces());
       poll = setInterval(() => {
-        const next = addressesOf(interfaces());
+        const next = reachAddresses(interfaces());
         if (next === seen) return;
         seen = next;
         log('the network changed: probing every machine');
