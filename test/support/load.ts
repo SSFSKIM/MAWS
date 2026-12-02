@@ -613,7 +613,7 @@ export function baselineSpreads(baseline: LoadBaseline | { pending: string }): R
 // The commit whose src/ a comparison's tested arm must run when MAWS_LOAD_HEAD_PRODUCT names none: Landing 1's merge
 // commit for its retrospective comparison (Design §1). The gate passes no environment of a caller's to a job, so the
 // commit that sets up that run pins it here, and the scene refuses to run on any other src/. null: no pin.
-export const LOAD_HEAD_PRODUCT: string | null = null;
+export const LOAD_HEAD_PRODUCT: string | null = 'ede53b5b1be93ad62564b37a200962200519f991'; // Landing 1's merge (#981); the mini's job reads it here, as a quoted full sha
 
 /**
  * Why a run is refused, or null: the tested arm's product must be the commit MAWS_LOAD_HEAD_PRODUCT names (Landing 1's

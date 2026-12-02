@@ -6,6 +6,7 @@ import { describe, expect, test } from 'vitest';
 import {
   COUNTED_WINDOWS,
   LOAD_BASELINE,
+  LOAD_HEAD_PRODUCT,
   LOAD_COUNT_BUDGET,
   MEASURED_WINDOWS,
   armWindows,
@@ -309,5 +310,8 @@ describe('the pinned product', () => {
     expect(calls).toEqual([['diff', '--quiet', 'a'.repeat(40), 'HEAD', '--', 'src/']]);
     expect(productRefusal('a'.repeat(40), git(1))).toBe(`src/ differs from the pinned product ${'a'.repeat(40)} (MAWS_LOAD_HEAD_PRODUCT): this comparison would not measure that product, so it is refused`);
     expect(productRefusal('a'.repeat(40), git(128, 'fatal: bad object'))).toMatch(/cannot compare src\/ with the pinned product .*: fatal: bad object/);
+  });
+  test('the pin, when set, is a full commit id, as the mini’s job reads it', () => {
+    expect(LOAD_HEAD_PRODUCT === null || /^[0-9a-f]{40}$/.test(LOAD_HEAD_PRODUCT)).toBe(true);
   });
 });
