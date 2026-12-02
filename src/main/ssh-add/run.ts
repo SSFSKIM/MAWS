@@ -266,7 +266,9 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     cancelUnwritten(run);
     refreshUpdateLink(run);
     const values = Object.fromEntries(Object.entries({ ...(run.name === null ? {} : { name: run.name }), ...options.values }).map(([key, value]) => [key, scrub(run, value)]));
-    run.failure = { reason, step, values, technical: scrub(run, technicalOf(reason, step, options.technical)), left: options.left ?? null };
+    // a lookup that did not finish showed no install note (A21); a failed run's details still say it wasn't known
+    const unknownClaude = run.facts?.claude === null ? "\ncouldn’t tell whether Claude Code is installed: the login shell's lookup did not finish within 10 s" : '';
+    run.failure = { reason, step, values, technical: scrub(run, technicalOf(reason, step, options.technical) + unknownClaude), left: options.left ?? null };
     run.progress = null;
     log(run, `failed: ${reason}${options.left ? ` (left ${options.left})` : ''}`);
     run.facts = null; // A15: what the machine reported may carry what it reflected; the published status is all that stays

@@ -89,6 +89,16 @@ describe('§11: the run, step by step', () => {
     expect(h.status()).toMatchObject({ step: 'done', outcome: { kind: 'added', claude: true } });
   });
 
+  it('a run that fails after a Claude Code lookup that did not finish says so in its Technical details', async () => {
+    const h = await world({ machine: { claude: null, os: 'Linux', arch: 'riscv64' } });
+    await ready(h);
+    expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'unsupported' } });
+    expect(h.status().failure!.technical).toContain('couldn’t tell whether Claude Code is installed');
+    const known = await world({ machine: { os: 'Linux', arch: 'riscv64' } });
+    await ready(known);
+    expect(known.status().failure!.technical, 'a lookup that finished adds nothing').not.toContain('Claude Code');
+  });
+
   it('a Mac that runs MAWS: Connecting, Checking, Enrolling, Approve, Done, nothing copied', async () => {
     const h = await world({ machine: { os: 'Darwin', arch: 'arm64', wrapper: true, running: true } });
     const run = await ready(h);

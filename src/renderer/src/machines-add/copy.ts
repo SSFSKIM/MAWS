@@ -123,7 +123,7 @@ export const FAILURES: Record<string, Words> = {
   },
   'no-user-manager': { title: (v) => `${v.host} can’t keep mawsd running`, fix: () => 'mawsd needs systemd’s user services, which a container usually doesn’t have.' },
   'other-profile': { title: (v) => `${v.host} runs mawsd under another profile`, fix: () => 'Uninstall that one there (mawsd uninstall), then try again.' },
-  'unusual-home': { title: (v) => `MAWS can’t install in your home folder on ${v.host}`, fix: () => 'Its path has a character MAWS can’t pass to its shell there. Enroll with a code.' },
+  'unusual-home': { title: (v) => `MAWS can’t install in your home folder on ${v.host}`, fix: () => 'Its path has a character the shell there would misread. Enroll with a code.' },
   'no-room': { title: (v) => `${v.host} has no room for mawsd`, fix: (v) => `It needs ${v.n ?? ''} MB free in your home folder there.` },
   'mac-no-maws': { title: (v) => `Install MAWS on ${v.host}, then try again`, fix: null },
   'mac-not-running': { title: (v) => `Open MAWS on ${v.host}, then try again`, fix: null },
