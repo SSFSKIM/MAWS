@@ -746,7 +746,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
         e.candidate = status.candidate;
         break;
       }
-      if (now() >= answered + CANDIDATE_MS) return stopAfterCode(run, { reason: 'no-key', step: 'enrolling' });
+      if (now() >= answered + CANDIDATE_MS) return stopAfterCode(run, { reason: 'no-key', step: 'enrolling', technical: `the hub showed no key within ${CANDIDATE_MS / 1000} s` });
       await sleep(POLL_MS);
       if (!at(run, 'enrolling')) return;
     }

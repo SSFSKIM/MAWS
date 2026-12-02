@@ -715,7 +715,7 @@ describe('§12: the enroll step’s own failures, with A34’s words for what is
     const run = await ready(h);
     await pressed(h, run);
     await settled(h);
-    expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'no-key', step: 'enrolling' } });
+    expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'no-key', step: 'enrolling', technical: 'the hub showed no key within 60 s' } });
     expect(CANDIDATE_MS).toBe(60_000);
     expect(h.enrollment.status()).toBeNull();
   });
@@ -749,7 +749,7 @@ describe('A29 and A34: the keys compared, and a run that stops after the code', 
       const run = await ready(h);
       await pressed(h, run);
       await settled(h);
-      expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'no-key', step: 'enrolling', left: 'unsigned' } });
+      expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'no-key', step: 'enrolling', left: 'unsigned', technical: "the machine's keys --json named no key" } });
       expect(h.dialogs).toBe(0);
       expect(h.enrollment.status()).toBeNull();
     });
