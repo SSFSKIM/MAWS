@@ -9,11 +9,11 @@
 // U6a (the UX wave's UC-6, "How the sheet and the menus are drawn"): each menu lists its placement's `menu`-sink rows in
 // the table's order; rows naming one `submenu` fold into that submenu where its first row stands; a separator stands
 // between two neighbours whose group of ids differs. A row a later child adds needs no edit here.
-import { Menu, webContents, type BaseWindow, type MenuItemConstructorOptions } from 'electron';
+import { BrowserWindow, Menu, webContents, type BaseWindow, type MenuItemConstructorOptions } from 'electron';
 import { appWindows } from './windows'; // E2
 import type { Settings, ThemeSetting } from '@shared/ipc/schema';
 import type { EditOp } from '@shared/ipc/schema/layout'; // P4-B2 K6
-import { ACTIONS, effectiveChord, idsOf, tabChords, type ActionId, type ActionSpec, type ActionTable, type KeymapOverrides } from '@shared/keymap/actions';
+import { ACTIONS, PICKED_FROM_MENU, effectiveChord, idsOf, tabChords, type ActionId, type ActionSpec, type ActionTable, type KeymapOverrides } from '@shared/keymap/actions';
 import { pageOf } from './ipc/clients';
 import type { emit as emitEvent } from './ipc/events';
 import { emitTo, onEmitted } from './ipc/events';
@@ -90,22 +90,31 @@ const SHELL_FOCUS_ACTIONS: ReadonlySet<ActionId> = new Set([
   'go.back', 'go.forward', // UX wave U6b-5a (M3): a step shows a tab, a page or the Overview, and a browser page keeps no keyboard over it
 ]);
 
-// UX wave U3b, landing 2 (M7; the architect's key check of 2026-12-02, and the controller's rulings on M7's review): the
-// transcript's five rows act on the session pane of the app page that holds the keyboard, so they go to that page alone.
-// A browser page that holds the keyboard passes ⌘G, ⇧⌘G and the ⌥⌘ arrows to the menu unhandled, and the window's page
-// cannot tell (its document reads focused and its active element is whatever it last held), so while other contents hold
-// the keyboard, or nothing does, the rows go nowhere, from a key or a click alike.
+// UX wave U3b, landing 2 (M7; the architect's key check of 2026-12-02, the controller's rulings on M7's review and the
+// architect's on a click): the transcript's five rows act on a session pane of one app page, so they go to that page
+// alone. From a key, the page that holds the keyboard: a browser page that holds it passes ⌘G, ⇧⌘G and the ⌥⌘ arrows to
+// the menu unhandled, and the window's page cannot tell (its document reads focused and its active element is whatever it
+// last held), so while other contents hold the keyboard, or nothing does, a key goes nowhere. A click on the item asks for
+// the session's own act in so many words: it goes to the focused window's app page, which takes the keyboard (find's
+// field must not leave the typing in a browser page), marked as picked, so that page acts on its focused session pane
+// wherever its own focus sat.
 const PAGE_KEYS: ReadonlySet<ActionId> = new Set(['transcript.find', 'transcript.findNext', 'transcript.findPrevious', 'transcript.previousPrompt', 'transcript.nextPrompt']);
 function keyboardPage() {
   const focused = webContents.getFocusedWebContents();
   return focused === null ? undefined : appWindows().find((win) => win.webContents === focused)?.webContents;
 }
+function focusedWindowPage() {
+  const focused = BrowserWindow.getFocusedWindow();
+  return focused === null ? undefined : appWindows().find((win) => win === focused)?.webContents;
+}
 
-function dispatchAction(id: ActionId, arg: number | null, emit: Emit, menuWindow?: BaseWindow): void {
+function dispatchAction(id: ActionId, arg: number | null, emit: Emit, menuWindow?: BaseWindow, byKey = false): void {
   const payload = { action: id, arg };
   if (PAGE_KEYS.has(id)) {
-    const page = keyboardPage();
-    if (page) emitTo(page, 'layout.action', payload);
+    const page = byKey ? keyboardPage() : focusedWindowPage();
+    if (!page) return;
+    if (!byKey) page.focus();
+    emitTo(page, 'layout.action', byKey ? payload : { action: id, arg: PICKED_FROM_MENU });
     return;
   }
   if (!SHELL_FOCUS_ACTIONS.has(id)) {
@@ -133,7 +142,7 @@ export function menuTemplate(
     label,
     ...(accelerator ? { accelerator } : {}),
     enabled: enabled.has(id),
-    click: (_item, window) => dispatchAction(id, arg, emit, window),
+    click: (_item, window, event) => dispatchAction(id, arg, emit, window, event?.triggeredByAccelerator === true),
     ...extra,
   });
 

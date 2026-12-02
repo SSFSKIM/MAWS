@@ -3,8 +3,9 @@
 // rows' handlers, registered from `connectTranscript()`. The rows are menu rows: a region that handles one of the chords
 // itself (an editor's search, Settings' field, a document's find, the browser's ⌘F in main) keeps it from the menu, which
 // the architect's key check of 2026-12-02 confirmed on a Mac. A key a browser page receives and passes on reaches no
-// handler here: main dispatches none of the five from an accelerator while a guest holds the keyboard (`src/main/menu.ts`).
-import type { ActionId } from '@shared/keymap/actions';
+// handler here: main dispatches none of the five from an accelerator while a guest holds the keyboard; a click on the
+// menu item comes marked as picked (`src/main/menu.ts`).
+import { PICKED_FROM_MENU, type ActionId } from '@shared/keymap/actions';
 import { focusedSession } from '../composer/ComposerAppKeys';
 import { registerAction } from '../keymap/actions-runtime';
 import { modalOwnsFocus } from '../keymap/shell-navigation';
@@ -18,10 +19,11 @@ const OUTSIDE_PANES = '#region-panel, [data-region="cards"], #region-page';
 /** The session pane a transcript key acts on now, or null (decision 21): none while a modal dialog owns the focus or the
  *  focus is in a region outside the panes; else the layout's focused pane, when its tab on screen is a session's and it
  *  mounts a transcript. The focus on the page's body (a click on a transcript's bare area leaves it there) counts as the
- *  focused pane's. */
-export function sessionPaneForKeys(): PaneControls | null {
+ *  focused pane's. A row `picked` in the menu acts on that pane wherever the focus sat: the person asked for the
+ *  session's act, and the focus may be stale where a browser page held the keyboard. */
+export function sessionPaneForKeys(picked = false): PaneControls | null {
   if (modalOwnsFocus()) return null;
-  if (document.activeElement?.closest(OUTSIDE_PANES)) return null;
+  if (!picked && document.activeElement?.closest(OUTSIDE_PANES)) return null;
   if (focusedSession() === null) return null;
   const pane = document.getElementById(paneDomId(useLayout.getState().main.focusedPane));
   return pane === null ? null : paneControlsIn(pane);
@@ -43,8 +45,8 @@ const HANDLERS: Record<'transcript.find' | 'transcript.findNext' | 'transcript.f
 
 export function connectTranscriptKeys(): () => void {
   const offs = (Object.keys(HANDLERS) as (keyof typeof HANDLERS & ActionId)[]).map((id) =>
-    registerAction(id, () => {
-      const controls = sessionPaneForKeys();
+    registerAction(id, (arg) => {
+      const controls = sessionPaneForKeys(arg === PICKED_FROM_MENU);
       if (controls) HANDLERS[id](controls);
     }),
   );

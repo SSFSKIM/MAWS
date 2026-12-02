@@ -212,6 +212,10 @@ export const ACTION_IDS = Object.keys(ACTIONS) as [ActionId, ...ActionId[]];
 export type ActionTable = Readonly<Record<ActionId, ActionSpec>>;
 export const idsOf = (table: ActionTable): ActionId[] => Object.keys(table) as ActionId[];
 
+// UX wave U3b, landing 2 (M7; the architect's ruling on a menu click): `layout.action`'s arg for a transcript row a
+// person clicked in the menu, which acts on the focused session pane wherever the page's focus sat (`src/main/menu.ts`)
+export const PICKED_FROM_MENU = 1;
+
 // Ids an earlier version had, which a settings file may still carry as overrides: the keymap's schema names only the
 // ids it knows (U6a: build F's, `./build-f.ts`), so a read drops these first rather than refusing the whole file (W10:
 // ⌥Enter's hold).
