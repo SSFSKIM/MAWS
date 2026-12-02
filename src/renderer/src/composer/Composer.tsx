@@ -68,6 +68,7 @@ import { fileMentionsOf, ON_THIS_MAC } from './editor/remote-uploads'; // P5 O7 
 import { firstSendPending, sendFirstOnce, SPAWN_WORDS, spawnOnMachine, spawnTargetOf, useSpawning, useSpawnTarget } from '../sessions/remote-spawn'; // P5 O7 M4: the machine menu's spawn
 import { openDialog } from '../sessions/dialogs'; // P5 O7 M9: the machine's trust card
 import { leftThisMachine, notePrestartEdit } from '../sessions/prestart'; // ticket 851, M3
+import { noteReleasedEdit } from '../sessions/typing-resume'; // board 951
 import { useEffectiveEffort } from './effective-effort'; // W3
 import { autoFallbackNotice } from '@shared/sessions/models'; // W3
 import { workingFolder } from '@shared/sessions/working-folder';
@@ -686,7 +687,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
               handle={handle}
               client={client}
               onDocChange={setDoc}
-              onEdit={prestarts ? (edited) => notePrestartEdit(appSessionId, { empty: isEmptyDoc(edited) }, client) : undefined}
+              onEdit={prestarts ? (edited) => notePrestartEdit(appSessionId, { empty: isEmptyDoc(edited) }, client) : setup === null ? () => noteReleasedEdit(appSessionId, client) : undefined /* board 951: a released session's first keystroke acquires it */}
               onEscape={onEscape}
               onTakeBack={onTakeBack}
               onStage={(stage) => void carryForward(appSessionId, stage, takeBackDeps)}
