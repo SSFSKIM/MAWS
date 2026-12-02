@@ -658,6 +658,23 @@ The servers and clients of that file never reach the account's own `~/.ssh`: the
 - The rig gains the `add-machine-` scenes Concrete Steps lists, so the owner judges pictures of the real app.
 - A new e2e group joins the default set at the commit that adds its package script; `.github/scripts/gate-plan.test.mjs` and its fixtures pin the lists, and move with it.
 
+**As built (M6).**
+- **The picker's rows.**
+  - An enrolled row is chosen through `chooseSpawnTarget` (`src/renderer/src/sessions/remote-spawn.ts`). The machine menu now uses it too, so re-choosing the current machine keeps its checkout and setup.
+  - The row's choices are read again as the roster changes, and checked once more at the press.
+  - Update mawsd is an option of its own on the row's line. It follows main's live links (`ssh.links.changed`), not the hosts' one-time read, so it goes when the machine disconnects. `SshHosts.machine.update` is still in main's schema; nothing reads it now.
+  - An update refused `no-link` reads the links again and closes the picker without a word.
+- **Failed calls.**
+  - A failed `ssh.*` call shows "MAWS couldn’t do that. Try again." under the control that sent it: under a row for that row's start, and under the buttons for the typed Connect (`SheetForm`'s new `after` slot). It is cleared at the next press and at any step change.
+  - The typed target's shape refusal and the org's refusals stay under the field.
+  - A typed target is judged by main's parser only.
+- **Progress and step marks.** A size that is not yet known draws the quiet line up to its count ("Downloading mawsd…", "Copying to {host}…"). The running step carries `aria-current="step"`, and the marks differ by shape as well as colour.
+- **Technical details.** The disclosure is offered on every failure card: main composes `<reason> · <step>` where the step printed nothing.
+- **The e2e scene and the rig.**
+  - Beyond its three named items, the scenario carries `home` (a scratch `~/.ssh/config`, never the runner's), `build` and `machines` (the handshake builds behind the Update mark). Its `enroll` part is read again at each start, so the rig takes all 33 `add-machine-` scenes in one launch.
+  - A held approval waits for a `release-approval` file beside the scenario.
+  - The member's greyed menu is walked over the registry fixture (`MAWS_E2E_REGISTRY`). Under the Org page fixture no machine is up, and a member with none sees no machine chip at all (A2, as today).
+
 **Does not touch:** the enrollment sheet's own behaviour for a code; a machine row's Re-enroll…; desk-web's sources.
 
 **Proves:** Acceptance 1, 2, 5, 11, 12, 13 and 14 in the window, and 3, 4, 7, 8, 9 and 10 in the built app over the fake `ssh`. Component tests pin: the picker's rows with their literal details, marks, search and empty states; a typed target's refusal; each step's mark from a status, and a failed status drawn right on a sheet mounted after the failure; the name step's lock and its refusals; each question kind's dialog, its origin line and what it answers, and a challenge that imitates the passphrase sentence drawn as the server's; every reason of §12 drawn with its title, fix and details from one table; each row of A34's table, none of whose words says to unenroll; the Org row's action; the Org page's "Enroll a machine…" opening the picker.
