@@ -827,14 +827,17 @@ test.describe('over a sminos older than the set’s version 6 (B6: F.h; W18)', (
 // of its own that reads at the line's revision, and the step's `after` then takes its place, as the door's write would.
 test.describe('Reopen on the closed card (B6: F.g; K26 to K28)', () => {
   test.describe('a done task', () => {
-    test.use({ boardOptions: { store: 'reopen-a-done', side: 'before', targets: { [ASKER]: RUNNING } } });
+    test.use({ boardOptions: { targets: { [ASKER]: RUNNING } } });
 
     test('Reopen with a typed reason hands the door exactly one line; within two seconds the task is under Open, its card the open card once read, its history the reopen with its reason (K26, K27)', async ({ page, board }) => {
+      // the pin's `reopen-a-done` before its step, t1 seen: a closed card drawn from the closed list is never current
+      // (P21), so a seen for it goes only once its own read lands, which would meet the staged step first
+      seedChanged(board, (tasks) => void Object.assign(tasks.t1!, { seenSeq: tasks.t1!.agentSeq }), 'reopen-a-done');
       await page.setViewportSize({ width: 1280, height: 860 });
       await open(page, board);
       await page.getByRole('tab', { name: 'Closed' }).click();
       await expect(row(page, 't1')).toBeVisible({ timeout: 10_000 });
-      await seeFirst(page, board, 't1'); // t1 reads Updated: its row's press sends the seen, applied with nothing staged
+      await row(page, 't1').click();
       await expect(card(page, 't1').locator('[data-task-closing="done"]')).toBeVisible();
       await expect(card(page, 't1').locator('[data-task-closing="done"] + p')).toHaveText('It is kept for 30 days.');
       await expect(reasonField(page, 't1')).toHaveAttribute('placeholder', 'Why you reopen it (optional)');

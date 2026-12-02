@@ -2195,9 +2195,9 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(cardButton(page, 't1', 'Comment')).toBeDisabled();
     await noteField(page, 't1').fill('which account?');
     await cardButton(page, 't1', 'Comment').click();
-    await expect.poll(() => board.acts().length, { timeout: 10_000 }).toBe(2);
-    expect(board.acts()[1]!.stdin.split('\n').filter((line) => line !== '')).toHaveLength(1);
-    expect(lineOf(board.acts()[1]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'comment', task: 't1', text: 'which account?', wake: null });
+    await expect.poll(() => board.acts().length, { timeout: 10_000 }).toBe(1);
+    expect(board.acts()[0]!.stdin.split('\n').filter((line) => line !== '')).toHaveLength(1);
+    expect(lineOf(board.acts()[0]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'comment', task: 't1', text: 'which account?', wake: null });
     await expect(noteField(page, 't1')).toHaveValue('', { timeout: 10_000 });
 
     board.stageOn('done-current', 't1');
@@ -2538,12 +2538,15 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const c = await begin(undefined, undefined, { env: boardEnv({ store: 'reopen-a-done' }) });
     const { page } = c;
     const board = boardOf(c);
+    // t1 seen: a closed card drawn from the closed list is never current (Q5), so a seen for it would go only once its
+    // own read landed, and would meet the staged step first
+    board.changed('reopen-a-done', 'before', 4, (tasks) => void Object.assign(tasks.t1!, { seenSeq: tasks.t1!.agentSeq }));
     await wideWindows(c);
     await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await boardPage(page).getByRole('tab', { name: 'Closed' }).click();
     await expect(taskRow(page, 't1')).toBeVisible({ timeout: 10_000 });
-    await seeFirst(c, 't1'); // t1 reads Updated: its row's press sends the seen, with nothing staged
+    await taskRow(page, 't1').getByRole('button').first().click();
     await expect(taskCard(page, 't1').locator('[data-task-closing="done"] + p')).toHaveText('It is kept for 30 days.');
     await expect(reasonOf(page, 't1')).toHaveAttribute('placeholder', 'Why you reopen it (optional)');
 
@@ -2551,9 +2554,9 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await reasonOf(page, 't1').fill('the console still asks for a login');
     await cardButton(page, 't1', 'Reopen').click();
     const by = Date.now() + 2_000;
-    await expect.poll(() => board.acts().length, { timeout: 10_000 }).toBe(2);
-    expect(board.acts()[1]!.stdin.split('\n').filter((line) => line !== '')).toHaveLength(1);
-    expect(lineOf(board.acts()[1]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'reopen', task: 't1', revision: 2, text: 'the console still asks for a login' });
+    await expect.poll(() => board.acts().length, { timeout: 10_000 }).toBe(1);
+    expect(board.acts()[0]!.stdin.split('\n').filter((line) => line !== '')).toHaveLength(1);
+    expect(lineOf(board.acts()[0]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'reopen', task: 't1', revision: 2, text: 'the console still asks for a login' });
     await expect(cardButton(page, 't1', 'Done')).toBeVisible({ timeout: Math.max(1, by - Date.now()) });
     expect(board.task('t1').state).toBe('open');
     const reopened = taskCard(page, 't1').locator('[data-task-event]').last();
