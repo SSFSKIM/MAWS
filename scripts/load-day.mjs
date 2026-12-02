@@ -465,15 +465,19 @@ export async function start(options, deps) {
     say(`load-day start: refused, nothing written. ${dir} ${problem}.\n`);
     return 1;
   }
-  const until = deps.now() + hours * HOUR_MS;
-  const staged = join(profile, `${SWITCH_FILE}.${process.pid}`);
-  try {
-    unlinkSync(staged); // a staging file an interrupted start left
-  } catch {
-    // none
+  // A start run again on this reading leaves its switch file as it is: a probe started under it stops when it changes
+  // (M0), so rewriting it would stop the roles just restarted for this retry. Only the freshness cutoff is this run's.
+  const until = continuing ? current.until : deps.now() + hours * HOUR_MS;
+  if (!continuing) {
+    const staged = join(profile, `${SWITCH_FILE}.${process.pid}`);
+    try {
+      unlinkSync(staged); // a staging file an interrupted start left
+    } catch {
+      // none
+    }
+    writeNew(staged, JSON.stringify({ dir, until }));
+    renameSync(staged, join(profile, SWITCH_FILE));
   }
-  writeNew(staged, JSON.stringify({ dir, until }));
-  renameSync(staged, join(profile, SWITCH_FILE));
   const switchAt = deps.now();
   const { signalled, left, uncaught } = signalRoles(deps, profile, identities);
   // Fresh lines from every role signalled, and from each not signalled (one that started as the switch file was written
@@ -486,7 +490,7 @@ export async function start(options, deps) {
     if (silent.length === 0 || deps.now() >= deadline) break;
     await deps.sleep(500);
   }
-  say(`load-day start: profile ${profile}\n`);
+  say(`load-day start: profile ${profile}${continuing ? ' (the reading begun earlier, its switch file kept as it was)' : ''}\n`);
   for (const role of ROLES) {
     const mine = identities.filter((one) => one.role === role);
     if (mine.length === 0) say(`  ${pad(role, 12)} not running; it reads the switch file when it starts\n`);

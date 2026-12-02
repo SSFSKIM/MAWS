@@ -15,7 +15,7 @@ import { getHeapSnapshot } from 'node:v8';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { heapOwners } from './heap-owners.mjs';
-import { caughtMasks, classify, discover, lstartOf, metricName, outside, parseCaught, parsePs, reduceDay, start, summarize } from './load-day.mjs';
+import { CAUGHT_ABI, caughtMasks, classify, discover, lstartOf, metricName, outside, parseCaught, parsePs, reduceDay, start, summarize } from './load-day.mjs';
 
 const SESSION = '5eed0000-dead-4bee-8000-00000000f00d';
 const SECRET_PATH = '/Users/somebody/Projects/secret-launch';
@@ -214,28 +214,66 @@ test('the caught-signal mask: SIGUSR2 is bit 30 of the kernel\'s p_sigcatch, rea
   for (const abi of ['abi 26 arm64', 'abi 28 arm64', 'abi 27 x86_64', 'abi - -', '']) assert.deepEqual(parseCaught(`${abi}\n${rows}`), new Map(), abi);
 });
 
-// Two throwaway node processes, one with a SIGUSR2 listener and one without, read through the developer tools' python3
-const developer = (() => {
-  if (process.platform !== 'darwin') return null;
+// Two throwaway node processes, one with a SIGUSR2 listener and one without, read as the reader reads them: on a system
+// of the allowlist (the developer tools' python3 says which), the listener's caught and the other's not; anywhere else,
+// nothing read
+const readerSystem = (() => {
   try {
-    const path = execFileSync('/usr/bin/xcode-select', ['-p'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    return existsSync(join(path, 'usr', 'bin', 'python3')) ? path : null;
+    const developer = execFileSync('/usr/bin/xcode-select', ['-p'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const python = join(developer, 'usr', 'bin', 'python3');
+    if (!existsSync(python)) return null;
+    const [macos, arch] = execFileSync(python, ['-I', '-c', "import platform; print(platform.mac_ver()[0].split('.')[0] or '-', platform.machine() or '-')"], { encoding: 'utf8' }).trim().split(' ');
+    return { macos, arch };
   } catch {
-    return null;
+    return null; // not macOS, or no developer tools
   }
 })();
 
-test('the caught-signal mask as this Mac\'s kernel records it', { skip: developer === null && 'needs macOS with the developer tools' }, async () => {
+test('the caught-signal mask as this system\'s kernel records it, read only on a verified system', async () => {
+  const verified = readerSystem !== null && CAUGHT_ABI.some(({ macos, arch }) => macos === readerSystem.macos && arch === readerSystem.arch);
   const child = (code) => spawn(process.execPath, ['-e', `${code}; process.stdout.write('ready\\n'); setInterval(() => {}, 1000)`], { stdio: ['ignore', 'pipe', 'ignore'] });
   const listening = child("process.on('SIGUSR2', () => {})");
   const plain = child('');
   try {
     await Promise.all([once(listening.stdout, 'data'), once(plain.stdout, 'data')]);
-    assert.deepEqual(caughtMasks([listening.pid, plain.pid, 0x7ffffff0]), new Map([[listening.pid, true], [plain.pid, false]]));
+    assert.deepEqual(caughtMasks([listening.pid, plain.pid, 0x7ffffff0]), verified ? new Map([[listening.pid, true], [plain.pid, false]]) : new Map());
   } finally {
     listening.kill();
     plain.kill();
   }
+});
+
+test('start run again on the same reading keeps its switch file, so roles restarted under it report, with every mask unread', async () => {
+  const { deps, kills, out, state } = fakeDeps({ unreadable: [100, 200, 201, 110, 220, 221] });
+  assert.equal(await start({ profile, hours: 24, dir: null }, deps), 1);
+  assert.deepEqual(kills, []);
+  assert.match(out.join(''), /mawsd\s+pid 200: not signalled: its caught-signal mask could not be read/);
+  const written = readFileSync(join(profile, 'load-probe.json'), 'utf8');
+  // an hour on, the owner has restarted each role as its line said: each new process read the switch file at its start,
+  // and probes while the file says what it read (M0)
+  await deps.sleep(3_600_000);
+  rmSync(join(profile, 'SingletonLock'));
+  symlinkSync('a-host-110', join(profile, 'SingletonLock'));
+  const restarted = [
+    { pid: 110, ppid: 1, role: 'main', args: exe() },
+    { pid: 220, ppid: 1, role: 'mawsd', args: `${exe()} --disable-sigusr1 ${asar()}/out/main/mawsd.js run --unit --dir ${profile}/mawsd` },
+    { pid: 221, ppid: 220, role: 'engine-host', args: `maws-supervisor --disable-sigusr1 ${asar()}/out/main/index-abc.js --detached ${profile}/supervisor` },
+  ];
+  state.rows = [...state.rows.filter((row) => ![100, 200, 201].includes(row.pid)), ...restarted.map(({ pid, ppid, args }) => ({ pid, ppid, start: lstartOf(deps.now()), args }))];
+  const sleep = deps.sleep;
+  deps.sleep = async (ms) => {
+    await sleep(ms);
+    if (readFileSync(join(profile, 'load-probe.json'), 'utf8') !== written) return; // changed: each probe has stopped
+    for (const { pid, role } of restarted) writeFileSync(join(dir, `${role}-${pid}.jsonl`), `${JSON.stringify({ at: deps.now(), role, pid })}\n`, { flag: 'a' });
+  };
+  out.length = 0;
+  assert.equal(await start({ profile, hours: 24, dir: null }, deps), 0, out.join(''));
+  assert.deepEqual(kills, []);
+  assert.equal(readFileSync(join(profile, 'load-probe.json'), 'utf8'), written, 'the switch file is untouched');
+  const text = out.join('');
+  assert.match(text, /the reading begun earlier, its switch file kept as it was/);
+  for (const { pid, role } of restarted) assert.match(text, new RegExp(`${role}\\s+pid ${pid}: reporting`));
+  assert.match(text, /The day has started/);
 });
 
 test('start refuses with mawsd not running, and over an earlier reading\'s files', async () => {
