@@ -50,10 +50,10 @@ export function restoreHistory(webContents: WebContents, { entries, index }: Pag
   return webContents.navigationHistory.restore({ entries, index });
 }
 
-/** Scrolls the page to `scroll` once its next load finishes, if that load is of `url`. */
-export function scrollAfterLoad(webContents: WebContents, url: string, scroll: ScrollOffsets): void {
+/** Scrolls the page to `scroll` once its next load finishes, if that load is of `url` and is still the one asked for (`current`). */
+export function scrollAfterLoad(webContents: WebContents, url: string, scroll: ScrollOffsets, current: () => boolean): void {
   webContents.once('did-finish-load', () => {
-    if (webContents.isDestroyed() || webContents.getURL() !== url) return; // the address asked for is not what loaded
+    if (webContents.isDestroyed() || !current() || webContents.getURL() !== url) return; // superseded, or not what loaded
     webContents.executeJavaScriptInIsolatedWorld(SCROLL_WORLD_ID, [{ code: `scrollTo(${scroll.x}, ${scroll.y})` }]).catch(() => {});
   });
 }

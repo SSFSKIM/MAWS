@@ -1049,7 +1049,7 @@ describe('TabStore: a tab suspended unseen, and its return (perf-under-load M8, 
         return view;
       },
     });
-    return { h, made, start: () => void (restoring = true), fail: () => reject(new Error('ERR_CONNECTION_REFUSED (-102)')) };
+    return { h, made, start: () => void (restoring = true), fail: (message = 'ERR_CONNECTION_REFUSED (-102) loading \'https://a.test/two\'') => reject(new Error(message)) };
   };
   const suspendedAtTwo = async (h: ReturnType<typeof harness>) => {
     const { tabId } = open(h, 'https://a.test/two').tab;
@@ -1097,6 +1097,42 @@ describe('TabStore: a tab suspended unseen, and its return (perf-under-load M8, 
     expect(view.webContents.loadURL).toHaveBeenCalledWith('https://a.test/two');
     expect(h.entry(tabId).tab).toMatchObject({ loading: true, loadError: null });
     expect(appliedOffsets(view)).toEqual([[{ code: 'scrollTo(0, 900)' }]]);
+  });
+
+  it('Stop on a pending restore cancels it: its abort starts no plain load, nor does a bare abort', async () => {
+    for (const how of ['stop', 'abort'] as const) {
+      const { h, made, start, fail } = fallingBack('later');
+      const tabId = await suspendedAtTwo(h);
+      start();
+      h.store.resume(tabId);
+      const view = made.at(-1)!;
+      if (how === 'stop') {
+        h.store.loadStopRequested(tabId); // navigation.ts's Stop (the chrome's button, Esc)
+        fail('ERR_CONNECTION_REFUSED (-102) loading \'https://a.test/two\''); // whatever the rejection says
+      } else fail('ERR_ABORTED (-3) loading \'https://a.test/two\'');
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(view.webContents.loadURL).not.toHaveBeenCalled();
+      expect(view.webContents.once).not.toHaveBeenCalled();
+    }
+  });
+
+  it('the fallback\'s offsets belong to its own load: Stop, or a later load of the same address, never takes them', async () => {
+    for (const later of ['stop', 'again'] as const) {
+      const { h, made, start, fail } = fallingBack('later');
+      const tabId = await suspendedAtTwo(h);
+      start();
+      h.store.resume(tabId);
+      const view = made.at(-1)!;
+      vi.spyOn(console, 'warn').mockImplementationOnce(() => {});
+      fail();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(view.webContents.loadURL).toHaveBeenCalledWith('https://a.test/two');
+      if (later === 'stop') h.store.loadStopRequested(tabId);
+      else h.store.load(tabId, 'https://a.test/two');
+      expect(appliedOffsets(view)).toEqual([]);
+    }
   });
 
   it('a restore that fails after a newer navigation command, or after its page committed, loads nothing over it', async () => {

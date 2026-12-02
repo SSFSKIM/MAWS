@@ -517,10 +517,16 @@ export class TabStore {
   // the command cleared is kept until its navigation lands (`loadStopped`); a second command keeps the first's.
   beginNavigation(tabId: string, patch: TabPatch = {}): void {
     const entry = this.require(tabId);
-    this.navigations.set(entry, (this.navigations.get(entry) ?? 0) + 1); // M8: a restore's fallback yields to a later one
+    this.commanded(entry); // M8: a restore's fallback yields to a later command
     const { url, loadError, crashed } = entry.tab;
     entry.pending ??= { url, loadError, crashed };
     this.update(tabId, { ...patch, loading: true, loadError: null, crashed: null, failed: null });
+  }
+
+  // M8: the person stopped the tab's load (navigation.ts's Stop, Esc), which starts no navigation: a restore it cut short
+  // is cancelled, not failed, so its fallback loads nothing, and a fallback's pending offsets are not applied.
+  loadStopRequested(tabId: string): void {
+    this.commanded(this.require(tabId));
   }
 
   // A main-frame `did-navigate`: a committed, non-error document.
@@ -617,12 +623,14 @@ export class TabStore {
     const url = history.entries[history.index]!.url;
     this.beginNavigation(entry.tab.tabId, { url });
     const restoring = this.navigations.get(entry);
+    const current = (attempt: number | undefined) => this.entries.get(entry.tab.tabId) === entry && entry.view === view && !wc.isDestroyed() && this.navigations.get(entry) === attempt;
     const fallback = (error: unknown): boolean => {
-      const current = this.entries.get(entry.tab.tabId) === entry && entry.view === view && !wc.isDestroyed() && this.navigations.get(entry) === restoring && !entry.committed;
-      if (!current) return false;
+      if (!current(restoring) || entry.committed || aborted(error)) return false; // superseded, landed, or cancelled
       console.warn('[browser] a suspended page’s history could not be restored; loading its address:', error instanceof Error ? error.message : error);
-      if (scroll) scrollAfterLoad(wc, url, scroll);
-      return this.navigateView(entry, url);
+      if (!this.navigateView(entry, url)) return false;
+      const attempt = this.navigations.get(entry);
+      if (scroll) scrollAfterLoad(wc, url, scroll, () => current(attempt)); // this load's alone: a later command drops them
+      return true;
     };
     try {
       restoreHistory(wc, history).catch((error: unknown) => void fallback(error));
@@ -630,6 +638,10 @@ export class TabStore {
     } catch (error) {
       return fallback(error);
     }
+  }
+
+  private commanded(entry: TabEntry): void {
+    this.navigations.set(entry, (this.navigations.get(entry) ?? 0) + 1);
   }
 
   private navigateView(entry: TabEntry, url: string, load?: LoadURLOptions): boolean {
@@ -836,3 +848,10 @@ export class TabStore {
   }
 }
 
+
+// M8: a load that was aborted (ERR_ABORTED, -3: stopped, or replaced by another navigation) rather than failed; Electron's
+// load rejections carry Chromium's error name and code
+function aborted(error: unknown): boolean {
+  const { code, errno, message } = (error ?? {}) as { code?: unknown; errno?: unknown; message?: unknown };
+  return code === 'ERR_ABORTED' || errno === -3 || (typeof message === 'string' && /ERR_ABORTED|\(-3\)/.test(message));
+}
