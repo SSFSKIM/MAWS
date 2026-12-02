@@ -44,6 +44,10 @@ export function parseDirective(text) {
 
 // The one file a session's tool rounds keep rewriting, relative to its folder
 export const toolFileOf = (sessionId) => `load-scratch/${sessionId.slice(0, 8)}.md`;
+// Whether a directive's k-th tool result (from 1) carries the profile's image: one in `every`, half a period in, counted
+// within the directive, so a replay of a directive carries its images where it did whatever ran before it in the process,
+// and a directive of n results carries n / every of them rounded to the nearest whole image.
+export const carriesImage = (k, every) => k % every === Math.floor(every / 2) % every;
 
 // A frame's counts key: its type; a stream row's event, a delta's subtype beside it; a system row's subtype
 export function kindOf(frame) {

@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { join } from 'node:path';
 import { TEST_FIXTURE_DIR } from './fixtures';
-import { BURST_FENCE_LAST_LINE, PROFILE_FIXTURE, expectedFrames, framesOfDirectives, kindOf, planDirective, readProfiles, toolFileOf, type PlanStep } from './load-profile.mjs';
+import { BURST_FENCE_LAST_LINE, PROFILE_FIXTURE, carriesImage, expectedFrames, framesOfDirectives, kindOf, planDirective, readProfiles, toolFileOf, type PlanStep } from './load-profile.mjs';
 
 const profiles = readProfiles(join(TEST_FIXTURE_DIR, PROFILE_FIXTURE));
 const STREAM = 'stream_event:';
@@ -123,6 +123,15 @@ describe('the stream profiles', () => {
     expect(text.split(BURST_FENCE_LAST_LINE)).toHaveLength(2); // in the last line only
     const assistant = steps.find((s) => s.kind === 'assistant')!;
     expect(assistant.text).toBe(text); // the completed block is every delta
+  });
+
+  it('places a directive’s images by its own tool results, half a period in, so a replay of it carries them where it did', () => {
+    const at = (n: number, every: number) => Array.from({ length: n }, (_, i) => i + 1).filter((k) => carriesImage(k, every));
+    expect(at(60, 20)).toEqual([10, 30, 50]);
+    expect(at(9, 20)).toEqual([]); // under half a period: none
+    expect(at(14, 20)).toEqual([10]); // the rate rounded to the nearest whole image
+    expect(at(3, 2)).toEqual([1, 3]);
+    expect(at(3, 1)).toEqual([1, 2, 3]);
   });
 
   it('names the tool file under one directory, by a short id', () => {

@@ -56,7 +56,8 @@
 // appends the prompt and each completed message as a transcript record to `<the store's projects>/<the folder's slug>/
 // <session id>.jsonl` (src/engine-host/fs/paths.ts's own functions, imported through Node's type stripping, which the
 // wrapper switches on and quiets), a resume continuing the chain, and writes each tool round's file (load-profile's
-// toolFileOf) into its folder; a `:noappend` directive writes neither. Its counts file is one per process,
+// toolFileOf) into its folder; a `:noappend` directive appends no record and writes its tool files as ever. A tool result
+// carries the image where load-profile's carriesImage places it in the directive. Its counts file is one per process,
 // `<MAWS_LATENCY_STUB_COUNTS_FILE>/<session id>-<pid>.json` (one wrapper serves every session), written atomically at
 // start, on SIGUSR2 (which does nothing else; `ack` echoes the token in `<counts>/request`), at each directive's result
 // and at exit (`exited`); its fields are load-profile.d.mts's LoadCounts. MAWS_LATENCY_STUB_NO_SAMPLES=1 writes no samples file.
@@ -69,7 +70,7 @@ import process from 'node:process';
 import { clearInterval, setInterval, setTimeout } from 'node:timers';
 import { fileURLToPath } from 'node:url';
 import { crc32, deflateSync } from 'node:zlib';
-import { kindOf, parseDirective, planDirective, readProfiles, toolFileOf } from './load-profile.mjs';
+import { carriesImage, kindOf, parseDirective, planDirective, readProfiles, toolFileOf } from './load-profile.mjs';
 
 const MARKERS_PER_TURN = 300;
 const PACE_MS = 10;
@@ -316,7 +317,6 @@ async function startLoad(profilePath) {
     exited: false,
   };
   let lastUuid = lastUuidOf(transcript); // a resume continues the chain
-  let toolResults = 0; // across directives, for the image's one in `imageEvery`
   let image = null;
   let askTimer = null;
   const asks = new Set();
@@ -425,8 +425,8 @@ async function startLoad(profilePath) {
     return frame;
   }
   function toolResult(step, d) {
-    toolResults += 1;
-    const withImage = toolResults % profiles.realistic.imageEvery === 0;
+    d.toolResults += 1;
+    const withImage = carriesImage(d.toolResults, profiles.realistic.imageEvery);
     const { text, file } = step.toolResult;
     image ??= withImage ? pngBase64(profiles.realistic.imageBase64Bytes) : null;
     const content = withImage ? [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: image } }, { type: 'text', text }] : text;
@@ -436,12 +436,11 @@ async function startLoad(profilePath) {
       f.tool_result_meta = f.tool_result_meta.map((meta) => ({ ...meta, id: d.toolId }));
     });
     if (withImage) state.images += 1;
-    if (d.entry.append) {
-      const path = join(cwd, toolFileOf(sessionId));
-      mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, file);
-      state.toolWrites += 1;
-    }
+    // the tool file is the workload's (the files watch, Review), written whether or not the transcript is appended to
+    const path = join(cwd, toolFileOf(sessionId));
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, file);
+    state.toolWrites += 1;
     record(d.entry.append, { type: 'user', message: frame.message, toolUseResult: frame.tool_use_result, uuid: frame.uuid, timestamp: frame.timestamp });
     return frame;
   }
@@ -500,7 +499,7 @@ async function startLoad(profilePath) {
       }
       const entry = { profile, seconds, startedAt: Date.now(), endedAt: null, playedSeconds: 0, append };
       state.directives.push(entry);
-      const d = { user, entry, messageId: null, requestId: null, toolId: null, ids: new Map([[p4Session, sessionId], [recordedSession, sessionId], [recordedPrompt.uuid, user.uuid], ...p4Prompts.map((id) => [id, user.uuid])]) };
+      const d = { user, entry, toolResults: 0, messageId: null, requestId: null, toolId: null, ids: new Map([[p4Session, sessionId], [recordedSession, sessionId], [recordedPrompt.uuid, user.uuid], ...p4Prompts.map((id) => [id, user.uuid])]) };
       const start = performance.now();
       for (let i = 0; i < plan.steps.length;) {
         const { at } = plan.steps[i];

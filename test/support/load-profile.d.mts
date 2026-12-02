@@ -79,6 +79,7 @@ export interface LoadCounts {
 export function readProfiles(path: string): Profiles;
 export function parseDirective(text: string): { profile: string; seconds: number; append: boolean } | null;
 export function toolFileOf(sessionId: string): string;
+export function carriesImage(k: number, every: number): boolean;
 export function kindOf(frame: unknown): string;
 export function planDirective(profiles: Profiles, name: string, seconds: number, options?: { sessionId?: string }): Plan;
 export function expectedFrames(profiles: Profiles, name: string, seconds: number, options?: { complete?: boolean }): Record<string, number>;

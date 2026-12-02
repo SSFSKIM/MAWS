@@ -23,7 +23,7 @@ import { MAX_LINE_CHARS, spawnEngine } from '../../src/engine-host/transport';
 import { FIXTURE_ENGINE_VERSION } from './engine-pin';
 import { TEST_FIXTURE_DIR } from './fixtures';
 import { writeLatencyEngine } from './latency-engine';
-import { BURST_FENCE_LAST_LINE, PROFILE_FIXTURE, expectedFrames, framesOfDirectives, kindOf, readProfiles, toolFileOf, type LoadCounts, type Profiles } from './load-profile.mjs';
+import { BURST_FENCE_LAST_LINE, PROFILE_FIXTURE, carriesImage, expectedFrames, framesOfDirectives, kindOf, readProfiles, toolFileOf, type LoadCounts, type Profiles } from './load-profile.mjs';
 
 type Frame = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any -- wire frames, read field by field
 const PROMPT_MS = 300;
@@ -222,7 +222,8 @@ describe('the latency stub in load mode', () => {
     expect(results.map((f) => f.message.content[0].tool_use_id)).toEqual(toolIds);
     expect(results).toHaveLength(3); // 300 rows: three rounds
     const images = results.filter((f) => Array.isArray(f.message.content[0].content));
-    expect(images).toHaveLength(1); // the second of three, at one in two
+    expect(results.map((f) => Array.isArray(f.message.content[0].content))).toEqual([1, 2, 3].map((k) => carriesImage(k, 2))); // the planner's positions
+    expect(images).toHaveLength(2); // the first and third of three, at one in two from half a period in
     const image = images[0]!.message.content[0].content.find((b: Frame) => b.type === 'image');
     expect(image.source.data.length).toBeGreaterThanOrEqual(1_048_576);
     expect(Buffer.from(image.source.data, 'base64').subarray(1, 4).toString()).toBe('PNG');
@@ -248,7 +249,7 @@ describe('the latency stub in load mode', () => {
     expect(readFileSync(join(s.cwd, toolFileOf(sessionId)), 'utf8')).toMatch(/^# Load scratch\n\nRound 3\./);
 
     const counts = readCounts(countsFile(s, sessionId, child.pid!)); // written at the result
-    expect(counts).toMatchObject({ sessionId, pid: child.pid, transcript: path, transcriptBytes: size, transcriptAppended: size, toolWrites: 3, images: 1, plainTurns: 0 });
+    expect(counts).toMatchObject({ sessionId, pid: child.pid, transcript: path, transcriptBytes: size, transcriptAppended: size, toolWrites: 3, images: 2, plainTurns: 0 });
     expect(counts.frames).toEqual(tally(frames));
     expect(counts.directives).toEqual([{ profile: 'realistic', seconds: 2, startedAt: expect.any(Number), endedAt: expect.any(Number), playedSeconds: 2, append: true }]);
     child.stdin!.end();
@@ -334,19 +335,36 @@ describe('the latency stub in load mode', () => {
     expect(counts.transcriptAppended).toBe(statSync(path).size - firstSize);
   });
 
-  it('plays a :noappend directive’s frames exactly, writing no record and no tool file', { timeout: 20_000 }, async () => {
+  it('plays a :noappend directive as the same replay as an appended one (frames, image positions, tool writes), writing no record', { timeout: 20_000 }, async () => {
     const s = scratch();
     const sessionId = randomUUID();
     const { child, out } = start(s, ['--session-id', sessionId]);
-    const user = prompt('load:realistic:2:noappend');
-    send(child, user);
+    const replay = (frames: Frame[], uuid: string) => {
+      const own = directiveFrames(frames, uuid);
+      return { tally: tally(own), images: own.filter((f) => f.type === 'user' && Array.isArray(f.message.content) && Array.isArray(f.message.content[0].content)).length };
+    };
+    const quiet = prompt('load:realistic:2:noappend');
+    send(child, quiet);
     await out.next(isEnd);
-    expect(tally(directiveFrames(out.frames, user.uuid))).toEqual(expectedFrames(s.profiles, 'realistic', 2));
-    const counts = readCounts(countsFile(s, sessionId, child.pid!));
-    expect(counts.directives).toMatchObject([{ profile: 'realistic', seconds: 2, playedSeconds: 2, append: false }]);
-    expect(counts).toMatchObject({ transcriptBytes: 0, transcriptAppended: 0, toolWrites: 0 });
+    const file = countsFile(s, sessionId, child.pid!);
+    await expect.poll(() => readCounts(file).directives.at(-1)?.endedAt ?? null, { timeout: 5_000 }).not.toBeNull(); // written just after the result
+    const first = readCounts(file);
+    expect(first.directives).toMatchObject([{ profile: 'realistic', seconds: 2, playedSeconds: 2, append: false }]);
+    expect(first).toMatchObject({ transcriptBytes: 0, transcriptAppended: 0, toolWrites: 3, images: 2 });
     expect(existsSync(transcriptOf(s, sessionId))).toBe(false);
-    expect(existsSync(join(s.cwd, toolFileOf(sessionId)))).toBe(false);
+    expect(existsSync(join(s.cwd, toolFileOf(sessionId)))).toBe(true); // the tool file is the workload's, written either way
+
+    const loud = prompt('load:realistic:2');
+    send(child, loud);
+    await out.next((f) => isEnd(f) && f.command_uuid === loud.uuid);
+    await expect.poll(() => readCounts(file).directives.at(-1)?.endedAt ?? null, { timeout: 5_000 }).not.toBeNull();
+    const second = readCounts(file);
+    expect(second).toMatchObject({ toolWrites: 6, images: 4 }); // the same again: the image ordinal is the directive's own
+    expect(second.transcriptAppended).toBeGreaterThan(0);
+    const a = replay(out.frames, quiet.uuid);
+    const b = replay(out.frames, loud.uuid);
+    expect(a).toEqual(b);
+    expect(a.tally).toEqual(expectedFrames(s.profiles, 'realistic', 2));
     child.stdin!.end();
     expect(await exited(child)).toBe(0);
   });
