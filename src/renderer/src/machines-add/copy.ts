@@ -105,7 +105,14 @@ export const FAILURES: Record<string, Words> = {
   'refused-port': { title: (v) => `${v.host} isn’t accepting SSH connections`, fix: () => 'Check that an SSH server runs there, and the port.' },
   auth: { title: (v) => `${v.host} didn’t accept your sign-in`, fix: () => 'Check the user name, and that your key is in authorized_keys there.' },
   'host-key-refused': { title: (v) => `${v.origin ?? v.host} wasn’t trusted`, fix: () => 'Nothing was connected or saved.' },
-  'host-key-changed': { title: (v) => `${v.host}’s host key has changed`, fix: (v) => `If you expected this, remove the old key with ssh-keygen ${v.file ? `-f ${shellWord(v.file)} ` : ''}-R ${shellWord(v.hostname || v.host)}, then try again. If not, don’t connect.` },
+  // the command only for the entry and the file ssh itself named; neither is ever guessed from the alias
+  'host-key-changed': {
+    title: (v) => `${v.host}’s host key has changed`,
+    fix: (v) =>
+      v.file && v.hostname
+        ? `If you expected this, remove the old key with ssh-keygen -f ${shellWord(v.file)} -R ${shellWord(v.hostname)}, then try again. If not, don’t connect.`
+        : 'If you expected this, remove the old key from your known_hosts, then try again. If not, don’t connect.',
+  },
   'host-key-strict': { title: (v) => `${v.host}’s key isn’t in your known_hosts`, fix: () => 'Your SSH config refuses hosts it doesn’t know. Connect to it once in a terminal, then try again.' },
   cancelled: { title: () => 'Sign-in cancelled', fix: () => 'Nothing was installed.' },
   'connection-lost': { title: (v) => `The connection to ${v.host} closed`, fix: () => 'Try again.' },
@@ -147,7 +154,7 @@ export const FAILURES: Record<string, Words> = {
   'hub-name-taken': { title: (v) => `The hub already has a machine named ${name(v)}`, fix: () => 'Choose another name.' },
   'hub-refused': { title: (v) => `The hub refused ${v.host}`, fix: () => 'Try again.' },
   enroll: { title: (v) => `${v.host} couldn’t be enrolled`, fix: () => 'Try again.' },
-  'no-key': { title: (v) => `The hub hasn’t shown ${v.host}’s key`, fix: () => 'Try again.' },
+  'no-key': { title: (v) => `MAWS couldn’t check ${v.host}’s key`, fix: () => 'Try again.' },
   'keys-mismatch': { title: () => 'The keys don’t match', fix: (v) => `The key the hub shows isn’t the one on ${v.host}. Nothing was signed. If it happens again, don’t add this machine.` },
   'install-stopped': { title: () => 'Stopped', fix: (v) => `mawsd may still finish installing on ${v.host}. Pick ${v.host} again to enroll it.` },
   stopped: { title: () => 'Stopped', fix: null }, // its fix is A34's words for what is known, which every failure after the code carries
