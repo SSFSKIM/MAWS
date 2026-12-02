@@ -278,14 +278,16 @@ export function TaskList(props: TaskListProps) {
     onView(withFilters(view, tab, NO_FILTER));
     onSearch('');
   };
+  // K25 stands wherever a tab's filters or the search leave it no row, its list empty or not: a kept project or
+  // tag whose last task has gone must not read as an empty board with nothing to clear it
+  const narrowed = (filters: BoardFilters) => Object.values(filters).some((value) => value !== null) || search.trim() !== '';
   const tabRead = tab === 'open' ? board : closed;
   const hidden = tab === 'open' ? { shown: opened.shown, total: openTasks.length, blocking: opened.hidden.blocking } : { shown: listed.shown, total: closedTasks.length, blocking: 0 };
 
   const openList = () => {
     if (board === null) return trouble === null ? null : <ReadNote trouble={trouble} />;
     if (!board.ok) return <ReadNote read={board} />;
-    if (openTasks.length === 0) return <InPlace note="empty" first={W.empty} second={W.emptyNote} />;
-    if (opened.shown === 0) return <InPlace note="no-match" first={W.noMatch} onShowAll={showAll} />;
+    if (opened.shown === 0) return narrowed(view.open.filters) ? <InPlace note="no-match" first={W.noMatch} onShowAll={showAll} /> : <InPlace note="empty" first={W.empty} second={W.emptyNote} />;
     return opened.groups.map((group) => (
       <section key={group.class} className="flex min-w-0 flex-col" data-task-group={group.class}>
         <h3 className={HEADING}>
@@ -318,10 +320,12 @@ export function TaskList(props: TaskListProps) {
             {closedTrouble === 'unavailable' ? W.servicesDown : W.noAnswer}
           </p>
         )}
-        {closedTasks.length === 0 ? (
-          <InPlace note="no-closed" first={W.noClosed} />
-        ) : listed.shown === 0 ? (
-          <InPlace note="no-match" first={W.noMatch} onShowAll={showAll} />
+        {listed.shown === 0 ? (
+          narrowed(view.closed.filters) ? (
+            <InPlace note="no-match" first={W.noMatch} onShowAll={showAll} />
+          ) : (
+            <InPlace note="no-closed" first={W.noClosed} />
+          )
         ) : (
           <ul aria-label={W.closed} className="m-0 flex list-none flex-col gap-px p-0">
             {listed.rows.map((task) => (

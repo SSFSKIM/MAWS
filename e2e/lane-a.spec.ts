@@ -2034,7 +2034,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     return {
       heard,
       acts: () => heard().filter((call) => call.argv.join(' ') === 'task act'),
-      targets: (target: Record<string, unknown>) => replaced(join(dir, 'targets.json'), JSON.stringify({ [BOARD_ASKER]: target })),
+      // the pin's asker's target, and those of other sessions a case's own tasks name as their askers
+      targets: (target: Record<string, unknown>, others: Record<string, Record<string, unknown>> = {}) => replaced(join(dir, 'targets.json'), JSON.stringify({ [BOARD_ASKER]: target, ...others })),
       put,
       replace: (fixture: string, side: 'before' | 'after' = 'after') => put(storeOf(fixture, side)!),
       // a pin's side changed by `change` and put in place, with its `seq` moved on as every write moves it
@@ -2364,22 +2365,36 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(page.getByRole('menu')).toHaveCount(0);
     return items;
   }
-  // done-current's two tasks with times of their own, and a third: t1 blocking, revised 5 minutes ago and Updated; t2
-  // needed and tagged keys, unchanged since it was created 3 hours ago; t3 needed, due earlier and tagged fare, created
-  // 90 minutes ago and changed 30 minutes ago
-  const seedThree = (c: Case) =>
-    boardOf(c).changed('done-current', 'before', 4, (tasks) => {
+  // done-current's two tasks with times of their own, two more open and three closed, the tasks of two projects: t1
+  // blocking, undated, revised 5 minutes ago and Updated; t2 needed, due 2027-01-05 and tagged keys, unchanged since it
+  // was created 3 hours ago; t3 needed, due earlier and tagged fare, created 90 minutes ago and changed 30 minutes ago,
+  // asked by a session of the project harbour, every other task's asker of quayside; t4 blocking, dated, changed an hour
+  // ago. Within each heading the five open sorts give orders each unlike the one before it in the order the first case
+  // chooses them. t5 to t7 closed, the closings' order unlike either the ids' or theirs reversed.
+  const HARBOUR_ASKER = '5eed0000-0000-4000-8000-0000000000a3';
+  const seedBoard = (c: Case) => {
+    const board = boardOf(c);
+    board.targets(BOARD_RUNNING, { [HARBOUR_ASKER]: { state: 'running', project_name: 'harbour' } });
+    board.changed('done-current', 'before', 4, (tasks) => {
       Object.assign(tasks.t1!, { createdAt: ago(120 * MINUTE), updatedAt: ago(5 * MINUTE) });
       Object.assign(tasks.t2!, { createdAt: ago(180 * MINUTE), updatedAt: ago(180 * MINUTE) });
-      tasks.t3 = { ...tasks.t2!, id: 't3', born: 3, title: 'Renew the harbour key', due: '2026-12-20', tags: ['fare'], createdAt: ago(90 * MINUTE), updatedAt: ago(30 * MINUTE) };
+      const t2 = tasks.t2!;
+      const askers = t2.askers as Record<string, unknown>[];
+      tasks.t3 = { ...t2, id: 't3', born: 3, title: 'Renew the harbour key', due: '2026-12-20', tags: ['fare'], askers: [{ ...askers[0], session: HARBOUR_ASKER }], createdAt: ago(90 * MINUTE), updatedAt: ago(30 * MINUTE) };
+      tasks.t4 = { ...t2, id: 't4', born: 4, class: 'blocking', title: 'Approve the ferry budget', due: '2026-12-10', tags: [], createdAt: ago(240 * MINUTE), updatedAt: ago(60 * MINUTE) };
+      const closed = (id: string, born: number, seq: number, minutes: number) => ({ ...t2, id, born, state: 'done', title: `Closed task ${id}`, tags: [], createdAt: ago(300 * MINUTE), updatedAt: ago(minutes * MINUTE), closed: { how: 'done', seq, at: ago(minutes * MINUTE), text: '' } });
+      tasks.t5 = closed('t5', 5, 1, 40);
+      tasks.t6 = closed('t6', 6, 3, 10);
+      tasks.t7 = closed('t7', 7, 2, 20);
     });
+  };
 
-  test('the Task Board’s times and toolbar: a row’s ages and the card’s head in full, a seen moving no time; a class, a tag, the search and each sort; what a view hides (B6: F.e, F.f)', async () => {
+  test('the Task Board’s times and toolbar: a row’s ages and the card’s head in full, a seen moving no time; a class, a tag, the search and each sort of both tabs; what a view hides (B6: F.e, F.f)', async () => {
     const c = await begin(undefined, undefined, { env: boardEnv({ store: 'done-current' }) });
     const { page } = c;
     const board = boardOf(c);
     await wideWindows(c);
-    seedThree(c);
+    seedBoard(c);
     await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await expect(taskRow(page, 't3')).toBeVisible({ timeout: 10_000 });
@@ -2400,47 +2415,67 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const [t1Created, t1Updated] = (await taskCard(page, 't1').locator('[data-task-times]').textContent())!.replace(/^Created /, '').split(' · Updated ');
     expect(t1Updated).not.toBe(t1Created);
 
-    // K20: each sort orders the rows under their headings
-    await expect.poll(() => boardGroups(page)).toEqual([['blocking', ['t1']], ['needed', ['t3', 't2']]]);
+    // K20: each sort orders the rows under their headings, each chosen changing the order the one before it left
+    await expect.poll(() => boardGroups(page)).toEqual([['blocking', ['t1', 't4']], ['needed', ['t3', 't2']]]);
     expect(await viewMenu(page, 'sort')).toEqual(['Board order', 'Recently updated', 'Newest', 'Oldest', 'Due date']);
+    await chooseView(page, 'sort', 'Due date');
+    await expect.poll(() => boardGroups(page)).toEqual([['blocking', ['t4', 't1']], ['needed', ['t3', 't2']]]);
     await chooseView(page, 'sort', 'Oldest');
-    await expect.poll(() => boardGroups(page)).toEqual([['blocking', ['t1']], ['needed', ['t2', 't3']]]);
+    await expect.poll(() => boardGroups(page)).toEqual([['blocking', ['t1', 't4']], ['needed', ['t2', 't3']]]);
+    await chooseView(page, 'sort', 'Newest');
+    await expect.poll(() => boardGroups(page)).toEqual([['blocking', ['t4', 't1']], ['needed', ['t3', 't2']]]);
     await chooseView(page, 'sort', 'Recently updated');
-    await expect.poll(() => boardGroups(page)).toEqual([['blocking', ['t1']], ['needed', ['t3', 't2']]]);
+    await expect.poll(() => boardGroups(page)).toEqual([['blocking', ['t1', 't4']], ['needed', ['t3', 't2']]]);
 
     // K21, K24, K25: a class, a tag and the search narrow the list, the line under the toolbar counts what is hidden
     await chooseView(page, 'class', 'Needed');
     await expect.poll(() => boardRowIds(page)).toEqual(['t3', 't2']);
-    await expect(boardPage(page).locator('[data-task-hidden]')).toHaveText('2 of 3 shown□1 blocking hiddenShow all');
+    await expect(boardPage(page).locator('[data-task-hidden]')).toHaveText('2 of 4 shown□2 blocking hiddenShow all');
     await chooseView(page, 'tag', 'keys');
     await expect.poll(() => boardRowIds(page)).toEqual(['t2']);
     await boardSearch(page).fill('harbour');
     await expect(boardPage(page).locator('[data-task-list-note="no-match"]')).toHaveText('No task matches.Show all');
     await boardPage(page).locator('[data-task-list-note="no-match"]').getByRole('button', { name: 'Show all' }).click();
-    await expect.poll(() => boardRowIds(page)).toEqual(['t1', 't3', 't2']);
+    await expect.poll(() => boardRowIds(page)).toEqual(['t1', 't4', 't3', 't2']);
     await expect(boardToolbar(page).getByRole('button')).toHaveText(['Project', 'Priority', 'Tag', 'Sort: Recently updated']);
     await expect(boardSearch(page)).toHaveValue('');
+
+    // the Closed tab: its own sorts, "Recently closed" its default, the Open tab's sort its own
+    await boardPage(page).getByRole('tab', { name: 'Closed' }).click();
+    await expect(viewControl(page, 'sort')).toHaveText('Sort: Recently closed', { timeout: 10_000 });
+    await expect.poll(() => boardRowIds(page)).toEqual(['t6', 't7', 't5']);
+    expect(await viewMenu(page, 'sort')).toEqual(['Recently closed', 'Newest', 'Oldest']);
+    await chooseView(page, 'sort', 'Newest');
+    await expect.poll(() => boardRowIds(page)).toEqual(['t7', 't6', 't5']);
+    await chooseView(page, 'sort', 'Oldest');
+    await expect.poll(() => boardRowIds(page)).toEqual(['t5', 't6', 't7']);
+    await boardPage(page).getByRole('tab', { name: /^Open/ }).click();
+    await expect(viewControl(page, 'sort')).toHaveText('Sort: Recently updated');
+    await expect.poll(() => boardRowIds(page)).toEqual(['t1', 't4', 't3', 't2']);
     expect(board.acts().map(lineOf), 'the one seen, and nothing of the view').toEqual([expect.objectContaining({ act: 'seen', task: 't1' })]);
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
-  test('the Task Board’s view kept across a launch under taskBoard.view: the sort and all three filters as left, the search empty (B6: F.f; W17)', async () => {
+  test('the Task Board’s view kept across a launch under taskBoard.view: the sort and all three filters as left, the project among two still filtering, the search empty (B6: F.f; W17)', async () => {
     test.setTimeout(180_000);
     const c = await begin(undefined, undefined, { env: boardEnv({ store: 'done-current' }) });
     const { page } = c;
     await wideWindows(c);
-    seedThree(c);
+    seedBoard(c);
     await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await expect(taskRow(page, 't3')).toBeVisible({ timeout: 10_000 });
-    expect(await viewMenu(page, 'project')).toEqual(['All', 'quayside']);
-    await chooseView(page, 'project', 'quayside');
-    await chooseView(page, 'class', 'Needed');
-    await chooseView(page, 'tag', 'fare');
-    await chooseView(page, 'sort', 'Oldest');
-    await boardSearch(page).fill('harbour');
+    expect(await viewMenu(page, 'project')).toEqual(['All', 'harbour', 'quayside']);
+    await chooseView(page, 'project', 'harbour');
     await expect.poll(() => boardRowIds(page)).toEqual(['t3']);
-    const kept = { version: 1, open: { filters: { project: 'quayside', class: 'needed', tag: 'fare' }, sort: 'oldest' }, closed: { filters: { project: null, class: null, tag: null }, sort: 'closed' } };
+    await chooseView(page, 'project', 'quayside');
+    await expect.poll(() => boardRowIds(page)).toEqual(['t1', 't4', 't2']);
+    await chooseView(page, 'class', 'Needed');
+    await chooseView(page, 'tag', 'keys');
+    await chooseView(page, 'sort', 'Oldest');
+    await boardSearch(page).fill('signing');
+    await expect.poll(() => boardRowIds(page)).toEqual(['t2']);
+    const kept = { version: 1, open: { filters: { project: 'quayside', class: 'needed', tag: 'keys' }, sort: 'oldest' }, closed: { filters: { project: null, class: null, tag: null }, sort: 'closed' } };
     await expect.poll(async () => value(await invoke(page, 'layout.get', { key: 'taskBoard.view' })).value, { timeout: 10_000 }).toEqual(kept);
     await expect.poll(() => (JSON.parse(readFileSync(join(c.maws.userData, 'layout.json'), 'utf8')) as Record<string, unknown>)['taskBoard.view'], { message: 'the view is stored on disk', timeout: 15_000 }).toEqual(kept);
     expect(c.maws.consoleErrors()).toEqual([]);
@@ -2454,14 +2489,19 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(viewControl(again, 'sort')).toHaveText('Sort: Oldest', { timeout: 30_000 });
     await expect(viewControl(again, 'project')).toHaveText('quayside');
     await expect(viewControl(again, 'class')).toHaveText('Needed');
-    await expect(viewControl(again, 'tag')).toHaveText('fare');
+    await expect(viewControl(again, 'tag')).toHaveText('keys');
     await expect(boardSearch(again)).toHaveValue('');
-    await expect.poll(() => boardRowIds(again)).toEqual(['t3']);
-    await expect(boardPage(again).locator('[data-task-hidden]')).toHaveText('1 of 3 shown□1 blocking hiddenShow all');
+    await expect.poll(() => boardRowIds(again)).toEqual(['t2']);
+    await expect(boardPage(again).locator('[data-task-hidden]')).toHaveText('1 of 4 shown□2 blocking hiddenShow all');
+    // the class and the tag cleared: the kept project alone still leaves harbour's task out
+    await chooseView(again, 'class', 'All');
+    await chooseView(again, 'tag', 'All');
+    await expect.poll(() => boardRowIds(again)).toEqual(['t1', 't4', 't2']);
+    await expect(boardPage(again).locator('[data-task-hidden]')).toHaveText('3 of 4 shownShow all');
     // cleared and set back, as the next steps want the whole list
     await boardPage(again).locator('[data-task-hidden]').getByRole('button', { name: 'Show all' }).click();
     await chooseView(again, 'sort', 'Board order');
-    await expect.poll(() => boardRowIds(again)).toEqual(['t1', 't3', 't2']);
+    await expect.poll(() => boardRowIds(again)).toEqual(['t1', 't4', 't3', 't2']);
     expect(c.relaunched.consoleErrors()).toEqual([]);
   });
 

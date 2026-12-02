@@ -12,23 +12,24 @@ export const BOARD_VIEW_KEY = 'maws.sheet.board-view';
 /** The storage the view is kept in: the browser's, or a test's own. */
 export type ViewStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
-// The browser's storage, or none where there is no browser's
-const browserStorage = (): ViewStorage | null => globalThis.localStorage ?? null;
+// The storage named, else the browser's, or none where there is no browser's. Called inside the callers' guard: a
+// browser that denies storage throws on `localStorage` itself, not only on its reads and writes.
+const storageOf = (storage: ViewStorage | null | undefined): ViewStorage | null => (storage === undefined ? (globalThis.localStorage ?? null) : storage);
 
 /** The view kept, its project and tag filters empty; the default view where none is kept or it cannot be read. */
-export function readKeptView(storage: ViewStorage | null = browserStorage()): BoardView {
+export function readKeptView(storage?: ViewStorage | null): BoardView {
   try {
-    const text = storage?.getItem(BOARD_VIEW_KEY) ?? null;
+    const text = storageOf(storage)?.getItem(BOARD_VIEW_KEY) ?? null;
     return text === null ? DEFAULT_BOARD_VIEW : readPageView(JSON.parse(text));
   } catch {
-    return DEFAULT_BOARD_VIEW; // not JSON, or a storage that refuses to be read
+    return DEFAULT_BOARD_VIEW; // not JSON, or a storage denied or refusing to be read
   }
 }
 
 /** Keeps what the page may of a view: each tab's class and sort. A storage that refuses it keeps the view for the tab alone. */
-export function keepView(view: BoardView, storage: ViewStorage | null = browserStorage()): void {
+export function keepView(view: BoardView, storage?: ViewStorage | null): void {
   try {
-    storage?.setItem(BOARD_VIEW_KEY, JSON.stringify(pageKept(view)));
+    storageOf(storage)?.setItem(BOARD_VIEW_KEY, JSON.stringify(pageKept(view)));
   } catch {
     // a full or refusing store: the view stands for the tab's life, and is not kept
   }

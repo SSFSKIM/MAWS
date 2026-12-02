@@ -729,15 +729,17 @@ test.describe('the times, the toolbar and the kept view (B6: F.e, F.f; K19 to K2
     page.on('pageerror', (error) => void errors.push(error.message));
     await page.setViewportSize({ width: 1280, height: 860 });
     await open(page, board);
+    await choose(page, 'project', 'quayside');
     await choose(page, 'class', 'Needed');
     await choose(page, 'tag', 'fare');
     await choose(page, 'sort', 'Newest');
     await searchField(page).fill('harbour');
+    await expect.poll(() => rowIds(page)).toEqual(['t4']);
     await page.getByRole('tab', { name: 'Closed' }).click();
     await choose(page, 'class', 'Blocking');
     await choose(page, 'sort', 'Oldest');
     const kept = await keptView(page);
-    expect(JSON.parse(kept!)).toEqual({ version: 1, open: { class: 'needed', sort: 'newest' }, closed: { class: 'blocking', sort: 'oldest' } });
+    expect(kept, 'the whole stored value, exactly').toBe(JSON.stringify({ version: 1, open: { class: 'needed', sort: 'newest' }, closed: { class: 'blocking', sort: 'oldest' } }));
     for (const sent of ['fare', 'quayside', 'harbour', 't4', 'Renew']) expect(kept, `the kept value holds no ${sent}`).not.toContain(sent);
 
     await page.reload();
