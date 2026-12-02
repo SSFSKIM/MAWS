@@ -107,7 +107,7 @@ import { saveTextFile } from './files/save-text';
 import { captureChords } from './settings/capture-chords';
 import { captureRegion } from './layout/capture-region'; // P3-G
 import { createClaudeUsageApp, execRunner } from './gateway/claude-usage-app';
-import { appInterest, startInterest } from './sessions/interest'; // P5 O2 M2; P5 O3-C: appInterest
+import { appInterest, attentionKnownBy, startInterest } from './sessions/interest'; // P5 O2 M2; P5 O3-C: appInterest; M14: attentionKnownBy
 import { createOnScreen } from './sessions/on-screen'; // perf-under-load M14
 import { revealPath } from './settings/reveal';
 import { skillFile } from './customization/skill-file'; // UX wave U11: a skill's Open in
@@ -145,7 +145,6 @@ import { flushSessions } from './lifecycle/flush-sessions'; // the quit reaper's
 import { session as electronSession } from 'electron'; // the quit reaper's flush: `session` below is the org's
 import { CLOSE_GRACE_MS } from '@shared/host/socket-port';
 import { ENGINE_PROVISIONAL_WINDOW_CAPABILITY, MACHINE_DELIVERY_CAPABILITY, MACHINE_RENDER_CAPABILITY } from '@shared/host/socket-protocol'; // P5 O5 M4; P5 O7 M5c: delivery; tail-first
-import { INTEREST_ATTENTION_MINOR } from '@shared/ipc/schema/host'; // perf-under-load M14
 // E11 end
 // E4a start
 import { startBrowser, type Browser } from './browser';
@@ -864,23 +863,20 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // guard; the export's Save as…. (P5 O3-C: the engine host's configure relays, which follow the machine half, are the
   // spine's.)
   // P5 O2 M2: the sessions this app holds open, which the engine host's idle release never stops. perf-under-load M14:
-  // with what the pages draw and attend (on-screen.ts), to a host of their minor (a utility host is this build)
+  // with what the pages draw and attend (on-screen.ts), to a mawsd of their minor
   const onScreen = createOnScreen();
   registerMainHandler('attention.onScreen', (input, { client }) => onScreen.report(client, input));
   const stopInterest = startInterest({
     sessions: () => interest.set(),
     onChange: (listener) => {
-      const offs = [interest.onChange(listener), onScreen.onChange(listener)];
+      const offs = [interest.onChange(listener), onScreen.onChange(listener), hosts.onState('machine', () => listener())]; // M14: mawsd's welcome decides the lists
       return () => offs.forEach((off) => off());
     },
     streaming: () => hosts.streaming('engine-host'),
     onStreaming: (listener) => hosts.onStreaming('engine-host', listener),
     dispatch: (input) => hosts.dispatch('engine-host', 'host.interest', input) as Promise<CommandResult<'host.interest'>>,
     onScreen: () => ({ shown: onScreen.shown(), attended: onScreen.attended() }),
-    attentionKnown: () => {
-      const peer = hosts.peer('engine-host');
-      return peer === null || peer.minor >= INTEREST_ATTENTION_MINOR;
-    },
+    attentionKnown: () => attentionKnownBy(hosts.peer('machine')), // M14: the receiving mawsd's own minor, not the relayed engine host's
   });
   shutdown.add('interest', () => {
     stopInterest();

@@ -9,6 +9,8 @@
 // (on-screen.ts): `shown`, and `attended`, what is drawn in the focused window, the only sessions a laptop's idle release
 // holds for this app; sent only to a host of their minor, and the set holds every shown session.
 import type { AppSessionId } from '@shared/graph/ids';
+import { INTEREST_ATTENTION_MINOR } from '@shared/ipc/schema/host'; // M14
+import type { WirePeer } from '@shared/ipc/wire'; // M14
 import type { CommandInput, CommandResult } from '@shared/ipc/schema';
 import type { MachineRef } from '@shared/machine/ref';
 import type { SpineView } from '@shared/spine/view';
@@ -46,6 +48,14 @@ export function appInterest(layout: Pick<LayoutFileStore, 'get' | 'onChange'>, v
   return { set: () => (memo ??= new Set(interestSet(layout.get('main.tabs'), view.visibleSessions(), local))), onChange, stop };
 }
 
+// M14: whether the mawsd that receives `host.interest` knows `shown` and `attended`, by its own minor (its machine
+// welcome). Not the engine-host link's welcome: the relay reflects the engine host's minor there, which an older mawsd
+// relaying a newer engine host would wrongly vouch for. An older mawsd reads `sessions` alone and forwards that, so a
+// list it is sent is dropped, never the set; none is sent before its welcome, and its welcome asks again (app.ts).
+export function attentionKnownBy(mawsd: Pick<WirePeer, 'minor'> | null): boolean {
+  return mawsd !== null && mawsd.minor >= INTEREST_ATTENTION_MINOR;
+}
+
 export interface InterestDeps {
   sessions(): Iterable<AppSessionId>; // the set now (the app's interest)
   onChange(listener: () => void): () => void; // `main.tabs` written, or a session's visibility changed
@@ -58,19 +68,30 @@ export interface InterestDeps {
 
 export function startInterest(deps: InterestDeps): () => void {
   let sent: string | null = null; // the set the host now streaming last accepted (or is being sent), joined
+  let last: CommandInput<'host.interest'> | null = null; // M14: what that was
   let timer: ReturnType<typeof setTimeout> | null = null;
   let stopped = false;
+  const inputNow = (): CommandInput<'host.interest'> => {
+    const screen = deps.onScreen?.();
+    const sorted = (ids: Iterable<AppSessionId>) => [...new Set(ids)].sort();
+    const sessions = sorted([...deps.sessions(), ...(screen?.shown ?? []), ...(screen?.attended ?? [])]);
+    return screen && deps.attentionKnown?.() ? { sessions, shown: sorted(screen.shown), attended: sorted(screen.attended) } : { sessions };
+  };
+  // M14: a session that came on screen, or into attention, since the last send: told at once, never coalesced, since
+  // the host may be about to release it
+  const gained = (next: CommandInput<'host.interest'>): boolean => {
+    const more = (now: readonly string[] | undefined, before: readonly string[] | undefined) => now !== undefined && now.some((id) => !(before ?? []).includes(id));
+    return more(next.attended, last?.attended) || more(next.shown, last?.shown);
+  };
   const send = () => {
     if (timer) clearTimeout(timer);
     timer = null;
     if (stopped || !deps.streaming()) return;
-    const screen = deps.onScreen?.();
-    const sorted = (ids: Iterable<AppSessionId>) => [...new Set(ids)].sort();
-    const sessions = sorted([...deps.sessions(), ...(screen?.shown ?? []), ...(screen?.attended ?? [])]);
-    const input: CommandInput<'host.interest'> = screen && deps.attentionKnown?.() ? { sessions, shown: sorted(screen.shown), attended: sorted(screen.attended) } : { sessions };
+    const input = inputNow();
     const key = JSON.stringify(input);
     if (key === sent) return;
     sent = key;
+    last = input;
     const failed = (error: unknown) => {
       if (sent === key) sent = null; // sent again at the next change
       console.warn('[sessions] host.interest failed', error);
@@ -81,6 +102,7 @@ export function startInterest(deps: InterestDeps): () => void {
   };
   const offs = [
     deps.onChange(() => {
+      if (deps.onScreen && gained(inputNow())) return send(); // M14: a gain of attention or of what is shown
       timer ??= setTimeout(send, INTEREST_COALESCE_MS);
     }),
     deps.onStreaming(() => {
