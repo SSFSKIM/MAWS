@@ -70,9 +70,9 @@ Answers.
    and a line for q2 put under Y's right after it. Each result names the session asked (Y); each line is in Y's
    transcript once, on the plugin's prompt row.
 3. A line put half a second after ← (set `sheet-parked`; H4).
-     - The put (at 510 ms) answers queued.
-     - X's parked module logs that no session is bound in its process at 816 ms, after the put and before Y's
-       adoption (1782 ms), and takes no step after it.
+     - The put (at 506 ms) answers queued.
+     - X's parked module logs that no session is bound in its process at 747 ms, after the put and before Y's
+       adoption (1611 ms), and takes no step after it.
      - The record, as the watch read it every 20 ms: no verdict on the key and no keeper until the one state that
        names Y keeper at generation 1 also applies the line (the next sequence number).
      - No prompt of X's in any transcript. The line's one row is Y's, on the result route of Y's next turn.
@@ -109,10 +109,10 @@ Answers.
    on to <Y8>". An answer under X's address stays queued and reaches no transcript. The marker put back (12.5 s), Y
    adopts at its next pass (17.8 s) and the line reaches Y once, with its next turn's tool result.
 9. Y's own check, and Y stopped (set `sheet-wake`; H10).
-     - A line put under Y's address with the nudge dropped (`sminos sheet put --no-wait`) is in Y's transcript 1.5 s
+     - A line put under Y's address with the nudge dropped (`sminos sheet put --no-wait`) is in Y's transcript 0.8 s
        later, by Y's own check, on the plugin's prompt.
      - `claude stop` on Y's job; a line put while Y is stopped answers queued. The return starts Y again: its start
-       accepts the line (14.8 s) and opens no idle turn (no row 10 s later); Y's next turn carries it once.
+       accepts the line (14.0 s) and opens no idle turn (no row 10 s later); Y's next turn carries it once.
 10. Cleanup (set `sheet-cleanup`; H12, H11).
      - H12: a daemon of the checkout before C8 runs (its run.lock, no sheet.json) and the marker is taken away: Y's
        probe and line say the move waits on "an earlier sminos daemon runs". That daemon stopped (its lock left
@@ -155,12 +155,12 @@ Answers.
        second terminal ended) takes today's tool, "this conversation's sheet is kept by <Z8>", and has no record.
 
 As run (one observation each, this pass).
-  ← to the record naming Y: 1.39 to 1.85 s over eight idle moves (sheet 1.53, sheet-under-y 1.85, sheet-parked 1.78,
-  sheet-agent 1.83, sheet-resumed 1.85, sheet-wake 1.82, sheet-log 1.73, sheet-chain 1.39), and Z's 1.49 s after ← in
+  ← to the record naming Y: 1.39 to 1.85 s over eight idle moves (sheet 1.53, sheet-under-y 1.43, sheet-parked 1.61,
+  sheet-agent 1.83, sheet-resumed 1.85, sheet-wake 1.43, sheet-log 1.73, sheet-chain 1.39), and Z's 1.49 s after ← in
   the second terminal; with a tool running at ←, 6.75 s. Beside MOVE_WAIT_MS 3,000.
   /background to the record naming Y: 1.67 s.
   A /fork's start with a record near: 3.96 s from the fork's first logged line to its choice (4.79 s from the Enter
   of /fork). Beside MOVE_WAIT_MS 3,000.
   An answer under X's address to its line in Y's transcript: 643 ms (←), 745 ms (/background), 692 ms (X resumed).
-  Under Y's address: 675 ms, and 745 ms for the line put right after it.
+  Under Y's address: 626 ms, and 537 ms for the line put right after it.
   No step spent a model call.

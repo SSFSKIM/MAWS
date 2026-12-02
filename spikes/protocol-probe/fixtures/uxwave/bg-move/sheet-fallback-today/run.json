@@ -1,18 +1,18 @@
 {
  "scenario": "sheet-fallback-today",
  "engine": "claude",
- "old": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+ "old": "5431de6d-1078-4793-91f5-4c249641e4a1",
  "timeline": [
   {
-   "t": -11813,
+   "t": -11335,
    "what": "marker",
    "present": true,
    "screen": []
   },
   {
-   "t": -7387,
+   "t": -7167,
    "what": "started",
-   "sid": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+   "sid": "5431de6d-1078-4793-91f5-4c249641e4a1",
    "screen": [
     " ▐▛███▛█   Claude Code vx.y.z",
     "▝▜██████▀  Haiku 4.5 · API Usage Billing",
@@ -25,7 +25,7 @@
    ]
   },
   {
-   "t": -6296,
+   "t": -6072,
    "what": "prompted",
    "text": "WARMUP hello",
    "idle": true,
@@ -36,7 +36,7 @@
     "▎ Debug mode enabled · logging to /scratch/run/debug.log",
     "❯ WARMUP hello",
     "⏺ ok",
-    "✻ Sautéed for 0s · done 7:02 AM",
+    "✻ Crunched for 0s · done 7:33 AM",
     "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
     "❯",
     "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
@@ -44,7 +44,7 @@
    ]
   },
   {
-   "t": -5229,
+   "t": -5087,
    "what": "prompted",
    "text": "RUN-ASK ask the person",
    "idle": true,
@@ -57,8 +57,8 @@
     "  ⎿  q1 Probe — Which probe option should the session take?",
     "     q2 Second — Which second probe option should the session take?",
     "⏺ done ASK",
-    "✻ Cooked for 0s · done 7:02 AM",
-    "2 open questions · http://127.0.0.1:9/s/1789d1e2-08ba-4385-a6f8-b9b8ee9370a9                                                                                [-]",
+    "✻ Baked for 0s · done 7:33 AM",
+    "2 open questions · http://127.0.0.1:9/s/5431de6d-1078-4793-91f5-4c249641e4a1                                                                                [-]",
     "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
     "❯",
     "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
@@ -66,7 +66,7 @@
    ]
   },
   {
-   "t": -2941,
+   "t": -2772,
    "what": "quiet",
    "seconds": 2.0,
    "screen": [
@@ -78,8 +78,8 @@
     "  ⎿  q1 Probe — Which probe option should the session take?",
     "     q2 Second — Which second probe option should the session take?",
     "⏺ done ASK",
-    "✻ Cooked for 0s · done 7:02 AM",
-    "2 open questions · http://127.0.0.1:9/s/1789d1e2-08ba-4385-a6f8-b9b8ee9370a9                                                                                [-]",
+    "✻ Baked for 0s · done 7:33 AM",
+    "2 open questions · http://127.0.0.1:9/s/5431de6d-1078-4793-91f5-4c249641e4a1                                                                                [-]",
     "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
     "❯",
     "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
@@ -87,12 +87,12 @@
    ]
   },
   {
-   "t": -2923,
+   "t": -2747,
    "what": "asked",
    "sheets": {
-    "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9": {
+    "5431de6d-1078-4793-91f5-4c249641e4a1": {
      "v": 1,
-     "session": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+     "session": "5431de6d-1078-4793-91f5-4c249641e4a1",
      "seq": 4,
      "nextId": 3,
      "inbox": {
@@ -117,7 +117,7 @@
        ],
        "multiSelect": false,
        "references": [],
-       "askedAt": "2026-12-02T22:02:25.066Z",
+       "askedAt": "2026-12-02T22:33:36.892Z",
        "callId": "toolu_ASK2_0",
        "header": "Probe"
       },
@@ -138,7 +138,7 @@
        ],
        "multiSelect": false,
        "references": [],
-       "askedAt": "2026-12-02T22:02:25.066Z",
+       "askedAt": "2026-12-02T22:33:36.892Z",
        "callId": "toolu_ASK2_0",
        "header": "Second"
       }
@@ -156,8 +156,8 @@
       "next": 3,
       "owed": [],
       "projects": {
-       "q1": "147c4983-569c-4aa4-8181-a4c7a27f5350",
-       "q2": "147c4983-569c-4aa4-8181-a4c7a27f5350"
+       "q1": "73ae814a-99f8-45e9-990f-aad36dd2ac38",
+       "q2": "73ae814a-99f8-45e9-990f-aad36dd2ac38"
       }
      },
      "import": {
@@ -175,8 +175,8 @@
     "  ⎿  q1 Probe — Which probe option should the session take?",
     "     q2 Second — Which second probe option should the session take?",
     "⏺ done ASK",
-    "✻ Cooked for 0s · done 7:02 AM",
-    "2 open questions · http://127.0.0.1:9/s/1789d1e2-08ba-4385-a6f8-b9b8ee9370a9                                                                                [-]",
+    "✻ Baked for 0s · done 7:33 AM",
+    "2 open questions · http://127.0.0.1:9/s/5431de6d-1078-4793-91f5-4c249641e4a1                                                                                [-]",
     "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
     "❯",
     "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
@@ -184,17 +184,17 @@
    ]
   },
   {
-   "t": -2280,
+   "t": -2292,
    "what": "sminos",
    "argv": [
     "sheet",
     "dismiss",
     "--session",
-    "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+    "5431de6d-1078-4793-91f5-4c249641e4a1",
     "q2"
    ],
    "code": 0,
-   "out": "{\"session\": \"1789d1e2-08ba-4385-a6f8-b9b8ee9370a9\", \"results\": [{\"key\": \"cli-d5f09d0dc2394085\", \"state\": \"applied\", \"verdict\": \"applied\", \"kind\": \"dismiss\", \"at\": \"2026-12-02T22:02:28.370Z\", \"id\": \"q2\"}]}\n",
+   "out": "{\"session\": \"5431de6d-1078-4793-91f5-4c249641e4a1\", \"results\": [{\"key\": \"cli-1ea6b961c10d4ed5\", \"state\": \"applied\", \"verdict\": \"applied\", \"kind\": \"dismiss\", \"at\": \"2026-12-02T22:33:39.992Z\", \"id\": \"q2\"}]}\n",
    "screen": [
     "❯ RUN-ASK ask the person",
     "⏺ sminos - AskUserQuestion (MCP)(ask: [{\"question\":\"Which probe option should the session take?\",\"header\":\"Probe\",\"options\":[{\"label\":\"Alpha\",\"description\":\"the",
@@ -204,8 +204,8 @@
     "  ⎿  q1 Probe — Which probe option should the session take?",
     "     q2 Second · Dismissed",
     "⏺ done ASK",
-    "✻ Cooked for 0s · done 7:02 AM",
-    "1 open question · http://127.0.0.1:9/s/1789d1e2-08ba-4385-a6f8-b9b8ee9370a9                                                                                 [-]",
+    "✻ Baked for 0s · done 7:33 AM",
+    "1 open question · http://127.0.0.1:9/s/5431de6d-1078-4793-91f5-4c249641e4a1                                                                                 [-]",
     "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
     "❯",
     "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
@@ -213,9 +213,9 @@
    ]
   },
   {
-   "t": -262,
+   "t": -274,
    "what": "receipt",
-   "session": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+   "session": "5431de6d-1078-4793-91f5-4c249641e4a1",
    "fence": false,
    "screen": [
     "❯ RUN-ASK ask the person",
@@ -226,8 +226,8 @@
     "  ⎿  q1 Probe — Which probe option should the session take?",
     "     q2 Second · Dismissed",
     "⏺ done ASK",
-    "✻ Cooked for 0s · done 7:02 AM",
-    "1 open question · http://127.0.0.1:9/s/1789d1e2-08ba-4385-a6f8-b9b8ee9370a9                                                                                 [-]",
+    "✻ Baked for 0s · done 7:33 AM",
+    "1 open question · http://127.0.0.1:9/s/5431de6d-1078-4793-91f5-4c249641e4a1                                                                                 [-]",
     "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
     "❯",
     "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
@@ -235,7 +235,7 @@
    ]
   },
   {
-   "t": -34,
+   "t": -38,
    "what": "surface-stopped",
    "screen": [
     "❯ RUN-ASK ask the person",
@@ -246,8 +246,8 @@
     "  ⎿  q1 Probe — Which probe option should the session take?",
     "     q2 Second · Dismissed",
     "⏺ done ASK",
-    "✻ Cooked for 0s · done 7:02 AM",
-    "1 open question · http://127.0.0.1:9/s/1789d1e2-08ba-4385-a6f8-b9b8ee9370a9                                                                                 [-]",
+    "✻ Baked for 0s · done 7:33 AM",
+    "1 open question · http://127.0.0.1:9/s/5431de6d-1078-4793-91f5-4c249641e4a1                                                                                 [-]",
     "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
     "❯",
     "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
@@ -255,7 +255,7 @@
    ]
   },
   {
-   "t": -18,
+   "t": -13,
    "what": "move",
    "how": "left",
    "screen": [
@@ -267,8 +267,8 @@
     "  ⎿  q1 Probe — Which probe option should the session take?",
     "     q2 Second · Dismissed",
     "⏺ done ASK",
-    "✻ Cooked for 0s · done 7:02 AM",
-    "1 open question · http://127.0.0.1:9/s/1789d1e2-08ba-4385-a6f8-b9b8ee9370a9                                                                                 [-]",
+    "✻ Baked for 0s · done 7:33 AM",
+    "1 open question · http://127.0.0.1:9/s/5431de6d-1078-4793-91f5-4c249641e4a1                                                                                 [-]",
     "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
     "❯",
     "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
@@ -278,7 +278,7 @@
   {
    "t": 322,
    "what": "successor",
-   "sid": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
+   "sid": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
    "screen": [
     "  Your session moved to the background · enter opens it · esc returns to it · ctrl+c twice exits and it keeps running",
     "  Needs input",
@@ -297,7 +297,7 @@
    ]
   },
   {
-   "t": 4817,
+   "t": 5123,
    "what": "bridge-moved",
    "named": true,
    "screen": [
@@ -318,17 +318,17 @@
    ]
   },
   {
-   "t": 5064,
+   "t": 5349,
    "what": "sminos",
    "argv": [
     "sheet",
     "probe",
     "--session",
-    "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
+    "7fe8caca-f1c8-45b3-8264-bce287f9333b",
     "--move"
    ],
    "code": 0,
-   "out": "{\"record\": false, \"open\": 0, \"pending\": 0, \"queued\": 0, \"surface\": null, \"surfaces\": 0, \"remotes\": 0, \"move\": {\"storage\": \"1789d1e2-08ba-4385-a6f8-b9b8ee9370a9\", \"keeper\": \"1789d1e2-08ba-4385-a6f8-b9b8ee9370a9\", \"keeperGen\": 0, \"due\": \"fallback\", \"why\": \"today\", \"waits\": \"an earlier module runs 1789d1e2\", \"seam\": {\"record\": \"1789d1e2-08ba-4385-a6f8-b9b8ee9370a9\", \"keeperGen\": 0, \"transcript\": \"/scratch/run/home/.claude/projects/-scratch-work/1789d1e2-08ba-4385-a6f8-b9b8ee9370a9.jsonl\", \"end\": 282766, \"keys\": [\"cli-d5f09d0dc2394085\"], \"readAt\": \"2026-12-02T22:02:35.735Z\"}}}\n",
+   "out": "{\"record\": false, \"open\": 0, \"pending\": 0, \"queued\": 0, \"surface\": null, \"surfaces\": 0, \"remotes\": 0, \"move\": {\"storage\": \"5431de6d-1078-4793-91f5-4c249641e4a1\", \"keeper\": \"5431de6d-1078-4793-91f5-4c249641e4a1\", \"keeperGen\": 0, \"due\": \"fallback\", \"why\": \"today\", \"waits\": \"an earlier module runs 5431de6d\", \"seam\": {\"record\": \"5431de6d-1078-4793-91f5-4c249641e4a1\", \"keeperGen\": 0, \"transcript\": \"/scratch/run/home/.claude/projects/-scratch-work/5431de6d-1078-4793-91f5-4c249641e4a1.jsonl\", \"end\": 282766, \"keys\": [\"cli-1ea6b961c10d4ed5\"], \"readAt\": \"2026-12-02T22:33:47.651Z\"}}}\n",
    "screen": [
     "  Your session moved to the background · enter opens it · esc returns to it · ctrl+c twice exits and it keeps running",
     "  Needs input",
@@ -347,7 +347,7 @@
    ]
   },
   {
-   "t": 5073,
+   "t": 5357,
    "what": "waits",
    "probe": {
     "record": false,
@@ -358,28 +358,28 @@
     "surfaces": 0,
     "remotes": 0,
     "move": {
-     "storage": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
-     "keeper": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+     "storage": "5431de6d-1078-4793-91f5-4c249641e4a1",
+     "keeper": "5431de6d-1078-4793-91f5-4c249641e4a1",
      "keeperGen": 0,
      "due": "fallback",
      "why": "today",
-     "waits": "an earlier module runs 1789d1e2",
+     "waits": "an earlier module runs 5431de6d",
      "seam": {
-      "record": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+      "record": "5431de6d-1078-4793-91f5-4c249641e4a1",
       "keeperGen": 0,
-      "transcript": "/scratch/run/home/.claude/projects/-scratch-work/1789d1e2-08ba-4385-a6f8-b9b8ee9370a9.jsonl",
+      "transcript": "/scratch/run/home/.claude/projects/-scratch-work/5431de6d-1078-4793-91f5-4c249641e4a1.jsonl",
       "end": 282766,
       "keys": [
-       "cli-d5f09d0dc2394085"
+       "cli-1ea6b961c10d4ed5"
       ],
-      "readAt": "2026-12-02T22:02:35.735Z"
+      "readAt": "2026-12-02T22:33:47.651Z"
      }
     }
    },
    "lines": [
     {
-     "t": 1613,
-     "line": "sheet: a move from 1789d1e2 waits: an earlier module runs 1789d1e2"
+     "t": 1243,
+     "line": "sheet: a move from 5431de6d waits: an earlier module runs 5431de6d"
     }
    ],
    "screen": [
@@ -400,12 +400,12 @@
    ]
   },
   {
-   "t": 5082,
+   "t": 5364,
    "what": "y-today",
    "sheets": {
-    "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9": {
+    "5431de6d-1078-4793-91f5-4c249641e4a1": {
      "v": 1,
-     "session": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+     "session": "5431de6d-1078-4793-91f5-4c249641e4a1",
      "seq": 6,
      "nextId": 3,
      "inbox": {
@@ -430,20 +430,20 @@
        ],
        "multiSelect": false,
        "references": [],
-       "askedAt": "2026-12-02T22:02:25.066Z",
+       "askedAt": "2026-12-02T22:33:36.892Z",
        "callId": "toolu_ASK2_0",
        "header": "Probe"
       }
      ],
      "pending": [
       {
-       "key": "cli-d5f09d0dc2394085",
+       "key": "cli-1ea6b961c10d4ed5",
        "kind": "dismiss",
        "id": "q2",
        "revision": 1,
        "by": "cli",
-       "at": "2026-12-02T22:02:28.064Z",
-       "acceptedAt": "2026-12-02T22:02:28.370Z",
+       "at": "2026-12-02T22:33:39.793Z",
+       "acceptedAt": "2026-12-02T22:33:39.992Z",
        "recipient": "main",
        "taken": false,
        "acrossStop": false,
@@ -455,7 +455,7 @@
          "Delta"
         ],
         "multiSelect": false,
-        "askedAt": "2026-12-02T22:02:25.066Z",
+        "askedAt": "2026-12-02T22:33:36.892Z",
         "header": "Second"
        }
       }
@@ -463,19 +463,19 @@
      "closed": {
       "q2": {
        "how": "dismissed",
-       "at": "2026-12-02T22:02:28.370Z",
+       "at": "2026-12-02T22:33:39.992Z",
        "revision": 1,
        "asker": "main",
        "question": "Which second probe option should the session take?",
        "header": "Second",
-       "key": "cli-d5f09d0dc2394085"
+       "key": "cli-1ea6b961c10d4ed5"
       }
      },
      "verdicts": {
-      "cli-d5f09d0dc2394085": {
+      "cli-1ea6b961c10d4ed5": {
        "verdict": "applied",
        "kind": "dismiss",
-       "at": "2026-12-02T22:02:28.370Z",
+       "at": "2026-12-02T22:33:39.992Z",
        "id": "q2"
       }
      },
@@ -484,8 +484,8 @@
       "next": 4,
       "owed": [],
       "projects": {
-       "q1": "147c4983-569c-4aa4-8181-a4c7a27f5350",
-       "q2": "147c4983-569c-4aa4-8181-a4c7a27f5350"
+       "q1": "73ae814a-99f8-45e9-990f-aad36dd2ac38",
+       "q2": "73ae814a-99f8-45e9-990f-aad36dd2ac38"
       }
      },
      "import": {
@@ -497,18 +497,18 @@
    "files": {
     "pointers": {},
     "today": [
-     "1ef3d30f-8938-4fe8-8502-e512de4d59e5"
+     "7fe8caca-f1c8-45b3-8264-bce287f9333b"
     ],
     "incarnations": {
-     "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9": "ae4022f4365b4ca69169fccc6f998b36\n"
+     "5431de6d-1078-4793-91f5-4c249641e4a1": "3bf069dc727b4d06a0e79de16fd63f45\n"
     },
     "records": [
-     "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9"
+     "5431de6d-1078-4793-91f5-4c249641e4a1"
     ]
    },
    "choice": [
     {
-     "t": 1613,
+     "t": 1243,
      "line": "sheet: today: no surface is alive"
     }
    ],
@@ -530,42 +530,42 @@
    ]
   },
   {
-   "t": 5196,
+   "t": 5481,
    "what": "terminal-ended",
-   "pid": 89950,
+   "pid": 56019,
    "gone": true,
    "screen": [
     "Resume this session with:",
-    "claude --resume 1789d1e2-08ba-4385-a6f8-b9b8ee9370a9"
+    "claude --resume 5431de6d-1078-4793-91f5-4c249641e4a1"
    ]
   },
   {
-   "t": 9437,
+   "t": 9054,
    "what": "quiet",
    "seconds": 2.0,
    "screen": []
   },
   {
-   "t": 9705,
+   "t": 9298,
    "what": "sminos",
    "argv": [
     "sheet",
     "show",
     "--session",
-    "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+    "5431de6d-1078-4793-91f5-4c249641e4a1",
     "--json"
    ],
    "code": 0,
-   "out": "{\"v\": 1, \"session\": \"1789d1e2-08ba-4385-a6f8-b9b8ee9370a9\", \"seq\": 7, \"fallback\": {\"successor\": \"1ef3d30f-8938-4fe8-8502-e512de4d59e5\", \"at\": \"2026-12-02T22:02:37.924Z\", \"why\": \"today\"}, \"open\": [], \"hidden\": [], \"sent\": [{\"key\": \"cli-d5f09d0dc2394085\", \"state\": \"accepted\", \"verdict\": \"applied\", \"kind\": \"dismiss\", \"at\": \"2026-12-02T22:02:28.370Z\", \"id\": \"q2\"}], \"pending\": [{\"key\": \"cli-d5f09d0dc2394085\", \"kind\": \"dismiss\", \"id\": \"q2\", \"revision\": 1, \"by\": \"cli\", \"at\": \"2026-12-02T22:02:28.064Z\", \"acceptedAt\": \"2026-12-02T22:02:28.370Z\", \"recipient\": \"main\", \"taken\": false, \"acrossStop\": false, \"question\": {\"asker\": \"main\", \"question\": \"Which second probe option should the session take?\", \"options\": [\"Gamma\", \"Delta\"], \"multiSelect\": false, \"askedAt\": \"2026-12-02T22:02:25.066Z\", \"header\": \"Second\"}, \"notDelivered\": {\"at\": \"2026-12-02T22:02:37.924Z\", \"successor\": \"1ef3d30f-8938-4fe8-8502-e512de4d59e5\"}}], \"closed\": {\"q2\": {\"how\": \"dismissed\", \"at\": \"2026-12-02T22:02:28.370Z\", \"revision\": 1, \"asker\": \"main\", \"header\": \"Second\"}, \"q1\": {\"how\": \"withdrawn\", \"at\": \"2026-12-02T22:02:37.924Z\", \"revision\": 1, \"asker\": \"main\", \"header\": \"Probe\", \"reason\": \"moved\"}}}\n",
+   "out": "{\"v\": 1, \"session\": \"5431de6d-1078-4793-91f5-4c249641e4a1\", \"seq\": 7, \"fallback\": {\"successor\": \"7fe8caca-f1c8-45b3-8264-bce287f9333b\", \"at\": \"2026-12-02T22:33:49.147Z\", \"why\": \"today\"}, \"open\": [], \"hidden\": [], \"sent\": [{\"key\": \"cli-1ea6b961c10d4ed5\", \"state\": \"accepted\", \"verdict\": \"applied\", \"kind\": \"dismiss\", \"at\": \"2026-12-02T22:33:39.992Z\", \"id\": \"q2\"}], \"pending\": [{\"key\": \"cli-1ea6b961c10d4ed5\", \"kind\": \"dismiss\", \"id\": \"q2\", \"revision\": 1, \"by\": \"cli\", \"at\": \"2026-12-02T22:33:39.793Z\", \"acceptedAt\": \"2026-12-02T22:33:39.992Z\", \"recipient\": \"main\", \"taken\": false, \"acrossStop\": false, \"question\": {\"asker\": \"main\", \"question\": \"Which second probe option should the session take?\", \"options\": [\"Gamma\", \"Delta\"], \"multiSelect\": false, \"askedAt\": \"2026-12-02T22:33:36.892Z\", \"header\": \"Second\"}, \"notDelivered\": {\"at\": \"2026-12-02T22:33:49.147Z\", \"successor\": \"7fe8caca-f1c8-45b3-8264-bce287f9333b\"}}], \"closed\": {\"q2\": {\"how\": \"dismissed\", \"at\": \"2026-12-02T22:33:39.992Z\", \"revision\": 1, \"asker\": \"main\", \"header\": \"Second\"}, \"q1\": {\"how\": \"withdrawn\", \"at\": \"2026-12-02T22:33:49.147Z\", \"revision\": 1, \"asker\": \"main\", \"header\": \"Probe\", \"reason\": \"moved\"}}}\n",
    "screen": []
   },
   {
-   "t": 9712,
+   "t": 9305,
    "what": "fell-back",
    "sheets": {
-    "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9": {
+    "5431de6d-1078-4793-91f5-4c249641e4a1": {
      "v": 1,
-     "session": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+     "session": "5431de6d-1078-4793-91f5-4c249641e4a1",
      "seq": 7,
      "nextId": 3,
      "inbox": {
@@ -575,13 +575,13 @@
      "questions": [],
      "pending": [
       {
-       "key": "cli-d5f09d0dc2394085",
+       "key": "cli-1ea6b961c10d4ed5",
        "kind": "dismiss",
        "id": "q2",
        "revision": 1,
        "by": "cli",
-       "at": "2026-12-02T22:02:28.064Z",
-       "acceptedAt": "2026-12-02T22:02:28.370Z",
+       "at": "2026-12-02T22:33:39.793Z",
+       "acceptedAt": "2026-12-02T22:33:39.992Z",
        "recipient": "main",
        "taken": false,
        "acrossStop": false,
@@ -593,28 +593,28 @@
          "Delta"
         ],
         "multiSelect": false,
-        "askedAt": "2026-12-02T22:02:25.066Z",
+        "askedAt": "2026-12-02T22:33:36.892Z",
         "header": "Second"
        },
        "notDelivered": {
-        "at": "2026-12-02T22:02:37.924Z",
-        "successor": "1ef3d30f-8938-4fe8-8502-e512de4d59e5"
+        "at": "2026-12-02T22:33:49.147Z",
+        "successor": "7fe8caca-f1c8-45b3-8264-bce287f9333b"
        }
       }
      ],
      "closed": {
       "q2": {
        "how": "dismissed",
-       "at": "2026-12-02T22:02:28.370Z",
+       "at": "2026-12-02T22:33:39.992Z",
        "revision": 1,
        "asker": "main",
        "question": "Which second probe option should the session take?",
        "header": "Second",
-       "key": "cli-d5f09d0dc2394085"
+       "key": "cli-1ea6b961c10d4ed5"
       },
       "q1": {
        "how": "withdrawn",
-       "at": "2026-12-02T22:02:37.924Z",
+       "at": "2026-12-02T22:33:49.147Z",
        "revision": 1,
        "asker": "main",
        "question": "Which probe option should the session take?",
@@ -623,10 +623,10 @@
       }
      },
      "verdicts": {
-      "cli-d5f09d0dc2394085": {
+      "cli-1ea6b961c10d4ed5": {
        "verdict": "applied",
        "kind": "dismiss",
-       "at": "2026-12-02T22:02:28.370Z",
+       "at": "2026-12-02T22:33:39.992Z",
        "id": "q2"
       }
      },
@@ -637,14 +637,14 @@
        {
         "n": 4,
         "kind": "answered",
-        "src": "sheet:1789d1e2-08ba-4385-a6f8-b9b8ee9370a9:q1",
+        "src": "sheet:5431de6d-1078-4793-91f5-4c249641e4a1:q1",
         "text": "withdrawn",
         "closed": "withdrawn"
        }
       ],
       "projects": {
-       "q1": "147c4983-569c-4aa4-8181-a4c7a27f5350",
-       "q2": "147c4983-569c-4aa4-8181-a4c7a27f5350"
+       "q1": "73ae814a-99f8-45e9-990f-aad36dd2ac38",
+       "q2": "73ae814a-99f8-45e9-990f-aad36dd2ac38"
       }
      },
      "import": {
@@ -652,8 +652,8 @@
       "calls": {}
      },
      "fallback": {
-      "successor": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-      "at": "2026-12-02T22:02:37.924Z",
+      "successor": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+      "at": "2026-12-02T22:33:49.147Z",
       "why": "today"
      }
     }
@@ -661,51 +661,51 @@
    "files": {
     "pointers": {},
     "today": [
-     "1ef3d30f-8938-4fe8-8502-e512de4d59e5"
+     "7fe8caca-f1c8-45b3-8264-bce287f9333b"
     ],
     "incarnations": {
-     "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9": "ae4022f4365b4ca69169fccc6f998b36\n"
+     "5431de6d-1078-4793-91f5-4c249641e4a1": "3bf069dc727b4d06a0e79de16fd63f45\n"
     },
     "records": [
-     "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9"
+     "5431de6d-1078-4793-91f5-4c249641e4a1"
     ]
    },
    "lines": [
     {
-     "t": 7254,
-     "line": "sheet: the sheet of 1789d1e2 fell back (today): 1 withdrawn, 1 not delivered"
+     "t": 6847,
+     "line": "sheet: the sheet of 5431de6d fell back (today): 1 withdrawn, 1 not delivered"
     }
    ],
    "shownX": {
     "v": 1,
-    "session": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+    "session": "5431de6d-1078-4793-91f5-4c249641e4a1",
     "seq": 7,
     "fallback": {
-     "successor": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-     "at": "2026-12-02T22:02:37.924Z",
+     "successor": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+     "at": "2026-12-02T22:33:49.147Z",
      "why": "today"
     },
     "open": [],
     "hidden": [],
     "sent": [
      {
-      "key": "cli-d5f09d0dc2394085",
+      "key": "cli-1ea6b961c10d4ed5",
       "state": "accepted",
       "verdict": "applied",
       "kind": "dismiss",
-      "at": "2026-12-02T22:02:28.370Z",
+      "at": "2026-12-02T22:33:39.992Z",
       "id": "q2"
      }
     ],
     "pending": [
      {
-      "key": "cli-d5f09d0dc2394085",
+      "key": "cli-1ea6b961c10d4ed5",
       "kind": "dismiss",
       "id": "q2",
       "revision": 1,
       "by": "cli",
-      "at": "2026-12-02T22:02:28.064Z",
-      "acceptedAt": "2026-12-02T22:02:28.370Z",
+      "at": "2026-12-02T22:33:39.793Z",
+      "acceptedAt": "2026-12-02T22:33:39.992Z",
       "recipient": "main",
       "taken": false,
       "acrossStop": false,
@@ -717,26 +717,26 @@
         "Delta"
        ],
        "multiSelect": false,
-       "askedAt": "2026-12-02T22:02:25.066Z",
+       "askedAt": "2026-12-02T22:33:36.892Z",
        "header": "Second"
       },
       "notDelivered": {
-       "at": "2026-12-02T22:02:37.924Z",
-       "successor": "1ef3d30f-8938-4fe8-8502-e512de4d59e5"
+       "at": "2026-12-02T22:33:49.147Z",
+       "successor": "7fe8caca-f1c8-45b3-8264-bce287f9333b"
       }
      }
     ],
     "closed": {
      "q2": {
       "how": "dismissed",
-      "at": "2026-12-02T22:02:28.370Z",
+      "at": "2026-12-02T22:33:39.992Z",
       "revision": 1,
       "asker": "main",
       "header": "Second"
      },
      "q1": {
       "how": "withdrawn",
-      "at": "2026-12-02T22:02:37.924Z",
+      "at": "2026-12-02T22:33:49.147Z",
       "revision": 1,
       "asker": "main",
       "header": "Probe",
@@ -747,57 +747,57 @@
    "screen": []
   },
   {
-   "t": 9733,
+   "t": 9323,
    "what": "terminal",
    "name": "resumed",
    "args": [
     "--resume",
-    "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9"
+    "5431de6d-1078-4793-91f5-4c249641e4a1"
    ],
    "screen": []
   },
   {
-   "t": 10714,
+   "t": 10277,
    "what": "resumed",
    "terminal": "resumed",
-   "session": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
-   "choice": "sheet: today: this conversation moved on to 1ef3d30f",
+   "session": "5431de6d-1078-4793-91f5-4c249641e4a1",
+   "choice": "sheet: today: this conversation moved on to 7fe8caca",
    "screen": []
   },
   {
-   "t": 14071,
+   "t": 13549,
    "what": "sminos",
    "argv": [
     "sheet",
     "show",
     "--session",
-    "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9"
+    "5431de6d-1078-4793-91f5-4c249641e4a1"
    ],
    "code": 0,
-   "out": "the conversation moved on to 1ef3d30f-8938-4fe8-8502-e512de4d59e5; this sheet takes no more answers\nno open questions\n\naccepted, not delivered (the conversation moved on): q2\n",
+   "out": "the conversation moved on to 7fe8caca-f1c8-45b3-8264-bce287f9333b; this sheet takes no more answers\nno open questions\n\naccepted, not delivered (the conversation moved on): q2\n",
    "screen": []
   },
   {
-   "t": 14341,
+   "t": 13765,
    "what": "sminos",
    "argv": [
     "sheet",
     "show",
     "--session",
-    "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+    "5431de6d-1078-4793-91f5-4c249641e4a1",
     "--json"
    ],
    "code": 0,
-   "out": "{\"v\": 1, \"session\": \"1789d1e2-08ba-4385-a6f8-b9b8ee9370a9\", \"seq\": 7, \"fallback\": {\"successor\": \"1ef3d30f-8938-4fe8-8502-e512de4d59e5\", \"at\": \"2026-12-02T22:02:37.924Z\", \"why\": \"today\"}, \"open\": [], \"hidden\": [], \"sent\": [{\"key\": \"cli-d5f09d0dc2394085\", \"state\": \"accepted\", \"verdict\": \"applied\", \"kind\": \"dismiss\", \"at\": \"2026-12-02T22:02:28.370Z\", \"id\": \"q2\"}], \"pending\": [{\"key\": \"cli-d5f09d0dc2394085\", \"kind\": \"dismiss\", \"id\": \"q2\", \"revision\": 1, \"by\": \"cli\", \"at\": \"2026-12-02T22:02:28.064Z\", \"acceptedAt\": \"2026-12-02T22:02:28.370Z\", \"recipient\": \"main\", \"taken\": false, \"acrossStop\": false, \"question\": {\"asker\": \"main\", \"question\": \"Which second probe option should the session take?\", \"options\": [\"Gamma\", \"Delta\"], \"multiSelect\": false, \"askedAt\": \"2026-12-02T22:02:25.066Z\", \"header\": \"Second\"}, \"notDelivered\": {\"at\": \"2026-12-02T22:02:37.924Z\", \"successor\": \"1ef3d30f-8938-4fe8-8502-e512de4d59e5\"}}], \"closed\": {\"q2\": {\"how\": \"dismissed\", \"at\": \"2026-12-02T22:02:28.370Z\", \"revision\": 1, \"asker\": \"main\", \"header\": \"Second\"}, \"q1\": {\"how\": \"withdrawn\", \"at\": \"2026-12-02T22:02:37.924Z\", \"revision\": 1, \"asker\": \"main\", \"header\": \"Probe\", \"reason\": \"moved\"}}}\n",
+   "out": "{\"v\": 1, \"session\": \"5431de6d-1078-4793-91f5-4c249641e4a1\", \"seq\": 7, \"fallback\": {\"successor\": \"7fe8caca-f1c8-45b3-8264-bce287f9333b\", \"at\": \"2026-12-02T22:33:49.147Z\", \"why\": \"today\"}, \"open\": [], \"hidden\": [], \"sent\": [{\"key\": \"cli-1ea6b961c10d4ed5\", \"state\": \"accepted\", \"verdict\": \"applied\", \"kind\": \"dismiss\", \"at\": \"2026-12-02T22:33:39.992Z\", \"id\": \"q2\"}], \"pending\": [{\"key\": \"cli-1ea6b961c10d4ed5\", \"kind\": \"dismiss\", \"id\": \"q2\", \"revision\": 1, \"by\": \"cli\", \"at\": \"2026-12-02T22:33:39.793Z\", \"acceptedAt\": \"2026-12-02T22:33:39.992Z\", \"recipient\": \"main\", \"taken\": false, \"acrossStop\": false, \"question\": {\"asker\": \"main\", \"question\": \"Which second probe option should the session take?\", \"options\": [\"Gamma\", \"Delta\"], \"multiSelect\": false, \"askedAt\": \"2026-12-02T22:33:36.892Z\", \"header\": \"Second\"}, \"notDelivered\": {\"at\": \"2026-12-02T22:33:49.147Z\", \"successor\": \"7fe8caca-f1c8-45b3-8264-bce287f9333b\"}}], \"closed\": {\"q2\": {\"how\": \"dismissed\", \"at\": \"2026-12-02T22:33:39.992Z\", \"revision\": 1, \"asker\": \"main\", \"header\": \"Second\"}, \"q1\": {\"how\": \"withdrawn\", \"at\": \"2026-12-02T22:33:49.147Z\", \"revision\": 1, \"asker\": \"main\", \"header\": \"Probe\", \"reason\": \"moved\"}}}\n",
    "screen": []
   },
   {
-   "t": 14349,
+   "t": 13772,
    "what": "x-resumed",
    "sheets": {
-    "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9": {
+    "5431de6d-1078-4793-91f5-4c249641e4a1": {
      "v": 1,
-     "session": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+     "session": "5431de6d-1078-4793-91f5-4c249641e4a1",
      "seq": 7,
      "nextId": 3,
      "inbox": {
@@ -807,13 +807,13 @@
      "questions": [],
      "pending": [
       {
-       "key": "cli-d5f09d0dc2394085",
+       "key": "cli-1ea6b961c10d4ed5",
        "kind": "dismiss",
        "id": "q2",
        "revision": 1,
        "by": "cli",
-       "at": "2026-12-02T22:02:28.064Z",
-       "acceptedAt": "2026-12-02T22:02:28.370Z",
+       "at": "2026-12-02T22:33:39.793Z",
+       "acceptedAt": "2026-12-02T22:33:39.992Z",
        "recipient": "main",
        "taken": false,
        "acrossStop": false,
@@ -825,28 +825,28 @@
          "Delta"
         ],
         "multiSelect": false,
-        "askedAt": "2026-12-02T22:02:25.066Z",
+        "askedAt": "2026-12-02T22:33:36.892Z",
         "header": "Second"
        },
        "notDelivered": {
-        "at": "2026-12-02T22:02:37.924Z",
-        "successor": "1ef3d30f-8938-4fe8-8502-e512de4d59e5"
+        "at": "2026-12-02T22:33:49.147Z",
+        "successor": "7fe8caca-f1c8-45b3-8264-bce287f9333b"
        }
       }
      ],
      "closed": {
       "q2": {
        "how": "dismissed",
-       "at": "2026-12-02T22:02:28.370Z",
+       "at": "2026-12-02T22:33:39.992Z",
        "revision": 1,
        "asker": "main",
        "question": "Which second probe option should the session take?",
        "header": "Second",
-       "key": "cli-d5f09d0dc2394085"
+       "key": "cli-1ea6b961c10d4ed5"
       },
       "q1": {
        "how": "withdrawn",
-       "at": "2026-12-02T22:02:37.924Z",
+       "at": "2026-12-02T22:33:49.147Z",
        "revision": 1,
        "asker": "main",
        "question": "Which probe option should the session take?",
@@ -855,10 +855,10 @@
       }
      },
      "verdicts": {
-      "cli-d5f09d0dc2394085": {
+      "cli-1ea6b961c10d4ed5": {
        "verdict": "applied",
        "kind": "dismiss",
-       "at": "2026-12-02T22:02:28.370Z",
+       "at": "2026-12-02T22:33:39.992Z",
        "id": "q2"
       }
      },
@@ -869,14 +869,14 @@
        {
         "n": 4,
         "kind": "answered",
-        "src": "sheet:1789d1e2-08ba-4385-a6f8-b9b8ee9370a9:q1",
+        "src": "sheet:5431de6d-1078-4793-91f5-4c249641e4a1:q1",
         "text": "withdrawn",
         "closed": "withdrawn"
        }
       ],
       "projects": {
-       "q1": "147c4983-569c-4aa4-8181-a4c7a27f5350",
-       "q2": "147c4983-569c-4aa4-8181-a4c7a27f5350"
+       "q1": "73ae814a-99f8-45e9-990f-aad36dd2ac38",
+       "q2": "73ae814a-99f8-45e9-990f-aad36dd2ac38"
       }
      },
      "import": {
@@ -884,8 +884,8 @@
       "calls": {}
      },
      "fallback": {
-      "successor": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-      "at": "2026-12-02T22:02:37.924Z",
+      "successor": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+      "at": "2026-12-02T22:33:49.147Z",
       "why": "today"
      }
     }
@@ -893,51 +893,51 @@
    "files": {
     "pointers": {},
     "today": [
-     "1ef3d30f-8938-4fe8-8502-e512de4d59e5"
+     "7fe8caca-f1c8-45b3-8264-bce287f9333b"
     ],
     "incarnations": {
-     "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9": "ae4022f4365b4ca69169fccc6f998b36\n"
+     "5431de6d-1078-4793-91f5-4c249641e4a1": "3bf069dc727b4d06a0e79de16fd63f45\n"
     },
     "records": [
-     "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9"
+     "5431de6d-1078-4793-91f5-4c249641e4a1"
     ]
    },
    "choice": [
     {
-     "t": 10490,
-     "line": "sheet: today: this conversation moved on to 1ef3d30f"
+     "t": 10019,
+     "line": "sheet: today: this conversation moved on to 7fe8caca"
     }
    ],
    "shownX": {
     "v": 1,
-    "session": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+    "session": "5431de6d-1078-4793-91f5-4c249641e4a1",
     "seq": 7,
     "fallback": {
-     "successor": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-     "at": "2026-12-02T22:02:37.924Z",
+     "successor": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+     "at": "2026-12-02T22:33:49.147Z",
      "why": "today"
     },
     "open": [],
     "hidden": [],
     "sent": [
      {
-      "key": "cli-d5f09d0dc2394085",
+      "key": "cli-1ea6b961c10d4ed5",
       "state": "accepted",
       "verdict": "applied",
       "kind": "dismiss",
-      "at": "2026-12-02T22:02:28.370Z",
+      "at": "2026-12-02T22:33:39.992Z",
       "id": "q2"
      }
     ],
     "pending": [
      {
-      "key": "cli-d5f09d0dc2394085",
+      "key": "cli-1ea6b961c10d4ed5",
       "kind": "dismiss",
       "id": "q2",
       "revision": 1,
       "by": "cli",
-      "at": "2026-12-02T22:02:28.064Z",
-      "acceptedAt": "2026-12-02T22:02:28.370Z",
+      "at": "2026-12-02T22:33:39.793Z",
+      "acceptedAt": "2026-12-02T22:33:39.992Z",
       "recipient": "main",
       "taken": false,
       "acrossStop": false,
@@ -949,26 +949,26 @@
         "Delta"
        ],
        "multiSelect": false,
-       "askedAt": "2026-12-02T22:02:25.066Z",
+       "askedAt": "2026-12-02T22:33:36.892Z",
        "header": "Second"
       },
       "notDelivered": {
-       "at": "2026-12-02T22:02:37.924Z",
-       "successor": "1ef3d30f-8938-4fe8-8502-e512de4d59e5"
+       "at": "2026-12-02T22:33:49.147Z",
+       "successor": "7fe8caca-f1c8-45b3-8264-bce287f9333b"
       }
      }
     ],
     "closed": {
      "q2": {
       "how": "dismissed",
-      "at": "2026-12-02T22:02:28.370Z",
+      "at": "2026-12-02T22:33:39.992Z",
       "revision": 1,
       "asker": "main",
       "header": "Second"
      },
      "q1": {
       "how": "withdrawn",
-      "at": "2026-12-02T22:02:37.924Z",
+      "at": "2026-12-02T22:33:49.147Z",
       "revision": 1,
       "asker": "main",
       "header": "Probe",
@@ -976,29 +976,29 @@
      }
     }
    },
-   "text": "the conversation moved on to 1ef3d30f-8938-4fe8-8502-e512de4d59e5; this sheet takes no more answers\nno open questions\n\naccepted, not delivered (the conversation moved on): q2\n",
+   "text": "the conversation moved on to 7fe8caca-f1c8-45b3-8264-bce287f9333b; this sheet takes no more answers\nno open questions\n\naccepted, not delivered (the conversation moved on): q2\n",
    "screen": []
   },
   {
-   "t": 14596,
+   "t": 13985,
    "what": "sminos",
    "argv": [
     "sheet",
     "put",
     "--session",
-    "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9"
+    "5431de6d-1078-4793-91f5-4c249641e4a1"
    ],
    "code": 5,
-   "out": "{\"session\": \"1789d1e2-08ba-4385-a6f8-b9b8ee9370a9\", \"fallback\": {\"successor\": \"1ef3d30f-8938-4fe8-8502-e512de4d59e5\", \"why\": \"today\"}}\nsminos: sheet put: 1789d1e2-08ba-4385-a6f8-b9b8ee9370a9's conversation moved on to 1ef3d30f-8938-4fe8-8502-e512de4d59e5; its sheet takes no more answers\n",
+   "out": "{\"session\": \"5431de6d-1078-4793-91f5-4c249641e4a1\", \"fallback\": {\"successor\": \"7fe8caca-f1c8-45b3-8264-bce287f9333b\", \"why\": \"today\"}}\nsminos: sheet put: 5431de6d-1078-4793-91f5-4c249641e4a1's conversation moved on to 7fe8caca-f1c8-45b3-8264-bce287f9333b; its sheet takes no more answers\n",
    "screen": []
   },
   {
-   "t": 14604,
+   "t": 13991,
    "what": "refused",
    "sheets": {
-    "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9": {
+    "5431de6d-1078-4793-91f5-4c249641e4a1": {
      "v": 1,
-     "session": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+     "session": "5431de6d-1078-4793-91f5-4c249641e4a1",
      "seq": 7,
      "nextId": 3,
      "inbox": {
@@ -1008,13 +1008,13 @@
      "questions": [],
      "pending": [
       {
-       "key": "cli-d5f09d0dc2394085",
+       "key": "cli-1ea6b961c10d4ed5",
        "kind": "dismiss",
        "id": "q2",
        "revision": 1,
        "by": "cli",
-       "at": "2026-12-02T22:02:28.064Z",
-       "acceptedAt": "2026-12-02T22:02:28.370Z",
+       "at": "2026-12-02T22:33:39.793Z",
+       "acceptedAt": "2026-12-02T22:33:39.992Z",
        "recipient": "main",
        "taken": false,
        "acrossStop": false,
@@ -1026,28 +1026,28 @@
          "Delta"
         ],
         "multiSelect": false,
-        "askedAt": "2026-12-02T22:02:25.066Z",
+        "askedAt": "2026-12-02T22:33:36.892Z",
         "header": "Second"
        },
        "notDelivered": {
-        "at": "2026-12-02T22:02:37.924Z",
-        "successor": "1ef3d30f-8938-4fe8-8502-e512de4d59e5"
+        "at": "2026-12-02T22:33:49.147Z",
+        "successor": "7fe8caca-f1c8-45b3-8264-bce287f9333b"
        }
       }
      ],
      "closed": {
       "q2": {
        "how": "dismissed",
-       "at": "2026-12-02T22:02:28.370Z",
+       "at": "2026-12-02T22:33:39.992Z",
        "revision": 1,
        "asker": "main",
        "question": "Which second probe option should the session take?",
        "header": "Second",
-       "key": "cli-d5f09d0dc2394085"
+       "key": "cli-1ea6b961c10d4ed5"
       },
       "q1": {
        "how": "withdrawn",
-       "at": "2026-12-02T22:02:37.924Z",
+       "at": "2026-12-02T22:33:49.147Z",
        "revision": 1,
        "asker": "main",
        "question": "Which probe option should the session take?",
@@ -1056,10 +1056,10 @@
       }
      },
      "verdicts": {
-      "cli-d5f09d0dc2394085": {
+      "cli-1ea6b961c10d4ed5": {
        "verdict": "applied",
        "kind": "dismiss",
-       "at": "2026-12-02T22:02:28.370Z",
+       "at": "2026-12-02T22:33:39.992Z",
        "id": "q2"
       }
      },
@@ -1070,14 +1070,14 @@
        {
         "n": 4,
         "kind": "answered",
-        "src": "sheet:1789d1e2-08ba-4385-a6f8-b9b8ee9370a9:q1",
+        "src": "sheet:5431de6d-1078-4793-91f5-4c249641e4a1:q1",
         "text": "withdrawn",
         "closed": "withdrawn"
        }
       ],
       "projects": {
-       "q1": "147c4983-569c-4aa4-8181-a4c7a27f5350",
-       "q2": "147c4983-569c-4aa4-8181-a4c7a27f5350"
+       "q1": "73ae814a-99f8-45e9-990f-aad36dd2ac38",
+       "q2": "73ae814a-99f8-45e9-990f-aad36dd2ac38"
       }
      },
      "import": {
@@ -1085,8 +1085,8 @@
       "calls": {}
      },
      "fallback": {
-      "successor": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-      "at": "2026-12-02T22:02:37.924Z",
+      "successor": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+      "at": "2026-12-02T22:33:49.147Z",
       "why": "today"
      }
     }
@@ -1094,30 +1094,30 @@
    "files": {
     "pointers": {},
     "today": [
-     "1ef3d30f-8938-4fe8-8502-e512de4d59e5"
+     "7fe8caca-f1c8-45b3-8264-bce287f9333b"
     ],
     "incarnations": {
-     "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9": "ae4022f4365b4ca69169fccc6f998b36\n"
+     "5431de6d-1078-4793-91f5-4c249641e4a1": "3bf069dc727b4d06a0e79de16fd63f45\n"
     },
     "records": [
-     "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9"
+     "5431de6d-1078-4793-91f5-4c249641e4a1"
     ]
    },
    "door": {
     "exit": 5,
     "out": {
-     "session": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+     "session": "5431de6d-1078-4793-91f5-4c249641e4a1",
      "fallback": {
-      "successor": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
+      "successor": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
       "why": "today"
      }
     },
-    "err": "sminos: sheet put: 1789d1e2-08ba-4385-a6f8-b9b8ee9370a9's conversation moved on to 1ef3d30f-8938-4fe8-8502-e512de4d59e5; its sheet takes no more answers"
+    "err": "sminos: sheet put: 5431de6d-1078-4793-91f5-4c249641e4a1's conversation moved on to 7fe8caca-f1c8-45b3-8264-bce287f9333b; its sheet takes no more answers"
    },
    "screen": []
   },
   {
-   "t": 14613,
+   "t": 14001,
    "what": "end",
    "screen": []
   }
@@ -1130,17 +1130,17 @@
    "sidecars": [],
    "tasks": [],
    "mtimes": {},
-   "t": -11814,
+   "t": -11335,
    "prev": null
   },
   {
    "registry": {
-    "89950.json": {
-     "pid": 89950,
-     "sessionId": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+    "56019.json": {
+     "pid": 56019,
+     "sessionId": "5431de6d-1078-4793-91f5-4c249641e4a1",
      "cwd": "/scratch/work",
-     "startedAt": 1796248939040,
-     "procStart": "Wed Dec  2 22:02:18 2026",
+     "startedAt": 1796250811136,
+     "procStart": "Wed Dec  2 22:33:30 2026",
      "version": "x.y.z",
      "peerProtocol": 1,
      "peerFeatures": [
@@ -1152,13 +1152,13 @@
      "entrypoint": "cli",
      "pidDomain": "darwin",
      "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/89950.sock",
-     "name": "work-3e",
+     "messagingSocketPath": "/tmp/cc-socks/56019.sock",
+     "name": "work-99",
      "nameSource": "derived",
-     "nameSince": 1796248939040,
+     "nameSince": 1796250811136,
      "status": "idle",
-     "updatedAt": 1796248939173,
-     "statusUpdatedAt": 1796248939173
+     "updatedAt": 1796250811264,
+     "statusUpdatedAt": 1796250811264
     }
    },
    "jobs": {},
@@ -1166,19 +1166,19 @@
    "sidecars": [],
    "tasks": [],
    "mtimes": {
-    "sessions/89950.json": 1796248939198
+    "sessions/56019.json": 1796250811287
    },
-   "t": -11303,
-   "prev": -11814
+   "t": -10835,
+   "prev": -11335
   },
   {
    "registry": {
-    "89950.json": {
-     "pid": 89950,
-     "sessionId": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+    "56019.json": {
+     "pid": 56019,
+     "sessionId": "5431de6d-1078-4793-91f5-4c249641e4a1",
      "cwd": "/scratch/work",
-     "startedAt": 1796248939040,
-     "procStart": "Wed Dec  2 22:02:18 2026",
+     "startedAt": 1796250811136,
+     "procStart": "Wed Dec  2 22:33:30 2026",
      "version": "x.y.z",
      "peerProtocol": 1,
      "peerFeatures": [
@@ -1190,40 +1190,78 @@
      "entrypoint": "cli",
      "pidDomain": "darwin",
      "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/89950.sock",
-     "name": "work-3e",
+     "messagingSocketPath": "/tmp/cc-socks/56019.sock",
+     "name": "work-99",
      "nameSource": "derived",
-     "nameSince": 1796248939040,
+     "nameSince": 1796250811136,
      "status": "busy",
-     "updatedAt": 1796248943684,
-     "statusUpdatedAt": 1796248943684
+     "updatedAt": 1796250815538,
+     "statusUpdatedAt": 1796250815538
+    }
+   },
+   "jobs": {},
+   "transcripts": {},
+   "sidecars": [],
+   "tasks": [],
+   "mtimes": {
+    "sessions/56019.json": 1796250815543
+   },
+   "t": -6762,
+   "prev": -7274
+  },
+  {
+   "registry": {
+    "56019.json": {
+     "pid": 56019,
+     "sessionId": "5431de6d-1078-4793-91f5-4c249641e4a1",
+     "cwd": "/scratch/work",
+     "startedAt": 1796250811136,
+     "procStart": "Wed Dec  2 22:33:30 2026",
+     "version": "x.y.z",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "interactive",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/56019.sock",
+     "name": "work-99",
+     "nameSource": "derived",
+     "nameSince": 1796250811136,
+     "status": "busy",
+     "updatedAt": 1796250815538,
+     "statusUpdatedAt": 1796250815538
     }
    },
    "jobs": {},
    "transcripts": {
-    "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9": {
-     "size": 29759,
-     "rows": 14,
+    "5431de6d-1078-4793-91f5-4c249641e4a1": {
+     "size": 270529,
+     "rows": 29,
      "continuedIn": []
     }
    },
    "sidecars": [],
    "tasks": [],
    "mtimes": {
-    "sessions/89950.json": 1796248943690,
-    "projects/-scratch-work/1789d1e2-08ba-4385-a6f8-b9b8ee9370a9.jsonl": 1796248943815
+    "sessions/56019.json": 1796250815543,
+    "projects/-scratch-work/5431de6d-1078-4793-91f5-4c249641e4a1.jsonl": 1796250815894
    },
-   "t": -6702,
-   "prev": -7214
+   "t": -6251,
+   "prev": -6762
   },
   {
    "registry": {
-    "89950.json": {
-     "pid": 89950,
-     "sessionId": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+    "56019.json": {
+     "pid": 56019,
+     "sessionId": "5431de6d-1078-4793-91f5-4c249641e4a1",
      "cwd": "/scratch/work",
-     "startedAt": 1796248939040,
-     "procStart": "Wed Dec  2 22:02:18 2026",
+     "startedAt": 1796250811136,
+     "procStart": "Wed Dec  2 22:33:30 2026",
      "version": "x.y.z",
      "peerProtocol": 1,
      "peerFeatures": [
@@ -1235,18 +1273,18 @@
      "entrypoint": "cli",
      "pidDomain": "darwin",
      "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/89950.sock",
-     "name": "work-3e",
+     "messagingSocketPath": "/tmp/cc-socks/56019.sock",
+     "name": "work-99",
      "nameSource": "derived",
-     "nameSince": 1796248939040,
+     "nameSince": 1796250811136,
      "status": "idle",
-     "updatedAt": 1796248944354,
-     "statusUpdatedAt": 1796248944354
+     "updatedAt": 1796250816147,
+     "statusUpdatedAt": 1796250816147
     }
    },
    "jobs": {},
    "transcripts": {
-    "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9": {
+    "5431de6d-1078-4793-91f5-4c249641e4a1": {
      "size": 271694,
      "rows": 31,
      "continuedIn": []
@@ -1255,20 +1293,20 @@
    "sidecars": [],
    "tasks": [],
    "mtimes": {
-    "sessions/89950.json": 1796248944356,
-    "projects/-scratch-work/1789d1e2-08ba-4385-a6f8-b9b8ee9370a9.jsonl": 1796248944456
+    "sessions/56019.json": 1796250816150,
+    "projects/-scratch-work/5431de6d-1078-4793-91f5-4c249641e4a1.jsonl": 1796250816250
    },
-   "t": -6200,
-   "prev": -6702
+   "t": -5740,
+   "prev": -6251
   },
   {
    "registry": {
-    "89950.json": {
-     "pid": 89950,
-     "sessionId": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+    "56019.json": {
+     "pid": 56019,
+     "sessionId": "5431de6d-1078-4793-91f5-4c249641e4a1",
      "cwd": "/scratch/work",
-     "startedAt": 1796248939040,
-     "procStart": "Wed Dec  2 22:02:18 2026",
+     "startedAt": 1796250811136,
+     "procStart": "Wed Dec  2 22:33:30 2026",
      "version": "x.y.z",
      "peerProtocol": 1,
      "peerFeatures": [
@@ -1280,63 +1318,18 @@
      "entrypoint": "cli",
      "pidDomain": "darwin",
      "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/89950.sock",
-     "name": "work-3e",
+     "messagingSocketPath": "/tmp/cc-socks/56019.sock",
+     "name": "work-99",
      "nameSource": "derived",
-     "nameSince": 1796248939040,
+     "nameSince": 1796250811136,
      "status": "busy",
-     "updatedAt": 1796248944742,
-     "statusUpdatedAt": 1796248944742
+     "updatedAt": 1796250816619,
+     "statusUpdatedAt": 1796250816619
     }
    },
    "jobs": {},
    "transcripts": {
-    "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9": {
-     "size": 274753,
-     "rows": 36,
-     "continuedIn": []
-    }
-   },
-   "sidecars": [],
-   "tasks": [],
-   "mtimes": {
-    "sessions/89950.json": 1796248944750,
-    "projects/-scratch-work/1789d1e2-08ba-4385-a6f8-b9b8ee9370a9.jsonl": 1796248944859
-   },
-   "t": -5689,
-   "prev": -6200
-  },
-  {
-   "registry": {
-    "89950.json": {
-     "pid": 89950,
-     "sessionId": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
-     "cwd": "/scratch/work",
-     "startedAt": 1796248939040,
-     "procStart": "Wed Dec  2 22:02:18 2026",
-     "version": "x.y.z",
-     "peerProtocol": 1,
-     "peerFeatures": [
-      "notify_idle",
-      "reply_across_default_dirs",
-      "artifact_yield"
-     ],
-     "kind": "interactive",
-     "entrypoint": "cli",
-     "pidDomain": "darwin",
-     "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/89950.sock",
-     "name": "work-3e",
-     "nameSource": "derived",
-     "nameSince": 1796248939040,
-     "status": "idle",
-     "updatedAt": 1796248945418,
-     "statusUpdatedAt": 1796248945418
-    }
-   },
-   "jobs": {},
-   "transcripts": {
-    "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9": {
+    "5431de6d-1078-4793-91f5-4c249641e4a1": {
      "size": 280608,
      "rows": 43,
      "continuedIn": []
@@ -1345,20 +1338,20 @@
    "sidecars": [],
    "tasks": [],
    "mtimes": {
-    "sessions/89950.json": 1796248945421,
-    "projects/-scratch-work/1789d1e2-08ba-4385-a6f8-b9b8ee9370a9.jsonl": 1796248945243
+    "sessions/56019.json": 1796250816623,
+    "projects/-scratch-work/5431de6d-1078-4793-91f5-4c249641e4a1.jsonl": 1796250817054
    },
-   "t": -5184,
-   "prev": -5689
+   "t": -5225,
+   "prev": -5740
   },
   {
    "registry": {
-    "89950.json": {
-     "pid": 89950,
-     "sessionId": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+    "56019.json": {
+     "pid": 56019,
+     "sessionId": "5431de6d-1078-4793-91f5-4c249641e4a1",
      "cwd": "/scratch/work",
-     "startedAt": 1796248939040,
-     "procStart": "Wed Dec  2 22:02:18 2026",
+     "startedAt": 1796250811136,
+     "procStart": "Wed Dec  2 22:33:30 2026",
      "version": "x.y.z",
      "peerProtocol": 1,
      "peerFeatures": [
@@ -1370,18 +1363,18 @@
      "entrypoint": "cli",
      "pidDomain": "darwin",
      "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/89950.sock",
-     "name": "work-3e",
+     "messagingSocketPath": "/tmp/cc-socks/56019.sock",
+     "name": "work-99",
      "nameSource": "derived",
-     "nameSince": 1796248939040,
+     "nameSince": 1796250811136,
      "status": "idle",
-     "updatedAt": 1796248945418,
-     "statusUpdatedAt": 1796248945418
+     "updatedAt": 1796250817205,
+     "statusUpdatedAt": 1796250817205
     }
    },
    "jobs": {},
    "transcripts": {
-    "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9": {
+    "5431de6d-1078-4793-91f5-4c249641e4a1": {
      "size": 281773,
      "rows": 45,
      "continuedIn": []
@@ -1390,20 +1383,20 @@
    "sidecars": [],
    "tasks": [],
    "mtimes": {
-    "sessions/89950.json": 1796248945421,
-    "projects/-scratch-work/1789d1e2-08ba-4385-a6f8-b9b8ee9370a9.jsonl": 1796248945522
+    "sessions/56019.json": 1796250817208,
+    "projects/-scratch-work/5431de6d-1078-4793-91f5-4c249641e4a1.jsonl": 1796250817308
    },
-   "t": -4673,
-   "prev": -5184
+   "t": -4714,
+   "prev": -5225
   },
   {
    "registry": {
-    "89950.json": {
-     "pid": 89950,
-     "sessionId": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+    "56019.json": {
+     "pid": 56019,
+     "sessionId": "5431de6d-1078-4793-91f5-4c249641e4a1",
      "cwd": "/scratch/work",
-     "startedAt": 1796248939040,
-     "procStart": "Wed Dec  2 22:02:18 2026",
+     "startedAt": 1796250811136,
+     "procStart": "Wed Dec  2 22:33:30 2026",
      "version": "x.y.z",
      "peerProtocol": 1,
      "peerFeatures": [
@@ -1415,18 +1408,18 @@
      "entrypoint": "cli",
      "pidDomain": "darwin",
      "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/89950.sock",
-     "name": "work-3e",
+     "messagingSocketPath": "/tmp/cc-socks/56019.sock",
+     "name": "work-99",
      "nameSource": "derived",
-     "nameSince": 1796248939040,
+     "nameSince": 1796250811136,
      "status": "idle",
-     "updatedAt": 1796248950701,
-     "statusUpdatedAt": 1796248945418,
-     "parkedJobId": "1ef3d30f"
+     "updatedAt": 1796250822333,
+     "statusUpdatedAt": 1796250817205,
+     "parkedJobId": "7fe8caca"
     }
    },
    "jobs": {
-    "1ef3d30f": {
+    "7fe8caca": {
      "state": "working",
      "detail": "done ASK",
      "tempo": "blocked",
@@ -1457,18 +1450,18 @@
      },
      "interactiveLineage": true,
      "intent": "RUN-ASK ask the person",
-     "sessionId": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-     "resumeSessionId": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-     "daemonShort": "1ef3d30f",
+     "sessionId": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+     "resumeSessionId": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+     "daemonShort": "7fe8caca",
      "cwd": "/scratch/work",
-     "createdAt": "2026-12-02T22:02:30.698Z",
-     "updatedAt": "2026-12-02T22:02:30.698Z",
+     "createdAt": "2026-12-02T22:33:42.329Z",
+     "updatedAt": "2026-12-02T22:33:42.329Z",
      "firstTerminalAt": null,
      "backend": "daemon"
     }
    },
    "transcripts": {
-    "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9": {
+    "5431de6d-1078-4793-91f5-4c249641e4a1": {
      "size": 282766,
      "rows": 47,
      "continuedIn": []
@@ -1477,21 +1470,21 @@
    "sidecars": [],
    "tasks": [],
    "mtimes": {
-    "sessions/89950.json": 1796248950702,
-    "jobs/1ef3d30f/state.json": 1796248950709,
-    "projects/-scratch-work/1789d1e2-08ba-4385-a6f8-b9b8ee9370a9.jsonl": 1796248950702
+    "sessions/56019.json": 1796250822334,
+    "jobs/7fe8caca/state.json": 1796250822341,
+    "projects/-scratch-work/5431de6d-1078-4793-91f5-4c249641e4a1.jsonl": 1796250822335
    },
-   "t": 45,
-   "prev": -15
+   "t": 47,
+   "prev": -9
   },
   {
    "registry": {
-    "89950.json": {
-     "pid": 89950,
-     "sessionId": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+    "56019.json": {
+     "pid": 56019,
+     "sessionId": "5431de6d-1078-4793-91f5-4c249641e4a1",
      "cwd": "/scratch/work",
-     "startedAt": 1796248939040,
-     "procStart": "Wed Dec  2 22:02:18 2026",
+     "startedAt": 1796250811136,
+     "procStart": "Wed Dec  2 22:33:30 2026",
      "version": "x.y.z",
      "peerProtocol": 1,
      "peerFeatures": [
@@ -1503,18 +1496,18 @@
      "entrypoint": "cli",
      "pidDomain": "darwin",
      "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/89950.sock",
-     "name": "work-3e",
+     "messagingSocketPath": "/tmp/cc-socks/56019.sock",
+     "name": "work-99",
      "nameSource": "derived",
-     "nameSince": 1796248939040,
+     "nameSince": 1796250811136,
      "status": "idle",
-     "updatedAt": 1796248950701,
-     "statusUpdatedAt": 1796248945418,
-     "parkedJobId": "1ef3d30f"
+     "updatedAt": 1796250822333,
+     "statusUpdatedAt": 1796250817205,
+     "parkedJobId": "7fe8caca"
     }
    },
    "jobs": {
-    "1ef3d30f": {
+    "7fe8caca": {
      "state": "working",
      "detail": "done ASK",
      "tempo": "blocked",
@@ -1545,43 +1538,43 @@
      },
      "interactiveLineage": true,
      "intent": "RUN-ASK ask the person",
-     "sessionId": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-     "resumeSessionId": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-     "daemonShort": "1ef3d30f",
+     "sessionId": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+     "resumeSessionId": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+     "daemonShort": "7fe8caca",
      "cwd": "/scratch/work",
-     "createdAt": "2026-12-02T22:02:30.698Z",
-     "updatedAt": "2026-12-02T22:02:30.698Z",
+     "createdAt": "2026-12-02T22:33:42.329Z",
+     "updatedAt": "2026-12-02T22:33:42.329Z",
      "firstTerminalAt": null,
      "backend": "daemon"
     }
    },
    "transcripts": {
-    "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9": {
+    "5431de6d-1078-4793-91f5-4c249641e4a1": {
      "size": 282942,
      "rows": 48,
      "continuedIn": [
-      "1ef3d30f-8938-4fe8-8502-e512de4d59e5"
+      "7fe8caca-f1c8-45b3-8264-bce287f9333b"
      ]
     }
    },
    "sidecars": [],
    "tasks": [],
    "mtimes": {
-    "sessions/89950.json": 1796248950702,
-    "jobs/1ef3d30f/state.json": 1796248950709,
-    "projects/-scratch-work/1789d1e2-08ba-4385-a6f8-b9b8ee9370a9.jsonl": 1796248951084
+    "sessions/56019.json": 1796250822334,
+    "jobs/7fe8caca/state.json": 1796250822341,
+    "projects/-scratch-work/5431de6d-1078-4793-91f5-4c249641e4a1.jsonl": 1796250822675
    },
-   "t": 448,
-   "prev": 394
+   "t": 393,
+   "prev": 332
   },
   {
    "registry": {
-    "89950.json": {
-     "pid": 89950,
-     "sessionId": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+    "56019.json": {
+     "pid": 56019,
+     "sessionId": "5431de6d-1078-4793-91f5-4c249641e4a1",
      "cwd": "/scratch/work",
-     "startedAt": 1796248939040,
-     "procStart": "Wed Dec  2 22:02:18 2026",
+     "startedAt": 1796250811136,
+     "procStart": "Wed Dec  2 22:33:30 2026",
      "version": "x.y.z",
      "peerProtocol": 1,
      "peerFeatures": [
@@ -1593,21 +1586,21 @@
      "entrypoint": "cli",
      "pidDomain": "darwin",
      "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/89950.sock",
-     "name": "work-3e",
+     "messagingSocketPath": "/tmp/cc-socks/56019.sock",
+     "name": "work-99",
      "nameSource": "derived",
-     "nameSince": 1796248939040,
+     "nameSince": 1796250811136,
      "status": "idle",
-     "updatedAt": 1796248950701,
-     "statusUpdatedAt": 1796248945418,
-     "parkedJobId": "1ef3d30f"
+     "updatedAt": 1796250822333,
+     "statusUpdatedAt": 1796250817205,
+     "parkedJobId": "7fe8caca"
     },
-    "90668.json": {
-     "pid": 90668,
-     "sessionId": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
+    "56424.json": {
+     "pid": 56424,
+     "sessionId": "5dd691ff-5a90-478e-9afb-8ade34f96e22",
      "cwd": "/scratch/work",
-     "startedAt": 1796248951301,
-     "procStart": "Wed Dec  2 22:02:31 2026",
+     "startedAt": 1796250822885,
+     "procStart": "Wed Dec  2 22:33:42 2026",
      "version": "x.y.z",
      "peerProtocol": 1,
      "peerFeatures": [
@@ -1619,273 +1612,41 @@
      "entrypoint": "cli",
      "pidDomain": "darwin",
      "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/90668.sock",
-     "name": "RUN-ASK ask the person",
-     "nameSince": 1796248951301,
-     "jobId": "1ef3d30f"
-    }
-   },
-   "jobs": {
-    "1ef3d30f": {
-     "state": "working",
-     "detail": "done ASK",
-     "tempo": "blocked",
-     "inFlight": {
-      "tasks": 0,
-      "queued": 0,
-      "kinds": []
-     },
-     "needs": "send a prompt to start",
-     "output": null,
-     "children": null,
-     "linkScanOffset": 0,
-     "template": "bg",
-     "respawnFlags": [
-      "--plugin-dir",
-      "/scratch/run/probe-m",
-      "--plugin-dir",
-      "/scratch/sminos-plugin",
-      "--permission-mode",
-      "default",
-      "--model",
-      "claude-haiku-4-5"
-     ],
-     "bgIsolation": "none",
-     "providerEnv": {
-      "CLAUDE_CONFIG_DIR": "/scratch/run/home/.claude",
-      "CLAUDE_BG_SESSION_CREDENTIAL": "env-token"
-     },
-     "interactiveLineage": true,
-     "intent": "RUN-ASK ask the person",
-     "sessionId": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-     "resumeSessionId": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-     "daemonShort": "1ef3d30f",
-     "cwd": "/scratch/work",
-     "createdAt": "2026-12-02T22:02:30.698Z",
-     "updatedAt": "2026-12-02T22:02:31.307Z",
-     "firstTerminalAt": null,
-     "backend": "daemon"
-    }
-   },
-   "transcripts": {
-    "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9": {
-     "size": 282942,
-     "rows": 48,
-     "continuedIn": [
-      "1ef3d30f-8938-4fe8-8502-e512de4d59e5"
-     ]
-    }
-   },
-   "sidecars": [],
-   "tasks": [],
-   "mtimes": {
-    "sessions/90668.json": 1796248951302,
-    "sessions/89950.json": 1796248950702,
-    "jobs/1ef3d30f/state.json": 1796248951307,
-    "projects/-scratch-work/1789d1e2-08ba-4385-a6f8-b9b8ee9370a9.jsonl": 1796248951084
-   },
-   "t": 633,
-   "prev": 571
-  },
-  {
-   "registry": {
-    "89950.json": {
-     "pid": 89950,
-     "sessionId": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
-     "cwd": "/scratch/work",
-     "startedAt": 1796248939040,
-     "procStart": "Wed Dec  2 22:02:18 2026",
-     "version": "x.y.z",
-     "peerProtocol": 1,
-     "peerFeatures": [
-      "notify_idle",
-      "reply_across_default_dirs",
-      "artifact_yield"
-     ],
-     "kind": "interactive",
-     "entrypoint": "cli",
-     "pidDomain": "darwin",
-     "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/89950.sock",
-     "name": "work-3e",
-     "nameSource": "derived",
-     "nameSince": 1796248939040,
-     "status": "idle",
-     "updatedAt": 1796248950701,
-     "statusUpdatedAt": 1796248945418,
-     "parkedJobId": "1ef3d30f"
-    },
-    "90668.json": {
-     "pid": 90668,
-     "sessionId": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-     "cwd": "/scratch/work",
-     "startedAt": 1796248951301,
-     "procStart": "Wed Dec  2 22:02:31 2026",
-     "version": "x.y.z",
-     "peerProtocol": 1,
-     "peerFeatures": [
-      "notify_idle",
-      "reply_across_default_dirs",
-      "artifact_yield"
-     ],
-     "kind": "bg",
-     "entrypoint": "cli",
-     "pidDomain": "darwin",
-     "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/90668.sock",
-     "name": "RUN-ASK ask the person",
-     "nameSince": 1796248951301,
-     "jobId": "1ef3d30f",
-     "status": "idle",
-     "updatedAt": 1796248951377,
-     "statusUpdatedAt": 1796248951377
-    }
-   },
-   "jobs": {
-    "1ef3d30f": {
-     "state": "working",
-     "detail": "done ASK",
-     "tempo": "blocked",
-     "inFlight": {
-      "tasks": 0,
-      "queued": 0,
-      "kinds": []
-     },
-     "needs": "send a prompt to start",
-     "output": null,
-     "children": null,
-     "linkScanOffset": 0,
-     "template": "bg",
-     "respawnFlags": [
-      "--plugin-dir",
-      "/scratch/run/probe-m",
-      "--plugin-dir",
-      "/scratch/sminos-plugin",
-      "--permission-mode",
-      "default",
-      "--model",
-      "claude-haiku-4-5"
-     ],
-     "bgIsolation": "none",
-     "providerEnv": {
-      "CLAUDE_CONFIG_DIR": "/scratch/run/home/.claude",
-      "CLAUDE_BG_SESSION_CREDENTIAL": "env-token"
-     },
-     "interactiveLineage": true,
-     "intent": "RUN-ASK ask the person",
-     "sessionId": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-     "resumeSessionId": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-     "daemonShort": "1ef3d30f",
-     "cwd": "/scratch/work",
-     "createdAt": "2026-12-02T22:02:30.698Z",
-     "updatedAt": "2026-12-02T22:02:31.307Z",
-     "firstTerminalAt": null,
-     "backend": "daemon"
-    }
-   },
-   "transcripts": {
-    "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9": {
-     "size": 282942,
-     "rows": 48,
-     "continuedIn": [
-      "1ef3d30f-8938-4fe8-8502-e512de4d59e5"
-     ]
-    }
-   },
-   "sidecars": [],
-   "tasks": [],
-   "mtimes": {
-    "sessions/90668.json": 1796248951409,
-    "sessions/89950.json": 1796248950702,
-    "jobs/1ef3d30f/state.json": 1796248951307,
-    "projects/-scratch-work/1789d1e2-08ba-4385-a6f8-b9b8ee9370a9.jsonl": 1796248951084
-   },
-   "t": 744,
-   "prev": 684
-  },
-  {
-   "registry": {
-    "89950.json": {
-     "pid": 89950,
-     "sessionId": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
-     "cwd": "/scratch/work",
-     "startedAt": 1796248939040,
-     "procStart": "Wed Dec  2 22:02:18 2026",
-     "version": "x.y.z",
-     "peerProtocol": 1,
-     "peerFeatures": [
-      "notify_idle",
-      "reply_across_default_dirs",
-      "artifact_yield"
-     ],
-     "kind": "interactive",
-     "entrypoint": "cli",
-     "pidDomain": "darwin",
-     "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/89950.sock",
-     "name": "work-3e",
-     "nameSource": "derived",
-     "nameSince": 1796248939040,
-     "status": "idle",
-     "updatedAt": 1796248950701,
-     "statusUpdatedAt": 1796248945418,
-     "parkedJobId": "1ef3d30f"
-    },
-    "90668.json": {
-     "pid": 90668,
-     "sessionId": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-     "cwd": "/scratch/work",
-     "startedAt": 1796248951301,
-     "procStart": "Wed Dec  2 22:02:31 2026",
-     "version": "x.y.z",
-     "peerProtocol": 1,
-     "peerFeatures": [
-      "notify_idle",
-      "reply_across_default_dirs",
-      "artifact_yield"
-     ],
-     "kind": "bg",
-     "entrypoint": "cli",
-     "pidDomain": "darwin",
-     "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/90668.sock",
-     "name": "RUN-ASK ask the person",
-     "nameSince": 1796248951301,
-     "jobId": "1ef3d30f",
-     "status": "idle",
-     "updatedAt": 1796248951377,
-     "statusUpdatedAt": 1796248951377
-    },
-    "90707.json": {
-     "pid": 90707,
-     "sessionId": "3bde8cbf-d3e4-498b-a289-5c195a3d2439",
-     "cwd": "/scratch/work",
-     "startedAt": 1796248951430,
-     "procStart": "Wed Dec  2 22:02:31 2026",
-     "version": "x.y.z",
-     "peerProtocol": 1,
-     "peerFeatures": [
-      "notify_idle",
-      "reply_across_default_dirs",
-      "artifact_yield"
-     ],
-     "kind": "bg",
-     "entrypoint": "cli",
-     "pidDomain": "darwin",
-     "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/90707.sock",
-     "name": "3bde8cbf",
-     "nameSince": 1796248951430,
+     "messagingSocketPath": "/tmp/cc-socks/56424.sock",
+     "name": "5dd691ff",
+     "nameSince": 1796250822885,
      "agent": "claude",
-     "jobId": "3bde8cbf",
+     "jobId": "5dd691ff",
      "spare": true,
      "status": "idle",
-     "updatedAt": 1796248951400,
-     "statusUpdatedAt": 1796248951400
+     "updatedAt": 1796250822863,
+     "statusUpdatedAt": 1796250822863
+    },
+    "56443.json": {
+     "pid": 56443,
+     "sessionId": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+     "cwd": "/scratch/work",
+     "startedAt": 1796250822933,
+     "procStart": "Wed Dec  2 22:33:42 2026",
+     "version": "x.y.z",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "bg",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/56443.sock",
+     "name": "RUN-ASK ask the person",
+     "nameSince": 1796250822933,
+     "jobId": "7fe8caca"
     }
    },
    "jobs": {
-    "1ef3d30f": {
+    "7fe8caca": {
      "state": "working",
      "detail": "done ASK",
      "tempo": "blocked",
@@ -1904,10 +1665,10 @@
       "/scratch/run/probe-m",
       "--plugin-dir",
       "/scratch/sminos-plugin",
-      "--permission-mode",
-      "default",
       "--model",
-      "claude-haiku-4-5"
+      "claude-haiku-4-5",
+      "--permission-mode",
+      "default"
      ],
      "bgIsolation": "none",
      "providerEnv": {
@@ -1916,159 +1677,45 @@
      },
      "interactiveLineage": true,
      "intent": "RUN-ASK ask the person",
-     "sessionId": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-     "resumeSessionId": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-     "daemonShort": "1ef3d30f",
+     "sessionId": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+     "resumeSessionId": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+     "daemonShort": "7fe8caca",
      "cwd": "/scratch/work",
-     "createdAt": "2026-12-02T22:02:30.698Z",
-     "updatedAt": "2026-12-02T22:02:31.307Z",
+     "createdAt": "2026-12-02T22:33:42.329Z",
+     "updatedAt": "2026-12-02T22:33:42.329Z",
      "firstTerminalAt": null,
      "backend": "daemon"
     }
    },
    "transcripts": {
-    "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9": {
+    "5431de6d-1078-4793-91f5-4c249641e4a1": {
      "size": 282942,
      "rows": 48,
      "continuedIn": [
-      "1ef3d30f-8938-4fe8-8502-e512de4d59e5"
+      "7fe8caca-f1c8-45b3-8264-bce287f9333b"
      ]
     }
    },
    "sidecars": [],
    "tasks": [],
    "mtimes": {
-    "sessions/90668.json": 1796248951409,
-    "sessions/89950.json": 1796248950702,
-    "sessions/90707.json": 1796248951433,
-    "jobs/1ef3d30f/state.json": 1796248951307,
-    "projects/-scratch-work/1789d1e2-08ba-4385-a6f8-b9b8ee9370a9.jsonl": 1796248951084
+    "sessions/56443.json": 1796250822933,
+    "sessions/56424.json": 1796250822888,
+    "sessions/56019.json": 1796250822334,
+    "jobs/7fe8caca/state.json": 1796250822341,
+    "projects/-scratch-work/5431de6d-1078-4793-91f5-4c249641e4a1.jsonl": 1796250822675
    },
-   "t": 799,
-   "prev": 744
+   "t": 625,
+   "prev": 564
   },
   {
    "registry": {
-    "90668.json": {
-     "pid": 90668,
-     "sessionId": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
+    "56019.json": {
+     "pid": 56019,
+     "sessionId": "5431de6d-1078-4793-91f5-4c249641e4a1",
      "cwd": "/scratch/work",
-     "startedAt": 1796248951301,
-     "procStart": "Wed Dec  2 22:02:31 2026",
-     "version": "x.y.z",
-     "peerProtocol": 1,
-     "peerFeatures": [
-      "notify_idle",
-      "reply_across_default_dirs",
-      "artifact_yield"
-     ],
-     "kind": "bg",
-     "entrypoint": "cli",
-     "pidDomain": "darwin",
-     "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/90668.sock",
-     "name": "RUN-ASK ask the person",
-     "nameSince": 1796248951301,
-     "jobId": "1ef3d30f",
-     "status": "idle",
-     "updatedAt": 1796248951377,
-     "statusUpdatedAt": 1796248951377
-    }
-   },
-   "jobs": {
-    "1ef3d30f": {
-     "state": "working",
-     "detail": "done ASK",
-     "tempo": "blocked",
-     "inFlight": {
-      "tasks": 0,
-      "queued": 0,
-      "kinds": []
-     },
-     "needs": "send a prompt to start",
-     "output": null,
-     "children": null,
-     "linkScanOffset": 0,
-     "template": "bg",
-     "respawnFlags": [
-      "--plugin-dir",
-      "/scratch/run/probe-m",
-      "--plugin-dir",
-      "/scratch/sminos-plugin",
-      "--permission-mode",
-      "default",
-      "--model",
-      "claude-haiku-4-5"
-     ],
-     "bgIsolation": "none",
-     "providerEnv": {
-      "CLAUDE_CONFIG_DIR": "/scratch/run/home/.claude",
-      "CLAUDE_BG_SESSION_CREDENTIAL": "env-token"
-     },
-     "interactiveLineage": true,
-     "intent": "RUN-ASK ask the person",
-     "sessionId": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-     "resumeSessionId": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-     "daemonShort": "1ef3d30f",
-     "cwd": "/scratch/work",
-     "createdAt": "2026-12-02T22:02:30.698Z",
-     "updatedAt": "2026-12-02T22:02:31.307Z",
-     "firstTerminalAt": null,
-     "backend": "daemon"
-    }
-   },
-   "transcripts": {
-    "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9": {
-     "size": 283692,
-     "rows": 50,
-     "continuedIn": [
-      "1ef3d30f-8938-4fe8-8502-e512de4d59e5"
-     ]
-    }
-   },
-   "sidecars": [],
-   "tasks": [],
-   "mtimes": {
-    "sessions/90668.json": 1796248951409,
-    "jobs/1ef3d30f/state.json": 1796248951307,
-    "projects/-scratch-work/1789d1e2-08ba-4385-a6f8-b9b8ee9370a9.jsonl": 1796248955780
-   },
-   "t": 5128,
-   "prev": 5067
-  },
-  {
-   "registry": {
-    "90668.json": {
-     "pid": 90668,
-     "sessionId": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-     "cwd": "/scratch/work",
-     "startedAt": 1796248951301,
-     "procStart": "Wed Dec  2 22:02:31 2026",
-     "version": "x.y.z",
-     "peerProtocol": 1,
-     "peerFeatures": [
-      "notify_idle",
-      "reply_across_default_dirs",
-      "artifact_yield"
-     ],
-     "kind": "bg",
-     "entrypoint": "cli",
-     "pidDomain": "darwin",
-     "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/90668.sock",
-     "name": "RUN-ASK ask the person",
-     "nameSince": 1796248951301,
-     "jobId": "1ef3d30f",
-     "status": "idle",
-     "updatedAt": 1796248951377,
-     "statusUpdatedAt": 1796248951377
-    },
-    "91079.json": {
-     "pid": 91079,
-     "sessionId": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
-     "cwd": "/scratch/work",
-     "startedAt": 1796248960576,
-     "procStart": "Wed Dec  2 22:02:40 2026",
+     "startedAt": 1796250811136,
+     "procStart": "Wed Dec  2 22:33:30 2026",
      "version": "x.y.z",
      "peerProtocol": 1,
      "peerFeatures": [
@@ -2080,83 +1727,21 @@
      "entrypoint": "cli",
      "pidDomain": "darwin",
      "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/91079.sock",
-     "name": "work-15",
+     "messagingSocketPath": "/tmp/cc-socks/56019.sock",
+     "name": "work-99",
      "nameSource": "derived",
-     "nameSince": 1796248960576,
-     "updatedAt": 1796248960594
-    }
-   },
-   "jobs": {
-    "1ef3d30f": {
-     "state": "working",
-     "detail": "done ASK",
-     "tempo": "blocked",
-     "inFlight": {
-      "tasks": 0,
-      "queued": 0,
-      "kinds": []
-     },
-     "needs": "send a prompt to start",
-     "output": null,
-     "children": null,
-     "linkScanOffset": 0,
-     "template": "bg",
-     "respawnFlags": [
-      "--plugin-dir",
-      "/scratch/run/probe-m",
-      "--plugin-dir",
-      "/scratch/sminos-plugin",
-      "--permission-mode",
-      "default",
-      "--model",
-      "claude-haiku-4-5"
-     ],
-     "bgIsolation": "none",
-     "providerEnv": {
-      "CLAUDE_CONFIG_DIR": "/scratch/run/home/.claude",
-      "CLAUDE_BG_SESSION_CREDENTIAL": "env-token"
-     },
-     "interactiveLineage": true,
-     "intent": "RUN-ASK ask the person",
-     "sessionId": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-     "resumeSessionId": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-     "daemonShort": "1ef3d30f",
+     "nameSince": 1796250811136,
+     "status": "idle",
+     "updatedAt": 1796250822333,
+     "statusUpdatedAt": 1796250817205,
+     "parkedJobId": "7fe8caca"
+    },
+    "56424.json": {
+     "pid": 56424,
+     "sessionId": "5dd691ff-5a90-478e-9afb-8ade34f96e22",
      "cwd": "/scratch/work",
-     "createdAt": "2026-12-02T22:02:30.698Z",
-     "updatedAt": "2026-12-02T22:02:31.307Z",
-     "firstTerminalAt": null,
-     "backend": "daemon"
-    }
-   },
-   "transcripts": {
-    "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9": {
-     "size": 283692,
-     "rows": 50,
-     "continuedIn": [
-      "1ef3d30f-8938-4fe8-8502-e512de4d59e5"
-     ]
-    }
-   },
-   "sidecars": [],
-   "tasks": [],
-   "mtimes": {
-    "sessions/91079.json": 1796248960604,
-    "sessions/90668.json": 1796248951409,
-    "jobs/1ef3d30f/state.json": 1796248951307,
-    "projects/-scratch-work/1789d1e2-08ba-4385-a6f8-b9b8ee9370a9.jsonl": 1796248960594
-   },
-   "t": 9945,
-   "prev": 9889
-  },
-  {
-   "registry": {
-    "90668.json": {
-     "pid": 90668,
-     "sessionId": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-     "cwd": "/scratch/work",
-     "startedAt": 1796248951301,
-     "procStart": "Wed Dec  2 22:02:31 2026",
+     "startedAt": 1796250822885,
+     "procStart": "Wed Dec  2 22:33:42 2026",
      "version": "x.y.z",
      "peerProtocol": 1,
      "peerFeatures": [
@@ -2168,20 +1753,22 @@
      "entrypoint": "cli",
      "pidDomain": "darwin",
      "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/90668.sock",
-     "name": "RUN-ASK ask the person",
-     "nameSince": 1796248951301,
-     "jobId": "1ef3d30f",
+     "messagingSocketPath": "/tmp/cc-socks/56424.sock",
+     "name": "5dd691ff",
+     "nameSince": 1796250822885,
+     "agent": "claude",
+     "jobId": "5dd691ff",
+     "spare": true,
      "status": "idle",
-     "updatedAt": 1796248951377,
-     "statusUpdatedAt": 1796248951377
+     "updatedAt": 1796250822863,
+     "statusUpdatedAt": 1796250822863
     },
-    "91079.json": {
-     "pid": 91079,
-     "sessionId": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+    "56443.json": {
+     "pid": 56443,
+     "sessionId": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
      "cwd": "/scratch/work",
-     "startedAt": 1796248960576,
-     "procStart": "Wed Dec  2 22:02:40 2026",
+     "startedAt": 1796250822933,
+     "procStart": "Wed Dec  2 22:33:42 2026",
      "version": "x.y.z",
      "peerProtocol": 1,
      "peerFeatures": [
@@ -2189,21 +1776,18 @@
       "reply_across_default_dirs",
       "artifact_yield"
      ],
-     "kind": "interactive",
+     "kind": "bg",
      "entrypoint": "cli",
      "pidDomain": "darwin",
      "asksForConvertedSkills": null,
-     "messagingSocketPath": "/tmp/cc-socks/91079.sock",
-     "name": "work-15",
-     "nameSource": "derived",
-     "nameSince": 1796248960576,
-     "updatedAt": 1796248960712,
-     "status": "idle",
-     "statusUpdatedAt": 1796248960712
+     "messagingSocketPath": "/tmp/cc-socks/56443.sock",
+     "name": "RUN-ASK ask the person",
+     "nameSince": 1796250822933,
+     "jobId": "7fe8caca"
     }
    },
    "jobs": {
-    "1ef3d30f": {
+    "7fe8caca": {
      "state": "working",
      "detail": "done ASK",
      "tempo": "blocked",
@@ -2234,122 +1818,696 @@
      },
      "interactiveLineage": true,
      "intent": "RUN-ASK ask the person",
-     "sessionId": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-     "resumeSessionId": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-     "daemonShort": "1ef3d30f",
+     "sessionId": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+     "resumeSessionId": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+     "daemonShort": "7fe8caca",
      "cwd": "/scratch/work",
-     "createdAt": "2026-12-02T22:02:30.698Z",
-     "updatedAt": "2026-12-02T22:02:31.307Z",
+     "createdAt": "2026-12-02T22:33:42.329Z",
+     "updatedAt": "2026-12-02T22:33:42.937Z",
      "firstTerminalAt": null,
      "backend": "daemon"
     }
    },
    "transcripts": {
-    "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9": {
-     "size": 283692,
-     "rows": 50,
+    "5431de6d-1078-4793-91f5-4c249641e4a1": {
+     "size": 282942,
+     "rows": 48,
      "continuedIn": [
-      "1ef3d30f-8938-4fe8-8502-e512de4d59e5"
+      "7fe8caca-f1c8-45b3-8264-bce287f9333b"
      ]
     }
    },
    "sidecars": [],
    "tasks": [],
    "mtimes": {
-    "sessions/91079.json": 1796248960743,
-    "sessions/90668.json": 1796248951409,
-    "jobs/1ef3d30f/state.json": 1796248951307,
-    "projects/-scratch-work/1789d1e2-08ba-4385-a6f8-b9b8ee9370a9.jsonl": 1796248960594
+    "sessions/56443.json": 1796250822933,
+    "sessions/56424.json": 1796250822888,
+    "sessions/56019.json": 1796250822334,
+    "jobs/7fe8caca/state.json": 1796250822937,
+    "projects/-scratch-work/5431de6d-1078-4793-91f5-4c249641e4a1.jsonl": 1796250822675
    },
-   "t": 10498,
-   "prev": 9997
+   "t": 685,
+   "prev": 625
+  },
+  {
+   "registry": {
+    "56019.json": {
+     "pid": 56019,
+     "sessionId": "5431de6d-1078-4793-91f5-4c249641e4a1",
+     "cwd": "/scratch/work",
+     "startedAt": 1796250811136,
+     "procStart": "Wed Dec  2 22:33:30 2026",
+     "version": "x.y.z",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "interactive",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/56019.sock",
+     "name": "work-99",
+     "nameSource": "derived",
+     "nameSince": 1796250811136,
+     "status": "idle",
+     "updatedAt": 1796250822333,
+     "statusUpdatedAt": 1796250817205,
+     "parkedJobId": "7fe8caca"
+    },
+    "56424.json": {
+     "pid": 56424,
+     "sessionId": "5dd691ff-5a90-478e-9afb-8ade34f96e22",
+     "cwd": "/scratch/work",
+     "startedAt": 1796250822885,
+     "procStart": "Wed Dec  2 22:33:42 2026",
+     "version": "x.y.z",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "bg",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/56424.sock",
+     "name": "5dd691ff",
+     "nameSince": 1796250822885,
+     "agent": "claude",
+     "jobId": "5dd691ff",
+     "spare": true,
+     "status": "idle",
+     "updatedAt": 1796250822863,
+     "statusUpdatedAt": 1796250822863
+    },
+    "56443.json": {
+     "pid": 56443,
+     "sessionId": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+     "cwd": "/scratch/work",
+     "startedAt": 1796250822933,
+     "procStart": "Wed Dec  2 22:33:42 2026",
+     "version": "x.y.z",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "bg",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/56443.sock",
+     "name": "RUN-ASK ask the person",
+     "nameSince": 1796250822933,
+     "jobId": "7fe8caca",
+     "status": "idle",
+     "updatedAt": 1796250822992,
+     "statusUpdatedAt": 1796250822992
+    }
+   },
+   "jobs": {
+    "7fe8caca": {
+     "state": "working",
+     "detail": "done ASK",
+     "tempo": "blocked",
+     "inFlight": {
+      "tasks": 0,
+      "queued": 0,
+      "kinds": []
+     },
+     "needs": "send a prompt to start",
+     "output": null,
+     "children": null,
+     "linkScanOffset": 0,
+     "template": "bg",
+     "respawnFlags": [
+      "--plugin-dir",
+      "/scratch/run/probe-m",
+      "--plugin-dir",
+      "/scratch/sminos-plugin",
+      "--permission-mode",
+      "default",
+      "--model",
+      "claude-haiku-4-5"
+     ],
+     "bgIsolation": "none",
+     "providerEnv": {
+      "CLAUDE_CONFIG_DIR": "/scratch/run/home/.claude",
+      "CLAUDE_BG_SESSION_CREDENTIAL": "env-token"
+     },
+     "interactiveLineage": true,
+     "intent": "RUN-ASK ask the person",
+     "sessionId": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+     "resumeSessionId": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+     "daemonShort": "7fe8caca",
+     "cwd": "/scratch/work",
+     "createdAt": "2026-12-02T22:33:42.329Z",
+     "updatedAt": "2026-12-02T22:33:42.937Z",
+     "firstTerminalAt": null,
+     "backend": "daemon"
+    }
+   },
+   "transcripts": {
+    "5431de6d-1078-4793-91f5-4c249641e4a1": {
+     "size": 282942,
+     "rows": 48,
+     "continuedIn": [
+      "7fe8caca-f1c8-45b3-8264-bce287f9333b"
+     ]
+    }
+   },
+   "sidecars": [],
+   "tasks": [],
+   "mtimes": {
+    "sessions/56443.json": 1796250823022,
+    "sessions/56424.json": 1796250822888,
+    "sessions/56019.json": 1796250822334,
+    "jobs/7fe8caca/state.json": 1796250822937,
+    "projects/-scratch-work/5431de6d-1078-4793-91f5-4c249641e4a1.jsonl": 1796250822675
+   },
+   "t": 743,
+   "prev": 685
+  },
+  {
+   "registry": {
+    "56443.json": {
+     "pid": 56443,
+     "sessionId": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+     "cwd": "/scratch/work",
+     "startedAt": 1796250822933,
+     "procStart": "Wed Dec  2 22:33:42 2026",
+     "version": "x.y.z",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "bg",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/56443.sock",
+     "name": "RUN-ASK ask the person",
+     "nameSince": 1796250822933,
+     "jobId": "7fe8caca",
+     "status": "idle",
+     "updatedAt": 1796250822992,
+     "statusUpdatedAt": 1796250822992
+    }
+   },
+   "jobs": {
+    "7fe8caca": {
+     "state": "working",
+     "detail": "done ASK",
+     "tempo": "blocked",
+     "inFlight": {
+      "tasks": 0,
+      "queued": 0,
+      "kinds": []
+     },
+     "needs": "send a prompt to start",
+     "output": null,
+     "children": null,
+     "linkScanOffset": 0,
+     "template": "bg",
+     "respawnFlags": [
+      "--plugin-dir",
+      "/scratch/run/probe-m",
+      "--plugin-dir",
+      "/scratch/sminos-plugin",
+      "--permission-mode",
+      "default",
+      "--model",
+      "claude-haiku-4-5"
+     ],
+     "bgIsolation": "none",
+     "providerEnv": {
+      "CLAUDE_CONFIG_DIR": "/scratch/run/home/.claude",
+      "CLAUDE_BG_SESSION_CREDENTIAL": "env-token"
+     },
+     "interactiveLineage": true,
+     "intent": "RUN-ASK ask the person",
+     "sessionId": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+     "resumeSessionId": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+     "daemonShort": "7fe8caca",
+     "cwd": "/scratch/work",
+     "createdAt": "2026-12-02T22:33:42.329Z",
+     "updatedAt": "2026-12-02T22:33:42.937Z",
+     "firstTerminalAt": null,
+     "backend": "daemon"
+    }
+   },
+   "transcripts": {
+    "5431de6d-1078-4793-91f5-4c249641e4a1": {
+     "size": 283692,
+     "rows": 50,
+     "continuedIn": [
+      "7fe8caca-f1c8-45b3-8264-bce287f9333b"
+     ]
+    }
+   },
+   "sidecars": [],
+   "tasks": [],
+   "mtimes": {
+    "sessions/56443.json": 1796250823022,
+    "jobs/7fe8caca/state.json": 1796250822937,
+    "projects/-scratch-work/5431de6d-1078-4793-91f5-4c249641e4a1.jsonl": 1796250827689
+   },
+   "t": 5399,
+   "prev": 5343
+  },
+  {
+   "registry": {
+    "56443.json": {
+     "pid": 56443,
+     "sessionId": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+     "cwd": "/scratch/work",
+     "startedAt": 1796250822933,
+     "procStart": "Wed Dec  2 22:33:42 2026",
+     "version": "x.y.z",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "bg",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/56443.sock",
+     "name": "RUN-ASK ask the person",
+     "nameSince": 1796250822933,
+     "jobId": "7fe8caca",
+     "status": "idle",
+     "updatedAt": 1796250822992,
+     "statusUpdatedAt": 1796250822992
+    },
+    "56899.json": {
+     "pid": 56899,
+     "sessionId": "5431de6d-1078-4793-91f5-4c249641e4a1",
+     "cwd": "/scratch/work",
+     "startedAt": 1796250831794,
+     "procStart": "Wed Dec  2 22:33:51 2026",
+     "version": "x.y.z",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "interactive",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/56899.sock",
+     "name": "work-e3",
+     "nameSource": "derived",
+     "nameSince": 1796250831794
+    }
+   },
+   "jobs": {
+    "7fe8caca": {
+     "state": "working",
+     "detail": "done ASK",
+     "tempo": "blocked",
+     "inFlight": {
+      "tasks": 0,
+      "queued": 0,
+      "kinds": []
+     },
+     "needs": "send a prompt to start",
+     "output": null,
+     "children": null,
+     "linkScanOffset": 0,
+     "template": "bg",
+     "respawnFlags": [
+      "--plugin-dir",
+      "/scratch/run/probe-m",
+      "--plugin-dir",
+      "/scratch/sminos-plugin",
+      "--permission-mode",
+      "default",
+      "--model",
+      "claude-haiku-4-5"
+     ],
+     "bgIsolation": "none",
+     "providerEnv": {
+      "CLAUDE_CONFIG_DIR": "/scratch/run/home/.claude",
+      "CLAUDE_BG_SESSION_CREDENTIAL": "env-token"
+     },
+     "interactiveLineage": true,
+     "intent": "RUN-ASK ask the person",
+     "sessionId": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+     "resumeSessionId": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+     "daemonShort": "7fe8caca",
+     "cwd": "/scratch/work",
+     "createdAt": "2026-12-02T22:33:42.329Z",
+     "updatedAt": "2026-12-02T22:33:42.937Z",
+     "firstTerminalAt": null,
+     "backend": "daemon"
+    }
+   },
+   "transcripts": {
+    "5431de6d-1078-4793-91f5-4c249641e4a1": {
+     "size": 283692,
+     "rows": 50,
+     "continuedIn": [
+      "7fe8caca-f1c8-45b3-8264-bce287f9333b"
+     ]
+    }
+   },
+   "sidecars": [],
+   "tasks": [],
+   "mtimes": {
+    "sessions/56443.json": 1796250823022,
+    "sessions/56899.json": 1796250831794,
+    "jobs/7fe8caca/state.json": 1796250822937,
+    "projects/-scratch-work/5431de6d-1078-4793-91f5-4c249641e4a1.jsonl": 1796250831812
+   },
+   "t": 9501,
+   "prev": 9450
+  },
+  {
+   "registry": {
+    "56443.json": {
+     "pid": 56443,
+     "sessionId": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+     "cwd": "/scratch/work",
+     "startedAt": 1796250822933,
+     "procStart": "Wed Dec  2 22:33:42 2026",
+     "version": "x.y.z",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "bg",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/56443.sock",
+     "name": "RUN-ASK ask the person",
+     "nameSince": 1796250822933,
+     "jobId": "7fe8caca",
+     "status": "idle",
+     "updatedAt": 1796250822992,
+     "statusUpdatedAt": 1796250822992
+    },
+    "56899.json": {
+     "pid": 56899,
+     "sessionId": "5431de6d-1078-4793-91f5-4c249641e4a1",
+     "cwd": "/scratch/work",
+     "startedAt": 1796250831794,
+     "procStart": "Wed Dec  2 22:33:51 2026",
+     "version": "x.y.z",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "interactive",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/56899.sock",
+     "name": "work-e3",
+     "nameSource": "derived",
+     "nameSince": 1796250831794,
+     "updatedAt": 1796250831812
+    }
+   },
+   "jobs": {
+    "7fe8caca": {
+     "state": "working",
+     "detail": "done ASK",
+     "tempo": "blocked",
+     "inFlight": {
+      "tasks": 0,
+      "queued": 0,
+      "kinds": []
+     },
+     "needs": "send a prompt to start",
+     "output": null,
+     "children": null,
+     "linkScanOffset": 0,
+     "template": "bg",
+     "respawnFlags": [
+      "--plugin-dir",
+      "/scratch/run/probe-m",
+      "--plugin-dir",
+      "/scratch/sminos-plugin",
+      "--permission-mode",
+      "default",
+      "--model",
+      "claude-haiku-4-5"
+     ],
+     "bgIsolation": "none",
+     "providerEnv": {
+      "CLAUDE_CONFIG_DIR": "/scratch/run/home/.claude",
+      "CLAUDE_BG_SESSION_CREDENTIAL": "env-token"
+     },
+     "interactiveLineage": true,
+     "intent": "RUN-ASK ask the person",
+     "sessionId": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+     "resumeSessionId": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+     "daemonShort": "7fe8caca",
+     "cwd": "/scratch/work",
+     "createdAt": "2026-12-02T22:33:42.329Z",
+     "updatedAt": "2026-12-02T22:33:42.937Z",
+     "firstTerminalAt": null,
+     "backend": "daemon"
+    }
+   },
+   "transcripts": {
+    "5431de6d-1078-4793-91f5-4c249641e4a1": {
+     "size": 283692,
+     "rows": 50,
+     "continuedIn": [
+      "7fe8caca-f1c8-45b3-8264-bce287f9333b"
+     ]
+    }
+   },
+   "sidecars": [],
+   "tasks": [],
+   "mtimes": {
+    "sessions/56443.json": 1796250823022,
+    "sessions/56899.json": 1796250831820,
+    "jobs/7fe8caca/state.json": 1796250822937,
+    "projects/-scratch-work/5431de6d-1078-4793-91f5-4c249641e4a1.jsonl": 1796250831812
+   },
+   "t": 9555,
+   "prev": 9501
+  },
+  {
+   "registry": {
+    "56443.json": {
+     "pid": 56443,
+     "sessionId": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+     "cwd": "/scratch/work",
+     "startedAt": 1796250822933,
+     "procStart": "Wed Dec  2 22:33:42 2026",
+     "version": "x.y.z",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "bg",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/56443.sock",
+     "name": "RUN-ASK ask the person",
+     "nameSince": 1796250822933,
+     "jobId": "7fe8caca",
+     "status": "idle",
+     "updatedAt": 1796250822992,
+     "statusUpdatedAt": 1796250822992
+    },
+    "56899.json": {
+     "pid": 56899,
+     "sessionId": "5431de6d-1078-4793-91f5-4c249641e4a1",
+     "cwd": "/scratch/work",
+     "startedAt": 1796250831794,
+     "procStart": "Wed Dec  2 22:33:51 2026",
+     "version": "x.y.z",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "interactive",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/56899.sock",
+     "name": "work-e3",
+     "nameSource": "derived",
+     "nameSince": 1796250831794,
+     "updatedAt": 1796250831915,
+     "status": "idle",
+     "statusUpdatedAt": 1796250831915
+    }
+   },
+   "jobs": {
+    "7fe8caca": {
+     "state": "working",
+     "detail": "done ASK",
+     "tempo": "blocked",
+     "inFlight": {
+      "tasks": 0,
+      "queued": 0,
+      "kinds": []
+     },
+     "needs": "send a prompt to start",
+     "output": null,
+     "children": null,
+     "linkScanOffset": 0,
+     "template": "bg",
+     "respawnFlags": [
+      "--plugin-dir",
+      "/scratch/run/probe-m",
+      "--plugin-dir",
+      "/scratch/sminos-plugin",
+      "--permission-mode",
+      "default",
+      "--model",
+      "claude-haiku-4-5"
+     ],
+     "bgIsolation": "none",
+     "providerEnv": {
+      "CLAUDE_CONFIG_DIR": "/scratch/run/home/.claude",
+      "CLAUDE_BG_SESSION_CREDENTIAL": "env-token"
+     },
+     "interactiveLineage": true,
+     "intent": "RUN-ASK ask the person",
+     "sessionId": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+     "resumeSessionId": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+     "daemonShort": "7fe8caca",
+     "cwd": "/scratch/work",
+     "createdAt": "2026-12-02T22:33:42.329Z",
+     "updatedAt": "2026-12-02T22:33:42.937Z",
+     "firstTerminalAt": null,
+     "backend": "daemon"
+    }
+   },
+   "transcripts": {
+    "5431de6d-1078-4793-91f5-4c249641e4a1": {
+     "size": 283692,
+     "rows": 50,
+     "continuedIn": [
+      "7fe8caca-f1c8-45b3-8264-bce287f9333b"
+     ]
+    }
+   },
+   "sidecars": [],
+   "tasks": [],
+   "mtimes": {
+    "sessions/56443.json": 1796250823022,
+    "sessions/56899.json": 1796250831967,
+    "jobs/7fe8caca/state.json": 1796250822937,
+    "projects/-scratch-work/5431de6d-1078-4793-91f5-4c249641e4a1.jsonl": 1796250831812
+   },
+   "t": 9670,
+   "prev": 9607
   }
  ],
  "watch": [
   {
-   "t": -11593,
-   "end": -11593,
-   "prev": -11703,
+   "t": -11115,
+   "end": -11115,
+   "prev": -11225,
    "appeared": [
-    "record:1789d1e2-08ba-4385-a6f8-b9b8ee9370a9:interactive"
+    "record:5431de6d-1078-4793-91f5-4c249641e4a1:interactive"
    ],
    "gone": []
   },
   {
-   "t": -6887,
-   "end": -6886,
-   "prev": -6994,
+   "t": -6712,
+   "end": -6711,
+   "prev": -6819,
    "appeared": [
-    "transcript:1789d1e2-08ba-4385-a6f8-b9b8ee9370a9"
+    "transcript:5431de6d-1078-4793-91f5-4c249641e4a1"
    ],
    "gone": []
   },
   {
-   "t": 21,
-   "end": 21,
-   "prev": 14,
+   "t": 23,
+   "end": 24,
+   "prev": 15,
    "appeared": [
-    "job:1ef3d30f:1ef3d30f-8938-4fe8-8502-e512de4d59e5:working",
-    "record:1789d1e2-08ba-4385-a6f8-b9b8ee9370a9:interactive:parked=1ef3d30f"
+    "job:7fe8caca:7fe8caca-f1c8-45b3-8264-bce287f9333b:working",
+    "record:5431de6d-1078-4793-91f5-4c249641e4a1:interactive:parked=7fe8caca"
    ],
    "gone": [
-    "record:1789d1e2-08ba-4385-a6f8-b9b8ee9370a9:interactive"
+    "record:5431de6d-1078-4793-91f5-4c249641e4a1:interactive"
    ]
   },
   {
-   "t": 401,
-   "end": 402,
-   "prev": 393,
+   "t": 362,
+   "end": 363,
+   "prev": 354,
    "appeared": [
-    "continued-in-while-registered:1789d1e2-08ba-4385-a6f8-b9b8ee9370a9:1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-    "continued-in:1789d1e2-08ba-4385-a6f8-b9b8ee9370a9:1ef3d30f-8938-4fe8-8502-e512de4d59e5"
+    "continued-in-while-registered:5431de6d-1078-4793-91f5-4c249641e4a1:7fe8caca-f1c8-45b3-8264-bce287f9333b",
+    "continued-in:5431de6d-1078-4793-91f5-4c249641e4a1:7fe8caca-f1c8-45b3-8264-bce287f9333b"
    ],
    "gone": []
   },
   {
-   "t": 618,
-   "end": 619,
-   "prev": 611,
+   "t": 577,
+   "end": 577,
+   "prev": 569,
    "appeared": [
-    "record:1ef3d30f-8938-4fe8-8502-e512de4d59e5:bg:job=1ef3d30f"
+    "record:5dd691ff-5a90-478e-9afb-8ade34f96e22:bg:spare:job=5dd691ff"
    ],
    "gone": []
   },
   {
-   "t": 755,
-   "end": 757,
-   "prev": 743,
+   "t": 627,
+   "end": 628,
+   "prev": 618,
    "appeared": [
-    "record:3bde8cbf-d3e4-498b-a289-5c195a3d2439:bg:spare:job=3bde8cbf"
+    "record:7fe8caca-f1c8-45b3-8264-bce287f9333b:bg:job=7fe8caca"
    ],
    "gone": []
   },
   {
-   "t": 5096,
-   "end": 5097,
-   "prev": 5089,
+   "t": 5374,
+   "end": 5374,
+   "prev": 5366,
    "appeared": [],
    "gone": [
-    "continued-in-while-registered:1789d1e2-08ba-4385-a6f8-b9b8ee9370a9:1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-    "record:1789d1e2-08ba-4385-a6f8-b9b8ee9370a9:interactive:parked=1ef3d30f"
+    "continued-in-while-registered:5431de6d-1078-4793-91f5-4c249641e4a1:7fe8caca-f1c8-45b3-8264-bce287f9333b",
+    "record:5431de6d-1078-4793-91f5-4c249641e4a1:interactive:parked=7fe8caca"
    ]
   },
   {
-   "t": 5106,
-   "end": 5107,
-   "prev": 5096,
+   "t": 5382,
+   "end": 5382,
+   "prev": 5374,
    "appeared": [],
    "gone": [
-    "record:3bde8cbf-d3e4-498b-a289-5c195a3d2439:bg:spare:job=3bde8cbf"
+    "record:5dd691ff-5a90-478e-9afb-8ade34f96e22:bg:spare:job=5dd691ff"
    ]
   },
   {
-   "t": 9897,
-   "end": 9898,
-   "prev": 9889,
+   "t": 9488,
+   "end": 9488,
+   "prev": 9480,
    "appeared": [
-    "continued-in-while-registered:1789d1e2-08ba-4385-a6f8-b9b8ee9370a9:1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-    "record:1789d1e2-08ba-4385-a6f8-b9b8ee9370a9:interactive"
+    "continued-in-while-registered:5431de6d-1078-4793-91f5-4c249641e4a1:7fe8caca-f1c8-45b3-8264-bce287f9333b",
+    "record:5431de6d-1078-4793-91f5-4c249641e4a1:interactive"
    ],
    "gone": []
   }
@@ -2357,20 +2515,20 @@
  "answers": [],
  "statuses": {
   "old": {
-   "sid": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+   "sid": "5431de6d-1078-4793-91f5-4c249641e4a1",
    "status": {
-    "session": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
-    "pid": 91216,
+    "session": "5431de6d-1078-4793-91f5-4c249641e4a1",
+    "pid": 56973,
     "protocol": 1,
-    "socket": "/scratch/sminos-home/bridge/1789d1e2-08ba-4385-a6f8-b9b8ee9370a9.sock",
-    "started": 1796248961.544093,
+    "socket": "/scratch/sminos-home/bridge/5431de6d-1078-4793-91f5-4c249641e4a1.sock",
+    "started": 1796250832.710934,
     "ready": true,
     "subscribers": 0,
     "mod": {
      "events": 2,
-     "last": 1796248961.548809
+     "last": 1796250832.714611
     },
-    "launch": "dT_59AFmPltnD8JGGpsX_w",
+    "launch": "sEjniGg6uZn5APhTnwIptw",
     "capabilities": {
      "sminos": "1.75.0",
      "protocol": 2,
@@ -2481,20 +2639,20 @@
    }
   },
   "new": {
-   "sid": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
+   "sid": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
    "status": {
-    "session": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-    "pid": 90813,
+    "session": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+    "pid": 56529,
     "protocol": 1,
-    "socket": "/scratch/sminos-home/bridge/1ef3d30f-8938-4fe8-8502-e512de4d59e5.sock",
-    "started": 1796248952.729651,
+    "socket": "/scratch/sminos-home/bridge/7fe8caca-f1c8-45b3-8264-bce287f9333b.sock",
+    "started": 1796250823.9245708,
     "ready": true,
     "subscribers": 1,
     "mod": {
      "events": 4,
-     "last": 1796248962.4858172
+     "last": 1796250833.725923
     },
-    "launch": "Ex-3hVccsoEUfS2C4GAjeA",
+    "launch": "buYYS1BP96q6jIaLrvzDNw",
     "capabilities": {
      "sminos": "1.75.0",
      "protocol": 2,
@@ -2607,40 +2765,40 @@
  },
  "debugTurns": {
   "debug.log": {
-   "session": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+   "session": "5431de6d-1078-4793-91f5-4c249641e4a1",
    "turns": [
     {
-     "at": "2026-12-02T22:02:23.771Z",
+     "at": "2026-12-02T22:33:35.622Z",
      "line": "turn 1 start"
     },
     {
-     "at": "2026-12-02T22:02:24.343Z",
-     "line": "turn 1 end (turns=1 usage in=1 out=1 cost=$0.0000 api=18ms stop=end_turn resultLen=2)"
+     "at": "2026-12-02T22:33:36.137Z",
+     "line": "turn 1 end (turns=1 usage in=1 out=1 cost=$0.0000 api=15ms stop=end_turn resultLen=2)"
     },
     {
-     "at": "2026-12-02T22:02:24.769Z",
+     "at": "2026-12-02T22:33:36.645Z",
      "line": "turn 2 start"
     },
     {
-     "at": "2026-12-02T22:02:25.409Z",
-     "line": "turn 2 end (turns=2 usage in=3 out=3 cost=$0.0000 api=62ms stop=end_turn resultLen=8)"
+     "at": "2026-12-02T22:33:37.197Z",
+     "line": "turn 2 end (turns=2 usage in=3 out=3 cost=$0.0000 api=47ms stop=end_turn resultLen=8)"
     }
    ]
   }
  },
  "streams": {
   "old": {
-   "sid": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+   "sid": "5431de6d-1078-4793-91f5-4c249641e4a1",
    "lines": [
     {
-     "t": -7367,
+     "t": -7142,
      "line": {
       "type": "snapshot",
-      "session": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+      "session": "5431de6d-1078-4793-91f5-4c249641e4a1",
       "protocol": 1,
-      "pid": 90071,
+      "pid": 56137,
       "sessionInfo": {
-       "session": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+       "session": "5431de6d-1078-4793-91f5-4c249641e4a1",
        "cwd": "/scratch/work",
        "surface": "terminal",
        "isInteractive": true,
@@ -3950,7 +4108,7 @@
      }
     },
     {
-     "t": -6976,
+     "t": -6756,
      "line": {
       "n": 1,
       "type": "heartbeat",
@@ -3959,177 +4117,177 @@
        "isStreaming": false,
        "tools": [],
        "permissionMode": "default",
-       "permissionModeAt": 1796248943704,
+       "permissionModeAt": 1796250815556,
        "permissionModeFrom": "UserPromptSubmit"
       },
-      "t": 1796248943705
+      "t": 1796250815556
      }
     },
     {
-     "t": -6971,
+     "t": -6747,
      "line": {
       "n": 2,
       "type": "row-seen",
-      "uuid": "953d1fcb-1179-451f-90ee-899c84432e08",
+      "uuid": "69ce3bb2-d32e-422b-9975-ea4db49ca713",
       "agentId": null,
       "door": "prompt",
-      "t": 1796248943710
+      "t": 1796250815561
      }
     },
     {
-     "t": -6966,
+     "t": -6742,
      "line": {
       "n": 3,
       "type": "row-seen",
-      "uuid": "c08176db-6c14-45c8-9311-95f253daf4d6",
+      "uuid": "68eec799-259c-48dc-8bd9-e7d01e0be596",
       "agentId": null,
       "door": "attachment",
-      "t": 1796248943717
+      "t": 1796250815568
      }
     },
     {
-     "t": -6963,
+     "t": -6740,
      "line": {
       "n": 4,
       "type": "row-seen",
-      "uuid": "2f7fa80d-6740-447a-9300-6045b05a5a0f",
+      "uuid": "fca52e75-2c23-48e0-ad56-bc9079c76ca7",
       "agentId": null,
       "door": "attachment",
-      "t": 1796248943720
+      "t": 1796250815571
      }
     },
     {
-     "t": -6961,
+     "t": -6737,
      "line": {
       "n": 5,
       "type": "row-seen",
-      "uuid": "e2864500-e1bf-43de-8c33-ff81e4bbfc12",
+      "uuid": "9ccfca52-0457-4267-a92b-a131bf7ceef5",
       "agentId": null,
       "door": "attachment",
-      "t": 1796248943722
+      "t": 1796250815574
      }
     },
     {
-     "t": -6958,
+     "t": -6734,
      "line": {
       "n": 6,
       "type": "row-seen",
-      "uuid": "98ce73de-d718-48eb-940c-0e419be6d466",
+      "uuid": "826214a2-4d9d-4d9b-a2b0-5cec276caf02",
       "agentId": null,
       "door": "attachment",
-      "t": 1796248943725
+      "t": 1796250815577
      }
     },
     {
-     "t": -6955,
+     "t": -6731,
      "line": {
       "n": 7,
       "type": "row-seen",
-      "uuid": "7e3ec93b-bf3a-4dcb-97a5-ff5eb73224c0",
+      "uuid": "9943aaef-94cd-4506-993c-dff56b3758fa",
       "agentId": null,
       "door": "attachment",
-      "t": 1796248943728
+      "t": 1796250815580
      }
     },
     {
-     "t": -6951,
+     "t": -6728,
      "line": {
       "n": 8,
       "type": "row-seen",
-      "uuid": "b98e1c62-ac29-4c6c-8a85-4a392d5ba268",
+      "uuid": "040de973-d791-4a0a-a985-07776066037d",
       "agentId": null,
       "door": "attachment",
-      "t": 1796248943731
+      "t": 1796250815582
      }
     },
     {
-     "t": -6947,
+     "t": -6726,
      "line": {
       "n": 9,
       "type": "row-seen",
-      "uuid": "54ab6705-6787-4e35-881e-14dfc9bfe4ed",
+      "uuid": "8dcdaaa0-2efb-4259-ba48-61f7e79157b6",
       "agentId": null,
       "door": "attachment",
-      "t": 1796248943735
+      "t": 1796250815585
      }
     },
     {
-     "t": -6923,
+     "t": -6701,
      "line": {
       "n": 10,
       "type": "turn",
       "phase": "start",
-      "turnId": "730abb75-a1fe-447e-a199-2f414c34c663",
+      "turnId": "b12810a8-82a5-4b22-a9a8-dd2c251c5563",
       "agentId": null,
       "text": "WARMUP hello",
-      "t": 1796248943758
+      "t": 1796250815609
      }
     },
     {
-     "t": -6909,
+     "t": -6686,
      "line": {
       "n": 11,
       "type": "row-seen",
-      "uuid": "362cdf42-d85a-470b-a3f0-042eee118620",
+      "uuid": "fbd65ba9-0f4f-4221-92ec-5223d55d3d97",
       "agentId": null,
       "door": "attachment",
-      "t": 1796248943775
+      "t": 1796250815626
      }
     },
     {
-     "t": -6906,
+     "t": -6683,
      "line": {
       "n": 12,
       "type": "row-seen",
-      "uuid": "0ad7bea2-7b5b-4d36-aed3-14f82cf4b977",
+      "uuid": "529c2a54-1a48-477d-aa59-a75247bd232f",
       "agentId": null,
       "door": "attachment",
-      "t": 1796248943778
+      "t": 1796250815629
      }
     },
     {
-     "t": -6655,
+     "t": -6456,
      "line": {
       "n": 13,
       "type": "row-seen",
-      "uuid": "a0995413-87b8-4a11-af0d-b5d27f601579",
+      "uuid": "18d80746-cca4-4928-8992-4e06339a8f7d",
       "agentId": null,
       "door": "attachment",
-      "t": 1796248944029
+      "t": 1796250815856
      }
     },
     {
-     "t": -6651,
+     "t": -6452,
      "line": {
       "n": 14,
       "type": "row-seen",
-      "uuid": "b0348947-ea42-43ba-b362-b466b25e941c",
+      "uuid": "e75e6bdf-6a0a-419d-83ad-b00b7e3854bb",
       "agentId": null,
       "door": "attachment",
-      "t": 1796248944033
+      "t": 1796250815860
      }
     },
     {
-     "t": -6646,
+     "t": -6448,
      "line": {
       "n": 15,
       "type": "step",
       "phase": "start",
-      "turnId": "730abb75-a1fe-447e-a199-2f414c34c663",
+      "turnId": "b12810a8-82a5-4b22-a9a8-dd2c251c5563",
       "agentId": null,
       "step": 0,
       "model": "claude-haiku-4-5",
       "effort": null,
       "messageCount": 18,
-      "t": 1796248944037
+      "t": 1796250815864
      }
     },
     {
-     "t": -6632,
+     "t": -6435,
      "line": {
       "n": 16,
       "type": "chunk",
-      "turnId": "730abb75-a1fe-447e-a199-2f414c34c663",
+      "turnId": "b12810a8-82a5-4b22-a9a8-dd2c251c5563",
       "agentId": null,
       "step": 0,
       "chunkIndex": 0,
@@ -4139,28 +4297,28 @@
        "text": "ok",
        "ref": 3
       },
-      "t": 1796248944052
+      "t": 1796250815877
      }
     },
     {
-     "t": -6630,
+     "t": -6434,
      "line": {
       "n": 17,
       "type": "block-row",
-      "uuid": "c0cdedba-a64c-4c03-ab24-918a964c50f7",
-      "turnId": "730abb75-a1fe-447e-a199-2f414c34c663",
+      "uuid": "f1b4124c-1dc6-487b-8482-2ce319e436ef",
+      "turnId": "b12810a8-82a5-4b22-a9a8-dd2c251c5563",
       "agentId": null,
       "step": 0,
       "index": 0,
-      "t": 1796248944054
+      "t": 1796250815878
      }
     },
     {
-     "t": -6624,
+     "t": -6429,
      "line": {
       "n": 18,
       "type": "chunk",
-      "turnId": "730abb75-a1fe-447e-a199-2f414c34c663",
+      "turnId": "b12810a8-82a5-4b22-a9a8-dd2c251c5563",
       "agentId": null,
       "step": 0,
       "chunkIndex": 1,
@@ -4176,16 +4334,16 @@
        },
        "ref": 6
       },
-      "t": 1796248944060
+      "t": 1796250815883
      }
     },
     {
-     "t": -6621,
+     "t": -6426,
      "line": {
       "n": 19,
       "type": "step",
       "phase": "end",
-      "turnId": "730abb75-a1fe-447e-a199-2f414c34c663",
+      "turnId": "b12810a8-82a5-4b22-a9a8-dd2c251c5563",
       "agentId": null,
       "step": 0,
       "stopReason": "end_turn",
@@ -4196,38 +4354,38 @@
        "cache_creation_input_tokens": 0,
        "model": "claude-haiku-4-5"
       },
-      "t": 1796248944063
+      "t": 1796250815886
      }
     },
     {
-     "t": -6620,
+     "t": -6425,
      "line": {
       "n": 20,
       "type": "row-seen",
-      "uuid": "d45a13a0-c02e-408b-92f3-3006915f9280",
+      "uuid": "b6df930c-29cd-4ce9-8f67-15b12e3d937f",
       "agentId": null,
       "door": "attachment",
-      "t": 1796248944065
+      "t": 1796250815887
      }
     },
     {
-     "t": -6342,
+     "t": -6177,
      "line": {
       "n": 21,
       "type": "row-seen",
-      "uuid": "6f064506-25a5-40e9-bf07-aff4755a5e0b",
+      "uuid": "89df66af-959e-4090-ac1d-af30191f9dce",
       "agentId": null,
       "door": "notice",
-      "t": 1796248944342
+      "t": 1796250816135
      }
     },
     {
-     "t": -6336,
+     "t": -6171,
      "line": {
       "n": 22,
       "type": "turn",
       "phase": "complete",
-      "turnId": "730abb75-a1fe-447e-a199-2f414c34c663",
+      "turnId": "b12810a8-82a5-4b22-a9a8-dd2c251c5563",
       "agentId": null,
       "reason": "answer",
       "usage": {
@@ -4237,22 +4395,22 @@
        "cache_creation_input_tokens": 0,
        "model": "claude-haiku-4-5"
       },
-      "t": 1796248944347
+      "t": 1796250816141
      }
     },
     {
-     "t": -6336,
+     "t": -6171,
      "line": {
       "n": 23,
       "type": "row-seen",
-      "uuid": "a2dc3cd4-dde0-4714-b56d-68f3d10c0151",
+      "uuid": "37f33dba-25bc-4e33-a7d5-6e9af54e6c60",
       "agentId": null,
       "door": "notice",
-      "t": 1796248944347
+      "t": 1796250816141
      }
     },
     {
-     "t": -6336,
+     "t": -6171,
      "line": {
       "n": 24,
       "type": "usage",
@@ -4264,64 +4422,64 @@
       "cost": {
        "usd": 5.999999999999999e-06
       },
-      "t": 1796248944347
+      "t": 1796250816141
      }
     },
     {
-     "t": -5921,
+     "t": -5673,
      "line": {
       "n": 25,
       "type": "row-seen",
-      "uuid": "1c98b93a-1d7d-4487-8da4-26e0732528e9",
+      "uuid": "f1c0e4e7-b6fb-4e1e-b83a-95b7e3a2ed2d",
       "agentId": null,
       "door": "prompt",
-      "t": 1796248944760
+      "t": 1796250816636
      }
     },
     {
-     "t": -5918,
+     "t": -5670,
      "line": {
       "n": 26,
       "type": "row-seen",
-      "uuid": "f82e9d1b-cf42-496f-a83f-f8d760c9d713",
+      "uuid": "114cc107-d223-463a-908b-aa4191730cf6",
       "agentId": null,
       "door": "attachment",
-      "t": 1796248944765
+      "t": 1796250816641
      }
     },
     {
-     "t": -5900,
+     "t": -5651,
      "line": {
       "n": 27,
       "type": "turn",
       "phase": "start",
-      "turnId": "816d0564-08be-4559-83fc-75fb95021086",
+      "turnId": "3602f5d7-f346-404d-96a2-12cc44c335ad",
       "agentId": null,
       "text": "RUN-ASK ask the person",
-      "t": 1796248944782
+      "t": 1796250816659
      }
     },
     {
-     "t": -5890,
+     "t": -5645,
      "line": {
       "n": 28,
       "type": "step",
       "phase": "start",
-      "turnId": "816d0564-08be-4559-83fc-75fb95021086",
+      "turnId": "3602f5d7-f346-404d-96a2-12cc44c335ad",
       "agentId": null,
       "step": 0,
       "model": "claude-haiku-4-5",
       "effort": null,
       "messageCount": 26,
-      "t": 1796248944787
+      "t": 1796250816664
      }
     },
     {
-     "t": -5879,
+     "t": -5638,
      "line": {
       "n": 29,
       "type": "chunk",
-      "turnId": "816d0564-08be-4559-83fc-75fb95021086",
+      "turnId": "3602f5d7-f346-404d-96a2-12cc44c335ad",
       "agentId": null,
       "step": 0,
       "chunkIndex": 0,
@@ -4332,15 +4490,15 @@
        "name": "mcp__sminos__AskUserQuestion",
        "ref": 2
       },
-      "t": 1796248944805
+      "t": 1796250816674
      }
     },
     {
-     "t": -5873,
+     "t": -5633,
      "line": {
       "n": 30,
       "type": "chunk",
-      "turnId": "816d0564-08be-4559-83fc-75fb95021086",
+      "turnId": "3602f5d7-f346-404d-96a2-12cc44c335ad",
       "agentId": null,
       "step": 0,
       "chunkIndex": 1,
@@ -4350,24 +4508,24 @@
        "json": "{\"ask\": [{\"question\": \"Which probe option should the session take?\", \"header\": \"Probe\", \"options\": [{\"label\": \"Alpha\", \"description\": \"the option Alpha\"}, {\"label\": \"Beta\", \"description\": \"the option Beta\"}]}, {\"question\": \"Which second probe option should the session take?\", \"header\": \"Second\", \"options\": [{\"label\": \"Gamma\", \"description\": \"the option Gamma\"}, {\"label\": \"Delta\", \"description\": \"the option Delta\"}]}]}",
        "ref": 3
       },
-      "t": 1796248944809
+      "t": 1796250816677
      }
     },
     {
-     "t": -5871,
+     "t": -5631,
      "line": {
       "n": 31,
       "type": "block-row",
-      "uuid": "27b1675b-160f-4d4a-8450-49542a6630f4",
-      "turnId": "816d0564-08be-4559-83fc-75fb95021086",
+      "uuid": "a96c8435-00e4-4342-add7-4d1450923fb0",
+      "turnId": "3602f5d7-f346-404d-96a2-12cc44c335ad",
       "agentId": null,
       "step": 0,
       "index": 0,
-      "t": 1796248944813
+      "t": 1796250816681
      }
     },
     {
-     "t": -5864,
+     "t": -5627,
      "line": {
       "n": 32,
       "type": "tool",
@@ -4407,15 +4565,15 @@
         }
        ]
       },
-      "t": 1796248944817
+      "t": 1796250816684
      }
     },
     {
-     "t": -5861,
+     "t": -5625,
      "line": {
       "n": 33,
       "type": "chunk",
-      "turnId": "816d0564-08be-4559-83fc-75fb95021086",
+      "turnId": "3602f5d7-f346-404d-96a2-12cc44c335ad",
       "agentId": null,
       "step": 0,
       "chunkIndex": 2,
@@ -4431,16 +4589,16 @@
        },
        "ref": 6
       },
-      "t": 1796248944822
+      "t": 1796250816687
      }
     },
     {
-     "t": -5859,
+     "t": -5622,
      "line": {
       "n": 34,
       "type": "step",
       "phase": "end",
-      "turnId": "816d0564-08be-4559-83fc-75fb95021086",
+      "turnId": "3602f5d7-f346-404d-96a2-12cc44c335ad",
       "agentId": null,
       "step": 0,
       "stopReason": "tool_use",
@@ -4451,11 +4609,11 @@
        "cache_creation_input_tokens": 0,
        "model": "claude-haiku-4-5"
       },
-      "t": 1796248944825
+      "t": 1796250816689
      }
     },
     {
-     "t": -5593,
+     "t": -5398,
      "line": {
       "n": 35,
       "type": "tool",
@@ -4465,52 +4623,52 @@
       "agentId": null,
       "isError": false,
       "text": "Added q1, q2.",
-      "t": 1796248945089
+      "t": 1796250816912
      }
     },
     {
-     "t": -5585,
+     "t": -5393,
      "line": {
       "n": 36,
       "type": "row-seen",
-      "uuid": "b13d48cb-1367-426e-9cfc-15595d503cc4",
+      "uuid": "4882fb9a-fcbb-494c-bb64-ce905d916f1c",
       "agentId": null,
       "door": "tool-result",
-      "t": 1796248945091
+      "t": 1796250816914
      }
     },
     {
-     "t": -5578,
+     "t": -5389,
      "line": {
       "n": 37,
       "type": "row-seen",
-      "uuid": "bc71df52-88aa-43c1-8482-624f1f3d6d01",
+      "uuid": "d5ba1f0a-42ae-4698-8fe6-283deaa40f35",
       "agentId": null,
       "door": "attachment",
-      "t": 1796248945097
+      "t": 1796250816920
      }
     },
     {
-     "t": -5570,
+     "t": -5382,
      "line": {
       "n": 38,
       "type": "step",
       "phase": "start",
-      "turnId": "816d0564-08be-4559-83fc-75fb95021086",
+      "turnId": "3602f5d7-f346-404d-96a2-12cc44c335ad",
       "agentId": null,
       "step": 1,
       "model": "claude-haiku-4-5",
       "effort": null,
       "messageCount": 29,
-      "t": 1796248945114
+      "t": 1796250816930
      }
     },
     {
-     "t": -5563,
+     "t": -5376,
      "line": {
       "n": 39,
       "type": "chunk",
-      "turnId": "816d0564-08be-4559-83fc-75fb95021086",
+      "turnId": "3602f5d7-f346-404d-96a2-12cc44c335ad",
       "agentId": null,
       "step": 1,
       "chunkIndex": 0,
@@ -4520,28 +4678,28 @@
        "text": "done ASK",
        "ref": 3
       },
-      "t": 1796248945121
+      "t": 1796250816936
      }
     },
     {
-     "t": -5562,
+     "t": -5375,
      "line": {
       "n": 40,
       "type": "block-row",
-      "uuid": "ac94c1a5-8674-4c74-aa4d-f05913e873c5",
-      "turnId": "816d0564-08be-4559-83fc-75fb95021086",
+      "uuid": "49239be5-9b53-4542-ae6f-c40ff8dbce46",
+      "turnId": "3602f5d7-f346-404d-96a2-12cc44c335ad",
       "agentId": null,
       "step": 1,
       "index": 0,
-      "t": 1796248945122
+      "t": 1796250816937
      }
     },
     {
-     "t": -5557,
+     "t": -5371,
      "line": {
       "n": 41,
       "type": "chunk",
-      "turnId": "816d0564-08be-4559-83fc-75fb95021086",
+      "turnId": "3602f5d7-f346-404d-96a2-12cc44c335ad",
       "agentId": null,
       "step": 1,
       "chunkIndex": 1,
@@ -4557,16 +4715,16 @@
        },
        "ref": 6
       },
-      "t": 1796248945127
+      "t": 1796250816941
      }
     },
     {
-     "t": -5555,
+     "t": -5369,
      "line": {
       "n": 42,
       "type": "step",
       "phase": "end",
-      "turnId": "816d0564-08be-4559-83fc-75fb95021086",
+      "turnId": "3602f5d7-f346-404d-96a2-12cc44c335ad",
       "agentId": null,
       "step": 1,
       "stopReason": "end_turn",
@@ -4577,43 +4735,43 @@
        "cache_creation_input_tokens": 0,
        "model": "claude-haiku-4-5"
       },
-      "t": 1796248945129
+      "t": 1796250816944
      }
     },
     {
-     "t": -5470,
+     "t": -5257,
      "line": {
       "n": 43,
       "type": "heartbeat",
       "state": {
-       "mainTurn": "816d0564-08be-4559-83fc-75fb95021086",
+       "mainTurn": "3602f5d7-f346-404d-96a2-12cc44c335ad",
        "isStreaming": false,
        "tools": [],
        "permissionMode": "default",
-       "permissionModeAt": 1796248944756,
+       "permissionModeAt": 1796250816634,
        "permissionModeFrom": "UserPromptSubmit"
       },
-      "t": 1796248945214
+      "t": 1796250817055
      }
     },
     {
-     "t": -5276,
+     "t": -5116,
      "line": {
       "n": 44,
       "type": "row-seen",
-      "uuid": "3b19718c-a763-4ace-9929-96abd016e313",
+      "uuid": "f48cbbaa-9812-453e-ac7c-32a76191f4e7",
       "agentId": null,
       "door": "notice",
-      "t": 1796248945407
+      "t": 1796250817196
      }
     },
     {
-     "t": -5271,
+     "t": -5112,
      "line": {
       "n": 45,
       "type": "turn",
       "phase": "complete",
-      "turnId": "816d0564-08be-4559-83fc-75fb95021086",
+      "turnId": "3602f5d7-f346-404d-96a2-12cc44c335ad",
       "agentId": null,
       "reason": "answer",
       "usage": {
@@ -4623,22 +4781,22 @@
        "cache_creation_input_tokens": 0,
        "model": "claude-haiku-4-5"
       },
-      "t": 1796248945413
+      "t": 1796250817200
      }
     },
     {
-     "t": -5263,
+     "t": -5112,
      "line": {
       "n": 46,
       "type": "row-seen",
-      "uuid": "8ced4d3d-f57e-49ff-bc7d-443479459d4d",
+      "uuid": "4c3b5810-c0df-49c3-a62a-d8e297f45b40",
       "agentId": null,
       "door": "notice",
-      "t": 1796248945413
+      "t": 1796250817200
      }
     },
     {
-     "t": -5263,
+     "t": -5110,
      "line": {
       "n": 47,
       "type": "usage",
@@ -4650,42 +4808,42 @@
       "cost": {
        "usd": 1.7999999999999997e-05
       },
-      "t": 1796248945413
+      "t": 1796250817201
      }
     },
     {
-     "t": -2603,
+     "t": -2515,
      "line": {
       "n": 48,
       "type": "command",
-      "id": "d2fe89e4fa0a4dfeb7d8a703d9809f7e",
+      "id": "8a2e9463f8304f79974ad7f0964be54e",
       "op": "sheet",
-      "t": 1796248948082
+      "t": 1796250819798
      }
     },
     {
-     "t": -2294,
+     "t": -2305,
      "line": {
       "n": 49,
       "type": "result",
-      "id": "d2fe89e4fa0a4dfeb7d8a703d9809f7e",
+      "id": "8a2e9463f8304f79974ad7f0964be54e",
       "op": "sheet",
       "ok": true,
       "result": {
        "verdicts": {
-        "cli-d5f09d0dc2394085": {
+        "cli-1ea6b961c10d4ed5": {
          "verdict": "applied",
          "kind": "dismiss",
-         "at": "2026-12-02T22:02:28.370Z",
+         "at": "2026-12-02T22:33:39.992Z",
          "id": "q2"
         }
        }
       },
-      "t": 1796248948388
+      "t": 1796250820005
      }
     },
     {
-     "t": -465,
+     "t": -237,
      "line": {
       "n": 50,
       "type": "heartbeat",
@@ -4694,14 +4852,14 @@
        "isStreaming": false,
        "tools": [],
        "permissionMode": "default",
-       "permissionModeAt": 1796248944756,
+       "permissionModeAt": 1796250816634,
        "permissionModeFrom": "UserPromptSubmit"
       },
-      "t": 1796248950217
+      "t": 1796250822072
      }
     },
     {
-     "t": 4537,
+     "t": 4773,
      "line": {
       "n": 51,
       "type": "heartbeat",
@@ -4710,62 +4868,62 @@
        "isStreaming": false,
        "tools": [],
        "permissionMode": "default",
-       "permissionModeAt": 1796248944756,
+       "permissionModeAt": 1796250816634,
        "permissionModeFrom": "UserPromptSubmit"
       },
-      "t": 1796248955219
+      "t": 1796250827082
      }
     },
     {
-     "t": 4548,
+     "t": 4780,
      "line": {
       "n": 52,
       "type": "session",
       "phase": "moved",
-      "t": 1796248955220
+      "t": 1796250827083
      }
     },
     {
-     "t": 4808,
+     "t": 5035,
      "line": {
       "n": 53,
       "type": "session",
       "phase": "moved",
-      "successor": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-      "alias": "work-3e",
-      "t": 1796248955491
+      "successor": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+      "alias": "work-99",
+      "t": 1796250827346
      }
     },
     {
-     "t": 4809,
+     "t": 5036,
      "line": {
       "n": 54,
       "type": "session",
       "phase": "moved",
-      "successor": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-      "alias": "work-3e",
-      "socket": "/scratch/sminos-home/bridge/1ef3d30f-8938-4fe8-8502-e512de4d59e5.sock",
-      "t": 1796248955492
+      "successor": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+      "alias": "work-99",
+      "socket": "/scratch/sminos-home/bridge/7fe8caca-f1c8-45b3-8264-bce287f9333b.sock",
+      "t": 1796250827348
      }
     },
     {
-     "t": 5128,
+     "t": 5409,
      "closed": "eof"
     }
    ]
   },
   "new": {
-   "sid": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
+   "sid": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
    "lines": [
     {
-     "t": 4825,
+     "t": 5134,
      "line": {
       "type": "snapshot",
-      "session": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
+      "session": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
       "protocol": 1,
-      "pid": 90813,
+      "pid": 56529,
       "sessionInfo": {
-       "session": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
+       "session": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
        "cwd": "/scratch/work",
        "surface": "terminal",
        "isInteractive": true,
@@ -6086,7 +6244,7 @@
      }
     },
     {
-     "t": 6797,
+     "t": 6406,
      "line": {
       "n": 1,
       "type": "heartbeat",
@@ -6095,11 +6253,11 @@
        "isStreaming": false,
        "tools": []
       },
-      "t": 1796248957480
+      "t": 1796250828717
      }
     },
     {
-     "t": 11801,
+     "t": 11414,
      "line": {
       "n": 2,
       "type": "heartbeat",
@@ -6108,11 +6266,11 @@
        "isStreaming": false,
        "tools": []
       },
-      "t": 1796248962482
+      "t": 1796250833718
      }
     },
     {
-     "t": 15231,
+     "t": 14617,
      "closed": "[Errno 9] Bad file descriptor"
     }
    ]
@@ -6120,37 +6278,37 @@
  },
  "stub": [
   {
-   "t": -6636,
+   "t": -6438,
    "kind": "main",
    "markers": []
   },
   {
-   "t": -5888,
+   "t": -5641,
    "kind": "main",
    "markers": [
     "RUN-ASK"
    ]
   },
   {
-   "t": -5566,
+   "t": -5379,
    "kind": "main",
    "markers": [
     "RUN-ASK"
    ]
   },
   {
-   "t": 402,
+   "t": 364,
    "kind": "side",
    "markers": [
     "RUN-ASK"
    ]
   }
  ],
- "successor": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
+ "successor": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
  "sheets": {
-  "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9": {
+  "5431de6d-1078-4793-91f5-4c249641e4a1": {
    "v": 1,
-   "session": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+   "session": "5431de6d-1078-4793-91f5-4c249641e4a1",
    "seq": 7,
    "nextId": 3,
    "inbox": {
@@ -6160,13 +6318,13 @@
    "questions": [],
    "pending": [
     {
-     "key": "cli-d5f09d0dc2394085",
+     "key": "cli-1ea6b961c10d4ed5",
      "kind": "dismiss",
      "id": "q2",
      "revision": 1,
      "by": "cli",
-     "at": "2026-12-02T22:02:28.064Z",
-     "acceptedAt": "2026-12-02T22:02:28.370Z",
+     "at": "2026-12-02T22:33:39.793Z",
+     "acceptedAt": "2026-12-02T22:33:39.992Z",
      "recipient": "main",
      "taken": false,
      "acrossStop": false,
@@ -6178,28 +6336,28 @@
        "Delta"
       ],
       "multiSelect": false,
-      "askedAt": "2026-12-02T22:02:25.066Z",
+      "askedAt": "2026-12-02T22:33:36.892Z",
       "header": "Second"
      },
      "notDelivered": {
-      "at": "2026-12-02T22:02:37.924Z",
-      "successor": "1ef3d30f-8938-4fe8-8502-e512de4d59e5"
+      "at": "2026-12-02T22:33:49.147Z",
+      "successor": "7fe8caca-f1c8-45b3-8264-bce287f9333b"
      }
     }
    ],
    "closed": {
     "q2": {
      "how": "dismissed",
-     "at": "2026-12-02T22:02:28.370Z",
+     "at": "2026-12-02T22:33:39.992Z",
      "revision": 1,
      "asker": "main",
      "question": "Which second probe option should the session take?",
      "header": "Second",
-     "key": "cli-d5f09d0dc2394085"
+     "key": "cli-1ea6b961c10d4ed5"
     },
     "q1": {
      "how": "withdrawn",
-     "at": "2026-12-02T22:02:37.924Z",
+     "at": "2026-12-02T22:33:49.147Z",
      "revision": 1,
      "asker": "main",
      "question": "Which probe option should the session take?",
@@ -6208,10 +6366,10 @@
     }
    },
    "verdicts": {
-    "cli-d5f09d0dc2394085": {
+    "cli-1ea6b961c10d4ed5": {
      "verdict": "applied",
      "kind": "dismiss",
-     "at": "2026-12-02T22:02:28.370Z",
+     "at": "2026-12-02T22:33:39.992Z",
      "id": "q2"
     }
    },
@@ -6222,14 +6380,14 @@
      {
       "n": 4,
       "kind": "answered",
-      "src": "sheet:1789d1e2-08ba-4385-a6f8-b9b8ee9370a9:q1",
+      "src": "sheet:5431de6d-1078-4793-91f5-4c249641e4a1:q1",
       "text": "withdrawn",
       "closed": "withdrawn"
      }
     ],
     "projects": {
-     "q1": "147c4983-569c-4aa4-8181-a4c7a27f5350",
-     "q2": "147c4983-569c-4aa4-8181-a4c7a27f5350"
+     "q1": "73ae814a-99f8-45e9-990f-aad36dd2ac38",
+     "q2": "73ae814a-99f8-45e9-990f-aad36dd2ac38"
     }
    },
    "import": {
@@ -6237,8 +6395,8 @@
     "calls": {}
    },
    "fallback": {
-    "successor": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
-    "at": "2026-12-02T22:02:37.924Z",
+    "successor": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
+    "at": "2026-12-02T22:33:49.147Z",
     "why": "today"
    }
   }
@@ -6246,74 +6404,74 @@
  "files": {
   "pointers": {},
   "today": [
-   "1ef3d30f-8938-4fe8-8502-e512de4d59e5"
+   "7fe8caca-f1c8-45b3-8264-bce287f9333b"
   ],
   "incarnations": {
-   "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9": "ae4022f4365b4ca69169fccc6f998b36\n"
+   "5431de6d-1078-4793-91f5-4c249641e4a1": "3bf069dc727b4d06a0e79de16fd63f45\n"
   },
   "records": [
-   "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9"
+   "5431de6d-1078-4793-91f5-4c249641e4a1"
   ]
  },
  "carrying": {
   "[sheet v1] Your question sheet, after this conversation moved to a new session.": [],
-  "cli-d5f09d0dc2394085": [],
-  "rig-1da4f5494a14": []
+  "cli-1ea6b961c10d4ed5": [],
+  "rig-line-6": []
  },
  "sheetLines": {
   "debug.log": {
    "sessions": [
-    "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9"
+    "5431de6d-1078-4793-91f5-4c249641e4a1"
    ],
-   "first": -11739,
+   "first": -11265,
    "lines": [
     {
-     "t": -11009,
+     "t": -10649,
      "line": "sheet: sheet (terminal): the surface mawsd is alive and suits"
     }
    ]
   },
   "debug-resumed.log": {
    "sessions": [
-    "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9"
+    "5431de6d-1078-4793-91f5-4c249641e4a1"
    ],
-   "first": 9811,
+   "first": 9406,
    "lines": [
     {
-     "t": 10490,
-     "line": "sheet: today: this conversation moved on to 1ef3d30f"
+     "t": 10019,
+     "line": "sheet: today: this conversation moved on to 7fe8caca"
     }
    ]
   },
-  "1ef3d30f-8938-4fe8-8502-e512de4d59e5.txt": {
+  "5dd691ff-5a90-478e-9afb-8ade34f96e22.txt": {
    "sessions": [
-    "1ef3d30f-8938-4fe8-8502-e512de4d59e5"
+    "5dd691ff-5a90-478e-9afb-8ade34f96e22"
    ],
-   "first": 529,
+   "first": 436,
    "lines": [
     {
-     "t": 1613,
-     "line": "sheet: a move from 1789d1e2 waits: an earlier module runs 1789d1e2"
-    },
-    {
-     "t": 1613,
+     "t": 1095,
      "line": "sheet: today: no surface is alive"
-    },
-    {
-     "t": 7254,
-     "line": "sheet: the sheet of 1789d1e2 fell back (today): 1 withdrawn, 1 not delivered"
     }
    ]
   },
-  "48ae32e5-e92c-4098-8ba9-4e925748f6f4.txt": {
+  "bdd69c9c-540b-459e-ad86-9d810f543981.txt": {
    "sessions": [
-    "3bde8cbf-d3e4-498b-a289-5c195a3d2439"
+    "7fe8caca-f1c8-45b3-8264-bce287f9333b"
    ],
-   "first": 576,
+   "first": 538,
    "lines": [
     {
-     "t": 1611,
+     "t": 1243,
+     "line": "sheet: a move from 5431de6d waits: an earlier module runs 5431de6d"
+    },
+    {
+     "t": 1243,
      "line": "sheet: today: no surface is alive"
+    },
+    {
+     "t": 6847,
+     "line": "sheet: the sheet of 5431de6d fell back (today): 1 withdrawn, 1 not delivered"
     }
    ]
   }
@@ -6326,13 +6484,13 @@
     "keeperGen": null,
     "offset": 107,
     "verdicts": {
-     "cli-d5f09d0dc2394085": "applied"
+     "cli-1ea6b961c10d4ed5": "applied"
     },
     "pending": [
-     "cli-d5f09d0dc2394085"
+     "cli-1ea6b961c10d4ed5"
     ],
     "held": [],
-    "t": -14
+    "t": -9
    },
    {
     "seq": 7,
@@ -6340,21 +6498,21 @@
     "keeperGen": null,
     "offset": 107,
     "verdicts": {
-     "cli-d5f09d0dc2394085": "applied"
+     "cli-1ea6b961c10d4ed5": "applied"
     },
     "pending": [
-     "cli-d5f09d0dc2394085"
+     "cli-1ea6b961c10d4ed5"
     ],
     "held": [],
-    "t": 7248
+    "t": 6841
    }
   ]
  },
  "receipt": {
-  "nonce": "n5687f076187df025",
+  "nonce": "n67ed30e10531c6b0",
   "empty": null,
   "imported": [],
-  "started": 1796248940166
+  "started": 1796250812007
  },
  "lever": {
   "record": false,
@@ -6365,35 +6523,35 @@
   "surfaces": 0,
   "remotes": 0,
   "move": {
-   "storage": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
-   "keeper": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+   "storage": "5431de6d-1078-4793-91f5-4c249641e4a1",
+   "keeper": "5431de6d-1078-4793-91f5-4c249641e4a1",
    "keeperGen": 0,
    "due": "fallback",
    "why": "today",
-   "waits": "an earlier module runs 1789d1e2",
+   "waits": "an earlier module runs 5431de6d",
    "seam": {
-    "record": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+    "record": "5431de6d-1078-4793-91f5-4c249641e4a1",
     "keeperGen": 0,
-    "transcript": "/scratch/run/home/.claude/projects/-scratch-work/1789d1e2-08ba-4385-a6f8-b9b8ee9370a9.jsonl",
+    "transcript": "/scratch/run/home/.claude/projects/-scratch-work/5431de6d-1078-4793-91f5-4c249641e4a1.jsonl",
     "end": 282766,
     "keys": [
-     "cli-d5f09d0dc2394085"
+     "cli-1ea6b961c10d4ed5"
     ],
-    "readAt": "2026-12-02T22:02:35.735Z"
+    "readAt": "2026-12-02T22:33:47.651Z"
    }
   }
  },
- "dismissed": "cli-d5f09d0dc2394085",
+ "dismissed": "cli-1ea6b961c10d4ed5",
  "refused": {
   "exit": 5,
   "out": {
-   "session": "1789d1e2-08ba-4385-a6f8-b9b8ee9370a9",
+   "session": "5431de6d-1078-4793-91f5-4c249641e4a1",
    "fallback": {
-    "successor": "1ef3d30f-8938-4fe8-8502-e512de4d59e5",
+    "successor": "7fe8caca-f1c8-45b3-8264-bce287f9333b",
     "why": "today"
    }
   },
-  "err": "sminos: sheet put: 1789d1e2-08ba-4385-a6f8-b9b8ee9370a9's conversation moved on to 1ef3d30f-8938-4fe8-8502-e512de4d59e5; its sheet takes no more answers"
+  "err": "sminos: sheet put: 5431de6d-1078-4793-91f5-4c249641e4a1's conversation moved on to 7fe8caca-f1c8-45b3-8264-bce287f9333b; its sheet takes no more answers"
  },
  "note": "Recorded by spikes/protocol-probe/bg-move/scenarios.py (sheet-fallback-today); the recorder's times (t, prev, answered) are ms after the first move (or the run's first step); paths are rewritten to /scratch/, and the engine's release to x.y.z."
 }
