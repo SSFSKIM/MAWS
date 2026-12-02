@@ -176,6 +176,25 @@ describe('the counted readings and their budget', () => {
     expect(r.readings['spawn.git.other']).toBe(6);
     expect(r.readings['files.list']).toBe(6);
   });
+  // perf-under-load M3 (Acceptance 4, H4): the page's counts by session and by declared kind
+  test('H4: what the unshown streams’ batches of deltas alone cost past their pre-scan, and the prompt asks heard other than once', () => {
+    const page = {
+      'ipc.deltas.prescan#s1': 400, 'ipc.deltas.validate#s1': 400, 'ipc.deltas.listener#s1': 400, // the shown session's reader
+      'ipc.deltas.prescan#s2': 300, 'ipc.deltas.prescan#s3': 100, 'ipc.deltas.validate#s3': 2, 'ipc.deltas.listener#s3': 6,
+      'ipc.kind.plugin.ask': 20, 'ipc.kind.plugin.ask.runs': 21,
+    };
+    const r = countReadings({ counters, bytes: {}, renderer: page, seconds: 60, sessions, idle: [], gaps: [], roots: 1 });
+    expect(r.readings['h4.unwanted.validations']).toBe(2);
+    expect(r.readings['h4.unwanted.listeners']).toBe(6);
+    expect(r.readings['h4.asks.not-once']).toBe(1);
+    const clean = countReadings({ counters, bytes: {}, renderer: { 'ipc.deltas.prescan#s2': 300, 'ipc.kind.plugin.ask': 20, 'ipc.kind.plugin.ask.runs': 20 }, seconds: 60, sessions, idle: [], gaps: [], roots: 1 });
+    expect([clean.readings['h4.unwanted.validations'], clean.readings['h4.unwanted.listeners'], clean.readings['h4.asks.not-once']]).toEqual([0, 0, 0]);
+    // nothing to read is no reading: no unshown batch of deltas alone, no prompt ask, or no page probe
+    const none = countReadings({ counters, bytes: {}, renderer: { 'ipc.deltas.prescan#s1': 400 }, seconds: 60, sessions, idle: [], gaps: [], roots: 1 });
+    expect([none.readings['h4.unwanted.validations'], none.readings['h4.unwanted.listeners'], none.readings['h4.asks.not-once']]).toEqual([null, null, null]);
+    const unprobed = countReadings({ counters, bytes: {}, renderer: null, seconds: 60, sessions, idle: [], gaps: [], roots: 1 });
+    expect(unprobed.readings['h4.unwanted.validations']).toBeNull();
+  });
   test('the idle set is every session idle in the window, a streamer while it is idle among them', () => {
     const idle = countReadings({ counters: { 'engine-host:status.out#s1': 3, 'engine-host:status.out#s4': 2 }, bytes: {}, renderer: {}, seconds: 60, sessions, idle: sessions.live, gaps: [], roots: 1 });
     expect(idle.readings['status.out.unchanged']).toBe(5);

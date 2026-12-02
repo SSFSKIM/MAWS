@@ -314,6 +314,13 @@ export function countReadings(input: {
     return round((Math.max(0, ...sessions.unshown.map((s) => hop(role, prefix, s))) / shown) * 100);
   };
   const gitForms = [...byName].filter(([name]) => name.startsWith('spawn.git.') && name !== 'spawn.git.ms' && !name.endsWith('.ms'));
+  // H4 (M3): the page's counts, over the window. What the unshown sessions' batches of deltas alone cost past their
+  // pre-scan (the client's `ipc.deltas.*#<session>`), and the batches carrying a prompt ask whose declared listener ran other
+  // than once (`ipc.kind.plugin.ask` against its `.runs`; the product declares one ask listener). With nothing of the kind
+  // in the window, or no page probe, there is no reading, never a zero.
+  const unshownDeltas = (step: string) => sessions.unshown.reduce((sum, s) => sum + (renderer?.[`ipc.deltas.${step}#${s}`] ?? 0), 0);
+  const deltasRead = renderer !== null && unshownDeltas('prescan') > 0;
+  const asks = renderer?.['ipc.kind.plugin.ask'] ?? 0;
   const readings: Record<string, number | null> = {
     'status.out.unchanged': idle.reduce((sum, s) => sum + hop('engine-host', 'status.out', s), 0),
     'h1.unshown-share': share(...batches.h1),
@@ -322,6 +329,9 @@ export function countReadings(input: {
     'files.list': perMinute(byName.get('files.list') ?? 0),
     'spawn.git.status': perMinute(gitForms.filter(([name]) => name === 'spawn.git.status').reduce((sum, [, n]) => sum + n, 0)) / roots,
     'spawn.git.other': perMinute(gitForms.filter(([name]) => name !== 'spawn.git.status').reduce((sum, [, n]) => sum + n, 0)) / roots,
+    'h4.unwanted.validations': deltasRead ? unshownDeltas('validate') : null,
+    'h4.unwanted.listeners': deltasRead ? unshownDeltas('listener') : null,
+    'h4.asks.not-once': asks > 0 ? Math.abs((renderer?.['ipc.kind.plugin.ask.runs'] ?? 0) - asks) : null,
   };
   if (gaps.length > 0) {
     // unknown, never zero: every reading, and every metric the processes' counters gave (the page's own stay)
@@ -346,6 +356,7 @@ export function h0Unmatched(received: Record<string, number>, written: Record<st
 export type CountBudgetEntry = { window: string; target: number } & ({ max: number; since: string } | { pending: string });
 
 const FIRST_COUNTED_RUN = "M1's first e2e:load-counts run on a macOS lane";
+const M3_HEAD = '1a4276f38'; // M3's one delivery per event, whose render budget read case B's H4 at its target
 
 // For each counted bound of Acceptance, read in the window it names: the target once the tree has reached it, until then
 // a ceiling at the count read at the first head that produces it (with that head), and pending, asserting nothing, while
@@ -360,10 +371,12 @@ export const LOAD_COUNT_BUDGET: Record<string, CountBudgetEntry> = {
   'h2.unshown-share': { window: 'stream', target: 25, pending: FIRST_COUNTED_RUN },
   'h3.unshown-share': { window: 'stream', target: 25, pending: FIRST_COUNTED_RUN },
   // Acceptance 4, H4: a batch of deltas alone with no mounted reader costs one pre-scan and no validation or listener run;
-  // a prompt ask or attention batch reaches its listener once. M3 adds the pre-scan and the counters that tell them apart.
-  'h4.unwanted.validations': { window: 'stream', target: 0, pending: 'M3' },
-  'h4.unwanted.listeners': { window: 'stream', target: 0, pending: 'M3' },
-  'h4.asks.not-once': { window: 'stream', target: 0, pending: 'M3' },
+  // a prompt ask batch reaches its listener once (counts over the window). M3 reaches the target by construction, a batch
+  // nobody declared being dropped before validation, and its head read it so in the render budget's case B; the scene's
+  // first run at that head confirms it here, so the target is held from the start.
+  'h4.unwanted.validations': { window: 'stream', target: 0, max: 0, since: M3_HEAD },
+  'h4.unwanted.listeners': { window: 'stream', target: 0, max: 0, since: M3_HEAD },
+  'h4.asks.not-once': { window: 'stream', target: 0, max: 0, since: M3_HEAD },
   // Acceptance 5, with the panel hidden: no panel-owned hold (M7 adds the holds gauges), no directory listed, and at most
   // one `git status` per 5 s per visible root plus one full pass (three commands) a minute (M9)
   'holds.panel': { window: 'idle.panel-hidden', target: 0, pending: 'M7' },
