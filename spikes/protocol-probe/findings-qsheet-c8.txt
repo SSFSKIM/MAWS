@@ -1,0 +1,166 @@
+Question sheet, child C8 (the moved conversation), M5's rig: what the question sheet does when a terminal session with
+a question open is moved to the background host (← "for agents", or /background), under the sminos that follows a
+moved conversation, on a real engine with no model call
+(docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, M5, and its table of clauses H1 to H19 and
+N1; child C8 of docs/doperpowers/specs/2026-11-23-question-sheet-design.md; 2026-12-02 UTC, on a Mac other than the
+laptop)
+
+Verdict.
+  Every clause the spec's table gives the rig held on the engine, with two exceptions, each recorded below:
+    - H8's first half does not hold: an answer to a background agent's question, sent to the agent by X's module
+      before the move while the agent waited on the model, is recorded delivered and is in no transcript (answer 6).
+      The answer is lost. This is a finding against the module's send to an agent, not against the move.
+    - H17's "one it holds reads delivered" and "one that had been a subagent's says so" were not staged here: the
+      two fallback sets each hold one outcome the conversation does not hold. They stay M1's and M2's.
+  N1: of the two untried forms, ← in a second terminal that resumed Y writes a `continued-in` row in Y's transcript
+  naming a third session Z; /background typed after the return writes none. The chain therefore runs live, and H19
+  held live (answer 15).
+  Beside the clauses: a line accepted by the adopting start's drain opens no turn and waits for Y's next route, and a
+  prompt sent through Y's bridge (the plugin's own) raises no prompt hook, so it is a turn that runs a tool that
+  carries the line (answers 3, 5, 8, 9).
+
+Method.
+  The rig is board 940's (spikes/protocol-probe/bg-move/, findings-uxwave-940-bg-move.txt, "Method"): the engine
+  interactive in a tmux pty under a scratch HOME, CLAUDE_CONFIG_DIR and SMINOS_HOME; the model a scripted stub on
+  loopback, so no step spends a model call; probe-m logging each session's start and state; every engine process's
+  debug log kept (the terminal's debug.log; each background process's debug/<its first id>.txt, the process told by
+  the bridge socket its log names).
+  The engine is a later patch release than findings-uxwave-940 names; the release is in the run's report and nowhere
+  in the sets (the export rewrites it to x.y.z and refuses a file that still names it).
+  sminos is loaded from a checkout of the doperpowers repository at the merge of C8's M1 and M2 (the spec's <new>);
+  `sheet-cleanup` also runs the daemon of a checkout at that merge's first parent (<old>, BGMOVE_SMINOS_OLD).
+  Every `sheet` scenario runs with SMINOS_QUESTION_SHEET set, the stand-in surface registered (its
+  surfaces/mawsd.json, and the marker surfaces/mawsd.keepers beside it, written first: N27), the sheet's tool allowed,
+  and a `perl` shim first on PATH.
+  The levers, each a file in the scratch and none a switch in sminos:
+    - the marker taken away: mawsd.keepers removed while the registration stays alive, so both transitions wait, and
+      put back;
+    - the receipt without `fence`: the member taken out of X's start receipt while X's terminal lives, so the receipt
+      reads as an earlier module's;
+    - a `perl` that fails: the shim exits 2 while a flag file exists, so the landing search fails after an adoption
+      has succeeded.
+  A scenario marks the state a lever made before it credits a clause to what follows: the probe's `move.waits`
+  (`sminos sheet probe --session Y --move`) beside the `sheet: ... waits: ...` line of Y's module, or the held key in
+  the record.
+  What each set's run.json adds to board 940's: the records as `sminos sheet show --json` read them at each mark
+  (`sheets`), the files beside them (`files`: pointers, .today evidence, each record's .incarnation), each transcript's
+  rows holding a key or the adoption's context (`carrying`: the row's kind, whether it is past the `continued-in` row,
+  its uuid), each process's `sheet:` debug lines (`sheetLines`, `t` in ms after the move) and the record's states as a
+  watch read them every 20 ms (`watches`).
+  A key's row is counted only where it has a uuid: the engine also keeps each request as an `api-request-blob` row,
+  which holds the same text.
+  `scenarios.py fixtures` made every set below in one pass of the committed rig; `node --test
+  spikes/protocol-probe/bg-move.test.mjs` holds each set to its clause.
+  Times are one observation each.
+
+Answers.
+
+1. The move, ← and /background (sets `sheet`, `sheet-slash`; H1, H2, H3 under X's address).
+   X asks q1; the record's .incarnation is minted before the move.
+     - Y's start chooses "a moved conversation's sheet is adopted" and adopts X's record whole: one record, under X's
+       directory, its session X and its .incarnation unchanged, naming Y keeper at generation 1 with no former keepers;
+       Y's pointer (sheet/.keepers/<Y>) names X; no directory of Y's.
+     - `sminos sheet show --json` under X's and under Y's address read the same record: q1, its id and revision.
+     - An answer under X's address is in Y's transcript once, as the plugin's own prompt row, and in no other
+       transcript; nothing is pending after it. Y's start context (its head "[sheet v1] Your question sheet, after
+       this conversation moved to a new session.") reached Y's conversation once, on the same prompt.
+     - X's old process (still parked, ←) reads at its next check that no session is bound in it, and drains and
+       hands over nothing.
+2. Under Y's address (set `sheet-under-y`; H3). X asks q1 and q2; after the adoption q1 answered under Y's address,
+   and a line for q2 put under Y's right after it. Each result names the session asked (Y); each line is in Y's
+   transcript once, on the plugin's prompt row.
+3. A line put half a second after ← (set `sheet-parked`; H4).
+     - The put (at 510 ms) answers queued.
+     - X's parked module logs that no session is bound in its process at 816 ms, after the put and before Y's
+       adoption (1782 ms), and takes no step after it.
+     - The record, as the watch read it every 20 ms: no verdict on the key and no keeper until the one state that
+       names Y keeper at generation 1 also applies the line (the next sequence number).
+     - No prompt of X's in any transcript. The line's one row is Y's, on the result route of Y's next turn.
+4. A tool running at the move (set `sheet-busy`; H5). q1 answered under X's address while the stub's tool sleeps;
+   ← during the tool, which delays the move to the tool's end. X's module hands the answer to the engine with the
+   tool's result: the row is in X's transcript before the `continued-in` row. Y's transcript holds only its copy (the
+   same uuid); nothing was held at the seam, and Y sent nothing again. Y adopted 6.7 s after ←.
+5. The receipt without `fence` (set `sheet-waits`; H6, H7).
+     - The lever, read first: X's receipt has no `fence`; Y's probe says the move is due to adopt and waits on "an
+       earlier module runs <X8>", beside Y's module's line saying the same.
+     - An answer under X's address while it waits: queued; X's module logs that no session is bound and drains
+       nothing; the record names no keeper.
+     - The failing perl set, then X's terminal ended (H6): Y adopts at its next pass (17.7 s, the 15 s pass), after
+       the terminal ended.
+     - H7: the dismissal of q2, accepted before the move and pending at it, is held at the seam: the landing search
+       exited 2 (Y's line), `show` lists it among the sent. A turn of Y's then carries the queued answer and not the
+       held key. With perl working again (23.5 s), the seam's one retry, 30 s after the last failed search, clears the
+       hold (48.5 s), and Y's next turn carries the dismissal once.
+6. A background agent's questions (set `sheet-agent`; H8).
+     - A background agent asks q1 and q2 on the sheet (each `asker` its agentId) and then waits on the model.
+     - q1 answered under X's address about 1.5 s before ←: X's module sends it to the agent; the send is answered
+       delivered and the record closes q1 answered with `deliveredAt`. The agent's request is cut at the move and
+       resumed in Y; the message is in no transcript, neither the agent's nor X's nor Y's. Nothing was pending at the
+       adoption, so nothing could carry it again.
+     - q2 answered under Y's address after the adoption reaches the agent, which goes on in Y, once: a user row in the
+       agent's transcript (the file under X's folder that Y links), with Y's session id.
+   So H8's transition holds for an answer given after the move; one given before it, while the agent waited, is lost.
+7. X resumed after an adoption (set `sheet-resumed`; H9). X's terminal ended, then `claude --resume <X>` in a
+   terminal of its own: its start takes today's tool ("this conversation's sheet is kept by <Y8>") and makes no
+   record. A line put under X's address lands in the one record and reaches Y's transcript once (692 ms); the keeper
+   is still Y.
+8. X resumed before any adoption (set `sheet-resumed-early`; H9). The marker lever holds the adoption back (Y's probe
+   and line: "the surface mawsd does not read keepers"); X ended and resumed: today's tool, "this conversation moved
+   on to <Y8>". An answer under X's address stays queued and reaches no transcript. The marker put back (12.5 s), Y
+   adopts at its next pass (17.8 s) and the line reaches Y once, with its next turn's tool result.
+9. Y's own check, and Y stopped (set `sheet-wake`; H10).
+     - A line put under Y's address with the nudge dropped (`sminos sheet put --no-wait`) is in Y's transcript 1.5 s
+       later, by Y's own check, on the plugin's prompt.
+     - `claude stop` on Y's job; a line put while Y is stopped answers queued. The return starts Y again: its start
+       accepts the line (14.8 s) and opens no idle turn (no row 10 s later); Y's next turn carries it once.
+10. Cleanup (set `sheet-cleanup`; H12, H11).
+     - H12: a daemon of the checkout before C8 runs (its run.lock, no sheet.json) and the marker is taken away: Y's
+       probe and line say the move waits on "an earlier sminos daemon runs". That daemon stopped (its lock left
+       behind names a process gone), the move waits on the marker ("the surface mawsd does not read keepers"); the
+       marker put back, Y adopts at its next pass (7.4 s).
+     - H11: X's terminal ended; X resumed takes today's tool; a /clear in it writes a note naming X, and the next
+       `sminos daemon tick` leaves the record. With X's process gone, X's transcript deleted and the record's state
+       dated two hours back, the tick leaves it again; `sminos sheet remove --session <X>` exits 2, "kept by <Y>,
+       which runs; it goes when that stops". Y stopped and resumed in a terminal, a /clear in Y closes the record:
+       no record and no pointer.
+11. The project log (set `sheet-log`; H16). q1's question event is in X's writer's file; Y's own question, asked on
+   the record it keeps, is in Y's writer's file with the storage session's src (sheet:<X>:<id>); q1's closing goes to
+   q1's project. Each event once.
+12. The fallback, Y having asked (set `sheet-fallback-asked`; H17). The marker taken away; ←; Y asks a question of
+   its own (its probe: one open on its own record, the move due to fall back, why `asked`); the marker put back: Y's
+   next pass falls back, "the sheet of <X8> fell back (asked): 1 withdrawn, 1 not delivered". Under X's address: the
+   fallback names Y and why; q1 withdrawn, reason `moved`; the dismissal of q2, accepted before the move, not
+   delivered, naming Y. A later put under X's address exits 5 with {successor: Y, why: asked}, its text naming Y. No
+   keeper, no pointer, and the dismissal is in no transcript.
+13. The fallback, Y having taken today's tool (set `sheet-fallback-today`; H17). The receipt without `fence` and the
+   surface's registration stopped: Y's choice is today's tool ("no surface is alive"), .today/<Y> on disk, the move
+   due to fall back (why `today`) and waiting on X's module. X's terminal ended: Y's next pass falls back (today), as
+   in 12. X resumed reads "this conversation moved on to <Y8>"; the dismissal still reads not delivered. A later put
+   under X's address exits 5, why `today`.
+14. /fork with a question open (set `sheet-fork`; H18). The fork's process starts and, finding a record near it,
+   waits for a row that never comes: its choice comes 3.96 s after its first logged line, a plain start's ("the
+   surface mawsd is alive and suits"), with no line of a move. Its record is its own and empty. X's record, as the
+   watch read it every 20 ms for 70 s (the fork's passes at 5, 15 and 60 s), kept one state: q1 open, no keeper, no
+   pointer. (A new set: `forks` is board 940's and stays as recorded.)
+15. N1, the chain (set `sheet-chain`; H19). X asks q1 to q4; ←; Y adopts and an answer under X's address reaches Y.
+     - Form 1: the return, then /background typed in the terminal, now a client of Y. No `continued-in` row in Y's
+       transcript; Y stays registered; a prompt typed after the return lands in Y.
+     - Form 2: Y stopped (`claude stop`), X's transcript deleted, Y resumed in a second terminal, ← there. A
+       `continued-in` row in Y's transcript names Z. (Y must be stopped first: a terminal resuming Y while its worker
+       runs exited before taking a prompt in an exploratory run.)
+     - H19 live: Z's start finds the move with X's transcript gone and adopts at generation 2 ("moved here from <Y8>,
+       is adopted: the record of <X8> at generation 2"), 1.5 s after ←: one record, under X's directory, keeper Z,
+       former keepers [Y]. Answers under X's, Y's and Z's address (q2, q3, q4) each reach Z's transcript once; q1's
+       row, in Y's transcript, is in Z's as its copy only. Y's probe names its role predecessor. Y resumed again (its
+       second terminal ended) takes today's tool, "this conversation's sheet is kept by <Z8>", and has no record.
+
+As run (one observation each, this pass).
+  ← to the record naming Y: 1.39 to 1.85 s over eight idle moves (sheet 1.53, sheet-under-y 1.85, sheet-parked 1.78,
+  sheet-agent 1.83, sheet-resumed 1.85, sheet-wake 1.82, sheet-log 1.73, sheet-chain 1.39), and Z's 1.49 s after ← in
+  the second terminal; with a tool running at ←, 6.75 s. Beside MOVE_WAIT_MS 3,000.
+  /background to the record naming Y: 1.67 s.
+  A /fork's start with a record near: 3.96 s from the fork's first logged line to its choice (4.79 s from the Enter
+  of /fork). Beside MOVE_WAIT_MS 3,000.
+  An answer under X's address to its line in Y's transcript: 643 ms (←), 745 ms (/background), 692 ms (X resumed).
+  Under Y's address: 675 ms, and 745 ms for the line put right after it.
+  No step spent a model call.

@@ -202,8 +202,10 @@ for (const set of SLASH) {
     const gone = firstWithout(run, recordOf(ids.x));
     // the positive observation the handoff rule rests on: within one poll, X's registry record was read after the row
     // had been seen, and it still existed. So the row was on disk while X was still registered.
-    const live = firstSeen(run, (f) => f === `continued-in-while-registered:${ids.x}:${ids.y}`);
-    assert.ok(live, 'the row was seen with X still registered');
+    // (`sheet-slash`, recorded for the sheet, holds the order alone: its watcher saw the row one poll before X's record
+    // went, and the read after the row already found the record gone.)
+    const live = firstSeen(run, (f) => f === (set === 'sheet-slash' ? `continued-in:${ids.x}:${ids.y}` : `continued-in-while-registered:${ids.x}:${ids.y}`));
+    assert.ok(live, 'the row was seen with X still registered (sheet-slash: the row was seen)');
     assert.ok(live.t < gone.t, `${live.t} ${gone.t}`);
     assert.ok(gone.state.has(`continued-in:${ids.x}:${ids.y}`));
     assert.ok([...gone.state].some((f) => f.startsWith(`job:${job}:${ids.y}:`)));
@@ -518,54 +520,413 @@ test('long: Y moves all of X\'s file-history snapshots to its head, so a long se
   assert.ok(Buffer.byteLength(read(`long/${PROJECT}/${ids.x}.jsonl`).split('\n').slice(0, x.findIndex((row) => row.uuid)).join('\n')) < KIB64);
 });
 
-test('sheet: a question open at the move stays on X\'s sheet record; Y gets an empty record; an answer given on X\'s is applied and never taken', () => {
-  const run = runOf('sheet');
+// The question sheet across a move (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, M5;
+// findings-qsheet-c8.txt): the `sheet` sets recorded under the sminos that follows a moved conversation. Each set's
+// run.json adds the records (`sheets`), the files beside them (`files`: the pointers, the fallback's evidence, each
+// record's .incarnation), each transcript's lines that hold a key or the adoption's context (`carrying`), each
+// process's `sheet:` debug lines (`sheetLines`, `t` in ms after the move) and the record's states as a watch read them
+// every 20 ms (`watches`). A lever's state is read from its own mark before a clause is credited to what follows it.
+const MOVED_HEAD = '[sheet v1] Your question sheet, after this conversation moved to a new session.';
+const UNBOUND = 'sheet: no session is bound in this process: nothing is drained or handed over from here';
+const sheetRecord = (set, sid) => JSON.parse(read(`${set}/sminos/sheet/${sid}/state.json`));
+const hasRecord = (set, sid) => exists(`${set}/sminos/sheet/${sid}/state.json`);
+const markOf = (run, what) => timeline(run, what).at(-1);
+// A key's rows: those with a uuid (an `api-request-blob` row the engine keeps of a request has none).
+const rowsHolding = (run, needle) => run.carrying[needle].filter((c) => typeof c.uuid === 'string');
+const sheetLinesOf = (run, sid, needle = '') => Object.values(run.sheetLines).filter((v) => v.sessions.includes(sid))
+  .flatMap((v) => v.lines).filter((l) => l.line.includes(needle)).sort((a, b) => a.t - b.t);
+// The one row of a key a transcript holds, and nowhere else: the clause "in Y's transcript once, and in no other".
+function onceIn(run, needle, sid) {
+  const rows = rowsHolding(run, needle);
+  assert.equal(rows.length, 1, `${needle}: ${JSON.stringify(rows)}`);
+  assert.equal(rows[0].transcript, sid);
+  return rows[0];
+}
+// H1: one record, under X's directory, naming Y its keeper at generation `gen` (`former`, the keepers before); Y's pointer;
+// no directory of Y's.
+function keptBy(set, x, y, gen = 1, former = undefined) {
+  const state = sheetRecord(set, x);
+  assert.equal(state.session, x);
+  assert.deepEqual([state.keeper, state.keeperGen, state.formerKeepers], [y, gen, former]);
+  assert.equal(read(`${set}/sminos/sheet/.keepers/${y}`), `${x}\n`);
+  assert.ok(!hasRecord(set, y), 'no directory of Y\'s');
+  return state;
+}
+
+for (const [set, how] of [['sheet', '←'], ['sheet-slash', '/background']]) {
+  test(`${set}: H1, H2, H3 (${how}): Y's start adopts X's record whole; show reads the same q1 under either address; an answer under X's address reaches Y's transcript once`, () => {
+    const run = runOf(set);
+    const ids = idsOf(run);
+    // before the move: q1 open on X's own record, which names no keeper
+    const before = markOf(run, 'asked').sheets[ids.x];
+    assert.deepEqual([before.questions.map((q) => q.id), before.keeper], [['q1'], undefined]);
+    // H1
+    keptBy(set, ids.x, ids.y);
+    const keeper = markOf(run, 'keeper');
+    assert.deepEqual([keeper.state.keeper, keeper.state.keeperGen], [ids.y, 1]);
+    assert.ok(keeper.ms > 0 && keeper.ms < 10000, `${keeper.ms}`);
+    const adopted = markOf(run, 'adopted');
+    assert.ok(adopted.incarnationBefore);
+    assert.equal(read(`${set}/sminos/sheet/${ids.x}/.incarnation`), adopted.incarnationBefore, 'the .incarnation as before');
+    assert.deepEqual(adopted.files.records.filter((sid) => sid === ids.y), []);
+    assert.deepEqual(sheetLinesOf(run, ids.y, 'sheet: sheet').map((l) => l.line), ['sheet: sheet (terminal): a moved conversation\'s sheet is adopted']);
+    assert.equal(sheetLinesOf(run, ids.y, 'is adopted: the record of').length, 1);
+    // H2: the same q1, its id and revision, under both addresses; the record is X's, kept by Y
+    const { x: shownX, y: shownY } = run.shown;
+    assert.deepEqual(shownX, shownY);
+    assert.deepEqual([shownX.session, shownX.keeper, shownX.keeperGen], [ids.x, ids.y, 1]);
+    assert.deepEqual(shownX.open.map((q) => [q.id, q.revision, q.question]), [['q1', 1, before.questions[0].question]]);
+    // Y's start context, its head and q1, reached Y's conversation once (its notice rode the answer's idle prompt)
+    const told = onceIn(run, MOVED_HEAD, ids.y);
+    assert.equal(told.kind, 'plugin');
+    // H3: the answer is in Y's transcript once, as the plugin's own prompt, and in no other; nothing stays pending
+    const [key] = markOf(run, 'answered').keys;
+    assert.equal(onceIn(run, key, ids.y).kind, 'plugin');
+    const state = sheetRecord(set, ids.x);
+    assert.deepEqual([state.pending, state.questions, state.closed.q1.how, state.closed.q1.key], [[], [], 'answered', key]);
+    assert.ok(run.answerToLine.q1 > 0, 'the answer under X to its line in Y\'s transcript was timed');
+    // the old process's module read that no session was bound at its next check, and handed nothing over
+    assert.ok(rowsHolding(run, key).every((c) => c.transcript !== ids.x));
+  });
+}
+
+test('sheet-under-y: H3 under Y\'s address: q1 answered under Y, then a line for q2 put under Y right after; each reaches Y\'s transcript once', () => {
+  const run = runOf('sheet-under-y');
   const ids = idsOf(run);
-  const at = (what) => run.timeline.find((entry) => entry.what === what).sheets;
-  const asked = at('asked')[ids.x];
-  assert.deepEqual(asked.questions.map((q) => q.id), ['q1']);
-  const moved = at('moved');
-  assert.deepEqual(moved[ids.x].questions.map((q) => q.id), ['q1']);
-  assert.deepEqual(moved[ids.y]?.questions ?? [], []);
-  const answer = run.timeline.find((entry) => entry.what === 'sminos' && entry.argv[1] === 'answer');
-  assert.equal(JSON.parse(answer.out).results[0].verdict, 'applied');
-  const last = at('prompted-successor');
-  assert.deepEqual(last[ids.x].pending.map((p) => [p.id, p.picks, p.taken]), [['q1', ['Alpha'], false]]);
-  assert.deepEqual(last[ids.y].pending, []);
-  assert.deepEqual(last[ids.y].questions, []);
-  // the record's files, as exported, say the same
-  assert.ok(JSON.parse(read(`sheet/sminos/sheet/${ids.x}/state.json`)).pending.length === 1);
+  keptBy('sheet-under-y', ids.x, ids.y);
+  const answered = timeline(run, 'sminos').filter((m) => ['answer', 'put'].includes(m.argv[1]));
+  assert.deepEqual(answered.map((m) => [m.argv[1], m.argv[3], m.code]), [['answer', ids.y, 0], ['put', ids.y, 0]]);
+  for (const m of answered) assert.equal(JSON.parse(m.out).session, ids.y, 'a result names the session asked');
+  for (const key of markOf(run, 'answered').keys) assert.equal(onceIn(run, key, ids.y).kind, 'plugin');
+  const state = sheetRecord('sheet-under-y', ids.x);
+  assert.deepEqual([state.pending, Object.keys(state.closed).sort()], [[], ['q1', 'q2']]);
+});
+
+test('sheet-parked: H4: a line put under X 0.5 s after ←: X\'s parked module reads that no session is bound and drains nothing; the line is queued until Y\'s adopting start applies it; it reaches Y once, by Y\'s next turn', () => {
+  const run = runOf('sheet-parked');
+  const ids = idsOf(run);
+  const key = run.key;
+  const keeper = markOf(run, 'keeper').ms;
+  assert.ok(run.put.at < keeper, `put at ${run.put.at}, keeper at ${keeper}`);
+  assert.deepEqual(JSON.parse(run.put.printed).results, [{ key, state: 'queued' }]);
+  // X's debug log: the read refused, after the put and before Y's adoption, and no step of X's after it
+  const fenced = sheetLinesOf(run, ids.x, UNBOUND);
+  assert.equal(fenced.length, 1);
+  assert.ok(fenced[0].t > run.put.at && fenced[0].t < keeper, `${fenced[0].t}`);
+  // the record as a watch read it: unchanged (no verdict, the inbox unread) until the state that names Y applies it
+  const states = run.watches.x;
+  const applied = states.findIndex((s) => s.verdicts?.[key] === 'applied');
+  assert.ok(applied > 0);
+  assert.ok(states.slice(0, applied).every((s) => s.verdicts[key] === null && !s.keeper));
+  assert.deepEqual([states[applied].keeper, states[applied].keeperGen, states[applied].seq], [ids.y, 1, states[0].seq + 1]);
+  // the adoption's drain accepts it as a start's does: pending, waking no idle turn
+  assert.deepEqual(markOf(run, 'adopted').carryingKey, []);
+  // no prompt of X's in any transcript: the key's one row is Y's, by Y's next turn's route
+  const row = onceIn(run, key, ids.y);
+  assert.notEqual(row.kind, 'plugin');
+  assert.deepEqual(sheetRecord('sheet-parked', ids.x).pending, []);
+  keptBy('sheet-parked', ids.x, ids.y);
+});
+
+test('sheet-busy: H5: an answer X handed the engine with a tool\'s result before the move is in X\'s transcript before the row; Y holds only that row\'s copy and sends nothing again', () => {
+  const run = runOf('sheet-busy');
+  const ids = idsOf(run);
+  const key = run.key;
+  const { terminalEnd } = completed(run);
+  assert.match(terminalEnd.line, /stop=tool_use/);
+  const rows = rowsHolding(run, key);
+  const inX = rows.filter((c) => c.transcript === ids.x);
+  const inY = rows.filter((c) => c.transcript === ids.y);
+  assert.deepEqual(inX.map((c) => [c.kind, c.pastRow]), [['tool.call', false]]);
+  assert.deepEqual(inY.map((c) => c.uuid), [inX[0].uuid], 'Y\'s one row is the copy of X\'s');
+  assert.equal(rows.length, 2);
+  keptBy('sheet-busy', ids.x, ids.y);
+  assert.deepEqual(sheetRecord('sheet-busy', ids.x).pending, []);
+  // the move waited for the tool; when Y adopted, nothing was held at the seam
+  assert.ok(markOf(run, 'keeper').ms > 3000);
+  assert.ok(run.watches.x.every((s) => (s.held ?? []).length === 0));
+});
+
+// A lever's mark: the probe Y's module makes, read beside its `sheet:` line, names what the move waits on.
+const waitsOn = (run) => markOf(run, 'waits').probe.move;
+
+test('sheet-waits: H6 and H7: with X\'s start receipt read as an earlier module\'s, Y\'s adoption waits while X\'s terminal lives and proceeds once it ends; with the search made to fail, the outcome pending at the move is held and in no envelope until the search works', () => {
+  const run = runOf('sheet-waits');
+  const ids = idsOf(run);
+  // the lever: the receipt without `fence`, and the move that waits on it
+  assert.equal(markOf(run, 'receipt').fence, false);
+  const move = waitsOn(run);
+  assert.deepEqual([move.storage, move.due, move.waits], [ids.x, 'adopt', `an earlier module runs ${ids.x.slice(0, 8)}`]);
+  assert.ok(sheetLinesOf(run, ids.y, 'waits: an earlier module runs').length >= 1);
+  // the answer under X while it waits: X's parked module drains nothing; the line stays queued, no keeper named
+  const queued = markOf(run, 'answered-while-waiting');
+  assert.equal(queued.door.state, 'queued');
+  assert.equal(queued.sheets[ids.x].keeper, undefined);
+  assert.equal(sheetLinesOf(run, ids.x, UNBOUND).length, 1);
+  // H6: the terminal ended, then the adoption, at a later pass
+  const ended = markOf(run, 'terminal-ended');
+  assert.equal(ended.gone, true);
+  const keeper = markOf(run, 'keeper');
+  assert.ok(keeper.ms > ended.t, `${keeper.ms} > ${ended.t}`);
+  assert.deepEqual([keeper.state.keeper, keeper.state.keeperGen], [ids.y, 1]);
+  // H7: the perl lever set before the adoption; the dismissal pending at the move is held, the search failed
+  const perl = timeline(run, 'perl');
+  assert.deepEqual(perl.map((m) => m.fails), [true, false]);
+  assert.ok(perl[0].t < keeper.ms);
+  assert.deepEqual(keeper.state.held, [run.dismissed]);
+  assert.ok(sheetLinesOf(run, ids.y, 'before the move exited 2').length >= 1);
+  const held = markOf(run, 'held').shown;
+  assert.ok(held.sent.some((s) => s.key === run.dismissed));
+  // while it is held: a turn of Y's carries the queued answer and not the held key
+  const still = markOf(run, 'still-held');
+  assert.ok(still.q1InY > 0);
+  assert.deepEqual(still.carryingHeld, []);
+  // perl working again before the seam's retry: the retry clears the hold, and Y's next turn carries it once
+  const cleared = markOf(run, 'cleared');
+  assert.ok(cleared.ms > perl[1].t && cleared.state.pending.includes(run.dismissed) && cleared.state.held.length === 0);
+  onceIn(run, run.answered, ids.y);
+  assert.equal(onceIn(run, run.dismissed, ids.y).kind, 'tool.call');
+  assert.deepEqual(sheetRecord('sheet-waits', ids.x).pending, []);
+  keptBy('sheet-waits', ids.x, ids.y);
+});
+
+test('sheet-agent: H8: a background agent\'s q2, answered under Y\'s address after the adoption, reaches that agent, which goes on in Y, once; q1, answered under X\'s while the agent waited on the model, was taken as delivered by the send and reached no transcript', () => {
+  const run = runOf('sheet-agent');
+  const ids = idsOf(run);
+  const asked = markOf(run, 'agent-asked').questions;
+  assert.deepEqual(asked.map(([id, asker]) => [id, typeof asker?.agentId]), [['q1', 'string'], ['q2', 'string']]);
+  keptBy('sheet-agent', ids.x, ids.y);
+  // q2: once, in the agent's transcript (the file Y's link names), under Y's session id
+  const after = onceIn(run, run.after, `${ids.x}/agent-${asked[1][1].agentId}`);
+  assert.equal(after.kind, 'user');
+  // q1: the record holds it delivered (landed before the move), and no transcript holds it: the finding
+  assert.deepEqual(rowsHolding(run, run.before), []);
+  const state = sheetRecord('sheet-agent', ids.x);
+  assert.deepEqual([state.pending, state.closed.q1.how, state.closed.q2.how], [[], 'answered', 'answered']);
+  assert.deepEqual(markOf(run, 'keeper').state.pending, [], 'nothing was pending at the adoption: the send was answered delivered');
+});
+
+test('sheet-resumed: H9 after an adoption: X resumed takes today\'s tool and makes no record; a line put under X\'s address lands in the one record and reaches Y once, the keeper still Y', () => {
+  const run = runOf('sheet-resumed');
+  const ids = idsOf(run);
+  assert.equal(markOf(run, 'terminal-ended').gone, true);
+  assert.equal(markOf(run, 'resumed').choice, `sheet: today: this conversation's sheet is kept by ${ids.y.slice(0, 8)}`);
+  assert.deepEqual(markOf(run, 'x-resumed').files.records.filter((sid) => sid === ids.x).length, 1);
+  keptBy('sheet-resumed', ids.x, ids.y);
+  assert.equal(onceIn(run, run.answered, ids.y).kind, 'plugin');
+  assert.deepEqual(sheetRecord('sheet-resumed', ids.x).pending, []);
+});
+
+test('sheet-resumed-early: H9 before any adoption: X resumed takes today\'s tool (its transcript ends in the row) and delivers nothing; the marker put back, Y adopts at its next pass and delivers the line once', () => {
+  const run = runOf('sheet-resumed-early');
+  const ids = idsOf(run);
+  assert.deepEqual(timeline(run, 'marker').map((m) => m.present), [true, false, true]);
+  assert.deepEqual([waitsOn(run).due, waitsOn(run).waits], ['adopt', 'the surface mawsd does not read keepers']);
+  assert.equal(markOf(run, 'resumed').choice, `sheet: today: this conversation moved on to ${ids.y.slice(0, 8)}`);
+  const before = markOf(run, 'answered-before-adoption');
+  assert.deepEqual([before.door.state, before.carryingKey, before.sheets[ids.x].keeper], ['queued', [], undefined]);
+  const keeper = markOf(run, 'keeper');
+  const back = timeline(run, 'marker').at(-1);
+  assert.ok(keeper.ms > back.t);
+  assert.deepEqual([keeper.state.keeper, keeper.state.verdicts[run.answered]], [ids.y, 'applied']);
+  keptBy('sheet-resumed-early', ids.x, ids.y);
+  onceIn(run, run.answered, ids.y);
+  assert.ok(rowsHolding(run, run.answered).every((c) => c.transcript !== ids.x));
+});
+
+test('sheet-wake: H10: a line put under Y with the nudge dropped is delivered by Y\'s own check; one put while Y is stopped is accepted at Y\'s start, starts no idle turn, and goes once with Y\'s next turn', () => {
+  const run = runOf('sheet-wake');
+  const ids = idsOf(run);
+  const checked = markOf(run, 'checked');
+  assert.deepEqual(checked.door.out.results, [{ key: run.checked, state: 'queued' }]);
+  assert.ok(checked.keyInY > 0 && checked.keyInY < 10000, `${checked.keyInY}`);
+  assert.equal(onceIn(run, run.checked, ids.y).kind, 'plugin');
+  assert.equal(markOf(run, 'stopped').running, false);
+  assert.equal(markOf(run, 'put-while-stopped').door.out.results[0].state, 'queued');
+  const restarted = markOf(run, 'restarted');
+  assert.ok(restarted.accepted > markOf(run, 'return').t);
+  assert.deepEqual(markOf(run, 'after-start').carryingKey, [], 'no idle turn took it');
+  assert.ok(markOf(run, 'delivered').keyInY > 0);
+  assert.equal(onceIn(run, run.stopped, ids.y).kind, 'tool.call');
+  assert.deepEqual(sheetRecord('sheet-wake', ids.x).pending, []);
+});
+
+test('sheet-log: H16: q1\'s question was written under X\'s writer; Y\'s own question on the record it keeps, under Y\'s, its src the storage session\'s; q1\'s closing goes to q1\'s project; each event once', () => {
+  const run = runOf('sheet-log');
+  const ids = idsOf(run);
+  const events = run.events;
+  const src = (id) => `sheet:${ids.x}:${id}`;
+  const of = (kind, id) => events.filter((e) => e.kind === kind && e.src === src(id));
+  const [q1] = of('question', 'q1');
+  assert.ok(q1.file.endsWith(`.${ids.x}.jsonl`), q1.file);
+  const [q2] = of('question', 'q2');
+  assert.ok(q2.file.endsWith(`.${ids.y}.jsonl`), q2.file);
+  const [closing] = of('answered', 'q1');
+  assert.equal(closing.file.split('/log/')[0], q1.file.split('/log/')[0], 'the closing goes to q1\'s project');
+  const counts = new Map();
+  for (const e of events) counts.set(`${e.kind} ${e.src}`, (counts.get(`${e.kind} ${e.src}`) ?? 0) + 1);
+  assert.ok([...counts.values()].every((n) => n === 1), JSON.stringify([...counts]));
+  keptBy('sheet-log', ids.x, ids.y);
 });
 
 
+test('sheet-cleanup: H12: while a daemon of the version before runs, and while a surface that does not read keepers is alive, Y\'s adoption waits; H11: with X gone and its transcript deleted, the sweep, `sheet remove` naming X and a /clear in a resumed X leave the record Y keeps; a /clear in Y closes it', () => {
+  const run = runOf('sheet-cleanup');
+  const ids = idsOf(run);
+  // H12, the levers first: the earlier daemon's lock with no sheet.json beside it, and the marker taken away
+  const old = markOf(run, 'old-daemon').files;
+  assert.deepEqual([typeof old['run.lock'], old['sheet.json']], ['string', null]);
+  assert.deepEqual(timeline(run, 'marker').map((m) => m.present), [true, false, true]);
+  const [both, surface] = timeline(run, 'waits').map((m) => m.probe.move);
+  assert.deepEqual([both.storage, both.due, both.waits], [ids.x, 'adopt', 'an earlier sminos daemon runs']);
+  assert.deepEqual([surface.due, surface.waits], ['adopt', 'the surface mawsd does not read keepers']);
+  // stopped, its lock left behind names a process gone; the move then waits on the marker alone
+  assert.match(markOf(run, 'old-daemon-stopped').files['run.lock'], new RegExp(`^pid ${markOf(run, 'old-daemon').pid} `));
+  assert.ok(sheetLinesOf(run, ids.y, 'waits: an earlier sminos daemon runs').length >= 1);
+  const keeper = markOf(run, 'keeper');
+  assert.ok(keeper.ms > timeline(run, 'marker').at(-1).t && keeper.ms > markOf(run, 'old-daemon-stopped').t);
+  assert.deepEqual([keeper.state.keeper, keeper.state.keeperGen], [ids.y, 1]);
+  // H11: X's process gone, then X resumed takes today's tool and is cleared; the note names X; the tick leaves the record
+  assert.equal(markOf(run, 'terminal-ended').gone, true);
+  assert.equal(timeline(run, 'resumed')[0].choice, `sheet: today: this conversation's sheet is kept by ${ids.y.slice(0, 8)}`);
+  const xCleared = markOf(run, 'x-cleared');
+  assert.ok(Object.entries(xCleared.notes).some(([name, text]) => name.endsWith('.json') && text.includes(ids.x)));
+  assert.deepEqual([xCleared.code, xCleared.sheets[ids.x].keeper], [0, ids.y]);
+  // X's transcript deleted and the record's state dated past the sweep's quiet: the tick leaves it, and so does remove
+  const gone = markOf(run, 'x-gone');
+  assert.deepEqual([gone.transcripts.includes(ids.x), gone.xRuns], [false, false]);
+  assert.ok(gone.stateAgeS >= 3600);
+  assert.deepEqual([markOf(run, 'swept').code, markOf(run, 'swept').sheets[ids.x].keeper], [0, ids.y]);
+  const removal = markOf(run, 'remove-x');
+  assert.equal(removal.code, 2);
+  assert.match(removal.out, new RegExp(`kept by ${ids.y}, which runs`));
+  assert.equal(removal.sheets[ids.x].keeper, ids.y);
+  // a /clear in Y closes it: no record, no pointer
+  const yCleared = markOf(run, 'y-cleared');
+  assert.deepEqual([yCleared.gone, yCleared.sheets[ids.x], yCleared.files.pointers], [true, undefined, {}]);
+  assert.ok(!hasRecord('sheet-cleanup', ids.x) && !exists(`sheet-cleanup/sminos/sheet/.keepers/${ids.y}`));
+});
+
+// H17's record, read through `show --json` under X's address: the fallback naming Y and why; q1 withdrawn with its
+// reason; the dismissal accepted before the move and not delivered, naming Y.
+function fellBack(shown, ids, why, dismissed) {
+  assert.deepEqual([shown.fallback.successor, shown.fallback.why, shown.open], [ids.y, why, []]);
+  assert.deepEqual([shown.closed.q1.how, shown.closed.q1.reason], ['withdrawn', 'moved']);
+  assert.deepEqual(shown.pending.map((p) => [p.key, p.taken, p.notDelivered?.successor]), [[dismissed, false, ids.y]]);
+}
+
+// A later put under X's address: refused (exit 5), naming Y and why, and the text says so.
+function refusedNaming(run, ids, why) {
+  const { door } = markOf(run, 'refused');
+  assert.deepEqual([door.exit, door.out.fallback], [5, { successor: ids.y, why }]);
+  assert.match(door.err, new RegExp(`moved on to ${ids.y}`));
+}
+
+test('sheet-fallback-asked: H17, Y having asked: with the marker taken away Y\'s adoption waits; Y asks on a record of its own; the marker put back, Y\'s next pass falls back: q1 withdrawn, the dismissal not delivered, a later put under X refused naming Y', () => {
+  const run = runOf('sheet-fallback-asked');
+  const ids = idsOf(run);
+  assert.deepEqual(timeline(run, 'marker').map((m) => m.present), [true, false, true]);
+  assert.deepEqual([waitsOn(run).due, waitsOn(run).waits], ['adopt', 'the surface mawsd does not read keepers']);
+  const asked = markOf(run, 'y-asked').probe;
+  assert.deepEqual([asked.storage, asked.open, asked.move.due, asked.move.why], [ids.y, 1, 'fallback', 'asked']);
+  const [fell] = markOf(run, 'fell-back').lines;
+  assert.equal(fell.line, `sheet: the sheet of ${ids.x.slice(0, 8)} fell back (asked): 1 withdrawn, 1 not delivered`);
+  assert.ok(fell.t > timeline(run, 'marker').at(-1).t);
+  fellBack(markOf(run, 'fell-back').shownX, ids, 'asked', run.dismissed);
+  refusedNaming(run, ids, 'asked');
+  // no adoption: X's record names no keeper, Y has a record of its own and no pointer, and nothing reached a transcript
+  const state = sheetRecord('sheet-fallback-asked', ids.x);
+  assert.equal(state.keeper, undefined);
+  assert.ok(hasRecord('sheet-fallback-asked', ids.y));
+  assert.ok(!exists(`sheet-fallback-asked/sminos/sheet/.keepers/${ids.y}`));
+  assert.deepEqual(rowsHolding(run, run.dismissed), []);
+});
+
+test('sheet-fallback-today: H17, Y having taken today\'s tool: with the receipt read as an earlier module\'s and no surface alive, Y takes today\'s tool and writes its evidence; X ended, Y\'s next pass falls back; X resumed reads that the conversation moved on, the dismissal still not delivered; a later put under X refused naming Y', () => {
+  const run = runOf('sheet-fallback-today');
+  const ids = idsOf(run);
+  assert.equal(markOf(run, 'receipt').fence, false);
+  assert.ok(markOf(run, 'surface-stopped'));
+  const move = waitsOn(run);
+  assert.deepEqual([move.due, move.why, move.waits], ['fallback', 'today', `an earlier module runs ${ids.x.slice(0, 8)}`]);
+  const today = markOf(run, 'y-today');
+  assert.deepEqual(today.choice.map((l) => l.line), ['sheet: today: no surface is alive']);
+  assert.deepEqual(today.files.today, [ids.y]);
+  const ended = markOf(run, 'terminal-ended');
+  assert.equal(ended.gone, true);
+  const [fell] = markOf(run, 'fell-back').lines;
+  assert.equal(fell.line, `sheet: the sheet of ${ids.x.slice(0, 8)} fell back (today): 1 withdrawn, 1 not delivered`);
+  assert.ok(fell.t > ended.t);
+  fellBack(markOf(run, 'fell-back').shownX, ids, 'today', run.dismissed);
+  const resumed = markOf(run, 'x-resumed');
+  assert.deepEqual(resumed.choice.map((l) => l.line), [`sheet: today: this conversation moved on to ${ids.y.slice(0, 8)}`]);
+  fellBack(resumed.shownX, ids, 'today', run.dismissed);
+  refusedNaming(run, ids, 'today');
+  assert.equal(sheetRecord('sheet-fallback-today', ids.x).keeper, undefined);
+  assert.deepEqual(rowsHolding(run, run.dismissed), []);
+});
+
+test('sheet-fork: H18: /fork of a session with q1 open: the fork\'s start waits for a row that never comes and starts empty; X\'s record and keeper are as they were, through the fork\'s passes', () => {
+  const run = runOf('sheet-fork');
+  const x = run.old;
+  const fork = run.fork;
+  assert.ok(fork && fork !== x);
+  assert.deepEqual(Object.values(markOf(run, 'forked').jobs), [fork]);
+  // the fork's process: its one choice a plain start's, made after MOVE_WAIT_MS from its first line; no move line
+  const [proc] = Object.values(run.sheetLines).filter((v) => v.sessions.includes(fork) && !v.sessions.includes(x));
+  const choices = proc.lines.filter((l) => l.line.startsWith('sheet: sheet ('));
+  assert.deepEqual(choices.map((l) => l.line), ['sheet: sheet (terminal): the surface mawsd is alive and suits']);
+  assert.ok(choices[0].t - proc.first >= 3000, `${choices[0].t - proc.first}`);
+  assert.ok(proc.lines.every((l) => !/adopted|waits|moved here/.test(l.line)));
+  // X's record and keeper as they were, as a watch read them every 20 ms for 70 s
+  assert.deepEqual(run.watches.x.map((s) => [s.seq, s.keeper, s.keeperGen]), [[run.watches.x[0].seq, null, null]], 'one state, unchanged');
+  const after = markOf(run, 'passes-over').sheets;
+  assert.deepEqual([after[x].questions.map((q) => q.id), after[x].keeper], [['q1'], undefined]);
+  assert.deepEqual(after[fork]?.questions ?? [], []);
+  assert.deepEqual(run.files.pointers, {});
+});
+
+test('sheet-chain: N1: /background typed after the return writes no row in Y; ← in a second terminal that resumed Y writes one naming Z; H19 live: Z adopts at generation 2 with X\'s transcript gone, an answer under X\'s, Y\'s and Z\'s address each reaches Z once, and Y resumed again is a predecessor', () => {
+  const run = runOf('sheet-chain');
+  const ids = idsOf(run);
+  const z = run.third;
+  const { backgroundAfterReturn: one, leftInSecond: two } = run.forms;
+  // form 1: Y, the terminal a client of it, stays registered; no row
+  assert.deepEqual([one.rowsInY, one.registered], [[], true]);
+  // form 2: the row, naming Z
+  assert.ok(z && ![ids.x, ids.y].includes(z));
+  assert.deepEqual(two.rowsInY, [z]);
+  assert.ok(!transcripts('sheet-chain').includes(ids.x), 'X\'s transcript was deleted before Z\'s start');
+  // H19: one record, the latest keeper at generation 2, Y before it
+  keptBy('sheet-chain', ids.x, z, 2, [ids.y]);
+  assert.equal(sheetLinesOf(run, z, `moved here from ${ids.y.slice(0, 8)}, is adopted: the record of ${ids.x.slice(0, 8)} at generation 2`).length, 1);
+  const [k1, ...later] = markOf(run, 'answered-in-z').keys;
+  for (const key of later) onceIn(run, key, z);
+  // q1's answer reached Y; Z's copy of Y's conversation holds that row, and nothing sent it again
+  const q1 = rowsHolding(run, k1);
+  assert.deepEqual(new Set(q1.map((c) => c.uuid)).size, 1);
+  assert.deepEqual(q1.map((c) => c.transcript).sort(), [ids.y, z].sort());
+  assert.equal(markOf(run, 'answered-in-z').probeY.role, 'predecessor');
+  const again = markOf(run, 'y-resumed');
+  assert.deepEqual([again.choice[0].line, again.yRecord], [`sheet: today: this conversation's sheet is kept by ${z.slice(0, 8)}`, false]);
+  assert.deepEqual(sheetRecord('sheet-chain', ids.x).pending, []);
+});
+
 // Each watched bridge's GET /status at the run's end: the old bridge of a terminal still running answers ready for X
-// (nothing in it says the session moved); a terminal that exited answers nothing; the successor's answers ready for Y.
-const GONE = new Set(['exit-ctrlc', 'exit-hup', 'slash', 'slash-r2', 'slash-r3', 'sheet-slash', 'others']);
+// (nothing in it says the session moved), as does X resumed in a terminal of its own; a terminal that exited, or was
+// ended, answers nothing; the successor's answers ready for Y.
+const GONE = new Set(['exit-ctrlc', 'exit-hup', 'slash', 'slash-r2', 'slash-r3', 'sheet-slash', 'others', 'sheet-waits', 'sheet-cleanup']);
+// Y stopped with `claude stop` and resumed in a terminal: the bridge watched, the background worker's, is gone
+const SUCCESSOR_GONE = new Set(['sheet-cleanup', 'sheet-chain']);
 test('every set: each watched bridge\'s /status at the end', () => {
   for (const set of list('').filter((name) => !name.startsWith('.') && name !== 'stream-json-background')) {
     const run = runOf(set);
     const { old, new: successor } = run.statuses;
     if (GONE.has(set)) assert.match(old.status.error, /No such file/, set);
     else assert.deepEqual([old.status.session, old.status.ready, old.status.moved], [run.old, true, undefined], set);
-    if (successor) assert.deepEqual([successor.status.session, successor.status.ready], [run.successor, true], set);
+    if (SUCCESSOR_GONE.has(set)) assert.match(successor.status.error, /No such file/, set);
+    else if (successor) assert.deepEqual([successor.status.session, successor.status.ready], [run.successor, true], set);
   }
-});
-
-test('sheet-slash: with /background the question stays open on X\'s record; an answer given there is queued, applied by no process; Y\'s record starts empty', () => {
-  const run = runOf('sheet-slash');
-  const ids = idsOf(run);
-  const at = (what) => run.timeline.find((entry) => entry.what === what).sheets;
-  assert.deepEqual(at('asked')[ids.x].questions.map((q) => q.id), ['q1']);
-  assert.deepEqual(at('moved')[ids.x].questions.map((q) => q.id), ['q1']);
-  assert.deepEqual(at('moved')[ids.y]?.questions ?? [], []);
-  const answer = run.timeline.find((entry) => entry.what === 'sminos' && entry.argv[1] === 'answer');
-  assert.deepEqual(JSON.parse(answer.out).results.map((r) => r.state), ['queued']);
-  const last = at('prompted-successor');
-  assert.deepEqual(last[ids.x].questions.map((q) => q.id), ['q1']);
-  assert.deepEqual(last[ids.x].pending, []);
-  // q2 on Y's record is the stub's script asking again in Y's turn (its prompt history holds RUN-ASK): no carried q1
-  assert.ok(last[ids.y].questions.every((q) => q.id !== 'q1'));
-  for (const sid of transcripts('sheet-slash')) assert.ok(!read(`sheet-slash/${PROJECT}/${sid}.jsonl`).includes('Alpha"]'), sid);
 });
 
 test('stream-json-background: /background sent to `claude -p` (stream-json input, or the text prompt of --resume) is refused as unavailable; nothing moves', () => {
