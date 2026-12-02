@@ -47,6 +47,7 @@
 //   additions, so no item is said under two rows at once; a move of the held items alone is told the notifier (`held`),
 //   which meets them there. A body in today's shape places nothing and holds nothing back.
 import { questionOfItem } from '@shared/attention/sheet-item';
+import { isSheetSession } from '@shared/sheet/model';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId } from '@shared/graph/ids';
 import { REGISTRY } from '@shared/ipc/registry';
@@ -142,11 +143,14 @@ export interface RemoteAttentionDeps {
  * row it is said under, or null where none places it yet (held back). Only a sheet item moves: a terminal session listed
  * at its engine session takes it (the machine names a terminal session's item by its index's app session, which no
  * listing carries); else the wire group's app session, where a MAWS-run session is listed there or this app holds it.
- * Every other item stays in its wire group.
+ * Every other item stays in its wire group. C8 (N21): a moved conversation's item names the session that keeps its
+ * record (`sessionId`), whose row takes it before the storage session's its id names.
  */
 export function rowOfItem(item: AttentionItem, group: string, placed: { laneOf(session: string): 'A' | 'B' | null; holds(app: string): boolean }): string | null {
   const question = questionOfItem(item.id);
   if (question === null) return group;
+  const keeper = typeof item.sessionId === 'string' && isSheetSession(item.sessionId) ? item.sessionId : question.session;
+  if (keeper !== question.session && placed.laneOf(keeper) === 'A') return keeper;
   if (placed.laneOf(question.session) === 'A') return question.session;
   if (placed.laneOf(group) === 'B' || placed.holds(group)) return group;
   return null;

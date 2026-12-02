@@ -10,6 +10,11 @@
 // cut of a page (`sheet.cards`: each pending outcome its receipt), a reference's body only where its hash is a
 // reference of a question open now (`sheet.cardsBody`), and a phone's put admitted line by line against a model that
 // act's own read verified (`checkBound`, Y4), each before anything of the record is served or the door is called.
+//
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, N21, §T7): each
+// answer here names the keeper and generation of the record as it was read for that answer (`keptOf`), so the endpoint
+// hands it over only on that keeper's standing; and `sheet.session` answers the binding of the keeper of the record the
+// session has a role on, naming that keeper where it is another session.
 import { createHash } from 'node:crypto';
 import type { AppSessionId } from '@shared/graph/ids';
 import { HostCommandError } from '@shared/host/runtime';
@@ -17,7 +22,7 @@ import { ipcError } from '@shared/ipc/errors';
 import type { ServiceHandler } from '@shared/spine/bus';
 import { BOUND_REFUSED, checkBound, type SheetBound } from '@shared/sheet/bind';
 import { cardsItems, cardsReferences } from '@shared/sheet/cards';
-import { SHEET_BINDING_UNREAD, type SheetBody, type SheetLine, type SheetModel, type SheetPutResult } from '@shared/sheet/model';
+import { SHEET_BINDING_UNREAD, keeperOf, type SheetBody, type SheetJudged, type SheetLine, type SheetModel, type SheetPutResult } from '@shared/sheet/model';
 import { NEUTRAL_DOOR, SHEET_LOOKUP_ENTRY_BYTES, cutPages, viewItems, type SheetLookup, type SheetViewItem, type SheetViewPage } from '@shared/sheet/view';
 import type { SheetService, VerifiedRead } from './service';
 
@@ -57,8 +62,20 @@ const cutOf = (pages: readonly (readonly SheetViewItem[])[]): string => createHa
  * the sheet has an open or a hidden question (what `read` locates it for); else, and for no sheet, the neutral one: the
  * door's state is the machine's, moved by a read of any answerable sheet (N23).
  */
-export function viewPage(service: Pick<SheetService, 'read' | 'door'>, session: string, page: number): Promise<SheetViewPage> {
-  return pageOf(service, session, page, viewItems);
+export async function viewPage(service: Pick<SheetService, 'read' | 'door' | 'resolve'>, session: string, page: number): Promise<SheetViewPage & SheetJudged> {
+  const read = await pageOf(service, session, page, viewItems);
+  return { ...read.page, ...keptOf(service, session, read.model) };
+}
+
+/**
+ * C8 (N21): the keeper and generation of the record `model` is, as it was read for an answer; with no model (no record,
+ * or one that cannot be read), those of the record the session has a role on as the service holds it now, and for a
+ * session with none, the session itself at generation 0, as the endpoint's standing check judges it.
+ */
+export function keptOf(service: Pick<SheetService, 'resolve'>, session: string, model: SheetModel | null): SheetJudged {
+  if (model !== null) return { keeper: keeperOf(model), keeperGen: model.keeperGen ?? 0 };
+  const now = service.resolve(session);
+  return now === null ? { keeper: session, keeperGen: 0 } : { keeper: now.keeper, keeperGen: now.keeperGen };
 }
 
 /**
@@ -70,12 +87,14 @@ export function viewPage(service: Pick<SheetService, 'read' | 'door'>, session: 
  * the model `read` last verified, and says so: such a cut is no proof that a line queued since is not in the record, so
  * the page settles no act by its absence.
  */
-export async function cardsPage(service: Pick<SheetService, 'read' | 'readVerified' | 'door' | 'summary'>, session: string, page: number): Promise<{ page: SheetViewPage; unreadable: boolean; fresh: boolean }> {
+export async function cardsPage(service: Pick<SheetService, 'read' | 'readVerified' | 'door' | 'summary' | 'resolve'>, session: string, page: number): Promise<{ page: SheetViewPage; unreadable: boolean; fresh: boolean } & SheetJudged> {
   // C6.3's walk (M4): the door the page states is located first, so it is the same whichever session was read before
   const verified = await service.readVerified(session, { locate: true });
   const read = verified.fresh ? async () => verified.model : (id: string) => service.read(id, { locate: true });
-  const view = await pageOf({ read, door: () => service.door() }, session, page, cardsItems);
-  return { page: view, unreadable: !view.exists && service.summary(session)?.unreadable === true, fresh: verified.fresh };
+  const { page: view, model } = await pageOf({ read, door: () => service.door() }, session, page, cardsItems);
+  // C8: the summary is held by the record's storage session, which a session with no role on one names itself
+  const storage = service.resolve(session)?.storage ?? session;
+  return { page: view, unreadable: !view.exists && service.summary(storage)?.unreadable === true, fresh: verified.fresh, ...keptOf(service, session, model) };
 }
 
 /**
@@ -83,19 +102,20 @@ export async function cardsPage(service: Pick<SheetService, 'read' | 'readVerifi
  * the model this call's own read verified; anything else is not allowed, and no file of it is read. A read that cannot
  * verify the record now fails the command (the endpoint answers a failed machine read `unavailable`).
  */
-export async function cardsBody(service: Pick<SheetService, 'readVerified' | 'body'>, session: string, ref: string): Promise<{ allowed: false } | { allowed: true; body: SheetBody }> {
+export async function cardsBody(service: Pick<SheetService, 'readVerified' | 'body' | 'resolve'>, session: string, ref: string): Promise<({ allowed: false } | { allowed: true; body: SheetBody }) & SheetJudged> {
   const verified = await service.readVerified(session);
   if (!verified.fresh) throw new Error('The sheet is being written: its references cannot be checked now.');
-  if (verified.model === null || !cardsReferences(verified.model).has(ref)) return { allowed: false };
-  return { allowed: true, body: await service.body(session, { ref }) };
+  const kept = keptOf(service, session, verified.model);
+  if (verified.model === null || !cardsReferences(verified.model).has(ref)) return { allowed: false, ...kept };
+  return { allowed: true, body: await service.body(session, { ref }), ...kept };
 }
 
-async function pageOf(service: Pick<SheetService, 'read' | 'door'>, session: string, page: number, itemsOf: (model: SheetModel) => SheetViewItem[]): Promise<SheetViewPage> {
+async function pageOf(service: Pick<SheetService, 'read' | 'door'>, session: string, page: number, itemsOf: (model: SheetModel) => SheetViewItem[]): Promise<{ page: SheetViewPage; model: SheetModel | null }> {
   const model = await service.read(session);
-  if (model === null) return { v: 1, session, exists: false, seq: 0, cut: cutOf([[]]), page, pages: 1, items: [], door: NEUTRAL_DOOR };
+  if (model === null) return { page: { v: 1, session, exists: false, seq: 0, cut: cutOf([[]]), page, pages: 1, items: [], door: NEUTRAL_DOOR }, model };
   const pages = cutPages(itemsOf(model));
   const answerable = model.open.length > 0 || model.hidden.length > 0;
-  return { v: 1, session, exists: true, seq: model.seq, cut: cutOf(pages), page, pages: pages.length, items: pages[page] ?? [], door: answerable ? service.door() : NEUTRAL_DOOR };
+  return { page: { v: 1, session, exists: true, seq: model.seq, cut: cutOf(pages), page, pages: pages.length, items: pages[page] ?? [], door: answerable ? service.door() : NEUTRAL_DOOR }, model };
 }
 
 /**
@@ -103,9 +123,9 @@ async function pageOf(service: Pick<SheetService, 'read' | 'door'>, session: str
  * `closed`). An entry that encodes to more than `SHEET_LOOKUP_ENTRY_BYTES` is not sent: its name is in `tooLarge`, a final
  * answer for it (N24). A name the record does not know is in none of the three; no sheet answers nothing.
  */
-export async function lookup(service: Pick<SheetService, 'read'>, session: string, keys: readonly string[], ids: readonly string[]): Promise<SheetLookup> {
-  const answer: SheetLookup = { seq: 0, sent: [], closed: {}, tooLarge: { keys: [], ids: [] } };
+export async function lookup(service: Pick<SheetService, 'read' | 'resolve'>, session: string, keys: readonly string[], ids: readonly string[]): Promise<SheetLookup & SheetJudged> {
   const model = await service.read(session);
+  const answer: SheetLookup & SheetJudged = { seq: 0, sent: [], closed: {}, tooLarge: { keys: [], ids: [] }, ...keptOf(service, session, model) };
   if (model === null) return answer;
   answer.seq = model.seq;
   const named = new Set(keys);
@@ -141,16 +161,21 @@ export function registerSheetRemote(service: SheetService, register: Register, d
   register('sheet.cardsBody', ({ session, ref }) => cardsBody(service, session, ref)); // C6.3
   // The readiness first, before the input is looked at, so an outage fails alike for any session and for none (N4). A
   // binding that cannot be read once the readiness held fails marked (C6.3, V1): the one request tells the two apart.
+  // C8 (N21): the binding asked is the keeper's of the record the session has a role on, which the answer names where it
+  // is another session, so the endpoint places and ranks the keeper, in this one request whatever the session is
   register('sheet.session', (input) => {
     if (!deps.bindings.ready()) throw new Error('The index is unavailable: no session is placed.');
     if (input.session === undefined) return { placement: null };
+    const resolved = service.resolve(input.session);
+    const keeper = resolved?.keeper ?? input.session;
+    const named = keeper === input.session ? {} : { keeper };
     let bound: ReturnType<SheetBindings['of']>;
     try {
-      bound = deps.bindings.of(input.session);
+      bound = deps.bindings.of(keeper);
     } catch (error) {
       throw new HostCommandError(ipcError('internal', `The session's binding could not be read: ${error instanceof Error ? error.message : String(error)}`, SHEET_BINDING_UNREAD));
     }
-    if (bound === null) return { placement: null };
-    return { placement: { appSessionId: bound.appSessionId as AppSessionId, ...(bound.launchedBy === null ? {} : { launchedBy: { member: bound.launchedBy } }) } };
+    if (bound === null) return { placement: null, ...named };
+    return { placement: { appSessionId: bound.appSessionId as AppSessionId, ...(bound.launchedBy === null ? {} : { launchedBy: { member: bound.launchedBy } }) }, ...named };
   });
 }

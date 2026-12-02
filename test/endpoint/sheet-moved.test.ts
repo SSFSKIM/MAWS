@@ -1,0 +1,201 @@
+// A moved conversation's sheet through the endpoint (the question sheet's C8, M4;
+// docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, N21, N28, §T7, H15): a terminal session X
+// moved to Y keeps one record under X's directory, which names Y its keeper. Test devices on sealed channels read and
+// answer it under either address, each judged on the keeper and no other: a grant on X alone admits nothing once Y keeps
+// the record, by a read or by a put, a put admitted and a read judged just before the keeper change included; a grant
+// on Y admits under either address what it did. The machine is the real sheet service behind the stand-in door and the
+// services' real ledger (test/endpoint/sheet-world.ts); sminos's records are the suite's own.
+import { afterEach, describe, expect, it } from 'vitest';
+import type { SheetLine } from '@shared/sheet/model';
+import { movedOpId } from '../../src/endpoint/actions';
+import { rewriteState, seedRecord, withdrawn } from '../support/sheet-records';
+import { sheetWorld, stopSheetWorlds, type SheetWorld } from './sheet-world';
+
+afterEach(() => stopSheetWorlds());
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const session = (n: number) => `5eed0000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
+const AT = '2026-11-23T10:00:00.000Z';
+const README = '636f2a98b78bdd9c206c1a6c89856a968446fcdc89ceaeb78b1e52379d9c7586'; // the references fixture's README, open on q1
+const answer = (key: string, id = 'q1'): SheetLine => ({ v: 1, key, kind: 'answer', id, revision: 1, picks: ['Yes'], by: 'desk' });
+async function until(check: () => boolean, what: string, ms = 10_000): Promise<void> {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(10)) if (check()) return;
+  throw new Error(`never: ${what}`);
+}
+const machineOps = (w: SheetWorld) => w.asked.filter((asked) => asked === 'machine machine.op').length;
+
+/** X's record kept by `keeper` at `keeperGen` (the keepers before it named), as sminos's adoption writes it. */
+const keptBy = (w: SheetWorld, storage: string, keeper: string, keeperGen: number, formerKeepers?: string[]) =>
+  rewriteState(w.home, storage, (state) => ({ ...state, keeper, keeperGen, ...(formerKeepers === undefined ? {} : { formerKeepers }) }));
+/** The service holds the record `storage` as kept by `keeper` (its file watch read it). */
+const heldAs = (w: SheetWorld, storage: string, keeper: string) => until(() => w.service.resolve(keeper)?.storage === storage, `the service holds ${storage.slice(-4)} as kept by ${keeper.slice(-4)}`);
+
+describe('a moved conversation’s sheet, judged on its keeper (H15)', () => {
+  it('admits a grant on X alone nothing once Y keeps the record, under either address; a grant on Y reads and puts under either', async () => {
+    const w = await sheetWorld();
+    const { A, B, C, b1, c1 } = w.org;
+    const [X, Y] = [session(0xc801), session(0xc802)];
+    seedRecord(w.home, 'references', 'before', X);
+    // X's terminal stays up after ← (parked), and sminos still lists it; B views X alone, C converses on Y alone
+    w.records.set({ lane: 'A', session: X, owners: [A], shares: [{ member: B, grade: 'converse' }] });
+    w.records.set({ lane: 'A', session: Y, owners: [A], shares: [{ member: C, grade: 'converse' }] });
+    const b = await w.open(b1, B);
+    expect(await b.view(X)).toMatchObject({ ok: true }); // before the move, X's grant reads X's sheet
+    keptBy(w, X, Y, 1);
+    await heldAs(w, X, Y);
+
+    for (const address of [X, Y]) {
+      expect(await b.view(address), address).toEqual({ ok: false, code: 'grade' });
+      expect(await b.lookup(address, ['desk-0000c800'], ['q1']), address).toEqual({ ok: false, code: 'grade' });
+      expect(await b.body(address, { ref: README }), address).toEqual({ ok: false, code: 'grade' });
+      expect((await b.put(address, [answer(`desk-0000b${address.slice(-3)}`)])).ack, address).toEqual({ state: 'refused', reason: 'grade' });
+    }
+    const c = await w.open(c1, C);
+    for (const address of [X, Y]) {
+      const view = await c.whole(address);
+      expect(view, address).toMatchObject({ ok: true, whole: { session: address, exists: true, items: [{ part: 'open', question: { id: 'q1' } }, { part: 'open', question: { id: 'q2' } }] } });
+      expect(JSON.stringify(view), 'the pair is the endpoint’s, never the caller’s').not.toContain('keeperGen');
+      expect(await c.lookup(address, [], ['q1']), address).toEqual({ ok: true, output: { seq: expect.any(Number), sent: [], closed: {}, tooLarge: { keys: [], ids: [] } } });
+      expect(await c.body(address, { ref: README }), address).toEqual({ ok: true, output: { kind: 'text', text: expect.any(String) } });
+      const put = await c.put(address, [answer(`desk-0000c${address.slice(-3)}`)]);
+      expect(put.outcome, address).toMatchObject({ state: 'done', result: { ok: true, results: [{ state: 'queued' }] } });
+    }
+    // the one record took both lines, by their own keys; Y has no record of its own
+    expect(w.inbox(X).map((line) => line.key)).toEqual([`desk-0000c${X.slice(-3)}`, `desk-0000c${Y.slice(-3)}`]);
+    expect(w.inbox(Y)).toEqual([]);
+  });
+
+  it('judges a read on the keeper it read from, when the inventory has not yet seen the keeper change on disk', async () => {
+    const w = await sheetWorld();
+    const { A, B, C, b1, c1 } = w.org;
+    const [X, Y] = [session(0xc811), session(0xc812)];
+    seedRecord(w.home, 'references', 'before', X);
+    w.records.set({ lane: 'A', session: X, owners: [A], shares: [{ member: B, grade: 'view' }] });
+    w.records.set({ lane: 'A', session: Y, owners: [A], shares: [{ member: C, grade: 'view' }] });
+    const b = await w.open(b1, B);
+    const c = await w.open(c1, C);
+    expect(await b.body(X, { ref: README })).toMatchObject({ ok: true });
+    // what the endpoint and `sheet.session` read of the record held back at X keeping its own; the file names Y
+    w.index.holdRecords([X, Y]);
+    keptBy(w, X, Y, 1);
+    await heldAs(w, X, Y); // the service's own reads see the file: its answers name Y
+    expect(await b.view(X)).toEqual({ ok: false, code: 'grade' });
+    expect(await b.body(X, { ref: README })).toEqual({ ok: false, code: 'grade' });
+    // the caller who stands on Y is handed what was read under Y
+    expect(await c.whole(Y)).toMatchObject({ ok: true, whole: { exists: true } });
+    expect(await c.body(Y, { ref: README })).toMatchObject({ ok: true, output: { kind: 'text' } });
+    w.index.releaseRecords();
+    expect(await b.view(X)).toEqual({ ok: false, code: 'grade' });
+    expect(await c.whole(X)).toMatchObject({ ok: true, whole: { session: X, exists: true } });
+  });
+});
+
+describe('a put the keeper change overtook (N28)', () => {
+  /** A put on X, admitted while X keeps the record, the door held until the record's keeper changed under it. */
+  async function overtaken(w: SheetWorld, device: Awaited<ReturnType<SheetWorld['open']>>, X: string, key: string, under: () => void) {
+    w.door.hold();
+    const before = machineOps(w);
+    const { action } = { action: device.putAction(X, [answer(key)]) };
+    const { ack, done } = await device.act(action);
+    expect(ack).toEqual({ state: 'accepted' });
+    await until(() => machineOps(w) > before, 'the put handed on');
+    under();
+    w.door.release();
+    return { action, done: await done, ops: () => machineOps(w) - before };
+  }
+
+  it('refuses a caller granted on X alone what one who lost its standing hears, appending nothing and sending nothing again', async () => {
+    const w = await sheetWorld();
+    const { A, B, b1 } = w.org;
+    const [X, Y] = [session(0xc821), session(0xc822)];
+    seedRecord(w.home, 'two-surfaces', 'before', X);
+    w.records.set({ lane: 'A', session: X, owners: [A], shares: [{ member: B, grade: 'converse' }] });
+    w.records.set({ lane: 'A', session: Y, owners: [A] });
+    const b = await w.open(b1, B);
+    const put = await overtaken(w, b, X, 'desk-0000c821', () => keptBy(w, X, Y, 1));
+    expect(put.done).toEqual({ state: 'unknown', reason: 'grade' });
+    expect(put.ops()).toBe(1);
+    await sleep(200);
+    expect(w.inbox(X)).toEqual([]);
+    // the ledger kept the door's refusal; the caller is told nothing of it
+    expect(await w.ledger(put.action.opId, put.action.opCreated)).toMatchObject({ state: 'done', outcome: { ok: true, value: { ok: false, why: 'busy', moved: { keeper: Y, keeperGen: 1 } } } });
+    expect(await b.query(put.action)).toEqual({ state: 'refused', reason: 'grade' });
+  });
+
+  it('sends it once more, on the keeper the door named, for a caller who stands there; it lands once, and nobody hears `moved`', async () => {
+    const w = await sheetWorld();
+    const { A, a1 } = w.org;
+    const [X, Y] = [session(0xc831), session(0xc832)];
+    seedRecord(w.home, 'two-surfaces', 'before', X);
+    w.records.set({ lane: 'A', session: X, owners: [A] });
+    w.records.set({ lane: 'A', session: Y, owners: [A] });
+    const a = await w.open(a1, A);
+    const put = await overtaken(w, a, X, 'desk-0000c831', () => keptBy(w, X, Y, 1));
+    expect(put.done).toMatchObject({ state: 'done', result: { ok: true, results: [{ key: 'desk-0000c831', state: 'queued' }] } });
+    expect(put.ops()).toBe(2);
+    expect(w.inbox(X).map((line) => line.key)).toEqual(['desk-0000c831']);
+    // the second send went as an operation of its own, judged on Y
+    expect(await w.ledger(movedOpId(put.action.opId), put.action.opCreated)).toMatchObject({ state: 'done', outcome: { ok: true, value: { ok: true } } });
+    const asked = await a.query(put.action);
+    expect(asked).toMatchObject({ state: 'done', outcome: { state: 'done', result: { ok: false, why: 'busy' } } });
+    expect(JSON.stringify(asked)).not.toContain('moved');
+  });
+
+  it('sends it at most once more: a second keeper change answers `busy`, with nothing appended and no third send', async () => {
+    const w = await sheetWorld();
+    const { A, a1 } = w.org;
+    const [X, Y, Z] = [session(0xc841), session(0xc842), session(0xc843)];
+    seedRecord(w.home, 'two-surfaces', 'before', X);
+    for (const s of [X, Y, Z]) w.records.set({ lane: 'A', session: s, owners: [A] });
+    const a = await w.open(a1, A);
+    w.door.hold();
+    const before = machineOps(w);
+    const action = a.putAction(X, [answer('desk-0000c841')]);
+    const { ack, done } = await a.act(action);
+    expect(ack).toEqual({ state: 'accepted' });
+    await until(() => machineOps(w) > before, 'the put handed on');
+    // the first door run meets Y keeping the record; the second is held at the door again until Z keeps it
+    const judgedAgain = w.hold('sheet.session');
+    keptBy(w, X, Y, 1);
+    w.door.release();
+    await judgedAgain.reached;
+    w.door.hold();
+    judgedAgain.release();
+    await until(() => machineOps(w) - before === 2, 'the put sent again');
+    keptBy(w, X, Z, 2, [Y]);
+    w.door.release();
+    const told = await done;
+    expect(told).toEqual({ state: 'done', result: { ok: false, why: 'busy', message: expect.any(String) } });
+    await sleep(300);
+    expect(machineOps(w) - before).toBe(2);
+    expect(w.inbox(X)).toEqual([]);
+  });
+});
+
+// The dispatcher's ruling (M4): a record that fell back names the session the conversation moved to only to a caller
+// whose standing admits that session's sheet; to any other it says the conversation moved and names nobody
+describe('a record that fell back, in the machine’s list', () => {
+  it('is listed for its life; its successor is named to a caller granted on it, and to one granted on X alone it says moved', async () => {
+    const w = await sheetWorld();
+    const { A, B, a1, b1 } = w.org;
+    const [X, Y] = [session(0xc851), session(0xc852)];
+    seedRecord(w.home, 'two-surfaces', 'before', X);
+    seedRecord(w.home, 'two-surfaces', 'before', Y); // Y asked a question of its own: the fallback
+    rewriteState(w.home, X, (state) => ({ ...withdrawn('q1', AT)(state), fallback: { successor: Y, at: AT, why: 'asked' } }));
+    w.records.set({ lane: 'A', session: X, owners: [A], shares: [{ member: B, grade: 'view' }] });
+    w.records.set({ lane: 'A', session: Y, owners: [A] });
+    await until(() => w.service.summary(X)?.movedTo === Y, 'the service holds the fallback');
+    const listed = async (device: Awaited<ReturnType<SheetWorld['open']>>) => {
+      const list = await device.list();
+      expect(list).toMatchObject({ ok: true });
+      return ((list as { output: { sessions: Array<Record<string, unknown>> } }).output.sessions ?? []).find((summary) => summary.session === X);
+    };
+    const owner = await listed(await w.open(a1, A));
+    expect(owner).toMatchObject({ session: X, open: 0, movedTo: Y });
+    expect(owner).not.toHaveProperty('moved');
+    const xAlone = await listed(await w.open(b1, B));
+    expect(xAlone).toMatchObject({ session: X, open: 0, moved: true });
+    expect(xAlone).not.toHaveProperty('movedTo');
+    expect(JSON.stringify(xAlone)).not.toContain(Y);
+  });
+});

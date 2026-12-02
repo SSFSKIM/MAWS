@@ -32,12 +32,17 @@
 // `unavailable` when the machine cannot answer `sheet.list`, when the bindings cannot be read as the snapshot is worked
 // out, or as a change of a session the device holds a summary of is; for a session the device was given nothing of,
 // bindings that cannot be read end nothing and send nothing, and it is worked out again later (§P6).
+//
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, M4): a sheet is
+// judged on its record's keeper (sheet-standing.ts); a record that fell back, or holds answers not delivered, has
+// something on it for its life, as `sheet.list` keeps it; and a summary names the session the conversation moved to only
+// to a member who views that session's sheet (`movedAsSeen`), saying `moved` to any other.
 import { randomBytes } from 'node:crypto';
 import { BACKLOG_BYTES } from '@shared/host/stream-catchup';
 import type { SessionRanks } from './authorize';
 import type { RemoteChannel } from './channels';
 import { dispatchAs, type EndpointServices } from './services';
-import { Deferral, standsAtTake, VIEWED } from './sheet-handover';
+import { Deferral, movedAsSeen, standsAtTake, VIEWED } from './sheet-handover';
 import { NO_SESSION, prepareSheetStanding, type SheetStanding, type SheetVerdict } from './sheet-standing';
 import type { RecordSource } from './sources';
 import type { Subscription } from './subscriptions';
@@ -101,7 +106,7 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 const isSession = (value: unknown): value is string => typeof value === 'string' && value !== '' && value.length <= 64;
 const count = (summary: Summary, field: string) => (typeof summary[field] === 'number' ? (summary[field] as number) : 0);
 /** Something on it (N18): an open, queued, pending or hidden count above zero, or unreadable. */
-const something = (summary: Summary) => summary.unreadable === true || ['open', 'queued', 'pending', 'hidden'].some((field) => count(summary, field) > 0);
+const something = (summary: Summary) => summary.unreadable === true || typeof summary.movedTo === 'string' || ['open', 'queued', 'pending', 'hidden', 'notDelivered'].some((field) => count(summary, field) > 0);
 /** Something on it a person can answer (N23): an open, queued or hidden question. */
 const answerable = (summary: Summary) => ['open', 'queued', 'hidden'].some((field) => count(summary, field) > 0);
 const sorted = (summary: Summary) => JSON.stringify(Object.keys(summary).sort().map((key) => [key, summary[key]]));
@@ -364,7 +369,7 @@ export class SheetFeeds {
         if (!something(summary)) continue;
         const verdict = step(session, 'view');
         if (verdict.is === 'moved') return 'moved';
-        if (verdict.is === 'holds') sessions.set(session, summary);
+        if (verdict.is === 'holds') sessions.set(session, movedAsSeen(step, summary));
         // a session whose own binding read failed is withheld, as one not viewed (only the readiness above may end the
         // snapshot, or a member who views nothing could tell a sheet from none), and worked out again as a change
         else if (verdict.is === 'unavailable') deferred.push(session);
@@ -428,9 +433,10 @@ export class SheetFeeds {
       return { is: 'due', due: undefined };
     }
     if (verdict.is !== 'holds' || latest === null) return { is: 'due', due: held === null ? undefined : null };
-    if (held === null) return { is: 'due', due: something(latest) ? latest : undefined };
-    if (!same(latest, held)) return { is: 'due', due: latest };
-    return { is: 'due', due: feed.told.has(session) && answerable(latest) ? latest : undefined };
+    const seen = movedAsSeen(step, latest); // C8: as this member may be told it
+    if (held === null) return { is: 'due', due: something(latest) ? seen : undefined };
+    if (!same(seen, held)) return { is: 'due', due: seen };
+    return { is: 'due', due: feed.told.has(session) && answerable(latest) ? seen : undefined };
   }
 
   #unavailable(feed: Feed, what: string): 'ended' {

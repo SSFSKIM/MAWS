@@ -30,7 +30,7 @@ import { locateSminos, type LocateDeps, type Located, type ProofCache } from './
 import { UNREADABLE, listRecords, pruneSheetDirectory, readRecord, recordIo, recordStamp, sheetRoot, type RecordIo } from './reader';
 import { SHEET_TIMING, type SheetTiming } from './timing';
 import { NEUTRAL_DOOR } from '@shared/sheet/view';
-import { admitPut, byOf } from './remote'; // the question sheet's C6.1
+import { admitPut, byOf, keptOf } from './remote'; // the question sheet's C6.1
 
 export type { DoorState } from '@shared/ipc/schema/sheet';
 
@@ -626,9 +626,17 @@ export function registerSheet(service: SheetService, register: Register): void {
     if (refusal !== null) return refusal;
     const by = byOf(op.clientClass!); // admitted: a claim of a native device's or the phone's class; the lines go without the bound
     // C8 (N28): the keeper and generation the endpoint judged this put on, which the endpoint sets in the args it forwards
+    // on every put (M4); one that names none was judged on nobody, and goes nowhere
+    if (judged === undefined) return refused('A remote put names the keeper it was judged on.');
     return service.put(session, lines.map((line) => ({ ...line, by })), judged);
   });
-  register('sheet.body', ({ session, of }) => service.body(session, of));
+  // C8 (N21): a remote caller's body names the record that gave it, as the service holds it once the body is read
+  register('sheet.body', async ({ session, of }, context) => {
+    const body = await service.body(session, of);
+    if (!context.remote) return body;
+    const storage = service.resolve(session)?.storage ?? session;
+    return { ...body, ...keptOf(service, session, service.verified(storage)) };
+  });
   register('sheet.upload', async ({ session, mediaType, data }, context) =>
     context.remote ? { ok: false as const, why: 'This device cannot add an image to a sheet.' } : service.upload(session, { mediaType, data }),
   );

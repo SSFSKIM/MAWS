@@ -90,6 +90,14 @@ const C8_ADDED = [
   'events.sheet.changed.properties.summary.anyOf.0.properties.keeper',
   'events.sheet.changed.properties.summary.anyOf.0.properties.movedTo',
   'events.sheet.changed.properties.summary.anyOf.0.properties.notDelivered',
+  // M4 (N21): what a remote answer says of the record it read, the keeper `sheet.session` answers the binding of, and a
+  // summary's `moved` in place of `movedTo`
+  ...['view', 'lookup', 'cards'].flatMap((name) => [`commands.sheet.${name}.output.properties.keeper`, `commands.sheet.${name}.output.properties.keeperGen`]),
+  ...[0, 1].flatMap((i) => [`commands.sheet.cardsBody.output.oneOf.${i}.properties.keeper`, `commands.sheet.cardsBody.output.oneOf.${i}.properties.keeperGen`]),
+  ...[0, 1, 2].flatMap((i) => [`commands.sheet.body.output.oneOf.${i}.properties.keeper`, `commands.sheet.body.output.oneOf.${i}.properties.keeperGen`]),
+  'commands.sheet.session.output.properties.keeper',
+  'commands.sheet.list.output.properties.sessions.items.properties.moved',
+  'events.sheet.changed.properties.summary.anyOf.0.properties.moved',
 ];
 
 // The manifest less C8's additions, each found where the classifier names it. An entry's name holds dots, so the path

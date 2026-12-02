@@ -44,6 +44,17 @@ export function firstAsked(items: readonly unknown[]): string {
 /** Two app sessions in that order: `key` as `firstAsked` gives it, then `id`. */
 export const inAskedOrder = (a: { key: string; id: string }, b: { key: string; id: string }): number => (a.key < b.key ? -1 : a.key > b.key ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
+/**
+ * The question sheet's C8 (M4, the dispatcher's ruling): a summary of a record that fell back as a caller is told it: the
+ * session the conversation moved to only where the caller views that session's sheet now, judged by the step as any
+ * read is; otherwise `moved`, naming nobody. `sheet.list` and the `sheet` feed tell a summary so.
+ */
+export function movedAsSeen<T extends Record<string, unknown>>(step: SheetStanding, summary: T): T {
+  if (typeof summary.movedTo !== 'string' || step(summary.movedTo, 'view').is === 'holds') return summary;
+  const { movedTo: _movedTo, ...rest } = summary;
+  return { ...rest, moved: true } as unknown as T;
+}
+
 /** Whether a verdict lets a message of the sheet go: `view` held, and (a path that admits one kind) the kind it admits. */
 export type Admits = (verdict: SheetVerdict) => boolean;
 /** Any session the member views. */

@@ -10,7 +10,9 @@ import { join } from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { endableClientRef } from '@shared/ipc/client';
 import type { HostResponse } from '@shared/ipc/host-protocol';
+import { questionDigest } from '@shared/sheet/bind';
 import { SheetCardsBodySchema, type SheetCardsBody } from '@shared/sheet/cards';
+import type { SheetLine, SheetQuestion } from '@shared/sheet/model';
 import { SheetViewPageSchema } from '@shared/sheet/view';
 import type { SessionRanks } from '../../src/endpoint/authorize';
 import type { RemoteChannel } from '../../src/endpoint/channels';
@@ -18,7 +20,7 @@ import { Interest } from '../../src/endpoint/interest';
 import { SheetCards } from '../../src/endpoint/sheet-cards';
 import type { SessionRecord } from '../../src/endpoint/sources';
 import { Subscriptions, type Plane, type SessionSubscription } from '../../src/endpoint/subscriptions';
-import { asked, rewriteState, seedRecord } from '../support/sheet-records';
+import { asked, revised, rewriteState, seedRecord } from '../support/sheet-records';
 import { BIND_VECTORS } from '../support/sheet-bind-vectors';
 import type { SheetDevice } from '../support/sheet-device';
 import { sheetWorld, stopSheetWorlds, type SheetWorld } from './sheet-world';
@@ -443,7 +445,7 @@ function standIn(options: { pages?: number; credit?: number; filler?: number; su
       if (name === 'sheet.session') return ok({ placement: null });
       state.reads += 1;
       const n = (input as { page?: number } | null)?.page ?? 0;
-      return ok({ page: page(state.cut, n), unreadable: false, fresh: !state.stale.has(n) });
+      return ok({ page: page(state.cut, n), unreadable: false, fresh: !state.stale.has(n), keeper: S, keeperGen: 0 }); // C8: the pair it was read under
     },
     ranks: async (): Promise<SessionRanks> => {
       const head = state.head;
@@ -597,7 +599,7 @@ describe('today’s cards beside the sheet part (B16)', () => {
   const RUN = session(0x9b1);
   const TERMINAL = session(0x9b2);
   /** A sheet with an open question (the binding's least vector), one page, as the machine's `sheet.cards` answers it. */
-  const sheetCut = (id: string) => ({ page: { v: 1, session: id, exists: true, seq: 1, cut: 'b16'.padEnd(32, '0'), page: 0, pages: 1, items: [{ part: 'open', question: BIND_VECTORS[0]!.question }], door: { known: false } }, unreadable: false });
+  const sheetCut = (id: string) => ({ page: { v: 1, session: id, exists: true, seq: 1, cut: 'b16'.padEnd(32, '0'), page: 0, pages: 1, items: [{ part: 'open', question: BIND_VECTORS[0]!.question }], door: { known: false } }, unreadable: false, keeper: id, keeperGen: 0 });
   const isPart = (body: Record<string, unknown>) => 'sheet' in body;
   const cardSets = (r: Remote, sub: string) => snapshots(r, sub).filter((body) => !isPart(body));
   /** Card sets and events as compared: their clocks and digests aside. */
@@ -674,5 +676,43 @@ describe('today’s cards beside the sheet part (B16)', () => {
       await stopAll(started);
     }
     expect(seen[0]).toEqual(seen[1]);
+  });
+});
+
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, M4, N21): a
+// terminal session Y that keeps a record stored under X's directory (a moved conversation). The phone holds Y's cards.
+describe('the sheet part of a session that keeps a record stored under another (the question sheet’s C8, M4)', () => {
+  /** The open question `id` of the part as the page holds it. */
+  const shown = (device: SheetDevice, sub: string, id: string): SheetQuestion | null => {
+    const item = device.part(sub).whole?.items.find((one) => one.part === 'open' && one.question.id === id);
+    return item?.part === 'open' ? item.question : null;
+  };
+
+  it('is worked by an announcement that names the storage session, and a put bound to the question as shown lands in that record', async () => {
+    const w = await sheetWorld();
+    const { B, bw } = w.org;
+    const [X, Y] = [session(0x9c1), session(0x9c2)];
+    seed(w, X);
+    rewriteState(w.home, X, (state) => ({ ...state, keeper: Y, keeperGen: 1 }));
+    w.records.set({ lane: 'A', session: Y, owners: [B] });
+    await until(() => w.service.resolve(Y)?.storage === X, 'the record kept by Y');
+    const phone = await w.open(bw, B, CARDS);
+    expect((await phone.cards('c', { lane: 'A', id: Y })).t).toBe('subbed');
+    await until(() => phone.part('c').whole !== null, 'the sheet part');
+    expect(ids(phone, 'c')).toEqual(['q1', 'q2']);
+    // X's record changes: the service announces X (its summary naming the keeper), and Y's part is sent again
+    rewriteState(w.home, X, revised('q1', 'Still the first one?'));
+    await until(() => shown(phone, 'c', 'q1')?.question === 'Still the first one?', 'the revised question, on Y’s part');
+    expect(phone.ended('c')).toBeNull();
+
+    // the answer, addressed to Y and bound to the question the part shows
+    const question = shown(phone, 'c', 'q1')!;
+    const key = 'desk-000009c1';
+    const lines: SheetLine[] = [{ v: 1, key, kind: 'answer', id: 'q1', revision: question.revision, picks: [question.options[0]!.label], by: 'cli' }];
+    const put = await phone.put(Y, lines, [{ key, id: 'q1', revision: question.revision, digest: await questionDigest(question) }]);
+    expect(put.ack).toEqual({ state: 'accepted' });
+    expect(put.outcome).toMatchObject({ state: 'done', result: { ok: true, results: [{ key, state: 'queued' }] } });
+    expect(w.inbox(X).map((line) => [line.key, line.by])).toEqual([[key, 'desk']]);
+    expect(w.inbox(Y)).toEqual([]);
   });
 });

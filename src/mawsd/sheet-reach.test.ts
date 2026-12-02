@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { surfaceSchemaErrors } from '../../test/support/surface-schema';
 import { REMOTE_REGISTRATION_MAX, SHEET_REACH_COUNT_SETTLE_MS, remoteRegistrationName, sheetReachSink } from './sheet-reach';
-import { registrationName } from './sheet-page/registration';
+import { markerName, registrationName } from './sheet-page/registration';
 
 const PIN = resolve(__dirname, '../../test/fixtures/sheet/set');
 const V2 = 'surface.v2.schema.json';
@@ -358,5 +358,42 @@ describe('the sink (§S4)', () => {
     made.set(null);
     made.spineState('cold');
     expect(existsSync(fileOf())).toBe(false); // the endpoint's null stands after the yield
+  });
+});
+
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, M4, N27, §T1): the
+// endpoint judges a sheet on its record's keeper, so the cards registration says it reads keepers, with `<name>.keepers`
+// beside it holding its pid, as the page registration does (sheet-page/registration.test.ts).
+describe('the marker that says the cards registration reads keepers (the question sheet’s C8, M4)', () => {
+  const markerOf = () => join(surfaces(), markerName(NAME));
+
+  it('holds the pid and a newline, at 0600, is on disk before the registration, and is removed with it', async () => {
+    mkdirSync(fileOf(), { recursive: true }); // a directory at the registration's name: its write fails
+    const { sink: made } = sink();
+    made.set({ url: CARDS, projects: [P1] });
+    await tick();
+    expect(readFileSync(markerOf(), 'utf8')).toBe(`${process.pid}\n`);
+    rmSync(fileOf(), { recursive: true });
+    made.set({ url: CARDS, projects: [P1] });
+    expect(read()).toMatchObject({ pid: process.pid });
+    expect(readFileSync(markerOf(), 'utf8')).toBe(`${process.pid}\n`);
+    expect(mode(markerOf())).toBe(0o600);
+    made.set(null);
+    expect(existsSync(fileOf())).toBe(false);
+    expect(existsSync(markerOf())).toBe(false);
+  });
+
+  it('is not rewritten at each beat, and is left at the removal where it holds another process’s pid', async () => {
+    const { sink: made, clock } = sink();
+    made.set({ url: CARDS, projects: [P1] });
+    await tick();
+    const before = lstatSync(markerOf()).ino;
+    clock.at += 10_000;
+    made.set({ url: CARDS, projects: [P1] });
+    expect(lstatSync(markerOf()).ino).toBe(before);
+    writeFileSync(markerOf(), `${process.pid + 1}\n`); // another process took the name
+    made.set(null);
+    expect(existsSync(fileOf())).toBe(false);
+    expect(readFileSync(markerOf(), 'utf8')).toBe(`${process.pid + 1}\n`);
   });
 });

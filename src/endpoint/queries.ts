@@ -36,8 +36,12 @@
 // query its member's put. Its query is placed by the same reads in the same order whatever it names (another member's
 // operation, an id no record names now, a session it owns), and every answer but a reply to an owner, at the decision
 // and at the hand-over, is `refused {reason: 'class'}`; a native asker's stay C6.1's.
+//
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, N21, N28): a sheet
+// act's stored session is placed as the keeper of the record it has a role on (`sheet.session` names it), and judged so
+// at the hand-over; its outcome is told without a put's `moved`, which no caller hears.
 import { OP_HORIZON_S, type DeviceClass, type QueriedMessage, type QueryMessage } from 'org-protocol';
-import { ARTIFACT_TARGET, closedLedgerOf, outcomeOf, SHEET_TARGET } from './actions';
+import { ARTIFACT_TARGET, closedLedgerOf, outcomeOf, SHEET_TARGET, withoutMoved } from './actions';
 import type { ArtifactTarget, AuthorizeRequest, Decision, QueryBinding, Who } from './authorize';
 import { writeOutcome } from './bytes';
 import type { RemoteChannel } from './channels';
@@ -225,9 +229,12 @@ export class Queries {
       const sheet = value.target.slice(SHEET_TARGET.length);
       const records = this.ctx.records;
       if (records === undefined) return { state: value.state as string, binding: 'unplaceable' };
+      // C8: told without a put's `moved`; placed as the keeper of the record the session has a role on
+      const told = value.state === 'done' ? { outcome: withoutMoved(outcomeOf(value.outcome)) } : {};
       let indexed: SheetIndexed;
+      let keeper: string;
       try {
-        indexed = await askSheetSession(sheet, dispatch);
+        ({ indexed, keeper } = await askSheetSession(sheet, dispatch));
       } catch (error) {
         if (!(error instanceof SheetUnavailable)) throw error;
         this.ctx.log(`endpoint: a sheet act's query not placed: ${error.message}`);
@@ -236,12 +243,12 @@ export class Queries {
         // `class`, after the placement's read made as for one (its answer not used), so it costs what an absent id's does
         if (!(phone && error.named && refusedAs(asker.clientClass, UNREAD) === 'class')) return { state: value.state as string, binding: 'unplaceable' };
         sheetPlacement(sheet, null, records);
-        return { state: value.state as string, ...done, binding: { member: value.member, target: null, sheet, name: value.name } };
+        return { state: value.state as string, ...told, binding: { member: value.member, target: null, sheet, name: value.name } };
       }
-      const placed = sheetPlacement(sheet, indexed, records);
-      if (phone) return { state: value.state as string, ...done, binding: { member: value.member, target: placed?.target ?? null, ...(placed?.launchedBy === undefined ? {} : { launchedBy: placed.launchedBy }), sheet, name: value.name } };
+      const placed = sheetPlacement(keeper, indexed, records);
+      if (phone) return { state: value.state as string, ...told, binding: { member: value.member, target: placed?.target ?? null, ...(placed?.launchedBy === undefined ? {} : { launchedBy: placed.launchedBy }), sheet, name: value.name } };
       if (placed === null) return { state: value.state as string, binding: null };
-      return { state: value.state as string, ...done, binding: { member: value.member, target: placed.target, ...(placed.launchedBy === undefined ? {} : { launchedBy: placed.launchedBy }), sheet, name: value.name } };
+      return { state: value.state as string, ...told, binding: { member: value.member, target: placed.target, ...(placed.launchedBy === undefined ? {} : { launchedBy: placed.launchedBy }), sheet, name: value.name } };
     }
     // P5 O7 M5a: an artifact act's target, re-placed by authorization through the `artifact` rule.
     if (owner !== 'pty-host' && isText(value.target) && value.target.startsWith(ARTIFACT_TARGET)) {

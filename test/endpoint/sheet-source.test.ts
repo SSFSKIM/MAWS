@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { SheetCount, type SheetHoldings, type SheetRetry, type SheetWaiting, type SheetWaitingSource } from '../../src/endpoint/sheet-count';
 import type { SessionTarget } from '../../src/endpoint/sources';
-import { APP, APP2, T1, T2, world, type Files } from './sheet-notifier';
+import { APP, APP2, kept, T1, T2, world, type Files } from './sheet-notifier';
 
 /** A seam in the test's hands: what the service holds (`all`, null while the spine is cold), its inventories and the watch. */
 function seam() {
@@ -50,6 +50,7 @@ function counted(files?: Files) {
   const members = new Set<string>([T1, T2]); // the engine sessions sminos holds a member of
   const joinedTo = new Map<string, string>(); // each member's join, as Members keeps the first
   const released: string[] = [];
+  const keepers = new Map<string, string>(); // C8: each record's keeper, by its storage session, at generation 1
   const count = new SheetCount({
     sheets: s.source,
     bindings: {
@@ -58,6 +59,10 @@ function counted(files?: Files) {
         const bound = bindings.get(session);
         if (bound === 'throws') throw new Error('the binding cannot be read');
         return bound ?? null;
+      },
+      record: (session) => {
+        for (const [storage, keeper] of keepers) if (session === storage || session === keeper) return { storage, keeper, keeperGen: 1 };
+        return null;
       },
     },
     records: {
@@ -88,6 +93,7 @@ function counted(files?: Files) {
     joinedTo,
     members,
     released,
+    keepers,
     setReady: (on: boolean) => void (ready = on),
     recordChanged: (target: SessionTarget) => {
       for (const listener of [...recordListeners]) listener(target);
@@ -350,3 +356,30 @@ describe('the sheet source (§Q5)', () => {
   });
 });
 
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, M4): a sheet is told
+// by its storage session and placed by its record's keeper, so a keeper change moves it between listings and pushes nothing.
+describe('a moved conversation’s sheet (the question sheet’s C8, M4)', () => {
+  it('moves from the storage session’s listing to the keeper’s in two `settled` legs, its sum the same and nothing fresh', () => {
+    const c = counted();
+    c.laneA.add(T1);
+    c.count.start();
+    c.s.load({ [T1]: waiting(['q1'], 's1') });
+    expect(c.w.take(true)).toEqual([[T1, 'settled', 1]]);
+    c.w.confirmAll();
+    // T2 continues the conversation: a member, then T1's record kept by it
+    c.laneA.add(T2);
+    c.recordChanged({ lane: 'A', session: T2 });
+    expect(c.w.take()).toEqual([]);
+    c.keepers.set(T1, T2);
+    c.s.set(T1, waiting(['q1'], 's2'));
+    c.changed(T1, { ...SUMMARY, keeper: T2 });
+    expect(c.w.take(true)).toEqual([
+      [T1, 'settled', 0],
+      [T2, 'settled', 1],
+    ]);
+    c.w.confirmAll();
+    expect(kept(c.w, T1)).toMatchObject({ listing: T2, told: 1, sum: 1, ids: ['q1'], stamp: 's2' });
+    expect(c.w.notifier.sheetListing(T1)).toBe(T2);
+    c.count.stop();
+  });
+});

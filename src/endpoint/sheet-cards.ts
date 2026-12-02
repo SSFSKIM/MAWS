@@ -27,6 +27,13 @@
 // re-check's own), so a snapshot already begun is judged at its next page by the fresh check, not the stale one.
 // The subscription is never ended `unavailable` for the sheet's sake (the page reads that as final, and today's cards
 // ride on it).
+//
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, N21): the part's
+// session may keep a record stored under another session's directory. It is worked when a `sheet.changed` names its
+// session as the record's storage session or as its keeper (the summary's `keeper`), and the storage session so learnt
+// is kept for a later announcement that names it alone (a removal). Each page names the keeper and generation of the
+// record it was read from; a cut is read under one pair (a page under another starts it over), judged on the newer of it
+// and the record's now, and a page that names none is a failed read. What is queued carries that pair to its take.
 import { randomBytes } from 'node:crypto';
 import type { SheetCardsBody } from '@shared/sheet/cards';
 import type { SheetViewPage } from '@shared/sheet/view';
@@ -34,7 +41,7 @@ import type { SessionRanks } from './authorize';
 import type { RemoteChannel } from './channels';
 import { dispatchAs, type EndpointServices } from './services';
 import { Deferral } from './sheet-handover';
-import { NO_SESSION, prepareSheetStanding, type SheetStanding, type SheetVerdict } from './sheet-standing';
+import { keptOfAnswer, NO_SESSION, prepareSheetStanding, type SheetKept, type SheetStanding, type SheetVerdict } from './sheet-standing';
 import type { RecordSource } from './sources';
 import type { CardsParts, SessionSubscription } from './subscriptions';
 import { SheetUnavailable, type SheetBindingSource } from './targets';
@@ -69,6 +76,10 @@ type Part = {
   lane: 'A' | 'B';
   appSessionId: string | null;
   standing: SheetStanding | null;
+  /** C8: the storage session of the record the part's session keeps, as an announcement or the record read last named it. */
+  storage: string | null;
+  /** C8: the pair the cut last read was read under, judged at the take of what is queued. */
+  kept: SheetKept | undefined;
   preparations: number;
   preparing: boolean;
   reading: boolean;
@@ -91,13 +102,15 @@ type Part = {
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isCount = (value: unknown, min: number): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= min;
-/** A `sheet.cards` answer as the part reads it. */
-function pageOf(value: unknown): { page: SheetViewPage; unreadable: boolean; fresh: boolean } | null {
+/** A `sheet.cards` answer as the part reads it; C8: one that names no keeper is none. */
+function pageOf(value: unknown): { page: SheetViewPage; unreadable: boolean; fresh: boolean; kept: SheetKept } | null {
   if (!isObject(value) || !isObject(value.page) || typeof value.unreadable !== 'boolean') return null;
   const page = value.page;
   if (typeof page.cut !== 'string' || !isCount(page.page, 0) || !isCount(page.pages, 1) || !Array.isArray(page.items)) return null;
+  const kept = keptOfAnswer(value);
+  if (kept === null) return null;
   // the branch review: a page the machine drew from a model it did not verify by that read is not fresh, nor is a spine's that does not say
-  return { page: page as unknown as SheetViewPage, unreadable: value.unreadable, fresh: value.fresh === true };
+  return { page: page as unknown as SheetViewPage, unreadable: value.unreadable, fresh: value.fresh === true, kept };
 }
 
 export class SheetCards implements CardsParts {
@@ -119,6 +132,8 @@ export class SheetCards implements CardsParts {
       lane: target.lane,
       appSessionId: target.lane === 'B' ? sub.session.id : null,
       standing: null,
+      storage: null,
+      kept: undefined,
       preparations: 0,
       preparing: false,
       reading: false,
@@ -163,7 +178,11 @@ export class SheetCards implements CardsParts {
     if (owner !== 'machine' || this.#parts.size === 0 || !isObject(message.payload)) return;
     if (message.name === 'sheet.changed') {
       const session = message.payload.session;
-      for (const part of this.#parts.values()) if (part.session === session) this.#work(part);
+      const keeper = isObject(message.payload.summary) ? message.payload.summary.keeper : undefined;
+      for (const part of this.#parts.values()) {
+        if (keeper === part.session && typeof session === 'string') part.storage = session;
+        if (part.session === session || part.storage === session || keeper === part.session) this.#work(part);
+      }
     } else if (message.name === 'session.changed' || message.name === 'session.removed') this.accessChanged();
   }
 
@@ -177,7 +196,7 @@ export class SheetCards implements CardsParts {
   #stands(part: Part): () => boolean {
     return () => {
       const standing = part.standing;
-      const stands = standing !== null && this.#admits(part, standing(part.session, 'own'));
+      const stands = standing !== null && this.#admits(part, standing(part.session, 'own', part.kept));
       if (stands) part.given = true;
       return stands;
     };
@@ -229,6 +248,12 @@ export class SheetCards implements CardsParts {
     if (verdict.is === 'moved') return this.#again(part);
     if (verdict.is === 'unavailable') return part.deferral.defer(); // this session's binding read failed: nothing said
     if (!this.#admits(part, verdict)) return; // the subscription's own re-check decides it
+    // C8: the record the session has a role on, remembered for an announcement that names its storage session alone
+    try {
+      part.storage = this.#ctx.bindings.record?.(part.session)?.storage ?? part.storage;
+    } catch {
+      // read again at the next work; the verdict above stands for this one
+    }
     void this.#read(part);
   }
 
@@ -320,12 +345,14 @@ export class SheetCards implements CardsParts {
     }
     part.reading = true;
     part.again = false;
-    let cut: SheetCardsBody[] | 'failed' | 'judge' | 'deferred';
+    let read: { bodies: SheetCardsBody[]; kept: SheetKept } | 'failed' | 'judge' | 'deferred';
     try {
-      cut = await this.#readCut(part);
+      read = await this.#readCut(part);
     } finally {
       part.reading = false;
     }
+    if (typeof read === 'object') part.kept = read.kept;
+    const cut = typeof read === 'object' ? read.bodies : read;
     if (part.closed || part.sub.ended) return;
     if (cut === 'failed') {
       // a read of this session's sheet failed: said under the step, as a page would be, and worked out again later
@@ -347,10 +374,14 @@ export class SheetCards implements CardsParts {
     }
   }
 
-  /** Pages from 0 until every page of one cut is held, each asked only where the step admits it as it is dispatched. */
-  async #readCut(part: Part): Promise<SheetCardsBody[] | 'failed' | 'judge' | 'deferred'> {
+  /**
+   * Pages from 0 until every page of one cut is held, each asked only where the step admits it as it is dispatched, and
+   * (C8) every page read under one pair, which the step admits.
+   */
+  async #readCut(part: Part): Promise<{ bodies: SheetCardsBody[]; kept: SheetKept } | 'failed' | 'judge' | 'deferred'> {
     const dispatch = dispatchAs(this.#ctx.dispatch, part.sub.channel.client);
     let cut: string | null = null;
+    let kept: SheetKept | null = null;
     const got = new Map<number, { page: SheetViewPage; unreadable: boolean }>();
     // the cut is fresh only where every page of it was (the branch review): its pages say it alike
     let fresh = true;
@@ -358,7 +389,7 @@ export class SheetCards implements CardsParts {
     for (let restarts = 0; restarts <= RESTARTS_MAX; ) {
       const standing = part.standing;
       if (standing === null || !this.#admits(part, standing(part.session, 'own'))) return 'judge';
-      let answer: { page: SheetViewPage; unreadable: boolean; fresh: boolean } | null;
+      let answer: { page: SheetViewPage; unreadable: boolean; fresh: boolean; kept: SheetKept } | null;
       try {
         const response = await dispatch('machine', 'sheet.cards', { session: part.session, page });
         answer = response.ok ? pageOf(response.value) : null;
@@ -369,8 +400,13 @@ export class SheetCards implements CardsParts {
       }
       if (part.closed) return 'judge';
       if (answer === null) return 'failed';
+      // C8: a page read under a keeper the step does not admit (the record's moved past what the inventory held) is not
+      // kept, and worked out again later, by when the subscription's own re-check has judged the keeper change; a page of
+      // the record under another keeper than the cut's is another cut
+      if (!this.#admits(part, standing(part.session, 'own', answer.kept))) return 'deferred';
       const read = answer.page;
-      if (read.cut !== cut) {
+      if (read.cut !== cut || kept === null || kept.keeper !== answer.kept.keeper || kept.keeperGen !== answer.kept.keeperGen) {
+        kept = answer.kept;
         // another cut: what was held of the last is of no use, and a page past 0 of it starts the read over
         if (got.size > 0) restarts += 1;
         got.clear();
@@ -387,7 +423,7 @@ export class SheetCards implements CardsParts {
         got.set(read.page, { page: read, unreadable: answer.unreadable });
         fresh &&= answer.fresh;
       } else restarts += 1; // a page that adds nothing
-      if (got.size === read.pages) return [...got.keys()].sort((a, b) => a - b).map((n) => ({ sheet: { state: 'page' as const, ...got.get(n)!, fresh } }));
+      if (got.size === read.pages) return { bodies: [...got.keys()].sort((a, b) => a - b).map((n) => ({ sheet: { state: 'page' as const, ...got.get(n)!, fresh } })), kept: kept! };
       page = 0;
       while (got.has(page)) page += 1;
     }

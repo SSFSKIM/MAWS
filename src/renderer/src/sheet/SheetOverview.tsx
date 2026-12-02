@@ -17,8 +17,10 @@ export interface SheetOverviewProps {
 const WORDS = SHEET_WORDS.overview;
 const ROW = 'flex w-full min-w-0 items-baseline gap-2 rounded-sm px-2.5 py-1.5 text-left text-fg no-underline outline-accent hover:bg-bg-hover focus-visible:outline-2';
 // C8 (N23): a record that fell back is listed for its life, so each record stays reachable, its withdrawn questions and
-// its answers not delivered included
-export const listed = (summary: SheetSummary): boolean => summary.unreadable || summary.open + summary.queued + summary.pending + summary.hidden + (summary.notDelivered ?? 0) > 0 || summary.movedTo !== undefined;
+// its answers not delivered included; M4: another machine's names the successor only to a caller who views its sheet,
+// and says `moved` to any other
+const fellBack = (summary: SheetSummary): boolean => summary.movedTo !== undefined || summary.moved === true;
+export const listed = (summary: SheetSummary): boolean => summary.unreadable || summary.open + summary.queued + summary.pending + summary.hidden + (summary.notDelivered ?? 0) > 0 || fellBack(summary);
 
 /** A summary's counts as the overview's row reads them (C8: the side sheet's entries for the session's other records too). */
 export function countsOf(summary: SheetSummary): string {
@@ -30,7 +32,7 @@ export function countsOf(summary: SheetSummary): string {
     summary.pending > 0 && WORDS.accepted(summary.pending),
     notDelivered > 0 && WORDS.notDelivered(notDelivered),
     summary.hidden > 0 && WORDS.hidden(summary.hidden),
-    summary.movedTo !== undefined && WORDS.conversationMoved,
+    fellBack(summary) && WORDS.conversationMoved,
   ];
   return parts.filter((part) => part !== false).join(' · ');
 }

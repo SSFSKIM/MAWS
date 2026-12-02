@@ -310,6 +310,8 @@ export class Endpoint implements EndpointModule {
    * names, a comma list, withheld from its `h2`, so a scene meets a device's old-peer path against this build.
    */
   readonly #withheld: ReadonlySet<string>;
+  /** The question sheet's C8 (N21): each sheet's keeper as its last announcement named it, by storage session. */
+  readonly #sheetKeepers = new Map<string, string>();
   /** C6.4 (R6): the cards registration's beat, where `mawsd` gave a sink and this build serves the phone's rows; else null. */
   readonly #reach: SheetReachBeat | null;
 
@@ -851,6 +853,7 @@ export class Endpoint implements EndpointModule {
         this.planeFeeds.event(owner, message);
         this.sheetCards.event(owner, message); // C6.3: a sheet's announcement, or a hint that a binding moved
         this.sheetCount?.event(owner, message); // C6.3 (§Q5): the same, for the count
+        if (owner === 'machine' && message.name === 'sheet.changed') this.#sheetKeeper(message.payload); // C8 (N21)
         this.calls.event(owner, message); // P5 O7 M6: a record moved under an `each-session` call in flight
         // U9: a lane B session's listing follows its record (archived, its title)
         if (owner === 'machine' && message.name === 'session.changed') void this.rl10.members.recordChanged((message.payload as { record?: unknown } | null)?.record);
@@ -1351,6 +1354,26 @@ export class Endpoint implements EndpointModule {
    * Judges the machine's standing from the head, the certificate set and the key on disk (`speaksFor`, as a device judges
    * it) and takes the verdict, unless a later judgment began meanwhile (each change to those begins one).
    */
+
+  /**
+   * The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, N21): a keeper
+   * change is a `sheet.changed` of the storage session whose summary names another keeper than the one before (a record
+   * that names none is its storage session's). Every standing held on that sheet is judged again then, as at a change of
+   * access: the feeds' and the cards' parts', each judging the keeper now.
+   */
+  #sheetKeeper(payload: unknown): void {
+    if (typeof payload !== 'object' || payload === null) return;
+    const { session, summary } = payload as { session?: unknown; summary?: unknown };
+    if (typeof session !== 'string') return;
+    if (typeof summary !== 'object' || summary === null) return void this.#sheetKeepers.delete(session);
+    const named = (summary as { keeper?: unknown }).keeper;
+    const keeper = typeof named === 'string' ? named : session;
+    const was = this.#sheetKeepers.get(session);
+    this.#sheetKeepers.set(session, keeper);
+    if (was === undefined || was === keeper) return;
+    this.planeFeeds.accessChanged();
+    this.sheetCards.accessChanged();
+  }
   async #judge(): Promise<void> {
     const n = ++this.#judgments;
     const state = this.#state;

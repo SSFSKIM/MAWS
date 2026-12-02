@@ -318,6 +318,9 @@ export const SheetSummarySchema = z.object({
   // session the conversation went on in, on a record that fell back, which keeps it listed for its life
   notDelivered: Int1.optional(),
   movedTo: SheetSessionIdSchema.optional(),
+  // C8 (M4): in place of `movedTo` for a remote caller whose standing does not admit the successor's sheet: the
+  // conversation moved, and nobody is named
+  moved: z.literal(true).optional(),
 });
 export type SheetSummary = z.infer<typeof SheetSummarySchema>;
 
@@ -350,6 +353,11 @@ export type SheetPutResult = z.infer<typeof SheetPutResultSchema>;
  */
 export const SheetJudgedSchema = z.strictObject({ keeper: SheetSessionIdSchema, keeperGen: Int0 });
 export type SheetJudged = z.infer<typeof SheetJudgedSchema>;
+/**
+ * C8 (N21, §T7): what an answer the endpoint hands a remote caller (a view, a lookup, a body, a card's page) says of the
+ * record it read: its keeper and generation, both or neither; the endpoint hands over none that names neither.
+ */
+export const SheetKeptShape = { keeper: SheetSessionIdSchema.optional(), keeperGen: Int0.optional() };
 
 export const SheetImageTypeSchema = z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 export type SheetImageType = z.infer<typeof SheetImageTypeSchema>;

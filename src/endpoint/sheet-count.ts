@@ -29,6 +29,12 @@
 // (`load`, which wakes no engine host), whose scan places it then. A new process needs no such memory: the tally never
 // confirms the stamp of a sheet placed nowhere with questions waiting, so its watch loads and the first scan places
 // every sheet again.
+//
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, N21): a sheet is
+// still told by its storage session (the tally's confirmed history is keyed by it and its question ids), and placed by
+// its record's keeper (`SheetBindingSource.record`, read in the same step as the binding): a moved conversation's sheet
+// is listed under the session that keeps it. A keeper change is a move between listings, which the tally tells by its
+// legs; nothing in it reads as fresh, so no push is sent for it.
 import type { Notifier } from './notify';
 import { Deferral } from './sheet-handover';
 import type { RecordSource, SessionTarget } from './sources';
@@ -72,8 +78,8 @@ export type SheetCountContext = {
   recheckRetryMs?: readonly number[];
 };
 
-/** Where a sheet is told now: a listing id, null (it places nowhere), or not now (its binding cannot be read). */
-type Place = { listing: string | null; app: string | null } | 'not-now';
+/** Where a sheet is told now: a listing id, null (it places nowhere), or not now (its binding cannot be read); C8: placed by its keeper. */
+type Place = { listing: string | null; app: string | null; keeper: string } | 'not-now';
 
 export class SheetCount {
   readonly #ctx: SheetCountContext;
@@ -85,6 +91,8 @@ export class SheetCount {
   readonly #nowhere = new Set<string>();
   /** MAWS-run sheets placed under an app session whose engine session has no member held yet: the join to ask again. */
   readonly #unjoined = new Map<string, string>();
+  /** C8: each sheet's keeper when last placed, where it is another session than the sheet's own. */
+  readonly #keepers = new Map<string, string>();
   readonly #deferral: Deferral;
   readonly #offs: Array<() => void> = [];
   #running = false;
@@ -116,6 +124,7 @@ export class SheetCount {
     this.#notNow.clear();
     this.#nowhere.clear();
     this.#unjoined.clear();
+    this.#keepers.clear();
   }
 
   /** The machine's events: a sheet announced (`sheet.changed`), or a hint that a binding moved (`session.changed`, `session.removed`). */
@@ -156,14 +165,16 @@ export class SheetCount {
       return;
     }
     this.#notNow.delete(session);
-    const { listing, app } = place;
+    const { listing, app, keeper } = place;
+    if (keeper === session) this.#keepers.delete(session);
+    else this.#keepers.set(session, keeper);
     if (listing === null) this.#nowhere.add(session);
     else this.#nowhere.delete(session);
     // C6.3's walk (M4): a member is joined on its sheet's account only while the sheet holds a waiting question, the one
     // thing of it every member may know (the count); a sheet read as holding nothing drops a join still to be made, and one
     // not read now (V20) leaves it as it stands
     if (app === null || waiting.ids?.length === 0) this.#unjoined.delete(session);
-    else if (waiting.ids !== null) this.#join(session, app);
+    else if (waiting.ids !== null) this.#join(session, app, keeper);
     const kept = this.#ctx.notifier.sheetListing(session);
     if (kept !== null && (kept !== listing || (waiting.ids !== null && waiting.ids.length === 0))) this.#call('a held listing’s release', this.#ctx.members.releaseKept(session));
     this.#placed.set(session, listing);
@@ -175,6 +186,7 @@ export class SheetCount {
     this.#notNow.delete(session);
     this.#nowhere.delete(session);
     this.#unjoined.delete(session);
+    this.#keepers.delete(session);
     if (this.#ctx.notifier.sheetListing(session) !== null) this.#call('a held listing’s release', this.#ctx.members.releaseKept(session));
     this.#ctx.notifier.sheetGone(session);
   }
@@ -187,12 +199,14 @@ export class SheetCount {
    */
   #recordChanged(target: SessionTarget): void {
     if (!this.#running) return;
-    const session = target.session;
-    const waits = this.#unjoined.has(session) || (target.lane === 'A' && this.#nowhere.has(session) && this.#ctx.records.record({ lane: 'A', session }) !== null);
+    // C8: the record moved is a sheet's own session's, or the keeper's of a sheet stored under another
+    const sheets = [target.session, ...[...this.#keepers].filter(([, keeper]) => keeper === target.session).map(([storage]) => storage)];
+    const recorded = target.lane === 'A' && this.#ctx.records.record({ lane: 'A', session: target.session }) !== null;
+    const waits = sheets.some((session) => this.#unjoined.has(session) || (recorded && this.#nowhere.has(session)));
     if (waits && this.#ctx.sheets.all() === null) {
-      this.#ctx.log(`endpoint: a sheet's session moved while the spine is released (${session.slice(0, 8)}); loading the spine to place it`);
+      this.#ctx.log(`endpoint: a sheet's session moved while the spine is released (${target.session.slice(0, 8)}); loading the spine to place it`);
       this.#ctx.sheets.load();
-    } else if (this.#unjoined.has(session)) this.#joinAgain(session);
+    } else for (const session of sheets) if (this.#unjoined.has(session)) this.#joinAgain(session);
     this.#placeAgain();
   }
 
@@ -215,7 +229,7 @@ export class SheetCount {
   /** A join still to make, placed by the resolver now: asked again under the same app session, or let go where it moved. */
   #joinAgain(session: string): void {
     const place = this.#place(session);
-    if (place !== 'not-now' && place.app === this.#unjoined.get(session)) this.#join(session, place.app); // the same app session: the join asked again
+    if (place !== 'not-now' && place.app === this.#unjoined.get(session)) this.#join(session, place.app, place.keeper); // the same app session: the join asked again
     else if (place !== 'not-now' && place.app === null) this.#unjoined.delete(session); // moved elsewhere: placed again by the caller
   }
 
@@ -245,25 +259,27 @@ export class SheetCount {
     if (this.#notNow.size === 0) this.#deferral.clear(); // else the backoff goes on from where it was
   }
 
-  /** The resolver's word for `session`'s sheet now, read synchronously (V21). */
+  /** The resolver's word for `session`'s sheet now, read synchronously (V21); C8: of its record's keeper. */
   #place(session: string): Place {
     const { bindings, records } = this.#ctx;
     if (!bindings.ready()) return 'not-now';
+    let keeper: string;
     let indexed;
     try {
-      indexed = bindings.of(session);
+      keeper = bindings.record?.(session)?.keeper ?? session;
+      indexed = bindings.of(keeper);
     } catch {
       return 'not-now';
     }
-    const placed = sheetPlacement(session, indexed, records);
-    if (placed === null) return { listing: null, app: null };
-    return placed.target.lane === 'A' ? { listing: session, app: null } : { listing: placed.target.appSessionId, app: placed.target.appSessionId };
+    const placed = sheetPlacement(keeper, indexed, records);
+    if (placed === null) return { listing: null, app: null, keeper };
+    return placed.target.lane === 'A' ? { listing: keeper, app: null, keeper } : { listing: placed.target.appSessionId, app: placed.target.appSessionId, keeper };
   }
 
-  /** The join of a MAWS-run member to `app`, remembered until a member was there to join. */
-  #join(session: string, app: string): void {
+  /** The join of a MAWS-run member (C8: the keeper's) to `app`, remembered under the sheet until a member was there to join. */
+  #join(session: string, app: string, keeper: string): void {
     this.#unjoined.set(session, app);
-    this.#ctx.members.joinPlaced(session, app).then(
+    this.#ctx.members.joinPlaced(keeper, app).then(
       (joined) => {
         if (joined && this.#unjoined.get(session) === app) this.#unjoined.delete(session);
       },

@@ -17,6 +17,11 @@
 // `session.status` and `session.pendingItems`, any other `unknown session`, as the real one does for a session it holds
 // no row for. A suite may connect sminos on RL10 (`sminos`), for a terminal session's bridge, and read every request and
 // every read of the records in one order (`trace`).
+//
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, M4): the record a
+// session has a role on is the sheet service's (`resolve`), read by the spine's `sheet.session` and by the endpoint's
+// step alike, and a suite may hold that inventory back at what it held for some sessions (`index.holdRecords`) while
+// the files move under it, so a read of the record is newer than what the endpoint judges.
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -33,7 +38,7 @@ import { createEndpoint, type Endpoint, type SheetWaitingSource } from '../../sr
 import { EndpointOrg } from '../../src/endpoint/org-sync';
 import type { SessionRecord, SessionTarget } from '../../src/endpoint/sources';
 import { EndpointState } from '../../src/endpoint/state/store';
-import type { SheetBindingSource, SheetIndexed } from '../../src/endpoint/targets';
+import type { SheetBindingSource, SheetIndexed, SheetRecordOf } from '../../src/endpoint/targets';
 import { registerMachineOps } from '../../src/services/machine-ops';
 import { registerSheetRemote, type SheetBindings } from '../../src/services/sheet/remote';
 import { createSheetService, registerSheet, type SheetService } from '../../src/services/sheet/service';
@@ -81,6 +86,20 @@ export class IndexTable {
   bind(session: string, appSessionId: string, launchedBy?: string): void {
     this.rows.set(session, { appSessionId, ...(launchedBy === undefined ? {} : { launchedBy }) });
   }
+  /** C8: the record a session has a role on, as the sheet service holds it (the world sets it). */
+  recordOf: (session: string) => SheetRecordOf | null = () => null;
+  /** C8: the inventory as held back for some sessions, what it held for them when held. */
+  held: Map<string, SheetRecordOf | null> | null = null;
+  holdRecords(sessions: readonly string[]): void {
+    this.held = new Map(sessions.map((session) => [session, this.recordOf(session)]));
+  }
+  releaseRecords(): void {
+    this.held = null;
+  }
+  /** C8: the record as both the spine and the endpoint read it: the held one where it is held. */
+  record(session: string): SheetRecordOf | null {
+    return this.held?.has(session) === true ? this.held.get(session)! : this.recordOf(session);
+  }
   /** What the spine's `sheet.session` answers from (spine-root.ts' shape). */
   readonly spine: SheetBindings = {
     ready: () => this.ready,
@@ -99,6 +118,7 @@ export class IndexTable {
       const row = this.rows.get(session);
       return row === undefined ? null : { appSessionId: row.appSessionId, ...(row.launchedBy === undefined ? {} : { launchedBy: { member: row.launchedBy } }) };
     },
+    record: (session) => this.record(session),
   };
 }
 
@@ -236,7 +256,17 @@ export async function sheetWorld(
     timing: { pollMs: 40, debounceMs: 10, ...(options.putMs === undefined ? {} : { putMs: options.putMs }) },
   });
   registerSheet(service, bus.register);
-  registerSheetRemote(service, bus.register, { bindings: index.spine });
+  // C8: the record as the service resolves it, held back where the suite holds it, for `sheet.session` as for the step
+  index.recordOf = (session) => {
+    const resolved = service.resolve(session);
+    return resolved === null ? null : { storage: resolved.storage, keeper: resolved.keeper, keeperGen: resolved.keeperGen };
+  };
+  const resolving = (session: string): ReturnType<SheetService['resolve']> => {
+    if (index.held?.has(session) !== true) return service.resolve(session);
+    const held = index.held.get(session)!;
+    return held === null ? null : { ...held, role: held.keeper === session ? 'keeper' : 'predecessor' };
+  };
+  registerSheetRemote({ ...service, resolve: resolving }, bus.register, { bindings: index.spine });
   registerMachineOps(bus, OpLedger.open(opsDir, 'spine-ops.jsonl'));
   // the service's `sheet.changed` already reaches the endpoint through its `emit`; `feeds` adds what a suite emits itself
   if (options.feeds === true) bus.onEmitted('attention.changed', (payload) => tell('attention.changed', payload));

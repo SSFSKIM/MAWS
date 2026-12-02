@@ -73,13 +73,20 @@ function markerText(path: string): string | null {
  * for a failure of a write itself (a full volume), which the caller logs.
  */
 export function writeRegistration(home: string, registration: Registration): RegistrationWrite {
-  const marker = join(surfacesDir(home), markerName(registration.name));
-  const text = `${registration.pid}\n`;
-  if (markerText(marker) !== text) {
-    const wrote = writeConfined(home, DIRS, markerName(registration.name), text);
-    if (wrote !== 'written') return wrote;
-  }
+  const wrote = writeMarker(home, registration.name, registration.pid);
+  if (wrote !== 'written') return wrote;
   return writeConfined(home, DIRS, `${registration.name}.json`, `${JSON.stringify(registration)}\n`);
+}
+
+/**
+ * C8: the marker beside the registration `name` (§T1), holding `pid`, written by replace under the registration's
+ * confinement where it does not hold that pid already; `written` where it holds it now. The cards registration's
+ * (src/mawsd/sheet-reach.ts) is written so too. Throws only for a failure of the write itself.
+ */
+export function writeMarker(home: string, name: string, pid: number): RegistrationWrite {
+  const text = `${pid}\n`;
+  if (markerText(join(surfacesDir(home), markerName(name))) === text) return 'written';
+  return writeConfined(home, DIRS, markerName(name), text);
 }
 
 /**
@@ -94,8 +101,9 @@ export function removeRegistration(home: string, name: string, pid: number): 're
 }
 
 // C8: the marker, after the registration, only while it is a regular file holding this pid, under the write's
-// confinement (the home's `sheet` and `surfaces` real directories, not links), making nothing
-function removeMarker(home: string, name: string, pid: number): void {
+// confinement (the home's `sheet` and `surfaces` real directories, not links), making nothing. The cards registration's
+// is removed so too.
+export function removeMarker(home: string, name: string, pid: number): void {
   const isDirectory = (path: string) => {
     try {
       return lstatSync(path).isDirectory();

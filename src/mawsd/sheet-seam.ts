@@ -11,12 +11,20 @@ import { liveIds, waitingIds } from '@shared/sheet/cards';
 import type { SpineState } from './spine-seam';
 import { watchSheets, type SheetWatchDeps } from './sheet-watch';
 
+//
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, N21, §T7): beside the
+// binding, the record a session has a role on and its keeper, from the loaded spine's sheet service (`resolve`), the
+// same object `sheet.session` resolves through; none while no spine is loaded (the bindings are not ready then).
 export function sheetSeam(root: () => SpineRoot | null): SheetBindingSource {
   return {
     ready: () => root()?.sheetBindings?.ready() === true,
     of: (session) => {
       const bound = root()?.sheetBindings?.of(session) ?? null;
       return bound === null ? null : { appSessionId: bound.appSessionId, ...(bound.launchedBy === null ? {} : { launchedBy: { member: bound.launchedBy } }) };
+    },
+    record: (session) => {
+      const resolved = root()?.sheet?.resolve(session) ?? null;
+      return resolved === null ? null : { storage: resolved.storage, keeper: resolved.keeper, keeperGen: resolved.keeperGen };
     },
   };
 }
