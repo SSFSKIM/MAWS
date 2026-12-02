@@ -1,5 +1,6 @@
-// The app's stylesheet read as rules, for the tests that pin what CSS alone guarantees (happy-dom matches no media
-// query): the touch rule's fact (`ui/touch-fact.test.tsx`) and the hover scope's action (`ui/hover-scope.test.ts`).
+// A stylesheet read as rules, for the tests that pin what CSS alone guarantees (happy-dom matches no media query): the
+// app's (`appCssRules`) for the touch rule's fact (`ui/touch-fact.test.tsx`) and the hover scope's action
+// (`ui/hover-scope.test.ts`), and the transcript's own for its rows' (`transcript/view/pointed-actions.test.ts`).
 // `top` holds the rules at the stylesheet's top level, outside any `@layer` or `@media`; `media` the rules directly
 // inside each top-level `@media`. Comments are dropped; nested and at-rule blocks are not listed.
 import { readFileSync } from 'node:fs';
@@ -11,7 +12,11 @@ export interface CssRule {
 }
 
 export function appCssRules(): { top: CssRule[]; media: (CssRule & { query: string })[] } {
-  const css = readFileSync(resolve(__dirname, '../styles/app.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  return stylesheetRules(resolve(__dirname, '../styles/app.css'));
+}
+
+export function stylesheetRules(path: string): { top: CssRule[]; media: (CssRule & { query: string })[] } {
+  const css = readFileSync(path, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   const top: CssRule[] = [];
   const media: (CssRule & { query: string })[] = [];
   const at: string[] = [];
