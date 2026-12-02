@@ -43,13 +43,23 @@ export function toolbarRowsProblems(d: ToolbarDrawn): string[] {
   return problems;
 }
 
+/** As much of a DOM element as drawnToolbar reads: the support's own projects carry no DOM library. */
+interface DrawnNode {
+  getBoundingClientRect(): Box;
+  querySelector(selector: string): DrawnNode | null;
+  getAttribute(name: string): string | null;
+  scrollWidth: number;
+  clientWidth: number;
+  ownerDocument: { querySelector(selector: string): DrawnNode | null };
+}
+
 /**
  * The toolbar's boxes as its document drew them, for toolbarRowsProblems: run in the page on the toolbar's element
  * (Playwright's `locator.evaluate`), so it names nothing outside itself. A control is cut when its text's own span is
  * wider than the span's box.
  */
-export function drawnToolbar(toolbar: Element): ToolbarDrawn {
-  const rect = (e: Element | null): Box | null => {
+export function drawnToolbar(toolbar: DrawnNode): ToolbarDrawn {
+  const rect = (e: DrawnNode | null): Box | null => {
     if (e === null) return null;
     const r = e.getBoundingClientRect();
     return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };

@@ -7,7 +7,6 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { RELAY_URL } from '../../src/engine-host/relay-url';
-import { BOARD_WORDS } from '../../src/renderer/src/task-board/copy';
 import { formatDateTime } from '../../src/shared/app/date-format';
 import { budgetVerdict, type MachineLoad } from './latency-budget';
 import { noticeIs, readNotice, type NoticeWant } from './task-notice';
@@ -790,6 +789,9 @@ export function showHistoryProblem(text: string, reason: string): string | null 
   return null;
 }
 
-/** A card's head as the board draws it for a task the reader gives (K23): both times in full, from the command's own `createdAt` and `updatedAt`. */
-export const cardTimesOf = (task: { createdAt: string; updatedAt?: string | null }): string =>
-  `${BOARD_WORDS.createdAt(formatDateTime(Date.parse(task.createdAt)))} · ${BOARD_WORDS.updatedAt(formatDateTime(Date.parse(task.updatedAt ?? task.createdAt)))}`;
+/**
+ * A card's head as the board draws it for a task the reader gives (K23): both times in full, from the command's own
+ * `createdAt` and `updatedAt`, in the board's words (`words`: its BOARD_WORDS, which the rigs import).
+ */
+export const cardTimesOf = (task: { createdAt: string; updatedAt?: string | null }, words: { createdAt(when: string): string; updatedAt(when: string): string }): string =>
+  `${words.createdAt(formatDateTime(Date.parse(task.createdAt)))} · ${words.updatedAt(formatDateTime(Date.parse(task.updatedAt ?? task.createdAt)))}`;

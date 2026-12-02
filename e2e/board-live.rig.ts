@@ -1098,7 +1098,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
         await choose(id);
         const times = taskCard(page(), id).locator('[data-task-times]');
         const shown = await taskOf(scratch, id);
-        await expect(times).toHaveText(cardTimesOf({ createdAt: shown.createdAt!, updatedAt: shown.updatedAt! }), { timeout: 15_000 });
+        await expect(times).toHaveText(cardTimesOf({ createdAt: shown.createdAt!, updatedAt: shown.updatedAt! }, BOARD_WORDS), { timeout: 15_000 });
         heads[id] = (await times.textContent())!;
       }
       const unchanged = await taskOf(scratch, b6.blocking);

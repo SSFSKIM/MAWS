@@ -903,7 +903,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
         await row(page, id).click();
         const times = card(page, id).locator('[data-task-times]');
         const shown = await taskOf(scratch, id);
-        await expect(times).toHaveText(cardTimesOf({ createdAt: shown.createdAt!, updatedAt: shown.updatedAt! }), { timeout: 15_000 });
+        await expect(times).toHaveText(cardTimesOf({ createdAt: shown.createdAt!, updatedAt: shown.updatedAt! }, BOARD_WORDS), { timeout: 15_000 });
         heads[id] = (await times.textContent())!;
       }
       const unchanged = await taskOf(scratch, b6.blocking);
