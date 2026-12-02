@@ -401,6 +401,7 @@ export interface StubCounts {
   prompts: { asked: number; answered: number };
   transcriptBytes: number;
   toolWrites: number;
+  images: number; // the base64 images its tool results carried
   ack: string | null; // the request token the last SIGUSR2 answered
   exited: boolean; // written at the process's exit
 }

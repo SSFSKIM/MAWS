@@ -54,10 +54,10 @@ function samplerOf(scene: Scene): NonNullable<Scene['sampler']> {
   return scene.sampler;
 }
 
-/** The stubs' counts as the diagnostics read them (a counts file carries images beside the fields load.ts types). */
+/** The stubs' counts as the diagnostics compare them. */
 async function countsOf(scene: Scene): Promise<Map<string, DiagCounts[]>> {
   const all = await scene.stubs();
-  return new Map([...all].map(([engine, list]) => [engine, list.map((c: StubCounts & { images?: number }) => ({ pid: c.pid, frames: c.frames, images: c.images ?? 0, toolWrites: c.toolWrites }))]));
+  return new Map([...all].map(([engine, list]) => [engine, list.map((c: StubCounts) => ({ pid: c.pid, frames: c.frames, images: c.images, toolWrites: c.toolWrites }))]));
 }
 
 /** Until every one of `engines`' directives has its result written (a directive's closing runs past its seconds). */

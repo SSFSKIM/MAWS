@@ -205,7 +205,7 @@ describe('the validity checks', () => {
     const seconds = d.endedAt === null ? d.playedSeconds : d.seconds;
     return d.profile === 'realistic' ? { ping: 66 * seconds, delta: 34 * seconds } : { delta: 49 * seconds };
   };
-  const counts = (over: Partial<StubCounts> = {}): StubCounts => ({ sessionId: 's1', pid: 1, at: 0, frames: { ping: 660, delta: 340 }, directives: [{ profile: 'realistic', seconds: 10, startedAt: 0, endedAt: 10_000, playedSeconds: 10 }], prompts: { asked: 4, answered: 4 }, transcriptBytes: 1_000, toolWrites: 3, ack: null, exited: false, ...over });
+  const counts = (over: Partial<StubCounts> = {}): StubCounts => ({ sessionId: 's1', pid: 1, at: 0, frames: { ping: 660, delta: 340 }, directives: [{ profile: 'realistic', seconds: 10, startedAt: 0, endedAt: 10_000, playedSeconds: 10 }], prompts: { asked: 4, answered: 4 }, transcriptBytes: 1_000, toolWrites: 3, images: 0, ack: null, exited: false, ...over });
   test('a window’s streams: each session played what it was sent in the window, for as long, to its end, with the frames the profile gives', () => {
     const before = counts({ frames: { ping: 132, delta: 68 }, directives: [{ profile: 'realistic', seconds: 2, startedAt: 0, endedAt: 2_000, playedSeconds: 2 }] });
     const played = (directive: StubDirective, frames: Record<string, number>) => counts({ frames, directives: [...before.directives, directive] });
