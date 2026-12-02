@@ -493,6 +493,8 @@ M1 and M2 are in doperpowers, one pull request, and end merged. M3, M4 and M5 ar
 
 ### M5 — The rig's scenarios and the live run, the acceptance as written, the record
 
+**Run in two parts** (the controller's choice at M4's dispatch, since the rig consumes only the merged sminos and not M3 or M4): the rig's scenarios, their recordings, `bg-move.test.mjs` and the findings file are built on a branch of their own (`question-sheet-c8-rig`, cut from this branch at `9296f33e6`) while M4 runs, and merged here when M4 is reviewed; the MAWS live rig and its run follow M4 on this branch's head.
+
 **At its end.** On the second Mac the rig has moved real terminal sessions with questions open, by ← and by `/background`, under the merged sminos, and every clause the table gives to the rig has its recording; the MAWS live rig has shown the app's daemon, the endpoint and a paired phone through the same move with a real model; N1's two forms are recorded with what the engine did; the times and the spend are in "As run".
 
 **Touches.** `spikes/protocol-probe/bg-move/scenarios.py` (new scenarios, below; its stand-in surface writes the marker), `bg-move.test.mjs` (each new set held to its clause), the sets under `spikes/protocol-probe/fixtures/uxwave/bg-move/` (the two sheet sets re-recorded, the new ones added), a findings file `spikes/protocol-probe/findings-qsheet-c8.txt`; new: `test/live/sheet-moved.live.test.ts` in the `live` project, on C6.3's and C6.4's support (reused, not copied); this document's Progress, "As run" and retrospective; `docs/tech-debt-tracker.md` for a limit accepted.
