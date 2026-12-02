@@ -4,10 +4,10 @@ import type { PtyId } from '@shared/ipc/schema/pty';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import { addressOf, bareOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
-import { createClient, onCommandRefused } from './client';
+import { createClient, freezesDelivered, onCommandRefused } from './client';
 import { collectCounts } from '@shared/perf/counters';
 import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
-import { record } from '../../../../test/support/builders';
+import { item, record } from '../../../../test/support/builders';
 
 const LOCAL = 'LocalMachineRef0000000' as MachineRef;
 const OTHER = 'OtherMachineRef0000000' as MachineRef;
@@ -415,9 +415,76 @@ describe('one delivery per event', () => {
     expect(seqs(asksOfY)).toEqual([[4]]);
     expect(undeclared).toHaveBeenCalledTimes(4);
     expect(counts).toMatchObject({ 'ipc.in.session.eventBatch': 4, 'ipc.prescan.session.eventBatch': 4, 'ipc.validate.session.eventBatch': 4, 'ipc.listener.session.eventBatch': 8 });
-    // the counted scene's reading (Acceptance 4): the batches carrying a declared kind, and the runs of the listeners that
-    // declared it on them
-    expect(counts).toMatchObject({ 'ipc.kind.plugin.ask': 3, 'ipc.kind.plugin.ask.runs': 4 });
+  });
+
+  // the counted scene's reading (Acceptance 4): each batch carrying a prompt ask, counted whatever anyone declared, and
+  // whether the listeners that declared `plugin.ask` ran on it exactly once, so a miss and a double never cancel
+  it('counts each prompt-ask batch by how many declared listeners it reached: once, or not (none, or more than one)', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { bridge, deliver } = fakeBridge(null);
+    const client = createClient(() => bridge);
+    const once = counted(() => {
+      const off = client.onSessionEvents({ kinds: ['plugin.ask'] }, () => {});
+      deliver('session.eventBatch', batch('app-x', delta(1), ask(2)), LOCAL);
+      deliver('session.eventBatch', batch('app-y', delta(3)), LOCAL); // no ask: not counted as one
+      off();
+    });
+    expect(once).toMatchObject({ 'ipc.ask.batches': 1, 'ipc.ask.once': 1 });
+    expect(once['ipc.ask.not-once']).toBeUndefined();
+    const offs = [client.onSessionEvents({ kinds: ['plugin.ask'] }, () => {}), client.onSessionEvents({ kinds: ['plugin.ask'] }, () => {})];
+    const missedAndDoubled = counted(() => {
+      deliver('session.eventBatch', batch('app-x', ask(4)), LOCAL); // two declared listeners: a double
+      for (const off of offs) off();
+      client.onSessionEvents({ appSessionId: X }, () => {}); // a listener of the session, declaring no kind
+      deliver('session.eventBatch', batch('app-y', ask(5)), LOCAL); // nobody: dropped unvalidated, a miss
+      deliver('session.eventBatch', batch('app-x', { ...ask(6), ask: 'nonsense' }), LOCAL); // invalid: a miss
+    });
+    expect(missedAndDoubled).toMatchObject({ 'ipc.ask.batches': 3, 'ipc.ask.not-once': 3 });
+    expect(missedAndDoubled['ipc.ask.once']).toBeUndefined();
+  });
+
+  it('delivers attention.changed, on its own path, validated once and exactly once to each of its listeners', () => {
+    const { bridge, deliver } = fakeBridge(null);
+    const client = createClient(() => bridge);
+    const first = vi.fn();
+    const second = vi.fn();
+    client.on('attention.changed', first);
+    client.on('attention.changed', second);
+    const payload = { appSessionId: 'app-x', items: [item('app-x', 'permission', '2026-09-28T10:00:00.000Z')] };
+    const counts = counted(() => deliver('attention.changed', payload, LOCAL));
+    expect(counts).toEqual({ 'ipc.in.attention.changed': 1, 'ipc.validate.attention.changed': 1, 'ipc.listener.attention.changed': 2 });
+    expect(first).toHaveBeenCalledOnce();
+    expect(second).toHaveBeenCalledOnce();
+    expect(first.mock.calls[0]![0]).toBe(second.mock.calls[0]![0]);
+    expect(first.mock.calls[0]![0].appSessionId).toBe(X);
+  });
+
+  it('runs listeners in the order they subscribed; one removed during a delivery still hears it, one added hears only the next', () => {
+    const { bridge, deliver } = fakeBridge(null);
+    const client = createClient(() => bridge);
+    const heard: string[] = [];
+    let offLast = () => {};
+    let added = false;
+    client.on('settings.changed', (payload) => {
+      heard.push(`first ${payload.resolvedTheme}`);
+      offLast(); // removes the third during this delivery
+      if (!added) {
+        added = true;
+        client.on('settings.changed', (later) => heard.push(`added ${later.resolvedTheme}`));
+      }
+    });
+    client.on('settings.changed', (payload) => heard.push(`second ${payload.resolvedTheme}`));
+    offLast = client.on('settings.changed', (payload) => heard.push(`third ${payload.resolvedTheme}`));
+    deliver('settings.changed', LIGHT);
+    deliver('settings.changed', { ...LIGHT, resolvedTheme: 'dark' });
+    expect(heard).toEqual(['first light', 'second light', 'third light', 'first dark', 'second dark', 'added dark']);
+  });
+
+  it('freezes what it delivers in a dev or test build and in an e2e launch the preload marks, and nowhere else', () => {
+    expect(freezesDelivered(true, {})).toBe(true); // vitest, the dev server
+    expect(freezesDelivered(false, { __maws_freezeEvents: true })).toBe(true); // an e2e launch of any build
+    expect(freezesDelivered(false, {})).toBe(false); // a packaged app; a measured scene's launch
+    expect(freezesDelivered(false, { __maws_freezeEvents: 'true' })).toBe(false);
   });
 
   it('pre-scans a batch of deltas alone for a session nobody declared, and validates it zero times, running no listener', () => {

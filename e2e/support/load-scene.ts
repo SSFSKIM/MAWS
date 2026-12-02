@@ -190,6 +190,9 @@ export async function launchScene(o: SceneInput): Promise<Scene> {
       SMINOS_HOME: boardHome,
       MAWS_E2E_CHANNEL: channel,
       MAWS_CLAUDE_USAGE_DIR: usage,
+      // perf-under-load M3: a sampled run's page shares event values unfrozen, as a packaged app's and the base arm's do;
+      // the counted scene's freezes them as every other e2e launch's (src/preload/event-freeze.ts)
+      ...(o.config.mode !== 'counted' && { MAWS_LOAD_SAMPLED: '1' }),
     },
     // the checkout trusted under its key and the default mode `default`, so a start asks no trust question and a launch
     // runs no trust bootstrap and no auto-mode fallback

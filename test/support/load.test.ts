@@ -179,19 +179,24 @@ describe('the counted readings and their budget', () => {
   // perf-under-load M3 (Acceptance 4, H4): the page's counts by session and by declared kind
   test('H4: what the unshown streams’ batches of deltas alone cost past their pre-scan, and the prompt asks heard other than once', () => {
     const page = {
+      'ipc.in.session.eventBatch': 900, 'ipc.prescan.session.eventBatch': 900,
       'ipc.deltas.prescan#s1': 400, 'ipc.deltas.validate#s1': 400, 'ipc.deltas.listener#s1': 400, // the shown session's reader
       'ipc.deltas.prescan#s2': 300, 'ipc.deltas.prescan#s3': 100, 'ipc.deltas.validate#s3': 2, 'ipc.deltas.listener#s3': 6,
-      'ipc.kind.plugin.ask': 20, 'ipc.kind.plugin.ask.runs': 21,
+      // one batch missed and one doubled: each is a batch not heard once, and they do not cancel
+      'ipc.ask.batches': 20, 'ipc.ask.once': 18, 'ipc.ask.not-once': 2,
     };
     const r = countReadings({ counters, bytes: {}, renderer: page, seconds: 60, sessions, idle: [], gaps: [], roots: 1 });
     expect(r.readings['h4.unwanted.validations']).toBe(2);
     expect(r.readings['h4.unwanted.listeners']).toBe(6);
-    expect(r.readings['h4.asks.not-once']).toBe(1);
-    const clean = countReadings({ counters, bytes: {}, renderer: { 'ipc.deltas.prescan#s2': 300, 'ipc.kind.plugin.ask': 20, 'ipc.kind.plugin.ask.runs': 20 }, seconds: 60, sessions, idle: [], gaps: [], roots: 1 });
-    expect([clean.readings['h4.unwanted.validations'], clean.readings['h4.unwanted.listeners'], clean.readings['h4.asks.not-once']]).toEqual([0, 0, 0]);
-    // nothing to read is no reading: no unshown batch of deltas alone, no prompt ask, or no page probe
-    const none = countReadings({ counters, bytes: {}, renderer: { 'ipc.deltas.prescan#s1': 400 }, seconds: 60, sessions, idle: [], gaps: [], roots: 1 });
-    expect([none.readings['h4.unwanted.validations'], none.readings['h4.unwanted.listeners'], none.readings['h4.asks.not-once']]).toEqual([null, null, null]);
+    expect(r.readings['h4.asks.not-once']).toBe(2);
+    expect(r.readings['h4.unscanned']).toBe(0);
+    const clean = countReadings({ counters, bytes: {}, renderer: { 'ipc.in.session.eventBatch': 400, 'ipc.prescan.session.eventBatch': 400, 'ipc.deltas.prescan#s2': 300, 'ipc.deltas.prescan#s3': 90, 'ipc.ask.batches': 20, 'ipc.ask.once': 20 }, seconds: 60, sessions, idle: [], gaps: [], roots: 1 });
+    expect(['h4.unwanted.validations', 'h4.unwanted.listeners', 'h4.asks.not-once', 'h4.unscanned'].map((k) => clean.readings[k])).toEqual([0, 0, 0, 0]);
+    // a batch that arrived and was not pre-scanned
+    expect(countReadings({ counters, bytes: {}, renderer: { ...page, 'ipc.prescan.session.eventBatch': 899 }, seconds: 60, sessions, idle: [], gaps: [], roots: 1 }).readings['h4.unscanned']).toBe(1);
+    // nothing to read is no reading: an unshown session with no batch of deltas alone, no prompt ask, no batch, no probe
+    const none = countReadings({ counters, bytes: {}, renderer: { 'ipc.deltas.prescan#s2': 300 }, seconds: 60, sessions, idle: [], gaps: [], roots: 1 });
+    expect(['h4.unwanted.validations', 'h4.unwanted.listeners', 'h4.asks.not-once', 'h4.unscanned'].map((k) => none.readings[k])).toEqual([null, null, null, null]);
     const unprobed = countReadings({ counters, bytes: {}, renderer: null, seconds: 60, sessions, idle: [], gaps: [], roots: 1 });
     expect(unprobed.readings['h4.unwanted.validations']).toBeNull();
   });

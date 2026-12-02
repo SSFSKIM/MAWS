@@ -315,12 +315,14 @@ export function countReadings(input: {
   };
   const gitForms = [...byName].filter(([name]) => name.startsWith('spawn.git.') && name !== 'spawn.git.ms' && !name.endsWith('.ms'));
   // H4 (M3): the page's counts, over the window. What the unshown sessions' batches of deltas alone cost past their
-  // pre-scan (the client's `ipc.deltas.*#<session>`), and the batches carrying a prompt ask whose declared listener ran other
-  // than once (`ipc.kind.plugin.ask` against its `.runs`; the product declares one ask listener). With nothing of the kind
-  // in the window, or no page probe, there is no reading, never a zero.
-  const unshownDeltas = (step: string) => sessions.unshown.reduce((sum, s) => sum + (renderer?.[`ipc.deltas.${step}#${s}`] ?? 0), 0);
-  const deltasRead = renderer !== null && unshownDeltas('prescan') > 0;
-  const asks = renderer?.['ipc.kind.plugin.ask'] ?? 0;
+  // pre-scan (the client's `ipc.deltas.*#<session>`), read only once every unshown session had such a batch; the batches
+  // carrying a prompt ask, counted whatever was declared, that the listeners declaring `plugin.ask` ran on other than
+  // exactly once (`ipc.ask.not-once`: none or several, so a miss and a double never cancel); and the batches that arrived
+  // and were not pre-scanned. With nothing of the kind in the window, or no page probe, there is no reading, never a zero.
+  const counted = (name: string) => renderer?.[name] ?? 0;
+  const unshownDeltas = (step: string) => sessions.unshown.reduce((sum, s) => sum + counted(`ipc.deltas.${step}#${s}`), 0);
+  const deltasRead = renderer !== null && sessions.unshown.length > 0 && sessions.unshown.every((s) => counted(`ipc.deltas.prescan#${s}`) > 0);
+  const arrived = counted('ipc.in.session.eventBatch');
   const readings: Record<string, number | null> = {
     'status.out.unchanged': idle.reduce((sum, s) => sum + hop('engine-host', 'status.out', s), 0),
     'h1.unshown-share': share(...batches.h1),
@@ -331,7 +333,8 @@ export function countReadings(input: {
     'spawn.git.other': perMinute(gitForms.filter(([name]) => name !== 'spawn.git.status').reduce((sum, [, n]) => sum + n, 0)) / roots,
     'h4.unwanted.validations': deltasRead ? unshownDeltas('validate') : null,
     'h4.unwanted.listeners': deltasRead ? unshownDeltas('listener') : null,
-    'h4.asks.not-once': asks > 0 ? Math.abs((renderer?.['ipc.kind.plugin.ask.runs'] ?? 0) - asks) : null,
+    'h4.asks.not-once': counted('ipc.ask.batches') > 0 ? counted('ipc.ask.not-once') : null,
+    'h4.unscanned': arrived > 0 ? Math.abs(arrived - counted('ipc.prescan.session.eventBatch')) : null,
   };
   if (gaps.length > 0) {
     // unknown, never zero: every reading, and every metric the processes' counters gave (the page's own stay)
@@ -356,7 +359,7 @@ export function h0Unmatched(received: Record<string, number>, written: Record<st
 export type CountBudgetEntry = { window: string; target: number } & ({ max: number; since: string } | { pending: string });
 
 const FIRST_COUNTED_RUN = "M1's first e2e:load-counts run on a macOS lane";
-const M3_HEAD = '1a4276f38'; // M3's one delivery per event, whose render budget read case B's H4 at its target
+const H4_FIRST_READ = "M3's first e2e:load-counts run on a macOS lane";
 
 // For each counted bound of Acceptance, read in the window it names: the target once the tree has reached it, until then
 // a ceiling at the count read at the first head that produces it (with that head), and pending, asserting nothing, while
@@ -371,12 +374,12 @@ export const LOAD_COUNT_BUDGET: Record<string, CountBudgetEntry> = {
   'h2.unshown-share': { window: 'stream', target: 25, pending: FIRST_COUNTED_RUN },
   'h3.unshown-share': { window: 'stream', target: 25, pending: FIRST_COUNTED_RUN },
   // Acceptance 4, H4: a batch of deltas alone with no mounted reader costs one pre-scan and no validation or listener run;
-  // a prompt ask batch reaches its listener once (counts over the window). M3 reaches the target by construction, a batch
-  // nobody declared being dropped before validation, and its head read it so in the render budget's case B; the scene's
-  // first run at that head confirms it here, so the target is held from the start.
-  'h4.unwanted.validations': { window: 'stream', target: 0, max: 0, since: M3_HEAD },
-  'h4.unwanted.listeners': { window: 'stream', target: 0, max: 0, since: M3_HEAD },
-  'h4.asks.not-once': { window: 'stream', target: 0, max: 0, since: M3_HEAD },
+  // a prompt ask batch reaches its declared listener exactly once; every batch that arrives is pre-scanned (counts over
+  // the window). M3 adds the counters; the first counted run that reaches them records each with its head.
+  'h4.unwanted.validations': { window: 'stream', target: 0, pending: H4_FIRST_READ },
+  'h4.unwanted.listeners': { window: 'stream', target: 0, pending: H4_FIRST_READ },
+  'h4.asks.not-once': { window: 'stream', target: 0, pending: H4_FIRST_READ },
+  'h4.unscanned': { window: 'stream', target: 0, pending: H4_FIRST_READ },
   // Acceptance 5, with the panel hidden: no panel-owned hold (M7 adds the holds gauges), no directory listed, and at most
   // one `git status` per 5 s per visible root plus one full pass (three commands) a minute (M9)
   'holds.panel': { window: 'idle.panel-hidden', target: 0, pending: 'M7' },

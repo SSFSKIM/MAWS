@@ -154,21 +154,23 @@ export function createClient(bridge: () => PreloadBridge): MawsBridge {
   function deliver(name: EventName, entries: ReadonlySet<Entry>, payload: unknown, from: MachineRef): void {
     const probe = probing();
     if (probe) count(`ipc.in.${name}`); // perf-under-load M0: H4, each payload received
-    // the listeners as they stand when the payload arrives: one that subscribes during the delivery hears the next one
-    let targets = [...entries];
-    // `session.eventBatch`: its session and kinds read from the raw payload, and only the listeners that want it kept; a
-    // batch nobody wants is dropped unvalidated. A payload the pre-scan cannot read is one the schema refuses, so it goes
-    // on to validation, which logs its drop as any invalid event's.
-    let scan: Scan | null = null;
-    if (name === 'session.eventBatch') {
-      scan = prescan(payload, from);
-      if (probe) countPrescan(scan, entries);
-      if (scan !== null) {
-        const read = scan;
-        targets = targets.filter((entry) => wants(entry.interest, read));
-        if (targets.length === 0) return;
-      }
-    }
+    if (name !== 'session.eventBatch') return void dispatch(name, [...entries], payload, from, null, probe);
+    // `session.eventBatch`: its session and kinds read from the raw payload, and only the listeners that want it kept
+    const scan = prescan(payload, from);
+    if (probe) countPrescan(scan);
+    const ran = dispatch(name, scan === null ? [...entries] : [...entries].filter((entry) => wants(entry.interest, scan)), payload, from, scan, probe);
+    // the counted scene's prompt asks (Acceptance 4): each batch carrying one, whatever was declared, by how many of the
+    // listeners that declared `plugin.ask` ran on it, so a miss (none) and a double (two) each show and never cancel
+    if (probe && scan?.kinds.has('plugin.ask')) count(ran.filter((entry) => entry.interest?.kinds?.includes('plugin.ask')).length === 1 ? 'ipc.ask.once' : 'ipc.ask.not-once');
+  }
+
+  // Validates, lifts and hands one value to `targets`, the listeners as they stood when the payload arrived (one that
+  // subscribes during the delivery hears the next payload; one that unsubscribes during it still hears this one, as
+  // Electron's emitter delivered), in subscription order; answers the listeners it ran. A batch nobody wants is dropped
+  // here unvalidated. A batch the pre-scan cannot read (`scan` null) is one the schema refuses: it is validated so its drop
+  // is logged as any invalid event's.
+  function dispatch(name: EventName, targets: Entry[], payload: unknown, from: MachineRef, scan: Scan | null, probe: boolean): Entry[] {
+    if (targets.length === 0) return [];
     if (probe) {
       count(`ipc.validate.${name}`);
       if (scan?.deltasAlone) count(`ipc.deltas.validate#${sessionTag(scan.bare)}`);
@@ -176,24 +178,26 @@ export function createClient(bridge: () => PreloadBridge): MawsBridge {
     const checked = validateEventPayload(name, payload);
     if (!checked.ok) {
       console.error(`[ipc] dropped invalid ${name} event`, checked.issues);
-      return;
+      return [];
     }
-    if (scan === null && name === 'session.eventBatch') return; // unreachable: the schema refuses what the pre-scan cannot read
+    if (scan === null && name === 'session.eventBatch') return []; // unreachable: the schema refuses what the pre-scan cannot read
     let lifted: typeof checked.value;
     try {
       lifted = addressing.event(name).lift(checked.value, from);
     } catch (error) {
       console.error(`[ipc] dropped ${name} event from ${from}`, error);
-      return;
+      return [];
     }
     const source: EventSource = { machine: from };
-    // the spec's constraint: a value handed to several listeners is never mutated by one; dev and test builds hold them to it
+    // the spec's constraint: a value handed to several listeners is never mutated by one; a test build holds them to it.
+    // Binary leaves (`pty.data`'s bytes) are shared, not frozen: a typed array with elements cannot be frozen, and terminal
+    // output is too hot to copy per listener; no listener writes into one (pinned in terminal/synthetic-owners.test.ts).
     if (FREEZES) {
       deepFreeze(lifted);
       Object.freeze(source);
     }
     for (const entry of targets) {
-      if (probe) countRun(name, entry, scan);
+      if (probe) countRun(name, scan);
       try {
         entry.listener(lifted, source);
       } catch (error) {
@@ -201,12 +205,21 @@ export function createClient(bridge: () => PreloadBridge): MawsBridge {
         console.error(`[ipc] a listener of ${name} failed`, error);
       }
     }
+    return targets;
   }
 }
 
-// A dev or test build (Vite's and vitest's mode; never a packaged or harness build, whose measured scenes must not pay for
-// it), read through a cast so the module also type-checks in the node project, as `ipc` below is.
-const FREEZES = (import.meta as ImportMeta & { env?: { DEV?: boolean } }).env?.DEV === true;
+/**
+ * Whether the client freezes what it delivers: in a dev or test build (Vite's and vitest's mode), and in any build an e2e
+ * launch marks through the preload (`__maws_freezeEvents`, ../../../preload/event-freeze.ts), which a sampled load scene's
+ * launch does not, so its tested arm pays nothing the base arm does not.
+ */
+export function freezesDelivered(dev: boolean, page: { __maws_freezeEvents?: unknown }): boolean {
+  return dev || page.__maws_freezeEvents === true;
+}
+// Vite's mode is read through a cast so the module also type-checks in the node project, as `ipc` below is; the preload's
+// mark is on the page's global before any page module runs.
+const FREEZES = freezesDelivered((import.meta as ImportMeta & { env?: { DEV?: boolean } }).env?.DEV === true, globalThis as { __maws_freezeEvents?: unknown });
 
 type Listener = (payload: unknown, from: EventSource) => void;
 // a listener with what it declared; `interest` null: every payload of its name
@@ -248,27 +261,22 @@ function wants(interest: SessionEventsInterest | null, scan: Scan): boolean {
 }
 
 // perf-under-load M3: the pre-scan's counters, for the counted scene's H4 readings (Acceptance 4): each batch pre-scanned;
-// a batch of deltas alone by its session, so the scene tells an unshown stream's from the shown one's; and, for each kind
-// some listener declared, the batches that carry it.
-function countPrescan(scan: Scan | null, entries: ReadonlySet<Entry>): void {
+// a batch of deltas alone by its session, so the scene tells an unshown stream's from the shown one's; and each batch
+// carrying a prompt ask, whatever any listener declared.
+function countPrescan(scan: Scan | null): void {
   count('ipc.prescan.session.eventBatch');
   if (scan === null) return;
   if (scan.deltasAlone) count(`ipc.deltas.prescan#${sessionTag(scan.bare)}`);
-  const declared = new Set<string>();
-  for (const { interest } of entries) for (const kind of interest?.kinds ?? []) if (scan.kinds.has(kind)) declared.add(kind);
-  for (const kind of declared) count(`ipc.kind.${kind}`);
+  if (scan.kinds.has('plugin.ask')) count('ipc.ask.batches');
 }
 
-// a listener's run, and for `session.eventBatch` what the counted scene reads of it: a run on a batch of deltas alone, and
-// a run of a listener on a batch carrying a kind it declared, by kind
-function countRun(name: EventName, entry: Entry, scan: Scan | null): void {
+// a listener's run, and on a batch of deltas alone, by its session
+function countRun(name: EventName, scan: Scan | null): void {
   count(`ipc.listener.${name}`);
-  if (scan === null) return;
-  if (scan.deltasAlone) count(`ipc.deltas.listener#${sessionTag(scan.bare)}`);
-  for (const kind of entry.interest?.kinds ?? []) if (scan.kinds.has(kind)) count(`ipc.kind.${kind}.runs`);
+  if (scan?.deltasAlone) count(`ipc.deltas.listener#${sessionTag(scan.bare)}`);
 }
 
-// Plain objects and arrays, all the way down; anything else (a typed array, a class's instance) is left as it is.
+// Plain objects and arrays, all the way down; anything else (a typed array, a class's instance) is left as it is, shared.
 function deepFreeze(value: unknown): void {
   if (typeof value !== 'object' || value === null || Object.isFrozen(value)) return;
   if (!Array.isArray(value)) {
