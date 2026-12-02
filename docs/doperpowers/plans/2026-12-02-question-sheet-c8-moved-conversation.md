@@ -421,7 +421,9 @@ M1 and M2 are in doperpowers, one pull request, and end merged. M3, M4 and M5 ar
 - the fallback: a call made while the probe says a move waits is followed by a `fallback` step once nothing waits; its event names the keys searched and found; a search that failed orders none; a fork's choice of today's tool after it asked for a move writes `.today/<session>` before it returns; a `resume`'s, and a fork's with no record near, do not;
 - everything the suites hold for a session that never moved passes unchanged.
 
-**Gate.** doperpowers' gates as M1's. The task review. Then, on the second Mac, the live check's `move` case against the head. Then the branch review (high), then the merge by the dispatcher.
+**Gate.** doperpowers' gates as M1's. The task review. Then, on the second Mac, the live check's `move` case against the head.
+
+**As M2 built it** (M2's report). A late adoption is a start with source `resume` and `move: true`, ordered through the kept start, never while a call is in flight; an adopting start skips the start's landing search, since the held keys are the seam's. Where an adopting start's classic `SessionStart` had already returned (on a real move it settles about 0.3 s before the adoption answers), the start's context goes as a notice on the next route, once, which the idle prompt carries above the envelope: N12's late adoption, observed live (H2). `stale` starts the work again on a fresh `Gen`; only `not-keeper` and `fell-back` fence. The bound read is believed only after one read has worked in the process. `near` is read first and the source waited for only where a record is near, so an ordinary start gains no wait and no process; `SheetKept.move` is kept only for a fork that asked, so an unmoved session's kept state is byte for byte as before. A resume looks once and orders the fallback at the choice where it is due; a fork is unsettled and scheduled. Facts of the engine the live check met, for M5's rig: a background job's worker ends with its turn (its module then logs that no session is bound, and its bridge ends); the background host pre-spawns a spare worker that loads the plugin and, with the sheet on, makes an empty record under its own id (doperpowers#710, outside C8: no row names a spare, and a missing keeper transcript reads as no row, so it trips neither transition); and `CLAUDE_CODE_DEBUG_LOGS_DIR` is one file every worker of the host appends to, not a directory per session. Then the branch review (high), then the merge by the dispatcher.
 
 ### M3 — MAWS: the pin at version 3; the reader, the service, the door's client and the wire; the app and the page
 
@@ -593,11 +595,11 @@ The live rig, a real model:
 
 | observation | value | beside which bound | on which heads |
 |---|---|---|---|
-| ← to the record naming Y | | `MOVE_WAIT_MS` 3,000 | |
-| `/background` to the record naming Y | | `MOVE_WAIT_MS` 3,000 | |
+| ← to the record naming Y | M2's live check: 1.66 to 1.88 s (six runs) | `MOVE_WAIT_MS` 3,000 | doperpowers `827d3d0a4`, `165a4797d` |
+| `/background` to the record naming Y | M2's live check: 1.25 to 1.70 s (six runs) | `MOVE_WAIT_MS` 3,000 | doperpowers `827d3d0a4`, `165a4797d` |
 | a `/fork`'s start with a record near | | `MOVE_WAIT_MS` 3,000 | |
 | an answer under X to its line in Y's transcript | | none: reported | |
-| the spend of every live run | | US$0.25 | |
+| the spend of every live run | M2's live check, every iteration: US$0.0303 (gateway ledger) | US$0.25 | doperpowers `827d3d0a4` to `165a4797d` |
 
 **The landing.** After M5's steps have passed on the head: the branch review (high), then the pull request for M3, M4 and M5's rig and recordings with `--gates all` on its head. It is merged by the dispatcher. Two orders bind a machine's swap to a build from it, beyond C6.4's. The plugin on that machine is at M2's version or later before the build is, since a build that addresses a sheet by its keeper needs a door that resolves one (§T8's row for an earlier door). And the build writes the markers, so it is the swap that lets a move be followed on a machine where MAWS serves sheets: until it, the merged sminos changes nothing there.
 
