@@ -38,7 +38,7 @@
 // made on the machine, under the install's lock.
 import { posix } from 'node:path';
 import { compareIdentity } from '../../../scripts/build-identity.mjs';
-import { SshTimeout, type SshSession } from '../ssh';
+import { SshTimeout, type SshFailure, type SshSession } from '../ssh';
 import { remoteCommand, unquotable } from './commands';
 import { machineFailure, type Enrollment, type Identity, type Installed, type MachineFacts, type MachineFailure } from './types';
 
@@ -64,13 +64,18 @@ export const PROBE_SCRIPT = String.raw`probe() {
   fi
   shell=$SHELL
   [ -n "$shell" ] || shell=/bin/sh
-  bounded=
-  command -v timeout >/dev/null 2>&1 && bounded="timeout 10"
-  if [ -x "$HOME/.local/bin/claude" ] || command -v claude >/dev/null 2>&1 || $bounded "$shell" -l -c 'command -v claude' >/dev/null 2>&1; then
-    say claude yes
+  claude=no
+  if [ -x "$HOME/.local/bin/claude" ] || command -v claude >/dev/null 2>&1; then
+    claude=yes
   else
-    say claude no
+    "$shell" -l -c 'command -v claude' >/dev/null 2>&1 </dev/null &
+    lookup=$!
+    ( sleep 10; kill -9 "$lookup" ) >/dev/null 2>&1 </dev/null &
+    watch=$!
+    if wait "$lookup"; then claude=yes; fi
+    kill "$watch" 2>/dev/null
   fi
+  say claude "$claude"
   [ "$os" = Linux ] || return 0
   bits=$(getconf LONG_BIT 2>/dev/null)
   say long_bit "$bits"
@@ -290,6 +295,8 @@ export function readProbe(stdout: string): MachineFacts {
 }
 
 const STATUS_MS = 30_000;
+/** The script's own channel: its slowest part, the login shell's lookup, is held to 10 s inside it. */
+export const PROBE_MS = 60_000;
 
 function lastJson(stdout: string): unknown {
   const line = stdout.trim().split('\n').pop() ?? '';
@@ -336,7 +343,14 @@ function diagnose(what: string, ran: { code: number; stdout: string; stderr: str
  * one that is not running). A lost connection is the session's failure, and passes through.
  */
 export async function probeMachine(session: SshSession): Promise<MachineFacts> {
-  const script = await session.run({ script: PROBE_SCRIPT });
+  let script: { code: number; stdout: string; stderr: string };
+  try {
+    script = await session.run({ script: PROBE_SCRIPT }, { timeoutMs: PROBE_MS });
+  } catch (error) {
+    // a machine that stalls the check (a home on a hung mount, say) ends it; ssh's channel failed to finish, said so
+    if (error instanceof SshTimeout) throw { reason: 'connection-lost', technical: `the check of the machine did not finish within ${PROBE_MS / 1000} s` } satisfies SshFailure;
+    throw error;
+  }
   const facts = readProbe(script.code === 0 ? script.stdout : '');
   const notes: string[] = script.code === 0 ? [] : [diagnose('the probe script', script)];
   const done = (over: Partial<MachineFacts>) => ({ ...facts, ...over, diagnostic: notes.length === 0 ? null : notes.join('\n') });

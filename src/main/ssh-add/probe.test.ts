@@ -452,6 +452,23 @@ describe('the probe script under this machine’s /bin/sh', () => {
     expect(facts.profile).toBe(facts.os === 'Darwin' ? join(home, 'Library', 'Application Support', 'MAWS') : join(home, '.config', 'MAWS'));
   });
 
+  // stock macOS has no timeout(1): the optional Claude Code lookup in a login shell is held to 10 s by the script itself
+  it('ends a login shell that stalls in its startup files, and reads no Claude Code from it', { timeout: 40_000 }, async () => {
+    const { root, home, bin } = scratch();
+    stub(bin, 'stalled-shell', 'exec sleep 600');
+    // a PATH with the script's tools and no timeout(1), as a stock Mac's
+    const tools = join(root, 'tools');
+    mkdirSync(tools);
+    for (const tool of ['sh', 'uname', 'id', 'df', 'awk', 'sed', 'head', 'tr', 'sleep', 'cat', 'getconf']) {
+      const found = spawnSync('/bin/sh', ['-c', `command -v ${tool}`], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } }).stdout.trim();
+      if (found !== '') symlinkSync(found, join(tools, tool));
+    }
+    const started = Date.now();
+    const facts = await probeMachine(localSession({ HOME: home, PATH: tools, SHELL: join(bin, 'stalled-shell') }));
+    expect(facts).toMatchObject({ claude: false, home });
+    expect(Date.now() - started).toBeLessThan(30_000);
+  });
+
   it('parses as a POSIX sh script, and is wrapped whole in a function before any command runs', () => {
     expect(spawnSync('/bin/sh', ['-n'], { input: PROBE_SCRIPT }).status).toBe(0);
     expect(PROBE_SCRIPT.startsWith('probe() {')).toBe(true);
@@ -547,6 +564,12 @@ describe('probeMachine through a session', () => {
   it('reads a wrapper that outlives its bound as not running', async () => {
     const session = scriptedSession((command) => (command === 'sh' ? { code: 0, stdout: MAC } : new SshTimeout(30_000)));
     expect(await probeMachine(session)).toMatchObject({ status: { running: false, commit: null, ref: REF }, keys: null, diagnostic: 'mawsd status --json did not answer within 30 s' });
+  });
+
+  it('holds the script to a deadline: one that does not finish fails the check, saying so', async () => {
+    const session = scriptedSession(() => new SshTimeout(60_000));
+    await expect(probeMachine(session)).rejects.toMatchObject({ reason: 'connection-lost', technical: 'the check of the machine did not finish within 60 s' });
+    expect(session.ran[0]!.timeoutMs).toBe(60_000);
   });
 
   it('lets a lost connection through', async () => {
