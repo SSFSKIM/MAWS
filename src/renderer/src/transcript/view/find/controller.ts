@@ -687,7 +687,7 @@ export function createFindController(deps: FindDeps): FindController {
     },
     searchEarlier() {
       if (!opened || counted === null || active === null || walk !== null || !earlier()) return;
-      walk = { known: new Set(), total: 0, asked: null, counting: false, timer: null };
+      walk = { known: new Set(), asked: null, counting: false, timer: null };
       emit();
       askPage();
     },
