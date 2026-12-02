@@ -14,11 +14,14 @@
 //     reads `idle`); the row is opened again, a prompt typed and sent from the composer, and Send to the first painted row
 //     of the reply timed in the page (e2e/support/prestart-measure.ts's stamps), the resumed launch's spawn to its
 //     initialize row read from its journal by the real-profile reading's own rule (scripts/resume-times.mjs);
-//   - each resume's first request against the last request before the release, byte for byte in the cache's order up to
-//     the new user message, and the cache lifetime their markers name (test/support/release-cost.ts).
-// Recorded with no bound: the medians, the prefix readings, the lifetimes and the verdict Design §3 asks for, in the log, as
-// an annotation and in test-results/release-cost.json. Asserted: every run released, resumed with its three hooks run and
-// both servers connected, and painted its reply.
+//   - each resume's first request against the last request before the release, segment by segment in the cache's order
+//     up to the new user message, with each segment's size and the cache lifetime its markers name, and whether each
+//     server's tools reach the model before and after (test/support/release-cost.ts); the size's own control says what
+//     a live turn rewrites anyway, so that only what the live turn kept is put to the release.
+// Recorded with no bound: the medians, the per-request segment readings (sizes and lifetimes, no content, so a verdict can
+// be recomputed), the controls and the verdict Design §3 asks for, in the log, as an annotation and in
+// test-results/release-cost.json. Asserted: both servers' tools reach the model before any release, and every run
+// released, resumed with its three hooks run, and painted its reply; a tool missing after a resume is recorded, not failed.
 //
 // In the measured group e2e:prestart-engine (its script sets MAWS_PRESTART_ENGINE_PERF=1 and the foreground), whose gate
 // job provisions the pinned engine.
@@ -32,7 +35,7 @@ import { machineLoad } from '../test/support/latency-budget';
 import { markerOf } from '../test/support/latency-engine';
 import { writeLoadTranscript, type LoadTranscript } from '../test/support/load-transcript';
 import { markerHookCommand, publicText } from '../test/support/prestart-latency';
-import { cacheMarkers, comparePrefix, releaseCostVerdict, summarizeSize, turnRequest, type CacheMarker, type PrefixReading, type ReleaseRun } from '../test/support/release-cost';
+import { cacheMarkers, comparePrefix, costAt, releaseCostVerdict, summarizeSize, toolVisibility, turnRequest, type CacheMarker, type PrefixReading, type ReleaseRun } from '../test/support/release-cost';
 import { invoke, value } from './support/c7-replay';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { startModelStub, textTurn, type ModelStub } from './support/model-stub';
@@ -56,6 +59,7 @@ const RELEASE_MS = IDLE_MS + 90_000;
 const PROMPT = 'Run the next part of the build and report what changed';
 const SERVER = join(REPO_ROOT, 'e2e/support/connector-mcp-server.mjs');
 const SERVERS = { alpha: ['lookup', 'summarize'], beta: ['annotate', 'search'] };
+const TOOL_NAMES = Object.entries(SERVERS).flatMap(([server, tools]) => tools.map((tool) => `mcp__${server}__${tool}`)); // the engine's naming of an MCP tool
 
 // The same three SessionStart hooks of 200 ms as e2e/prestart-engine.spec.ts, each writing its marker once its sleep ended
 const HOOK_NUMBERS = [1, 2, 3];
@@ -66,20 +70,27 @@ const hooksIn = (dir: string) => HOOK_NUMBERS.map((n) => ({ type: 'command', com
 const tagOf = (k: number) => `⟨${k}⟩`;
 let turn = 0; // the turn being played, numbered across both sizes, so every reply's marker and every prompt's tag is its own
 
+type Visibility = ReturnType<typeof toolVisibility>;
+// Two requests compared: the prefix reading, each request's markers and how each MCP tool reaches the model in each
+interface Comparison {
+  prefix: PrefixReading;
+  markers: { before: CacheMarker[]; after: CacheMarker[] };
+  tools: { before: Visibility; after: Visibility };
+}
 interface Run {
   k: number;
   sendToPaintMs: number | null;
+  firstKeyToPaintMs: number | null;
   firstKeyToSendMs: number | null;
   launchToReadyMs: number | null;
-  prefix: PrefixReading | null;
-  markers: { before: CacheMarker[]; after: CacheMarker[] } | null;
-  serversConnected: Record<string, number> | null; // each server's `initialize` count over this resume
+  compared: Comparison | null;
+  serversConnected: Record<string, number> | null; // each server's `initialize` count over this resume: supporting evidence
   error: string | null;
 }
 interface SizeRecord {
   label: string;
   transcript: LoadTranscript | null;
-  control: (PrefixReading & { markers: { before: CacheMarker[]; after: CacheMarker[] } }) | null;
+  control: Comparison | null;
   runs: Run[];
   error: string | null; // what stopped the series before its five runs
 }
@@ -102,7 +113,8 @@ async function openTab(page: Page, id: string): Promise<void> {
 // A prompt typed into the composer and sent, and the turn waited out: the stand-in has its request and the session is
 // ready with no turn. With `timed`, the page's stamps are installed first and Send to the reply's first painted row read.
 // The untimed first turn lets a trust question through, as a person would.
-async function playTurn(maws: MawsLaunch, stub: ModelStub, id: string, k: number, opts: { timed: boolean; label: string }): Promise<{ sendToPaintMs: number; firstKeyToSendMs: number } | null> {
+type Timed = { sendToPaintMs: number; firstKeyToPaintMs: number; firstKeyToSendMs: number };
+async function playTurn(maws: MawsLaunch, stub: ModelStub, id: string, k: number, opts: { timed: boolean; label: string }): Promise<Timed | null> {
   const { page } = maws;
   turn = k;
   await page.mouse.move(700, 20); // no hover card over the transcript
@@ -113,7 +125,7 @@ async function playTurn(maws: MawsLaunch, stub: ModelStub, id: string, k: number
   await composer(page).click();
   await page.keyboard.type(`${PROMPT} ${tagOf(k)}`);
   await page.keyboard.press('Enter');
-  let timed: { sendToPaintMs: number; firstKeyToSendMs: number } | null = null;
+  let timed: Timed | null = null;
   if (opts.timed) {
     const left = new Error(`${opts.label}: the premise failed: the window left the front during the run, so its frames are not the reply's`);
     try {
@@ -123,7 +135,7 @@ async function playTurn(maws: MawsLaunch, stub: ModelStub, id: string, k: number
     }
     const stamps = await stampsOf(page);
     if (stamps.leftFront) throw left;
-    timed = { sendToPaintMs: stamps.paintAt! - stamps.sendAt!, firstKeyToSendMs: stamps.sendAt! - stamps.firstKeyAt! };
+    timed = { sendToPaintMs: stamps.paintAt! - stamps.sendAt!, firstKeyToPaintMs: stamps.paintAt! - stamps.firstKeyAt!, firstKeyToSendMs: stamps.sendAt! - stamps.firstKeyAt! };
   }
   const trust = page.getByRole('group', { name: 'Trust this folder?' });
   await expect.poll(async () => {
@@ -147,13 +159,17 @@ async function release(page: Page, id: string, label: string): Promise<void> {
   await expect.poll(() => rowsOf(journalPath).find((r) => r.direction === 'meta' && r.frame?.event === 'exit')?.frame?.reason ?? null, { timeout: RELEASE_MS, message: `${label}: the engine was released as idle` }).toBe('idle');
 }
 
-const markersOf = (before: { body: Record<string, unknown> }, after: { body: Record<string, unknown> }) => ({ before: cacheMarkers(before.body), after: cacheMarkers(after.body) });
-function compare(stub: ModelStub, previous: number, k: number, split: number, label: string): { prefix: PrefixReading; markers: { before: CacheMarker[]; after: CacheMarker[] } } {
+function compare(stub: ModelStub, previous: number, k: number, split: number, label: string): Comparison {
   const before = turnRequest(stub.requests, tagOf(previous), { before: split });
   const after = turnRequest(stub.requests, tagOf(k), { after: split });
   if (before === null || after === null) throw new Error(`${label}: the stand-in kept no ${before === null ? `turn ${previous} request before the stop` : `turn ${k} request after the resume`}`);
-  return { prefix: comparePrefix(before.body, after.body), markers: markersOf(before, after) };
+  return {
+    prefix: comparePrefix(before.body, after.body),
+    markers: { before: cacheMarkers(before.body), after: cacheMarkers(after.body) },
+    tools: { before: toolVisibility(before.body, TOOL_NAMES), after: toolVisibility(after.body, TOOL_NAMES) },
+  };
 }
+const unseen = (tools: Visibility) => Object.entries(tools).filter(([, how]) => how === 'absent').map(([name]) => name);
 
 async function measureSize(size: (typeof SIZES)[number], stub: ModelStub, roots: string[], open: (text: string) => string): Promise<SizeRecord> {
   const out: SizeRecord = { label: size.label, transcript: null, control: null, runs: [], error: null };
@@ -193,12 +209,14 @@ async function measureSize(size: (typeof SIZES)[number], stub: ModelStub, roots:
     await playTurn(maws, stub, id, first, { timed: false, label: `${size.label} first turn` });
     const split = stub.requests.length;
     await playTurn(maws, stub, id, first + 1, { timed: false, label: `${size.label} control turn` });
-    const control = compare(stub, first, first + 1, split, `${size.label} control`);
-    out.control = { ...control.prefix, markers: control.markers };
+    out.control = compare(stub, first, first + 1, split, `${size.label} control`);
+    // the premise: both servers' tools reach the model, listed, deferred or named, before any release
+    const missing = [...new Set([...unseen(out.control.tools.before), ...unseen(out.control.tools.after)])];
+    if (missing.length > 0) throw new Error(`${size.label}: the premise failed: ${missing.join(', ')} did not reach the model before any release`);
     for (let i = 1; i <= RESUMES; i++) {
       const k = turn + 1;
       const label = `${size.label} resume ${i}`;
-      const run: Run = { k: i, sendToPaintMs: null, firstKeyToSendMs: null, launchToReadyMs: null, prefix: null, markers: null, serversConnected: null, error: null };
+      const run: Run = { k: i, sendToPaintMs: null, firstKeyToPaintMs: null, firstKeyToSendMs: null, launchToReadyMs: null, compared: null, serversConnected: null, error: null };
       out.runs.push(run);
       try {
         await release(page, id, label);
@@ -208,6 +226,7 @@ async function measureSize(size: (typeof SIZES)[number], stub: ModelStub, roots:
         await openTab(page, id);
         const timed = (await playTurn(maws, stub, id, k, { timed: true, label }))!;
         run.sendToPaintMs = timed.sendToPaintMs;
+        run.firstKeyToPaintMs = timed.firstKeyToPaintMs;
         run.firstKeyToSendMs = timed.firstKeyToSendMs;
         const launch = launchOf(rowsOf((await status(page, id)).journalPath));
         if (launch === null || !launch.resume) throw new Error(`${label}: the launch after the release did not resume the transcript`);
@@ -216,15 +235,11 @@ async function measureSize(size: (typeof SIZES)[number], stub: ModelStub, roots:
         run.serversConnected = Object.fromEntries(Object.keys(SERVERS).map((name) => [name, serversAfter[name]! - serversBefore[name]!]));
         const missingHooks = HOOK_NUMBERS.filter((n) => !existsSync(hookMarker(hooks, n)));
         if (missingHooks.length > 0) throw new Error(`${label}: SessionStart hook ${missingHooks.join(', ')} of 3 did not run on the resume`);
-        const silent = Object.entries(run.serversConnected).filter(([, n]) => n < 1).map(([name]) => name);
-        if (silent.length > 0) throw new Error(`${label}: the resumed engine did not start the ${silent.join(' and ')} server`);
-        const compared = compare(stub, k - 1, k, stopAt, label);
-        run.prefix = compared.prefix;
-        run.markers = compared.markers;
+        run.compared = compare(stub, k - 1, k, stopAt, label);
       } catch (error) {
         run.error = open(message(error));
       }
-      console.log(`[release-cost] ${label}: Send to first row ${run.sendToPaintMs === null ? 'none' : `${Math.round(run.sendToPaintMs)} ms`}, launch to ready ${run.launchToReadyMs ?? 'none'} ms, prefix ${run.prefix === null ? 'not compared' : run.prefix.identical ? 'identical' : `differs at ${run.prefix.firstDifference} (${run.prefix.rewriteBytes} bytes written again)`}, markers ${run.markers === null ? 'not read' : [...new Set([...run.markers.before, ...run.markers.after].map((m) => m.ttl))].join(', ') || 'none'}${run.error === null ? '' : `; failed: ${run.error.split('\n')[0]}`}`);
+      console.log(`[release-cost] ${label}: ${runLine(run)}`);
       if (run.error !== null) break; // a run that did not release or resume leaves the session where the next one cannot start
     }
   } catch (error) {
@@ -242,7 +257,18 @@ async function measureSize(size: (typeof SIZES)[number], stub: ModelStub, roots:
   return out;
 }
 
-const lifetimesOf = (markers: { before: CacheMarker[]; after: CacheMarker[] } | null) => (markers === null ? [] : [...new Set([...markers.before, ...markers.after].flatMap((m) => (m.ms === null ? [] : [m.ms])))]);
+const ms = (n: number | null) => (n === null ? 'none' : `${Math.round(n)} ms`);
+// A comparison in a few words: where it first differs, how many segments differ, and what the earlier request had cached
+// that would still be held `idleMs` later (a resume's: the default idle time; a live turn's: none) and the later one did
+// not repeat
+function comparisonLine(c: Comparison | null, idleMs: number): string {
+  if (c === null) return 'not compared';
+  const ttls = [...new Set([...c.markers.before, ...c.markers.after].map((m) => m.ttl))].join(', ') || 'none';
+  const gone = unseen(c.tools.after).filter((name) => !unseen(c.tools.before).includes(name));
+  const prefix = c.prefix.identical ? 'identical' : `differs at ${c.prefix.firstDifference} (${c.prefix.differences.length} segments; ${costAt(c.prefix, idleMs).lostBytes} bytes of live cache not repeated)`;
+  return `prefix ${prefix}, markers ${ttls}${gone.length === 0 ? '' : `, ${gone.join(', ')} no longer reach the model`}`;
+}
+const runLine = (run: Run) => `Send to first row ${ms(run.sendToPaintMs)} (first key to first row ${ms(run.firstKeyToPaintMs)}), launch to ready ${ms(run.launchToReadyMs)}, ${comparisonLine(run.compared, DEFAULT_IDLE_MS)}${run.error === null ? '' : `; failed: ${run.error.split('\n')[0]}`}`;
 
 test('what a release costs: Send to first row after an idle release, and what the resume re-sends, on the pinned engine at 1 MB and 100 MB (M16)', async () => {
   const engine = realEngine();
@@ -258,20 +284,18 @@ test('what a release costs: Send to first row after an idle release, and what th
     await stub?.close();
   }
 
+  // each size against its own control, the verdict weighing the product's default idle time
   const summaries = sizes.map((s) => summarizeSize(s.label, SIZES.find((z) => z.label === s.label)!.bytes, s.runs.map((run): ReleaseRun => ({
-    k: run.k, sendToPaintMs: run.sendToPaintMs, launchToReadyMs: run.launchToReadyMs,
-    firstDifference: run.prefix?.firstDifference ?? null, rewriteBytes: run.prefix?.rewriteBytes ?? null,
-    lifetimesMs: lifetimesOf(run.markers), error: run.error ?? (run.prefix === null ? 'not compared' : null),
-  }))));
-  const control = sizes.find((s) => s.control !== null)?.control ?? null;
-  const verdict = releaseCostVerdict(summaries, { idleMs: DEFAULT_IDLE_MS, control: control === null ? null : { firstDifference: control.firstDifference } });
-  const ms = (n: number | null) => (n === null ? 'none' : `${Math.round(n)} ms`);
-  const line = `release-cost: ${summaries.map((s) => `${s.label} Send to first row median ${ms(s.medianSendToPaintMs)} (launch to ready ${ms(s.medianLaunchToReadyMs)}; ${s.counted} of ${RESUMES} runs), prefix identical on ${s.identical} of ${s.compared}`).join('; ')}; the live control's prefix ${control === null ? 'not compared' : control.identical ? 'identical' : `differs at ${control.firstDifference}`}; cache lifetimes ${[...new Set(summaries.flatMap((s) => s.lifetimesMs))].map((l) => `${l / 60_000} min`).join(', ') || 'none named'}. ${verdict.join(' ')}`;
+    k: run.k, sendToPaintMs: run.sendToPaintMs, firstKeyToPaintMs: run.firstKeyToPaintMs, launchToReadyMs: run.launchToReadyMs,
+    prefix: run.compared?.prefix ?? null, error: run.error,
+  })), { control: s.control?.prefix ?? null, idleMs: DEFAULT_IDLE_MS }));
+  const verdict = releaseCostVerdict(summaries, { idleMs: DEFAULT_IDLE_MS });
+  const line = `release-cost: ${summaries.map((s, i) => `${s.label} Send to first row median ${ms(s.medianSendToPaintMs)} (first key to first row ${ms(s.medianFirstKeyToPaintMs)}; launch to ready ${ms(s.medianLaunchToReadyMs)}; ${s.counted} of ${RESUMES} runs), prefix identical on ${s.identical} of ${s.compared}, its live control ${comparisonLine(sizes[i]!.control, 0)}, cache lifetimes ${s.lifetimes.join(', ') || 'none named'}`).join('; ')}. ${verdict.join(' ')}`;
   const info = test.info();
   mkdirSync(info.project.outputDir, { recursive: true });
   writeFileSync(join(info.project.outputDir, 'release-cost.json'), `${JSON.stringify({
     line, verdict, sha: process.env.GITHUB_SHA ?? null, runId: process.env.GITHUB_RUN_ID ?? null, load,
-    engine: { kind: 'pinned engine', bin: engine.bin.replace(homedir(), '~'), version: engine.version, sessionStartHooks: 3, sessionStartHookMs: 200, mcpServers: SERVERS, api: 'the loopback Messages stand-in on the gateway route' },
+    engine: { kind: 'pinned engine', version: engine.version, sessionStartHooks: 3, sessionStartHookMs: 200, mcpServers: SERVERS, api: 'the loopback Messages stand-in on the gateway route' },
     release: { path: 'the idle release, with no client holding the session (its tab closed)', idleMs: IDLE_MS, verdictIdleMs: DEFAULT_IDLE_MS },
     transcripts: { tailBytes: TAIL_BYTES },
     summaries, sizes,
@@ -280,7 +304,7 @@ test('what a release costs: Send to first row after an idle release, and what th
   info.annotations.push({ type: 'release-cost', description: line });
 
   const failures = sizes.flatMap((s) => [...(s.error === null ? [] : [`${s.label}: ${s.error}`]), ...s.runs.flatMap((r) => (r.error === null ? [] : [`${s.label} resume ${r.k}: ${r.error}`]))]);
-  expect(failures, 'every run released, resumed with its hooks and servers, painted its reply, and was compared').toEqual([]);
+  expect(failures, 'both servers\' tools reached the model before any release, and every run released, resumed with its hooks, painted its reply, and was compared').toEqual([]);
   expect(sizes.map((s) => s.runs.length), 'five resumes at each size').toEqual(SIZES.map(() => RESUMES));
 });
 

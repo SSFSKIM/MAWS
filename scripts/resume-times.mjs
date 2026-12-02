@@ -1,23 +1,33 @@
-// How long resumed sessions took to start on a real profile, read from what the engine host already keeps
-// (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, M16: the real-profile figure of what a release costs).
-// A person runs it on their own machine; it writes nothing and starts nothing:
+// How long resumed sessions took to start on a real profile, and which cache lifetime the engine's requests used there,
+// read from what the engine host and the engine already keep (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md,
+// M16: the real-profile figures of what a release costs). A person runs it on their own machine; it writes nothing,
+// starts nothing and signals nothing:
 //
 //   node scripts/resume-times.mjs [--profile <dir>] [--claude-dir <dir>]
+//   node scripts/resume-times.mjs cache [--claude-dir <dir>]
 //
 // --profile is the profile's data directory (default ~/Library/Application Support/MAWS); --claude-dir is the engine's
 // store, where its transcripts are (default $CLAUDE_CONFIG_DIR, else ~/.claude).
 //
-// What it reads. Every engine launch has a journal, `<profile>/engine-host/journal/<session>/<launch>.jsonl`, whose
-// first row is the `spawn` row (the engine's arguments) and which gets an `initialize` row when the engine has answered
-// its handshake, just before the session reads as ready (src/engine-host/session.ts). A launch is a resume when its
-// spawn's arguments name `--resume`; its time is the spawn row's `at` to the initialize row's. A launch that wrote an
-// `exit` row first ended before it was ready. Only the first rows of each launch's first file are read. The resumed
-// transcript's size is read from the engine's store by `stat` alone (`projects/<the folder's slug>/<id>.jsonl`): its
-// size now, which may have grown since that launch. Journals are kept 30 days, 20 launches a session.
+// Resume times. Every engine launch has a journal, `<profile>/engine-host/journal/<session>/<launch>.jsonl`, whose
+// `spawn` row holds the engine's arguments and which gets an `initialize` row when the engine has answered its
+// handshake, just before the session reads as ready (src/engine-host/session.ts). A launch is a resume when its spawn's
+// arguments name `--resume`; its time is the spawn row's `at` to the first initialize row's after it. A launch that
+// wrote an `exit` row first ended before it was ready; one with neither in its first rows has no ready stamp. Only the
+// first rows of each launch's first file are read. The resumed transcript's size is read by `stat` alone
+// (`projects/<the folder's slug>/<id>.jsonl`): its size now, which may have grown since that launch. Journals are kept
+// 30 days, 20 launches a session.
 //
-// What it prints: counts, durations in milliseconds and transcript size buckets (doubling from 1 MiB), nothing else.
-// No session id, folder, time of day or text from the journals or transcripts is printed.
-import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs';
+// Cache lifetime (`cache`). Each reply the engine records carries the API's usage, whose `cache_creation` splits the
+// tokens written to the cache into those kept five minutes and those kept an hour. The two totals are summed over the
+// engine store's transcripts (every `.jsonl` under `projects/`, subagents' included) changed in the last CACHE_DAYS days,
+// at most the CACHE_FILES most recent, each reply counted once (a reply's blocks are recorded on lines of their own,
+// each with the same usage). Only lines naming those fields are parsed, and nothing but the two counts is kept.
+//
+// What it prints: counts, durations in milliseconds, transcript size buckets (doubling from 1 MiB) and the two token
+// totals, nothing else. No session id, folder, file name, time of day or text from the journals or transcripts, and no
+// error's own text (which would carry a path): a file or directory that cannot be read is counted as skipped.
+import { createReadStream, lstatSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import process from 'node:process';
@@ -26,6 +36,8 @@ import { createInterface } from 'node:readline';
 const MIB = 1_048_576;
 const LAUNCH_FILE = /^[A-Za-z0-9_-]+\.jsonl$/; // a launch's first file; its rotations are `<launch>.<n>.jsonl`
 const HEAD_ROWS = 5_000; // the handshake is answered within the first rows; a launch with none by here is not read further
+export const CACHE_DAYS = 30;
+export const CACHE_FILES = 2_000;
 
 /** A size bucket in MiB, doubling from 1 (src/engine-host/load-counts.ts's sizeBucketMiB). */
 export function sizeBucket(bytes) {
@@ -35,8 +47,8 @@ export function sizeBucket(bytes) {
 
 /**
  * A launch from its first rows: whether it resumes, what (the resumed id and the folder), and its milliseconds from the
- * spawn row to the first initialize row after it, or null with `ended` when an exit row came first. Null when the rows
- * hold no spawn row.
+ * spawn row to the first initialize row after it; null, with `ended`, when an exit row came first, and null with no
+ * ready stamp when neither came. Null when the rows hold no spawn row.
  */
 export function launchOf(rows) {
   const spawn = rows.find((row) => row?.direction === 'meta' && row.frame?.event === 'spawn');
@@ -50,25 +62,47 @@ export function launchOf(rows) {
   return { resume, sessionId: resume ? args[at + 1] : null, cwd: typeof spawn.frame.cwd === 'string' ? spawn.frame.cwd : null, readyMs: Number.isFinite(readyMs) ? readyMs : null, ended: end?.frame.event === 'exit' };
 }
 
+// Each line of a file until `visit` answers false, the stream destroyed however the reading ends; a read error rejects
+async function eachLine(file, visit) {
+  const input = createReadStream(file, { encoding: 'utf8' });
+  const lines = createInterface({ input, crlfDelay: Infinity });
+  const failed = new Promise((_, reject) => input.once('error', reject));
+  failed.catch(() => {});
+  const reading = (async () => {
+    for await (const line of lines) if (visit(line) === false) break;
+  })();
+  reading.catch(() => {});
+  try {
+    await Promise.race([reading, failed]);
+  } finally {
+    lines.close();
+    input.destroy();
+  }
+}
+
 // The first rows of a launch file, up to its first initialize or exit after the spawn, a line that does not parse skipped
 async function headRows(file) {
   const rows = [];
-  const lines = createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
-  try {
-    for await (const line of lines) {
-      let row;
-      try {
-        row = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      rows.push(row);
-      if (rows.length >= HEAD_ROWS || (row?.direction === 'meta' && (row.frame?.event === 'initialize' || row.frame?.event === 'exit') && rows.length > 1)) break;
+  await eachLine(file, (line) => {
+    let row;
+    try {
+      row = JSON.parse(line);
+    } catch {
+      return true;
     }
-  } finally {
-    lines.close();
-  }
+    rows.push(row);
+    return !(rows.length >= HEAD_ROWS || (row?.direction === 'meta' && (row.frame?.event === 'initialize' || row.frame?.event === 'exit') && rows.length > 1));
+  });
   return rows;
+}
+
+// A directory's names, or null when it cannot be read
+function namesIn(dir) {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return null;
+  }
 }
 
 // The resumed transcript's size now: the folder's slug first, then any project directory holding that id
@@ -76,7 +110,7 @@ function transcriptBytes(claudeDir, cwd, sessionId) {
   const projects = join(claudeDir, 'projects');
   const name = `${sessionId}.jsonl`;
   const candidates = cwd === null ? [] : [join(projects, cwd.replace(/[^a-zA-Z0-9]/g, '-'), name)];
-  if (existsSync(projects)) for (const dir of readdirSync(projects)) candidates.push(join(projects, dir, name));
+  for (const dir of namesIn(projects) ?? []) candidates.push(join(projects, dir, name));
   for (const file of candidates) {
     try {
       return statSync(file).size;
@@ -87,21 +121,43 @@ function transcriptBytes(claudeDir, cwd, sessionId) {
   return null;
 }
 
-/** Every resumed launch in the profile's journals: `{ readyMs, bucketMiB }`, null where not ready or not found. */
+/**
+ * Every resumed launch in the profile's journals, `{ readyMs, ended, bucketMiB }` (null where not ready or not found),
+ * and how many journal directories and files could not be read.
+ */
 export async function readResumes({ profile, claudeDir }) {
   const root = join(profile, 'engine-host', 'journal');
-  if (!existsSync(root)) return [];
-  const out = [];
-  for (const session of readdirSync(root)) {
-    const dir = join(root, session);
-    if (!statSync(dir).isDirectory()) continue;
-    for (const name of readdirSync(dir).filter((n) => LAUNCH_FILE.test(n))) {
-      const launch = launchOf(await headRows(join(dir, name)));
+  const resumes = [];
+  let skipped = 0;
+  const sessions = namesIn(root);
+  if (sessions === null) {
+    try {
+      lstatSync(root);
+      skipped += 1; // there, but not readable as a directory
+    } catch {
+      // no journals at all
+    }
+    return { resumes, skipped };
+  }
+  for (const session of sessions) {
+    const names = namesIn(join(root, session));
+    if (names === null) {
+      skipped += 1;
+      continue;
+    }
+    for (const name of names.filter((n) => LAUNCH_FILE.test(n))) {
+      let launch;
+      try {
+        launch = launchOf(await headRows(join(root, session, name)));
+      } catch {
+        skipped += 1;
+        continue;
+      }
       if (launch === null || !launch.resume) continue;
-      out.push({ readyMs: launch.readyMs, bucketMiB: sizeBucket(transcriptBytes(claudeDir, launch.cwd, launch.sessionId)) });
+      resumes.push({ readyMs: launch.readyMs, ended: launch.ended, bucketMiB: sizeBucket(transcriptBytes(claudeDir, launch.cwd, launch.sessionId)) });
     }
   }
-  return out;
+  return { resumes, skipped };
 }
 
 const ms = (n) => `${Math.round(n).toLocaleString('en-US')} ms`;
@@ -112,15 +168,23 @@ function median(values) {
   return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 const nearestRank = (values, p) => [...values].sort((a, b) => a - b)[Math.max(0, Math.ceil(p * values.length) - 1)];
+const skippedLine = (skipped, one, many) => (skipped === 0 ? [] : [skipped === 1 ? `1 ${one} could not be read and was skipped` : `${skipped} ${many} could not be read and were skipped`]);
 
-/** The printed reading: counts, durations and size buckets only. */
-export function report(resumes) {
-  if (resumes.length === 0) return 'resume-times: no resumed launch in this profile’s engine-host journals\n';
+// The launches that are not ready, in words: an exit row came first, or neither row did
+const notReadyParts = (of) => {
+  const ended = of.filter((r) => r.readyMs === null && r.ended).length;
+  const unstamped = of.filter((r) => r.readyMs === null && !r.ended).length;
+  return [...(ended > 0 ? [`${ended} ended before ready`] : []), ...(unstamped > 0 ? [`${unstamped} with no ready stamp`] : [])];
+};
+
+/** The printed reading of resume times: counts, durations and size buckets only. */
+export function report({ resumes, skipped }) {
+  if (resumes.length === 0) return `${['resume-times: no resumed launch in this profile’s engine-host journals', ...skippedLine(skipped, 'journal file or directory', 'journal files or directories')].join('\n')}\n`;
   const ready = resumes.filter((r) => r.readyMs !== null);
-  const ended = resumes.length - ready.length;
   const lines = [
     `resume-times: ${resumes.length} resumed launches in this profile’s engine-host journals`,
-    `launch to ready, from the engine’s spawn row to its initialize row: ${ready.length} ready, ${ended} ended before it was ready`,
+    `launch to ready, from the engine’s spawn row to its initialize row: ${[`${ready.length} ready`, ...notReadyParts(resumes)].join(', ')}`,
+    ...skippedLine(skipped, 'journal file or directory', 'journal files or directories'),
   ];
   if (ready.length > 0) {
     const times = ready.map((r) => r.readyMs);
@@ -131,15 +195,90 @@ export function report(resumes) {
   for (const bucket of buckets) {
     const of = resumes.filter((r) => r.bucketMiB === bucket);
     const times = of.flatMap((r) => (r.readyMs === null ? [] : [r.readyMs]));
-    const notReady = of.length - times.length;
-    const parts = [...(times.length > 0 ? [`${times.length} ready, median ${ms(median(times))}`] : []), ...(notReady > 0 ? [`${notReady} ended before ready`] : [])];
-    lines.push(`  ${bucketLabel(bucket).padEnd(11)} ${parts.join('; ')}`);
+    lines.push(`  ${bucketLabel(bucket).padEnd(11)} ${[...(times.length > 0 ? [`${times.length} ready, median ${ms(median(times))}`] : []), ...notReadyParts(of)].join('; ')}`);
   }
   if (ready.length > 0) {
     lines.push('each ready launch, slowest first:');
     for (const r of [...ready].sort((a, b) => b.readyMs - a.readyMs)) lines.push(`  ${ms(r.readyMs)}  ${bucketLabel(r.bucketMiB)}`);
   }
   return `${lines.join('\n')}\n`;
+}
+
+// Every transcript under `dir`, with its modification time; symbolic links are not followed
+function transcriptsUnder(dir, out, failed) {
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    failed.count += 1;
+    return;
+  }
+  for (const entry of entries) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) transcriptsUnder(path, out, failed);
+    else if (entry.isFile() && entry.name.endsWith('.jsonl')) {
+      try {
+        out.push({ path, mtimeMs: statSync(path).mtimeMs });
+      } catch {
+        failed.count += 1;
+      }
+    }
+  }
+}
+
+const tokens = (value) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0);
+
+/**
+ * The tokens the engine store's recent transcripts wrote to the cache for five minutes and for an hour: the transcripts
+ * changed in the last `days` days, at most the `files` most recent, each reply's usage counted once.
+ */
+export async function readCacheLifetimes({ claudeDir, days = CACHE_DAYS, files = CACHE_FILES, now = Date.now() }) {
+  const found = [];
+  const failed = { count: 0 };
+  const projects = join(claudeDir, 'projects');
+  if (namesIn(projects) !== null) transcriptsUnder(projects, found, failed);
+  const recent = found.filter((f) => f.mtimeMs >= now - days * 86_400_000).sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, files);
+  let fiveMinute = 0;
+  let oneHour = 0;
+  let read = 0;
+  for (const { path } of recent) {
+    const seen = new Set(); // each reply's ids, this file only, so a reply recorded across lines counts once
+    try {
+      await eachLine(path, (line) => {
+        if (!line.includes('"ephemeral_')) return true;
+        let row;
+        try {
+          row = JSON.parse(line);
+        } catch {
+          return true;
+        }
+        const usage = row?.message?.usage?.cache_creation;
+        if (usage === null || typeof usage !== 'object') return true;
+        const id = `${row.message.id ?? ''}\u0000${row.requestId ?? ''}`;
+        if (id !== '\u0000') {
+          if (seen.has(id)) return true;
+          seen.add(id);
+        }
+        fiveMinute += tokens(usage.ephemeral_5m_input_tokens);
+        oneHour += tokens(usage.ephemeral_1h_input_tokens);
+        return true;
+      });
+      read += 1;
+    } catch {
+      failed.count += 1;
+    }
+  }
+  return { fiveMinute, oneHour, read, skipped: failed.count, days, files };
+}
+
+/** The printed reading of cache lifetimes: the two totals, with what they were read over. */
+export function cacheReport({ fiveMinute, oneHour, read, skipped, days, files }) {
+  return `${[
+    `cache-lifetime: tokens the engine wrote to the cache, over its transcripts changed in the last ${days} days (at most the ${files.toLocaleString('en-US')} most recent; ${read.toLocaleString('en-US')} read)`,
+    ...skippedLine(skipped, 'transcript file or directory', 'transcript files or directories'),
+    `kept 5 minutes: ${fiveMinute.toLocaleString('en-US')}`,
+    `kept 1 hour: ${oneHour.toLocaleString('en-US')}`,
+  ].join('\n')}\n`;
 }
 
 function option(argv, name) {
@@ -150,13 +289,20 @@ function option(argv, name) {
 }
 
 // Run as a script, never when imported: e2e/release-cost.spec.ts imports `launchOf` through Playwright's CommonJS
-// transform, where neither import.meta nor a top-level await is allowed, so the check reads the script's name
+// transform, where neither import.meta nor a top-level await is allowed, so the check reads the script's name. A failure
+// is told in fixed words: an error's own text would carry a path.
 if (process.argv[1] !== undefined && basename(process.argv[1]) === 'resume-times.mjs') {
-  const argv = process.argv.slice(2);
-  const profile = option(argv, 'profile') ?? join(homedir(), 'Library', 'Application Support', 'MAWS');
-  const claudeDir = option(argv, 'claude-dir') ?? (process.env.CLAUDE_CONFIG_DIR ? resolve(process.env.CLAUDE_CONFIG_DIR) : join(homedir(), '.claude'));
-  readResumes({ profile, claudeDir }).then((resumes) => process.stdout.write(report(resumes)), (error) => {
-    process.stderr.write(`resume-times: ${error instanceof Error ? error.message : String(error)}\n`);
+  const fail = (what) => {
+    process.stderr.write(`resume-times: ${what}\n`);
     process.exitCode = 1;
-  });
+  };
+  try {
+    const argv = process.argv.slice(2);
+    const profile = option(argv, 'profile') ?? join(homedir(), 'Library', 'Application Support', 'MAWS');
+    const claudeDir = option(argv, 'claude-dir') ?? (process.env.CLAUDE_CONFIG_DIR ? resolve(process.env.CLAUDE_CONFIG_DIR) : join(homedir(), '.claude'));
+    const reading = argv[0] === 'cache' ? readCacheLifetimes({ claudeDir }).then(cacheReport) : readResumes({ profile, claudeDir }).then(report);
+    reading.then((text) => process.stdout.write(text), () => fail('the reading stopped on an error, whose text is not printed since it would name a path'));
+  } catch {
+    fail('usage: node scripts/resume-times.mjs [cache] [--profile <dir>] [--claude-dir <dir>]');
+  }
 }
