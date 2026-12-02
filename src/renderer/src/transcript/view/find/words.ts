@@ -1,11 +1,11 @@
 // UX wave U3b, landing 2 (docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md, decision 27 and
 // Interfaces §J): find's one reading of what a row draws, where no pure function gives it. A part drawn through a library
 // (markdown: a bubble's text, an answer, a message to the person, a command's output) is read from the row's own drawing:
-// the mounted row's when the transcript has it, else the row's body drawn once outside the window's document, as MAWS
-// draws it (`presentation: 'local'`, no store key, so no mod's site is asked and nothing is attached), with the folds
-// that hold searched words open. And a call's line, worded by the line's own computation with what the line resolves
-// beside the cell, read from the stores' state the caller gives.
-import { createElement } from 'react';
+// the mounted row's when the transcript has it, else MAWS's own drawing of the row drawn once in a document of its own,
+// with no mod's site around it (the surface's wrapper builds its native host in the window's document), under a context
+// with no store key (`presentation: 'local'`), with the folds that hold searched words open. And a call's line, worded
+// by the line's own computation with what the line resolves beside the cell, read from the stores' state the caller gives.
+import { createElement, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import type { AttentionItem } from '@shared/graph/attention';
@@ -18,7 +18,13 @@ import { asksAsRun } from '../../surface/adapters';
 import { heldAlone, runOfOneWords } from '../../surface/Tools';
 import { blockedStateOf, cellLineWords, drawnCell, waitsForApproval } from '../cells/CellLine';
 import { Disclosures, NO_ACTIONS, TranscriptProvider, type TranscriptContextValue } from '../context';
-import { body } from '../rows/Row';
+import { ToHumanMessageRow } from '../../../owner/to-human/MessageRow';
+import { assistantPresentation } from '../../../owner/to-human/Presenter';
+import { ReportOnly } from '../../../owner/view/Message';
+import { AssistantDrawing } from '../../surface/Rows';
+import { CutTextRow } from '../rows/AssistantText';
+import { LocalCommandRow } from '../rows/LocalCommand';
+import { UserRow } from '../rows/User';
 import { FIND_PART, wordsOfScope } from './scope';
 
 // The folds whose words find searches and opens to show (§J's `opens`, §K's clips): open in the detached drawing, so it
@@ -32,6 +38,17 @@ const detachedContext = (): TranscriptContextValue => ({
 });
 
 const NO_LINE: CallLineOf = () => '';
+// MAWS's own drawing of a kind whose parts are read, as `RowView`'s body draws it where no mod's site answers
+function ownDrawing(row: Row): ReactNode {
+  switch (row.kind) {
+    case 'user': return createElement(UserRow, { row });
+    case 'assistant_text':
+      return createElement(ReportOnly, { value: row.reportOnly === true }, row.cut ? createElement(CutTextRow, { row }) : createElement(AssistantDrawing, { row, presentation: assistantPresentation(row.markdown), forHuman: false }));
+    case 'to_human': return createElement(ToHumanMessageRow, { row });
+    case 'local_command': return createElement(LocalCommandRow, { row });
+    default: return null; // no other kind has a part read from its drawing
+  }
+}
 const wordsByScope = (root: Element): Map<string, string> => new Map([...root.querySelectorAll(`[${FIND_PART}]`)].map((scope) => [scope.getAttribute(FIND_PART)!, wordsOfScope(scope)]));
 
 /** The words of the parts of a row that are read from its drawing, by scope: from the mounted row when one is given,
@@ -45,7 +62,7 @@ export function drawnWordsOf(row: Row, mounted: Element | null): Map<string, str
   inert.body.append(host);
   const root = createRoot(host);
   try {
-    flushSync(() => root.render(createElement(TranscriptProvider, { value: detachedContext() }, body(row))));
+    flushSync(() => root.render(createElement(TranscriptProvider, { value: detachedContext() }, ownDrawing(row))));
     return wordsByScope(host);
   } finally {
     root.unmount();

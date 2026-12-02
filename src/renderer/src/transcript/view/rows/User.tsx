@@ -28,6 +28,7 @@ import { useRowSession } from '../context';
 // E4d end
 import { useRegisteredBubbleEditor } from '../registry';
 import { Markdown } from '../markdown/Markdown';
+import { useSearched } from '../searched'; // UX wave U3b, landing 2 (decision 27)
 import { formatClock } from '@shared/app/date-format';
 import { Chevron, copyText } from './parts';
 import { Tip } from '../../../ui/tip';
@@ -80,6 +81,7 @@ function UserBubble({ row }: { row: UserRowData }) {
   const author = promptAuthor?.(row) ?? null; // board 525
   const renderEditor = useRegisteredBubbleEditor();
   const [open, toggle] = useDisclosure(`bubble:${row.id}`);
+  const searched = useSearched();
   const [overflows, setOverflows] = useState(false);
   // Board ticket 850: Show more and Show less move between the bound and the whole message through the shared disclosure
   // motion; the bound is the closed bubble's height as measured (unknown in a bubble mounted open, which then closes at once).
@@ -127,7 +129,7 @@ function UserBubble({ row }: { row: UserRowData }) {
             {row.comments?.map((comment, i) => <CommentParts key={`comment-${i}`} scope={`comment:${i}`} comment={comment} image={comment.attachment === undefined ? undefined : row.attachments[comment.attachment]} />) /* UX wave U5a */}
             {!row.comments && segmentScopes(row).map(({ segment, scope }, i) =>
               segment.kind === 'text' ? (
-                <div key={i} data-find-part={scope}>
+                <div key={i} data-find-part={searched ? scope : undefined}>
                   <Markdown markdown={segment.text} live={false} />
                 </div>
               ) : (
@@ -205,11 +207,12 @@ function UserBubble({ row }: { row: UserRowData }) {
 // UX wave U5a (decision 13): one comment of several, as the bubble's direct children so they keep its spacing: its chip,
 // its text, and the screenshot paired with it (drawn as the attachments below draw an image).
 function CommentParts({ comment, image, scope }: { comment: UserComment; image: Attachment | undefined; scope: string }) {
+  const searched = useSearched();
   return (
     <>
       <AnchorChip anchor={comment.anchor} />
       {comment.text.trim().length > 0 && (
-        <div data-find-part={scope}>
+        <div data-find-part={searched ? scope : undefined}>
           <Markdown markdown={comment.text} live={false} />
         </div>
       )}
@@ -241,13 +244,14 @@ function FileChip({ file }: { file: Attachment }) {
 // A pasted block: a chip in the bubble; open, its body as text in a <pre> (never markdown).
 function PastedBlock({ rowId, n, lines, attachment }: { rowId: string; n: number; lines: number; attachment: Attachment }) {
   const [open, toggle] = useDisclosure(`pasted:${rowId}:${n}`);
+  const searched = useSearched();
   return (
     <div className="transcript-pasted">
       <button type="button" className="transcript-chip transcript-disclosure" aria-expanded={open} onClick={toggle} data-find-skip="">
         <Chevron />
         {attachment.name} · {lines} lines
       </button>
-      {open && <pre className="transcript-pasted-text" data-find-part={`pasted:${n}`}>{attachment.text}</pre>}
+      {open && <pre className="transcript-pasted-text" data-find-part={searched ? `pasted:${n}` : undefined}>{attachment.text}</pre>}
     </div>
   );
 }

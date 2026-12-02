@@ -13,10 +13,12 @@ import { useDisclosureMotion } from '../../../ui/disclosure';
 import { COMMAND_LINE, commandLead } from '../../model/copy';
 import type { Row } from '../../model/rows';
 import { useDisclosure } from '../context';
+import { useSearched } from '../searched'; // UX wave U3b, landing 2 (decision 27)
 import { Markdown } from '../markdown/Markdown';
 import { closedBound, drawnLineBoxes, lineHeightOf } from './command-bound';
 
 export function LocalCommandRow({ row }: { row: Extract<Row, { kind: 'local_command' }> }) {
+  const searched = useSearched();
   const [open, toggle] = useDisclosure(`line:${row.id}`);
   const [bound, setBound] = useState<number | null>(null);
   // Board ticket 850: Show more and Show less move between the bound and the whole output through the shared disclosure
@@ -51,7 +53,7 @@ export function LocalCommandRow({ row }: { row: Extract<Row, { kind: 'local_comm
       <div className="transcript-command-body">
         <div className="transcript-command-text">
           {row.lone && row.run && <span className="transcript-command-name">{commandLead(row.run)}</span>}
-          <div ref={output} className="transcript-command-output" data-find-part="output" data-open={open ? '' : undefined} data-collapsed={cut && !open ? '' : undefined} style={cut && !open ? ({ '--command-bound': `${bound}px` } as CSSProperties) : undefined}>
+          <div ref={output} className="transcript-command-output" data-find-part={searched ? 'output' : undefined} data-open={open ? '' : undefined} data-collapsed={cut && !open ? '' : undefined} style={cut && !open ? ({ '--command-bound': `${bound}px` } as CSSProperties) : undefined}>
             {row.plain ? <pre>{row.text}</pre> : <Markdown markdown={row.text} live={false} />}
           </div>
         </div>

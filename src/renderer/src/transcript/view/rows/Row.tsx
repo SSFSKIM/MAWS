@@ -39,7 +39,6 @@ import { TimeRow } from './Time';
 import { ToHumanMessageRow } from '../../../owner/to-human/MessageRow'; // P4-R7
 import { isMessageStop } from '../../model/navigation'; // UX wave U3b, landing 2 (M7): the arrows read the mark alone
 
-// UX wave U3b, landing 2 (Interfaces §J): exported for find's detached drawing of a row (`view/find/words.ts`)
 export function body(row: Row) {
   switch (row.kind) {
     case 'time': return <SurfaceFollower row={row}><TimeRow row={row} /></SurfaceFollower>; // UX wave U2b (§E): drawn while the row after it is

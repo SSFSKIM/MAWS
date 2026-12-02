@@ -9,16 +9,18 @@ import { liveBuffer, useTranscriptStore } from '../../../stores/transcript';
 import type { Row } from '../../model/rows';
 import { useTranscriptContext } from '../context';
 import { Markdown } from '../markdown/Markdown';
+import { useSearched } from '../searched'; // UX wave U3b, landing 2 (decision 27)
 
 export function AssistantTextRow({ row, text }: { row: Extract<Row, { kind: 'assistant_text' }>; text?: string }) {
   const { storeKey } = useTranscriptContext();
   const buffer = useTranscriptStore((state) => liveBuffer(state.entries[storeKey], row));
   const markdown = text ?? buffer ?? row.markdown;
+  const searched = useSearched();
   if (!row.live && markdown.trim() === '') return null;
   const streaming = row.live ? assistantPresentation(markdown, true) : null;
   if (streaming) return streaming.render({ live: true });
   return (
-    <div className={row.phase === 'answer' || row.forHuman ? 'transcript-answer' : 'transcript-commentary'} data-find-part={row.live ? undefined : 'text'}>
+    <div className={row.phase === 'answer' || row.forHuman ? 'transcript-answer' : 'transcript-commentary'} data-find-part={searched && !row.live ? 'text' : undefined}>
       <Markdown markdown={markdown} live={row.live} />
     </div>
   );
@@ -39,12 +41,13 @@ export const PARTWAY_NOTE = 'starts partway';
 // the mirror classed them (an ellipsis before a fence glued to its tag would hide the fence from the one reading).
 export function CutTextRow({ row }: { row: Extract<Row, { kind: 'assistant_text' }> }) {
   const { markdown } = row;
+  const searched = useSearched();
   return (
     <div className="transcript-cut" data-cut="" data-partway={row.partway ? '' : undefined}>
       <div className="transcript-cut-note">{row.partway ? `${CUT_NOTE} · ${PARTWAY_NOTE}` : CUT_NOTE}</div>
       {row.partway && <span className="transcript-cut-partway" aria-hidden="true">…</span>}
       {/* UX wave U3b, landing 2 (decision 27): its words are the searched part, its note is not */}
-      <div data-find-part="text">{hasMessages(markdown) ? <MarkedText text={markdown} live={false} /> : <Markdown markdown={markdown} live={false} />}</div>
+      <div data-find-part={searched ? 'text' : undefined}>{hasMessages(markdown) ? <MarkedText text={markdown} live={false} /> : <Markdown markdown={markdown} live={false} />}</div>
     </div>
   );
 }

@@ -1,9 +1,9 @@
 // UX wave U3b, landing 2 (docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md, decision 27,
 // Interfaces §J and §K): the one walk over a searched part's scope. Its words are the scope's text nodes in order, what
-// the list below names left out, with a line break between blocks and where drawn chrome stood; the ranges of a query
-// are found by that same walk over the same nodes, so each match counted in a scope's words has one range, whose drawn
-// text is the match.
-import { matchesIn } from '../../model/find';
+// the list below names left out, with a break (`BREAK`, which no query matches) between blocks and where drawn chrome
+// stood; the ranges of a query are found by that same walk over the same nodes, so each match counted in a scope's words
+// has one range, whose drawn text is the match.
+import { BREAK, matchesIn } from '../../model/find';
 
 export const FIND_PART = 'data-find-part'; // a searched part's scope
 export const FIND_SKIP = 'data-find-skip'; // chrome inside a scope
@@ -29,7 +29,7 @@ const UNDRAWN = '[hidden], output.sr-only';
 const BLOCKS = new Set(['ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'DD', 'DETAILS', 'DIV', 'DL', 'DT', 'FIGCAPTION', 'FIGURE', 'FOOTER', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HEADER', 'HR', 'LI', 'MAIN', 'NAV', 'OL', 'P', 'PRE', 'SECTION', 'SUMMARY', 'TABLE', 'TBODY', 'TD', 'TFOOT', 'TH', 'THEAD', 'TR', 'UL']);
 const isBlock = (element: Element) => BLOCKS.has(element.tagName) || element.classList.contains('block');
 
-// The walk: each text node with its words, and a line break (no node) between blocks and for skipped chrome, never two
+// The walk: each text node with its words, and a break (no node) between blocks and for skipped chrome, never two
 // together and none at either end
 interface Piece { node: Text | null; text: string; start: number }
 function walk(scope: Element): Piece[] {
@@ -42,7 +42,7 @@ function walk(scope: Element): Piece[] {
   };
   const lineBreak = () => {
     if (broken) return;
-    push(null, '\n');
+    push(null, BREAK);
     broken = true;
   };
   const visit = (parent: Node) => {
@@ -78,8 +78,8 @@ function walk(scope: Element): Piece[] {
 
 const wordsOf = (pieces: readonly Piece[]) => pieces.map((piece) => piece.text).join('');
 
-/** The words a scope draws: its text nodes in order, with the skipped subtrees left out and a line break between blocks
- *  (and where a skipped subtree stood, so that no match runs through chrome). */
+/** The words a scope draws: its text nodes in order, with the skipped subtrees left out and a break between blocks (and
+ *  where a skipped subtree stood, so that no match runs through chrome). */
 export function wordsOfScope(scope: Element): string {
   return wordsOf(walk(scope));
 }
@@ -89,12 +89,15 @@ export function rangesIn(scope: Element, foldedQuery: string): Range[] {
   const pieces = walk(scope);
   const texts = pieces.filter((piece): piece is Piece & { node: Text } => piece.node !== null);
   // A match's start is in the text node that holds its first character, its end in the one that holds its last: a match
-  // holds no line break between blocks, which belongs to no node
-  const startOf = (offset: number) => texts.find((piece) => offset < piece.start + piece.text.length)!;
-  const endOf = (offset: number) => texts.find((piece) => offset <= piece.start + piece.text.length)!;
+  // holds no break, which belongs to no node. The matches come left to right, so one cursor walks the nodes once.
+  let at = 0;
+  const holding = (offset: number, inclusive: boolean) => {
+    while (inclusive ? offset > texts[at].start + texts[at].text.length : offset >= texts[at].start + texts[at].text.length) at += 1;
+    return texts[at];
+  };
   return matchesIn(wordsOf(pieces), foldedQuery).map(({ start, end }) => {
-    const first = startOf(start);
-    const last = endOf(end);
+    const first = holding(start, false);
+    const last = holding(end, true);
     const range = scope.ownerDocument.createRange();
     range.setStart(first.node, start - first.start);
     range.setEnd(last.node, end - last.start);

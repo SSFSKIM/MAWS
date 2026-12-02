@@ -16,6 +16,7 @@ import { shortCommand } from '../../model/short-command';
 import type { Cell, TurnId } from '../../model/rows';
 import { useDisclosure, useRowSession, useTranscriptContext } from '../context';
 import { useFoldOnClick } from '../fold-on-click';
+import { useSearched } from '../searched'; // UX wave U3b, landing 2 (decision 27)
 import { Chevron, LineCounts } from '../rows/parts';
 import { CellDetailView } from './CellDetail';
 
@@ -160,6 +161,7 @@ export function CellLine({ cell: model, turnId, focusable = false, standalone = 
   // while find holds the current match in it, through a disclosure of the view's own that only find opens
   const line = cellLineWords(cell, useContext(FilePathsContext), { waiting, label });
   const [whole] = useDisclosure(`label:${cell.id}`);
+  const searched = useSearched();
   const foldOnClick = useFoldOnClick(cell.expanded, toggle, head); // the owner's ruling (obs4): an open call folds at a click on its blank space
   return (
     <div
@@ -178,7 +180,7 @@ export function CellLine({ cell: model, turnId, focusable = false, standalone = 
       {/* ticket 815: the paths the line acts on are its tip, which the keyboard reaches, one to a line */}
       <Tip content={paths && <span className="whitespace-pre-line">{paths}</span>} description={paths}>
         <button ref={head} type="button" className="transcript-cell-line" aria-expanded={cell.expanded} onClick={toggle}>
-          <span className="transcript-cell-label" data-find-part={`line:${cell.id}`} data-whole={whole ? '' : undefined}>
+          <span className="transcript-cell-label" data-find-part={searched ? `line:${cell.id}` : undefined} data-whole={whole ? '' : undefined}>
             <Pieces pieces={line.pieces} />
           </span>
           {counts && <LineCounts added={Number(counts[1])} removed={Number(counts[2])} />}

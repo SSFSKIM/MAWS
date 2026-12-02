@@ -16,19 +16,35 @@ export function searchable(query: string): boolean {
   return [...query].length > 2 || ONE_CHARACTER_WORDS.test(query);
 }
 
-/** The break the walk over a drawing puts between its blocks (M8's fix wave, red: a stub, still a line end). */
-export const BREAK = '\n';
-const ASCII = /^[ -~\t\n\r]*$/; // printable ASCII and the white space a text holds: case folds one unit for one
+/** The break the walk over a drawing puts between its blocks and where chrome stood: a noncharacter, which no text the
+ *  transcript draws holds, so no query matches it and no match runs through it, while a text's own line end matches. */
+export const BREAK = '\uffff';
+
+// Text whose case folds one unit for one: printable ASCII, the white space a text holds, and the walk's break
+function foldsByUnit(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code > 0x7e ? code !== 0xffff : code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) return false;
+  }
+  return true;
+}
+// Unicode's full case folding, by way of the case mappings JavaScript has: lowered, raised and lowered again, a final
+// sigma folds as a sigma, ß and ẞ as ss, a ligature as its letters. A dotless ı folds to itself: only the Turkic rules
+// fold it, and find, which knows no language, applies none.
+const foldCase = (segment: string) => {
+  const lower = segment.toLowerCase();
+  return lower.includes('ı') ? lower : lower.toUpperCase().toLowerCase();
+};
 let graphemes: Intl.Segmenter | null = null;
 /** Case and NFC folded, by whole characters (a base and its marks, a Hangul syllable's jamo); `at[i]` is the offset in
- *  `text` of the character folded character i came from. */
+ *  `text` of the character folded character i came from. Accents and width are kept: é is not e. */
 export function fold(text: string): { folded: string; at: Uint32Array } {
-  if (ASCII.test(text)) return { folded: text.toLowerCase(), at: Uint32Array.from({ length: text.length }, (_, i) => i) };
+  if (foldsByUnit(text)) return { folded: text.toLowerCase(), at: Uint32Array.from({ length: text.length }, (_, i) => i) };
   graphemes ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
   let folded = '';
   const at: number[] = [];
   for (const { segment, index } of graphemes.segment(text)) {
-    const one = segment.toLowerCase().normalize('NFC');
+    const one = foldCase(segment).normalize('NFC');
     folded += one;
     for (let i = 0; i < one.length; i += 1) at.push(index);
   }
@@ -36,9 +52,10 @@ export function fold(text: string): { folded: string; at: Uint32Array } {
 }
 
 /** The matches of a folded query in `words`, as offsets in `words`, left to right and not overlapping. A match starts
- *  and ends on a whole character of `words`: a query that is only part of one folded character finds nothing there. */
+ *  and ends on a whole character of `words`: a query that is only part of one folded character finds nothing there. A
+ *  query that holds the walk's break finds nothing. */
 export function matchesIn(words: string, foldedQuery: string): { start: number; end: number }[] {
-  if (foldedQuery === '' || words === '') return [];
+  if (foldedQuery === '' || words === '' || foldedQuery.includes(BREAK)) return [];
   const { folded, at } = fold(words);
   const whole = (i: number) => i === 0 || i === folded.length || at[i] !== at[i - 1];
   const found: { start: number; end: number }[] = [];

@@ -18,6 +18,7 @@ import { messageWhole, type PeerMessage, type Row } from '../../model/rows';
 import { useSessions } from '../../../stores/sessions'; // P5 O15 M2b
 import { ownerEntries, ownerIdsOf, ownersLabel } from '../../../sidebar/owners'; // P5 O15 M2b
 import { useDisclosure, useRowSession } from '../context'; // E7
+import { useSearched } from '../searched'; // UX wave U3b, landing 2 (decision 27)
 import { TouchFact } from '../../../ui/touch-fact'; // ticket 815
 import { ArrivalBody, ArrivalLine } from './Line';
 import { PeerComposer } from './PeerComposer'; // E7
@@ -28,6 +29,7 @@ type AgentMessageData = Extract<Row, { kind: 'agent_message' }>;
 const partyOf = (peer: PeerMessage): { name: string | null; address: string } => (peer.sender ?? peer.recipient)!;
 
 export function AgentMessageRow({ row }: { row: AgentMessageData }) {
+  const searched = useSearched();
   const appSessionId = useRowSession();
   const [open, toggle] = useDisclosure(`line:${row.id}`);
   const [replying, toggleReply] = useDisclosure(`peer-reply:${row.id}`);
@@ -74,7 +76,7 @@ export function AgentMessageRow({ row }: { row: AgentMessageData }) {
       <ArrivalBody open={open}>
         <TouchFact block className="ms-6 mb-1 text-ui-sm [overflow-wrap:anywhere]">{summary}</TouchFact>
         {/* UX wave U3b, landing 2 (decision 27): the one searched part of a message, what its line opens onto */}
-        <p className="transcript-peer-body" data-find-part="body">{messageWhole(row)}</p>
+        <p className="transcript-peer-body" data-find-part={searched ? 'body' : undefined}>{messageWhole(row)}</p>
       </ArrivalBody>
       {peer !== null && peer.replyTo !== null && replying && (
         <PeerComposer appSessionId={appSessionId} target={{ address: peer.replyTo, name: peer.sender?.name ?? null, mode: 'reply' }} label={who} keptAs={`peer-composer:${row.id}`} />

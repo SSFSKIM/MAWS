@@ -14,6 +14,7 @@ import { CellLine } from '../view/cells/CellLine';
 import { useDisclosure, useRowSession, useTranscriptContext } from '../view/context';
 import { asksAsRun, callsOfTurn, resultInput, standaloneRunInput, toolInputs, withToolProps, type ToolInput } from './adapters';
 import { useTranscriptSurface } from './context';
+import { SearchedDrawing } from '../view/searched'; // UX wave U3b, landing 2 (decisions 27 and 31)
 
 export function SurfaceCellLine({ cell, turnId, standalone = false, focusable = false }: { cell: Cell; turnId: TurnId | null; standalone?: boolean; focusable?: boolean }) {
   const { appSessionId, state, turn } = useTranscriptSurface({ turnId });
@@ -38,8 +39,13 @@ function ToolCall({ input, merged, first, turnId, standalone, focusable }: { inp
     {(props, { concealed }) => {
       if (merged !== null && !split && !first) return null;
       const native = merged !== null && !split ? merged : withToolProps(input, props);
-      return <CellLine cell={split ? { ...native, expanded: open } : native} turnId={turnId} focusable={focusable && !concealed} standalone={standalone} onToggle={split ? toggle : undefined}
-        renderDetail={standalone ? (drawn) => <ToolResult input={{ ...input, cell: drawn }} drawnProps={props} turnId={turnId} enabled={!concealed} /> : undefined} />;
+      // find's scope only on MAWS's own line of the call, unchanged: not on a merged read's calls split apart, nor on a
+      // call the mod's answer rewrote (`withToolProps` keeps the cell itself only for props as asked)
+      const own = merged !== null ? !split : native === input.cell;
+      return <SearchedDrawing when={!concealed && own}>
+        <CellLine cell={split ? { ...native, expanded: open } : native} turnId={turnId} focusable={focusable && !concealed} standalone={standalone} onToggle={split ? toggle : undefined}
+          renderDetail={standalone ? (drawn) => <ToolResult input={{ ...input, cell: drawn }} drawnProps={props} turnId={turnId} enabled={!concealed} /> : undefined} />
+      </SearchedDrawing>;
     }}
   </SurfaceRow>;
 }
@@ -77,9 +83,9 @@ function RunOfOne({ cell, turnId, focusable, inputs }: { cell: Extract<Row, { ki
   // no call of the turn is not running; it reads its run's words, with no running ring
   const held = useHeld(cell, turnId, storeKey);
   return <SurfaceRow appSessionId={appSessionId} component="ToolGroup" instanceId={input?.instanceId ?? cell.id} props={input?.props ?? NO_GROUP} enabled={input !== null} onRewrite={expand} placeholder={<span className="text-fg-faint">…</span>}>
-    {(_props, { concealed }) => <CellLine cell={alone ? { ...cell, expanded: cell.runExpanded === true } : cell} turnId={turnId} focusable={focusable && !concealed} standalone runOfOne={drawsAsRun(cell)} held={held}
+    {(_props, { concealed }) => <SearchedDrawing when={!concealed}><CellLine cell={alone ? { ...cell, expanded: cell.runExpanded === true } : cell} turnId={turnId} focusable={focusable && !concealed} standalone runOfOne={drawsAsRun(cell)} held={held}
       label={runOfOneWords(cell, held)} onToggle={alone ? toggle : undefined}
-      renderDetail={inputs.length === 1 ? (drawn) => <ToolResult input={{ ...inputs[0], cell: drawn }} turnId={turnId} enabled={!concealed} /> : undefined} />}
+      renderDetail={inputs.length === 1 ? (drawn) => <ToolResult input={{ ...inputs[0], cell: drawn }} turnId={turnId} enabled={!concealed} /> : undefined} /></SearchedDrawing>}
   </SurfaceRow>;
 }
 
