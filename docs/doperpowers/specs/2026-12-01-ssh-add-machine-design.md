@@ -31,11 +31,15 @@ How to see it working: on a Mac signed in as an admin whose Mac can sign, open a
 - [x] (2026-12-01) M4: checking a machine and installing `mawsd` on it. The code reviewed clean (`c8e03595b` to `eeb11de6a`, six review rounds); the live test passed 9/9 on a devcloud VM (Ubuntu, systemd 255, OpenSSH 9.6) at `2f84ec2bd`: Acceptance 6's observations with no sudo in the journal (control counted), the account turning lingering on for itself through polkit, a second install copying nothing, the lineage's five cases, A20's refusals including a first drop-in systemd 255's reload check misses, and OpenSSH 9.6's prompt texts, now fixtures, classified as on the Mac. The VM was deleted (`devcloud vm down`). The `linger` end itself is proven by the unit tests only, since this host let the account linger. Class 1a green.
 - [x] (2026-12-01) M5: the run, the enrollment and the `ssh.*` commands. Built at `ed541d944` and reviewed clean after three rounds (`5a4592a45`, `6d81b4160`, `89abc1d62`; class 1a green on each); `e2e:machines` 2 passed, `e2e:remote` 35 passed, `e2e:settings` 28 passed and 1 skipped on the Mac lane at `ed541d944` (CI-opt manual gate); rerun green at `6d81b4160`, the last head to touch the enrollment, the machine list and the Org page (CI-opt run `6d81b4160204-20261201T235049Z`: `e2e:machines` 2 passed, `e2e:remote` 35 passed, `e2e:settings` 27 passed and 2 skipped, the second the Nerd Font terminal test's own environmental skip on that guest).
 - [x] (2026-12-02) M6: the window. Built `aeca3a106` to `4eb84cf90`, reviewed clean after three rounds (`fd2b31694`, `d62e67148`, `c98405448`; class 1a and `e2e:desk-web` green on each). On the Mac lane at `c98405448`: `e2e:ssh-add` 9 passed, `e2e:remote` 35, `e2e:machines` 2, `e2e:settings` 28 and 1 skipped. The rig took 32 of its then 33 scenes. `add-machine-menu-greyed` closed its own submenu and was fixed in the branch review's wave; the full set is retaken at the final head (M7).
-- [ ] M7: acceptance. Done on the merged head `9484b119e` (master `7a2040eef` merged in):
-  - Acceptance 15: packs run 46834645174 verified (glibc 2.28), and its rerun kept every asset's id and digest.
-  - Acceptance 6 and this Mac's half of 12: M4's live test passed 9/9 on a fresh devcloud VM against those packs. `current` named the merged commit's release, the unit was active, Linger was yes, and sudo was started 0 times after the run began (the control counted). The VM was then taken down.
+- [x] (2026-12-02) M7: acceptance, on the merged head (master `7a2040eef` merged in at `9484b119e`; final head `6c99b1beb`, which adds a test's type fix and docs):
+  - Acceptance 15 at `9484b119e`: packs run 46834645174 verified (glibc 2.28), and its rerun kept every asset's id and digest.
+  - Acceptance 6 and this Mac's half of 12: M4's live test passed 9/9 on a fresh devcloud VM against `9484b119e`'s packs. `current` named the merged commit's release, the unit was active, Linger was yes, and sudo was started 0 times after the run began (the control counted). The VM was then taken down.
+  - At `6c99b1beb`, the gates:
+    - class 1a and `e2e:desk-web` green (run 46837711840);
+    - `unit:darwin` green with the real-`sshd` cases (run 46838169394);
+    - on the macOS lane (CI-opt's manual gate): `e2e:ssh-add` 9 passed, `e2e:remote` 35, `e2e:machines` 2, `e2e:settings` 27 and 2 skipped.
+  - The rig's 36 `add-machine-` scenes were all reached, from one build of that head, none stale.
   - The accepted limits are rows in `docs/tech-debt-tracker.md`.
-  - Waiting on the final head: the four Mac groups, `unit:darwin`, and the rig's 36 scenes. The coordinator queues these.
 - [x] (2026-12-02) The branch review (Decision Log 1): the xhigh panel at `ed0b7a8a8..25c305d6d`, a confirming high round on its fixes, and a last medium round on theirs. Each finding was fixed, shipped with a tracker row, or dismissed with its reason (Decision Log 43 to 45). Then the retrospective, below.
 
 ## Terms

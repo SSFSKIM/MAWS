@@ -25,7 +25,7 @@ Rulings and their reasons are in Decision Log 43 to 45. The coordinator ran each
 
 ## Validation
 
-On the merged head `9484b119e` and its successors (the docs-only commits after it):
+On the merged head `9484b119e` and the final head `6c99b1beb` (a test's type fix and docs after it):
 
 - **Acceptance 15.**
   - Recipe: `git push origin HEAD:refs/heads/packs/ssh-add-machine`, wait for the run, `node .github/scripts/mawsd-packs-verify.mjs <sha>`, then `gh run rerun` and a diff of asset ids and digests.
@@ -41,8 +41,10 @@ On the merged head `9484b119e` and its successors (the docs-only commits after i
     - the upload directory was empty.
   - Sudo lines for the account after the run's start: 0, where the control before it counted 1.
   - The VM was created within the caps, used, and taken down with `devcloud vm down`, which answered "departed and deleted". It is absent from `devcloud vm ls` afterwards. Its name and the listing are in the hand-back, not here, since this repository is public.
-- **Class 1a and `e2e:desk-web`.** Green at each fix head; the run ids are in the spec's Progress and the coordinator's messages. The final head's run is in the hand-back.
-- **The Mac lane at the final head.** The coordinator queues `e2e:ssh-add`, `e2e:remote`, `e2e:machines`, `e2e:settings`, `unit:darwin` and the rig's 36 `add-machine-` scenes, all on that one head. Their results reach the PR through the coordinator.
+- **Class 1a and `e2e:desk-web`.** Green at each fix head; at the final head `6c99b1beb`, run 46837711840.
+- **`unit:darwin` at `6c99b1beb`.** Green, with the real-`sshd` cases (run 46838169394).
+- **The macOS lane (CI-opt's manual gate) at `6c99b1beb`.** `e2e:ssh-add` 9 passed, `e2e:remote` 35 passed, `e2e:machines` 2 passed, `e2e:settings` 27 passed and 2 skipped.
+- **The rig at `6c99b1beb`.** All 36 `add-machine-` scenes reached, from one build of that head, none stale, `add-machine-menu-greyed` included (missed at `c98405448`).
 
 ## Friction routed around
 
