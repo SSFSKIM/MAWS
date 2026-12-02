@@ -269,6 +269,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     run.failure = { reason, step, values, technical: scrub(run, technicalOf(reason, step, options.technical)), left: options.left ?? null };
     run.progress = null;
     log(run, `failed: ${reason}${options.left ? ` (left ${options.left})` : ''}`);
+    run.facts = null; // A15: what the machine reported may carry what it reflected; the published status is all that stays
     move(run, 'failed');
     void release(run);
   }
@@ -286,6 +287,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     log(run, `done: ${outcome.kind}`);
     run.progress = null;
     if (steps !== undefined) run.steps = steps;
+    run.facts = null; // A15, as at `fail`
     move(run, 'done', { outcome });
     void release(run);
   }
@@ -312,6 +314,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     run.finishing = true;
     cancelUnwritten(run);
     refreshUpdateLink(run);
+    run.facts = null;
     publish();
     await release(run);
   }
@@ -625,7 +628,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
   async function reidentify(run: Run, reason: string): Promise<void> {
     try {
       const again = await probe(run.session!);
-      if (again.ref !== run.link?.ref) return;
+      if (!at(run, 'installing') || again.ref !== run.link?.ref) return;
       if (again.installed.state === 'identified') run.facts = again;
       else if (reason === 'unknown-release' && again.installed.state === 'unknown' && runningCommit(again) !== null) run.facts = again;
     } catch {

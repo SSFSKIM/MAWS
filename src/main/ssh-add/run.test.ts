@@ -6,7 +6,9 @@ import { generateSigningKey, keyId } from '../../../apps/org-protocol/src/index.
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SshAddStatusSchema } from '@shared/ipc/schema/ssh';
-import { APP, harness, HUB, MANIFEST, newRef, ORG, OTHER_WINDOW, WINDOW, type Harness } from './run.fake';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
+import { APP, factsOf, harness, HUB, MANIFEST, newRef, ORG, OTHER_WINDOW, WINDOW, type Harness } from './run.fake';
 import { updateOffered } from './links';
 import { CANDIDATE_MS, prefillName, RECONCILE_MS, TargetRefused } from './run';
 import { SshTimeout } from '../ssh';
@@ -177,6 +179,32 @@ describe('§11: the run, step by step', () => {
       const escaped = JSON.stringify(secret).slice(1, -1);
       for (const part of [secret, escaped, secret.slice(0, 10), secret.slice(-10), escaped.slice(-10)]) expect(said.filter((text) => text.includes(part)), part).toEqual([]);
       expect(h.status().failure!.technical).toContain('an answer]'); // the clip may cut the mark, never the answer
+    }
+  });
+
+  // A15: the raw facts can carry what the machine reflected; once the run is terminal the published status is all it keeps
+  it('keeps no raw facts once the run has ended, failed or done: only the published status stays', async () => {
+    setFlagsFromString('--expose_gc');
+    const gc = runInNewContext('gc') as () => void;
+    for (const [machine, end] of [[{ arch: 'armv7l' }, 'failed'], [{}, 'done']] as const) {
+      const h = await world({ machine });
+      const read: Array<WeakRef<object>> = [];
+      h.probeWith = async () => {
+        const facts = factsOf(h.machine, h.machine.key === null ? null : await keyId(h.machine.key.pub));
+        read.push(new WeakRef(facts));
+        return facts;
+      };
+      const run = await ready(h);
+      if (end === 'done') {
+        await pressed(h, run);
+        await settled(h);
+      }
+      expect(step(h)).toBe(end);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      gc();
+      expect(read.length).toBeGreaterThan(0);
+      expect(read.map((ref) => ref.deref() === undefined), end).toEqual(read.map(() => true));
+      expect(h.status().step).toBe(end); // the status stands
     }
   });
 
