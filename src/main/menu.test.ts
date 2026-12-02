@@ -476,12 +476,16 @@ describe('the menus drawn from the table', () => {
 
   it('puts an edit row after the Edit menu’s own items, in its submenu', () => {
     const edit = submenuOf(menuTemplate(EXTENDED_TABLE, {}, new Set(idsOf(EXTENDED_TABLE)), vi.fn()), 'Edit');
-    expect(shape(edit)).toEqual(['Undo', 'Redo', '—', 'cut', 'copy', 'paste', 'pasteAndMatchStyle', 'delete', 'Select All', '—', 'Attach selection to chat', '—', 'Sample ▸']);
+    expect(shape(edit)).toEqual(['Undo', 'Redo', '—', 'cut', 'copy', 'paste', 'pasteAndMatchStyle', 'delete', 'Select All', '—', 'Attach selection to chat', '—', 'Find ▸', '—', 'Sample ▸']);
     expect((edit.at(-1)!.submenu as Item[]).map((item) => item.id)).toEqual([sample('sample.menu')]);
-    // UX wave U6b-5a (M2): the table's one Edit row, after the menu's own items and a separator, at ⇧⌘L
+    // UX wave U6b-5a (M2): the table's Edit row, after the menu's own items and a separator, at ⇧⌘L; UX wave U3b, landing
+    // 2 (M7; acceptance 25): then Find ▸, a group of its own, with find's three rows in order
     const own = submenuOf(menuTemplate(ACTIONS, {}, ALL, vi.fn()), 'Edit');
-    expect(shape(own).slice(-3)).toEqual(['Select All', '—', 'Attach selection to chat']);
-    expect(own.at(-1)).toMatchObject({ id: 'terminal.attachSelection', accelerator: 'Cmd+Shift+L' });
+    expect(shape(own).slice(-5)).toEqual(['Select All', '—', 'Attach selection to chat', '—', 'Find ▸']);
+    expect(own.at(-3)).toMatchObject({ id: 'terminal.attachSelection', accelerator: 'Cmd+Shift+L' });
+    expect((own.at(-1)!.submenu as Item[]).map((item) => [item.id, item.label, item.accelerator])).toEqual([
+      ['transcript.find', 'Find in session…', 'Cmd+F'], ['transcript.findNext', 'Find next', 'Cmd+G'], ['transcript.findPrevious', 'Find previous', 'Cmd+Shift+G'],
+    ]);
   });
 
   it('reads View and Go in groups, with Tabs, More surfaces, Comments, Appearance and Developer as submenus', () => {
@@ -504,7 +508,7 @@ describe('the menus drawn from the table', () => {
     expect(['go.back', 'go.forward'].map((id) => byId(template, id)?.accelerator)).toEqual(['Cmd+[', 'Cmd+]']);
     expect(subsequence(shape(submenuOf(template, 'Go')), [
       'Back', 'Forward', '—', 'Command palette', 'Go to file', '—', 'Previous session', 'Next session', 'Mark session unread', 'Next Needs-you', '—',
-      'Next tab in strip', 'Previous tab in strip', '—', 'Focus next region', 'Focus previous region', 'Focus sidebar',
+      'Jump to previous prompt', 'Jump to next prompt', '—', 'Next tab in strip', 'Previous tab in strip', '—', 'Focus next region', 'Focus previous region', 'Focus sidebar',
     ]), shape(submenuOf(template, 'Go')).join(' · ')).toBe(true);
   });
 

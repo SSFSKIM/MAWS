@@ -15,7 +15,10 @@ import { expectDrawnWhole, expectDrawnWholeAtBothWidths } from './support/editor
 import { clickRevealed } from './support/hover';
 import { REPO_ROOT, test } from './support/launch';
 import { MEASURED_WAIT_MS } from './support/latency';
-import { hideSurface, openSurface } from './support/shell';
+import { hideSurface, mainTabById, openSurface } from './support/shell';
+import { addressed } from './support/address'; // UX wave U3b, landing 2 (M7's spike)
+import { addressOf } from './support/browser-scene'; // UX wave U3b, landing 2 (M7's spike)
+import { startBrowserServer } from './support/browser-server'; // UX wave U3b, landing 2 (M7's spike)
 
 const APP = 'src/app.ts';
 const MERGE = 'conflicts/merge.ts';
@@ -598,3 +601,83 @@ async function exitWithin(exited: Promise<void>, ms: number, lines: () => string
     clearTimeout(timer);
   }
 }
+
+// UX wave U3b, landing 2 (docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md, M7's spike; decision 22;
+// Probes, 1; Proof, 7). Not a check: a hold for the hands-on check of the five transcript keys, which only real presses
+// can make (a scene's keys never reach the macOS menu, `e2e/support/menu.ts`). Skipped unless MAWS_U3B2_KEYS_HOLD=1. It
+// opens, in one foreground window, the scratch session's pane, an editable file beside the chat, the Browser surface on a
+// local page, and a document in a main tab (Settings is ⌘, by hand); forwards the renderer's `[u3b2-keys]` lines (the five
+// rows' handlers, `src/renderer/src/transcript/keys.ts`) to this run's stdout; and holds the app open for
+// MAWS_U3B2_KEYS_HOLD_MS (default 30 minutes) while a person presses keys. A surface that fails to open is reported as
+// `[u3b2-hold] <surface> not set up: …` and the hold goes on with the others.
+const KEYS_HOLD = process.env.MAWS_U3B2_KEYS_HOLD === '1';
+const KEYS_HOLD_MS = Number(process.env.MAWS_U3B2_KEYS_HOLD_MS ?? 30 * 60_000);
+test('M7 spike: holds a session, an editable file, a browser page and a document open for the hands-on key check', async () => {
+  test.skip(!KEYS_HOLD, 'a hold for a person pressing keys: MAWS_U3B2_KEYS_HOLD=1');
+  test.setTimeout(KEYS_HOLD_MS + 5 * 60_000);
+  const server = await startBrowserServer();
+  try {
+    await withProduct(async (p) => {
+      const { maws, page, panel, scratch } = p;
+      page.on('console', (message) => {
+        if (message.text().startsWith('[u3b2-keys]')) console.log(message.text());
+      });
+      const step = async (name: string, body: () => Promise<void>) => {
+        try {
+          await body();
+          console.log(`[u3b2-hold] ${name} set up`);
+        } catch (error) {
+          console.log(`[u3b2-hold] ${name} not set up: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`);
+        }
+      };
+      const invoke = (name: string, input: unknown) =>
+        page.evaluate(async ([n, i]) => {
+          const result = await (window as unknown as { maws: { invoke(n: string, i: unknown): Promise<{ ok: true; value: unknown } | { ok: false; error: { message: string } }> } }).maws.invoke(n, i);
+          if (!result.ok) throw new Error(result.error.message);
+          return result.value;
+        }, [name, input] as const);
+      await maws.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.maximize());
+      const sessionTab = mainTabById(page, `session:${await addressed(page, scratch.appSessionId)}`);
+
+      // A document in a main tab, made through the product's own command, with a line of text to find.
+      await step('document', async () => {
+        await expect.poll(async () => ((await invoke('engine.hostState', undefined)) as { state: string }).state, { timeout: 20_000 }).toBe('ready');
+        const { artifact } = (await invoke('artifacts.create', { kind: 'document', title: 'Key check notes' })) as { artifact: { id: string } };
+        await page.locator('[data-region="sidebar"]').getByRole('button', { name: 'Artifacts', exact: true }).click();
+        await page.locator('[data-library]').getByRole('article', { name: 'Key check notes', exact: true }).click({ timeout: 15_000 });
+        const editor = page.locator(`[data-region="main"] [data-artifact-tab="${artifact.id}"] .ds-doc .ProseMirror`);
+        await expect(editor).toBeVisible({ timeout: 15_000 });
+        await editor.click();
+        await page.keyboard.insertText('Find the needle in this document; a second needle.');
+      });
+      await step('session pane in front', async () => {
+        await sessionTab.click();
+        await expect(sessionTab).toHaveAttribute('aria-selected', 'true');
+      });
+
+      // The editable file beside the chat, in the side column.
+      await step('editable file', async () => {
+        const viewer = await openInViewer(p, APP);
+        await expect(viewer).toHaveAttribute('data-editable', 'true');
+        await expect(viewer.locator('.cm-content')).toHaveAttribute('contenteditable', 'true');
+      });
+
+      // The Browser surface on a local page (it holds the word `needle` three times, and lists the keys it receives).
+      await step('browser page', async () => {
+        await openSurface(page, 'Browser');
+        const view = panel.locator('[data-browser-view="panel"]');
+        await expect(view).toBeVisible();
+        const field = addressOf(view);
+        await field.click();
+        await field.fill(server.url('/a.html'));
+        await field.press('Enter');
+        await expect.poll(() => maws.app.windows().some((shown) => shown.url().endsWith('/a.html')), { timeout: 15_000 }).toBe(true);
+      });
+
+      console.log(`[u3b2-hold] ready: holding ${Math.round(KEYS_HOLD_MS / 1000)} s; renderer lines under [u3b2-keys] follow`);
+      await new Promise((resolve) => setTimeout(resolve, KEYS_HOLD_MS));
+    }, (s) => Object.assign(s.env, { MAWS_E2E_FOREGROUND: '1' })); // a window a person can see, click and type into
+  } finally {
+    await server.close();
+  }
+});
