@@ -453,7 +453,10 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
     stopAgent: (agentId) => control(client.invoke('laneA.stopAgent', { appSessionId, agentId })),
     tell: (agentId, text) => control(client.invoke('laneA.tell', { appSessionId, agentId, text })),
     stopTask: (taskId) => control(client.invoke('laneA.stopTask', { appSessionId, taskId })),
-    turn: () => ({ running: stateNow().turn.running }),
+    turn: () => {
+      const { turn: now } = stateNow();
+      return { running: now.running, ...(now.unknown && { unknown: true as const }) };
+    },
     slash(_engine, registered) {
       const catalog = catalogNow();
       const widgets = new Set([...registered].filter((name) => BACKED_WIDGETS.has(name)));

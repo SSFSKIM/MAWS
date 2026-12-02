@@ -256,6 +256,7 @@ export class DeliveryLane {
       this.sends.push(place);
     }
     this.options.changed();
+    this.settlePlaces();
   }
 
   // Board 940: the successor's bridge is live; what waits is posted.
@@ -274,7 +275,19 @@ export class DeliveryLane {
 
   // Board 940: a send whose place this lane holds changed.
   private wake(): void {
+    this.settlePlaces();
     void this.pump();
+  }
+
+  // Board 940: each place whose condition is known is settled now, gated or not, in arrival order up to one still held
+  // (as `next` passes them): a carried send's old entry reads refused, `moved`, `resentAs` its new key from the moment
+  // its fate is known, not only once the successor's bridge is live. Nothing is posted here.
+  private settlePlaces(): void {
+    if (this.closed) return;
+    for (const s of [...this.sends]) {
+      if (s.place === null) continue;
+      if (!this.resolvePlace(s) && this.sends.includes(s)) return; // held: those behind it wait for its fate
+    }
   }
 
   // Board 940, at the move's window's end: a send whose fate on this (old) bridge is still unknown is unconfirmed.

@@ -752,10 +752,11 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
   function stateOf(s: Session): LaneAState | null {
     const deliveries = [...(s.previous?.entries() ?? []), ...s.lane.entries()];
     if (s.moving) {
-      // board 940: between the two bridges, never null, and saying it is a move; only a send is taken
+      // board 940: between the two bridges, never null, and saying it is a move; only a send is taken. Its turn is not
+      // known (the successor's bridge has said nothing yet), never at rest: an open turn stays open through the move.
       return {
         appSessionId: s.appId, engineSessionId: s.engine, bridge: 'starting', reason: MOVING_REASON, launch: null, sminos: null, ops: [], reads: [], controls: {},
-        ...s.fold.view(), mode: null, deliveries, moving: true,
+        ...s.fold.view(), turn: { running: false, unknown: true }, mode: null, deliveries, moving: true,
       };
     }
     if (s.bridge === null || s.status === null) return null;

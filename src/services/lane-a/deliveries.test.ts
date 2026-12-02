@@ -390,6 +390,25 @@ describe('the lane across the move', () => {
     expect(next.entries()[0]?.at).toBe(oldA?.at); // a carried send keeps when it was taken
   });
 
+  // M5's Mac run (e2e:lane-a): the successor's bridge not live yet, A's place was decided only when the gate opened, so
+  // its old entry read `sending` through the move. A place's condition is settled when it is known, gated or not: the old
+  // entry reads refused, moved, `resentAs` its new key at once, and nothing is posted until the gate opens.
+  it('settles a carried place’s old entry as soon as its fate is known, while the successor is still gated, and posts nothing until it opens', async () => {
+    const { old, posted, repoint } = lanes(async (body) => (seqOf(body) === 1 ? submitted : moved));
+    void old.send('A'); // taken by the old bridge, its fate not yet named
+    void old.send('B'); // its first post found the bridge moved
+    await expect.poll(() => old.entries().map((d) => d.state)).toEqual(['submitted', 'queued']);
+    const next = repoint();
+    expect(old.entries().map((d) => [d.key.seq, d.state, d.resentAs?.seq ?? null]), 'at the re-point: A held, B carried behind it').toEqual([[1, 'submitted', null], [2, 'queued', null]]);
+    old.fate(key(1), 'refused', undefined, WORDS, 'moved');
+    expect(old.entries().map((d) => [d.key.seq, d.state, d.code, d.resentAs?.seq ?? null]), 'A named moved: both carried, gated').toEqual([[1, 'refused', 'moved', 3], [2, 'refused', 'moved', 4]]);
+    expect(next.entries().map((d) => [d.key.seq, d.state])).toEqual([[3, 'queued'], [4, 'queued']]);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(posted, 'nothing posted while gated').toEqual([]);
+    next.openGate();
+    await expect.poll(() => posted.map((p) => [p.seq, p.text])).toEqual([[3, 'A'], [4, 'B']]);
+  });
+
   it('posts what follows a place whose send entered on the old bridge, never its reserved key', async () => {
     const { old, posted, repoint } = lanes(async (body) => (seqOf(body) === 1 ? submitted : moved));
     void old.send('A');

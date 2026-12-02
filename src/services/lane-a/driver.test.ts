@@ -1839,6 +1839,7 @@ describe('across the move', () => {
     const from = h.changes.length;
     repoint(h);
     expect(h.state()).toMatchObject({ appSessionId: APP, engineSessionId: SUCCESSOR, bridge: 'starting', reason: 'moved to the background; connecting', moving: true, ops: [], controls: {} });
+    expect(h.state()?.turn, 'the turn not known between the two bridges: not at rest').toEqual({ running: false, unknown: true });
     expect(await h.driver.interrupt(APP)).toEqual({ state: 'refused', code: 'no-bridge', message: 'moved to the background; connecting' });
     await successor();
     await expect.poll(() => h.state()?.bridge, { timeout: 3000 }).toBe('live');
