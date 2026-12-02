@@ -9,7 +9,7 @@ import type { CommandName, CommandOutput, CommandResult, IpcError, MawsBridge } 
 import { bareOf, isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { isAppSynthesised } from '@shared/sessions/app-events';
-import { firstReadFailedLine } from '@shared/app/page-log'; // the local read again (2026-12-02)
+import { firstReadFailedLine, readAfterFailureLine } from '@shared/app/page-log'; // the local read again (2026-12-02); board 972
 import { ipc } from '../../ipc/client';
 import { useTranscriptStore } from '../../stores/transcript';
 import { useHosts } from '../../stores/hosts'; // the UX wave, U9 (O-11b)
@@ -247,9 +247,17 @@ async function eventsOnceKnown(client: MawsBridge, appSessionId: AppSessionId, w
   let backfillDeadline: number | null = null; // board 913: from the first incomplete answer, so re-asks before it spend none of it
   let reasks = 0; // board 913
   let asked = false; // the local read again: a first read's failure is said in main's log, by its key and code alone
+  let failed: { code: string; at: number } | null = null; // board 972: that failure, until a later read of this snapshot succeeds
   const read = async () => {
     const result = await client.invoke('session.events', { appSessionId, afterSeq: null, limit: null, ...(provisional && { provisional: true as const }) });
-    if (!asked && !result.ok) console.info(firstReadFailedLine(appSessionId, result.error.code)); // main writes it, once checked (src/main/page-log.ts)
+    if (!asked && !result.ok) {
+      console.info(firstReadFailedLine(appSessionId, result.error.code)); // main writes it, once checked (src/main/page-log.ts)
+      failed = { code: result.error.code, at: Date.now() };
+    } else if (result.ok && failed !== null && !ended?.aborted) {
+      // board 972: and the first read after it that succeeds, with the whole ms since; none once the key is let go
+      console.info(readAfterFailureLine(appSessionId, failed.code, Date.now() - failed.at));
+      failed = null;
+    }
     asked = true;
     return result;
   };
