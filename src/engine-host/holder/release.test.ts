@@ -619,4 +619,32 @@ describe('the SIGTERM under the lease, through the table (D70)', () => {
     await pass(IDLE_MS);
     expect(await o.next('arm')).toEqual({ t: 'arm', fence: 2, leaseMs: 10_000 }); // the row's clock started again
   });
+
+  // perf-under-load M14: the end_session cannot be recalled, but the fallback SIGTERM reads interest again at its instant,
+  // and attention that came back meanwhile withholds it (reap.test.ts pins the veto as interest's, which keeps the clock
+  // of a row attention alone holds; here the engine's state reads unknown after its end_session, so the row's clock waits
+  // for it to read idle again)
+  it('attention that returns after the end_session withholds the fallback SIGTERM', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });
+    await gate.close();
+    gate = new Gate({ log: () => {} });
+    await gate.listen(path);
+    const { table, s, logs } = await rows(['a'], { attentionGraceMs: 100 });
+    const o = await observe(s.a!, { beat: false });
+    o.beat(5_000);
+    const app = endableClientRef('app');
+    table.setInterest(app, ['a'] as AppSessionId[], { attended: [] });
+    table.setIdleRelease({ idleMs: IDLE_MS, active: true, byAttention: true });
+    await pass(IDLE_MS);
+    expect(await o.next('arm')).toEqual({ t: 'arm', fence: 1, leaseMs: 10_000 });
+    o.send({ t: 'armed', fence: 1 });
+    await settle(() => releasing(s.a!), 'the end_session');
+    table.setInterest(app, ['a'] as AppSessionId[], { attended: ['a'] as AppSessionId[] }); // looked at while it winds down
+    await pass(LADDER_MS.endSession + 500); // the SIGTERM's due time, the lease still confirmed
+    expect(s.a!.transport.calls).toEqual([]); // no SIGTERM
+    expect(await o.next('disarm')).toEqual({ t: 'disarm', fence: 1 });
+    expect(logs.some((l) => /idle reap of a: no SIGTERM: interest held/.test(l))).toBe(true);
+    expect(s.a!.session.lifecycle).toBe('ready');
+    expect(s.a!.session.status().reap).toEqual({ state: 'idle', observer: 'healthy' });
+  });
 });

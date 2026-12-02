@@ -224,15 +224,23 @@ export class Reap {
   }
 
   // The SIGTERM's gate (D70), at its instant: a fenced row's confirmed live lease (`confirm`), then the host's own turn
-  // state, read last. Its answer reaches the session's kill within the same task, so no frame lands between.
+  // state and (an idle reap's; perf-under-load M14) interest, read last: the end_session cannot be recalled, but a session
+  // looked at again since is not sent the fallback. Its answer reaches the session's kill within the same task, so no
+  // frame lands between.
   private mayTerm(): Promise<boolean> {
     const lease = this.fenced ? this.confirm() : Promise.resolve(!this.disposed && this.current === 'signalled');
     return lease.then((ok) => {
       if (!ok) return false;
       const status = this.deps.current();
-      if (status !== null && !turnUnderWay(status)) return true;
-      this.withhold(status === null ? 'the row is gone' : 'a turn is under way by the host\'s own status');
-      return false;
+      if (status === null || turnUnderWay(status)) {
+        this.withhold(status === null ? 'the row is gone' : 'a turn is under way by the host\'s own status');
+        return false;
+      }
+      if (this.reason === 'idle' && this.deps.interest()) {
+        this.withhold(INTEREST_HELD, true);
+        return false;
+      }
+      return true;
     });
   }
 
@@ -254,14 +262,14 @@ export class Reap {
 
   // The SIGTERM withheld: the reap ends with no signal, its fence (if any) disarmed, the row's clock restarted (an
   // unhealthy observer's row is held by its unknown work as at any due).
-  private withhold(why: string): void {
+  private withhold(why: string, vetoedByInterest = false): void {
     const confirming = this.confirming;
     this.confirming = null;
     this.clearTimers();
     if (this.fenced) this.deps.gate.disarm(this.fence);
     this.deps.log(`${this.reason} reap of ${this.label}: no SIGTERM: ${why}${this.observer === 'unhealthy' ? '; the observer is unhealthy' : ''}`);
     this.set('idle');
-    this.deps.cancelled(this.reason, false);
+    this.deps.cancelled(this.reason, vetoedByInterest);
     confirming?.(false);
   }
 
