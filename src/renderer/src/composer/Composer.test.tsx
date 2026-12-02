@@ -2067,7 +2067,7 @@ describe('typing in a released session (board 951)', () => {
     releasedAt(RELEASED_AT);
     mount([{ index: 0, id: A }]);
     await type('c');
-    await waitFor(() => expect(invoked('session.acquire')).toEqual([{ appSessionId: A_ID, reason: 'send' }]));
+    await waitFor(() => expect(invoked('session.acquire')).toEqual([{ appSessionId: A_ID, reason: 'send', options: { requireEmptyMessage: true } }])); // never a retained prompt
     await type('arry on');
     expect(invoked('session.acquire')).toHaveLength(1);
     await act(() => fake.reply('session.acquire', READY));
@@ -2082,6 +2082,8 @@ describe('typing in a released session (board 951)', () => {
     ['a refusal', (f: FakeClient) => f.reply('session.acquire', { status: 'missing_directory', appSessionId: A_ID, directory: '/work/gone' })],
     ['a trust card', (f: FakeClient) => f.reply('session.acquire', { status: 'needs_trust', appSessionId: A_ID, trust: trustState() })],
     ['a failed command', (f: FakeClient) => f.fail('session.acquire', 'the engine host is not available')],
+    // a prompt retained behind an earlier refusal (a card's): the keystroke's acquisition is refused and forwards nothing
+    ['a retained prompt', (f: FakeClient) => f.reply('session.acquire', { status: 'refused', appSessionId: A_ID, reason: 'busy', message: 'A prompt is waiting in this session · open it to send or discard the prompt first' })],
   ])('%s at the keystroke shows nothing and docks nothing; the text stays', async (_, answer) => {
     releasedAt(RELEASED_AT);
     mount([{ index: 0, id: A }]);
