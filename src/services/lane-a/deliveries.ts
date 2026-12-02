@@ -141,6 +141,7 @@ function answer(reply: Reply): void {
 export class DeliveryLane {
   private readonly sends: Send[] = []; // in arrival order; the settled ones until they expire
   private posting = false;
+  private settling = false; // board 940: a `settlePlaces` pass is running
   private head: Send | null = null; // the send being posted
   private closed = false;
   private down = false; // the state stream ended, and its fresh snapshot has not come yet
@@ -283,10 +284,15 @@ export class DeliveryLane {
   // (as `next` passes them): a carried send's old entry reads refused, `moved`, `resentAs` its new key from the moment
   // its fate is known, not only once the successor's bridge is live. Nothing is posted here.
   private settlePlaces(): void {
-    if (this.closed) return;
-    for (const s of [...this.sends]) {
-      if (s.place === null) continue;
-      if (!this.resolvePlace(s) && this.sends.includes(s)) return; // held: those behind it wait for its fate
+    if (this.closed || this.settling) return; // a settlement wakes this lane again (`settle`): the running pass covers it
+    this.settling = true;
+    try {
+      for (const s of [...this.sends]) {
+        if (s.place === null) continue;
+        if (!this.resolvePlace(s) && this.sends.includes(s)) return; // held: those behind it wait for its fate
+      }
+    } finally {
+      this.settling = false;
     }
   }
 

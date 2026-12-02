@@ -2483,7 +2483,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   }
 
   // ←, staged: the job's state and the terminal's record parked on it, the old transcript's `continued-in` row, then, once
-  // the record is seen in custody (a job holder with no process), the worker with its bridge (its streams `held` while the
+  // the record names the successor in custody (a job holder with no process), the worker with its bridge (its streams `held` while the
   // case keeps the move in progress). The old bridge is told it moved by the case, once the record re-points: the bridge
   // notices at its next heartbeat, up to 5 s on, and the registry's park within a poll (M0's answers 1 and 2).
   async function moveToBackground(scene: MoveScene, opts: { held?: boolean; turn?: string } = {}): Promise<{ move: StagedMove; worker: BackgroundWorker }> {
@@ -2494,11 +2494,13 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       const r = await recordOf(c.page, c.appId);
       return r === null ? 'no record' : { engineSessionId: r.engineSessionId, holder: r.holder };
     };
-    const custody = { kind: 'background_job', pid: null, jobId: move.job };
+    // the park writes the job naming the successor first, so the registry's custody is the successor's (§2), applied as
+    // soon as the index reads it, seam or not
     await park(c.store, move, { pid: c.terminal!.pid, record: c.terminal!.record });
-    await expect.poll(pairOf, { message: 'parked: the old session in custody, the job with no process', timeout: 30_000 }).toEqual({ engineSessionId: move.x, holder: custody });
     await seam(c.store, move, '2026-10-28T10:00:06.000Z');
-    await expect.poll(pairOf, { message: 'the re-point, in custody, before the worker registers', timeout: 30_000 }).toEqual({ engineSessionId: move.y, holder: custody });
+    await expect
+      .poll(pairOf, { message: 'the successor in custody (the job, no process) before the worker registers', timeout: 30_000 })
+      .toEqual({ engineSessionId: move.y, holder: { kind: 'background_job', pid: null, jobId: move.job } });
     const worker = await backgroundWorker({ store: c.store, sminosHome: c.maws.sminosHome, move, ...(opts.held !== undefined && { held: opts.held }), ...(opts.turn !== undefined && { turn: opts.turn }) });
     c.cleanups.push(() => worker.close());
     return { move, worker };
@@ -2601,22 +2603,22 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     old.move({ successor: move.y });
     old.refuseMoved(keyA);
     await expect.poll(async () => { const s = await laneAOf(page, c.appId); return s === null ? null : { bridge: s.bridge, moving: s.moving ?? false, reason: s.reason }; }, { message: 'the state says the move, never null', timeout: 10_000 }).toEqual({ bridge: 'starting', moving: true, reason: MOVING_WORDS });
+    // C, typed as soon as the state says the move, so its reply clock runs beside A's and B's inside the move's window;
+    // it waits in the successor's lane, gated while its streams are held
+    await typeAndSend(page, 'Words typed during the move.');
+    const typed = strip(page).locator('li', { hasText: 'Words typed during the move.' });
     // A1 at the re-point: one record for the conversation, its pane open (the fork's place is checked once the successor's
     // own transcript has been read, below)
     expect((await listed(page)).filter((r) => r.engineSessionId === move.y || r.engineSessionId === move.x).map((r) => r.appId), 'one record for the conversation').toEqual([c.appId]);
-    // the composer stays through the move; the strip reads A and B moved, never "May not have arrived"
+    // the composer stays through the move; the strip reads A and B moved and C waiting, never "May not have arrived"
     await expect(editor(page), 'the composer, not the holder’s notice').toBeVisible();
     await expect(notice(page)).toHaveCount(0);
     await expect(a, 'A carried to the successor, read moved').toHaveAttribute('data-pending-moved', '', { timeout: 10_000 });
     await expect(a).toContainText(MOVED_LINE);
-    await expect(b).toHaveAttribute('data-pending-moved', '');
+    await expect(b, 'B carried behind it').toHaveAttribute('data-pending-moved', '', { timeout: 10_000 });
     await expect(b).toContainText(MOVED_LINE);
-    await expect(strip(page)).not.toContainText('May not have arrived');
-
-    // C, typed during the move, waits in the successor's lane, gated while its streams are held; then its bridge comes up
-    await typeAndSend(page, 'Words typed during the move.');
-    const typed = strip(page).locator('li', { hasText: 'Words typed during the move.' });
     await expect(typed, 'C on the strip, waiting').toHaveAttribute('data-pending-send', /^(sending|queued)$/, { timeout: 10_000 });
+    await expect(strip(page)).not.toContainText('May not have arrived');
     expect(bodies(worker.bridge, 'deliver').map((body) => body.text), 'nothing posted to the successor while its streams are held').toEqual([]);
     expect(await laneAOf(page, c.appId), 'still the move when C waits').toMatchObject({ bridge: 'starting', moving: true });
     worker.bridge.holdStreams(false);
@@ -2634,7 +2636,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     // holder went from the terminal to custody to the worker, never none
     const { pairs, seen } = await watched.stop();
     expect(seen.filter((sample) => !sample.composer || sample.notice || sample.mayNotHaveArrived), `what the window showed through the move: ${JSON.stringify(seen)}`).toEqual([]);
-    expect(distinct(pairs), `the engine session and holder of every record the window was sent: ${JSON.stringify(pairs)}`).toEqual([`${move.x}|terminal:${c.terminal!.pid}`, `${move.x}|background_job:none`, `${move.y}|background_job:none`, `${move.y}|background_job:${worker.pid}`]);
+    expect(distinct(pairs), `the engine session and holder of every record the window was sent: ${JSON.stringify(pairs)}`).toEqual([`${move.x}|terminal:${c.terminal!.pid}`, `${move.y}|background_job:none`, `${move.y}|background_job:${worker.pid}`]);
 
     // A3: a message sent after the move goes to the successor as one deliver; the old bridge received nothing since the re-point
     await typeAndSend(page, 'Words after the move.');
