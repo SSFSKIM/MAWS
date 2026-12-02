@@ -1168,6 +1168,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     await step(12, 'b6-closed', async () => {
       // the blocking card is already shown (step 10's last, kept as the page's address across step 11's relaunch): its
       // row pressed under Open keeps Open when the task closes, so the tagged row below is on the list shown (P17)
+      await expect(taskCard(page(), b6.blocking), 'the blocking card shown before its row is pressed').toBeVisible({ timeout: 15_000 });
       await choose(b6.blocking);
       await noteField(page(), b6.blocking).fill(B6_TYPED.done);
       // the asker is stopped. A wake box drawn is cleared, so the act asks for none and is told at the next start; none is
@@ -1183,6 +1184,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       const doneVerdict = await verdict(done[0]!);
       expect(doneVerdict, `applied, told ${want.told}`).toMatchObject({ verdict: 'applied', told: want.told });
       b6Done = doneVerdict.outcome!;
+      await expect(taskCard(page(), b6.blocking).locator('[data-task-closing="done"]'), 'the card read closed').toBeVisible({ timeout: MEASURED });
       await expect(openTab(), 'the row pressed under Open keeps Open as its task closes').toHaveAttribute('aria-selected', 'true', { timeout: 15_000 });
       const held = boxDrawn ? null : await nothingStarted(scratch, B6_ASKER, 5_000);
       expect(held, 'the wake held: nothing started, S stopped').toBeNull();
