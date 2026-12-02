@@ -123,6 +123,16 @@ describe('installMawsd under a scripted session', () => {
     await expect(install(machine({ code: 90, stderr: 'mkdir: Permission denied\n' }))).rejects.toMatchObject({ reason: 'copy' });
   });
 
+  it('reads the answer from the bytes, and redacts only the copy it clips: whole, before the cut', async () => {
+    const redact = (text: string) => text.split('correct-horse-staple-77').join('[an answer]').split('probe dir').join('[an answer]');
+    const straddling = `${'x'.repeat(5_000)}correct-horse-staple-77${'y'.repeat(3_990)}\n`;
+    const copy = await install(machine({ code: 91, stderr: straddling }), { redact }).catch((failure: { technical: string }) => failure);
+    expect((copy as { technical: string }).technical).not.toContain('staple');
+    expect((copy as { technical: string }).technical).toContain('answer]'); // the clip may cut the mark, never the answer
+    // an answer that is part of the machine's real paths: the wrapper the answer names is still read as printed
+    await expect(install(machine(), { redact })).resolves.toMatchObject({ change: 'installed' });
+  });
+
   it.each([
     ['newer', 1, { ok: false, reason: 'newer', detail: '--if-newer: the installed release x is newer' }, { reason: 'newer', values: {} }],
     ['incomparable', 1, { ok: false, reason: 'incomparable', detail: 'd' }, { reason: 'incomparable', values: {} }],

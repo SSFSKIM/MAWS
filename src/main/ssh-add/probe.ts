@@ -256,10 +256,10 @@ function readKeys(stdout: string): MachineFacts['keys'] {
 
 const DIAGNOSTIC = 4_000;
 
-// What a command that did not answer as it should printed, its exit first, bounded.
-function diagnose(what: string, ran: { code: number; stdout: string; stderr: string } | null): string {
+// What a command that did not answer as it should printed, its exit first, redacted whole and then bounded.
+function diagnose(what: string, ran: { code: number; stdout: string; stderr: string } | null, redact: (text: string) => string): string {
   if (ran === null) return `${what} did not answer within ${STATUS_MS / 1000} s`;
-  const printed = `${ran.stderr}\n${ran.stdout}`.trim();
+  const printed = redact(`${ran.stderr}\n${ran.stdout}`).trim();
   return `${what} exited ${ran.code}${printed === '' ? '' : `: ${printed.length > DIAGNOSTIC ? `…${printed.slice(-DIAGNOSTIC)}` : printed}`}`;
 }
 
@@ -267,9 +267,10 @@ function diagnose(what: string, ran: { code: number; stdout: string; stderr: str
  * The machine's facts. A command that did not answer as it should is read for what it did print, and said in
  * `diagnostic`: the script's exit other than 0 (whose facts are then mostly unknown, and refused as such), a wrapper's
  * status other than 0 or 3 (or a running answer on exit 3), a keys other than 0, or a wrapper that outlived its bound (a mawsd that does not answer is
- * one that is not running). A lost connection is the session's failure, and passes through.
+ * one that is not running). A lost connection is the session's failure, and passes through. The facts are read from the
+ * bytes as printed; `redact` applies only to the diagnostic's copy, whole, before it is bounded.
  */
-export async function probeMachine(session: SshSession): Promise<MachineFacts> {
+export async function probeMachine(session: SshSession, redact: (text: string) => string = (text) => text): Promise<MachineFacts> {
   let script: { code: number; stdout: string; stderr: string };
   try {
     script = await session.run({ script: PROBE_SCRIPT }, { timeoutMs: PROBE_MS });
@@ -279,7 +280,7 @@ export async function probeMachine(session: SshSession): Promise<MachineFacts> {
     throw error;
   }
   const facts = readProbe(script.code === 0 ? script.stdout : '');
-  const notes: string[] = script.code === 0 ? [] : [diagnose('the probe script', script)];
+  const notes: string[] = script.code === 0 ? [] : [diagnose('the probe script', script, redact)];
   if (facts.claude === null) notes.push(`the login shell's Claude Code lookup did not finish within ${LOOKUP_S} s`);
   const done = (over: Partial<MachineFacts>) => ({ ...facts, ...over, diagnostic: notes.length === 0 ? null : notes.join('\n') });
   const { wrapper } = facts;
@@ -287,11 +288,11 @@ export async function probeMachine(session: SshSession): Promise<MachineFacts> {
   const status = await bounded(session, wrapper, 'status');
   // Said when it is not an answer of exit 0 or 3, or is a running answer on another exit than 0.
   const contradicted = status !== null && status.code !== 0 && (lastJson(status.stdout) as { running?: unknown } | null)?.running === true;
-  if (status === null || (status.code !== 0 && status.code !== 3) || contradicted) notes.push(diagnose('mawsd status --json', status));
+  if (status === null || (status.code !== 0 && status.code !== 3) || contradicted) notes.push(diagnose('mawsd status --json', status, redact));
   const read = status === null ? { running: false, commit: null, ref: facts.ref } : readStatus(status, facts.ref);
   if (!read.running) return done({ status: read, ref: read.ref });
   const keys = await bounded(session, wrapper, 'keys');
-  if (keys === null || keys.code !== 0) notes.push(diagnose('mawsd keys --json', keys));
+  if (keys === null || keys.code !== 0) notes.push(diagnose('mawsd keys --json', keys, redact));
   return done({ status: read, ref: read.ref, keys: keys !== null && keys.code === 0 ? readKeys(keys.stdout) : null });
 }
 

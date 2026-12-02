@@ -12,7 +12,7 @@ import { APP, factsOf, harness, HUB, MANIFEST, newRef, ORG, OTHER_WINDOW, WINDOW
 import { updateOffered } from './links';
 import { CANDIDATE_MS, prefillName, RECONCILE_MS, TargetRefused } from './run';
 import { SshTimeout } from '../ssh';
-import { machineFailure } from './types';
+import { machineFailure, type MachineFacts } from './types';
 import { probeMachine } from './probe';
 
 vi.mock('electron', () => ({ systemPreferences: { promptTouchID: () => Promise.reject(new Error('no system prompt in the suites')) } }));
@@ -200,6 +200,26 @@ describe('§11: the run, step by step', () => {
       for (const part of [secret, escaped, secret.slice(0, 10), secret.slice(-10), escaped.slice(-10)]) expect(said.filter((text) => text.includes(part)), part).toEqual([]);
       expect(h.status().failure!.technical).toContain('an answer]'); // the clip may cut the mark, never the answer
     }
+  });
+
+  it('an answer that is part of a real path leaves the parse alone: the facts read the bytes, only the diagnostic is scrubbed', async () => {
+    const h = await world();
+    h.questions = [{ kind: 'password', origin: { kind: 'host', host: 'build-box', destination: true }, again: false }];
+    const profile = '/home/probe/work/.config/MAWS';
+    let seen: MachineFacts | null = null;
+    h.probeWith = async (session, redact) => (seen = await probeMachine(session, redact));
+    h.commands = (command) => {
+      if (command === 'sh') return { code: 0, stdout: ['os=Linux', 'arch=x86_64', 'user=probe', 'home=/home/probe/work', 'home_writable=yes', `profile=${profile}`, `wrapper=${profile}/mawsd/bin/mawsd`, 'claude=yes', ''].join('\n') };
+      if (command.includes("'status'")) return { code: 1, stderr: `cannot read ${profile}/mawsd.json\n` };
+      return null;
+    };
+    const started = await h.run.start(ADD(), WINDOW);
+    await h.until(() => h.run.status()?.prompt !== null, 'the question');
+    h.run.answer({ run: started.ok ? started.run : 0, prompt: h.status().prompt!.id, answer: 'work' });
+    await h.until(() => seen !== null, 'the check');
+    expect(seen!).toMatchObject({ home: '/home/probe/work', profile, wrapper: `${profile}/mawsd/bin/mawsd` });
+    expect(seen!.diagnostic).toContain('/home/probe/[an answer]/.config/MAWS/mawsd.json');
+    expect(seen!.diagnostic).not.toContain('work');
   });
 
   // A15: the raw facts can carry what the machine reflected; once the run is terminal the published status is all it keeps

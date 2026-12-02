@@ -34,6 +34,7 @@ export interface InstallDeps {
   sleep?: (ms: number) => Promise<void>;
   uploadIdleMs?: number; // UPLOAD_IDLE_MS, for a test
   activateMs?: number; // ACTIVATE_MS, for a test
+  redact?: (text: string) => string; // applied to what the machine printed, whole, before it is clipped into a failure's text
 }
 
 /** The install's outcome; `leftover` names the upload directory the machine could not remove, when it said so. */
@@ -130,6 +131,8 @@ export async function installMawsd(session: SshSession, facts: MachineFacts, fet
   const { pack, archive } = fetched;
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const redact = deps.redact ?? ((text: string) => text);
+  const clip = (text: string) => tail(redact(text)); // the answer is read from the bytes; only this copy is redacted
   if (targetOf(facts)?.platform !== 'linux') throw new Error(`mawsd is installed over SSH on Linux only, not on ${facts.os}`);
   if (facts.unusualPath !== null || unquotable(facts.home)) throw machineFailure('unusual-home', { home: facts.home });
   const needs = pack.bytes + 2 * pack.unpackedBytes;
@@ -179,9 +182,9 @@ export async function installMawsd(session: SshSession, facts: MachineFacts, fet
   const failing = (failure: MachineFailure): MachineFailure =>
     left === null ? failure : { ...failure, technical: `${failure.technical}\nThe upload directory ${dir} was not removed: ${left[1] || 'it is still there'}`.trim() };
   const stderr = ran.stderr.replace(LEFT, '').replace(`${UNPACKED}\n`, '');
-  if (!ran.stderr.includes(UNPACKED)) throw failing(machineFailure('copy', {}, tail(stderr) || `the upload exited ${ran.code}`));
+  if (!ran.stderr.includes(UNPACKED)) throw failing(machineFailure('copy', {}, clip(stderr) || `the upload exited ${ran.code}`));
   const answer = readAnswer(ran.stdout);
-  const printed = tail(`${ran.stdout}\n${stderr}`) || `mawsd install exited ${ran.code}`;
+  const printed = clip(`${ran.stdout}\n${stderr}`) || `mawsd install exited ${ran.code}`;
   if (answer === null) throw failing(machineFailure('install', {}, printed));
   if (!answer.ok) throw failing(ran.code === 1 || ran.code === 2 ? refusalOf(answer) : machineFailure('install', {}, `${printed} (a refusal with exit ${ran.code})`));
   if (ran.code !== 0) throw failing(machineFailure('install', {}, `${printed} (a success with exit ${ran.code})`));
@@ -196,7 +199,7 @@ export async function installMawsd(session: SshSession, facts: MachineFacts, fet
       const status = await session.run(remoteCommand({ program: wrapper, args: ['status', '--json'] }), { timeoutMs: Math.min(STATUS_MS, remaining) });
       const read = readStatus(status, null);
       if (read.running && commit !== null && read.commit === commit && deadline - now() > 0) return { change: answer.change, release, leftover };
-      last = tail(`${status.stdout}\n${status.stderr}`) || `mawsd status exited ${status.code}`;
+      last = clip(`${status.stdout}\n${status.stderr}`) || `mawsd status exited ${status.code}`;
     } catch (error) {
       if (!(error instanceof SshTimeout)) throw error;
       last = error.message;

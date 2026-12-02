@@ -66,9 +66,9 @@ export interface SshAddDeps {
   port: EnrollPort;
   /** `openSshSession` over the app's ssh, in production. */
   open(target: SshTarget, ask: SshAsk, signal: AbortSignal): Promise<SshSession>;
-  probe?(session: SshSession): Promise<MachineFacts>;
+  probe?(session: SshSession, redact: (text: string) => string): Promise<MachineFacts>;
   packs: PackSource;
-  install?(session: SshSession, facts: MachineFacts, fetched: FetchedPack, onProgress: (progress: InstallProgress) => void): Promise<InstallOutcome>;
+  install?(session: SshSession, facts: MachineFacts, fetched: FetchedPack, onProgress: (progress: InstallProgress) => void, deps: { redact: (text: string) => string }): Promise<InstallOutcome>;
   /** This app's build identity (`__MAWS_SOURCE__`); null for a tree with no git. */
   app: Identity | null;
   links: Links;
@@ -335,18 +335,11 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
   }
 
   /**
-   * The session the run's steps use: what each command printed is scrubbed as it arrives, whole, before any reader clips it
-   * (the probe's and the install's last 4000 characters) or reads it as JSON, so no clip can cut an answer in two.
+   * The scrub the probe and the install apply to a diagnostic copy of what the machine printed, whole, before they clip it
+   * (their last 4000 characters), so no clip can cut an answer in two. They read the bytes themselves unscrubbed: an
+   * answer can be part of a real path.
    */
-  const scrubbing = (run: Run, session: SshSession): SshSession => ({
-    resolved: session.resolved,
-    onLost: (listener) => session.onLost(listener),
-    close: () => session.close(),
-    run: async (command, options) => {
-      const ran = await session.run(command, options);
-      return { ...ran, stdout: scrub(run, ran.stdout), stderr: scrub(run, ran.stderr) };
-    },
-  });
+  const redactor = (run: Run) => (text: string) => scrub(run, text);
 
   const ask = (run: Run): SshAsk => (prompt, withdrawn) =>
     new Promise<string | null>((resolve) => {
@@ -390,7 +383,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
         await release(run);
         return false;
       }
-      run.session = scrubbing(run, session);
+      run.session = session;
       session.onLost((failure) => lost(run, failure.reason));
       return true;
     } catch (error) {
@@ -428,7 +421,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     const session = run.session!;
     let facts: MachineFacts;
     try {
-      facts = await probe(session);
+      facts = await probe(session, redactor(run));
     } catch (error) {
       if (!at(run, 'checking')) return;
       const failure = failureOf(error);
@@ -595,7 +588,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     try {
       const fetched = await deps.packs.fetch(run.arch!, progress, { signal: run.abort.signal });
       if (!at(run, 'installing')) return;
-      outcome = await install(session, facts, fetched, progress);
+      outcome = await install(session, facts, fetched, progress, { redact: redactor(run) });
     } catch (error) {
       if (!at(run, 'installing')) return;
       const failure = failureOf(error);
@@ -631,7 +624,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
    */
   async function reidentify(run: Run, reason: string): Promise<void> {
     try {
-      const again = await probe(run.session!);
+      const again = await probe(run.session!, redactor(run));
       if (!at(run, 'installing') || again.ref !== run.link?.ref) return;
       if (again.installed.state === 'identified') run.facts = again;
       else if (reason === 'unknown-release' && again.installed.state === 'unknown' && runningCommit(again) !== null) run.facts = again;
@@ -644,7 +637,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
   async function afterInstall(run: Run): Promise<void> {
     let facts: MachineFacts;
     try {
-      facts = await probe(run.session!);
+      facts = await probe(run.session!, redactor(run));
     } catch (error) {
       if (!at(run, 'installing')) return;
       const failure = failureOf(error);
