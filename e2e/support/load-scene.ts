@@ -274,7 +274,10 @@ const until = (page: Page, id: AppSessionId) =>
   expect
     .poll(async () => {
       const status = await invoke(page, 'session.status', { appSessionId: id });
-      return status.ok ? `${status.value.process}/${status.value.turn === null ? 'idle' : 'turn'}` : `${status.error.code}: ${status.error.message}`;
+      if (!status.ok) return `${status.error.code}: ${status.error.message}`;
+      const { process, turn, exit } = status.value;
+      // an exit names its code, signal and reason (the stub's 70: a control it holds no recorded answer for)
+      return `${process}/${turn === null ? 'idle' : 'turn'}${exit === null ? '' : ` ${JSON.stringify(exit)}`}`;
     }, { timeout: 120 * SEC, message: `session ${id} ready and idle` })
     .toBe('ready/idle');
 

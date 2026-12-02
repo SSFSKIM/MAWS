@@ -10,9 +10,9 @@
 // `Session` sends from launch to ready for the bench's launch (src/engine-host/session.ts: initialize; then
 // set_max_thinking_tokens; the gateway check's get_status; ready's get_context_usage and mcp_status (ticket 619: no
 // servers, as the engine answers a launch that configures none, unless MAWS_LATENCY_STUB_MCP_SERVERS names some); no
-// auto-mode fallback, grant reapply or surface attach for a `default`-mode direct launch with no resume, whose
-// initialize answer advertises no surface), what it sends after each human turn (get_status, get_context_usage), and
-// the other reads
+// grant reapply or surface attach for a `default`-mode direct launch with no resume, whose initialize answer advertises
+// no surface; an `auto` launch's fallback, `set_permission_mode`, answered with the mode asked), what it sends after each
+// human turn (get_status, get_context_usage), and the other reads
 // spikes/protocol-probe/fixtures/reads.jsonl recorded. A subtype it does not hold is one stderr line and exit 70, so a
 // missing answer is a launch failure, not a hang. `end_session` ends the process, as the engine's answer to it is its
 // exit; so does stdin's end.
@@ -125,6 +125,9 @@ const CONTROLS = {
   get_workspace_diff: ['reads.jsonl', 80],
   export_conversation: ['reads.jsonl', 83],
   list_models: ['pass2/auto-unrouted.jsonl', 32], // P5 O7 M7: a remote pane's `session.listModels` (the remote bench)
+  // perf-under-load M1: the auto-mode fallback's, which a launch in `auto` sends when initialize reports another mode (the
+  // load scene's resumed sessions: a discovered record's mode is `auto`); answered with the mode asked, as the engine does
+  set_permission_mode: ['permission-roundtrip.jsonl', 283],
 };
 const recordedAnswer = (subtype, [fixture, seq]) => {
   const request = rowAt(fixture, seq).frame;
@@ -238,7 +241,8 @@ function onFrame(frame) {
     const subtype = frame.request?.subtype;
     if (subtype === 'end_session') process.exit(0);
     if (subtype === 'initialize') stopCallback = frame.request.hooks?.Stop?.[0]?.hookCallbackIds?.[0] ?? stopCallback;
-    const answer = load && subtype === 'ui_render' ? load.render(frame.request) : answers.get(subtype);
+    const recorded = load && subtype === 'ui_render' ? load.render(frame.request) : answers.get(subtype);
+    const answer = recorded && subtype === 'set_permission_mode' ? { ...recorded, response: { ...recorded.response, mode: frame.request.mode } } : recorded;
     if (!answer) {
       process.stderr.write(`latency engine stub: no recorded answer for control_request ${subtype}\n`);
       process.exit(70);

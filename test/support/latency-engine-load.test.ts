@@ -23,6 +23,7 @@ import { MAX_LINE_CHARS, spawnEngine } from '../../src/engine-host/transport';
 import { FIXTURE_ENGINE_VERSION } from './engine-pin';
 import { TEST_FIXTURE_DIR } from './fixtures';
 import { writeLatencyEngine } from './latency-engine';
+import { writeLoadTranscript } from './load-transcript';
 import { BURST_FENCE_LAST_LINE, PROFILE_FIXTURE, carriesImage, expectedFrames, framesOfDirectives, kindOf, readProfiles, toolFileOf, type LoadCounts, type Profiles } from './load-profile.mjs';
 
 type Frame = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any -- wire frames, read field by field
@@ -426,6 +427,39 @@ describe('the latency stub in load mode', () => {
       const counts = readCounts(join(s.counts, files[0]!));
       expect(counts.prompts.answered).toBeGreaterThanOrEqual(answered.size);
       expect(counts.frames).toEqual(expectedFrames(s.profiles, 'realistic', 2));
+    } finally {
+      if (session.lifecycle !== 'exited') await session.stop('stop');
+    }
+  });
+
+  // the scene's two resumed sessions: a long transcript the index found, started with no message, then streamed into
+  it("resumes a discovered transcript under the host's Session with no message, in the index's `auto` with the product's fallback, stays ready, and plays a directive on it", { timeout: 40_000 }, async () => {
+    const s = scratch();
+    const sessionId = randomUUID();
+    mkdirSync(join(transcriptOf(s, sessionId), '..'), { recursive: true });
+    writeLoadTranscript(transcriptOf(s, sessionId), { bytes: 2 * 1_048_576, sessionId, cwd: s.cwd });
+    const spec = LaunchSpecSchema.parse({
+      // a discovered record's mode is the index's default, `auto`, with the product's fallback (src/shared/settings/defaults.ts)
+      appSessionId: 'load-stub-resumed', cwd: s.cwd, additionalDirectories: [], model: null, effort: null, permissionMode: 'auto', permissionFallback: 'acceptEdits', gateway: 'direct', subagentModel: null,
+      resume: { sessionId, fork: false }, sessionId: null, trust: null, mcpConfig: null, extraSettings: null, maxBudgetUsd: null, inheritGrantsFrom: null, replay: null,
+    });
+    const plan = buildLaunch(spec, envOf(s), { relayUrl: RELAY_URL, bin: s.bin, engineVersion: FIXTURE_ENGINE_VERSION, spawnerPid: process.pid });
+    const journal = new MemoryJournal();
+    const logs: string[] = [];
+    const session = new EngineSession({ spec, plan, spawn: (p) => spawnEngine(p, { maxLineChars: MAX_LINE_CHARS }), journal, log: (m) => logs.push(m), sessionStartHookMs: () => Promise.resolve(SESSION_START_HOOK_MS) });
+    const events: SessionEvent[] = [];
+    session.on('events', (batch: SessionEvent[]) => events.push(...batch));
+    try {
+      await session.start();
+      expect(session.lifecycle).toBe('ready');
+      await new Promise((resolve) => setTimeout(resolve, 1_500)); // past the prompt period: still live
+      expect(session.status()).toMatchObject({ process: 'ready', turn: null, permissionMode: { requested: 'auto', effective: 'acceptEdits' } });
+      expect(journal.rows.some((r) => r.direction === 'out' && (r.frame as Frame).type === 'control_request' && (r.frame as Frame).request.subtype === 'set_permission_mode')).toBe(true);
+      await session.send('load:realistic:1');
+      await expect.poll(() => events.filter((e) => e.kind === 'turn.ended').length, { timeout: 15_000 }).toBe(1);
+      expect(events.find((e) => e.kind === 'turn.ended')).toMatchObject({ result: 'success', isError: false });
+      expect(session.status()).toMatchObject({ process: 'ready', turn: null });
+      expect(logs.filter((line) => /failed|not handled|did not attach|unknown request/.test(line))).toEqual([]);
     } finally {
       if (session.lifecycle !== 'exited') await session.stop('stop');
     }
