@@ -12,7 +12,6 @@
 // Perf-under-load M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3 "One clock", DL-17): the
 // file's migrations (MACHINE_SETTINGS_MIGRATIONS) run at open, rewriting it at version 1 when one changes it, and
 // `machine-migrations.json` beside it records them applied.
-import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { LegacyRoute, Route } from '@shared/engine/route';
 import { MACHINE_MIGRATIONS_VERSION, MACHINE_ROUTE_VERSION, MACHINE_SESSION_DEFAULTS_VERSION, MachineMigrationsSchema, MachineRouteSchema, MachineSessionDefaultsSchema, MachineSettingsSchema, type MachineMigrations, type MachineRoute, type MachineSessionDefaults, type MachineSettings } from '@shared/ipc/schema/settings';
@@ -111,16 +110,16 @@ export function startMachineSettings(file: string, { refused, unsplit = null, le
 // Perf-under-load M14: the migrations not yet applied run on the file at the spine's open, a file one changes is
 // rewritten, and `machine-migrations.json` then records them applied, so a value written later (by this build, or by an
 // older one during a rollback, which marks nothing) is never migrated. Nothing runs in a run refused the machine's files,
-// or over a `machine-migrations.json` this build cannot read; a migration that cannot be written is recorded nowhere,
-// logged, and run again at the next start.
+// over a `machine-migrations.json` this build cannot read, or over a machine file that exists but could not be read or
+// was invalid (the store shows defaults for it, which are not the file's); a migration that cannot be written is recorded
+// nowhere, logged, and run again at the next start. A missing file (a first run) has nothing to migrate.
 function migrateAtOpen(file: string, store: SettingsFileStore<MachineSettings>, refused: string | null): void {
-  const markFile = join(dirname(file), SETTINGS_FILES.migrations);
-  const marks = openSettingsFile(markFile, machineMigrationsRules, { refused });
-  const readable = marks.value !== null || !existsSync(markFile);
+  const marks = openSettingsFile(join(dirname(file), SETTINGS_FILES.migrations), machineMigrationsRules, { refused });
+  const readable = marks.opened !== 'defaults';
   const applied = marks.value?.applied ?? 0;
-  if (refused !== null || !readable || applied >= MACHINE_SETTINGS_MIGRATIONS.length) return;
+  if (refused !== null || !readable || applied >= MACHINE_SETTINGS_MIGRATIONS.length || store.opened === 'defaults') return;
   try {
-    if (existsSync(file) && migrateMachineSettingsFrom(store.value, applied) !== store.value) store.update((current) => migrateMachineSettingsFrom(current, applied));
+    if (store.opened === 'file' && migrateMachineSettingsFrom(store.value, applied) !== store.value) store.update((current) => migrateMachineSettingsFrom(current, applied));
     marks.update((current) => ({ ...current, version: MACHINE_MIGRATIONS_VERSION, applied: MACHINE_SETTINGS_MIGRATIONS.length }));
   } catch (error) {
     console.warn(`[settings] cannot migrate ${file}; the migration is tried again at the next start`, error);

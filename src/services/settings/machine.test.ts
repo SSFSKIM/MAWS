@@ -312,6 +312,25 @@ describe("the idle time's migration on disk (perf-under-load M14)", () => {
     expect(open().state().supervisor.idleExitMinutes).toBe(15);
   });
 
+  // the store shows defaults for a machine file it cannot read or that is invalid (file-store.ts); that file was not
+  // migrated, so nothing is recorded and the next open, the file readable again, migrates it
+  it.each([
+    ['invalid', () => writeFileSync(paths.machine, '{"version": 1, "supervisor": '), () => machineFileIdle(10)],
+    ['unreadable', () => (machineFileIdle(10), chmodSync(paths.machine, 0o000)), () => chmodSync(paths.machine, 0o600)],
+  ])('records nothing over a machine file that exists but is %s, and migrates it once it reads', (_, spoil, mend) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    spoil();
+    try {
+      open();
+    } finally {
+      mend();
+    }
+    expect(existsSync(migrationsFile())).toBe(false);
+    expect(warn).toHaveBeenCalled();
+    expect(open().state().supervisor.idleExitMinutes).toBe(15);
+    expect(JSON.parse(bytes(migrationsFile()))).toEqual({ version: 1, applied: 1 });
+  });
+
   it('migrates nothing over a machine-migrations.json this build cannot read', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     machineFileIdle(10);
