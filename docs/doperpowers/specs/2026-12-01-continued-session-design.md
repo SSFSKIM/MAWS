@@ -29,7 +29,7 @@ To see it working: the `e2e:lane-a` group plays a recorded move against a runnin
 - [x] (2026-12-01) The probe rig committed under `spikes/protocol-probe/bg-move/` (`2ffd77d33`), the prerequisite of M0. Not yet run from the repository.
 - [x] (2026-12-01) M0 — The move on disk: fixtures and the open facts. Reviewed clean after two fix rounds (`2e9b682c6`..`f87f30b80`). None of the four stop conditions holds. `/background` parks nothing, and its exit is recognised as a handoff (Decision Log 10). The fork copies no sidecars, so `earlier` is built. `ai-title` carry, idle-job retirement and workflow files stay unrecorded. On engine 2.1.333 the stream-json engine refuses `/background`.
 - [x] (2026-12-01) M1 — The wire's shapes, and the engine host's facts. Reviewed clean after two fix rounds (`17ef7b9b1`..`010074502`); `WIRE_MINOR` 72. The registry now reads job states (2.1.333's ISO `updatedAt` had made every one unreadable), and an undecided `/background` exit is custody on X. Interfaces as built are under Interfaces and Dependencies.
-- [ ] M2 — The index: one record, re-pointed.
+- [x] (2026-12-01) M2 — The index: one record, re-pointed. Reviewed clean after three fix rounds (`fff8e2259`..`38ecb01eb`); class 1a and `unit:darwin` green on the head. The fixes closed a delete in the ← gap, Take over's early `released`, `/clear`'s family facts and the source's evidence handling. Recorded and not fixed: a root mismatch at a second hop (it guards a hypothetical engine). Interfaces as built are under Interfaces and Dependencies.
 - [ ] M3 — The transcript across the seam.
 - [ ] M4 — Lane A across the move.
 - [ ] M5 — The window, and the move end to end.
@@ -728,6 +728,16 @@ As built by M1 (`17ef7b9b1`, `cc06a1d7b`; `WIRE_MINOR` 72 against master's 71):
   - `BindingChange` and `bindings()`'s entries: `sessionId` is the described transcript's id, with `runsAs: SessionId | null` beside it.
 - `src/services/index/migrations.ts`: `session_continuations` as Design §3 writes it, in `ADDED_TABLES`. Its `app_id` is set null, not cascaded, when the row is deleted.
 - `src/services/index/source.ts`: `SourceOptions.successorHoldMs` (default `SUCCESSOR_HOLD_MS = 10_000`).
+
+As built by M2 (`fff8e2259`..`38ecb01eb`, reviewed clean after three fix rounds):
+
+- The described transcript is the column `sessions.described_session_id` (null meaning the engine id), read by the search joins through `coalesce`. `continueSession` takes a fourth, optional argument `{ holder, seamAt, clearTo, summary }`; `withdrawContinuation(appId, holder = none)`.
+- `transcriptOfRecord(sessions, appId, env)` in `src/services/spine-root.ts` chooses the described transcript's path in one place (the teller, the board's waker, checkouts); `currentTranscriptOf` stays. The driver's `transcript` checks the engine id first and falls back to the described id.
+- **The host's absence word.** An exact read whose transcript the store does not hold rejects with a message beginning `TRANSCRIPT_MISSING` (the constant in `src/shared/ipc/schema/fs.ts`), sent only on authoritative absence: the lookup is strict about an unreadable project folder and searches again when a listed path is gone. Any other rejection is inconclusive and decides nothing. An engine host too old to know the command answers `unknown_command`, which the index reads as "no file" and delete reads as today's behaviour (§8).
+- **Custody in the fresh read.** `liveNow` answers Y's custody row also to a query about the parked session X (the session of the record that gives the custody); the published holder of X is unchanged. So delete, archive and Take over refuse X during the ← gap before the `continued-in` row lands. Delete also re-reads the record after its guard and re-authorizes when it changed, and asks `fs.continuation` as a backstop, refusing with `stop_unconfirmed` when that read fails. Take over checks custody anywhere in its second fresh read before narrowing to its own rows, refuses at its deadline when the index has not settled, and its custody refusal reads "The session is moving to the background; try again in a moment."
+- The source bounds its reads: `HOP_LIMIT = 16` transcripts per walk, `READ_ROUNDS = 8` read rounds per drain round; a read that fails decides nothing and is asked again, and a summary that waits on one is held under `SUCCESSOR_HOLD_MS`. Newer definitive evidence about X (a summary showing its row) supersedes a pending or failed divergence read.
+- The one rescan runs as a writable index opens, keyed in `index_meta`, marking only rows an older build wrote.
+- `BindingChange` and `bindings()` carry `runsAs`; nothing sends it to the host until M3.
 
 **M4, the driver.**
 
