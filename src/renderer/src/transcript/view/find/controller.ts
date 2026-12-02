@@ -44,7 +44,10 @@ export interface FindState {
   earlier: boolean; // the source says older pages remain
 }
 
-export interface FindMatch { scope: string; start: number; end: number; current: boolean }
+/** One match as the marks read it. `closed` is there for a report head whose closed drawing find has read (a match in it
+ *  was current): the match's place among the matches that drawing shows, null where it does not show it. While the head
+ *  is closed, its drawing's ranges are those matches alone. */
+export interface FindMatch { scope: string; start: number; end: number; current: boolean; closed?: number | null }
 
 export interface FindController {
   subscribe(listener: () => void): () => void;
@@ -56,6 +59,7 @@ export interface FindController {
   searchEarlier(): void;
   stopEarlier(): void;
   matchesOf(row: RowId): readonly FindMatch[]; // the same array until it changes
+  queueChanged(): void; // the mount's queue changed which stored rows it draws (`FindDeps.queueOnly`): count again
 }
 
 /** A paged transcript's pager, as find reads it: lane A's plane transcript tells its listeners of each change; a MAWS
@@ -151,6 +155,7 @@ export function createFindController(deps: FindDeps): FindController {
   const indexed = new Map<RowId, Indexed>();
   const drawings = new Map<RowId, { row: Row; words: Map<string, string> }>();
   let epoch = 0; // moves when what a call's line resolves beside its cell changed (blocked, waiting)
+  let queued = 0; // moves when the mount's queue changed which stored rows it draws
   let blocked: unknown = null;
   let waiting: readonly unknown[] | null = null;
 
@@ -163,7 +168,7 @@ export function createFindController(deps: FindDeps): FindController {
   let active: Search = null; // the query the pass counts
   let counted: Counted | null = null; // the count shown
   let assembled: Counted | null = null; // the pass's count, until it is shown
-  let assembledFrom: { entry: TranscriptEntry | undefined; search: Search; epoch: number } | null = null; // what it was counted over
+  let assembledFrom: { entry: TranscriptEntry | undefined; search: Search; epoch: number; queued: number } | null = null; // what it was counted over
   let current = -1;
   let pendingStep: -1 | 1 | null = null;
   // the current match when the bar last closed, by row, part and place among the part's matches: a step on a closed bar
@@ -199,16 +204,29 @@ export function createFindController(deps: FindDeps): FindController {
 
   // The per-row matches the marks read, each the same array until its value changes
   function publishViews(): void {
+    const matches = counted?.matches ?? [];
+    // a current match in a closed head: what the head shows is read, once while its row is the same
+    const at = matches[current];
+    const head = at === undefined ? null : closedHeadOf(at.row);
+    if (at !== undefined && head !== null) shownByClosedHead(at, head);
     const next = new Map<RowId, FindMatch[]>();
-    (counted?.matches ?? []).forEach((match, i) => {
+    const shownBefore = new Map<string, number>(); // by row and scope: the matches a closed head shows, so far
+    matches.forEach((match, i) => {
       const list = next.get(match.row) ?? [];
-      list.push({ scope: match.scope, start: match.start, end: match.end, current: i === current });
+      const spans = indexed.get(match.row)?.closedHead?.get(match.scope);
+      let closed: number | null | undefined;
+      if (spans !== undefined) {
+        const key = `${match.row} ${match.scope}`;
+        closed = null;
+        if (spans.some((span) => span.start <= match.start && match.end <= span.end)) shownBefore.set(key, (closed = shownBefore.get(key) ?? 0) + 1);
+      }
+      list.push({ scope: match.scope, start: match.start, end: match.end, current: i === current, ...(closed !== undefined && { closed }) });
       next.set(match.row, list);
     });
     const kept = new Map<RowId, readonly FindMatch[]>();
     for (const [row, list] of next) {
       const before = views.get(row);
-      kept.set(row, before !== undefined && before.length === list.length && before.every((m, i) => m.scope === list[i].scope && m.start === list[i].start && m.end === list[i].end && m.current === list[i].current) ? before : list);
+      kept.set(row, before !== undefined && before.length === list.length && before.every((m, i) => m.scope === list[i].scope && m.start === list[i].start && m.end === list[i].end && m.current === list[i].current && m.closed === list[i].closed) ? before : list);
     }
     const changed = kept.size !== views.size || [...kept].some(([row, list]) => views.get(row) !== list);
     views = kept;
@@ -313,8 +331,8 @@ export function createFindController(deps: FindDeps): FindController {
     const search = active;
     if (current !== undefined) lineInputs(current);
     // counted already over this very state, for this query: nothing left (a pass resumed past its last unit)
-    if (assembledFrom !== null && assembledFrom.entry === current && assembledFrom.search === search && assembledFrom.epoch === epoch) return;
-    const counting = () => void (assembledFrom = { entry: current, search, epoch });
+    if (assembledFrom !== null && assembledFrom.entry === current && assembledFrom.search === search && assembledFrom.epoch === epoch && assembledFrom.queued === queued) return;
+    const counting = () => void (assembledFrom = { entry: current, search, epoch, queued });
     if (current === undefined) {
       yield () => {
         assemble([], new Set(), search);
@@ -525,6 +543,11 @@ export function createFindController(deps: FindDeps): FindController {
     disclosures.open(id);
   };
   const foldsOf = (state: TranscriptState | undefined) => ({ groups: new Set(state?.ui.expandedGroups), stretches: new Set(state?.ui.openStretches) });
+  // The row as the list draws it when it heads a closed stretch (it then draws its messages alone); null otherwise
+  function closedHeadOf(id: RowId): Row | null {
+    const head = deps.drawn().find((row) => row.id === id);
+    return head?.kind === 'assistant_text' && head.reportOnly === true ? head : null;
+  }
   // Where a closed head shows a part's words: a closed head draws its messages alone, each block of whose words (between
   // the walk's breaks) is found in turn in the part's words as the open row draws them. Read from the head's drawing once
   // while its row is the same, the first time a match in it is gone to.
@@ -579,10 +602,19 @@ export function createFindController(deps: FindDeps): FindController {
     }
     const stale = () => seq !== going || !opened;
     // the match's range in the mounted row as it is drawn now
+    // its place among the ranges: the part's own where the row draws all the part's matches, else, in a closed head,
+    // its place among the matches the head shows
+    const placeIn = (ranges: readonly Range[]) => {
+      const part = views.get(match.row)?.filter((view) => view.scope === match.scope) ?? [];
+      const closed = part.find((view) => view.current)?.closed;
+      return ranges.length !== part.length && typeof closed === 'number' ? closed : match.nth;
+    };
     const resolve = () => {
       const element = deps.mounted(match.row);
       const scope = element === null ? null : scopeIn(element, match.scope);
-      return (scope === null ? undefined : rangesIn(scope, folded)[match.nth]) ?? null;
+      if (scope === null) return null;
+      const ranges = rangesIn(scope, folded);
+      return ranges[placeIn(ranges)] ?? null;
     };
     for (let tries = 0; tries < REVEAL_FRAMES; tries += 1) {
       await deps.frame();
@@ -785,5 +817,9 @@ export function createFindController(deps: FindDeps): FindController {
       emit();
     },
     matchesOf: (row) => views.get(row) ?? NO_MATCHES,
+    queueChanged() {
+      queued += 1; // a pass while the bar is closed would not see it: the next count is never the cached one
+      askRecount();
+    },
   };
 }

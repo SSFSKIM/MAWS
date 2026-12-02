@@ -41,8 +41,12 @@ export function registerRowMarks(row: Element, matches: readonly FindMatch[], fo
       const element = scopeIn(row, scope);
       if (element === null) continue;
       const ranges = rangesIn(element, folded);
+      // a report head drawn closed shows only its messages' matches: each takes its place among those (`closed`)
+      const closedHead = ranges.length !== list.length && list.some((match) => typeof match.closed === 'number');
       list.forEach((match, i) => {
-        const range = ranges[i];
+        const at = closedHead ? match.closed : i;
+        if (at === null || at === undefined) return; // not in the closed head's drawing
+        const range = ranges[at];
         if (range === undefined) return; // the drawing changed under the count: the recount follows it
         const name = match.current ? MARK_CURRENT : MARK;
         registry.add(name, range);

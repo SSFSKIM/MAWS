@@ -1042,7 +1042,7 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
   useLayoutEffect(() => {
     pagerRef.current = pager;
   }, [pager]);
-  const queueOnlyRow = useCallback((row: Row) => queueOnly(row, composition.current.withdrawn, composition.current.waiting), []);
+  const queueOnlyRow = useCallback((row: Row) => queueOnly(row, withdrawn, waiting), [withdrawn, waiting]);
   const find = useFindHost({ storeKey, disclosures, list: listRef, drawn, idPrefix, pages: () => pagerRef.current, queueOnly: queueOnlyRow, marks: findMarks, root: rootRef });
   const findKeyDown = find.keyDown;
   const keyDown = useCallback((event: ReactKeyboardEvent) => {

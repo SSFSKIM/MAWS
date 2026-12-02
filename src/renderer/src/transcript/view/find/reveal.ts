@@ -9,11 +9,13 @@
 // between frames (a code block's highlighted body takes its plain one's place). Three passes at most, and none after the
 // reveal went stale (a keystroke, a step or the bar's close moved find on): it then scrolls nothing more. A fold the
 // reveal opened grows over its opening motion, and the list below it cannot scroll past its end meanwhile: once the fold
-// has opened (`settle`), the match is placed once more. A collapsed preview whose last lines fade out shows a match under
+// has opened (`settle`), the match is placed once more, unless the reader moved the list meanwhile or a command of its
+// handle did (a prompt jump): their place is then theirs. A collapsed preview whose last lines fade out shows a match under
 // its fade almost not at all: the faded band counts as outside the fold's box, so the fold opens.
 //
 // The geometry is an argument: the app gives the DOM's, the tests a fake (the unit environment has no layout).
 import type { Disclosures } from '../context';
+import { LIST_COMMANDED, watchReaderIntent } from '../../../lane-a/view/reader-intent';
 import { FIND_CLIP } from './scope';
 
 export interface Box { top: number; bottom: number; left: number; right: number }
@@ -42,8 +44,9 @@ export interface RevealDeps {
   /** Whether a fold is open, and its opening (find's `open`, so the match holds what it opened). */
   disclosures: Pick<Disclosures, 'isOpen' | 'open'>;
   frame(): Promise<void>;
-  /** Resolves once a fold opened now has finished opening (its motion, `OPEN_MOTION`). */
-  settle(): Promise<void>;
+  /** Resolves once a fold opened now has finished opening (its motion, `OPEN_MOTION`): true when the reader or a command
+   *  of the list's handle moved the list meanwhile (`settleWatching`). */
+  settle(): Promise<boolean>;
   /** Find moved on since this reveal began: it does nothing more. */
   stale(): boolean;
   geometry?: RevealGeometry;
@@ -135,7 +138,7 @@ export async function revealMatch(resolve: () => Range | null, deps: RevealDeps)
     const result = range === null ? 'again' : pass(range, deps, geometry);
     if (result === 'done') {
       if (!opened) return;
-      await deps.settle();
+      if (await deps.settle()) return; // the list was moved while the fold opened: it stays where it was put
       const settled = deps.stale() ? null : resolve();
       if (settled !== null) pass(settled, deps, geometry);
       return;
@@ -143,6 +146,27 @@ export async function revealMatch(resolve: () => Range | null, deps: RevealDeps)
     if (result === 'opened') opened = true;
     await deps.frame();
   }
+}
+
+/** Waits for `opened` (a fold's opening motion), and says whether the list was moved meanwhile by its reader (a wheel, a
+ *  touch, a press, a key that pages) or by a command of its handle (a prompt jump, Jump to latest). A fold that grows
+ *  and the list's own scrolling are neither. */
+export async function settleWatching(scroller: HTMLElement | null, opened: () => Promise<void>): Promise<boolean> {
+  if (scroller === null) {
+    await opened();
+    return false;
+  }
+  let moved = false;
+  const heard = () => void (moved = true);
+  const stop = watchReaderIntent(scroller, heard);
+  scroller.addEventListener(LIST_COMMANDED, heard);
+  try {
+    await opened();
+  } finally {
+    stop();
+    scroller.removeEventListener(LIST_COMMANDED, heard);
+  }
+  return moved;
 }
 
 // The DOM's geometry: a box with no size is one the browser does not draw

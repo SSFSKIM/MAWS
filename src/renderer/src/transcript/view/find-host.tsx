@@ -25,7 +25,7 @@ export interface FindHostDeps {
   drawn: RefObject<readonly Row[]>; // the rows the list draws
   idPrefix: string;
   pages: () => FindPages | null;
-  queueOnly: (row: Row) => boolean; // a stored row the mount leaves to the queue (`queueOnly` in model/derive.ts)
+  queueOnly: (row: Row) => boolean; // a stored row the mount leaves to the queue (`queueOnly` in model/derive.ts); a new function when that changes
   marks: FindMarks;
   root: RefObject<HTMLElement | null>;
 }
@@ -109,6 +109,12 @@ export function useFindHost(deps: FindHostDeps): { controls: FindControls; bar: 
     returnTo.current = null;
     if (back instanceof HTMLElement && back.isConnected && back !== document.body) back.focus({ preventScroll: true });
   }, []);
+
+  // A change of which stored rows the mount's queue draws is a change of what find counts, as a new row is
+  const { queueOnly } = deps;
+  useLayoutEffect(() => {
+    current.current?.mount.controller.queueChanged();
+  }, [queueOnly]);
 
   // Esc in the pane while the bar is open (decision 32): first it stops a search of earlier messages, then it closes the
   // bar. A key something in the pane took first (an inline editor's own Esc) is not the bar's.
