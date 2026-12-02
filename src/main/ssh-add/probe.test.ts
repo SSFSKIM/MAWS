@@ -92,8 +92,15 @@ describe('readProbe: each fact, by key (A17)', () => {
     expect(readProbe(linux('unit_load=loaded', 'unit_unreadable=drop-in /y.conf;', 'unit_unreadable=drop-in /y.conf;')).unitUnreadable).toBe('drop-in /y.conf;');
   });
 
-  it('refuses unless the profile is established: an empty assignment is not one', () => {
+  it('refuses unless the profile is established: an empty assignment is not one, and neither is none at all', () => {
     expect(readProbe(linux('unit_load=loaded', 'unit_environment=OTHER=1 MAWS_USER_DATA=')).unitUnreadable).toContain('empty');
+    // a loaded unit that assigns none: its ExecStart may name a profile of its own, which nothing here reads (A20)
+    for (const environment of ['OTHER=1', '']) {
+      const facts = { ...readProbe(linux('unit_load=loaded', `unit_environment=${environment}`)), wrapper: null };
+      expect(facts.unitUnreadable).toContain('not assigned');
+      expect(refuseMachine(facts, null)).toMatchObject({ reason: 'other-profile' });
+    }
+    expect(readProbe(linux('unit_load=not-found')).unitUnreadable).toBeNull(); // no unit: nothing to establish
   });
 
   it('refuses a daemon still running under the default when its unit now names another profile, and the reverse (A20)', () => {

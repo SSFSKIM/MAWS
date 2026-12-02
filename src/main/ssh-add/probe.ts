@@ -23,7 +23,7 @@
 // or a `mawsd.service.d/*.conf` on disk in the user unit paths (the default ones and those `systemd-analyze --user
 // unit-paths` lists), which a reload would apply even where NeedDaemonReload misses it (systemd 255 misses a first
 // drop-in directory made after the unit loaded). A type-wide `service.d` drop-in, which a distribution may ship for
-// every service, is not refused. The probe never reloads. In the reader, an empty assignment is
+// every service, is not refused. The probe never reloads. In the reader, a loaded unit's empty or absent assignment is
 // not established either. Paths are compared as `join` leaves them, so `XDG_CONFIG_HOME=/x/` names the same profile
 // as `/x`.
 // It is written for any POSIX sh (dash, a Mac's bash 3.2), and it computes the default profile as mawsd does
@@ -184,9 +184,9 @@ export function environmentWords(text: string): string[] {
   return words;
 }
 
-// The unit's two profiles (A20), and every thing of it that could not be established (each `unit_unreadable` line). The configured one is the last assignment of
-// the manager's merged Environment; none for a unit the manager has not loaded or that assigns none. An empty one is not
-// established.
+// The unit's two profiles (A20), and every thing of it that could not be established (each `unit_unreadable` line). The
+// configured one is the last assignment of the manager's merged Environment; none for a unit the manager has not loaded.
+// A loaded unit that assigns it empty, or not at all (its ExecStart's wrapper may name another), is not established.
 function unitOf(values: Map<string, string>, unreadables: readonly string[]): Pick<MachineFacts, 'unitProfile' | 'unitRunningProfile' | 'unitUnreadable'> {
   const running = values.get('unit_running_profile');
   const unitRunningProfile = running === undefined || running === '' ? null : normalPath(running);
@@ -197,8 +197,9 @@ function unitOf(values: Map<string, string>, unreadables: readonly string[]): Pi
       .filter((word) => word.startsWith('MAWS_USER_DATA='))
       .at(-1)
       ?.slice('MAWS_USER_DATA='.length);
-    if (value === '') unreadable ??= 'MAWS_USER_DATA is assigned empty';
-    else if (value !== undefined) configured = normalPath(value);
+    if (value === undefined) unreadable ??= 'MAWS_USER_DATA is not assigned (its ExecStart may name a profile of its own)';
+    else if (value === '') unreadable ??= 'MAWS_USER_DATA is assigned empty';
+    else configured = normalPath(value);
   }
   return { unitProfile: configured, unitRunningProfile, unitUnreadable: unreadable };
 }
