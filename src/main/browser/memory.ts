@@ -10,17 +10,31 @@
 // an internal tab closed, `TabStore.evict`) and its session told, one notice per suspension. A notice carries no `count`,
 // which is how the chrome tells it from the count cap's. With nothing eligible, nothing is suspended; nothing is ever
 // force-closed. Two tabs that share a renderer are one process: counted once.
+//
+// perf-under-load M8 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §4): the same tick, and no
+// timer of its own, suspends every loaded tab that has been in no pane for BROWSER_IDLE_SUSPEND_MS and that nothing
+// spares (`TabStore.unseen`), with no notice; such a tab loads again where it was when a pane next claims it. The probe's
+// `views.loaded` gauge, the loaded tabs' count, is registered here beside them.
 import type { ProcessMetric } from 'electron';
-import { BROWSER_TABS_MEMORY_MAX_MIB } from '@shared/browser/tab';
+import { BROWSER_IDLE_SUSPEND_MS, BROWSER_TABS_MEMORY_MAX_MIB } from '@shared/browser/tab';
+import { gauge } from '@shared/perf/load-probe'; // perf-under-load M0
 import type { BrowserEmit, TabEntry, TabStore } from './tabs';
 
 export const MEMORY_SAMPLE_MS = 15_000;
 const MEMORY_MAX_KIB = BROWSER_TABS_MEMORY_MAX_MIB * 1024;
 
 export interface MemorySamplerDeps {
-  store: Pick<TabStore, 'all' | 'update' | 'evict' | 'capVictim' | 'onViewCreated'>;
+  store: Pick<TabStore, 'all' | 'update' | 'evict' | 'capVictim' | 'onViewCreated' | 'loadedCount' | 'unseen' | 'suspendUnseen'>;
   emit: BrowserEmit;
   metrics(): { pid: ProcessMetric['pid']; memory: { workingSetSize: number } }[]; // app.getAppMetrics; KiB
+  unseenMs?: number; // M8: how long a tab is in no pane before it is suspended (`unseenSuspendMs`); BROWSER_IDLE_SUSPEND_MS
+}
+
+// M8: the period, which MAWS_E2E_BROWSER_IDLE_SUSPEND_MS (a positive number of ms) sets under MAWS_E2E=1 alone, so an
+// e2e case runs in seconds.
+export function unseenSuspendMs(env: Record<string, string | undefined>): number {
+  const override = env.MAWS_E2E === '1' ? Number(env.MAWS_E2E_BROWSER_IDLE_SUSPEND_MS || NaN) : NaN;
+  return Number.isFinite(override) && override > 0 ? override : BROWSER_IDLE_SUSPEND_MS;
 }
 
 export class MemorySampler {
@@ -29,6 +43,7 @@ export class MemorySampler {
 
   constructor(private readonly deps: MemorySamplerDeps) {
     this.unhook = deps.store.onViewCreated(() => this.start());
+    gauge('views.loaded', () => deps.store.loadedCount()); // perf-under-load M0: browser tab views with a page
   }
 
   // One sample: every loaded tab's working set written, then the soft cap applied.
@@ -45,6 +60,13 @@ export class MemorySampler {
       if (entry.tab.memoryKiB !== memoryKiB) store.update(entry.tab.tabId, { memoryKiB });
     }
     this.enforceCap(pids);
+  }
+
+  // M8: every tab unseen for the period suspended, each once its offsets are read.
+  async suspendUnseen(): Promise<void> {
+    const { store } = this.deps;
+    const period = this.deps.unseenMs ?? BROWSER_IDLE_SUSPEND_MS;
+    await Promise.all(store.unseen(period).map((entry) => store.suspendUnseen(entry.tab.tabId, period)));
   }
 
   stop(): void {
@@ -66,6 +88,7 @@ export class MemorySampler {
 
   private tick(): void {
     if (this.deps.store.all().every((entry) => entry.view === null)) return this.pause();
+    this.suspendUnseen().catch((error: unknown) => console.warn('[browser] the unseen tabs’ suspension failed:', error instanceof Error ? error.message : error));
     this.sample();
   }
 

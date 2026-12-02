@@ -1,7 +1,7 @@
 import type { WebContentsView } from 'electron';
 import { describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
-import { BROWSER_HANDBACK_IDLE_MS, BROWSER_LOADED_TABS_MAX, BrowserTabSchema, DEFAULT_PARTITION, type BrowserTab } from '@shared/browser/tab';
+import { BROWSER_HANDBACK_IDLE_MS, BROWSER_IDLE_SUSPEND_MS, BROWSER_LOADED_TABS_MAX, BrowserTabSchema, DEFAULT_PARTITION, type BrowserTab } from '@shared/browser/tab';
 import type { EventName, EventPayload } from '@shared/ipc/schema';
 import { TabDebugger } from './debugger';
 import { PersistedTabSchema } from './persist'; // U12a
@@ -20,6 +20,21 @@ function fakeView() {
     close: vi.fn(),
     destroyed: false,
     isDestroyed: () => webContents.destroyed,
+    // perf-under-load M8: the unseen suspension's reads, and the return's restore of the history it kept
+    isCurrentlyAudible: () => false,
+    executeJavaScriptInIsolatedWorld: vi.fn<(world: number, scripts: { code: string }[]) => Promise<unknown>>(() => Promise.resolve([0, 900])),
+    url: '',
+    getURL: () => webContents.url,
+    finished: [] as (() => void)[],
+    once: vi.fn((event: string, listener: () => void) => void (event === 'did-finish-load' && webContents.finished.push(listener))),
+    navigationHistory: {
+      getAllEntries: vi.fn(() => [
+        { url: 'https://a.test/one', title: 'One', pageState: 'one-state' },
+        { url: 'https://a.test/two', title: 'Two', pageState: 'two-state' },
+      ]),
+      getActiveIndex: vi.fn(() => 1),
+      restore: vi.fn<(options: { entries: unknown[]; index?: number }) => Promise<void>>(() => Promise.resolve()),
+    },
   };
   return { webContents } as unknown as WebContentsView & { webContents: typeof webContents };
 }
@@ -903,5 +918,111 @@ describe('TabStore: the TabDebugger (Design §10, §15)', () => {
     expect(entry.debugger).toBeInstanceOf(TabDebugger);
     expect(entry.debugger).not.toBe(first);
     expect(h.entry(open(h, null).tab.tabId).debugger).toBeNull(); // no view, no debugger
+  });
+});
+
+describe('TabStore: a tab suspended unseen, and its return (perf-under-load M8, Design §4)', () => {
+  // a loaded tab at /two, Back to /one, in no pane since its view was made
+  const unseen = (h: ReturnType<typeof harness>) => {
+    const { tabId } = open(h, 'https://a.test/two').tab;
+    h.store.navigationCommitted(tabId, { url: 'https://a.test/two', canGoBack: true, canGoForward: false });
+    h.store.loadStopped(tabId, { canGoBack: true, canGoForward: false });
+    return { tabId, view: h.views.at(-1)! };
+  };
+
+  it('the typed mark: set by the person\'s key in the page, never by the agent\'s, a wheel, a click, a taken chord or the chrome; cleared by a committed navigation and with the view', () => {
+    const h = harness();
+    const { tabId } = unseen(h);
+    const entry = h.entry(tabId);
+    expect(entry.input.typed).toBe(false);
+    for (const input of [
+      { kind: 'key', source: 'agent' },
+      { kind: 'wheel', source: 'human' },
+      { kind: 'mouse', source: 'human' },
+      { kind: 'key', source: 'human', activation: false }, // Esc, ⌘R: the browser's, not the page's
+      { kind: 'chrome', source: 'human', activation: false },
+    ] as const)
+      entry.input.emit({ ...input, at: 1 });
+    expect(entry.input.typed).toBe(false);
+    entry.input.emit({ kind: 'key', source: 'human', at: 2 });
+    expect(entry.input.typed).toBe(true);
+    h.store.navigatedInPage(tabId, { url: 'https://a.test/two#b', canGoBack: true, canGoForward: false, loading: false });
+    expect(entry.input.typed).toBe(true); // the same document: what was typed is still in it
+    h.store.navigationCommitted(tabId, { url: 'https://a.test/three', canGoBack: true, canGoForward: false });
+    expect(entry.input.typed).toBe(false);
+    entry.input.emit({ kind: 'key', source: 'human', at: 3 });
+    h.store.suspend(tabId);
+    expect(entry.input.typed).toBe(false);
+  });
+
+  it('keeps the page\'s history and offsets; a pane\'s return makes a new view and restores the history into it, the active entry with its page state', async () => {
+    const h = harness();
+    const { tabId, view } = unseen(h);
+    h.tick(BROWSER_IDLE_SUSPEND_MS);
+    expect(h.store.unseen(BROWSER_IDLE_SUSPEND_MS).map((entry) => entry.tab.tabId)).toEqual([tabId]);
+    expect(await h.store.suspendUnseen(tabId, BROWSER_IDLE_SUSPEND_MS)).toBe(true);
+    expect(view.webContents.close).toHaveBeenCalled();
+    expect(h.entry(tabId).tab).toMatchObject({ suspended: true, url: 'https://a.test/two', canGoBack: false });
+    expect(h.store.resume(tabId)).toBe(true);
+    const fresh = h.views.at(-1)!;
+    expect(fresh).not.toBe(view);
+    expect(fresh.webContents.navigationHistory.restore).toHaveBeenCalledWith({ entries: view.webContents.navigationHistory.getAllEntries(), index: 1 });
+    expect(fresh.webContents.loadURL).not.toHaveBeenCalled();
+    expect(h.entry(tabId).tab).toMatchObject({ suspended: false, loading: true, url: 'https://a.test/two' });
+    expect(h.entry(tabId).kept).toBeNull();
+    expect(h.store.resume(tabId)).toBe(false); // loaded: nothing to return to
+  });
+
+  it('Load on the suspended page restores as the return does; a load of another address drops what was kept', async () => {
+    const h = harness();
+    const one = unseen(h);
+    const two = unseen(h);
+    h.tick(BROWSER_IDLE_SUSPEND_MS);
+    for (const { tabId } of [one, two]) await h.store.suspendUnseen(tabId, BROWSER_IDLE_SUSPEND_MS);
+    h.store.load(one.tabId, 'https://a.test/two');
+    expect(h.views.at(-1)!.webContents.navigationHistory.restore).toHaveBeenCalledTimes(1);
+    h.store.load(two.tabId, 'https://b.test/');
+    const other = h.views.at(-1)!;
+    expect(other.webContents.navigationHistory.restore).not.toHaveBeenCalled();
+    expect(other.webContents.loadURL).toHaveBeenCalledWith('https://b.test/');
+    expect(h.entry(two.tabId).kept).toBeNull();
+  });
+
+  it('a tab the cap suspended keeps nothing, and is not loaded by a return', () => {
+    const h = harness();
+    const { tabId } = unseen(h);
+    h.store.suspend(tabId);
+    expect(h.entry(tabId).kept).toBeNull();
+    expect(h.store.resume(tabId)).toBe(false);
+    expect(h.store.entry(tabId)!.view).toBeNull();
+  });
+
+  it('where the restore is refused, the URL loads and the offsets read before the suspension are applied once it has', async () => {
+    let refuse = false;
+    const made: ReturnType<typeof fakeView>[] = [];
+    const h = harness({
+      createView: () => {
+        const view = fakeView();
+        if (refuse) view.webContents.navigationHistory.restore.mockImplementation(() => { throw new Error('Failed to restore navigation history'); });
+        made.push(view);
+        return view;
+      },
+    });
+    const { tabId } = open(h, 'https://a.test/two').tab;
+    h.store.loadStopped(tabId, { canGoBack: true, canGoForward: false });
+    h.tick(BROWSER_IDLE_SUSPEND_MS);
+    await h.store.suspendUnseen(tabId, BROWSER_IDLE_SUSPEND_MS);
+    refuse = true;
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(h.store.resume(tabId)).toBe(true);
+    expect(warned).toHaveBeenCalledTimes(1);
+    warned.mockRestore();
+    const fallback = made.at(-1)!;
+    expect(fallback.webContents.loadURL).toHaveBeenCalledWith('https://a.test/two');
+    expect(h.entry(tabId).tab).toMatchObject({ suspended: false, loading: true, failed: null });
+    expect(fallback.webContents.executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled();
+    fallback.webContents.url = 'https://a.test/two';
+    for (const finished of fallback.webContents.finished) finished();
+    expect(fallback.webContents.executeJavaScriptInIsolatedWorld.mock.calls.map(([, scripts]) => scripts)).toEqual([[{ code: 'scrollTo(0, 900)' }]]);
   });
 });
