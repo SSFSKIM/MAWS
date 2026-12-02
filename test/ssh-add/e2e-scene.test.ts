@@ -19,7 +19,7 @@ import { readSshAddScene } from '../../src/main/ssh-add/e2e-scene';
 import { LINKS_FILE, openLinks } from '../../src/main/ssh-add/links';
 import { packSource } from '../../src/main/ssh-add/packs';
 import { createSshAddRun, type SshAddRun } from '../../src/main/ssh-add/run';
-import { BUILD_BOX_KEY, BUILD_BOX_REF, buildBoxLink, freshLinuxHost, makeSshAddScene, memberRegistry, OLD_BUILD, sceneOrg, type FakeHost, type SceneEnroll, type SshAddScene } from '../../e2e/support/ssh-add-scene';
+import { BUILD_BOX_KEY, BUILD_BOX_REF, buildBoxLink, freshLinuxHost, makeSshAddScene, memberRegistry, OLD_BUILD, sceneOrg, SSH_CHANGED_KEY, type FakeHost, type SceneEnroll, type SshAddScene } from '../../e2e/support/ssh-add-scene';
 
 const LOCAL = 'thismac0123456789abcdef';
 const CODE = 'e2e-code-Zx81Q0p4vT3k';
@@ -132,6 +132,34 @@ describe('the SSH run e2e scene, under Node', () => {
     await w.run.install({ run: ready.run, name: 'build-box' });
     const end = await w.ended();
     expect(end.failure).toMatchObject({ reason: 'keys-mismatch', step: 'enrolling', left: 'unsigned' });
+  }, 30_000);
+
+  // the words rig's three failure scenes (add-machine-failed-linger, -no-key, -host-key-changed), staged as it stages them
+  it('an install that answers linger: linger at Installing, with the user the machine named', async () => {
+    const w = await walk({ host: freshLinuxHost({ install: { ok: false, reason: 'linger', detail: 'Failed to enable lingering: Access denied', user: 'dev' } }) });
+    await w.run.start(add, 'client-a' as never);
+    const ready = await w.at('ready');
+    await w.run.install({ run: ready.run, name: 'build-box' });
+    const end = await w.ended();
+    expect(end.failure).toMatchObject({ reason: 'linger', step: 'installing', values: { user: 'dev' } });
+  }, 30_000);
+
+  it('a machine whose keys name no key after the hub showed one: no-key, never keys-mismatch', async () => {
+    const w = await walk({ host: freshLinuxHost({ keyId: undefined }) });
+    await w.run.start(add, 'client-a' as never);
+    const ready = await w.at('ready');
+    await w.run.install({ run: ready.run, name: 'build-box' });
+    const end = await w.ended();
+    expect(end.failure).toMatchObject({ reason: 'no-key', step: 'enrolling' });
+  }, 30_000);
+
+  it('ssh’s changed-key text: host-key-changed, with the identity and the scratch known_hosts ssh named', async () => {
+    const w = await walk({ host: freshLinuxHost({ questions: [] }) });
+    const knownHosts = join(w.scene.dir, 'home', '.ssh', 'known_hosts');
+    w.scene.stage(freshLinuxHost({ questions: [], master: { fail: SSH_CHANGED_KEY(knownHosts) } }), { code: CODE, candidate: { ref: BUILD_BOX_REF, keyId: BUILD_BOX_KEY } });
+    await w.run.start(add, 'client-a' as never);
+    const end = await w.ended();
+    expect(end.failure).toMatchObject({ reason: 'host-key-changed', step: 'connecting', values: { hostname: '[build-box.example.com]:2222', file: knownHosts } });
   }, 30_000);
 
   it('a Mac with no MAWS: mac-no-maws at the check', async () => {

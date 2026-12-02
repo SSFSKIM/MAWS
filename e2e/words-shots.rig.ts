@@ -118,8 +118,8 @@ import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { menu } from './support/menu';
 import { startModelStub } from './support/model-stub';
 import { sidebarRow } from './support/sidebar';
-import { BUILD_BOX_KEY, BUILD_BOX_REF, buildBoxLink, freshLinuxHost, GPU_1_REF, makeSshAddScene, memberRegistry, OLD_BUILD, SCENE_BUILD, sceneOrg, type FakeHost, type SceneEnroll, type SshAddScene } from './support/ssh-add-scene'; // board ticket 934's launches
-import { ADD, pendingWords } from '../src/renderer/src/machines-add/copy'; // board ticket 934's launches
+import { BUILD_BOX_KEY, BUILD_BOX_REF, buildBoxLink, freshLinuxHost, GPU_1_REF, makeSshAddScene, memberRegistry, OLD_BUILD, SCENE_BUILD, sceneOrg, SSH_CHANGED_KEY, type FakeHost, type SceneEnroll, type SshAddScene } from './support/ssh-add-scene'; // board ticket 934's launches
+import { ADD, failureWords, pendingWords } from '../src/renderer/src/machines-add/copy'; // board ticket 934's launches
 import { LINKS_FILE } from '../src/main/ssh-add/links'; // board ticket 934's launches
 
 const OUT = process.env.WORDS_OUT ?? '';
@@ -9767,7 +9767,7 @@ test('the machine menu: This Mac and Remote machine, the machines with a greyed 
 // signed state in the signer's slot, is last. add-machine-keys-match holds its approval open and releases it after its
 // capture, so its run ends.
 // ======================================================================================================================
-const SA_ADD = ['add-machine-picker', 'add-machine-picker-search', 'add-machine-picker-empty', 'add-machine-picker-org', 'add-machine-typed', 'add-machine-typed-refused', 'add-machine-connecting', 'add-machine-host-key', 'add-machine-host-key-not-kept', 'add-machine-host-key-jump', 'add-machine-password', 'add-machine-password-again', 'add-machine-passphrase', 'add-machine-challenge', 'add-machine-ready-install', 'add-machine-ready-no-claude', 'add-machine-ready-enroll', 'add-machine-name-refused', 'add-machine-installing', 'add-machine-keys-match', 'add-machine-approve-again', 'add-machine-failed-unreachable', 'add-machine-failed-unsupported', 'add-machine-failed-keys-mismatch', 'add-machine-failed-left', 'add-machine-done-no-claude', 'add-machine-already', 'add-machine-done', 'add-machine-done-pending'];
+const SA_ADD = ['add-machine-picker', 'add-machine-picker-search', 'add-machine-picker-empty', 'add-machine-picker-org', 'add-machine-typed', 'add-machine-typed-refused', 'add-machine-connecting', 'add-machine-host-key', 'add-machine-host-key-not-kept', 'add-machine-host-key-jump', 'add-machine-password', 'add-machine-password-again', 'add-machine-passphrase', 'add-machine-challenge', 'add-machine-ready-install', 'add-machine-ready-no-claude', 'add-machine-ready-enroll', 'add-machine-name-refused', 'add-machine-installing', 'add-machine-keys-match', 'add-machine-approve-again', 'add-machine-failed-unreachable', 'add-machine-failed-host-key-changed', 'add-machine-failed-unsupported', 'add-machine-failed-linger', 'add-machine-failed-keys-mismatch', 'add-machine-failed-no-key', 'add-machine-failed-left', 'add-machine-done-no-claude', 'add-machine-already', 'add-machine-done', 'add-machine-done-pending'];
 const SA_UPDATE = ['add-machine-org-row-update', 'add-machine-update', 'add-machine-updated'];
 const SA_MEMBER = ['add-machine-menu-greyed'];
 const SA_FOLDERS = ['machines-add', 'composer/frame', 'settings-tab/org', 'stores'];
@@ -9985,15 +9985,42 @@ test('board 934: Add machine over SSH, the picker, the run sheet, ssh’s questi
         await atStep(page, 'failed');
       }, { check: () => inView(sheet(page).locator('[data-failure="unreachable"]'), 'the card'), after: () => closeOverlays(page) });
 
+      // ssh's whole changed-key text, naming the entry it checked: the identity off port 22 and the scene's scratch file
+      const knownHosts = join(s.dir, 'home', '.ssh', 'known_hosts');
+      await shot(page, sa({ id: 'add-machine-failed-host-key-changed', title: 'Add build-box, its host key changed', how: 'The picker, build-box, a host whose key no longer matches line 3 of the scene’s known_hosts', state: 'Connecting failed, its card: the key has changed, and the ssh-keygen command naming that file and [build-box.example.com]:2222' }), async () => {
+        await run(saQuiet({ master: { fail: SSH_CHANGED_KEY(knownHosts) } }));
+        await atStep(page, 'failed');
+      }, { check: async () => {
+        const { fix } = failureWords({ reason: 'host-key-changed', values: { hostname: '[build-box.example.com]:2222', file: knownHosts } }, 'build-box');
+        expect(fix).toContain(`ssh-keygen -f '${knownHosts}' -R '[build-box.example.com]:2222'`);
+        await inView(sheet(page).locator('[data-failure="host-key-changed"]').getByText(fix!, { exact: true }), 'the command');
+      }, after: () => closeOverlays(page) });
+
       await shot(page, sa({ id: 'add-machine-failed-unsupported', title: 'Add build-box, a system MAWS does not run on', how: 'The picker, build-box, a FreeBSD host', state: 'Checking the machine failed, its card naming the system' }), async () => {
         await run(saQuiet({ facts: { os: 'FreeBSD', arch: 'amd64', user: 'dev', home: '/home/dev' } }));
         await atStep(page, 'failed');
       }, { check: () => inView(sheet(page).locator('[data-failure="unsupported"]'), 'the card'), after: () => closeOverlays(page) });
 
+      await shot(page, sa({ id: 'add-machine-failed-linger', title: 'Add build-box, lingering refused', how: 'As add-machine-ready-install, Install pressed; the machine would not let dev linger', state: 'Installing failed, its card: mawsd would stop at log out, and the sudo loginctl enable-linger dev command' }), async () => {
+        const host = saQuiet({ install: { ok: false, reason: 'linger', detail: 'Failed to enable lingering: Access denied', user: 'dev' } });
+        await installed(host, saMatch(host), 'failed');
+      }, { check: async () => {
+        const { fix } = failureWords({ reason: 'linger', values: { user: 'dev' } }, 'build-box');
+        expect(fix).toContain('sudo loginctl enable-linger dev');
+        await inView(sheet(page).locator('[data-failure="linger"]').getByText(fix!, { exact: true }), 'the command');
+      }, after: () => closeOverlays(page) });
+
       await shot(page, sa({ id: 'add-machine-failed-keys-mismatch', title: 'Add build-box, the keys don’t match', how: 'As add-machine-ready-install, Install pressed; the hub shows another key', state: 'Enrolling failed, its card and what was left: enrolled with the hub, not in the org, nothing signed' }), async () => {
         const host = saQuiet();
         await installed(host, { candidate: { ref: BUILD_BOX_REF, keyId: 'AnotherKeyId0000000001' } }, 'failed');
       }, { check: () => inView(sheet(page).locator('[data-failure="keys-mismatch"]'), 'the card'), after: () => closeOverlays(page) });
+
+      await shot(page, sa({ id: 'add-machine-failed-no-key', title: 'Add build-box, no key read from the machine', how: 'As add-machine-ready-install, Install pressed; the hub shows the key, and the machine’s keys name none', state: 'Enrolling failed no-key (never keys-mismatch), its card and what was left' }), async () => {
+        await installed(saQuiet({ keyId: undefined }), saMatch(saQuiet()), 'failed');
+      }, { check: async () => {
+        const { title } = failureWords({ reason: 'no-key', values: {} }, 'build-box');
+        await inView(sheet(page).locator('[data-failure="no-key"]').getByText(title, { exact: true }), 'no-key’s title');
+      }, after: () => closeOverlays(page) });
 
       await shot(page, sa({ id: 'add-machine-failed-left', title: 'Add build-box, the approval refused', how: 'As add-machine-keys-match, the signing refused and nothing kept', state: 'Approve failed, its card and what was left' }), async () => {
         const host = saQuiet();

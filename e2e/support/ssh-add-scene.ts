@@ -69,6 +69,28 @@ export interface SshAddScene {
   close(): Promise<void>;
 }
 
+/**
+ * What OpenSSH prints when build-box's key (its HostName on port 2222) no longer matches the entry at line 3 of
+ * `knownHosts`, a scratch file of the scene's: the whole text, for a master that fails with it.
+ */
+export const SSH_CHANGED_KEY = (knownHosts: string) =>
+  [
+    '@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@',
+    '@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @',
+    '@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@',
+    'IT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!',
+    'Someone could be eavesdropping on you right now (man-in-the-middle attack)!',
+    'It is also possible that a host key has just been changed.',
+    'The fingerprint for the ED25519 key sent by the remote host is',
+    'SHA256:Q2hhbmdlZEJ1aWxkQm94SG9zdEtleTAwMDAwMDAwMDA.',
+    'Please contact your system administrator.',
+    `Add correct host key in ${knownHosts} to get rid of this message.`,
+    `Offending ED25519 key in ${knownHosts}:3`,
+    'Host key for [build-box.example.com]:2222 has changed and you have requested strict checking.',
+    'Host key verification failed.',
+    '',
+  ].join('\n');
+
 /** A fresh Linux host, build-box, that never ran MAWS: its first contact and its password are asked. */
 export function freshLinuxHost(overrides: Partial<FakeHost> = {}): FakeHost {
   return {
