@@ -1057,13 +1057,16 @@ test("gate.yml carries ci-kit's VM contract line, and keeps its promise: every t
   const { scripts } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 
   // Every group that turns a measurement switch on is measured; and the switch is how the list's groups are known, but
-  // for tool-time-heavy-live, the tool-time guard's vitest fixture, whose per-call bounds run under MAWS_LIVE.
+  // for tool-time-heavy-live, the tool-time guard's vitest fixture, whose per-call bounds run under MAWS_LIVE, and
+  // load-diag (perf-under-load M1), the load scene's diagnostics under MAWS_LOAD_DIAG, which assert no time and are
+  // measured for the posture their heap and profile readings need.
+  const unswitched = ['tool-time-heavy-live', 'load-diag'];
   const switched = Object.entries(scripts).filter(([name, script]) => /^e2e(:|$)/.test(name) && switches(script).length > 0).map(([name]) => name.slice(4));
   assert.ok(switched.length >= 6, `the switched groups (${switched.join(', ')})`);
   for (const group of switched) assert.ok(measured.includes(group), `e2e:${group} turns on ${switches(scripts[`e2e:${group}`]).join(', ')}, so it is on MEASURED_E2E`);
   for (const group of measured) {
     assert.ok(scripts[`e2e:${group}`], `e2e:${group} has a package script`);
-    assert.ok(switches(scripts[`e2e:${group}`]).length > 0 || group === 'tool-time-heavy-live', `e2e:${group} turns a measurement switch on`);
+    assert.ok(switches(scripts[`e2e:${group}`]).length > 0 || unswitched.includes(group), `e2e:${group} turns a measurement switch on`);
   }
   // Each spec a switch gates runs its bounds under it alone, so no other group runs them (`default` collects it): it
   // skips without the switch, or reads the switch into a const its bounds sit behind, as presentations-drag's class-1
