@@ -49,13 +49,13 @@ beforeAll(() => {
     },
   });
   vi.stubGlobal('Highlight', FakeHighlight);
-  Object.defineProperty(CSS, 'highlights', { configurable: true, value: highlights });
+  const css = CSS; // happy-dom's, which has no `highlights`
+  vi.stubGlobal('CSS', { escape: (value: string) => css.escape(value), supports: (...args: [string, string?]) => css.supports(...(args as [string, string])), highlights });
 });
 afterAll(() => {
   Object.defineProperty(HTMLElement.prototype, 'offsetHeight', offsetHeight);
   Object.defineProperty(Element.prototype, 'getBoundingClientRect', rect);
   vi.unstubAllGlobals();
-  Reflect.deleteProperty(CSS, 'highlights');
 });
 afterEach(() => {
   cleanup();

@@ -3,8 +3,9 @@
 // for tests and the harness, and is focusable so a jump can land on it. A row of a rewound branch the reader revealed
 // is muted and marked not in context. W8: a work-area row's wrapper runs the shared disclosure motion when its divider
 // opens or folds the work area (motion.ts); board ticket 850: so does a row of a stretch its record line opens or folds,
-// and of a branch its rewind's line reveals or hides.
-import { useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
+// and of a branch its rewind's line reveals or hides. UX wave U3b, landing 2 (M10): and it registers the row's find
+// marks once find has loaded.
+import { useLayoutEffect, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { useTranscriptStore } from '../../../stores/transcript';
 import { useDisclosureMotion } from '../../../ui/disclosure';
 import { NOT_IN_CONTEXT } from '../../model/copy';
@@ -99,8 +100,18 @@ export function RowView({ row }: { row: Row }) {
   );
 }
 
-function RowFrame({ row, frameRef, children }: { row: Row; frameRef?: Ref<HTMLDivElement>; children: ReactNode }) {
-  const { idPrefix, storeKey } = useTranscriptContext();
+const NO_MARKS = () => () => {};
+const NONE = () => null;
+
+function RowFrame({ row, frameRef, children }: { row: Row; frameRef: RefObject<HTMLDivElement | null>; children: ReactNode }) {
+  const { idPrefix, storeKey, findMarks } = useTranscriptContext();
+  // UX wave U3b, landing 2 (M10; decision 31): once the mount's find has loaded, the row's matches are marked in its
+  // drawing while it stays mounted
+  const attach = useSyncExternalStore(findMarks?.subscribe ?? NO_MARKS, findMarks?.attach ?? NONE);
+  useLayoutEffect(() => {
+    const element = frameRef.current;
+    return attach === null || element === null ? undefined : attach(row.id, element);
+  }, [attach, row.id, frameRef]);
   const mark = useTranscriptStore((state) => {
     const entry = state.entries[storeKey];
     if (row.turnId === null || !(entry?.state.hidden?.turns.includes(row.turnId) ?? false)) return null;

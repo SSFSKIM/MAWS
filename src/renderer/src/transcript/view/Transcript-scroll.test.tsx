@@ -916,3 +916,35 @@ describe('what the list tells moved it', () => {
     expect(s.moved).not.toHaveBeenCalled();
   });
 });
+
+// UX wave U3b, landing 2 (M10; Interfaces §G): the list's own step of a find reveal, in the band under the top inset
+describe('the handle’s reveal', () => {
+  const band = (scroller: HTMLElement) => vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 390, 200));
+
+  it('leaves a rectangle wholly inside the band where it is', async () => {
+    const s = await scene();
+    band(s.scroller);
+    act(() => s.handle.current!.reveal({ top: 50, bottom: 70 }));
+    expect(s.writes).toEqual([]);
+    expect(s.moved).not.toHaveBeenCalled();
+  });
+
+  it('brings one outside it a third down the band, as a command of its own that releases the follow', async () => {
+    const s = await scene();
+    band(s.scroller);
+    const from = s.scroller.scrollTop;
+    act(() => s.handle.current!.reveal({ top: -400, bottom: -380 }));
+    expect(s.writes.at(-1)).toBeCloseTo(from - 390 - 200 / 3, 0);
+    expect(s.moved).toHaveBeenCalledTimes(1);
+    expect(s.changed).toHaveBeenLastCalledWith(false);
+  });
+
+  it('counts what the top inset covers as outside the band', async () => {
+    const s = await scene();
+    band(s.scroller);
+    act(() => s.handle.current!.setTopInset(52));
+    const from = s.scroller.scrollTop;
+    act(() => s.handle.current!.reveal({ top: 30, bottom: 40 }));
+    expect(s.writes.at(-1)).toBeCloseTo(from + 35 - (52 + 148 / 3), 0);
+  });
+});

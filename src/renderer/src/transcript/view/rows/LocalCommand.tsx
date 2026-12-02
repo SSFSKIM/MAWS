@@ -53,7 +53,7 @@ export function LocalCommandRow({ row }: { row: Extract<Row, { kind: 'local_comm
       <div className="transcript-command-body">
         <div className="transcript-command-text">
           {row.lone && row.run && <span className="transcript-command-name">{commandLead(row.run)}</span>}
-          <div ref={output} className="transcript-command-output" data-find-part={searched ? 'output' : undefined} data-open={open ? '' : undefined} data-collapsed={cut && !open ? '' : undefined} style={cut && !open ? ({ '--command-bound': `${bound}px` } as CSSProperties) : undefined}>
+          <div ref={output} className="transcript-command-output" data-find-part={searched ? 'output' : undefined} data-find-clip={`line:${row.id}`} data-open={open ? '' : undefined} data-collapsed={cut && !open ? '' : undefined} style={cut && !open ? ({ '--command-bound': `${bound}px` } as CSSProperties) : undefined}>
             {row.plain ? <pre>{row.text}</pre> : <Markdown markdown={row.text} live={false} />}
           </div>
         </div>

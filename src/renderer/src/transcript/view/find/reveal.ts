@@ -1,17 +1,141 @@
-// red stub (M10): the signatures, nothing done
+// UX wave U3b, landing 2 (docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md, decision 28 and its R8
+// note, Interfaces §K's `revealMatch`): the current match brought into view through everything that clips it, from the
+// match outward. A fold that cuts it is opened through the disclosure it names (`data-find-clip`), and the pass starts
+// again in the next frame, once the fold has drawn what it held; a nested scroller is scrolled so that the match is
+// centred on each axis it lies outside on; then the list places it in its band. A range the browser has not rendered
+// (a code block under `content-visibility: auto`) has no rectangle: its nearest drawn ancestor is brought into the band,
+// and it is read again a frame later. Three passes at most, and none after the reveal went stale (a keystroke, a step or
+// the bar's close moved find on): it then scrolls nothing more.
+//
+// The geometry is an argument: the app gives the DOM's, the tests a fake (the unit environment has no layout).
 import type { Disclosures } from '../context';
+import { FIND_CLIP } from './scope';
+
 export interface Box { top: number; bottom: number; left: number; right: number }
+
 export interface RevealGeometry {
+  /** The range's rectangle in viewport coordinates; null where it has none (a block the browser has not rendered). */
   rect(range: Range): Box | null;
+  /** An element's border box; null where it draws none. */
   box(element: Element): Box | null;
+  /** What an element that scrolls shows of its content (its client box) and the axes it scrolls on; null for one that
+   *  scrolls on neither. */
   scroller(element: Element): { view: Box; x: boolean; y: boolean } | null;
+  /** Moves an element's scroll offset on an axis by that many pixels. */
   scrollBy(element: Element, axis: 'x' | 'y', px: number): void;
 }
+
 export interface RevealDeps {
+  /** The list's step: its scroller, where the walk ends, and its `reveal` (Interfaces §G). */
   list: { readonly scrollElement: HTMLElement | null; reveal(rect: Box): void };
+  /** Whether a fold is open, and its opening (find's `open`, so the match holds what it opened). */
   disclosures: Pick<Disclosures, 'isOpen' | 'open'>;
   frame(): Promise<void>;
+  /** Find moved on since this reveal began: it does nothing more. */
   stale(): boolean;
   geometry?: RevealGeometry;
 }
-export async function revealMatch(_range: Range, _deps: RevealDeps): Promise<void> {}
+
+const PASSES = 3;
+const SLACK = 1; // a pixel of rounding between a range's rectangle and its holder's box
+
+const centre = (low: number, high: number) => (low + high) / 2;
+const within = (low: number, high: number, from: number, to: number) => low >= from - SLACK && high <= to + SLACK;
+const inside = (rect: Box, box: Box | null) => box !== null && within(rect.top, rect.bottom, box.top, box.bottom) && within(rect.left, rect.right, box.left, box.right);
+const across = (a: Box, b: Box) => a.left < b.right && a.right > b.left; // overlapping sideways
+const overlaps = (a: Box, b: Box) => across(a, b) && a.top < b.bottom && a.bottom > b.top;
+
+// From the range's start up to the list's scroller, innermost first
+function* ancestors(range: Range, end: Element | null): Generator<Element> {
+  const start = range.startContainer;
+  for (let element = start instanceof Element ? start : start.parentElement; element !== null && element !== end; element = element.parentElement) yield element;
+}
+
+// R8: a code block's copy control stays at its frame's top right, sticky over a later line while the block is scrolled
+// past; its box covers what lies under it, so it is an inset of the block's own viewport and of the list's band there
+function coverOf(range: Range, end: Element | null, geometry: RevealGeometry): Box | null {
+  for (const element of ancestors(range, end)) {
+    if (element.getAttribute('data-streamdown') !== 'code-block') continue;
+    const control = element.querySelector('[data-streamdown="code-block-actions"]');
+    return control === null ? null : geometry.box(control);
+  }
+  return null;
+}
+
+// One pass, from the match outward: 'again' when a fold was opened or the range has no rectangle yet
+function pass(range: Range, deps: RevealDeps, geometry: RevealGeometry): 'done' | 'again' {
+  const end = deps.list.scrollElement;
+  let rect = geometry.rect(range);
+  const cover = coverOf(range, end, geometry);
+  for (const element of ancestors(range, end)) {
+    const clip = element.getAttribute(FIND_CLIP);
+    if (clip !== null) {
+      // a fold already open is drawing what it held (its opening may still be under way): the range is where it will be
+      if (!deps.disclosures.isOpen(clip) && (rect === null || !inside(rect, geometry.box(element)))) {
+        deps.disclosures.open(clip);
+        return 'again';
+      }
+      continue;
+    }
+    if (rect === null) continue;
+    const scroller = geometry.scroller(element);
+    if (scroller === null) continue;
+    let { view } = scroller;
+    if (cover !== null && across(cover, rect) && cover.bottom > view.top && cover.top < view.bottom) view = { ...view, top: Math.max(view.top, cover.bottom) };
+    let moved = false;
+    if (scroller.y && !within(rect.top, rect.bottom, view.top, view.bottom)) {
+      geometry.scrollBy(element, 'y', centre(rect.top, rect.bottom) - centre(view.top, view.bottom));
+      moved = true;
+    }
+    if (scroller.x && !within(rect.left, rect.right, view.left, view.right)) {
+      geometry.scrollBy(element, 'x', centre(rect.left, rect.right) - centre(view.left, view.right));
+      moved = true;
+    }
+    if (moved) rect = geometry.rect(range);
+  }
+  if (rect === null) {
+    for (const element of ancestors(range, end)) {
+      const box = geometry.box(element);
+      if (box === null) continue;
+      deps.list.reveal(box);
+      break;
+    }
+    return 'again';
+  }
+  // under the sticky control the match reads as covered: grown upward by the control's height, it is not wholly in the
+  // band, and the list moves it a third down, clear of the control
+  deps.list.reveal(cover !== null && overlaps(rect, cover) ? { ...rect, top: rect.top - (cover.bottom - cover.top) } : rect);
+  return 'done';
+}
+
+/** Brings the range into view through everything that clips it (decision 28). Resolves when it is inside every clipping
+ *  ancestor and the list's band, after three passes, or as soon as it went stale. */
+export async function revealMatch(range: Range, deps: RevealDeps): Promise<void> {
+  const geometry = deps.geometry ?? DOM_GEOMETRY;
+  for (let at = 0; at < PASSES; at += 1) {
+    if (deps.stale() || pass(range, deps, geometry) === 'done') return;
+    await deps.frame();
+  }
+}
+
+// The DOM's geometry: a box with no size is one the browser does not draw
+const drawn = (rect: DOMRect): Box | null => (rect.width === 0 && rect.height === 0 ? null : rect);
+const SCROLLS = new Set(['auto', 'scroll']);
+export const DOM_GEOMETRY: RevealGeometry = {
+  rect: (range) => (range.getClientRects().length === 0 ? null : drawn(range.getBoundingClientRect())),
+  box: (element) => drawn(element.getBoundingClientRect()),
+  scroller(element) {
+    const style = getComputedStyle(element);
+    const x = SCROLLS.has(style.overflowX) && element.scrollWidth > element.clientWidth;
+    const y = SCROLLS.has(style.overflowY) && element.scrollHeight > element.clientHeight;
+    if (!x && !y) return null;
+    const rect = element.getBoundingClientRect();
+    const left = rect.left + element.clientLeft;
+    const top = rect.top + element.clientTop;
+    return { view: { top, left, bottom: top + element.clientHeight, right: left + element.clientWidth }, x, y };
+  },
+  scrollBy(element, axis, px) {
+    if (axis === 'y') element.scrollTop += px;
+    else element.scrollLeft += px;
+  },
+};

@@ -404,6 +404,11 @@ button.transcript-chip:hover { background: var(--bg-hover); }
 /* UX wave U1c (Design 6; Interfaces §E): a blocked row whose line names the grant's subject whole wraps it, its white space
    kept, so the whole command is on the line at any width; "Approve and retry" under it, or under the subject's block */
 .transcript-cell[data-names-whole] .transcript-cell-label { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* UX wave U3b, landing 2 (M10; decision 28): a call's label that holds find's current match is drawn whole while its
+   disclosure `label:<cell id>` is open (find alone opens it), wrapped as a names-whole label is; its line's glyph and
+   chevron keep to its first line */
+.transcript-cell-label[data-whole] { white-space: pre-wrap; overflow-wrap: anywhere; }
+.transcript-cell-line:has(> .transcript-cell-label[data-whole]) { align-items: flex-start; }
 .transcript-blocked { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 2px 0 8px 19px; font-size: var(--text-ui-sm); }
 .transcript-tool-block .transcript-blocked { margin: 0 12px 12px; }
 .transcript-blocked-subject {
@@ -893,3 +898,34 @@ button.transcript-line-words:focus-visible { outline-width: 2px; outline-style: 
 .transcript-jump[data-state="input"] { width: auto; gap: 6px; padding: 0 12px; border-radius: 16px; color: var(--fg); font-size: var(--text-ui-sm); white-space: nowrap; }
 .transcript-jump-mark { color: var(--warning); }
 /* UX wave U1b end */
+
+/* UX wave U3b, landing 2 (M10; decisions 31 and 32, card 1's place A). The marks: every match and the current one, two
+   named highlights coloured from tokens; a marked word takes the mark's text colour, so a word in code loses its syntax
+   colour while marked (decision 31's accepted cost). */
+::highlight(transcript-find) { background-color: var(--find-mark); color: var(--fg); }
+::highlight(transcript-find-current) { background-color: var(--find-current); color: var(--bg-raised); }
+/* The pane's top, over the list: the pager's line across it, then the find bar at its right. The dock takes no press
+   where it draws nothing. */
+.transcript-top { position: absolute; inset: 0 0 auto; z-index: 10; display: flex; flex-direction: column; pointer-events: none; }
+.transcript-top > * { pointer-events: auto; }
+/* The bar: a box at the transcript's top right, Claude Desktop's 320 by 44 over the text, with the in-app browser's
+   bar's parts and tokens (tools/browser/chrome/FindBar.tsx): a 28 px field on the strong edge, the count in 12 px muted
+   tabular figures, 28 px glyph buttons 2 px apart. */
+.transcript-find { align-self: flex-end; width: 320px; max-width: calc(100% - 16px); margin: 8px 8px 0 0; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-overlay); box-shadow: var(--shadow-strip); color: var(--fg); font-family: var(--font-ui); font-size: var(--text-ui); }
+.transcript-find-row { display: flex; align-items: center; gap: 2px; height: 42px; }
+.transcript-find-field { flex: 1 1 auto; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--bg); color: var(--fg); font: inherit; outline-color: var(--accent); }
+.transcript-find-field::placeholder { color: var(--fg-faint); }
+.transcript-find-field:focus-visible { outline-width: 2px; outline-style: solid; }
+/* The count's slot: as wide as the wider of its widest count and "Searching…", the value right-aligned in it, so the field
+   keeps one width in every state */
+.transcript-find-count { display: grid; flex: none; justify-items: end; padding: 0 6px; color: var(--fg-muted); font-size: var(--text-ui-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.transcript-find-count::before { content: attr(data-widest); grid-area: 1 / 1; visibility: hidden; }
+.transcript-find-count::after { content: attr(data-searching); grid-area: 1 / 1; visibility: hidden; }
+.transcript-find-count > span:not(.sr-only) { grid-area: 1 / 1; }
+/* Earlier messages, a row of the box's own under the field: decision 33's button, sessions/ui.ts SECONDARY at the bar's
+   12 px, or the words while it asks */
+.transcript-find-more { display: flex; align-items: center; height: 28px; margin-bottom: 8px; }
+.transcript-find-earlier { flex: none; padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); color: var(--fg); font-size: var(--text-ui-sm); line-height: 18px; white-space: nowrap; }
+.transcript-find-earlier:hover { background: var(--bg-hover); }
+.transcript-find-earlier:focus-visible { outline: 2px solid var(--accent); }
+.transcript-find-searching { padding: 0 6px; color: var(--fg-muted); font-size: var(--text-ui-sm); white-space: nowrap; }

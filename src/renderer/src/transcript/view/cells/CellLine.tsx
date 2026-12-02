@@ -180,7 +180,7 @@ export function CellLine({ cell: model, turnId, focusable = false, standalone = 
       {/* ticket 815: the paths the line acts on are its tip, which the keyboard reaches, one to a line */}
       <Tip content={paths && <span className="whitespace-pre-line">{paths}</span>} description={paths}>
         <button ref={head} type="button" className="transcript-cell-line" aria-expanded={cell.expanded} onClick={toggle}>
-          <span className="transcript-cell-label" data-find-part={searched ? `line:${cell.id}` : undefined} data-whole={whole ? '' : undefined}>
+          <span className="transcript-cell-label" data-find-part={searched ? `line:${cell.id}` : undefined} data-find-clip={`label:${cell.id}`} data-whole={whole ? '' : undefined}>
             <Pieces pieces={line.pieces} />
           </span>
           {counts && <LineCounts added={Number(counts[1])} removed={Number(counts[2])} />}

@@ -94,6 +94,7 @@ export function RemoteTranscriptSlot({ appSessionId, className, startAt, present
         summaries={LIVE_LINE_ALONE} // UX wave U2b (M7): no summary is read from another machine in this landing
         sheetSession={sheetSession}
         navigationKeys // UX wave U3b, landing 2 (M7): a session pane's keys
+        findPages={transcript} // UX wave U3b, landing 2 (M10): find walks the plane's pager for earlier messages
       />
     </>
   );

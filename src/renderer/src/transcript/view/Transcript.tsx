@@ -25,7 +25,7 @@ import { compactingRow } from './compacting'; // UX wave U3b (M4)
 import type { CellId, Row, RowId, RowKind, TurnId } from '../model/rows';
 import type { TranscriptSource } from '../source/types';
 import { DEFAULT_ACTIONS } from './default-actions';
-import { AnswerActionsStore, EditAboveStore, listElementId, rowElementId, sessionOfStoreKey, TranscriptProvider, useDisclosures, type RewindInterface, type TranscriptActions, type TranscriptContextValue } from './context';
+import { AnswerActionsStore, EditAboveStore, FindMarks, listElementId, rowElementId, sessionOfStoreKey, TranscriptProvider, useDisclosures, type RewindInterface, type TranscriptActions, type TranscriptContextValue } from './context';
 import { WorkMotion } from './motion';
 import { keepInPlace } from './keep-in-place'; // board ticket 789
 import { recordTranscriptScroll, scrollSignature, takeTranscriptCarry, type TranscriptScroll } from './scroll-carry'; // P4-B3
@@ -48,6 +48,8 @@ import type { StoredRun } from '@shared/owner/folds'; // UX wave U2b (M7)
 import { followsOf, publishFollows } from '../surface/follow'; // UX wave U2b (M5)
 import { isMessageStop, isPromptStop, stepFrom } from '../model/navigation'; // UX wave U3b, landing 2 (M7)
 import { registerPaneControls } from './pane-controls'; // UX wave U3b, landing 2 (M7)
+import { useFindHost } from './find-host'; // UX wave U3b, landing 2 (M10): find, loaded at first use
+import type { FindPages } from './find/controller'; // UX wave U3b, landing 2 (M10)
 import './transcript.css';
 
 // Leaving the end, and the logical end (the virtualiser's total against the committed sizer), are read within a pixel:
@@ -117,6 +119,9 @@ export interface TranscriptListHandle {
   firstVisibleIndex(): number;
   band(): { top: number; bottom: number; left: number; right: number };
   setTopInset(px: number): void;
+  // UX wave U3b, landing 2 (M10; Interfaces §G): the list's own step of a find reveal: a rectangle (viewport coordinates)
+  // not wholly inside the band is brought a third down it; it opens nothing and scrolls nothing nested
+  reveal(rect: { top: number; bottom: number }): void;
 }
 
 export interface TranscriptListProps {
@@ -557,6 +562,20 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       topInset.current = px;
       padStart();
     },
+    reveal: (rect) => {
+      const element = scrollRef.current;
+      if (!element) return;
+      const view = element.getBoundingClientRect();
+      const top = view.top + topInset.current;
+      if (rect.top >= top && rect.bottom <= view.bottom) return;
+      dropAnchor();
+      moved();
+      remember();
+      // the rectangle's middle a third down the band
+      const offset = element.scrollTop + (rect.top + rect.bottom) / 2 - (top + (view.bottom - top) / 3);
+      virtualizer.scrollToOffset(Math.max(0, offset), { behavior: 'instant' });
+      leaveIfAway(virtualizer.getTotalSize());
+    },
   }));
 
   // Board ticket 789: a row the growth follow placed takes the offset this render gave it, even where React's own prop
@@ -658,6 +677,9 @@ export interface TranscriptProps {
   // its transcript offers the pane's keys their controls (`pane-controls.ts`) and takes ↑ and ↓ between messages; absent
   // (the desk, a child's transcript, the harnesses), neither
   navigationKeys?: boolean;
+  // UX wave U3b, landing 2 (M10; decision 33), additive: the pager find walks for earlier messages where the mount pages
+  // its history itself (lane A's plane transcript); absent, the source's own pager, if it has one
+  findPages?: FindPages;
 }
 
 const NO_ROWS: Row[] = [];
@@ -736,7 +758,7 @@ function RunningLaunch({ actions, appSessionId, store }: { actions: TranscriptAc
   return null;
 }
 
-export function Transcript({ source, variant, actions, rewind, renderRequest, onFollowChange, className, handle, sessionDirectory, sessionCwd, tail = NO_TAIL, withdrawn = NOTHING_WITHDRAWN, startAt, presentation, ownerLane, atRest = false, browserActivity = true, placed = NO_TAIL, promptAuthor, waiting, compacting = null, modDraws, summaries, sheetSession, navigationKeys = false }: TranscriptProps) {
+export function Transcript({ source, variant, actions, rewind, renderRequest, onFollowChange, className, handle, sessionDirectory, sessionCwd, tail = NO_TAIL, withdrawn = NOTHING_WITHDRAWN, startAt, presentation, ownerLane, atRest = false, browserActivity = true, placed = NO_TAIL, promptAuthor, waiting, compacting = null, modDraws, summaries, sheetSession, navigationKeys = false, findPages }: TranscriptProps) {
   const storeKey = storeKeyOf(source);
   const stored = useTranscriptStore((state) => state.entries[storeKey]?.rows ?? NO_ROWS);
   const derived = useMemo(() => {
@@ -856,6 +878,7 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
   // mount's store weighs them against the session's running launch, which `RunningLaunch` follows
   const crossed = useMemo(() => compactionLaunchesOf(queued, discarded), [queued, discarded]);
   const [editAbove] = useState(() => new EditAboveStore());
+  const [findMarks] = useState(() => new FindMarks()); // UX wave U3b, landing 2 (M10): the rows' marks, once find has loaded
   useLayoutEffect(() => editAbove.publish(crossed), [editAbove, crossed]);
   const estimate = useCallback((row: Row) => estimateRow(row, placement.has(row.id)), [placement]);
   const jump = useTranscriptStore((state) => state.entries[storeKey]?.jump ?? null);
@@ -997,12 +1020,20 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
     const to = stepFrom(rows, isMessageStop, at, event.key === 'ArrowUp' ? -1 : 1);
     if (to !== -1) useTranscriptStore.getState().jumpTo(storeKey, rows[to]!.id, { align: 'start', gap: KEYED_GAP });
   }, [moved, navigationKeys, idPrefix, storeKey]);
+  // UX wave U3b, landing 2 (M10; decisions 32 to 34): find, loaded at the pane's first ⌘F or ⌘G; it walks the mount's
+  // pager for earlier messages, or the source's own
+  const pager = findPages ?? pages.pager;
+  const pagerRef = useRef(pager);
+  useLayoutEffect(() => {
+    pagerRef.current = pager;
+  }, [pager]);
+  const find = useFindHost({ storeKey, disclosures, list: listRef, drawn, idPrefix, pages: () => pagerRef.current, marks: findMarks, root: rootRef });
   // A MAWS session pane's transcript offers the pane's keys its controls while mounted
   useLayoutEffect(() => {
     const root = rootRef.current;
     if (!navigationKeys || root === null) return;
-    return registerPaneControls({ root, prompt, find: null });
-  }, [navigationKeys, prompt]);
+    return registerPaneControls({ root, prompt, find: find.controls });
+  }, [navigationKeys, prompt, find.controls]);
   // Where the keyboard was when a jump that leaves it alone was shown, to tell a later move of it from where it was kept
   const keptFocus = useRef<Element | null>(null);
 
@@ -1087,8 +1118,8 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
     const merged: TranscriptActions = { ...DEFAULT_ACTIONS, ...actions };
     const acts: TranscriptActions =
       childAgent === null ? merged : { ...merged, openFile: (path, line, appSessionId, options) => merged.openFile(path, line, appSessionId, { ...options, agent: childAgent, ...(childConversation !== null && { conversation: childConversation }) }) };
-    return { storeKey, variant, actions: acts, rewind: rewind ?? null, renderRequest: renderRequest ?? null, disclosures, idPrefix, sessionDirectory: sessionDirectory ?? null, sessionCwd: sessionCwd ?? null, motion, answerActions, editAbove, keepInPlace: keepRow, ...(presentation && { presentation }), ...(promptAuthor && { promptAuthor }), ...(sheetSession && { sheetSession }) };
-  }, [storeKey, variant, actions, childAgent, childConversation, rewind, renderRequest, disclosures, idPrefix, sessionDirectory, sessionCwd, motion, answerActions, editAbove, presentation, promptAuthor, keepRow, sheetSession]);
+    return { storeKey, variant, actions: acts, rewind: rewind ?? null, renderRequest: renderRequest ?? null, disclosures, idPrefix, sessionDirectory: sessionDirectory ?? null, sessionCwd: sessionCwd ?? null, motion, answerActions, editAbove, findMarks, keepInPlace: keepRow, ...(presentation && { presentation }), ...(promptAuthor && { promptAuthor }), ...(sheetSession && { sheetSession }) };
+  }, [storeKey, variant, actions, childAgent, childConversation, rewind, renderRequest, disclosures, idPrefix, sessionDirectory, sessionCwd, motion, answerActions, editAbove, findMarks, presentation, promptAuthor, keepRow, sheetSession]);
   const launchSession = sessionOfStoreKey(storeKey);
 
   return (
@@ -1098,10 +1129,13 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
       {/* the history read's state, for a scene to settle on: `loading` from the read's start, not from the spinner's half second */}
       <div ref={rootRef} className={`transcript relative min-h-0 ${className ?? ''}`} data-hydration={failed !== null ? 'failed' : reading ? 'loading' : 'ready'} onWheel={moved} onTouchMove={moved} onPointerDown={pointerDown} onKeyDown={keyDown} onFocus={focused}>
         <TranscriptList id={listElementId(idPrefix)} rows={requests.rows} renderRow={renderRow} onFollowChange={followChange} handle={listRef} className="h-full" takeCarried={takeCarried} onLeave={leave} estimate={estimate} onMounted={mountedChanged} onMoved={listMoved} />
+        {/* UX wave U3b, landing 2 (M10; card 1, A): the pane's top, over the list: the pager's line across it, and the find
+            bar at its right, under that line when one shows; what it does not cover takes no press */}
+        <div className="transcript-top">
         {reach !== null ? (
           // A jump to a message older than what is loaded: its pages on their way, with the reader able to give up, or
           // how it ended when it did not land (the store's `reachMessage`)
-          <div role="status" data-testid="reach" data-phase={reach.phase} className="absolute inset-x-0 top-0 z-10 flex items-center gap-2 border-b border-border bg-bg px-4 py-1.5 text-ui-sm text-fg-muted">
+          <div role="status" data-testid="reach" data-phase={reach.phase} className="flex items-center gap-2 border-b border-border bg-bg px-4 py-1.5 text-ui-sm text-fg-muted">
             <span className="min-w-0 flex-1">{reach.phase === 'loading' ? REACH.loading(reach.progress) : reach.phase === 'missing' ? REACH.missing : REACH.failed(reach.error)}</span>
             {reach.phase === 'failed' && (
               <button type="button" onClick={() => void useTranscriptStore.getState().reachMessage(storeKey, reach.anchor)} className="shrink-0 rounded-sm border border-border px-2 py-0.5 text-ui-sm text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2">
@@ -1115,13 +1149,15 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
         ) : pages.state.olderFailed !== null && (
           // An older page that did not load: asked again here, since a pane too short to scroll has no other way to ask
           // (lane A's bar, RemoteTranscriptSlot.tsx)
-          <div role="status" data-testid="older-failed" className="absolute inset-x-0 top-0 z-10 flex items-center gap-2 border-b border-border bg-bg px-4 py-1.5 text-ui-sm text-fg-muted">
+          <div role="status" data-testid="older-failed" className="flex items-center gap-2 border-b border-border bg-bg px-4 py-1.5 text-ui-sm text-fg-muted">
             <span className="min-w-0 flex-1">{OLDER.failed(pages.state.olderFailed)}</span>
             <button type="button" onClick={pages.retry} className="shrink-0 rounded-sm border border-border px-2 py-0.5 text-ui-sm text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2">
               {OLDER.retry}
             </button>
           </div>
         )}
+        {find.bar}
+        </div>
         {waitingForHistory && (
           // the word cut (T111): the quiet spinner, from half a second of the read on, its name the wait's words
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">

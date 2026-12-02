@@ -304,6 +304,24 @@ export class EditAboveStore implements EditAboveSource {
   }
 }
 
+// UX wave U3b, landing 2 (M10; decisions 31 and 34): what a mounted row asks to have its find marks registered, once the
+// mount's find chunk has loaded; before that, and in a transcript that is never searched, nothing. The chunk's mount sets
+// `attach`, and a row's frame calls it with its element while it stays mounted.
+export class FindMarks {
+  private current: ((row: RowId, element: Element) => () => void) | null = null;
+  private listeners = new Set<() => void>();
+  attach = () => this.current;
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+  set(attach: ((row: RowId, element: Element) => () => void) | null): void {
+    if (attach === this.current) return;
+    this.current = attach;
+    for (const listener of this.listeners) listener();
+  }
+}
+
 export interface TranscriptContextValue {
   storeKey: string;
   variant: 'session' | 'child';
@@ -323,6 +341,7 @@ export interface TranscriptContextValue {
   promptAuthor?: (row: { id: string; messageUuid: string | null }) => string | null;
   answerActions?: AnswerActionsSource; // additive (UX wave U3b): absent outside a mounted transcript, which places none
   editAbove?: EditAboveSource; // additive (UX wave U3b, landing 2): absent outside a mounted transcript, whose rows keep today's Edit
+  findMarks?: FindMarks; // additive (UX wave U3b, landing 2, M10): absent outside a mounted transcript, whose rows are never marked
   // additive (board ticket 789): keep a row where it is on screen for the given time while rows above it open or close;
   // the mounted list's, absent outside one
   keepInPlace?: (rowId: RowId, ms: number) => void;

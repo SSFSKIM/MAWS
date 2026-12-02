@@ -104,3 +104,8 @@ export function rangesIn(scope: Element, foldedQuery: string): Range[] {
     return range;
   });
 }
+
+/** The element under a row that carries a searched part's scope, or null where the row does not draw it (a mod's drawing). */
+export function scopeIn(row: Element, scope: string): Element | null {
+  return [...row.querySelectorAll(`[${FIND_PART}]`)].find((part) => part.getAttribute(FIND_PART) === scope) ?? null;
+}

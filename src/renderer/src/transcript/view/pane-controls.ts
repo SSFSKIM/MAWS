@@ -7,7 +7,7 @@ export interface PaneControls {
   readonly root: HTMLElement; // the mounted transcript's root
   /** The previous (-1) or next (1) prompt brought to the pane's top; `from` says where the keyboard was (decision 24). */
   prompt(direction: -1 | 1, from: 'transcript' | 'elsewhere'): void;
-  find: { open(): void; step(direction: -1 | 1): void } | null; // null until M10
+  find: { open(): void; step(direction: -1 | 1): void } | null; // M10: the mount's lazy find host (view/find-host.tsx)
 }
 
 const registered: PaneControls[] = [];

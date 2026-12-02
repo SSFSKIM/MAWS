@@ -123,7 +123,7 @@ function UserBubble({ row }: { row: UserRowData }) {
   const body = (
     <div className="transcript-user-body">
       <div className="transcript-user-bubble" data-bubble="" data-open={open ? '' : undefined} data-collapsed={overflows && !open ? '' : undefined}>
-        <div ref={content} className="transcript-user-content" data-user-content="">
+        <div ref={content} className="transcript-user-content" data-user-content="" data-find-clip={`bubble:${row.id}`}>
           <div>
             {row.anchor && <AnchorChip anchor={row.anchor} /> /* E3 */}
             {row.comments?.map((comment, i) => <CommentParts key={`comment-${i}`} scope={`comment:${i}`} comment={comment} image={comment.attachment === undefined ? undefined : row.attachments[comment.attachment]} />) /* UX wave U5a */}

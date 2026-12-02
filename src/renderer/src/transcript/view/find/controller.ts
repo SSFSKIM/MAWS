@@ -21,7 +21,7 @@ import type { OlderPagesController } from '../../../lane-a/view/older-pages';
 import { sessionOfStoreKey, type Disclosures } from '../context';
 import type { TranscriptListHandle } from '../Transcript';
 import { runPass, type PassClock } from './pass';
-import { FIND_PART, rangesIn } from './scope';
+import { rangesIn, scopeIn } from './scope';
 import { callLineOf, drawnWordsOf } from './words';
 
 /** A keystroke's quiet before its query is searched, and the least time between two counts while rows arrive. */
@@ -73,8 +73,9 @@ export interface FindDeps {
   /** The next frame (the jump scrolls and the row is drawn in it). */
   frame(): Promise<void>;
   /** Brings the current match's range into view through what clips it (M10's `revealMatch`); a clip it opens, it opens
-   *  through `open`, so the match holds it and the next one closes it. */
-  reveal(range: Range, open: (disclosure: string) => void): Promise<void>;
+   *  through `open`, so the match holds it and the next one closes it. `stale` says find moved on since (a keystroke, a
+   *  step, the bar's close): the reveal then waits for no frame more and scrolls nothing. */
+  reveal(range: Range, open: (disclosure: string) => void, stale: () => boolean): Promise<void>;
 }
 
 // One match, where it is in the session: its row, which part and which of that part's matches, its words' offsets, what
@@ -119,8 +120,6 @@ function same(a: unknown, b: unknown): boolean {
 // Whether a turn's work is open, as the store reads it
 const turnOpen = (state: TranscriptState, turn: TurnId) =>
   state.ui.noTurnFold === true || state.ui.expandedTurns.has(turn) || (state.turns.get(turn)?.state === 'open' && !state.ui.collapsedTurns.has(turn));
-
-const scopeIn = (element: Element, scope: string) => [...element.querySelectorAll(`[${FIND_PART}]`)].find((part) => part.getAttribute(FIND_PART) === scope) ?? null;
 
 export function createFindController(deps: FindDeps): FindController {
   const { storeKey, store, disclosures } = deps;
@@ -501,16 +500,17 @@ export function createFindController(deps: FindDeps): FindController {
       for (const key of after.ui.expandedGroups) if (!folds.groups.has(key)) hold.push({ kind: 'group', key, row: match.row });
       for (const key of after.ui.openStretches ?? []) if (!folds.stretches.has(key)) hold.push({ kind: 'stretch', key, turns: new Set(match.turnId === null ? [] : [match.turnId]) });
     }
+    const stale = () => seq !== going || !opened;
     for (let tries = 0; tries < REVEAL_FRAMES; tries += 1) {
       await deps.frame();
-      if (seq !== going || !opened) return;
+      if (stale()) return;
       const element = deps.mounted(match.row);
       const scope = element === null ? null : scopeIn(element, match.scope);
       const range = scope === null ? undefined : rangesIn(scope, folded)[match.nth];
       if (range !== undefined) {
         await deps.reveal(range, (id) => {
-          if (seq === going && opened) openHeld(id);
-        });
+          if (!stale()) openHeld(id);
+        }, stale);
         return;
       }
     }
