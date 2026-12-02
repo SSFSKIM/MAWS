@@ -209,6 +209,14 @@ describe('the picker (§2, §3, A4 to A7)', () => {
     expect(await within(picker).findByText(ORG.enrollRefusals.busy)).toBeTruthy();
     expect(sent('ssh.add.start')).toEqual([{ target: { typed: 'dev@build-box.example.com:2222' }, purpose: 'add' }]);
   });
+
+  it('a start refused busy while this Mac’s own run over SSH is under way opens that run’s sheet, not a refusal', async () => {
+    const picker = await open(null, { 'ssh.add.start': () => ({ ok: false, reason: 'busy', detail: '' }), 'ssh.add.status': () => status({ run: 5 }) });
+    useSshAdd.setState({ status: status({ run: 5 }) });
+    fireEvent.click(within(picker).getByText('jump-1').closest('[role="option"]')!);
+    await waitFor(() => expect(useDialogs.getState().open).toEqual({ kind: 'sshAdd', chat: null, run: 5, again: null }));
+    expect(screen.queryByText(ORG.enrollRefusals.busy)).toBeNull();
+  });
 });
 
 describe('the sheet (§4, §11, A9, A22, A30)', () => {
@@ -388,7 +396,7 @@ describe('the failures (§12) and what a stopped run left (A34)', () => {
   ];
   const VALUES = { name: 'build-box', origin: 'jump-1', hostname: 'build-box.example.com', os: 'FreeBSD', arch: 'amd64', found: '2.27', floor: '2.28', n: '440', user: 'dev', org: 'other-org', hub: 'hub.e2e.example' };
 
-  it('every reason of §12 has its words in the one table, and each draws its title, its fix and Technical details', () => {
+  it('every reason of §12 has its words in the one table, and each draws its title, its fix and Technical details (none when empty)', () => {
     expect(REASONS.filter((reason) => FAILURES[reason] === undefined)).toEqual([]);
     for (const reason of REASONS) {
       render(<FailureCard failure={{ reason, step: 'checking', values: VALUES, technical: `details of ${reason}`, left: null }} host="build-box" />);
@@ -400,6 +408,10 @@ describe('the failures (§12) and what a stopped run left (A34)', () => {
       expect(within(card).getByRole('button', { name: ADD.technical }), reason).toBeTruthy();
       cleanup();
     }
+    // a failure whose step printed nothing it may show (a refusal before any ssh) offers no empty Technical details
+    render(<FailureCard failure={{ reason: 'stopped', step: 'connecting', values: {}, technical: '', left: null }} host="build-box" />);
+    expect(screen.queryByRole('button', { name: ADD.technical })).toBeNull();
+    cleanup();
     expect(failureWords({ reason: 'old-glibc', values: { libc: 'musl' } }, 'h').fix).toBe('It uses musl, which mawsd doesn’t support.');
     expect(failureWords({ reason: 'start-refused', values: { reason: 'not-admin' } }, 'h').title).toBe(ORG.enrollRefusals['not-admin']);
     expect(failureWords({ reason: 'enroll-problem', values: { reason: 'expired' } }, 'h').title).toBe(ORG.enrollProblems.expired);
