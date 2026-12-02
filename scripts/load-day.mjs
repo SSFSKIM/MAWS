@@ -581,6 +581,7 @@ export function outsideSnapshot(at, roles, processes, reading) {
 const FRAME_TYPES = new Set(['stream_event', 'system', 'assistant', 'user', 'result', 'control_request', 'control_response', 'control_cancel_request', 'tool_progress', 'tool_use_summary', 'keep_alive', 'rate_limit_event', 'auth_status', 'command_lifecycle', 'conversation_reset', 'bash_command', 'unknown']);
 const DELTA_TYPES = new Set(['text_delta', 'input_json_delta', 'thinking_delta', 'signature_delta', 'citations_delta']);
 const SPAWN_BINARIES = new Set(['git', 'sminos', 'ps']);
+const PS_FORMS = new Set(['all', 'trees']); // M10's two process samples: the machine-wide pid/ppid/rss read and the session trees' detail
 const GIT_SUBCOMMANDS = new Set(['status', 'rev-parse', 'stash', 'remote', 'diff', 'log', 'ls-files', 'show', 'for-each-ref', 'worktree', 'branch', 'config', 'merge-base', 'cat-file', 'check-ignore', 'symbolic-ref', 'rev-list', 'apply', 'add', 'commit', 'fetch', 'push', 'pull', 'checkout', 'switch', 'reset', 'restore', 'rm', 'mv', 'tag', 'init', 'clone', 'blame', 'grep', 'describe', 'name-rev', 'update-index', 'ls-tree', 'hash-object', 'show-ref', 'var', 'version', 'none']);
 const TIMERS = new Set(['store.notify', 'sessions.write', 'highlight', 'markdown.pass', 'journal.write', 'status.sign', 'catalogue.clone']);
 const PLAIN = new Set(['frames.ping', 'frames.large', 'files.list', 'status.out', 'usage.readdir', 'windows.out.events']);
@@ -617,7 +618,8 @@ export function metricName(raw) {
     const known = SPAWN_BINARIES.has(binary) ? binary : 'other';
     if (form === null) return `spawn.${known}`;
     if (form === 'ms') return `spawn.${known}.ms`;
-    return `spawn.${known}.${known === 'git' && GIT_SUBCOMMANDS.has(form) ? form : 'other'}`;
+    const forms = known === 'git' ? GIT_SUBCOMMANDS : known === 'ps' ? PS_FORMS : null;
+    return `spawn.${known}.${forms?.has(form) ? form : 'other'}`;
   }
   return 'other';
 }

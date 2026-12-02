@@ -386,6 +386,9 @@ test('a counter\'s name keeps only the probe\'s names and their known values', (
   assert.equal(metricName(`socket.out.${WORD}`), 'socket.out.other');
   assert.equal(metricName('spawn.git.rev-parse'), 'spawn.git.rev-parse');
   assert.equal(metricName(`spawn.git.${FILE}`), 'spawn.git.other');
+  assert.equal(metricName('spawn.ps.all'), 'spawn.ps.all');
+  assert.equal(metricName('spawn.ps.trees'), 'spawn.ps.trees');
+  assert.equal(metricName(`spawn.ps.${FILE}`), 'spawn.ps.other');
   assert.equal(metricName(`spawn.${WORD}.ms`), 'spawn.other.ms');
   assert.equal(metricName(`time.${WORD}`), 'time.other');
   assert.equal(metricName(FILE), 'other');
