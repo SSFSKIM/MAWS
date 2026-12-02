@@ -672,7 +672,7 @@ test('M7: holds a session, an editable file, a browser page and a document open 
 
       console.log(`[u3b2-hold] ready: holding until the app quits, or ${Math.round(KEYS_HOLD_MS / 1000)} s`);
       let timer: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([new Promise((resolve) => (timer = setTimeout(resolve, KEYS_HOLD_MS))), new Promise((resolve) => maws.app.once('close', resolve))]);
+      await Promise.race([new Promise<void>((resolve) => (timer = setTimeout(resolve, KEYS_HOLD_MS))), new Promise<void>((resolve) => maws.app.once('close', () => resolve()))]);
       clearTimeout(timer);
     }, (s) => Object.assign(s.env, { MAWS_E2E_FOREGROUND: '1' })); // a window a person can see, click and type into
   } finally {

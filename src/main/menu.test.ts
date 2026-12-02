@@ -335,7 +335,7 @@ describe('shell focus actions from native browser views', () => {
 describe('the transcript keys while a browser page holds the keyboard', () => {
   const contents = (id: number): Contents => ({ id, selectAll: vi.fn(), focus: vi.fn(), undo: vi.fn(), redo: vi.fn(), send: vi.fn(), isDestroyed: () => false });
   const FIVE = ['transcript.find', 'transcript.findNext', 'transcript.findPrevious', 'transcript.previousPrompt', 'transcript.nextPrompt'] as const;
-  const press = (id: ActionId, send: ReturnType<typeof vi.fn>, accelerator: boolean) =>
+  const press = (id: ActionId, send: Parameters<typeof menuTemplate>[3], accelerator: boolean) =>
     (byId(menuTemplate(ACTIONS, {}, ALL, send), id)!.click as (item: unknown, window: unknown, event: unknown) => void)({}, undefined, { triggeredByAccelerator: accelerator });
   const scene = () => {
     const hostPage = contents(1);
