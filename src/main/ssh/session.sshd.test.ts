@@ -16,7 +16,7 @@
 // are under the system temporary directory, as in the product, where the control socket's path stays under the Unix
 // limit.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
@@ -417,7 +417,7 @@ describe.skipIf(process.platform !== 'darwin')('the SSH connection against real 
     const marker = path('match-exec-ran');
     writeFileSync(join(home, '.ssh', 'config'), `Host build-box\n  HostName 127.0.0.1\nMatch exec "touch '${marker}'"\n  User matched\nHost gpu-1\n`);
     const before = readFileSync(join(home, '.ssh', 'config'));
-    expect(listConfigHosts({ fs: { readFileSync, readdirSync }, home }).hosts.map((host) => host.alias)).toEqual(['build-box', 'gpu-1']);
+    expect(listConfigHosts({ fs: { readFileSync, readdirSync, statSync }, home }).hosts.map((host) => host.alias)).toEqual(['build-box', 'gpu-1']);
     expect(existsSync(marker)).toBe(false);
     expect(readFileSync(join(home, '.ssh', 'config'))).toEqual(before);
   });
