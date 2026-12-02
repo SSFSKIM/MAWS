@@ -64,6 +64,23 @@ export function signal(child: ChildProcess, group: boolean, sent: NodeJS.Signals
   }
 }
 
+/**
+ * A group leader's group is killed the moment the leader exits, however it ends: a process ssh started (a ProxyCommand,
+ * a jump's ssh) stays in the group and may ignore SIGTERM, and nothing of the run may outlive it (A33). Safe to signal
+ * then: a group id stays reserved while any process is in the group, so the number cannot yet name another's.
+ */
+export function holdGroup(child: ChildProcess): void {
+  const pid = child.pid;
+  if (pid === undefined) return;
+  child.once('exit', () => {
+    try {
+      process.kill(-pid, 'SIGKILL');
+    } catch {
+      // ESRCH: the group ended with its leader
+    }
+  });
+}
+
 /** Ends a child (its group while it leads one): SIGTERM, SIGKILL after a grace, then its streams, bounded. */
 export async function endProcess(child: ChildProcess, group: boolean): Promise<void> {
   if (child.pid === undefined) return;

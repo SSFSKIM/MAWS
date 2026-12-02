@@ -1,9 +1,10 @@
 // The child-process helpers of the SSH connection (board ticket 934, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md,
 // M3; the root spec docs/charter.md, parent pin 254d00aa419ca4504aa17c4582d583837fca6990 at 5fc131cb7): a channel's
 // stdin fed through many drains without gathering listeners, and a stderr kept by its tail.
+import { spawn } from 'node:child_process';
 import { PassThrough, Writable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
-import { feed, gather, OUTPUT_LIMIT, STDERR_TAIL } from './process';
+import { endProcess, feed, gather, holdGroup, OUTPUT_LIMIT, STDERR_TAIL } from './process';
 
 function slowSink(): Writable & { received: number } {
   const sink = Object.assign(
@@ -63,5 +64,44 @@ describe('gather', () => {
     await new Promise((resolve) => stream.on('end', resolve).resume());
     expect(kept.clipped()).toBe(true);
     expect(kept.text().length).toBe(OUTPUT_LIMIT);
+  });
+});
+
+// A group leader whose helper ignores SIGTERM, as a ProxyCommand may: the helper's pid on stdout, then the leader waits
+// for `leaderExits` (a SIGTERM, or its own end).
+function leaderWithStubbornHelper(leaderExits: 'on-term' | 'by-itself') {
+  const script = `(trap '' TERM; exec sleep 30) & echo $!; ${leaderExits === 'by-itself' ? 'sleep 0.3; exit 0' : 'sleep 30'}`;
+  const child = spawn('/bin/sh', ['-c', script], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  const helper = new Promise<number>((resolve) => child.stdout!.once('data', (data) => resolve(Number(String(data).trim()))));
+  return { child, helper };
+}
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+async function goneWithin(pid: number, ms: number): Promise<boolean> {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 20))) if (!alive(pid)) return true;
+  return !alive(pid);
+}
+
+describe('holdGroup', () => {
+  it('kills what is left of the group once its leader exits by itself: a helper that ignores SIGTERM does not survive', async () => {
+    const { child, helper } = leaderWithStubbornHelper('by-itself');
+    holdGroup(child);
+    const pid = await helper;
+    await new Promise((resolve) => child.once('exit', resolve));
+    expect(await goneWithin(pid, 2_000)).toBe(true);
+  });
+
+  it('kills it when the leader is ended: SIGTERM ends the leader, and its helper goes with the group', async () => {
+    const { child, helper } = leaderWithStubbornHelper('on-term');
+    holdGroup(child);
+    const pid = await helper;
+    await endProcess(child, true);
+    expect(await goneWithin(pid, 2_000)).toBe(true);
   });
 });

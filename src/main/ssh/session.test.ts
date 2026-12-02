@@ -454,14 +454,17 @@ describe('openSshSession under a fake ssh', { timeout: 20_000 }, () => {
     });
   });
 
-  it('closes, and fails an opening, in bounded time when a proxy outlives the master and holds its stderr', async () => {
+  it('closes, and fails an opening, in bounded time when a proxy ignores SIGTERM and holds the master’s stderr, and the proxy does not outlive it', async () => {
+    const proxiesAlive = (r: ReturnType<typeof rig>) => r.entries().flatMap((entry) => (entry.proxy !== undefined && running(entry.proxy) ? [entry.proxy] : []));
     const live = rig({ evaluation: evaluation(), master: { proxy: true } });
     const session = await openSshSession(BUILD_BOX, live.deps, answering(), never);
     await within(8_000, session.close());
     expect(live.leftovers()).toEqual([]);
+    await expect.poll(() => proxiesAlive(live), { timeout: 2_000 }).toEqual([]);
     const failing = rig({ evaluation: evaluation(), master: { proxy: true, fail: 'ssh: connect to host 192.0.2.10 port 22: Connection refused\n' } });
     await expect(within(8_000, openSshSession(BUILD_BOX, failing.deps, answering(), never))).rejects.toMatchObject({ reason: 'refused-port' });
     expect(failing.leftovers()).toEqual([]);
+    await expect.poll(() => proxiesAlive(failing), { timeout: 2_000 }).toEqual([]);
   });
 
   it('fails a command whose output passed the limit instead of handing back a clipped stdout', async () => {

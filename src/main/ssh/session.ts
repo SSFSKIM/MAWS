@@ -34,7 +34,7 @@ import { join } from 'node:path';
 import { channelArgs, controlArgs, masterArgs, renderRemoteCommand } from './args';
 import { startAskpassServer, writeAskpass, type AskpassQuestion } from './askpass';
 import { classifySshFailure } from './failures';
-import { closed, collect, endProcess, exited, failure, feed, gather, isSshFailure, OUTPUT_LIMIT } from './process';
+import { closed, collect, endProcess, exited, failure, feed, gather, holdGroup, isSshFailure, OUTPUT_LIMIT } from './process';
 import { classifyPrompt } from './prompts';
 import { evaluate, takesForkOption, type Evaluation } from './resolve';
 import type { SshAsk, SshDeps, SshFailure, SshPrompt, SshSession, SshTarget } from './types';
@@ -132,7 +132,10 @@ export async function openSshSession(target: SshTarget, deps: SshDeps, ask: SshA
   function start(args: string[], env: NodeJS.ProcessEnv, stdio: Array<'ignore' | 'pipe'>, group: boolean): ChildProcess {
     const child = spawn(deps.program, args, { env, stdio: stdio as ['ignore' | 'pipe', 'ignore' | 'pipe', 'ignore' | 'pipe'], detached: group });
     child.on('error', () => undefined); // reported through collect() or the exit it leads to
-    if (group) groups.add(child);
+    if (group) {
+      groups.add(child);
+      holdGroup(child); // what ssh started in its group (a ProxyCommand) goes with it, however it ends
+    }
     return child;
   }
 

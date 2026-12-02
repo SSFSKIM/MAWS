@@ -9,7 +9,7 @@
 // (every user file `/dev/null`) is reported, since nothing ssh "accepts" there is ever recognised again.
 import { evaluationArgs, readSshVersion, takesForkAfterAuthentication, type HostCheck } from './args';
 import { classifySshFailure } from './failures';
-import { collect, endProcess, failure, isSshFailure } from './process';
+import { collect, endProcess, failure, holdGroup, isSshFailure } from './process';
 import type { ResolvedHost, SshDeps, SshTarget } from './types';
 
 /**
@@ -54,6 +54,7 @@ export async function evaluate(target: SshTarget, deps: SshDeps, place: { socket
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: true,
   });
+  holdGroup(child);
   const stop = () => void endProcess(child, true);
   signal?.addEventListener('abort', stop, { once: true });
   if (signal?.aborted) stop();
@@ -78,6 +79,7 @@ export async function evaluate(target: SshTarget, deps: SshDeps, place: { socket
  */
 export async function takesForkOption(deps: SshDeps, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<boolean> {
   const child = deps.spawn(deps.program, ['-V'], { env, stdio: ['ignore', 'ignore', 'pipe'], detached: true });
+  holdGroup(child);
   const stop = () => void endProcess(child, true);
   signal?.addEventListener('abort', stop, { once: true });
   if (signal?.aborted) stop();
