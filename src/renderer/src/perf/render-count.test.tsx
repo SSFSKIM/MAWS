@@ -21,9 +21,12 @@ import type { PreloadBridge } from '@shared/ipc/schema';
 import { LAYOUT_DEFAULTS, type TabRef } from '@shared/ipc/schema/layout';
 import { collectCounts } from '@shared/perf/counters';
 import { at } from '../../../../test/support/machine';
-import { BATCHES, CLIENT_READINGS, RENDER_BUDGET, RENDER_CASES, SURFACES, type Reading, type RenderCase, type Surface } from '../../../../test/support/render-budget';
-import { CHANNEL_PROJECT, nextAppend, nextBatches, PROJECT, sceneMain, SESSIONS, takeCommits, type SceneMain } from '../../../../test/support/render-count';
+import { BATCHES, CLIENT_READINGS, RENDER_BUDGET, RENDER_CASES, RETURN_BUDGET, RETURN_CASES, SURFACES, type Ceiling, type Reading, type RenderCase, type Surface } from '../../../../test/support/render-budget';
+import { CHANNEL_PROJECT, nextAppend, nextBatches, PROJECT, sceneMain, SESSIONS, streamedText, takeCommits, type SceneMain, type Sent } from '../../../../test/support/render-count';
 import { panelHost } from '../panel/host';
+import { useSessions } from '../stores/sessions';
+import { useTranscriptStore } from '../stores/transcript';
+import { ipcSource } from '../transcript/source/ipc';
 import { revealProject } from '../sidebar/reveal';
 import { useLayout } from '../stores/layout';
 import { TERMINAL_TOKEN_NAMES } from '../terminal/theme';
@@ -105,30 +108,82 @@ function setHidden(hidden: boolean): void {
   document.dispatchEvent(new Event('visibilitychange'));
 }
 
-// One case: its state set and settled, then 100 batches a frame apart, each surface's commits and the client's work on
-// `session.eventBatch` read over them, and the state undone.
+// One case, in four steps: its state set and settled; 100 frames a frame apart, then a bounded tail of the clock with
+// the state still in force, each surface's commits and the client's work on `session.eventBatch` read over both; the
+// case's own proof that it ran the workload it names; and, for a covered or hidden case, the state undone and the
+// return read apart. A case whose workload did not happen is void (`invalid`), whatever its counts.
+type Pass = 'panel' | 'cards';
 type Readings = Partial<Record<Reading, number>>;
-async function runCase(main: SceneMain, name: RenderCase): Promise<Readings> {
+interface CaseRun {
+  readings: Readings;
+  returned: Partial<Record<Surface, number>> | null; // the commits of the return from covered or hidden
+  invalid: string[];
+}
+const TAIL_MS = 1_000; // what the last frames set off, drained while the case's state holds
+
+const A_KEY = () => ipcSource(at(SESSIONS.a) as AppSessionId).key!;
+const alnum = (text: string) => text.replace(/[^A-Za-z0-9]/g, '');
+// A's stream as the store applied it: the latest event time it holds is the last delta's
+const storeAt = () => useTranscriptStore.getState().entries[A_KEY()]?.clock?.at ?? null;
+// and as the pane draws it: the end of the streamed text in A's transcript, letters and digits alone (markdown's marks
+// are drawn as structure, not as text)
+const paneShows = () => alnum(document.querySelector('[data-region="main"] [data-transcript-scroller]')?.textContent ?? '').includes(alnum(streamedText(SESSIONS.a)).slice(-16));
+
+const stateHolds = (name: RenderCase): boolean =>
+  name === 'A, covered' ? useLayout.getState().destination?.kind === 'projects' : name === 'A, hidden' ? document.hidden : true;
+
+async function runCase(main: SceneMain, name: RenderCase, passOf: Pass): Promise<CaseRun> {
+  const invalid: string[] = [];
   if (name === 'A, covered') act(() => useLayout.getState().openDestination({ kind: 'projects' }));
   if (name === 'A, hidden') act(() => setHidden(true));
   await pass(1_000);
+  invalid.push(...unmounted(passOf).map((surface) => `${surface} not mounted at the window's start`));
+  const frames: Sent[][] =
+    name === 'C' ? Array.from({ length: BATCHES }, () => [{ name: 'session.changed', payload: nextAppend() }])
+    : main.frames(name === 'B' ? SESSIONS.b : SESSIONS.a, BATCHES, { shell: name !== 'B' }); // B stays deltas alone, M3's case
+  const last = name === 'C' ? (frames.at(-1)![0].payload as { record: { updatedAt: string } }).record.updatedAt : null;
+  const lastAt = name === 'C' ? null : Date.parse((frames.at(-1)![0].payload as { events: { at: string }[] }).events.at(-1)!.at);
   takeCommits();
   const stop = collectCounts();
-  const deliver = async (event: string, payload: unknown) => {
+  let heard = 0; // the batches main sent that reached a listener, before any filtering the page does
+  let held = true;
+  for (const frame of frames) {
     await act(async () => {
-      main.send(event, payload);
+      for (const { name: event, payload } of frame) {
+        const listeners = main.send(event, payload);
+        if (listeners === 0) invalid.push(`${event} reached no listener`);
+        else if (event === 'session.eventBatch') heard += 1;
+      }
       await vi.advanceTimersByTimeAsync(FRAME_MS);
     });
-  };
-  if (name === 'C') for (let i = 0; i < BATCHES; i += 1) await deliver('session.changed', nextAppend());
-  else for (const batch of nextBatches(name === 'B' ? SESSIONS.b : SESSIONS.a, BATCHES)) await deliver('session.eventBatch', batch);
+    held &&= stateHolds(name);
+  }
+  for (let t = 0; t < TAIL_MS; t += FRAME_MS) {
+    await act(async () => void (await vi.advanceTimersByTimeAsync(FRAME_MS)));
+    held &&= stateHolds(name);
+  }
   const commits = takeCommits();
   const counts = stop();
-  const client = Object.fromEntries(CLIENT_READINGS.map((reading) => [reading, counts[`${reading}.session.eventBatch`]?.n ?? 0]));
+  if (!held) invalid.push(`the case's state (${name}) did not hold through the window`);
+  invalid.push(...unmounted(passOf).map((surface) => `${surface} not mounted at the window's end`));
+  // the client's readings exist only where the probe counted the batches' arrival; absent, they are missing, never 0
+  const probed = name !== 'C' && counts['ipc.in.session.eventBatch'] !== undefined;
+  const client = probed ? Object.fromEntries(CLIENT_READINGS.map((reading) => [reading, counts[`${reading}.session.eventBatch`]?.n ?? 0])) : {};
+  if (name === 'B' && heard !== BATCHES) invalid.push(`B's batches reached the page ${heard} times, not ${BATCHES}`);
+  if (name === 'C' && useSessions.getState().records.get(at(SESSIONS.c) as AppSessionId)?.updatedAt !== last) invalid.push(`C's last append (${last}) is not its record's`);
+  if (name !== 'B' && name !== 'C' && heard !== BATCHES) invalid.push(`A's batches reached the page ${heard} times, not ${BATCHES}`);
+  if (name !== 'B' && name !== 'C' && storeAt() !== lastAt) invalid.push(`A's store holds events to ${storeAt()}, not its last delta's ${lastAt}`);
+  if (name === 'A' && !paneShows()) invalid.push("A's pane does not draw the end of its answer");
+  let returned: CaseRun['returned'] = null;
   if (name === 'A, covered') act(() => useLayout.getState().closeDestination());
   if (name === 'A, hidden') act(() => setHidden(false));
+  if (name === 'A, covered' || name === 'A, hidden') {
+    await pass(TAIL_MS);
+    returned = takeCommits();
+    if (!paneShows()) invalid.push(`A's pane does not draw the end of its answer on return from ${name}`);
+  }
   await pass(1_000);
-  return { ...commits, ...client };
+  return { readings: { ...commits, ...client }, returned, invalid };
 }
 
 // What each pass has on screen, so a pass that counted an unmounted surface cannot read as quiet.
@@ -145,8 +200,17 @@ function sceneFacts() {
   };
 }
 const facts: Record<string, ReturnType<typeof sceneFacts>> = {};
+// The surfaces a pass counts that are not mounted now.
+function unmounted(passOf: Pass): string[] {
+  const now = sceneFacts();
+  const missing: [boolean, string][] = [
+    [now.sidebarRowC, 'sidebar'], [now.tabs === 3, 'tabs'], [now.transcriptRows > 0, 'transcript'], [now.composer, 'composer'],
+    [now.channelEntries > 0, 'channel'], [passOf === 'panel' ? now.filesTree : now.cards, passOf === 'panel' ? 'panel' : 'cards'],
+  ];
+  return missing.flatMap(([present, surface]) => (present ? [] : [surface]));
+}
 
-const readings = new Map<RenderCase, Readings>();
+const runs = new Map<RenderCase, CaseRun>();
 let main: SceneMain;
 const offsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!;
 
@@ -182,15 +246,24 @@ beforeAll(async () => {
   // the first pass reads every surface but the cards, the second (the tool closed) the cards alone
   facts.panel = sceneFacts();
   for (const name of RENDER_CASES) {
-    const read = await runCase(main, name);
-    delete read.cards;
-    readings.set(name, read);
+    const run = await runCase(main, name, 'panel');
+    delete run.readings.cards;
+    if (run.returned) delete run.returned.cards;
+    runs.set(name, run);
   }
   await act(async () => void (await panelHost.closeTab(files)));
   await pass(1_000);
   facts.cards = sceneFacts();
-  for (const name of RENDER_CASES) readings.set(name, { ...readings.get(name), cards: (await runCase(main, name)).cards });
-  if (READINGS_OUT) writeFileSync(READINGS_OUT, `${JSON.stringify(Object.fromEntries(readings), null, 2)}\n`);
+  for (const name of RENDER_CASES) {
+    const run = await runCase(main, name, 'cards');
+    const first = runs.get(name)!;
+    runs.set(name, {
+      readings: { ...first.readings, cards: run.readings.cards },
+      returned: first.returned && { ...first.returned, cards: run.returned!.cards },
+      invalid: [...first.invalid, ...run.invalid.map((why) => `(cards pass) ${why}`)],
+    });
+  }
+  if (READINGS_OUT) writeFileSync(READINGS_OUT, `${JSON.stringify(Object.fromEntries(runs), null, 2)}\n`);
 }, 600_000);
 
 afterAll(async () => {
@@ -219,14 +292,27 @@ describe('the render budget (perf-under-load M2)', () => {
   it('names every surface in every case, and the client readings where Interfaces §D asks for them', () => {
     for (const name of RENDER_CASES) expect(Object.keys(RENDER_BUDGET[name]).filter((reading) => SURFACES.includes(reading as Surface)).sort(), name).toEqual([...SURFACES].sort());
     expect(Object.keys(RENDER_BUDGET.B).filter((reading) => !SURFACES.includes(reading as Surface)).sort()).toEqual([...CLIENT_READINGS].sort());
+    for (const name of RETURN_CASES) expect(Object.keys(RETURN_BUDGET[name]).sort(), `return from ${name}`).toEqual([...SURFACES].sort());
   });
 
+  // A reading the case did not produce fails as surely as one over its ceiling.
+  const over = (read: Partial<Record<string, number>>, budget: Partial<Record<string, Ceiling>>): string[] =>
+    Object.entries(budget).flatMap(([reading, ceiling]) => {
+      if (!('max' in ceiling!)) return [];
+      const value = read[reading];
+      if (value === undefined) return [`${reading}: no reading`];
+      return value > ceiling.max ? [`${reading}: ${value} over its ceiling ${ceiling.max} (read at ${ceiling.since})`] : [];
+    });
+
   for (const name of RENDER_CASES)
-    it(`case ${name}: no surface commits more than its ceiling over ${BATCHES} batches`, () => {
-      const read = readings.get(name)!;
-      const over = Object.entries(RENDER_BUDGET[name]).flatMap(([reading, ceiling]) =>
-        'max' in ceiling && read[reading as Reading]! > ceiling.max ? [`${reading}: ${read[reading as Reading]} over its ceiling ${ceiling.max} (read at ${ceiling.since})`] : [],
-      );
-      expect(over).toEqual([]);
+    it(`case ${name}: ran its workload, and no surface commits more than its ceiling over ${BATCHES} frames and the tail`, () => {
+      const run = runs.get(name)!;
+      expect(run.invalid, 'the case did not run its workload').toEqual([]);
+      expect(over(run.readings, RENDER_BUDGET[name])).toEqual([]);
+    });
+
+  for (const name of RETURN_CASES)
+    it(`return from ${name}: no surface commits more than its ceiling while it catches up`, () => {
+      expect(over(runs.get(name)!.returned!, RETURN_BUDGET[name])).toEqual([]);
     });
 });

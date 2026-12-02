@@ -105,6 +105,14 @@ export function nextBatches(id: string, count: number): { appSessionId: AppSessi
   return tail.slice(from, from + count).map((event) => ({ appSessionId: id as AppSessionId, events: [own(id, event)] }));
 }
 
+/** The text a session's streamed answer holds so far: every delta sent, joined. */
+export function streamedText(id: string): string {
+  return streamOf(id)
+    .tail.slice(0, sent.get(id) ?? 0)
+    .map((event) => (event.kind === 'assistant.block.delta' ? (event.textDelta ?? '') : ''))
+    .join('');
+}
+
 /** C's record moved as an append moves it (`session.changed`, cause `facts`): its `updatedAt` a second later each time. */
 let appended = 0;
 export function nextAppend(): { record: SessionRecord; cause: 'facts'; revision: number } {
@@ -134,10 +142,23 @@ function channelAnswer(): ChannelAnswer {
 type Listener = (payload: unknown, machine?: MachineRef) => void;
 type Answer = (input: never) => unknown;
 
+/** One event main sends the page. */
+export interface Sent {
+  name: string;
+  payload: unknown;
+}
+
 export interface SceneMain {
   bridge: PreloadBridge;
-  /** Delivers an event to the page as main would, from this Mac. */
-  send(name: string, payload: unknown): void;
+  /** Delivers an event to the page as main would, from this Mac; answers how many of the page's listeners heard it. */
+  send(name: string, payload: unknown): number;
+  /**
+   * What main sends for `count` frames of a streaming session, one frame's events apiece: its next batch, and with
+   * `shell`, what the session's status and digest publish beside it. Those vary only in what no one reads on screen:
+   * the status's `lastEventSeq` moves to the batch's last event every frame, and every tenth frame the digest is
+   * published again with its revision raised and its content unchanged.
+   */
+  frames(id: string, count: number, opts: { shell: boolean }): Sent[][];
   /** The commands the page asked that main does not answer here, with how often. */
   unanswered: Map<string, number>;
 }
@@ -202,7 +223,9 @@ export function sceneMain(root: string): SceneMain {
     'engine.sessions': () => [engine.status(SESSIONS.a as AppSessionId), engine.status(SESSIONS.b as AppSessionId)],
     'session.events': ({ appSessionId }: { appSessionId: string }) => {
       const id = appSessionId as string;
-      const history = id === SESSIONS.a || id === SESSIONS.b ? streamOf(id).history.map((event) => own(id, event)) : [];
+      // what main's journal holds: the history and every delta streamed since
+      const { history: before, tail } = id === SESSIONS.a || id === SESSIONS.b ? streamOf(id) : { history: [], tail: [] };
+      const history = [...before, ...tail.slice(0, sent.get(id) ?? 0)].map((event) => own(id, event));
       return { events: history, lastSeq: history.at(-1)?.seq ?? -1, complete: true };
     },
     'session.appEvents': () => ({ events: [] }),
@@ -247,5 +270,20 @@ export function sceneMain(root: string): SceneMain {
     },
     pathForFile: () => '',
   } as unknown as PreloadBridge;
-  return { bridge, unanswered, send: (name, payload) => listeners.get(name)?.forEach((listener) => listener(payload)) };
+  const revisions = new Map<string, number>(); // each digest's, after the snapshot's 1
+  const frames: SceneMain['frames'] = (id, count, { shell }) =>
+    nextBatches(id, count).map((batch, i) => {
+      const frame: Sent[] = [{ name: 'session.eventBatch', payload: batch }];
+      if (!shell) return frame;
+      const status = { ...engine.status(id as AppSessionId), lastEventSeq: batch.events.at(-1)!.seq };
+      frame.push({ name: 'session.status', payload: { appSessionId: id, status } });
+      if (i % 10 === 9) frame.push({ name: 'session.digest', payload: digest(id, { phase: 'working', revision: revisions.set(id, (revisions.get(id) ?? 1) + 1).get(id)! }) });
+      return frame;
+    });
+  const send = (name: string, payload: unknown): number => {
+    const heard = [...(listeners.get(name) ?? [])];
+    for (const listener of heard) listener(payload);
+    return heard.length;
+  };
+  return { bridge, unanswered, send, frames };
 }

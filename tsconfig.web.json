@@ -50,6 +50,7 @@
     "test/support/pin-forms.ts", // ticket 733a: the content forms as the pin's writers wrote them
     "test/support/pin-user-text.ts", // ticket 733a: the pin's reader of a person's row, for the forms' differential
     "test/support/r3-surface.ts",
+    "test/support/react-compiler.ts", // perf-under-load M2: the compiler as the build runs it, for the renderer's coverage suite
     "test/support/recorded-joins.ts", // UX wave, ticket 704: the probes' recorded joins (lane-a/joined-answer-older-host.test.ts)
     "test/support/render-budget.ts", // perf-under-load M2: the render-count gate's ceilings
     "test/support/render-count.tsx", // perf-under-load M2: the render-count gate's scene, main and commit counter

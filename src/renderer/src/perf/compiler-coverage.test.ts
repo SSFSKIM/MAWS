@@ -1,19 +1,16 @@
 // The React Compiler's coverage of the renderer (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, M2): the
 // render-count gate counts commits as the compiled build makes them, and the compiler skips a component or hook it
 // refuses without failing the build, so a file that stops compiling would raise the counts with nothing to say why.
-// Every file under src/renderer/src is compiled as the shipped build compiles it (test/react-compiler.test.ts's way:
-// @vitejs/plugin-react's babel, babel-plugin-react-compiler with no options), and the set of files where it refuses a
-// function is held to the list below. A file that M3 to M7 touch on the streaming path is made to compile and leaves the
-// list; the rest stay listed. A file that newly refuses fails here with the compiler's reasons.
-import { readdirSync, readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+// Every file under src/renderer/src is compiled as the shipped build compiles it (test/support/react-compiler.ts, which
+// test/react-compiler.test.ts shares), and the set of files where it refuses a function is held to the list below. A
+// file that M3 to M7 touch on the streaming path is made to compile and leaves the list; the rest stay listed. A file
+// that newly refuses fails here with the compiler's reasons.
+import { readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import type { LoggerEvent } from 'babel-plugin-react-compiler';
 import { describe, expect, it } from 'vitest';
+import { compilerEvents, refusalOf } from '../../../../test/support/react-compiler';
 
-const ROOT = resolve(__dirname, '../../../..');
-const RENDERER = join(ROOT, 'src/renderer/src');
-const babel = createRequire(createRequire(join(ROOT, 'package.json')).resolve('@vitejs/plugin-react'))('@babel/core') as typeof import('@babel/core');
+const RENDERER = resolve(__dirname, '..');
 
 /** The renderer files, relative to src/renderer/src, in which the compiler refuses at least one function at this head. */
 const REFUSING = [
@@ -83,39 +80,16 @@ const REFUSING = [
   'widgets/skills/SkillsLibrary.tsx',
 ];
 
-// The files the build compiles: every module but the suites, their support and declarations. A `.ts` file that names no
-// hook holds nothing the compiler takes (a component in one would have to call a hook to be one; it has no JSX), so it
-// is not parsed.
+// The files the build compiles: every module but the suites, their support and declarations. Each is parsed, since the
+// compiler takes a function by its name or by a directive (`'use memo'`), whatever the file's extension.
 const sources = (): string[] =>
   readdirSync(RENDERER, { recursive: true, encoding: 'utf8' })
     .map((file) => file.split('\\').join('/'))
     .filter((file) => /\.tsx?$/.test(file) && !/\.test\.tsx?$|\.d\.ts$|(^|\/)test-support\//.test(file))
-    .filter((file) => file.endsWith('.tsx') || /\buse[A-Z0-9]/.test(readFileSync(join(RENDERER, file), 'utf8')))
     .sort();
 
-/** The compiler's refusals in one file, compiled as plugin-react's transform compiles it. */
-function refusals(file: string): string[] {
-  const events: LoggerEvent[] = [];
-  const path = join(RENDERER, file);
-  babel.transformSync(readFileSync(path, 'utf8'), {
-    babelrc: false,
-    configFile: false,
-    root: ROOT,
-    filename: path,
-    code: false,
-    parserOpts: { sourceType: 'module', allowAwaitOutsideFunction: true, plugins: ['jsx', 'typescript'] },
-    // the logger only reports; it changes nothing the compiler does
-    plugins: [['babel-plugin-react-compiler', { logger: { logEvent: (_: string | null, event: LoggerEvent) => events.push(event) } }]],
-  });
-  const reasons = events.flatMap((event) => {
-    const where = 'fnLoc' in event ? `line ${event.fnLoc?.start.line ?? '?'}` : 'the file';
-    if (event.kind === 'CompileError') return [`${where}: ${event.detail.reason}`];
-    if (event.kind === 'CompileSkip') return [`${where}: skipped, ${event.reason}`];
-    if (event.kind === 'PipelineError') return [`${where}: ${String(event.data)}`];
-    return [];
-  });
-  return [...new Set(reasons)];
-}
+/** The compiler's refusals in one file, each once. */
+const refusals = (file: string): string[] => [...new Set(compilerEvents(join('src/renderer/src', file)).flatMap((event) => refusalOf(event) ?? []))];
 
 describe('the React Compiler compiles the renderer (perf-under-load M2)', () => {
   it('refuses a function only in the files listed, and in each of them', () => {
