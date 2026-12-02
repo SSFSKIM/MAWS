@@ -38,7 +38,7 @@ export type ReturnCase = (typeof RETURN_CASES)[number];
 export type Ceiling = { target: number | string } & ({ max: number; since: string } | { pending: string });
 
 // The commit the ceilings below were read on.
-const READ_AT = 'TBD';
+const READ_AT = 'd6ccb4c76';
 const at = (max: number, target: number | string): Ceiling => ({ target, max, since: READ_AT });
 
 // What the transcript may commit while its session streams, and the sidebar for an append (Interfaces §D, A and C): the
