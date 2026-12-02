@@ -10,7 +10,8 @@
 // document, §N): behind a page nothing is on screen, of the main area, the side column or a card; behind the Settings
 // dialog everything is, as under any dialog. Performance under load M14 (board 951): what the page draws goes to main as
 // `attention.onScreen` too, for the engine host's idle release: `shown`, drawn while the page is not hidden, focused or
-// not; `attended`, the visible set above (drawn with the focus); this machine's sessions alone.
+// not; this machine's sessions alone. What is attended main reads from the native window's focus, which the browser
+// view holding the keys does not take away (src/main/sessions/on-screen.ts).
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { MawsBridge } from '@shared/ipc/schema';
@@ -69,9 +70,8 @@ export function connectVisibility(client: MawsBridge = ipc, stores = { layout: u
   let viewing: AppSessionId | null = null;
   let reported = new Set<AppSessionId>();
   let onScreen = ''; // board 951: the last `attention.onScreen`, joined
-  const tellOnScreen = (shown: Iterable<AppSessionId>, attended: Iterable<AppSessionId>) => {
-    const local = (ids: Iterable<AppSessionId>) => [...ids].filter((id) => isAddress(id) && machineOf(id) === client.localMachine).sort();
-    const input = { shown: local(shown), attended: local(attended) };
+  const tellOnScreen = (shown: Iterable<AppSessionId>) => {
+    const input = { shown: [...shown].filter((id) => isAddress(id) && machineOf(id) === client.localMachine).sort() };
     const key = JSON.stringify(input);
     if (key === onScreen) return;
     onScreen = key;
@@ -95,7 +95,7 @@ export function connectVisibility(client: MawsBridge = ipc, stores = { layout: u
     const { main } = layout;
     const windowActive = document.hasFocus() && document.visibilityState === 'visible';
     const next = visibleSessions(layout, stores.sessions.getState().records, windowActive, sideChildrenShown(stores.side.getState()));
-    tellOnScreen(visibleSessions(layout, stores.sessions.getState().records, document.visibilityState === 'visible', sideChildrenShown(stores.side.getState())), next); // board 951
+    tellOnScreen(visibleSessions(layout, stores.sessions.getState().records, document.visibilityState === 'visible', sideChildrenShown(stores.side.getState()))); // board 951
     // P5 O8 M6a (Task 3's review, H2): the set is published before any send, since a send can change what this follows (a
     // remote session shown read at once is a records change) and the nested update must find it reported already
     const before = reported;
@@ -134,6 +134,6 @@ export function connectVisibility(client: MawsBridge = ipc, stores = { layout: u
     document.removeEventListener('visibilitychange', update);
     for (const id of reported) send(id, false);
     void client.invoke('attention.viewing', { appSessionId: null });
-    tellOnScreen([], []); // board 951
+    tellOnScreen([]); // board 951
   };
 }

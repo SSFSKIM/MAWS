@@ -1,8 +1,10 @@
 // What the app's pages draw now (perf-under-load M14: docs/doperpowers/specs/2026-12-02-perf-under-load-design.md,
 // Design §3, Interfaces §G), from each page's `attention.onScreen`: `shown`, this machine's sessions a page draws while
-// it is not hidden, focused or not; `attended`, those it draws while it has the focus. Main's interest report sends both
-// beside its set (interest.ts), so the engine host's idle release holds the session in front of the person and nothing
-// else a tab merely keeps open. A page's sets end with the page.
+// it is not hidden, focused or not. `attended` is what a page shows while its native window is the focused one: main
+// reads that from the window, not the page, because the browser is a view of its own in the same window and can hold
+// the keys while the page's document reports no focus (the Landing 1 panel's scalpel-3#2). Main's interest report sends
+// both beside its set (interest.ts), so the engine host's idle release holds the session in front of the person and
+// nothing else a tab merely keeps open. A page's sets end with the page.
 import type { AppSessionId } from '@shared/graph/ids';
 import type { ClientRef } from '@shared/ipc/client';
 import type { CommandInput } from '@shared/ipc/schema';
@@ -11,23 +13,31 @@ export interface OnScreen {
   report(page: ClientRef, input: CommandInput<'attention.onScreen'>): void;
   shown(): ReadonlySet<AppSessionId>;
   attended(): ReadonlySet<AppSessionId>;
-  onChange(listener: () => void): () => void; // a page's sets changed, or ended with it
+  onChange(listener: () => void): () => void; // a page's sets changed, a window's focus moved, or a page ended
 }
 
-export function createOnScreen(): OnScreen {
-  const pages = new Map<string, { shown: ReadonlySet<AppSessionId>; attended: ReadonlySet<AppSessionId>; key: string }>();
+export interface WindowFocus {
+  focused(page: ClientRef): boolean; // the page's native window is the focused window
+  onChange(listener: () => void): () => void; // some window gained or lost the focus
+}
+
+export function createOnScreen(focus: WindowFocus): OnScreen {
+  const pages = new Map<string, { page: ClientRef; shown: ReadonlySet<AppSessionId>; key: string }>();
   const listeners = new Set<() => void>();
   const changed = () => {
     for (const listener of [...listeners]) listener();
   };
-  const union = (pick: 'shown' | 'attended') => {
+  const union = (pick: (entry: { page: ClientRef }) => boolean) => {
     const all = new Set<AppSessionId>();
-    for (const page of pages.values()) for (const id of page[pick]) all.add(id);
+    for (const entry of pages.values()) if (pick(entry)) for (const id of entry.shown) all.add(id);
     return all;
   };
+  focus.onChange(() => {
+    if (pages.size > 0) changed();
+  });
   return {
-    report(page, { shown, attended }) {
-      const key = JSON.stringify([[...shown].sort(), [...attended].sort()]);
+    report(page, { shown }) {
+      const key = JSON.stringify([...shown].sort());
       if (pages.get(page.id)?.key === key) return;
       if (!pages.has(page.id)) {
         let gone = false;
@@ -37,11 +47,11 @@ export function createOnScreen(): OnScreen {
         }); // at once for a page already gone, which then draws nothing
         if (gone) return;
       }
-      pages.set(page.id, { shown: new Set(shown as AppSessionId[]), attended: new Set(attended as AppSessionId[]), key });
+      pages.set(page.id, { page, shown: new Set(shown as AppSessionId[]), key });
       changed();
     },
-    shown: () => union('shown'),
-    attended: () => union('attended'),
+    shown: () => union(() => true),
+    attended: () => union(({ page }) => focus.focused(page)),
     onChange(listener) {
       listeners.add(listener);
       return () => void listeners.delete(listener);

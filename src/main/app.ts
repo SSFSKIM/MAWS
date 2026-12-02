@@ -864,7 +864,21 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // spine's.)
   // P5 O2 M2: the sessions this app holds open, which the engine host's idle release never stops. perf-under-load M14:
   // with what the pages draw and attend (on-screen.ts), to a mawsd of their minor
-  const onScreen = createOnScreen();
+  // the Landing 1 panel's scalpel-3#2: attention is the native window's focus, which the browser view does not take
+  const onScreen = createOnScreen({
+    focused: (page) => {
+      const contents = pageOf(page);
+      return contents !== null && BrowserWindow.fromWebContents(contents)?.isFocused() === true;
+    },
+    onChange: (listener) => {
+      app.on('browser-window-focus', listener);
+      app.on('browser-window-blur', listener);
+      return () => {
+        app.off('browser-window-focus', listener);
+        app.off('browser-window-blur', listener);
+      };
+    },
+  });
   registerMainHandler('attention.onScreen', (input, { client }) => onScreen.report(client, input));
   const stopInterest = startInterest({
     sessions: () => interest.set(),

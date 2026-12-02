@@ -137,20 +137,21 @@ describe('session visibility', () => {
   });
 
   // perf-under-load M14 (board 951): what the page draws, for the engine host's idle release: shown while the page is
-  // not hidden, focused or not; attended only with the focus; this machine's sessions alone
-  it('reports what it draws as shown, and as attended only while the window has the focus', () => {
+  // not hidden, focused or not (main reads attention from the native window); this machine's sessions alone
+  it('reports what it draws as shown, whatever the document’s focus', () => {
     const onScreen = () => fake.invoked('attention.onScreen');
     useLayout.getState().openSession(A);
-    expect(onScreen().at(-1)).toEqual({ shown: [A], attended: [A] });
+    expect(onScreen().at(-1)).toEqual({ shown: [A] });
+    const count = onScreen().length;
     focused = false;
-    window.dispatchEvent(new Event('blur'));
-    expect(onScreen().at(-1)).toEqual({ shown: [A], attended: [] }); // still drawn in a window without focus
+    window.dispatchEvent(new Event('blur')); // the browser view took the keys, or the window blurred: still drawn
+    expect(onScreen()).toHaveLength(count);
     visibility = 'hidden';
     document.dispatchEvent(new Event('visibilitychange'));
-    expect(onScreen().at(-1)).toEqual({ shown: [], attended: [] });
-    const count = onScreen().length;
+    expect(onScreen().at(-1)).toEqual({ shown: [] });
+    const hidden = onScreen().length;
     document.dispatchEvent(new Event('visibilitychange')); // nothing changed: nothing sent
-    expect(onScreen()).toHaveLength(count);
+    expect(onScreen()).toHaveLength(hidden);
   });
 
   it('reports no session of another machine as on screen', () => {
@@ -158,7 +159,7 @@ describe('session visibility', () => {
     useSessions.setState({ records: new Map([[A, record(A)], [REMOTE, record(REMOTE)]]), listed: new Map(), listedMachines: new Set([OTHER_MACHINE]) });
     useLayout.getState().openSession(A);
     useLayout.getState().openSession(REMOTE, { split: true });
-    expect(fake.invoked('attention.onScreen').at(-1)).toEqual({ shown: [A], attended: [A] });
+    expect(fake.invoked('attention.onScreen').at(-1)).toEqual({ shown: [A] });
     resetRemoteReadMarks();
   });
 

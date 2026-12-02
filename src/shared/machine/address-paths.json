@@ -12,7 +12,7 @@
 "commands.artifacts.versions.output":[".versions[].actor<kind=session>.appSessionId AppSessionId"],
 "commands.attention.acknowledge.input":[".appSessionId AppSessionId",".attentionId AttentionId"],
 "commands.attention.list.output":["[].appSessionId AppSessionId","[].id AttentionId"],
-"commands.attention.onScreen.input":[".attended[] AppSessionId",".shown[] AppSessionId"],
+"commands.attention.onScreen.input":[".shown[] AppSessionId"],
 "commands.attention.pendingNavigate.output":[".navigate.appSessionId AppSessionId",".navigate.attentionId AttentionId"],
 "commands.attention.request.input":[".appSessionId AppSessionId"],
 "commands.attention.request.output":[".event<kind=maws.delivery.artifact>.ownerAppSessionId AppSessionId",".event<kind=side.thread.opened>.childAppSessionId AppSessionId",".event<kind=side.thread.summarised>.childAppSessionId AppSessionId"],

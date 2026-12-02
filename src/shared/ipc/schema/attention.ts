@@ -59,11 +59,11 @@ const c61Commands = {
 } as const satisfies Record<`attention.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 // perf-under-load M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3): what a page draws now,
-// for the engine host's idle release. `shown`: this machine's sessions it draws while it is not hidden, focused or not;
-// `attended`: those drawn while it has the focus (what `session.setVisible` reports). Each the whole set, replacing the
-// page's last; both end with the page.
+// for the engine host's idle release. `shown`: this machine's sessions it draws while it is not hidden, focused or not,
+// the whole set, replacing the page's last, and ending with the page. What is attended main reads from the page's
+// native window (src/main/sessions/on-screen.ts), since the browser view can hold the keys in a focused window.
 const m14Commands = {
-  'attention.onScreen': { input: z.strictObject({ shown: z.array(AppSessionIdSchema).max(1_000), attended: z.array(AppSessionIdSchema).max(1_000) }), output: z.void(), owner: 'main' },
+  'attention.onScreen': { input: z.strictObject({ shown: z.array(AppSessionIdSchema).max(1_000) }), output: z.void(), owner: 'main' },
 } as const satisfies Record<`attention.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 export const commands = {
