@@ -795,3 +795,44 @@ export function showHistoryProblem(text: string, reason: string): string | null 
  */
 export const cardTimesOf = (task: { createdAt: string; updatedAt?: string | null }, words: { createdAt(when: string): string; updatedAt(when: string): string }): string =>
   `${words.createdAt(formatDateTime(Date.parse(task.createdAt)))} · ${words.updatedAt(formatDateTime(Date.parse(task.updatedAt ?? task.createdAt)))}`;
+
+/**
+ * The log's writer ids made fit for evidence that leaves the machine. sminos names a writer `<machine>/<human or a
+ * session>`, and a gate uploads the run's output, so no file, step line or assertion's diagnostic carries one raw: each
+ * writer the run met has one alias for the whole run (the human's `human-writer`, a session's `session-writer-<n>`), and
+ * the machine's name reads `this-machine`. Comparisons stay on the raw ids, in memory; `text` rewrites what is written.
+ */
+export function writerAliases() {
+  const aliases = new Map<string, string>();
+  const machines = new Set<string>();
+  let sessions = 0;
+  const of = (writer: string): string => {
+    let alias = aliases.get(writer);
+    if (alias === undefined) {
+      const at = writer.lastIndexOf('/');
+      if (at > 0) machines.add(writer.slice(0, at));
+      const human = writer.slice(at + 1) === 'human';
+      alias = human && ![...aliases.values()].includes('human-writer') ? 'human-writer' : `${human ? 'human' : 'session'}-writer-${++sessions}`;
+      aliases.set(writer, alias);
+    }
+    return alias;
+  };
+  const events = (list: LogEvent[]): LogEvent[] => list.map((e) => ({ ...e, writer: of(e.writer) }));
+  const text = (written: string): string => {
+    let out = written;
+    for (const [writer, alias] of [...aliases].sort(([a], [b]) => b.length - a.length)) out = out.split(writer).join(alias);
+    for (const machine of [...machines].sort((a, b) => b.length - a.length)) out = out.split(machine).join('this-machine');
+    return out;
+  };
+  return { of, events, text };
+}
+
+/**
+ * What a reopen step writes of its reads (both rigs' `*-sendings.json`): the sending records and the log before and
+ * after, and the rig's own line, every writer id aliased (writerAliases), so the file holds none raw.
+ */
+export function reopenEvidence(writers: ReturnType<typeof writerAliases>, before: { sendings: Sendings; log: LogEvent[] }, after: { sendings: Sendings; log: LogEvent[] }, ownLine: { writer: string; seq: number; text: string }): string {
+  const read = (r: { sendings: Sendings; log: LogEvent[] }) => ({ sendings: r.sendings, log: writers.events(r.log) });
+  const shown = { before: read(before), after: read(after), ownLine: { ...ownLine, writer: writers.of(ownLine.writer) } };
+  return writers.text(JSON.stringify(shown, null, 2));
+}

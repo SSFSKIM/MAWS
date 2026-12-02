@@ -56,7 +56,7 @@ import { RELAY_URL } from '../src/engine-host/relay-url';
 import { BOARD_WORDS } from '../src/renderer/src/task-board/copy';
 import { TASKS } from '../src/renderer/src/task-board-app/copy';
 import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, deliveredBy, childSnapshot, doorActs, dryReply, machineNames, notesHidden, oneCall, pluginSkills, scratchDaemonProblems, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf, type BoardAppConfig, type DoorAct } from '../test/support/board-app-live';
-import { bashCallsFrom, cardTimesOf, commandProblems, daemonEntryChanges, engineDaemonEntry, firstMessageFrom, hookContextFrom, isNoticeTo, latencyVerdict, logControlProblems, modelCalls, newEvents, reopenMadeProblems, rowsDiagnostic, sendingsOf, spendBreach, tasksNotices, textsOf, withdrawnThenReopenedProblem, type Row } from '../test/support/board-live';
+import { bashCallsFrom, cardTimesOf, commandProblems, daemonEntryChanges, engineDaemonEntry, firstMessageFrom, hookContextFrom, isNoticeTo, latencyVerdict, logControlProblems, modelCalls, newEvents, reopenMadeProblems, rowsDiagnostic, sendingsOf, spendBreach, tasksNotices, textsOf, reopenEvidence, withdrawnThenReopenedProblem, writerAliases, type Row } from '../test/support/board-live';
 import { machineLoad } from '../test/support/latency-budget';
 import { holdsNotice, isNotice, type NoticeWant } from '../test/support/task-notice';
 import { marked, processOps, removal, sweep, type Held } from '../test/support/board-live-lifecycle';
@@ -183,7 +183,11 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
   const deadline = setTimeout(() => stopRun(`the steps ran past their ${STEPS_MS / 60_000} minutes; the teardown has the rest`), STEPS_MS);
   // what any evidence line may carry: no home of the account's, no version of the runner's software, no credential
   const hide = { secrets: machineNames(hostname()), homes: [homedir()] };
-  const record = (line: Record<string, unknown>) => cfg && appendFileSync(join(cfg.out, 'steps.jsonl'), `${publicText(JSON.stringify({ at: new Date().toISOString(), ...line }), hide)}\n`);
+  // the log's writer ids, which name the machine, aliased (writerAliases) before the machine's name and the real home are
+  // hidden (publicText), in every step line and file of text
+  const writers = writerAliases();
+  const publicOf = (text: string) => publicText(writers.text(text), hide);
+  const record = (line: Record<string, unknown>) => cfg && appendFileSync(join(cfg.out, 'steps.jsonl'), `${publicOf(JSON.stringify({ at: new Date().toISOString(), ...line }))}\n`);
   try {
     cfg = appConfig();
     made.daemonBefore = engineDaemonEntries();
@@ -238,13 +242,13 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
         // the tab strip: every tab's id and title, and which is selected (a new chat that never became one, or one reused)
         if (made.maws !== null) {
           await bounded('the failure’s tabs', 15_000, made.maws.page.locator('[role="tab"][data-tab-id]').evaluateAll((all) => all.map((tab) => ({ id: tab.getAttribute('data-tab-id'), title: (tab.textContent ?? '').trim().slice(0, 120), selected: tab.getAttribute('aria-selected') === 'true' }))))
-            .then((tabs) => writeFileSync(join(config.out, `${label}-FAILED-tabs.json`), publicText(JSON.stringify(tabs, null, 1), hide)))
+            .then((tabs) => writeFileSync(join(config.out, `${label}-FAILED-tabs.json`), publicOf(JSON.stringify(tabs, null, 1))))
             .catch(() => undefined);
         }
         // the sidebar as the page drew it, for a locator that found nothing (a picture carries no tree)
         if (made.maws !== null) {
           await bounded('the failure’s sidebar', 15_000, sidebarOf(made.maws.page).evaluate((element) => element.outerHTML))
-            .then((html) => writeFileSync(join(config.out, `${label}-FAILED-sidebar.html`), publicText(html, hide)))
+            .then((html) => writeFileSync(join(config.out, `${label}-FAILED-sidebar.html`), publicOf(html)))
             .catch(() => undefined);
         }
         // the board as the door and sminos saw it, for a telling or a delivery the failure left unexplained
@@ -253,7 +257,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
         for (const sess of made.sessions.values()) {
           try {
             const all = made.s === null || sess.sid === '' ? [] : rowsOf(made.s, sess.sid);
-            writeFileSync(join(config.out, `${label}-FAILED-rows-${sess.name}.jsonl`), `${publicText(rowsDiagnostic(all, Math.max(0, all.length - 60), []), hide)}\n`);
+            writeFileSync(join(config.out, `${label}-FAILED-rows-${sess.name}.jsonl`), `${publicOf(rowsDiagnostic(all, Math.max(0, all.length - 60), []))}\n`);
           } catch {
             // the evidence of a failure is best effort; the failure itself is thrown below
           }
@@ -441,7 +445,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
         return { pid: p.pid, session, parent, parentCommand: parentLine === null ? null : processWords(parentLine, 2) };
       });
       const dump = { since: stepAt, timeline: stepTimeline?.() ?? null, bridges, door, chat: await read(['chat', '--since', stepAt, '--json']), waiting: await read(['task', 'waiting', '--json']), list: listing, show: Object.fromEntries(await Promise.all([...new Set(taskIds)].map(async (id) => [id, await read(['task', 'show', id, '--json'])]))), processes, appLog: logs.slice(-300) };
-      writeFileSync(join(config.out, `${label}-FAILED-board.json`), publicText(JSON.stringify(dump, null, 1), hide));
+      writeFileSync(join(config.out, `${label}-FAILED-board.json`), publicOf(JSON.stringify(dump, null, 1)));
     };
     /** The model requests the stand-in took since `since` whose body holds `text`. */
     // A Done's notice (B6: the second form, its note the words), read on a request's decoded texts, never its raw body,
@@ -482,7 +486,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       const answer = (request: ModelRequest): StubAnswer => {
         const reply = dry ? dryScript(request) : { forward: true as const };
         const how = reply === undefined ? 'fixed text' : 'then' in reply ? 'held' : 'forward' in reply ? 'forward' : reply.stop === 'tool_use' ? 'the prompt’s Bash call' : 'text';
-        appendFileSync(join(config.out, 'stand-in-requests.jsonl'), `${publicText(JSON.stringify({ n: request.n, at: request.at, main: request.main, ...requestShape(request.body), answer: how }), hide)}\n`);
+        appendFileSync(join(config.out, 'stand-in-requests.jsonl'), `${publicOf(JSON.stringify({ n: request.n, at: request.at, main: request.main, ...requestShape(request.body), answer: how }))}\n`);
         return reply;
       };
       const script = hold.around(answer);
@@ -581,7 +585,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       expect(Object.values(ids).every((id) => at(id) >= 0), 'the three listed').toBe(true);
       expect(at(ids.console), 'the first blocking task first').toBeLessThan(Math.min(at(ids.billing), at(ids.rotate)));
       for (const task of tasks) expect(task.target, `${task.id}’s target`).toMatchObject({ session: sess.sid, runner: 'maws', state: 'running' });
-      writeFileSync(join(config.out, '1-list.txt'), publicText(list.stdout, hide));
+      writeFileSync(join(config.out, '1-list.txt'), publicOf(list.stdout));
       return { ids, targets: tasks.map((t) => ({ id: t.id, class: t.class, runner: t.target.runner, state: t.target.state })), notification: 'not observable by the rig: whether the machine raised one for the blocking tasks is for the person who watches the run (the last section, entry 8)' };
     }, { model: true });
 
@@ -864,23 +868,23 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
         // the project's log: exactly one new notice, the Done's, to S1; the note, the notice's words (B6), in no other event
         const after = await chatSince(scratch, since);
         const fresh = newEvents(baseline, after).filter((e) => e.kind === 'human' && e.notice === 'tasks');
-        expect(fresh, 'one notice past the cursor').toHaveLength(1);
+        expect(writers.events(fresh), 'one notice past the cursor').toHaveLength(1);
         const theNotice = (e: (typeof fresh)[number]) => e.kind === 'human' && e.notice === 'tasks' && typeof e.text === 'string' && isNotice(e.text, notice); // the event's whole text, never a line of it
         expect(isNoticeTo(fresh[0]!, sess.sid) && theNotice(fresh[0]!), 'the Done’s notice, to S1').toBe(true);
-        expect(logFileEvents(scratch).filter((e) => !theNotice(e) && textsOf(e).some((text) => text.includes(TYPED.done))), 'the note in no event of the log but the notice').toEqual([]);
+        expect(writers.events(logFileEvents(scratch).filter((e) => !theNotice(e) && textsOf(e).some((text) => text.includes(TYPED.done)))), 'the note in no event of the log but the notice').toEqual([]);
         // and nothing more: no second process, notice or tell
         const counts = { launches: launches(sess), tells: told.length, notices: fresh.length };
         await quiet(QUIET_MS, () => (launches(sess) !== counts.launches ? 'a second process of S1' : tells().length !== counts.tells ? 'a second tell' : null));
         expect(launches(sess), 'exactly one start of S1').toBe(before.launches + 1);
-        expect(newEvents(baseline, await chatSince(scratch, since)).filter((e) => e.kind === 'human' && e.notice === 'tasks'), 'no second notice').toHaveLength(1);
+        expect(writers.events(newEvents(baseline, await chatSince(scratch, since)).filter((e) => e.kind === 'human' && e.notice === 'tasks')), 'no second notice').toHaveLength(1);
         await expect((await sidebarRow(page(), { appSessionId: sess.appId })).getByRole('img', { name: TASK_FOR_YOU }), 'S1’s mark gone').toHaveCount(0, { timeout: 15_000 });
         await (await sidebarRow(page(), { appSessionId: sess.appId })).click();
         await sleep(1_500);
         await picture('6-started-transcript');
-        writeFileSync(join(config.out, '6-transcript-tail.txt'), publicText(rows(sess).slice(before.rows).map((r) => JSON.stringify({ type: r.type, attachment: r.attachment?.type ?? null, content: textsOf(r.message?.content ?? r.attachment?.content ?? '').join(' ').slice(0, 600) })).join('\n'), hide));
+        writeFileSync(join(config.out, '6-transcript-tail.txt'), publicOf(rows(sess).slice(before.rows).map((r) => JSON.stringify({ type: r.type, attachment: r.attachment?.type ?? null, content: textsOf(r.message?.content ?? r.attachment?.content ?? '').join(' ').slice(0, 600) })).join('\n')));
         return { pid, doneKey, timeline: timeline(), tells: told.map(actEvidence), verdicts: told.map((t) => answerOf(t)?.verdict ?? null), retold: Boolean(outcome.retold), notice: first.text.slice(0, 300), openingRequest: opening.n, proven: 'the started process is the run’s engine by its real path, with the scratch’s HOME, configuration and sminos home, function hooks on, MAWS’s lane B, the run’s model and the run’s own model stand-in as its base URL; its transcript lies under the scratch configuration' };
       } catch (error) {
-        await bounded('the started session’s rows', 15_000, Promise.resolve().then(() => writeFileSync(join(config.out, '6-started-rows.jsonl'), `${publicText(rowsDiagnostic(rows(sess), before.rows, []), hide)}\n`))).catch(() => undefined);
+        await bounded('the started session’s rows', 15_000, Promise.resolve().then(() => writeFileSync(join(config.out, '6-started-rows.jsonl'), `${publicOf(rowsDiagnostic(rows(sess), before.rows, []))}\n`))).catch(() => undefined);
         throw error;
       } finally {
         watching = false;
@@ -1048,7 +1052,10 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       execFileSync('git', ['-c', 'init.defaultBranch=main', 'init', '-q', elsewhere], { env: gitEnv(scratch.home) });
       const second = await hookMember(scratch, scratch.sminosPlugin, B6_ELSEWHERE, elsewhere);
       const hooked = (m: typeof member) => ({ hooks: m.hooks.map((h) => ({ command: h.command, status: h.status })), member: m.member, after: m.after });
-      writeFileSync(join(config.out, '9-member.json'), publicText(JSON.stringify({ S: hooked(member), elsewhere: hooked(second) }, null, 2), hide));
+      writeFileSync(join(config.out, '9-member.json'), publicOf(JSON.stringify({ S: hooked(member), elsewhere: hooked(second) }, null, 2)));
+      // S a stopped member before its first task is assigned, as the hooks and the stand-in's end left it; read again once
+      // its tasks stand assigned, below
+      expect.soft(await stoppedMemberProblem(scratch, B6_ASKER), 'S a stopped member before its first task').toBeNull();
       const assign = async (args: string[], input?: string, where = scratch.work, asker = as6) => {
         refuseOnceHalted('a command of the rig’s shell');
         const r = await boardSminos({ ...scratch, work: where }, ['task', 'assign', ...args], asker, input);
@@ -1066,7 +1073,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       // none, the run says so (a file of its own, the evidence, a soft failure: the run ends red) and goes on, so the
       // outcome keys and sending records are still proved; what needs a member is named unproved where it is read
       b6NoMember = await stoppedMemberProblem(scratch, B6_ASKER);
-      if (b6NoMember !== null) writeFileSync(join(config.out, '9-NO-MEMBER.txt'), `${b6NoMember}: the project filter and the log’s half of step 13 are unproved\n`);
+      if (b6NoMember !== null) writeFileSync(join(config.out, '9-NO-MEMBER.txt'), publicOf(`${b6NoMember}: the project filter and the log’s half of step 13 are unproved\n`));
       expect.soft(b6NoMember, 'S a stopped member of the scratch project').toBeNull();
       // a task's project is its asker's membership's: the project filter is witnessed only where both askers have one, apart
       b6Project = tasks.find((t) => t.id === b6.blocking)?.project_name ?? '';
@@ -1124,6 +1131,10 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       const beside = project ? [] : [b6Open.elsewhere]; // the newest, made last
       await chooseView('class', BOARD_WORDS.classes.needed);
       await expect.poll(rowIds, { message: 'Needed hides the blocking and the optional tasks' }).toEqual([b6.tagged, b6Open.second, ...beside].sort());
+      // K24's line while the blocking task is open and hidden: how many the view shows of the tab's, and the blocking one
+      const hidden = boardPage(page()).locator('[data-task-hidden]');
+      await expect(hidden, 'what the view shows of the Open tab').toContainText(BOARD_WORDS.shownOf([b6.tagged, b6Open.second, ...beside].length, (await openIds()).length));
+      await expect(hidden.locator('[data-task-hidden-blocking]'), 'the hidden blocking task, warned of').toContainText(BOARD_WORDS.blockingHidden(1));
       await chooseView('sort', BOARD_WORDS.sorts.newest);
       await expect.poll(rowOrder, { message: 'Newest: the later created first, as drawn' }).toEqual([...beside, b6Open.second, b6.tagged]);
       await chooseView('tag', B6_TAG);
@@ -1218,14 +1229,15 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
         reopened.push({ id, underOpen, revision: shown.revision });
       }
       const after = { sendings: sendingsOf(await allShown()), log: await chatSince(scratch, b6Since) };
-      writeFileSync(join(config.out, '13-sendings.json'), publicText(JSON.stringify({ before, after, ownLine }, null, 2), hide));
-      expect(logControlProblems(before.log, after.log, ownLine), 'the log reader sees what is written between its reads').toEqual([]);
-      expect(reopenMadeProblems(before, after), 'no new outcome key, no sending record moved, no new tasks notice').toEqual([]);
+      // compared raw, in memory; written and diagnosed with every writer id aliased
+      writeFileSync(join(config.out, '13-sendings.json'), publicOf(reopenEvidence(writers, before, after, ownLine)));
+      expect(logControlProblems(before.log, after.log, ownLine).map(writers.text), 'the log reader sees what is written between its reads').toEqual([]);
+      expect(reopenMadeProblems(before, after).map(writers.text), 'no new outcome key, no sending record moved, no new tasks notice').toEqual([]);
       expect((await waitingKeys()).map((w) => w.key), 'the Done still waits for S under its key').toContain(b6Done);
       await picture('13-reopened');
       // the log's half proves no notice only where one could have reached S: unproved where S is no member (step 9)
       const logHalf = b6NoMember === null ? 'calibrated: the rig’s own line read between the reads, no new tasks notice' : `unproved: ${b6NoMember}`;
-      return { reopened, ownLine, logHalf, notices: tasksNotices(after.log).length, outcomes: Object.values(after.sendings).reduce((n, o) => n + Object.keys(o).length, 0) };
+      return { reopened, ownLine: { ...ownLine, writer: writers.of(ownLine.writer) }, logHalf, notices: tasksNotices(after.log).length, outcomes: Object.values(after.sendings).reduce((n, o) => n + Object.keys(o).length, 0) };
     }, { b6Step: true });
 
     // ---- 14 (B6's 6): the app's pictures of the board the steps left, wide and narrow --------------------------------
