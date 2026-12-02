@@ -77,21 +77,21 @@ describe('MemorySampler: the schedule', () => {
   beforeEach(() => void vi.useFakeTimers());
   afterEach(() => void vi.useRealTimers());
 
-  it('samples every 15 s while any tab is loaded, and stops once none is', () => {
+  it('samples every 15 s while any tab is loaded, and stops once none is (each sample after the tick\'s unseen suspension settles)', async () => {
     const h = harness();
-    vi.advanceTimersByTime(MEMORY_SAMPLE_MS * 2);
+    await vi.advanceTimersByTimeAsync(MEMORY_SAMPLE_MS * 2);
     expect(h.metrics).not.toHaveBeenCalled(); // nothing loaded: no timer
     const tab = h.loaded(1);
-    vi.advanceTimersByTime(MEMORY_SAMPLE_MS - 1);
+    await vi.advanceTimersByTimeAsync(MEMORY_SAMPLE_MS - 1);
     expect(h.metrics).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1);
+    await vi.advanceTimersByTimeAsync(1);
     expect(h.metrics).toHaveBeenCalledTimes(1);
     h.store.close(tab.tab.tabId);
-    vi.advanceTimersByTime(MEMORY_SAMPLE_MS * 3);
+    await vi.advanceTimersByTimeAsync(MEMORY_SAMPLE_MS * 3);
     expect(h.metrics).toHaveBeenCalledTimes(1); // the tick that found nothing loaded did not sample, and none followed
     expect(vi.getTimerCount()).toBe(0);
     h.loaded(2);
-    vi.advanceTimersByTime(MEMORY_SAMPLE_MS);
+    await vi.advanceTimersByTimeAsync(MEMORY_SAMPLE_MS);
     expect(h.metrics).toHaveBeenCalledTimes(2);
     h.sampler.stop();
     expect(vi.getTimerCount()).toBe(0);
@@ -349,6 +349,32 @@ describe('MemorySampler: tabs unseen for ten minutes (perf-under-load M8, Design
       h.sampler.stop();
     } finally {
       release();
+      vi.useRealTimers();
+    }
+  });
+
+  it('the tick finishes the unseen suspension, history and offsets saved, before the soft cap picks a victim, and counts again after it (board 951 panel)', async () => {
+    vi.useFakeTimers();
+    try {
+      const h = harness();
+      const overdue = h.loaded(1); // the least recently shown: the cap's victim too
+      h.tick(BROWSER_IDLE_SUSPEND_MS);
+      const recent = h.loaded(2); // in no pane, but not for the period
+      h.workingSets.set(h.pidOf(overdue), 1.5 * GIB);
+      h.workingSets.set(h.pidOf(recent), 1 * GIB); // 2.5 GiB together: over the 2 GiB cap
+      let answer!: () => void;
+      vi.mocked(overdue.view!.webContents.executeJavaScriptInIsolatedWorld).mockReturnValue(new Promise((resolve) => (answer = () => resolve([0, 640]))));
+      await vi.advanceTimersByTimeAsync(MEMORY_SAMPLE_MS);
+      expect([overdue.view, recent.view].every((view) => view !== null)).toBe(true); // nothing evicted while the offsets are read
+      expect(h.notices()).toEqual([]);
+      answer();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(overdue.view).toBeNull();
+      expect(overdue.unseen).toMatchObject({ history: { index: 0 }, scroll: { x: 0, y: 640 } }); // it comes back where it was
+      expect(recent.view).not.toBeNull(); // 1 GiB left: under the cap, so nothing else goes
+      expect(h.notices()).toEqual([]);
+      h.sampler.stop();
+    } finally {
       vi.useRealTimers();
     }
   });

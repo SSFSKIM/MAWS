@@ -31,7 +31,7 @@ import type { EventName, EventPayload } from '@shared/ipc/schema';
 import { personHolds, personUses } from './agent/control';
 import { TabDebugger } from './debugger';
 import { TabInputSeam } from './input';
-import { readHistory, readScroll, restoreHistory, scrollAfterLoad, type PageHistory, type ScrollOffsets } from './page-state'; // M8
+import { readHistory, readScroll, restoreHistory, scrollAfterLoad, scrollIfAtTop, type PageHistory, type ScrollOffsets } from './page-state'; // M8
 import type { PersistedTab, TabsFile } from './persist';
 
 const REQUEST_ID_MS = 10_000; // a repeated requestId within this answers the first call's tab (Design §2)
@@ -240,7 +240,9 @@ export class TabStore {
   }
 
   // perf-under-load M8: the loaded tabs the cap's rule would let go that have been in no pane for `periodMs` and are none
-  // of what M8 spares besides: an internal tab, a page playing sound, a page the person typed into since it committed.
+  // of what M8 spares besides: an internal tab, a page with no address to load it again from (an about:blank popup its
+  // opener wrote into, an empty address: suspended, its document would be gone for good), a page playing sound, a page
+  // the person typed into since it committed.
   unseen(periodMs: number): TabEntry[] {
     const now = this.now();
     return this.all().filter((entry) => this.isUnseen(entry, periodMs, now));
@@ -294,6 +296,7 @@ export class TabStore {
       this.unloadable(entry, now) &&
       now - entry.hiddenAt >= periodMs &&
       entry.tab.internal === null &&
+      reloadable(entry.tab.url) &&
       !entry.typed &&
       !entry.view!.webContents.isCurrentlyAudible()
     );
@@ -614,7 +617,7 @@ export class TabStore {
   }
 
   // M8: the kept history restored into the new view, which loads the active entry with its page state (its scroll, its
-  // form contents). Where Electron refuses the entries, or the restore's load fails while it is still the tab's latest
+  // form contents), and the offsets read before the suspension applied once if the page came back at the top. Where Electron refuses the entries, or the restore's load fails while it is still the tab's latest
   // navigation command and nothing has committed since, the address loads plainly and the offsets read before the
   // suspension are applied once it has. True when the restore or that load was commanded.
   private restoreView(entry: TabEntry, history: PageHistory, scroll: ScrollOffsets | null): boolean {
@@ -632,8 +635,13 @@ export class TabStore {
       if (scroll) scrollAfterLoad(wc, url, scroll, () => current(attempt)); // this load's alone: a later command drops them
       return true;
     };
+    // A restore that lands with the page at the top though offsets were read (a page restoring its own scroll by hand,
+    // which a fresh view gives it nothing to restore from) is scrolled to them once, while it is still this command's
+    const landed = () => {
+      if (scroll !== null && (scroll.x !== 0 || scroll.y !== 0)) scrollIfAtTop(wc, url, scroll, () => current(restoring));
+    };
     try {
-      restoreHistory(wc, history).catch((error: unknown) => void fallback(error));
+      restoreHistory(wc, history).then(landed, (error: unknown) => void fallback(error));
       return true;
     } catch (error) {
       return fallback(error);
@@ -854,4 +862,10 @@ export class TabStore {
 function aborted(error: unknown): boolean {
   const { code, errno, message } = (error ?? {}) as { code?: unknown; errno?: unknown; message?: unknown };
   return code === 'ERR_ABORTED' || errno === -3 || (typeof message === 'string' && /ERR_ABORTED|\(-3\)/.test(message));
+}
+
+// M8 (board 951 panel): whether a page has an address it can be loaded again from; about:blank and its kin hold only what
+// was written into them
+function reloadable(url: string): boolean {
+  return url !== '' && !url.startsWith('about:');
 }

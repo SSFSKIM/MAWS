@@ -1008,6 +1008,59 @@ describe('TabStore: a tab suspended unseen, and its return (perf-under-load M8, 
     expect(h.views.at(-1)!.webContents.navigationHistory.restore).toHaveBeenCalledTimes(1);
   });
 
+  it('never suspends a page with no address to load it again from: an about:blank popup its opener fills, a page at about:blank, an empty address (board 951 panel)', async () => {
+    const h = harness();
+    const opener = h.entry(open(h, 'https://a.test/').tab.tabId);
+    const popup = h.store.adoptChild(opener, { url: 'about:blank', select: false, webContents: fakeView().webContents as never });
+    const blank = unseen(h);
+    h.store.navigationCommitted(blank.tabId, { url: 'about:blank', canGoBack: true, canGoForward: false });
+    const plain = unseen(h);
+    h.store.update(opener.tab.tabId, { loading: false, placedIn: { paneId: 'p', surface: 'panel' } });
+    h.tick(BROWSER_IDLE_SUSPEND_MS);
+    expect(h.store.unseen(BROWSER_IDLE_SUSPEND_MS).map((entry) => entry.tab.tabId)).toEqual([plain.tabId]);
+    for (const tabId of [popup.tab.tabId, blank.tabId]) {
+      expect(await h.store.suspendUnseen(tabId, BROWSER_IDLE_SUSPEND_MS)).toBe(false);
+      expect(h.entry(tabId).view).not.toBeNull();
+    }
+  });
+
+  it('a history restore that brings the page back at the top (its own manual scroll restoration) is scrolled once to the offsets read before the suspension; one that restored them is left alone', async () => {
+    for (const restored of [[0, 0], [0, 900]] as const) {
+      const h = harness();
+      const { tabId } = unseen(h);
+      h.tick(BROWSER_IDLE_SUSPEND_MS);
+      expect(await h.store.suspendUnseen(tabId, BROWSER_IDLE_SUSPEND_MS)).toBe(true);
+      expect(h.store.resume(tabId)).toBe(true);
+      const fresh = h.views.at(-1)!;
+      fresh.webContents.url = 'https://a.test/two';
+      fresh.webContents.executeJavaScriptInIsolatedWorld.mockImplementation((_world, [{ code }]) => Promise.resolve(code === '[scrollX, scrollY]' ? [...restored] : undefined));
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+      const scripts = fresh.webContents.executeJavaScriptInIsolatedWorld.mock.calls.map(([, [{ code }]]) => code);
+      expect(scripts).toEqual(restored[1] === 0 ? ['[scrollX, scrollY]', 'scrollTo(0, 900)'] : ['[scrollX, scrollY]']);
+    }
+  });
+
+  it('a restore superseded by a newer navigation command before it lands applies no offsets', async () => {
+    const h = harness();
+    const { tabId } = unseen(h);
+    h.tick(BROWSER_IDLE_SUSPEND_MS);
+    await h.store.suspendUnseen(tabId, BROWSER_IDLE_SUSPEND_MS);
+    let land!: () => void;
+    const created = h.store.onViewCreated((entry) => {
+      const wc = entry.view!.webContents as unknown as ReturnType<typeof fakeView>['webContents'];
+      wc.navigationHistory.restore.mockReturnValue(new Promise<void>((resolve) => (land = resolve)));
+      wc.executeJavaScriptInIsolatedWorld.mockResolvedValue([0, 0]);
+    });
+    h.store.resume(tabId);
+    created();
+    const fresh = h.views.at(-1)!;
+    fresh.webContents.url = 'https://a.test/two';
+    h.store.beginNavigation(tabId, { url: 'https://a.test/one' }); // Back, before the restore landed
+    land();
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    expect(fresh.webContents.executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled();
+  });
+
   it('a tab the cap suspended is not marked, and is not loaded by a return', () => {
     const h = harness();
     const { tabId } = unseen(h);
