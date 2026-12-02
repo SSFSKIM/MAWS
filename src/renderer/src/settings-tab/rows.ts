@@ -91,10 +91,12 @@ export const SETTINGS_ROWS: readonly SettingsRow[] = [
 
   { id: 'supervisor.status', section: 'supervisor', label: SUPERVISOR.status, states: SUPERVISOR.statusNotes },
   { id: 'supervisor.daemon', section: 'supervisor', label: SUPERVISOR.daemon, states: NO_NOTE, revealedBy: 'supervisor.status' }, // the word cut (G133): drawn while the daemon is not connected
-  { id: 'supervisor.idleExit', section: 'supervisor', label: SUPERVISOR.idle, states: SUPERVISOR.idleNotes },
+  { id: 'supervisor.idleExit', section: 'supervisor', label: SUPERVISOR.idle, states: SUPERVISOR.idleNotes, keywords: [SUPERVISOR.idleWas] }, // perf-under-load M14 (DL-21)
   { id: 'supervisor.stopAll', section: 'supervisor', label: SUPERVISOR.stopAll, states: SUPERVISOR.stopAllNotes },
   { id: 'supervisor.memoryBudget', section: 'supervisor', label: BUDGET_SETTINGS.enabled, states: BUDGET_SETTINGS.enabledNotes, keywords: ['RAM', BUDGET_SETTINGS.enabledWas] },
   { id: 'supervisor.limit', section: 'supervisor', label: BUDGET_SETTINGS.limit, states: BUDGET_SETTINGS.limitNotes, keywords: ['RAM'], revealedBy: 'supervisor.memoryBudget' },
+  // perf-under-load M14 (DL-21): drawn while the budget or the idle time can release a session; hidden only with both off,
+  // when a search lands on the budget's switch
   { id: 'supervisor.stateful', section: 'supervisor', label: BUDGET_SETTINGS.stateful, states: BUDGET_SETTINGS.statefulNotes, revealedBy: 'supervisor.memoryBudget' },
 ];
 
