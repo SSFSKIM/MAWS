@@ -1,0 +1,489 @@
+// The load scene's numbers (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, M1; Design §1, Interfaces §B):
+// its windows, the summary's contract and arithmetic, the machine's load rule, the probe's counters per window, the
+// counted readings and their budget, the validity checks every arm must pass before any of its numbers count, the
+// baseline, and the refusal of a comparison whose product is not the pinned one. e2e/load.spec.ts and
+// e2e/support/load-scene.ts drive the app and read the processes; everything here is pure, so it is pinned by
+// test/support/load.test.ts on any machine. The stop rule itself is scripts/load-compare.mjs's, re-exported here.
+//
+// Nothing here is a sampled bound. A measured run asserts its validity and nothing about a sampled value; a counted run
+// asserts its validity and LOAD_COUNT_BUDGET. A reading no head produces yet is pending, with the milestone or run that
+// will first produce it, and is never read as zero.
+import { verdict as stopRule } from '../../scripts/load-compare.mjs';
+import { IDLE_RUN, loadPair } from './daemon-idle';
+
+export const verdict = stopRule;
+
+// ---- windows ---------------------------------------------------------------------------------------------------------
+
+export type WindowName = 'floor' | 'settle' | 'idle' | 'idle.panel-hidden' | 'stream' | 'stream.burst' | 'stream.board' | 'stream.window-hidden' | 'cool';
+export interface LoadWindow {
+  name: WindowName;
+  seconds: number;
+}
+
+// Design §1's table. `floor` runs before the load is built, `settle` right after it.
+export const MEASURED_WINDOWS: readonly LoadWindow[] = [
+  { name: 'floor', seconds: 180 },
+  { name: 'settle', seconds: 120 },
+  { name: 'idle', seconds: 240 },
+  { name: 'idle.panel-hidden', seconds: 60 },
+  { name: 'stream', seconds: 360 },
+  { name: 'stream.burst', seconds: 60 },
+  { name: 'stream.board', seconds: 120 },
+  { name: 'stream.window-hidden', seconds: 60 },
+  { name: 'cool', seconds: 300 },
+];
+
+// The counted scene: `settle`, then a minute of each window it counts (Design §1).
+export const COUNTED_WINDOWS: readonly LoadWindow[] = [
+  { name: 'settle', seconds: 120 },
+  { name: 'idle', seconds: 60 },
+  { name: 'idle.panel-hidden', seconds: 60 },
+  { name: 'stream', seconds: 60 },
+  { name: 'stream.burst', seconds: 60 },
+  { name: 'stream.board', seconds: 60 },
+  { name: 'stream.window-hidden', seconds: 60 },
+];
+
+/** The windows a run plays: all of its scene's, or those `only` (MAWS_LOAD_WINDOWS, a comma list) names, in the scene's order. */
+export function windowPlan(mode: 'measured' | 'counted', only = ''): LoadWindow[] {
+  const all = mode === 'measured' ? MEASURED_WINDOWS : COUNTED_WINDOWS;
+  const named = only.split(',').map((name) => name.trim()).filter(Boolean);
+  const unknown = named.filter((name) => !all.some((w) => w.name === name));
+  if (unknown.length > 0) throw new Error(`MAWS_LOAD_WINDOWS names ${unknown.join(', ')}, not a window of the ${mode} scene (${all.map((w) => w.name).join(', ')})`);
+  return named.length === 0 ? [...all] : all.filter((w) => named.includes(w.name));
+}
+
+// ---- the summary's contract (Interfaces §B) --------------------------------------------------------------------------
+
+export interface Metric {
+  value: number | null; // null: unavailable in this arm
+  unit: string;
+}
+export interface Validity {
+  check: string;
+  ok: boolean;
+  detail: string;
+}
+export interface WindowSummary {
+  valid: boolean;
+  void: string[]; // why not, when not
+  metrics: Record<string, Metric>;
+}
+export interface Arm {
+  build: 'base' | 'head';
+  product: string; // the commit whose src/ this arm ran
+  driver: string; // the commit whose scene drove it
+  order: number;
+  probe: boolean; // false: outside readings only (a base build before the probe)
+  validity: Validity[];
+  windows: Record<string, WindowSummary>;
+}
+export interface LoadSummary {
+  variant: { sessions: number; tabs: number; profile: number; build: 'harness' };
+  arms: Arm[]; // one for a single run; base, head, base for an A/B/A, in run order
+  host: { at: number; load1: number }[]; // the machine's load every 30 s, the whole run
+  baseline: { commit: string; spreads: Record<string, number> } | null; // LOAD_BASELINE's spreads, keyed `<window>/<metric>`, for load-compare
+}
+
+// ---- the sampled metrics -------------------------------------------------------------------------------------------
+
+// One process at one 5 s sample. `role` is the app's own processes' label from app.getAppMetrics() (main, renderer for
+// the app window's page, gpu, utility), a detached process's from its argv0 (mawsd, engine-host, pty-host, render-host,
+// session-host), `tab` for a browser tab's renderer and `stub` for a stub engine. The cumulative readings are null where
+// the reader could not read the process.
+export interface ProcSample {
+  pid: number;
+  role: string;
+  footprintKiB: number | null;
+  cpuMs: number | null; // user and system time, cumulative
+  wakeups: number | null; // idle and interrupt wakeups, cumulative
+}
+export interface Sample {
+  at: number;
+  window: string | null;
+  procs: ProcSample[];
+}
+
+// The roles kept out of MAWS's sum: the browser's tabs are summed apart, the stub engines are the scene's.
+const APART: Record<string, string> = { tab: 'tabs', stub: 'stubs' };
+
+/** A window's CPU seconds per minute, wakeups per minute and footprint at its last sample, by role and summed. */
+export function windowMetrics(samples: readonly Sample[]): Record<string, Metric> {
+  const sorted = [...samples].sort((x, y) => x.at - y.at);
+  const spanMin = sorted.length < 2 ? 0 : (sorted.at(-1)!.at - sorted[0]!.at) / 60_000;
+  const roles = new Set(sorted.flatMap((s) => s.procs.map((p) => p.role)));
+  const metrics: Record<string, Metric> = {};
+  const sums: Record<string, { cpu: number | null; wakeups: number | null; mem: number | null }> = {};
+  const add = (sum: string, kind: 'cpu' | 'wakeups' | 'mem', value: number | null) => {
+    sums[sum] ??= { cpu: 0, wakeups: 0, mem: 0 };
+    const was = sums[sum][kind];
+    sums[sum][kind] = was === null || value === null ? null : was + value;
+  };
+  const last = sorted.at(-1);
+  for (const role of [...roles].sort()) {
+    // each process's own first and last readings in the window, over the window's span
+    const rate = (read: (p: ProcSample) => number | null, per: number): number | null => {
+      if (spanMin === 0) return null;
+      let total = 0;
+      for (const pid of new Set(sorted.flatMap((s) => s.procs.filter((p) => p.role === role).map((p) => p.pid)))) {
+        const seen = sorted.flatMap((s) => s.procs.filter((p) => p.pid === pid && p.role === role));
+        const values = seen.map(read);
+        if (values.some((v) => v === null)) return null;
+        total += (values.at(-1)! - values[0]!) / per;
+      }
+      return round(total / spanMin);
+    };
+    const cpu = rate((p) => p.cpuMs, 1_000);
+    const wakeups = rate((p) => p.wakeups, 1);
+    const atEnd = last?.procs.filter((p) => p.role === role) ?? [];
+    const mem = atEnd.length === 0 ? 0 : atEnd.some((p) => p.footprintKiB === null) ? null : round(atEnd.reduce((sum, p) => sum + p.footprintKiB!, 0) / 1_024);
+    metrics[`cpu.${role}`] = { value: cpu, unit: 's/min' };
+    metrics[`wakeups.${role}`] = { value: wakeups, unit: '/min' };
+    metrics[`mem.${role}`] = { value: mem, unit: 'MiB' };
+    const sum = APART[role] ?? 'maws';
+    add(sum, 'cpu', cpu);
+    add(sum, 'wakeups', wakeups);
+    add(sum, 'mem', mem);
+  }
+  for (const [sum, { cpu, wakeups, mem }] of Object.entries(sums)) {
+    metrics[`cpu.${sum}`] = { value: cpu === null ? null : round(cpu), unit: 's/min' };
+    metrics[`wakeups.${sum}`] = { value: wakeups === null ? null : round(wakeups), unit: '/min' };
+    metrics[`mem.${sum}`] = { value: mem === null ? null : round(mem), unit: 'MiB' };
+  }
+  return metrics;
+}
+
+const round = (value: number, places = 4) => Math.round(value * 10 ** places) / 10 ** places;
+
+// ---- the machine's load --------------------------------------------------------------------------------------------
+
+/**
+ * Why a window is void on the machine's load, or null when it is not: the measured lane's rule (test/support/daemon-idle.ts,
+ * IDLE_RUN): void when the 1-minute load reaches 5 at a reading and the 30 s pair reaches 4.7. The reading just before
+ * the window counts toward it, since the 1-minute load carries it.
+ */
+export function loadVoid(host: readonly { at: number; load1: number }[], from: number, to: number): string | null {
+  const sorted = [...host].sort((x, y) => x.at - y.at);
+  const before = sorted.filter((h) => h.at <= from).at(-1);
+  const inside = [...(before ? [before] : []), ...sorted.filter((h) => h.at > from && h.at <= to)];
+  if (inside.length === 0) return 'no load reading';
+  const loads = inside.map((h) => h.load1);
+  const peak = Math.max(...loads);
+  if (peak < IDLE_RUN.maxLoad) return null;
+  if (loads.length >= 3) {
+    const pair = loadPair(loads);
+    if (pair < IDLE_RUN.pairLoad) return null;
+    return `load ${peak.toFixed(1)} (30 s pair ${pair.toFixed(1)})`;
+  }
+  return `load ${peak.toFixed(1)}`;
+}
+
+// ---- the probe's counters ------------------------------------------------------------------------------------------
+
+// One line of a process's probe file (Interfaces §A); the fields the scene reads.
+export interface ProbeLine {
+  at: number;
+  role: 'main' | 'mawsd' | 'engine-host' | 'pty-host' | 'render-host';
+  pid: number;
+  run: string;
+  counters: Record<string, { n: number; bytes: number | null }>;
+  gauges: Record<string, number>;
+  mem: { rss: number; heapTotal: number; heapUsed: number; external: number; arrayBuffers: number };
+  loop: { p50: number; p99: number; max: number };
+}
+
+/**
+ * What each role counted between `from` and `to`, as `<role>:<counter>`: per process run, from its last line at or
+ * before `from` (from zero when the run began inside) to its last line at or before `to`; `seconds`, the span the
+ * window's lines cover. A run is a process's arming of its probe: its counters start from zero with it.
+ */
+export function probeDelta(lines: readonly ProbeLine[], from: number, to: number): { counters: Record<string, number>; seconds: number } {
+  const runs = new Map<string, ProbeLine[]>();
+  for (const line of lines) {
+    const key = `${line.role}\u0000${line.pid}\u0000${line.run}`;
+    runs.set(key, [...(runs.get(key) ?? []), line]);
+  }
+  const counters: Record<string, number> = {};
+  let span = 0;
+  for (const own of runs.values()) {
+    own.sort((x, y) => x.at - y.at);
+    const end = own.filter((l) => l.at <= to).at(-1);
+    if (!end || end.at <= from) continue;
+    const start = own.filter((l) => l.at <= from).at(-1);
+    span = Math.max(span, end.at - (start?.at ?? from));
+    for (const [name, { n }] of Object.entries(end.counters)) {
+      const moved = n - (start?.counters[name]?.n ?? 0);
+      if (moved !== 0) counters[`${end.role}:${name}`] = (counters[`${end.role}:${name}`] ?? 0) + moved;
+    }
+  }
+  return { counters, seconds: span / 1_000 };
+}
+
+// ---- the counted readings ------------------------------------------------------------------------------------------
+
+export interface SceneSessions {
+  shown: string; // the streaming session shown in its tab
+  unshown: string[]; // the streaming sessions in a background tab and with no tab
+  streaming: string[];
+  live: string[];
+}
+
+const sumOf = (counters: Record<string, number>, test: (name: string) => boolean) => Object.entries(counters).reduce((sum, [name, n]) => (test(name) ? sum + n : sum), 0);
+const counterName = (qualified: string) => qualified.slice(qualified.indexOf(':') + 1);
+
+/**
+ * A window's counts: each hop by session per second (H0 the engine host's frames, H1 its batches out, H2 mawsd's, H3
+ * main's to the windows, H4 the page's payloads, validations and listener runs), spawns, listings and reads per minute,
+ * the attributed timers in ms per second; and the readings LOAD_COUNT_BUDGET holds (Acceptance 3, 4 and 5).
+ * `emitted` is each streaming session's frames as its stub counted them; `roots` the checkouts a visible consumer holds.
+ */
+export function countReadings(input: { counters: Record<string, number>; renderer: Record<string, number>; seconds: number; sessions: SceneSessions; emitted: Record<string, number>; roots: number }): { metrics: Record<string, Metric>; readings: Record<string, number | null> } {
+  const { counters, renderer, seconds, sessions, emitted, roots } = input;
+  const metrics: Record<string, Metric> = {};
+  const perSecond = (n: number) => round(n / seconds);
+  const perMinute = (n: number) => round((n * 60) / seconds);
+  const hop = (role: string, prefix: string, session: string) => counters[`${role}:${prefix}#${session}`] ?? 0;
+  const frames = (session: string) => sumOf(counters, (q) => q.startsWith('engine-host:frames.in.') && q.endsWith(`#${session}`));
+  const batches = { h1: ['engine-host', 'socket.out.session.eventBatch'], h2: ['mawsd', 'socket.out.session.eventBatch'], h3: ['main', 'windows.out.session.eventBatch'] } as const;
+  for (const session of sessions.live) {
+    metrics[`h0.frames#${session}`] = { value: perSecond(frames(session)), unit: '/s' };
+    for (const [id, [role, prefix]] of Object.entries(batches)) metrics[`${id}.batches#${session}`] = { value: perSecond(hop(role, prefix, session)), unit: '/s' };
+    metrics[`status.out#${session}`] = { value: hop('engine-host', 'status.out', session), unit: 'count' };
+  }
+  const page = (name: string) => renderer[name] ?? 0;
+  metrics['h4.payloads'] = { value: perSecond(page('ipc.in.session.eventBatch')), unit: '/s' };
+  metrics['h4.validations'] = { value: perSecond(page('ipc.validate.session.eventBatch')), unit: '/s' };
+  metrics['h4.listeners'] = { value: perSecond(page('ipc.listener.session.eventBatch')), unit: '/s' };
+  metrics['h4.prescans'] = { value: 'ipc.prescan.session.eventBatch' in renderer ? perSecond(page('ipc.prescan.session.eventBatch')) : null, unit: '/s' }; // M3 adds the pre-scan
+  // spawns, listings and reads, every role together
+  const byName = new Map<string, number>();
+  for (const [qualified, n] of Object.entries(counters)) byName.set(counterName(qualified), (byName.get(counterName(qualified)) ?? 0) + n);
+  for (const [name, n] of byName) {
+    if (name.startsWith('spawn.') && !name.endsWith('.ms')) metrics[name] = { value: perMinute(n), unit: '/min' };
+    if (name === 'files.list' || name === 'usage.readdir') metrics[name] = { value: perMinute(n), unit: '/min' };
+  }
+  for (const [qualified, n] of Object.entries(counters)) if (counterName(qualified).startsWith('time.')) metrics[qualified] = { value: perSecond(n), unit: 'ms/s' };
+  for (const [name, n] of Object.entries(renderer)) if (name.startsWith('time.')) metrics[`renderer:${name}`] = { value: perSecond(n), unit: 'ms/s' };
+
+  // the unshown sessions' batches as a share of the shown session's, on each batched hop, the worst unshown session
+  const share = (role: string, prefix: string) => {
+    const shown = hop(role, prefix, sessions.shown);
+    if (shown === 0) return null;
+    return round((Math.max(0, ...sessions.unshown.map((s) => hop(role, prefix, s))) / shown) * 100);
+  };
+  const gitForms = [...byName].filter(([name]) => name.startsWith('spawn.git.') && name !== 'spawn.git.ms' && !name.endsWith('.ms'));
+  const readings: Record<string, number | null> = {
+    'status.out.unchanged': sessions.live.filter((s) => !sessions.streaming.includes(s)).reduce((sum, s) => sum + hop('engine-host', 'status.out', s), 0),
+    'h0.unmatched': sessions.streaming.filter((s) => Math.abs(frames(s) - (emitted[s] ?? 0)) > Math.max(1, (emitted[s] ?? 0) * 0.01)).length,
+    'h1.unshown-share': share(...batches.h1),
+    'h2.unshown-share': share(...batches.h2),
+    'h3.unshown-share': share(...batches.h3),
+    'files.list': perMinute(byName.get('files.list') ?? 0),
+    'spawn.git.status': perMinute(gitForms.filter(([name]) => name === 'spawn.git.status').reduce((sum, [, n]) => sum + n, 0)) / roots,
+    'spawn.git.other': perMinute(gitForms.filter(([name]) => name !== 'spawn.git.status').reduce((sum, [, n]) => sum + n, 0)) / roots,
+  };
+  return { metrics, readings };
+}
+
+// ---- the counted budget --------------------------------------------------------------------------------------------
+
+export type CountBudgetEntry = { window: string; target: number } & ({ max: number; since: string } | { pending: string });
+
+const FIRST_COUNTED_RUN = "M1's first e2e:load-counts run on a macOS lane";
+
+// For each counted bound of Acceptance, read in the window it names: the target once the tree has reached it, until then
+// a ceiling at the count read at the first head that produces it (with that head), and pending, asserting nothing, while
+// no head has produced it. Shares and rates are per minute or per cent as countReadings states.
+export const LOAD_COUNT_BUDGET: Record<string, CountBudgetEntry> = {
+  // Acceptance 3: no status for a session whose state did not change, in `idle` (M10)
+  'status.out.unchanged': { window: 'idle', target: 0, pending: FIRST_COUNTED_RUN },
+  // Acceptance 4, H0: each streaming session's frames reach the engine host as its stub emitted them
+  'h0.unmatched': { window: 'stream', target: 0, pending: FIRST_COUNTED_RUN },
+  // Acceptance 4, H1 to H3: an unshown session's batches at most a quarter of the shown session's (M11)
+  'h1.unshown-share': { window: 'stream', target: 25, pending: FIRST_COUNTED_RUN },
+  'h2.unshown-share': { window: 'stream', target: 25, pending: FIRST_COUNTED_RUN },
+  'h3.unshown-share': { window: 'stream', target: 25, pending: FIRST_COUNTED_RUN },
+  // Acceptance 4, H4: a batch of deltas alone with no mounted reader costs one pre-scan and no validation or listener run;
+  // a prompt ask or attention batch reaches its listener once. M3 adds the pre-scan and the counters that tell them apart.
+  'h4.unwanted.validations': { window: 'stream', target: 0, pending: 'M3' },
+  'h4.unwanted.listeners': { window: 'stream', target: 0, pending: 'M3' },
+  'h4.asks.not-once': { window: 'stream', target: 0, pending: 'M3' },
+  // Acceptance 5, with the panel hidden: no panel-owned hold (M7 adds the holds gauges), no directory listed, and at most
+  // one `git status` per 5 s per visible root plus one full pass (three commands) a minute (M9)
+  'holds.panel': { window: 'idle.panel-hidden', target: 0, pending: 'M7' },
+  'files.list': { window: 'idle.panel-hidden', target: 0, pending: FIRST_COUNTED_RUN },
+  'spawn.git.status': { window: 'idle.panel-hidden', target: 12, pending: FIRST_COUNTED_RUN },
+  'spawn.git.other': { window: 'idle.panel-hidden', target: 3, pending: FIRST_COUNTED_RUN },
+};
+
+/** The budget held against a run's readings by window: misses fail the run; pending entries assert nothing. */
+export function budgetCheck(readings: Record<string, Record<string, number | null>>, budget: Record<string, CountBudgetEntry> = LOAD_COUNT_BUDGET): { misses: string[]; pending: string[]; reached: string[] } {
+  const misses: string[] = [];
+  const pending: string[] = [];
+  const reached: string[] = [];
+  for (const [key, entry] of Object.entries(budget)) {
+    const at = `${key} in ${entry.window}`;
+    if ('pending' in entry) {
+      pending.push(`${at}: pending until ${entry.pending}`);
+      continue;
+    }
+    const value = readings[entry.window]?.[key] ?? null;
+    if (value === null) misses.push(`${at}: not read`);
+    else if (value > entry.max) misses.push(`${at}: ${value} over its ceiling ${entry.max} (read at ${entry.since})`);
+    else if (value <= entry.target && entry.max > entry.target) reached.push(`${at}: ${value} reaches its target ${entry.target}; record the target`);
+  }
+  return { misses, pending, reached };
+}
+
+// ---- the validity checks -------------------------------------------------------------------------------------------
+
+// A stub's counts file (test/support/latency-engine-stub.mjs's load mode, Interfaces §B), one per stub process.
+export interface StubCounts {
+  sessionId: string;
+  pid: number;
+  at: number;
+  frames: Record<string, number>;
+  directives: { profile: string; seconds: number; startedAt: number; endedAt: number | null; playedSeconds: number }[];
+  prompts: { asked: number; answered: number };
+  transcriptBytes: number;
+  toolWrites: number;
+}
+
+const check = (name: string, problems: string[]): Validity => ({ check: name, ok: problems.length === 0, detail: problems.join('; ') });
+const sumFrames = (counts: readonly StubCounts[]) => {
+  const out: Record<string, number> = {};
+  for (const c of counts) for (const [kind, n] of Object.entries(c.frames)) out[kind] = (out[kind] ?? 0) + n;
+  return out;
+};
+
+/** Each streaming session's stub emitted the profile's frame mix (each kind within 5%) and completed every directive given. */
+export function frameMixCheck(sessions: readonly { id: string; counts: readonly StubCounts[]; given: number }[], expected: (profile: string, seconds: number) => Record<string, number>): Validity {
+  const problems: string[] = [];
+  for (const { id, counts, given } of sessions) {
+    const directives = counts.flatMap((c) => c.directives);
+    const done = directives.filter((d) => d.endedAt !== null).length;
+    if (done < given) problems.push(`${id} completed ${done} of ${given} directives`);
+    const want: Record<string, number> = {};
+    for (const d of directives) for (const [kind, n] of Object.entries(expected(d.profile, d.endedAt === null ? d.playedSeconds : d.seconds))) want[kind] = (want[kind] ?? 0) + n;
+    const got = sumFrames(counts);
+    for (const kind of new Set([...Object.keys(want), ...Object.keys(got)])) {
+      const w = want[kind] ?? 0;
+      const g = got[kind] ?? 0;
+      if (Math.abs(g - w) > Math.max(1, w * 0.05)) problems.push(`${id} ${kind} ${g} of ${w}`);
+    }
+  }
+  return check('frame mix', problems);
+}
+
+/** Each live session's stub asked `ui_prompt_read` every 30 s of its life and was answered each time but the ask in flight. */
+export function promptAskCheck(sessions: readonly { id: string; counts: readonly StubCounts[]; liveSeconds: number }[]): Validity {
+  const problems: string[] = [];
+  for (const { id, counts, liveSeconds } of sessions) {
+    const asked = counts.reduce((sum, c) => sum + c.prompts.asked, 0);
+    const answered = counts.reduce((sum, c) => sum + c.prompts.answered, 0);
+    if (asked < Math.floor(liveSeconds / 30) - 1) problems.push(`${id} asked ${asked} in ${liveSeconds} s`);
+    if (answered < asked - 1) problems.push(`${id} answered ${answered} of ${asked}`);
+  }
+  return check('prompt asks', problems);
+}
+
+/** Each streaming session's transcript grew, and the index's record of it reached the file's size. */
+export function transcriptCheck(sessions: readonly { id: string; before: number; after: number; indexed: number | null }[]): Validity {
+  const problems: string[] = [];
+  for (const { id, before, after, indexed } of sessions) {
+    if (after <= before) problems.push(`${id} did not grow (${after} bytes)`);
+    else if (indexed === null || indexed < after) problems.push(`${id} indexed at ${indexed ?? 'nothing'} of ${after} bytes`);
+  }
+  return check('transcripts', problems);
+}
+
+/** In `stream`, the shown session was shown throughout but for the planned switches, and the unshown ones never. */
+export function shownCheck(readings: readonly { at: number; shown: readonly string[] }[], plan: { shown: string; unshown: readonly string[]; from: number; to: number; switches: readonly { from: number; to: number }[] }): Validity {
+  const inside = readings.filter((r) => r.at >= plan.from && r.at <= plan.to);
+  if (inside.length === 0) return check('shown', ['no reading of what was shown']);
+  const problems: string[] = [];
+  const s = (at: number) => `${Math.round((at - plan.from) / 1_000)} s`;
+  for (const r of inside) {
+    const switching = plan.switches.some((w) => r.at >= w.from && r.at <= w.to);
+    if (!switching && !r.shown.includes(plan.shown)) problems.push(`${plan.shown} not shown at ${s(r.at)}`);
+    for (const id of plan.unshown) if (r.shown.includes(id)) problems.push(`${id} shown at ${s(r.at)}`);
+  }
+  return check('shown', problems.slice(0, 5));
+}
+
+export interface SurfaceFacts {
+  expandedDirectories: number;
+  fileTabs: number;
+  reviewFiles: number;
+  sideThread: boolean;
+  channelRows: number;
+  boardTasks: number;
+  browserTabs: number;
+  placedBrowserTabs: number;
+}
+export const SCENE_SURFACES: SurfaceFacts = { expandedDirectories: 3, fileTabs: 2, reviewFiles: 1, sideThread: true, channelRows: 1, boardTasks: 50, browserTabs: 6, placedBrowserTabs: 1 };
+
+/** The surfaces were loaded at setup (Design §1). */
+export function surfacesCheck(facts: SurfaceFacts): Validity {
+  const problems: string[] = [];
+  if (facts.expandedDirectories < SCENE_SURFACES.expandedDirectories) problems.push(`the Files tree has ${facts.expandedDirectories} directories expanded of ${SCENE_SURFACES.expandedDirectories}`);
+  if (facts.fileTabs < SCENE_SURFACES.fileTabs) problems.push(`${facts.fileTabs} file tabs of ${SCENE_SURFACES.fileTabs}`);
+  if (facts.reviewFiles < SCENE_SURFACES.reviewFiles) problems.push('Review shows no diff');
+  if (!facts.sideThread) problems.push('no side thread with its comment');
+  if (facts.channelRows < SCENE_SURFACES.channelRows) problems.push('the channel shows no rows');
+  if (facts.boardTasks !== SCENE_SURFACES.boardTasks) problems.push(`the board shows ${facts.boardTasks} tasks of ${SCENE_SURFACES.boardTasks}`);
+  if (facts.browserTabs !== SCENE_SURFACES.browserTabs) problems.push(`${facts.browserTabs} browser tabs loaded of ${SCENE_SURFACES.browserTabs}`);
+  if (facts.placedBrowserTabs !== SCENE_SURFACES.placedBrowserTabs) problems.push(`${facts.placedBrowserTabs} browser tabs placed of ${SCENE_SURFACES.placedBrowserTabs}`);
+  return check('surfaces', problems);
+}
+
+/** The burst painted: the fence's last line is in the shown transcript's DOM when `stream.burst` ends. */
+export const burstCheck = (painted: boolean): Validity => check('burst painted', painted ? [] : ['the fence’s last line is not in the shown transcript']);
+
+/** An arm's windows with their validity: every window void when a check failed, and a window past the load limit void alone. */
+export function armWindows(windows: Record<string, { metrics: Record<string, Metric>; load: string | null }>, validity: readonly Validity[]): Record<string, WindowSummary> {
+  const failed = validity.filter((v) => !v.ok).map((v) => `${v.check}: ${v.detail}`);
+  return Object.fromEntries(
+    Object.entries(windows).map(([name, { metrics, load }]) => {
+      const why = [...failed, ...(load === null ? [] : [load])];
+      return [name, { valid: why.length === 0, void: why, metrics }];
+    }),
+  );
+}
+
+// ---- the baseline --------------------------------------------------------------------------------------------------
+
+export interface LoadBaseline {
+  commit: string; // master with Landing 1 in
+  runs: string[]; // the three readings' run ids: Landing 1's tested arm and two single runs
+  variant: LoadSummary['variant'];
+  metrics: Record<string, { median: number; min: number; max: number; unit: string } | { pending: string }>; // keyed `<window>/<metric>`; pending: which milestone or head first produces it
+}
+
+// Three readings of the whole measured scene on master with Landing 1 in (Design §1): pending until the mini takes them.
+// A metric no head produces yet stays pending inside the record with the head that will first produce it, never zero.
+export const LOAD_BASELINE: LoadBaseline | { pending: string } = {
+  pending: "three readings of the measured scene on the mini on master with Landing 1 in: Landing 1's tested arm (the first e2e:load-ab) and two e2e:load runs",
+};
+
+/** Each recorded metric's spread (max - min), keyed `<window>/<metric>`; none while the baseline or the metric is pending. */
+export function baselineSpreads(baseline: LoadBaseline | { pending: string }): Record<string, number> {
+  if ('pending' in baseline) return {};
+  return Object.fromEntries(Object.entries(baseline.metrics).flatMap(([key, m]) => ('pending' in m ? [] : [[key, round(m.max - m.min)]])));
+}
+
+// ---- the pinned product --------------------------------------------------------------------------------------------
+
+/**
+ * Why a run is refused, or null: the tested arm's product must be the commit MAWS_LOAD_HEAD_PRODUCT names (Landing 1's
+ * merge commit for its retrospective comparison), so the scene measures that product and no other; `git` runs git in the
+ * tested checkout. No pin, no check.
+ */
+export function productRefusal(expected: string | undefined, git: (args: readonly string[]) => { status: number | null; stderr: string }): string | null {
+  if (!expected) return null;
+  const { status, stderr } = git(['diff', '--quiet', expected, 'HEAD', '--', 'src/']);
+  if (status === 0) return null;
+  if (status === 1) return `src/ differs from the pinned product ${expected} (MAWS_LOAD_HEAD_PRODUCT): this comparison would not measure that product, so it is refused`;
+  return `cannot compare src/ with the pinned product ${expected} (MAWS_LOAD_HEAD_PRODUCT): ${stderr.trim() || `git exited ${status}`}`;
+}
