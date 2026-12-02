@@ -287,7 +287,7 @@ function comparisonLine(c: Comparison | null, idleMs: number): string {
 function orderWords(size: SizeRecord): string {
   const comparisons = [size.control, ...size.runs.map((r) => r.compared)].filter((c): c is Comparison => c !== null);
   const exercised = comparisons.filter((c) => c.toolOrderExercised).length;
-  return exercised === 0 ? 'the tool list\'s order not exercised (no MCP tool was in it)' : `the tool list's order exercised in ${exercised} of ${comparisons.length} comparisons`;
+  return exercised === 0 ? 'the tool list\'s order not exercised (no tool of either fixture server was listed)' : `the tool list's order exercised in ${exercised} of ${comparisons.length} comparisons`;
 }
 const runLine = (run: Run) => `Send to first row ${ms(run.sendToPaintMs)} (first key to first row ${ms(run.firstKeyToPaintMs)}), launch to ready ${ms(run.launchToReadyMs)}, ${comparisonLine(run.compared, DEFAULT_IDLE_MS)}${run.error === null ? '' : `; failed: ${run.error.split('\n')[0]}`}`;
 
