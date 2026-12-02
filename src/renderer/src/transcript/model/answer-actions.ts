@@ -5,6 +5,7 @@
 import { liveEventIdOf } from '@shared/graph/event-id'; // UX wave U3b, landing 2 (decision 35)
 import type { MessageUuid } from '@shared/graph/ids';
 import { expandedTurnRows } from './derive';
+import { rowId } from './keys';
 import type { TranscriptState } from './reduce';
 import type { Row, RowId, TurnId } from './rows';
 import { serializeRows } from './serialize';
@@ -86,7 +87,14 @@ const NO_BRANCH: DiscardedBranch = { turns: [], boundaries: NO_BOUNDARIES };
 export function discardedBranchOf(state: Pick<TranscriptState, 'hidden' | 'loose' | 'placement'> | undefined): DiscardedBranch {
   const turns = state?.hidden?.turns ?? [];
   if (state === undefined || turns.length === 0) return NO_BRANCH;
-  return { turns, boundaries: NO_BOUNDARIES }; // RED: the boundaries between its turns are not read yet
+  const gone = new Set(turns);
+  const boundaries = new Set<RowId>();
+  for (const event of state.loose) {
+    if (!event.kind.startsWith('boundary.')) continue;
+    const after = state.placement.get(event.id);
+    if (after !== undefined && after !== null && gone.has(after)) boundaries.add(rowId.boundary(event.id));
+  }
+  return { turns, boundaries };
 }
 
 // The rows of the live branch: those of a discarded branch (a rewound branch, drawn muted while its rewind is revealed)
