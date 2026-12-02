@@ -41,7 +41,7 @@ export const SHEET_WORDS = {
     notDelivered: 'Not delivered: the conversation moved on before this answer reached it.', // an accepted answer the conversation does not hold
     held: 'Accepted before the session moved. It is delivered once it is known not to have arrived already.', // held at the seam, under its receipt
     notDeliveredSent: 'Not delivered to the conversation. The subagent that asked may have received it before the session moved.', // a subagent's
-    others: 'Other sheets of this session', // C8: the side sheet's entries for the session's other records (this child's own, the owner's to change)
+    others: 'Other sheets of this conversation', // C8: the side sheet's entries for the session's other records (the dispatcher's ruling)
   },
   // The notes at the sheet's head (S15; frame 6), each standing until the person closes it
   notes: {

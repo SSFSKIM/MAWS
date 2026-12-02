@@ -244,6 +244,7 @@ describe('the side sheet after a fallback (C8)', () => {
       await act(() => fake.reply('sheet.read', { model: OWN, door: { known: false } }));
       expect([...document.querySelectorAll('[data-sheet-question]')].map((card) => card.getAttribute('data-sheet-question'))).toEqual(['q1']);
       expect(entries()).toEqual([[X, `${SHEET_WORDS.overview.untitled(X)}${fell.pending.length > 0 ? '3 not delivered · ' : ''}conversation moved`]]);
+      expect(screen.getByRole('navigation', { name: 'Other sheets of this conversation' })).toContainElement(document.querySelector(`[data-sheet-other="${X}"]`));
       fireEvent.click(document.querySelector(`[data-sheet-other="${X}"]`)!);
       expect(fake.invoked('sheet.read').at(-1)).toEqual({ session: X });
       await act(() => fake.reply('sheet.read', { model: fell, door: { known: false } }));
