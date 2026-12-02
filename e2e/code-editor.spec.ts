@@ -171,6 +171,25 @@ test.describe('the editor in stub mode over a scratch repository', () => {
     });
   });
 
+  // Board 973: ⌥⌘↓ (CodeMirror's addCursorBelow) adds a caret on the next line rather than moving the one there is, so
+  // End takes both carets to their lines' ends and a typed character lands on both lines, and only there.
+  test('⌥⌘↓ adds a caret below; a typed character lands on both lines', async () => {
+    await withProduct(async (p) => {
+      const viewer = await openEditor(p, APP);
+      const lines = viewer.locator('.cm-content .cm-line');
+      await expect(lines.nth(1)).toHaveText('  const v2 = 2;');
+      await expect(lines.nth(2)).toHaveText('  const v3 = 3;');
+      await lines.nth(1).click();
+      await p.page.keyboard.press('Alt+Meta+ArrowDown');
+      await p.page.keyboard.press('End');
+      await p.page.keyboard.type('x');
+      await expect
+        .poll(async () => (await lineTexts(viewer)).slice(0, 4), { message: 'the character at the ends of lines 2 and 3' })
+        .toEqual(['export function f1(): number {', '  const v2 = 2;x', '  const v3 = 3;x', '  const v4 = 4;']);
+      await expect(viewer).toHaveAttribute('data-dirty', 'true');
+    });
+  });
+
   // The word cut (T336; viewer/find-glyphs.ts): the ⌘F bar's controls are glyphs that keep their words as their names
   // and as tips the stylesheet draws from `data-find-tip`, which jsdom cannot vouch for. Read here as drawn (the tip is
   // the owner's ::after, shown once it is visible and opaque): pointing shows a glyph's word after the pointing delay,

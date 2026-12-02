@@ -14,7 +14,7 @@ import { DOUBLE_MEMBER, type HubDouble } from '../test/double/hub-double';
 import { VECTOR_KEY } from '../test/vectors';
 import { FakeMachineReplay } from './fake-machine';
 import { expect, seedKey, test } from './fixtures';
-import { LONG_ANSWER, LONG_COMMAND, withLongInputs } from './long-inputs';
+import { LONG_ANSWER, LONG_COMMAND, LONG_PROMPT, withLongInputs } from './long-inputs';
 import { PROJECT, S, stageProject, summary } from './scene';
 
 // The recording's Bash call, a run of one at rest (board ticket 852): its row, so a fold is read by the row and not by the
@@ -434,6 +434,70 @@ test("@layout a session's channel on the phone is its session view: its record l
   await expect(view).not.toContainText('Ran the phone layout cases in WebKit');
 });
 
+// Board 842: what a part is drawn at: its own opacity times every ancestor's (its row's, which hides it at rest, among them).
+const drawn = (part: Locator) =>
+  part.evaluate((el) => {
+    let opacity = 1;
+    for (let at: Element | null = el; at; at = at.parentElement) opacity *= Number(getComputedStyle(at).opacity);
+    return opacity;
+  });
+/** Replaces the page's clipboard with one that keeps what is written to it, and returns a read of what it kept. */
+async function stubClipboard(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const copied: string[] = [];
+    Object.defineProperty(window, '__copied', { value: copied, configurable: true });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => void copied.push(text) }, configurable: true });
+  });
+  return () => page.evaluate(() => (window as unknown as { __copied: string[] }).__copied);
+}
+
+// Board 842: an answer's action row (UX wave U3b: Copy, Fork from here where the mount gives a fork, which the desk does
+// not, and the answer's time) waits for the pointer on a computer; where nothing points (`hover: none`) it is drawn at
+// rest, so a phone can copy an answer with nothing pointed at or focused first.
+test("@layout an answer's actions and its time are drawn at rest on the phone, where nothing points, and Copy takes a tap", async ({ page, hub }) => {
+  const { fm, view } = await openReplay(page, hub, withLongInputs(loadRecording(SESSION_VIEW)));
+  fm.step(endOf(fm.recording)); // every row in, the session idle: the last answer carries the action row
+  await toBottom(view);
+  const row = view.locator('.transcript-row[data-kind="assistant_text"]').filter({ hasText: LONG_ANSWER });
+  const actions = row.locator(':scope > .transcript-answer-actions');
+  const copy = actions.getByRole('button', { name: 'Copy', exact: true });
+  const time = actions.locator(':scope > span').last();
+  await expect(copy).toBeVisible();
+  await expect(time).toHaveText(/\d/);
+  expect(await page.evaluate(() => matchMedia('(hover: none)').matches), 'a touch screen: nothing points').toBe(true);
+  expect(await row.evaluate((el) => el.matches(':hover') || el.matches(':focus-within')), 'nothing points at the row or holds focus in it').toBe(false);
+  for (const part of [...(await actions.getByRole('button').all()), time]) await expect.poll(() => drawn(part), 'drawn whole at rest').toBe(1);
+  await fitsTheWidth(page);
+
+  // A tap on Copy, the first touch the row takes, copies the answer.
+  const copied = await stubClipboard(page);
+  await copy.tap();
+  await expect.poll(copied).toEqual([expect.stringContaining(LONG_ANSWER)]);
+});
+
+// Board 842: a prompt's line (UX wave U3b: its time, Copy, and Edit where the session can be rewound) takes no width at
+// rest on a computer; where nothing points it is drawn and laid out at rest beside the caption, and Copy takes a tap.
+test("@layout a prompt's time and Copy are drawn at rest on the phone, where nothing points, and Copy takes a tap", async ({ page, hub }) => {
+  const { fm, view } = await openReplay(page, hub, withLongInputs(loadRecording(SESSION_VIEW)));
+  fm.step(endOf(fm.recording));
+  await toBottom(view);
+  const row = view.locator('.transcript-row[data-kind="user"]').filter({ hasText: LONG_PROMPT });
+  const actions = row.locator('.transcript-user-line-actions');
+  const copy = actions.getByRole('button', { name: 'Copy', exact: true });
+  const time = actions.locator(':scope > span').first();
+  await expect(copy).toBeVisible();
+  await expect(time).toHaveText(/\d/);
+  expect(await page.evaluate(() => matchMedia('(hover: none)').matches), 'a touch screen: nothing points').toBe(true);
+  expect(await row.evaluate((el) => el.matches(':hover') || el.matches(':focus-within')), 'nothing points at the row or holds focus in it').toBe(false);
+  for (const part of [...(await actions.getByRole('button').all()), time]) await expect.poll(() => drawn(part), 'drawn whole at rest').toBe(1);
+  expect(await actions.evaluate((el) => el.getBoundingClientRect().width), 'its controls laid out, not clipped in a box of none').toBeGreaterThan(0);
+  await fitsTheWidth(page);
+
+  const copied = await stubClipboard(page);
+  await copy.tap();
+  await expect.poll(copied).toEqual([expect.stringContaining(LONG_PROMPT)]);
+});
+
 test("@layout the running turn streams on the phone: the answer draws as its message as it is written, the work before it folded and the turn's line working", async ({ page, hub }) => {
   const { fm, view } = await openReplay(page, hub, loadRecording(SESSION_VIEW));
   const recording = fm.recording;
@@ -494,6 +558,16 @@ test('@layout the phone steers the running turn and sends to an idle session fro
   await expect.poll(() => humans().map((h) => h.text)).toEqual(['and then the rest']);
   await expect(view.getByTestId('tail-send').filter({ hasText: 'and then the rest' })).toBeVisible();
   await fitsTheWidth(page);
+
+  // Board 842 (review): where nothing points, a bubble's time and Copy are drawn at rest on a line of their own under it,
+  // at its side and inside the view, not beside it, where a narrow column put them past the pane's edge.
+  const sent = view.getByTestId('tail-send').filter({ hasText: 'and then the rest' });
+  const [bubble, actions, pane] = await Promise.all([sent.locator('.transcript-user-bubble').boundingBox(), sent.locator('.transcript-user-actions').boundingBox(), view.boundingBox()]);
+  expect(actions!.y, 'under the bubble').toBeGreaterThanOrEqual(bubble!.y + bubble!.height - 1);
+  expect(Math.abs(actions!.x + actions!.width - (bubble!.x + bubble!.width)), 'at the bubble’s side').toBeLessThanOrEqual(1);
+  expect(actions!.x, 'inside the view').toBeGreaterThanOrEqual(pane!.x - 1);
+  expect(actions!.x + actions!.width, 'inside the view').toBeLessThanOrEqual(pane!.x + pane!.width + 1);
+  await expect.poll(() => drawn(sent.getByRole('button', { name: 'Copy', exact: true })), 'drawn whole at rest').toBe(1);
 });
 
 test("@layout with the session's machine offline the phone draws the log's channel, saying why, its working record a label", async ({ page, hub }) => {

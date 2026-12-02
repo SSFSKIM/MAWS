@@ -23,7 +23,7 @@
 // the keyboard hands it on: at once when the editor is drawn already, or when it is made while the body still has it.
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
 import { syntaxHighlighting } from '@codemirror/language';
-import { Compartment, EditorState, StateEffect, StateField, Text, Transaction, type Extension } from '@codemirror/state';
+import { Compartment, EditorSelection, EditorState, StateEffect, StateField, Text, Transaction, type Extension } from '@codemirror/state';
 import { Decoration, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, type DecorationSet } from '@codemirror/view';
 import { useEffect, useRef } from 'react';
 import { fileLineAnchor, openCommentComposer, registerCursorComment } from '../anchor/anchor';
@@ -200,9 +200,13 @@ export default function CodeView({ entry, wrap, onEditor }: { entry: ViewerEntry
     return () => onEditor(null);
   }, [onEditor, tabId]);
 
-  // E5: read-only or editing, as the entry allows; the history and the document stand across the switch.
+  // E5: read-only or editing, as the entry allows; the history and the document stand across the switch. Board 973:
+  // the read-only set allows one selection, which its own transaction would not yet enforce, so it keeps the main one.
   useEffect(() => {
-    editor.current?.dispatch({ effects: editing.reconfigure(editingExtensions(editable, readOnlyTitle, onEdit(tabId))) });
+    const view = editor.current;
+    if (!view) return;
+    const effects = editing.reconfigure(editingExtensions(editable, readOnlyTitle, onEdit(tabId)));
+    view.dispatch(editable ? { effects } : { effects, selection: view.state.selection.asSingle() });
   }, [editable, readOnlyTitle, tabId]);
 
   // E5 M3: the merge view while the entry shows the disk's version as one, the conflict blocks otherwise; rebuilt only
@@ -247,12 +251,16 @@ export default function CodeView({ entry, wrap, onEditor }: { entry: ViewerEntry
       saved.clean = view.state.doc;
     } else {
       // A fresh view's first text is no step to undo; a re-read or a Reload under a shown document is (CodeMirror's default).
-      // E5: the cursor keeps its line and column, which a replacement of everything would map to the start.
+      // E5: the cursor keeps its line and column, which a replacement of everything would map to the start. Board 973:
+      // every range keeps both ends' (placing carets leaves the file clean, so a change load can land under them), and
+      // the main one stays main.
       const top = view.scrollDOM.scrollTop;
       const next = view.state.toText(text);
+      const { doc: before, selection } = view.state;
+      const kept = selection.ranges.map((range) => EditorSelection.range(samePlace(before, range.anchor, next), samePlace(before, range.head, next)));
       view.dispatch({
         changes: { from: 0, to: view.state.doc.length, insert: next },
-        selection: { anchor: samePlace(view.state.doc, view.state.selection.main.head, next) },
+        selection: EditorSelection.create(kept, selection.mainIndex),
         annotations: [fromStore.of(true), Transaction.addToHistory.of(was.epoch !== -1)],
       });
       if (was.epoch !== -1) keepOffset(view, top);
