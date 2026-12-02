@@ -1225,7 +1225,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // Board ticket 934 (Add machine over SSH, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M5): ssh.*, the
   // one run that adds a machine over the system's ssh (its agent socket from the login shell, A10) or updates its mawsd
   // with this build's pack, enrolling it through the org session's port (A36); the links in <userData>/ssh-machines.json.
-  // Under MAWS_DEV_ORG there is no org session and no run. At quit the run's processes end, nothing waited for.
+  // Under MAWS_DEV_ORG there is no org session and no run. Quit ends the run and joins every run's SSH teardown.
   // M6: in a harness build, the e2e scene (ssh-add/e2e-scene.ts, beside the Org page's fixture) gives the run its ssh
   // program, its packs and build, a scripted enrollment port and the machines' builds; everything else is the product's.
   const sshScene = typeof __MAWS_HARNESS_BUILD__ !== 'undefined' && __MAWS_HARNESS_BUILD__ ? readSshAddScene(process.env, app.isPackaged) : null;

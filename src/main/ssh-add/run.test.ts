@@ -208,6 +208,68 @@ describe('§11: the run, step by step', () => {
   });
 });
 
+describe('quit: the app closing is final (§11)', () => {
+  /** A gate the test opens; `open` says whether it was. */
+  const gate = () => {
+    let open!: () => void;
+    const opened = new Promise<void>((resolve) => (open = resolve));
+    return { opened, open, wait: () => opened };
+  };
+  const joined = async (closing: Promise<void>): Promise<boolean> => Promise.race([closing.then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 30))]);
+
+  it('joins an opening still connecting: quit is done only once the aborted opening has torn itself down', async () => {
+    const h = await world();
+    h.openHangs = true;
+    const teardown = gate();
+    let tornDown = false;
+    h.openTeardown = async () => {
+      await teardown.wait();
+      tornDown = true;
+    };
+    await h.run.start(ADD(), WINDOW);
+    await h.until(() => h.opens.length === 1, 'the opening');
+    const closing = h.run.close();
+    expect(await joined(closing)).toBe(false);
+    teardown.open();
+    await closing;
+    expect(tornDown).toBe(true);
+  });
+
+  it("joins a run's own close after it ended: a failed run's master is closed before quit is done", async () => {
+    const h = await world();
+    await ready(h);
+    const teardown = gate();
+    h.closeTeardown = teardown.wait;
+    (h.session as unknown as { drop(): void }).drop();
+    await h.until(() => step(h) === 'failed', 'the failure');
+    const closing = h.run.close();
+    expect(await joined(closing)).toBe(false);
+    teardown.open();
+    await closing;
+    expect(h.opens[0]!.closed).toBe(true);
+  });
+
+  it('an update admitted while the app closes opens nothing', async () => {
+    const h = await world();
+    Object.assign(h.machine, { wrapper: true, running: true, installed: { state: 'identified', identity: { sha: 'c'.repeat(40), order: 100 } } });
+    await listed(h, 'build-box', h.machine.ref);
+    h.links.record({ ref: h.machine.ref, host: { alias: 'build-box' }, platform: 'linux', arch: 'x64', mawsd: null });
+    const head = h.port.head.bind(h.port);
+    const read = gate();
+    h.port.head = async () => {
+      await read.wait();
+      return head();
+    };
+    const started = h.run.start({ machine: h.machine.ref, purpose: 'update' }, WINDOW);
+    await h.run.close();
+    read.open();
+    expect(await started).toMatchObject({ ok: false, reason: 'busy' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(h.opens).toEqual([]);
+    expect(h.run.status()).toBeNull();
+  });
+});
+
 describe('before SSH (§11): may this Mac enroll, asked before anything connects', () => {
   it('a member who is not an admin, and a signed state still waiting, are refused before any process starts', async () => {
     const h = await world();

@@ -184,6 +184,10 @@ export type Harness = {
   openFailure: { reason: string; technical: string } | null;
   /** The opening never answers until aborted. */
   openHangs: boolean;
+  /** What an aborted opening does before it rejects (its own teardown: the master joined, the askpass files removed). */
+  openTeardown: (() => Promise<void>) | null;
+  /** What a session's close does before it is closed (the master's teardown). */
+  closeTeardown: (() => Promise<void>) | null;
   installs: number;
   /** How many times the manifest was asked for, and whether it fails. */
   manifests: number;
@@ -352,6 +356,8 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
     answers: [],
     openFailure: null,
     openHangs: false,
+    openTeardown: null,
+    closeTeardown: null,
     installs: 0,
     manifests: 0,
     manifestFails: false,
@@ -491,7 +497,10 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
     const record = { closed: false };
     const wrapped = Object.assign(s, {
       onLost: (listener: (failure: { reason: 'connection-lost'; technical: string }) => void) => void lost.add(listener),
-      close: async () => void (record.closed = true),
+      close: async () => {
+        await h.closeTeardown?.();
+        record.closed = true;
+      },
       /** The master ends under the run. */
       drop: () => lost.forEach((l) => l({ reason: 'connection-lost', technical: 'master gone' })),
     });
@@ -508,7 +517,11 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
         h.answers.push(answer);
         if (answer === null) throw { reason: question.kind === 'host-key' ? 'host-key-refused' : 'cancelled', technical: 'cancelled' };
       }
-      if (h.openHangs) await new Promise<void>((_, reject) => signal.addEventListener('abort', () => reject({ reason: 'cancelled', technical: 'stopped' })));
+      if (h.openHangs) {
+        await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve()));
+        await h.openTeardown?.();
+        throw { reason: 'cancelled', technical: 'stopped' };
+      }
       if (h.openFailure !== null) throw h.openFailure;
       const { session: s, record } = wrapperSession();
       h.session = s;

@@ -86,7 +86,7 @@ export interface SshAddRun {
   /** Cancel, or the sheet's close (§11): drops a run before the code, stops one after it; clears a run that ended. */
   cancel(input: { run: number }): Promise<void>;
   onChanged(listener: (status: SshAddStatus) => void): () => void;
-  /** The app quitting: every process ended, nothing waited for. */
+  /** The app quitting, for good: no run starts after it; resolves once every run's master and askpass files are gone. */
   close(): Promise<void>;
 }
 
@@ -137,7 +137,11 @@ type Run = {
   outcome: Outcome | null;
   failure: Failure | null;
   abort: AbortController;
+  /** The opening while it is under way: an aborted one rejects only once it has torn itself down. */
+  opening: Promise<SshSession> | null;
   session: SshSession | null;
+  /** The run's teardown, once begun: one per run, joined by quit. */
+  released: Promise<void> | null;
   facts: MachineFacts | null;
   platform: Platform | null;
   arch: 'x64' | 'arm64' | null;
@@ -177,6 +181,8 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
   let runs = 0;
   let prompts = 0;
   let closed = false;
+  /** Every teardown not yet finished: quit joins them all. */
+  const teardowns = new Set<Promise<void>>();
   const log = (run: Run, line: string) => deps.log(`ssh-add: run ${run.id} (${run.purpose} ${run.host}): ${line}`);
 
   // ---- the status ----
@@ -227,13 +233,24 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
 
   // ---- the ends ----
 
-  /** Closes the master and removes the run's directory; ends every question still open. */
-  async function release(run: Run): Promise<void> {
+  /**
+   * Closes the master and removes the run's directory, whether the opening finished or is still under way (an aborted
+   * opening rejects once it has torn itself down); ends every question still open. Once per run, and joined by quit.
+   */
+  function release(run: Run): Promise<void> {
+    if (run.released !== null) return run.released;
     run.abort.abort();
     for (const ask of run.asks.splice(0)) ask.resolve(null);
-    const session = run.session;
+    const held = run.session;
     run.session = null;
-    await session?.close().catch((error: unknown) => log(run, `closing the connection failed: ${(error as Error).message}`));
+    const released = (async () => {
+      const session = held ?? (await run.opening?.catch(() => null)) ?? null;
+      await session?.close().catch((error: unknown) => log(run, `closing the connection failed: ${(error as Error).message}`));
+    })();
+    run.released = released;
+    teardowns.add(released);
+    void released.finally(() => teardowns.delete(released));
+    return released;
   }
 
   function fail(run: Run, reason: string, step: StepId, options: { values?: Record<string, string>; technical?: string; left?: Left } = {}): void {
@@ -325,15 +342,19 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
 
   async function connect(run: Run): Promise<boolean> {
     try {
-      const session = await deps.open(run.target, ask(run), run.abort.signal);
-      if (current !== run || run.finishing) {
-        await session.close().catch(() => {});
+      run.opening = deps.open(run.target, ask(run), run.abort.signal);
+      const session = await run.opening;
+      run.opening = null;
+      // a run released while it connected: its teardown closes what the opening gave
+      if (run.released !== null || current !== run || run.finishing) {
+        await release(run);
         return false;
       }
       run.session = session;
       session.onLost((failure) => lost(run, failure.reason));
       return true;
     } catch (error) {
+      run.opening = null;
       if (!at(run, 'connecting')) return false;
       const failure = failureOf(error);
       fail(run, failure.reason, 'connecting', { technical: failure.technical, values: failure.reason === 'host-key-refused' && run.refusedOrigin !== null ? { origin: run.refusedOrigin } : hostKeyValues(run, failure.reason) });
@@ -806,6 +827,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     let link: LinkRecord | null = null;
     if (input.purpose === 'update') {
       const head = await port.head();
+      if (closed) return no('busy', 'the app is closing');
       link = deps.links.read(head === null ? null : (ref) => head.lists(ref) !== null).find((l) => l.ref === input.machine) ?? null;
       if (link === null || link.platform !== 'linux') return no('no-link', 'this Mac added no Linux machine by that ref over SSH');
     } else {
@@ -836,7 +858,9 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
       outcome: null,
       failure: null,
       abort: new AbortController(),
+      opening: null,
       session: null,
+      released: null,
       facts: null,
       platform: null,
       arch: null,
@@ -955,10 +979,13 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     async close() {
       closed = true;
       const run = current;
-      if (run === null) return;
-      if (run.enroll !== null && run.enroll.approving === null && !ended(run)) port.cancelRun({ generation: run.enroll.generation }, run.asker);
-      current = null;
-      await release(run);
+      if (run !== null) {
+        if (run.enroll !== null && run.enroll.approving === null && !ended(run)) port.cancelRun({ generation: run.enroll.generation }, run.asker);
+        current = null;
+        void release(run);
+      }
+      // every teardown, this run's and those of runs that ended before, so no master or askpass file outlives the app
+      while (teardowns.size > 0) await Promise.all([...teardowns]);
     },
   };
 }
