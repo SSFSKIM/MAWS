@@ -16,12 +16,13 @@
 // navigation (the chrome, E4c's tools) shares one rule.
 //
 // perf-under-load M8 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §4, DL-9, DL-20): a loaded tab
-// in no pane for a period is suspended as the cap suspends one, its page's history and scroll offsets kept in memory (never
-// in tabs.json: page state carries form contents), and a pane's next claim of it loads that history back (`resume`).
-// Spared, beside what the cap spares: an internal tab, a page playing sound, and one the person typed into since its last
-// committed navigation (the input seam's `typed`), which a reload would lose. The memory sampler's tick asks (memory.ts).
+// in no pane for a period is suspended as the cap suspends one, marked so (`unseen`) with its page's history and scroll
+// offsets kept in memory (page-state.ts), and a pane's next claim of it loads its address again (`resume`): from that
+// history when it has one at that address, else plainly. Spared, beside what the cap spares: an internal tab, a page
+// playing sound, and one the person typed into since its last committed navigation (`typed`, which keys.ts sets), which a
+// reload would lose. The memory sampler's tick asks (memory.ts).
 import { randomBytes } from 'node:crypto';
-import type { BrowserWindow, LoadURLOptions, NavigationEntry, WebContents, WebContentsView } from 'electron';
+import type { BrowserWindow, LoadURLOptions, WebContents, WebContentsView } from 'electron';
 import type { AppSessionId } from '@shared/graph/ids';
 import { classifyLoadError } from '@shared/browser/errors';
 import { BROWSER_LOADED_TABS_MAX, UNKNOWN_BROWSER_TAB, type BrowserControl, type BrowserOpenPage, type BrowserTab, type BrowserViewport } from '@shared/browser/tab';
@@ -30,13 +31,10 @@ import type { EventName, EventPayload } from '@shared/ipc/schema';
 import { personHolds, personUses } from './agent/control';
 import { TabDebugger } from './debugger';
 import { TabInputSeam } from './input';
+import { readHistory, readScroll, restoreHistory, scrollAfterLoad, type PageHistory, type ScrollOffsets } from './page-state'; // M8
 import type { PersistedTab, TabsFile } from './persist';
 
 const REQUEST_ID_MS = 10_000; // a repeated requestId within this answers the first call's tab (Design §2)
-// perf-under-load M8: the world MAWS reads and sets a page's scroll offsets in, apart from the page's own (0), whose
-// globals the page may have replaced, and Electron's preload world (999)
-const SCROLL_WORLD_ID = 1000;
-const SCROLL_READ_MS = 1000; // a page that has not answered its offsets by then is suspended without them
 
 // The pane that owns a tab's placement (Design §3): its token, its surface, the window it reported from and its rect.
 export interface TabPlacement {
@@ -86,17 +84,20 @@ export interface TabEntry {
   // perf-under-load M8: when the tab was last in no pane (epoch ms): its placement's end, or its view's making, whichever
   // came later. What the unseen suspension measures from, never from the last showing's start.
   hiddenAt: number;
-  // M8: what the unseen suspension kept of the page, for its return; null for every other tab
-  kept: KeptPage | null;
+  // M8: the person typed into the page since its document last committed: a key of theirs the chrome did not take
+  // (keys.ts). A new document, or the view's end, clears it.
+  typed: boolean;
+  // M8: the tab was suspended by the unseen rule and has not loaded since: non-null exactly then, whether or not anything
+  // of its page could be kept. A pane's claim loads it again (`resume`).
+  unseen: UnseenSuspension | null;
 }
 
-// perf-under-load M8: a page suspended unseen, as its return loads it again: its navigation history with each entry's page
-// state (Chromium's scroll and form state), the active index, and the scroll offsets read before it went (null when the
-// page did not answer), applied after a plain load should the restore be refused.
-export interface KeptPage {
-  entries: NavigationEntry[];
-  index: number;
-  scroll: { x: number; y: number } | null;
+// perf-under-load M8: what the unseen suspension kept of a page for its return: its history (null when it had none, or
+// once a load of another address made it stale) and the offsets read before it went (null when the page did not answer),
+// which are applied after a plain load of the history's address should the restore fail.
+export interface UnseenSuspension {
+  history: PageHistory | null;
+  scroll: ScrollOffsets | null;
 }
 
 export interface PendingNavigation {
@@ -176,6 +177,7 @@ export class TabStore {
   private readonly created = new Set<(entry: TabEntry) => void>();
   private readonly destroying = new Set<(entry: TabEntry) => void>();
   private readonly suspending = new Set<TabEntry>(); // M8: tabs whose offsets are being read before they go
+  private readonly navigations = new WeakMap<TabEntry, number>(); // M8: each tab's navigation commands so far
   private readonly updated = new Set<(entry: TabEntry) => void>();
   private readonly now: () => number;
   private readonly schedule: (fn: () => void) => void;
@@ -244,36 +246,34 @@ export class TabStore {
     return this.all().filter((entry) => this.isUnseen(entry, periodMs, now));
   }
 
-  // M8: suspends the tab if it is still unseen once its scroll offsets are read (MAWS's own world, within
-  // SCROLL_READ_MS), keeping its history and those offsets for its return. False when it was not, or no longer is, unseen
-  // (shown or typed into meanwhile, gone), or is already being read. No notice: it shows as suspended tabs do.
+  // M8: suspends the tab if it is still unseen once its scroll offsets are read (page-state.ts), marking it with its
+  // history and those offsets for its return. False when it was not, or no longer is, unseen (shown or typed into
+  // meanwhile, gone), or is already being read. No notice: it shows as suspended tabs do.
   async suspendUnseen(tabId: string, periodMs: number): Promise<boolean> {
     const entry = this.require(tabId);
     const view = entry.view;
     if (!view || this.suspending.has(entry) || !this.isUnseen(entry, periodMs, this.now())) return false;
     this.suspending.add(entry);
-    let scroll: KeptPage['scroll'];
+    let scroll: ScrollOffsets | null;
     try {
-      scroll = await scrollOf(view.webContents);
+      scroll = await readScroll(view.webContents);
     } finally {
       this.suspending.delete(entry);
     }
     if (this.entries.get(tabId) !== entry || entry.view !== view || view.webContents.isDestroyed() || !this.isUnseen(entry, periodMs, this.now())) return false;
-    const history = view.webContents.navigationHistory;
-    const entries = history.getAllEntries();
-    const index = history.getActiveIndex();
+    const history = readHistory(view.webContents);
     this.suspend(tabId);
-    if (entries[index] !== undefined) entry.kept = { entries, index, scroll }; // a page with no entry has nothing to return to
+    entry.unseen = { history, scroll };
     return true;
   }
 
-  // M8: a pane claimed a tab the unseen suspension let go: it loads again from what was kept (the cap applies as for any
-  // load). False for a tab with a view or nothing kept (the cap's, a restored one), which waits for Load as today.
+  // M8: a pane claimed a tab the unseen suspension let go: it loads its address again (the cap applies as for any load).
+  // False for a tab with a view, one the unseen rule did not suspend (the cap's, a restored one), which waits for Load as
+  // today, and one with no address.
   resume(tabId: string): boolean {
     const entry = this.require(tabId);
-    const kept = entry.kept;
-    if (entry.view || !kept) return false;
-    return this.load(tabId, kept.entries[kept.index]!.url); // `suspendUnseen` keeps only an index with an entry
+    if (entry.view || !entry.unseen || entry.tab.url === '') return false;
+    return this.load(tabId, entry.tab.url);
   }
 
   // The cap's rule (both caps' and M8's): loaded, unplaced, not loading, not downloading, idle or human-owned past takeover
@@ -294,7 +294,7 @@ export class TabStore {
       this.unloadable(entry, now) &&
       now - entry.hiddenAt >= periodMs &&
       entry.tab.internal === null &&
-      !entry.input.typed &&
+      !entry.typed &&
       !entry.view!.webContents.isCurrentlyAudible()
     );
   }
@@ -517,6 +517,7 @@ export class TabStore {
   // the command cleared is kept until its navigation lands (`loadStopped`); a second command keeps the first's.
   beginNavigation(tabId: string, patch: TabPatch = {}): void {
     const entry = this.require(tabId);
+    this.navigations.set(entry, (this.navigations.get(entry) ?? 0) + 1); // M8: a restore's fallback yields to a later one
     const { url, loadError, crashed } = entry.tab;
     entry.pending ??= { url, loadError, crashed };
     this.update(tabId, { ...patch, loading: true, loadError: null, crashed: null, failed: null });
@@ -528,7 +529,7 @@ export class TabStore {
     entry.committed = true;
     entry.committedUrl = url;
     entry.pending = null;
-    entry.input.typed = false; // M8: a new document holds nothing the person typed
+    entry.typed = false; // M8: a new document holds nothing the person typed
     this.update(tabId, { url, canGoBack, canGoForward, loadError: null, crashed: null, denied: [], blockedPopups: 0 });
   }
 
@@ -592,37 +593,43 @@ export class TabStore {
     this.markSession(appSessionId);
   }
 
-  // M8: a tab suspended unseen and loaded again at the address it was suspended at (its return, or Load) takes its kept
-  // history; a load of any other address drops it.
+  // M8: a tab suspended unseen and loaded again at its own address with no load options (its return, Load) takes its kept
+  // history when that history is at the address. A load of any other address makes the history stale, whether or not the
+  // cap admits it: should it not, the tab stays suspended unseen at the new address, which its next return loads.
   private loadInto(entry: TabEntry, url: string, opener?: TabEntry, load?: LoadURLOptions): boolean {
+    const unseen = entry.view ? null : entry.unseen;
+    const back = unseen !== null && load === undefined && url === entry.tab.url ? unseen : null;
+    if (unseen && !back) entry.unseen = { history: null, scroll: null };
     if (!this.ensureView(entry, url, opener)) return false; // E11: a tab suspended for room loads later without `load`
-    const kept = entry.kept;
-    entry.kept = null;
-    if (kept && load === undefined && kept.entries[kept.index]?.url === url) return this.restoreView(entry, kept);
+    entry.unseen = null;
+    const history = back?.history;
+    if (back && history && history.entries[history.index]!.url === url) return this.restoreView(entry, history, back.scroll);
     return this.navigateView(entry, url, load);
   }
 
   // M8: the kept history restored into the new view, which loads the active entry with its page state (its scroll, its
-  // form contents); a failed load arrives as did-fail-load, as for any load. Where Electron refuses the entries, the URL
-  // loads and the offsets read before the suspension are applied once it has.
-  private restoreView(entry: TabEntry, { entries, index, scroll }: KeptPage): boolean {
+  // form contents). Where Electron refuses the entries, or the restore's load fails while it is still the tab's latest
+  // navigation command and nothing has committed since, the address loads plainly and the offsets read before the
+  // suspension are applied once it has. True when the restore or that load was commanded.
+  private restoreView(entry: TabEntry, history: PageHistory, scroll: ScrollOffsets | null): boolean {
     const view = entry.view!;
-    const url = entries[index]!.url;
+    const wc = view.webContents;
+    const url = history.entries[history.index]!.url;
     this.beginNavigation(entry.tab.tabId, { url });
+    const restoring = this.navigations.get(entry);
+    const fallback = (error: unknown): boolean => {
+      const current = this.entries.get(entry.tab.tabId) === entry && entry.view === view && !wc.isDestroyed() && this.navigations.get(entry) === restoring && !entry.committed;
+      if (!current) return false;
+      console.warn('[browser] a suspended page’s history could not be restored; loading its address:', error instanceof Error ? error.message : error);
+      if (scroll) scrollAfterLoad(wc, url, scroll);
+      return this.navigateView(entry, url);
+    };
     try {
-      void view.webContents.navigationHistory.restore({ entries, index }); // Electron attaches the rejection's handler
+      restoreHistory(wc, history).catch((error: unknown) => void fallback(error));
       return true;
     } catch (error) {
-      console.warn('[browser] a suspended page’s history could not be restored; loading its address:', error instanceof Error ? error.message : error);
+      return fallback(error);
     }
-    if (scroll) {
-      const wc = view.webContents;
-      wc.once('did-finish-load', () => {
-        if (entry.view?.webContents !== wc || wc.getURL() !== url) return; // the restored address is not what loaded
-        wc.executeJavaScriptInIsolatedWorld(SCROLL_WORLD_ID, [{ code: `scrollTo(${scroll.x}, ${scroll.y})` }]).catch(() => {});
-      });
-    }
-    return this.navigateView(entry, url);
   }
 
   private navigateView(entry: TabEntry, url: string, load?: LoadURLOptions): boolean {
@@ -713,7 +720,7 @@ export class TabStore {
     entry.committed = false;
     entry.committedUrl = null;
     entry.pending = null;
-    entry.input.typed = false; // M8: what was typed went with the page
+    entry.typed = false; // M8: what was typed went with the page
     if (close && !view.webContents.isDestroyed()) view.webContents.close();
   }
 
@@ -779,7 +786,7 @@ export class TabStore {
   private blankEntry(tab: BrowserTab): TabEntry {
     return {
       tab, view: null, placement: null, host: null, visible: false, committed: false, committedUrl: null, pending: null, debugger: null, input: new TabInputSeam(), openerTabId: null, findOpen: false,
-      hiddenAt: this.now(), kept: null, // M8
+      hiddenAt: this.now(), typed: false, unseen: null, // M8
     };
   }
 
@@ -829,20 +836,3 @@ export class TabStore {
   }
 }
 
-// perf-under-load M8: the page's scroll offsets, read in MAWS's own world; null when the page did not answer within
-// SCROLL_READ_MS (a hung or frozen renderer) or answered something else.
-async function scrollOf(webContents: WebContents): Promise<KeptPage['scroll']> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const read = webContents.executeJavaScriptInIsolatedWorld(SCROLL_WORLD_ID, [{ code: '[scrollX, scrollY]' }]).catch(() => null);
-    const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), SCROLL_READ_MS)));
-    const answer: unknown = await Promise.race([read, late]);
-    if (!Array.isArray(answer) || answer.length !== 2) return null;
-    const [x, y] = answer as unknown[];
-    return typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}

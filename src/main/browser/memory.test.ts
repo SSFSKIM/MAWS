@@ -272,7 +272,7 @@ describe('MemorySampler: tabs unseen for ten minutes (perf-under-load M8, Design
     h.tick(BROWSER_IDLE_SUSPEND_MS);
     h.store.setControl(human.tab.tabId, 'human');
     human.input.emit({ kind: 'mouse', source: 'human', at: Date.parse(human.tab.controlSince) }); // within its 3 s grace
-    typed.input.emit({ kind: 'key', source: 'human', at: Date.parse(human.tab.controlSince) - 60_000 });
+    typed.typed = true; // keys.ts's mark: a native key the chrome did not take (keys.test.ts)
     await h.sampler.suspendUnseen();
     expect(plain.view).toBeNull();
     const spared = { loading, downloading, agents, leased, human, playing, typed, internal };
@@ -289,7 +289,7 @@ describe('MemorySampler: tabs unseen for ten minutes (perf-under-load M8, Design
     await h.sampler.suspendUnseen();
     expect(vi.mocked(page.executeJavaScriptInIsolatedWorld).mock.calls[0]![1]).toEqual([{ code: '[scrollX, scrollY]' }]);
     expect(vi.mocked(page.executeJavaScriptInIsolatedWorld).mock.calls[0]![0]).not.toBe(0); // never the page's own world
-    expect(entry.kept).toEqual({ entries: [{ url: `https://a.test/${pid}`, title: 'A', pageState: 'state' }], index: 0, scroll: { x: 0, y: 640 } });
+    expect(entry.unseen).toEqual({ history: { entries: [{ url: `https://a.test/${pid}`, title: 'A', pageState: 'state' }], index: 0 }, scroll: { x: 0, y: 640 } });
     expect(JSON.stringify(h.store.snapshot())).not.toContain('state"'); // tabs.json never holds page state
     h.sampler.stop();
   });
@@ -305,7 +305,7 @@ describe('MemorySampler: tabs unseen for ten minutes (perf-under-load M8, Design
       await vi.advanceTimersByTimeAsync(1000);
       await done;
       expect(entry.view).toBeNull();
-      expect(entry.kept).toMatchObject({ index: 0, scroll: null });
+      expect(entry.unseen).toMatchObject({ history: { index: 0 }, scroll: null });
       h.sampler.stop();
     } finally {
       vi.useRealTimers();
@@ -322,11 +322,11 @@ describe('MemorySampler: tabs unseen for ten minutes (perf-under-load M8, Design
     h.tick(BROWSER_IDLE_SUSPEND_MS);
     const done = h.sampler.suspendUnseen();
     h.store.update(placed.tab.tabId, { placedIn: { paneId: 'p', surface: 'main' } });
-    typed.input.emit({ kind: 'key', source: 'human', at: 0 });
+    typed.typed = true;
     answer();
     await done;
     expect([placed.view, typed.view].every((view) => view !== null)).toBe(true);
-    expect([placed.kept, typed.kept]).toEqual([null, null]);
+    expect([placed.unseen, typed.unseen]).toEqual([null, null]);
     h.sampler.stop();
   });
 
@@ -337,8 +337,8 @@ describe('MemorySampler: tabs unseen for ten minutes (perf-under-load M8, Design
       const h = harness();
       const one = h.loaded(1);
       const two = h.loaded(2);
-      const kept = h.loaded(3);
-      h.store.update(kept.tab.tabId, { placedIn: { paneId: 'p', surface: 'panel' } });
+      const placed = h.loaded(3);
+      h.store.update(placed.tab.tabId, { placedIn: { paneId: 'p', surface: 'panel' } });
       expect(readProbe()!.gauges['views.loaded']).toBe(3);
       h.tick(BROWSER_IDLE_SUSPEND_MS);
       await vi.advanceTimersByTimeAsync(MEMORY_SAMPLE_MS - 1);

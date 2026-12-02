@@ -92,16 +92,11 @@ export class TabInputSeam implements TabInput {
   lastHumanAt: number | null = null;
   lastHumanActivationAt: number | null = null;
   lastActivationAt: number | null = null;
-  // perf-under-load M8 (Design §4, DL-20): the person typed into the page: a key of theirs that reached it (one the
-  // browser takes, Esc or a chord, is no activation). The store clears it when the document commits or the view goes;
-  // the agent's keys come under a lease, which spares the tab already.
-  typed = false;
   private readonly listeners = new Set<(emission: InputEmission) => void>();
 
   emit(emission: InputEmission): void {
     const human = emission.source === 'human';
     if (human) this.lastHumanAt = emission.at;
-    if (human && emission.kind === 'key' && emission.activation !== false) this.typed = true;
     if (emission.kind !== 'wheel' && emission.activation !== false) {
       this.lastActivationAt = emission.at;
       if (human) this.lastHumanActivationAt = emission.at;

@@ -1682,15 +1682,28 @@ test('G6: with the keyboard in a page of the in-app browser, Go to file puts it 
 // one period and one tick for it.
 const UNSEEN_ENV = { MAWS_E2E_BROWSER_IDLE_SUSPEND_MS: '2000' };
 const UNSEEN_WAIT = { timeout: 45_000, intervals: [500] };
-// Whether a page at `url` is open in the app (a tab's view's webContents, which goes with its renderer's share of it).
+// Whether a page at `url` is open in the app (a tab's view's webContents).
 const pageOpenAt = (s: Scene, url: string) => s.maws.app.evaluate(({ webContents }, at) => webContents.getAllWebContents().some((contents) => !contents.isDestroyed() && contents.getURL() === at), url);
+// The OS pid of the renderer showing the page at `url`.
+const rendererOf = (s: Scene, url: string) => s.maws.app.evaluate(({ webContents }, at) => webContents.getAllWebContents().find((contents) => !contents.isDestroyed() && contents.getURL() === at)?.getOSProcessId() ?? null, url);
+// Whether a process is running (signal 0 tests for it without signalling it).
+const running = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+};
 
-test('perf-under-load M8 (acceptance 2): a tab hidden past the period is suspended, its page gone and the loaded count down by it; shown again it loads at the scroll offset it was left at, and Back works', async () => {
+test('perf-under-load M8 (acceptance 2): a tab hidden past the period is suspended, its renderer process gone and the loaded count down by it; shown again it loads at the scroll offset it was left at, and Back works', async () => {
   await browserScene(['M8: a tab unseen'], async (s) => {
     const [id] = s.ids as [AppSessionId];
     await show(s, id);
     const A = s.server.url('/a.html');
-    const L = s.server.url('/long.html');
+    // the long page on another site of the same server (localhost, not 127.0.0.1), so site isolation gives it a renderer
+    // no other tab shares, whose exit the case can see
+    const L = s.server.url('/long.html').replace('//127.0.0.1:', '//localhost:');
     await showPane(s, { appSessionId: id, requestId: 'm8-unseen-1', target: A });
     const panel = browserIn(s, 'panel');
     await expect(panel).toBeVisible();
@@ -1702,16 +1715,20 @@ test('perf-under-load M8 (acceptance 2): a tab hidden past the period is suspend
     await expectOnPane(s, t, paneIn(panel), 'panel');
     await long.evaluate(() => window.scrollTo(0, 1500));
     await expect.poll(() => long.evaluate(() => window.scrollY)).toBe(1500);
+    const renderer = await rendererOf(s, L);
+    expect(renderer, 'the long page’s renderer').not.toBeNull();
 
     // another tab takes the pane: the first is in no pane from now
     value(await invoke(s.page, 'browser.tabs.open', { appSessionId: id, url: s.server.url('/b.html'), select: true }));
     const b = await tabAt(s, id, s.server.url('/b.html'));
     await expectOnPane(s, b, paneIn(panel), 'panel');
     expect((await viewOf(s, t))?.owner).toBeNull();
+    expect(await rendererOf(s, s.server.url('/b.html')), 'the other site’s page has a renderer of its own').not.toBe(renderer);
     const loaded = (await metrics(s)).loaded;
     await expect.poll(async () => (await tabState(s, t)).tab?.suspended, { ...UNSEEN_WAIT, message: 'suspended on a tick past the period' }).toBe(true);
     expect((await metrics(s)).loaded).toBe(loaded - 1);
     expect(await pageOpenAt(s, L)).toBe(false);
+    await expect.poll(() => running(renderer!), { message: 'its renderer process exited' }).toBe(false);
     expect((await tabState(s, t)).tab).toMatchObject({ url: L, title: 'Long', memoryKiB: null });
     await expect(chipOf(panel, t)).toBeVisible(); // a suspended chip, as a tab the cap unloaded shows
     const loads = s.server.hits('/long.html');

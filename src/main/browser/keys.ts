@@ -72,7 +72,12 @@ export function attachKeys(entry: TabEntry, { store, navigator, emit, bookmarksB
     if (!action) {
       // a press of a key whose taken chord's keyUp went elsewhere (⌘L and ⌘F move the focus to the app's window): its
       // own keyUp now belongs to the page
-      if (input.type === 'keyDown') taken.delete(input.code);
+      if (input.type === 'keyDown') {
+        taken.delete(input.code);
+        // perf-under-load M8 (Design §4, DL-20): a native key the chrome did not take reached the page, so the person
+        // typed into it (the agent's keys come over CDP and raise no before-input-event)
+        entry.typed = true;
+      }
       return;
     }
     event.preventDefault();
