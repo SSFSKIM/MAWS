@@ -9,6 +9,7 @@ import { appendFileSync } from 'node:fs';
 import { loadavg } from 'node:os';
 import type { ElectronApplication } from '@playwright/test';
 import { readFootprints } from '../../test/support/daemon-idle';
+import { failureOf, type FailedOperation } from '../../test/support/load-failure';
 import type { ProcSample, Sample } from '../../test/support/load';
 
 export interface AppProcesses {
@@ -75,8 +76,9 @@ export function readSample(procs: readonly { pid: number; role: string }[], at: 
 
 /**
  * The sampler: every `everyMs` a sample of the tree into `file` (samples.jsonl) and memory, labelled with the window
- * `current()` names, and every 30 s the machine's load. A reading that fails is said once in the samples, never thrown,
- * so a process that exits between the table and the reader does not end the run.
+ * `current()` names, and every 30 s the machine's load. A reading that fails is said in the samples by its step and a
+ * controlled code (load-failure.ts), never thrown, so a process that exits between the table and the reader does not end
+ * the run.
  */
 export function startSampler(o: { app: () => ElectronApplication | null; root: string; file: string; arm: number; current: () => string | null; everyMs?: number }) {
   const samples: Sample[] = [];
@@ -86,15 +88,21 @@ export function startSampler(o: { app: () => ElectronApplication | null; root: s
   const tick = async () => {
     if (busy || stopped) return;
     busy = true;
+    let step: FailedOperation = 'app-metrics';
     try {
       const app = o.app();
       if (app === null) return;
-      const procs = labelProcesses(processTable(), o.root, await appProcesses(app));
+      const metrics = await appProcesses(app);
+      step = 'process-table';
+      const procs = labelProcesses(processTable(), o.root, metrics);
+      step = 'footprints';
       const sample = readSample(procs, Date.now(), o.current());
       samples.push(sample);
+      step = 'write';
       appendFileSync(o.file, `${JSON.stringify({ arm: o.arm, ...sample })}\n`);
     } catch (error) {
-      appendFileSync(o.file, `${JSON.stringify({ arm: o.arm, at: Date.now(), error: String(error).slice(0, 200) })}\n`);
+      // the step and a controlled code only: an error's text can carry a path or a command line (DL-12)
+      appendFileSync(o.file, `${JSON.stringify({ arm: o.arm, at: Date.now(), failed: failureOf(step, error) })}\n`);
     } finally {
       busy = false;
     }
