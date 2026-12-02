@@ -41,7 +41,7 @@ How to see it working: the acceptance section's checks, each a unit run on the b
 - [ ] **Landing 2**, branch `ux-wave/U3b-2`:
   - [x] (2026-12-02 UTC) The re-check pass before M7, on master `d42610686` (which holds landing 1 and U1b, U2b, U1c, U4b, U5b, U8d and U10b-3): what moved is the Decision Log's entries of 2026-12-02; ticket 698's addition (Edit above a compaction) is decision 35 and milestone M7a.
   - [ ] M7 — The five keys, and moving between prompts and messages.
-  - [x] (2026-12-02 13:58 UTC) M7a — Edit above a compaction, only while it works. Reviewed clean at `aa194ebf4` after one fix wave (a rewound branch's loose boundary; the recorded cases mounted with the production adapter). Green on static and unit (ci-gate run 46894438641). The scene of acceptance 28 is M11's.
+  - [x] (2026-12-02 13:54 UTC) M7a — Edit above a compaction, only while it works. Reviewed clean at `aa194ebf4` after one fix wave (a rewound branch's loose boundary; the recorded cases mounted with the production adapter). Green on static and unit (ci-gate run 46894438641). The scene of acceptance 28 is M11's.
   - [ ] M8 — Find: one reading of what a row draws.
   - [ ] M9 — Find: what is counted, opened and kept current.
   - [ ] M10 — Find: the bar, the marks and where the view lands.
