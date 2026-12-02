@@ -32,7 +32,7 @@ To see it working: the `e2e:lane-a` group plays a recorded move against a runnin
 - [x] (2026-12-01) M2 — The index: one record, re-pointed. Reviewed clean after three fix rounds (`fff8e2259`..`38ecb01eb`); class 1a and `unit:darwin` green on the head. The fixes closed a delete in the ← gap, Take over's early `released`, `/clear`'s family facts and the source's evidence handling. Recorded and not fixed: a root mismatch at a second hop (it guards a hypothetical engine). Interfaces as built are under Interfaces and Dependencies.
 - [x] (2026-12-01) M3 — The transcript across the seam. Reviewed clean after two fix rounds (`ada8b5e7e`, fixes cherry-picked as `351e981a4`..`f7dc1a8a2` from a side worktree while M4 ran). Interfaces as built are under Interfaces and Dependencies.
 - [x] (2026-12-01) M4 — Lane A across the move. Reviewed clean after two fix rounds (`0c4c76e3d`..`b3d9cdaa1`); class 1a green. The rounds closed the send's proof across a resync and a late answer, places held through retries, the `/background` gap before the re-point, controls bound to their engine id, and keys after an undo. Interfaces as built are under Interfaces and Dependencies.
-- [ ] M5 — The window, and the move end to end.
+- [x] (2026-12-02) M5 — The window, and the move end to end. Reviewed clean after four fix rounds (`69bfaaeff`..`47d961911`); class 1a and `e2e:desk-web` green, and on the Mac `e2e:lane-a` 48/48 with its three move cases and `e2e:remote` 35/35 at `47d961911`. Interfaces as built are under Interfaces and Dependencies.
 - [ ] The whole-branch review (doperpowers:review-code, the xhigh panel), and the retrospective.
 
 ## Terms
