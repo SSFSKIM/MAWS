@@ -120,7 +120,7 @@ export async function deleteRecord(
 // background while the guard is out. The guard's fresh read meets the move first: the successor's custody answers a
 // read about the parked session (`fs.holders`), from the park on, before X's file names Y. Behind it, as a backstop: the
 // record is read again, a changed engine session is asked about afresh, and a transcript that names a successor, through
-// an edge the index has not set apart, is refused while that successor is held. A transcript the host says is missing
+// an edge the index has not set apart, to a successor with no record of its own, is refused while that successor is held. A transcript the host says is missing
 // has nothing to lose; one that cannot be read refuses (`unread`): it may be the one moving.
 const ROUNDS = 4; // a record moves at most once per hop; more rounds than that is a chain moving under the delete
 const UNSETTLED = 'the session may be moving to the background; nothing was moved. Try again in a moment.';
@@ -144,7 +144,10 @@ async function stillItsOwn(s: Setup, appSessionId: AppSessionId, seen: SessionRe
       if (!older && !(error instanceof Error && isTranscriptMissing(error.message))) return { unread: true };
       next = null;
     }
-    if (next !== null && s.sessions.continuation(record.engineSessionId, next.successor)?.state !== 'apart') {
+    // a successor with a record of its own is no move of this one: two records drawn as two, which no continuation joins
+    // (a move made under an older build), so it does not hold this delete (the panel's scalpel-2#4)
+    const own = next === null ? null : s.sessions.getByEngineId(next.successor);
+    if (next !== null && s.sessions.continuation(record.engineSessionId, next.successor)?.state !== 'apart' && (own === null || own.appId === appSessionId)) {
       const verdict = await holderAuthority({ dispatch: s.dispatch, sessions: s.sessions }, { engineSessionId: next.successor, appSessionId });
       if (verdict.live !== 'none') return { held: verdict.holder };
     }

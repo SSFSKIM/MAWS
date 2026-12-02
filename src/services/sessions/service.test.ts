@@ -976,6 +976,19 @@ describe('session service', () => {
       expect(await h.service.remove(record.appId, false)).toEqual({ status: 'deleted', trashed: [transcript] });
     });
 
+    // the panel's scalpel-2#4: two records drawn as two (a move made under an older build) are no move of one record
+    it('a successor with a record of its own does not hold the old record\'s delete', async () => {
+      h.trustDirectory(h.work);
+      const transcript = h.writeTranscript(h.work, OLD);
+      const record = h.index.sessions.upsertFromSummary(summary({ sessionId: OLD, directory: h.work, transcriptPath: transcript, slug: '-work' })).record;
+      const next = h.writeTranscript(h.work, NEXT);
+      h.index.sessions.upsertFromSummary(summary({ sessionId: NEXT, directory: h.work, transcriptPath: next, slug: '-work' }));
+      h.host.continuations.set(OLD, { successor: NEXT, at: 480 });
+      h.host.hold(NEXT, { kind: 'background_job', pid: 5151, jobId: NEXT.slice(0, 8) }, h.work);
+      expect(await h.service.remove(record.appId, false)).toEqual({ status: 'deleted', trashed: [transcript] });
+      expect(existsSync(next)).toBe(true);
+    });
+
     it('a delete trashes the current transcript alone: the older one stays on disk under its tombstone', async () => {
       const { record, transcript } = continued();
       const next = h.writeTranscript(h.work, NEXT);
