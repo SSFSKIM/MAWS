@@ -4,6 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { stylesheetRules } from '../../test-support/app-css';
 
 const css = readFileSync(resolve(__dirname, 'transcript.css'), 'utf8');
 const noHover = [...css.matchAll(/@media \(hover: none\) \{([^}]*)\}/g)].map((match) => match[1]).join('\n');
@@ -21,6 +22,30 @@ describe('actions drawn on the pointed row', () => {
   it.each(ACTIONS)('%s is hidden at rest and drawn always where nothing points', (selector) => {
     expect(rules.some((rule) => !rule.selectors.includes('@media') && rule.selectors.includes(selector) && /opacity: 0\b/.test(rule.body))).toBe(true);
     expect(noHover).toContain(selector);
+  });
+});
+
+// Board 842: an answer's action row (Copy, Fork from here and the answer's time; UX wave U3b) is such an action too:
+// hidden at rest, drawn while its row is pointed at or holds focus (its controls stay in the Tab order), and always where
+// nothing can point, as a phone's desk gives neither. The time is a part of the row with no rule of its own.
+describe('an answer’s action row', () => {
+  const ROW = '.transcript-answer-actions';
+  const { top, media } = stylesheetRules(resolve(__dirname, 'transcript.css'));
+  const selectors = (rule: { selector: string }) => rule.selector.split(',').map((one) => one.trim());
+
+  it('is hidden at rest where the pointer can point', () => {
+    expect(top.find((rule) => rule.selector === ROW)?.body).toMatch(/(^|;)\s*opacity: 0;/);
+  });
+  it('is drawn while its row is pointed at or holds focus', () => {
+    const shown = top.find((rule) => rule.body === 'opacity: 1;' && selectors(rule).includes(`.transcript-row:hover > ${ROW}`));
+    expect(shown && selectors(shown)).toEqual([`.transcript-row:hover > ${ROW}`, `.transcript-row:focus-within > ${ROW}`]);
+  });
+  it('is drawn always where nothing can point', () => {
+    expect(media).toContainEqual({ query: '@media (hover: none)', selector: ROW, body: 'opacity: 1;' });
+  });
+  it('hides nothing inside it on its own, the time included', () => {
+    const inside = [...top, ...media].filter((rule) => selectors(rule).some((one) => one.startsWith(`${ROW} `)));
+    expect(inside.filter((rule) => /(^|;)\s*(opacity: 0|display: none|visibility: hidden)\b/.test(rule.body))).toEqual([]);
   });
 });
 

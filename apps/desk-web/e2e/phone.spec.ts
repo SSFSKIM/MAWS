@@ -434,6 +434,41 @@ test("@layout a session's channel on the phone is its session view: its record l
   await expect(view).not.toContainText('Ran the phone layout cases in WebKit');
 });
 
+// Board 842: an answer's action row (UX wave U3b: Copy, Fork from here where the mount gives a fork, which the desk does
+// not, and the answer's time) waits for the pointer on a computer; where nothing points (`hover: none`) it is drawn at
+// rest, so a phone can copy an answer with nothing pointed at or focused first.
+test("@layout an answer's actions and its time are drawn at rest on the phone, where nothing points, and Copy takes a tap", async ({ page, hub }) => {
+  const { fm, view } = await openReplay(page, hub, withLongInputs(loadRecording(SESSION_VIEW)));
+  fm.step(endOf(fm.recording)); // every row in, the session idle: the last answer carries the action row
+  await toBottom(view);
+  const row = view.locator('.transcript-row[data-kind="assistant_text"]').filter({ hasText: LONG_ANSWER });
+  const actions = row.locator(':scope > .transcript-answer-actions');
+  const copy = actions.getByRole('button', { name: 'Copy', exact: true });
+  const time = actions.locator(':scope > span').last();
+  await expect(copy).toBeVisible();
+  await expect(time).toHaveText(/\d/);
+  expect(await page.evaluate(() => matchMedia('(hover: none)').matches), 'a touch screen: nothing points').toBe(true);
+  expect(await row.evaluate((el) => el.matches(':hover') || el.matches(':focus-within')), 'nothing points at the row or holds focus in it').toBe(false);
+  // What a control is drawn at: its own opacity times every ancestor's (the row's, which hides it at rest, among them).
+  const drawn = (part: Locator) =>
+    part.evaluate((el) => {
+      let opacity = 1;
+      for (let at: Element | null = el; at; at = at.parentElement) opacity *= Number(getComputedStyle(at).opacity);
+      return opacity;
+    });
+  for (const part of [...(await actions.getByRole('button').all()), time]) await expect.poll(() => drawn(part), 'drawn whole at rest').toBe(1);
+  await fitsTheWidth(page);
+
+  // A tap on Copy, the first touch the row takes, copies the answer.
+  await page.evaluate(() => {
+    const copied: string[] = [];
+    Object.defineProperty(window, '__copied', { value: copied, configurable: true });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => void copied.push(text) }, configurable: true });
+  });
+  await copy.tap();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __copied: string[] }).__copied)).toEqual([expect.stringContaining(LONG_ANSWER)]);
+});
+
 test("@layout the running turn streams on the phone: the answer draws as its message as it is written, the work before it folded and the turn's line working", async ({ page, hub }) => {
   const { fm, view } = await openReplay(page, hub, loadRecording(SESSION_VIEW));
   const recording = fm.recording;
