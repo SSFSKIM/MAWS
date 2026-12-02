@@ -2,11 +2,12 @@
 // `appSessionId`. A row is a reservation: taken when a launch is accepted and released only when the OS reports the
 // exit (the session reads `exited`), never at an error, so a retry after a failed handshake cannot start a second
 // writer on one engine session while the first is still dying. The table forwards every session's status to its
-// listeners, samples memory for all live processes every 10 s (one `ps` of every process's pid, parent and RSS, then one
-// of the live engines' trees alone; perf-under-load M10, which also publishes a sample only once it is news, Design §5
-// of docs/doperpowers/specs/2026-12-02-perf-under-load-design.md), and ends them all on shutdown. What would
-// keep a process alive is each status's `keepAlive` (C12: the budget's hard reasons, budget.ts). An exited row stays
-// (its status and events still answer) until the id is relaunched, which replaces it, or archived, which releases it.
+// listeners, samples memory for all live processes every 10 s (one `ps` of every process's pid, parent and RSS, and one
+// of the live engines' trees alone when they have processes under them; perf-under-load M10, which also publishes a
+// sample only once it is news, Design §5 of docs/doperpowers/specs/2026-12-02-perf-under-load-design.md), and ends them
+// all on shutdown. What would keep a process alive is each status's `keepAlive` (C12: the budget's hard reasons,
+// budget.ts). An exited row stays (its status and events still answer) until the id is relaunched, which replaces it, or
+// archived, which releases it.
 //
 // C12: the table holds the memory budget (charter §4.4 as amended). After each sample and at a policy change it asks
 // the policy (budget.ts `evaluate`) and, when the sum of the live trees is over the budget, releases the least recently
@@ -61,7 +62,7 @@ import type { LiveRow } from './live-ledger'; // E10
 import type { EngineSession } from './session';
 import { memoryMoved } from './session-status'; // perf-under-load M10
 import { isAlive as pidAlive, procStartOf as psProcStart } from './supervisor-files'; // E10; P5 O16 panel fix wave 1 follow-up: isAlive
-import { Infrastructure, parseTree, readSessionTrees, readTreeSync, runPs, type Registered } from './holder/descendants'; // O16 M5; perf-under-load M10: readSessionTrees, runPs
+import { censusTrees, Infrastructure, parseTree, PS_SAMPLE_ARGS, readDetail, readTreeSync, runPs, type Registered } from './holder/descendants'; // O16 M5; perf-under-load M10: the census and the detail read
 import type { Gate, GateChannel } from './holder/gate'; // O16 M5
 import { Reap, type ReapReason } from './holder/reap'; // O16 M5
 import { processState, stopUnresolved, type HeldStopOutcome, type ProcStartKey } from './holder/stop-held'; // P5 O16 panel fix wave 1; follow-up: ProcStartKey (pid and procStart); re-verification: processState
@@ -101,9 +102,10 @@ export function parsePsTree(output: string): { sample(pid: number): { rssKiB: nu
 // C12: the budget state's identity for its event, without `sampledAt` (a sample that moved nothing else is not news)
 const signatureOf = (state: BudgetState): string => JSON.stringify({ ...state, sampledAt: null });
 
-// O16 M5: with each process's state, start time and command line, which the descendant veto reads (parsePsTree reads the
-// first three). perf-under-load M10: for the live engines' trees alone (holder/descendants.ts `readSessionTrees`).
-const samplePs = (roots: readonly number[]): Promise<string> => readSessionTrees(roots, runPs);
+// perf-under-load M10: the sample's census, every process's pid, parent and RSS (parsePsTree reads it); the state, start
+// time and command line the descendant veto reads come from the detail read of the live engines' trees alone
+// (holder/descendants.ts `readDetail`)
+const census = (): Promise<string> => runPs(PS_SAMPLE_ARGS, 'all');
 // perf-under-load M0: the table's synchronous reads of ps (the reap's tree, a process's start time), counted as spawns
 const countedPs = <T>(read: () => T): T => {
   if (!probing()) return read();
@@ -141,7 +143,8 @@ export type HiddenDue = 'idle' | 'budget' | 'handover' | 'exited';
 export class ProcessTable {
   private readonly rows = new Map<AppSessionId, EngineSession>();
   private readonly listeners = new Set<(status: EngineSessionStatus) => void>();
-  private readonly ps: (roots: readonly number[]) => Promise<string>; // perf-under-load M10: the live engines' pids
+  private readonly ps: () => Promise<string>; // perf-under-load M10: the census (pid, ppid, rss of every process)
+  private readonly psDetail: ((pids: readonly number[]) => Promise<string>) | null; // perf-under-load M10: the trees' six columns (null: the census serves)
   private readonly sampleMs: number;
   private sampler: ReturnType<typeof setInterval> | null = null;
   private sampling = false;
@@ -202,8 +205,10 @@ export class ProcessTable {
 
   // O16 M5: `gate`, the engine host's (absent: no observer, ever); `psSync`, the reap's step's tree read (by default `ps`
   // itself, or, when a test injects the sampler's `ps`, that sampler's last output: the test's process world)
-  constructor(opts: { ps?: (roots: readonly number[]) => Promise<string>; sampleMs?: number; log?: (message: string) => void; totalMemBytes?: number; exitedRowsMax?: number /* C12 */; procStartOf?: (pid: number) => string | null /* E10 */; gate?: Gate; psSync?: () => string /* O16 M5 */; isAlive?: (pid: number) => boolean /* P5 O16 panel fix wave 1 follow-up */ } = {}) {
-    this.ps = opts.ps ?? samplePs;
+  constructor(opts: { ps?: () => Promise<string>; psDetail?: (pids: readonly number[]) => Promise<string> /* perf-under-load M10 */; sampleMs?: number; log?: (message: string) => void; totalMemBytes?: number; exitedRowsMax?: number /* C12 */; procStartOf?: (pid: number) => string | null /* E10 */; gate?: Gate; psSync?: () => string /* O16 M5 */; isAlive?: (pid: number) => boolean /* P5 O16 panel fix wave 1 follow-up */ } = {}) {
+    this.ps = opts.ps ?? census;
+    // perf-under-load M10: a test's injected `ps` is its whole process world, census and detail alike
+    this.psDetail = opts.psDetail ?? (opts.ps ? null : readDetail);
     this.gate = opts.gate ?? null; // O16 M5
     this.psSync = opts.psSync ?? (opts.ps ? () => this.lastPs : () => countedPs(readTreeSync)); // O16 M5; perf-under-load M0: counted
     this.procStartOf = opts.procStartOf ?? ((pid) => countedPs(() => psProcStart(pid))); // E10; perf-under-load M0: counted
@@ -627,7 +632,7 @@ export class ProcessTable {
         if (reason === 'idle') return session.reap('idle', { mayTerm }); // D70: the SIGTERM's gate
         const release = this.budgetReleases.get(session) ?? { limitKiB: this.policy.limitKiB, totalKiB: this.budget.totalKiB };
         this.lastRelease = { appSessionId: id, at: new Date().toISOString(), totalKiB: release.totalKiB };
-        this.budget = { ...this.budget, lastRelease: this.lastRelease };
+        this.budget = { ...this.budget, lastRelease: this.lastRelease, totalKiB: release.totalKiB }; // perf-under-load M10: the release's fresh total
         this.emitBudget(false);
         return session.reap('budget', { release });
       },
@@ -786,25 +791,44 @@ export class ProcessTable {
     this.sampler = null;
   }
 
-  // One read for every live process (never one per process; perf-under-load M10: its two `ps`); a sample never overlaps
-  // the previous one. C12: the budget is evaluated right after the sample is recorded, in the same synchronous step (a
-  // sample with no process to measure still evaluates, so the state follows the last exit); a failed `ps` evaluates
-  // nothing.
+  // One read for every live process (never one per process); a sample never overlaps the previous one. perf-under-load
+  // M10: the census (every process's pid, parent and RSS) is the sample: what each row records and the budget reads. The
+  // detail read of the live engines' trees (state, start time, command line) feeds the descendant veto alone, and is
+  // skipped when no live engine has a process under it, since the census already shows no work; a failed detail read
+  // leaves the rows with processes under them unreadable (never zero) and the sample stands. C12: the budget is
+  // evaluated right after the sample is recorded, in the same synchronous step (a sample with no process to measure
+  // still evaluates, so the state follows the last exit); a failed census evaluates nothing.
   async sampleMemory(): Promise<void> {
     if (this.sampling) return;
     const live = [...this.rows.values()].filter((s) => s.pid !== null && s.status().process !== 'exited'); // ticket 851: hidden rows too
     this.sampling = true;
     try {
       const read = ++this.reads; // O16 M5: numbered before its ps, which a step's read may overtake
-      const output = live.length > 0 ? await this.ps(live.map((session) => session.pid!)) : null;
+      const output = live.length > 0 ? await this.ps() : null;
       const tree = output === null ? null : parsePsTree(output);
-      const processes = output === null ? null : parseTree(output); // O16 M5
-      if (output !== null) this.lastPs = output; // O16 M5
+      const trees = output === null ? new Map<number, number[]>() : censusTrees(output, live.map((session) => session.pid!));
+      const under = [...trees.values()].filter((pids) => pids.length > 1);
+      let processes = output === null ? null : parseTree(output); // with no process under any engine, the census serves the veto
+      let unreadable = false;
+      if (under.length > 0) {
+        try {
+          const detail = this.psDetail === null ? output! : await this.psDetail(under.flat());
+          processes = parseTree(detail);
+          this.lastPs = detail; // O16 M5
+        } catch (error) {
+          this.log(`the process trees could not be read: ${error instanceof Error ? error.message : String(error)}`);
+          unreadable = true;
+        }
+      } else if (output !== null) this.lastPs = output; // O16 M5
       const sampledAt = new Date().toISOString();
       for (const session of live) {
         const sample = tree!.sample(session.pid!);
         session.recordMemory({ rssKiB: sample?.rssKiB ?? null, treeRssKiB: sample?.treeRssKiB ?? null, sampledAt });
         if (session.pid !== null && session.status().process !== 'exited') { // O16 M5: a read a newer one overtook changes nothing
+          if (unreadable && (trees.get(session.pid)?.length ?? 0) > 1) {
+            session.noteDescendants('unreadable'); // never zero
+            continue;
+          }
           const count = this.countUnder(session, session.pid, processes!, read);
           if (count !== null) session.noteDescendants(count);
         }
@@ -887,9 +911,12 @@ export class ProcessTable {
   }
 
   // perf-under-load M10: the total, like a row's memory, is published once it moved by 2% or more of the last published
-  // one (session-status.ts `memoryMoved`), or with a release; any other change publishes it with the total it had
+  // one (session-status.ts `memoryMoved`), and fresh whenever the verdict crosses (over, or over with no candidate, turning
+  // either way, or a release), so a warning never shows a total from the other side of the limit; any other change
+  // publishes it with the total it had
   private publishBudget(verdict: BudgetVerdict, force: boolean): void {
-    const totalKiB = force || memoryMoved(this.budget.totalKiB, verdict.totalKiB) ? verdict.totalKiB : this.budget.totalKiB;
+    const crossed = force || verdict.over !== this.budget.over || verdict.overWithoutCandidate !== this.budget.overWithoutCandidate;
+    const totalKiB = crossed || memoryMoved(this.budget.totalKiB, verdict.totalKiB) ? verdict.totalKiB : this.budget.totalKiB;
     this.budget = {
       enabled: this.policy.enabled, // W7
       limitKiB: verdict.limitKiB, totalKiB, sampledAt: this.sampledAt, over: verdict.over, overWithoutCandidate: verdict.overWithoutCandidate,

@@ -31,8 +31,9 @@
 // The reads: `pid=,ppid=,rss=,stat=,lstart=,command=` under the C locale and UTC (`lstart` as `procStartOf` reads it),
 // whose first three columns are the sampler's (process-table.ts `parsePsTree` reads those alone). The reap's step reads
 // every process so at once (`readTreeSync`). perf-under-load M10 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md,
-// Design §5): the table's 10 s sample reads twice, `pid=,ppid=,rss=` for every process and then the six columns for the
-// session trees' pids alone (`readSessionTrees`), since every process's arguments are what a machine-wide `ps` spends.
+// Design §5): the table's 10 s sample reads its census, `pid=,ppid=,rss=` for every process (the RSS it records), and,
+// only when some live engine has a process under it, the six columns for the session trees' pids alone (`readDetail`),
+// since every process's arguments are what a machine-wide `ps` spends.
 import { execFile, execFileSync } from 'node:child_process';
 import { accessSync, closeSync, constants, openSync, readSync, statSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
@@ -58,29 +59,39 @@ export function runPs(args: readonly string[], form: PsForm): Promise<string> {
   return started === null ? read : read.finally(() => countSpawn('ps', performance.now() - started, form));
 }
 
-// perf-under-load M10: the sample's read. Every process's pid, parent and RSS first; then, for the trees under `roots`
-// (each root with all its descendants), the six columns, answered in the form `PS_TREE_ARGS` reads, restricted to those
-// pids. Roots the first read does not list ask nothing more. A process born between the two reads is in the next sample.
-export async function readSessionTrees(roots: readonly number[], run: (args: readonly string[], form: PsForm) => Promise<string>): Promise<string> {
+// perf-under-load M10: the sample's census (`PS_SAMPLE_ARGS`, every process's pid, parent and RSS, the RSS the sample
+// records) read for the trees under `roots`: each listed root with all its descendants, by root. A root the census does
+// not list has no tree.
+export function censusTrees(census: string, roots: readonly number[]): Map<number, number[]> {
   const children = new Map<number, number[]>();
   const listed = new Set<number>();
-  for (const line of (await run(PS_SAMPLE_ARGS, 'all')).split('\n')) {
+  for (const line of census.split('\n')) {
     const [pid, ppid] = line.trim().split(/\s+/).map(Number);
     if (!Number.isInteger(pid) || !Number.isInteger(ppid)) continue;
     listed.add(pid!);
     children.set(ppid!, [...(children.get(ppid!) ?? []), pid!]);
   }
-  const pids = new Set<number>();
-  const stack = roots.filter((root) => listed.has(root));
-  while (stack.length > 0) {
-    const pid = stack.pop()!;
-    if (pids.has(pid)) continue;
-    pids.add(pid);
-    stack.push(...(children.get(pid) ?? []));
+  const trees = new Map<number, number[]>();
+  for (const root of roots) {
+    if (!listed.has(root)) continue;
+    const pids = new Set<number>();
+    const stack = [root];
+    while (stack.length > 0) {
+      const pid = stack.pop()!;
+      if (pids.has(pid)) continue;
+      pids.add(pid);
+      stack.push(...(children.get(pid) ?? []));
+    }
+    trees.set(root, [...pids]);
   }
-  if (pids.size === 0) return '';
-  return run(['-o', TREE_COLUMNS, '-p', [...pids].sort((a, b) => a - b).join(',')], 'trees');
+  return trees;
 }
+
+// perf-under-load M10: the sample's detail read, the six columns of `PS_TREE_ARGS` for the listed pids alone: the state,
+// start time and command line the descendant veto reads (its RSS is not the sample's). A process born after the census
+// is in the next sample.
+export const psDetailArgs = (pids: readonly number[]): string[] => ['-o', TREE_COLUMNS, '-p', [...pids].sort((x, y) => x - y).join(',')];
+export const readDetail = (pids: readonly number[]): Promise<string> => runPs(psDetailArgs(pids), 'trees');
 
 export interface TreeProcess { pid: number; ppid: number; stat: string; start: string; command: string }
 export type ProcessTree = ReadonlyMap<number, TreeProcess>;

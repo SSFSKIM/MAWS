@@ -220,6 +220,99 @@ describe('the idle heartbeats (perf-under-load M10)', () => {
     expect(budgets.at(-1)).toMatchObject({ over: true });
     expect(a.session.lifecycle).toBe('exiting'); // quiet since the previous sample: the budget released it
   });
+
+  it('when the verdict crosses, the fresh total goes with it: over, over with no candidate, and back under, each within 2%', async () => {
+    const { a, budgets, sample } = await sampled({ limitKiB: 1010 });
+    a.transport.push({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 't1', task_type: 'local_bash', description: 'sleep 900' }], uuid: 'bg', session_id: 's' });
+    await flush();
+    budgets.length = 0; // the task's own change of the verdict's blocked list
+    await sample(1015); // under 2% from the published 1000, over the limit
+    expect(budgets.map((b) => [b.over, b.overWithoutCandidate, b.totalKiB])).toEqual([[true, false, 1015]]);
+    await sample(1018); // the second over sample with no candidate raises the flag
+    expect(budgets.map((b) => [b.over, b.overWithoutCandidate, b.totalKiB])).toEqual([[true, false, 1015], [true, true, 1018]]);
+    await sample(1019); // nothing crossed, under 2%
+    expect(budgets).toHaveLength(2);
+    await sample(1005); // back under the limit
+    expect(budgets.at(-1)).toMatchObject({ over: false, overWithoutCandidate: false, totalKiB: 1005 });
+    expect(budgets).toHaveLength(3);
+  });
+});
+
+// perf-under-load M10 (Design §5): the census (pid, ppid, rss of every process) is the sample; the detail read of the
+// live engines' trees feeds the descendant veto alone
+describe('the sample’s census and detail read (perf-under-load M10)', () => {
+  type Proc = [pid: number, ppid: number, rssKiB: number, command: string];
+  const census = (world: Proc[]) => world.map(([pid, ppid, kib]) => `  ${pid}  ${ppid}  ${kib}`).join('\n') + '\n';
+  // the detail read's own RSS column is junk on purpose: the sample must never read it
+  const detail = (world: Proc[], pids: readonly number[]) => world.filter(([pid]) => pids.includes(pid)).map(([pid, ppid, , command]) => `  ${pid}  ${ppid}      1 S    Wed Dec  2 10:00:00 2026     ${command}`).join('\n') + '\n';
+  const idleFrame = (id: string) => ({ type: 'system', subtype: 'session_state_changed', state: 'idle', uuid: `idle-${id}`, session_id: 's' });
+
+  async function world(procs: Proc[], ids: [string, number][], psDetail?: (pids: readonly number[]) => Promise<string>) {
+    const state = { procs, details: [] as number[][] };
+    const table = new ProcessTable({
+      ps: async () => census(state.procs),
+      psDetail: psDetail ?? (async (pids) => (state.details.push([...pids].sort((x, y) => x - y)), detail(state.procs, pids))),
+    });
+    const s: Record<string, ReturnType<typeof scriptedSession>> = {};
+    for (const [id, pid] of ids) {
+      // the veto asks mcp_status about a child it cannot name: no server, so the child is work
+      s[id] = scriptedSession({ spec: { appSessionId: id as AppSessionId }, transport: { pid }, responder: handshakeResponder({ end_session: () => null, mcp_status: () => ({ response: { mcpServers: [] } }) }) });
+      table.reserve(id as AppSessionId, () => s[id]!.session);
+    }
+    await Promise.all(Object.values(s).map((x) => x.session.start()));
+    for (const [id] of ids) s[id]!.transport.push(idleFrame(id));
+    await flush();
+    const budgets: BudgetState[] = [];
+    table.onBudget((b) => budgets.push(b));
+    return { table, s, state, budgets };
+  }
+
+  it('through both reads on the census’s RSS: under, over, over with no candidate, then a release once the work under the engine is gone', async () => {
+    const { table, s, state, budgets } = await world([[100, 1, 600, 'claude'], [101, 100, 300, 'sleep 900'], [900, 1, 5000, 'other']], [['a', 100]]);
+    table.configure({ enabled: true, limitKiB: 1000, statefulMcpServers: [] });
+    budgets.length = 0; // the policy's own event
+    await table.sampleMemory();
+    await flush(); // the veto's mcp_status ask answered
+    expect(s.a!.session.status().memory).toMatchObject({ rssKiB: 600, treeRssKiB: 900 }); // the census's, never the detail's 1s
+    expect(s.a!.session.status().work).toMatchObject({ descendants: 1, unknown: null }); // the sleep is work
+    expect(s.a!.session.status().keepAlive).toEqual(['background_tasks']);
+    expect(table.budgetState()).toMatchObject({ totalKiB: 900, over: false });
+    state.procs[0]![2] = 800;
+    await table.sampleMemory();
+    expect(table.budgetState()).toMatchObject({ totalKiB: 1100, over: true, overWithoutCandidate: false, candidates: 0 });
+    await table.sampleMemory();
+    expect(table.budgetState()).toMatchObject({ totalKiB: 1100, over: true, overWithoutCandidate: true });
+    expect(state.details).toEqual([[100, 101], [100, 101], [100, 101]]); // the trees alone, never pid 900
+    state.procs = [[100, 1, 1200, 'claude'], [900, 1, 5000, 'other']]; // the sleep ended
+    await table.sampleMemory();
+    expect(state.details).toHaveLength(3); // nothing under the engine: no detail read
+    expect(s.a!.session.status().work).toMatchObject({ descendants: 0, unknown: null });
+    expect(s.a!.session.lifecycle).toBe('exiting');
+    expect(table.budgetState()).toMatchObject({ releasing: 'a', lastRelease: { appSessionId: 'a', totalKiB: 1200 } });
+    // one event per sample; the release's sample has two: the reap's lastRelease, then the verdict with the row releasing
+    expect(budgets.map((b) => [b.over, b.overWithoutCandidate, b.releasing, b.totalKiB])).toEqual([[false, false, null, 900], [true, false, null, 1100], [true, true, null, 1100], [true, true, null, 1200], [true, false, 'a', 1200]]);
+  });
+
+  it('with no process under any live engine the detail read is skipped, and the census shows no work', async () => {
+    const { table, s, state } = await world([[100, 1, 600, 'claude'], [200, 1, 400, 'claude']], [['a', 100], ['b', 200]]);
+    for (let i = 0; i < 3; i += 1) await table.sampleMemory();
+    expect(state.details).toEqual([]);
+    expect([s.a, s.b].map((x) => x!.session.status().work?.descendants)).toEqual([0, 0]);
+    expect(s.b!.session.status().memory.treeRssKiB).toBe(400);
+  });
+
+  it('a failed detail read keeps the sample: RSS recorded and the budget evaluated; a row with processes under it reads unreadable work, a root alone none', async () => {
+    const { table, s } = await world([[100, 1, 600, 'claude'], [101, 100, 300, 'sleep 900'], [200, 1, 400, 'claude']], [['a', 100], ['b', 200]], async () => {
+      throw new Error('ps failed');
+    });
+    await table.sampleMemory();
+    expect(s.a!.session.status().memory.treeRssKiB).toBe(900);
+    expect(s.a!.session.status().work).toMatchObject({ descendants: null, unknown: 'descendants_unreadable' });
+    expect(s.a!.session.status().keepAlive).toEqual(['background_tasks']);
+    expect(s.b!.session.status().work).toMatchObject({ descendants: 0, unknown: null });
+    expect(table.budgetState()).toMatchObject({ totalKiB: 1300 });
+    expect(table.budgetState().sampledAt).not.toBeNull();
+  });
 });
 
 describe('process table: change notification, shutdown and reservations', () => {
