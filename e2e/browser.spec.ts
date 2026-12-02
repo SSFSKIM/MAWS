@@ -1286,7 +1286,17 @@ test('U12a (device sizes, A3 and probe 4): Viewport › Mobile draws the page 37
     await pageA.mouse.up();
     const card = s.page.locator('[data-card-dock] [data-comment-card]');
     await expect(card).toBeVisible();
-    const dock = await rectOf(panel.locator('[data-card-dock]'));
+    // The strip's arrival shortens the room, and the page box follows it a layout later. Wait for the state the app
+    // settles on (the room shorter by the strip, the strip under the page) before the reads below, or they can catch
+    // the frame between, with the page still at its old height over the strip (9 px over, twice on hosted Macs).
+    const dockOf = () => rectOf(panel.locator('[data-card-dock]'));
+    await expect
+      .poll(async () => {
+        const [room, page, strip] = await Promise.all([rectOf(box), rectOf(pane), dockOf()]);
+        return near(roomBefore.height - room.height, strip.height, 2) && strip.y >= page.y + page.height - 1 ? 'settled' : JSON.stringify({ room, page, strip });
+      }, { message: 'the room shorter by the strip, and the strip under the page' })
+      .toBe('settled');
+    const dock = await dockOf();
     await expectOnPane(s, t, pane, 'panel');
     const [roomWith, pageWith] = [await rectOf(box), await rectOf(pane)];
     expect(near(roomBefore.height - roomWith.height, dock.height, 2), `the room gave the strip its height: ${JSON.stringify({ roomBefore, roomWith, dock })}`).toBe(true);
