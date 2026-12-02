@@ -680,7 +680,8 @@ describe('mawsd install --json, --if-newer and --unprivileged', () => {
     managers.userManager = false;
     expect(await json(FLAGS, packed('aaaaaaaa', 1))).toEqual({ code: 2, err: '', answer: { ok: false, reason: 'no-user-manager', detail: expect.stringContaining('no user manager') } });
     managers.userManager = true;
-    managers.script('systemctl --user restart mawsd.service', { status: 1, stderr: 'Job for mawsd.service failed.' });
+    // a refused lingering started nothing and left nothing installed: the next install starts the unit afresh
+    managers.script('systemctl --user enable --now mawsd.service', { status: 1, stderr: 'Job for mawsd.service failed.' });
     expect(await json(FLAGS, packed('aaaaaaaa', 1))).toEqual({ code: 1, err: '', answer: { ok: false, reason: 'failed', detail: expect.stringContaining('Job for mawsd.service failed.') } });
   });
 

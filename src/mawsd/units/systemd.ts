@@ -95,6 +95,9 @@ export function systemdUnit(label: string, deps: UnitDeps, { unprivileged = fals
         writeWhole(file, text); // its temporary name never ends in `.service`, so systemd never reads it
       }
       try {
+        // checked at every apply, so a failure here is retried by the next; and before anything starts or restarts, so a
+        // failure leaves no new daemon running (board ticket 934: the install's rollback of `current` then holds whole)
+        linger();
         if (changed) must(deps.run, 'systemctl', ['--user', 'daemon-reload']);
         if (!wasEnabled || !wasActive) must(deps.run, 'systemctl', ['--user', 'enable', '--now', name]);
         if (changed && wasActive) must(deps.run, 'systemctl', ['--user', 'restart', name]);
@@ -106,7 +109,6 @@ export function systemdUnit(label: string, deps: UnitDeps, { unprivileged = fals
         }
         throw error;
       }
-      linger(); // checked at every apply, so a failure here is retried by the next
       if (changed) return before === null || !wasActive ? 'loaded' : 'updated';
       return wasEnabled && wasActive ? 'unchanged' : 'loaded';
     },

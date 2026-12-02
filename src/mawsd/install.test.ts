@@ -176,11 +176,11 @@ describe('install and uninstall on macOS', () => {
 });
 
 describe('install and uninstall on Linux', () => {
-  it('installs: the unit written, reloaded, enabled with --now, lingering; a second install changes nothing; uninstall', async () => {
+  it('installs: the unit written, lingering, reloaded, enabled with --now; a second install changes nothing; uninstall', async () => {
     const profileDir = linuxProfile();
     const program = linuxProgram();
     await expect(installDaemon({ profileDir, label: 'dev.maws.mawsd', program }, deps('linux'))).resolves.toMatchObject({ change: 'loaded', release: { release: '0.0.0-a1b2c3d4', previous: null, flipped: true } });
-    expect(managers.changes()).toEqual(['systemctl --user daemon-reload', 'systemctl --user enable --now mawsd.service', 'loginctl enable-linger u']);
+    expect(managers.changes()).toEqual(['loginctl enable-linger u', 'systemctl --user daemon-reload', 'systemctl --user enable --now mawsd.service']);
     const unit = readFileSync(join(home, '.config', 'systemd', 'user', 'mawsd.service'), 'utf8');
     expect(unit).toContain(`ExecStart=${current()}/runtime/bin/node --disable-sigusr1 ${current()}/out/main/mawsd.js run --unit --dir ${profileDir}/mawsd`);
     expect(unit).not.toContain('checkout');
@@ -513,7 +513,9 @@ describe('install --if-newer, under the install lock', () => {
     await expect(failed).rejects.toMatchObject({ user: 'u' });
     expect(managers.calls.filter((call) => call.startsWith('sudo'))).toEqual([]);
     expect(managers.linger).toBe(false);
-    expect(managers.active.has('mawsd.service')).toBe(true); // the unit already runs
+    // nothing new runs after the rollback (board 934): lingering is asked before the unit starts, and current is gone
+    expect(managers.active.has('mawsd.service')).toBe(false);
+    expect(existsSync(current())).toBe(false);
     // the plain install keeps its sudo -n fallback, and answers the same reason when that fails too
     managers.sudoAllowed = false;
     await expect(install(at('aaaaaaaa', { order: 1 }), {})).rejects.toBeInstanceOf(LingerError);

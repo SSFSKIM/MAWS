@@ -63,19 +63,20 @@ describe('the systemd user unit through fake managers', () => {
   });
   afterEach(() => rmSync(home, { recursive: true, force: true }));
 
-  it('writes, reloads, enables with --now and enables lingering; a second apply changes nothing', async () => {
+  it('writes, enables lingering, reloads and enables with --now; a second apply changes nothing', async () => {
     const unit = systemdUnit(SPEC.label, deps());
     expect(unit.file).toBe(unitPath());
     await expect(unit.apply(systemdUnitText(SPEC))).resolves.toBe('loaded');
     expect(readFileSync(unitPath(), 'utf8')).toBe(UNIT);
+    // lingering before anything starts (board 934): a refusal of it leaves no new daemon running
     expect(managers.calls).toEqual([
       'systemctl --user show-environment',
       'systemctl --user is-enabled mawsd.service',
       'systemctl --user is-active mawsd.service',
-      'systemctl --user daemon-reload',
-      'systemctl --user enable --now mawsd.service',
       'loginctl show-user user --property=Linger --value',
       'loginctl enable-linger user',
+      'systemctl --user daemon-reload',
+      'systemctl --user enable --now mawsd.service',
     ]);
     expect(unit.state()).toEqual({ installed: true, loaded: true });
 
@@ -122,12 +123,32 @@ describe('the systemd user unit through fake managers', () => {
     managers.lingerNeedsSudo = true;
     const unit = systemdUnit(SPEC.label, deps());
     await unit.apply(systemdUnitText(SPEC));
-    expect(managers.changes().slice(-2)).toEqual(['loginctl enable-linger user', 'sudo -n loginctl enable-linger user']);
+    expect(managers.changes().slice(0, 2)).toEqual(['loginctl enable-linger user', 'sudo -n loginctl enable-linger user']);
     expect(managers.linger).toBe(true);
 
     managers.linger = false;
     managers.sudoAllowed = false;
     await expect(unit.apply(systemdUnitText(SPEC))).rejects.toThrow(/lingering .* stops at logout/);
+  });
+
+  it('a lingering it cannot enable starts nothing: a first unit is not left behind, a changed one is put back and not restarted', async () => {
+    managers.lingerNeedsSudo = true;
+    managers.sudoAllowed = false;
+    const unit = systemdUnit(SPEC.label, deps());
+    await expect(unit.apply(systemdUnitText(SPEC))).rejects.toThrow(/lingering .* stops at logout/);
+    expect(managers.active.has('mawsd.service')).toBe(false);
+    expect(existsSync(unitPath())).toBe(false);
+    expect(managers.changes().filter((call) => call.startsWith('systemctl'))).not.toContainEqual(expect.stringMatching(/enable|start|restart/));
+
+    managers.sudoAllowed = true;
+    const old = systemdUnitText({ ...SPEC, program: { runtime: '/old/node', entry: '/old/mawsd.js' } });
+    await unit.apply(old);
+    managers.linger = false;
+    managers.sudoAllowed = false;
+    managers.calls.length = 0;
+    await expect(unit.apply(systemdUnitText(SPEC))).rejects.toThrow(/lingering .* stops at logout/);
+    expect(readFileSync(unitPath(), 'utf8')).toBe(old);
+    expect(managers.changes()).not.toContain('systemctl --user restart mawsd.service');
   });
 
   it('is not available where systemctl --user reaches no user manager, and writes nothing', async () => {
