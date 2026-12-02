@@ -19,7 +19,7 @@ import { builder, tool, uuid } from '../model/test-events';
 import { Disclosures, NO_ACTIONS, TranscriptProvider } from '../view/context';
 import { RowView } from '../view/rows/Row';
 import { Transcript } from '../view/Transcript';
-import { HOST_RETURN_WAIT_MS, ipcLoadSpillOver, ipcOpenExternalOver, ipcRewindOver, ipcSourceOver, KNOWN_REASK_MS, KNOWN_WAIT_MS, REMOTE_ADOPTIONS_POLL_MS, REMOTE_FOLLOW_POLL_MS, UNREACHABLE_REASK_MS } from './ipc';
+import { ipcLoadSpillOver, ipcOpenExternalOver, ipcRewindOver, ipcSourceOver, KNOWN_REASK_MS, KNOWN_WAIT_MS, REMOTE_ADOPTIONS_POLL_MS, REMOTE_FOLLOW_POLL_MS, UNREACHABLE_REASK_MS } from './ipc';
 import type { TranscriptSource } from './types';
 import { HISTORY_GAP, HISTORY_OMITTED, HISTORY_TOO_LARGE } from '../model/gap'; // P5 O7 M2; M4: HISTORY_OMITTED
 import { useMachines } from '../../stores/machines'; // P5 O7 M2
@@ -2777,10 +2777,11 @@ describe('ipcSource after the engine host is lost (E10)', () => {
 });
 
 // The UX wave, U9 (O-11b; docs/doperpowers/plans/2026-11-12-ux-wave-U9-other-machines.md, M3): a first read of a session on
-// this Mac that failed because its engine host was away (`host_unavailable`) is made again at the host's next ready, once
-// per ready, the key hydrating meanwhile (the pane's "Loading…"); a ready newer than the read's start that is already in
-// the hosts store when the failure is processed is that ready, consumed at once. With no ready in 15 s, or a second
-// failure, the key fails ("Couldn’t load this conversation"), and a later ready still loads it.
+// this Mac that failed because its engine host was away (`host_unavailable`) is made again at the host's next ready, the
+// key hydrating meanwhile (the pane's "Loading…"); a ready newer than the read's start that is already in the hosts store
+// when the failure is processed is that ready, consumed at once. The local read again (2026-12-02): that ready is one
+// wake of the transport backoff (below), which also reads again at its steps; once they are spent the key fails
+// ("Couldn’t load this conversation"), and a later ready still loads it, once per ready.
 describe('a first read the engine host’s absence failed (O-11b)', () => {
   const ROW = { events: [], lastSeq: 0, complete: true };
   const host = (state: 'ready' | 'crashed' | 'restarting', revision: number) => act(() => useHosts.setState({ hosts: { engine: { state, pid: state === 'ready' ? 7 : null, restarts: 0, revision }, pty: null } }));
@@ -2833,42 +2834,60 @@ describe('a first read the engine host’s absence failed (O-11b)', () => {
     expect(phase()).toBe('live');
   });
 
-  it('fails the key when no ready comes within 15 s, and a later ready still loads it', async () => {
+  // The local read again (2026-12-02): this case waited 15 s for a ready, then failed; the backoff's steps (~61 s) are
+  // that wait now, each a read again.
+  it('fails the key once the backoff’s steps are spent with no ready, and a later ready still loads it', async () => {
     vi.useFakeTimers();
     host('crashed', 4);
     const fake = attached();
-    reads(fake)[0]!.answer(away as never);
-    await settle();
-    await act(() => vi.advanceTimersByTimeAsync(HOST_RETURN_WAIT_MS - 1));
+    for (const step of UNREACHABLE_REASK_MS) {
+      reads(fake).at(-1)!.answer(away as never);
+      await act(() => vi.advanceTimersByTimeAsync(step));
+    }
     expect(phase()).toBe('hydrating');
-    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(reads(fake)).toHaveLength(UNREACHABLE_REASK_MS.length + 1);
+    reads(fake).at(-1)!.answer(away as never);
+    await settle();
     expect(useTranscriptStore.getState().entries[APP]).toMatchObject({ phase: 'failed', error: 'engine-host exited before answering session.events' });
+    await act(() => vi.advanceTimersByTimeAsync(10 * UNREACHABLE_REASK_MS.at(-1)!));
+    expect(reads(fake), 'no retry on a timer once failed').toHaveLength(UNREACHABLE_REASK_MS.length + 1);
     host('ready', 5);
     await settle();
-    expect(reads(fake), 'the host’s return reads it again').toHaveLength(2);
+    expect(reads(fake), 'the host’s return reads it again').toHaveLength(UNREACHABLE_REASK_MS.length + 2);
     expect(phase()).toBe('hydrating');
-    reads(fake)[1]!.answer({ ok: true, value: ROW } as never);
+    reads(fake).at(-1)!.answer({ ok: true, value: ROW } as never);
     await settle();
     expect(phase()).toBe('live');
   });
 
-  it('fails the key at a second failure, and reads it once per later ready, never on its own', async () => {
+  // The local read again (2026-12-02): a second failure failed the key at once; it is one more step of the backoff now.
+  it('stays loading at a failure of the ready’s read, and once the steps are spent reads once per later ready, never on its own', async () => {
     vi.useFakeTimers();
     host('ready', 3);
     const fake = attached();
     reads(fake)[0]!.answer(away as never);
     host('ready', 5);
     await settle();
+    expect(reads(fake), 'read 2 at ready 5, before the first step').toHaveLength(2);
     reads(fake)[1]!.answer(away as never);
     await settle();
+    expect(phase()).toBe('hydrating');
+    for (const step of UNREACHABLE_REASK_MS.slice(1)) {
+      await act(() => vi.advanceTimersByTimeAsync(step));
+      reads(fake).at(-1)!.answer(away as never);
+    }
+    await settle();
     expect(phase()).toBe('failed');
-    await act(() => vi.advanceTimersByTimeAsync(10 * HOST_RETURN_WAIT_MS));
-    expect(reads(fake), 'no retry on a timer').toHaveLength(2);
+    expect(reads(fake), 'one read per step').toHaveLength(UNREACHABLE_REASK_MS.length + 1);
+    await act(() => vi.advanceTimersByTimeAsync(10 * UNREACHABLE_REASK_MS.at(-1)!));
+    expect(reads(fake), 'no retry on a timer').toHaveLength(UNREACHABLE_REASK_MS.length + 1);
     host('ready', 7);
     await settle();
-    expect(reads(fake)).toHaveLength(3);
+    expect(reads(fake)).toHaveLength(UNREACHABLE_REASK_MS.length + 2);
   });
 
+  // The local read again (2026-12-02): read 3's failure failed the key after a 15 s wait; it waits for the backoff's next
+  // step now, and ready 7 still is not used twice.
   it('takes a ready that overtook the retry’s own failure at once, and only once', async () => {
     vi.useFakeTimers();
     host('ready', 3);
@@ -2883,12 +2902,29 @@ describe('a first read the engine host’s absence failed (O-11b)', () => {
     await settle();
     expect(reads(fake), 'read 3 at ready 7, with no ready 9').toHaveLength(3);
     reads(fake)[2]!.answer(away as never);
-    await act(() => vi.advanceTimersByTimeAsync(HOST_RETURN_WAIT_MS));
-    expect(phase()).toBe('failed');
+    await act(() => vi.advanceTimersByTimeAsync(UNREACHABLE_REASK_MS[2] - 1));
+    expect(phase()).toBe('hydrating');
     expect(reads(fake), 'ready 7 is not used twice').toHaveLength(3);
     host('ready', 9);
     await settle();
     expect(reads(fake)).toHaveLength(4);
+  });
+
+  it('once the steps are spent, takes a ready that overtook the last read at once', async () => {
+    vi.useFakeTimers();
+    host('crashed', 4);
+    const fake = attached();
+    for (const step of UNREACHABLE_REASK_MS) {
+      reads(fake).at(-1)!.answer(away as never);
+      await act(() => vi.advanceTimersByTimeAsync(step));
+    }
+    host('ready', 5); // the host is back while the last read is out
+    reads(fake).at(-1)!.answer(away as never);
+    await settle();
+    expect(reads(fake), 'read again at ready 5').toHaveLength(UNREACHABLE_REASK_MS.length + 2);
+    reads(fake).at(-1)!.answer({ ok: true, value: ROW } as never);
+    await settle();
+    expect(phase()).toBe('live');
   });
 
   it('fails at once for any other failure; a session on another machine waits on its own link, not this host’s ready', async () => {
@@ -3015,6 +3051,18 @@ describe('another machine’s history read that failed for a transport reason (b
     expect(reads(fake)).toHaveLength(1);
   });
 
+  // The local read again (2026-12-02): the first read's failure is said in main's log, here as for a session on this Mac
+  it('says the first read’s failure in main’s log, once, by its key and code', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    onTestFinished(() => info.mockRestore());
+    const { fake, hydrated } = await opened();
+    reads(fake)[0]!.answer(timedOut as never);
+    await advance(UNREACHABLE_REASK_MS[0]);
+    reads(fake)[1]!.answer(refused as never);
+    await hydrated;
+    expect(info.mock.calls).toEqual([[`[page] transcript: first read of ${REMOTE} failed: timeout`]]);
+  });
+
   it('fails with the last read’s reason once the steps are spent, and asks nothing more', async () => {
     const { fake, hydrated } = await opened();
     for (const step of UNREACHABLE_REASK_MS) {
@@ -3137,5 +3185,149 @@ describe('another machine’s history read that failed for a transport reason (b
     await hydrated;
     expect(appReads()).toBe(2);
     expect(entry().phase).toBe('live');
+  });
+});
+
+// The local read again (2026-12-02): a history read of a session on this Mac that failed for a transport reason, its
+// engine host away (`host_unavailable`: a restart, an update's handover) or past main's bound (`timeout`: a successor that
+// says ready while it adopts sessions and reads their journals), is asked again on board 952's backoff, the key hydrating
+// meanwhile, waking a step early at the host's ready at a newer revision, the session's status or a batch of it; no
+// roster or link word is asked of this machine. A refusal is not asked again, and nothing is once the key is let go.
+describe('a history read of a session on this Mac that failed for a transport reason (the local read again)', () => {
+  const host = (state: 'ready' | 'crashed' | 'restarting', revision: number) => act(() => useHosts.setState({ hosts: { engine: { state, pid: state === 'ready' ? 7 : null, restarts: 0, revision }, pty: null } }));
+  const away = { ok: false, error: { code: 'host_unavailable', message: 'engine-host exited before answering session.events' } } as const;
+  const timedOut = { ok: false, error: { code: 'timeout', message: 'engine-host did not answer session.events within 10 s' } } as const;
+  const refused = { ok: false, error: { code: 'internal', message: 'session.events: the journal could not be read' } } as const;
+  const reads = (fake: ReturnType<typeof fakeClient>) => fake.calls.filter((call) => call.name === 'session.events');
+  const entry = () => useTranscriptStore.getState().entries[APP];
+  const conversation = () => {
+    const b = builder();
+    b.turn('u1');
+    b.text('m1', 0, 'Answer 1');
+    b.end(['u1']);
+    return { ok: true, value: { events: b.events, lastSeq: b.events.length - 1, complete: true } } as never;
+  };
+  const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  // the host ready at revision 6, as it stays through the successor's busy start, and the pane mounted
+  const opened = async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    onTestFinished(() => void useHosts.setState({ hosts: { engine: null, pty: null } }));
+    host('ready', 6);
+    const fake = fakeClient();
+    const hydrated = useTranscriptStore.getState().attach(APP, ipcSourceOver(fake.client, APP));
+    await advance(0);
+    return { fake, hydrated };
+  };
+
+  it.each([
+    ['a timeout', timedOut],
+    ['host_unavailable', away],
+  ])('reads again at the backoff’s first step after %s, the host ready at the same revision throughout, and loads', async (_, failure) => {
+    const { fake, hydrated } = await opened();
+    reads(fake)[0]!.answer(failure as never);
+    await advance(UNREACHABLE_REASK_MS[0] - 1);
+    expect(reads(fake)).toHaveLength(1);
+    expect(entry()).toMatchObject({ phase: 'hydrating', error: null });
+    await advance(1);
+    expect(reads(fake), 'asked again with no newer ready').toHaveLength(2);
+    expect(entry().phase).toBe('hydrating');
+    reads(fake)[1]!.answer(failure as never);
+    await advance(UNREACHABLE_REASK_MS[1]);
+    expect(reads(fake)).toHaveLength(3);
+    reads(fake)[2]!.answer(conversation());
+    await hydrated;
+    expect(entry().phase).toBe('live');
+    expect(entry().rows.some((row) => row.kind === 'user')).toBe(true);
+    for (const name of ['remote.session', 'remote.settled', 'session.status'] as const) expect(fake.listeners.get(name)?.size ?? 0, name).toBe(0);
+  });
+
+  it('asks the app events again too when their read fails the same way', async () => {
+    const { fake, hydrated } = await opened();
+    const invoke = vi.spyOn(fake.client, 'invoke').mockImplementationOnce((() => Promise.resolve(away)) as never); // the next invoke: the app events' read
+    const appReads = () => invoke.mock.calls.filter(([name]) => name === 'session.appEvents').length;
+    reads(fake)[0]!.answer(conversation());
+    await advance(0);
+    expect(appReads()).toBe(1);
+    expect(entry().phase).toBe('hydrating');
+    await advance(UNREACHABLE_REASK_MS[0]);
+    await hydrated;
+    expect(appReads()).toBe(2);
+    expect(entry().phase).toBe('live');
+  });
+
+  it.each([
+    [
+      'the host is ready at a newer revision',
+      () => {
+        host('restarting', 7);
+        host('ready', 8);
+      },
+    ],
+    ['the session’s status arrives', (fake: ReturnType<typeof fakeClient>) => fake.emit('session.status', { appSessionId: APP, status: { ...status(MAIN_APP), appSessionId: APP } })],
+    ['a batch of the session arrives', (fake: ReturnType<typeof fakeClient>) => fake.emit('session.eventBatch', batch([]))],
+  ])('reads again before the step when %s', async (_, sign) => {
+    const { fake, hydrated } = await opened();
+    reads(fake)[0]!.answer(timedOut as never);
+    await advance(0);
+    host('ready', 6); // the same ready said again
+    const other = at('another' as AppSessionId);
+    fake.emit('session.status', { appSessionId: other, status: { ...status(bareOf(other)), appSessionId: other } });
+    fake.emit('remote.settled', { machine: TEST_MACHINE, generation: 1 });
+    await advance(0);
+    expect(reads(fake), 'nothing but this session’s or its host’s word wakes it').toHaveLength(1);
+    sign(fake);
+    await advance(0);
+    expect(reads(fake)).toHaveLength(2);
+    reads(fake)[1]!.answer(conversation());
+    await hydrated;
+    expect(entry().phase).toBe('live');
+  });
+
+  it('fails at once on a refusal, and asks nothing more', async () => {
+    const { fake, hydrated } = await opened();
+    reads(fake)[0]!.answer(refused as never);
+    await hydrated;
+    expect(entry()).toMatchObject({ phase: 'failed', error: refused.error.message });
+    host('ready', 8);
+    await advance(10 * UNREACHABLE_REASK_MS.at(-1)!);
+    expect(reads(fake)).toHaveLength(1);
+  });
+
+  it('asks nothing more once the pane lets the key go, and leaves nothing listening', async () => {
+    const { fake, hydrated } = await opened();
+    reads(fake)[0]!.answer(timedOut as never);
+    await advance(0);
+    act(() => useTranscriptStore.getState().detach(APP));
+    await hydrated;
+    host('ready', 8);
+    await advance(10 * UNREACHABLE_REASK_MS.at(-1)!);
+    expect(reads(fake)).toHaveLength(1);
+    for (const name of ['session.status', 'session.eventBatch'] as const) expect(fake.listeners.get(name)?.size ?? 0, name).toBe(0);
+  });
+
+  it('lets go of its listeners as soon as the pane lets the key go with a read still out, and a late answer reads nothing more', async () => {
+    const { fake, hydrated } = await opened();
+    const invoke = vi.spyOn(fake.client, 'invoke');
+    const appReads = () => invoke.mock.calls.filter(([name]) => name === 'session.appEvents').length;
+    act(() => useTranscriptStore.getState().detach(APP));
+    for (const name of ['session.status', 'session.changed', 'fs.followState', 'session.eventBatch'] as const) expect(fake.listeners.get(name)?.size ?? 0, `${name}, the read still out`).toBe(0);
+    reads(fake)[0]!.answer(conversation());
+    await hydrated;
+    await advance(0);
+    expect(appReads(), 'no app events read for a key let go').toBe(0);
+  });
+
+  it('says the first read’s failure in main’s log, once, by its key and code, and nothing for a read again', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    onTestFinished(() => info.mockRestore());
+    const { fake, hydrated } = await opened();
+    reads(fake)[0]!.answer(timedOut as never);
+    await advance(UNREACHABLE_REASK_MS[0]);
+    reads(fake)[1]!.answer(away as never);
+    await advance(UNREACHABLE_REASK_MS[1]);
+    reads(fake)[2]!.answer(conversation());
+    await hydrated;
+    expect(info.mock.calls).toEqual([[`[page] transcript: first read of ${APP} failed: timeout`]]);
   });
 });
