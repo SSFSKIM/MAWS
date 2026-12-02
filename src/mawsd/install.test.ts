@@ -403,6 +403,14 @@ describe('install --if-newer, under the install lock', () => {
     expect(managers.changes()).toEqual(['systemctl --user enable --now mawsd.service']);
   });
 
+  it('restarts once: an apply that restarted the daemon itself is not followed by another restart, whatever it names its change', async () => {
+    const first = await install(at('aaaaaaaa', { order: 1 }));
+    rmSync(first.unit.file); // its file gone while the daemon still runs: the apply writes it, calls it loaded, and restarts
+    managers.calls.length = 0;
+    await expect(install(at('bbbbbbbb', { order: 2 }))).resolves.toMatchObject({ release: { flipped: true } });
+    expect(managers.changes().filter((call) => call.includes('restart'))).toEqual(['systemctl --user restart mawsd.service']);
+  });
+
   it('an unordered pack over an ordered release, and two commits with one count, are refused incomparable', async () => {
     await install(at('aaaaaaaa', { order: 5 }));
     await expect(install(at('bbbbbbbb', { order: null }))).rejects.toEqual(refused('incomparable'));

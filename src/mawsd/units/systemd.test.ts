@@ -61,7 +61,7 @@ describe('the systemd user unit through fake managers', () => {
   it('writes, enables lingering, reloads and enables with --now; a second apply changes nothing', async () => {
     const unit = systemdUnit(SPEC.label, deps());
     expect(unit.file).toBe(unitPath());
-    await expect(unit.apply(systemdUnitText(SPEC))).resolves.toBe('loaded');
+    await expect(unit.apply(systemdUnitText(SPEC))).resolves.toEqual({ change: 'loaded', fresh: true });
     expect(readFileSync(unitPath(), 'utf8')).toBe(UNIT);
     // lingering before anything starts (board 934): a refusal of it leaves no new daemon running
     expect(managers.calls).toEqual([
@@ -76,7 +76,7 @@ describe('the systemd user unit through fake managers', () => {
     expect(unit.state()).toEqual({ installed: true, loaded: true });
 
     managers.calls.length = 0;
-    await expect(unit.apply(systemdUnitText(SPEC))).resolves.toBe('unchanged');
+    await expect(unit.apply(systemdUnitText(SPEC))).resolves.toEqual({ change: 'unchanged', fresh: false });
     expect(managers.changes()).toEqual([]);
   });
 
@@ -84,7 +84,7 @@ describe('the systemd user unit through fake managers', () => {
     const unit = systemdUnit(SPEC.label, deps());
     await unit.apply(systemdUnitText({ ...SPEC, program: { runtime: '/old/node', entry: '/old/mawsd.js' } }));
     managers.calls.length = 0;
-    await expect(unit.apply(systemdUnitText(SPEC))).resolves.toBe('updated');
+    await expect(unit.apply(systemdUnitText(SPEC))).resolves.toEqual({ change: 'updated', fresh: true });
     expect(readFileSync(unitPath(), 'utf8')).toBe(UNIT);
     expect(managers.changes()).toEqual(['systemctl --user daemon-reload', 'systemctl --user restart mawsd.service']);
   });
@@ -100,7 +100,7 @@ describe('the systemd user unit through fake managers', () => {
     expect(managers.changes()).toEqual(['systemctl --user daemon-reload', 'systemctl --user restart mawsd.service', 'systemctl --user daemon-reload']);
 
     managers.calls.length = 0;
-    await expect(unit.apply(systemdUnitText(SPEC))).resolves.toBe('updated');
+    await expect(unit.apply(systemdUnitText(SPEC))).resolves.toMatchObject({ change: 'updated' });
     expect(readFileSync(unitPath(), 'utf8')).toBe(UNIT);
     expect(managers.changes()).toEqual(['systemctl --user daemon-reload', 'systemctl --user restart mawsd.service']);
   });
@@ -110,7 +110,7 @@ describe('the systemd user unit through fake managers', () => {
     managers.script('systemctl --user daemon-reload', { status: 1, stderr: 'Failed to reload daemon' });
     await expect(unit.apply(systemdUnitText(SPEC))).rejects.toThrow(/Failed to reload daemon/);
     expect(existsSync(unitPath())).toBe(false);
-    await expect(unit.apply(systemdUnitText(SPEC))).resolves.toBe('loaded');
+    await expect(unit.apply(systemdUnitText(SPEC))).resolves.toMatchObject({ change: 'loaded' });
     expect(readFileSync(unitPath(), 'utf8')).toBe(UNIT);
   });
 

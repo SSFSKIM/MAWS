@@ -94,8 +94,11 @@ export function systemdUnit(label: string, deps: UnitDeps, { unprivileged = fals
         }
         throw error;
       }
-      if (changed) return before === null || !wasActive ? 'loaded' : 'updated';
-      return wasEnabled && wasActive ? 'unchanged' : 'loaded';
+      // a daemon that was not active is started by `enable --now`, and a changed one that was is restarted; enabling one that
+      // runs starts nothing
+      const fresh = !wasActive || changed;
+      if (changed) return { change: before === null || !wasActive ? 'loaded' : 'updated', fresh };
+      return { change: wasEnabled && wasActive ? 'unchanged' : 'loaded', fresh };
     },
     async remove() {
       const present = readIfPresent(file) !== null;

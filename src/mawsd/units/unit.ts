@@ -49,8 +49,9 @@ export interface Unit {
   render(spec: UnitSpec): string;
   state(): UnitState;
   // Writes the file when its content changed, loads the unit when it is not loaded, and restarts the daemon when a
-  // loaded unit's content changed. Idempotent: a second call with the same text changes nothing.
-  apply(text: string): Promise<UnitChange>;
+  // loaded unit's content changed. Idempotent: a second call with the same text changes nothing. `fresh`: it started or
+  // restarted the daemon, whatever its change is named (board ticket 934: the installer restarts only when it did not)
+  apply(text: string): Promise<{ change: UnitChange; fresh: boolean }>;
   // Unloads the unit (which ends `mawsd`, whose hosts keep running) and removes its file; false when nothing was there.
   remove(): Promise<boolean>;
   restart(): void;

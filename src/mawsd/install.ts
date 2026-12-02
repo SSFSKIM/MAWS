@@ -234,8 +234,9 @@ async function activate(options: InstallOptions, deps: InstallDeps, unit: Unit, 
     // apply brought up a fresh process (it started one that did not run, or restarted a changed unit); enabling a unit
     // that runs disabled starts none. Its hosts and sessions keep running (KillMode=process)
     const wasRunning = flip !== null && unit.running();
-    change = await unit.apply(unit.render(spec));
-    if (wasRunning && change !== 'updated' && (flip!.flipped || kept !== null)) {
+    const applied = await unit.apply(unit.render(spec));
+    change = applied.change;
+    if (wasRunning && !applied.fresh && (flip!.flipped || kept !== null)) {
       unit.restart();
       change = 'updated';
     }
