@@ -1,6 +1,6 @@
 # Question sheet, C6.4 — reach, and a session under SSH: execution (2026-12-01)
 
-> **Composite:** `docs/doperpowers/specs/2026-11-28-question-sheet-c6-remote-design.md`, child **C6.4** (Reach, and a session under SSH). **Parent pin:** `676cad4de` (master; the composite's text is #942's, `b765b7d66`, which took every entry of this document's last section into the composite and its parent; first written against `59c9c2a82`). **Ticket:** MAWS board #902, under #871. The child's section in the composite ("### C6.4: Reach, and a session under SSH") is its spec. The composite's section 7 is its design, binding where marked, with the writer's two rulings of 2026-12-01 in it (the choice learns a session's project and privacy from sminos's own facts; the set's next version takes what was held for it, where that is free). Section 6 is read for the link's address and the capability `rl2.sheet-cards`, both as C6.3 built them. The composite's parent, `docs/doperpowers/specs/2026-11-23-question-sheet-design.md`, is read for its §7 (the registration and the start choice), §8.3 (the terminal's line) and its contracts X3, X4, X6 and X7. This document carries the constraints, the decisions the composite left to this child, the interfaces and the milestones, and nothing of the design.
+> **Composite:** `docs/doperpowers/specs/2026-11-28-question-sheet-c6-remote-design.md`, child **C6.4** (Reach, and a session under SSH). **Parent pin:** `ed0b7a8a8` (master, merged at the landing; the composite's text is #942's, `b765b7d66`, unchanged since, which took every entry of this document's last section into the composite and its parent; first written against `59c9c2a82`). **Ticket:** MAWS board #902, under #871. The child's section in the composite ("### C6.4: Reach, and a session under SSH") is its spec. The composite's section 7 is its design, binding where marked, with the writer's two rulings of 2026-12-01 in it (the choice learns a session's project and privacy from sminos's own facts; the set's next version takes what was held for it, where that is free). Section 6 is read for the link's address and the capability `rl2.sheet-cards`, both as C6.3 built them. The composite's parent, `docs/doperpowers/specs/2026-11-23-question-sheet-design.md`, is read for its §7 (the registration and the start choice), §8.3 (the terminal's line) and its contracts X3, X4, X6 and X7. This document carries the constraints, the decisions the composite left to this child, the interfaces and the milestones, and nothing of the design.
 >
 > **Two repositories.** MAWS (this one) and doperpowers, whose `sminos/` plugin holds the start choice, both readers of a registration and the published set. A path that begins `sminos/` is doperpowers'; every other path is MAWS's.
 >
@@ -24,9 +24,9 @@ How to see each of these is Concrete Steps. What closes the child is its accepta
 - [x] (2026-12-01) M1 — sminos: the set at version 2, both readers, the choice under SSH (doperpowers; one pull request, merged). Merged as doperpowers `d2e1c5e9ff2a294d017c862231fd11c5b709a1ef` (PR #702), sminos 1.73.0, set version 2, digest `d7f861f45ab418fbd944638d8c2e34e22a066aadd96e08b2031ec512d98874e3`; its first parent, M3's `<old>`, is `7802e4bc967a5bd242888818690238aa7d8f8215`.
   - [x] (2026-12-01) Built, task-reviewed and branch-reviewed (medium) clean after two fix waves, all in `reach_facts`'s boundary: a pending launch claimed between two reads re-reads the record; the 5 s bound is a `BaseException` a resolver's `except Exception` cannot swallow; in its own reads only ENOENT is absent (an inaccessible path, a dangling pending link are unknown); a version-2 file is taken only under `<name>.json`. Recorded, not fixed: on `/clear` with the classic hook first, the facts are erased until the next step (the line falls to `sminos sheet show` meanwhile). doperpowers PR #702 at `70da26475`, sminos 1.73.0, the set's digest `d7f861f45ab418fbd944638d8c2e34e22a066aadd96e08b2031ec512d98874e3`; awaiting the dispatcher's merge.
 - [x] (2026-12-02) M2 — MAWS: the pin moved to the set at version 2, and the endpoint's second registration. `be8da7231`..`1f90da33c`, task-reviewed clean after one fix wave: `HubLink` tells no `welcome` for an attempt its project replay ended (an overflow during the replay had set `connected` true again and kept the file renewed); the schema helper checks every keyword, under `items` too, before the value; an explicit no-sink negative. Class 1a, `e2e:remote` and `e2e:lane-a` green on `1f90da33c`; `e2e:daemon-idle-enrolled` green on `187bf583e` and, on `1f90da33c`, within budget three times but ruled invalid by the Mac's load each time, so it is owed a valid run at the landing's `--gates all`.
-- [ ] M3 — Live on the second Mac over a real SSH connection, the acceptance as written, the record.
+- [x] (2026-12-02) M3 — Live on the second Mac over a real SSH connection, the acceptance as written, the record.
   - [x] (2026-12-02) The rig (`86eea852a`..`6a31a9489`) and the first passing live run on `bedbc3929`.
-  - [x] (2026-12-02) The M3 task review and the whole-branch review (medium) in one fix wave, `4f04692ff`..`e0284830a`: a yield withdraws the cards file when it begins (R6, §S4); the rig's assertions, admission and teardown tightened ("As run"); two findings recorded in the tracker (an RL10 connection replaced behind a frame in flight keeps the old list until it settles; a development daemon's cold spine with a bundle rebuilt in place keeps the file renewed). Built, run live and gated on `e0284830a`; US$0.0310 of the cap spent over seven runs. In re-review.
+  - [x] (2026-12-02) The M3 task review and the whole-branch review (medium) in one fix wave, `4f04692ff`..`e0284830a`: a yield withdraws the cards file when it begins (R6, §S4); the rig's assertions, admission and teardown tightened ("As run"); two findings recorded in the tracker (an RL10 connection replaced behind a frame in flight keeps the old list until it settles; a development daemon's cold spine with a bundle rebuilt in place keeps the file renewed). Built, run live and gated on `e0284830a`; US$0.0310 of the cap spent over seven runs. One narrow re-review of each: both closed what they had raised and found the same new hazard, the hop's listener read by a pid it might no longer hold, fixed with the admission's own diagnostics and the tracker's `refused` row (`099cad559`); master `ed0b7a8a8` merged (`3ce4011b3`).
 - [ ] The MAWS landing (M2 and M3's rig, one pull request).
 
 ## Words this document adds
@@ -431,7 +431,36 @@ What the run settled in the rig: the hop's `sshd` runs unprivileged on loopback 
 
 ## Outcomes & Retrospective
 
-Pending — written at the landing, after the branch reviews.
+**What shipped (2026-12-02).** The acceptance held as written, and every clause has its evidence ("The acceptance, by clause"; "As run").
+- **doperpowers #702** (merge `d2e1c5e9f`, sminos 1.73.0) publishes the set at version 2 with §S2's changes and no others. It also gives sminos's two readers R9's one suiting rule, and the choice under SSH: the sheet only where an alive cards registration reaches the session, with an exact reason otherwise.
+- **This branch** pins that set and adds the endpoint's cards registration, alive exactly while R6's conditions hold.
+- **The live run** went over a real SSH connection on the second Mac. A session the phone reaches took the sheet, printed its card's address, and was answered from the browser paired as the phone. The older plugin beside the new file kept today's tool. A session in a project not relayed kept today's tool, and so did a private one, each with its own reason. A session with a sheet to drain took it. A session at the Mac kept the local page. The file went in the same step as the link. Seven runs spent US$0.031 of the US$0.25 cap.
+
+**What the reviews changed.** Every defect the reviews found was in a boundary the spec had named but not fully cut.
+- **sminos's facts.** These had to fail closed at every read of their own:
+  - a pending launch claimed between two reads;
+  - a time bound that a resolver's `except Exception` swallowed;
+  - an inaccessible path, or a dangling pending link, read as absent.
+- **The writer.** Its conditions had two edges the spec had not named:
+  - a hub attempt that ended during its own project replay still told `welcome`;
+  - a yield refuses new commands while the spine's state is still `releasing`, so R6's "not `yielded`" became "no yield begun or in force".
+
+Each was fixed with a regression before landing. Two cases were weighed as rare or development-only and are in the tracker: an RL10 connection replaced behind a frame in flight, and a development daemon's cold spine with a bundle rebuilt in place.
+
+**What surprised us.**
+- The Task Board's `board_of` had borrowed the sheet's `suiting`. It now keeps the version-1 rule as its own.
+- The engine's module loader takes `$.env.get` only with a literal name.
+- The engine writes today's tool call to the transcript only together with its result.
+- The fake uplink must keep the endpoint's welcome capabilities, through sminos's own `keep_capabilities`, before `sminos access` will set a session private.
+- An unprivileged `sshd` on loopback gives a real terminal on macOS. R14's fallback was never needed.
+- The `docs` job ran only on docs-only trees until master's #949.
+- The Linux class 1a runners often cancelled jobs at their 30-minute limit; reruns of the timed-out jobs passed.
+
+**For the next child.** A live rig's assertions decide what a run proves. The first passing run here would also have passed through two regressions that the reviews then named:
+- a phone that never shows the receipt;
+- a dismissal that matched the prompt rather than the dialog.
+
+Write the strict assertion first, and make the run admit nothing it would not want to spend on.
 
 ## For the composite's writer
 
