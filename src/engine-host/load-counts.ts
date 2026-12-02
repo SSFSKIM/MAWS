@@ -27,3 +27,22 @@ export function sizeBucketMiB(bytes: number | null): number | null {
   if (bytes === null) return null;
   return 2 ** Math.max(0, Math.ceil(Math.log2(Math.max(bytes, 1) / 1_048_576)));
 }
+
+interface EngineRow {
+  pid: number | null;
+  lifecycle: string;
+  memorySample(): { rssKiB: number | null; treeRssKiB: number | null };
+  status(): { holder?: { pid: number } | null };
+}
+
+// The engine host line's `engines`: each live engine's own resident size and its children's from its latest sample (the
+// status's figure moves only by 2% of the tree, which hides an engine that shrinks by what its children grow), in order
+// of launch, with no session id (its session host's pid beside them, which mawsd's machine reading reads)
+export function engineEntries(rows: readonly EngineRow[]): { rssKiB: number | null; childrenKiB: number | null; hostPid: number | null }[] {
+  return rows.flatMap((row) => {
+    if (row.pid === null || row.lifecycle === 'exited') return [];
+    const { rssKiB, treeRssKiB } = row.memorySample();
+    const { holder } = row.status();
+    return [{ rssKiB, childrenKiB: rssKiB === null || treeRssKiB === null ? null : treeRssKiB - rssKiB, hostPid: holder?.pid ?? null }];
+  });
+}

@@ -336,6 +336,19 @@ describe('the sample’s census and detail read (perf-under-load M10)', () => {
     expect(s.b!.session.status().memory.treeRssKiB).toBe(400);
   });
 
+  it('records the census’s RSS before it waits for the detail read: an engine that exits meanwhile keeps it as its exit row’s peak (board 951 panel)', async () => {
+    let answer!: (text: string) => void;
+    const { table, s } = await world([[100, 1, 600, 'claude'], [101, 100, 300, 'sleep 900']], [['a', 100]], () => new Promise<string>((resolve) => (answer = resolve)));
+    const sampling = table.sampleMemory();
+    await vi.waitFor(() => expect(answer).toBeTypeOf('function'));
+    expect(s.a!.session.memorySample()).toMatchObject({ rssKiB: 600, treeRssKiB: 900 }); // recorded while the detail read is out
+    s.a!.transport.exit(0);
+    await s.a!.session.exited;
+    answer('');
+    await sampling;
+    expect(s.a!.journal.rows.at(-1)!.frame).toMatchObject({ event: 'exit', peakTreeRssKiB: 900 });
+  });
+
   it('a failed detail read keeps the sample: RSS recorded and the budget evaluated; a row with processes under it reads unreadable work, a root alone none', async () => {
     const { table, s } = await world([[100, 1, 600, 'claude'], [101, 100, 300, 'sleep 900'], [200, 1, 400, 'claude']], [['a', 100], ['b', 200]], async () => {
       throw new Error('ps failed');
