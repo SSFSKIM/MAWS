@@ -13,6 +13,8 @@ import { ipc } from '../../ipc/client';
 import { useTranscriptStore } from '../../stores/transcript';
 import { useHosts } from '../../stores/hosts'; // the UX wave, U9 (O-11b)
 import { useSessions } from '../../stores/sessions'; // board 913: whether the index holds the session's transcript
+import { selectOffline, useMachines } from '../../stores/machines'; // board 952: a machine the roster says is not up
+import { linkPhaseNow, phaseWords } from '../../app/machine-mark'; // board 952: the link's words for it
 import { turnId as turnIdOf } from '../model/keys';
 import { opensTurn } from '../model/head'; // UX wave U4a: promptOf, a joined message
 import type { TranscriptState } from '../model/reduce';
@@ -76,11 +78,15 @@ const backfilling = (page: CommandOutput<'session.events'>) => !page.complete &&
 // failures (`host_unavailable`: the machine not connected, or not reachable in time; `timeout`: it did not answer in
 // time; src/main/machines/remote/dispatch.ts), as a brief network change the link rides out without dropping leaves it,
 // is read again while the subscription lasts, the key hydrating (the pane's "Loading…"): at the link's first sign of
-// health (main's word that the link is up, its settled word for the machine, or a status or batch of the session, each
-// a frame from the machine) or at the backoff's next step, whichever comes first, one read per step. Any other answer
-// stands at once (the machine's refusal, which a read again would not change), as the last failure does once the steps
-// are spent. A lane B session's read again goes once its machine's generation has settled, as the first read does. A
-// drop the link reports heals at its return as well (lane-b/transcript-hold.ts).
+// health (main's word that the link is up, its settled word for the machine, said again at each probe the link
+// answers, or a status or batch of the session, each a frame from the machine) or at the backoff's next step, whichever
+// comes first, one read per step. Any other answer stands at once (the machine's refusal, which a read again would not
+// change), as the last failure does once the steps are spent. A lane B session's read again goes once its machine's
+// generation has settled, as the first read does, and nothing is asked once the subscription ends.
+// The backoff is only for a link that still reports up: a failure while the roster says the machine is not up polls
+// nothing (each read would wait for the next channel and go before the live streams' resumes). It stands at once, in the
+// link's own words for the machine's phase beside the pane's line that says them, and the key is read once at the
+// machine's next settled return (`readAgainAtReturn`).
 export const UNREACHABLE_REASK_MS = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000] as const;
 const unreachable = <N extends CommandName>(result: CommandResult<N>) => !result.ok && (result.error.code === 'host_unavailable' || result.error.code === 'timeout');
 
@@ -107,33 +113,76 @@ async function reaskedWhileUnreachable<N extends CommandName>(client: MawsBridge
     };
   }
   const ended = watch?.ended.signal ?? null;
+  const down = () => selectOffline(useMachines.getState(), machine);
   try {
     let result = await read();
-    for (const step of UNREACHABLE_REASK_MS) {
-      if (!unreachable(result) || ended?.aborted) return result;
+    for (let step = 0; ; step += 1) {
+      if (result.ok || !unreachable(result) || ended?.aborted) return result;
+      if (down()) {
+        readAgainAtReturn(appSessionId, machine);
+        const words = phaseWords(linkPhaseNow(machine), remoteMachineName(appSessionId));
+        return words === null ? result : { ok: false, error: { ...result.error, message: words } };
+      }
+      if (step === UNREACHABLE_REASK_MS.length) return result;
       if (!signalled) {
+        // the step's time, a sign, the subscription's end, or the roster's word that the machine is not up
         await new Promise<void>((resolve) => {
           const stop = () => {
             clearTimeout(timer);
             ended?.removeEventListener('abort', stop);
+            offRoster();
             wake = null;
             resolve();
           };
-          const timer = setTimeout(stop, step);
+          const timer = setTimeout(stop, UNREACHABLE_REASK_MS[step]);
+          const offRoster = useMachines.subscribe(() => down() && stop());
           wake = stop;
           ended?.addEventListener('abort', stop);
         });
-        if (ended?.aborted) return result;
       }
       signalled = false;
-      if (isRemoteLaneB(appSessionId) && !historyReadsNow(machine)) await whenHistoryReads(machine);
+      if (!ended?.aborted && !down() && isRemoteLaneB(appSessionId) && !historyReadsNow(machine)) await whenHistoryReads(machine, ended);
+      if (ended?.aborted || down()) continue; // nothing is asked: the top returns the failure, or parks it
       result = await read();
     }
-    return result;
   } finally {
     for (const off of offs) off();
     if (watch) watch.batch = batch;
   }
+}
+
+// board 952: a key whose read failed while its machine was not up is read again once at the machine's next settled
+// return (the roster's `up`, then its settled word or the backstop), unless it is let go, whole, or read again by someone
+// else meanwhile (a Retry, or the transcript hold at a return it saw), whose read waits for its own return. A return lost
+// again before it settles waits for the next.
+function readAgainAtReturn(key: string, machine: MachineRef): void {
+  const transcripts = () => useTranscriptStore.getState();
+  const gone = new AbortController();
+  let failed = false;
+  let returning = false;
+  const stop = () => {
+    gone.abort();
+    offMachines();
+    offTranscripts();
+  };
+  const check = () => {
+    if (gone.signal.aborted) return;
+    const phase = transcripts().entries[key]?.phase;
+    if (!transcripts().attached(key) || phase === 'live' || (failed && phase !== 'failed')) return stop();
+    if (phase !== 'failed') return;
+    failed = true;
+    if (returning || selectOffline(useMachines.getState(), machine)) return;
+    returning = true;
+    void whenHistoryReads(machine, gone.signal).then(() => {
+      returning = false;
+      if (gone.signal.aborted || selectOffline(useMachines.getState(), machine)) return;
+      stop();
+      void transcripts().retry(key);
+    });
+  };
+  const offMachines = useMachines.subscribe(check);
+  const offTranscripts = useTranscriptStore.subscribe(check);
+  check();
 }
 
 // Tail-first (2026-11-24): a session on this machine is read with `provisional`, so the engine host answers a long
@@ -722,7 +771,8 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
         // the UX wave, U9 (M5, the ticket on history read after a link's return): another machine's history is read once main settled that machine's generation, or
         // at the backstop, never beside its live sessions' resumes; at once when either has passed or it is not up
         const machine = machineOf(appSessionId);
-        if (machine !== client.localMachine && isRemoteLaneB(appSessionId) && !historyReadsNow(machine)) await whenHistoryReads(machine);
+        if (machine !== client.localMachine && isRemoteLaneB(appSessionId) && !historyReadsNow(machine)) await whenHistoryReads(machine, subscription?.ended.signal);
+        if (subscription?.ended.signal.aborted) return []; // board 952: let go while it waited; its hydration discards any answer
         const read = valueOf(await eventsOnceHostIsBack(client, appSessionId, subscription));
         const answer = withOmittedBar(withHistoryGap(read, bareOf(appSessionId), tooLargeWords('newest')), bareOf(appSessionId), omittedWords); // P5 O7 M2: the gap bar at a page partly gone; M4: and the omitted bar after its rows
         const app = valueOf(await reaskedWhileUnreachable(client, appSessionId, subscription, () => client.invoke('session.appEvents', { appSessionId }))).events; // board 952

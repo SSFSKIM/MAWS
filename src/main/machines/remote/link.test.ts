@@ -691,6 +691,28 @@ describe('probes and liveness', () => {
     expect(channel.closed).toBe(false);
   });
 
+  // board 952: the one word of a link that proved healthy with no change of state
+  it('says a probe answered once, on the channel it pinged, and nothing for a probe the channel’s loss leaves unanswered', async () => {
+    const h = await harness();
+    await settle();
+    const channel = h.last();
+    let probed = 0;
+    h.link.onProbed(() => void (probed += 1));
+    channel.deliver({ t: 'pong', at: 1 }); // no probe out: nothing to say
+    expect(probed).toBe(0);
+    h.link.probe('network');
+    expect(probed).toBe(0);
+    channel.deliver({ t: 'pong', at: 2 });
+    channel.deliver({ t: 'pong', at: 3 });
+    expect(probed, 'once per probe').toBe(1);
+    h.link.probe('focus');
+    await advance(2000); // unanswered: the channel lost (`timeout`)
+    expect(channel.closedWith).toBe('timeout');
+    await settle();
+    h.last().deliver({ t: 'pong', at: 4 }); // the next channel's first word answers no probe
+    expect(probed).toBe(1);
+  });
+
   it('keeps the endpoint’s liveness: a heard period resets, a silent one pings, the third silent one closes; answers the endpoint’s ping', async () => {
     const h = await harness();
     await settle();
