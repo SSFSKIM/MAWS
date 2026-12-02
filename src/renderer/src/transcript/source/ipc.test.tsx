@@ -3306,6 +3306,18 @@ describe('a history read of a session on this Mac that failed for a transport re
     for (const name of ['session.status', 'session.eventBatch'] as const) expect(fake.listeners.get(name)?.size ?? 0, name).toBe(0);
   });
 
+  it('lets go of its listeners as soon as the pane lets the key go with a read still out, and a late answer reads nothing more', async () => {
+    const { fake, hydrated } = await opened();
+    const invoke = vi.spyOn(fake.client, 'invoke');
+    const appReads = () => invoke.mock.calls.filter(([name]) => name === 'session.appEvents').length;
+    act(() => useTranscriptStore.getState().detach(APP));
+    for (const name of ['session.status', 'session.changed', 'fs.followState', 'session.eventBatch'] as const) expect(fake.listeners.get(name)?.size ?? 0, `${name}, the read still out`).toBe(0);
+    reads(fake)[0]!.answer(conversation());
+    await hydrated;
+    await advance(0);
+    expect(appReads(), 'no app events read for a key let go').toBe(0);
+  });
+
   it('says the first read’s failure in main’s log, once, by its key and code, and nothing for a read again', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     onTestFinished(() => info.mockRestore());

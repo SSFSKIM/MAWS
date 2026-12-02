@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { describe, expect, it } from 'vitest';
+import { firstReadFailedLine } from '@shared/app/page-log';
 import { forwardPageLog, type LoggedContents } from './page-log';
 
 // A window's contents: its main frame, and console-message events naming the frame that logged them.
@@ -11,16 +12,37 @@ function contents() {
   return { fake, mainFrame, log };
 }
 
+const REF = 'machine-ref-00000001'; // a MachineRef's shape
+const KEY = `${REF}/0f6e2c1a-5b7d-4e8f-9a0b-1c2d3e4f5a6b`;
+
 describe('the page’s lines for main’s log', () => {
-  it('writes the main frame’s [page] lines, in order, and no other line or frame’s', () => {
+  it('writes the main frame’s first-read failures, in order, as main words them', () => {
     const { fake, mainFrame, log } = contents();
     const lines: string[] = [];
     forwardPageLog(fake, (line) => lines.push(line));
-    log(mainFrame, '[page] transcript: first read of m/app-1 failed: timeout');
+    log(mainFrame, firstReadFailedLine(KEY, 'timeout'));
     log(mainFrame, 'an ordinary console line');
-    log({ url: 'maws-artifact://a/index.html' }, '[page] a deliverable’s line');
-    log(null, '[page] a frame gone by then');
-    log(mainFrame, '[page] transcript: first read of m/app-2 failed: host_unavailable');
-    expect(lines).toEqual(['[page] transcript: first read of m/app-1 failed: timeout', '[page] transcript: first read of m/app-2 failed: host_unavailable']);
+    log({ url: 'maws-artifact://a/index.html' }, firstReadFailedLine(KEY, 'internal')); // a deliverable's frame
+    log(null, firstReadFailedLine(KEY, 'internal')); // a frame gone by then
+    log(mainFrame, firstReadFailedLine(`${REF}/app-2`, 'host_unavailable'));
+    expect(lines).toEqual([`[page] transcript: first read of ${KEY} failed: timeout`, `[page] transcript: first read of ${REF}/app-2 failed: host_unavailable`]);
+  });
+
+  it('drops any other [page] line: a key with a newline or a path, an unknown code, a key past its bound or not an address', () => {
+    const { fake, mainFrame, log } = contents();
+    const lines: string[] = [];
+    forwardPageLog(fake, (line) => lines.push(line));
+    for (const message of [
+      firstReadFailedLine(`${REF}/app-1\n2026-12-02T00:00:00.000Z [main] a forged record`, 'timeout'),
+      firstReadFailedLine(`${REF}/app-1`, 'timeout\n2026-12-02T00:00:00.000Z [main] a forged record'),
+      firstReadFailedLine(`${REF}/../../Users/someone/.ssh/id_ed25519`, 'timeout'),
+      firstReadFailedLine(`${REF}/app 1`, 'timeout'),
+      firstReadFailedLine(`${REF}/app-1`, 'not_a_code'),
+      firstReadFailedLine(`${REF}/${'a'.repeat(65)}`, 'timeout'),
+      firstReadFailedLine('short/app-1', 'timeout'),
+      firstReadFailedLine('app-1', 'timeout'),
+      '[page] transcript: the conversation said something private',
+    ]) log(mainFrame, message);
+    expect(lines).toEqual([]);
   });
 });
