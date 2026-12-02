@@ -656,9 +656,11 @@ export function createFindController(deps: FindDeps): FindController {
       endWalk(); // a keystroke stops a walk of earlier messages
       query = next;
       // and the old query's work at once: its pass stops at its next yield, a jump waiting for its frame reveals
-      // nothing, and its count and marks go; the new query is searched when the quiet ends
+      // nothing, a step waiting for its first count is dropped, and its count and marks go; the new query is searched
+      // when the quiet ends
       generation += 1;
       going += 1;
+      pendingStep = null;
       active = null;
       counted = null;
       assembled = null;

@@ -567,7 +567,7 @@ describe('while the session streams (decision 29; acceptance 19)', () => {
     expect(derivedByCount, 'each of the four turns derived once').toBe(4);
   });
 
-  it('a keystroke stops the old query’s pass at once: its yield released within the quiet shows nothing of it', async () => {
+  it('a keystroke stops the old query’s pass at once: its yield released within the quiet shows nothing of it, and its step is not the new query’s', async () => {
     let held: (() => void) | null = null;
     let now = 0;
     const clock: PassClock = { now: () => (now += 10), yield: () => new Promise<void>((resolve) => (held = resolve)) }; // always late
@@ -584,17 +584,17 @@ describe('while the session streams (decision 29; acceptance 19)', () => {
     controller.subscribe(() => totals.push(controller.state().total));
     controller.open();
     await drain(); // the open's pass: every turn derived and every row read
-    controller.setQuery('gauge');
-    await vi.advanceTimersByTimeAsync(QUERY_QUIET_MS);
-    expect(held, 'the scan yielded after its first unit').not.toBeNull();
     controller.setQuery('north');
+    controller.step(-1); // ⇧Enter within the quiet: searched at once, its first count to be the match before the view's
+    expect(held, 'the scan yielded after its first unit').not.toBeNull();
+    controller.setQuery('gauge');
     await drain();
-    expect(totals, 'the old query’s count is never shown').not.toContain(2);
-    expect(controller.state()).toMatchObject({ query: 'north', phase: 'idle', total: 0 });
+    expect(totals, 'the old query’s count is never shown').not.toContain(1);
+    expect(controller.state()).toMatchObject({ query: 'gauge', phase: 'idle', total: 0 });
     expect(log, 'nor is its match gone to').toEqual([]);
     await vi.advanceTimersByTimeAsync(QUERY_QUIET_MS);
     await drain();
-    expect(counted(controller)).toEqual({ total: 1, current: 1, phase: 'ready' });
+    expect(counted(controller), 'the new query’s first match is the view’s: the old step is not taken').toEqual({ total: 2, current: 1, phase: 'ready' });
   });
 
   it('when the current match’s words go, the match after them is current, and find goes there', async () => {
