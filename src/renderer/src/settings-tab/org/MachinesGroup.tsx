@@ -72,7 +72,7 @@ export function MachinesGroup({ view, status }: { view: OrgView; status: Registe
           {fresh !== null ? (
             <>
               <span className={fresh.problem === null ? 'text-fg-muted' : 'text-warning'}>{fresh.problem === null ? ORG.enrollingUntil(fresh.name, formatClock(Date.parse(fresh.expires))) : ORG.enrollProblems[fresh.problem]}</span>
-              <button type="button" className={TEXT_ACTION} onClick={() => (fresh.owner === 'ssh' ? openDialog({ kind: 'sshAdd', chat: null, run: null, again: null }) : enroll(null, fresh.generation))}>
+              <button type="button" className={TEXT_ACTION} onClick={() => (fresh.owner === 'ssh' ? openDialog({ kind: 'sshAdd', chat: null, run: null }) : enroll(null, fresh.generation))}>
                 {ORG.enrollShow}
               </button>
             </>

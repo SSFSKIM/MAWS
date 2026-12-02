@@ -35,12 +35,16 @@ type Retry = (input: SshAddStartInput) => Promise<readonly string[] | null>;
  * has read it. Closes the sheet once that run has left the status, or when main holds no such run; never while the store
  * has not read the status yet, and never while a Try again waits for main's answer (main replaces the ended run before it
  * answers, so the old run leaves first). Until the new run is heard, the last status drawn stays.
+ *
+ * Try again is single-flight: one start at a time, `replacing` while main has not answered. A close while it waits closes
+ * the sheet at once and cancels the run main then starts for it, as soon as its id is known.
  */
-function useOwnRun(run: number | null, chat: AddMachineChat | null): { status: Status | null; retry: Retry } {
+function useOwnRun(run: number | null, chat: AddMachineChat | null): { status: Status | null; retry: Retry; replacing: boolean; dismiss(): void } {
   const status = useSshAdd((s) => s.status);
   const [mine, setMine] = useState<number | null>(run ?? (status == null ? null : status.run));
   if (mine === null && run === null && status != null) setMine(status.run); // the store read after the sheet opened
   const [replacing, setReplacing] = useState(false);
+  const flight = useRef<{ dismissed: boolean } | null>(null);
   const [seen, setSeen] = useState<number | null>(null); // the run whose status this sheet has drawn
   const [last, setLast] = useState<Status | null>(null);
   const shown = status != null && status.run === mine ? status : null;
@@ -61,32 +65,40 @@ function useOwnRun(run: number | null, chat: AddMachineChat | null): { status: S
     };
   }, [replacing, shown, status, mine, seen]);
   const retry: Retry = async (input) => {
+    if (flight.current !== null) return null;
+    const own = { dismissed: false };
+    flight.current = own;
     setReplacing(true);
     try {
-      return await startRun(input, chat, (next) => setMine(next));
+      return await startRun(input, chat, (next, started) => {
+        if (!own.dismissed) return setMine(next);
+        // closed while it waited: the run started for it is cancelled; a run this sheet did not start is left alone
+        if (started) void ipc.invoke('ssh.add.cancel', { run: next }).then((result) => !result.ok && unanswered('ssh.add.cancel', result.error));
+      });
     } finally {
-      setReplacing(false);
+      flight.current = null;
+      if (!own.dismissed) setReplacing(false);
     }
   };
-  return { status: shown ?? last, retry };
+  const dismiss = () => {
+    if (flight.current !== null) flight.current.dismissed = true;
+    closeDialog();
+  };
+  return { status: shown ?? last, retry, replacing, dismiss };
 }
 
-/**
- * The start Try again sends. An add starts again the way main says it was started (`status.target`); an update by the
- * machine it was pressed for, which only the start that opened the sheet carries (none after the sheet was reopened).
- */
-function againOf(status: Status, again: SshAddStartInput | null): SshAddStartInput | null {
-  if (status.target !== null) return { target: status.target, purpose: 'add' };
-  return again !== null && again.purpose === 'update' ? again : null;
+/** The start Try again sends: the run's own, as main says it was started (an add's host, an update's machine). */
+function againOf(status: Status): SshAddStartInput {
+  return 'machine' in status.target ? { machine: status.target.machine, purpose: 'update' } : { target: status.target, purpose: 'add' };
 }
 
-export function RunSheet({ chat, run, again }: { chat: AddMachineChat | null; run: number | null; again: SshAddStartInput | null }) {
-  const { status, retry } = useOwnRun(run, chat);
+export function RunSheet({ chat, run }: { chat: AddMachineChat | null; run: number | null }) {
+  const { status, retry, replacing, dismiss } = useOwnRun(run, chat);
   if (status === null) return null;
-  return <Drawn key={status.run} status={status} again={again} retry={retry} />;
+  return <Drawn key={status.run} status={status} retry={retry} replacing={replacing} dismiss={dismiss} />;
 }
 
-function Drawn({ status, again, retry }: { status: Status; again: SshAddStartInput | null; retry: Retry }) {
+function Drawn({ status, retry, replacing, dismiss }: { status: Status; retry: Retry; replacing: boolean; dismiss(): void }) {
   const [typed, setName] = useState<string | null>(null); // null: the prefill, until the person edits it
   const [nameRefusal, setNameRefusal] = useState<string | null>(null);
   const [accepted, setAccepted] = useState<string | null>(null); // the latest name main accepted (A22)
@@ -99,7 +111,8 @@ function Drawn({ status, again, retry }: { status: Status; again: SshAddStartInp
   const ready = status.step === 'ready' ? status.ready : null;
   const locked = ready?.nameLocked === true;
   const cancel = () => {
-    void ipc.invoke('ssh.add.cancel', { run }).then((result) => !result.ok && unanswered('ssh.add.cancel', result.error));
+    if (replacing) return dismiss(); // a Try again waits: the sheet closes, and the run started for it is cancelled
+    void ipc.invoke('ssh.add.cancel', { run }).then((result) => !result.ok && setRefused(unanswered('ssh.add.cancel', result.error)));
   };
   // A22: main judges each value, the latest answer only; Install or Enroll waits for its yes. A value past the command's
   // bound is the name's shape refused, and is held. An empty name is held without a word. A locked name is the org's.
@@ -110,7 +123,7 @@ function Drawn({ status, again, retry }: { status: Status; again: SshAddStartInp
       if (mine !== asked.current) return;
       if (!result.ok) {
         if (result.error.code === 'invalid_input') setNameRefusal(ORG.enrollRefusals.shape);
-        else unanswered('ssh.add.checkName', result.error);
+        else setNameRefusal(unanswered('ssh.add.checkName', result.error)[0]!);
         return;
       }
       if (result.value.ok) setAccepted(trimmed);
@@ -133,19 +146,17 @@ function Drawn({ status, again, retry }: { status: Status; again: SshAddStartInp
     setPressed(true);
     void ipc.invoke('ssh.add.install', { run, name: locked ? ready!.name : name.trim() }).then((result) => {
       setPressed(false);
-      if (!result.ok) return unanswered('ssh.add.install', result.error);
+      if (!result.ok) return setRefused(unanswered('ssh.add.install', result.error));
       if (!result.value.ok) {
         setAccepted(null);
         setNameRefusal(ORG.enrollRefusals[result.value.reason]);
       }
     });
   };
-  const approve = () => void ipc.invoke('ssh.add.approve', { run }).then((result) => !result.ok && unanswered('ssh.add.approve', result.error));
+  const approve = () => void ipc.invoke('ssh.add.approve', { run }).then((result) => !result.ok && setRefused(unanswered('ssh.add.approve', result.error)));
   const tryAgain = () => {
-    const input = againOf(status, again);
-    if (input === null) return;
     setRefused(null);
-    void retry(input).then(setRefused);
+    void retry(againOf(status)).then(setRefused);
   };
 
   const failure = status.failure;
@@ -158,13 +169,32 @@ function Drawn({ status, again, retry }: { status: Status; again: SshAddStartInp
         : status.step === 'done'
           ? { submit: ADD.done, can: true, act: cancel, cancel: undefined }
           : failure !== null
-            ? { submit: againOf(status, again) === null ? undefined : ADD.tryAgain, can: true, act: tryAgain, cancel: ADD.close }
+            ? { submit: ADD.tryAgain, can: !replacing, act: tryAgain, cancel: ADD.close }
             : { submit: undefined, can: false, act: () => {}, cancel: ADD.cancel };
 
   const title = status.purpose === 'update' ? ADD.updateTitle(host) : ADD.addTitle(host);
   return (
     <Sheet title={title} width="w-[min(520px,90vw)]" onClose={cancel} data-ssh-add-sheet="" data-ssh-add-step={status.step}>
-      <SheetForm submitLabel={form.submit} submitClass={PRIMARY} canSubmit={form.can} onSubmit={form.act} cancelLabel={form.cancel ?? ADD.close} focusSubmit={status.step !== 'ready'}>
+      <SheetForm
+        submitLabel={form.submit}
+        submitClass={PRIMARY}
+        canSubmit={form.can}
+        onSubmit={form.act}
+        cancelLabel={form.cancel ?? ADD.close}
+        focusSubmit={status.step !== 'ready'}
+        after={
+          // what the buttons sent and was refused, or a call that failed: under them
+          refused !== null && (
+            <div role="alert" className="flex flex-col text-ui-sm text-warning">
+              {refused.map((line) => (
+                <p key={line} className="m-0">
+                  {line}
+                </p>
+              ))}
+            </div>
+          )
+        }
+      >
         <div className="flex flex-col gap-3 text-ui-sm leading-normal">
           <ol aria-label={title} className="m-0 flex list-none flex-col gap-1.5 p-0">
             {status.steps.map((step) => (
@@ -185,15 +215,6 @@ function Drawn({ status, again, retry }: { status: Status; again: SshAddStartInp
           {status.keys !== null && <KeysMatch keys={status.keys} />}
           {status.step === 'approving' && <p className="m-0 text-fg-muted">{ORG.pairDurable}</p>}
           {status.outcome !== null && <Outcome outcome={status.outcome} host={host} />}
-          {refused !== null && (
-            <div role="alert" className="flex flex-col text-warning">
-              {refused.map((line) => (
-                <p key={line} className="m-0">
-                  {line}
-                </p>
-              ))}
-            </div>
-          )}
         </div>
       </SheetForm>
       {live && status.prompt !== null && <Question key={status.prompt.id} run={run} host={host} title={title} prompt={status.prompt} />}

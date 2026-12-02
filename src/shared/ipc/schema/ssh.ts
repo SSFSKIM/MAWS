@@ -42,9 +42,9 @@ export const SshAddStatusSchema = z
     run: id,
     purpose: z.enum(['add', 'update']),
     host: z.string(),
-    // how an add was started, which its Try again starts again (Interfaces 6, amended by M6's review); null for an
-    // update, which is started again by its machine
-    target: z.union([z.strictObject({ alias: z.string() }), z.strictObject({ typed: z.string() })]).nullable(),
+    // how the run was started, which its Try again starts again (Interfaces 6, amended by M6's review): an add's alias
+    // or typed target, an update's machine
+    target: z.union([z.strictObject({ alias: z.string() }), z.strictObject({ typed: z.string() }), z.strictObject({ machine: MachineRefSchema })]),
     step: z.enum([...STEP_IDS, 'ready', 'failed']),
     steps: z.array(z.strictObject({ id: StepIdSchema, state: z.enum(['waiting', 'running', 'done', 'failed']) })),
     prompt: SshPromptSchema.nullable(),

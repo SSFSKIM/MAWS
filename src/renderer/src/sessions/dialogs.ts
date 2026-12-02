@@ -5,7 +5,6 @@ import { create } from 'zustand';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { MachineRef } from '@shared/machine/ref';
 import type { SetupRequest } from './remote-setup'; // P5 O7 M9
-import type { SshAddStartInput } from '@shared/ipc/schema/ssh';
 
 // The worktree a cleanup is about, as the session's record names it: the repository (whose root outlives the
 // checkout), the checkout's path, and its branch, which stays reachable after the checkout was removed in an earlier
@@ -75,10 +74,10 @@ export type OpenDialog =
   | { kind: 'renameProject'; address: ProjectId; name: string }
   | { kind: 'enrollMachine' } // 2026-12-01: the picker's Enroll with a code…, the Org page's enrollment sheet (EnrollSheet.tsx)
   // board 934: Add machine…'s picker (machines-add/Picker.tsx), and the sheet of a run over SSH (machines-add/RunSheet.tsx):
-  // `run` the run it shows (null: whichever run main holds, as the Org page's Show… takes it up), `again` the start that
-  // made it, which Try again sends anew (null when this window did not start it)
+  // `run` the run it shows (null: whichever run main holds, as the Org page's Show… takes it up); Try again starts the
+  // run's own target, as main's status says it
   | { kind: 'addMachine'; chat: AddMachineChat | null }
-  | { kind: 'sshAdd'; chat: AddMachineChat | null; run: number | null; again: SshAddStartInput | null }
+  | { kind: 'sshAdd'; chat: AddMachineChat | null; run: number | null }
   | ({ kind: 'confirm'; answer(yes: boolean): void } & ConfirmRequest);
 
 export const useDialogs = create<{ open: OpenDialog | null }>()(() => ({ open: null }));

@@ -29,6 +29,7 @@ import type { ClientId } from '@shared/ipc/client';
 import type { SignResult } from '@shared/ipc/schema/org';
 import type { SshAddStartInput, SshAddStartResult, SshAddStatus, SshNameResult, SshPromptShown, StepId } from '@shared/ipc/schema/ssh';
 import { ADMIT_MS, REDEEM_BUDGET_MS } from '@shared/machine/enroll-budgets';
+import type { MachineRef } from '@shared/machine/ref';
 import type { EnrollPort } from '../org/enroll-port';
 import { parseTypedTarget, SshTimeout, type SshAsk, type SshPrompt, type SshSession, type SshTarget } from '../ssh';
 import { remoteCommand } from './commands';
@@ -189,7 +190,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
       run: run.id,
       purpose: run.purpose,
       host: run.host,
-      target: run.purpose === 'update' ? null : run.target.kind === 'alias' ? { alias: run.target.alias } : { typed: run.host },
+      target: run.purpose === 'update' ? { machine: run.link!.ref as MachineRef } : run.target.kind === 'alias' ? { alias: run.target.alias } : { typed: run.host },
       step: run.step,
       steps: marks(run),
       prompt: ask === undefined ? null : ({ ...ask.prompt, id: ask.id } as SshPromptShown),

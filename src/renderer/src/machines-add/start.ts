@@ -3,8 +3,8 @@
 // the picker's pick, a typed target, the Org row's and the picker's Update mawsd, and the sheet's Try again all go
 // through `startRun`, which opens the sheet on the run main started, or answers the words of its refusal. Main judges
 // everything: a typed target that is not one is main's `invalid_input` (A7, one parser), the org's refusals are
-// `org.enroll.start`'s own words, and `sign-pending` is §12's. A failed IPC call in these dialogs says nothing of its own
-// (no words of the Org page's): it is logged, and the dialog stays where it was.
+// `org.enroll.start`'s own words, and `sign-pending` is §12's. A failed IPC call in these dialogs is logged and says
+// "MAWS couldn’t do that. Try again." under the control that sent it (never the Org page's words).
 import type { IpcError, MawsBridge } from '@shared/ipc/schema';
 import type { SshAddStartInput } from '@shared/ipc/schema/ssh';
 import { ipc } from '../ipc/client';
@@ -13,9 +13,10 @@ import { closeDialog, openDialog, useDialogs, type AddMachineChat } from '../ses
 import { refreshLinks, useSshAdd } from '../stores/ssh-add';
 import { ADD, failureWords } from './copy';
 
-/** An IPC failure in the picker, the sheet or a question: logged, never worded (M6's review). */
-export function unanswered(command: string, error: IpcError): void {
+/** An IPC failure in the picker, the sheet or a question: logged; its words, for under the control that sent it. */
+export function unanswered(command: string, error: IpcError): readonly [string] {
   console.warn(`[ssh-add] ${command} failed`, error.code, error.message);
+  return [ADD.couldNot];
 }
 
 /** A run main still holds that has not ended: its sheet is the one to show. */
@@ -24,12 +25,15 @@ const liveRun = (): number | null => {
   return status == null || status.step === 'failed' || status.step === 'done' ? null : status.run;
 };
 
-/** Where a started run's sheet opens: by default the dialog host; the sheet's own Try again moves itself on instead. */
-export type OpenRun = (run: number, again: SshAddStartInput | null) => void;
+/**
+ * Where a run's sheet opens: by default the dialog host; the sheet's own Try again moves itself on instead. `started`:
+ * the run is the one this start began, not this Mac's other run a `busy` refusal opens.
+ */
+export type OpenRun = (run: number, started: boolean) => void;
 const openSheet =
   (chat: AddMachineChat | null): OpenRun =>
-  (run, again) =>
-    openDialog({ kind: 'sshAdd', chat, run, again });
+  (run) =>
+    openDialog({ kind: 'sshAdd', chat, run });
 
 /**
  * Starts `input`'s run; null once its sheet is open, else the lines that say why it did not start. A start refused
@@ -41,17 +45,16 @@ export async function startRun(input: SshAddStartInput, chat: AddMachineChat | n
   const result = await client.invoke('ssh.add.start', input);
   if (!result.ok) {
     if (result.error.code === 'invalid_input') return [ADD.typedRefused];
-    unanswered('ssh.add.start', result.error);
-    return null;
+    return unanswered('ssh.add.start', result.error);
   }
   const answer = result.value;
   if (answer.ok) {
-    open(answer.run, input);
+    open(answer.run, true);
     return null;
   }
   const live = liveRun();
   if (answer.reason === 'busy' && live !== null) {
-    open(live, null);
+    open(live, false);
     return null;
   }
   if (answer.reason === 'sign-pending') {

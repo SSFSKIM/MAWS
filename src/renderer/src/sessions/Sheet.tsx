@@ -59,6 +59,7 @@ export function SheetForm({
   cancelLabel = 'Cancel',
   children,
   extra,
+  after,
   focusSubmit = false,
 }: {
   focusSubmit?: boolean; // a sheet with no field: the default button takes focus, so Enter confirms it
@@ -70,6 +71,7 @@ export function SheetForm({
   cancelLabel?: string;
   children: ReactNode;
   extra?: ReactNode; // buttons before Cancel
+  after?: ReactNode; // board 934: a line under the buttons, about what they sent
 }) {
   const close = useContext(SheetClose);
   const submit = (event: FormEvent) => {
@@ -90,6 +92,7 @@ export function SheetForm({
           </button>
         )}
       </div>
+      {after}
     </form>
   );
 }

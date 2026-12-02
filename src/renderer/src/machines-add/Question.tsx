@@ -27,29 +27,36 @@ const onTheWay = (origin: Origin, host: string): string | null => (origin.kind =
 export function Question({ run, host, title: sheetTitle, prompt }: { run: number; host: string; title: string; prompt: SshPromptShown }) {
   const [answer, setAnswer] = useState('');
   const [sent, setSent] = useState(false);
+  const [failedLine, setFailed] = useState<string | null>(null); // a call that failed, under the buttons that sent it
   const send = (value: string | null) => {
     if (sent) return;
     setSent(true);
+    setFailed(null);
     setAnswer(''); // held only until it is sent (A15)
     void ipc.invoke('ssh.add.answer', { run, prompt: prompt.id, answer: value }).then((result) => {
       if (result.ok) return;
-      unanswered('ssh.add.answer', result.error);
+      setFailed(unanswered('ssh.add.answer', result.error)[0]);
       setSent(false); // not delivered: the person answers again
     });
   };
   // before an answer is sent, the question's own cancel; after, the run's (the answer may be on its way to ssh)
   const cancel = () => {
     if (!sent) return send(null);
-    void ipc.invoke('ssh.add.cancel', { run }).then((result) => !result.ok && unanswered('ssh.add.cancel', result.error));
+    void ipc.invoke('ssh.add.cancel', { run }).then((result) => !result.ok && setFailed(unanswered('ssh.add.cancel', result.error)[0]));
   };
   const muted = (line: string | null) => line !== null && <p className="m-0 text-fg-muted">{line}</p>;
+  const failure = failedLine !== null && (
+    <p role="alert" className="m-0 text-ui-sm text-warning">
+      {failedLine}
+    </p>
+  );
 
   switch (prompt.kind) {
     case 'host-key': {
       const origin = hostOf(prompt.origin) ?? host;
       return (
         <Sheet title={ADD.hostKeyTitle(origin)} width="w-[min(500px,90vw)]" onClose={cancel} data-ssh-question="host-key">
-          <SheetForm focusSubmit canSubmit={!sent} onSubmit={() => send('yes')} submitLabel={ADD.trust} submitClass={PRIMARY} cancelLabel={ADD.cancel}>
+          <SheetForm focusSubmit canSubmit={!sent} onSubmit={() => send('yes')} submitLabel={ADD.trust} submitClass={PRIMARY} cancelLabel={ADD.cancel} after={failure}>
             <div className="flex flex-col gap-2 text-ui-sm leading-normal">
               <p className="m-0 text-fg">{prompt.kept === false ? ADD.hostKeyNotKept : ADD.hostKeyBody}</p>
               {muted(onTheWay(prompt.origin, host))}
@@ -76,7 +83,7 @@ export function Question({ run, host, title: sheetTitle, prompt }: { run: number
       const again = prompt.again ? (prompt.kind === 'password' ? ADD.passwordAgain : ADD.passphraseAgain) : null;
       return (
         <Sheet title={title} onClose={cancel} data-ssh-question={prompt.kind}>
-          <SheetForm canSubmit={!sent} onSubmit={() => send(answer)} submitLabel={ADD.connectButton} submitClass={PRIMARY} cancelLabel={ADD.cancel}>
+          <SheetForm canSubmit={!sent} onSubmit={() => send(answer)} submitLabel={ADD.connectButton} submitClass={PRIMARY} cancelLabel={ADD.cancel} after={failure}>
             <div className="flex flex-col gap-2 text-ui-sm leading-normal">
               {again !== null && (
                 <p role="alert" className="m-0 text-warning">
@@ -97,7 +104,7 @@ export function Question({ run, host, title: sheetTitle, prompt }: { run: number
       const title = named === null ? ADD.unknownAsks(host) : ADD.asks(named);
       return (
         <Sheet title={title} onClose={cancel} data-ssh-question="challenge">
-          <SheetForm canSubmit={!sent} onSubmit={() => send(answer)} submitLabel={ADD.connectButton} submitClass={PRIMARY} cancelLabel={ADD.cancel}>
+          <SheetForm canSubmit={!sent} onSubmit={() => send(answer)} submitLabel={ADD.connectButton} submitClass={PRIMARY} cancelLabel={ADD.cancel} after={failure}>
             <div className="flex flex-col gap-2 text-ui-sm leading-normal">
               <ServerText text={prompt.text} />
               <input type="password" aria-label={title} value={answer} maxLength={ANSWER_MAX} onChange={(event) => setAnswer(event.target.value.slice(0, ANSWER_MAX))} autoFocus autoComplete="off" spellCheck={false} className={FIELD} />
@@ -112,7 +119,7 @@ export function Question({ run, host, title: sheetTitle, prompt }: { run: number
     case 'notice':
       return (
         <Sheet title={sheetTitle} onClose={cancel} data-ssh-question={prompt.kind}>
-          <SheetForm focusSubmit canSubmit={!sent} onSubmit={() => send('yes')} submitLabel={prompt.kind === 'confirm' ? ADD.continue : undefined} submitClass={PRIMARY} cancelLabel={ADD.cancel}>
+          <SheetForm focusSubmit canSubmit={!sent} onSubmit={() => send('yes')} submitLabel={prompt.kind === 'confirm' ? ADD.continue : undefined} submitClass={PRIMARY} cancelLabel={ADD.cancel} after={failure}>
             <p className="m-0 text-ui-sm whitespace-pre-wrap text-fg">{prompt.text}</p>
           </SheetForm>
         </Sheet>

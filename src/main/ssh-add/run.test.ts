@@ -857,7 +857,7 @@ describe('updates (§10)', () => {
     const started = await update(h);
     expect(started.ok).toBe(true);
     await settled(h);
-    expect(h.status()).toMatchObject({ purpose: 'update', target: null, step: 'done', outcome: { kind: 'updated' } });
+    expect(h.status()).toMatchObject({ purpose: 'update', target: { machine: h.machine.ref }, step: 'done', outcome: { kind: 'updated' } });
     expect(h.status().steps.map((s) => s.id)).toEqual(['connecting', 'checking', 'installing', 'done']);
     expect(h.links.read(null)[0]!.mawsd).toEqual({ sha: APP.sha, stands: 'same', against: APP.sha });
     expect(h.hub.mints).toEqual([]);

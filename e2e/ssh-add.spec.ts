@@ -196,9 +196,10 @@ test('a typed target starts: its sheet is named as it was typed, and ssh is give
     await picker(page).getByRole('textbox', { name: ADD.typedPlaceholder }).fill('dev@build-box.example.com:2222');
     await picker(page).getByRole('button', { name: ADD.connectButton, exact: true }).click();
     await expect(sheet(page).getByText(ADD.addTitle('dev@build-box.example.com:2222'), { exact: true }).first()).toBeVisible({ timeout: 15_000 });
-    await expect(sheet(page)).toHaveAttribute('data-ssh-add-step', /ready|failed|done/, { timeout: 30_000 });
-    const ports = o.scene.log().filter((entry) => entry.argv !== undefined && entry.argv.some((arg, at) => arg === '-p' && entry.argv![at + 1] === '2222'));
-    expect(ports.length, 'ssh started with -p 2222').toBeGreaterThan(0);
+    await expect(sheet(page)).toHaveAttribute('data-ssh-add-step', 'ready', { timeout: 30_000 });
+    const masters = o.scene.log().filter((entry) => entry.argv?.includes('-M') === true && !entry.argv.includes('-G'));
+    expect(masters.length, 'a master was started').toBeGreaterThan(0);
+    for (const master of masters) expect(master.argv!.some((arg, at, argv) => arg === '-p' && argv[at + 1] === '2222'), 'the master is given -p 2222').toBe(true);
   } finally {
     await closed(o);
   }

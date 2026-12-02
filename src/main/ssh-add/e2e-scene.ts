@@ -163,6 +163,7 @@ export function sceneOf(scene: Scene, fixture: Fixture, reread: () => Scene['enr
             clearInterval(poll);
             resolve({ ok: false, reason: 'cancelled', kept: false });
           }, 200);
+          poll.unref(); // a hold the spec never releases does not keep the app alive at its close
         });
       if (answer === 'cancelled') return { ok: false, reason: 'cancelled', kept: false };
       if (answer !== 'ok') {

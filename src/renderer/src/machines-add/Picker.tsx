@@ -18,7 +18,8 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { SshHosts } from '@shared/ipc/schema/ssh';
 import { ipc } from '../ipc/client';
 import { closeDialog, openDialog, type AddMachineChat } from '../sessions/dialogs';
-import { readMachines, tabProject, type MachineChoice } from '../sessions/remote-setup';
+import type { MachineRef } from '@shared/machine/ref';
+import { readMachines, tabProject, upOverRl2, type MachineChoice } from '../sessions/remote-setup';
 import { chooseSpawnTarget } from '../sessions/remote-spawn';
 import { Sheet, SheetForm } from '../sessions/Sheet';
 import { PRIMARY } from '../sessions/ui';
@@ -39,24 +40,28 @@ export function hostDetail({ literal }: Pick<Host, 'literal'>): string {
 
 const OPTION = 'flex min-h-7 min-w-0 cursor-default items-center gap-2 rounded-sm px-2 py-1 text-left outline-none select-none hover:bg-bg-hover focus-visible:bg-bg-hover aria-disabled:hover:bg-transparent';
 
-/** The menu's choices for the chat's project, read as the picker opens and again as the roster changes; null with no chat. */
+/**
+ * The menu's choices for the chat's project, read as the picker opens and again as the roster changes; null with no chat,
+ * and null while a read of the roster now is pending, so a choice read before a machine went down is never offered.
+ */
 function useChoices(chat: AddMachineChat | null): MachineChoice[] | null {
   const registry = useSessions((s) => (chat === null ? null : (s.unstarted.get(chat.appSessionId)?.registry ?? null)));
   const roster = useMachines((s) => s.machines);
-  const [choices, setChoices] = useState<MachineChoice[] | null>(null);
+  const [read, setRead] = useState<{ of: typeof roster; choices: MachineChoice[] } | null>(null);
   useEffect(() => {
     if (chat === null) return;
     let live = true;
-    void readMachines(tabProject(chat.projectId, registry)).then((found) => live && setChoices(found));
+    void readMachines(tabProject(chat.projectId, registry)).then((found) => live && setRead({ of: roster, choices: found }));
     return () => {
       live = false;
     };
   }, [chat, registry, roster]);
-  return choices;
+  return read !== null && read.of === roster ? read.choices : null;
 }
 
 export function Picker({ chat }: { chat: AddMachineChat | null }) {
   const [hosts, setHosts] = useState<SshHosts | null>(null);
+  const [hostsFailed, setHostsFailed] = useState<string | null>(null); // the read itself failed, not the config
   const [typed, setTyped] = useState(false);
   const [text, setText] = useState('');
   const [refusal, setRefusal] = useState<readonly string[] | null>(null);
@@ -75,8 +80,8 @@ export function Picker({ chat }: { chat: AddMachineChat | null }) {
       if (!live) return;
       if (result.ok) setHosts(result.value);
       else {
-        unanswered('ssh.hosts', result.error);
-        setHosts({ hosts: [], problem: result.error.message });
+        setHostsFailed(unanswered('ssh.hosts', result.error)[0]);
+        setHosts({ hosts: [], problem: null });
       }
     });
     return () => {
@@ -98,7 +103,8 @@ export function Picker({ chat }: { chat: AddMachineChat | null }) {
   };
   const choose = (machine: NonNullable<Host['machine']>) => {
     const choice = choices?.find((c) => c.kind === 'ready' && c.target.machine === machine.ref);
-    if (chat === null || choice?.kind !== 'ready') return;
+    // asked again as it is pressed: the machine may have gone down since the choices were read
+    if (chat === null || choice?.kind !== 'ready' || !upOverRl2(useMachines.getState().machines.get(machine.ref as MachineRef))) return;
     chooseSpawnTarget(chat.appSessionId, chat.projectKey, choice.target);
     if (opener?.isConnected) opener.focus({ preventScroll: true });
     closeDialog();
@@ -153,7 +159,7 @@ export function Picker({ chat }: { chat: AddMachineChat | null }) {
     void start({ target: { typed: text.trim() }, purpose: 'add' });
   };
 
-  const emptyLine = hosts === null ? null : hosts.problem !== null ? ADD.unread : hosts.hosts.length === 0 ? ADD.noHosts : shown.length === 0 ? ADD.noMatch : null;
+  const emptyLine = hosts === null ? null : hostsFailed !== null ? hostsFailed : hosts.problem !== null ? ADD.unread : hosts.hosts.length === 0 ? ADD.noHosts : shown.length === 0 ? ADD.noMatch : null;
 
   return (
     <Sheet title={ADD.pickerTitle} width="w-[min(480px,90vw)]" onEscapeKeyDown={escape} data-add-machine-picker="">
@@ -220,9 +226,11 @@ function HostRow({ host, chat, choices, onPick, onChoose, onUpdate }: { host: Ho
   const reasonId = useId();
   const detail = hostDetail(host);
   const machine = host.machine;
+  const up = useMachines((s) => machine !== null && upOverRl2(s.machines.get(machine.ref as MachineRef)));
   const choice = machine === null ? undefined : choices?.find((c) => (c.kind === 'ready' ? c.target.machine : c.machine) === machine.ref);
-  const ready = machine !== null && chat !== null && choice?.kind === 'ready';
-  const reason = choice?.kind === 'closed' ? choice.words : null;
+  const ready = machine !== null && chat !== null && up && choice?.kind === 'ready';
+  const notConnected = machine !== null && !up; // the coordinator's ruling: "Enrolled as {name} · Not connected"
+  const reason = notConnected ? null : choice?.kind === 'closed' ? choice.words : null;
   const closed = machine !== null && !ready;
   const label = (
     <span className="flex min-w-0 flex-1 flex-col">
@@ -231,7 +239,17 @@ function HostRow({ host, chat, choices, onPick, onChoose, onUpdate }: { host: Ho
           {host.alias}
         </span>
         {detail !== '' && <span className="min-w-0 truncate text-fg-muted">{detail}</span>}
-        {machine !== null && <span className="ml-auto shrink-0 text-fg-muted">{ADD.enrolledAs(machine.name)}</span>}
+        {machine !== null && (
+          <span className="ml-auto shrink-0 text-fg-muted">
+            {ADD.enrolledAs(machine.name)}
+            {notConnected && (
+              <>
+                {' · '}
+                <span id={reasonId}>{ADD.notConnected}</span>
+              </>
+            )}
+          </span>
+        )}
       </span>
       {reason !== null && (
         <span id={reasonId} className="text-fg-muted">
@@ -246,7 +264,7 @@ function HostRow({ host, chat, choices, onPick, onChoose, onUpdate }: { host: Ho
         role="option"
         aria-selected={false}
         aria-disabled={closed || undefined}
-        aria-describedby={reason === null ? undefined : reasonId}
+        aria-describedby={reason === null && !notConnected ? undefined : reasonId}
         tabIndex={-1}
         onClick={() => (machine === null ? onPick() : ready ? onChoose(machine) : undefined)}
         className={`${OPTION} flex-1`}

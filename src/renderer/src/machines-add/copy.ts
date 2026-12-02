@@ -74,6 +74,10 @@ export const ADD = {
   approve: 'Approve…',
   continue: 'Continue',
   connectButton: 'Connect',
+  // the owner's coordinator's rulings (M6's review): a linked machine that isn't up, in the reason slot greyed rows use;
+  // a failed `ssh.*` call in these dialogs, under the control that sent it
+  notConnected: 'Not connected',
+  couldNot: 'MAWS couldn’t do that. Try again.',
   copy: 'Copy',
   technical: 'Technical details',
 } as const;

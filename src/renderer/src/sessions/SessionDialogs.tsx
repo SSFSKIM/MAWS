@@ -68,7 +68,7 @@ export function SessionDialogs() {
     case 'addMachine': // board 934: Add machine… and the Org page's Enroll a machine…
       return <Picker chat={open.chat} />;
     case 'sshAdd': // board 934: the run's sheet; one component across Try again, which moves it to the new run
-      return <RunSheet chat={open.chat} run={open.run} again={open.again} />;
+      return <RunSheet chat={open.chat} run={open.run} />;
     case 'confirm':
       return (
         <Sheet title={open.title}>
