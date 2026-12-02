@@ -8,9 +8,10 @@
 // requests through the real card's renderer, so the waiting question's form stands in the row of its call (Proof 3,
 // `synthetic/questions`). UX wave U2b (M6): `foldsFile` hands the transcript the runs of a to-human folds file as its stored
 // summaries, as the session's slot hands it what the window read of the mod's file, so a scene measures the labelled
-// record lines. UX wave U3b, landing 2 (M11): the session's transcript opts into the transcript keys as a session pane's
-// does, and `key` runs one on it as the app's handler would (its find bar, its prompt steps and arrows); `deriveTurn`
-// times one turn's derivation for the measured scenes of find.
+// record lines. UX wave U3b, landing 2 (M11): once a scene asks (`keys`), the session's transcript opts into the transcript
+// keys as a session pane's does, and `key` runs one on it as the app's handler would (its find bar, its prompt steps and
+// arrows); until then it is mounted as before, so the measured scenes that compare base and landing read the same mount;
+// `deriveTurn` times one turn's derivation for the measured scenes of find.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import type { AppSessionId, AttentionId, MessageUuid } from '@shared/graph/ids';
@@ -63,6 +64,7 @@ export function Harness() {
   const [cards, setCards] = useState(false);
   const [realCards, setRealCards] = useState(false); // UX wave U1b: the real card's renderer, from the first `raise`
   const [stored, setStored] = useState<readonly StoredRun[] | null>(null); // UX wave U2b: the folds file's runs, if one was handed in
+  const [keys, setKeys] = useState(false); // UX wave U3b, landing 2 (M11): the transcript keys, once a scene opts in
   const summaries = useMemo(() => (stored === null ? undefined : { stored, moved: noMoments }), [stored]); // `moved` as the product hands it, so its per-change watch is inside the measured reading
   const sessionRef = useRef<HarnessSession | null>(null);
   const listRef = useRef<TranscriptListHandle>(null);
@@ -105,6 +107,7 @@ export function Harness() {
       },
       pause: () => current().player.pause(),
       step: () => current().player.step(),
+      seek: (seq) => current().player.seek(seq),
       turnId: (n) => current().turnId(n),
       expandAll: async (options) => {
         useTranscriptStore.getState().expandAll(current().key, options);
@@ -176,10 +179,11 @@ export function Harness() {
         flushSync(() => setStored(runs ?? []));
         return runs === null ? null : runs.length;
       },
+      keys: (on) => flushSync(() => setKeys(on)),
       key: (id) => {
         current();
         const controls = paneControlsIn(document.body);
-        if (!controls) throw new Error('no transcript registered its keys');
+        if (!controls) throw new Error('no transcript registered its keys (a scene opts in with `keys(true)`)');
         PANE_KEYS[id](controls);
       },
       deriveTurn: (n) => {
@@ -264,7 +268,7 @@ export function Harness() {
       </div>
       {session ? (
         <div className="flex min-h-0 flex-1">
-          <Transcript key={session.id} source={session.source} variant="session" actions={actions} rewind={rewind} renderRequest={cards ? exampleRequestCard : realCards ? renderSessionRequest : undefined} handle={listRef} className="min-w-0 flex-1" ownerLane={session.ownerLane} summaries={summaries} navigationKeys />
+          <Transcript key={session.id} source={session.source} variant="session" actions={actions} rewind={rewind} renderRequest={cards ? exampleRequestCard : realCards ? renderSessionRequest : undefined} handle={listRef} className="min-w-0 flex-1" ownerLane={session.ownerLane} summaries={summaries} navigationKeys={keys} />
           {child && (
             <section className="flex w-[44%] min-w-0 flex-col border-l border-border" aria-label="Child transcript" data-harness-child="">
               <div className="flex items-center justify-between border-b border-border bg-bg-raised px-3 py-1 text-ui-sm text-fg-muted">

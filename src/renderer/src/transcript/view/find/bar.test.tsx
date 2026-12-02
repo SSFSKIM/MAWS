@@ -141,6 +141,15 @@ describe('the find bar', () => {
     expect(spoken()).toBe('No results');
   });
 
+  // M11's measured scenes read a pass's ends from the bar's own attribute, which costs the product nothing
+  it('carries its search’s phase: idle below the minimum, then ready with the count', async () => {
+    const { find } = await mounted();
+    await opened(find);
+    expect(bar()!.getAttribute('data-phase')).toBe('idle');
+    await typed('gauge');
+    expect(bar()!.getAttribute('data-phase')).toBe('ready');
+  });
+
   it('steps on Enter and back on ⇧Enter, wrapping, and the field keeps the keyboard; Enter while an input method composes does nothing', async () => {
     const { find } = await mounted();
     await opened(find);

@@ -84,7 +84,8 @@ function OpenBar({ controller, focusRequest, takeFocus, list, onClose, state }: 
   const count = countOf(state);
   const told = count.shown !== count.spoken;
   return (
-    <div ref={root} role="search" aria-label={FIND.label} data-transcript-find="" className="transcript-find" onKeyDown={onBarKey}>
+    // `data-phase`: the search's state as drawn, which a measured scene reads to bound a pass (no style reads it)
+    <div ref={root} role="search" aria-label={FIND.label} data-transcript-find="" data-phase={state.phase} className="transcript-find" onKeyDown={onBarKey}>
       <div className="transcript-find-row">
         <input
           ref={field}

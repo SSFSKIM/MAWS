@@ -247,10 +247,12 @@ export function synthesise({ turns, seed, streamLast = false, bigTurn, bigAnswer
         }
       }
     }
-    const groups = turn === bigTurn?.turn ? 0 : random.int(0, 3);
+    // the big turn does no ordinary work: no group, no receipt, no denial (and no agents, below)
+    const big = turn === bigTurn?.turn;
+    const groups = big ? 0 : random.int(0, 3);
     const categories: number[] = [];
-    if (turn % 5 === 0) categories.push(2); // a receipt every fifth turn
-    let denied = turn % 40 === 0; // a denial every fortieth turn
+    if (turn % 5 === 0 && !big) categories.push(2); // a receipt every fifth turn
+    let denied = turn % 40 === 0 && !big; // a denial every fortieth turn
     const denials: { toolName: string; toolUseId: ToolUseId; toolInput: unknown }[] = [];
     for (let g = 0; g < Math.max(groups, categories.length, denied ? 1 : 0); g += 1) {
       const api = nextApi();
@@ -267,7 +269,7 @@ export function synthesise({ turns, seed, streamLast = false, bigTurn, bigAnswer
         } else toolCall(api, c + 1, id, name, input, result);
       }
     }
-    if (turn % 10 === 0 && turn !== bigTurn?.turn) subagents(turn, nextApi(), 0);
+    if (turn % 10 === 0 && !big) subagents(turn, nextApi(), 0);
 
     const api = nextApi();
     if (last && streamLast) {

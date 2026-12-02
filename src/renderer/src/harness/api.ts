@@ -23,7 +23,8 @@ export interface HarnessApi {
   load(fixture: string): Promise<HarnessLoad>;
   play(speed?: number): void;
   pause(): void;
-  step(): void;
+  step(): void; // releases the next event, one batch
+  seek(seq: number): void; // releases every event before `seq` as one batch (UX wave U3b, landing 2, M11)
   turnId(n: number): string; // the n-th turn's id (1-based, reading order); rows carry it as `data-turn-id`
   expandAll(options?: { cells?: boolean }): Promise<void>; // every turn and group; with `cells`, every cell's detail too
   expandTurn(n: number): Promise<void>;
@@ -49,9 +50,13 @@ export interface HarnessApi {
   // its stored summaries; answers how many runs it read, or null for a file not of the contract's shape (no runs). The
   // next load drops them.
   foldsFile(text: string): number | null;
-  // UX wave U3b, landing 2 (M11): one of the five transcript keys, as the app's handler runs it once it has picked the
-  // session pane (`PANE_KEYS`, with the keyboard's argument), on the page's one transcript, which opts into the keys as a
-  // session pane's does; a scene's keys never reach the menu, so a scene stands for the key through this
+  // UX wave U3b, landing 2 (M11): the page's one transcript opts into the transcript keys as a session pane's does (its
+  // controls registered, its arrows between messages), or out again; off until a scene asks, so a scene that never uses
+  // them (the measured anchoring scene, read base against landing) mounts the transcript as before
+  keys(on: boolean): void;
+  // One of the five keys, as the app's handler runs it once it has picked the session pane (`PANE_KEYS`, with the
+  // keyboard's argument), on that transcript; throws while it has not opted in. A scene's keys never reach the menu, so
+  // a scene stands for the key through this
   key(id: PaneKey): void;
   // The milliseconds of one derivation of the n-th turn with its work open (`expandedTurnRows`, the unit find's first pass
   // derives a turn by), against the store's state of the moment (acceptance 26's budget for one very large turn)

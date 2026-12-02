@@ -98,12 +98,16 @@ describe('synthetic transcript with one very large turn or answer', () => {
     return events.slice(starts[n - 1], starts[n] ?? events.length);
   };
 
-  it('gives the big turn exactly its calls, in runs of twenty, every tenth a shell call named by its number, and no agents', () => {
-    const events = synthesise({ turns: 40, seed: 1, bigTurn: { turn: 17, calls: 2_000 } });
+  // turn 40 is a turn of every ordinary extra (a receipt every fifth, agents every tenth, a denial every fortieth), and the
+  // big turn has none of them: every call it makes is one of its own
+  it('gives the big turn exactly its calls, in runs of twenty, every tenth a shell call named by its number, and no other work', () => {
+    const events = synthesise({ turns: 40, seed: 1, bigTurn: { turn: 40, calls: 2_000 } });
     for (const event of events) SessionEventSchema.parse(event);
-    const turn = turnOf(events, 17);
+    const turn = turnOf(events, 40);
     const uses = byKind(topLevel(turn), 'tool.use');
     expect(uses).toHaveLength(2_000);
+    expect(uses.map((use) => use.toolUseId)).toEqual(Array.from({ length: 2_000 }, (_, i) => `toolu_40_big_${i + 1}`));
+    expect(byKind(turn, 'turn.ended')[0].permissionDenials).toEqual([]);
     expect(byKind(turn, 'subagent.started')).toHaveLength(0);
     const swept = uses.filter((use) => use.toolName === 'Bash' && /^Sweep gauge \d+$/.test(String((use.input as { description?: unknown }).description)));
     expect(swept.map((use) => (use.input as { description: string }).description)).toEqual(Array.from({ length: 200 }, (_, i) => `Sweep gauge ${(i + 1) * 10}`));
