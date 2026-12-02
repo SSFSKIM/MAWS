@@ -538,6 +538,17 @@ describe('install --if-newer, under the install lock', () => {
     await expect(install(at('cccccccc', { order: 3 }))).resolves.toMatchObject({ release: { release: '0.0.0-cccccccc', flipped: true } });
   });
 
+  it('a user manager that does not answer under the lock is refused no-user-manager (exit 2), changing nothing', async () => {
+    await install(at('aaaaaaaa', { order: 1 }));
+    const wrapper = readFileSync(wrapperPath(linuxProfile()), 'utf8');
+    managers.userManager = false; // the script's show-environment fails: it prints no user_manager line
+    managers.calls.length = 0;
+    await expect(install(at('bbbbbbbb', { order: 2 }))).rejects.toMatchObject({ name: 'UnitError', code: 2, message: expect.stringContaining('no user manager') });
+    expect(readlinkSync(current())).toBe('releases/0.0.0-aaaaaaaa');
+    expect(readFileSync(wrapperPath(linuxProfile()), 'utf8')).toBe(wrapper);
+    expect(managers.calls.map((call) => call.split(' ')[0])).toEqual(['sh']); // read, and nothing else touched
+  });
+
   it('runs the probe’s own unit script on the machine: the manager’s merged environment, read as the probe reads it', async () => {
     const bin = join(home, 'stub-bin');
     mkdirSync(bin);
@@ -560,6 +571,9 @@ describe('install --if-newer, under the install lock', () => {
     environment.value = `MAWS_USER_DATA=${linuxProfile()}`;
     systemctl();
     await expect(installDaemon({ profileDir: linuxProfile(), label: 'dev.maws.mawsd', program: at('aaaaaaaa', { order: 1 }), ifNewer: true }, real)).resolves.toMatchObject({ release: { flipped: true } });
+    writeFileSync(join(bin, 'systemctl'), '#!/bin/sh\necho "Failed to connect to bus" >&2\nexit 1\n', { mode: 0o755 }); // no user manager reached
+    await expect(installDaemon({ profileDir: linuxProfile(), label: 'dev.maws.mawsd', program: at('bbbbbbbb', { order: 2 }), ifNewer: true }, real)).rejects.toMatchObject({ name: 'UnitError', code: 2 });
+    expect(readlinkSync(current())).toBe('releases/0.0.0-aaaaaaaa');
   });
 
   it('--unprivileged starts no sudo where sudo -n would succeed, and a lingering it cannot enable answers linger with the user', async () => {

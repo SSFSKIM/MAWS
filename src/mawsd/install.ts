@@ -194,16 +194,16 @@ async function activate(options: InstallOptions, deps: InstallDeps, unit: Unit, 
   // board ticket 934 (A20): what the app checked over SSH is stale by the time it holds the lock, and an install since may
   // have pointed the canonical unit at another profile, which this one would point back. The unit is established again
   // here, by the probe's own script and rule (src/shared/daemon/unit-profile.ts), before anything changes; whatever is not
-  // established is refused, changing nothing
+  // established is refused, changing nothing. A user manager that does not answer is refused as no-user-manager (exit 2),
+  // here too: the unit it would run cannot be established, and nothing is to change before that is known
   if (pack !== null && options.ifNewer) {
     const read = deps.run('sh', ['-c', UNIT_PROFILE_SCRIPT]);
     const { values, unreadables } = readUnitLines(read.stdout);
+    if (read.status === 0 && values.get('user_manager') !== 'yes') throw new UnitError('--if-newer: systemctl --user reached no user manager, so mawsd.service cannot be established; nothing was changed', 2);
     const refused =
       read.status !== 0
         ? { why: `mawsd.service's profile could not be read: the check exited ${read.status ?? 'on a signal'}${read.stderr.trim() === '' ? '' : `: ${read.stderr.trim()}`}` }
-        : values.get('user_manager') === 'yes'
-          ? unitProfileRefusal(unitProfileOf(values, unreadables), profileDir)
-          : null; // no user manager answered: no unit runs here, and activating one fails on its own
+        : unitProfileRefusal(unitProfileOf(values, unreadables), profileDir);
     if (refused !== null) throw new InstallRefusal('other-profile', `--if-newer: ${refused.why}, not ${profileDir}; nothing was changed`);
   }
 

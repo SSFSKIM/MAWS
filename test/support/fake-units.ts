@@ -22,9 +22,9 @@ export class FakeManagers {
   linger = false;
   lingerNeedsSudo = false;
   sudoAllowed = true;
-  // board ticket 934: what the unit profile script (`sh -c`, src/shared/daemon/unit-profile.ts) prints; empty: no user
-  // manager answered it
-  unitLines = '';
+  // board ticket 934: what the unit profile script (`sh -c`, src/shared/daemon/unit-profile.ts) prints; null: what it
+  // prints for userManager with no mawsd.service loaded (nothing when no user manager answers)
+  unitLines: string | null = null;
 
   // Scripted answers: a call beginning with `prefix` gets `result`, `times` times, before the fake's own logic answers it.
   private readonly scripted: { prefix: string; result: CommandResult; left: number }[] = [];
@@ -46,7 +46,7 @@ export class FakeManagers {
       scripted.left -= 1;
       return scripted.result;
     }
-    if (command === 'sh' && args[0] === '-c') return ok(this.unitLines);
+    if (command === 'sh' && args[0] === '-c') return ok(this.unitLines ?? (this.userManager ? 'user_manager=yes\nunit_load=not-found\n' : ''));
     if (command === 'launchctl') return this.launchctl(args);
     if (command === 'systemctl') return this.systemctl(args);
     if (command === 'loginctl') return this.loginctl(args, false);
