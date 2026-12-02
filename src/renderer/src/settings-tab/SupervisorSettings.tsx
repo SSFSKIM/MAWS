@@ -172,7 +172,7 @@ function IdleExit({ settings }: { settings: Settings }) {
     return writeSettings({ supervisor: { idleExitMinutes: minutes } });
   });
   return (
-    <Setting row="supervisor.idleExit" state={server ? (saved === null ? 'serverNever' : 'serverMinutes') : saved === null ? 'never' : 'minutes'} values={{ minutes: saved === null ? null : String(saved) }}>
+    <Setting row="supervisor.idleExit" label={server ? SUPERVISOR.idleServer : undefined} state={server ? (saved === null ? 'serverNever' : 'serverMinutes') : saved === null ? 'never' : 'minutes'} values={{ minutes: saved === null ? null : String(saved) }}>
       <input aria-label={SUPERVISOR.idleField} inputMode="numeric" placeholder={SUPERVISOR.idleNever} {...field} className={`${INPUT} max-w-[90px] tabular-nums`} />
       <span className="text-ui-sm text-fg-muted">{SUPERVISOR.idleUnit}</span>
     </Setting>

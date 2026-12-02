@@ -227,7 +227,8 @@ describe('the idle time on a server (board 951)', () => {
     [null, SERVER_NEVER],
   ])('with the idle time %s, the note says what a server stops', async (minutes, note) => {
     await renderGroup(onA('server'), withIdle(minutes));
-    expect(screen.getByRole('group', { name: 'Stop idle sessions after', description: note })).toBe(row('Stop idle sessions after'));
+    expect(screen.getByRole('group', { name: 'Exit the background service after', description: note })).toBe(row('Exit the background service after')); // what it sets there
+    expect(screen.queryByRole('group', { name: 'Stop idle sessions after' })).toBeNull();
   });
 
   it('keeps the laptop’s note on a laptop', async () => {
