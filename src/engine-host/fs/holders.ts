@@ -255,15 +255,25 @@ export class HolderRegistry {
     const ids = filter.sessionIds === null ? null : new Set(filter.sessionIds);
     const directories = filter.directories === null ? null : new Set(await Promise.all(filter.directories.map(canonicalDirectory)));
     const answer: { sessionId: SessionId; holder: Holder; cwd: string | null; entrypoint?: string }[] = [];
-    const rows: { sessionId: SessionId; holder: Holder; record: LiveSessionRecord }[] = this.foreign.map((record) => ({ sessionId: record.sessionId as SessionId, holder: this.holderFor(record, record.sessionId as SessionId), record }));
+    const rows: { sessionId: SessionId; holder: Holder; record: LiveSessionRecord; fence?: true }[] = this.foreign.map((record) => ({ sessionId: record.sessionId as SessionId, holder: this.holderFor(record, record.sessionId as SessionId), record }));
     // Board 940 (§2): custody names no process, but holds its session: a row under that session, with the folder and
     // entrypoint of the record that gives it. It answers a read about that record's session too (the parked old one):
     // a guard about X must not read it released while its session moves, before X's file names Y (M2's review)
     for (const [sessionId, { holder, via }] of this.held) if (via !== undefined && isCustody(holder)) rows.push({ sessionId, holder, record: via });
-    for (const { sessionId, holder, record } of rows) {
+    // Once the worker's record holds the successor, a read about the old session still meets the move while it lasts
+    // (PARK_RESOLVE_MS from the park): the index may not have re-pointed the record yet, and a guard about X that read it
+    // released would resume X in a second process. That row fences the guard and names no process (custody's form): the
+    // worker is stopped only by a guard that asks about the successor itself (the panel's scalpel-2#1)
+    const now = this.now();
+    for (const park of [...this.parked.values(), ...this.handoffs.values()]) {
+      if (now - park.at > PARK_RESOLVE_MS) continue;
+      const worker = this.foreign.find((record) => record.jobId === park.jobId && record.sessionId !== park.sessionId);
+      if (worker !== undefined) rows.push({ sessionId: worker.sessionId as SessionId, holder: { kind: 'background_job', pid: null, jobId: park.jobId }, record: park.record, fence: true });
+    }
+    for (const { sessionId, holder, record, fence } of rows) {
       const cwd = record.cwd === undefined ? null : await canonicalDirectory(record.cwd);
       const giver = isCustody(holder) ? (record.sessionId as SessionId) : sessionId;
-      const matches = (ids === null && directories === null) || ids?.has(sessionId) || ids?.has(giver) || (cwd !== null && directories?.has(cwd));
+      const matches = fence === true ? ids?.has(giver) === true : (ids === null && directories === null) || ids?.has(sessionId) || ids?.has(giver) || (cwd !== null && directories?.has(cwd));
       if (matches) answer.push({ sessionId, holder, cwd, ...(record.entrypoint === undefined ? {} : { entrypoint: record.entrypoint }) });
     }
     return answer;

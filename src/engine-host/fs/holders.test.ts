@@ -548,6 +548,28 @@ describe('a session moving to the background host', () => {
     });
   });
 
+  // the panel's scalpel-2#1: the index may still be deciding the move when the worker registers, and a guard about X that
+  // read it released would resume X in a second process; the row it reads names no process, so it never stops Y
+  describe('the fresh read once the worker holds Y', () => {
+    it('answers a read about X with a row that names no process until the bound, and the worker\'s own row only to a read about Y', async () => {
+      const { holders, terminalPid } = await parkedAt();
+      await fixture.addJob(J, job);
+      await holders.jobChanged(J);
+      await fixture.addRegistryRecord(terminalPid, parked);
+      await holders.refresh();
+      clock += 1_900;
+      const workerPid = live();
+      await fixture.addRegistryRecord(workerPid, worker);
+      const held = { sessionId: Y, holder: { kind: 'background_job', pid: workerPid, jobId: J }, cwd: '/scratch/work', entrypoint: 'cli' };
+      expect(await holders.liveNow({ sessionIds: [X], directories: null })).toEqual([{ sessionId: Y, holder: custody, cwd: '/scratch/work', entrypoint: 'cli' }]);
+      expect(await holders.liveNow({ sessionIds: [Y], directories: null })).toEqual([held]);
+      expect(await holders.liveNow({ sessionIds: null, directories: null })).toEqual([held]);
+      clock += PARK_RESOLVE_MS - 1_900 + 1;
+      expect(await holders.liveNow({ sessionIds: [X], directories: null })).toEqual([]);
+      expect(await holders.liveNow({ sessionIds: [Y], directories: null })).toEqual([held]);
+    });
+  });
+
   describe('/background, which hands off by exiting', () => {
     const SLASH_X = '3edde267-d76b-464e-b492-5133d9608ed3' as SessionId;
     const SLASH_Y = 'b11688d1-cae1-4c11-b869-f15f26b5a760' as SessionId;
