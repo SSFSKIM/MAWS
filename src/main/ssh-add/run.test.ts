@@ -123,6 +123,27 @@ describe('§11: the run, step by step', () => {
     expect(h.status().steps.slice(0, 2)).toEqual([{ id: 'connecting', state: 'failed' }, { id: 'checking', state: 'waiting' }]);
   });
 
+  it("connecting: a changed host key names the entry ssh checked, from ssh's own lines, not the alias", async () => {
+    // OpenSSH's warning for an alias whose HostName and Port lead elsewhere, its known_hosts set in the config
+    const warning = [
+      'Add correct host key in /scratch/custom_known_hosts to get rid of this message.',
+      'Offending ED25519 key in /scratch/custom_known_hosts:7',
+      'Host key for [build-box.example]:2222 has changed and you have requested strict checking.',
+      'Host key verification failed.',
+    ].join('\n');
+    const h = await world();
+    h.openFailure = { reason: 'host-key-changed', technical: warning };
+    await h.run.start(ADD(), WINDOW);
+    await h.until(() => step(h) === 'failed', 'the failure');
+    expect(h.status().failure).toMatchObject({ reason: 'host-key-changed', values: { hostname: '[build-box.example]:2222', file: '/scratch/custom_known_hosts' } });
+    // where ssh's text was cut to the matched words (after an answer, A15), the alias stands, with no file
+    const g = await world();
+    g.openFailure = { reason: 'host-key-changed', technical: 'REMOTE HOST IDENTIFICATION HAS CHANGED' };
+    await g.run.start(ADD(), WINDOW);
+    await g.until(() => step(g) === 'failed', 'the failure');
+    expect(g.status().failure!.values).toEqual({ hostname: 'build-box' });
+  });
+
   it('checking: the facts refuse (A18), the failed step marked and the earlier ones done', async () => {
     for (const [machine, reason] of [
       [{ os: 'Darwin', arch: 'arm64', wrapper: false }, 'mac-no-maws'],
