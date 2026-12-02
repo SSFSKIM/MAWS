@@ -13,7 +13,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { createStore } from 'zustand/vanilla';
 import type { SessionEvent } from '@shared/graph/events';
 import { useTranscriptStore } from '../../../stores/transcript';
-import { builder } from '../../model/test-events';
+import { builder, uuid } from '../../model/test-events';
 import type { OlderPagesState, TranscriptSource } from '../../source/types';
 import { paneControlsIn, type PaneControls } from '../pane-controls';
 import { Transcript, type TranscriptListHandle } from '../Transcript';
@@ -219,6 +219,30 @@ describe('the find bar', () => {
     fireEvent.keyDown(row, { key: 'Escape' });
     expect(bar()).toBeNull();
     expect(document.activeElement).toBe(row);
+  });
+
+  it('counts a prompt once the queue gives it to the transcript, with the transcript’s store unchanged (the confirming review)', async () => {
+    const b = builder();
+    b.turn('u1', 'prompt one');
+    b.text('m1', 0, 'The gauge reads north.');
+    b.end(['u1']);
+    b.turn('u2', 'count slowly');
+    b.emit('user.message', { messageUuid: uuid('s1'), content: 'and the spare gauge', isReplay: false, isSynthetic: false, origin: 'human', bash: null });
+    const source: TranscriptSource = { key: `find-bar-${++keys}`, subscribe: () => () => {}, snapshot: () => Promise.resolve(b.events) };
+    const pane = document.body.appendChild(document.createElement('div'));
+    const draw = (waiting?: 'stacked') => <Transcript source={source} variant="session" navigationKeys browserActivity={false} waiting={waiting} />;
+    const view = render(draw('stacked'), { container: pane.appendChild(document.createElement('div')) });
+    await waitFor(() => expect(useTranscriptStore.getState().entries[source.key!]?.phase).toBe('live'));
+    const find = (paneControlsIn(pane) as PaneControls).find!;
+    await opened(find);
+    await typed('gauge');
+    expect(shown(), 'the stack draws the waiting prompt: one match').toBe('1 / 1');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 600))); // every recount the hydration asked for has run
+    expect(shown()).toBe('1 / 1');
+    const rows = useTranscriptStore.getState().entries[source.key!]!.rows;
+    view.rerender(draw(undefined)); // the stack is gone: the transcript draws the prompt
+    expect(useTranscriptStore.getState().entries[source.key!]!.rows).toBe(rows);
+    await waitFor(() => expect(shown()).toMatch(/ \/ 2$/), { timeout: 2000 });
   });
 
   it('the close button closes it too', async () => {

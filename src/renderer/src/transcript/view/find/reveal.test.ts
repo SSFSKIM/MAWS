@@ -5,7 +5,8 @@
 // here: the geometry is a fake the test holds, and the tests assert what is opened and scrolled, in order.
 import { describe, expect, it } from 'vitest';
 import { FIND_CLIP } from './scope';
-import { revealMatch, type Box, type RevealGeometry } from './reveal';
+import { revealMatch, settleWatching, type Box, type RevealGeometry } from './reveal';
+import { LIST_COMMANDED } from '../../../lane-a/view/reader-intent';
 
 const box = (top: number, bottom: number, left = 0, right = 600): Box => ({ top, bottom, left, right });
 
@@ -57,7 +58,7 @@ function world(html: string) {
     scrollElement: scroller as HTMLDivElement,
     reveal: (rect: { top: number; bottom: number }, avoid?: { top: number; bottom: number }) => log.push(`list ${rect.top}..${rect.bottom}${avoid ? ` clear of ${avoid.top}..${avoid.bottom}` : ''}`),
   };
-  const deps = (passes?: { onOpen?: (id: string) => void; onSettle?: () => void }) => ({
+  const deps = (passes?: { onOpen?: (id: string) => void; onSettle?: () => void; moved?: boolean }) => ({
     list,
     disclosures: {
       isOpen: (id: string) => open.has(id),
@@ -71,11 +72,13 @@ function world(html: string) {
     settle: async () => {
       log.push('settled');
       passes?.onSettle?.();
+      return passes?.moved ?? false;
     },
     stale: () => stale,
     geometry,
   });
   return {
+    scroller,
     el,
     log,
     boxes,
@@ -152,6 +155,32 @@ describe('revealMatch', () => {
     stale.at(box(700, 720));
     await revealMatch(() => stale.range('p'), stale.deps({ onOpen: () => stale.boxes.set(stale.el('bubble'), box(100, 900)), onSettle: () => stale.goStale() }));
     expect(stale.log, 'find moved on while the fold opened: nothing more').toEqual(['open bubble:u1', 'frame', 'list 700..720', 'settled']);
+  });
+
+  it('leaves the list where the reader or a jump put it while the fold opened: no second placement (the confirming review)', async () => {
+    const w = world(`<div data-name="list"><div data-name="bubble" ${FIND_CLIP}="bubble:u1"><p data-name="p">words</p></div></div>`);
+    w.boxes.set(w.el('bubble'), box(100, 400));
+    w.at(box(700, 720));
+    await revealMatch(() => w.range('p'), w.deps({ onOpen: () => w.boxes.set(w.el('bubble'), box(100, 900)), onSettle: () => w.at(box(640, 660)), moved: true }));
+    expect(w.log).toEqual(['open bubble:u1', 'frame', 'list 700..720', 'settled']);
+  });
+
+  describe('what the wait for an opening fold hears (the confirming review)', () => {
+    const scroller = () => document.createElement('div');
+    it('a wheel on the list while it waits', async () => {
+      const list = scroller();
+      expect(await settleWatching(list, async () => void list.dispatchEvent(new WheelEvent('wheel', { deltaY: -40 })))).toBe(true);
+    });
+    it('a command of the list’s handle while it waits (a prompt jump)', async () => {
+      const list = scroller();
+      expect(await settleWatching(list, async () => void list.dispatchEvent(new Event(LIST_COMMANDED)))).toBe(true);
+    });
+    it('not the fold’s growth alone, nor anything after the wait', async () => {
+      const list = scroller();
+      expect(await settleWatching(list, async () => void list.dispatchEvent(new Event('scroll')))).toBe(false);
+      list.dispatchEvent(new Event(LIST_COMMANDED)); // heard by no one now
+      expect(await settleWatching(null, async () => {})).toBe(false);
+    });
   });
 
   it('opens a call’s label cut at the column’s edge, sideways', async () => {

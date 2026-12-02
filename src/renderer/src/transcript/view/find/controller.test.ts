@@ -577,6 +577,33 @@ describe('the to-human view’s closed stretches (decision 28, on a master that 
     expect(ui().openStretches, 'the next match closes it and opens its own').toEqual(new Set([text('h-u2')]));
   });
 
+  it('stepping back to a closed head’s message, whose commentary matches before it: the reveal and the marks take the message’s place in the closed drawing (the confirming review)', async () => {
+    const b = builder();
+    b.turn('u1', 'prompt u1');
+    b.text('h-u1', 0, 'Checking the gauge. <essential>Mind the gauge.</essential>');
+    b.toolUse('t-u1', 'Bash', { command: 'ls' }, 'h-u1', 1);
+    b.result('t-u1', 'ok', { structured: BASH_RESULT('ok') });
+    b.text('a-u1', 0, 'Unmarked answer.');
+    b.end(['u1']);
+    b.turn('u2', 'the gauge prompt');
+    b.text('m-u2', 0, 'Done.');
+    b.end(['u2']);
+    const { controller, store, ui, log, elements, rows, viewFrom } = await harness(b.events, { drawn });
+    store.getState().setToHumanView(KEY, { lane: true, tailMessage: false });
+    elements.set(text('h-u1'), drawnScope('text', 'Mind the gauge.')); // the closed head, as the list draws it
+    const prompt = rows().find((row) => row.kind === 'user' && row.text === 'the gauge prompt')!.id;
+    viewFrom(prompt);
+    controller.open();
+    await search(controller, 'gauge');
+    expect(counted(controller)).toMatchObject({ total: 3, current: 3 });
+    log.length = 0;
+    controller.step(-1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ui().openStretches, 'the message is in sight: the record stays closed').toEqual(new Set());
+    expect(log).toContain('reveal “gauge”');
+    expect(controller.matchesOf(text('h-u1')).map((match) => [match.current, match.closed])).toEqual([[false, null], [true, 0]]);
+  });
+
   it('a closed head with the words in its message and outside it: the match in its message opens nothing, the other opens the stretch, and no step draws the head (the panel’s scalpel-4#5)', async () => {
     const b = builder();
     b.turn('u1', 'prompt u1');

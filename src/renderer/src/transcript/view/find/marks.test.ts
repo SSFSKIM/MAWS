@@ -32,6 +32,15 @@ const match = (scope: string, start: number, end: number, current = false): Find
 const q = (query: string) => fold(query).folded;
 
 describe('registerRowMarks', () => {
+  it('in a closed report head, which draws only its message, marks each shown match by its place in that drawing (the confirming review)', () => {
+    // the open text: “Checking the gauge.” then the message “Mind the gauge.”; closed, the message alone
+    const element = row(`<div ${FIND_PART}="text"><p>Mind the gauge.</p></div>`);
+    const r = registry();
+    registerRowMarks(element, [{ ...match('text', 13, 18), closed: null }, { ...match('text', 29, 34, true), closed: 0 }], q('gauge'), r.fake);
+    expect(r.marked(MARK_CURRENT)).toEqual(['gauge']);
+    expect(r.size(MARK)).toBe(0);
+  });
+
   it('marks each match of each scope, the current one in its own highlight', () => {
     const element = row(`<p ${FIND_PART}="text">The offset, an <code>offset</code> and offsets</p><div ${FIND_PART}="line:c1">read offset.ts</div>`);
     const r = registry();
