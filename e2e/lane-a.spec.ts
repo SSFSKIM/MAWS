@@ -2586,6 +2586,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect.poll(() => bodies(old, 'deliver').map((body) => body.text), { message: 'A’s post out to the old bridge', timeout: 10_000 }).toEqual(['Words in flight.']);
     const keyA = bodies(old, 'deliver')[0]!.key as { writer: string; seq: number };
     await expect(editor(page)).toHaveText('');
+    // a submission locks the composer until its send is answered (the reply clock): B is typed once it takes words again
+    await expect(editor(page), 'the composer takes words again once A’s send is answered').toHaveAttribute('contenteditable', 'true', { timeout: 10_000 });
     await typeAndSend(page, 'Words queued behind.');
     await expect
       .poll(async () => ((await laneAOf(page, c.appId))?.deliveries ?? []).map((d) => [d.key.seq, d.state]), { message: 'the driver holds A out and B queued behind it', timeout: 10_000 })
@@ -2603,21 +2605,23 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     old.move({ successor: move.y });
     old.refuseMoved(keyA);
     await expect.poll(async () => { const s = await laneAOf(page, c.appId); return s === null ? null : { bridge: s.bridge, moving: s.moving ?? false, reason: s.reason }; }, { message: 'the state says the move, never null', timeout: 10_000 }).toEqual({ bridge: 'starting', moving: true, reason: MOVING_WORDS });
-    // C, typed as soon as the state says the move, so its reply clock runs beside A's and B's inside the move's window;
-    // it waits in the successor's lane, gated while its streams are held
+    // C, typed during the move once the composer takes words again (B's send answered): taken by the successor's lane
+    // behind A's and B's places under the next key, and gated while its streams are held
+    await expect(editor(page), 'the composer takes words again once B’s send is answered').toHaveAttribute('contenteditable', 'true', { timeout: 10_000 });
     await typeAndSend(page, 'Words typed during the move.');
-    const typed = strip(page).locator('li', { hasText: 'Words typed during the move.' });
+    await expect
+      .poll(async () => ((await laneAOf(page, c.appId))?.deliveries ?? []).filter((d) => d.key.seq > keyA.seq + 1).map((d) => [d.key.seq, d.state]), { message: 'the successor’s lane holds A’s and B’s places and C, queued under rising keys', timeout: 10_000 })
+      .toEqual([[keyA.seq + 2, 'queued'], [keyA.seq + 3, 'queued'], [keyA.seq + 4, 'queued']]);
     // A1 at the re-point: one record for the conversation, its pane open (the fork's place is checked once the successor's
     // own transcript has been read, below)
     expect((await listed(page)).filter((r) => r.engineSessionId === move.y || r.engineSessionId === move.x).map((r) => r.appId), 'one record for the conversation').toEqual([c.appId]);
-    // the composer stays through the move; the strip reads A and B moved and C waiting, never "May not have arrived"
+    // the composer stays through the move; the strip reads A and B moved, never "May not have arrived"
     await expect(editor(page), 'the composer, not the holder’s notice').toBeVisible();
     await expect(notice(page)).toHaveCount(0);
     await expect(a, 'A carried to the successor, read moved').toHaveAttribute('data-pending-moved', '', { timeout: 10_000 });
     await expect(a).toContainText(MOVED_LINE);
     await expect(b, 'B carried behind it').toHaveAttribute('data-pending-moved', '', { timeout: 10_000 });
     await expect(b).toContainText(MOVED_LINE);
-    await expect(typed, 'C on the strip, waiting').toHaveAttribute('data-pending-send', /^(sending|queued)$/, { timeout: 10_000 });
     await expect(strip(page)).not.toContainText('May not have arrived');
     expect(bodies(worker.bridge, 'deliver').map((body) => body.text), 'nothing posted to the successor while its streams are held').toEqual([]);
     expect(await laneAOf(page, c.appId), 'still the move when C waits').toMatchObject({ bridge: 'starting', moving: true });
