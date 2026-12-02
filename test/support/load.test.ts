@@ -194,6 +194,9 @@ describe('the counted readings and their budget', () => {
     expect(['h4.unwanted.validations', 'h4.unwanted.listeners', 'h4.asks.not-once', 'h4.unscanned'].map((k) => clean.readings[k])).toEqual([0, 0, 0, 0]);
     // a batch that arrived and was not pre-scanned
     expect(countReadings({ counters, bytes: {}, renderer: { ...page, 'ipc.prescan.session.eventBatch': 899 }, seconds: 60, sessions, idle: [], gaps: [], roots: 1 }).readings['h4.unscanned']).toBe(1);
+    // an ask batch counted at intake but never classified is no reading, not a zero
+    const unclassified = Object.fromEntries(Object.entries(page).filter(([name]) => name !== 'ipc.ask.not-once'));
+    expect(countReadings({ counters, bytes: {}, renderer: unclassified, seconds: 60, sessions, idle: [], gaps: [], roots: 1 }).readings['h4.asks.not-once']).toBeNull();
     // nothing to read is no reading: an unshown session with no batch of deltas alone, no prompt ask, no batch, no probe
     const none = countReadings({ counters, bytes: {}, renderer: { 'ipc.deltas.prescan#s2': 300 }, seconds: 60, sessions, idle: [], gaps: [], roots: 1 });
     expect(['h4.unwanted.validations', 'h4.unwanted.listeners', 'h4.asks.not-once', 'h4.unscanned'].map((k) => none.readings[k])).toEqual([null, null, null, null]);

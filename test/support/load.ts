@@ -333,7 +333,8 @@ export function countReadings(input: {
     'spawn.git.other': perMinute(gitForms.filter(([name]) => name !== 'spawn.git.status').reduce((sum, [, n]) => sum + n, 0)) / roots,
     'h4.unwanted.validations': deltasRead ? unshownDeltas('validate') : null,
     'h4.unwanted.listeners': deltasRead ? unshownDeltas('listener') : null,
-    'h4.asks.not-once': counted('ipc.ask.batches') > 0 ? counted('ipc.ask.not-once') : null,
+    // read only when every ask batch was classified (once + not-once = batches): a skipped classification is no reading, never a zero
+    'h4.asks.not-once': counted('ipc.ask.batches') > 0 && counted('ipc.ask.once') + counted('ipc.ask.not-once') === counted('ipc.ask.batches') ? counted('ipc.ask.not-once') : null,
     'h4.unscanned': arrived > 0 ? Math.abs(arrived - counted('ipc.prescan.session.eventBatch')) : null,
   };
   if (gaps.length > 0) {
