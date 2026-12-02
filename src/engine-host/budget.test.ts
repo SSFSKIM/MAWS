@@ -100,6 +100,15 @@ describe('hard reasons', () => {
     expect(hardReasons(plugin('plugin:twin:srv'), new Set(['twin']))).toEqual([]); // the plugin's name is not its server's
   });
 
+  // A bare name the engine says is the person's own (`user`, `project`, `local`) or set at launch (`dynamic`, `sdk`) is not
+  // a plugin's, so a plugin's listing of that name does not hold it; an unreported source keeps the cross-form hold.
+  it("a plugin's listing does not hold a bare server the engine reports as not a plugin's; an unknown source still does", () => {
+    const bare = (source: string | null) => row('a', { mcpServers: [{ name: 'srv', status: 'connected', source }] });
+    for (const source of ['user', 'project', 'local', 'dynamic', 'sdk']) expect(hardReasons(bare(source), new Set(['plugin:twin:srv']))).toEqual([]);
+    expect(hardReasons(bare(null), new Set(['plugin:twin:srv']))).toEqual(['stateful_mcp']);
+    expect(hardReasons(bare('user'), new Set(['srv', 'plugin:twin:srv']))).toEqual(['stateful_mcp']); // listed bare too: exact
+  });
+
   it("ambient tasks are the engine's housekeeping, not the owner's work: they never block, and a real task beside one still does", () => {
     const ambient = { taskId: 't-dream' as never, taskType: 'dream', description: 'memory consolidation', ambient: true };
     expect(hardReasons(row('a', { backgroundTasks: [ambient] }), NONE)).toEqual([]);

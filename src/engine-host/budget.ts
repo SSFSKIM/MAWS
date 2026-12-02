@@ -54,7 +54,7 @@ export function hardReasons(s: EngineSessionStatus, stateful: ReadonlySet<string
   if (s.pendingRequests > 0 || s.pendingPlan !== null) reasons.push('pending_request');
   if (s.queue.length > 0) reasons.push('queued_messages');
   if (s.heldPeerMessages.length > 0) reasons.push('held_peer_message');
-  if (s.mcpServers.some((m) => listedStateful(stateful, m.name) && (m.status === 'connected' || m.status === 'pending'))) reasons.push('stateful_mcp');
+  if (s.mcpServers.some((m) => listedStateful(stateful, m) && (m.status === 'connected' || m.status === 'pending'))) reasons.push('stateful_mcp');
   return reasons;
 }
 

@@ -85,7 +85,7 @@ export function reasonWords(reason: HardReason, status: EngineSessionStatus | nu
     case 'held_peer_message':
       return 'held message';
     case 'stateful_mcp': {
-      const names = (status?.mcpServers ?? []).filter((s) => listedStateful(stateful, s.name) /* board 951: either form of a plugin's server */ && (s.status === 'connected' || s.status === 'pending')).map((s) => s.name);
+      const names = (status?.mcpServers ?? []).filter((s) => listedStateful(stateful, s) /* board 951: either form of a plugin's server */ && (s.status === 'connected' || s.status === 'pending')).map((s) => s.name);
       return names.length > 0 ? `stateful server ${names.join(', ')}` : 'stateful server';
     }
   }
