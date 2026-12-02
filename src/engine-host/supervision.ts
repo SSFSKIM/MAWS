@@ -50,8 +50,9 @@ export const DEFAULT_IDLE_EXIT_MS = 15 * 60_000; // until main's first host.conf
 export const SERVER_RELEASE_MS = 24 * 60 * 60_000; // P5 O2 M2: a server's idle release, by wall clock
 
 // P5 O2 M2 (P5 §2, Decision Logs 29 and 44): the idle release runs while a client is connected too, so a session with
-// no tab is released after the idle time while MAWS is open. The owner's answer on keeping E10's rule (released only
-// once no client is connected, or under an armed exit-when-idle) is open; that reversal is this one constant, `false`.
+// no tab is released after the idle time while MAWS is open. The owner's ruling of 2026-12-02 (charter §19; the
+// perf-under-load spec's DL-8) keeps it and extends it to sessions in tabs, so E10's rule (released only once no client
+// is connected, or under an armed exit-when-idle) is no longer an open question.
 export const RELEASE_WHILE_CONNECTED = true;
 
 export type SupervisorExit = 'idle' | 'stopAll' | 'exitWhenIdle' | 'exit' /* a client's `exit now` */ | 'handover' /* P5 O16 M3b: the drain settled */;
