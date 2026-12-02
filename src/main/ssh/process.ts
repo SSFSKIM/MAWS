@@ -133,7 +133,11 @@ export function collect(child: ChildProcess): Promise<Collected> {
   });
 }
 
-/** A stream's text: its head up to OUTPUT_LIMIT (`clipped` past it), or its last STDERR_TAIL bytes. */
+/**
+ * A stream's text: its head up to OUTPUT_LIMIT (`clipped` past it), or its last STDERR_TAIL bytes from the first line that
+ * starts in them: the line the cut fell in is dropped whole, so no fragment of it (an answer the machine echoed, which
+ * a scrub of whole answers would miss) is kept.
+ */
 export function gather(stream: NodeJS.ReadableStream | null, keep: 'head' | 'tail'): { text(): string; clipped(): boolean } {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -154,7 +158,10 @@ export function gather(stream: NodeJS.ReadableStream | null, keep: 'head' | 'tai
   return {
     text: () => {
       const all = Buffer.concat(chunks);
-      return (keep === 'tail' ? all.subarray(Math.max(0, all.length - STDERR_TAIL)) : all).toString('utf8');
+      if (keep === 'head' || all.length <= STDERR_TAIL) return all.toString('utf8');
+      const tail = all.subarray(all.length - STDERR_TAIL);
+      const start = tail.indexOf(0x0a);
+      return start < 0 ? '' : tail.subarray(start + 1).toString('utf8'); // none: one line longer than the tail, all dropped
     },
     clipped: () => clipped,
   };

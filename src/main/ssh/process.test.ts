@@ -49,12 +49,28 @@ describe('gather', () => {
     const stream = new PassThrough();
     const kept = gather(stream, 'tail');
     stream.write('first line\n');
-    stream.write('x'.repeat(STDERR_TAIL));
+    stream.write(`${'x'.repeat(STDERR_TAIL)}\n`);
     stream.end('last line\n');
     await new Promise((resolve) => stream.on('end', resolve).resume());
     expect(kept.text().endsWith('last line\n')).toBe(true);
     expect(kept.text()).not.toContain('first line');
-    expect(kept.text().length).toBe(STDERR_TAIL);
+    expect(kept.text().length).toBeLessThanOrEqual(STDERR_TAIL);
+  });
+
+  it('drops the line the cut fell in, so no fragment of it (an answer echoed back, say) is kept', async () => {
+    const stream = new PassThrough();
+    const kept = gather(stream, 'tail');
+    const rest = `${'a'.repeat(STDERR_TAIL - 11)}\n`; // the cut falls 10 bytes before the end of the line before it
+    stream.write('first line\n');
+    stream.write('echoed correct-horse-staple-77\n');
+    stream.end(rest);
+    await new Promise((resolve) => stream.on('end', resolve).resume());
+    expect(kept.text()).toBe(rest);
+    const long = new PassThrough();
+    const none = gather(long, 'tail');
+    long.end(`echoed correct-horse-staple-77 ${'b'.repeat(STDERR_TAIL)}`); // one line longer than the tail: nothing of it
+    await new Promise((resolve) => long.on('end', resolve).resume());
+    expect(none.text()).toBe('');
   });
 
   it('says when a stdout passed its limit', async () => {
