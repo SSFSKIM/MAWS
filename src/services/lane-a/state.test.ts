@@ -1,7 +1,7 @@
 // A bridged session's state (P5 O9 M2, Interfaces §A `LaneAState`): what `/status` says it can do, and what its state
 // stream says it is doing.
 import { describe, expect, it } from 'vitest';
-import { classify, SessionFold } from './state';
+import { classify, MOVED_REASON, MOVING_REASON, SessionFold } from './state';
 
 const controls = { model: { available: true } };
 
@@ -131,5 +131,34 @@ describe('the session fold', () => {
     expect(fold.mainTool()).toEqual({ tool: 'Bash', input: { command: 'ls' }, running: false });
     fold.event({ type: 'turn', phase: 'complete', turnId: 't1', agentId: null });
     expect(fold.mainTool()).toBeNull();
+  });
+
+  // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §5 "`moved` outranks live"): the bridge says
+  // `session` `moved` once it learns its session left, and again with the successor, its alias and its socket as each
+  // becomes known; its snapshot carries the same under `sessionInfo.moved`, also after a resync (sminos 1.71.1,
+  // `bridge-moved.tsx`; M0's `race` set recorded the bare word first, the successor 3.6 s later).
+  it('reads the bridge’s word that its session moved, from the stream and from a snapshot, the successor once named', () => {
+    const fold = new SessionFold('s');
+    fold.snapshot({ ...snapshot, turns: [] });
+    expect(fold.moved()).toBeNull();
+    expect(fold.event({ type: 'session', phase: 'moved' })).toBe(true);
+    expect(fold.moved()).toEqual({ successor: null, alias: null });
+    expect(fold.event({ type: 'session', phase: 'moved', successor: 'y-session', alias: 'work-7e' })).toBe(true);
+    expect(fold.moved()).toEqual({ successor: 'y-session', alias: 'work-7e' });
+    expect(fold.event({ type: 'session', phase: 'moved', successor: 'y-session', alias: 'work-7e', socket: '/h/bridge/y-session.sock' })).toBe(false); // nothing the state says
+    // a resync's snapshot carries the move; one that does not (a new process on the old session) has none
+    const again = new SessionFold('s');
+    again.snapshot({ ...snapshot, sessionInfo: { model: 'claude-opus-4-5', moved: { successor: 'y-session' } } });
+    expect(again.moved()).toEqual({ successor: 'y-session', alias: null });
+    again.snapshot({ ...snapshot, sessionInfo: { model: 'claude-opus-4-5', moved: {} } });
+    expect(again.moved()).toEqual({ successor: null, alias: null });
+    again.snapshot(snapshot);
+    expect(again.moved()).toBeNull();
+  });
+
+  it('says the move in the owner’s words, with where it continues once the bridge named it', () => {
+    expect(MOVING_REASON).toBe('moved to the background; connecting');
+    expect(MOVED_REASON(null)).toBe('the session moved to the background (← in the terminal)');
+    expect(MOVED_REASON('work-7e (18d5123e)')).toBe('the session moved to the background (← in the terminal); it continues as work-7e (18d5123e)');
   });
 });

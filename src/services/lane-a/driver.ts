@@ -39,6 +39,15 @@
 //   (./media.ts), retried under its upload id; the roots it wrote are swept once no upload went to them for a day.
 // - The uid boundary (RL §5.11): the driver authenticates nothing and is authorized by the uid, as `sminos steer` is, so
 //   it makes the checks sminos's daemon makes on a remote RPC itself.
+// - Across the move (board 940, docs/doperpowers/specs/2026-12-01-continued-session-design.md, §5): ← in the terminal
+//   moves the session to the background host under a new engine id, and the index re-points the record, naming the old
+//   id in `continuedFrom`. The driver keeps the session and re-points it in place: the old bridge's state stream becomes
+//   a drain, read only for the old sends' fates and closed when none is open, when it ends or at the move's window's end;
+//   the session takes the successor's id with a fresh fold, and its watches and follow start over; the old lane's
+//   unsettled sends keep their places at the head of the successor's lane (./deliveries.ts), which posts nothing until
+//   the successor's bridge is live. Until then, within the window, the state is `starting` with `moving` set, and only a
+//   send is taken. A bridge that says its session moved, with no continuation, reads `none` with where it went: every op
+//   is refused `moved`, a send before any key is taken.
 //
 // The spine's (P5 O3-C; O3 Decision Log 13): a library module under src/services/ (rule A), composed by startSpine
 // while the run holds spine.lock, so O3-D moves it into `mawsd` with the rest of the spine.
@@ -58,12 +67,12 @@ import { createGitRunner, type GitRun } from '../git/runner';
 import { BridgeAgents } from './agents';
 import { BridgeUnreachable, call, subscribe, type BridgeAnswer, type EventStream } from './bridge-client';
 import { decisionFor } from './decisions';
-import { DeliveryLane, fileSeqStore, LANE_TIMING, type LaneTiming, type PostResult, type SeqStore } from './deliveries';
+import { DeliveryLane, fileSeqStore, LANE_TIMING, MOVED_UNKNOWN_REASON, type LaneTiming, type PostResult, type SeqStore } from './deliveries';
 import { bridgeSocket, watchBridgeDir, type BridgeDirWatch } from './discovery';
 import { SessionFollow } from './follow';
 import { sendMedia, uploadRecords } from './media';
 import { NO_SUBAGENTS, Reshaper } from './reshape';
-import { classify, SessionFold, type BridgeState, type MainTool } from './state';
+import { classify, MOVED_REASON, MOVING_REASON, SessionFold, type BridgeState, type MainTool, type Moved } from './state';
 import { TranscriptJobs } from './transcript-jobs';
 import { Work, type Settling } from '../work'; // P5 O3-D M2
 
@@ -76,8 +85,13 @@ export interface LaneATiming {
   dirPollMs: number;
   jobsPollMs: number; // how often a watched session's transcripts are read for its jobs and subagents
   sweepMs: number; // how often the upload roots are swept of those a day old (M7)
+  // Board 940: the move's one window, from the re-point, bounding the drain, a held place and the wait for the successor's
+  // bridge; and, before any re-point, how long a `moved` refusal waits for one
+  moveWindowMs: number;
   lane: LaneTiming;
 }
+
+export const MOVE_WINDOW_MS = 10_000;
 
 export const BRIDGE_SLACK_MS = 2_000; // a bridge command's socket deadline past its `wait`
 
@@ -90,6 +104,7 @@ export const LANE_A_TIMING: LaneATiming = {
   dirPollMs: 2000,
   jobsPollMs: 1000,
   sweepMs: 3600_000,
+  moveWindowMs: MOVE_WINDOW_MS,
   lane: LANE_TIMING,
 };
 
@@ -116,6 +131,7 @@ export interface SessionHold {
   appId: AppSessionId;
   engineSessionId: string | null;
   holder: SessionRecord['holder'];
+  continuedFrom?: readonly string[]; // board 940: the record's superseded engine ids, oldest first (X1)
 }
 
 // What main's own consumers of a bridged session read (P5 O9 M6: its attention items and its digest): its state, whether
@@ -182,6 +198,9 @@ interface Session {
   probing: boolean;
   again: boolean;
   lane: DeliveryLane;
+  previous: DeliveryLane | null; // board 940: the old session's lane, whose entries are reported until they expire
+  move: { timer: NodeJS.Timeout; drain: EventStream | null } | null; // board 940: from the re-point to its window's end
+  moving: boolean; // board 940: from the re-point until the successor's bridge is live, within the window
   watches: Map<string, Watch>;
   modelChain: Promise<unknown>;
   agents: BridgeAgents; // the bridge's, from the state stream: kept while it reconnects, none once the bridge goes
@@ -193,6 +212,8 @@ const NO_BRIDGE = 'this session has no bridge MAWS can drive';
 const record = (value: unknown): Record<string, unknown> | null => (value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []);
 const refused = (code: string, message: string): ControlResult => ({ state: 'refused', code, message });
+// Board 940: where a moved session continues, as its bridge names it (sminos's `movedReason`): the alias and short id
+const movedName = (m: Moved): string | null => (m.successor === null ? null : m.alias !== null ? `${m.alias} (${m.successor.slice(0, 8)})` : m.successor.slice(0, 8));
 
 // `kill(pid, 0)`: delivered means alive, EPERM alive under another user; anything else gone.
 function alive(pid: number): boolean {
@@ -355,6 +376,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
   // `holder`: the holder the probe asked under. The launch that answered is tied to it when neither is tied to another.
   function apply(s: Session, status: Record<string, unknown> | null, holder: string): void {
     if (status === null) {
+      if (s.moving) return; // board 940: the successor's bridge not up yet is not its process gone
       unbridge(s, 'the session’s bridge went away');
       return;
     }
@@ -370,12 +392,20 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
       s.agents.clear(); // nothing drives it: what its bridge held is read again from a stream's snapshot
     }
     if (originOf(s) !== origin) s.follow?.bridgeChanged(); // the held agents' launch was just tied to its holder
+    bridgeUp(s);
     changed(s);
+  }
+
+  // Board 940: the bridge is live and its state stream's snapshot in, so a successor's lane may post, and a move is over.
+  function bridgeUp(s: Session): void {
+    if (s.bridge?.bridge !== 'live' || s.stream === null || !s.snapshotted) return;
+    s.lane.openGate();
+    s.moving = false;
   }
 
   function unbridge(s: Session, reason: string): void {
     closeState(s);
-    if (!holderRuns(s)) s.follow?.processGone(); // its bridge went with its process
+    if (!holderRuns(s) && !custody(s)) s.follow?.processGone(); // its bridge went with its process
     endWatches(s, reason);
     s.agents.clear(); // what the gone bridge held runs no more (its last body kept each spawn)
     s.lane.dropQueued(reason);
@@ -392,6 +422,10 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
     return Number.isSafeInteger(pid) && pid > 0 && processAlive(pid);
   }
 
+  // Board 940: custody, a background job's hold with no pid while the session moves to it (§2): it names no process, so
+  // it is never read as one gone.
+  const custody = (s: Session): boolean => s.holder.startsWith('background_job:null:');
+
   // ---- the state stream -----------------------------------------------------------------------------------------------
   // `holder` and `launch`: the probe that opened this stream, and the child that answered it (`pid`, its own). The held
   // agents are that child's from its snapshot on; until then the last child's, kept while the stream reconnects, are
@@ -402,8 +436,10 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
     if (s.agents.list() === null) s.child = { holder, launch }; // no child's agents are held: what follows is this one's
     const stream: EventStream = subscribe(s.socket.path, {
       onLines: (lines) => {
+        if (s.move?.drain === stream) return drained(s, lines);
         if (s.stream !== stream) return;
         let dirty = false;
+        const movedBefore = s.fold.moved() !== null;
         const toolBefore = JSON.stringify(s.fold.mainTool());
         const agentsBefore = s.agents.version;
         const originBefore = originOf(s);
@@ -417,6 +453,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
             s.agents.snapshot(line.agents);
             s.lane.snapshotArrived();
             s.backoff.holding();
+            bridgeUp(s);
             void probe(s); // a starting bridge's first snapshot: /status again, which names it live
             dirty = true;
           } else if (line.type === 'gap') {
@@ -424,18 +461,103 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
           } else if (line.type === 'delivered' && line.outcome === 'held') {
             if (line.hold === 'panel' || line.hold === 'stalled' || line.hold === null) s.lane.hold(record(line.key) ?? {}, line.hold); // any other: a newer bridge's, unknown here
           } else if (line.type === 'delivered') {
-            const key = record(line.key) ?? {};
-            s.lane.fate(key, String(line.outcome), typeof line.uuid === 'string' ? line.uuid : undefined, typeof line.reason === 'string' ? line.reason : undefined);
+            delivered(s.lane, line);
           } else if (line.type === 'agent') s.agents.event(line);
           else if (s.fold.event(line)) dirty = true;
         }
+        if (!movedBefore && s.fold.moved() !== null) s.lane.awaitMove(); // board 940: nothing more is posted to a bridge that moved
         if (s.agents.version !== agentsBefore || originOf(s) !== originBefore) s.follow?.bridgeChanged();
         if (dirty) changed(s);
         else if (JSON.stringify(s.fold.mainTool()) !== toolBefore) tell(s);
       },
-      onEnd: (reason) => stateEnded(s, stream, reason),
+      onEnd: (reason) => (s.move?.drain === stream ? drainEnded(s) : stateEnded(s, stream, reason)),
     });
     s.stream = stream;
+  }
+
+  // A `delivered` line, for the lane whose sends it names: a hold, or a fate with the bridge's code (board 940: `moved`).
+  function delivered(lane: DeliveryLane, line: Record<string, unknown>): void {
+    const key = record(line.key) ?? {};
+    if (line.outcome === 'held') {
+      if (line.hold === 'panel' || line.hold === 'stalled' || line.hold === null) lane.hold(key, line.hold); // any other: a newer bridge's, unknown here
+      return;
+    }
+    lane.fate(key, String(line.outcome), typeof line.uuid === 'string' ? line.uuid : undefined, typeof line.reason === 'string' ? line.reason : undefined, typeof line.code === 'string' ? line.code : undefined);
+  }
+
+  // ---- the move (board 940) ---------------------------------------------------------------------------------------------
+  // The old bridge's stream after the re-point: read only for the old sends' fates, closed once none is open.
+  function drained(s: Session, lines: Record<string, unknown>[]): void {
+    for (const line of lines) if (line.type === 'delivered' && s.previous !== null) delivered(s.previous, line);
+    if (s.previous?.unsettled !== true) closeDrain(s);
+  }
+
+  // It ended by itself: what it would have named is unknown now.
+  function drainEnded(s: Session): void {
+    closeDrain(s);
+    s.previous?.releaseHeld(MOVED_UNKNOWN_REASON);
+  }
+
+  function closeDrain(s: Session): void {
+    s.move?.drain?.close();
+    if (s.move) s.move.drain = null;
+  }
+
+  // The session continues as `engine`, held by `holder`: re-pointed in place, its unsettled sends kept in their places.
+  function repoint(s: Session, engine: string, holder: string): void {
+    if (s.move !== null) endMove(s); // a second move inside the window: the first one's ends first
+    const drain = s.stream !== null && s.snapshotted ? s.stream : null;
+    if (drain === null) s.stream?.close(); // no snapshot, so no send's fate is on it
+    s.stream = null;
+    if (s.reconnect) clearTimeout(s.reconnect);
+    s.reconnect = null;
+    s.backoff.broke();
+    s.backoff = new Backoff(timing.backoff); // the successor's bridge has failed no subscription yet
+    const old = s.lane;
+    s.engine = engine;
+    s.holder = holder;
+    s.child = null;
+    s.launches = new Map();
+    s.socket = home === null ? { path: '', fits: false } : bridgeSocket(home, engine);
+    s.status = null;
+    s.bridge = null;
+    s.fold = new SessionFold(engine);
+    s.snapshotted = false;
+    s.agents = new BridgeAgents();
+    s.moving = true; // from here on the state says the move, never null
+    s.lane = laneOf(s, true);
+    s.previous = old;
+    try {
+      s.lane.adopt(old);
+    } catch (error) {
+      log(`${engine}: the sends of the session it continues could not be numbered again (${error instanceof Error ? error.message : String(error)})`);
+      old.close('the sends could not be numbered for the session’s successor');
+    }
+    s.move = { drain, timer: setTimeout(() => endMove(s), timing.moveWindowMs) };
+    s.move.timer.unref();
+    if (!old.unsettled) closeDrain(s);
+    if (s.follow !== null) {
+      unfollow(s);
+      follow(s); // the successor's, reading the transcript the record describes
+    }
+    for (const w of [...s.watches.values()]) if (w.stream !== null) watchEnded(s, w, w.stream); // told to start over
+    changed(s);
+    void probe(s);
+  }
+
+  // The move's window ends: the drain is closed, a place still held is unconfirmed, and a successor whose bridge is not
+  // live reads as any session whose bridge is missing or starting, what waits for it refused.
+  function endMove(s: Session): void {
+    if (s.move === null) return;
+    clearTimeout(s.move.timer);
+    closeDrain(s);
+    s.move = null;
+    s.previous?.releaseHeld(MOVED_UNKNOWN_REASON);
+    if (!s.moving) return;
+    s.moving = false;
+    s.lane.refuseWaiting(s.bridge?.reason ?? NO_BRIDGE);
+    if (s.bridge === null) unbridge(s, NO_BRIDGE);
+    changed(s);
   }
 
   function stateEnded(s: Session, stream: EventStream, reason: string): void {
@@ -587,7 +709,16 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
 
   // ---- the state ------------------------------------------------------------------------------------------------------
   function stateOf(s: Session): LaneAState | null {
+    const deliveries = [...(s.previous?.entries() ?? []), ...s.lane.entries()];
+    if (s.moving) {
+      // board 940: between the two bridges, never null, and saying it is a move; only a send is taken
+      return {
+        appSessionId: s.appId, engineSessionId: s.engine, bridge: 'starting', reason: MOVING_REASON, launch: null, sminos: null, ops: [], reads: [], controls: {},
+        ...s.fold.view(), mode: null, deliveries, moving: true,
+      };
+    }
     if (s.bridge === null || s.status === null) return null;
+    const moved = s.fold.moved(); // board 940: `moved` outranks live
     const capabilities = record(s.status.capabilities);
     const controls = record(capabilities?.controls) ?? {};
     const sminos = typeof capabilities?.sminos === 'string' ? capabilities.sminos : null;
@@ -595,8 +726,8 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
     return {
       appSessionId: s.appId,
       engineSessionId: s.engine,
-      bridge: s.bridge.bridge,
-      reason: s.bridge.reason,
+      bridge: moved !== null ? 'none' : s.bridge.bridge,
+      reason: moved !== null ? MOVED_REASON(movedName(moved)) : s.bridge.reason,
       launch: typeof s.status.launch === 'string' ? s.status.launch : null,
       sminos,
       ops: strings(capabilities?.ops),
@@ -604,7 +735,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
       controls: controls as LaneAState['controls'],
       ...view,
       mode: reportsMode(sminos) ? view.mode : null, // its heartbeat's, from a bridge that reports one
-      deliveries: s.lane.entries(),
+      deliveries,
     };
   }
 
@@ -639,24 +770,44 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
       reconnect: null,
       probing: false,
       again: false,
-      lane: new DeliveryLane({ writer, session: hold.engineSessionId, seqs: (seqs ??= fileSeqStore(join(deps.userData, 'lane-a', 'deliveries.json'), log)), launch: () => launchOf(s), post: (body, launch) => post(s, body, launch), changed: () => changed(s), timing: timing.lane }),
+      lane: null as unknown as DeliveryLane, // made below, over the session
+      previous: null,
+      move: null,
+      moving: false,
       watches: new Map(),
       modelChain: Promise.resolve(),
       agents: new BridgeAgents(),
       follow: null,
       gone: false,
     };
+    s.lane = laneOf(s, false);
     return s;
   }
 
+  // The session's delivery lane for its engine session now; a successor's is gated until its bridge is live (board 940).
+  function laneOf(s: Session, gated: boolean): DeliveryLane {
+    return new DeliveryLane({
+      writer, session: s.engine, seqs: (seqs ??= fileSeqStore(join(deps.userData, 'lane-a', 'deliveries.json'), log)), launch: () => launchOf(s), post: (body, launch) => post(s, body, launch),
+      changed: () => changed(s), timing: timing.lane, moveWindowMs: timing.moveWindowMs, gated,
+    });
+  }
+
   function drop(s: Session): void {
+    const shown = s.bridge !== null || s.moving; // its state was not null
     s.gone = true;
     closeState(s);
+    if (s.move !== null) {
+      clearTimeout(s.move.timer);
+      closeDrain(s);
+      s.move = null;
+    }
+    s.moving = false;
     s.follow?.processGone(); // its holder ended: the session's process is gone
     for (const w of [...s.watches.values()]) endWatch(s, w, 'the session left the terminal');
+    s.previous?.close('the session left the terminal');
     s.lane.close('the session left the terminal');
     sessions.delete(s.appId);
-    if (s.bridge !== null) deps.emit('laneA.changed', { appSessionId: s.appId, state: null });
+    if (shown) deps.emit('laneA.changed', { appSessionId: s.appId, state: null });
     for (const listener of listeners) listener(s.appId, null);
     syncDirWatch();
   }
@@ -676,10 +827,23 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
     }
   }
 
+  // Why the session's bridge cannot be driven now, null when it can: board 940's move (only a send is taken, into the
+  // successor's lane) and a bridge that says its session moved come first.
+  function notLive(s: Session | undefined): { code: string; message: string } | null {
+    if (!s) return { code: 'no-bridge', message: NO_BRIDGE };
+    if (s.moving) return { code: 'no-bridge', message: MOVING_REASON };
+    if (s.bridge === null) return { code: 'no-bridge', message: NO_BRIDGE };
+    const moved = s.fold.moved();
+    if (moved !== null) return { code: 'moved', message: MOVED_REASON(movedName(moved)) };
+    if (s.bridge.bridge !== 'live') return { code: 'no-bridge', message: s.bridge.reason ?? NO_BRIDGE };
+    return null;
+  }
+
   function liveFor(appId: AppSessionId, op: string): Session | ControlResult {
     const s = sessions.get(appId);
-    if (!s || s.bridge === null) return refused('no-bridge', NO_BRIDGE);
-    if (s.bridge.bridge !== 'live') return refused('no-bridge', s.bridge.reason ?? NO_BRIDGE);
+    if (s?.moving === true && op === 'deliver') return s; // waits in the successor's lane
+    const not = notLive(s);
+    if (not !== null || !s) return refused(not?.code ?? 'no-bridge', not?.message ?? NO_BRIDGE);
     const capabilities = record(s.status?.capabilities);
     if (!strings(capabilities?.ops).includes(op)) return refused('unsupported', `not in this session’s sminos${typeof capabilities?.sminos === 'string' ? ` (${capabilities.sminos})` : ''}`);
     return s;
@@ -734,7 +898,8 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
 
   async function answer(appId: AppSessionId, request: string, given: RequestAnswer): Promise<LaneAAnswerOutput> {
     const s = sessions.get(appId);
-    if (!s || s.bridge?.bridge !== 'live') return { outcome: 'refused', code: 'no-bridge', message: s?.bridge?.reason ?? NO_BRIDGE };
+    const not = notLive(s);
+    if (not !== null || !s) return { outcome: 'refused', code: not?.code ?? 'no-bridge', message: not?.message ?? NO_BRIDGE };
     const launch = launchOf(s);
     const path = `/requests/${encodeURIComponent(request)}`;
     let current: BridgeAnswer;
@@ -829,7 +994,11 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
         }
         return;
       }
-      if (s) drop(s); // a new engine id is a new transcript: nothing follows one into the other
+      if (s && hold.continuedFrom?.includes(s.engine) === true) {
+        repoint(s, hold.engineSessionId!, holder); // board 940: the same conversation, continued under a new id
+        return;
+      }
+      if (s) drop(s); // a new engine id is a new transcript (a `/clear`, a continuation undone): nothing follows one into the other
       const fresh = create(hold as SessionHold & { engineSessionId: string }, holder);
       sessions.set(hold.appId, fresh);
       syncDirWatch();
@@ -850,7 +1019,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
     },
     watch(appId, client) {
       const s = sessions.get(appId);
-      if (!s || (s.bridge?.bridge !== 'live' && s.bridge?.bridge !== 'starting')) throw new Error(`${appId}: ${s?.bridge?.reason ?? NO_BRIDGE}`);
+      if (!s || (!s.moving && s.bridge?.bridge !== 'live' && s.bridge?.bridge !== 'starting')) throw new Error(`${appId}: ${s?.bridge?.reason ?? NO_BRIDGE}`);
       const w: Watch = { id: randomUUID(), stream: null, reshaper: null, open: false, backoff: new Backoff(timing.backoff), timer: null, offGone: () => {}, ended: false, body: null };
       s.watches.set(w.id, w);
       follow(s);

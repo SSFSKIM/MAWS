@@ -1652,6 +1652,280 @@ describe('the launch an operation was admitted under', () => {
 });
 
 // P5 O9 M6: what main's attention and digest read of each session.
+// Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §5 "Lane A across the move"; M4): ← in the
+// terminal moves the session to the background host under a new engine id. The index re-points the record and names
+// the old id in `continuedFrom`; the driver follows it in place, the old bridge's stream drained for the old sends'
+// fates, and every unsettled send keeps its place on the successor's bridge.
+describe('across the move', () => {
+  const SUCCESSOR = 'e5b1c0de-0000-4000-8000-000000000002';
+  const JOB = SUCCESSOR.slice(0, 8);
+  const custody = { kind: 'background_job' as const, pid: null, jobId: JOB };
+  const worker = { kind: 'background_job' as const, pid: 5151, jobId: JOB };
+  const writer = `maws/${MACHINE}`;
+  const WORDS = 'the session moved to the background (← in the terminal)';
+  const key = (seq: number) => ({ writer, seq });
+  const delivers = (b: FakeBridge) => b.commands.filter((c) => c.op === 'deliver').map((c) => c.body);
+  const repoint = (h: ReturnType<typeof harness>, holder: typeof custody | typeof worker = custody) =>
+    h.driver.observe({ appId: APP, engineSessionId: SUCCESSOR, holder, continuedFrom: [ENGINE] });
+  const deferred = () => {
+    let release!: () => void;
+    const promise = new Promise<void>((r) => (release = r));
+    return { promise, release };
+  };
+
+  async function liveOld(windowMs = 3000, lane: Record<string, unknown> = {}) {
+    const old = await bridge();
+    const h = harness(undefined, { moveWindowMs: windowMs, lane: { retryDelaysMs: [20, 40], answerMs: 600, keepMs: 5000, capacity: 8, ...lane } });
+    h.driver.observe({ appId: APP, engineSessionId: ENGINE, holder: terminal });
+    await h.live();
+    await expect.poll(() => old.subscribers(), { timeout: 3000 }).toBe(1);
+    return { old, h };
+  }
+  const successor = () => bridge({ session: SUCCESSOR, pid: 5151, launch: 'launch-y' });
+  // a second case in one test: the first one's drivers and bridges go
+  const again = async () => {
+    for (const d of drivers.splice(0)) d.stop();
+    for (const b of bridges.splice(0)) await b.close();
+  };
+
+  // The ticket's test: the old bridge takes a send at the move and settles it refused as the move (M0's `race` set).
+  it('sends a message the old bridge refused as the move to the successor under a new key, where it enters, its entry following', async () => {
+    const { old, h } = await liveOld();
+    old.answer('deliver', (body) => {
+      queueMicrotask(() => {
+        old.move();
+        old.refuseMoved(body.key as Record<string, unknown>);
+      });
+      return { status: 200, body: { ok: true, result: { submitted: true } } };
+    });
+    const answer = h.driver.send(APP, 'carry on');
+    await expect.poll(() => h.state()?.reason, { timeout: 3000 }).toBe(WORDS); // the old bridge said moved: not live, and why
+    expect(h.state()).toMatchObject({ bridge: 'none', deliveries: [{ key: key(1), state: 'submitted' }] });
+    const next = await successor();
+    repoint(h);
+    await expect.poll(() => delivers(next), { timeout: 3000 }).toEqual([{ op: 'deliver', key: key(2), text: 'carry on' }]);
+    expect(await answer).toEqual({ key: key(2), state: 'entered', uuid: 'row-2' });
+    await expect.poll(() => h.state()?.deliveries, { timeout: 3000 }).toEqual([
+      { key: key(1), at: expect.any(String), state: 'refused', reason: WORDS, code: 'moved', resentAs: key(2) },
+      { key: key(2), at: expect.any(String), state: 'entered', uuid: 'row-2' },
+    ]);
+    expect(h.state()).toMatchObject({ engineSessionId: SUCCESSOR, bridge: 'live', reason: null });
+    expect(h.state()).not.toHaveProperty('moving');
+    expect(delivers(old)).toHaveLength(1); // the old bridge heard nothing after the re-point
+  });
+
+  describe('places, in order of posts and of keys', () => {
+    // A is taken by the old bridge, B queued behind it, the hold re-points, C is sent, and the successor's bridge is
+    // live before the old bridge names A.
+    async function staged(windowMs = 3000) {
+      const { old, h } = await liveOld(windowMs, { answerMs: 8000 }); // `laneA.send` still waits when its send is carried
+      const gate = deferred();
+      old.answer('deliver', async () => {
+        await gate.promise;
+        return { status: 200, body: { ok: true, result: { submitted: true } } }; // taken; no fate yet
+      });
+      const a = h.driver.send(APP, 'A');
+      await expect.poll(() => delivers(old), { timeout: 3000 }).toHaveLength(1);
+      const b = h.driver.send(APP, 'B');
+      old.move(); // the bridge noticed: B is never posted to it
+      await expect.poll(() => h.state()?.bridge, { timeout: 3000 }).toBe('none');
+      gate.release();
+      await expect.poll(() => h.state()?.deliveries.map((d) => d.state), { timeout: 3000 }).toEqual(['submitted', 'queued']);
+      const next = await successor();
+      repoint(h);
+      const c = h.driver.send(APP, 'C');
+      await expect.poll(() => next.subscribers(), { timeout: 3000 }).toBe(1);
+      await expect.poll(() => h.state()?.bridge, { timeout: 3000 }).toBe('live');
+      return { old, next, h, a, b, c };
+    }
+
+    it('sends A, B and C under rising keys once the drain names A refused as the move, and all three enter', async () => {
+      const { old, next, h, a, b, c } = await staged();
+      await new Promise((r) => setTimeout(r, 100));
+      expect(delivers(next)).toEqual([]); // nothing passes A's place while its fate is unknown
+      old.refuseMoved(key(1));
+      await expect.poll(() => delivers(next).map((d) => [d.text, (d.key as { seq: number }).seq]), { timeout: 3000 }).toEqual([['A', 3], ['B', 4], ['C', 5]]);
+      expect(await a).toMatchObject({ key: key(3), state: 'entered' });
+      expect(await b).toMatchObject({ key: key(4), state: 'entered' });
+      expect(await c).toMatchObject({ key: key(5), state: 'entered' });
+      // every key distinct across the move, the old entries kept beside the new ones, each following its own delivery
+      expect(h.state()?.deliveries.map((d) => [d.key.seq, d.state, d.resentAs?.seq ?? null])).toEqual([[1, 'refused', 3], [2, 'refused', 4], [3, 'entered', null], [4, 'entered', null], [5, 'entered', null]]);
+      expect(delivers(old)).toHaveLength(1);
+    });
+
+    it('sends B and C when A entered on the old bridge, never A’s reserved key', async () => {
+      const { old, next, h } = await staged();
+      old.emit({ type: 'delivered', key: key(1), outcome: 'entered', uuid: 'row-old' });
+      await expect.poll(() => delivers(next).map((d) => [d.text, (d.key as { seq: number }).seq]), { timeout: 3000 }).toEqual([['B', 4], ['C', 5]]);
+      await expect.poll(() => h.state()?.deliveries.map((d) => [d.key.seq, d.state]), { timeout: 3000 }).toEqual([[1, 'entered'], [2, 'refused'], [4, 'entered'], [5, 'entered']]);
+    });
+
+    it('sends B and C when the window ends with A never named, A unconfirmed', async () => {
+      const { next, h } = await staged(800);
+      await expect.poll(() => delivers(next).map((d) => d.text), { timeout: 3000 }).toEqual(['B', 'C']);
+      expect(h.state()?.deliveries[0]).toMatchObject({ key: key(1), state: 'unconfirmed' });
+      expect(h.state()?.deliveries[0]).not.toHaveProperty('resentAs');
+    });
+  });
+
+  describe('what proves a send did not enter', () => {
+    // its first post lost (the old bridge took it, its answer gone), its retry answered `moved`
+    async function lostThenMoved(windowMs = 3000) {
+      const { old, h } = await liveOld(windowMs);
+      old.answer('deliver', () => {
+        old.move({}, { announce: false }); // its retry finds the bridge moved before the stream says so
+        return { drop: true }; // the bridge took the first copy; its answer is lost
+      });
+      void h.driver.send(APP, 'words');
+      await expect.poll(() => delivers(old), { timeout: 3000 }).toHaveLength(2);
+      const next = await successor();
+      repoint(h);
+      await expect.poll(() => h.state()?.bridge, { timeout: 3000 }).toBe('live');
+      return { old, next, h };
+    }
+
+    it('sends again a send whose first post was answered moved', async () => {
+      const { old, h } = await liveOld();
+      old.answer('deliver', () => ({ status: 200, body: { ok: false, error: WORDS, code: 'moved' } }));
+      expect(await h.driver.send(APP, 'words')).toEqual({ key: key(1), state: 'queued' }); // not refused: the draft is not restored
+      const next = await successor();
+      repoint(h);
+      await expect.poll(() => delivers(next).map((d) => d.text), { timeout: 3000 }).toEqual(['words']);
+    });
+
+    it('does not by a retry’s moved answer: its key named refused as the move sends it once', async () => {
+      const { old, next, h } = await lostThenMoved();
+      await new Promise((r) => setTimeout(r, 100));
+      expect(delivers(next)).toEqual([]);
+      old.refuseMoved(key(1));
+      await expect.poll(() => delivers(next).map((d) => d.text), { timeout: 3000 }).toEqual(['words']);
+      await new Promise((r) => setTimeout(r, 100));
+      expect(delivers(next)).toHaveLength(1);
+      expect(h.state()?.deliveries.map((d) => [d.key.seq, d.state])).toEqual([[1, 'refused'], [2, 'entered']]);
+    });
+
+    it('does not by a retry’s moved answer: named entered, nothing is sent; never named, it is unconfirmed', async () => {
+      const named = await lostThenMoved();
+      named.old.emit({ type: 'delivered', key: key(1), outcome: 'entered', uuid: 'row-1' });
+      await expect.poll(() => named.h.state()?.deliveries.map((d) => d.state), { timeout: 3000 }).toEqual(['entered']);
+      expect(delivers(named.next)).toEqual([]);
+      await again();
+      const silent = await lostThenMoved(800);
+      await expect.poll(() => silent.h.state()?.deliveries.map((d) => d.state), { timeout: 3000 }).toEqual(['unconfirmed']);
+      expect(delivers(silent.next)).toEqual([]);
+    });
+  });
+
+  it('settles a send refused as the move with no re-point in the window refused moved, or unconfirmed where a post was lost', async () => {
+    const { old, h } = await liveOld(1000);
+    old.answer('deliver', () => ({ status: 200, body: { ok: false, error: WORDS, code: 'moved' } }));
+    expect(await h.driver.send(APP, 'words')).toMatchObject({ state: 'queued' });
+    await expect.poll(() => h.state()?.deliveries, { timeout: 3000 }).toEqual([{ key: key(1), at: expect.any(String), state: 'refused', reason: WORDS, code: 'moved' }]);
+    await again();
+
+    const lost = await liveOld(1000);
+    lost.old.answer('deliver', () => {
+      lost.old.move({}, { announce: false });
+      return { drop: true };
+    });
+    expect(await lost.h.driver.send(APP, 'words')).toMatchObject({ state: 'queued' });
+    await expect.poll(() => lost.h.state()?.deliveries.map((d) => d.state), { timeout: 3000 }).toEqual(['unconfirmed']);
+    expect(delivers(lost.old)).toHaveLength(2);
+  });
+
+  it('reports a starting state that says it is moving between the two bridges, never null, and no moving outside a move', async () => {
+    const { h } = await liveOld();
+    expect(h.changes.every((c) => c.state === null || !('moving' in c.state))).toBe(true);
+    const from = h.changes.length;
+    repoint(h);
+    expect(h.state()).toMatchObject({ appSessionId: APP, engineSessionId: SUCCESSOR, bridge: 'starting', reason: 'moved to the background; connecting', moving: true, ops: [], controls: {} });
+    expect(await h.driver.interrupt(APP)).toEqual({ state: 'refused', code: 'no-bridge', message: 'moved to the background; connecting' });
+    await successor();
+    await expect.poll(() => h.state()?.bridge, { timeout: 3000 }).toBe('live');
+    const between = h.changes.slice(from);
+    expect(between.some((c) => c.state === null)).toBe(false);
+    expect(between.filter((c) => c.state?.moving === true).length).toBeGreaterThan(0);
+    expect(h.state()).not.toHaveProperty('moving');
+  });
+
+  it('holds a send made during the move until the successor’s bridge is live, and refuses it when none is by the window’s end', async () => {
+    const { h } = await liveOld(800);
+    repoint(h);
+    const early = h.driver.send(APP, 'early');
+    await new Promise((r) => setTimeout(r, 100));
+    const next = await successor();
+    await expect.poll(() => delivers(next).map((d) => d.text), { timeout: 3000 }).toEqual(['early']);
+    expect(await early).toMatchObject({ key: key(1), state: 'entered' });
+    await again();
+
+    const late = await liveOld(500);
+    repoint(late.h);
+    const send = late.h.driver.send(APP, 'late');
+    expect(await send).toMatchObject({ state: 'refused', code: 'no-bridge' });
+  });
+
+  it('reads a bridge that says moved as none with the moved reason, and refuses a send with no key', async () => {
+    const { old, h } = await liveOld();
+    old.move();
+    await expect.poll(() => h.state()?.bridge, { timeout: 3000 }).toBe('none');
+    expect(h.state()?.reason).toBe(WORDS);
+    expect(await h.driver.send(APP, 'words')).toEqual({ key: null, state: 'refused', reason: WORDS, code: 'moved' });
+    old.move({ successor: SUCCESSOR, alias: 'work-7e' });
+    await expect.poll(() => h.state()?.reason, { timeout: 3000 }).toBe(`${WORDS}; it continues as work-7e (${JOB})`);
+    expect(await h.driver.command(APP, 'compact', '')).toMatchObject({ state: 'refused', code: 'moved' });
+    // a resync's snapshot carries the move
+    old.reset();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(h.state()?.reason).toBe(`${WORDS}; it continues as work-7e (${JOB})`);
+    expect(delivers(old)).toEqual([]);
+  });
+
+  it('does not read a successor in custody whose bridge is not up as its process gone', async () => {
+    const path = join(tmp('o9t-'), 'session.jsonl');
+    const call = { type: 'assistant', uuid: 'a1', timestamp: 'T1', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'sleep 1', description: 'sleep 1' } }] } };
+    const result = { type: 'user', uuid: 'u1', timestamp: 'T1', toolUseResult: { backgroundTaskId: 'bshell001' }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'Command running in background' }] } };
+    writeFileSync(path, `${JSON.stringify(call)}\n${JSON.stringify(result)}\n`);
+    await bridge();
+    const h = harness(undefined, { moveWindowMs: 600 }, null, { transcript: async () => path }); // the old session's, described until the successor writes
+    h.driver.observe({ appId: APP, engineSessionId: ENGINE, holder: terminal });
+    await h.live();
+    const { watch } = h.driver.watch(APP, client());
+    const jobs = () => messagesOf(h.planes, watch).filter((m) => m.kind === 'snapshot' || m.kind === 'subagents').flatMap((m) => (m.body as { jobs: { taskId: string; status: string }[] }).jobs.map((j) => `${j.taskId} ${j.status}`));
+    await expect.poll(() => jobs(), { timeout: 3000 }).toContain('bshell001 running');
+    repoint(h);
+    expect(h.planes.filter((p) => p.watch === watch).some((p) => p.reset === true)).toBe(true); // the watch starts over
+    await new Promise((r) => setTimeout(r, 1000)); // through the window and past it, the successor's bridge never up
+    expect(h.planes.some((p) => p.watch === watch && p.ended !== undefined)).toBe(true); // past the window: no bridge to drive
+    expect(jobs()).not.toContain('bshell001 exited');
+  });
+
+  it('follows the successor’s bridge for its watches once it answers', async () => {
+    const { h } = await liveOld();
+    const { watch } = h.driver.watch(APP, client());
+    await expect.poll(() => messagesOf(h.planes, watch).map((m) => m.kind), { timeout: 3000 }).toEqual(['snapshot']);
+    const next = await successor();
+    repoint(h, worker);
+    await expect.poll(() => h.planes.filter((p) => p.watch === watch).map((p) => (p.reset ? 'reset' : p.messages?.[0]?.kind)), { timeout: 3000 }).toEqual(['snapshot', 'reset', 'snapshot']);
+    expect(messagesOf(h.planes, watch).at(-1)).toMatchObject({ kind: 'snapshot', session: SUCCESSOR });
+    await expect.poll(() => next.subscribers(), { timeout: 3000 }).toBe(2); // the state stream and the watch's
+  });
+
+  it('drops and creates for another engine id that is not a continuation, and drops a continuation undone, refusing what waits', async () => {
+    const { old, h } = await liveOld();
+    h.driver.observe({ appId: APP, engineSessionId: SUCCESSOR, holder: terminal }); // a `/clear` in the terminal: a new conversation
+    await expect.poll(() => old.subscribers(), { timeout: 3000 }).toBe(0);
+    expect(h.changes.some((c) => c.state === null)).toBe(true);
+    await again();
+
+    const undone = await liveOld();
+    repoint(undone.h);
+    const waiting = undone.h.driver.send(APP, 'words');
+    undone.h.driver.observe({ appId: APP, engineSessionId: ENGINE, holder: { kind: 'none' } }); // the successor stopped before it wrote
+    expect(await waiting).toMatchObject({ state: 'refused', code: 'no-bridge' });
+    expect(undone.h.state()).toBeNull();
+  });
+});
+
 describe('the view main’s own consumers follow', () => {
   it('tells each change, the stream’s currency and the main loop’s tool, and null when the session leaves', async () => {
     const b = await bridge();
