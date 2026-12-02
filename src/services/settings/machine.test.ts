@@ -12,6 +12,21 @@ import { splitSettingsFiles } from './split';
 import { FULL_MAWS_TOOL_SET, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
 import { migrateMachineSettings as masterMigrateMachineSettings } from '../../../test/fixtures/settings/master-828114952/migrate-machine-settings.mjs';
 
+// perf-under-load M14 (the panel's F5): every settings file this build writes, in order, and a write of the machine file
+// that fails when a test asks; the writes themselves are the real ones
+const written = vi.hoisted(() => ({ files: [] as string[], failMachine: false }));
+vi.mock('@shared/fs/atomic-write', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@shared/fs/atomic-write')>();
+  return {
+    ...actual,
+    atomicWriteFileSync: (file: string, text: string) => {
+      if (written.failMachine && file.endsWith('machine-settings.json')) throw Object.assign(new Error('a failed write'), { code: 'EIO' });
+      written.files.push(file);
+      return actual.atomicWriteFileSync(file, text);
+    },
+  };
+});
+
 // An older build's reader: master's own `migrateMachineSettings` (src/shared/settings/defaults.ts at 828114952, the base
 // M9 branched from), its executable source vendored with every refinement (test/fixtures/settings/master-828114952/)
 const olderBuildReads = (text: string) => {
@@ -254,6 +269,29 @@ describe("the idle time's migration on disk (perf-under-load M14)", () => {
     expect(olderBuildReads(bytes(paths.machine))).toBe(true);
     expect(JSON.parse(bytes(migrationsFile()))).toEqual({ version: 1, applied: 1 });
     expect(readdirSync(profile).sort()).toEqual(FILES);
+    expect(open().state().supervisor.idleExitMinutes).toBe(15);
+  });
+
+  // the record is written before the value: an exit between the two keeps 10 (a migration missed, the safe direction),
+  // where the other order would leave 15 unrecorded and an older build's later 10 migrated again at the re-upgrade
+  it('writes its record before the migrated value', () => {
+    machineFileIdle(10);
+    written.files.length = 0;
+    expect(open().state().supervisor.idleExitMinutes).toBe(15);
+    expect(written.files.map((f) => f.slice(profile.length + 1))).toEqual([SETTINGS_FILES.migrations, SETTINGS_FILES.machine]);
+  });
+
+  it('takes its record back when the value cannot be written, so the next open migrates', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    machineFileIdle(10);
+    written.failMachine = true;
+    try {
+      expect(open().state().supervisor.idleExitMinutes).toBe(10);
+    } finally {
+      written.failMachine = false;
+    }
+    expect(warn).toHaveBeenCalledOnce();
+    expect(JSON.parse(bytes(migrationsFile()))).toEqual({ version: 1, applied: 0 });
     expect(open().state().supervisor.idleExitMinutes).toBe(15);
   });
 

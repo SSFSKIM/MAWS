@@ -107,21 +107,33 @@ export function startMachineSettings(file: string, { refused, unsplit = null, le
   };
 }
 
-// Perf-under-load M14: the migrations not yet applied run on the file at the spine's open, a file one changes is
-// rewritten, and `machine-migrations.json` then records them applied, so a value written later (by this build, or by an
-// older one during a rollback, which marks nothing) is never migrated. Nothing runs in a run refused the machine's files,
-// over a `machine-migrations.json` this build cannot read, or over a machine file that exists but could not be read or
-// was invalid (the store shows defaults for it, which are not the file's); a migration that cannot be written is recorded
-// nowhere, logged, and run again at the next start. A missing file (a first run) has nothing to migrate.
+// Perf-under-load M14: the migrations not yet applied run on the file at the spine's open, recorded applied in
+// `machine-migrations.json` first and then written to a file one changes, so a value written later (by this build, or by
+// an older one during a rollback, which marks nothing) is never migrated. The record goes first so that an exit between
+// the two writes misses a migration (the file keeps its 10, the safe direction) rather than leaving 15 unrecorded, where
+// an older build's later 10 would be migrated again. Nothing runs in a run refused the machine's files, over a
+// `machine-migrations.json` this build cannot read, or over a machine file that exists but could not be read or was
+// invalid (the store shows defaults for it, which are not the file's). A value that cannot be written takes its record
+// back, so the next start runs it again; either failure is logged. A missing file (a first run) has nothing to migrate.
 function migrateAtOpen(file: string, store: SettingsFileStore<MachineSettings>, refused: string | null): void {
   const marks = openSettingsFile(join(dirname(file), SETTINGS_FILES.migrations), machineMigrationsRules, { refused });
   const readable = marks.opened !== 'defaults';
   const applied = marks.value?.applied ?? 0;
   if (refused !== null || !readable || applied >= MACHINE_SETTINGS_MIGRATIONS.length || store.opened === 'defaults') return;
+  const record = (count: number) => marks.update((current) => ({ ...current, version: MACHINE_MIGRATIONS_VERSION, applied: count }));
+  let recorded = false;
   try {
+    record(MACHINE_SETTINGS_MIGRATIONS.length);
+    recorded = true;
     if (store.opened === 'file' && migrateMachineSettingsFrom(store.value, applied) !== store.value) store.update((current) => migrateMachineSettingsFrom(current, applied));
-    marks.update((current) => ({ ...current, version: MACHINE_MIGRATIONS_VERSION, applied: MACHINE_SETTINGS_MIGRATIONS.length }));
   } catch (error) {
+    if (recorded) {
+      try {
+        record(applied);
+      } catch {
+        // the record stands and the file keeps its value: a migration missed, the safe direction
+      }
+    }
     console.warn(`[settings] cannot migrate ${file}; the migration is tried again at the next start`, error);
   }
 }
