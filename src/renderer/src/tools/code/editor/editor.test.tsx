@@ -3,6 +3,7 @@
 // half (`code view editing`): editable by kind, the dirty listener, the baseline counter.
 import { isolateHistory, undo } from '@codemirror/commands';
 import { openSearchPanel } from '@codemirror/search';
+import { EditorSelection } from '@codemirror/state';
 import { EditorView, keymap, runScopeHandlers } from '@codemirror/view';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -44,12 +45,19 @@ const type = (text: string, at = 0) => act(() => view().dispatch({ changes: { fr
 const replaceAll = (text: string) => act(() => view().dispatch({ changes: { from: 0, to: view().state.doc.length, insert: text }, userEvent: 'input.paste', annotations: isolateHistory.of('full') }));
 const undoOnce = () => act(() => void undo(view()));
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-// The cursor as a line (1-based) and a column (characters from the line's start).
-const placeCursor = (line: number, column: number) => act(() => view().dispatch({ selection: { anchor: view().state.doc.line(line).from + column } }));
-const cursor = () => {
-  const { doc: text, selection } = view().state;
-  const line = text.lineAt(selection.main.head);
-  return { line: line.number, column: selection.main.head - line.from };
+// The selection's ranges (board 973: several), each one's anchor and head as a line (1-based) and a column (characters
+// from the line's start), and `main` the main range's index.
+type Place = [line: number, column: number];
+const offsetOf = ([line, column]: Place) => view().state.doc.line(line).from + column;
+const placeOf = (offset: number): Place => {
+  const line = view().state.doc.lineAt(offset);
+  return [line.number, offset - line.from];
+};
+const placeSelection = (ranges: [anchor: Place, head: Place][], main: number) =>
+  act(() => view().dispatch({ selection: EditorSelection.create(ranges.map(([anchor, head]) => EditorSelection.range(offsetOf(anchor), offsetOf(head))), main) }));
+const selections = () => {
+  const { selection } = view().state;
+  return { ranges: selection.ranges.map((range) => [placeOf(range.anchor), placeOf(range.head)]), main: selection.mainIndex };
 };
 
 describe('editor', () => {
@@ -153,30 +161,31 @@ describe('editor', () => {
     });
 
     // Whole-branch review: a replacement of everything maps a cursor to 0, so a followed tab's next keystrokes would
-    // land at line 1, unseen.
-    it('keeps the cursor’s line and column when a change load replaces a clean document, clamped to a shorter one', async () => {
+    // land at line 1, unseen. Board 973: placing carets leaves the document clean, so every range keeps its ends' lines
+    // and columns, and the main one stays main.
+    it('keeps every range’s lines and columns when a change load replaces a clean document, clamped to a shorter one', async () => {
       const { disk } = await open({ [APP]: 'line 1\nline 2\nline 3 here\nline 4\n' });
-      placeCursor(3, 4);
+      placeSelection([[[1, 0], [1, 4]], [[3, 4], [3, 4]]], 1); // a range on line 1, the main caret on line 3
       disk.files[APP] = 'one\ntwo\nthree is longer\nfour\n';
       changed(disk);
       await waitFor(() => expect(doc()).toBe('one\ntwo\nthree is longer\nfour\n'));
-      expect(cursor()).toEqual({ line: 3, column: 4 });
+      expect(selections()).toEqual({ ranges: [[[1, 0], [1, 3]], [[3, 4], [3, 4]]], main: 1 });
       expect(entry().dirty).toBe(false);
-      disk.files[APP] = 'a\nbc'; // two lines: the cursor goes to the last line, its column to that line's end
+      disk.files[APP] = 'a\nbc'; // two lines: the caret goes to the last line, its column to that line's end
       changed(disk);
       await waitFor(() => expect(doc()).toBe('a\nbc'));
-      expect(cursor()).toEqual({ line: 2, column: 2 });
+      expect(selections()).toEqual({ ranges: [[[1, 0], [1, 1]], [[2, 2], [2, 2]]], main: 1 });
     });
 
-    it('keeps the cursor’s line and column across Reload', async () => {
+    it('keeps every caret’s line and column across Reload', async () => {
       const { disk } = await open({ [APP]: 'line 1\nline 2\nline 3 here\n' });
       type('// mine\n');
-      placeCursor(3, 4);
+      placeSelection([[[1, 2], [1, 2]], [[3, 4], [3, 4]]], 1); // board 973: two carets, the second the main one
       disk.files[APP] = 'one\ntwo\nthree is longer\n';
       changed(disk);
       fireEvent.click(await screen.findByRole('button', { name: 'Reload' }));
       await waitFor(() => expect(doc()).toBe('one\ntwo\nthree is longer\n'));
-      expect(cursor()).toEqual({ line: 3, column: 4 });
+      expect(selections()).toEqual({ ranges: [[[1, 2], [1, 2]], [[3, 4], [3, 4]]], main: 1 });
       expect(entry().dirty).toBe(false);
     });
 
@@ -445,6 +454,7 @@ describe('editor', () => {
         const names = new Set<string>();
         const { disk } = await open({ [APP]: 'const a = 1;\n' }, APP, { names: (_, path) => names.has(path), older: true });
         type('// mine\n');
+        placeSelection([[[1, 3], [1, 3]], [[2, 2], [2, 2]]], 1); // board 973: two carets, which read-only leaves one of
         disk.files[APP] = 'const a = 3;\n'; // no event: the save conflicts with 3, its reply held
         const write = disk.hold('files.write');
         fireEvent.click(saveButton()!);
@@ -459,6 +469,7 @@ describe('editor', () => {
         expect(entry().theirs).toEqual(disk2 === 'the baseline' ? null : { text: 'const a = 3;\n', hash: fakeHash('const a = 3;\n'), view: 'merge', real: null });
         expect(doc()).toBe('// mine\nconst a = 1;\n');
         await waitFor(() => expect(view().state.facet(EditorView.editable)).toBe(false));
+        expect(selections(), 'the main caret alone').toEqual({ ranges: [[[2, 2], [2, 2]]], main: 0 });
         expect(await useViewer.getState().save(FILE(APP))).toBe('noop');
         expect(disk.callsOf('files.write')).toHaveLength(1);
       });
