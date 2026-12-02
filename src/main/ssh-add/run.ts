@@ -683,7 +683,12 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     }
     if (!at(run, 'enrolling')) return;
     const c = e.candidate!;
-    const same = keys !== null && keys.name !== null && machineNameKey(keys.name) === machineNameKey(c.name) && keys.ref === c.ref && keys.keyId === c.keyId;
+    // no key read (a timeout, no object, none named) compares nothing: the hub's key was not matched, nor shown to differ
+    if (keys === null || keys.keyId === null) {
+      log(run, "the machine's keys were not read: nothing is signed");
+      return stopAfterCode(run, { reason: 'no-key', step: 'enrolling', technical: "the machine's keys --json named no key" });
+    }
+    const same = keys.name !== null && machineNameKey(keys.name) === machineNameKey(c.name) && keys.ref === c.ref && keys.keyId === c.keyId;
     if (!same) {
       log(run, "the machine's keys do not match the candidate: nothing is signed");
       return stopAfterCode(run, { reason: 'keys-mismatch', step: 'enrolling' });

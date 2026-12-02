@@ -9,6 +9,7 @@ import { SshAddStatusSchema } from '@shared/ipc/schema/ssh';
 import { APP, harness, HUB, MANIFEST, newRef, ORG, OTHER_WINDOW, WINDOW, type Harness } from './run.fake';
 import { updateOffered } from './links';
 import { CANDIDATE_MS, prefillName, RECONCILE_MS, TargetRefused } from './run';
+import { SshTimeout } from '../ssh';
 
 vi.mock('electron', () => ({ systemPreferences: { promptTouchID: () => Promise.reject(new Error('no system prompt in the suites')) } }));
 
@@ -554,9 +555,8 @@ describe('§12: the enroll step’s own failures, with A34’s words for what is
 describe('A29 and A34: the keys compared, and a run that stops after the code', () => {
   it('a mismatch never calls the signer, cancels the generation by its number, runs no unenroll, and says nothing was signed', async () => {
     const h = await world();
-    const other = await generateSigningKey();
-    h.machine.keys = () => ({ code: 0, stdout: `${JSON.stringify({ enrollment: 'hub-confirmed', name: 'build-box', org: ORG, ref: h.machine.ref, delegated: false, keyId: '' })}\n` });
-    void other;
+    const other = await keyId((await generateSigningKey()).pub);
+    h.machine.keys = () => ({ code: 0, stdout: `${JSON.stringify({ enrollment: 'hub-confirmed', name: 'build-box', org: ORG, ref: h.machine.ref, delegated: false, keyId: other })}\n` });
     const run = await ready(h);
     await pressed(h, run);
     await settled(h);
@@ -567,6 +567,24 @@ describe('A29 and A34: the keys compared, and a run that stops after the code', 
     expect(h.session!.ran.some((r) => r.command.includes('unenroll'))).toBe(false);
     for (const text of outward(h)) expect(text).not.toMatch(/unenroll/);
   });
+
+  // the comparison needs a key from the machine: with none read, the keys did not differ, the hub's was never matched
+  for (const [how, answer] of [
+    ['timed out', () => ({ failure: new SshTimeout(30_000) })],
+    ['answered with no object', () => ({ code: 1, stderr: 'mawsd: the daemon did not answer\n' })],
+    ['named no key', (h: Harness) => ({ code: 0, stdout: `${JSON.stringify({ enrollment: 'hub-confirmed', name: 'build-box', org: ORG, ref: h.machine.ref, delegated: false })}\n` })],
+  ] as const) {
+    it(`keys --json that ${how} ends \`no-key\`, never \`keys-mismatch\`, and nothing is signed`, async () => {
+      const h = await world();
+      h.machine.keys = () => answer(h);
+      const run = await ready(h);
+      await pressed(h, run);
+      await settled(h);
+      expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'no-key', step: 'enrolling', left: 'unsigned' } });
+      expect(h.dialogs).toBe(0);
+      expect(h.enrollment.status()).toBeNull();
+    });
+  }
 
   it('a Cancel at the confirmation keeps the step at Approve; neither prompt again until ssh.add.approve, which asks each once more', async () => {
     const h = await world();

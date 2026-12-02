@@ -162,7 +162,7 @@ export type Machine = {
   /** The probe cannot read the machine's keys (its `keys --json` fails), though its mawsd runs. */
   keysUnread?: boolean;
   /** What `keys --json` answers in place of the machine's own account, read by its count. */
-  keys?: (read: number) => { code: number; stdout?: string; stderr?: string } | null;
+  keys?: (read: number) => { code: number; stdout?: string; stderr?: string } | { failure: unknown } | null;
 };
 
 export type Harness = {
