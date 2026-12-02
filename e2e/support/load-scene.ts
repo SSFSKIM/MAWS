@@ -363,6 +363,7 @@ export async function buildLoad(scene: Scene, o: Pick<SceneInput, 'config' | 'pa
   for (const s of tabbed) await openTab(page, s); // the shown one last: the active tab
 
   // the panel: Files with three directories expanded and two file tabs, one the file the shown session keeps rewriting
+  // (Markdown, drawn rendered) and one code file (drawn in the editor), so the scene carries both views' costs
   const toolFile = join(checkout, toolFileOf(await engineIdOf(page, shown(scene).id)));
   mkdirSync(join(toolFile, '..'), { recursive: true });
   if (!existsSync(toolFile)) writeFileSync(toolFile, '# Load scratch\n\nThe shown session rewrites this file.\n');
@@ -376,10 +377,13 @@ export async function buildLoad(scene: Scene, o: Pick<SceneInput, 'config' | 'pa
   };
   for (const path of [checkout, join(checkout, 'src'), join(checkout, 'src', 'shared'), join(checkout, 'load-scratch')]) await expand(path);
   scene.facts.expandedDirectories = await files.locator('[data-tool="files"] [role="treeitem"][aria-expanded="true"]').count();
+  // each file in the view it opens in, as the person has it: a Markdown file rendered (src/renderer/src/tools/code/viewer/
+  // MarkdownView.tsx), so the rewritten file's cost is the preview drawn again; a code file in the editor
   const openFile = async (path: string) => {
     await row(path).click();
     const viewer = sideColumn(page).locator(`[data-file-viewer][data-path="${path}"]`);
-    await expect(viewer.locator('.cm-line').first()).toBeVisible({ timeout: 30 * SEC });
+    const drawn = path.endsWith('.md') ? viewer.locator('[data-markdown-view]') : viewer.locator('.cm-line').first();
+    await expect(drawn).toBeVisible({ timeout: 30 * SEC });
     return viewer;
   };
   await openFile(toolFile);
