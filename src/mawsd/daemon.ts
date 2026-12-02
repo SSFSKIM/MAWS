@@ -678,26 +678,28 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
 
   // --- the interest union (OX5): the relay connection's set and the endpoint's remote viewers -------------------------
   // perf-under-load M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3, Interfaces §G): with what
-  // the app shows and attends. A remote viewer's sessions are shown and attended: no reader reports whether its page is
-  // visible, so a session a reader has open holds as it did. The sets go upstream only while the app names an attended
-  // set and the engine host is of their minor; otherwise the union alone, whose every session holds (today's rule).
+  // the app shows and attends. A remote viewer's sessions are listed as shown and attended because no reader reports
+  // whether its page is visible, so a session a reader has open holds as it did. Each list goes upstream only while the
+  // app names it, the two independently (an app that names no attended list keeps today's hold for its whole set), and
+  // only to an engine host of their minor; otherwise the union alone, whose every session holds (today's rule).
   type Holding = { sessions: readonly AppSessionId[]; shown?: readonly AppSessionId[]; attended?: readonly AppSessionId[] };
   const interests = new Map<string, Holding>(); // 'app', or a remote viewer's `viewer:<id>`
   let interestSent = '';
+  const untilWelcome: ((answer: Promise<HostResponse>) => void)[] = []; // M14: interest asked before the link's welcome
   const union = (pick: (holding: Holding, holder: string) => readonly AppSessionId[] = (holding) => holding.sessions): AppSessionId[] =>
     [...new Set([...interests].flatMap(([holder, holding]) => pick(holding, holder)))].sort();
   const interestInput = (): CommandInput<'host.interest'> => {
     const sessions = union().slice(0, MAX_INTEREST);
     const app = interests.get('app');
     const engineKnows = (hosts.peer('engine-host')?.minor ?? -1) >= INTEREST_ATTENTION_MINOR;
-    if (app?.attended === undefined || !engineKnows) return { sessions };
-    const viewer = (holder: string) => holder !== 'app';
+    if (!engineKnows) return { sessions };
     const kept = new Set(sessions);
-    const within = (ids: AppSessionId[]) => ids.filter((id) => kept.has(id));
+    // the app's own list, with every viewer's sessions beside it
+    const list = (own: readonly AppSessionId[]) => union((holding, holder) => (holder === 'app' ? own : holding.sessions)).filter((id) => kept.has(id));
     return {
       sessions,
-      shown: within(union((holding, holder) => (viewer(holder) ? holding.sessions : (holding.shown ?? holding.sessions)))),
-      attended: within(union((holding, holder) => (viewer(holder) ? holding.sessions : (holding.attended ?? [])))),
+      ...(app?.shown !== undefined && { shown: list(app.shown) }),
+      ...(app?.attended !== undefined && { attended: list(app.attended) }),
     };
   };
   const sendInterest = async (force = false): Promise<HostResponse> => {
@@ -708,8 +710,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     const ok: HostResponse = { t: 'res', id: 'interest', ok: true, value: undefined };
     if ((!force && key === interestSent) || hosts.parked('engine-host')) return ok; // a parked host hears it at its next link
     // M14: nor is a link with no welcome yet sent anything: what it would carry was read without the host's minor, and
-    // the link's ready sends the whole state (below, at each fresh link), which a send queued now would overwrite
-    if (hosts.peer('engine-host') === null) return ok;
+    // a send queued now would arrive after the link's ready sends the whole state (below, at each fresh link) and
+    // overwrite it. The asker is answered with that send's answer instead.
+    if (hosts.peer('engine-host') === null) return new Promise((resolve) => void untilWelcome.push(resolve));
     interestSent = key;
     if (all.length > MAX_INTEREST) log(`the interest union holds ${all.length} sessions; sending the first ${MAX_INTEREST}`);
     return hosts.forward('engine-host', { name: 'host.interest', input });
@@ -1012,7 +1015,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       // P5 O17 M3: the browser-work snapshot first on the fresh link, before anything else mawsd sends it
       void browserWork.linkUp(sendBrowserWork, permanentLink && (hosts.peer('engine-host')?.capabilities.includes(HOST_BROWSER_WORK_CAPABILITY) ?? false));
       each(upstreamListeners, { connected: true, generation });
-      void sendInterest(true); // a fresh link starts with no interest of its own
+      const told = sendInterest(true); // a fresh link starts with no interest of its own
+      for (const answer of untilWelcome.splice(0)) answer(told); // M14
     } else if (!ready && upstreamConnected) {
       upstreamConnected = false;
       browserWork.linkDown(); // P5 O17 M3: an acquire waiting on this link fails, its engine making no tab

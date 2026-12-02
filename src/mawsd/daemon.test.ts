@@ -520,6 +520,18 @@ describe('the interceptions', () => {
     expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['a', 'z'] });
   });
 
+  // the review's fourth item: the two fallbacks are independent (Interfaces §G): an app that names what it shows and
+  // not what it attends keeps its shown set through the relay, and its whole set still holds (no attended list)
+  it('host.interest: an app’s shown set without an attended one goes upstream as shown, with no attended list', async () => {
+    const daemon = await scene.start();
+    const app = await scene.app();
+    await app.request('host.interest', { sessions: ['a', 'b'], shown: ['a'] });
+    const engine = scene.lastEngine();
+    expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['a', 'b'], shown: ['a'] });
+    daemon.services.interest.report('viewer-1', ['z' as AppSessionId]);
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b', 'z'], shown: ['a', 'z'] }));
+  });
+
   it('host.interest: an engine host of an earlier minor is sent the set alone', async () => {
     scene.engineSpawn = { minor: INTEREST_ATTENTION_MINOR - 1 };
     const daemon = await scene.start();
