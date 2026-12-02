@@ -15,7 +15,7 @@ import type { SshAddStatus, SshHosts, SshPromptShown } from '@shared/ipc/schema/
 import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { TEST_MACHINE } from '../../../../test/support/machine';
-import { useDialogs } from '../sessions/dialogs';
+import { closeDialog, useDialogs } from '../sessions/dialogs';
 import { resetRemoteSpawn, spawnTargetOf, useRemoteSpawn } from '../sessions/remote-spawn';
 import { SessionDialogs } from '../sessions/SessionDialogs';
 import { ORG } from '../settings-tab/copy';
@@ -304,6 +304,28 @@ describe('the picker (§2, §3, A4 to A7)', () => {
     await waitFor(() => expect(useDialogs.getState().open).toBeNull());
     expect(sent('ssh.links')).toHaveLength(1);
     expect(screen.queryByText('main’s own detail')).toBeNull();
+  });
+
+  it('a start answered after its picker went opens nothing: a run it started is cancelled, this Mac’s other run left alone', async () => {
+    let answer: (value: unknown) => void = () => {};
+    const picker = await open(null, { 'ssh.add.start': () => new Promise((resolve) => (answer = resolve)), 'ssh.add.cancel': () => undefined });
+    fireEvent.click(within(picker).getByText('build-box').closest('[role="option"]')!);
+    await waitFor(() => expect(sent('ssh.add.start')).toHaveLength(1));
+    fireEvent.click(within(picker).getByRole('option', { name: ADD.withCode })); // the person moved on to a code
+    expect(useDialogs.getState().open).toEqual({ kind: 'enrollMachine' });
+    await act(async () => answer({ ok: true, run: 9 }));
+    expect(useDialogs.getState().open, 'the code’s sheet stays').toEqual({ kind: 'enrollMachine' });
+    await waitFor(() => expect(sent('ssh.add.cancel')).toEqual([{ run: 9 }]));
+    cleanup();
+    useDialogs.setState({ open: null });
+    useSshAdd.setState({ status: status({ run: 5 }) });
+    const again = await open(null, { 'ssh.add.start': () => new Promise((resolve) => (answer = resolve)), 'ssh.add.cancel': () => undefined });
+    fireEvent.click(within(again).getByText('jump-1').closest('[role="option"]')!);
+    await waitFor(() => expect(sent('ssh.add.start')).toHaveLength(1));
+    act(() => closeDialog()); // dismissed
+    await act(async () => answer({ ok: false, reason: 'busy', detail: '' }));
+    expect(useDialogs.getState().open, 'this Mac’s run is not opened by a picker that went').toBeNull();
+    expect(sent('ssh.add.cancel'), 'nor cancelled').toEqual([]);
   });
 
   it('a start refused busy while this Mac’s own run over SSH is under way opens that run’s sheet, not a refusal', async () => {

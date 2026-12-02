@@ -75,6 +75,13 @@ export function Picker({ chat }: { chat: AddMachineChat | null }) {
   // Who held the keyboard as the picker opened: given it back before the sheet opens, so the sheet hands it back there.
   const [opener] = useState(() => (document.activeElement instanceof HTMLElement ? document.activeElement : null));
   const choices = useChoices(chat);
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+    };
+  }, []);
   const groupId = useId();
   const refusalId = useId();
 
@@ -99,7 +106,12 @@ export function Picker({ chat }: { chat: AddMachineChat | null }) {
     setRefusal(null);
     setFailed(null);
     if (opener?.isConnected) opener.focus({ preventScroll: true });
-    const refused = await startRun(input, chat);
+    // tied to this picker: once it went (closed, or a code chosen) the answer opens nothing; a run it started is
+    // cancelled, as no sheet the person holds shows it, and this Mac's other run a `busy` names is left alone
+    const refused = await startRun(input, chat, (run, started) => {
+      if (!gone.current) return openDialog({ kind: 'sshAdd', chat, run });
+      if (started) void ipc.invoke('ssh.add.cancel', { run }).then((result) => !result.ok && unanswered('ssh.add.cancel', result.error));
+    });
     setStarting(false);
     if (refused === null) return;
     if (refused[0] === ADD.couldNot) setFailed({ from, line: ADD.couldNot });
