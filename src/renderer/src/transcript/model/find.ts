@@ -36,6 +36,10 @@ const foldCase = (segment: string) => {
   return lower.includes('ı') ? lower : lower.toUpperCase().toLowerCase();
 };
 let graphemes: Intl.Segmenter | null = null;
+// One whole character of a text, case and NFC folded: normalised before the case mapping, so canonically equal spellings
+// map alike (a mark's order changes what the mapping makes of it: α with ypogegrammeni before oxia raises to a capital
+// iota that takes the accent), then again
+const foldOne = (segment: string) => foldCase(segment.normalize('NFC')).normalize('NFC');
 /** Case and NFC folded, by whole characters (a base and its marks, a Hangul syllable's jamo); `at[i]` is the offset in
  *  `text` of the character folded character i came from. Accents and width are kept: é is not e. */
 export function fold(text: string): { folded: string; at: Uint32Array } {
@@ -44,30 +48,78 @@ export function fold(text: string): { folded: string; at: Uint32Array } {
   let folded = '';
   const at: number[] = [];
   for (const { segment, index } of graphemes.segment(text)) {
-    // normalised before the case mapping, so canonically equal spellings map alike (a mark's order changes what the
-    // mapping makes of it: α with ypogegrammeni before oxia raises to a capital iota that takes the accent), then again
-    const one = foldCase(segment.normalize('NFC')).normalize('NFC');
+    const one = foldOne(segment);
     folded += one;
     for (let i = 0; i < one.length; i += 1) at.push(index);
   }
   return { folded, at: Uint32Array.from(at) };
 }
 
+type Found = { start: number; end: number };
+
 /** The matches of a folded query in `words`, as offsets in `words`, left to right and not overlapping. A match starts
  *  and ends on a whole character of `words`: a query that is only part of one folded character finds nothing there. A
  *  query that holds the walk's break finds nothing. */
-export function matchesIn(words: string, foldedQuery: string): { start: number; end: number }[] {
-  if (foldedQuery === '' || words === '' || foldedQuery.includes(BREAK)) return [];
-  const { folded, at } = fold(words);
-  const whole = (i: number) => i === 0 || i === folded.length || at[i] !== at[i - 1];
-  const found: { start: number; end: number }[] = [];
-  for (let i = folded.indexOf(foldedQuery); i !== -1; ) {
-    const end = i + foldedQuery.length;
-    if (whole(i) && whole(end)) {
-      found.push({ start: at[i], end: end === folded.length ? words.length : at[end] });
-      i = folded.indexOf(foldedQuery, end);
-    } else i = folded.indexOf(foldedQuery, i + 1);
+export function matchesIn(words: string, foldedQuery: string): Found[] {
+  const slices = matchesInSlices(words, foldedQuery, Number.POSITIVE_INFINITY);
+  for (;;) {
+    const step = slices.next();
+    if (step.done) return step.value;
   }
+}
+
+/** `matchesIn`, resumable: each step folds about `slice` more characters of `words` (decision 29: a keystroke's scan
+ *  yields between slices of a very large part, a paste of 100,000 characters among them), and the matches come when the
+ *  words are done, the same as one scan finds. Each search runs over all that is folded so far, from where the last one
+ *  stopped, so no match is split at a slice's edge: one that may run past what is folded waits for the next slice. */
+export function* matchesInSlices(words: string, foldedQuery: string, slice: number): Generator<void, Found[], void> {
+  const found: Found[] = [];
+  if (foldedQuery === '' || words === '' || foldedQuery.includes(BREAK)) return found;
+  let folded = '';
+  // where each folded character came from in `words`; null for words folded unit for unit, where it is the identity
+  const at: number[] | null = foldsByUnit(words) ? null : [];
+  const source = (i: number) => (at === null ? i : at[i]);
+  const whole = (i: number) => i === 0 || i === folded.length || at === null || at[i] !== at[i - 1];
+  let next = 0; // where the next search starts
+  // the matches in what is folded, from `next` on; until the words are done, one that reaches the end of what is folded
+  // waits, since whether it ends on a whole character is not known yet
+  const collect = (done: boolean) => {
+    for (let i = folded.indexOf(foldedQuery, next); i !== -1; i = folded.indexOf(foldedQuery, next)) {
+      const end = i + foldedQuery.length;
+      if (!done && end >= folded.length) {
+        next = i;
+        return;
+      }
+      if (whole(i) && whole(end)) {
+        found.push({ start: source(i), end: end === folded.length ? words.length : source(end) });
+        next = end;
+      } else next = i + 1;
+    }
+    if (!done) next = Math.max(next, folded.length - foldedQuery.length + 1);
+  };
+  if (at === null) {
+    for (let from = 0; from < words.length; from += slice) {
+      folded += words.slice(from, from + slice).toLowerCase();
+      if (folded.length === words.length) break;
+      collect(false);
+      yield;
+    }
+  } else {
+    graphemes ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+    let taken = 0;
+    for (const { segment, index } of graphemes.segment(words)) {
+      const one = foldOne(segment);
+      folded += one;
+      for (let i = 0; i < one.length; i += 1) at.push(index);
+      taken += segment.length;
+      if (taken >= slice && index + segment.length < words.length) {
+        collect(false);
+        taken = 0;
+        yield;
+      }
+    }
+  }
+  collect(true);
   return found;
 }
 

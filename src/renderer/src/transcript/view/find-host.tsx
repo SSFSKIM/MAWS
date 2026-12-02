@@ -3,9 +3,10 @@
 // of them imports find's chunk (`find/index.ts`), makes the mount's controller and draws its bar, and nothing of find is
 // loaded before. ⌘F opens the bar with the caret in its field, or selects its text when open; ⌘G and ⇧⌘G step, reopening a
 // closed bar on its last query and leaving the keyboard where it is. Closing the bar gives the keyboard back to where it
-// was when ⌘F took it. A new store key (another session in the same mount) closes the old controller; the next key press
-// makes one for the new key.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+// was when ⌘F took it. Esc acts for the open bar wherever in the pane the keyboard is (`keyDown`, on the pane's root),
+// since ⌘G leaves it where it was, a message row among the places. A new store key (another session in the same mount)
+// closes the old controller; the next key press makes one for the new key.
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { useTranscriptStore } from '../../stores/transcript';
 import type { Row, RowId } from '../model/rows';
 import { rowElementId, type Disclosures, type FindMarks } from './context';
@@ -24,6 +25,7 @@ export interface FindHostDeps {
   drawn: RefObject<readonly Row[]>; // the rows the list draws
   idPrefix: string;
   pages: () => FindPages | null;
+  queueOnly: (row: Row) => boolean; // a stored row the mount leaves to the queue (`queueOnly` in model/derive.ts)
   marks: FindMarks;
   root: RefObject<HTMLElement | null>;
 }
@@ -33,7 +35,7 @@ export interface FindControls {
   step(direction: -1 | 1): void;
 }
 
-export function useFindHost(deps: FindHostDeps): { controls: FindControls; bar: ReactNode } {
+export function useFindHost(deps: FindHostDeps): { controls: FindControls; bar: ReactNode; keyDown: (event: KeyboardEvent) => void } {
   const latest = useRef(deps);
   useLayoutEffect(() => {
     latest.current = deps;
@@ -60,6 +62,7 @@ export function useFindHost(deps: FindHostDeps): { controls: FindControls; bar: 
       drawn: () => drawn.current,
       mounted: (row: RowId) => document.getElementById(rowElementId(idPrefix, row)),
       pages: () => latest.current.pages(),
+      queueOnly: (row: Row) => latest.current.queueOnly(row),
     });
     current.current?.mount.controller.close();
     current.current = { chunk: module, mount, storeKey };
@@ -107,6 +110,17 @@ export function useFindHost(deps: FindHostDeps): { controls: FindControls; bar: 
     if (back instanceof HTMLElement && back.isConnected && back !== document.body) back.focus({ preventScroll: true });
   }, []);
 
+  // Esc in the pane while the bar is open (decision 32): first it stops a search of earlier messages, then it closes the
+  // bar. A key something in the pane took first (an inline editor's own Esc) is not the bar's.
+  const keyDown = useCallback((event: KeyboardEvent) => {
+    const controller = current.current?.mount.controller;
+    if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    if (controller === undefined || !controller.state().open) return;
+    event.preventDefault();
+    if (controller.state().phase === 'walking') controller.stopEarlier();
+    else close();
+  }, [close]);
+
   // Another session in this mount: the old key's find closes, and its marks with it
   const { storeKey, marks } = deps;
   useEffect(() => {
@@ -126,5 +140,5 @@ export function useFindHost(deps: FindHostDeps): { controls: FindControls; bar: 
   }, [marks]);
 
   const bar = loaded === null ? null : <loaded.chunk.FindBar controller={loaded.mount.controller} focusRequest={focusRequest} takeFocus={takeFocus} list={list} onClose={close} />;
-  return { controls, bar };
+  return { controls, bar, keyDown };
 }

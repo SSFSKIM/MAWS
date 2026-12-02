@@ -4,7 +4,8 @@
 // words to a screen reader, in a slot of its own sized for its widest value, so the field keeps one width while a person
 // types and while results arrive; then Previous, Next and Close, each with its key in its tooltip. Under them, while the
 // session has older pages not loaded, "Search earlier messages", which reads "Searching earlier messages…" while it asks.
-// Enter and ⇧Enter step (not while an input method composes); Esc stops a search of earlier messages, then closes the bar.
+// Enter and ⇧Enter step (not while an input method composes); Esc, which the pane handles wherever its keyboard is
+// (`find-host.tsx`), stops a search of earlier messages, then closes the bar.
 // The bar's bottom edge is the list's top inset while it is open, so a match is never brought under it. It is no dialog
 // and is not portalled: it stands in the transcript's own top dock, under the pager's line when one shows.
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
@@ -74,18 +75,12 @@ function OpenBar({ controller, focusRequest, takeFocus, list, onClose, state }: 
     event.preventDefault();
     controller.step(event.shiftKey ? -1 : 1);
   };
-  const onBarKey = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'Escape' || event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    event.preventDefault();
-    if (state.phase === 'walking') controller.stopEarlier();
-    else onClose();
-  };
 
   const count = countOf(state);
   const told = count.shown !== count.spoken;
   return (
     // `data-phase`: the search's state as drawn, which a measured scene reads to bound a pass (no style reads it)
-    <div ref={root} role="search" aria-label={FIND.label} data-transcript-find="" data-phase={state.phase} className="transcript-find" onKeyDown={onBarKey}>
+    <div ref={root} role="search" aria-label={FIND.label} data-transcript-find="" data-phase={state.phase} className="transcript-find">
       <div className="transcript-find-row">
         <input
           ref={field}

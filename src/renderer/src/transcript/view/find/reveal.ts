@@ -7,7 +7,10 @@
 // (a code block under `content-visibility: auto`) has no rectangle: its nearest drawn ancestor is brought into the band,
 // and it is read again a frame later. The match's range is resolved again at each pass, since a drawing can be replaced
 // between frames (a code block's highlighted body takes its plain one's place). Three passes at most, and none after the
-// reveal went stale (a keystroke, a step or the bar's close moved find on): it then scrolls nothing more.
+// reveal went stale (a keystroke, a step or the bar's close moved find on): it then scrolls nothing more. A fold the
+// reveal opened grows over its opening motion, and the list below it cannot scroll past its end meanwhile: once the fold
+// has opened (`settle`), the match is placed once more. A collapsed preview whose last lines fade out shows a match under
+// its fade almost not at all: the faded band counts as outside the fold's box, so the fold opens.
 //
 // The geometry is an argument: the app gives the DOM's, the tests a fake (the unit environment has no layout).
 import type { Disclosures } from '../context';
@@ -25,6 +28,9 @@ export interface RevealGeometry {
   scroller(element: Element): { view: Box; x: boolean; y: boolean } | null;
   /** Whether an element cuts what it draws sideways (a label's ellipsis). */
   truncated(element: Element): boolean;
+  /** The share of an element's box, at its bottom, that its fade hides (`--find-fade` beside a preview's mask), 0 for
+   *  one that does not fade. */
+  faded(element: Element): number;
   /** Moves an element's scroll offset on an axis by that many pixels. */
   scrollBy(element: Element, axis: 'x' | 'y', px: number): void;
 }
@@ -36,6 +42,8 @@ export interface RevealDeps {
   /** Whether a fold is open, and its opening (find's `open`, so the match holds what it opened). */
   disclosures: Pick<Disclosures, 'isOpen' | 'open'>;
   frame(): Promise<void>;
+  /** Resolves once a fold opened now has finished opening (its motion, `OPEN_MOTION`). */
+  settle(): Promise<void>;
   /** Find moved on since this reveal began: it does nothing more. */
   stale(): boolean;
   geometry?: RevealGeometry;
@@ -47,6 +55,8 @@ const SLACK = 1; // a pixel of rounding between a range's rectangle and its hold
 const centre = (low: number, high: number) => (low + high) / 2;
 const within = (low: number, high: number, from: number, to: number) => low >= from - SLACK && high <= to + SLACK;
 const inside = (rect: Box, box: Box | null) => box !== null && within(rect.top, rect.bottom, box.top, box.bottom) && within(rect.left, rect.right, box.left, box.right);
+// What a fold shows legibly of its box: all of it but the band its fade hides at its bottom
+const legible = (box: Box | null, fade: number): Box | null => (box === null || fade <= 0 ? box : { ...box, bottom: box.bottom - fade * (box.bottom - box.top) });
 const across = (a: Box, b: Box) => a.left < b.right && a.right > b.left; // overlapping sideways
 const overlaps = (a: Box, b: Box) => across(a, b) && a.top < b.bottom && a.bottom > b.top;
 
@@ -67,8 +77,8 @@ function coverOf(range: Range, end: Element | null, geometry: RevealGeometry): B
   return null;
 }
 
-// One pass, from the match outward: 'again' when a fold was opened or the range has no rectangle yet
-function pass(range: Range, deps: RevealDeps, geometry: RevealGeometry): 'done' | 'again' {
+// One pass, from the match outward: 'opened' when a fold was opened, 'again' when the range has no rectangle yet
+function pass(range: Range, deps: RevealDeps, geometry: RevealGeometry): 'done' | 'opened' | 'again' {
   const end = deps.list.scrollElement;
   let rect = geometry.rect(range);
   const cover = coverOf(range, end, geometry);
@@ -76,9 +86,9 @@ function pass(range: Range, deps: RevealDeps, geometry: RevealGeometry): 'done' 
     const clip = element.getAttribute(FIND_CLIP);
     if (clip !== null) {
       // a fold already open is drawing what it held (its opening may still be under way): the range is where it will be
-      if (!deps.disclosures.isOpen(clip) && (rect === null || !inside(rect, geometry.box(element)) || geometry.truncated(element))) {
+      if (!deps.disclosures.isOpen(clip) && (rect === null || !inside(rect, legible(geometry.box(element), geometry.faded(element))) || geometry.truncated(element))) {
         deps.disclosures.open(clip);
-        return 'again';
+        return 'opened';
       }
       continue;
     }
@@ -114,14 +124,23 @@ function pass(range: Range, deps: RevealDeps, geometry: RevealGeometry): 'done' 
 }
 
 /** Brings the match into view through everything that clips it (decision 28), its range read again from `resolve` at
- *  each pass (null while it cannot be). Resolves when it is inside every clipping ancestor and the list's band, after
- *  three passes, or as soon as it went stale. */
+ *  each pass (null while it cannot be). Resolves when it is inside every clipping ancestor and the list's band (placed
+ *  once more after a fold it opened has finished opening), after three passes, or as soon as it went stale. */
 export async function revealMatch(resolve: () => Range | null, deps: RevealDeps): Promise<void> {
   const geometry = deps.geometry ?? DOM_GEOMETRY;
+  let opened = false;
   for (let at = 0; at < PASSES; at += 1) {
     if (deps.stale()) return;
     const range = resolve();
-    if (range !== null && pass(range, deps, geometry) === 'done') return;
+    const result = range === null ? 'again' : pass(range, deps, geometry);
+    if (result === 'done') {
+      if (!opened) return;
+      await deps.settle();
+      const settled = deps.stale() ? null : resolve();
+      if (settled !== null) pass(settled, deps, geometry);
+      return;
+    }
+    if (result === 'opened') opened = true;
     await deps.frame();
   }
 }
@@ -143,6 +162,7 @@ export const DOM_GEOMETRY: RevealGeometry = {
     return { view: { top, left, bottom: top + element.clientHeight, right: left + element.clientWidth }, x, y };
   },
   truncated: (element) => element.scrollWidth > element.clientWidth + SLACK,
+  faded: (element) => Number.parseFloat(getComputedStyle(element).getPropertyValue('--find-fade')) || 0,
   scrollBy(element, axis, px) {
     if (axis === 'y') element.scrollTop += px;
     else element.scrollLeft += px;

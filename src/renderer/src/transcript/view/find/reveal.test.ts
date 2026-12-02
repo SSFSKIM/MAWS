@@ -107,7 +107,7 @@ describe('revealMatch', () => {
     w.boxes.set(w.el('bubble'), box(100, 400));
     w.at(box(700, 720)); // below the bubble's nineteen lines
     await revealMatch(() => w.range('p'), w.deps({ onOpen: () => w.boxes.set(w.el('bubble'), box(100, 900)) }));
-    expect(w.log).toEqual(['open bubble:u1', 'frame', 'list 700..720']);
+    expect(w.log).toEqual(['open bubble:u1', 'frame', 'list 700..720', 'settled', 'list 700..720']);
   });
 
   it('does not open a fold the match lies inside, nor one already open (its opening may still be under way)', async () => {
@@ -159,7 +159,7 @@ describe('revealMatch', () => {
     w.boxes.set(w.el('label'), box(100, 120, 0, 300));
     w.at(box(100, 120, 280, 340));
     await revealMatch(() => w.range('p'), w.deps({ onOpen: () => w.boxes.set(w.el('label'), box(100, 140, 0, 400)) }));
-    expect(w.log).toEqual(['open label:c1', 'frame', 'list 100..120']);
+    expect(w.log).toEqual(['open label:c1', 'frame', 'list 100..120', 'settled', 'list 100..120']);
   });
 
   it('opens a call’s label cut by its ellipsis even where the match’s box lies inside the label’s (its characters are under the ellipsis)', async () => {
@@ -168,7 +168,7 @@ describe('revealMatch', () => {
     w.truncated.add(w.el('label'));
     w.at(box(100, 120, 250, 290));
     await revealMatch(() => w.range('p'), w.deps({ onOpen: () => w.truncated.delete(w.el('label')) }));
-    expect(w.log).toEqual(['open label:c1', 'frame', 'list 100..120']);
+    expect(w.log).toEqual(['open label:c1', 'frame', 'list 100..120', 'settled', 'list 100..120']);
   });
 
   it('reads the match’s range again at each pass: a drawing replaced between frames (a code block’s highlighted body) is followed', async () => {
@@ -178,7 +178,7 @@ describe('revealMatch', () => {
     const held = w.range('p');
     const deps = w.deps({ onOpen: () => (w.el('p').textContent = 'words') }); // the text node is replaced
     await revealMatch(() => w.range('p'), deps);
-    expect(w.log).toEqual(['open bubble:u1', 'frame', 'list 700..720']);
+    expect(w.log).toEqual(['open bubble:u1', 'frame', 'list 700..720', 'settled', 'list 700..720']);
     expect(w.deps().geometry.rect(held), 'the range held from the first pass has no rectangle now').toBeNull();
   });
 
@@ -212,7 +212,7 @@ describe('revealMatch', () => {
     w.at(box(900, 920));
     await revealMatch(() => w.range('p'), w.deps({ onOpen: () => w.boxes.set(w.el('output'), box(100, 600)) }));
     // the body is inside the output: scrolled before the output is met; the pass after the output opened finds both clear
-    expect(w.log).toEqual(['scroll body y 570', 'open line:r1', 'frame', 'list 330..350']);
+    expect(w.log).toEqual(['scroll body y 570', 'open line:r1', 'frame', 'list 330..350', 'settled', 'list 330..350']);
   });
 
   it('brings into the band the nearest drawn ancestor of a range the browser has not rendered, and reads it again a frame later, three times at most', async () => {
@@ -237,7 +237,7 @@ describe('revealMatch', () => {
     w.boxes.set(w.el('bubble'), box(100, 400));
     w.at(null);
     await revealMatch(() => w.range('p'), w.deps({ onOpen: () => w.at(box(500, 520)) }));
-    expect(w.log).toEqual(['open bubble:u1', 'frame', 'list 500..520']);
+    expect(w.log).toEqual(['open bubble:u1', 'frame', 'list 500..520', 'settled', 'list 500..520']);
   });
 
   it('stops at once when the reveal went stale: no scroll and no positioning after a keystroke, a step or a close', async () => {

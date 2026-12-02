@@ -7,6 +7,7 @@ import { createFindController, type FindController, type FindDeps, type FindMatc
 import { fold } from '../../model/find';
 import { cssMarks, registerRowMarks, type MarkRegistry } from './marks';
 import { revealMatch } from './reveal';
+import { OPEN_MOTION, prefersReducedMotion } from '../../../ui/disclosure';
 
 export { FindBar } from './FindBar';
 
@@ -18,6 +19,8 @@ export interface FindMount {
 
 const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 const CLOCK = { now: () => performance.now(), yield: () => new Promise<void>((resolve) => setTimeout(resolve, 0)) };
+// A fold's opening motion run out, and the frame after it drawn (none to wait for under reduced motion)
+const settle = () => new Promise<void>((resolve) => setTimeout(resolve, prefersReducedMotion() ? 0 : OPEN_MOTION.ms)).then(nextFrame);
 
 export function mountFind(deps: Omit<FindDeps, 'clock' | 'frame' | 'reveal'>, registry: MarkRegistry | null = cssMarks()): FindMount {
   const controller = createFindController({
@@ -26,7 +29,7 @@ export function mountFind(deps: Omit<FindDeps, 'clock' | 'frame' | 'reveal'>, re
     frame: nextFrame,
     reveal: async (resolve, open, stale) => {
       const list = deps.list();
-      if (list !== null) await revealMatch(resolve, { list, disclosures: { isOpen: deps.disclosures.isOpen, open }, frame: nextFrame, stale });
+      if (list !== null) await revealMatch(resolve, { list, disclosures: { isOpen: deps.disclosures.isOpen, open }, frame: nextFrame, settle, stale });
     },
   });
   return {

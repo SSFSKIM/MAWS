@@ -12,7 +12,7 @@
 // old query's pass stops and drops its count, and its jump reveals nothing, before the quiet ends.
 import { blockedCallsOf } from '../../model/blocked-list';
 import { expandedTurnRows } from '../../model/derive';
-import { findPartsOf, fold, matchesIn, searchable, type CallLineOf, type FindPart } from '../../model/find';
+import { BREAK, findPartsOf, fold, matchesInSlices, searchable, type CallLineOf, type FindPart } from '../../model/find';
 import type { TranscriptState } from '../../model/reduce';
 import type { CellId, Row, RowId, TurnId } from '../../model/rows';
 import { selectWaitingByCall, useAttention } from '../../../stores/attention';
@@ -31,6 +31,9 @@ export const RECOUNT_MS = 250;
 export const PAGE_CHECK_MS = 250;
 /** Frames a match's row is given to be drawn before the reveal gives up on it. */
 const REVEAL_FRAMES = 3;
+/** About how many characters of kept words one unit of a keystroke's scan reads: a part longer than this (a paste of
+ *  100,000 characters) is scanned in slices, between which the pass may yield (decision 29; the panel's scalpel-4#1). */
+export const SCAN_SLICE = 4096;
 
 export interface FindState {
   open: boolean;
@@ -69,6 +72,9 @@ export interface FindDeps {
   drawn: () => readonly Row[]; // the mount's drawn list, for the first row in view
   mounted: (row: RowId) => Element | null; // the row's element when the virtualiser has it and MAWS draws it
   pages: () => FindPages | null;
+  /** Whether a stored row is one the mount leaves to the queue and does not draw (`queueOnly` in `model/derive.ts`: a
+   *  prompt the composer's stack draws while it is unread, one held back into MAWS's queue): no match can be shown in it. */
+  queueOnly: (row: Row) => boolean;
   clock: PassClock; // performance.now and a macrotask in the app; stepped by hand in tests
   /** The next frame (the jump scrolls and the row is drawn in it). */
   frame(): Promise<void>;
@@ -96,7 +102,19 @@ interface Match {
 // The query a pass counts: its folded words, and which application of it this is
 type Search = { folded: string; seq: number } | null;
 interface Counted { query: number; folded: string | null; matches: Match[]; positions: Map<RowId, number>; order: RowId[] }
-interface Indexed { row: Row; parts: { part: FindPart; words: string }[]; calls: boolean; epoch: number; scan?: { folded: string; found: { part: number; nth: number; start: number; end: number }[] } }
+type Found = { part: number; nth: number; start: number; end: number };
+type Span = { start: number; end: number };
+// A row's parts with their words; its scan for a query, and the scan under way while a very large part is read in slices;
+// and, once a match in it was gone to while it headed a closed stretch, where in each part's words that head shows them
+interface Indexed {
+  row: Row;
+  parts: { part: FindPart; words: string }[];
+  calls: boolean;
+  epoch: number;
+  scan?: { folded: string; found: Found[] };
+  scanning?: { folded: string; part: number; slices: Generator<void, Span[], void> | null; found: Found[] };
+  closedHead?: Map<string, readonly Span[]>;
+}
 
 // What find opened for the current match, each closed again when the next match does not need it
 type Held =
@@ -106,6 +124,7 @@ type Held =
   | { kind: 'disclosure'; id: string };
 
 const NO_MATCHES: readonly FindMatch[] = [];
+const NO_SPANS: readonly Span[] = [];
 
 // Whether two rows draw alike: their content is equal, field by field (a turn derived again makes new rows of the same
 // words, and a part's drawing is read again only when its row's content changed)
@@ -154,7 +173,7 @@ export function createFindController(deps: FindDeps): FindController {
   let views = new Map<RowId, readonly FindMatch[]>();
   let hold: Held[] = [];
   let going = 0;
-  let walk: { known: Set<RowId>; asked: { source: unknown; installed: boolean } | null; counting: boolean; timer: ReturnType<typeof setTimeout> | null } | null = null;
+  let walk: { known: Set<string>; asked: { source: unknown; installed: boolean } | null; counting: boolean; timer: ReturnType<typeof setTimeout> | null } | null = null;
 
   // Timers and the pump
   let quiet: ReturnType<typeof setTimeout> | null = null;
@@ -205,7 +224,7 @@ export function createFindController(deps: FindDeps): FindController {
     const seenTurns = new Set<TurnId>();
     const ids = new Set<RowId>();
     const add = (row: Row) => {
-      if (ids.has(row.id)) return;
+      if (ids.has(row.id) || deps.queueOnly(row)) return; // a row the queue draws, not the transcript, is no place to go
       ids.add(row.id);
       out.push(row);
     };
@@ -250,8 +269,26 @@ export function createFindController(deps: FindDeps): FindController {
     const unchanged = before !== undefined && before.parts.length === words.length && before.parts.every((p, i) => p.words === words[i].words && p.part.scope === words[i].part.scope && p.part.target === words[i].part.target && p.part.opens === words[i].part.opens);
     indexed.set(row.id, { row, parts: words, calls: row.kind === 'cell' || row.kind === 'group', epoch, ...(unchanged && before.scan !== undefined && { scan: before.scan }) });
   }
+  // One unit of a row's scan: its parts in order until about a slice of words is read, a part longer than a slice one
+  // slice at a time (`matchesInSlices`, which never splits a match at a slice's edge), resumed by the next unit
   function scan(entryOf: Indexed, folded: string): void {
-    entryOf.scan = { folded, found: entryOf.parts.flatMap(({ words }, part) => matchesIn(words, folded).map(({ start, end }, nth) => ({ part, nth, start, end }))) };
+    if (entryOf.scanning?.folded !== folded) entryOf.scanning = { folded, part: 0, slices: null, found: [] };
+    const at = entryOf.scanning;
+    let read = 0;
+    while (at.part < entryOf.parts.length) {
+      const { words } = entryOf.parts[at.part];
+      at.slices ??= matchesInSlices(words, folded, SCAN_SLICE);
+      const step = at.slices.next();
+      if (!step.done) return; // the rest of this part, in the next unit
+      const part = at.part;
+      step.value.forEach(({ start, end }, nth) => at.found.push({ part, nth, start, end }));
+      at.part += 1;
+      at.slices = null;
+      read += words.length;
+      if (read >= SCAN_SLICE && at.part < entryOf.parts.length) return;
+    }
+    entryOf.scan = { folded, found: at.found };
+    entryOf.scanning = undefined;
   }
   function assemble(order: readonly Row[], present: ReadonlySet<TurnId>, search: Search): void {
     const positions = new Map<RowId, number>();
@@ -299,7 +336,7 @@ export function createFindController(deps: FindDeps): FindController {
     if (search !== null) {
       for (const row of order) {
         const kept = indexed.get(row.id)!;
-        if (kept.parts.length > 0 && kept.scan?.folded !== search.folded) yield () => scan(kept, search.folded);
+        while (kept.parts.length > 0 && kept.scan?.folded !== search.folded) yield () => scan(kept, search.folded);
       }
     }
     yield () => {
@@ -408,16 +445,21 @@ export function createFindController(deps: FindDeps): FindController {
     if (walk?.counting) return settleWalk(go);
     finish(go);
   }
-  // The count that holds a page: the walk stops once a match stands among the rows the page put before every row
-  // known when it was asked, the newest of them then the current one; else it asks the next page. A row that streamed
-  // in meanwhile, after them all, is not the page's.
+  // What a row is known by across a rebuild: its id, and each searched part's target. An older page can give a row
+  // another id (the first turn of a window that started mid-turn, a run keyed by its first call when the page brings an
+  // earlier one), but a call's id and a message's row stay what they were.
+  const identitiesOf = (id: RowId): string[] => [id, ...(indexed.get(id)?.parts.map(({ part }) => part.target) ?? [])];
+  // The count that holds a page: the walk stops once one of the page's matches stands, the newest of them then the
+  // current one; else it asks the next page. The page's are those before the first row known when it was asked, or in
+  // that row (a run the page rebuilt) in a part not known then. A row that streamed in meanwhile, after them all, is not
+  // the page's.
   function settleWalk(replaced = false): void {
     if (walk === null || counted === null) return;
     walk.counting = false;
     const known = walk.known;
-    const edge = counted.order.findIndex((id) => known.has(id));
-    const before = edge < 0 ? counted.order.length : edge;
-    const newest = counted.matches.findLastIndex((match) => match.position < before);
+    const edge = counted.order.findIndex((id) => identitiesOf(id).some((identity) => known.has(identity)));
+    const last = edge < 0 ? counted.order.length : edge;
+    const newest = counted.matches.findLastIndex((match) => match.position <= last && !known.has(match.target));
     if (newest >= 0 || !earlier()) endWalk();
     if (newest >= 0) {
       current = newest;
@@ -440,7 +482,12 @@ export function createFindController(deps: FindDeps): FindController {
       case 'turn': return held.turn === next.turnId;
       case 'group': return held.row === next.row;
       case 'stretch': return next.turnId !== null && held.turns.has(next.turnId);
-      case 'disclosure': return held.id === next.opens || [next.row, next.target].some((id) => held.id.endsWith(`:${id}`) || held.id.includes(`:${id}:`));
+      // a disclosure's id is its kind, then what it is of (`bubble:<row>`, `line:<row>`, `label:<cell>`), and a pasted
+      // block's, of its row and its number, is needed only as the next match's own
+      case 'disclosure': {
+        const of = held.id.slice(held.id.indexOf(':') + 1);
+        return held.id === next.opens || of === next.row || of === next.target;
+      }
     }
   };
   const ORDER: Held['kind'][] = ['disclosure', 'group', 'stretch', 'turn']; // innermost first
@@ -478,17 +525,37 @@ export function createFindController(deps: FindDeps): FindController {
     disclosures.open(id);
   };
   const foldsOf = (state: TranscriptState | undefined) => ({ groups: new Set(state?.ui.expandedGroups), stretches: new Set(state?.ui.openStretches) });
-  // The stretch a closed head text heads, when the words of the match are among those it shows only open (its words
-  // outside its messages): `jumpTo` opens the stretches that hold a row out of sight, never a head's
-  function openHeadStretch(match: Match, folded: string): void {
+  // Where a closed head shows a part's words: a closed head draws its messages alone, each block of whose words (between
+  // the walk's breaks) is found in turn in the part's words as the open row draws them. Read from the head's drawing once
+  // while its row is the same, the first time a match in it is gone to.
+  function shownByClosedHead(match: Match, head: Row): readonly Span[] {
+    const kept = indexed.get(match.row);
+    if (kept === undefined) return NO_SPANS;
+    let spans = kept.closedHead?.get(match.scope);
+    if (spans !== undefined) return spans;
+    kept.closedHead ??= new Map();
+    const words = kept.parts[match.part]?.words ?? '';
+    const found: Span[] = [];
+    let from = 0;
+    for (const block of (drawnWordsOf(head, null).get(match.scope) ?? '').split(BREAK)) {
+      const at = block === '' ? -1 : words.indexOf(block, from);
+      if (at < 0) continue;
+      found.push({ start: at, end: at + block.length });
+      from = at + block.length;
+    }
+    kept.closedHead.set(match.scope, (spans = found));
+    return spans;
+  }
+  // The stretch a closed head text heads, when the match's words are among those it shows only open (outside its
+  // messages, which a closed head draws alone): `jumpTo` opens the stretches that hold a row out of sight, never a head's
+  function openHeadStretch(match: Match): void {
     const drawn = deps.drawn();
     const at = drawn.findIndex((row) => row.id === match.row);
     const head = drawn[at];
     if (head?.kind !== 'assistant_text' || head.reportOnly !== true) return;
     const line = drawn.slice(at + 1).find((row) => row.kind === 'record_fold');
     if (line?.kind !== 'record_fold' || line.open) return;
-    const inPart = counted?.matches.filter((other) => other.row === match.row && other.scope === match.scope).length ?? 0;
-    if (matchesIn(drawnWordsOf(head, null).get(match.scope) ?? '', folded).length >= inPart) return; // every one is in sight
+    if (shownByClosedHead(match, head).some((span) => span.start <= match.start && match.end <= span.end)) return; // in sight
     const before = foldsOf(entry()?.state).stretches;
     store.getState().toggleStretch(storeKey, line.stretch);
     for (const key of entry()?.state.ui.openStretches ?? []) if (!before.has(key)) hold.push({ kind: 'stretch', key, turns: new Set(match.turnId === null ? [] : [match.turnId]) });
@@ -499,7 +566,7 @@ export function createFindController(deps: FindDeps): FindController {
     if (folded === null || folded === undefined) return;
     release(match);
     if (match.opens !== null) openHeld(match.opens);
-    openHeadStretch(match, folded);
+    openHeadStretch(match);
     const before = entry()?.state;
     const wasOpen = match.turnId !== null && before !== undefined && turnOpen(before, match.turnId);
     const folds = foldsOf(before);
@@ -539,7 +606,7 @@ export function createFindController(deps: FindDeps): FindController {
       emit();
       return;
     }
-    walk.known = new Set(counted.positions.keys());
+    walk.known = new Set(counted.order.flatMap(identitiesOf));
     walk.asked = { source: view.source, installed: false }; // the pager clears its last failure as it starts a page
     pages.loadOlder();
     const asked = pages.state.getState();

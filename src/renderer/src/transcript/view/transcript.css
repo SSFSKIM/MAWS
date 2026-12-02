@@ -73,7 +73,8 @@ button.transcript-chip:hover { background: var(--bg-hover); }
 }
 /* Markdown's remark-breaks supplies each single newline as <br>; pre-wrap would render its following text newline too. */
 .transcript-user-bubble:not([data-open]) > .transcript-user-content { max-height: calc(19 * var(--lh-prose) * var(--text-prose)); overflow: hidden; }
-.transcript-user-bubble[data-collapsed] > .transcript-user-content { mask-image: linear-gradient(to bottom, var(--fg) 80%, transparent); }
+/* --find-fade: the share of the preview its fade hides, which find's reveal counts as hidden (UX wave U3b, landing 2's panel, scalpel-2#5) */
+.transcript-user-bubble[data-collapsed] > .transcript-user-content { --find-fade: 0.2; mask-image: linear-gradient(to bottom, var(--fg) calc((1 - var(--find-fade)) * 100%), transparent); }
 .transcript-user-content > div > * + * { margin-top: 8px; }
 .transcript-user-bubble > .transcript-quiet-button { display: block; margin-top: 6px; }
 .transcript-attachments { display: flex; flex-wrap: wrap; gap: 6px; }

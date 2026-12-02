@@ -73,6 +73,7 @@ async function opened(read: unknown) {
     drawn: () => useTranscriptStore.getState().entries[APP]?.rows ?? [],
     mounted: () => null,
     pages: () => transcript,
+    queueOnly: () => false,
     clock: { now: () => 0, yield: () => Promise.resolve() },
     frame: () => Promise.resolve(),
     reveal: () => Promise.resolve(),

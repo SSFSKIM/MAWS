@@ -19,7 +19,7 @@ import { QuietSpinner } from '../../ui/spinner'; // the word cut (T111)
 import { NamedGlyph } from '../../ui/glyph'; // ticket 815
 import { Tip } from '../../ui/tip'; // ticket 815
 import { TouchFact } from '../../ui/touch-fact'; // ticket 815
-import { restingRows, withPlacedRows, withQueueTail } from '../model/derive';
+import { queueOnly, restingRows, withPlacedRows, withQueueTail } from '../model/derive';
 import { answerActionsOf, compactionLaunchesOf, discardedBranchOf } from '../model/answer-actions'; // UX wave U3b
 import { compactingRow } from './compacting'; // UX wave U3b (M4)
 import type { CellId, Row, RowId, RowKind, TurnId } from '../model/rows';
@@ -28,6 +28,7 @@ import { DEFAULT_ACTIONS } from './default-actions';
 import { AnswerActionsStore, EditAboveStore, FindMarks, listElementId, rowElementId, sessionOfStoreKey, TranscriptProvider, useDisclosures, type RewindInterface, type TranscriptActions, type TranscriptContextValue } from './context';
 import { WorkMotion } from './motion';
 import { keepInPlace } from './keep-in-place'; // board ticket 789
+import { LIST_COMMANDED } from '../../lane-a/view/reader-intent'; // UX wave U3b, landing 2's panel (scalpel-3#2)
 import { recordTranscriptScroll, scrollSignature, takeTranscriptCarry, type TranscriptScroll } from './scroll-carry'; // P4-B3
 import { RowView } from './rows/Row';
 import { useSourcePages } from './source-pages'; // the long-transcript window
@@ -183,6 +184,12 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     movedBy.current = onMoved;
   });
   const moved = useCallback(() => movedBy.current?.(), []);
+  // A command of the handle that moves the list (a jump, a find reveal) tells its scroller, so what holds the reader's
+  // place through an older page gives way to it (`keep-place.ts`; the U3b landing 2 panel's scalpel-3#2)
+  const commanded = () => {
+    moved();
+    scrollRef.current?.dispatchEvent(new Event(LIST_COMMANDED));
+  };
   // UX wave U3b, landing 2 (M7; Interfaces §G): what a jump to `start` keeps clear above its row, the virtualiser's
   // `scrollPaddingStart`: the pane's top inset (an overlay over it) and the last such jump's own gap
   const topInset = useRef(0);
@@ -530,7 +537,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   useImperativeHandle(handle, () => ({
     scrollToIndex: (index, align, gap) => {
       dropAnchor();
-      moved();
+      commanded();
       remember();
       startGap.current = align === 'start' ? (gap ?? 0) : 0;
       padStart();
@@ -539,7 +546,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     },
     scrollToEnd: () => {
       dropAnchor();
-      moved();
+      commanded();
       remember();
       changeFollow(true);
       pinEnd();
@@ -590,7 +597,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       const top = Math.max(view.top + topInset.current, covered ? avoid.bottom : -Infinity);
       if (!covered && rect.top >= top && rect.bottom <= view.bottom) return;
       dropAnchor();
-      moved();
+      commanded();
       remember();
       // the rectangle's middle a third down the band
       const offset = element.scrollTop + (rect.top + rect.bottom) / 2 - (top + (view.bottom - top) / 3);
@@ -1028,8 +1035,19 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
     const { row, at } = pointed.current;
     pointerFocused.current = row === target && performance.now() - at <= POINTER_FOCUS_MS ? target : null;
   }, []);
+  // UX wave U3b, landing 2 (M10; decisions 32 to 34): find, loaded at the pane's first ⌘F or ⌘G; it walks the mount's
+  // pager for earlier messages, or the source's own, and counts no row the mount leaves to the queue
+  const pager = findPages ?? pages.pager;
+  const pagerRef = useRef(pager);
+  useLayoutEffect(() => {
+    pagerRef.current = pager;
+  }, [pager]);
+  const queueOnlyRow = useCallback((row: Row) => queueOnly(row, composition.current.withdrawn, composition.current.waiting), []);
+  const find = useFindHost({ storeKey, disclosures, list: listRef, drawn, idPrefix, pages: () => pagerRef.current, queueOnly: queueOnlyRow, marks: findMarks, root: rootRef });
+  const findKeyDown = find.keyDown;
   const keyDown = useCallback((event: ReactKeyboardEvent) => {
     moved();
+    findKeyDown(event); // Esc for the open find bar, wherever in the pane the keyboard is
     // ↑ and ↓ between messages: only on a message's own wrapper, focused from the keyboard (a jump), never the pointer
     if (!navigationKeys || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
     const target = event.target as Element;
@@ -1040,15 +1058,7 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
     event.preventDefault();
     const to = stepFrom(rows, isMessageStop, at, event.key === 'ArrowUp' ? -1 : 1);
     if (to !== -1) useTranscriptStore.getState().jumpTo(storeKey, rows[to]!.id, { align: 'start', gap: KEYED_GAP });
-  }, [moved, navigationKeys, idPrefix, storeKey]);
-  // UX wave U3b, landing 2 (M10; decisions 32 to 34): find, loaded at the pane's first ⌘F or ⌘G; it walks the mount's
-  // pager for earlier messages, or the source's own
-  const pager = findPages ?? pages.pager;
-  const pagerRef = useRef(pager);
-  useLayoutEffect(() => {
-    pagerRef.current = pager;
-  }, [pager]);
-  const find = useFindHost({ storeKey, disclosures, list: listRef, drawn, idPrefix, pages: () => pagerRef.current, marks: findMarks, root: rootRef });
+  }, [moved, findKeyDown, navigationKeys, idPrefix, storeKey]);
   // A MAWS session pane's transcript offers the pane's keys its controls while mounted
   useLayoutEffect(() => {
     const root = rootRef.current;
