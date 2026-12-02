@@ -536,6 +536,15 @@ describe('the sheet (§4, §11, A9, A22, A30)', () => {
     await waitFor(() => expect(document.querySelector('[data-ssh-add-step]')!.getAttribute('data-ssh-add-step')).toBe('connecting'));
   });
 
+  it('Try again: a Close after main answered and before the new run is heard cancels the new run, not the old one', async () => {
+    const sheet = openSheet(failedRun(), { 'ssh.add.start': () => ({ ok: true, run: 4 }), 'ssh.add.status': () => new Promise(() => {}) });
+    fireEvent.click(within(sheet).getByRole('button', { name: ADD.tryAgain }));
+    await waitFor(() => expect(sent('ssh.add.status')).toHaveLength(1)); // main answered run 4; its status not heard yet
+    expect(within(sheet).getByRole('button', { name: ADD.close })).toBeTruthy(); // the old run's end still drawn
+    fireEvent.click(within(sheet).getByRole('button', { name: ADD.close }));
+    await waitFor(() => expect(sent('ssh.add.cancel')).toEqual([{ run: 4 }]));
+  });
+
   it('a sheet opened on whichever run main holds waits for the store’s first read', async () => {
     bridge({ 'ssh.add.status': () => status() });
     useDialogs.setState({ open: { kind: 'sshAdd', chat: null, run: null } });
