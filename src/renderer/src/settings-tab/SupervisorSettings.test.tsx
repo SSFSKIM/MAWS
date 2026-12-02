@@ -214,6 +214,36 @@ describe('the idle time', () => {
 // P5 O2 M7 (docs/doperpowers/plans/2026-10-27-p5-o2-mawsd.md, M7 "Status"): the daemon line reads main's host.status:
 // the daemon's kind, pid and machine ref. The word cut (G133): its row is drawn while it is not connected; once it is,
 // its line is in the status's tooltip.
+// Board 951's review: on a server (the engine host's release role) idle sessions with no tab open are stopped after 24
+// hours whatever the setting (SERVER_RELEASE_MS), so the row's note says so, and the stateful row is always drawn
+describe('the idle time on a server (board 951)', () => {
+  const SERVER_MINUTES = 'On this machine a session with nothing running and no tab open is stopped after 24 hours, and resumes when you type or send. Sessions with a turn, background work, a pending request, queued messages or a stateful MCP server are never stopped. The background service exits this long after its last session.';
+  const SERVER_NEVER = 'Idle sessions with no tab open are stopped after 24 hours on this machine, and the background service keeps running.';
+  const onA = (role: 'laptop' | 'server') => status({ supervisor: supervisor({ release: { role, idleMs: role === 'server' ? 86_400_000 : 900_000 } }) });
+  const withIdle = (idleExitMinutes: number | null, budget = true): Settings => ({ ...SETTINGS_DEFAULTS_V21, supervisor: { ...SETTINGS_DEFAULTS_V21.supervisor, idleExitMinutes }, engine: { ...SETTINGS_DEFAULTS_V21.engine, memoryBudget: { enabled: budget } } });
+
+  it.each([
+    [15, SERVER_MINUTES],
+    [null, SERVER_NEVER],
+  ])('with the idle time %s, the note says what a server stops', async (minutes, note) => {
+    await renderGroup(onA('server'), withIdle(minutes));
+    expect(screen.getByRole('group', { name: 'Stop idle sessions after', description: note })).toBe(row('Stop idle sessions after'));
+  });
+
+  it('keeps the laptop’s note on a laptop', async () => {
+    await renderGroup(onA('laptop'), withIdle(null));
+    expect(screen.getByRole('group', { name: 'Stop idle sessions after', description: NEVER_NOTE })).toBe(row('Stop idle sessions after'));
+  });
+
+  it.each([
+    ['server', 1],
+    ['laptop', 0],
+  ] as const)('on a %s with the budget off and the idle time never, draws %s stateful row', async (role, count) => {
+    await renderGroup(onA(role), withIdle(null, false), true);
+    expect(screen.queryAllByRole('group', { name: 'Stateful MCP servers' })).toHaveLength(count);
+  });
+});
+
 describe('the machine daemon', () => {
   const daemonLine = () => row('Machine daemon').querySelector('[data-daemon-line]')!;
   const described = (words: string) => within(row('Status')).getByRole('status', { description: (d) => d.includes(`Machine daemon · ${words}`) });

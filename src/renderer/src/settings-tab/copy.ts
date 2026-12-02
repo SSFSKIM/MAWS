@@ -203,6 +203,10 @@ export const SUPERVISOR = {
   idleNotes: {
     minutes: { note: 'A session with nothing running is stopped after this long, whether or not its tab is open, and resumes when you type or send. The session you are looking at is not stopped. Sessions with a turn, background work, a pending request, queued messages or a stateful MCP server are never stopped. The background service exits this long after its last session.' }, // perf-under-load M14 (DL-21)
     never: { note: 'Idle sessions are never stopped, and the background service keeps running.' },
+    // board 951's review: a server (the engine host's release role) releases a session no client has open after 24 hours
+    // (SERVER_RELEASE_MS), whatever this setting, which there sets only the background service's own exit
+    serverMinutes: { note: 'On this machine a session with nothing running and no tab open is stopped after 24 hours, and resumes when you type or send. Sessions with a turn, background work, a pending request, queued messages or a stateful MCP server are never stopped. The background service exits this long after its last session.' },
+    serverNever: { note: 'Idle sessions with no tab open are stopped after 24 hours on this machine, and the background service keeps running.' },
   },
   idleInvalid: `Enter whole minutes from 1 to ${MAX_IDLE_MINUTES}, or leave the field empty for never`,
   stopAll: 'Stop all',
