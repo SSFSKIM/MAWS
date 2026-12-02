@@ -62,7 +62,7 @@ import type { LiveRow } from './live-ledger'; // E10
 import type { EngineSession } from './session';
 import { memoryMoved } from './session-status'; // perf-under-load M10
 import { isAlive as pidAlive, procStartOf as psProcStart } from './supervisor-files'; // E10; P5 O16 panel fix wave 1 follow-up: isAlive
-import { censusTrees, Infrastructure, parseTree, PS_SAMPLE_ARGS, readDetail, readTreeSync, runPs, type Registered } from './holder/descendants'; // O16 M5; perf-under-load M10: the census and the detail read
+import { Infrastructure, parseTree, PS_SAMPLE_ARGS, readDetail, readTreeSync, runPs, type Registered } from './holder/descendants'; // O16 M5; perf-under-load M10: the census and the detail read
 import type { Gate, GateChannel } from './holder/gate'; // O16 M5
 import { Reap, type ReapReason } from './holder/reap'; // O16 M5
 import { processState, stopUnresolved, type HeldStopOutcome, type ProcStartKey } from './holder/stop-held'; // P5 O16 panel fix wave 1; follow-up: ProcStartKey (pid and procStart); re-verification: processState
@@ -71,7 +71,9 @@ export const MEMORY_SAMPLE_MS = 10_000;
 
 export type ReserveOutcome = { status: 'launching'; session: EngineSession } | { status: 'refused'; reason: 'already_live'; message: string };
 // `ps -axo pid=,ppid=,rss=` output (the probe's processTree): own and whole-tree RSS in KiB under a root pid.
-export function parsePsTree(output: string): { sample(pid: number): { rssKiB: number; treeRssKiB: number } | null } {
+// perf-under-load M10: the census, read once for both: `pids`, the root's tree (the root and all its descendants; null
+// for a root the output does not list), which the detail read asks for.
+export function parsePsTree(output: string): { sample(pid: number): { rssKiB: number; treeRssKiB: number } | null; pids(pid: number): number[] | null } {
   const rss = new Map<number, number>();
   const children = new Map<number, number[]>();
   for (const line of output.split('\n')) {
@@ -80,22 +82,26 @@ export function parsePsTree(output: string): { sample(pid: number): { rssKiB: nu
     rss.set(pid!, kib!);
     children.set(ppid!, [...(children.get(ppid!) ?? []), pid!]);
   }
+  const pids = (root: number): number[] | null => {
+    if (!rss.has(root)) return null;
+    const seen = new Set<number>();
+    const stack = [root];
+    while (stack.length > 0) {
+      const pid = stack.pop()!;
+      if (seen.has(pid)) continue;
+      seen.add(pid);
+      stack.push(...(children.get(pid) ?? []));
+    }
+    return [...seen];
+  };
   return {
     sample(root) {
       const own = rss.get(root);
-      if (own === undefined) return null;
-      let tree = 0;
-      const seen = new Set<number>();
-      const stack = [root];
-      while (stack.length > 0) {
-        const pid = stack.pop()!;
-        if (seen.has(pid)) continue;
-        seen.add(pid);
-        tree += rss.get(pid) ?? 0;
-        stack.push(...(children.get(pid) ?? []));
-      }
-      return { rssKiB: own, treeRssKiB: tree };
+      const tree = pids(root);
+      if (own === undefined || tree === null) return null;
+      return { rssKiB: own, treeRssKiB: tree.reduce((sum, pid) => sum + (rss.get(pid) ?? 0), 0) };
     },
+    pids,
   };
 }
 
@@ -632,7 +638,7 @@ export class ProcessTable {
         if (reason === 'idle') return session.reap('idle', { mayTerm }); // D70: the SIGTERM's gate
         const release = this.budgetReleases.get(session) ?? { limitKiB: this.policy.limitKiB, totalKiB: this.budget.totalKiB };
         this.lastRelease = { appSessionId: id, at: new Date().toISOString(), totalKiB: release.totalKiB };
-        this.budget = { ...this.budget, lastRelease: this.lastRelease, totalKiB: release.totalKiB }; // perf-under-load M10: the release's fresh total
+        this.budget = { ...this.budget, lastRelease: this.lastRelease }; // perf-under-load M10: the reap's total is the release's alone, never the snapshot's
         this.emitBudget(false);
         return session.reap('budget', { release });
       },
@@ -806,7 +812,7 @@ export class ProcessTable {
       const read = ++this.reads; // O16 M5: numbered before its ps, which a step's read may overtake
       const output = live.length > 0 ? await this.ps() : null;
       const tree = output === null ? null : parsePsTree(output);
-      const trees = output === null ? new Map<number, number[]>() : censusTrees(output, live.map((session) => session.pid!));
+      const trees = new Map(live.map((session) => [session.pid!, tree?.pids(session.pid!) ?? []]));
       const under = [...trees.values()].filter((pids) => pids.length > 1);
       let processes = output === null ? null : parseTree(output); // with no process under any engine, the census serves the veto
       let unreadable = false;
@@ -911,12 +917,14 @@ export class ProcessTable {
   }
 
   // perf-under-load M10: the total, like a row's memory, is published once it moved by 2% or more of the last published
-  // one (session-status.ts `memoryMoved`), and fresh whenever the verdict crosses (over, or over with no candidate, turning
-  // either way, or a release), so a warning never shows a total from the other side of the limit; any other change
-  // publishes it with the total it had
+  // one (session-status.ts `memoryMoved`), and fresh with any verdict it would not match: the verdict crossing (over, or
+  // over with no candidate, turning either way, or a release), or a limit that puts the total kept on the other side of
+  // it from the verdict; any other change publishes it with the total it had
   private publishBudget(verdict: BudgetVerdict, force: boolean): void {
+    const kept = this.budget.totalKiB;
     const crossed = force || verdict.over !== this.budget.over || verdict.overWithoutCandidate !== this.budget.overWithoutCandidate;
-    const totalKiB = crossed || memoryMoved(this.budget.totalKiB, verdict.totalKiB) ? verdict.totalKiB : this.budget.totalKiB;
+    const wrongSide = this.policy.enabled && kept > verdict.limitKiB !== verdict.over;
+    const totalKiB = crossed || wrongSide || memoryMoved(kept, verdict.totalKiB) ? verdict.totalKiB : kept;
     this.budget = {
       enabled: this.policy.enabled, // W7
       limitKiB: verdict.limitKiB, totalKiB, sampledAt: this.sampledAt, over: verdict.over, overWithoutCandidate: verdict.overWithoutCandidate,

@@ -9,7 +9,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { censusTrees, countWork, expectedArgv, Infrastructure, isBashWrapper, isBridgeOf, matchesArgv, parseTree, PS_SAMPLE_ARGS, PS_TREE_ARGS, psDetailArgs, readDetail, readTreeSync, restoredBindings, runPs, SERVER_SPAWN_WINDOW_MS } from './descendants'; // perf-under-load M10: the census and the detail read
+import { countWork, expectedArgv, Infrastructure, isBashWrapper, isBridgeOf, matchesArgv, parseTree, PS_SAMPLE_ARGS, PS_TREE_ARGS, psDetailArgs, readDetail, readTreeSync, restoredBindings, runPs, SERVER_SPAWN_WINDOW_MS } from './descendants'; // perf-under-load M10: the census and the detail read
 
 const CLAUDE = 500;
 const MCP: string[][] = [['/usr/bin/node', '/tmp/o16-mcp.mjs', 'user'], ['/usr/bin/node', '/tmp/o16-mcp.mjs', 'flag']];
@@ -54,31 +54,23 @@ describe('the process tree', () => {
 // perf-under-load M10 (Design §5): the 10 s sample's census asks every process for three columns; the detail read takes
 // state, start time and command line for the session trees alone
 describe('the sample’s census and detail read (perf-under-load M10)', () => {
-  const ALL = ['    1     0  18000', '  400     1   9000', `  ${CLAUDE}   400   4000`, '  501   500    700', '  502   500    600', '  700   501    100', '  900     1    300', '  600     1   2000', ''].join('\n');
-
-  it('the census is pid, ppid and rss of every process; its trees are each listed root with all its descendants', () => {
+  it('the census is pid, ppid and rss of every process (process-table.ts parsePsTree reads it)', () => {
     expect(PS_SAMPLE_ARGS).toEqual(['-axo', 'pid=,ppid=,rss=']);
-    const trees = censusTrees(ALL, [CLAUDE, 600, 4242]);
-    expect([...trees.keys()]).toEqual([CLAUDE, 600]); // 4242 is not listed: no tree
-    expect(trees.get(CLAUDE)!.sort((x, y) => x - y)).toEqual([500, 501, 502, 700]);
-    expect(trees.get(600)).toEqual([600]); // a root alone
   });
 
   it('the detail read asks the six columns of the listed pids alone', () => {
     expect(psDetailArgs([700, 500, 501])).toEqual(['-o', 'pid=,ppid=,rss=,stat=,lstart=,command=', '-p', '500,501,700']);
   });
 
-  it('on this machine: the tree under a process from the census, then each one’s state, start time and command line', { skip: NO_LIVE_PS }, async () => {
+  it('on this machine: the census lists a process and its child; the detail read gives each one’s state, start time and command line, and nothing else', { skip: NO_LIVE_PS }, async () => {
     const child = spawn('sleep', ['30'], { stdio: 'ignore' });
     try {
       await new Promise((r) => child.once('spawn', r));
-      const pids = censusTrees(await runPs(PS_SAMPLE_ARGS, 'all'), [process.pid]).get(process.pid)!;
-      expect(pids).toContain(child.pid);
-      const tree = parseTree(await readDetail(pids));
+      expect(parseTree(await runPs(PS_SAMPLE_ARGS, 'all')).get(child.pid!)).toEqual({ pid: child.pid, ppid: process.pid, stat: '', start: '', command: '' }); // three columns
+      const tree = parseTree(await readDetail([process.pid, child.pid!]));
       expect(tree.get(process.pid)).toMatchObject({ ppid: process.ppid, start: expect.stringMatching(/^[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d \d{4}$/) });
       expect(tree.get(child.pid!)).toMatchObject({ ppid: process.pid, command: 'sleep 30', stat: expect.stringMatching(/^[SR]/) });
-      expect([...tree.values()].every((p) => p.pid === process.pid || tree.has(p.ppid))).toBe(true); // only the tree
-      expect(tree.has(1)).toBe(false);
+      expect([...tree.keys()].sort((x, y) => x - y)).toEqual([process.pid, child.pid!].sort((x, y) => x - y)); // the listed pids alone
     } finally {
       child.kill('SIGKILL');
     }

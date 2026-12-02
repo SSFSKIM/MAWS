@@ -98,6 +98,10 @@ describe('memory sampling', () => {
     expect(tree.sample(100)).toEqual({ rssKiB: 1000, treeRssKiB: 1700 });
     expect(tree.sample(300)).toEqual({ rssKiB: 64, treeRssKiB: 100 });
     expect(tree.sample(999)).toBeNull();
+    // perf-under-load M10: the same census gives each root's tree, root included, which the detail read asks for
+    expect(tree.pids(100)!.sort((x, y) => x - y)).toEqual([100, 101, 102]);
+    expect(tree.pids(200)).toEqual([200]); // a root alone
+    expect(tree.pids(999)).toBeNull();
   });
 
   it('one ps per interval for every live process; each status carries its sample and the peak rides the exit row', async () => {
@@ -236,6 +240,21 @@ describe('the idle heartbeats (perf-under-load M10)', () => {
     expect(budgets.at(-1)).toMatchObject({ over: false, overWithoutCandidate: false, totalKiB: 1005 });
     expect(budgets).toHaveLength(3);
   });
+
+  it('a limit that puts the total kept on the other side of it from the verdict publishes the fresh total: never 1,000 of 1,005 while over', async () => {
+    const { a, table, budgets, sample } = await sampled();
+    a.transport.push({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 't1', task_type: 'local_bash', description: 'sleep 900' }], uuid: 'bg', session_id: 's' });
+    await flush();
+    table.configure({ enabled: true, limitKiB: 990, statefulMcpServers: [] });
+    expect(budgets.at(-1)).toMatchObject({ over: true, limitKiB: 990, totalKiB: 1000 });
+    await sample(1000);
+    await sample(1000); // the second over sample with no candidate: the flag is up
+    expect(budgets.at(-1)).toMatchObject({ over: true, overWithoutCandidate: true, totalKiB: 1000 });
+    await sample(1010); // under 2%, the verdict unchanged: nothing published
+    expect(table.budgetState()).toMatchObject({ over: true, totalKiB: 1000 });
+    table.configure({ enabled: true, limitKiB: 1005, statefulMcpServers: [] }); // still over at 1010, but not at the kept 1000
+    expect(budgets.at(-1)).toMatchObject({ over: true, overWithoutCandidate: true, limitKiB: 1005, totalKiB: 1010 });
+  });
 });
 
 // perf-under-load M10 (Design §5): the census (pid, ppid, rss of every process) is the sample; the detail read of the
@@ -289,8 +308,24 @@ describe('the sample’s census and detail read (perf-under-load M10)', () => {
     expect(s.a!.session.status().work).toMatchObject({ descendants: 0, unknown: null });
     expect(s.a!.session.lifecycle).toBe('exiting');
     expect(table.budgetState()).toMatchObject({ releasing: 'a', lastRelease: { appSessionId: 'a', totalKiB: 1200 } });
-    // one event per sample; the release's sample has two: the reap's lastRelease, then the verdict with the row releasing
-    expect(budgets.map((b) => [b.over, b.overWithoutCandidate, b.releasing, b.totalKiB])).toEqual([[false, false, null, 900], [true, false, null, 1100], [true, true, null, 1100], [true, true, null, 1200], [true, false, 'a', 1200]]);
+    // one event per sample; the release's sample has two: the reap's lastRelease on the snapshot as it stood (its own
+    // total in lastRelease alone), then the verdict with the row releasing and the fresh total
+    expect(budgets.map((b) => [b.over, b.overWithoutCandidate, b.releasing, b.totalKiB, b.lastRelease?.totalKiB ?? null])).toEqual([[false, false, null, 900, null], [true, false, null, 1100, null], [true, true, null, 1100, null], [true, true, null, 1100, 1200], [true, false, 'a', 1200, 1200]]);
+  });
+
+  it('an immediate crossing with a release: the reap’s event keeps the snapshot it had, its own total only in lastRelease; the verdict brings the fresh total', async () => {
+    const { table, s, state, budgets } = await world([[100, 1, 900, 'claude']], [['a', 100]]);
+    table.configure({ enabled: true, limitKiB: 1000, statefulMcpServers: [] });
+    await table.sampleMemory();
+    await table.sampleMemory(); // quiet: a candidate, under the limit
+    budgets.length = 0;
+    state.procs[0]![2] = 1100; // over the limit: the verdict crosses and releases at once
+    await table.sampleMemory();
+    expect(s.a!.session.lifecycle).toBe('exiting');
+    expect(budgets.map((b) => ({ over: b.over, totalKiB: b.totalKiB, releasing: b.releasing, released: b.lastRelease?.totalKiB ?? null }))).toEqual([
+      { over: false, totalKiB: 900, releasing: null, released: 1100 }, // the reap's: the snapshot as it stood, with the release
+      { over: true, totalKiB: 1100, releasing: 'a', released: 1100 }, // the verdict's, with its own total
+    ]);
   });
 
   it('with no process under any live engine the detail read is skipped, and the census shows no work', async () => {

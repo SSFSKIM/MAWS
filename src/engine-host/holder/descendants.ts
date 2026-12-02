@@ -59,34 +59,6 @@ export function runPs(args: readonly string[], form: PsForm): Promise<string> {
   return started === null ? read : read.finally(() => countSpawn('ps', performance.now() - started, form));
 }
 
-// perf-under-load M10: the sample's census (`PS_SAMPLE_ARGS`, every process's pid, parent and RSS, the RSS the sample
-// records) read for the trees under `roots`: each listed root with all its descendants, by root. A root the census does
-// not list has no tree.
-export function censusTrees(census: string, roots: readonly number[]): Map<number, number[]> {
-  const children = new Map<number, number[]>();
-  const listed = new Set<number>();
-  for (const line of census.split('\n')) {
-    const [pid, ppid] = line.trim().split(/\s+/).map(Number);
-    if (!Number.isInteger(pid) || !Number.isInteger(ppid)) continue;
-    listed.add(pid!);
-    children.set(ppid!, [...(children.get(ppid!) ?? []), pid!]);
-  }
-  const trees = new Map<number, number[]>();
-  for (const root of roots) {
-    if (!listed.has(root)) continue;
-    const pids = new Set<number>();
-    const stack = [root];
-    while (stack.length > 0) {
-      const pid = stack.pop()!;
-      if (pids.has(pid)) continue;
-      pids.add(pid);
-      stack.push(...(children.get(pid) ?? []));
-    }
-    trees.set(root, [...pids]);
-  }
-  return trees;
-}
-
 // perf-under-load M10: the sample's detail read, the six columns of `PS_TREE_ARGS` for the listed pids alone: the state,
 // start time and command line the descendant veto reads (its RSS is not the sample's). A process born after the census
 // is in the next sample.
