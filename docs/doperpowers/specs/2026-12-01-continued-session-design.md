@@ -31,7 +31,7 @@ To see it working: the `e2e:lane-a` group plays a recorded move against a runnin
 - [x] (2026-12-01) M1 — The wire's shapes, and the engine host's facts. Reviewed clean after two fix rounds (`17ef7b9b1`..`010074502`); `WIRE_MINOR` 72. The registry now reads job states (2.1.333's ISO `updatedAt` had made every one unreadable), and an undecided `/background` exit is custody on X. Interfaces as built are under Interfaces and Dependencies.
 - [x] (2026-12-01) M2 — The index: one record, re-pointed. Reviewed clean after three fix rounds (`fff8e2259`..`38ecb01eb`); class 1a and `unit:darwin` green on the head. The fixes closed a delete in the ← gap, Take over's early `released`, `/clear`'s family facts and the source's evidence handling. Recorded and not fixed: a root mismatch at a second hop (it guards a hypothetical engine). Interfaces as built are under Interfaces and Dependencies.
 - [ ] M3 — The transcript across the seam.
-- [ ] M4 — Lane A across the move.
+- [x] (2026-12-01) M4 — Lane A across the move. Reviewed clean after two fix rounds (`0c4c76e3d`..`b3d9cdaa1`); class 1a green. The rounds closed the send's proof across a resync and a late answer, places held through retries, the `/background` gap before the re-point, controls bound to their engine id, and keys after an undo. Interfaces as built are under Interfaces and Dependencies.
 - [ ] M5 — The window, and the move end to end.
 - [ ] The whole-branch review (doperpowers:review-code, the xhigh panel), and the retrospective.
 
@@ -744,6 +744,16 @@ As built by M2 (`fff8e2259`..`38ecb01eb`, reviewed clean after three fix rounds)
 - `src/services/lane-a/driver.ts`: `SessionHold` gains `continuedFrom?: readonly string[]`; `LaneATiming` gains `moveWindowMs` (default `MOVE_WINDOW_MS = 10_000`).
 - `src/services/lane-a/deliveries.ts`: `SeqStore` gains `seed(session: string, past: number): void`, which raises a session's last allocated seq to at least `past`, written before it returns. The old places' keys are then taken with `allocate`, in arrival order.
 - `src/services/lane-a/state.ts`: `SessionFold.moved(): { successor: string | null; alias: string | null } | null`; `MOVING_REASON = 'moved to the background; connecting'`; `MOVED_REASON = (name: string | null) => string`, "the session moved to the background (← in the terminal)" and, with a name, "; it continues as <name>".
+
+As built by M4 (`0c4c76e3d`..`b3d9cdaa1`, reviewed clean after two fix rounds):
+
+- `SeqStore.last(session)` beside `seed`; the successor's lane calls `adopt(old)`, which seeds the counter and reserves every old place's key in one synchronous step before any new send. The driver keeps each app session's highest key across a drop for its run and seeds the next counter past it, so an undone continuation never reissues a key the strip still holds.
+- A move is over, and the successor's gate opens, only when its `/status` is live, its state stream's snapshot has arrived, and the fold does not say moved; until then the successor reads `starting` and refuses every op, a send included, before a key is taken.
+- While `moving`, every op but a send is refused with code `no-bridge` and `MOVING_REASON`. A control admitted under one engine id and posted after a re-point is refused locally with code `moved` ("…nothing was sent"); `answer` keeps the socket it read the request from.
+- **The `/background` gap.** A bridge that said moved, by its stream or by a `deliver` answer, and then went away keeps its notice and its waiting lane for `MOVE_WINDOW_MS` from the lane's wait (`DeliveryLane.awaitingSince`), so a send queued then is carried at the re-point rather than refused.
+- Keyed `refused/moved` proof outranks a resync and a late HTTP answer. Once a send that had a lost post waits for the re-point or is held on the drain, no later HTTP answer settles its place. At the window's end the waiting sends are refused while the state still shows the move, so the strip receives their fate.
+- Exceptions to §5's letter, documented where decided: the `delivered` fold does not keep `successor` (the `session` `moved` lines carry it), and `read` maps the moved refusal to `no-bridge`.
+- Recorded, not built: a second move inside the first's window ends the first move first.
 
 **M5, the window.** `PENDING_SEND.moved = 'Moved to the background · sending again'` in `src/renderer/src/composer/PendingSends.tsx`.
 
