@@ -13,6 +13,7 @@ import { branchName } from '@shared/sessions/branch';
 import { flatPersonsWords, personsWords } from '@shared/engine/persons-message'; // ticket 704
 import type { TranscriptSummary } from '@shared/wire/store';
 import { isNoContent, TranscriptRecordSchema, type TranscriptRecord } from '@shared/wire/transcript';
+import { SESSION_ID } from './watcher';
 
 export const HEAD_TAIL_BYTES = 64 * 1024;
 const TEXT_CAP = 200;
@@ -25,19 +26,24 @@ export function summarize(
   path: string,
   slug: string,
   sidecarTitle: string | null = null, // `custom-title.json`'s `customTitle`, which discovery reads beside the transcript (M2)
-  launchCwd: string | null = null, // the first record's folder when it lies past the head window (discovery's scan past it)
+  {
+    launchCwd = null, // the first record's folder when it lies past the head window (discovery's scan past it)
+    launchRoot = null, // board 940: the root row's uuid when it lies past the head window (the same scan)
+    tailStartsLine = false, // board 940's review: the tail window begins exactly at a line's start (the byte before it is a newline)
+  }: { launchCwd?: string | null; launchRoot?: MessageUuid | null; tailStartsLine?: boolean } = {},
 ): TranscriptSummary {
   const headText = head.toString('utf8');
   const tailText = tail.toString('utf8');
+  const tailCut = stat.size > tail.length && !tailStartsLine; // the tail window begins inside a line, whose part says nothing
   const headRecords = parseWindow(headText, { dropLast: stat.size > head.length });
-  const tailRecords = parseWindow(tailText, { dropFirst: stat.size > tail.length });
+  const tailRecords = parseWindow(tailText, { dropFirst: tailCut });
   const tailReversed = [...tailRecords].reverse();
   const headReversed = [...headRecords].reverse();
 
   const firstUuid = headRecords.find(isUuidRecord) ?? tailRecords.find(isUuidRecord) ?? null;
   // E3 (A-16): the conversation's root, which a `--fork-session` copy repeats under its own session id. A parsed head
   // record only: a cut fragment carries no `parentUuid` to tell a root by.
-  const root = headRecords.find((r) => isUuidRecord(r) && r.parentUuid === null) ?? null;
+  const root = headRecords.find(isRootRecord) ?? null;
   // the question sheet's C5 (F39): the engine's warning for a ring the tool dropped is no activity of the session's
   const isActivity = (r: TranscriptRecord) => isUuidRecord(r) && !isRingDropRecord(r);
   const lastUuid = tailReversed.find(isActivity) ?? headReversed.find(isActivity) ?? null;
@@ -48,9 +54,12 @@ export function summarize(
   const customTitle = lastString(tailReversed, 'custom-title', 'customTitle') ?? sidecarTitle ?? lastString(headReversed, 'custom-title', 'customTitle');
   const firstWithParent = headRecords.find((r) => 'parentUuid' in r) ?? tailRecords.find((r) => 'parentUuid' in r);
   const sessionKind = SESSION_KINDS.find((kind) => kind === firstWithParent?.sessionKind) ?? null;
+  const sessionId = basename(path, '.jsonl') as SessionId;
+  // Board 940 (§1): the tail window's last `continued-in` row, read where the window holds it, never inferred from it
+  const continuation = continuationInWindow(tail, stat.size - tail.length, sessionId, tailCut);
 
   return {
-    sessionId: basename(path, '.jsonl') as SessionId,
+    sessionId,
     transcriptPath: path,
     slug,
     // The folder the session was launched in: the head's first, else the one discovery found past the head (a transcript
@@ -79,9 +88,75 @@ export function summarize(
     sessionKind,
     hasMessages: headText.includes('"parentUuid":') || tailText.includes('"parentUuid":'),
     leafUuid: (leaf?.uuid as MessageUuid | undefined) ?? null,
-    rootUuid: (root?.uuid as MessageUuid | undefined) ?? null, // E3
+    rootUuid: (root?.uuid as MessageUuid | undefined) ?? launchRoot, // E3; board 940: past the head when the head holds none
     birthtimeMs: stat.birthtimeMs, // E3
+    ...(continuation && { continuedIn: continuation.successor, continuedAt: continuation.at, continuedThenWrote: continuation.thenWrote }),
   };
+}
+
+// Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §1): the session a `continued-in` record names
+// as its successor, when it counts: written under the file's own id (`ownId`), naming another session id; else null. A
+// row a future engine copies into another file then names nothing.
+export function continuedSuccessor(record: Record<string, unknown>, ownId: string): SessionId | null {
+  if (record.type !== 'continued-in' || record.sessionId !== ownId) return null;
+  const successor = record.continuedInSessionId;
+  return typeof successor === 'string' && successor !== ownId && SESSION_ID.test(successor) ? (successor as SessionId) : null;
+}
+
+// A transcript line's top-level keys: the whole line parsed, or, for a line that does not parse (torn by a write in
+// progress), the depth-1 string fields of its start (`scanRecordStart`); null when neither yields anything. A `uuid`
+// inside a tool's input is never the line's.
+export function topLevel(line: string): Record<string, unknown> | null {
+  const text = line.replace(/^\0+/, '');
+  if (text.length === 0) return null;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return scanRecordStart(text);
+  }
+}
+
+const CONTINUED_IN = Buffer.from('"continued-in"');
+const UUID_KEY = Buffer.from('"uuid"');
+
+// Whether a line (its bytes) is a conversation row: a top-level `uuid`. A line without the key's bytes costs a byte search.
+export function isConversationLine(bytes: Buffer): boolean {
+  return bytes.includes(UUID_KEY) && typeof topLevel(bytes.toString('utf8'))?.uuid === 'string';
+}
+
+// The successor a line names as a counting `continued-in` row of `ownId`'s transcript, or null.
+export function continuationLine(bytes: Buffer, ownId: string): SessionId | null {
+  if (!bytes.includes(CONTINUED_IN)) return null;
+  const record = topLevel(bytes.toString('utf8'));
+  return record === null ? null : continuedSuccessor(record, ownId);
+}
+
+// Board 940 (§1; M1's decisions): the last counting `continued-in` row of a window that starts at byte `start` of the
+// file and ends at its end, with the offset just past its line (the seam) and whether a line with a top-level `uuid`
+// follows it in the window. When the row is in the window the window holds every byte after it, so the answer is exact;
+// with no such row in it, null, whatever the file holds further up. A window that ends in an incomplete line past the row
+// says nothing either (§3, "A negative covers whole lines only"): that line may be a conversation row whose `uuid` is not
+// written yet. `dropFirst`: the window begins mid-line, whose part contributes nothing.
+export function continuationInWindow(window: Buffer, start: number, ownId: string, dropFirst: boolean): { successor: SessionId; at: number; thenWrote: boolean } | null {
+  if (!window.includes(CONTINUED_IN)) return null;
+  const torn = window.length > 0 && window[window.length - 1] !== 0x0a; // the last line is not ended yet
+  let thenWrote = false;
+  // Lines from the last: each is [from, to), `to` being the index of its '\n' or the window's end.
+  for (let to = window.length; ; ) {
+    const newline = to > 0 ? window.lastIndexOf(0x0a, to - 1) : -1;
+    const from = newline + 1;
+    if (from === 0 && dropFirst) return null;
+    const bytes = window.subarray(from, to);
+    const successor = continuationLine(bytes, ownId);
+    if (successor !== null) {
+      if (torn && to < window.length) return null; // a line being written lies past the row
+      return { successor, at: start + to + (to < window.length ? 1 : 0), thenWrote };
+    }
+    if (!thenWrote && isConversationLine(bytes)) thenWrote = true;
+    if (newline === -1) return null;
+    to = newline;
+  }
 }
 
 // UX wave U8c-2 (§A): where the agent is, the folder of the newest main-loop row among `records` (given newest first):
@@ -95,6 +170,20 @@ function newestCwd(records: TranscriptRecord[]): string | null {
 // The folder the head window's first record names (what `summarize` files the session under), or null.
 export function headCwd(head: Buffer, size: number): string | null {
   return firstString(parseWindow(head.toString('utf8'), { dropLast: size > head.length }), 'cwd');
+}
+
+// Board 940 (M1): the root row's uuid in the head window (a parsed record only, as `summarize` reads it), or null.
+export function headRoot(head: Buffer, size: number): MessageUuid | null {
+  const root = parseWindow(head.toString('utf8'), { dropLast: size > head.length }).find(isRootRecord);
+  return (root?.uuid as MessageUuid | undefined) ?? null;
+}
+
+// Board 940 (M1): the uuid of the record whose line begins with `start`, when that record is a root (top-level
+// `parentUuid: null` and a top-level `uuid` within the line's start), or null; a nested `parentUuid` is never the record's.
+export function lineRoot(start: Buffer): MessageUuid | null {
+  if (start.indexOf('"parentUuid":null') === -1) return null;
+  const record = scanRecordStart(start.toString('utf8'), true);
+  return record !== null && isRootRecord(record) ? (record.uuid as MessageUuid) : null;
 }
 
 // The top-level `cwd` of the record whose line begins with `start` (a line's first bytes, cut anywhere), or null: the
@@ -115,11 +204,14 @@ export function lineCwd(start: Buffer): string | null {
 // non-string values, `"isSidechain": true` at depth 1 is kept too (U8c-2), so a torn agent's row lends no folder.
 const FRAGMENT_KEYS: ReadonlySet<string> = new Set(['type', 'uuid', 'cwd', 'version', 'gitBranch', 'entrypoint', 'timestamp', 'sessionId']);
 
-function scanRecordStart(fragment: string): TranscriptRecord | null {
+// `roots`: a depth-1 `"parentUuid": null` is kept too (board 940's scan past the head, `lineRoot`); off for the windows'
+// fragments, whose parent the summary does not read.
+function scanRecordStart(fragment: string, roots = false): TranscriptRecord | null {
   const text = fragment.replace(/^\0+/, '');
   if (!text.startsWith('{')) return null;
   const fields: Record<string, string> = {};
   let sidechain = false;
+  let rootless = false; // a depth-1 `parentUuid: null`
   let depth = 0;
   let key: string | null = null; // a depth-1 key whose value is next
   let i = 0;
@@ -159,11 +251,13 @@ function scanRecordStart(fragment: string): TranscriptRecord | null {
       key = null; // a non-string value ended
     } else if (key === 'isSidechain' && depth === 1 && text.startsWith('true', i)) {
       sidechain = true;
+    } else if (roots && key === 'parentUuid' && depth === 1 && text.startsWith('null', i)) {
+      rootless = true;
     }
     i += 1;
   }
   if (Object.keys(fields).length === 0) return null;
-  return { ...fields, type: fields.type ?? 'fragment', ...(sidechain && { isSidechain: true }) };
+  return { ...fields, type: fields.type ?? 'fragment', ...(sidechain && { isSidechain: true }), ...(rootless && { parentUuid: null }) };
 }
 
 // The index of the quote closing the string that opens at `start`, honouring backslash escapes; -1 when unterminated.
@@ -210,6 +304,7 @@ function parseRecord(raw: string): TranscriptRecord | null {
 }
 
 const isUuidRecord = (record: TranscriptRecord): boolean => typeof record.uuid === 'string';
+const isRootRecord = (record: TranscriptRecord): boolean => isUuidRecord(record) && record.parentUuid === null;
 
 function stringField(record: TranscriptRecord | null, field: string): string | null {
   const value = record?.[field];

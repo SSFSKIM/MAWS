@@ -97,6 +97,18 @@ describe('workflow runs are read from the snapshot and the journal', () => {
     expect(await new WorkflowReader().list(sessionDir)).toEqual([]);
   });
 
+  // Board 940 (the review of M3): the follow's lookup of the folder a changed run is read from, by the listing's rule
+  it('holds a run exactly when the listing names it: a snapshot file or a journal directory, not a directory or file in their place', async () => {
+    const reader = new WorkflowReader();
+    const named = async (runId: string) => [await reader.has(sessionDir, runId), (await reader.list(sessionDir)).some((run) => run.runId === runId)];
+    await fixture.addSidecar(S1, 'workflows/wf_dir.json/stray', '');
+    await fixture.addSidecar(S1, 'subagents/workflows/wf_file', '');
+    expect([await named('wf_dir'), await named('wf_file'), await named('wf_none')]).toEqual([[false, false], [false, false], [false, false]]);
+    await fixture.addSidecar(S1, 'workflows/wf_snap.json', '{}');
+    await fixture.addSidecar(S1, 'subagents/workflows/wf_journal/journal.jsonl', '');
+    expect([await named('wf_snap'), await named('wf_journal')]).toEqual([[true, true], [true, true]]);
+  });
+
   it('turns a snapshot into the wire-shaped workflow.progress, the whole progress array as one event', async () => {
     await copyWorkflowDisk();
     const [run] = await new WorkflowReader().list(sessionDir);

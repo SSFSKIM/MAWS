@@ -865,6 +865,151 @@ describe('session service', () => {
     });
   });
 
+  // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §3 "Guards" and phase 1): custody is held for
+  // every destructive action, a delete trashes the current transcript alone, and a fork or a side thread made before the
+  // successor wrote anything copies the transcript the record describes.
+  describe('a continued session', () => {
+    const OLD = sessionIdFor(0x940a);
+    const NEXT = sessionIdFor(0x940b);
+    const CUSTODY = { kind: 'background_job' as const, pid: null, jobId: NEXT.slice(0, 8) };
+    const continued = () => {
+      h.trustDirectory(h.work);
+      const transcript = h.writeTranscript(h.work, OLD);
+      const record = h.index.sessions.upsertFromSummary(summary({ sessionId: OLD, directory: h.work, transcriptPath: transcript, slug: '-work' })).record;
+      h.index.sessions.continueSession(OLD, NEXT, 'registry', { holder: CUSTODY });
+      return { record, transcript };
+    };
+
+    it('archive and delete of a session in custody answer held, and delete asks the fresh read about its engine session alone', async () => {
+      const { record } = continued();
+      h.host.hold(NEXT, CUSTODY, h.work);
+      expect(await h.service.archive(record.appId)).toEqual({ status: 'held', holder: CUSTODY });
+      const asked = h.host.calledWith('fs.holders').length;
+      expect(await h.service.remove(record.appId, true)).toEqual({ status: 'held', holder: CUSTODY });
+      expect(h.host.calledWith('fs.holders').slice(asked)).toEqual([{ sessionIds: [NEXT], directories: null }]);
+      expect(h.trashed).toEqual([]);
+    });
+
+    it('a move landing while the delete\'s guard is out stops the delete before anything is trashed', async () => {
+      // the fresh read finds the old session released and its successor in custody; the index has not re-pointed yet
+      h.trustDirectory(h.work);
+      const transcript = h.writeTranscript(h.work, OLD);
+      const record = h.index.sessions.upsertFromSummary(summary({ sessionId: OLD, directory: h.work, transcriptPath: transcript, slug: '-work' })).record;
+      h.host.onCall = (name) => {
+        if (name !== 'fs.holders' || h.host.continuations.has(OLD)) return;
+        h.host.continuations.set(OLD, { successor: NEXT, at: 480 });
+        h.host.hold(NEXT, CUSTODY, h.work);
+      };
+      expect(await h.service.remove(record.appId, false)).toEqual({ status: 'held', holder: CUSTODY });
+      expect(h.trashed).toEqual([]);
+      expect(existsSync(transcript)).toBe(true);
+      expect(h.index.sessions.get(record.appId)).not.toBeNull();
+    });
+
+    it('and when the index re-points the record meanwhile, the delete asks about the successor afresh', async () => {
+      h.trustDirectory(h.work);
+      const transcript = h.writeTranscript(h.work, OLD);
+      const record = h.index.sessions.upsertFromSummary(summary({ sessionId: OLD, directory: h.work, transcriptPath: transcript, slug: '-work' })).record;
+      h.host.onCall = (name) => {
+        if (name !== 'fs.holders' || h.host.continuations.has(OLD)) return;
+        h.host.continuations.set(OLD, { successor: NEXT, at: 480 });
+        h.host.hold(NEXT, CUSTODY, h.work);
+        h.index.sessions.continueSession(OLD, NEXT, 'registry', { holder: CUSTODY });
+      };
+      expect(await h.service.remove(record.appId, false)).toEqual({ status: 'held', holder: CUSTODY });
+      expect(h.host.calledWith('fs.holders').at(-1)).toEqual({ sessionIds: [NEXT], directories: null });
+      expect(h.trashed).toEqual([]);
+      expect(existsSync(transcript)).toBe(true);
+    });
+
+    it('in the measured ← order (the park and the job first, X\'s row later), Y\'s custody from the parked X refuses delete and archive', async () => {
+      h.trustDirectory(h.work);
+      const transcript = h.writeTranscript(h.work, OLD);
+      const record = h.index.sessions.upsertFromSummary(summary({ sessionId: OLD, directory: h.work, transcriptPath: transcript, slug: '-work' })).record;
+      h.host.hold(NEXT, CUSTODY, h.work, null, OLD); // X's file names nobody yet
+      expect(await h.service.remove(record.appId, false)).toEqual({ status: 'held', holder: CUSTODY });
+      expect(await h.service.archive(record.appId)).toEqual({ status: 'held', holder: CUSTODY });
+      expect(h.trashed).toEqual([]);
+      expect(existsSync(transcript)).toBe(true);
+    });
+
+    it('a transcript that cannot be read refuses the delete, and one the host says is missing does not', async () => {
+      h.trustDirectory(h.work);
+      const transcript = h.writeTranscript(h.work, OLD);
+      const record = h.index.sessions.upsertFromSummary(summary({ sessionId: OLD, directory: h.work, transcriptPath: transcript, slug: '-work' })).record;
+      h.host.continuations.set(OLD, 'unreadable');
+      expect(await h.service.remove(record.appId, false)).toMatchObject({ status: 'stop_unconfirmed' });
+      expect(h.trashed).toEqual([]);
+      h.host.continuations.set(OLD, 'missing');
+      expect(await h.service.remove(record.appId, false)).toEqual({ status: 'deleted', trashed: [transcript] });
+    });
+
+    it('with an engine host too old to know the backstop read, a delete goes ahead as it did before (§8)', async () => {
+      h.trustDirectory(h.work);
+      const transcript = h.writeTranscript(h.work, OLD);
+      const record = h.index.sessions.upsertFromSummary(summary({ sessionId: OLD, directory: h.work, transcriptPath: transcript, slug: '-work' })).record;
+      h.host.unknown.add('fs.continuation');
+      expect(await h.service.remove(record.appId, false)).toEqual({ status: 'deleted', trashed: [transcript] });
+    });
+
+    it('a re-point landing during the last check before the Trash stops the delete, and leaves no manifest behind', async () => {
+      h.trustDirectory(h.work);
+      const transcript = h.writeTranscript(h.work, OLD);
+      const record = h.index.sessions.upsertFromSummary(summary({ sessionId: OLD, directory: h.work, transcriptPath: transcript, slug: '-work' })).record;
+      const manifests = (h.service as unknown as { manifests: { put(m: unknown): Promise<void>; get(id: string): Promise<unknown> } }).manifests;
+      const put = manifests.put.bind(manifests);
+      vi.spyOn(manifests, 'put').mockImplementationOnce(async (m) => {
+        await put(m);
+        h.index.sessions.continueSession(OLD, NEXT, 'registry'); // the move lands while the manifest is written
+      });
+      expect(await h.service.remove(record.appId, false)).toMatchObject({ status: 'stop_unconfirmed' });
+      expect(h.trashed).toEqual([]);
+      expect(existsSync(transcript)).toBe(true);
+      expect(await manifests.get(record.appId)).toBeNull();
+    });
+
+    it('a transcript naming a successor that nothing holds, or one set apart, is deleted as before', async () => {
+      h.trustDirectory(h.work);
+      const transcript = h.writeTranscript(h.work, OLD);
+      const record = h.index.sessions.upsertFromSummary(summary({ sessionId: OLD, directory: h.work, transcriptPath: transcript, slug: '-work' })).record;
+      h.host.continuations.set(OLD, { successor: NEXT, at: 480 });
+      expect(await h.service.remove(record.appId, false)).toEqual({ status: 'deleted', trashed: [transcript] });
+    });
+
+    // the panel's scalpel-2#4: two records drawn as two (a move made under an older build) are no move of one record
+    it('a successor with a record of its own does not hold the old record\'s delete', async () => {
+      h.trustDirectory(h.work);
+      const transcript = h.writeTranscript(h.work, OLD);
+      const record = h.index.sessions.upsertFromSummary(summary({ sessionId: OLD, directory: h.work, transcriptPath: transcript, slug: '-work' })).record;
+      const next = h.writeTranscript(h.work, NEXT);
+      h.index.sessions.upsertFromSummary(summary({ sessionId: NEXT, directory: h.work, transcriptPath: next, slug: '-work' }));
+      h.host.continuations.set(OLD, { successor: NEXT, at: 480 });
+      h.host.hold(NEXT, { kind: 'background_job', pid: 5151, jobId: NEXT.slice(0, 8) }, h.work);
+      expect(await h.service.remove(record.appId, false)).toEqual({ status: 'deleted', trashed: [transcript] });
+      expect(existsSync(next)).toBe(true);
+    });
+
+    it('a delete trashes the current transcript alone: the older one stays on disk under its tombstone', async () => {
+      const { record, transcript } = continued();
+      const next = h.writeTranscript(h.work, NEXT);
+      h.index.sessions.upsertFromSummary(summary({ sessionId: NEXT, directory: h.work, transcriptPath: next, slug: '-work' }));
+      expect(await h.service.remove(record.appId, false)).toEqual({ status: 'deleted', trashed: [next] });
+      expect(existsSync(transcript)).toBe(true);
+      expect(h.index.sessions.continuation(OLD, NEXT)).toMatchObject({ state: 'joined', appId: null });
+    });
+
+    it('a fork and a side thread made before the successor wrote anything launch from the described transcript', async () => {
+      const { record } = continued();
+      const fork = await h.service.fork(record.appId, { kind: 'inPlace' }, { message: null, rewindTo: null });
+      expect(await h.settled(fork.appSessionId)).toMatchObject({ phase: 'ready' });
+      expect(h.host.launches.find((l) => l.appSessionId === fork.appSessionId)).toMatchObject({ resume: { sessionId: OLD, fork: true } });
+      const anchor = { kind: 'file-line' as const, locator: `${h.work}/src/x.ts#L1`, label: 'src/x.ts:1', path: `${h.work}/src/x.ts`, line: 1 };
+      const thread = await h.service.openSideThread(record.appId, { kind: 'comment', anchor, text: 'Why?', screenshot: null });
+      expect(await h.settled(thread.appSessionId)).toMatchObject({ phase: 'ready' });
+      expect(h.host.launches.find((l) => l.appSessionId === thread.appSessionId)).toMatchObject({ resume: { sessionId: OLD, fork: true } });
+    });
+  });
+
   describe('delete manifest', () => {
     const SID = sessionIdFor(0xde);
     const conversation = () => {

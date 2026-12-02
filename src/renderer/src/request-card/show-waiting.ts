@@ -79,7 +79,7 @@ export function showWaiting(appSessionId: AppSessionId, attentionId: AttentionId
     return;
   }
   const question = questionOfItem(id);
-  if (question !== null) return registeredActions().openSheet(appSessionId, question.questionId);
+  if (question !== null) return registeredActions().openSheet(appSessionId, question.questionId, question.session); // board 940: its own record
   const views = waitingViewsOf(appSessionId);
   if (views.length > 0) {
     // Every mounted transcript of the session shows it (two views of one session are rare: a split showing it twice);

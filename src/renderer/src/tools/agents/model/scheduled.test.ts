@@ -179,6 +179,13 @@ describe('scheduledRows', () => {
     expect(scheduledRows(input({ durable: [durable()], engineSessionId: null }))[0]!.store).toBe('durable-other');
   });
 
+  // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §6): a durable job keeps the
+  // `createdBySessionId` it was made under after the engine continues the session in its background host under a new id
+  it('reads a durable job made under an earlier id of the session’s chain as this session’s', () => {
+    const rows = scheduledRows(input({ durable: [durable(), durable({ id: 'd2', createdBySessionId: 'eng-B' })], engineSessionId: 'eng-C', earlier: ['eng-A'] }));
+    expect(rows.map((row) => [row.id, row.store])).toEqual([['d1', 'durable-this'], ['d2', 'durable-other']]);
+  });
+
   it('reads a one-shot’s next as its one fire after creation, and leaves out a durable one-shot past it', () => {
     const createdAt = NOW - 10 * MINUTE;
     const fire = match('*/30 * * * *', createdAt);

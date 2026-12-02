@@ -57,6 +57,7 @@ import { registerIndexHandlers } from './index/register';
 import { registerReplayHandlers } from './index/replay';
 import { appRoot, seedReplayFixtures } from './index/replay-fixtures';
 import { IndexSessionSource } from './index/source';
+import type { SessionStore } from './index/sessions'; // board 940
 import { laneAAttention } from './lane-a/attention';
 import { sminosHome } from './lane-a/discovery';
 import { createLaneADriver, registerLaneA, type LaneAView } from './lane-a/driver';
@@ -115,6 +116,18 @@ import { startYield } from './sessions/yield';
 export async function currentTranscriptOf(known: string | null | undefined, record: { directory: string; engineSessionId: SessionId | null }, engineEnv: NodeJS.ProcessEnv): Promise<string | null> {
   if (record.engineSessionId === null) return null;
   return known?.endsWith(`/${record.engineSessionId}.jsonl`) ? known : transcriptPathOf(engineEnv, record.directory, record.engineSessionId);
+}
+
+/**
+ * Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §3): a record's current transcript, read for
+ * the transcript its facts describe. That is its engine session's, but between a continuation and the successor's first
+ * write the old session's, which holds the whole conversation (the successor has no file yet). Null for no record or no
+ * engine session.
+ */
+export async function transcriptOfRecord(sessions: Pick<SessionStore, 'get' | 'summaryOf' | 'describedSessionOf'>, appId: AppSessionId, engineEnv: NodeJS.ProcessEnv): Promise<string | null> {
+  const record = sessions.get(appId);
+  if (record === null) return null;
+  return currentTranscriptOf(sessions.summaryOf(appId)?.transcriptPath, { directory: record.directory, engineSessionId: sessions.describedSessionOf(appId) }, engineEnv);
 }
 
 export interface SpineData {
@@ -297,7 +310,8 @@ export function startSpine(deps: SpineDeps): SpineRoot {
         if (index.unavailable !== null) return null;
         const record = index.sessions.get(appId);
         if (record?.engineSessionId !== engineSessionId) return null; // another transcript now: the driver follows the record
-        return index.sessions.summaryOf(appId)?.transcriptPath || transcriptPathOf(await engineEnv, record.directory, record.engineSessionId);
+        // board 940: the transcript the record describes, the old session's until a continuation's successor writes one
+        return index.sessions.summaryOf(appId)?.transcriptPath || transcriptPathOf(await engineEnv, record.directory, index.sessions.describedSessionOf(appId) ?? record.engineSessionId);
       },
       // UX wave U8d M2: and its subagents, from the engine host's listing of their sidecars and its change
       subagents: async (appSessionId) => {
@@ -593,11 +607,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     // the engine host what each session's sheet shows owed, and starts a session with no process that MAWS ran last; it
     // reads the link's welcome and never dispatches to learn it, and wakes a parked host only through `want`.
     // a session's transcript, as the teller and the board's waker read who wrote it last (currentTranscriptOf)
-    const transcriptOf = async (appSessionId: AppSessionId): Promise<string | null> => {
-      const record = index.sessions.get(appSessionId);
-      if (record === null) return null;
-      return currentTranscriptOf(index.sessions.summaryOf(appSessionId)?.transcriptPath, record, await engineEnv);
-    };
+    const transcriptOf = async (appSessionId: AppSessionId): Promise<string | null> => transcriptOfRecord(index.sessions, appSessionId, await engineEnv);
     if (sheet !== undefined && index.unavailable === null) {
       const teller = startSheetTeller({
         sheet,
@@ -807,9 +817,13 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     // refused run) or for a record with no engine session id
     transcript: async (appId) => {
       if (spineView.view.unavailable() !== null) return null;
-      const record = index.sessions.get(appId);
-      if (!record?.engineSessionId) return null;
-      return currentTranscriptOf(index.sessions.summaryOf(appId)?.transcriptPath, record, await engineEnv);
+      if (!index.sessions.get(appId)?.engineSessionId) return null;
+      return transcriptOfRecord(index.sessions, appId, await engineEnv);
+    },
+    // board 940: a subagent's follow drawn before the engine moved the conversation names the id it had then
+    chain: async (appId) => {
+      const record = spineView.view.unavailable() !== null ? null : index.sessions.get(appId);
+      return record ? [...(record.continuedFrom ?? []), ...(record.engineSessionId ? [record.engineSessionId] : [])] : [];
     },
     grants,
     links, // U6b-4c

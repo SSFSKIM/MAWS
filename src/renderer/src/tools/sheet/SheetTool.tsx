@@ -11,11 +11,16 @@
 // The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md Z16): a session of
 // another machine opens its sheet where that machine's roster entry lists `rl2.sheet`, and opens nothing where it does
 // not, as before; its tab counts the open questions of the sheet Z13 finds.
+//
+// Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §6): a session the engine continued in its
+// background host can hold two sheet records, the old session's and its successor's, each reachable: an open that names
+// a record (a line's item) shows that one, and an open that names none the session's own (the record's current engine
+// session's, `selectSheetSession`).
 import { useCallback, useEffect, useRef } from 'react';
 import { useStore } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { AppSessionId } from '@shared/graph/ids';
-import { isAddress, machineOf } from '@shared/machine/address';
+import { addressOf, isAddress, machineOf } from '@shared/machine/address';
 import { Icon } from '../../app/IconButton';
 import { ipc } from '../../ipc/client';
 import { panelHost, setTitle, usePanelHost } from '../../panel/host';
@@ -25,7 +30,7 @@ import { useLayout } from '../../stores/layout';
 import { SessionSheet, SHEET_WORDS } from '../../sheet';
 import { useMachines } from '../../stores/machines';
 import { useSessions } from '../../stores/sessions';
-import { selectSheetSession, selectSheetSummary, useSheets } from '../../stores/sheet';
+import { selectSheetSummary, selectShownSheet, useSheets } from '../../stores/sheet';
 import { SHEET_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import { sheetKnownOf } from './known';
 import { useSessionSheet } from './use-session-sheet';
@@ -34,6 +39,7 @@ export const SHEET_TOOL_ID = 'sheet';
 
 export interface SheetToolParams {
   at?: string; // a question's id: the sheet shows its card and puts the keyboard on it
+  session?: string; // board 940: the sheet key of the record the question is on, where the opener's item names one
 }
 
 // The last question asked for, how many asks so far, and whether it was used: an ask is used once for the tab's
@@ -43,6 +49,7 @@ type Focus = { id: string; request: number; used: boolean } | null;
 export interface SheetToolState {
   appSessionId: AppSessionId | null;
   focus: StoreApi<Focus>; // the last question asked for, pending until its card exists, then used
+  sheet: StoreApi<string | null>; // board 940: the record the last open named; null, the session's own
   stop(): void;
 }
 
@@ -60,12 +67,12 @@ const ask = (focus: StoreApi<Focus>, at: unknown) => {
   if (typeof at === 'string') focus.setState({ id: at, request: (focus.getState()?.request ?? 0) + 1, used: false }, true);
 };
 
-// The tab's suffix, the count of the session's open questions (none at zero), kept while the tab lives, shown or not.
-function followCount(appSessionId: AppSessionId | null, instanceId: string): () => void {
+// The tab's suffix, the count of the shown sheet's open questions (none at zero), kept while the tab lives, shown or not.
+function followCount(appSessionId: AppSessionId | null, instanceId: string, sheet: StoreApi<string | null>): () => void {
   let told: string | null | undefined;
   const tell = () => {
     const state = useSheets.getState();
-    const session = appSessionId === null ? null : selectSheetSession(state, appSessionId, sheetKnownOf(appSessionId));
+    const session = appSessionId === null ? sheet.getState() : selectShownSheet(state, appSessionId, sheetKnownOf(appSessionId), sheet.getState());
     const open = selectSheetSummary(state, session)?.open ?? 0;
     const next = open > 0 ? String(open) : null;
     if (next === told) return;
@@ -76,9 +83,11 @@ function followCount(appSessionId: AppSessionId | null, instanceId: string): () 
   // C6.2: the sheet's key turns on the session's listed lane and its record's engine session as well as the summaries
   const offSheets = useSheets.subscribe(tell);
   const offSessions = useSessions.subscribe(tell);
+  const offShown = sheet.subscribe(tell);
   return () => {
     offSheets();
     offSessions();
+    offShown();
   };
 }
 
@@ -98,7 +107,7 @@ function tabInView(appSessionId: AppSessionId, tabId: string): boolean {
 }
 
 function SheetBody({ appSessionId, tabId, state, visible }: { appSessionId: AppSessionId; tabId: string; state: SheetToolState; visible: boolean }) {
-  const sheet = useSessionSheet(appSessionId, visible);
+  const sheet = useSessionSheet(appSessionId, visible, useStore(state.sheet));
   const focus = useStore(state.focus);
   // An ask is handed to the sheet while the tab shows, and the sheet puts the keyboard on its card once the card is
   // listed. It is used for the tab's lifetime when the tab goes out of view, whether the body goes with it (another tab
@@ -147,10 +156,12 @@ export const sheetTool: PanelTool<SheetToolState, SheetToolParams> = {
   multiInstance: false,
   createState({ appSessionId, instanceId, params }: PanelToolInit<SheetToolParams>) {
     const focus = createStore<Focus>(() => null);
+    const sheet = createStore<string | null>(() => params?.session ?? null);
     ask(focus, params?.at);
-    return { appSessionId, focus, stop: followCount(appSessionId, instanceId) };
+    return { appSessionId, focus, sheet, stop: followCount(appSessionId, instanceId, sheet) };
   },
   open(state, params) {
+    state.sheet.setState(params?.session ?? null, true); // set before the ask, so the question is looked for on its own sheet
     ask(state.focus, params?.at);
   },
   beforeClose: async () => true, // the drafts are the window's store's, kept per session: closing loses nothing
@@ -164,10 +175,13 @@ const servesSheet = (appSessionId: AppSessionId): boolean => useMachines.getStat
 /**
  * The session's sheet in the side column, at `questionId` when one is named: the app's `openSheet`. Another machine's
  * session has its sheet where that machine's endpoint serves it (its roster entry lists `rl2.sheet`, Z16); elsewhere its
- * open shows nothing more than the session it already shows.
+ * open shows nothing more than the session it already shows. `session`: the engine session of the record the question
+ * is on, where the opener's item names one (board 940: a continued session's two records).
  */
-export function openSheet(appSessionId: AppSessionId, questionId: string | null): void {
+export function openSheet(appSessionId: AppSessionId, questionId: string | null, session?: string): void {
   if (!usePanelHost.getState().tools.has(SHEET_TOOL_ID)) return;
-  if (isAddress(appSessionId) && machineOf(appSessionId) !== ipc.localMachine && !servesSheet(appSessionId)) return;
-  panelHost.addTool<SheetToolParams>(SHEET_TOOL_ID, { appSessionId, params: questionId === null ? {} : { at: questionId }, activate: true });
+  const remote = isAddress(appSessionId) && machineOf(appSessionId) !== ipc.localMachine;
+  if (remote && !servesSheet(appSessionId)) return;
+  const key = session === undefined ? undefined : remote ? addressOf(machineOf(appSessionId), session) : session;
+  panelHost.addTool<SheetToolParams>(SHEET_TOOL_ID, { appSessionId, params: { ...(questionId !== null && { at: questionId }), ...(key !== undefined && { session: key }) }, activate: true });
 }

@@ -17,6 +17,9 @@ export const WRITE_APIS: ReadonlySet<string> = new Set([...WRITE_API_BASES, ...W
 export const SPAWN_APIS: ReadonlySet<string> = new Set(['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork']);
 const OPENERS: ReadonlySet<string> = new Set(['open', 'openSync']);
 const READ_FLAGS: ReadonlySet<string> = new Set(['r', 'rs']);
+// Board 940: numeric flags that only read, joined by `|` (the transcript reads open with O_NONBLOCK, so a FIFO under a
+// transcript's name cannot stall them); any other constant, or anything that is not a constant, is not read here.
+const READ_FLAG_CONSTANTS = /^(?:(?:fs\.)?constants\.)?O_(?:RDONLY|NONBLOCK)$/;
 const FS_MODULE = `(?:node:)?fs(?:/promises)?`;
 const CHILD_PROCESS_MODULE = `(?:node:)?child_process`;
 
@@ -155,6 +158,7 @@ function checkOpen(code: string, from: number, at: number, flag: (index: number,
   if (flags === undefined) return;
   const literal = /^(['"`])([^'"`]*)\1$/.exec(flags);
   if (literal && READ_FLAGS.has(literal[2])) return;
+  if (flags.split('|').every((part) => READ_FLAG_CONSTANTS.test(part.trim()))) return;
   flag(at, literal ? `open(…, '${literal[2]}')` : `open(…, ${flags})`);
 }
 

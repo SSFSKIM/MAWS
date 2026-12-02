@@ -64,7 +64,7 @@ export function WaitingCard({ appSessionId }: { appSessionId: AppSessionId }) {
       <div className="flex min-w-0 flex-col pb-1">
         {items.map((item) => {
           const question = questionOfItem(item.id);
-          if (question !== null) return <SheetLine key={item.id} item={item} from={sheetFrom(item, question.questionId)} age={itemAge(item, now)} onChoose={() => registeredActions().openSheet(appSessionId, question.questionId)} />;
+          if (question !== null) return <SheetLine key={item.id} item={item} from={sheetFrom(item, question.questionId)} age={itemAge(item, now)} onChoose={() => registeredActions().openSheet(appSessionId, question.questionId, question.session)} />;
           if (taskOfItem(item.id) !== null) return <TaskLine key={item.id} item={item} age={itemAge(item, now)} />;
           const heading = headingOf(item);
           const from = item.request.agentId === null ? null : requesterName(rows ?? [], item.request.agentId as AgentId);

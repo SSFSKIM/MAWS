@@ -170,6 +170,56 @@ describe('the pending-send strip', () => {
     applyLaneAState(A, laneAState(A, { deliveries: [{ key, at: 't', state: 'entered', uuid: 'row-7' }] }));
     expect(useLaneA.getState().pendingSends.get(A) ?? []).toEqual([]);
   });
+
+  // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §6): a send the driver carried to the
+  // session's successor. Its old delivery settles refused, `moved`, naming the key it was sent again under; the entry takes
+  // that key and follows the new delivery, read as moved while it is on its way, and leaves when the words enter.
+  describe('a send carried across the move', () => {
+    const next = { writer: 'maws/m', seq: 12 };
+    const carried = { key, at: 't', state: 'refused' as const, code: 'moved', reason: 'the session moved to the background (← in the terminal)', resentAs: next };
+
+    it('takes the new key and reads moved while the new delivery is on its way, then leaves when it enters', () => {
+      applyLaneAState(A, laneAState(A, { deliveries: [{ key, at: 't', state: 'submitted' }] }));
+      holdPendingSend(A, key, 'words');
+      applyLaneAState(A, laneAState(A, { bridge: 'starting', moving: true, deliveries: [carried, { key: next, at: 't', state: 'queued' }] }));
+      expect(useLaneA.getState().pendingSends.get(A)).toEqual([{ key: next, text: 'words', state: 'sending', reason: null, moved: true }]);
+      applyLaneAState(A, laneAState(A, { deliveries: [carried, { key: next, at: 't', state: 'submitted' }] }));
+      expect(useLaneA.getState().pendingSends.get(A)).toEqual([{ key: next, text: 'words', state: 'queued', reason: null, moved: true }]);
+      applyLaneAState(A, laneAState(A, { deliveries: [carried, { key: next, at: 't', state: 'entered', uuid: 'row-12' }] }));
+      expect(useLaneA.getState().pendingSends.get(A) ?? []).toEqual([]);
+    });
+
+    it('follows the new delivery to a refusal, and keeps an entry the person dismissed hidden across the carry', () => {
+      holdPendingSend(A, key, 'words');
+      applyLaneAState(A, laneAState(A, { deliveries: [{ key, at: 't', state: 'submitted' }] }));
+      dismissPendingSend(A, key);
+      applyLaneAState(A, laneAState(A, { bridge: 'starting', moving: true, deliveries: [carried] })); // the new delivery not reported yet
+      expect(useLaneA.getState().pendingSends.get(A)).toEqual([{ key: next, text: 'words', state: 'sending', reason: null, moved: true, hidden: true }]);
+      applyLaneAState(A, laneAState(A, { deliveries: [carried, { key: next, at: 't', state: 'unconfirmed', reason: 'gone' }] }));
+      expect(useLaneA.getState().pendingSends.get(A), 'unconfirmed shows again').toEqual([{ key: next, text: 'words', state: 'unconfirmed', reason: 'gone', moved: true }]);
+
+      const before = { writer: 'maws/m', seq: 3 };
+      const third = { writer: 'maws/m', seq: 13 };
+      holdPendingSend(A, before, 'other');
+      applyLaneAState(A, laneAState(A, { deliveries: [{ ...carried, key: before, resentAs: third }, { key: third, at: 't', state: 'refused', code: 'busy', reason: 'the session was busy' }] }));
+      expect(useLaneA.getState().pendingSends.get(A)?.find((s) => s.text === 'other')).toEqual({ key: third, text: 'other', state: 'refused', reason: 'the session was busy', moved: true });
+    });
+
+    it('reads moved a send first held under the key it was carried to (`laneA.send` answering after the carry, with its new key)', () => {
+      applyLaneAState(A, laneAState(A, { bridge: 'starting', moving: true, deliveries: [carried, { key: next, at: 't', state: 'queued' }] }));
+      holdPendingSend(A, next, 'words');
+      expect(useLaneA.getState().pendingSends.get(A)).toEqual([{ key: next, text: 'words', state: 'sending', reason: null, moved: true }]);
+    });
+
+    it('keeps one entry when the send is held again under either key (`laneA.send` answering after the carry)', () => {
+      holdPendingSend(A, key, 'words');
+      applyLaneAState(A, laneAState(A, { bridge: 'starting', moving: true, deliveries: [carried, { key: next, at: 't', state: 'queued' }] }));
+      holdPendingSend(A, next, 'words');
+      expect(useLaneA.getState().pendingSends.get(A)).toEqual([{ key: next, text: 'words', state: 'sending', reason: null, moved: true }]);
+      holdPendingSend(A, key, 'words');
+      expect(useLaneA.getState().pendingSends.get(A)).toEqual([{ key: next, text: 'words', state: 'sending', reason: null, moved: true }]);
+    });
+  });
 });
 
 // P5 O9 M6: what a late answer was told of who won, kept while the session is in lane A

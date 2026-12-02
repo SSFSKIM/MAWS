@@ -21,9 +21,17 @@
 // quit, and the next launch's `fs.scan` re-reports every dropped transcript, since the index never recorded its size
 // and mtime. A batch that fails is applied again one summary to a transaction, so one bad summary costs only itself, as
 // before.
+// Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §3, "When a fact is applied"): the source
+// decides when a fact "X continues in Y" is applied, since only it remembers each id's holder. A fact comes from X's
+// summary (its `continued-in` row), from a new transcript's look for its predecessor, from a fact followed forward on
+// disk, or from the registry (`fs.continued`); each passes one rule, and waits in memory while the rule says no, with a
+// summary of its successor kept beside it for at most SUCCESSOR_HOLD_MS. The exact reads (`fs.continuation`,
+// `fs.conversationPast`) are asked in the drain's waiting step before the batch they belong to; a registry edge whose
+// evidence the index lacks is decided after its reads, with events about its two ids held until then.
 import type { AppSessionId, ProjectId, SessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { CommandInput, CommandName, CommandOutput, EventName, EventPayload } from '@shared/ipc/schema';
+import { isTranscriptMissing } from '@shared/ipc/schema/fs';
 import type { Holder, TranscriptSummary } from '@shared/wire/store';
 import type { HostSupervisor } from '@shared/host/host-supervisor';
 import type { ReadModelWriter as ShellReadModelWriter, SessionSource } from '../sessions/read-model';
@@ -32,7 +40,7 @@ import { bridgedDigest, type BridgedPhase } from '../sessions/digest'; // P5 O9 
 import { previewLine } from '@shared/owner/preview';
 import type { Index } from './index';
 import { locatesWithoutGit, warmLinkedWorktrees } from './projects';
-import { contested, type BindingChange, type ChangeCause } from './sessions';
+import { contested, type BindingChange, type ChangeCause, type Continuation, type ContinuationSource, type Upserted } from './sessions';
 
 // C5's read-model port (C5 execution document, "Main modules"), as far as this source writes through it: records,
 // projects and the seed digest of a session with no live fold. The shell's writer also folds event batches, statuses
@@ -48,7 +56,31 @@ export interface SourceOptions {
   now?: () => string;
   warmLinkedWorktrees?: (directories: string[]) => Promise<void>; // projects.ts's; a test holds the warm-up open
   scanRetryMs?: readonly number[]; // SCAN_RETRY_MS
+  successorHoldMs?: number; // board 940: SUCCESSOR_HOLD_MS
 }
+
+// Board 940: how long a successor's summary waits with its fact, past the later of its arrival and the registry's fold,
+// before it is applied as any summary is (§3, "A successor's summary waits with its fact").
+export const SUCCESSOR_HOLD_MS = 10_000;
+const HOP_LIMIT = 16; // the most transcripts a walk follows on disk
+const READ_ROUNDS = 8; // the most rounds of exact reads one drain round asks before it applies what it has
+const NO_HOLDER: Holder = { kind: 'none' };
+
+// Board 940: a fact "`from` continues in `to`", with the evidence it came with.
+interface Fact {
+  from: SessionId;
+  to: SessionId;
+  source: ContinuationSource;
+  seamAt: number | null;
+  clearTo: number | null;
+  summary: TranscriptSummary | null;
+}
+// What a transcript's last qualifying `continued-in` row says (§1): its successor, its seam, how far past it the file is
+// known clear, and whether a conversation row follows it (then the row is no fact). Null: the file has no such row.
+type Hop = { successor: SessionId; at: number; clearTo: number; diverged: boolean } | null;
+// The divergence read of a superseded transcript (§3, "A superseded session that runs again").
+type Past = { at: number | null; rows: boolean; size: number } | 'failed';
+const heldWithPid = (holder: Holder) => holder.kind === 'terminal' || (holder.kind === 'background_job' && holder.pid !== null);
 
 const TICK_MS = 16;
 export const DISCOVERY_BATCH = 200; // E11: summaries per transaction
@@ -109,6 +141,21 @@ export class IndexSessionSource implements SessionSource {
   private folded = false;
   private readonly foldedListeners = new Set<(ok: boolean) => void>();
   private readonly bridged = new Map<AppSessionId, BridgedPhase>(); // P5 O9 M6: what the bridges MAWS drives say
+  // Board 940: the facts that wait, by successor then old id; the successors' summaries kept with them; the transcripts
+  // an exact read found on disk; this round's exact reads; the ids a decision is out for, and what waits on them
+  private readonly waiting = new Map<SessionId, Map<SessionId, Fact>>();
+  private readonly held = new Map<SessionId, { summary: TranscriptSummary; at: number; timer: ReturnType<typeof setTimeout> | null }>();
+  private readonly onDisk = new Set<SessionId>();
+  // the exact reads' answers, for the summaries of the drain round that asked them (`batch`) while it applies them, and
+  // the summary being decided now: no other summary reads them (the panel's review, scalpel-5#2: an answer read for one
+  // round is stale by the next, and a summary that arrived since may be newer than the file it was read from)
+  private answers: { batch: ReadonlySet<TranscriptSummary>; hops: Map<SessionId, Hop | 'failed'>; pasts: Map<SessionId, Past> } | null = null;
+  private asking: TranscriptSummary | null = null;
+  private readonly gate = new Map<SessionId, number>();
+  private gated: { ids: readonly SessionId[]; run: () => void }[] = [];
+  private foldedAt: number | null = null;
+  private readonly keptTwo = new Set<string>(); // the pairs logged as kept two this run
+  private readonly doubted = new Map<string, object>(); // waiting facts whose X grew past where they know it clear, by pair, with their read
 
   constructor(
     private readonly index: Index,
@@ -137,18 +184,16 @@ export class IndexSessionSource implements SessionSource {
       writer.observeRecord(record);
       this.digest(record);
     }
+    for (const fact of this.index.sessions.pendingFacts()) this.wait({ ...fact, source: 'transcript' }); // board 940
 
     this.offs = [
       this.index.sessions.onChange((record, cause, revision) => this.recordChanged(record, cause, revision)),
       this.index.sessions.onBinding((change) => this.bindingChanged(change)),
       this.index.projects.onChange((revision) => this.projectsChangedNow(revision)),
       this.host.onEvent('fs.sessionChanged', ({ summary }) => this.queueDiscovery(summary)), // E11: warmed, then batched
-      this.host.onEvent('fs.sessionRemoved', ({ sessionId }) => this.write('fs.sessionRemoved', () => this.index.sessions.markTranscriptRemoved(sessionId), [sessionId])),
-      this.host.onEvent('fs.holderChanged', ({ sessionId, holder }) => {
-        this.applyBefore([sessionId]); // E11: in the order the host sent them
-        this.remember(sessionId, holder);
-        this.write('fs.holderChanged', () => this.index.sessions.setHolder(sessionId, holder));
-      }),
+      this.host.onEvent('fs.sessionRemoved', ({ sessionId }) => this.removed(sessionId)),
+      this.host.onEvent('fs.holderChanged', ({ sessionId, holder }) => this.holderChanged(sessionId, holder)),
+      this.host.onEvent('fs.continued', ({ sessionId, successor }) => this.continued(sessionId, successor)), // board 940
       this.host.onEvent('session.status', ({ appSessionId, status }) => {
         // P4 W2-B: no queued summary makes this record (discovery allocates fresh app ids); those of the transcripts
         // the status binds or leaves go first, in the write
@@ -163,8 +208,17 @@ export class IndexSessionSource implements SessionSource {
         const foreign = (engineId === null ? undefined : this.holders.get(engineId)) ?? { kind: 'none' as const };
         if (status.process === 'exited') patch.holder = foreign;
         else patch.holder = contested(foreign);
-        this.write('session.status', () => this.index.sessions.applyEngineStatus(appSessionId, patch), [status.engineSessionId, record.engineSessionId]);
-        this.liveStatus(appSessionId, status.process === 'exited', record.engineSessionId !== null);
+        // board 940: a status of an engine session the record has continued past (an exited process's, which the host
+        // replays at a reconnect) says nothing of the record now: bound, it would make the continued session a `/clear`'s
+        // history row (the panel's scalpel-1#2). Read after the write's drain, which may be what continues it.
+        let applied = true;
+        this.write('session.status', () => {
+          const now = this.index.sessions.get(appSessionId);
+          const superseded = status.engineSessionId !== null && now !== null && status.engineSessionId !== now.engineSessionId && this.index.sessions.continuationFrom(status.engineSessionId) !== null;
+          if (superseded) applied = false;
+          else this.index.sessions.applyEngineStatus(appSessionId, patch);
+        }, [status.engineSessionId, record.engineSessionId]);
+        if (applied) this.liveStatus(appSessionId, status.process === 'exited', record.engineSessionId !== null);
       }),
       // E10: the reset at every transition, `ready` included; a kept session's burst status re-marks it self after it
       this.host.onState('engine-host', () => {
@@ -212,6 +266,15 @@ export class IndexSessionSource implements SessionSource {
       this.bindingQueue = [];
       this.unfollows = [];
       this.writer = null;
+      // board 940: what waits is read back from the stored summaries at the next start
+      this.waiting.clear();
+      for (const kept of this.held.values()) if (kept.timer) clearTimeout(kept.timer);
+      this.held.clear();
+      this.onDisk.clear();
+      this.answers = null;
+      this.gate.clear();
+      this.gated = [];
+      this.doubted.clear();
     };
   }
 
@@ -307,16 +370,31 @@ export class IndexSessionSource implements SessionSource {
 
   private async drainDiscoveries(): Promise<void> {
     const warm = this.options.warmLinkedWorktrees ?? warmLinkedWorktrees;
+    let stuck: TranscriptSummary | null = null; // board 940: a head the last round's reads did not settle is applied as it stands
     try {
       while (this.discoveries.length > 0 && !this.stopped) {
+        if (this.gate.has(this.discoveries[0].sessionId)) break; // board 940: a decision is out for it; its end drains again
         const warming = new Set(this.discoveries);
         const directories = new Set(this.discoveries.flatMap(locatedDirectories));
         await warm([...directories]).catch((error: unknown) => console.error('[index] the discoveries\' warm-up failed:', error instanceof Error ? error.message : error));
-        // what was warmed and is still queued (another write may have applied some or all of it meanwhile): a prefix of
-        // the queue, since arrivals join its end and a write only takes summaries out
-        let count = 0;
-        while (count < this.discoveries.length && warming.has(this.discoveries[count])) count += 1;
-        if (!this.stopped) this.applyDiscoveries(this.discoveries.splice(0, count));
+        // board 940: the exact reads the warmed summaries owe, before they are applied, and answering only them
+        const answers = { batch: warming, hops: new Map<SessionId, Hop | 'failed'>(), pasts: new Map<SessionId, Past>() };
+        this.answers = answers;
+        try {
+          await this.readOwed([...warming], answers);
+          // what was warmed and is still queued (another write may have applied some or all of it meanwhile): a prefix of
+          // the queue, since arrivals join its end and a write only takes summaries out (board 940: and puts back, at its
+          // head, what it could not apply yet), up to a summary a decision is out for
+          let count = 0;
+          while (count < this.discoveries.length && warming.has(this.discoveries[count]) && !this.gate.has(this.discoveries[count].sessionId)) count += 1;
+          if (this.stopped) break;
+          const taken = this.discoveries.splice(0, count);
+          const left = this.applyDiscoveries(taken, taken[0] === stuck);
+          stuck = left[0] ?? null;
+          this.discoveries.unshift(...left);
+        } finally {
+          if (this.answers === answers) this.answers = null;
+        }
       }
     } finally {
       this.draining = false;
@@ -332,55 +410,152 @@ export class IndexSessionSource implements SessionSource {
   // only when a write concerns a session whose discovery is still queued, where applying the write first loses
   // ordering (a removal before its record exists, an advance read under a later visibility) and holding the write
   // for the warm-up would delay a live status by the burst's whole warm-up.
+  // Board 940: a summary whose exact reads are owed and not yet answered, or whose session a decision is out for, is not
+  // applied here (it waits for the drain), and a session's queued summaries are applied together or not at all, so an
+  // older one never lands after a newer.
   private applyBefore(about: readonly (SessionId | null)[] = []): void {
     if (this.discoveries.length === 0) return;
+    const ready = (s: TranscriptSummary) => !this.gate.has(s.sessionId) && this.ready(s);
     let warm = 0;
-    while (warm < this.discoveries.length && locatedDirectories(this.discoveries[warm]).every(locatesWithoutGit)) warm += 1;
+    while (warm < this.discoveries.length && locatedDirectories(this.discoveries[warm]).every(locatesWithoutGit) && ready(this.discoveries[warm])) warm += 1;
     const named = new Set(about);
-    const now = this.discoveries.filter((s, at) => at < warm || named.has(s.sessionId));
+    const blocked = new Set(this.discoveries.filter((s, at) => at >= warm && named.has(s.sessionId) && !ready(s)).map((s) => s.sessionId));
+    const taken = (s: TranscriptSummary, at: number) => at < warm || (named.has(s.sessionId) && !blocked.has(s.sessionId));
+    const now = this.discoveries.filter(taken);
     if (now.length === 0) return;
-    this.discoveries = this.discoveries.filter((s, at) => at >= warm && !named.has(s.sessionId));
-    this.applyDiscoveries(now);
+    this.discoveries = this.discoveries.filter((s, at) => !taken(s, at));
+    this.discoveries.unshift(...this.applyDiscoveries(now));
   }
 
   // E11: summaries taken from the queue, DISCOVERY_BATCH to a transaction; a batch that throws (rolled back whole) is
-  // applied again one summary to a transaction, each failure logged as a single one always was.
-  private applyDiscoveries(queued: TranscriptSummary[]): void {
+  // applied again one summary to a transaction, each failure logged as a single one always was. Board 940: answers what
+  // it could not apply yet (from the first summary whose exact reads are owed), to go back at the queue's head; with
+  // `force`, the first is applied with what is known.
+  private applyDiscoveries(queued: TranscriptSummary[], force = false): TranscriptSummary[] {
     for (let at = 0; at < queued.length; at += DISCOVERY_BATCH) {
       const batch = queued.slice(at, at + DISCOVERY_BATCH);
+      let left: TranscriptSummary[] = [];
+      const apply = (i: number) => this.discovered(batch[i], { force: force && at === 0 && i === 0 }) === 'unknown';
       try {
-        if (this.index.unavailable !== null) return this.logUnavailable();
+        if (this.index.unavailable !== null) {
+          this.logUnavailable();
+          return [];
+        }
         this.index.transaction(() => {
-          for (const summary of batch) this.discovered(summary);
+          for (let i = 0; i < batch.length; i += 1) {
+            if (apply(i)) {
+              left = batch.slice(i);
+              return;
+            }
+          }
         });
       } catch {
-        for (const summary of batch) this.write('fs.sessionChanged', () => this.discovered(summary));
+        left = [];
+        for (let i = 0; i < batch.length; i += 1) {
+          let unknown = false;
+          this.write('fs.sessionChanged', () => (unknown = apply(i)));
+          if (unknown) {
+            left = batch.slice(i);
+            break;
+          }
+        }
       }
+      if (left.length > 0) return [...left, ...queued.slice(at + DISCOVERY_BATCH)];
     }
+    return [];
   }
 
-  // One transcript's summary: the record created or refreshed; a registry holder that arrived before the record is
-  // applied to it; an advance of its last record is read or unread by the visible set (in the same transaction, so a
-  // visible record never goes out unread).
-  private discovered(summary: TranscriptSummary): void {
+  // One transcript's summary. Board 940 first (§3, "When a fact is applied"): a superseded transcript's summary is
+  // checked for divergence (apart from its successor when it diverged), then lands on a row that describes it or is
+  // ignored; a new transcript looks for its predecessor, and waits with a fact that names it as successor; its own fact
+  // is followed forward, and joins a row the chain reaches before a row is made for it. Answers `unknown` when an exact
+  // read it needs has not been asked (nothing applied); `hold: false` applies a successor's summary that waited out its
+  // hold; `force` takes what is not known as nothing.
+  private discovered(summary: TranscriptSummary, opts: { hold?: boolean; force?: boolean } = {}): 'done' | 'unknown' {
+    return this.askingFor(summary, () => this.discoveredNow(summary, opts));
+  }
+
+  private discoveredNow(summary: TranscriptSummary, opts: { hold?: boolean; force?: boolean }): 'done' | 'unknown' {
+    const sessions = this.index.sessions;
+    const id = summary.sessionId;
+    const hold = opts.hold ?? true;
+    const force = opts.force ?? false;
+    this.supersede(summary);
+    const superseded = sessions.continuationFrom(id);
+    if (superseded !== null) {
+      const verdict = this.divergence(summary, superseded);
+      if (verdict === 'unknown' && !force) return 'unknown';
+      this.index.transaction(() => {
+        if (verdict === 'diverged') this.setApart(id, superseded.to);
+        else if (verdict !== 'unknown' && verdict.clearTo !== undefined) sessions.noteClear(id, superseded.to, verdict as { seamAt?: number; clearTo: number });
+        this.apply(summary);
+      });
+      return 'done';
+    }
+    const ready = this.prepare(summary, hold, force);
+    if ('unknown' in ready) return 'unknown';
+    if ('unsettled' in ready) {
+      // a predecessor read not answered (§1: a read that fails settles nothing): no row yet, for at most the hold
+      this.keep(summary);
+      return 'done';
+    }
     this.index.transaction(() => {
-      const { record, created, advanced } = this.index.sessions.upsertFromSummary(summary);
-      if (!this.index.sessionSearch.current(record.appId, summary.sessionId, summary.size, summary.mtimeMs)
-        && !this.index.sessionSearch.failed(record.appId, summary.sessionId, summary.size, summary.mtimeMs)) {
-        const queued = this.searchQueue.get(record.appId)?.summary;
-        if (!queued || queued.sessionId !== summary.sessionId || queued.size !== summary.size || queued.mtimeMs !== summary.mtimeMs) {
-          const last = this.searchedAt.get(record.appId);
-          this.searchQueue.set(record.appId, { summary, failures: 0, retryAt: last === undefined ? 0 : last + this.searchDebounceMs });
-        }
-        // Leave the discovery transaction before IPC or a text-index transaction.
-        queueMicrotask(() => void this.indexText());
+      for (const fact of ready.predecessors) this.tryFact(fact, summary); // in chain order: each hop re-points the row on
+      if (hold && this.waiting.has(id) && sessions.describing(id) === null) {
+        this.retry(id, summary); // the facts that name it, with its summary in hand
+        if (sessions.describing(id) === null && this.waiting.has(id)) return this.keep(summary);
       }
-      const holder = this.holders.get(summary.sessionId);
-      if (created && holder !== undefined) this.index.sessions.setHolder(summary.sessionId, holder);
-      if (!advanced) return;
+      const own = ownFact(summary);
+      if (own !== null && ready.ahead !== null) {
+        if (ready.joins && sessions.describing(id) === null) {
+          // X's transcript joins the row the chain reaches, by the same rule as any fact; until the rule says so, X's
+          // summary is kept (no row is made for it), and after the hold it is applied as any summary is
+          for (const edge of [...ready.ahead].reverse()) this.tryFact(edge);
+          this.tryFact(own, summary);
+          if (sessions.continuation(own.from, own.to)?.appId != null) return;
+          if (hold && this.waiting.get(own.to)?.has(own.from)) return this.keep(summary);
+        } else for (const edge of ready.ahead) this.wait(edge);
+      }
+      this.apply(summary);
+    });
+    return 'done';
+  }
+
+  // The summary written (board 940: unless the store ignored it as a superseded transcript's), then what follows it.
+  // Board 940: a summary of the id kept earlier is older than one that applied, and is retired with it (M2's review).
+  private apply(summary: TranscriptSummary): void {
+    const result = this.index.sessions.applySummary(summary);
+    if ('ignored' in result) return;
+    if (this.held.has(summary.sessionId) && this.held.get(summary.sessionId)!.summary !== summary) {
+      const older = this.take(summary.sessionId)!;
+      this.index.onRollback(() => this.restore(summary.sessionId, older));
+    }
+    this.applied(summary, result);
+  }
+
+  // A summary's record created or refreshed: a registry holder that arrived before the record is applied to it; an
+  // advance of its last record is read or unread by the visible set (in the same transaction, so a visible record never
+  // goes out unread). Board 940: then its continuation fact is handed to the rule, and the facts waiting on it are tried.
+  private applied(summary: TranscriptSummary, { record, created, advanced }: Upserted): void {
+    if (!this.index.sessionSearch.current(record.appId, summary.sessionId, summary.size, summary.mtimeMs)
+      && !this.index.sessionSearch.failed(record.appId, summary.sessionId, summary.size, summary.mtimeMs)) {
+      const queued = this.searchQueue.get(record.appId)?.summary;
+      if (!queued || queued.sessionId !== summary.sessionId || queued.size !== summary.size || queued.mtimeMs !== summary.mtimeMs) {
+        const last = this.searchedAt.get(record.appId);
+        this.searchQueue.set(record.appId, { summary, failures: 0, retryAt: last === undefined ? 0 : last + this.searchDebounceMs });
+      }
+      // Leave the discovery transaction before IPC or a text-index transaction.
+      queueMicrotask(() => void this.indexText());
+    }
+    const holder = this.holders.get(summary.sessionId);
+    if (created && holder !== undefined) this.index.sessions.setHolder(summary.sessionId, holder);
+    if (advanced) {
       if (this.visible.has(record.appId)) this.markSeen(record, summary);
       else this.index.sessions.setUnread(record.appId, true);
-    });
+    }
+    const own = ownFact(summary);
+    if (own !== null) this.tryFact(own, summary);
+    if (this.waiting.has(summary.sessionId)) this.retry(summary.sessionId, summary);
   }
 
   // A process this app runs is the session's live source from its first status to its exit: a disk follow of the same
@@ -412,26 +587,534 @@ export class IndexSessionSource implements SessionSource {
   // kept from an earlier run whose process is gone cleared (W7: a contest whose foreign process is gone, too). P4 W2-B:
   // it is about the sessions it remembers holders for, whose records a queued summary would make with a holder this
   // fold may clear; a live holder needs no record yet (it is remembered for the record's making).
-  private foldHolders(live: { sessionId: SessionId; holder: Holder }[]): void {
+  // Board 940: each live holder and each end goes through `holderNow`, as an event's does, and the fold waits, as an
+  // event does, while a decision is out for a session it is about; `then` runs once it is folded.
+  private foldHolders(live: { sessionId: SessionId; holder: Holder }[], then: () => void): void {
+    const now = new Map(live.map(({ sessionId, holder }) => [sessionId, holder]));
+    const ended = () =>
+      this.index.sessions.list({ includeArchived: true }).flatMap((record) => {
+        const { holder } = record;
+        const foreign = holder.kind === 'terminal' || holder.kind === 'background_job' || (holder.kind === 'self' && holder.contestedBy !== undefined); // W7: a contest too
+        return foreign && record.engineSessionId !== null && !now.has(record.engineSessionId) ? [record.engineSessionId] : [];
+      });
+    const about = [...now.keys(), ...this.holders.keys(), ...(this.index.unavailable === null && this.gate.size > 0 ? ended() : [])];
+    if (this.heldBack(about, () => this.foldHolders(live, then))) return;
     this.write('fs.state', () =>
       this.index.transaction(() => {
-        const now = new Map(live.map(({ sessionId, holder }) => [sessionId, holder]));
-        for (const [sessionId, holder] of now) {
-          this.remember(sessionId, holder);
-          this.index.sessions.setHolder(sessionId, holder);
-        }
-        for (const record of this.index.sessions.list({ includeArchived: true })) {
-          const { holder } = record;
-          const foreign = holder.kind === 'terminal' || holder.kind === 'background_job' || (holder.kind === 'self' && holder.contestedBy !== undefined); // W7: a contest too
-          if (foreign && record.engineSessionId !== null && !now.has(record.engineSessionId)) {
-            this.holders.delete(record.engineSessionId);
-            this.index.sessions.setHolder(record.engineSessionId, { kind: 'none' });
-          }
-        }
+        for (const [sessionId, holder] of now) this.holderNow(sessionId, holder);
+        for (const sessionId of ended()) this.holderNow(sessionId, NO_HOLDER);
       }),
       [...this.holders.keys()],
     );
+    then();
   }
+
+  // Board 940 start (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §3)
+
+  // A registry holder event, after the queued summaries of its session; held while a decision is out for the session.
+  private holderChanged(sessionId: SessionId, holder: Holder): void {
+    this.applyBefore([sessionId]); // E11: in the order the host sent them
+    if (this.heldBack([sessionId], () => this.holderChanged(sessionId, holder))) return;
+    this.write('fs.holderChanged', () => this.index.transaction(() => this.holderNow(sessionId, holder)));
+  }
+
+  // A holder of `sessionId`, remembered and put on the row with that engine id. A live process on a superseded id is
+  // that session again (§3, "A superseded session that runs again"): its edge goes apart first. An end undoes a phase-1
+  // continuation whose successor it was, and tries the facts from the id; a first holder tries the facts naming it.
+  private holderNow(sessionId: SessionId, holder: Holder): void {
+    const sessions = this.index.sessions;
+    const wasHeld = this.holders.has(sessionId);
+    this.remember(sessionId, holder);
+    const superseded = heldWithPid(holder) ? sessions.continuationFrom(sessionId) : null;
+    if (superseded !== null) this.setApart(sessionId, superseded.to);
+    sessions.setHolder(sessionId, holder);
+    if (holder.kind === 'none') {
+      this.withdraw(sessionId);
+      this.retryFrom(sessionId);
+    } else if (!wasHeld) this.retry(sessionId);
+  }
+
+  // Board 940: in the session's own order. The queued summaries older than the removal are applied first where they
+  // can be, as before; one that still owes an exact read, and a kept one, is dropped with the file (applied later it
+  // would make a row for a removed file, or lift the archive the removal made). A summary queued after it stays.
+  private removed(sessionId: SessionId, older = new Set(this.discoveries.filter((s) => s.sessionId === sessionId))): void {
+    if (this.heldBack([sessionId], () => this.removed(sessionId, older))) return;
+    this.onDisk.delete(sessionId);
+    this.take(sessionId);
+    const later = this.discoveries.filter((s) => s.sessionId === sessionId && !older.has(s));
+    this.discoveries = this.discoveries.filter((s) => !later.includes(s));
+    this.write('fs.sessionRemoved', () => {
+      this.discoveries = this.discoveries.filter((s) => !older.has(s));
+      this.index.sessions.markTranscriptRemoved(sessionId);
+    }, [sessionId]);
+    for (const summary of later) this.queueDiscovery(summary);
+  }
+
+  // `fs.continued`, after the queued summaries of both ids. Decided at once when the index holds X's evidence (its stored
+  // or kept summary shows the row naming Y); otherwise after the exact reads, with events about X and Y held until then.
+  private continued(from: SessionId, to: SessionId): void {
+    this.applyBefore([from, to]);
+    if (this.heldBack([from, to], () => this.continued(from, to))) return;
+    this.write('fs.continued', () =>
+      this.index.transaction(() => {
+        const sessions = this.index.sessions;
+        if (from === to || sessions.continuation(from, to) !== null || sessions.getExact(from)?.holder.kind === 'self') return;
+        const fact: Fact = { from, to, source: 'registry', seamAt: null, clearTo: null, summary: null };
+        const elsewhere = sessions.continuationFrom(from);
+        const stored = sessions.summaryOfTranscript(from) ?? elsewhere?.summary ?? null;
+        if (elsewhere === null && stored?.continuedIn === to && stored.continuedAt !== undefined) {
+          if (stored.continuedThenWrote === true) this.setApart(from, to);
+          else this.tryFact({ ...fact, seamAt: stored.continuedAt, clearTo: stored.size });
+          return;
+        }
+        void this.decide(fact);
+      }),
+    );
+  }
+
+  // A fact whose old session's evidence the index lacks, or which is joined to another successor: X's last
+  // `continued-in` row and what follows it are read, and, against the old edge, what follows the seam it knows. Events
+  // about both ids wait for the decision.
+  private async decide(fact: Fact): Promise<void> {
+    const ids = [fact.from, fact.to];
+    this.gateOn(ids);
+    try {
+      const elsewhere = this.index.sessions.continuationFrom(fact.from);
+      const hop = await this.readHopOnce(fact.from);
+      let pastOld: { rows: boolean; size: number } | undefined;
+      const oldFrom = elsewhere === null ? null : elsewhere.clearTo; // an estimated seam is known clear nowhere (sweep#1)
+      if (elsewhere !== null && hop !== undefined && hop?.successor !== elsewhere.to && oldFrom !== null) {
+        const read = await this.read('fs.conversationPast', { sessionId: fact.from, offset: oldFrom });
+        pastOld = read === 'missing' ? undefined : read;
+      }
+      if (!this.stopped) this.write('fs.continued', () => this.index.transaction(() => this.decided(fact, hop, pastOld)));
+    } finally {
+      this.gateOff(ids);
+    }
+  }
+
+  private decided(fact: Fact, hop: Hop | undefined, pastOld: { rows: boolean; size: number } | undefined): void {
+    const sessions = this.index.sessions;
+    if (hop === undefined || sessions.continuation(fact.from, fact.to) !== null) return; // a read that failed decides nothing
+    const old = sessions.continuationFrom(fact.from);
+    if (old !== null) {
+      // X continued again: it must have diverged from the old edge, which then goes apart
+      const diverged = hop !== null && hop.successor === old.to ? hop.diverged : pastOld?.rows === true;
+      if (!diverged) return;
+      this.setApart(fact.from, old.to);
+    }
+    if (hop !== null && hop.successor === fact.to) {
+      if (hop.diverged) this.setApart(fact.from, fact.to);
+      else this.tryFact({ ...fact, seamAt: hop.at, clearTo: hop.clearTo });
+      return;
+    }
+    // X's last word names another successor: the registry's pair is older than X's file (a terminal still parked on an
+    // earlier move), refused, and nothing recorded, so X's own fact is the one followed (scalpel-1#1)
+    if (hop !== null && !hop.diverged) return;
+    // no row naming Y in force in X yet (the registry is faster than the row): the seam is X's size as the index knows it,
+    // an estimate, so X is known clear past it nowhere until the row is read (sweep#1)
+    const size = sessions.summaryOfTranscript(fact.from)?.size ?? null;
+    this.tryFact({ ...fact, seamAt: size, clearTo: null });
+  }
+
+  // §3, "When a fact is applied". Answers whether anything changed: the fact applied, recorded, refused or handed on.
+  private tryFact(fact: Fact, inHand: TranscriptSummary | null = null): boolean {
+    const sessions = this.index.sessions;
+    if (fact.from === fact.to || sessions.continuation(fact.from, fact.to) !== null) return this.unwait(fact);
+    if (sessions.continuationFrom(fact.from) !== null) {
+      this.unwait(fact);
+      void this.decide(fact);
+      return true;
+    }
+    const rx = sessions.getExact(fact.from);
+    if (rx?.holder.kind === 'self') return this.unwait(fact); // met again in its stored summary at the next start
+    if (this.doubted.has(`${fact.from} ${fact.to}`)) return this.wait(fact); // X grew past what is known clear: read first
+    const ty = sessions.getByEngineId(fact.to);
+    if (rx === null && ty === null) return this.wait(fact);
+    if (rx !== null && ty !== null) {
+      // both rows stay
+      this.unwait(fact);
+      if (sessions.continueSession(fact.from, fact.to, fact.source).outcome === 'kept-two') this.keptTwoOnce(fact);
+      return true;
+    }
+    // (a) the registry holds Y; (b) Y has a transcript, the registry has spoken since the host started, and X is not held
+    const written = ty !== null || inHand?.sessionId === fact.to || this.held.has(fact.to) || this.onDisk.has(fact.to);
+    if (!this.holders.has(fact.to) && !(written && this.folded && !this.holders.has(fact.from))) return this.wait(fact);
+    // The fact and the summaries it consumes leave memory with the transaction, and come back should it roll back
+    this.unwait(fact);
+    this.index.transaction(() => {
+      this.index.onRollback(() => this.wait(fact));
+      if (rx === null) {
+        // nothing is re-pointed: X's transcript joins T(Y), with X's own summary when one was kept for it
+        const own = this.take(fact.from);
+        if (own !== null) this.index.onRollback(() => this.restore(fact.from, own));
+        const { outcome } = sessions.continueSession(fact.from, fact.to, fact.source, { seamAt: fact.seamAt, clearTo: fact.clearTo, summary: own?.summary ?? fact.summary });
+        if (own !== null && outcome !== 'recorded') this.discovered(own.summary, { hold: false, force: true });
+        return;
+      }
+      const kept = this.take(fact.to);
+      if (kept !== null) this.index.onRollback(() => this.restore(fact.to, kept));
+      sessions.continueSession(fact.from, fact.to, fact.source, { holder: this.holders.get(fact.to) ?? NO_HOLDER, seamAt: fact.seamAt, clearTo: fact.clearTo, summary: fact.summary });
+      if (kept !== null) {
+        this.discovered(kept.summary, { hold: false, force: true }); // lands on the row: phase 2
+      }
+      this.retryFrom(fact.to);
+    });
+    return true;
+  }
+
+  // Board 940 (§1: a fact holds only while X has not diverged): a summary of X that shows its last `continued-in` row
+  // brings the facts that wait from X up to date: the same successor takes its evidence; a row X wrote past, or one
+  // naming another successor, ends a fact read from the transcript. A registry fact can be ahead of X's row (the
+  // registry is faster than the row), so it ends only when X wrote past a row naming its successor. A summary whose
+  // window does not show the row, of a file grown past where a fact knows it clear, is read from there (§3's check, on
+  // a waiting edge): the fact waits for that read, ends when it finds a conversation row, and is tried again when not.
+  private supersede(summary: TranscriptSummary): void {
+    if (summary.continuedIn === undefined || summary.continuedAt === undefined) {
+      for (const facts of [...this.waiting.values()]) {
+        for (const fact of [...facts.values()]) {
+          const clear = fact.clearTo; // an estimated seam is known clear nowhere (sweep#1)
+          if (fact.from === summary.sessionId && clear !== null && summary.size > clear) this.check(fact, clear);
+        }
+      }
+      return;
+    }
+    const own = ownFact(summary);
+    for (const facts of [...this.waiting.values()]) {
+      for (const fact of [...facts.values()]) {
+        if (fact.from !== summary.sessionId) continue;
+        this.doubted.delete(`${fact.from} ${fact.to}`); // the row in the window settles what a read from the seam was asked (its answer is dropped)
+        if (own !== null && own.to === fact.to) this.wait({ ...own, source: fact.source });
+        else if (fact.source === 'transcript' || summary.continuedIn === fact.to) this.unwait(fact);
+      }
+    }
+  }
+
+  private check(fact: Fact, from: number): void {
+    const key = `${fact.from} ${fact.to}`;
+    const asked = {};
+    this.doubted.set(key, asked);
+    void this.read('fs.conversationPast', { sessionId: fact.from, offset: from }).then((past) => {
+      if (this.stopped || this.doubted.get(key) !== asked || past === undefined || past === 'missing') return; // a failed read: X's next summary asks again
+      this.doubted.delete(key);
+      const now = this.waiting.get(fact.to)?.get(fact.from);
+      if (now === undefined) return;
+      if (past.rows) return void this.unwait(now); // X went its own way
+      const cleared = { ...now, clearTo: past.size };
+      this.wait(cleared);
+      this.write('continuations', () => this.index.transaction(() => this.tryFact(cleared)), [fact.from, fact.to]);
+    });
+  }
+
+  private wait(fact: Fact): boolean {
+    const facts = this.waiting.get(fact.to) ?? new Map<SessionId, Fact>();
+    const known = facts.has(fact.from);
+    facts.set(fact.from, fact);
+    this.waiting.set(fact.to, facts);
+    return !known;
+  }
+
+  private unwait(fact: Fact): true {
+    this.doubted.delete(`${fact.from} ${fact.to}`); // a read still out about it answers nothing now
+    const facts = this.waiting.get(fact.to);
+    facts?.delete(fact.from);
+    if (facts?.size === 0) this.waiting.delete(fact.to);
+    return true;
+  }
+
+  private retry(to: SessionId, inHand: TranscriptSummary | null = null): void {
+    for (const fact of [...(this.waiting.get(to)?.values() ?? [])]) this.tryFact(fact, inHand);
+  }
+
+  private retryFrom(from: SessionId): void {
+    for (const facts of [...this.waiting.values()]) for (const fact of [...facts.values()]) if (fact.from === from) this.tryFact(fact);
+  }
+
+  private retryAll(): void {
+    for (let pass = 0; pass < HOP_LIMIT; pass += 1) {
+      let changed = false;
+      for (const facts of [...this.waiting.values()]) for (const fact of [...facts.values()]) changed = this.tryFact(fact) || changed;
+      if (!changed) return;
+    }
+  }
+
+  // The edge apart, and `from` its own session again with its remembered holder.
+  private setApart(from: SessionId, to: SessionId): void {
+    const own = this.index.sessions.setApart(from, to, null);
+    const holder = this.holders.get(from);
+    if (own !== null && holder !== undefined) this.index.sessions.setHolder(from, holder);
+  }
+
+  // §3, "A phase-1 continuation whose successor stops being held is undone": the row names the described transcript's
+  // session again with its remembered holder, and the facts go back to waiting.
+  private withdraw(sessionId: SessionId): void {
+    const sessions = this.index.sessions;
+    const row = sessions.getExact(sessionId);
+    if (row === null) return;
+    const path = sessions.pathOf(row.appId);
+    if (path.length === 0) return;
+    sessions.withdrawContinuation(row.appId, this.holders.get(path[0].from) ?? NO_HOLDER);
+    for (const edge of path) this.wait(factOf(edge));
+  }
+
+  // A successor's summary kept with its fact (§3, "A successor's summary waits with its fact"): for SUCCESSOR_HOLD_MS
+  // past the later of its first arrival and the registry's fold, then applied as any summary is.
+  private keep(summary: TranscriptSummary): void {
+    const previous = this.held.get(summary.sessionId);
+    if (previous?.timer) clearTimeout(previous.timer);
+    this.held.set(summary.sessionId, { summary, at: previous?.at ?? Date.now(), timer: null });
+    this.armHold(summary.sessionId);
+  }
+
+  private armHold(sessionId: SessionId): void {
+    const kept = this.held.get(sessionId);
+    if (kept === undefined || kept.timer !== null || !this.folded || this.foldedAt === null) return;
+    const due = Math.max(kept.at, this.foldedAt) + (this.options.successorHoldMs ?? SUCCESSOR_HOLD_MS);
+    kept.timer = setTimeout(() => {
+      if (this.held.get(sessionId) !== kept) return;
+      this.held.delete(sessionId);
+      this.write('successor hold', () => this.discovered(kept.summary, { hold: false, force: true }));
+    }, Math.max(0, due - Date.now()));
+  }
+
+  // A kept summary taken out of the hold (its timer stopped), and put back as it was.
+  private take(sessionId: SessionId): { summary: TranscriptSummary; at: number } | null {
+    const kept = this.held.get(sessionId);
+    if (kept === undefined) return null;
+    if (kept.timer) clearTimeout(kept.timer);
+    this.held.delete(sessionId);
+    return { summary: kept.summary, at: kept.at };
+  }
+
+  private restore(sessionId: SessionId, kept: { summary: TranscriptSummary; at: number }): void {
+    if (this.stopped) return;
+    const now = this.held.get(sessionId);
+    if (now?.timer) clearTimeout(now.timer);
+    this.held.set(sessionId, { summary: now?.summary ?? kept.summary, at: Math.min(now?.at ?? kept.at, kept.at), timer: null });
+    this.armHold(sessionId);
+  }
+
+  private keptTwoOnce(fact: Fact): void {
+    const key = `${fact.from} ${fact.to}`;
+    if (this.keptTwo.has(key)) return;
+    this.keptTwo.add(key);
+    console.warn(`[index] ${fact.from} continues in ${fact.to}, and both have rows: kept as two`);
+  }
+
+  // What a summary needs before it is applied, without applying it: its predecessor found, and its own fact followed
+  // forward through the files that have no row, when that can change where it lands. `unknown`: the exact reads still
+  // owed; `unsettled`: with `force`, a predecessor read that was not answered, which settles nothing.
+  private prepare(summary: TranscriptSummary, hold: boolean, force: boolean): { unknown: SessionId[] } | { unsettled: true } | { predecessors: Fact[]; ahead: Fact[] | null; joins: boolean } {
+    const sessions = this.index.sessions;
+    const id = summary.sessionId;
+    const described = sessions.describing(id) !== null;
+    let predecessors: Fact[] = [];
+    if (!described && hold && !this.waiting.has(id)) {
+      const found = this.predecessorsOf(summary);
+      if ('unknown' in found) return force ? { unsettled: true } : found;
+      predecessors = found.facts;
+    }
+    const own = ownFact(summary);
+    if (own === null) return { predecessors, ahead: null, joins: false };
+    if (sessions.getByEngineId(own.to) !== null) return { predecessors, ahead: [], joins: true };
+    // a row of X is re-pointed by (a) with nothing read, and not by (b) while X is held (Y's summary brings its file then);
+    // otherwise the walk finds Y's file for (b) and the edges past it
+    if (described && (this.holders.has(id) || this.holders.has(own.to))) return { predecessors, ahead: null, joins: false };
+    const walk = this.forward(own.to, force);
+    return 'unknown' in walk ? walk : { predecessors, ahead: walk.edges, joins: walk.row };
+  }
+
+  // §3, "A fact is followed forward on disk": from a successor with no row, each file's continuation, until a row or the
+  // end. A successor with no file yet is the common case (the host answers it missing); a read that failed ends the walk
+  // too, and the fact then waits by the rule's own terms.
+  private forward(first: SessionId, force: boolean): { unknown: SessionId[] } | { edges: Fact[]; row: boolean } {
+    const edges: Fact[] = [];
+    for (let at = first, hops = 0; hops < HOP_LIMIT; hops += 1) {
+      if (this.index.sessions.getByEngineId(at) !== null) return { edges, row: true };
+      const hop = this.hopOf(at);
+      if (hop === 'unknown' && !force) return { unknown: [at] };
+      if (hop === 'unknown' || hop === 'failed' || hop === null || hop.diverged) return { edges, row: false };
+      edges.push(hopFact(at, hop));
+      at = hop.successor;
+    }
+    return { edges, row: false };
+  }
+
+  // §3, "A new transcript looks for its predecessor before its row is published": among the rows with its root uuid and
+  // the successors the waiting facts name, each continuation followed forward from file to file; the edges passed are
+  // facts when that reaches the new transcript. Every candidate is followed, so one round's reads answer each of them
+  // and the next round's the files they name. `unknown`: the reads still owed or not answered (§1: a read that fails
+  // settles nothing); only the host's answer that a file is missing says it is absent.
+  private predecessorsOf(summary: TranscriptSummary): { unknown: SessionId[] } | { facts: Fact[] } {
+    const sessions = this.index.sessions;
+    const target = summary.sessionId;
+    const starts: { path: Fact[]; at: SessionId }[] = [];
+    if (summary.rootUuid !== null) for (const at of sessions.withRoot(summary.rootUuid, summary.birthtimeMs ?? null)) if (at !== target) starts.push({ path: [], at });
+    for (const facts of this.waiting.values()) for (const fact of facts.values()) if (fact.to !== target) starts.push({ path: [fact], at: fact.to });
+    const unknown = new Set<SessionId>();
+    for (const start of starts) {
+      const path = [...start.path];
+      for (let at = start.at, hops = 0; hops < HOP_LIMIT; hops += 1) {
+        const hop = this.hopOf(at);
+        if (hop === 'unknown' || hop === 'failed') {
+          unknown.add(at);
+          break;
+        }
+        if (hop === null || hop.diverged) break;
+        path.push(hopFact(at, hop));
+        if (hop.successor === target) return { facts: path.slice(start.path.length) };
+        if (sessions.getByEngineId(hop.successor) !== null) break;
+        at = hop.successor;
+      }
+    }
+    return unknown.size > 0 ? { unknown: [...unknown] } : { facts: [] };
+  }
+
+  // A transcript's continuation: what a summary of it shows when it shows the row (the row is on disk for good), else
+  // this round's exact read (`failed` when it was not answered); `unknown` when neither has it. A summary without the
+  // row says nothing: it may be older than the file (the successor's summary can arrive before the old session's, §3).
+  private hopOf(sessionId: SessionId): Hop | 'failed' | 'unknown' {
+    const summary = this.held.get(sessionId)?.summary ?? this.index.sessions.summaryOfTranscript(sessionId);
+    if (summary?.continuedIn !== undefined && summary.continuedAt !== undefined) return { successor: summary.continuedIn, at: summary.continuedAt, clearTo: summary.size, diverged: summary.continuedThenWrote === true };
+    const read = this.answered()?.hops.get(sessionId);
+    return read === undefined ? 'unknown' : read;
+  }
+
+  // This round's exact reads, when the summary being decided is one of the round's own.
+  private answered(): { hops: Map<SessionId, Hop | 'failed'>; pasts: Map<SessionId, Past> } | null {
+    return this.answers !== null && this.asking !== null && this.answers.batch.has(this.asking) ? this.answers : null;
+  }
+
+  private askingFor<T>(summary: TranscriptSummary, run: () => T): T {
+    const before = this.asking;
+    this.asking = summary;
+    try {
+      return run();
+    } finally {
+      this.asking = before;
+    }
+  }
+
+  // §3, "A superseded session that runs again", the file: nothing appended past `clear_to`; else the summary's own
+  // `continued-in` row naming the edge's successor answers; else this round's exact read. `{}` decides nothing.
+  private divergence(summary: TranscriptSummary, edge: Continuation): 'diverged' | 'unknown' | { seamAt?: number; clearTo?: number } {
+    if (edge.clearTo !== null && summary.size <= edge.clearTo) return {};
+    if (summary.continuedIn === edge.to && summary.continuedAt !== undefined) return summary.continuedThenWrote === true ? 'diverged' : { seamAt: summary.continuedAt, clearTo: summary.size };
+    const past = this.answered()?.pasts.get(summary.sessionId);
+    if (past === undefined) return 'unknown';
+    if (past === 'failed') return {}; // asked again at the transcript's next summary
+    return past.rows ? 'diverged' : { ...(past.at !== null && { seamAt: past.at }), clearTo: past.size };
+  }
+
+  // Whether a queued summary can be applied with what is known.
+  private ready(summary: TranscriptSummary): boolean {
+    const owed = { hops: new Set<SessionId>(), pasts: new Set<SessionId>() };
+    this.owed(summary, owed);
+    return owed.hops.size === 0 && owed.pasts.size === 0;
+  }
+
+  private owed(summary: TranscriptSummary, owed: { hops: Set<SessionId>; pasts: Set<SessionId> }): void {
+    this.askingFor(summary, () => {
+      const edge = this.index.sessions.continuationFrom(summary.sessionId);
+      if (edge !== null) {
+        if (this.divergence(summary, edge) === 'unknown') owed.pasts.add(summary.sessionId);
+        return;
+      }
+      const ready = this.prepare(summary, true, false);
+      if ('unknown' in ready) for (const id of ready.unknown) owed.hops.add(id);
+    });
+  }
+
+  // The drain's waiting step: the exact reads the summaries owe, asked round by round (each answer can show the next
+  // file to read) until none is owed.
+  private async readOwed(summaries: TranscriptSummary[], answers: { hops: Map<SessionId, Hop | 'failed'>; pasts: Map<SessionId, Past> }): Promise<void> {
+    for (let round = 0; round < READ_ROUNDS && !this.stopped && this.index.unavailable === null; round += 1) {
+      const owed = { hops: new Set<SessionId>(), pasts: new Set<SessionId>() };
+      try {
+        for (const summary of summaries) this.owed(summary, owed);
+      } catch {
+        return; // a store that cannot be read: the apply logs it
+      }
+      for (const id of owed.hops) if (answers.hops.has(id)) owed.hops.delete(id);
+      for (const id of owed.pasts) if (answers.pasts.has(id)) owed.pasts.delete(id);
+      if (owed.hops.size === 0 && owed.pasts.size === 0) return;
+      await Promise.all([...[...owed.hops].map(async (id) => answers.hops.set(id, failedIfUndefined(await this.readHopOnce(id)))), ...[...owed.pasts].map((id) => this.readPast(id, answers.pasts))]);
+    }
+  }
+
+  // X's last qualifying `continued-in` row and whether a conversation row follows it; null too when the store holds no
+  // file for X (absence); undefined when a read failed, which settles nothing.
+  private async readHopOnce(sessionId: SessionId): Promise<Hop | undefined> {
+    const found = await this.read('fs.continuation', { sessionId });
+    if (found === undefined) return undefined;
+    if (found === 'missing') return null;
+    this.onDisk.add(sessionId);
+    if (found === null) return null;
+    const past = await this.read('fs.conversationPast', { sessionId, offset: found.at });
+    return past === undefined || past === 'missing' ? undefined : { successor: found.successor, at: found.at, clearTo: past.size, diverged: past.rows };
+  }
+
+  // A superseded transcript's divergence read: from how far it is known clear (or its row naming the successor, when
+  // that lies further on), whether a conversation row follows. An edge whose seam was only estimated (no row named the
+  // successor when it was made) is known clear nowhere: with no row naming its successor found, nothing is read, and
+  // nothing decided, until that row is (sweep#1: rows of the old turn the estimate falls short of are no divergence).
+  private async readPast(sessionId: SessionId, pasts: Map<SessionId, Past>): Promise<void> {
+    const edge = this.index.sessions.continuationFrom(sessionId);
+    if (edge === null) return;
+    const found = await this.read('fs.continuation', { sessionId });
+    if (found === undefined || found === 'missing') return void pasts.set(sessionId, 'failed');
+    const named = found !== null && found.successor === edge.to;
+    const from = named ? Math.max(edge.clearTo ?? 0, found.at) : edge.clearTo;
+    if (from === null) return void pasts.set(sessionId, 'failed');
+    const past = await this.read('fs.conversationPast', { sessionId, offset: from });
+    pasts.set(sessionId, past === undefined || past === 'missing' ? 'failed' : { at: named ? found.at : null, rows: past.rows, size: past.size });
+  }
+
+  // An exact read: `missing` when the store holds no file for the session (absence), undefined when it failed, quietly
+  // (a successor with no file yet is the common case).
+  private async read<N extends 'fs.continuation' | 'fs.conversationPast'>(name: N, input: CommandInput<N>): Promise<CommandOutput<N> | 'missing' | undefined> {
+    try {
+      const result = await this.host.dispatch('engine-host', name, input);
+      if (result.ok) return result.value as CommandOutput<N>;
+      // an engine host too old to know the reads (§8) answers as one with no file would: the index does as it did before them
+      return result.error.code === 'unknown_command' || isTranscriptMissing(result.error.message) ? 'missing' : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  // Events about ids a decision is out for wait for it, in their order.
+  private heldBack(ids: readonly SessionId[], run: () => void): boolean {
+    if (!ids.some((id) => this.gate.has(id))) return false;
+    this.gated.push({ ids, run });
+    return true;
+  }
+
+  private gateOn(ids: readonly SessionId[]): void {
+    for (const id of ids) this.gate.set(id, (this.gate.get(id) ?? 0) + 1);
+  }
+
+  private gateOff(ids: readonly SessionId[]): void {
+    for (const id of ids) {
+      const left = (this.gate.get(id) ?? 1) - 1;
+      if (left > 0) this.gate.set(id, left);
+      else this.gate.delete(id);
+    }
+    const queued = this.gated;
+    this.gated = [];
+    const blocked = new Set<SessionId>();
+    for (const item of queued) {
+      if (item.ids.some((id) => this.gate.has(id) || blocked.has(id))) {
+        this.gated.push(item);
+        for (const id of item.ids) blocked.add(id);
+      } else item.run();
+    }
+    if (this.discoveries.length > 0 && !this.draining && !this.stopped) {
+      this.draining = true;
+      setImmediate(() => void this.drainDiscoveries());
+    }
+  }
+  // Board 940 end
 
   private resetSearch(): void {
     this.searchGeneration += 1;
@@ -507,11 +1190,13 @@ export class IndexSessionSource implements SessionSource {
       if (this.stopped) return;
       // once a host start: a retry gives the text reads that failed since then no second round
       if (attempt === 0) this.index.sessionSearch.retryFailures();
-      const bindings = this.index.sessions.bindings();
-      const bare = bindings.filter((b) => b.size === null || b.mtimeMs === null).map(({ sessionId, appSessionId }) => ({ sessionId, appSessionId }));
-      const known = bindings.flatMap(({ sessionId, appSessionId, size, mtimeMs }) => (size === null || mtimeMs === null ? [] : [{ sessionId, appSessionId, size, mtimeMs }]));
+      // board 940 (§4): a binding's chain goes with its pair, on fs.bind and on a known entry alike. Each list is read from
+      // the index as it is sent, so neither carries a binding older than one `flushBindings` sent before it: a change
+      // committed meanwhile is sent after it (the review of M3: the bare bind's wait had let an older scan clear a chain)
+      const bare = this.index.sessions.bindings().filter((b) => b.size === null || b.mtimeMs === null).map((binding) => ({ sessionId: binding.sessionId, appSessionId: binding.appSessionId, ...chainOf(binding) }));
       const generation = this.generation;
       if (bare.length > 0) await this.command('fs.bind', { bindings: bare });
+      const known = this.index.sessions.bindings().flatMap((binding) => (binding.size === null || binding.mtimeMs === null ? [] : [{ sessionId: binding.sessionId, appSessionId: binding.appSessionId, size: binding.size, mtimeMs: binding.mtimeMs, ...chainOf(binding) }]));
       // Keep missing transcripts in known so scan still reports removals; a stale text
       // stamp forces a summary without losing the app/engine binding.
       const scan = await this.command('fs.scan', { known: known.map((entry) => this.index.sessionSearch.current(entry.appSessionId, entry.sessionId, entry.size, entry.mtimeMs) ? entry : { ...entry, size: -1, mtimeMs: -1 }) });
@@ -521,11 +1206,20 @@ export class IndexSessionSource implements SessionSource {
         this.tellApplied(); // P5 O3-D M6: nothing queued, or the drain tells it when the queue empties
       }
       const state = await this.command('fs.state', undefined);
-      if (state !== null) this.foldHolders(state.holders);
-      if (!this.folded && generation === this.generation && !this.stopped) {
-        this.folded = state !== null;
-        for (const listener of [...this.foldedListeners]) listener(state !== null);
-      }
+      const folded = (ok: boolean) => {
+        if (!this.folded && generation === this.generation && !this.stopped) {
+          this.folded = ok;
+          for (const listener of [...this.foldedListeners]) listener(ok);
+        }
+        // board 940: the registry has spoken; the facts that wait are tried, and the successors' holds start to run
+        if (ok && this.folded && generation === this.generation && !this.stopped) {
+          this.foldedAt = Date.now();
+          this.write('continuations', () => this.index.transaction(() => this.retryAll()));
+          for (const id of this.held.keys()) this.armHold(id);
+        }
+      };
+      if (state !== null) this.foldHolders(state.holders, () => folded(true));
+      else folded(false);
       if (scan === null) this.retrySync(generation, attempt);
     });
     return this.syncs;
@@ -664,12 +1358,14 @@ export class IndexSessionSource implements SessionSource {
   private flushBindings(): void {
     const queue = this.bindingQueue;
     this.bindingQueue = [];
-    const batches: ({ t: 'bind'; bindings: { sessionId: SessionId; appSessionId: AppSessionId }[] } | { t: 'unbind'; appSessionId: AppSessionId })[] = [];
-    for (const { appSessionId, sessionId } of queue) {
+    const batches: ({ t: 'bind'; bindings: CommandInput<'fs.bind'>['bindings'] } | { t: 'unbind'; appSessionId: AppSessionId })[] = [];
+    for (const change of queue) {
+      const { appSessionId, sessionId } = change;
       const last = batches.at(-1);
-      if (sessionId === null) batches.push({ t: 'unbind', appSessionId });
-      else if (last?.t === 'bind') last.bindings.push({ sessionId, appSessionId });
-      else batches.push({ t: 'bind', bindings: [{ sessionId, appSessionId }] });
+      const binding = sessionId === null ? null : { sessionId, appSessionId, ...chainOf(change) }; // board 940: with its chain
+      if (binding === null) batches.push({ t: 'unbind', appSessionId });
+      else if (last?.t === 'bind') last.bindings.push(binding);
+      else batches.push({ t: 'bind', bindings: [binding] });
     }
     for (const batch of batches) {
       this.hostWork = this.hostWork.then(() =>
@@ -710,4 +1406,27 @@ export class IndexSessionSource implements SessionSource {
     if (!this.unavailableLogged) console.error(`[index] index unavailable: ${this.index.unavailable}; session records will not follow the store this run`);
     this.unavailableLogged = true;
   }
+}
+
+// Board 940: the fact a summary states (its `continued-in` row naming another session, nothing written after it).
+function ownFact(summary: TranscriptSummary): Fact | null {
+  if (summary.continuedIn === undefined || summary.continuedAt === undefined || summary.continuedThenWrote !== false) return null;
+  return { from: summary.sessionId, to: summary.continuedIn, source: 'transcript', seamAt: summary.continuedAt, clearTo: summary.size, summary };
+}
+
+const failedIfUndefined = (hop: Hop | undefined): Hop | 'failed' => (hop === undefined ? 'failed' : hop);
+
+function hopFact(from: SessionId, hop: NonNullable<Hop>): Fact {
+  return { from, to: hop.successor, source: 'transcript', seamAt: hop.at, clearTo: hop.clearTo, summary: null };
+}
+
+function factOf(edge: Continuation): Fact {
+  return { from: edge.from, to: edge.to, source: edge.source, seamAt: edge.seamAt, clearTo: edge.clearTo, summary: edge.summary };
+}
+
+// Board 940 (§4): what a binding carries beyond its pair, for fs.bind and fs.scan's known alike: `runsAs` while the
+// record runs as another session than the transcript it describes, `earlier` while its chain has older folders. Each is
+// left out when it has nothing to say; a binding without them says the chain is empty.
+function chainOf(binding: { runsAs: SessionId | null; earlier: readonly SessionId[] }): { runsAs?: SessionId; earlier?: SessionId[] } {
+  return { ...(binding.runsAs !== null && { runsAs: binding.runsAs }), ...(binding.earlier.length > 0 && { earlier: [...binding.earlier] }) };
 }
