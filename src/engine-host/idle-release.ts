@@ -49,6 +49,13 @@ import type { EngineSession } from './session';
 export const RECHECK_MS = 60_000;
 export const ATTENTION_GRACE_MS = 2 * 60_000; // perf-under-load M14 (DL-16)
 
+// M14: the grace, which an end-to-end case shortens with MAWS_E2E_ATTENTION_GRACE_MS (a whole number of ms, read only
+// under MAWS_E2E=1, as M8's browser override is), so it need not wait two minutes for a session to leave attention
+export function attentionGraceMs(env: Record<string, string | undefined>): number {
+  const value = env.MAWS_E2E === '1' ? env.MAWS_E2E_ATTENTION_GRACE_MS : undefined;
+  return value !== undefined && /^\d+$/.test(value) ? Number(value) : ATTENTION_GRACE_MS;
+}
+
 // `idleMs` null is never; `active` false holds every row (E10's connected client, kept only as the one condition
 // Supervision may still set: RELEASE_WHILE_CONNECTED); `ignoreInterest` while exit-when-idle is armed; `byAttention` on
 // a laptop (perf-under-load M14): a holder that names its attended sessions holds only those.
@@ -68,6 +75,7 @@ export interface IdleReleaseDeps {
   release(session: EngineSession): void; // O16 M5: the row's reap, due as `idle`
   browserIdleDue?(appSessionId: AppSessionId): void; // P5 O17 M7: a due row held by its headless tab alone, once per wait
   browserCheck?(): void; // P5 O17 M7 landing fix wave: a due row is about to wait on its hold; a dead producer's holds may settle first
+  graceMs?: number; // M14: the attention's grace (attentionGraceMs of the host's environment unless given)
 }
 
 interface RowClock { appSessionId: AppSessionId; since: number | null; kept: boolean; keptClearedAt: number | null }
@@ -84,7 +92,11 @@ export class IdleRelease {
   // this wait; null while no row waits
   private waits: Map<EngineSession, boolean> | null = null;
 
-  constructor(private readonly deps: IdleReleaseDeps) {}
+  private readonly graceMs: number; // M14
+
+  constructor(private readonly deps: IdleReleaseDeps) {
+    this.graceMs = deps.graceMs ?? attentionGraceMs(process.env);
+  }
 
   // An activation keeps its start across a new idle time; arming exit-when-idle ends every held interest at once.
   setPolicy(policy: IdleReleasePolicy): void {
@@ -245,7 +257,7 @@ export class IdleRelease {
     if (!ignoreInterest && heldBy(holds, clock.appSessionId)) return null;
     const due = Math.max(clock.since, this.interestEnded.get(clock.appSessionId) ?? -Infinity, clock.keptClearedAt ?? -Infinity, activeSince) + idleMs;
     const attentionEnded = ignoreInterest ? undefined : this.attentionEnded.get(clock.appSessionId);
-    return attentionEnded === undefined ? due : Math.max(due, attentionEnded + ATTENTION_GRACE_MS);
+    return attentionEnded === undefined ? due : Math.max(due, attentionEnded + this.graceMs);
   }
 
   private schedule(): void {

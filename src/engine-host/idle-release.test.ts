@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { endableClientRef } from '@shared/ipc/client';
 import { EngineSessionStatusSchema, type EngineSessionStatus } from '@shared/engine/status';
-import { ATTENTION_GRACE_MS, IdleRelease, type IdleReleasePolicy } from './idle-release';
+import { ATTENTION_GRACE_MS, attentionGraceMs, IdleRelease, type IdleReleasePolicy } from './idle-release';
 import type { EngineSession } from './session';
 
 const IDLE = 15 * 60_000;
@@ -192,6 +192,15 @@ describe('the idle release on a laptop (perf-under-load M14)', () => {
     h.release.setInterest(endableClientRef('older-app'), ids('c'));
     expect([...h.release.shownUnion()].sort()).toEqual(['a', 'c']);
     expect([...h.release.interestUnion()].sort()).toEqual(['a', 'b', 'c']);
+  });
+});
+
+describe('the attention’s grace', () => {
+  it('is two minutes, shortened by MAWS_E2E_ATTENTION_GRACE_MS only under MAWS_E2E', () => {
+    expect(attentionGraceMs({})).toBe(ATTENTION_GRACE_MS);
+    expect(attentionGraceMs({ MAWS_E2E_ATTENTION_GRACE_MS: '1000' })).toBe(ATTENTION_GRACE_MS);
+    expect(attentionGraceMs({ MAWS_E2E: '1', MAWS_E2E_ATTENTION_GRACE_MS: '1000' })).toBe(1_000);
+    expect(attentionGraceMs({ MAWS_E2E: '1', MAWS_E2E_ATTENTION_GRACE_MS: '1.5' })).toBe(ATTENTION_GRACE_MS);
   });
 });
 
