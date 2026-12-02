@@ -718,7 +718,11 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     if (result !== null && !result.ok && result.kept === false) e.unproven--;
     if (e.approving === asked) e.approving = null;
     if (current !== run || ended(run) || run.finishing) return;
-    if (result !== null && result.ok) return added(run, result.version);
+    if (result !== null && result.ok) {
+      // the success is the run's one completion: a Cancel or a lost connection from here finds it finishing
+      run.finishing = true;
+      return added(run, result.version);
+    }
     const live = port.status();
     if (result !== null && result.reason === 'cancelled' && live !== null && live.generation === e.generation && live.problem === null) {
       // the confirmation or Touch ID cancelled: the step stays, and Approve… opens the same confirmation again
@@ -785,7 +789,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     if (!signed && e.generation !== null) port.cancelRun({ generation: e.generation }, run.asker);
     if (outcome?.kind === 'added') {
       outcome.synced = await sync(run);
-      if (current !== run) return;
+      if (current !== run || ended(run)) return;
       record(run, linkOf(run, run.facts!, e.candidate!.ref, standing(run.facts!, e.candidate!.ref)));
       return done(run, outcome);
     }

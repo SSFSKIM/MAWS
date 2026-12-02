@@ -753,6 +753,35 @@ describe('A29 and A34: the keys compared, and a run that stops after the code', 
     expect(h.status()).toMatchObject({ step: 'done', outcome: { kind: 'added' } });
   });
 
+  it('a Cancel during the sync after the approval leaves one completion: one sync, one Done, a success never overwritten', async () => {
+    const h = await world();
+    h.hub.hold.armed = true;
+    const run = await ready(h);
+    await pressed(h, run);
+    await h.until(() => h.hub.hold.release !== null, 'the post');
+    // the sync after the approval is held until the Cancel is in
+    const session = h.session!;
+    const runCommand = session.run.bind(session);
+    let releaseSync!: () => void;
+    const syncHeld = new Promise<void>((resolve) => (releaseSync = resolve));
+    session.run = async (command, options) => {
+      if ('program' in command && command.args.includes('sync')) await syncHeld;
+      return runCommand(command, options);
+    };
+    h.hub.hold.release!();
+    await h.until(() => session.ran.length > 0 && h.signer.pending() === null && h.held.head().state.machines.length === 1, 'the approval');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const cancelled = h.run.cancel({ run });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    releaseSync();
+    await cancelled;
+    await settled(h);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(h.status()).toMatchObject({ step: 'done', outcome: { kind: 'added', synced: true } });
+    expect(h.statuses.filter((s) => s?.step === 'done')).toHaveLength(1);
+    expect(session.ran.filter((r) => r.command.includes("'sync'"))).toHaveLength(1);
+  });
+
   it('a Cancel right after the code was written, before anything shows the machine redeemed it, ends `unknown`', async () => {
     const h = await world();
     let release!: () => void;
