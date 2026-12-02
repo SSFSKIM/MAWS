@@ -58,9 +58,9 @@ test('after a fallback the overview lists the record that fell back, beside the 
   await mawsd.pair(page);
   const row = (session: string) => page.locator(`[data-sheet-session="${session}"]`);
   for (const session of [FELL, SUCCESSOR, ALONE]) await expect(row(session), session).toBeVisible({ timeout: 20_000 });
-  await expect(row(FELL)).toContainText('3 not delivered · moved on');
+  await expect(row(FELL)).toContainText('3 not delivered · conversation moved');
   await expect(row(FELL)).not.toContainText('accepted');
-  await expect(row(ALONE)).toContainText('moved on');
+  await expect(row(ALONE)).toContainText('conversation moved');
 
   await row(FELL).getByRole('link').click();
   await expect(page).toHaveURL(`${mawsd.url}/s/${FELL}`);

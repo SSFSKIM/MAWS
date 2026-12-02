@@ -38,22 +38,20 @@ export async function servedSet(s: Pick<Setup, 'hostLists'>, wanted: WantedSet):
 // a launch without the proof has: `ask` for a stored `maws`, the engine's built-in for a stored Default. The record is
 // read for a stored Default too, for that alone. Where the read fails, sminos refuses the proof to a predecessor itself.
 // A predecessor is known two ways, and the first is asked first: what the index holds of the session's own transcript
-// (N14's session whose transcript ends in a row naming another, whose record no successor has adopted yet, so the record
-// alone still names it its keeper), then the record's role once one has.
+// (N14's session whose transcript holds a row naming another, whose record no successor may have adopted yet, so the
+// record alone still names it its keeper), then the record's role once one has.
 export type SheetLaunch = { set: MawsToolSet; proof: boolean };
 type SheetLaunchSetup = Pick<Setup, 'hostLists' | 'sheet' | 'log'> & { sessions: Pick<SessionStore, 'summaryOfTranscript' | 'continuationFrom'> };
 
 /**
- * C8 (N3, N14): the session a session's conversation went on in, as the index holds it: its transcript's summary names a
- * successor by a counting `continued-in` row with nothing written after it (board 940's rule, `summarize.ts`), or, where
- * no row describes its transcript any more (its row re-pointed), a joined edge from it. Null for a session that went on
- * nowhere, or wrote again after its row.
+ * C8 (N2, N3, N14): the session a session's conversation went on in, as the index holds it. Under N2 the sheet has no
+ * turn bound: a counting `continued-in` row naming another session makes the session a predecessor whatever it wrote
+ * after (its own turns included, which 940's split rule reads otherwise). The summary's `continuedIn` names the row while
+ * the summary's tail window still holds it; the index's continuation edge from the session (`continuationFrom`), which
+ * outlives that window, names it after. Null for a session neither names.
  */
 export function movedOn(sessions: SheetLaunchSetup['sessions'], engineSessionId: SessionId): SessionId | null {
-  const summary = sessions.summaryOfTranscript(engineSessionId);
-  if (summary !== null) return summary.continuedIn !== undefined && summary.continuedThenWrote === false ? summary.continuedIn : null;
-  const edge = sessions.continuationFrom(engineSessionId);
-  return edge !== null && edge.state === 'joined' ? edge.to : null;
+  return sessions.summaryOfTranscript(engineSessionId)?.continuedIn ?? sessions.continuationFrom(engineSessionId)?.to ?? null;
 }
 
 export async function sheetOverride(s: SheetLaunchSetup, set: MawsToolSet, engineSessionId: SessionId | null): Promise<SheetLaunch> {

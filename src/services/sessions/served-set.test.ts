@@ -141,15 +141,31 @@ describe('a resume of a session whose conversation went on in another (C8)', () 
     }
   });
 
-  it('after adoption, by the record’s role: the same', async () => {
+  it('after adoption, by the record’s role alone (the index holding nothing of the row): the same', async () => {
     for (const [stored, tool] of [[FULL_MAWS_TOOL_SET, 'maws'], [DEFAULT, 'engine']] as const) {
-      const { tool: launched, proof } = await launch(stored, { holds: { status: 'predecessor', keeper: SUCCESSOR }, moved: before });
+      const { tool: launched, proof, logs } = await launch(stored, { holds: { status: 'predecessor', keeper: SUCCESSOR } });
       expect({ tool: launched, proof }, tool).toEqual({ tool, proof: false });
+      expect(logs).toEqual([expect.stringContaining(`kept by ${SUCCESSOR}`)]);
     }
   });
 
-  it('with no move, or a row X wrote after, or an edge set apart: a sheet that holds an answer is launched with the engine’s tool and the proof', async () => {
-    for (const moved of [undefined, { summary: { continuedIn: SUCCESSOR, continuedAt: 1_000, continuedThenWrote: true } }, { edge: { to: SUCCESSOR, state: 'apart' as const } }]) {
+  // N2: the sheet has no turn bound, so X running and writing again after its row, before any adoption, is still X
+  it('before adoption, a row X wrote turns after, and a row the summary’s window lost but the index’s edge names, set apart or not: the same', async () => {
+    const after: Moved[] = [
+      { summary: { continuedIn: SUCCESSOR, continuedAt: 1_000, continuedThenWrote: true } },
+      { summary: {}, edge: { to: SUCCESSOR, state: 'joined' } },
+      { edge: { to: SUCCESSOR, state: 'apart' } },
+    ];
+    for (const moved of after) {
+      for (const [stored, tool] of [[FULL_MAWS_TOOL_SET, 'maws'], [DEFAULT, 'engine']] as const) {
+        const { tool: launched, proof } = await launch(stored, { holds: true, moved });
+        expect({ tool: launched, proof }, JSON.stringify({ moved, tool })).toEqual({ tool, proof: false });
+      }
+    }
+  });
+
+  it('with no row naming another session, by the summary or an edge: a sheet that holds an answer is launched with the engine’s tool and the proof', async () => {
+    for (const moved of [undefined, { summary: {} }]) {
       for (const stored of [FULL_MAWS_TOOL_SET, DEFAULT]) {
         const { tool, proof } = await launch(stored, { holds: true, ...(moved && { moved }) });
         expect({ tool, proof }, JSON.stringify({ moved, stored: stored.question })).toEqual({ tool: 'engine', proof: true });

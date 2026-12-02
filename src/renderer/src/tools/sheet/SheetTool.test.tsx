@@ -17,6 +17,9 @@ import { panelHost, registerPanelTool, usePanelHost } from '../../panel/host';
 import type { PanelToolContext } from '../../panel/tool';
 import { surfaceTabs } from '../../panel/surface-model';
 import { CLASH, FIXTURE, NOTICES, sheetOf } from '../../sheet/test-support/questions';
+import { pinModel } from '../../sheet/test-support/pin';
+import { SHEET_WORDS } from '../../sheet';
+import { summaryOf } from '@shared/sheet/read';
 import { useAttention } from '../../stores/attention';
 import { useLayout } from '../../stores/layout';
 import { useMachines } from '../../stores/machines';
@@ -215,6 +218,47 @@ describe('the side sheet of a continued session', () => {
     act(() => openSheet(SHOWN, null));
     expect(add.mock.calls.map((call) => call[1].params)).toEqual([{ at: 'q5', session: OLD }, {}]);
     add.mockRestore();
+  });
+});
+
+// The question sheet's C8 (N23), on the projected pin: after a fallback the session holds the record that fell back
+// beside its successor's own, and the reader's entries name no call, so no line of the successor's reaches the other
+// record. The side sheet lists each other record of the session by its storage session, as the overview counts it, and
+// the entry shows it: for the pin's real two records, and for a record holding a withdrawal alone beside Y's own.
+describe('the side sheet after a fallback (C8)', () => {
+  const FELL = pinModel('fallback-asked', 'after')!; // the record that fell back, as the reader projects the pin
+  const X = FELL.session;
+  const Y = FELL.fallback!.successor;
+  const OWN = sheetOf([{ ...CLASH, id: 'q1', handle: 'q1' }], { session: Y }); // the successor's own, a question on it
+  const facts = { appSessionId: SHOWN, title: null, live: true };
+  beforeEach(() => useSessions.setState({ records: new Map([[SHOWN, record(SHOWN, { engineSessionId: Y as never, continuedFrom: [X as never] })]]) }));
+  afterEach(() => useSessions.setState({ records: new Map() }));
+  const entries = () => [...document.querySelectorAll('[data-sheet-other]')].map((entry) => [entry.getAttribute('data-sheet-other'), entry.textContent]);
+
+  for (const [name, fell] of [['the pin’s two records', FELL], ['a withdrawal alone', { ...FELL, pending: [] }]] as const) {
+    it(`shows the successor’s own sheet with an entry for the other record, which shows it, and one back: ${name}`, async () => {
+      await listed(summaryOf(fell, facts), summaryOf(OWN, facts));
+      mount();
+      expect(fake.invoked('sheet.read').at(-1)).toEqual({ session: Y });
+      await act(() => fake.reply('sheet.read', { model: OWN, door: { known: false } }));
+      expect([...document.querySelectorAll('[data-sheet-question]')].map((card) => card.getAttribute('data-sheet-question'))).toEqual(['q1']);
+      expect(entries()).toEqual([[X, `${SHEET_WORDS.overview.untitled(X)}${fell.pending.length > 0 ? '3 not delivered · ' : ''}conversation moved`]]);
+      fireEvent.click(document.querySelector(`[data-sheet-other="${X}"]`)!);
+      expect(fake.invoked('sheet.read').at(-1)).toEqual({ session: X });
+      await act(() => fake.reply('sheet.read', { model: fell, door: { known: false } }));
+      expect(document.querySelector('[data-sheet-withdrawn="q1"]')?.textContent).toContain(SHEET_WORDS.moved.withdrawn);
+      expect([...document.querySelectorAll('[data-sheet-outcome]')].map((card) => [card.getAttribute('data-sheet-outcome'), card.getAttribute('data-sheet-moved')])).toEqual(
+        fell.pending.length > 0 ? [['q3', 'not-delivered'], ['q4', 'not-delivered-sent'], ['q5', 'not-delivered']] : [],
+      );
+      expect(entries().map(([session]) => session), 'and an entry back to the successor’s').toEqual([Y]);
+    });
+  }
+
+  it('lists no entry for a session with one record', async () => {
+    await listed(summaryOf(OWN, facts));
+    mount();
+    await act(() => fake.reply('sheet.read', { model: OWN, door: { known: false } }));
+    expect(entries()).toEqual([]);
   });
 });
 

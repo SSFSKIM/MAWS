@@ -16,6 +16,11 @@
 // background host can hold two sheet records, the old session's and its successor's, each reachable: an open that names
 // a record (a line's item) shows that one, and an open that names none the session's own (the record's current engine
 // session's, `selectSheetSession`).
+//
+// The question sheet's C8 (N23): after a fallback the session holds the record that fell back beside its successor's own,
+// and the successor's is the one shown; no call of the successor names the other, and the reader's entries name no call.
+// So the side sheet lists the session's other records on this Mac, each an entry keyed by its storage session with the
+// overview's counts, by the overview's rule, and an entry shows its record.
 import { useCallback, useEffect, useRef } from 'react';
 import { useStore } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
@@ -27,12 +32,12 @@ import { panelHost, setTitle, usePanelHost } from '../../panel/host';
 import type { PanelTool, PanelToolContext, PanelToolInit } from '../../panel/tool';
 import { sideGroups, surfaceSession } from '../../panel/surface-model';
 import { useLayout } from '../../stores/layout';
-import { SessionSheet, SHEET_WORDS } from '../../sheet';
+import { countsOf, listed, SessionSheet, SHEET_WORDS } from '../../sheet';
 import { useMachines } from '../../stores/machines';
 import { useSessions } from '../../stores/sessions';
-import { selectSheetSummary, selectShownSheet, useSheets } from '../../stores/sheet';
+import { selectSheetSessions, selectSheetSummary, selectShownSheet, useSheets } from '../../stores/sheet';
 import { SHEET_CAPABILITY } from '@shared/ipc/remote-unavailable';
-import { sheetKnownOf } from './known';
+import { sheetKnownOf, useSheetKnown } from './known';
 import { useSessionSheet } from './use-session-sheet';
 
 export const SHEET_TOOL_ID = 'sheet';
@@ -106,6 +111,34 @@ function tabInView(appSessionId: AppSessionId, tabId: string): boolean {
   return !groups.hidden && (groups.upper.shown?.id === tabId || groups.lower?.shown?.id === tabId);
 }
 
+// C8: the session's records on this Mac other than the one shown, each an entry by its storage session (above)
+function OtherSheets({ appSessionId, shown, onShow }: { appSessionId: AppSessionId; shown: string | null; onShow(session: string): void }) {
+  const known = useSheetKnown(appSessionId);
+  const keys = useSheets((s) => selectSheetSessions(s, appSessionId, known).filter((key) => !isAddress(key) && key !== shown).join('\n'));
+  const summaries = useSheets((s) => s.summaries);
+  const others = keys === '' ? [] : keys.split('\n').flatMap((key) => {
+    const summary = summaries.get(key);
+    return summary !== undefined && listed(summary) ? [summary] : [];
+  });
+  if (others.length === 0) return null;
+  return (
+    <nav aria-label={SHEET_WORDS.moved.others} data-sheet-others="" className="flex min-w-0 shrink-0 flex-col gap-0.5 border-b border-border px-3 py-2">
+      {others.map((summary) => (
+        <button
+          key={summary.session}
+          type="button"
+          data-sheet-other={summary.session}
+          onClick={() => onShow(summary.session)}
+          className="flex min-w-0 items-baseline gap-2 rounded-sm px-1.5 py-0.5 text-left text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover focus-visible:outline-2"
+        >
+          <span className="shrink-0 text-fg">{SHEET_WORDS.overview.untitled(summary.session)}</span>
+          <span className="min-w-0 truncate">{countsOf(summary)}</span>
+        </button>
+      ))}
+    </nav>
+  );
+}
+
 function SheetBody({ appSessionId, tabId, state, visible }: { appSessionId: AppSessionId; tabId: string; state: SheetToolState; visible: boolean }) {
   const sheet = useSessionSheet(appSessionId, visible, useStore(state.sheet));
   const focus = useStore(state.focus);
@@ -133,11 +166,22 @@ function SheetBody({ appSessionId, tabId, state, visible }: { appSessionId: AppS
     },
     [appSessionId, tabId, spend],
   );
+  const others = <OtherSheets appSessionId={appSessionId} shown={'session' in sheet ? sheet.session : null} onShow={(session) => state.sheet.setState(session, true)} />;
   if (sheet.shown === 'sheet') {
-    return <SessionSheet model={sheet.model} memory={sheet.memory} onMemory={sheet.onMemory} host={sheet.host} focus={pending} unavailable={sheet.unavailable} live={sheet.live} tooLarge={sheet.tooLarge} />;
+    return (
+      <>
+        {others}
+        <SessionSheet model={sheet.model} memory={sheet.memory} onMemory={sheet.onMemory} host={sheet.host} focus={pending} unavailable={sheet.unavailable} live={sheet.live} tooLarge={sheet.tooLarge} />
+      </>
+    );
   }
   if (sheet.shown === 'reading') return null;
-  return <Centered words={sheet.shown === 'unreadable' ? SHEET_WORDS.unreadable : SHEET_WORDS.empty} />;
+  return (
+    <>
+      {others}
+      <Centered words={sheet.shown === 'unreadable' ? SHEET_WORDS.unreadable : SHEET_WORDS.empty} />
+    </>
+  );
 }
 
 function SheetToolBody({ state, ctx }: { state: SheetToolState; ctx: PanelToolContext }) {

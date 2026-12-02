@@ -86,9 +86,13 @@ function overlaid(line: SheetRowLine, model: SheetModel | null, call: string, la
   const pending = model.pending.find((outcome) => outcome.id === id);
   if (pending !== undefined) {
     if (!namesCall(pending, call)) return stored;
-    // C8: an answer the fallback marked not delivered stays on its record for good, which Open reaches (the session's
-    // own sheet is the successor's once it has one)
-    return { line, said: outcomeSaid(pending.kind === 'answer' ? { how: 'answered', receipt: receiptOf(pending.picks, pending.text), ...(outcomeReceiptCut(pending) ? { receiptCut: true as const } : {}) } : { how: 'dismissed' }), open: pending.notDelivered !== undefined };
+    // C8 (N23): an answer the fallback marked not delivered reads so, as its card does, and stays on its record for good,
+    // which Open reaches (the session's own sheet is the successor's once it has one)
+    if (pending.notDelivered !== undefined) {
+      const text = pending.notDelivered.sent === true ? SHEET_WORDS.moved.notDeliveredSent : SHEET_WORDS.moved.notDelivered;
+      return { line, said: { kind: 'receipt', how: 'withdrawn', text, queued: false }, open: true };
+    }
+    return { line, said: outcomeSaid(pending.kind === 'answer' ? { how: 'answered', receipt: receiptOf(pending.picks, pending.text), ...(outcomeReceiptCut(pending) ? { receiptCut: true as const } : {}) } : { how: 'dismissed' }), open: false };
   }
   const closed = model.closed[id];
   // C8 (N23): a question the record's fallback withdrew reads why, with Open to the record that keeps it

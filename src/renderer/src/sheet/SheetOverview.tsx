@@ -20,7 +20,8 @@ const ROW = 'flex w-full min-w-0 items-baseline gap-2 rounded-sm px-2.5 py-1.5 t
 // its answers not delivered included
 export const listed = (summary: SheetSummary): boolean => summary.unreadable || summary.open + summary.queued + summary.pending + summary.hidden + (summary.notDelivered ?? 0) > 0 || summary.movedTo !== undefined;
 
-function countsOf(summary: SheetSummary): string {
+/** A summary's counts as the overview's row reads them (C8: the side sheet's entries for the session's other records too). */
+export function countsOf(summary: SheetSummary): string {
   if (summary.unreadable) return WORDS.unreadable;
   const notDelivered = summary.notDelivered ?? 0;
   const parts = [
@@ -29,7 +30,7 @@ function countsOf(summary: SheetSummary): string {
     summary.pending > 0 && WORDS.accepted(summary.pending),
     notDelivered > 0 && WORDS.notDelivered(notDelivered),
     summary.hidden > 0 && WORDS.hidden(summary.hidden),
-    summary.movedTo !== undefined && WORDS.movedOn,
+    summary.movedTo !== undefined && WORDS.conversationMoved,
   ];
   return parts.filter((part) => part !== false).join(' · ');
 }
