@@ -1964,12 +1964,32 @@ describe('across the move', () => {
       const b = h.driver.send(APP, 'B');
       await expect.poll(() => h.state()?.deliveries.map((d) => d.state), { timeout: 3000 }).toEqual(['queued', 'queued']);
       await old.close(); // the process exits, its bridge with it, no word of a move
-      await expect.poll(() => h.state(), { timeout: 3000 }).toBeNull(); // the bridge read gone
-      await new Promise((r) => setTimeout(r, 200));
+      await expect.poll(() => h.state()?.bridge, { timeout: 3000 }).toBe('none'); // the bridge read gone, B shown kept
+      expect(h.state()?.deliveries[1]).toMatchObject({ key: key(2), state: 'queued' });
       const next = await successor();
       repoint(h);
       await expect.poll(() => delivers(next).map((d) => d.text), { timeout: 3000 }).toEqual(['B']);
       expect(await b).toMatchObject({ key: key(4), state: 'entered' });
+    });
+
+    // the medium review of the panel fixes: an ordinary exit, no re-point; the kept send's refusal is shown, its lane with it
+    it('shows the lane while a kept send waits, nothing drivable, and its refusal once the session is dropped, never a departure', async () => {
+      const { old, h } = await liveOld(5000, { answerMs: 8000, retryDelaysMs: [1000, 3000] });
+      old.answer('deliver', () => new Promise<never>(() => {}));
+      void h.driver.send(APP, 'A');
+      await expect.poll(() => delivers(old), { timeout: 3000 }).toHaveLength(1);
+      const b = h.driver.send(APP, 'B');
+      await expect.poll(() => h.state()?.deliveries.map((d) => d.state), { timeout: 3000 }).toEqual(['queued', 'queued']);
+      const from = h.changes.length;
+      await old.close(); // the terminal exits
+      await expect.poll(() => h.state()?.bridge, { timeout: 3000 }).toBe('none');
+      expect(h.state()).toMatchObject({ ops: [], controls: {}, deliveries: [expect.objectContaining({ key: key(1) }), expect.objectContaining({ key: key(2), state: 'queued' })] });
+      expect(h.changes.slice(from).some((c) => c.state === null)).toBe(false);
+      h.driver.observe({ appId: APP, engineSessionId: ENGINE, holder: { kind: 'none' } }); // its holder ended
+      expect(await b).toMatchObject({ key: key(2), state: 'refused', code: 'no-bridge' });
+      const shown = h.changes.slice(from).filter((c) => c.state !== null).at(-1)!.state!;
+      expect(shown.deliveries.find((d) => d.key.seq === 2)).toMatchObject({ state: 'refused', code: 'no-bridge' });
+      expect(h.changes.at(-1)!.state).toBeNull();
     });
 
     // the panel's scalpel-3#3: the old stream ends at once at `/background`, while a send's first post is still out

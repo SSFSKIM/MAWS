@@ -320,26 +320,29 @@ export class DeliveryLane {
   // Board 940: the bridge went with its process and said nothing of a move, as `/background` ends the terminal's process
   // and its bridge before the bridge's heartbeat would say it (the panel's scalpel-3#1). A send never posted is carried
   // should a re-point follow, so for the move's window it is kept, unposted, and nothing behind it goes; with no re-point
-  // by then, or a bridge answering again first, it is refused as `dropQueued` refuses.
+  // by then, a bridge answering again first, or the session dropped, it is refused as `dropQueued` refuses. Nothing kept,
+  // nothing waits.
   keepUnposted(reason: string): void {
     if (this.closed || this.handedOff || this.unposted !== null) return;
-    const timer = setTimeout(() => this.endUnposted(), this.options.moveWindowMs ?? 10_000);
+    if (!this.sends.some((s) => s.state === 'queued' && s !== this.head && s.place === null)) return;
+    const timer = setTimeout(() => this.refuseUnposted(), this.options.moveWindowMs ?? 10_000);
     timer.unref();
     this.unposted = { timer, reason };
   }
 
-  // Board 940: a bridge answers again, so no re-point is coming for the sends `keepUnposted` kept: they are refused.
-  bridgeBack(): void {
-    this.endUnposted();
+  /** Board 940: why the sends `keepUnposted` kept wait, while they do; the driver shows the lane until they settle. */
+  get keptUnposted(): string | null {
+    return this.unposted?.reason ?? null;
   }
 
-  private endUnposted(): void {
+  // Board 940: no re-point is coming for the sends `keepUnposted` kept (the window ended, a bridge answers, the session is
+  // dropped): they are refused, told while the lane is still shown, and then that it no longer is.
+  refuseUnposted(): void {
     if (this.unposted === null) return;
     clearTimeout(this.unposted.timer);
-    const { reason } = this.unposted;
+    if (!this.handedOff && !this.closed) this.dropQueued(this.unposted.reason);
     this.unposted = null;
-    if (this.handedOff || this.closed) return;
-    this.dropQueued(reason);
+    this.options.changed();
     void this.pump();
   }
 

@@ -380,7 +380,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
 
   // `holder`: the holder the probe asked under. The launch that answered is tied to it when neither is tied to another.
   function apply(s: Session, status: Record<string, unknown> | null, holder: string): void {
-    if (status !== null) s.lane.bridgeBack(); // board 940: a bridge answers, so what `keepUnposted` kept waits for no re-point
+    if (status !== null) s.lane.refuseUnposted(); // board 940: a bridge answers, so what `keepUnposted` kept waits for no re-point
     if (status === null) {
       if (s.moving) return; // board 940: the successor's bridge not up yet is not its process gone
       if (movedGrace(s)) return; // board 940: the bridge said moved and its process went (`/background`), the re-point to come
@@ -765,6 +765,13 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
         ...s.fold.view(), turn: { running: false, unknown: true }, mode: null, deliveries, moving: true,
       };
     }
+    // board 940: a bridge gone with its process while sends it never took wait for a re-point (`keepUnposted`): the lane
+    // is still shown, nothing drivable, until they are carried or refused, so the window reads their fate and never a
+    // departure (the medium review of the panel fixes)
+    const kept = s.lane.keptUnposted;
+    if (kept !== null && s.bridge === null) {
+      return { appSessionId: s.appId, engineSessionId: s.engine, bridge: 'none', reason: kept, launch: null, sminos: null, ops: [], reads: [], controls: {}, ...s.fold.view(), mode: null, deliveries };
+    }
     if (s.bridge === null || s.status === null) return null;
     const moved = s.fold.moved(); // board 940: `moved` outranks live
     const capabilities = record(s.status.capabilities);
@@ -853,6 +860,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
   }
 
   function drop(s: Session): void {
+    s.lane.refuseUnposted(); // board 940: what `keepUnposted` kept is refused while its state still shows it
     const shown = s.bridge !== null || s.moving; // its state was not null
     s.gone = true;
     if (seqs !== null) highWater.set(s.appId, Math.max(highWater.get(s.appId) ?? 0, seqs.last(s.engine))); // M4 review, 6
