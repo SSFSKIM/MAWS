@@ -94,6 +94,10 @@ type Words = { title(v: Values): string; fix: ((v: Values) => string | null) | n
 // systemd's) allows, up to 32. The name comes from the machine's own answer, so anything else gets the card without it.
 const USER_NAME = /^[A-Za-z_][A-Za-z0-9._-]{0,31}$/;
 
+// What ssh named (`[host]:port`, a known_hosts path) as one POSIX shell word for a command the person pastes: zsh would
+// read `[host]:port` as a glob, and a path may hold a space.
+const shellWord = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+
 /** §12's table, keyed by reason, and the run's three reasons that carry the org's own (Interfaces 6). */
 export const FAILURES: Record<string, Words> = {
   'no-such-host': { title: (v) => `Can’t find ${v.host}`, fix: () => 'Check the name, or connect to your VPN if it’s an internal one.' },
@@ -101,7 +105,7 @@ export const FAILURES: Record<string, Words> = {
   'refused-port': { title: (v) => `${v.host} isn’t accepting SSH connections`, fix: () => 'Check that an SSH server runs there, and the port.' },
   auth: { title: (v) => `${v.host} didn’t accept your sign-in`, fix: () => 'Check the user name, and that your key is in authorized_keys there.' },
   'host-key-refused': { title: (v) => `${v.origin ?? v.host} wasn’t trusted`, fix: () => 'Nothing was connected or saved.' },
-  'host-key-changed': { title: (v) => `${v.host}’s host key has changed`, fix: (v) => `If you expected this, remove the old key with ssh-keygen -R ${v.hostname ?? v.host}, then try again. If not, don’t connect.` },
+  'host-key-changed': { title: (v) => `${v.host}’s host key has changed`, fix: (v) => `If you expected this, remove the old key with ssh-keygen ${v.file ? `-f ${shellWord(v.file)} ` : ''}-R ${shellWord(v.hostname || v.host)}, then try again. If not, don’t connect.` },
   'host-key-strict': { title: (v) => `${v.host}’s key isn’t in your known_hosts`, fix: () => 'Your SSH config refuses hosts it doesn’t know. Connect to it once in a terminal, then try again.' },
   cancelled: { title: () => 'Sign-in cancelled', fix: () => 'Nothing was installed.' },
   'connection-lost': { title: (v) => `The connection to ${v.host} closed`, fix: () => 'Try again.' },
