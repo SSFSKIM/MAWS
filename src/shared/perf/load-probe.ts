@@ -21,7 +21,7 @@
 //
 // mawsd's line adds, about once a minute, the `machine` field: every MAWS process by role with its physical footprint,
 // and the memory pressure (./footprint.ts reads them; this file schedules and publishes).
-import { chmodSync, closeSync, constants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, constants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync, writeSync, type Stats } from 'node:fs';
 import { Session } from 'node:inspector';
 import { isAbsolute, join } from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
@@ -151,7 +151,7 @@ function readSwitch(profileDir: string | null, now: number): { dir: string; unti
 // The output directory, the owner's alone. One the probe makes is made 0700. One that exists is taken only as it is: a
 // directory, not a symlink, this user's, and 0700; anything else is refused and left unchanged.
 function privateDir(dir: string): boolean {
-  const ours = (stat: ReturnType<typeof lstatSync>) => stat.isDirectory() && (process.getuid === undefined || stat.uid === process.getuid()) && (stat.mode & 0o777) === 0o700;
+  const ours = (stat: Stats) => stat.isDirectory() && (process.getuid === undefined || stat.uid === process.getuid()) && (stat.mode & 0o777) === 0o700;
   try {
     return ours(lstatSync(dir));
   } catch (error) {
