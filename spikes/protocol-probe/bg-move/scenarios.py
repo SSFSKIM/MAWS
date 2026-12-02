@@ -16,10 +16,11 @@ the answers the bridges gave, the stub's requests, and the screen at each step. 
 `export` writes spikes/protocol-probe/fixtures/uxwave/bg-move/<fixture name>/: run.json (the report, the recorder's
 times in ms after the first move, a bridge's own `t` as it sent it, paths rewritten), config/ (the scratch config's projects/, jobs/ and tasks/; a symbolic link kept as
 <name>.symlink.json, the place it points to), work/.claude/ (the folder's scheduled tasks) and sminos/sheet/ (the
-question sheet's records), paths rewritten in names and contents; with --report-only, run.json alone. It refuses to write a file that still names a
-machine path, the account or the machine.
+question sheet's records), paths rewritten in names and contents, the engine's release as x.y.z; with --report-only, run.json alone.
+It refuses to write a file that still names a machine path, the account, the machine or the engine's release.
 
-The environment is bgmove.py's (BGMOVE_ENGINE, BGMOVE_ROOT, BGMOVE_SMINOS).
+The environment is bgmove.py's (BGMOVE_ENGINE, BGMOVE_ROOT, BGMOVE_SMINOS), and BGMOVE_SMINOS_OLD: a sminos plugin
+from before C8, whose daemon the `sheet-cleanup` set runs as an earlier one.
 """
 import glob, json, os, random, re, shutil, socket, subprocess, sys, threading, time
 
@@ -443,7 +444,8 @@ class Recorder:
             "scenario": self.scenario,
             "engine": os.path.basename(self.rig.engine),
             "paths": {"root": self.rig.root, "work": self.rig.work, "sminosHome": self.rig.smh, "engine": self.rig.engine,
-                      "sminos": bg.SMINOS, "scratch": bg.P, "home": os.path.expanduser("~")},
+                      "sminos": bg.SMINOS, "scratch": bg.P, "home": os.path.expanduser("~"),
+                      "sminosOld": os.environ.get("BGMOVE_SMINOS_OLD")},
             "t0": self.t0, "old": self.x,
             "timeline": self.timeline, "samples": self.samples, "watch": self.watch, "answers": self.answers,
             "statuses": statuses, "debugTurns": self.debug_turns(),
@@ -913,12 +915,44 @@ def stopped_early(r):
     return {"successor": y, "job": job, "holders": {u1: r.holders_of(u1)}}
 
 
-# The sheet's own schema (sminos's sheet-model.tsx, INPUT_SCHEMA), which the tool takes once the sheet is on.
-ASK = [
-    tool("mcp__sminos__AskUserQuestion", ask=[{"question": "Which probe option should the session take?", "header": "Probe",
-                                               "options": [{"label": "Alpha", "description": "the first"},
-                                                           {"label": "Beta", "description": "the second"}]}]),
-]
+# --- the question sheet across a move ---------------------------------------------------------------------------------
+# Q14 recorded what a move did to a sheet on sminos 1.71.1. The question sheet's C8 (MAWS's
+# docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, M5; findings-qsheet-c8.txt) records it
+# under the sminos that follows a moved conversation (BGMOVE_SMINOS at its merge commit): the successor adopts the
+# record, an answer under either address reaches it once, the old process is fenced, and the levers below hold a
+# transition back or make a search fail. Each lever is a file in the scratch, never a switch in sminos, and a scenario
+# records the state its lever made (the probe's `waits`, a held key) before what follows is read as its consequence.
+SHEET_TOOL = "mcp__sminos__AskUserQuestion"
+MOVED_HEAD = "[sheet v1] Your question sheet, after this conversation moved to a new session."   # the adoption's context
+UNBOUND = "sheet: no session is bound in this process: nothing is drained or handed over from here"
+
+
+def question(text, header, *labels):
+    return {"question": text, "header": header, "options": [{"label": l, "description": "the option %s" % l} for l in labels]}
+
+
+Q1 = question("Which probe option should the session take?", "Probe", "Alpha", "Beta")
+Q2 = question("Which second probe option should the session take?", "Second", "Gamma", "Delta")
+Q4 = question("Which fourth probe option should the session take?", "Fourth", "Eta", "Theta")
+QY = question("Which option should the successor take?", "Successor", "Epsilon", "Zeta")
+
+
+def asking(*questions):
+    """A script that calls the sheet's tool once in the run with `questions` (the sheet's own schema, sminos's
+    sheet-model.tsx INPUT_SCHEMA), and says it asked already where a later request repeats the prompt that ran it: a
+    successor's request carries the copied prompt, which must not ask again."""
+    fired = []
+
+    def step():
+        if fired:
+            return {"type": "text", "text": "asked already"}
+        fired.append(True)
+        return tool(SHEET_TOOL, ask=list(questions))
+    return [step]
+
+
+# Kept for the 1.71.1 recording's reader: the one question Q14 asked.
+ASK = asking(Q1)
 
 
 def sheets(r):
@@ -935,68 +969,1037 @@ def sheets(r):
     return out
 
 
-def sminos(r, *args):
+def sminos(r, *args, stdin=None, plugin=None):
     env = dict(r.rig.env)
-    cmd = os.path.join(bg.SMINOS, "skills/sminos/scripts/sminos")
+    cmd = os.path.join(plugin or bg.SMINOS, "skills/sminos/scripts/sminos")
     p = subprocess.run(["env", "-i"] + ["%s=%s" % kv for kv in env.items()] + [cmd] + list(args), cwd=r.rig.work,
-                       capture_output=True, text=True, timeout=60)
+                       input=stdin, capture_output=True, text=True, timeout=60)
     r.mark("sminos", argv=list(args), code=p.returncode, out=(p.stdout + p.stderr)[-1500:])
     return p
 
 
-def surface(r):
+class Surface:
     """A question sheet's surface, registered as MAWS registers one (`$SMINOS_HOME/sheet/surfaces/<name>.json`, its
     heartbeat kept under 30 s by this process, whose pid it names): without an alive surface sminos asks in the
-    terminal and keeps no sheet record."""
-    path = os.path.join(r.rig.smh, "sheet", "surfaces", "mawsd.json")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    terminal and keeps no sheet record. Beside it, `<name>.keepers` holds the same pid: this surface reads a record's
+    keeper (C8's N27), written before the registration. The marker lever: `take()` removes the marker while the
+    registration stays alive, so a move's transitions wait on it; `give()` puts it back; `stop()` ends the
+    registration and the marker, as a surface's own stop does."""
 
-    def beat():
-        while not r.stop.is_set():
+    def __init__(self, r, name="mawsd"):
+        self.r, self.stopped = r, threading.Event()
+        self.path = os.path.join(r.rig.smh, "sheet", "surfaces", name + ".json")
+        self.marker = self.path[:-len(".json")] + ".keepers"
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        self.give()
+        threading.Thread(target=self.beat, daemon=True).start()
+        while not os.path.exists(self.path):
+            time.sleep(0.05)
+
+    def beat(self):
+        while not (self.r.stop.is_set() or self.stopped.is_set()):
             stamp = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + ".000Z"
-            with open(path + ".tmp", "w") as f:
+            with open(self.path + ".tmp", "w") as f:
                 json.dump({"v": 1, "name": "mawsd", "pid": os.getpid(), "url": "http://127.0.0.1:9", "reach": "local",
                            "heartbeatAt": stamp}, f)
-            os.replace(path + ".tmp", path)
-            r.stop.wait(10.0)
-    threading.Thread(target=beat, daemon=True).start()
+            os.replace(self.path + ".tmp", self.path)
+            self.stopped.wait(10.0)
+
+    def give(self):
+        with open(self.marker, "w") as f:
+            f.write("%d\n" % os.getpid())
+        self.r.mark("marker", present=True)
+
+    def take(self):
+        os.unlink(self.marker)
+        self.r.mark("marker", present=False)
+
+    def stop(self):
+        self.stopped.set()
+        time.sleep(0.2)
+        for p in (self.path, self.marker):
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
+        self.r.mark("surface-stopped")
+
+
+def surface(r):
+    return Surface(r)
+
+
+def perl_shim(root):
+    """The failing `perl` lever: a script named `perl` first on the engine's PATH, which exits 2 while the flag file
+    beside it exists and runs the real one otherwise; the module's landing search is one perl program, so with the
+    flag the search fails (exit 2) and nothing it would settle is settled. Returns (the PATH, the flag's path)."""
+    real = shutil.which("perl", path=os.environ["PATH"])
+    shim = os.path.join(root, "perl-shim-%d" % int(time.time() * 1000))
+    os.makedirs(shim)
+    with open(os.path.join(shim, "perl"), "w") as f:
+        f.write('#!/bin/sh\n[ -e "%s/fails" ] && exit 2\nexec %s "$@"\n' % (shim, real))
+    os.chmod(os.path.join(shim, "perl"), 0o755)
+    path = ":".join(p for p in os.environ["PATH"].split(":") if "cmux" not in p)
+    return shim + ":" + path, os.path.join(shim, "fails")
+
+
+def perl_fails(r, on):
+    if on:
+        open(r.perl_flag, "w").close()
+    elif os.path.exists(r.perl_flag):
+        os.unlink(r.perl_flag)
+    r.mark("perl", fails=on)
+
+
+def unfenced(r, sid):
+    """The receipt lever: `fence` taken out of a session's start receipt, so it reads as the receipt of a module before
+    this sminos's (N8) while its process runs; the receipt as it reads after."""
+    path = os.path.join(r.rig.smh, "sheet", ".staging", sid, ".start-receipt.json")
+    receipt = json.load(open(path))
+    receipt.pop("fence", None)
+    with open(path + ".tmp", "w") as f:
+        json.dump(receipt, f)
+    os.replace(path + ".tmp", path)
+    after = json.load(open(path))
+    r.mark("receipt", session=sid, fence="fence" in after)
+    return after
+
+
+def show(r, sid):
+    p = sminos(r, "sheet", "show", "--session", sid, "--json")
+    try:
+        return json.loads(p.stdout) if p.returncode == 0 else {"exit": p.returncode, "err": p.stderr.strip()[-300:]}
+    except ValueError:
+        return {"exit": p.returncode, "out": p.stdout[-300:]}
+
+
+def probe(r, sid):
+    """The probe a successor's module makes, asking for a move (`--move`, no wait): its role and the move's `due` and
+    `waits`, read without the lock."""
+    p = sminos(r, "sheet", "probe", "--session", sid, "--move")
+    try:
+        return json.loads(p.stdout)
+    except ValueError:
+        return {"exit": p.returncode, "err": p.stderr.strip()[-300:]}
+
+
+def answer(r, sid, handle, pick):
+    """`sminos sheet answer` under an address: its key and state (the door's verdict, `queued` where none came)."""
+    p = sminos(r, "sheet", "answer", "--session", sid, handle, "--pick", pick)
+    try:
+        res = json.loads(p.stdout)["results"][0]
+        return res["key"], res
+    except (ValueError, KeyError, IndexError):
+        return None, {"exit": p.returncode, "err": (p.stdout + p.stderr).strip()[-300:]}
+
+
+def put(r, sid, qid, pick, *extra, wait=True):
+    """A line put through the door under an address with a key of the rig's own, known before the put: its exit
+    and what the door printed."""
+    key = "rig-%012x" % random.randrange(16 ** 12)
+    line = {"v": 1, "key": key, "kind": "answer", "id": qid, "revision": 1, "picks": [pick], "by": "cli"}
+    args = ["sheet", "put", "--session", sid] + ([] if wait else ["--no-wait"]) + list(extra)
+    p = sminos(r, *args, stdin=json.dumps(line) + "\n")
+    try:
+        out = json.loads(p.stdout)
+    except ValueError:
+        out = None
+    return key, {"exit": p.returncode, "out": out, "err": p.stderr.strip()[-300:]}
+
+
+def record_files(r):
+    """What sheet/ holds beside the records: the pointers (.keepers/<session>: the storage session it names), the
+    fallback's evidence (.today/<session>), and each record's .incarnation."""
+    root = os.path.join(r.rig.smh, "sheet")
+
+    def listing(d):
+        try:
+            return sorted(os.listdir(os.path.join(root, d)))
+        except OSError:
+            return []
+    pointers = {}
+    for name in listing(".keepers"):
+        try:
+            pointers[name] = open(os.path.join(root, ".keepers", name)).read()
+        except OSError:
+            pass
+    incarnations = {}
+    for d in glob.glob(os.path.join(root, "*", ".incarnation")):
+        try:
+            incarnations[d.split("/")[-2]] = open(d).read()
+        except OSError:
+            pass
+    return {"pointers": pointers, "today": listing(".today"), "incarnations": incarnations,
+            "records": sorted(n for n in listing("") if re.fullmatch(r"[0-9a-f-]{36}", n))}
+
+
+def transcripts_of(r):
+    """Every transcript under the scratch config's projects/: a session's by its id, a subagent's as
+    <session>/<agent> (a link the background host makes to another session's agent file is not read twice)."""
+    out = {}
+    for f in glob.glob(os.path.join(r.cfg, "projects", "*", "*.jsonl")):
+        out[os.path.basename(f)[:-6]] = f
+    for f in glob.glob(os.path.join(r.cfg, "projects", "*", "*", "subagents", "*.jsonl")):
+        if not os.path.islink(f):
+            out["%s/%s" % (f.split("/")[-3], os.path.basename(f)[:-6])] = f
+    return out
+
+
+def row_kind(row):
+    """How a row holding a key came: the plugin's own prompt (the idle route), a hook's context (the result and prompt
+    routes: tool.call, prompt.submit), or its type."""
+    origin = row.get("origin") if isinstance(row.get("origin"), dict) else {}
+    if row.get("type") == "user" and origin.get("kind") == "plugin":
+        return "plugin"
+    att = row.get("attachment") if isinstance(row.get("attachment"), dict) else {}
+    if att.get("type") == "hook_additional_context":
+        return att.get("hookName") or "hook"
+    return row.get("type")
+
+
+def carrying(r, *needles):
+    """Each transcript's lines that hold each needle (a key, or a text such as the adoption's context head): the
+    transcript, the line's place, its uuid, how it came (row_kind), and whether it is past the transcript's own
+    `continued-in` row."""
+    out = {n: [] for n in needles}
+    for name, path in sorted(transcripts_of(r).items()):
+        try:
+            lines = open(path, encoding="utf8", errors="replace").read().split("\n")
+        except OSError:
+            continue
+        seam = next((i for i, l in enumerate(lines) if '"type":"continued-in"' in l), None)
+        for i, line in enumerate(lines):
+            hits = [n for n in needles if n in line]
+            if not hits:
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                row = {}
+            for n in hits:
+                out[n].append({"transcript": name, "line": i, "uuid": row.get("uuid"), "kind": row_kind(row),
+                               "pastRow": seam is not None and i > seam})
+    return out
+
+
+def sheet_lines(r):
+    """Each engine process's `sheet:` debug lines (the module's), by the sessions whose bridges it named: the
+    terminal's own log (debug.log), any other terminal's (debug-<name>.log), and each background process's
+    (debug/<id>.txt). `t` is ms after the first move."""
+    out = {}
+    files = [r.rig.debug] + sorted(glob.glob(os.path.join(r.rig.root, "debug-*.log"))) \
+        + sorted(glob.glob(os.path.join(r.rig.root, "debug", "*.txt")))
+    for f in files:
+        try:
+            text = open(f, encoding="utf8", errors="replace").read()
+        except OSError:
+            continue
+        found = re.findall(r"^(\S+) \[DEBUG\] \[sminos\] \$\.ui\.log \(to debug\): (sheet: .*)$", text, re.M)
+        if not found:
+            continue
+        out[os.path.basename(f)] = {
+            "sessions": list(dict.fromkeys(re.findall(r"/bridge/([0-9a-f-]{36})\.sock", text))),
+            "first": first_line(text, r.t0),
+            "lines": [{"t": round((iso(at) - (r.t0 or iso(at))) * 1000), "line": line[:500]} for at, line in found]}
+    return out
+
+
+def first_line(text, t0):
+    """The time of a debug log's first stamped line, ms after the first move: about when its process began."""
+    m = re.search(r"^(\d{4}-\d\d-\d\dT\S+Z) ", text, re.M)
+    return m and t0 and round((iso(m.group(1)) - t0) * 1000)
+
+
+def lines_of(r, sid, needle=""):
+    """The `sheet:` lines of the processes that ran `sid`, in time order."""
+    out = []
+    for v in sheet_lines(r).values():
+        if sid in v["sessions"]:
+            out += [l for l in v["lines"] if needle in l["line"]]
+    return sorted(out, key=lambda l: l["t"])
+
+
+class Watch:
+    """A record's state.json read every 20 ms in a thread from `start()`: each distinct (seq, keeper, keeperGen,
+    inbox offset, the watched keys' verdicts and pending) kept with its time, so the moment the record first names
+    a keeper, and what it held before, are observations to the poll."""
+
+    def __init__(self, r, storage, keys=()):
+        self.r, self.storage, self.keys = r, storage, list(keys)
+        self.seen, self.halt = [], threading.Event()
+
+    def start(self):
+        threading.Thread(target=self.loop, daemon=True).start()
+        return self
+
+    def loop(self):
+        path = os.path.join(self.r.rig.smh, "sheet", self.storage, "state.json")
+        last = None
+        while not self.halt.is_set():
+            try:
+                st = json.load(open(path))
+                fact = {"seq": st.get("seq"), "keeper": st.get("keeper"), "keeperGen": st.get("keeperGen"),
+                        "offset": (st.get("inbox") or {}).get("offset"),
+                        "verdicts": {k: (st.get("verdicts") or {}).get(k, {}).get("verdict") for k in self.keys},
+                        "pending": [p.get("key") for p in st.get("pending") or []],
+                        "held": [p.get("key") for p in st.get("pending") or [] if p.get("seam")]}
+            except (OSError, ValueError):
+                fact = {"gone": True}
+            if fact != last:
+                self.seen.append(dict(fact, t=time.time()))
+                last = fact
+            self.halt.wait(0.02)
+
+    def keeper(self, seconds=30):
+        """The first state that names a keeper other than the storage session, waited for."""
+        end = time.time() + seconds
+        while time.time() < end:
+            got = next((s for s in self.seen if s.get("keeper") and s["keeper"] != self.storage), None)
+            if got:
+                return got
+            time.sleep(0.02)
+        return None
+
+    def stop(self):
+        self.halt.set()
+        t0 = self.r.t0 or 0
+        return [dict(s, t=round((s["t"] - t0) * 1000)) for s in self.seen]
+
+
+def landed(r, sid, key, since, seconds=60):
+    """When `key` is first in `sid`'s transcript, waited for: ms after `since`, or None."""
+    end = time.time() + seconds
+    while time.time() < end:
+        for path in glob.glob(os.path.join(r.cfg, "projects", "*", sid + ".jsonl")):
+            try:
+                if key in open(path, encoding="utf8", errors="replace").read():
+                    return round((time.time() - since) * 1000)
+            except OSError:
+                pass
+        time.sleep(0.05)
+    return None
+
+
+def asked(r, *questions, prompt="RUN-ASK ask the person"):
+    """The session asks `questions` on its sheet; the record's state after."""
+    r.stub.scripts["ASK"] = asking(*questions)
+    r.prompt(prompt, seconds=40)
+    r.quiet(2.0)
+    r.mark("asked", sheets=sheets(r))
+
+
+def witness(r, sid):
+    """The record's identity minted (`sminos sheet witness`, as a /clear's witness mints it: a fresh record has none),
+    so that its `.incarnation` before the move can be held against the one after."""
+    sminos(r, "sheet", "witness", "--session", sid)
+    return record_files(r)["incarnations"].get(sid)
+
+
+def moved(r, how="left", keys=(), adopts=True):
+    """The move, with the record watched from just before the key: (Y, the first state that names Y, the watch).
+    With a lever holding the adoption back (`adopts` false), nothing is waited for."""
+    w = Watch(r, r.x, keys).start()
+    y = after_move(r, how)
+    if y:
+        r.stream("new", y)
+    if not adopts:
+        return y, None, w
+    first = w.keeper(30)
+    r.mark("keeper", state=first and {k: v for k, v in first.items() if k != "t"},
+           ms=first and round((first["t"] - r.t0) * 1000))
+    return y, first, w
+
+
+def settled(r, what, **details):
+    """A mark of everything the clauses read: the records, the files beside them, and the module's lines so far."""
+    r.mark(what, sheets=sheets(r), files=record_files(r), **details)
+
+
+def sheet_extra(r, y, watches=(), keys=(), **more):
+    """What every sheet set's run.json adds: the successor, the records and the files beside them, each transcript's
+    lines holding a key or the adoption's context, the module's `sheet:` lines, and each watch's states."""
+    out = {"successor": y, "sheets": sheets(r), "files": record_files(r),
+           "carrying": carrying(r, MOVED_HEAD, *[k for k in keys if k]), "sheetLines": sheet_lines(r),
+           "watches": {name: w.stop() for name, w in watches}}
+    out.update(more)
+    return out
+
+
+def sheet_move(r, how="left", at="x"):
+    """H1, H2, H3: X asks q1; the move; Y's start adopts X's record (one record, under X's directory, its session and
+    .incarnation as before, naming Y keeper at generation 1, Y's pointer naming it, no directory of Y's); `show` under
+    either address; an answer under X's address (Y's with at="y") reaches Y's transcript once; with at="y", a second
+    line put right after it ends the same way."""
+    surface(r)
+    r.start()
+    if at == "y":
+        asked(r, Q1, Q2)
+    else:
+        asked(r, Q1)
+    x = r.x
+    before = witness(r, x)
+    y, first, w = moved(r, how)
+    time.sleep(1.0)
+    settled(r, "adopted", incarnationBefore=before)
+    shown = {"x": show(r, x), "y": show(r, y)}
+    since = time.time()
+    key, res = answer(r, y if at == "y" else x, "q1", "Alpha")
+    keys = [key]
+    took = {"q1": landed(r, y, key, since) if key else None}
+    if at == "y":
+        since2 = time.time()
+        key2, res2 = put(r, y, "q2", "Gamma")
+        keys.append(key2)
+        took["q2"] = landed(r, y, key2, since2)
+    r.quiet(3.0)
+    settled(r, "answered", keys=keys, answerToLine=took)
+    # a turn of the successor's, as Q14 recorded one
+    since = time.time()
+    r.deliver(y, 1, "MKSUCC the person's words for the successor")
+    r.idle_after(since, y)
+    r.quiet(3.0)
+    settled(r, "prompted-successor")
+    return sheet_extra(r, y, [("x", w)], keys, shown=shown, answered=res, answerToLine=took)
 
 
 @scenario
 def sheet(r, how="left"):
-    """Q14: a sheet question open at the move (the async AskUserQuestion of sminos); which sheet record holds it after,
-    and where an answer given on the old record is delivered."""
-    r.stub.scripts["ASK"] = ASK
-    surface(r)
-    r.start()
-    r.prompt("RUN-ASK ask the person", seconds=40)
-    r.quiet(2.0)
-    r.mark("asked", sheets=sheets(r))
-    y = after_move(r, how)
-    if y:
-        r.stream("new", y)
-    time.sleep(3.0)
-    r.mark("moved", sheets=sheets(r))
-    sminos(r, "sheet", "show", "--session", r.x, "--json")
-    sminos(r, "sheet", "answer", "--session", r.x, "q1", "--pick", "Alpha")
-    time.sleep(10.0)
-    r.quiet(3.0)
-    r.mark("answered", sheets=sheets(r))
-    if y:
-        sminos(r, "sheet", "show", "--session", y, "--json")
-        # a turn of the successor's: the boundary at which sminos hands a session its answers
-        since = time.time()
-        r.deliver(y, 1, "MKSUCC the person's words for the successor")
-        r.idle_after(since, y)
-        r.quiet(3.0)
-        r.mark("prompted-successor", sheets=sheets(r))
-    return {"successor": y, "sheets": sheets(r)}
+    """Q14 and C8's H1, H2, H3 (←): a sheet question open at the move; the successor adopts X's record; an answer
+    under X's address reaches Y's transcript once."""
+    return sheet_move(r, how)
 
 
 @scenario
 def sheet_slash(r):
-    """Q14 with /background in place of ←: the terminal exits at the move."""
-    return sheet(r, "/background")
+    """Q14 and C8's H1, H2, H3 with /background in place of ←: the terminal exits at the move."""
+    return sheet_move(r, "/background")
+
+
+@scenario
+def sheet_under_y(r):
+    """C8's H3 under Y's address: X asks q1 and q2; ←; q1 answered under Y's address, then a line for q2 put under
+    Y's address right after; each reaches Y's transcript once."""
+    return sheet_move(r, "left", at="y")
+
+
+@scenario
+def sheet_parked(r):
+    """C8's H4: a line put under X's address half a second after ←, before Y adopts: X's parked module reads that no
+    session is bound and drains nothing (its debug line, and the record unchanged until Y's start applies the line);
+    no prompt of X's in any transcript; the line reaches Y once."""
+    surface(r)
+    r.start()
+    asked(r, Q1)
+    x = r.x
+    key = "rig-%012x" % random.randrange(16 ** 12)
+    w = Watch(r, x, [key]).start()
+    line = {"v": 1, "key": key, "kind": "answer", "id": "q1", "revision": 1, "picks": ["Alpha"], "by": "cli"}
+    out = {}
+
+    def door():
+        time.sleep(max(0.0, r.t0 + 0.5 - time.time()))
+        out["at"] = round((time.time() - r.t0) * 1000)
+        p = sminos(r, "sheet", "put", "--session", x, stdin=json.dumps(line) + "\n")
+        out.update(exit=p.returncode, printed=p.stdout.strip()[-400:], answered=round((time.time() - r.t0) * 1000))
+    r.move("left")
+    t = threading.Thread(target=door, daemon=True)
+    t.start()
+    y = r.successor()
+    first = w.keeper(30)
+    r.mark("keeper", ms=first and round((first["t"] - r.t0) * 1000))
+    t.join(30)
+    r.bridge_moved()
+    if y:
+        r.stream("new", y)
+    time.sleep(8.0)
+    settled(r, "adopted", put=out, carryingKey=carrying(r, key)[key])
+    took = next_turn(r, y, key, "MKAFTERPARK the person's words after the move")
+    settled(r, "answered", keyInY=took)
+    return sheet_extra(r, y, [("x", w)], [key], put=out, key=key)
+
+
+def next_turn(r, y, key, words, seq=1):
+    """A turn of Y's that runs a tool (the stub's Bash sleep of 1 s), started by a prompt through Y's bridge as a
+    desk's send is: a line the adoption's (or a start's) drain accepted wakes no idle turn, and goes by the first route
+    a turn opens. The bridge's prompt is the plugin's own, which raises no prompt hook, so the route is the tool's
+    result. When the key is in Y's transcript: ms after the prompt."""
+    since = time.time()
+    r.deliver(y, seq, "BUSY 1 " + words)
+    r.idle_after(since, y)
+    took = landed(r, y, key, since, 30)
+    r.quiet(3.0)
+    return took
+
+
+@scenario
+def sheet_busy(r):
+    """C8's H5: X asks q1; a turn runs a tool (the stub's Bash sleep of 8 s); q1 answered under X's address while it
+    runs; ← during the tool (the move waits for it). The envelope X hands the engine at the tool's end is in X's
+    transcript before the row, and Y, which copies it, never sends it again."""
+    surface(r)
+    r.start()
+    asked(r, Q1)
+    x = r.x
+    since = time.time()
+    r.type_line("BUSY 8")
+    r.wait(lambda: any(e.get("ev") == "turn.start" and e.get("at", 0) / 1000 >= since for e in r.events()), 10)
+    time.sleep(1.0)
+    key, res = answer(r, x, "q1", "Alpha")
+    time.sleep(max(0.0, since + 3.5 - time.time()))
+    moved_at = time.time()
+    y, first, w = moved(r, "left", [key])
+    completion(r, moved_at, y)
+    r.quiet(3.0)
+    settled(r, "answered", key=key)
+    return sheet_extra(r, y, [("x", w)], [key], answered=res, key=key)
+
+
+@scenario
+def sheet_fork(r):
+    """C8's H18: /fork of a session with a question open. The fork's start looks for a move (a record near it), waits
+    for a row that never comes, and starts empty; X's record and keeper are as they were, through the fork's passes
+    (5, 15 and 60 s). How long the fork's start took."""
+    surface(r)
+    r.start()
+    asked(r, Q1)
+    x = r.x
+    w = Watch(r, x).start()
+    r.dense()
+    r.mark("fork")
+    r.t0 = time.time()
+    r.type_line("/fork")
+    time.sleep(8.0)
+    jobs = {k: v.get("sessionId") for k, v in r.files()["jobs"].items() if isinstance(v, dict)}
+    settled(r, "forked", jobs=jobs)
+    r.prompt("MKAFTERFORK hello in the terminal after /fork")
+    time.sleep(max(0.0, r.t0 + 70 - time.time()))
+    r.quiet(2.0)
+    settled(r, "passes-over")
+    fork = next(iter(jobs.values()), None)
+    return sheet_extra(r, None, [("x", w)], fork=fork)
+
+
+@scenario
+def sheet_chain(r):
+    """C8's N1 and H19: whether the engine makes a second move of a moved conversation. X asks q1 to q4; Y adopts
+    X's record by ←, and q1 answered under X's address reaches it. Then the two forms the engine was not seen to try:
+    (1) the return, and /background typed with the terminal a client of Y; (2) Y stopped, X's transcript deleted, Y
+    resumed in a second terminal, and ← in it. Which writes a `continued-in` row in Y's transcript; where one does
+    (naming Z): Z's start finds the move with X's transcript gone and adopts at generation 2, an answer under X's, Y's
+    and Z's address each reaches Z once, and Y resumed again (its second terminal ended) takes today's tool."""
+    r.stub.scripts["ASK"] = asking(Q1, Q2, QY, Q4)
+    surface(r)
+    r.start()
+    r.prompt("RUN-ASK ask the person", seconds=40)
+    r.quiet(2.0)
+    x = r.x
+    y, first, w = moved(r, "left")
+    k1, a1 = answer(r, x, "q1", "Alpha")
+    landed(r, y, k1, time.time())
+    r.quiet(3.0)
+    settled(r, "adopted")
+    rows = lambda: (r.files()["transcripts"].get(y) or {}).get("continuedIn") or []
+    # (1) the return, then /background typed in the terminal, now a client of Y
+    r.mark("return")
+    r.rig.keys("Enter")
+    time.sleep(5.0)
+    r.prompt("MKRETURNED hello after the return")
+    r.dense()
+    r.mark("background-after-return")
+    r.rig.keys("/background", literal=True)
+    r.rig.keys("Enter")
+    time.sleep(10.0)
+    r.quiet(2.0)
+    form1 = {"rowsInY": rows(), "registered": r.registered(y), "holders": r.holders_of("MKRETURNED")}
+    settled(r, "form-1", **form1)
+    # (2) Y stopped, X's transcript deleted (Z must find the move without it), Y resumed in a terminal of its own, ←
+    r.cli("stop", y[:8])
+    r.wait(lambda: not r.registered(y), 20)
+    for f in glob.glob(os.path.join(r.cfg, "projects", "*", x + ".jsonl")):
+        os.unlink(f)
+    choice = resumed(r, "second", y)
+    prompt_in(r, "second", "MKSECOND hello in the second terminal")
+    r.dense()
+    r.mark("left-in-second", screen2=screen_of(r, "second"))
+    keys_to(r, "second", "Left")
+    z = r.wait(lambda: (rows() or [None])[-1], 15)
+    time.sleep(5.0)
+    form2 = {"rowsInY": rows(), "successor": z, "choice": choice, "screen2": screen_of(r, "second")}
+    settled(r, "form-2", **form2)
+    keys = [k1]
+    if z:
+        r.wait(lambda: next((st for st in w.seen if st.get("keeper") == z), None), 30)
+        settled(r, "kept-by-z", state=next((st for st in w.seen if st.get("keeper") == z), None))
+        for addr, qid, pick in ((x, "q2", "Gamma"), (y, "q3", "Epsilon"), (z, "q4", "Eta")):
+            key, _ = answer(r, addr, qid, pick)
+            keys.append(key)
+            landed(r, z, key, time.time(), 30)
+        r.quiet(3.0)
+        settled(r, "answered-in-z", keys=keys, probeY=probe(r, y))
+        subprocess.run(r.rig.tmux + ["kill-session", "-t", "second"], capture_output=True)
+        r.wait(lambda: not r.registered(y), 20)
+        again = resumed(r, "third", y)
+        settled(r, "y-resumed", choice=again, yRecord=os.path.isdir(os.path.join(r.rig.smh, "sheet", y)))
+    return sheet_extra(r, y, [("x", w)], keys, forms={"backgroundAfterReturn": form1, "leftInSecond": form2},
+                       third=z)
+
+
+def terminal(r, name, *args):
+    """Another engine terminal in the rig's tmux server, started as the rig starts its own: the same environment and
+    plugins, `args` after them, its debug log debug-<name>.log beside the run's."""
+    import shlex
+    envs = " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in r.rig.env.items())
+    debug = os.path.join(r.rig.root, "debug-%s.log" % name)
+    # the shell outlives the engine a moment, so an engine that exits at once leaves its last words on the screen
+    inner = "cd %s && env -i %s %s %s %s --debug-file %s; echo engine exited $?; sleep 30" % (
+        shlex.quote(r.rig.work), envs, shlex.quote(r.rig.engine), r.rig.argv_tail, " ".join(shlex.quote(a) for a in args),
+        shlex.quote(debug))
+    subprocess.run(r.rig.tmux + ["new-session", "-d", "-s", name, "-x", "160", "-y", "45",
+                                 "/bin/bash --noprofile --norc -c %s" % shlex.quote(inner)], check=True)
+    r.mark("terminal", name=name, args=list(args))
+
+
+def keys_to(r, name, *ks, literal=False):
+    for k in ks:
+        subprocess.run(r.rig.tmux + ["send-keys", "-t", name] + (["-l"] if literal else []) + [k], capture_output=True)
+        time.sleep(0.3)
+
+
+def prompt_in(r, name, text, seconds=30):
+    since = time.time()
+    keys_to(r, name, text, literal=True)
+    keys_to(r, name, "Enter")
+    done = r.idle_after(since, None, seconds)
+    r.mark("prompted", terminal=name, text=text, idle=bool(done))
+
+
+def screen_of(r, name):
+    out = subprocess.run(r.rig.tmux + ["capture-pane", "-p", "-t", name], capture_output=True, text=True).stdout
+    return [l.rstrip() for l in out.rstrip().splitlines() if l.strip()][-14:]
+
+
+def dismiss(r, sid, qid):
+    """`sminos sheet dismiss` under an address: a dismissal is an outcome that opens no route by itself (only an
+    answer wakes the idle one), so it stays pending until a turn's route carries it, or a move finds it pending."""
+    p = sminos(r, "sheet", "dismiss", "--session", sid, qid)
+    try:
+        res = json.loads(p.stdout)["results"][0]
+        return res["key"], res
+    except (ValueError, KeyError, IndexError):
+        return None, {"exit": p.returncode, "err": (p.stdout + p.stderr).strip()[-300:]}
+
+
+def end_terminal(r):
+    """X's terminal ended (SIGHUP, as a closed window sends): its process gone, and with it its registry record."""
+    rec, _ = r.parked()
+    pid = (rec or {}).get("pid")
+    if pid:
+        try:
+            os.kill(pid, 1)
+        except OSError:
+            pass
+    r.wait(lambda: not r.registered(r.x), 20)
+    r.mark("terminal-ended", pid=pid, gone=not r.registered(r.x))
+
+
+def waits_seen(r, y, seconds=20):
+    """Y's module saying a move waits, and the probe's `waits` read beside it: the lever's state, read before what
+    follows is credited to it."""
+    r.wait(lambda: lines_of(r, y, "waits: "), seconds)
+    got = probe(r, y)
+    r.mark("waits", probe=got, lines=lines_of(r, y, "waits: "))
+    return got
+
+
+def resumed(r, name, sid, seconds=40):
+    """`sid` resumed in a terminal of its own (`claude --resume <sid>`): its start's `sheet:` lines once its choice is
+    made."""
+    since = time.time()
+    terminal(r, name, "--resume", sid)
+    r.wait(lambda: any(e.get("ev") == "session.start" and e.get("sid") == sid and e.get("at", 0) / 1000 >= since
+                       for e in r.events()), seconds)
+    got = r.wait(lambda: [l for l in sheet_lines(r).get("debug-%s.log" % name, {}).get("lines", [])
+                          if re.match(r"sheet: (sheet|today|none)\b", l["line"])], seconds)
+    r.mark("resumed", terminal=name, session=sid, choice=got and got[0]["line"])
+    return got
+
+
+@scenario
+def sheet_waits(r):
+    """C8's H6 and H7. X asks q1 and q2 and q2 is dismissed (an outcome pending at the move: a dismissal wakes no route);
+    the receipt lever (`fence` taken out of X's start receipt while its terminal lives) makes Y's adoption wait; q1
+    answered under X's address while it waits (X's parked module drains nothing; the line stays queued); the failing
+    perl set, then X's terminal ended: Y adopts at its next pass, q1's answer reaches Y once, and the dismissal, held at
+    the seam, is in no envelope while the search fails; with perl working again, the seam's retry settles it and Y's
+    next turn carries it once."""
+    surface(r)
+    r.start()
+    asked(r, Q1, Q2)
+    x = r.x
+    k2, d2 = dismiss(r, x, "q2")
+    time.sleep(2.0)
+    settled(r, "dismissed", key=k2, door=d2)
+    receipt = unfenced(r, x)
+    y, first, w = moved(r, "left", [k2], adopts=False)
+    lever = waits_seen(r, y)
+    k1, a1 = answer(r, x, "q1", "Alpha")
+    w.keys.append(k1)
+    time.sleep(2.0)
+    settled(r, "answered-while-waiting", key=k1, door=a1)
+    perl_fails(r, True)
+    end_terminal(r)
+    first = w.keeper(150)
+    r.mark("keeper", state=first and {k: v for k, v in first.items() if k != "t"},
+           ms=first and round((first["t"] - r.t0) * 1000))
+    held = r.wait(lambda: lines_of(r, y, "before the move exited 2"), 30)
+    settled(r, "held", shown=show(r, y), searchFailed=held)
+    took = next_turn(r, y, k1, "MKWHILEHELD the person's words while a key is held")
+    settled(r, "still-held", q1InY=took, carryingHeld=carrying(r, k2)[k2])
+    # perl works again before the seam's one retry, 30 s after the failed search (N4)
+    perl_fails(r, False)
+    cleared = r.wait(lambda: next((s for s in w.seen if s.get("keeper") and k2 in s.get("pending", [])
+                                   and k2 not in s.get("held", [])), None), 45)
+    r.mark("cleared", state=cleared and {k: v for k, v in cleared.items() if k != "t"},
+           ms=cleared and round((cleared["t"] - r.t0) * 1000))
+    took = next_turn(r, y, k2, "MKAFTERHELD the person's words after the hold", 2)
+    settled(r, "delivered", heldInY=took)
+    return sheet_extra(r, y, [("x", w)], [k1, k2], receipt=receipt, lever=lever, dismissed=k2, answered=k1)
+
+
+SUB_ASK = {"ask": [Q1, Q2]}
+AGENT = [tool("Agent", description="probe sub", prompt="PROBE-SUB sheet ask the person", subagent_type="general-purpose",
+              run_in_background=True)]
+
+
+@scenario
+def sheet_agent(r):
+    """C8's H8: a background agent asks q1 and q2 on the sheet and then waits on the model (the stub holds its
+    request); q1 answered under X's address before the move, so X's send to the agent is outstanding at it; ←; Y adopts
+    (the agent goes on in Y under its id); q2 answered under Y's address after the adoption; the stub lets the agent
+    finish. Where each answer is: q2's in the agent's transcript once; q1's, sent by X's module and taken by the engine
+    as delivered while the agent's request waited, in no transcript (the agent's request is cut at the move and goes on
+    in Y without it)."""
+    r.stub.sub_sheet = SUB_ASK
+    r.stub.scripts["AGENT"] = AGENT
+    surface(r)
+    r.start()
+    r.prompt("RUN-AGENT start the agent", seconds=40)
+    asked_by = r.wait(lambda: next((s for s in sheets(r).values() if isinstance(s, dict) and len(s.get("questions") or []) >= 2), None), 30)
+    r.quiet(2.0)
+    settled(r, "agent-asked", questions=asked_by and [(q.get("id"), q.get("asker")) for q in asked_by["questions"]])
+    x = r.x
+    k1, a1 = answer(r, x, "q1", "Alpha")
+    time.sleep(1.5)
+    settled(r, "answered-before", key=k1, door=a1)
+    y, first, w = moved(r, "left", [k1])
+    time.sleep(3.0)
+    settled(r, "adopted")
+    k2, a2 = answer(r, y, "q2", "Gamma")
+    w.keys.append(k2)
+    time.sleep(3.0)
+    settled(r, "answered-after", key=k2, door=a2)
+    r.mark("agent-release")
+    r.stub.release.set()
+    time.sleep(10.0)
+    r.quiet(5.0)
+    landed(r, y, k1, time.time(), 30)
+    r.quiet(3.0)
+    settled(r, "released")
+    return sheet_extra(r, y, [("x", w)], [k1, k2], before=k1, after=k2)
+
+
+@scenario
+def sheet_resumed(r):
+    """C8's H9 after an adoption: Y adopts by ←; X's terminal ended; X resumed in a terminal of its own takes today's
+    tool and makes no record; a line put under X's address lands in the one record and reaches Y, the keeper still Y."""
+    surface(r)
+    r.start()
+    asked(r, Q1)
+    x = r.x
+    y, first, w = moved(r, "left")
+    time.sleep(2.0)
+    end_terminal(r)
+    choice = resumed(r, "resumed", x)
+    settled(r, "x-resumed", choice=choice)
+    since = time.time()
+    key, res = answer(r, x, "q1", "Alpha")
+    took = landed(r, y, key, since) if key else None
+    r.quiet(3.0)
+    settled(r, "answered", key=key, door=res, keyInY=took)
+    return sheet_extra(r, y, [("x", w)], [key], answered=key)
+
+
+@scenario
+def sheet_resumed_early(r):
+    """C8's H9 before any adoption: the marker lever holds Y's adoption back; X's terminal ended and X resumed: X takes
+    today's tool (its own transcript ends in a row naming Y) and delivers nothing (a line put under X's address stays
+    queued); the marker put back, Y adopts at its next pass and delivers the line once."""
+    s = surface(r)
+    r.start()
+    asked(r, Q1)
+    x = r.x
+    s.take()
+    y, first, w = moved(r, "left", adopts=False)
+    lever = waits_seen(r, y)
+    end_terminal(r)
+    choice = resumed(r, "resumed", x)
+    key, res = answer(r, x, "q1", "Alpha")
+    w.keys.append(key)
+    time.sleep(8.0)
+    settled(r, "answered-before-adoption", key=key, door=res, choice=choice, carryingKey=carrying(r, key)[key])
+    s.give()
+    first = w.keeper(90)
+    r.mark("keeper", state=first and {k: v for k, v in first.items() if k != "t"},
+           ms=first and round((first["t"] - r.t0) * 1000))
+    time.sleep(5.0)
+    settled(r, "adopted-late", carryingKey=carrying(r, key)[key])
+    took = next_turn(r, y, key, "MKAFTERADOPT the person's words after the adoption")
+    settled(r, "delivered", keyInY=took)
+    return sheet_extra(r, y, [("x", w)], [key], lever=lever, answered=key)
+
+
+@scenario
+def sheet_wake(r):
+    """C8's H10: Y adopts by ←. A line for q1 put under Y's address with the nudge dropped (`put --no-wait`) is
+    delivered by Y's own check. Y stopped (`claude stop`); a line for q2 put while it is stopped; the return starts Y
+    again: the line is accepted at Y's start and starts no idle turn; a prompt to Y carries it once."""
+    surface(r)
+    r.start()
+    asked(r, Q1, Q2)
+    x = r.x
+    y, first, w = moved(r, "left")
+    time.sleep(3.0)
+    since = time.time()
+    k1, p1 = put(r, y, "q1", "Alpha", wait=False)
+    took = landed(r, y, k1, since, 30)
+    r.quiet(3.0)
+    settled(r, "checked", key=k1, door=p1, keyInY=took)
+    job = r.parked()[1]
+    r.dense()
+    r.cli("stop", job)
+    r.wait(lambda: not r.registered(y), 20)
+    r.mark("stopped", job=job, running=r.registered(y))
+    k2, p2 = put(r, y, "q2", "Gamma")
+    w.keys += [k1, k2]
+    time.sleep(2.0)
+    settled(r, "put-while-stopped", key=k2, door=p2)
+    r.mark("return")
+    r.rig.keys("Enter")
+    r.wait(lambda: r.registered(y), 30)
+    accepted = r.wait(lambda: next((s for s in w.seen if s.get("verdicts", {}).get(k2)), None), 30)
+    r.mark("restarted", accepted=accepted and round((accepted["t"] - r.t0) * 1000))
+    time.sleep(10.0)
+    r.quiet(3.0)
+    settled(r, "after-start", carryingKey=carrying(r, k2)[k2])
+    took = next_turn(r, y, k2, "MKAFTERSTOP the person's words after the restart")
+    settled(r, "delivered", keyInY=took)
+    return sheet_extra(r, y, [("x", w)], [k1, k2], checked=k1, stopped=k2, job=job)
+
+
+def daemon_files(r):
+    """The daemon's files under the scratch sminos home: run.lock (the running daemon's pid) and sheet.json (written
+    by a daemon that judges a moved record by its keeper, N9)."""
+    out = {}
+    for name in ("run.lock", "sheet.json"):
+        try:
+            out[name] = open(os.path.join(r.rig.smh, "daemon", name)).read().strip()
+        except OSError:
+            out[name] = None
+    return out
+
+
+@scenario
+def sheet_cleanup(r):
+    """C8's H12, then H11. A daemon of the earlier checkout (BGMOVE_SMINOS_OLD) runs, and the marker is taken away:
+    Y's adoption waits on each until the daemon is stopped and the marker put back. Then, with X's terminal ended and
+    X's transcript deleted (the record's state.json dated two hours back, past the sweep's quiet), `sminos daemon tick`
+    leaves the record Y keeps; `sminos sheet remove` naming X leaves it; a /clear in a resumed X and the next tick leave
+    it; a /clear in Y (Y stopped and resumed in a terminal) closes it."""
+    s = surface(r)
+    old = subprocess.Popen(["env", "-i"] + ["%s=%s" % kv for kv in r.rig.env.items()]
+                           + [os.path.join(bg.need("BGMOVE_SMINOS_OLD"), "skills/sminos/scripts/sminos"), "daemon", "run"],
+                           cwd=r.rig.work, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    r.wait(lambda: daemon_files(r)["run.lock"], 20)
+    r.mark("old-daemon", pid=old.pid, files=daemon_files(r))
+    r.start()
+    asked(r, Q1)
+    x = r.x
+    s.take()
+    y, first, w = moved(r, "left", adopts=False)
+    both = waits_seen(r, y)
+    old.terminate()
+    old.wait(20)
+    r.mark("old-daemon-stopped", files=daemon_files(r))
+    time.sleep(2.0)
+    surface_only = probe(r, y)
+    r.mark("waits", probe=surface_only)
+    s.give()
+    first = w.keeper(90)
+    r.mark("keeper", state=first and {k: v for k, v in first.items() if k != "t"},
+           ms=first and round((first["t"] - r.t0) * 1000))
+    key, res = answer(r, x, "q1", "Alpha")
+    landed(r, y, key, time.time(), 30)
+    r.quiet(3.0)
+    settled(r, "adopted", key=key)
+    # H11: X's process gone; X resumed, and a /clear in it (its note names X, the record's predecessor)
+    end_terminal(r)
+    resumed(r, "resumed", x)
+    keys_to(r, "resumed", "/clear", literal=True)
+    keys_to(r, "resumed", "Enter")
+    time.sleep(8.0)
+    notes = cleared_notes(r)
+    tick = sminos(r, "daemon", "tick")
+    settled(r, "x-cleared", code=tick.returncode, notes=notes, xRuns=r.registered(x))
+    subprocess.run(r.rig.tmux + ["kill-session", "-t", "resumed"], capture_output=True)
+    r.wait(lambda: not r.registered(x), 20)
+    # X's transcript deleted, and the record's state dated past the sweep's hour of quiet: judged by X, it would go
+    for f in glob.glob(os.path.join(r.cfg, "projects", "*", x + ".jsonl")):
+        os.unlink(f)
+    state = os.path.join(r.rig.smh, "sheet", x, "state.json")
+    past = time.time() - 7200
+    os.utime(state, (past, past))
+    r.mark("x-gone", transcripts=sorted(transcripts_of(r)), stateAgeS=round(time.time() - os.stat(state).st_mtime),
+           xRuns=r.registered(x))
+    tick = sminos(r, "daemon", "tick")
+    settled(r, "swept", code=tick.returncode)
+    removal = sminos(r, "sheet", "remove", "--session", x)
+    settled(r, "remove-x", code=removal.returncode, out=(removal.stdout + removal.stderr).strip()[-300:])
+    # a /clear in Y: Y stopped, resumed in a terminal of its own, and cleared there
+    job = y[:8]
+    r.cli("stop", job)
+    r.wait(lambda: not r.registered(y), 20)
+    resumed(r, "y", y)
+    keys_to(r, "y", "/clear", literal=True)
+    keys_to(r, "y", "Enter")
+    gone = r.wait(lambda: not os.path.exists(os.path.join(r.rig.smh, "sheet", x)), 40)
+    if not gone:
+        sminos(r, "daemon", "tick")
+        gone = r.wait(lambda: not os.path.exists(os.path.join(r.rig.smh, "sheet", x)), 20)
+    settled(r, "y-cleared", gone=bool(gone), notes=cleared_notes(r))
+    return sheet_extra(r, y, [("x", w)], [key], waits={"both": both, "surface": surface_only}, job=job)
+
+
+def cleared_notes(r):
+    """The /clear notes under the scratch sminos home (smns-cleared.sh's), by name."""
+    out = {}
+    for f in glob.glob(os.path.join(r.rig.smh, "cleared", "*")):
+        if os.path.isfile(f):
+            try:
+                out[os.path.relpath(f, r.rig.smh)] = open(f, errors="replace").read()[-300:]
+            except OSError:
+                pass
+    return out
+
+
+def log_events(r):
+    """The project log's events that name a sheet (`src` sheet:<storage session>:<id>): the file (its writer), the
+    kind and the src, in each file's order."""
+    out = []
+    for f in sorted(glob.glob(os.path.join(r.rig.smh, "**", "*.jsonl"), recursive=True)):
+        if "/sheet/" in f:
+            continue
+        try:
+            lines = open(f, encoding="utf8", errors="replace").read().split("\n")
+        except OSError:
+            continue
+        for line in lines:
+            if '"sheet:' not in line:
+                continue
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(e, dict) and str(e.get("src", "")).startswith("sheet:"):
+                out.append({"file": os.path.relpath(f, r.rig.smh), "kind": e.get("kind"), "src": e.get("src"),
+                            "from": e.get("from")})
+    return out
+
+
+
+@scenario
+def sheet_log(r):
+    """C8's H16: X asks q1 (its question event under X's writer); ← and Y adopts; Y asks a question of its own on the
+    record it keeps (q2: its event under Y's writer, src the storage session's); q1 answered under X's address (its
+    closing event goes where q1's question went). Each event once."""
+    surface(r)
+    r.start()
+    asked(r, Q1)
+    x = r.x
+    time.sleep(2.0)
+    r.mark("logged-before", events=log_events(r))
+    y, first, w = moved(r, "left")
+    time.sleep(2.0)
+    r.stub.scripts["ASKY"] = asking(QY)
+    since = time.time()
+    r.deliver(y, 1, "RUN-ASKY ask as the successor")
+    r.idle_after(since, y)
+    r.quiet(3.0)
+    settled(r, "y-asked", events=log_events(r))
+    key, res = answer(r, x, "q1", "Alpha")
+    landed(r, y, key, time.time(), 30)
+    r.quiet(5.0)
+    settled(r, "answered", events=log_events(r))
+    return sheet_extra(r, y, [("x", w)], [key], events=log_events(r), answered=key)
+
+
+@scenario
+def sheet_fallback_asked(r):
+    """C8's H17, Y having asked: X asks q1 and q2 and q2 is dismissed (pending at the move); the marker lever holds Y's
+    adoption back; ←; Y asks a question of its own; the marker put back: Y's next pass falls back. q1 reads withdrawn
+    with its reason, the dismissal not delivered; a later put under X's address is refused naming Y."""
+    s = surface(r)
+    r.start()
+    asked(r, Q1, Q2)
+    x = r.x
+    k2, d2 = dismiss(r, x, "q2")
+    time.sleep(2.0)
+    s.take()
+    y, first, w = moved(r, "left", [k2], adopts=False)
+    lever = waits_seen(r, y)
+    r.stub.scripts["ASKY"] = asking(QY)
+    since = time.time()
+    r.deliver(y, 1, "RUN-ASKY ask as the successor")
+    r.idle_after(since, y)
+    r.quiet(2.0)
+    settled(r, "y-asked", probe=probe(r, y))
+    s.give()
+    fell = r.wait(lambda: lines_of(r, y, "fell back"), 90)
+    r.quiet(2.0)
+    settled(r, "fell-back", lines=fell, shownX=show(r, x), shownY=show(r, y))
+    text = sminos(r, "sheet", "show", "--session", x)
+    later, refused = put(r, x, "q1", "Alpha")
+    settled(r, "refused", door=refused, text=text.stdout[-1500:])
+    return sheet_extra(r, y, [("x", w)], [k2, later], lever=lever, dismissed=k2, refused=refused)
+
+
+@scenario
+def sheet_fallback_today(r):
+    """C8's H17, Y having taken today's tool: X asks q1 and q2 and q2 is dismissed; the receipt lever, and the surface's
+    registration stopped (with no registration alive the marker holds nothing back); ←: Y's choice is today's tool,
+    which writes .today/<Y>; X's terminal ended: Y's next pass falls back. q1 reads withdrawn, the dismissal not
+    delivered, still after X is resumed; a later put under X's address is refused naming Y."""
+    s = surface(r)
+    r.start()
+    asked(r, Q1, Q2)
+    x = r.x
+    k2, d2 = dismiss(r, x, "q2")
+    time.sleep(2.0)
+    receipt = unfenced(r, x)
+    s.stop()
+    y, first, w = moved(r, "left", [k2], adopts=False)
+    lever = waits_seen(r, y)
+    settled(r, "y-today", choice=lines_of(r, y, "sheet: today"))
+    end_terminal(r)
+    fell = r.wait(lambda: lines_of(r, y, "fell back"), 90)
+    r.quiet(2.0)
+    settled(r, "fell-back", lines=fell, shownX=show(r, x))
+    choice = resumed(r, "resumed", x)
+    time.sleep(3.0)
+    text = sminos(r, "sheet", "show", "--session", x)
+    settled(r, "x-resumed", choice=choice, shownX=show(r, x), text=text.stdout[-1500:])
+    later, refused = put(r, x, "q1", "Alpha")
+    settled(r, "refused", door=refused)
+    return sheet_extra(r, y, [("x", w)], [k2, later], receipt=receipt, lever=lever, dismissed=k2, refused=refused)
 
 
 def stream_json(r, label, argv, lines, wait_s=20.0):
@@ -1087,13 +2090,20 @@ ALLOWS = {"sidecars": SIDECARS_ALLOW, "long": ("Write",)}
 
 
 # sminos opens a sheet for a terminal session's question only with the setting on and a surface alive (sheet-model.tsx,
-# `chooseStart`); MAWS sets the first for the sessions it shows and registers the second.
-ENVS = {"sheet": {"SMINOS_QUESTION_SHEET": "1"}, "sheet-slash": {"SMINOS_QUESTION_SHEET": "1"}}
+# `chooseStart`); MAWS sets the first for the sessions it shows and registers the second. C8's scenarios (every name
+# that begins `sheet`) also run with the failing `perl` lever on the PATH, passing through until its flag is set.
+SHEET_SETS = {name for name in SCENARIOS if name.startswith("sheet")}
 NO_TERMINAL = {"stream-json-background"}
 
 
 def run(name):
-    r = Recorder(name, allow=ALLOWS.get(name, ()), env=ENVS.get(name), terminal=name not in NO_TERMINAL)
+    env, flag = None, None
+    if name in SHEET_SETS:
+        path, flag = perl_shim(bg.P)
+        env = {"SMINOS_QUESTION_SHEET": "1", "PATH": path}
+    r = Recorder(name, allow=ALLOWS.get(name, (SHEET_TOOL,) if name in SHEET_SETS else ()), env=env,
+                 terminal=name not in NO_TERMINAL)
+    r.perl_flag = flag
     try:
         extra = SCENARIOS[name](r) or {}
         path = r.finish(extra)
@@ -1110,7 +2120,7 @@ def rewrites(paths):
     work = paths["work"]
     neutral = {"root": "/scratch/run", "work": "/scratch/work", "sminosHome": "/scratch/sminos-home",
                "engine": "/scratch/engine/" + os.path.basename(paths["engine"]), "sminos": "/scratch/sminos-plugin",
-               "scratch": "/scratch/rig", "home": "/scratch/home"}
+               "scratch": "/scratch/rig", "home": "/scratch/home", "sminosOld": "/scratch/sminos-plugin-old"}
     for key, value in paths.items():
         if not value:
             continue
@@ -1123,14 +2133,29 @@ def rewrites(paths):
     return sorted(set(pairs), key=lambda p: -len(p[0]))
 
 
-def leaks(text, paths):
+# The engine's release is not written into a set: the export rewrites it, wherever the engine wrote it (each
+# transcript row's `version`, a job's, the bridge's capabilities), to this.
+ENGINE_VERSION = "x.y.z"
+
+
+def engine_version(engine):
+    """The release the engine names itself, as `--version` prints it."""
+    try:
+        out = subprocess.run([engine, "--version"], capture_output=True, text=True, timeout=60).stdout
+    except OSError:
+        return None
+    m = re.match(r"\s*([0-9]+\.[0-9]+\.[0-9]+)\b", out)
+    return m.group(1) if m else None
+
+
+def leaks(text, paths, also=()):
     host = socket.gethostname()
     names = [host, host.split(".")[0] + ".local"]
     for key in ("ComputerName", "LocalHostName"):
         r = subprocess.run(["scutil", "--get", key], capture_output=True, text=True)
         if r.returncode == 0 and len(r.stdout.strip()) > 2:
             names.append(r.stdout.strip())
-    bad = ["/Users/", "/var/folders/", paths["home"]] + names
+    bad = ["/Users/", "/var/folders/", paths["home"]] + names + list(also)
     user = os.path.basename(paths["home"])
     found = [b for b in bad if b and b in text]
     found += [m for m in re.findall(r'"(?:user|USER|userName|username)"\s*:\s*"([^"]*)"', text) if m == user]
@@ -1147,6 +2172,10 @@ def export(run_dir, name, report_only=False):
         raise SystemExit("refused: %s holds no report.json" % run_dir)
     report = json.load(open(report_path))
     pairs = rewrites(report["paths"])
+    version = engine_version(report["paths"]["engine"])
+    if version is None:
+        raise SystemExit("refused: the engine's release could not be read, so it could not be rewritten")
+    pairs.append((version, ENGINE_VERSION))
     out = os.path.join(FIXTURES, name)
     stage = os.path.join(FIXTURES, ".staging-" + name)
     for path in (out, stage):
@@ -1160,7 +2189,7 @@ def export(run_dir, name, report_only=False):
         return text
 
     def put(rel, text):
-        problems = leaks(text, report["paths"])
+        problems = leaks(text, report["paths"], (version,))
         if problems:
             raise SystemExit("refused: %s still names %s" % (rel, problems))
         dest = os.path.realpath(os.path.join(stage, rel))
@@ -1188,7 +2217,7 @@ def export(run_dir, name, report_only=False):
             probe[key] = [ms(dict(e), "t") for e in probe[key]]
     body["note"] = ("Recorded by spikes/protocol-probe/bg-move/scenarios.py (%s); the recorder's times (t, prev, "
                     "answered) are ms after the first move (or the run's first step); paths are rewritten to "
-                    "/scratch/." % report["scenario"])
+                    "/scratch/, and the engine's release to %s." % (report["scenario"], ENGINE_VERSION))
     try:
         put("run.json", clean(json.dumps(body, indent=1, ensure_ascii=False)) + "\n")
         collected = os.path.join(run_dir, "collected")
@@ -1232,6 +2261,12 @@ FIXTURE_SETS = [
     ("exit-ctrlc", "exit-ctrlc", False), ("exit-hup", "exit-hup", False),
     ("stopped-early", "stopped-early", False),
     ("sheet", "sheet", False), ("sheet-slash", "sheet-slash", False),
+    ("sheet-under-y", "sheet-under-y", False), ("sheet-parked", "sheet-parked", False),
+    ("sheet-busy", "sheet-busy", False), ("sheet-waits", "sheet-waits", False), ("sheet-agent", "sheet-agent", False),
+    ("sheet-resumed", "sheet-resumed", False), ("sheet-resumed-early", "sheet-resumed-early", False),
+    ("sheet-wake", "sheet-wake", False), ("sheet-cleanup", "sheet-cleanup", False), ("sheet-log", "sheet-log", False),
+    ("sheet-fallback-asked", "sheet-fallback-asked", False), ("sheet-fallback-today", "sheet-fallback-today", False),
+    ("sheet-fork", "sheet-fork", False), ("sheet-chain", "sheet-chain", False),
     ("slash-r2", "slash", False), ("slash-r3", "slash", False),
     ("stream-json-background", "stream-json-background", False),
 ]

@@ -50,6 +50,7 @@ class Stub:
     def __init__(self, hold, busy_sub=False, agents=1):
         self.busy_sub = busy_sub
         self.sub_ask = False
+        self.sub_sheet = None       # a "PROBE-SUB sheet" agent's call of the question sheet's tool, then a held request
         self.end_with_message = False
         self.long_reply = False
         self.asked = False
@@ -144,6 +145,14 @@ class Stub:
                 self.requests.append((t, "side", raw))
             return [{"type": "text", "text": "ok"}], "end_turn"
         first = text_of(msgs[0].get("content")) if msgs else ""
+        if "PROBE-SUB sheet" in first and self.sub_sheet is not None:
+            with self.lock:
+                self.requests.append((t, "sub", raw))
+            if "toolu_subask" not in raw:
+                return [{"type": "tool_use", "id": "toolu_subask", "name": "mcp__sminos__AskUserQuestion",
+                         "input": self.sub_sheet}], "tool_use"
+            self.release.wait(self.hold)
+            return [{"type": "text", "text": "sub done"}], "end_turn"
         if "PROBE-SUB quick" in first:
             with self.lock:
                 self.requests.append((t, "sub", raw))
