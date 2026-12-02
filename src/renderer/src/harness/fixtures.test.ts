@@ -3,6 +3,7 @@
 // because the scenes that stand on it run only on a Mac: the fifth turn's first text, the commentary `reach(5)` jumps
 // to, is inside a closed stretch, and every final answer stays in sight.
 import { describe, expect, it } from 'vitest';
+import type { SessionEvent } from '@shared/graph/events';
 import { rowsOf } from '../transcript/model/derive';
 import { applyEvents, createState, withUi } from '../transcript/model/reduce';
 import type { Row } from '../transcript/model/rows';
@@ -42,7 +43,7 @@ describe('synthetic/<turns>/big-turn and big-answer', () => {
     expect(middle).toHaveLength(2_000);
     expect(turn.streamFrom).not.toBeNull();
     const answer = await loadFixture('synthetic/20/big-answer');
-    const long = answer.events.find((event) => event.kind === 'assistant.block.complete' && event.block.type === 'text' && event.block.text.length >= 200_000);
+    const long = answer.events.find((event): event is Extract<SessionEvent, { kind: 'assistant.block.complete' }> => event.kind === 'assistant.block.complete' && event.block.type === 'text' && String((event.block as { text?: unknown }).text).length >= 200_000);
     expect(long?.apiMessageId).toMatch(/^msg_10_/);
     await expect(loadFixture('synthetic/20/huge')).rejects.toThrow('unknown fixture synthetic/20/huge');
   });
