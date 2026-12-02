@@ -461,4 +461,44 @@ describe('the lane across the move', () => {
     expect(old.entries()[0]).toMatchObject({ state: 'refused', code: 'moved', resentAs: key(2) });
     expect(posted).toEqual([]);
   });
+
+  // M4 review, item 1: the stream's keyed `moved` is conclusive; a resync before the re-point does not undo it.
+  it('keeps a key named refused as the move across a resync, and carries it at the re-point', async () => {
+    const { old, posted, repoint } = lanes(async () => submitted);
+    void old.send('A');
+    await expect.poll(() => old.entries()[0]?.state).toBe('submitted');
+    old.fate(key(1), 'refused', undefined, WORDS, 'moved');
+    old.streamLost(); // the old stream reconnects before the index re-points
+    old.snapshotArrived();
+    expect(old.entries()[0]).toMatchObject({ state: 'submitted' });
+    const next = repoint();
+    next.openGate();
+    await expect.poll(() => posted.map((p) => [p.seq, p.text])).toEqual([[2, 'A']]);
+    expect(old.entries()[0]).toMatchObject({ state: 'refused', code: 'moved', resentAs: key(2) });
+  });
+
+  // M4 review, item 2: a retry still out at the re-point, whatever it is answered, settles nothing: an earlier copy may
+  // have entered. Only the key's fate, or the drain's or the window's end, does.
+  it('lets no answer to a retry out at the re-point release its place', async () => {
+    for (const last of ['lost', 'refused'] as const) {
+      const third = deferred<PostResult>();
+      let posts = 0;
+      const { old, posted, repoint } = lanes(async () => {
+        posts += 1;
+        return posts < 3 ? { kind: 'lost' } : third.promise; // two lost copies, the final retry out
+      });
+      void old.send('A');
+      void old.send('B');
+      await expect.poll(() => posts).toBe(3);
+      const next = repoint();
+      next.openGate();
+      third.resolve(last === 'lost' ? { kind: 'lost' } : { kind: 'answer', status: 200, body: { ok: false, error: 'the session is busy', code: 'busy' } });
+      await new Promise((r) => setTimeout(r, 80));
+      expect(old.entries()[0]?.state).toBe('queued'); // held: neither unconfirmed nor refused
+      expect(posted).toEqual([]); // B does not pass it
+      old.fate(key(1), 'refused', undefined, WORDS, 'moved');
+      await expect.poll(() => posted.map((p) => p.text)).toEqual(['A', 'B']);
+      expect(posts).toBe(3);
+    }
+  });
 });

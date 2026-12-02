@@ -1924,6 +1924,122 @@ describe('across the move', () => {
     expect(await waiting).toMatchObject({ state: 'refused', code: 'no-bridge' });
     expect(undone.h.state()).toBeNull();
   });
+
+  describe('the review’s fixes', () => {
+    // item 3: `/background` ends the terminal's process, and its bridge with it, about a second before the re-point
+    it('keeps a moved bridge that went away, and its queued send, until the re-point carries the send', async () => {
+      const { old, h } = await liveOld(5000, { answerMs: 8000 });
+      const gate = deferred();
+      old.answer('deliver', async () => {
+        await gate.promise;
+        return { status: 200, body: { ok: true, result: { submitted: true } } };
+      });
+      void h.driver.send(APP, 'A');
+      await expect.poll(() => delivers(old), { timeout: 3000 }).toHaveLength(1);
+      const b = h.driver.send(APP, 'B');
+      old.move();
+      await expect.poll(() => h.state()?.bridge, { timeout: 3000 }).toBe('none');
+      gate.release();
+      await expect.poll(() => h.state()?.deliveries.map((d) => d.state), { timeout: 3000 }).toEqual(['submitted', 'queued']);
+      const from = h.changes.length;
+      await old.close(); // the process exits
+      await new Promise((r) => setTimeout(r, 400)); // probes find no bridge
+      expect(h.changes.slice(from).some((c) => c.state === null)).toBe(false);
+      expect(h.state()).toMatchObject({ bridge: 'none', reason: WORDS });
+      expect(h.state()?.deliveries.map((d) => d.state)).toEqual(['submitted', 'queued']);
+      const next = await successor();
+      repoint(h);
+      await expect.poll(() => delivers(next).map((d) => d.text), { timeout: 3000 }).toEqual(['B']); // A's fate went with its stream
+      expect(await b).toMatchObject({ key: key(4), state: 'entered' });
+      expect(h.state()?.deliveries[0]).toMatchObject({ key: key(1), state: 'unconfirmed' });
+    });
+
+    // item 4: the window ends with no successor bridge; what waited is published refused before the state goes
+    it('publishes the refusals of what waited before the state of a successor that never answered goes', async () => {
+      const { old, h } = await liveOld(500, { answerMs: 8000 });
+      old.answer('deliver', () => ({ status: 200, body: { ok: false, error: WORDS, code: 'moved' } }));
+      const a = h.driver.send(APP, 'A');
+      await expect.poll(() => delivers(old), { timeout: 3000 }).toHaveLength(1);
+      repoint(h);
+      const c = h.driver.send(APP, 'C');
+      expect(await c).toMatchObject({ key: key(3), state: 'refused', code: 'no-bridge' });
+      expect(await a).toMatchObject({ key: key(2), state: 'refused', code: 'no-bridge' });
+      await expect.poll(() => h.state(), { timeout: 3000 }).toBeNull();
+      const last = h.changes.filter((ch) => ch.state !== null).at(-1)!.state!;
+      expect(last.deliveries.map((d) => [d.key.seq, d.state, d.code, d.resentAs?.seq ?? null])).toEqual([[1, 'refused', 'moved', 2], [2, 'refused', 'no-bridge', null], [3, 'refused', 'no-bridge', null]]);
+    });
+
+    // item 5: an operation admitted under the old session is never posted to the successor's bridge
+    it('refuses a decision and a model change whose session was re-pointed after their admission, sending neither', async () => {
+      const old = await bridge({ launch: null }); // no launch: no fence at the bridge would catch it
+      const h = harness(undefined, { moveWindowMs: 5000 });
+      h.driver.observe({ appId: APP, engineSessionId: ENGINE, holder: terminal });
+      await h.live();
+      old.raise({ request: 'toolu_1', tool: 'Bash', input: { command: 'ls' } });
+      await expect.poll(() => h.state()?.pending.map((p) => p.request), { timeout: 3000 }).toEqual(['toolu_1']);
+      const next = await successor();
+      next.raise({ request: 'toolu_1', tool: 'Bash', input: { command: 'ls' } });
+      old.answer('request', () => {
+        repoint(h, worker); // between the read and the decision
+        return { status: 200, body: { request: 'toolu_1', tool: 'Bash', input: { command: 'ls' }, agentId: null, session: ENGINE } };
+      });
+      expect(await h.driver.answer(APP, 'toolu_1', { kind: 'permission', decision: 'deny' })).toEqual({ outcome: 'refused', code: 'moved', message: expect.stringMatching(/nothing was sent/) as unknown });
+      expect(old.decisions).toEqual([]);
+      expect(next.decisions).toEqual([]);
+      for (const d of drivers.splice(0)) d.stop();
+
+      const h2 = harness(undefined, { moveWindowMs: 5000 });
+      h2.driver.observe({ appId: APP, engineSessionId: ENGINE, holder: terminal });
+      await expect.poll(() => h2.state()?.bridge, { timeout: 3000 }).toBe('live');
+      old.answer('read', () => {
+        repoint(h2, worker); // between the model change's read and its change
+        return { status: 200, body: { ok: true, result: { override: null } } };
+      });
+      expect(await h2.driver.model(APP, { model: 'claude-haiku-4-5' })).toMatchObject({ state: 'refused', code: 'moved' });
+      expect(old.commands.filter((c) => c.op === 'model')).toEqual([]);
+      expect(next.commands.filter((c) => c.op === 'model' || c.op === 'read')).toEqual([]);
+    });
+
+    // item 6: a continuation undone, the old id driven again: no key the strip still holds is given again
+    it('counts on past the successor’s keys when the old session is driven again after the continuation is undone', async () => {
+      const { h } = await liveOld();
+      expect(await h.driver.send(APP, 'on X')).toMatchObject({ key: key(1), state: 'entered' });
+      await successor();
+      repoint(h, worker);
+      await expect.poll(() => h.state()?.bridge, { timeout: 3000 }).toBe('live');
+      expect(await h.driver.send(APP, 'on Y')).toMatchObject({ key: key(2), state: 'entered' });
+      h.driver.observe({ appId: APP, engineSessionId: ENGINE, holder: { kind: 'none' } }); // undone
+      h.driver.observe({ appId: APP, engineSessionId: ENGINE, holder: terminal }); // X runs again
+      await h.live();
+      expect(await h.driver.send(APP, 'on X again')).toMatchObject({ key: key(3), state: 'entered' });
+    });
+
+    // item 7: a successor whose snapshot already says it moved is not live for the gate
+    it('posts nothing to a successor whose snapshot already says it moved', async () => {
+      const { h } = await liveOld();
+      const next = await successor();
+      next.move({ successor: 'e5b1c0de-0000-4000-8000-000000000003' });
+      repoint(h, worker);
+      void h.driver.send(APP, 'C');
+      await expect.poll(() => next.subscribers(), { timeout: 3000 }).toBe(1);
+      await new Promise((r) => setTimeout(r, 300));
+      expect(delivers(next)).toEqual([]);
+      expect(h.state()?.moving).toBe(true);
+    });
+
+    // item 8: the drain closes as soon as the old lane has settled, here by its last place being carried
+    it('closes the old bridge’s drain once the successor carries the last old send', async () => {
+      const { old, h } = await liveOld(8000);
+      old.answer('deliver', () => ({ status: 200, body: { ok: false, error: WORDS, code: 'moved' } }));
+      void h.driver.send(APP, 'A');
+      await expect.poll(() => delivers(old), { timeout: 3000 }).toHaveLength(1);
+      const next = await successor();
+      repoint(h, worker);
+      expect(old.subscribers()).toBe(1); // the drain, while A's place is not carried
+      await expect.poll(() => delivers(next).map((d) => d.text), { timeout: 3000 }).toEqual(['A']);
+      await expect.poll(() => old.subscribers(), { timeout: 1000 }).toBe(0);
+    });
+  });
 });
 
 describe('the view main’s own consumers follow', () => {
