@@ -12,27 +12,30 @@
 // raw files; default <profile>/load-day), --hours <n> (start: the probe's life, at most 26; default 24).
 //
 // What is signalled. SIGUSR2 goes only to the probe's own roles (main, mawsd, the engine host, the pty host, the render
-// host), each found in the process table by what its command line names of this profile (main by the profile's
-// SingletonLock), never to an engine, a session host or an Electron helper. Before M0 a SIGUSR2 ended main and every
-// host, so a process is signalled only once it is known to run a build with the probe: it holds open an app.asar that
-// is the very file at that path now (the same inode, so not one replaced since it started), and that file holds the
-// probe's switch file name, which no build before M0 carries. If any running role fails that, nothing is written and
-// nothing is signalled.
+// host), never to an engine, a session host or an Electron helper. A role is a process whose command line ends with
+// exactly the arguments its launcher gives it for this profile (`ps` joins argv with spaces, so only a match that runs to
+// the line's end tells `/x/MAWS` from `/x/MAWS Test`); main is the pid in this profile's SingletonLock. Before M0 a
+// SIGUSR2 ended main and every host, so a process is signalled only once it is shown to run a build with the probe: it
+// holds open an app.asar that is the very file at that path now (the same inode, so not one replaced since it started),
+// and that file holds the probe's switch file name, which no build before M0 carries. Its identity is its pid, its start
+// time and its command line; right before each signal the table and the bundle are read again, and a process whose
+// identity moved (it exited, or its pid is another process now) is reported as having left and is not signalled.
 //
 // What leaves. The summary carries no session id, title, path, text or timestamp: hours and minutes count from the
-// reading's first line, engine trees are numbered in order of appearance, and every name in it is a role from a fixed
-// list, a counter, gauge or process type reduced to code characters, or a constructor or function name from a heap
-// snapshot; no other string from the raw files is copied.
+// reading's first line, engine trees are numbered in order of appearance, and every name in it is from a fixed list
+// (roles, the probe's metric names and their known values, Electron's process types; an unknown value is counted under
+// `other`) or a heap owner's vetted label (./heap-owners.mjs); no other string from the raw files is copied.
 import { execFileSync } from 'node:child_process';
 import { Buffer } from 'node:buffer';
 import console from 'node:console';
-import { closeSync, createReadStream, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, createReadStream, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, renameSync, rmdirSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import process from 'node:process';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { URL, fileURLToPath } from 'node:url';
+import { declaredNames, heapOwners, vettedNames } from './heap-owners.mjs';
 
 export const ROLES = ['main', 'mawsd', 'engine-host', 'pty-host', 'render-host'];
 export const DAEMONS = ['mawsd', 'engine-host', 'pty-host']; // the roles summarize asks for a heap snapshot
@@ -43,9 +46,11 @@ export const MAX_HOURS = 26; // load-probe.ts's SWITCH_MAX_AHEAD_MS
 const HOUR_MS = 3_600_000;
 const MINUTE_MS = 60_000;
 const LINE_FILE = /^(main|mawsd|engine-host|pty-host|render-host)-(\d+)\.jsonl$/;
+const SNAPSHOT = /^(main|mawsd|engine-host|pty-host|render-host)-(\d+)-\d+\.heapsnapshot$/;
 const ARTIFACT = /^(main|mawsd|engine-host|pty-host|render-host)-\d+-\d+\.(heapsnapshot|cpuprofile)(\.partial)?$/;
 const REQUEST = /^(snapshot|profile)-request-(main|mawsd|engine-host|pty-host|render-host)$/;
 const BUCKET_LABELS = ['1', '2', '3-4', '5-8', '9-16', '17-32', '33-64', '65-128', '129+']; // counters.ts's doubling buckets
+const NEW_FILE = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW;
 
 // What restarts a role, for one that cannot be signalled or stays silent
 export const RESTART = {
@@ -59,19 +64,34 @@ export const RESTART = {
 // ---------------------------------------------------------------------------------------------------------------------
 // The process table
 
-/** `ps -axww -o pid=,ppid=,args=` as rows. */
+const PS_LINE = /^\s*(\d+)\s+(\d+)\s+([A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d \d{4})\s(.*)$/;
+
+/** `ps -axww -o pid=,ppid=,lstart=,args=` (LC_ALL=C TZ=UTC) as rows; `start` is the process's start time as ps prints it. */
 export function parsePs(text) {
   const rows = [];
   for (const line of text.split('\n')) {
-    const match = /^\s*(\d+)\s+(\d+)\s(.*)$/.exec(line);
-    if (match) rows.push({ pid: Number(match[1]), ppid: Number(match[2]), args: match[3].trim() });
+    const match = PS_LINE.exec(line);
+    if (match) rows.push({ pid: Number(match[1]), ppid: Number(match[2]), start: match[3], args: match[4].trim() });
   }
   return rows;
 }
 
-// `args` passes `flag value` as its last words, or with more after them
-const passes = (args, flag, value) => args.endsWith(` ${flag} ${value}`) || args.includes(` ${flag} ${value} `);
-const firstWord = (args) => args.split(' ')[0];
+// What precedes `suffix` when the line ends with it exactly, else null
+const before = (args, suffix) => (args.endsWith(suffix) ? args.slice(0, -suffix.length) : null);
+
+/** The probe's role a command line is for `profile`, by the arguments its launcher ends it with; null for any other. */
+export function roleOf(args, profile) {
+  if (args.includes('--type=')) return null; // an Electron helper
+  const mawsd = before(args, ` --dir ${join(profile, 'mawsd')}`); // mawsd run --unit|--private --dir <profile>/mawsd
+  if (mawsd !== null && /\/mawsd\.js run --(?:unit|private)$/.test(mawsd)) return 'mawsd';
+  const engineHost = before(args, ` --detached ${join(profile, 'supervisor')}`); // detached-transport.ts's spawn
+  if (engineHost !== null && engineHost.startsWith('maws-supervisor ')) return 'engine-host';
+  const ptyHost = before(args, ` --detached ${join(profile, 'mawsd', 'pty-host')}`); // mawsd's pty host
+  if (ptyHost !== null && ptyHost.startsWith('maws-pty-host ')) return 'pty-host';
+  const renderHost = before(args, ` --render-host ${profile}`); // render-seam.ts's command
+  if (renderHost !== null && renderHost.startsWith('maws-render-host')) return 'render-host';
+  return null;
+}
 
 /** Main's pid from the profile's SingletonLock (`<host>-<pid>`, Chromium's single-instance lock), or null. */
 export function singletonPid(profile) {
@@ -84,29 +104,28 @@ export function singletonPid(profile) {
   }
 }
 
-/** The probe's roles running for `profile`: role → pids (empty when it is not running). */
-export function findRoles(rows, profile, mainPid) {
-  const found = Object.fromEntries(ROLES.map((role) => [role, []]));
-  const mawsdDir = join(profile, 'mawsd');
-  for (const { pid, args } of rows) {
-    if (args.includes('--type=')) continue; // an Electron helper
-    if (/\/mawsd\.js run /.test(args) && passes(args, '--dir', mawsdDir)) found.mawsd.push(pid);
-    else if (firstWord(args) === 'maws-supervisor' && passes(args, '--detached', join(profile, 'supervisor'))) found['engine-host'].push(pid);
-    else if (firstWord(args) === 'maws-pty-host' && passes(args, '--detached', join(mawsdDir, 'pty-host'))) found['pty-host'].push(pid);
-    else if (passes(args, '--render-host', profile)) found['render-host'].push(pid);
-    else if (pid === mainPid) found.main.push(pid);
+/** The probe's roles running for `profile`: each process as { role, pid, start, args }, its identity. */
+export function discover(rows, profile, mainPid) {
+  const found = [];
+  for (const { pid, start, args } of rows) {
+    const role = roleOf(args, profile) ?? (pid === mainPid && !args.includes('--type=') ? 'main' : null);
+    if (role !== null) found.push({ role, pid, start, args });
   }
-  return found;
+  return found.sort((a, b) => ROLES.indexOf(a.role) - ROLES.indexOf(b.role) || a.pid - b.pid);
 }
+
+const byRole = (identities) => Object.fromEntries(ROLES.map((role) => [role, identities.filter((one) => one.role === role)]));
 
 /** Every process of the MAWS tree for `profile` by role, for the outside snapshot; engine trees numbered by pid. */
 export function classify(rows, profile, mainPid) {
-  const roles = findRoles(rows, profile, mainPid);
-  const role = new Map(); // pid → role
+  const identities = discover(rows, profile, mainPid);
+  const role = new Map(identities.map(({ pid, role: name }) => [pid, name]));
   const tree = new Map(); // pid → engine tree number, for `engine` and `engine.children`
-  for (const [name, pids] of Object.entries(roles)) for (const pid of pids) role.set(pid, name);
   const hosts = join(profile, 'supervisor', 'hosts');
-  for (const { pid, args } of rows) if (!role.has(pid) && basename(firstWord(args)) === 'maws-session-host' && passes(args, '--hosts', hosts)) role.set(pid, 'session-host');
+  for (const { pid, args } of rows) {
+    const head = before(args, ` --hosts ${hosts}`);
+    if (!role.has(pid) && head !== null && head.includes('/maws-session-host ')) role.set(pid, 'session-host');
+  }
   const children = new Map();
   for (const row of rows) children.set(row.ppid, [...(children.get(row.ppid) ?? []), row]);
   let trees = 0;
@@ -134,11 +153,11 @@ export function classify(rows, profile, mainPid) {
       walk(child.pid, as, null);
     }
   }
-  return { roles, processes: [...role].map(([pid, name]) => ({ role: name, pid, ...(tree.has(pid) && { tree: tree.get(pid) }) })) };
+  return { roles: byRole(identities), processes: [...role].map(([pid, name]) => ({ role: name, pid, ...(tree.has(pid) && { tree: tree.get(pid) }) })) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Whether a running process has the probe
+// Whether a running process has the probe, and signalling it
 
 /** `lsof -Fpfin` as the app.asar each pid holds open: pid → { inode, name }. */
 export function parseLsof(text) {
@@ -175,33 +194,56 @@ export function fileHolds(path, marker) {
   }
 }
 
-/** Each running role pid's verdict: ok, or why it may not be signalled. */
-export function probeCheck(roles, lsofText) {
+/** Each identity with its bundle and its verdict: `problem` null when it may be signalled, else why not. */
+export function probeCheck(identities, lsofText, holds = new Map()) {
   const held = parseLsof(lsofText);
-  const holds = new Map(); // path → whether it carries the marker
-  const verdicts = [];
-  for (const role of ROLES) {
-    for (const pid of roles[role]) {
-      const asar = held.get(pid);
-      let problem = null;
-      if (asar === undefined) problem = 'cannot tell whether it has the probe: it holds no app.asar open (run a packaged build)';
-      else {
-        let now = null;
-        try {
-          now = String(statSync(asar.name, { bigint: true }).ino);
-        } catch {
-          // gone: replaced or removed since it started
-        }
-        if (now !== asar.inode) problem = 'runs a bundle that was replaced or removed since it started';
-        else {
-          if (!holds.has(asar.name)) holds.set(asar.name, fileHolds(asar.name, PROBE_MARKER));
-          if (!holds.get(asar.name)) problem = 'runs a build without the load probe (it predates M0)';
-        }
-      }
-      verdicts.push({ role, pid, problem });
+  return identities.map((identity) => {
+    const asar = held.get(identity.pid);
+    if (asar === undefined) return { ...identity, asar: null, problem: 'cannot tell whether it has the probe: it holds no app.asar open (run a packaged build)' };
+    let now = null;
+    try {
+      now = String(statSync(asar.name, { bigint: true }).ino);
+    } catch {
+      // gone: replaced or removed since it started
+    }
+    if (now !== asar.inode) return { ...identity, asar: null, problem: 'runs a bundle that was replaced or removed since it started' };
+    if (!holds.has(asar.name)) holds.set(asar.name, fileHolds(asar.name, PROBE_MARKER));
+    if (!holds.get(asar.name)) return { ...identity, asar: asar.name, problem: 'runs a build without the load probe (it predates M0)' };
+    // main is the app's own executable of that bundle, not another program that took a stale lock's pid
+    const bundle = asar.name.replace(/\/Contents\/Resources\/app\.asar$/, '');
+    if (identity.role === 'main' && !identity.args.startsWith(`${bundle}/Contents/MacOS/`)) return { ...identity, asar: asar.name, problem: 'is not the app of the bundle it holds' };
+    return { ...identity, asar: asar.name, problem: null };
+  });
+}
+
+const sameProcess = (a, b) => a.pid === b.pid && a.start === b.start && a.args === b.args && a.role === b.role;
+
+/**
+ * Sends SIGUSR2 to each of `targets` that is still the same process (pid, start time, command line, role for this
+ * profile) and still runs a build with the probe, read again now; the rest, and any the signal finds gone, have left.
+ */
+export function signalRoles(deps, profile, targets) {
+  const signalled = [];
+  const left = [];
+  if (targets.length === 0) return { signalled, left };
+  const now = discover(parsePs(deps.ps()), profile, singletonPid(profile));
+  const still = targets.filter((target) => now.some((one) => sameProcess(one, target)));
+  for (const target of targets) if (!still.includes(target)) left.push({ ...target, why: 'it exited, or its pid is another process now' });
+  const checked = still.length === 0 ? [] : probeCheck(still, deps.lsof(still.map(({ pid }) => pid)));
+  for (const target of checked) {
+    if (target.problem !== null) {
+      left.push({ ...target, why: target.problem });
+      continue;
+    }
+    try {
+      deps.kill(target.pid, 'SIGUSR2');
+      signalled.push(target);
+    } catch (error) {
+      if (error?.code !== 'ESRCH') throw error;
+      left.push({ ...target, why: 'it exited before the signal' });
     }
   }
-  return verdicts;
+  return { signalled, left };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -236,6 +278,32 @@ function readSwitch(profile) {
   }
 }
 
+/** Why `dir` is not the owner's private directory (a directory, not a symlink, this user's, mode 0700), or null. */
+export function privateDirProblem(dir) {
+  let stat;
+  try {
+    stat = lstatSync(dir);
+  } catch {
+    return 'does not exist';
+  }
+  if (stat.isSymbolicLink()) return 'is a symbolic link';
+  if (!stat.isDirectory()) return 'is not a directory';
+  if (stat.uid !== process.getuid()) return 'is not yours';
+  if ((stat.mode & 0o777) !== 0o700) return 'is readable by others (it must be mode 0700)';
+  return null;
+}
+
+// Writes `text` to a new file at `path`, never through a symlink nor over a file there; answers the open file's stats
+function writeNew(path, text) {
+  const fd = openSync(path, NEW_FILE, 0o600);
+  try {
+    writeSync(fd, text);
+    return fstatSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 const probeFiles = (dir) => {
   try {
     return readdirSync(dir).filter((name) => LINE_FILE.test(name) || ARTIFACT.test(name) || REQUEST.test(name));
@@ -248,10 +316,10 @@ const probeFiles = (dir) => {
 function readPart(path, position, length) {
   let fd = null;
   try {
-    fd = openSync(path, 'r');
-    const size = statSync(path).size;
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const size = fstatSync(fd).size;
     const from = position < 0 ? Math.max(0, size + position) : position;
-    const buffer = Buffer.alloc(Math.min(length, size - from));
+    const buffer = Buffer.alloc(Math.max(0, Math.min(length, size - from)));
     return buffer.subarray(0, readSync(fd, buffer, 0, buffer.length, from)).toString('utf8');
   } catch {
     return '';
@@ -277,10 +345,7 @@ function lastAt(path) {
 
 const pad = (text, width) => text.padEnd(width);
 
-function running(deps, profile) {
-  const rows = parsePs(deps.ps());
-  return { rows, mainPid: singletonPid(profile) };
-}
+const identitiesOf = (deps, profile) => discover(parsePs(deps.ps()), profile, singletonPid(profile));
 
 // ---------------------------------------------------------------------------------------------------------------------
 // start
@@ -290,15 +355,12 @@ export async function start(options, deps) {
   const { profile, hours } = options;
   const dir = options.dir ?? join(profile, 'load-day');
   const say = deps.out;
-  const { rows, mainPid } = running(deps, profile);
-  const roles = findRoles(rows, profile, mainPid);
-  if (roles.mawsd.length === 0) {
+  const identities = identitiesOf(deps, profile);
+  if (!identities.some(({ role }) => role === 'mawsd')) {
     say('load-day start: refused, nothing written. mawsd is not running for this profile: open MAWS first.\n');
     return 1;
   }
-  const pids = ROLES.flatMap((role) => roles[role]);
-  const verdicts = probeCheck(roles, deps.lsof(pids));
-  const refused = verdicts.filter((verdict) => verdict.problem !== null);
+  const refused = probeCheck(identities, deps.lsof(identities.map(({ pid }) => pid))).filter(({ problem }) => problem !== null);
   if (refused.length > 0) {
     say('load-day start: refused, nothing written and nothing signalled.\n');
     for (const { role, pid, problem } of refused) say(`  ${pad(role, 12)} pid ${pid}: ${problem}; ${RESTART[role]}\n`);
@@ -311,33 +373,44 @@ export async function start(options, deps) {
     return 1;
   }
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const stat = lstatSync(dir);
-  if (!stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o777) !== 0o700) {
-    say(`load-day start: refused, nothing written. ${dir} must be a directory only you can read (mode 0700).\n`);
+  const problem = privateDirProblem(dir);
+  if (problem !== null) {
+    say(`load-day start: refused, nothing written. ${dir} ${problem}.\n`);
     return 1;
   }
   const until = deps.now() + hours * HOUR_MS;
-  const partial = join(profile, `${SWITCH_FILE}.${process.pid}`);
-  writeFileSync(partial, JSON.stringify({ dir, until }), { mode: 0o600 });
-  renameSync(partial, join(profile, SWITCH_FILE));
+  const staged = join(profile, `${SWITCH_FILE}.${process.pid}`);
+  try {
+    unlinkSync(staged); // a staging file an interrupted start left
+  } catch {
+    // none
+  }
+  writeNew(staged, JSON.stringify({ dir, until }));
+  renameSync(staged, join(profile, SWITCH_FILE));
   const signalledAt = deps.now();
-  for (const { pid } of verdicts) deps.kill(pid, 'SIGUSR2');
-  // Fresh lines from every running role within two periods
+  const { signalled, left } = signalRoles(deps, profile, identities);
+  // Fresh lines from every role signalled, within two periods
   const deadline = signalledAt + 2 * PERIOD_MS + 2_000;
-  const fresh = (pid, role) => (lastAt(join(dir, `${role}-${pid}.jsonl`)) ?? -Infinity) >= signalledAt;
-  let silent = verdicts;
+  const fresh = ({ role, pid }) => (lastAt(join(dir, `${role}-${pid}.jsonl`)) ?? -Infinity) >= signalledAt;
+  let silent = signalled;
   for (;;) {
-    silent = silent.filter(({ role, pid }) => !fresh(pid, role));
+    silent = silent.filter((one) => !fresh(one));
     if (silent.length === 0 || deps.now() >= deadline) break;
     await deps.sleep(500);
   }
   say(`load-day start: profile ${profile}\n`);
   for (const role of ROLES) {
-    if (roles[role].length === 0) say(`  ${pad(role, 12)} not running; it reads the switch file when it starts\n`);
-    for (const pid of roles[role]) say(`  ${pad(role, 12)} pid ${pid}: ${silent.some((s) => s.pid === pid) ? `silent; ${RESTART[role]}, then run start again` : 'reporting'}\n`);
+    const mine = identities.filter((one) => one.role === role);
+    if (mine.length === 0) say(`  ${pad(role, 12)} not running; it reads the switch file when it starts\n`);
+    for (const { pid } of mine) {
+      const gone = left.find((one) => one.pid === pid);
+      const state = gone !== undefined ? `left before it was signalled (${gone.why})` : silent.some((one) => one.pid === pid) ? `silent; ${RESTART[role]}, then run start again` : 'reporting';
+      say(`  ${pad(role, 12)} pid ${pid}: ${state}\n`);
+    }
   }
-  if (silent.length > 0) {
-    say('The day has not started: a running process does not report.\n');
+  const mawsdReports = signalled.some(({ role, pid }) => role === 'mawsd' && !silent.some((one) => one.pid === pid));
+  if (silent.length > 0 || !mawsdReports) {
+    say(`The day has not started: ${silent.length > 0 ? 'a running process does not report' : 'mawsd does not report'}.\n`);
     return 1;
   }
   say(`The day has started. Raw files: ${dir}. The probe stops by itself at ${new Date(until).toLocaleString()}, or at summarize.\n`);
@@ -360,8 +433,7 @@ export async function loadFootprintReader() {
 export async function outside(options, deps) {
   const { profile } = options;
   const reader = await loadFootprintReader();
-  const { rows, mainPid } = running(deps, profile);
-  const { roles, processes } = classify(rows, profile, mainPid);
+  const { roles, processes } = classify(parsePs(deps.ps()), profile, singletonPid(profile));
   if (processes.length === 0) {
     deps.out(`${JSON.stringify({ kind: 'maws-load-outside', at: deps.now(), unavailable: 'no MAWS process runs for this profile' })}\n`);
     return 1;
@@ -377,11 +449,11 @@ export function outsideSnapshot(at, roles, processes, reading) {
   const notRunning = ROLES.filter((role) => roles[role].length === 0);
   if (!Array.isArray(reading.processes)) return { kind: 'maws-load-outside', at, pressure: reading.pressure, notRunning, unavailable: 'footprint read none of the processes' };
   const tree = new Map(processes.map(({ pid, tree }) => [pid, tree]));
-  const byRole = {};
+  const perRole = {};
   const trees = new Map();
   const totals = { mawsKiB: 0, enginesKiB: 0, unread: 0 };
   for (const { role, pid, footprintKiB } of reading.processes) {
-    const entry = (byRole[role] ??= { processes: 0, footprintKiB: 0, unread: 0 });
+    const entry = (perRole[role] ??= { processes: 0, footprintKiB: 0, unread: 0 });
     entry.processes += 1;
     if (footprintKiB === null) {
       entry.unread += 1;
@@ -398,359 +470,78 @@ export function outsideSnapshot(at, roles, processes, reading) {
       trees.set(number, one);
     } else totals.mawsKiB += footprintKiB;
   }
-  return { kind: 'maws-load-outside', at, pressure: reading.pressure, notRunning, roles: byRole, engines: { live: processes.filter(({ role }) => role === 'engine').length, trees: [...trees.values()].sort((a, b) => a.tree - b.tree) }, totals };
+  return { kind: 'maws-load-outside', at, pressure: reading.pressure, notRunning, roles: perRole, engines: { live: processes.filter(({ role }) => role === 'engine').length, trees: [...trees.values()].sort((a, b) => a.tree - b.tree) }, totals };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// The heap snapshot's owners: retained size by constructor, as DevTools' Summary counts it
+// What a name may be in the summary: the probe's own metric names (Interfaces §A) with their known values, anything else
+// counted under `other`
 
-const SECTION = { nodes: Buffer.from('"nodes":['), edges: Buffer.from('"edges":['), strings: Buffer.from('"strings":[') };
+// Engine frame types the pinned engine writes on stdout (spikes/protocol-probe/fixtures), `unknown` the probe's own
+const FRAME_TYPES = new Set(['stream_event', 'system', 'assistant', 'user', 'result', 'control_request', 'control_response', 'control_cancel_request', 'tool_progress', 'tool_use_summary', 'keep_alive', 'rate_limit_event', 'auth_status', 'command_lifecycle', 'conversation_reset', 'bash_command', 'unknown']);
+const DELTA_TYPES = new Set(['text_delta', 'input_json_delta', 'thinking_delta', 'signature_delta', 'citations_delta']);
+const SPAWN_BINARIES = new Set(['git', 'sminos', 'ps']);
+const GIT_SUBCOMMANDS = new Set(['status', 'rev-parse', 'stash', 'remote', 'diff', 'log', 'ls-files', 'show', 'for-each-ref', 'worktree', 'branch', 'config', 'merge-base', 'cat-file', 'check-ignore', 'symbolic-ref', 'rev-list', 'apply', 'add', 'commit', 'fetch', 'push', 'pull', 'checkout', 'switch', 'reset', 'restore', 'rm', 'mv', 'tag', 'init', 'clone', 'blame', 'grep', 'describe', 'name-rev', 'update-index', 'ls-tree', 'hash-object', 'show-ref', 'var', 'version', 'none']);
+const TIMERS = new Set(['store.notify', 'sessions.write', 'highlight', 'markdown.pass', 'journal.write', 'status.sign', 'catalogue.clone']);
+const PLAIN = new Set(['frames.ping', 'frames.large', 'files.list', 'status.out', 'usage.readdir', 'windows.out.events']);
+const SOCKET_KINDS = new Set(['res', 'req', 'evt', 'message']); // a socket line with no name, by its kind
+const GAUGES = new Set(['timers', 'views.loaded', 'sessions.live', 'follows']);
+// Electron's ProcessMetric types
+export const APP_TYPES = new Set(['Browser', 'Tab', 'Utility', 'Zygote', 'Sandbox helper', 'GPU', 'Pepper Plugin', 'Pepper Plugin Broker', 'Unknown']);
 
-/**
- * A V8 heap snapshot read as a stream: the node and edge fields this reduction needs, and of its strings only those
- * `wantStrings(graph)` names once the graph is read (a snapshot of a large heap is too long for one JSON.parse).
- */
-export async function readHeapSnapshot(path, wantStrings, chunkBytes = 1 << 22) {
-  let head = Buffer.alloc(0);
-  let meta = null;
-  let state = 'head';
-  let nodes = null;
-  let edges = null;
-  let value = 0;
-  let inNumber = false;
-  let at = 0; // numbers read in the section
-  let pending = Buffer.alloc(0); // a section marker's search window
-  const strings = new Map();
-  let stringIndex = 0;
-  let inString = false;
-  let escaped = false;
-  let parts = null; // the string being kept
-  let stringsWanted = null;
-  const begin = (section) => {
-    state = section;
-    at = 0;
-    value = 0;
-    inNumber = false;
-  };
-  const stash = (index, number) => {
-    if (state === 'nodes') {
-      const field = index % meta.nodeFields;
-      const node = (index - field) / meta.nodeFields;
-      if (field === meta.nf.type) nodes.type[node] = number;
-      else if (field === meta.nf.name) nodes.name[node] = number;
-      else if (field === meta.nf.self) nodes.self[node] = number;
-      else if (field === meta.nf.edges) nodes.edgeCount[node] = number;
-    } else {
-      const field = index % meta.edgeFields;
-      const edge = (index - field) / meta.edgeFields;
-      if (field === meta.ef.type) edges.type[edge] = number;
-      else if (field === meta.ef.to) edges.to[edge] = number / meta.nodeFields;
-    }
-  };
-  // Numbers until the section's `]`; answers where it ended, or -1
-  const numbers = (chunk, from) => {
-    for (let i = from; i < chunk.length; i += 1) {
-      const byte = chunk[i];
-      if (byte >= 48 && byte <= 57) {
-        value = value * 10 + (byte - 48);
-        inNumber = true;
-        continue;
-      }
-      if (inNumber) {
-        stash(at, value);
-        at += 1;
-        value = 0;
-        inNumber = false;
-      }
-      if (byte === 93) return i + 1;
-    }
-    return -1;
-  };
-  // Looks for `marker` across chunks; answers the offset after it in `chunk`, or -1
-  const seek = (chunk, from, marker) => {
-    const window = Buffer.concat([pending, chunk.subarray(from)]);
-    const found = window.indexOf(marker);
-    if (found === -1) {
-      pending = window.subarray(Math.max(0, window.length - marker.length + 1));
-      return -1;
-    }
-    const after = found + marker.length - pending.length + from;
-    pending = Buffer.alloc(0);
-    return after;
-  };
-  const readStrings = (chunk, from) => {
-    let start = inString ? from : -1;
-    for (let i = from; i < chunk.length; i += 1) {
-      const byte = chunk[i];
-      if (inString) {
-        if (escaped) escaped = false;
-        else if (byte === 92) escaped = true;
-        else if (byte === 34) {
-          inString = false;
-          if (parts !== null) {
-            parts.push(chunk.subarray(start, i + 1));
-            strings.set(stringIndex, JSON.parse(Buffer.concat(parts).toString('utf8')));
-            parts = null;
-          }
-          stringIndex += 1;
-        }
-        continue;
-      }
-      if (byte === 34) {
-        inString = true;
-        start = i;
-        parts = stringsWanted.has(stringIndex) ? [] : null;
-      } else if (byte === 93) return true;
-    }
-    if (inString && parts !== null) parts.push(chunk.subarray(start));
-    return false;
-  };
-  for await (const chunk of createReadStream(path, { highWaterMark: chunkBytes })) {
-    let offset = 0;
-    while (offset < chunk.length && state !== 'done') {
-      if (state === 'head') {
-        const window = Buffer.concat([head, chunk.subarray(offset)]);
-        const found = window.indexOf(SECTION.nodes);
-        if (found === -1) {
-          head = window;
-          offset = chunk.length;
-          continue;
-        }
-        const text = window.subarray(0, found).toString('utf8').trim().replace(/,$/, '');
-        const { snapshot } = JSON.parse(`${text}}`);
-        meta = metaOf(snapshot);
-        nodes = { type: new Uint8Array(meta.nodeCount), name: new Uint32Array(meta.nodeCount), self: new Float64Array(meta.nodeCount), edgeCount: new Uint32Array(meta.nodeCount) };
-        edges = { type: new Uint8Array(meta.edgeCount), to: new Uint32Array(meta.edgeCount) };
-        offset = found + SECTION.nodes.length - head.length + offset;
-        head = Buffer.alloc(0);
-        begin('nodes');
-      } else if (state === 'nodes' || state === 'edges') {
-        const ended = numbers(chunk, offset);
-        if (ended === -1) offset = chunk.length;
-        else {
-          offset = ended;
-          if (state === 'nodes') begin('seek-edges');
-          else {
-            stringsWanted = wantStrings({ meta, nodes, edges }); // the graph is whole: the strings it names are known
-            begin('seek-strings');
-          }
-        }
-      } else if (state === 'seek-edges' || state === 'seek-strings') {
-        const found = seek(chunk, offset, state === 'seek-edges' ? SECTION.edges : SECTION.strings);
-        if (found === -1) offset = chunk.length;
-        else {
-          offset = found;
-          begin(state === 'seek-edges' ? 'edges' : 'strings');
-        }
-      } else if (state === 'strings') {
-        const done = readStrings(chunk, offset);
-        offset = chunk.length;
-        if (done) state = 'done';
-      }
-    }
+let wireNames = null;
+// The wire's event and command names (src/shared/ipc/wire-manifest.json), the names socket and window counters carry
+function wire() {
+  if (wireNames === null) {
+    const { entries } = JSON.parse(readFileSync(new URL('../src/shared/ipc/wire-manifest.json', import.meta.url), 'utf8'));
+    wireNames = new Set(Object.keys(entries).map((key) => key.slice(key.indexOf('.') + 1)));
   }
-  if (meta === null || state !== 'done') throw new Error('not a whole heap snapshot');
-  return { meta, nodes, edges, strings };
+  return wireNames;
 }
 
-function metaOf(snapshot) {
-  const { meta } = snapshot;
-  const nodeFields = meta.node_fields.length;
-  const edgeFields = meta.edge_fields.length;
-  const nodeTypes = meta.node_types[0];
-  const edgeTypes = meta.edge_types[0];
-  return {
-    nodeFields,
-    edgeFields,
-    nodeCount: snapshot.node_count,
-    edgeCount: snapshot.edge_count,
-    nodeTypes,
-    edgeTypes,
-    nf: { type: meta.node_fields.indexOf('type'), name: meta.node_fields.indexOf('name'), self: meta.node_fields.indexOf('self_size'), edges: meta.node_fields.indexOf('edge_count') },
-    ef: { type: meta.edge_fields.indexOf('type'), to: meta.edge_fields.indexOf('to_node') },
-  };
+/** A counter's name as the summary may carry it: its `#<session>` suffix dropped, an unknown value as `other`. */
+export function metricName(raw) {
+  const name = raw.split('#')[0];
+  if (PLAIN.has(name)) return name;
+  const tail = (prefix) => (name.startsWith(prefix) ? name.slice(prefix.length) : null);
+  let value;
+  if ((value = tail('frames.in.')) !== null) return `frames.in.${FRAME_TYPES.has(value) ? value : 'other'}`;
+  if ((value = tail('frames.delta.')) !== null) return `frames.delta.${DELTA_TYPES.has(value) ? value : 'other'}`;
+  if ((value = tail('socket.out.')) !== null) return `socket.out.${wire().has(value) || SOCKET_KINDS.has(value) ? value : 'other'}`;
+  if ((value = tail('windows.out.')) !== null) return `windows.out.${wire().has(value) ? value : 'other'}`;
+  if ((value = tail('time.')) !== null) return `time.${TIMERS.has(value) ? value : 'other'}`;
+  if ((value = tail('spawn.')) !== null) {
+    const dot = value.indexOf('.');
+    const binary = dot === -1 ? value : value.slice(0, dot);
+    const form = dot === -1 ? null : value.slice(dot + 1);
+    const known = SPAWN_BINARIES.has(binary) ? binary : 'other';
+    if (form === null) return `spawn.${known}`;
+    if (form === 'ms') return `spawn.${known}.ms`;
+    return `spawn.${known}.${known === 'git' && GIT_SUBCOMMANDS.has(form) ? form : 'other'}`;
+  }
+  return 'other';
 }
 
-// The dominator tree (Cooper, Harvey and Kennedy's iterative algorithm over a postorder, as DevTools builds it), each
-// object's retained size, and the retained size by class: a class counts an object only when no object of the same
-// class dominates it, so nested instances are not counted twice. A weak edge never retains; a shortcut only from the root.
-export function heapOwnersOf({ meta, nodes, edges }, { candidates = 100 } = {}) {
-  const n = meta.nodeCount;
-  const first = new Uint32Array(n + 1);
-  for (let i = 0; i < n; i += 1) first[i + 1] = first[i] + nodes.edgeCount[i];
-  const weak = meta.edgeTypes.indexOf('weak');
-  const shortcut = meta.edgeTypes.indexOf('shortcut');
-  const essential = (from, edge) => edges.type[edge] !== weak && (edges.type[edge] !== shortcut || from === 0);
-  // postorder from the root
-  const order = new Uint32Array(n);
-  const post = new Int32Array(n).fill(-1);
-  const cursor = new Uint32Array(n);
-  const stack = new Uint32Array(n);
-  const seen = new Uint8Array(n);
-  let top = 0;
-  let count = 0;
-  stack[top++] = 0;
-  seen[0] = 1;
-  cursor[0] = first[0];
-  while (top > 0) {
-    const node = stack[top - 1];
-    let next = -1;
-    for (let edge = cursor[node]; edge < first[node + 1]; edge += 1) {
-      const to = edges.to[edge];
-      if (!seen[to] && essential(node, edge)) {
-        cursor[node] = edge + 1;
-        next = to;
-        break;
-      }
-    }
-    if (next === -1) {
-      cursor[node] = first[node + 1];
-      top -= 1;
-      post[node] = count;
-      order[count] = node;
-      count += 1;
-    } else {
-      seen[next] = 1;
-      cursor[next] = first[next];
-      stack[top++] = next;
-    }
-  }
-  // predecessors of each reachable node, by postorder number
-  const predCount = new Uint32Array(count + 1);
-  for (let node = 0; node < n; node += 1) {
-    if (post[node] === -1) continue;
-    for (let edge = first[node]; edge < first[node + 1]; edge += 1) if (essential(node, edge) && post[edges.to[edge]] !== -1) predCount[post[edges.to[edge]] + 1] += 1;
-  }
-  for (let k = 0; k < count; k += 1) predCount[k + 1] += predCount[k];
-  const preds = new Uint32Array(predCount[count]);
-  const fill = predCount.slice(0, count);
-  for (let node = 0; node < n; node += 1) {
-    if (post[node] === -1) continue;
-    for (let edge = first[node]; edge < first[node + 1]; edge += 1) {
-      const to = post[edges.to[edge]];
-      if (essential(node, edge) && to !== -1) preds[fill[to]++] = post[node];
-    }
-  }
-  const root = count - 1;
-  const dom = new Int32Array(count).fill(-1);
-  dom[root] = root;
-  const intersect = (a, b) => {
-    while (a !== b) {
-      while (a < b) a = dom[a];
-      while (b < a) b = dom[b];
-    }
-    return a;
-  };
-  for (let changed = true; changed; ) {
-    changed = false;
-    for (let k = root - 1; k >= 0; k -= 1) {
-      let idom = -1;
-      for (let p = predCount[k]; p < predCount[k + 1]; p += 1) {
-        const pred = preds[p];
-        if (dom[pred] === -1) continue;
-        idom = idom === -1 ? pred : intersect(pred, idom);
-      }
-      if (idom !== -1 && dom[k] !== idom) {
-        dom[k] = idom;
-        changed = true;
-      }
-    }
-  }
-  const retained = new Float64Array(count);
-  for (let k = 0; k < count; k += 1) retained[k] = nodes.self[order[k]];
-  for (let k = 0; k < root; k += 1) retained[dom[k]] += retained[k];
-  // classes: an object's or closure's name, else its type
-  const object = meta.nodeTypes.indexOf('object');
-  const closure = meta.nodeTypes.indexOf('closure');
-  const classIds = new Map();
-  const classOf = new Uint32Array(count);
-  const keys = [];
-  for (let k = 0; k < count; k += 1) {
-    const node = order[k];
-    const type = nodes.type[node];
-    const key = type === object || type === closure ? `${type}:${nodes.name[node]}` : `t:${type}`;
-    let id = classIds.get(key);
-    if (id === undefined) {
-      id = keys.length;
-      classIds.set(key, id);
-      keys.push({ type, name: type === object || type === closure ? nodes.name[node] : null, count: 0, self: 0, retained: 0 });
-    }
-    classOf[k] = id;
-    keys[id].count += 1;
-    keys[id].self += nodes.self[node];
-  }
-  // retained by class, walking the dominator tree with each class's open count
-  const childCount = new Uint32Array(count + 1);
-  for (let k = 0; k < root; k += 1) childCount[dom[k] + 1] += 1;
-  for (let k = 0; k < count; k += 1) childCount[k + 1] += childCount[k];
-  const kids = new Uint32Array(Math.max(childCount[count], 1));
-  const place = childCount.slice(0, count);
-  for (let k = 0; k < root; k += 1) kids[place[dom[k]]++] = k;
-  const open = new Uint32Array(keys.length);
-  const walk = new Int32Array(2 * count + 1);
-  let depth = 0;
-  walk[depth++] = root;
-  while (depth > 0) {
-    const item = walk[--depth];
-    if (item < 0) {
-      open[classOf[~item]] -= 1;
-      continue;
-    }
-    const id = classOf[item];
-    if (open[id] === 0) keys[id].retained += retained[item];
-    open[id] += 1;
-    walk[depth++] = ~item;
-    for (let c = childCount[item]; c < childCount[item + 1]; c += 1) walk[depth++] = kids[c];
-  }
-  const synthetic = meta.nodeTypes.indexOf('synthetic');
-  const ranked = keys.filter((key) => key.type !== synthetic).sort((a, b) => b.retained - a.retained).slice(0, candidates);
-  return { totalBytes: retained[root], reachable: count, ranked };
-}
+const gaugeName = (name) => (GAUGES.has(name) ? name : /^(git|files)\.holds\./.test(name) ? `${name.split('.')[0]}.holds.other` : 'other');
+const appType = (type) => (APP_TYPES.has(type) ? type : 'other');
 
-const CODE_NAME = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/;
-
-/** A heap snapshot's top owners: constructor and function names with counts and sizes, and nothing else of its strings. */
-export async function heapOwners(path, { top = 30, chunkBytes } = {}) {
-  let found = null;
-  const snapshot = await readHeapSnapshot(path, (graph) => {
-    found = heapOwnersOf(graph);
-    return new Set(found.ranked.filter((key) => key.name !== null).map((key) => key.name));
-  }, chunkBytes);
-  const { nodeTypes } = snapshot.meta;
-  const merged = new Map();
-  for (const key of found.ranked) {
-    const typeName = nodeTypes[key.type];
-    let name = `(${typeName})`;
-    if (key.name !== null) {
-      const text = snapshot.strings.get(key.name);
-      name = typeof text === 'string' && text.length <= 80 && CODE_NAME.test(text) ? text : key.type === nodeTypes.indexOf('closure') ? '(anonymous closure)' : '(object)';
-      if (typeName === 'closure' && name !== '(anonymous closure)') name = `${name}()`;
-    }
-    const entry = merged.get(name) ?? { name, count: 0, selfKiB: 0, retainedKiB: 0 };
-    entry.count += key.count;
-    entry.selfKiB += key.self / 1_024;
-    entry.retainedKiB += key.retained / 1_024;
-    merged.set(name, entry);
-  }
-  const owners = [...merged.values()].sort((a, b) => b.retainedKiB - a.retainedKiB).slice(0, top).map((entry) => ({ ...entry, selfKiB: Math.round(entry.selfKiB), retainedKiB: Math.round(entry.retainedKiB) }));
-  return { totalKiB: Math.round(found.totalBytes / 1_024), objects: found.reachable, owners };
+// A machine reading's role, in footprint.ts's forms, its process type from Electron's list
+function footprintRole(role) {
+  if (typeof role !== 'string') return null;
+  if (ROLES.includes(role) || role === 'session-host') return role;
+  const match = /^(app|render-host)\.(.+)$/.exec(role);
+  return match ? `${match[1]}.${appType(match[2])}` : null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The day's reduction
 
-// A counter's, gauge's or process type's name is kept only as code words: dot-separated words that start with a letter,
-// with no run of three digits, so an id, a path or a person's text that found its way into a name never leaves
-const codeName = (name) => typeof name === 'string' && name.length <= 120 && !/\d{3}/.test(name) && name.split('.').every((word) => /^[A-Za-z][A-Za-z0-9_:-]{0,47}$/.test(word));
-const cleanName = (name) => {
-  const bare = name.split('#')[0]; // a `#<session>` suffix names a session
-  return codeName(bare) ? bare : null;
-};
 const kib = (bytes) => Math.round(bytes / 1_024);
 const round = (value, places = 2) => Math.round(value * 10 ** places) / 10 ** places;
+const numberOrNull = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 
 async function* lines(path) {
-  const input = createReadStream(path, { encoding: 'utf8' });
+  const input = createReadStream(path, { encoding: 'utf8', flags: constants.O_RDONLY | constants.O_NOFOLLOW });
   for await (const text of createInterface({ input, crlfDelay: Infinity })) {
     if (text.trim() === '') continue;
     try {
@@ -770,7 +561,8 @@ function firstAt(path) {
   }
 }
 
-// A cumulative series' growth, a restart (a value below the last) counting from zero again
+// A counter's growth since its last reading in the same process; a value below the last is a probe started again in
+// that process, counting from zero (a counter starts at zero with its probe, so the first reading is growth)
 const grown = (now, before) => (before === undefined ? now : now >= before ? now - before : now);
 
 const percentileBucket = (buckets, fraction) => {
@@ -784,90 +576,118 @@ const percentileBucket = (buckets, fraction) => {
   return BUCKET_LABELS.at(-1);
 };
 
-const hourMap = () => new Map(); // hour → pid → value
-const setAt = (map, hour, pid, value) => {
-  if (!map.has(hour)) map.set(hour, new Map());
-  map.get(hour).set(pid, value);
-};
+// A role's value at each hour: the observation with the latest timestamp in it, whichever of the role's processes made
+// it, so a restarted process's older pid never stands for the hour its successor ran in
+class Latest {
+  constructor() {
+    this.byHour = new Map();
+  }
+  offer(hour, at, value) {
+    const held = this.byHour.get(hour);
+    if (held === undefined || at > held.at) this.byHour.set(hour, { at, value });
+  }
+  at(hour) {
+    return this.byHour.get(hour)?.value;
+  }
+  get size() {
+    return this.byHour.size;
+  }
+  values() {
+    return [...this.byHour.values()].map(({ value }) => value);
+  }
+}
+
+function runsOf(sortedNumbers) {
+  const runs = [];
+  for (const n of sortedNumbers) {
+    const run = runs.at(-1);
+    if (run !== undefined && run[1] >= n - 1) run[1] = n;
+    else runs.push([n, n]);
+  }
+  return runs;
+}
 
 /** The day's summary (Interfaces §C) from the probe's line files in `dir` and the daemons' heap owners. */
 export async function reduceDay(dir, heapByRole = {}) {
   const files = readdirSync(dir).flatMap((name) => {
     const match = LINE_FILE.exec(name);
-    return match ? [{ role: match[1], pid: Number(match[2]), path: join(dir, name) }] : [];
+    if (!match || !lstatSync(join(dir, name)).isFile()) return [];
+    return [{ role: match[1], pid: Number(match[2]), path: join(dir, name) }];
   });
   const starts = files.map(({ path }) => firstAt(path)).filter((at) => typeof at === 'number');
-  if (starts.length === 0) return { kind: 'maws-load-day', version: 1, unavailable: 'no probe line was read' };
+  if (starts.length === 0) return { kind: 'maws-load-day', version: 2, unavailable: 'no probe line was read' };
   const origin = Math.min(...starts);
   let last = origin;
   const hourOf = (at) => Math.floor((at - origin) / HOUR_MS);
   const minuteOf = (at) => Math.floor((at - origin) / MINUTE_MS);
-  const processes = Object.fromEntries(ROLES.map((role) => [role, 0]));
-  const heap = Object.fromEntries(ROLES.map((role) => [role, hourMap()]));
-  const cpu = Object.fromEntries(ROLES.map((role) => [role, new Map()])); // hour → seconds
-  const loop = Object.fromEntries(ROLES.map((role) => [role, { p99: [], max: 0 }]));
-  const gauges = Object.fromEntries(ROLES.map((role) => [role, hourMap()])); // hour → pid → {name: value}
-  const counters = Object.fromEntries(ROLES.map((role) => [role, new Map()])); // name → { n, bytes }
+  const each = (make) => Object.fromEntries(ROLES.map((role) => [role, make()]));
+  const processes = each(() => 0);
+  const reported = each(() => new Set()); // hours in which the role wrote a line
+  const heap = each(() => new Latest());
+  const cpu = each(() => new Map()); // hour → seconds
+  const loop = each(() => ({ p99: [], max: 0 }));
+  const gauges = each(() => new Latest());
+  const counters = each(() => new Map()); // name → { n, bytes }
+  const app = { main: new Latest(), 'render-host': new Latest() };
   const hist = new Map(); // name → buckets grown
-  const footprint = new Map(); // hour → { roles, unread }
+  const footprint = new Latest(); // mawsd's machine readings
   const pressure = new Map(); // minute → level
   let machineSeen = false;
-  const engines = new Map(); // hour → entries
-  const treeOf = new Map(); // a session host's pid → its tree's number
+  const engines = new Latest();
+  const treeOf = new Map(); // a session host's pid → its tree's number, by first appearance in time
   const share = { all: [0, 0], three: [0, 0] }; // children, whole trees
-  const app = hourMap(); // hour → pid → { role, types }
   let resumes = [];
   let engineHostSeen = false;
   const extensionSpans = new Map(); // a pid main marked as an extension's → [first, last] at
   const views = []; // main's views.loaded: [at, value]
-  const appFootprints = []; // mawsd's readings of app.* processes: { at, entries: [pid, KiB] }
-  for (const { role, pid, path } of files) {
+  const appReadings = []; // mawsd's readings of app processes: { at, entries: Map pid → KiB or null }
+  const engineLines = []; // [at, hour, engines], numbered in time order below
+  for (const { role, path } of files) {
     processes[role] += 1;
-    const before = new Map(); // a cumulative value's last reading in this file, by key
+    const seen = new Map(); // a cumulative value's last reading in this process, by key
     for await (const line of lines(path)) {
       last = Math.max(last, line.at);
       const hour = hourOf(line.at);
-      if (typeof line.mem?.heapUsed === 'number') setAt(heap[role], hour, pid, line.mem.heapUsed);
+      reported[role].add(hour);
+      if (typeof line.mem?.heapUsed === 'number') heap[role].offer(hour, line.at, line.mem.heapUsed);
       if (typeof line.cpu?.user === 'number' && typeof line.cpu?.system === 'number') {
+        // cumulative since the process started: only what it used after its first line counts
         const total = line.cpu.user + line.cpu.system;
-        cpu[role].set(hour, (cpu[role].get(hour) ?? 0) + grown(total, before.get('cpu')) / 1e6);
-        before.set('cpu', total);
+        const previous = seen.get('cpu');
+        if (previous !== undefined) cpu[role].set(hour, (cpu[role].get(hour) ?? 0) + Math.max(0, total - previous) / 1e6);
+        seen.set('cpu', total);
       }
       if (typeof line.loop?.p99 === 'number') {
         loop[role].p99.push(line.loop.p99);
-        loop[role].max = Math.max(loop[role].max, line.loop.max ?? 0);
+        loop[role].max = Math.max(loop[role].max, numberOrNull(line.loop.max) ?? 0);
       }
       if (typeof line.gauges === 'object' && line.gauges !== null) {
         const named = {};
-        for (const [name, value] of Object.entries(line.gauges)) if (codeName(name) && typeof value === 'number') named[name] = value;
-        setAt(gauges[role], hour, pid, named);
+        for (const [name, value] of Object.entries(line.gauges)) if (typeof value === 'number') named[gaugeName(name)] = (named[gaugeName(name)] ?? 0) + value;
+        gauges[role].offer(hour, line.at, named);
       }
       if (typeof line.counters === 'object' && line.counters !== null) {
         for (const [raw, value] of Object.entries(line.counters)) {
-          const name = cleanName(raw);
-          if (name === null || typeof value?.n !== 'number') continue;
+          if (typeof value?.n !== 'number') continue;
+          const name = metricName(raw);
           const total = counters[role].get(name) ?? { n: 0, bytes: null };
-          total.n += grown(value.n, before.get(`n${raw}`));
-          before.set(`n${raw}`, value.n);
+          total.n += grown(value.n, seen.get(`n${raw}`));
+          seen.set(`n${raw}`, value.n);
           if (typeof value.bytes === 'number') {
-            total.bytes = (total.bytes ?? 0) + grown(value.bytes, before.get(`b${raw}`));
-            before.set(`b${raw}`, value.bytes);
+            total.bytes = (total.bytes ?? 0) + grown(value.bytes, seen.get(`b${raw}`));
+            seen.set(`b${raw}`, value.bytes);
           }
           counters[role].set(name, total);
         }
       }
-      if (typeof line.hist === 'object' && line.hist !== null) {
-        for (const [raw, buckets] of Object.entries(line.hist)) {
-          const name = cleanName(raw);
-          if (name === null || !Array.isArray(buckets)) continue;
-          const total = hist.get(name) ?? new Array(BUCKET_LABELS.length).fill(0);
-          buckets.slice(0, BUCKET_LABELS.length).forEach((n, i) => {
-            if (typeof n !== 'number') return;
-            total[i] += grown(n, before.get(`h${raw}.${i}`));
-            before.set(`h${raw}.${i}`, n);
-          });
-          hist.set(name, total);
-        }
+      if (Array.isArray(line.hist?.['rows.active'])) {
+        const total = hist.get('rows.active') ?? new Array(BUCKET_LABELS.length).fill(0);
+        line.hist['rows.active'].slice(0, BUCKET_LABELS.length).forEach((n, i) => {
+          if (typeof n !== 'number') return;
+          total[i] += grown(n, seen.get(`h${i}`));
+          seen.set(`h${i}`, n);
+        });
+        hist.set('rows.active', total);
       }
       if (role === 'mawsd' && typeof line.machine === 'object' && line.machine !== null) {
         machineSeen = true;
@@ -875,66 +695,65 @@ export async function reduceDay(dir, heapByRole = {}) {
         if (Array.isArray(line.machine.processes)) {
           const roles = {};
           let unread = 0;
+          const entries = new Map();
           for (const entry of line.machine.processes) {
-            const name = typeof entry?.role === 'string' ? footprintRole(entry.role) : null;
+            const name = footprintRole(entry?.role);
             if (name === null) continue;
-            if (typeof entry.footprintKiB === 'number') roles[name] = (roles[name] ?? 0) + entry.footprintKiB;
+            const kibs = numberOrNull(entry.footprintKiB);
+            if (kibs !== null) roles[name] = (roles[name] ?? 0) + kibs;
             else unread += 1;
+            if (name.startsWith('app.') && Number.isInteger(entry.pid)) entries.set(entry.pid, kibs);
           }
-          footprint.set(hour, { roles, unread });
-          appFootprints.push({ at: line.at, entries: line.machine.processes.filter((entry) => typeof entry?.role === 'string' && entry.role.startsWith('app.') && typeof entry.footprintKiB === 'number').map((entry) => [entry.pid, entry.footprintKiB]) });
+          footprint.offer(hour, line.at, { roles, unread });
+          appReadings.push({ at: line.at, entries });
         }
       }
       if (role === 'engine-host') {
         engineHostSeen = true;
-        if (Array.isArray(line.engines)) {
-          const trees = line.engines.filter((entry) => typeof entry === 'object' && entry !== null).map((entry) => {
-            const host = typeof entry.hostPid === 'number' ? entry.hostPid : null;
-            if (host !== null && !treeOf.has(host)) treeOf.set(host, treeOf.size + 1);
-            return { tree: host === null ? null : treeOf.get(host), engineKiB: numberOrNull(entry.rssKiB), childrenKiB: numberOrNull(entry.childrenKiB) };
-          });
-          engines.set(hour, trees);
-          for (const { engineKiB, childrenKiB } of trees) {
-            if (engineKiB === null || childrenKiB === null) continue;
-            share.all[0] += childrenKiB;
-            share.all[1] += engineKiB + childrenKiB;
-            if (trees.length >= 3) {
-              share.three[0] += childrenKiB;
-              share.three[1] += engineKiB + childrenKiB;
-            }
-          }
-        }
-        if (Array.isArray(line.resumes)) resumes = resumes.concat(line.resumes.filter((entry) => typeof entry?.ms === 'number').map((entry) => ({ ms: entry.ms, sizeMiB: numberOrNull(entry.sizeMiB) })));
+        if (Array.isArray(line.engines)) engineLines.push([line.at, hour, line.engines.filter((entry) => typeof entry === 'object' && entry !== null)]);
+        if (Array.isArray(line.resumes)) resumes = resumes.concat(line.resumes.filter((entry) => typeof entry?.ms === 'number').map((entry) => ({ at: line.at, ms: entry.ms, sizeMiB: numberOrNull(entry.sizeMiB) })));
       }
       if ((role === 'main' || role === 'render-host') && Array.isArray(line.app)) {
         const types = {};
         for (const entry of line.app) {
-          const type = codeName(entry?.type) ? entry.type : 'other';
-          const one = (types[type] ??= { count: 0, workingSetKiB: 0 });
+          const one = (types[appType(entry?.type)] ??= { count: 0, workingSetKiB: 0 });
           one.count += 1;
-          if (typeof entry.workingSetKiB === 'number') one.workingSetKiB += entry.workingSetKiB;
-        }
-        setAt(app, hour, pid, { role, types });
-        if (role === 'main') {
-          for (const entry of line.app) {
-            if (entry?.ext !== true || !Number.isInteger(entry.pid)) continue;
+          one.workingSetKiB += numberOrNull(entry?.workingSetKiB) ?? 0;
+          if (role === 'main' && entry?.ext === true && Number.isInteger(entry.pid)) {
             const span = extensionSpans.get(entry.pid);
-            if (span === undefined) extensionSpans.set(entry.pid, [line.at, line.at]);
-            else span[1] = line.at;
+            extensionSpans.set(entry.pid, span === undefined ? [line.at, line.at] : [Math.min(span[0], line.at), Math.max(span[1], line.at)]);
           }
         }
+        app[role].offer(hour, line.at, types);
       }
       if (role === 'main' && typeof line.gauges?.['views.loaded'] === 'number') views.push([line.at, line.gauges['views.loaded']]);
+    }
+  }
+  // the engine trees, numbered by their session host's first appearance in time
+  engineLines.sort((a, b) => a[0] - b[0]);
+  for (const [at, hour, entries] of engineLines) {
+    const trees = entries.map((entry) => {
+      const host = Number.isInteger(entry.hostPid) ? entry.hostPid : null;
+      if (host !== null && !treeOf.has(host)) treeOf.set(host, treeOf.size + 1);
+      return { tree: host === null ? null : treeOf.get(host), engineKiB: numberOrNull(entry.rssKiB), childrenKiB: numberOrNull(entry.childrenKiB) };
+    });
+    engines.offer(hour, at, trees);
+    for (const { engineKiB, childrenKiB } of trees) {
+      if (engineKiB === null || childrenKiB === null) continue;
+      share.all[0] += childrenKiB;
+      share.all[1] += engineKiB + childrenKiB;
+      if (trees.length >= 3) {
+        share.three[0] += childrenKiB;
+        share.three[1] += engineKiB + childrenKiB;
+      }
     }
   }
   const hours = Math.max(1, hourOf(last) + 1);
   const coveredHours = round((last - origin) / HOUR_MS);
   const minutes = Math.max(1, (last - origin) / MINUTE_MS);
+  const perHourOf = Math.max(coveredHours, 1 / 60);
   const hourList = Array.from({ length: hours }, (_, hour) => hour);
-  const sumByHour = (map, read) => hourList.map((hour) => {
-    const pids = map.get(hour);
-    return pids === undefined ? null : [...pids.values()].reduce((sum, value) => sum + read(value), 0);
-  });
+  const present = ROLES.filter((role) => processes[role] > 0);
   const allCounters = new Map();
   for (const role of ROLES) for (const [name, value] of counters[role]) {
     const total = allCounters.get(name) ?? { n: 0, bytes: null };
@@ -943,17 +762,26 @@ export async function reduceDay(dir, heapByRole = {}) {
     allCounters.set(name, total);
   }
   const counter = (name) => allCounters.get(name) ?? { n: 0, bytes: null };
-  const summary = { kind: 'maws-load-day', version: 1, hours: coveredHours, processes };
+  const summary = { kind: 'maws-load-day', version: 2, hours: coveredHours, processes };
+
+  // which roles reported over which hours: a stretch with mawsd and no main is a daemon-only one (the app quit)
+  summary.reported = { note: 'hours, counted from the first line, in which each role wrote a line, as runs [from, to]; mawsd with no main is a stretch with the app quit', byRole: Object.fromEntries(ROLES.map((role) => [role, runsOf([...reported[role]].sort((a, b) => a - b))])) };
 
   summary.footprint = !machineSeen
     ? { unavailable: 'no machine reading from mawsd' }
     : footprint.size === 0
       ? { unavailable: 'the probe read no footprint' }
-      : { unit: 'KiB', note: 'each hour: the last reading in it; engines are under engines', byHour: hourList.map((hour) => (footprint.has(hour) ? { hour, total: Object.values(footprint.get(hour).roles).reduce((sum, n) => sum + n, 0), unread: footprint.get(hour).unread, roles: footprint.get(hour).roles } : { hour, unavailable: 'no reading this hour' })) };
+      : { unit: 'KiB', note: 'each hour: the latest reading in it; engines are under engines', byHour: hourList.map((hour) => {
+        const reading = footprint.at(hour);
+        return reading === undefined ? { hour, unavailable: 'no reading this hour' } : { hour, total: Object.values(reading.roles).reduce((sum, n) => sum + n, 0), unread: reading.unread, roles: reading.roles };
+      }) };
 
-  summary.heap = { unit: 'KiB', note: 'heap used; each hour: the last line of each process in it', byRole: Object.fromEntries(ROLES.filter((role) => processes[role] > 0).map((role) => [role, sumByHour(heap[role], kib)])) };
+  summary.heap = { unit: 'KiB', note: 'heap used; each hour: the latest line of the role in it', byRole: Object.fromEntries(present.map((role) => [role, hourList.map((hour) => {
+    const used = heap[role].at(hour);
+    return used === undefined ? null : kib(used);
+  })])) };
 
-  summary.cpu = { unit: 'CPU seconds', byRole: Object.fromEntries(ROLES.filter((role) => processes[role] > 0).map((role) => [role, { perHour: round([...cpu[role].values()].reduce((sum, n) => sum + n, 0) / Math.max(coveredHours, 1 / 60)), byHour: hourList.map((hour) => (cpu[role].has(hour) ? round(cpu[role].get(hour)) : null)) }])) };
+  summary.cpu = { unit: 'CPU seconds', note: 'used after each process\'s first line', byRole: Object.fromEntries(present.map((role) => [role, { perHour: round([...cpu[role].values()].reduce((sum, n) => sum + n, 0) / perHourOf), byHour: hourList.map((hour) => (cpu[role].has(hour) ? round(cpu[role].get(hour)) : null)) }])) };
 
   summary.loop = { unit: 'ms', byRole: Object.fromEntries(ROLES.filter((role) => loop[role].p99.length > 0).map((role) => [role, { p99Median: median(loop[role].p99), max: loop[role].max }])) };
 
@@ -964,7 +792,10 @@ export async function reduceDay(dir, heapByRole = {}) {
         trees: treeOf.size,
         childrenShare: share.all[1] === 0 ? null : round(share.all[0] / share.all[1], 3),
         childrenShareAtThreeOrMoreLive: share.three[1] === 0 ? null : round(share.three[0] / share.three[1], 3),
-        byHour: hourList.map((hour) => (engines.has(hour) ? { hour, live: engines.get(hour).length, trees: engines.get(hour) } : { hour, unavailable: 'no line this hour' })),
+        byHour: hourList.map((hour) => {
+          const trees = engines.at(hour);
+          return trees === undefined ? { hour, unavailable: 'no line this hour' } : { hour, live: trees.length, trees };
+        }),
       };
 
   const rows = hist.get('rows.active');
@@ -984,67 +815,51 @@ export async function reduceDay(dir, heapByRole = {}) {
         ping: { n: counter('frames.ping').n, share: streamFrames === 0 ? null : round(counter('frames.ping').n / streamFrames, 3) },
       };
 
-  summary.largeFrames = !engineHostSeen ? { unavailable: 'no engine host line was read' } : { note: 'inbound engine frames over 256 KiB', total: counter('frames.large').n, perHour: round(counter('frames.large').n / Math.max(coveredHours, 1 / 60)), kibPerHour: round(kib(counter('frames.large').bytes ?? 0) / Math.max(coveredHours, 1 / 60)) };
+  summary.largeFrames = !engineHostSeen ? { unavailable: 'no engine host line was read' } : { note: 'inbound engine frames over 256 KiB', total: counter('frames.large').n, perHour: round(counter('frames.large').n / perHourOf), kibPerHour: round(kib(counter('frames.large').bytes ?? 0) / perHourOf) };
 
   const spawns = [...allCounters].filter(([name]) => name.startsWith('spawn.') && !name.endsWith('.ms'));
-  summary.spawns = { unit: 'per minute', byForm: Object.fromEntries(spawns.map(([name, value]) => {
-    const ms = counter(`${name}.ms`).n;
-    return [name.slice('spawn.'.length), { perMinute: round(value.n / minutes, 3), ...(allCounters.has(`${name}.ms`) && { msEach: value.n === 0 ? null : round(ms / value.n, 1) }) }];
-  })) };
+  summary.spawns = { unit: 'per minute', byForm: Object.fromEntries(spawns.map(([name, value]) => [name.slice('spawn.'.length), { perMinute: round(value.n / minutes, 3), ...(allCounters.has(`${name}.ms`) && { msEach: value.n === 0 ? null : round(counter(`${name}.ms`).n / value.n, 1) }) }])) };
 
-  summary.resumes = !engineHostSeen ? { unavailable: 'no engine host line was read' } : { note: 'milliseconds from start to ready; the transcript\'s size as a doubling bucket in MiB', list: resumes };
+  summary.resumes = !engineHostSeen ? { unavailable: 'no engine host line was read' } : { note: 'milliseconds from start to ready; the transcript\'s size as a doubling bucket in MiB', list: resumes.sort((a, b) => a.at - b.at).map(({ ms, sizeMiB }) => ({ ms, sizeMiB })) };
 
   summary.heapByOwner = Object.fromEntries(DAEMONS.map((role) => [role, heapByRole[role] ?? { unavailable: 'no heap snapshot' }]));
 
-  summary.app = app.size === 0 ? { unavailable: 'no app line from main or the render host' } : { unit: 'KiB working set', note: 'each hour: the last line of main and of the render host in it', byHour: hourList.map((hour) => {
-    const pids = app.get(hour);
-    if (pids === undefined) return { hour, unavailable: 'no line this hour' };
-    const byRole = {};
-    for (const { role, types } of pids.values()) {
-      const into = (byRole[role] ??= {});
-      for (const [type, value] of Object.entries(types)) {
-        const one = (into[type] ??= { count: 0, workingSetKiB: 0 });
-        one.count += value.count;
-        one.workingSetKiB += value.workingSetKiB;
-      }
-    }
-    return { hour, ...byRole };
+  summary.app = app.main.size + app['render-host'].size === 0 ? { unavailable: 'no app line from main or the render host' } : { unit: 'KiB working set', note: 'each hour: the latest line of main and of the render host in it', byHour: hourList.map((hour) => {
+    const roles = Object.fromEntries(['main', 'render-host'].filter((role) => app[role].at(hour) !== undefined).map((role) => [role, app[role].at(hour)]));
+    return Object.keys(roles).length === 0 ? { hour, unavailable: 'no line this hour' } : { hour, ...roles };
   }) };
 
-  summary.extensions = processes.main === 0 ? { unavailable: 'no line from main' } : !machineSeen ? { unavailable: 'no machine reading from mawsd' } : extensionReading(extensionSpans, views, appFootprints);
+  summary.extensions = processes.main === 0 ? { unavailable: 'no line from main' } : !machineSeen ? { unavailable: 'no machine reading from mawsd' } : extensionReading(extensionSpans, views, appReadings);
 
-  summary.gauges = Object.fromEntries(ROLES.filter((role) => gauges[role].size > 0).map((role) => [role, hourList.map((hour) => {
-    const pids = gauges[role].get(hour);
-    if (pids === undefined) return null;
-    const total = {};
-    for (const named of pids.values()) for (const [name, value] of Object.entries(named)) total[name] = (total[name] ?? 0) + value;
-    return total;
-  })]));
+  summary.gauges = Object.fromEntries(ROLES.filter((role) => gauges[role].size > 0).map((role) => [role, hourList.map((hour) => gauges[role].at(hour) ?? null)]));
 
   summary.pressure = !machineSeen
     ? { unavailable: 'no machine reading from mawsd' }
-    : { note: 'the memory-pressure level by minute from the first line (1 normal, 2 warning, 4 critical), as runs [from, to, level]; minutes with no reading are left out', minutesByLevel: countBy([...pressure.values()]), runs: runsOf(pressure) };
+    : { note: 'the memory-pressure level by minute from the first line (1 normal, 2 warning, 4 critical), as runs [from, to, level]; minutes with no reading are left out', minutesByLevel: countBy([...pressure.values()]), runs: levelRuns(pressure) };
 
   summary.counters = { unit: 'per minute, the day\'s total over its minutes', byRole: Object.fromEntries(ROLES.filter((role) => counters[role].size > 0).map((role) => [role, Object.fromEntries([...counters[role]].sort(([a], [b]) => a.localeCompare(b)).map(([name, value]) => [name, { perMinute: round(value.n / minutes, 3), ...(value.bytes !== null && { kibPerMinute: round(kib(value.bytes) / minutes, 1) }) }]))])) };
 
+  const footprintValues = footprint.values();
+  const footprintRoles = new Set(footprintValues.flatMap(({ roles }) => Object.keys(roles)));
   const meanFootprint = (role) => {
-    const values = [...footprint.values()].map(({ roles }) => roles[role]).filter((n) => typeof n === 'number');
+    const values = footprintValues.map(({ roles }) => roles[role]).filter((n) => typeof n === 'number');
     return values.length === 0 ? null : Math.round(values.reduce((sum, n) => sum + n, 0) / values.length);
   };
-  const footprintRoles = new Set([...footprint.values()].flatMap(({ roles }) => Object.keys(roles)));
   const enginesMean = (() => {
-    const values = [...engines.values()].map((trees) => trees.reduce((sum, { engineKiB, childrenKiB }) => sum + (engineKiB ?? 0) + (childrenKiB ?? 0), 0));
+    const values = engines.values().map((trees) => trees.reduce((sum, { engineKiB, childrenKiB }) => sum + (engineKiB ?? 0) + (childrenKiB ?? 0), 0));
     return values.length === 0 ? null : Math.round(values.reduce((sum, n) => sum + n, 0) / values.length);
   })();
-  summary.ranked = [...[...footprintRoles].map((role) => ({ role, meanKiB: meanFootprint(role), cpuPerHour: ROLES.includes(role) ? (summary.cpu.byRole[role]?.perHour ?? null) : null })), ...(enginesMean === null ? [] : [{ role: 'engines (resident)', meanKiB: enginesMean, cpuPerHour: null }])].sort((a, b) => (b.meanKiB ?? 0) - (a.meanKiB ?? 0));
+  summary.ranked = [...[...footprintRoles].map((role) => ({ role, meanKiB: meanFootprint(role), cpuPerHour: summary.cpu.byRole[role]?.perHour ?? null })), ...(enginesMean === null ? [] : [{ role: 'engines (resident)', meanKiB: enginesMean, cpuPerHour: null }])].sort((a, b) => (b.meanKiB ?? 0) - (a.meanKiB ?? 0));
   return summary;
 }
 
-// Design §9's live floor: the footprint of the app processes main marked as hosting an extension, at each machine reading
-// (a pid counts while main named it, give or take a minute, since mawsd reads main's last line), in total and over the
-// readings when main's views.loaded gauge last read 0 (no browser tab loaded)
+// Design §9's live floor: the footprint of the app processes main marked as hosting an extension, at each machine
+// reading (a pid counts from main's first line naming it to its last, give or take a minute, since mawsd reads main's
+// last line), in total and over the readings when main's views.loaded gauge last read 0 (no browser tab loaded). A
+// marked process the reading names with no footprint, or does not name inside its span, is an unread sample, never 0.
 function extensionReading(spans, views, readings) {
-  if (spans.size === 0) return { processes: 0, note: 'main marked no extension process' };
+  const note = 'physical footprint of the app processes main marked as hosting an extension (a background page, or a page at a chrome-extension:// URL), at each machine reading; a floor: an extension whose background is a Manifest V3 service worker alone has no page, and is counted only while one of its pages is open. noTabLoaded: the readings while no browser tab was loaded';
+  if (spans.size === 0) return { note, processes: 0, unavailable: 'main marked no extension process' };
   views.sort((a, b) => a[0] - b[0]);
   const viewsAt = (at) => {
     let low = 0;
@@ -1059,29 +874,37 @@ function extensionReading(spans, views, readings) {
     }
     return found;
   };
-  const all = [];
-  const noTab = [];
+  const stats = () => ({ readings: 0, totals: [], samplesRead: 0, samplesUnread: 0 });
+  const all = stats();
+  const noTab = stats();
   for (const { at, entries } of readings) {
     let total = 0;
-    for (const [pid, footprintKiB] of entries) {
-      const span = spans.get(pid);
-      if (span !== undefined && at >= span[0] - MINUTE_MS && at <= span[1] + MINUTE_MS) total += footprintKiB;
+    let read = 0;
+    let unread = 0;
+    for (const [pid, [from, to]] of spans) {
+      const named = entries.has(pid);
+      if (named && at >= from - MINUTE_MS && at <= to + MINUTE_MS) {
+        const footprintKiB = entries.get(pid);
+        if (footprintKiB === null) unread += 1;
+        else {
+          total += footprintKiB;
+          read += 1;
+        }
+      } else if (!named && at >= from && at <= to) unread += 1;
     }
-    all.push(total);
-    if (viewsAt(at) === 0) noTab.push(total);
+    if (read + unread === 0) continue;
+    for (const into of viewsAt(at) === 0 ? [all, noTab] : [all]) {
+      into.readings += 1;
+      into.totals.push(total);
+      into.samplesRead += read;
+      into.samplesUnread += unread;
+    }
   }
-  const stats = (values) => (values.length === 0 ? { readings: 0, unavailable: 'no reading' } : { readings: values.length, meanKiB: Math.round(values.reduce((sum, n) => sum + n, 0) / values.length), maxKiB: Math.max(...values) });
-  return { unit: 'KiB', note: 'physical footprint of the processes main marked as hosting an extension, at each machine reading; noTabLoaded: the readings while no browser tab was loaded', processes: spans.size, ...stats(all), noTabLoaded: stats(noTab) };
+  const summarized = ({ readings: count, totals, samplesRead, samplesUnread }) => (count === 0
+    ? { readings: 0, unavailable: 'no reading' }
+    : { readings: count, meanKiB: Math.round(totals.reduce((sum, n) => sum + n, 0) / count), maxKiB: Math.max(...totals), samplesRead, samplesUnread, partial: samplesUnread > 0 });
+  return { unit: 'KiB', note, processes: spans.size, ...summarized(all), noTabLoaded: summarized(noTab) };
 }
-
-// A machine reading's role, kept only in its known forms (footprint.ts's)
-function footprintRole(role) {
-  if (ROLES.includes(role) || role === 'session-host') return role;
-  const match = /^(app|render-host)\.(.+)$/.exec(role);
-  return match && codeName(match[2]) ? role : null;
-}
-
-const numberOrNull = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 
 function median(values) {
   const sorted = [...values].sort((a, b) => a - b);
@@ -1095,7 +918,7 @@ function countBy(values) {
   return counts;
 }
 
-function runsOf(byMinute) {
+function levelRuns(byMinute) {
   const runs = [];
   for (const minute of [...byMinute.keys()].sort((a, b) => a - b)) {
     const level = byMinute.get(minute);
@@ -1109,52 +932,91 @@ function runsOf(byMinute) {
 // ---------------------------------------------------------------------------------------------------------------------
 // summarize
 
+// A new request file for `role`, made only by this call (never through a symlink); answers its modification time
+function request(dir, role) {
+  const path = join(dir, `snapshot-request-${role}`);
+  try {
+    unlinkSync(path); // an earlier request nobody served: this one replaces it
+  } catch {
+    // none
+  }
+  return writeNew(path, '').mtimeMs;
+}
+
+// A snapshot of `target` written after its request: a new name, a regular file of this user's, no older than the request
+function snapshotOf(dir, { role, pid, before: existing, requestedAt }) {
+  for (const name of readdirSync(dir)) {
+    const match = SNAPSHOT.exec(name);
+    if (!match || match[1] !== role || Number(match[2]) !== pid || existing.has(name)) continue;
+    const stat = lstatSync(join(dir, name));
+    if (stat.isFile() && stat.uid === process.getuid() && stat.mtimeMs >= requestedAt) return join(dir, name);
+  }
+  return null;
+}
+
 /** Asks each daemon for a heap snapshot, stops the probe, reduces the day, deletes the raw files and prints the summary. */
 export async function summarize(options, deps) {
   const { profile } = options;
   const current = readSwitch(profile);
   const dir = options.dir ?? current?.dir ?? join(profile, 'load-day');
+  const problem = privateDirProblem(dir);
+  if (problem !== null) {
+    deps.out(`load-day summarize: refused, nothing read or deleted. ${dir} ${problem}.\n`);
+    return 1;
+  }
   const files = probeFiles(dir).filter((name) => LINE_FILE.test(name));
   if (files.length === 0) {
     deps.out(`load-day summarize: no reading in ${dir}\n`);
     return 1;
   }
-  const { rows, mainPid } = running(deps, profile);
-  const roles = findRoles(rows, profile, mainPid);
-  const pids = ROLES.flatMap((role) => roles[role]);
-  const verified = pids.length === 0 ? [] : probeCheck(roles, deps.lsof(pids)).filter((verdict) => verdict.problem === null);
+  const identities = identitiesOf(deps, profile);
+  const verified = identities.length === 0 ? [] : probeCheck(identities, deps.lsof(identities.map(({ pid }) => pid))).filter(({ problem: why }) => why === null);
   // the snapshots, from the daemons whose current process reports into this directory, while the probe is still on
   const live = current !== null && current.dir === dir && current.until > deps.now();
-  const asked = live ? verified.filter(({ role, pid }) => DAEMONS.includes(role) && files.includes(`${role}-${pid}.jsonl`)) : [];
+  const asked = (live ? verified.filter(({ role, pid }) => DAEMONS.includes(role) && files.includes(`${role}-${pid}.jsonl`)) : []).map((target) => {
+    const existing = new Set(readdirSync(dir));
+    return { ...target, before: existing, requestedAt: request(dir, target.role) };
+  });
   const snapshots = {};
-  for (const { role } of asked) writeFileSync(join(dir, `snapshot-request-${role}`), '', { mode: 0o600 });
+  const departed = new Set();
   const deadline = deps.now() + (options.snapshotWaitMs ?? 600_000);
   let waiting = asked;
   if (asked.length > 0) deps.log(`load-day summarize: waiting for a heap snapshot of ${asked.map(({ role }) => role).join(', ')}`);
-  for (;;) {
-    waiting = waiting.filter(({ role, pid }) => {
-      const name = readdirSync(dir).find((file) => file.startsWith(`${role}-${pid}-`) && file.endsWith('.heapsnapshot'));
-      if (name !== undefined) snapshots[role] = join(dir, name);
-      return name === undefined;
+  for (let pass = 0; ; pass += 1) {
+    waiting = waiting.filter((target) => {
+      const path = snapshotOf(dir, target);
+      if (path !== null) snapshots[target.role] = path;
+      return path === null;
     });
+    if (waiting.length > 0 && pass % 5 === 4) {
+      // a daemon that left will write nothing more: stop waiting for it
+      const now = identitiesOf(deps, profile);
+      for (const target of waiting) if (!now.some((one) => sameProcess(one, target))) departed.add(target.role);
+      waiting = waiting.filter(({ role }) => !departed.has(role));
+    }
     if (waiting.length === 0 || deps.now() >= deadline) break;
     await deps.sleep(1_000);
   }
-  // the probe stopped: the switch file gone, and each running probe told to read it again
+  // the probe stopped: the switch file gone, and each running probe told to read it again (each one revalidated first)
   if (current !== null && current.dir === dir) {
     unlinkSync(join(profile, SWITCH_FILE));
-    for (const { pid } of verified) deps.kill(pid, 'SIGUSR2');
+    const { left } = signalRoles(deps, profile, verified);
+    for (const { role, pid, why } of left) deps.log(`load-day summarize: ${role} (pid ${pid}) was not signalled: ${why}; its probe stops at its expiry`);
   }
+  const declared = new Set();
+  for (const asar of new Set(verified.map((one) => one.asar).filter((path) => path !== null))) for (const name of declaredNames(asar)) declared.add(name);
+  const names = vettedNames(declared);
   const heapByRole = {};
   for (const role of DAEMONS) {
     if (snapshots[role] !== undefined) {
       deps.log(`load-day summarize: reading ${role}'s heap snapshot`);
-      heapByRole[role] = await heapOwners(snapshots[role]);
-    } else if (asked.some((one) => one.role === role)) heapByRole[role] = { unavailable: 'its snapshot did not arrive in time' };
+      heapByRole[role] = await heapOwners(snapshots[role], { names });
+    } else if (departed.has(role)) heapByRole[role] = { unavailable: 'it left before its snapshot arrived' };
+    else if (asked.some((one) => one.role === role)) heapByRole[role] = { unavailable: 'its snapshot did not arrive in time' };
     else heapByRole[role] = { unavailable: live ? 'not running' : 'the probe had stopped before summarize' };
   }
   const summary = await reduceDay(dir, heapByRole);
-  for (const name of probeFiles(dir)) unlinkSync(join(dir, name));
+  for (const name of probeFiles(dir)) unlinkSync(join(dir, name)); // unlink removes a name, never what a link points at
   try {
     rmdirSync(dir); // only once empty: nothing but the probe's own files is removed
   } catch {
@@ -1169,14 +1031,14 @@ export async function summarize(options, deps) {
 
 const tool = (command, args) => {
   try {
-    return execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20, env: { ...process.env, LC_ALL: 'C' } });
+    return execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20, env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } });
   } catch (error) {
     return typeof error?.stdout === 'string' ? error.stdout : ''; // lsof and footprint exit non-zero when a pid is gone; what they printed stands
   }
 };
 
 export const systemDeps = {
-  ps: () => tool('/bin/ps', ['-axww', '-o', 'pid=,ppid=,args=']),
+  ps: () => tool('/bin/ps', ['-axww', '-o', 'pid=,ppid=,lstart=,args=']),
   lsof: (pids) => (pids.length === 0 ? '' : tool('/usr/sbin/lsof', ['-w', '-n', '-P', '-a', '-p', pids.join(','), '-Fpfin'])),
   exec: tool,
   kill: (pid, signal) => process.kill(pid, signal),

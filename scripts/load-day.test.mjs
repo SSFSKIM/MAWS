@@ -1,23 +1,29 @@
 // node --test scripts/load-day.test.mjs. scripts/load-day.mjs (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md,
-// M17): `start` against a scratch profile and a process table of fixtures, signalling nothing but the probe's roles
-// and refusing a build without the probe; `outside` over the same table with M0's footprint reader; the heap reader over
-// a snapshot written by hand and one of this process; and `summarize` over a fixture of probe files, whose summary
-// holds none of the strings the fixtures carry in their payloads, ids or paths.
+// M17) and scripts/heap-owners.mjs: `start` against a scratch profile and a process table of fixtures, signalling only
+// the probe's roles of this exact profile, each revalidated right before its signal, and refusing a build without the
+// probe; `outside` over the same table with M0's footprint reader; the heap reader over a snapshot written by hand and
+// one of this process; the day's reduction, by timestamp across restarts; and `summarize` over a fixture of probe files,
+// whose summary holds none of the strings the fixtures carry in their payloads, ids, names or paths.
 import assert from 'node:assert/strict';
-import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { afterEach, beforeEach, test } from 'node:test';
 import { getHeapSnapshot } from 'node:v8';
-import { classify, findRoles, heapOwners, outside, parsePs, reduceDay, start, summarize } from './load-day.mjs';
+import { heapOwners } from './heap-owners.mjs';
+import { classify, discover, metricName, outside, parsePs, reduceDay, start, summarize } from './load-day.mjs';
 
 const SESSION = '5eed0000-dead-4bee-8000-00000000f00d';
 const SECRET_PATH = '/Users/somebody/Projects/secret-launch';
 const TITLE = 'Fix the login bug for Acme';
 const TEXT = 'the quick brown fox told the agent hello';
+const WORD = 'Kestrelwood'; // a private single word: a project's or a person's name
+const WORD2 = 'Marrowfield';
+const FILE = 'roadmap.md'; // a relative filename
 const ORIGIN = Date.UTC(2026, 0, 5, 9, 0, 0);
 const MINUTE = 60_000;
+const STARTED = 'Mon Jan  5 08:00:00 2026';
 
 let root;
 let profile; // has a space in it, as a Mac's default profile does
@@ -28,9 +34,10 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'load-day-'));
   profile = join(root, 'Application Support', 'MAWS');
   mkdirSync(profile, { recursive: true });
+  mkdirSync(`${profile} Test`, { recursive: true });
   app = join(root, 'Fake.app', 'Contents');
   mkdirSync(join(app, 'Resources'), { recursive: true });
-  writeFileSync(join(app, 'Resources', 'app.asar'), `header ${'x'.repeat(5_000)} const SWITCH_FILE = "load-probe.json"; ${'y'.repeat(5_000)}`);
+  writeFileSync(join(app, 'Resources', 'app.asar'), `header ${'x'.repeat(5_000)} const SWITCH_FILE = "load-probe.json"; class Holder {} class Leaf extends Holder {} ${'y'.repeat(5_000)}`);
   dir = join(profile, 'load-day');
   symlinkSync('a-host-100', join(profile, 'SingletonLock'));
 });
@@ -40,46 +47,55 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 const asar = () => join(app, 'Resources', 'app.asar');
 const exe = () => join(app, 'MacOS', 'Fake');
 
-function psText() {
+// The process table: this profile's MAWS, and a second profile whose path this one's is a space-delimited prefix of
+function table() {
+  const other = `${profile} Test`;
   return [
-    `  100     1 ${exe()}`,
-    `  101   100 ${app}/Frameworks/Fake Helper (Renderer).app/Contents/MacOS/Fake Helper (Renderer) --type=renderer --user-data-dir=${profile}`,
-    `  102   100 ${app}/Frameworks/Fake Helper.app/Contents/MacOS/Fake Helper --type=gpu-process --user-data-dir=${profile}`,
-    `  200     1 ${exe()} --disable-sigusr1 ${asar()}/out/main/mawsd.js run --unit --dir ${profile}/mawsd`,
-    `  201   200 maws-supervisor --disable-sigusr1 ${asar()}/out/main/index-abc.js --detached ${profile}/supervisor`,
-    `  202   200 /usr/bin/git status --porcelain`,
-    `  300     1 ${app}/Resources/session-host/maws-session-host ${profile}/supervisor/hosts/a.sock --hosts ${profile}/supervisor/hosts`,
-    `  301   300 /opt/claude/claude -p --input-format stream-json`,
-    `  302   301 node mcp-server.js`,
-    `  310     1 ${app}/Resources/session-host/maws-session-host ${profile}/supervisor/hosts/b.sock --hosts ${profile}/supervisor/hosts`,
-    `  311   310 /opt/claude/claude -p --input-format stream-json`,
-    '  400     1 /Applications/Other.app/Contents/MacOS/Other',
-    `  500     1 ${exe()} --disable-sigusr1 ${asar()}/out/main/mawsd.js run --unit --dir ${root}/Other Profile/mawsd`,
-    `  501   500 maws-supervisor --disable-sigusr1 ${asar()}/out/main/index-abc.js --detached ${root}/Other Profile/supervisor`,
-  ].join('\n');
+    [100, 1, `${exe()}`],
+    [101, 100, `${app}/Frameworks/Fake Helper (Renderer).app/Contents/MacOS/Fake Helper (Renderer) --type=renderer --user-data-dir=${profile}`],
+    [102, 100, `${app}/Frameworks/Fake Helper.app/Contents/MacOS/Fake Helper --type=gpu-process --user-data-dir=${profile}`],
+    [200, 1, `${exe()} --disable-sigusr1 ${asar()}/out/main/mawsd.js run --unit --dir ${profile}/mawsd`],
+    [201, 200, `maws-supervisor --disable-sigusr1 ${asar()}/out/main/index-abc.js --detached ${profile}/supervisor`],
+    [202, 200, '/usr/bin/git status --porcelain'],
+    [300, 1, `${app}/Resources/session-host/maws-session-host ${profile}/supervisor/hosts/a.sock --hosts ${profile}/supervisor/hosts`],
+    [301, 300, '/opt/claude/claude -p --input-format stream-json'],
+    [302, 301, 'node mcp-server.js'],
+    [310, 1, `${app}/Resources/session-host/maws-session-host ${profile}/supervisor/hosts/b.sock --hosts ${profile}/supervisor/hosts`],
+    [311, 310, '/opt/claude/claude -p --input-format stream-json'],
+    [400, 1, '/Applications/Other.app/Contents/MacOS/Other'],
+    [500, 1, `${exe()} --disable-sigusr1 ${asar()}/out/main/mawsd.js run --unit --dir ${other}/mawsd`],
+    [501, 500, `maws-supervisor --disable-sigusr1 ${asar()}/out/main/index-abc.js --detached ${other}/supervisor`],
+    [502, 500, `maws-pty-host --disable-sigusr1 ${asar()}/out/main/pty.js --detached ${other}/mawsd/pty-host`],
+    [503, 500, `maws-render-host --render-host ${other}`],
+  ].map(([pid, ppid, args]) => ({ pid, ppid, start: STARTED, args }));
 }
+
+const psText = (rows) => rows.map(({ pid, ppid, start, args }) => `${String(pid).padStart(5)} ${String(ppid).padStart(5)} ${start} ${args}`).join('\n');
 
 // lsof's -Fpfin for each pid, every one holding `file` open (its inode now unless told otherwise)
 function lsofText(pids, file = asar(), inode = String(statSync(file, { bigint: true }).ino)) {
   return pids.map((pid) => `p${pid}\nfcwd\ni2\nn/\nf16\ni${inode}\nn${file}`).join('\n');
 }
 
-// A fake probe: lines in `dir` for a signalled pid, a clock that moves only by sleep
-function fakeDeps({ silent = [], lsof } = {}) {
+// A fake probe: lines in `dir` for a signalled pid, a clock that moves only by sleep, a table a test may change
+function fakeDeps({ silent = [], lsof, gone = [] } = {}) {
   let now = ORIGIN;
+  const state = { rows: table() };
   const kills = [];
   const out = [];
   const log = [];
   const roleOf = { 100: 'main', 200: 'mawsd', 201: 'engine-host' };
   return {
+    state,
     kills,
     out,
     log,
     deps: {
-      ps: psText,
+      ps: () => psText(state.rows),
       lsof: lsof ?? ((pids) => lsofText(pids)),
       exec: () => '',
       kill(pid, signal) {
+        if (gone.includes(pid)) throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
         kills.push([pid, signal]);
         if (!silent.includes(pid) && existsSync(dir)) writeFileSync(join(dir, `${roleOf[pid]}-${pid}.jsonl`), `${JSON.stringify({ at: now + 1_000, role: roleOf[pid], pid })}\n`, { flag: 'a' });
       },
@@ -93,10 +109,12 @@ function fakeDeps({ silent = [], lsof } = {}) {
   };
 }
 
-test('the process table: the probe\'s roles of this profile only, main by its SingletonLock', () => {
-  const roles = findRoles(parsePs(psText()), profile, 100);
-  assert.deepEqual(roles, { main: [100], mawsd: [200], 'engine-host': [201], 'pty-host': [], 'render-host': [] });
-  const { processes } = classify(parsePs(psText()), profile, 100);
+test('the process table: the probe\'s roles of this exact profile only, main by its SingletonLock', () => {
+  const rows = parsePs(psText(table()));
+  assert.equal(rows[0].start, STARTED);
+  assert.deepEqual(discover(rows, profile, 100).map(({ role, pid }) => `${role} ${pid}`), ['main 100', 'mawsd 200', 'engine-host 201']); // never 500-503, whose profile only begins with this one's path
+  assert.deepEqual(discover(rows, `${profile} Test`, null).map(({ role, pid }) => `${role} ${pid}`), ['mawsd 500', 'engine-host 501', 'pty-host 502', 'render-host 503']);
+  const { processes } = classify(rows, profile, 100);
   const byPid = Object.fromEntries(processes.map(({ pid, role, tree }) => [pid, tree === undefined ? role : `${role}#${tree}`]));
   assert.deepEqual(byPid, { 100: 'main', 101: 'app.renderer', 102: 'app.gpu-process', 200: 'mawsd', 201: 'engine-host', 202: 'mawsd.child', 300: 'session-host', 301: 'engine#1', 302: 'engine.children#1', 310: 'session-host', 311: 'engine#2' });
 });
@@ -106,6 +124,7 @@ test('start writes the switch file, signals only the probe\'s running roles and 
   assert.equal(await start({ profile, hours: 24, dir: null }, deps), 0, out.join(''));
   assert.deepEqual(kills, [[100, 'SIGUSR2'], [200, 'SIGUSR2'], [201, 'SIGUSR2']]); // never a helper, a session host, an engine or another profile's
   assert.deepEqual(JSON.parse(readFileSync(join(profile, 'load-probe.json'), 'utf8')), { dir, until: ORIGIN + 24 * 3_600_000 });
+  assert.equal(statSync(join(profile, 'load-probe.json')).mode & 0o777, 0o600);
   assert.equal(statSync(dir).mode & 0o777, 0o700);
   const text = out.join('');
   assert.match(text, /pty-host\s+not running/);
@@ -144,9 +163,25 @@ test('start names a running role that stays silent, with what restarts it, and t
   assert.match(text, /The day has not started/);
 });
 
+test('start revalidates each role right before its signal: a pid that turned over, or one gone at the signal, has left', async () => {
+  const { deps, kills, out, state } = fakeDeps({ gone: [201] });
+  const ps = deps.ps;
+  let calls = 0;
+  deps.ps = () => {
+    calls += 1;
+    if (calls === 2) state.rows = state.rows.map((row) => (row.pid === 100 ? { ...row, start: 'Mon Jan  5 09:00:01 2026' } : row)); // main's pid is another process by the signal
+    return ps();
+  };
+  assert.equal(await start({ profile, hours: 24, dir: null }, deps), 0, out.join(''));
+  assert.deepEqual(kills, [[200, 'SIGUSR2']]);
+  const text = out.join('');
+  assert.match(text, /main\s+pid 100: left before it was signalled \(it exited, or its pid is another process now\)/);
+  assert.match(text, /engine-host\s+pid 201: left before it was signalled \(it exited before the signal\)/);
+});
+
 test('start refuses with mawsd not running, and over an earlier reading\'s files', async () => {
   const none = fakeDeps();
-  none.deps.ps = () => '';
+  none.state.rows = [];
   assert.equal(await start({ profile, hours: 24, dir: null }, none.deps), 1);
   assert.match(none.out.join(''), /mawsd is not running/);
   mkdirSync(dir, { mode: 0o700 });
@@ -180,51 +215,51 @@ test('outside reads the tree\'s footprint by role with M0\'s reader, the engine 
   assert.deepEqual(snapshot.totals, { mawsKiB: (200 + 150 + 50 + 60 + 80 + 2 + 4 + 4) * 1_024, enginesKiB: 550 * 1_024, unread: 1 });
 });
 
-// A snapshot written by hand: the root holds A and D; A holds B, C and a string; D holds C too, so C is the root's
-// alone to retain; E is reached only by a weak edge.
+// A snapshot written by hand: the root holds A, D, F and G; A holds B, C and a string; D holds C too, so C is the root's
+// alone to retain; E is reached only by a weak edge. D and G are named by strings no code declares.
 const NODE_TYPES = ['hidden', 'array', 'string', 'object', 'code', 'closure', 'regexp', 'number', 'native', 'synthetic', 'concatenated string', 'sliced string', 'symbol', 'bigint', 'object shape'];
 const EDGE_TYPES = ['context', 'element', 'property', 'internal', 'hidden', 'shortcut', 'weak'];
 function handSnapshot() {
-  const strings = ['', 'Holder', 'Leaf', `${TITLE} ${SECRET_PATH}`, `${TEXT} ${SESSION}`, 'Weakling', 'held', 'run'];
+  const strings = ['', 'Holder', 'Leaf', `${TITLE} ${SECRET_PATH}`, `${TEXT} ${SESSION}`, 'Weakling', 'held', 'run', WORD];
   const t = (name) => NODE_TYPES.indexOf(name);
   const e = (name) => EDGE_TYPES.indexOf(name);
   // type, name, id, self_size, edge_count, trace_node_id, detachedness
   const nodes = [
-    [t('synthetic'), 0, 1, 0, 3, 0, 0], // 0 root
+    [t('synthetic'), 0, 1, 0, 5, 0, 0], // 0 root
     [t('object'), 1, 3, 10 * 1_024, 3, 0, 0], // 1 A, Holder
     [t('object'), 2, 5, 100 * 1_024, 0, 0, 0], // 2 B, Leaf
     [t('object'), 2, 7, 50 * 1_024, 0, 0, 0], // 3 C, Leaf
-    [t('object'), 3, 9, 5 * 1_024, 1, 0, 0], // 4 D, named by a string no code has
+    [t('object'), 3, 9, 5 * 1_024, 1, 0, 0], // 4 D, named by a title and a path
     [t('string'), 4, 11, 7 * 1_024, 0, 0, 0], // 5 S, a string's text
     [t('object'), 5, 13, 1_000 * 1_024, 0, 0, 0], // 6 E, Weakling
     [t('closure'), 7, 15, 2 * 1_024, 0, 0, 0], // 7 F, a function `run`
+    [t('object'), 8, 17, 3 * 1_024, 0, 0, 0], // 8 G, named by a private single word
   ];
   const to = (node) => node * 7;
   const edges = [
-    [e('property'), 6, to(1)], [e('property'), 6, to(4)], [e('weak'), 6, to(6)], // root
+    [e('property'), 6, to(1)], [e('property'), 6, to(4)], [e('weak'), 6, to(6)], [e('property'), 6, to(7)], [e('property'), 6, to(8)], // root
     [e('property'), 6, to(2)], [e('property'), 6, to(3)], [e('internal'), 6, to(5)], // A
     [e('property'), 6, to(3)], // D
   ];
-  nodes[0][4] = 4;
-  edges.splice(3, 0, [e('property'), 6, to(7)]); // the root also holds F
   const meta = { node_fields: ['type', 'name', 'id', 'self_size', 'edge_count', 'trace_node_id', 'detachedness'], node_types: [NODE_TYPES, 'string', 'number', 'number', 'number', 'number', 'number'], edge_fields: ['type', 'name_or_index', 'to_node'], edge_types: [EDGE_TYPES, 'string_or_number', 'node'] };
   return `{"snapshot":{"meta":${JSON.stringify(meta)},"node_count":${nodes.length},"edge_count":${edges.length},"trace_function_count":0},\n"nodes":[${nodes.map((n) => n.join(',')).join('\n,')}],\n"edges":[${edges.map((n) => n.join(',')).join('\n,')}],\n"trace_function_infos":[],\n"trace_tree":[],\n"samples":[],\n"locations":[],\n"strings":[${strings.map((s) => JSON.stringify(s)).join(',\n')}]}`;
 }
 
-test('the heap reader: retained size by class from the dominator tree, names kept only when they are code names', async () => {
+test('the heap reader: retained size by class from the dominator tree, labels from the vetted list only', async () => {
   const path = join(root, 'hand.heapsnapshot');
   writeFileSync(path, handSnapshot());
-  const whole = await heapOwners(path);
-  assert.equal(whole.totalKiB, 10 + 100 + 50 + 5 + 7 + 2); // E is reached only weakly
-  assert.equal(whole.objects, 7);
+  const names = new Set(['Holder', 'Leaf']);
+  const whole = await heapOwners(path, { names });
+  assert.equal(whole.totalKiB, 10 + 100 + 50 + 5 + 7 + 2 + 3); // E is reached only weakly
+  assert.equal(whole.objects, 8);
   assert.deepEqual(whole.owners, [
     { name: 'Leaf', count: 2, selfKiB: 150, retainedKiB: 150 }, // B under A and C under the root, neither under a Leaf
     { name: 'Holder', count: 1, selfKiB: 10, retainedKiB: 117 }, // A, B and the string; not C, which D holds too
+    { name: 'other', count: 2, selfKiB: 8, retainedKiB: 8 }, // D and G, whose names no code declares
     { name: '(string)', count: 1, selfKiB: 7, retainedKiB: 7 },
-    { name: '(object)', count: 1, selfKiB: 5, retainedKiB: 5 }, // D, whose name is no code name
-    { name: 'run()', count: 1, selfKiB: 2, retainedKiB: 2 },
+    { name: '(closure)', count: 1, selfKiB: 2, retainedKiB: 2 }, // every function is one label
   ]);
-  assert.deepEqual(await heapOwners(path, { chunkBytes: 7 }), whole); // read across chunk boundaries anywhere
+  assert.deepEqual(await heapOwners(path, { names, chunkBytes: 7 }), whole); // read across chunk boundaries anywhere
 });
 
 class LoadDayBallast {
@@ -237,7 +272,7 @@ test('the heap reader reads a snapshot of a real heap', async () => {
   const held = Array.from({ length: 3_000 }, (_, i) => new LoadDayBallast(i));
   const path = join(root, 'real.heapsnapshot');
   await pipeline(getHeapSnapshot(), createWriteStream(path));
-  const { totalKiB, owners } = await heapOwners(path, { top: 200 });
+  const { totalKiB, owners } = await heapOwners(path, { top: 200, names: new Set(['LoadDayBallast']) });
   const ballast = owners.find((owner) => owner.name === 'LoadDayBallast');
   assert.ok(ballast !== undefined, 'the ballast is among the owners');
   assert.ok(ballast.count >= held.length);
@@ -245,22 +280,37 @@ test('the heap reader reads a snapshot of a real heap', async () => {
   assert.ok(totalKiB > ballast.retainedKiB);
 });
 
+test('a counter\'s name keeps only the probe\'s names and their known values', () => {
+  assert.equal(metricName(`frames.in.stream_event#${SESSION}`), 'frames.in.stream_event');
+  assert.equal(metricName(`frames.in.${WORD}`), 'frames.in.other');
+  assert.equal(metricName('frames.delta.text_delta'), 'frames.delta.text_delta');
+  assert.equal(metricName(`frames.delta.${WORD2}`), 'frames.delta.other');
+  assert.equal(metricName('socket.out.session.eventBatch#3'), 'socket.out.session.eventBatch');
+  assert.equal(metricName(`socket.out.${WORD}`), 'socket.out.other');
+  assert.equal(metricName('spawn.git.rev-parse'), 'spawn.git.rev-parse');
+  assert.equal(metricName(`spawn.git.${FILE}`), 'spawn.git.other');
+  assert.equal(metricName(`spawn.${WORD}.ms`), 'spawn.other.ms');
+  assert.equal(metricName(`time.${WORD}`), 'time.other');
+  assert.equal(metricName(FILE), 'other');
+});
+
 // ---------------------------------------------------------------------------------------------------------------------
-// The day's fixture: two hours of lines every minute, main restarted once, the engine host's counters reset once
+// The day's fixture: two hours of lines every minute, main restarted once, the engine host's counters reset once, and a
+// private word, a relative filename, an id, a title or a path wherever a line carries a name or a string
 
 const line = (role, pid, minute, extra) => ({ at: ORIGIN + minute * MINUTE, role, pid, mem: { rss: 1, heapTotal: 2, heapUsed: (100 + minute) * 1_024, external: 0, arrayBuffers: 0 }, loop: { p50: 1, p99: minute === 30 ? 80 : 4, max: minute === 30 ? 120 : 9 }, cpu: { user: minute * 500_000, system: minute * 500_000 }, counters: {}, gauges: {}, hist: {}, ...extra });
 
 function writeDay(into) {
   const write = (name, rows) => writeFileSync(join(into, name), `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`, { mode: 0o600 });
   const minutes = Array.from({ length: 121 }, (_, minute) => minute);
-  const app = [{ type: 'Browser', pid: 100, workingSetKiB: 200_000, cpu: { percent: 1, seconds: 3 } }, { type: 'Tab', pid: 101, workingSetKiB: 300_000, cpu: { percent: 1, seconds: 3 } }, { type: `Tab ${SECRET_PATH}`, pid: 103, workingSetKiB: 1, cpu: { percent: 0, seconds: 0 } }];
+  const app = [{ type: 'Browser', pid: 100, workingSetKiB: 200_000, cpu: { percent: 1, seconds: 3 } }, { type: 'Tab', pid: 101, workingSetKiB: 300_000, cpu: { percent: 1, seconds: 3 } }, { type: `Tab ${SECRET_PATH}`, pid: 103, workingSetKiB: 1, cpu: { percent: 0, seconds: 0 } }, { type: WORD2, pid: 107, workingSetKiB: 1, cpu: { percent: 0, seconds: 0 } }];
   const extension = { type: 'Tab', pid: 105, workingSetKiB: 50_000, cpu: { percent: 0, seconds: 1 }, ext: true }; // an extension's page, marked by main
-  write('main-100.jsonl', minutes.filter((m) => m < 60).map((m) => line('main', 100, m, { app: [...app, extension], title: TITLE, counters: { [`windows.out.session.eventBatch#${SESSION}`]: { n: m * 10, bytes: null } }, gauges: { 'views.loaded': 3, [`views.${SESSION}`]: 1 } })));
+  write('main-100.jsonl', minutes.filter((m) => m < 60).map((m) => line('main', 100, m, { app: [...app, extension], title: TITLE, counters: { [`windows.out.session.eventBatch#${SESSION}`]: { n: m * 10, bytes: null }, [FILE]: { n: m, bytes: null } }, gauges: { 'views.loaded': 3, [`views.${SESSION}`]: 1, [WORD]: 2, [`git.holds.${WORD2}`]: 1 } })));
   // main again from minute 61, a second extension process with it; no browser tab loaded from minute 61 to 89
   write('main-104.jsonl', minutes.filter((m) => m >= 61).map((m) => line('main', 104, m, { app: [...app.slice(0, 2), extension, { ...extension, pid: 106 }], gauges: { 'views.loaded': m < 90 ? 0 : 1 } })));
   write('mawsd-200.jsonl', minutes.map((m) => line('mawsd', 200, m, {
-    counters: { 'spawn.git': { n: m * 2, bytes: null }, 'spawn.git.status': { n: m, bytes: null }, 'spawn.git.rev-parse': { n: m, bytes: null }, 'spawn.git.ms': { n: m * 30, bytes: null }, [`spawn.git.${SECRET_PATH}`]: { n: m, bytes: null }, 'socket.out.session.eventBatch#3': { n: m * 4, bytes: m * 4_096 } },
-    machine: { pressure: m >= 10 && m <= 14 ? 2 : 1, processes: [{ role: 'main', pid: 100, footprintKiB: 200_000 + m }, { role: 'mawsd', pid: 200, footprintKiB: 60_000 }, { role: 'engine-host', pid: 201, footprintKiB: 80_000 }, { role: 'app.Tab', pid: 101, footprintKiB: 150_000 }, { role: 'app.Tab', pid: 105, footprintKiB: 40_000 }, ...(m >= 61 ? [{ role: 'app.Tab', pid: 106, footprintKiB: 20_000 }] : []), { role: 'session-host', pid: 300, footprintKiB: null }, { role: SECRET_PATH, pid: 9, footprintKiB: 1 }, { role: `app.${TITLE}`, pid: 8, footprintKiB: 1 }] },
+    counters: { 'spawn.git': { n: m * 2, bytes: null }, 'spawn.git.status': { n: m, bytes: null }, 'spawn.git.rev-parse': { n: m, bytes: null }, 'spawn.git.ms': { n: m * 30, bytes: null }, [`spawn.git.${SECRET_PATH}`]: { n: m, bytes: null }, [`spawn.git.${FILE}`]: { n: 0, bytes: null }, 'socket.out.session.eventBatch#3': { n: m * 4, bytes: m * 4_096 }, [`socket.out.${WORD}`]: { n: m, bytes: m } },
+    machine: { pressure: m >= 10 && m <= 14 ? 2 : 1, processes: [{ role: 'main', pid: 100, footprintKiB: 200_000 + m }, { role: 'mawsd', pid: 200, footprintKiB: 60_000 }, { role: 'engine-host', pid: 201, footprintKiB: 80_000 }, { role: 'app.Tab', pid: 101, footprintKiB: 150_000 }, { role: 'app.Tab', pid: 105, footprintKiB: 40_000 }, ...(m >= 61 ? [{ role: 'app.Tab', pid: 106, footprintKiB: m >= 100 && m <= 104 ? null : 20_000 }] : []), { role: 'session-host', pid: 300, footprintKiB: null }, { role: SECRET_PATH, pid: 9, footprintKiB: 1 }, { role: `app.${TITLE}`, pid: 8, footprintKiB: 1 }, { role: `render-host.${FILE}`, pid: 7, footprintKiB: 1 }] },
   })));
   // the engine host: its counters and histogram reset at minute 90 (the probe stopped and started again in the process)
   const engineMinute = (m) => (m < 90 ? m : m - 90);
@@ -271,8 +321,8 @@ function writeDay(into) {
     return line('engine-host', 201, m, {
       engines: trees,
       resumes: m === 45 ? [{ ms: 4_200, sizeMiB: 8, path: SECRET_PATH }] : [],
-      counters: { [`frames.in.stream_event#${SESSION}`]: { n: c * 3, bytes: c * 300 }, 'frames.in.stream_event#2': { n: c * 2, bytes: c * 200 }, 'frames.delta.text_delta': { n: c, bytes: null }, 'frames.delta.input_json_delta': { n: c * 3, bytes: null }, 'frames.ping': { n: c * 3, bytes: null }, 'frames.large': { n: c === 0 ? 0 : 1, bytes: c === 0 ? 0 : 300 * 1_024 }, 'spawn.ps': { n: c * 6, bytes: null }, 'spawn.ps.ms': { n: c * 60, bytes: null } },
-      hist: { 'rows.active': [c * 6, c * 2, c, c, 0, 0, m === 120 ? 1 : 0, 0, 0] },
+      counters: { [`frames.in.stream_event#${SESSION}`]: { n: c * 3, bytes: c * 300 }, 'frames.in.stream_event#2': { n: c * 2, bytes: c * 200 }, [`frames.in.${WORD}#2`]: { n: c, bytes: c }, 'frames.delta.text_delta': { n: c, bytes: null }, 'frames.delta.input_json_delta': { n: c * 3, bytes: null }, [`frames.delta.${WORD2}`]: { n: 0, bytes: null }, 'frames.ping': { n: c * 3, bytes: null }, 'frames.large': { n: c === 0 ? 0 : 1, bytes: c === 0 ? 0 : 300 * 1_024 }, 'spawn.ps': { n: c * 6, bytes: null }, 'spawn.ps.ms': { n: c * 60, bytes: null }, [`time.${WORD}`]: { n: 1, bytes: null } },
+      hist: { 'rows.active': [c * 6, c * 2, c, c, 0, 0, m === 120 ? 1 : 0, 0, 0], [WORD]: [1, 0, 0, 0, 0, 0, 0, 0, 0] },
       gauges: { 'sessions.live': trees.length, follows: 2 },
     });
   }));
@@ -284,15 +334,15 @@ test('the day\'s reduction: the parts of Interfaces §C from the probe\'s files'
   const day = await reduceDay(dir);
   assert.equal(day.hours, 2);
   assert.deepEqual(day.processes, { main: 2, mawsd: 1, 'engine-host': 1, 'pty-host': 0, 'render-host': 0 });
-  // footprint: the last reading of each hour, the forms footprint.ts writes kept and nothing else
-  assert.deepEqual(day.footprint.byHour[0], { hour: 0, total: 200_059 + 60_000 + 80_000 + 190_000, unread: 1, roles: { main: 200_059, mawsd: 60_000, 'engine-host': 80_000, 'app.Tab': 190_000 } });
-  // the extension processes (main's marked pids, joined to mawsd's footprint by pid), in total and with no tab loaded
-  assert.deepEqual(day.extensions, { unit: 'KiB', note: day.extensions.note, processes: 2, readings: 121, meanKiB: Math.round((61 * 40_000 + 60 * 60_000) / 121), maxKiB: 60_000, noTabLoaded: { readings: 29, meanKiB: 60_000, maxKiB: 60_000 } });
+  // which roles reported over which hours: main is absent in no whole hour here, the pty host and render host never ran
+  assert.deepEqual(day.reported.byRole, { main: [[0, 2]], mawsd: [[0, 2]], 'engine-host': [[0, 2]], 'pty-host': [], 'render-host': [] });
+  // footprint: the latest reading of each hour, footprint.ts's forms kept and unknown process types as `other`
+  assert.deepEqual(day.footprint.byHour[0], { hour: 0, total: 200_059 + 60_000 + 80_000 + 190_000 + 2, unread: 1, roles: { main: 200_059, mawsd: 60_000, 'engine-host': 80_000, 'app.Tab': 190_000, 'app.other': 1, 'render-host.other': 1 } });
   assert.equal(day.footprint.byHour.length, 3);
-  // heap: each hour's last line of each process; main's two processes never overlap
+  // heap: each hour's latest line of the role, whichever of its processes wrote it
   assert.deepEqual(day.heap.byRole.main, [159, 219, 220]);
   assert.deepEqual(day.heap.byRole.mawsd, [159, 219, 220]);
-  // CPU: one second per minute of lines; the engine host's restart is not a negative
+  // CPU: one second per minute of lines after the first; the engine host's counter reset is not a negative
   assert.equal(day.cpu.byRole.mawsd.byHour[0], 59);
   assert.equal(day.loop.byRole.mawsd.max, 120);
   // engines, numbered by appearance, split into the engine and its children
@@ -303,16 +353,24 @@ test('the day\'s reduction: the parts of Interfaces §C from the probe\'s files'
   assert.deepEqual(day.streamRows.buckets, { 1: 89 * 6 + 30 * 6, 2: 89 * 2 + 30 * 2, '3-4': 89 + 30, '5-8': 89 + 30, '9-16': 0, '17-32': 0, '33-64': 1, '65-128': 0, '129+': 0 });
   assert.equal(day.streamRows.median, '1');
   assert.equal(day.streamRows.max, '33-64');
-  assert.deepEqual(day.mix.bySubtype, { text_delta: { n: 119, share: 0.25 }, input_json_delta: { n: 357, share: 0.75 } });
+  assert.deepEqual(day.mix.bySubtype, { text_delta: { n: 119, share: 0.25 }, input_json_delta: { n: 357, share: 0.75 }, other: { n: 0, share: 0 } });
   assert.deepEqual(day.mix.ping, { n: 357, share: 0.6 });
+  assert.equal(day.counters.byRole['engine-host']['frames.in.other'].perMinute, round3(119 / 120));
   assert.equal(day.largeFrames.total, 2);
   assert.equal(day.spawns.byForm.git.perMinute, 2);
   assert.equal(day.spawns.byForm.git.msEach, 15);
   assert.equal(day.spawns.byForm['git.status'].perMinute, 1);
+  assert.equal(day.spawns.byForm['git.other'].perMinute, 1);
   assert.equal(day.spawns.byForm.ps.msEach, 10);
   assert.deepEqual(day.resumes.list, [{ ms: 4_200, sizeMiB: 8 }]);
-  assert.deepEqual(day.app.byHour[0].main, { Browser: { count: 1, workingSetKiB: 200_000 }, Tab: { count: 2, workingSetKiB: 350_000 }, other: { count: 1, workingSetKiB: 1 } });
+  assert.deepEqual(day.app.byHour[0].main, { Browser: { count: 1, workingSetKiB: 200_000 }, Tab: { count: 2, workingSetKiB: 350_000 }, other: { count: 2, workingSetKiB: 2 } });
+  // the extension processes, joined to mawsd's footprint by pid: 106 unread at minutes 100 to 104 (partial, never 0)
+  assert.equal(day.extensions.processes, 2);
+  assert.match(day.extensions.note, /a floor: an extension whose background is a Manifest V3 service worker alone/);
+  assert.deepEqual({ ...day.extensions, note: undefined, unit: undefined, processes: undefined, noTabLoaded: undefined }, { note: undefined, unit: undefined, processes: undefined, noTabLoaded: undefined, readings: 121, meanKiB: Math.round((61 * 40_000 + 55 * 60_000 + 5 * 40_000) / 121), maxKiB: 60_000, samplesRead: 121 + 55, samplesUnread: 5, partial: true });
+  assert.deepEqual(day.extensions.noTabLoaded, { readings: 29, meanKiB: 60_000, maxKiB: 60_000, samplesRead: 58, samplesUnread: 0, partial: false });
   assert.deepEqual(day.pressure.runs, [[0, 9, 1], [10, 14, 2], [15, 120, 1]]);
+  assert.deepEqual(day.gauges.main[0], { 'views.loaded': 3, other: 3, 'git.holds.other': 1 });
   assert.equal(day.gauges.main[1]['views.loaded'], 1);
   assert.equal(day.counters.byRole.main['windows.out.session.eventBatch'].perMinute, round3(590 / 120));
   assert.equal(day.ranked[0].role, 'engines (resident)');
@@ -321,32 +379,75 @@ test('the day\'s reduction: the parts of Interfaces §C from the probe\'s files'
 
 const round3 = (value) => Math.round(value * 1_000) / 1_000;
 
+test('the hourly values follow time, not file order: a daemon restarted within the hour', async () => {
+  mkdirSync(dir, { mode: 0o700 });
+  // the old engine host (pid 900) ran minutes 0 to 20, its successor (pid 100) minutes 25 to 50; the successor's file
+  // is read first, as its name sorts first
+  const write = (name, rows) => writeFileSync(join(dir, name), `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`);
+  const span = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+  write('engine-host-900.jsonl', span(0, 20).map((m) => ({ at: ORIGIN + m * MINUTE, mem: { heapUsed: 900 * 1_024 }, cpu: { user: 50e6 + m * 1e6, system: 0 }, engines: [{ rssKiB: 1, childrenKiB: 1, hostPid: 7001 }] })));
+  write('engine-host-100.jsonl', span(25, 50).map((m) => ({ at: ORIGIN + m * MINUTE, mem: { heapUsed: 100 * 1_024 }, cpu: { user: 3e6 + (m - 25) * 1e6, system: 0 }, engines: [{ rssKiB: 2, childrenKiB: 2, hostPid: 7002 }] })));
+  assert.deepEqual(readdirSync(dir), ['engine-host-100.jsonl', 'engine-host-900.jsonl']);
+  const day = await reduceDay(dir);
+  assert.deepEqual(day.heap.byRole['engine-host'], [100]); // the successor's, never the departed pid's, nor both added
+  assert.equal(day.cpu.byRole['engine-host'].byHour[0], 20 + 25); // each process from its own first line
+  assert.deepEqual(day.engines.byHour[0].trees, [{ tree: 2, engineKiB: 2, childrenKiB: 2 }]); // numbered by first appearance in time
+  assert.equal(day.processes['engine-host'], 2);
+});
+
 test('summarize takes a heap snapshot of each daemon, stops the probe, deletes the raw files and prints a summary with no string of the fixtures', async () => {
   mkdirSync(dir, { mode: 0o700 });
   writeDay(dir);
+  writeFileSync(join(dir, 'mawsd-200-1.heapsnapshot'), 'a stale snapshot from before the request: never read');
+  utimesSync(join(dir, 'mawsd-200-1.heapsnapshot'), new Date(Date.now() + 3_600_000), new Date(Date.now() + 3_600_000)); // newer than any request by its clock, but there before it
   writeFileSync(join(profile, 'load-probe.json'), JSON.stringify({ dir, until: ORIGIN + 3_600_000 }));
-  const { deps, kills, out } = fakeDeps();
-  deps.kill = (pid, signal) => kills.push([pid, signal]);
+  const { deps, kills, out, log } = fakeDeps({ gone: [100] });
+  deps.kill = ((kill) => (pid, signal) => {
+    if (pid === 100) return kill(pid, signal); // main is gone at the stop signal: ESRCH, and the summary goes on
+    kills.push([pid, signal]);
+  })(deps.kill);
   const served = [];
-  deps.sleep = async () => {
-    for (const [role, pid] of [['mawsd', 200], ['engine-host', 201]]) {
-      const request = join(dir, `snapshot-request-${role}`);
-      if (!existsSync(request)) continue;
+  const sleep = deps.sleep;
+  deps.sleep = async (ms) => {
+    await sleep(ms); // the clock moves: the engine host, never served, is waited for until the deadline
+    const request = join(dir, 'snapshot-request-mawsd');
+    if (existsSync(request)) {
       rmSync(request);
-      served.push(role);
-      writeFileSync(join(dir, `${role}-${pid}-1.heapsnapshot`), handSnapshot());
+      served.push('mawsd');
+      writeFileSync(join(dir, 'mawsd-200-2.heapsnapshot'), handSnapshot());
     }
   };
-  assert.equal(await summarize({ profile, dir: null }, deps), 0);
-  assert.deepEqual(served.sort(), ['engine-host', 'mawsd']);
-  assert.deepEqual(kills, [[100, 'SIGUSR2'], [200, 'SIGUSR2'], [201, 'SIGUSR2']]); // to read the switch file's absence and stop
+  assert.equal(await summarize({ profile, dir: null, snapshotWaitMs: 10_000 }, deps), 0);
+  assert.deepEqual(served, ['mawsd']);
+  assert.deepEqual(kills, [[200, 'SIGUSR2'], [201, 'SIGUSR2']]);
+  assert.match(log.join('\n'), /main \(pid 100\) was not signalled: it exited before the signal/);
   assert.equal(existsSync(join(profile, 'load-probe.json')), false);
   assert.equal(existsSync(dir), false, 'the raw files are deleted');
   const text = out.join('');
   const summary = JSON.parse(text);
-  assert.equal(summary.heapByOwner.mawsd.owners[0].name, 'Leaf');
+  assert.deepEqual(summary.heapByOwner.mawsd.owners.map(({ name }) => name), ['Leaf', 'Holder', 'other', '(string)', '(closure)']); // the build declares Holder and Leaf
+  assert.deepEqual(summary.heapByOwner['engine-host'], { unavailable: 'its snapshot did not arrive in time' });
   assert.deepEqual(summary.heapByOwner['pty-host'], { unavailable: 'not running' });
-  for (const secret of [SESSION, '5eed0000', SECRET_PATH, TITLE, TEXT, 'Acme', 'secret-launch', 'somebody', 'Users', root, profile, dir, String(ORIGIN), 'hostPid', 'sessionId', 'cwd']) assert.equal(text.includes(secret), false, `the summary holds ${secret}`);
+  for (const secret of [SESSION, '5eed0000', SECRET_PATH, TITLE, TEXT, 'Acme', 'secret-launch', 'somebody', 'Users', WORD, WORD2, FILE, 'roadmap', root, profile, dir, String(ORIGIN), 'hostPid', 'sessionId', 'cwd']) assert.equal(text.includes(secret), false, `the summary holds ${secret}`);
+});
+
+test('summarize revalidates before every signal: a daemon whose pid turned over during the snapshot wait is neither awaited nor signalled', async () => {
+  mkdirSync(dir, { mode: 0o700 });
+  writeDay(dir);
+  writeFileSync(join(profile, 'load-probe.json'), JSON.stringify({ dir, until: ORIGIN + 3_600_000 }));
+  const { deps, kills, out, state } = fakeDeps();
+  deps.kill = (pid, signal) => kills.push([pid, signal]);
+  const sleep = deps.sleep;
+  deps.sleep = async (ms) => {
+    await sleep(ms);
+    // the engine host exits and its pid is another program's now; mawsd never answers in time
+    state.rows = state.rows.map((row) => (row.pid === 201 ? { ...row, start: 'Mon Jan  5 11:00:00 2026', args: '/usr/bin/git status --porcelain' } : row));
+  };
+  assert.equal(await summarize({ profile, dir: null, snapshotWaitMs: 10_000 }, deps), 0);
+  assert.deepEqual(kills, [[100, 'SIGUSR2'], [200, 'SIGUSR2']]);
+  const summary = JSON.parse(out.join(''));
+  assert.deepEqual(summary.heapByOwner['engine-host'], { unavailable: 'it left before its snapshot arrived' });
+  assert.deepEqual(summary.heapByOwner.mawsd, { unavailable: 'its snapshot did not arrive in time' });
 });
 
 test('summarize keeps a directory that holds anything but the probe\'s files', async () => {
@@ -358,4 +459,21 @@ test('summarize keeps a directory that holds anything but the probe\'s files', a
   assert.deepEqual(kills, []); // no switch file of this reading: nothing to stop
   assert.deepEqual(readdirSync(dir), ['notes.txt']);
   assert.equal(JSON.parse(out.join('')).heapByOwner.mawsd.unavailable, 'the probe had stopped before summarize');
+});
+
+test('summarize reads and deletes nothing in a directory others can read, or behind a symlink', async () => {
+  mkdirSync(dir, { mode: 0o700 });
+  writeDay(dir);
+  chmodSync(dir, 0o755);
+  const open = fakeDeps();
+  assert.equal(await summarize({ profile, dir }, open.deps), 1);
+  assert.match(open.out.join(''), /refused, nothing read or deleted\. .* is readable by others/);
+  assert.equal(readdirSync(dir).length, 4);
+  chmodSync(dir, 0o700);
+  const link = join(root, 'link-to-day');
+  symlinkSync(dir, link);
+  const linked = fakeDeps();
+  assert.equal(await summarize({ profile, dir: link }, linked.deps), 1);
+  assert.match(linked.out.join(''), /is a symbolic link/);
+  assert.equal(readdirSync(dir).length, 4);
 });
