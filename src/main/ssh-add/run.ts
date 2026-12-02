@@ -253,6 +253,8 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     const released = (async () => {
       const session = held ?? (await run.opening?.catch(() => null)) ?? null;
       await session?.close().catch((error: unknown) => log(run, `closing the connection failed: ${(error as Error).message}`));
+      // A15: with the connection gone nothing more comes back from the machine to scrub, so the answers go now
+      run.answers.clear();
     })();
     run.released = released;
     teardowns.add(released);
