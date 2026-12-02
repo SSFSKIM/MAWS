@@ -830,9 +830,10 @@ test('setup skips only unneeded LibreOffice and Poppler on GitHub-hosted Macs, i
   const setupStep = action.slice(action.indexOf('- uses: SSFSKIM/ci-kit/setup@v1')).split(/\n {4}- /)[0];
   const expression = /\n {8}skip: \$\{\{ (.+) \}\}/.exec(setupStep)?.[1] ?? "''";
   // These expression operators have the same behavior in JavaScript and Actions for the string inputs here.
-  const evaluate = Function('runner', 'inputs', 'format', `return (${expression});`);
+  const evaluate = Function('runner', 'inputs', 'format', 'steps', `return (${expression});`);
   const format = (template, ...args) => template.replace(/\{(\d+)\}/g, (_, index) => args[Number(index)]);
-  const skip = (runner, inputs) => evaluate(runner, inputs, format).trim().split(/\s+/).filter(Boolean);
+  // The render-free skip step (setup-skip.test.mjs) runs on hosted Linux alone; here it never did.
+  const skip = (runner, inputs) => evaluate(runner, inputs, format, { skip: { outputs: {} } }).trim().split(/\s+/).filter(Boolean);
   for (const os of ['macOS', 'Linux']) {
     for (const environment of ['github-hosted', 'self-hosted']) {
       for (const libreoffice of ['true', 'false', '']) {

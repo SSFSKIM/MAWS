@@ -34,6 +34,7 @@ describe('HOST_EVENTS', () => {
         'fs.workflowChanged',
         'fs.tasksChanged',
         'fs.foreignWrite',
+        'fs.continued', // board 940: the registry's word that a session continues in its successor
         'plugins.operation',
         'plugins.changed',
         'maws.pane.show',

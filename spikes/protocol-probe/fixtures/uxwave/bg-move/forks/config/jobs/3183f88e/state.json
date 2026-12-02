@@ -1,0 +1,31 @@
+{
+  "state": "working",
+  "detail": "(idle — send a prompt to start)",
+  "tempo": "blocked",
+  "needs": "send a prompt to start",
+  "output": null,
+  "children": null,
+  "linkScanOffset": 0,
+  "template": "bg",
+  "respawnFlags": [
+    "--plugin-dir",
+    "/scratch/run/probe-m",
+    "--plugin-dir",
+    "/scratch/sminos-plugin",
+    "--model",
+    "claude-haiku-4-5"
+  ],
+  "providerEnv": {
+    "CLAUDE_CONFIG_DIR": "/scratch/run/home/.claude",
+    "CLAUDE_BG_SESSION_CREDENTIAL": "env-token"
+  },
+  "intent": "",
+  "sessionId": "3183f88e-1484-4fb1-8a2e-55d2654cb58a",
+  "resumeSessionId": "3183f88e-1484-4fb1-8a2e-55d2654cb58a",
+  "daemonShort": "3183f88e",
+  "cwd": "/scratch/work",
+  "createdAt": "2026-12-01T18:05:35.536Z",
+  "updatedAt": "2026-12-01T18:05:35.536Z",
+  "firstTerminalAt": null,
+  "backend": "daemon"
+}

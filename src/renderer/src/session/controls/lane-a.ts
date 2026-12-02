@@ -28,6 +28,9 @@
 //   attachments. While its link can't act from this device (`state.link.reason`), every control is closed with that
 //   reason; while a control's act is on its way (`state.acts`), that control is closed with the act's progress, and opens
 //   again at its outcome, a refusal showing where the control answers.
+// - Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §6): while the session moves to its
+//   successor (`state.moving`), its send is open, the words waiting in the successor's lane in main, and every other
+//   control, a `/` command included, is closed with the state's reason.
 import type { Catalog } from 'desk-hub/protocol';
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { AttentionItem } from '@shared/graph/attention';
@@ -48,7 +51,7 @@ import { announceCommand } from '../../lane-a/outcomes';
 import { followUpload } from '../../lane-a/uploads';
 import { watchLaneA } from '../../lane-a/watches';
 import { branchLabel } from '../../sessions/branch-label';
-import { canTakeOver } from '../../sessions/holder-words'; // not record-ops: its imports reach the terminal stack
+import { canTakeOver } from '../../sessions/holder-custody'; // not record-ops: its imports reach the terminal stack
 import type { SessionCatalog } from '../../stores/catalog';
 import { holdPendingSend, noteLaneASettlement, useLaneA } from '../../stores/lane-a';
 import { READER } from '../../sessions/share/copy';
@@ -243,6 +246,7 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
   // M9: this device can't act on the session now (its link down or refused, no grades yet), said by main
   const linkReason = state.link?.reason ?? null;
   const live = linkReason !== null ? sentence(linkReason) : state.bridge === 'live' ? null : sentence(state.reason ?? LANE_A_WORDS.noBridge);
+  const moving = linkReason === null && state.moving === true; // board 940: its send alone is open, in `live`'s words for the rest
   // M9: a control's act still on its way, as its progress says it; null when none is
   const inFlight = (control: string, target?: string): Capability | null => {
     const act = state.acts?.find((a) => a.control === control && (target === undefined || a.target === target));
@@ -266,6 +270,8 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
     const own = OWN_WORDS[key];
     if (own !== undefined) return closed(own);
     if (key === 'subagent-rows') return AVAILABLE;
+    // board 940: during the move only the send is open, ahead of Take over, which would stop the worker it moved to
+    if (moving) return key === 'send' ? AVAILABLE : closed(live ?? sentence(LANE_A_WORDS.noBridge));
     if (key === 'take-over') return record && (record.holder.kind === 'terminal' || record.holder.kind === 'background_job') && canTakeOver(record.holder) ? AVAILABLE : closed(LANE_A_WORDS.takeOver);
     if (live !== null) return closed(live);
     if (key === 'answer') return AVAILABLE;
@@ -292,6 +298,7 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
 
   // A `/` text by its slash route: run when the bridge's catalog says it runs, its outcome announced from its op.
   async function slashSend(text: string): Promise<HumanPromptResult> {
+    if (moving && live !== null) return { disposition: 'refused', started: false, reason: live }; // board 940: a command waits for the successor's bridge
     const typed = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim());
     if (!typed) return { disposition: 'refused', started: false, reason: LANE_A_WORDS.widget };
     const [, name, args = ''] = typed;
@@ -446,7 +453,10 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
     stopAgent: (agentId) => control(client.invoke('laneA.stopAgent', { appSessionId, agentId })),
     tell: (agentId, text) => control(client.invoke('laneA.tell', { appSessionId, agentId, text })),
     stopTask: (taskId) => control(client.invoke('laneA.stopTask', { appSessionId, taskId })),
-    turn: () => ({ running: stateNow().turn.running }),
+    turn: () => {
+      const { turn: now } = stateNow();
+      return { running: now.running, ...(now.unknown && { unknown: true as const }) };
+    },
     slash(_engine, registered) {
       const catalog = catalogNow();
       const widgets = new Set([...registered].filter((name) => BACKED_WIDGETS.has(name)));

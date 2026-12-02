@@ -123,6 +123,16 @@ describe("the Org page's e2e fixture in main", () => {
     expect(d.handlers.size).toBe(0);
   });
 
+  it("board ticket 934 (A36): a seeded enrollment carries its owner, and one the file seeds with none is the enrollment sheet's", async () => {
+    const enrolling = { generation: 2, name: 'gpu-box-02', replace: null, expires: '2026-10-28T13:00:00.000Z', candidate: null, problem: null };
+    for (const [seeded, owner] of [[enrolling, 'sheet'], [{ ...enrolling, owner: 'ssh' }, 'ssh']] as const) {
+      const d = deps({ MAWS_E2E: '1', [ORG_PAGE_FIXTURE_ENV]: fixtureFile({ status: { ...STATUS, enrolling: seeded }, view: VIEW }) });
+      const stop = installOrgPageFixture(d);
+      expect(await d.handlers.get('org.status')!(undefined)).toMatchObject({ enrolling: { ...enrolling, owner } });
+      stop!();
+    }
+  });
+
   it("stops the production session's org.changed, so a status it publishes late never replaces the seeded one", () => {
     // main's composition: the production session's handlers and its status forwarding, then the fixture over them
     let publish: (status: OrgStatus) => void = () => {};

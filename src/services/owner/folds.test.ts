@@ -21,6 +21,7 @@ describe('storedFolds', () => {
   let configHome: string;
   let engineSessionId: string | null;
   let record: boolean;
+  let continuedFrom: string[] | undefined;
   let opened: string[];
   let between: (() => void) | null;
   const folds = () => join(configHome, 'to-human', 'folds');
@@ -29,7 +30,7 @@ describe('storedFolds', () => {
     writeFileSync(join(folds(), name), text);
   };
   const deps = (over: Partial<StoredFoldsDeps> = {}): StoredFoldsDeps => ({
-    sessions: { get: (id) => (record && id === APP ? ({ appId: APP, engineSessionId } as unknown as SessionRecord) : null) },
+    sessions: { get: (id) => (record && id === APP ? ({ appId: APP, engineSessionId, ...(continuedFrom && { continuedFrom }) } as unknown as SessionRecord) : null) },
     configHome: async () => configHome,
     open: async (path) => {
       opened.push(path);
@@ -45,6 +46,7 @@ describe('storedFolds', () => {
     configHome = join(root, 'engine-config');
     engineSessionId = ENGINE;
     record = true;
+    continuedFrom = undefined;
     opened = [];
     between = null;
   });
@@ -126,5 +128,37 @@ describe('storedFolds', () => {
   it('answers null when the file cannot be read (a folder in its place)', async () => {
     mkdirSync(join(folds(), `${ENGINE}.json`), { recursive: true });
     expect(await storedFolds(deps(), APP)).toEqual({ runs: null });
+  });
+
+  // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §3): a continued session's folds are read
+  // from its current engine session's file, then each earlier one's, and answered oldest first
+  describe('a continued session', () => {
+    const OLDEST = '11111111-1111-4111-8111-111111111111';
+    const EARLIER = '22222222-2222-4222-8222-222222222222';
+
+    it('reads the current id\'s file, then each earlier one\'s, newest first, and answers the runs oldest first', async () => {
+      continuedFrom = [OLDEST, EARLIER];
+      put(shape2([['a1', 'a2', 'Before the first move']]), `${OLDEST}.json`);
+      put(shape2([['b1', 'b2', 'Before the second move']]), `${EARLIER}.json`);
+      put(shape2([['c1', 'c2', 'After the moves']]));
+      expect(await storedFolds(deps(), APP)).toEqual({
+        runs: [
+          { first: 'a1', last: 'a2', summary: 'Before the first move' },
+          { first: 'b1', last: 'b2', summary: 'Before the second move' },
+          { first: 'c1', last: 'c2', summary: 'After the moves' },
+        ],
+      });
+      expect(opened).toEqual([join(folds(), `${ENGINE}.json`), join(folds(), `${EARLIER}.json`), join(folds(), `${OLDEST}.json`)]);
+    });
+
+    it('answers the earlier runs while the current id has no file, a run restated later once, and null when one cannot be read', async () => {
+      continuedFrom = [EARLIER];
+      put(shape2([['b1', 'b2', 'Before the move'], ['b3', 'b4', 'Restated after it']]), `${EARLIER}.json`);
+      expect(await storedFolds(deps(), APP)).toEqual({ runs: [{ first: 'b1', last: 'b2', summary: 'Before the move' }, { first: 'b3', last: 'b4', summary: 'Restated after it' }] });
+      put(shape2([['b3', 'b4', 'Restated after it']]));
+      expect((await storedFolds(deps(), APP)).runs).toHaveLength(2);
+      put('not json', `${EARLIER}.json`);
+      expect(await storedFolds(deps(), APP)).toEqual({ runs: null });
+    });
   });
 });

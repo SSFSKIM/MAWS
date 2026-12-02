@@ -33,6 +33,7 @@ import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { IpcError } from '@shared/ipc/errors';
 import type { MawsBridge, ProjectRecord } from '@shared/ipc/schema';
 import type { FolderEntry } from '@shared/ipc/schema/machine';
+import type { MachineState } from '@shared/ipc/schema/machines';
 import { SPAWN_HOME_CAPABILITY } from '@shared/ipc/schema/session';
 import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
@@ -141,7 +142,9 @@ export function suggestionsFor(known: readonly string[], home: string | null): s
 }
 
 /** Whether this app reaches the machine over RL2 now (the machines the menu asks). */
-const rl2Machines = () => [...useMachines.getState().machines.values()].filter((m) => !m.local && m.state === 'up' && (m.carrier === 'direct' || m.carrier === 'relay'));
+/** A machine the menu can offer: another machine, up over RL2 now. Add machine…'s picker asks it of a row as it is pressed. */
+export const upOverRl2 = (m: MachineState | undefined): boolean => m !== undefined && !m.local && m.state === 'up' && (m.carrier === 'direct' || m.carrier === 'relay');
+const rl2Machines = () => [...useMachines.getState().machines.values()].filter(upOverRl2);
 
 /**
  * The project a New chat tab is in, for its machine menu: this Mac's project (its record), a registry project with no

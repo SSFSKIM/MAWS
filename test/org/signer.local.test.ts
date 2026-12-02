@@ -347,7 +347,7 @@ describe('the app as the org’s signer on the local hub', { timeout: 180_000 },
     expect(await same(proposal, theirs)).toBe(false);
 
     // Settling (as every sign does first) and the feed's next notices leave it: nothing else is signed meanwhile.
-    expect(await app.resign()).toEqual({ ok: false, reason: 'pending' });
+    expect(await app.resign()).toEqual({ ok: false, reason: 'pending', kept: false });
     await org.admin('refresh');
     await settled('a later refresh');
     expect(signer().pending).toMatchObject({ version: parent + 1, fork: true });

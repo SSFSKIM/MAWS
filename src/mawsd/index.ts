@@ -82,7 +82,7 @@ function run({ kind, dir }: RunArgs, profileDir: string): void {
     dir,
     profileDir,
     modules: { self: process.argv[1], engineHost: engineHostPath, ptyHost: ptyHostPath },
-    build: { version: __MAWS_VERSION__, ...__MAWS_BUILD__ },
+    build: { version: __MAWS_VERSION__, commit: __MAWS_BUILD__.commit, builtAt: __MAWS_BUILD__.builtAt }, // by name (board ticket 934): nothing else of a stamp reaches daemon.status
     env: process.env,
     exit: (code) => process.exit(code),
     // P5 O3-D M5b (D34, D41(1), D47): the cutover, four switches in one step with the app's `machine.spine`

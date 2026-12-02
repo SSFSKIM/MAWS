@@ -5,7 +5,7 @@
 // one unpacked and put through the smoke checks (the fixture's `node` is a shell script answering them).
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -100,8 +100,36 @@ test('the pack holds out/main, the closure and a package.json naming its release
     version: '1.2.3',
     private: true,
     main: 'out/main/mawsd.js',
-    mawsd: { release: basename(at), commit: 'a1b2c3d4', platform: 'darwin', arch: 'arm64', node: null },
+    mawsd: { release: basename(at), commit: 'a1b2c3d4', platform: 'darwin', arch: 'arm64', node: null, sha: null, committedAt: null, order: null }, // a tree with no git has no identity
   });
+});
+
+// board ticket 934 (docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, Interfaces 3): the pack carries the
+// build's identity, which `mawsd install --if-newer` compares; it is not content, so it names no other release
+const IDENTITY = { sha: `a1b2c3d4${'e'.repeat(32)}`, committedAt: '2026-12-01T05:14:09.000Z', order: 12345 };
+
+test('the package.json carries the build’s identity, and the identity changes no release name', async () => {
+  const options = { root, platform: 'darwin', arch: 'arm64', commit: 'a1b2c3d4', build: false, ...quiet };
+  const at = await pack({ ...options, out: join(dir, 'one'), identity: IDENTITY });
+  assert.match(basename(at), /^1\.2\.3-a1b2c3d4-[0-9a-f]{8}$/);
+  assert.deepEqual(JSON.parse(readFileSync(join(at, 'package.json'), 'utf8')).mawsd, { release: basename(at), commit: 'a1b2c3d4', platform: 'darwin', arch: 'arm64', node: null, ...IDENTITY });
+  const unordered = await pack({ ...options, out: join(dir, 'two'), identity: { ...IDENTITY, order: null } });
+  assert.equal(basename(unordered), basename(at));
+  assert.equal(JSON.parse(readFileSync(join(unordered, 'package.json'), 'utf8')).mawsd.order, null);
+});
+
+test('by default the identity is the checkout’s own, as the app’s build reads it (scripts/build-identity.mjs)', async () => {
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'init.defaultBranch=master', ...args], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  git('init', '-q');
+  git('add', 'package.json');
+  git('commit', '-q', '-m', 'one');
+  git('update-ref', 'refs/remotes/origin/master', 'HEAD');
+  const head = git('rev-parse', 'HEAD');
+  const short = git('rev-parse', '--short=8', 'HEAD'); // git's own abbreviation, as the app's build stamp reads it
+  const at = await pack({ root, out: join(dir, 'dist'), platform: 'darwin', arch: 'arm64', build: false, ...quiet });
+  const { mawsd } = JSON.parse(readFileSync(join(at, 'package.json'), 'utf8'));
+  assert.deepEqual({ sha: mawsd.sha, order: mawsd.order, commit: mawsd.commit }, { sha: head, order: 1, commit: short });
+  assert.match(mawsd.committedAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z$/);
 });
 
 test('the release is named by its content: the same tree packs to the same name, a rebuild of one commit that changed anything to another', async () => {
@@ -332,4 +360,59 @@ esac
   const dest = join(dir, 'render.zip');
   await fetchTo('https://github.com/electron/electron/releases/download/v44.4.5/electron-v44.4.5-linux-x64.zip', dest);
   assert.equal(readFileSync(dest, 'utf8'), 'pack zip bytes');
+});
+
+// board ticket 934 (docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, A23): node-pty in a Linux pack is what
+// loads there, the addon CI built in build/Release and the code that loads it; everything else in the package (the
+// sources, winpty and conpty, the build's intermediates and every prebuild, 59 MB of 64) is uploaded over SSH for
+// nothing. A Mac pack keeps it whole.
+function nodePtyAsInstalled({ built }) {
+  const at = (path) => join(root, 'node_modules/node-pty', path);
+  rmSync(at('build'), { recursive: true, force: true });
+  for (const file of ['LICENSE', 'README.md', 'binding.gyp', 'lib/index.js', 'lib/utils.js', 'lib/unixTerminal.js', 'lib/windowsTerminal.js', 'lib/index.js.map', 'lib/terminal.test.js', 'lib/shared/conout.js', 'src/unix/pty.cc', 'deps/winpty/src/agent/Agent.cc', 'third_party/conpty/1.23/win10-x64/conpty.dll', 'scripts/prebuild.js', 'typings/node-pty.d.ts']) write(at(file), file);
+  for (const target of ['darwin-arm64', 'darwin-x64']) {
+    write(at(`prebuilds/${target}/pty.node`), `${target} addon`);
+    write(at(`prebuilds/${target}/spawn-helper`), `${target} helper`, 0o755);
+  }
+  for (const target of ['win32-x64', 'win32-arm64']) {
+    write(at(`prebuilds/${target}/pty.node`), `${target} addon`);
+    write(at(`prebuilds/${target}/conpty.dll`), `${target} conpty`);
+  }
+  if (built) {
+    write(at('build/Release/pty.node'), 'linux addon');
+    write(at('build/Release/obj.target/pty/src/unix/pty.o'), 'object');
+    write(at('build/Release/.deps/Release/pty.node.d'), 'deps');
+    write(at('build/Makefile'), 'all:');
+    write(at('build/config.gypi'), '{}');
+  }
+}
+const KEPT_LIB = ['lib', 'lib/index.js', 'lib/shared', 'lib/shared/conout.js', 'lib/unixTerminal.js', 'lib/utils.js', 'lib/windowsTerminal.js'];
+
+test('a Linux pack’s node-pty is its own build’s addon and the code that loads it: no darwin or win32 prebuild, no source, no intermediate', async () => {
+  nodePtyAsInstalled({ built: true });
+  const archive = fixtureArchive('24.21.0', GOOD_NODE);
+  const at = await pack({ root, out: join(dir, 'dist'), platform: 'linux', arch: 'x64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.21.0', sha256(archive)), download: async (_url, to) => cpSync(archive, to), ...quiet });
+  const pty = join(at, 'node_modules/node-pty');
+  assert.deepEqual(listing(pty), ['LICENSE', 'build', 'build/Release', 'build/Release/pty.node', ...KEPT_LIB, 'package.json'].sort());
+  assert.equal(readFileSync(join(pty, 'build/Release/pty.node'), 'utf8'), 'linux addon');
+  assert.ok(!existsSync(join(pty, 'prebuilds')));
+});
+
+test('a Mac pack keeps node-pty whole, as installed: its loader falls back from a stale build to the prebuild', async () => {
+  nodePtyAsInstalled({ built: true });
+  const at = await pack({ root, out: join(dir, 'dist'), platform: 'darwin', arch: 'arm64', commit: 'a1b2c3d4', build: false, ...quiet });
+  const pty = join(at, 'node_modules/node-pty');
+  assert.deepEqual(listing(pty), listing(join(root, 'node_modules/node-pty')));
+  assert.equal(statSync(join(pty, 'prebuilds/darwin-arm64/spawn-helper')).mode & 0o111, 0o111);
+});
+
+test('a node-pty with no addon the pack’s platform loads refuses the pack, and no pack is left', async () => {
+  nodePtyAsInstalled({ built: false });
+  const archive = fixtureArchive('24.21.0', GOOD_NODE);
+  const out = join(dir, 'dist');
+  await assert.rejects(
+    pack({ root, out, platform: 'linux', arch: 'x64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.21.0', sha256(archive)), download: async (_url, to) => cpSync(archive, to), ...quiet }),
+    /node-pty has no addon for linux-x64/,
+  );
+  assert.deepEqual(packs(out), []);
 });

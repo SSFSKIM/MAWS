@@ -77,6 +77,7 @@ import * as browserEngine from './schema/browser-engine'; // P5 O17
 import * as channel from './schema/channel'; // P5 O8 M7b
 import * as endpoint from './schema/endpoint'; // P5 O8 M6b
 import * as projects from './schema/projects'; // the project registry's M12
+import * as ssh from './schema/ssh'; // board ticket 934, Add machine over SSH
 export { CustomizationInventorySchema, type CustomizationInventory, type CustomizationSkill, type CustomizationServer, type CustomizationEndpoint, type CustomizationPluginServer, type CustomizationPluginEndpoint } from './schema/customization';
 
 export {
@@ -191,6 +192,7 @@ export const commands = {
   ...channel.commands, // P5 O8 M7b
   ...endpoint.commands, // P5 O8 M6b
   ...projects.commands, // the project registry's M12
+  ...ssh.commands, // board ticket 934, Add machine over SSH
 } as const satisfies Record<`${Namespace}.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 export const events = {
@@ -253,6 +255,7 @@ export const events = {
   ...channel.events, // P5 O8 M7b
   ...endpoint.events, // P5 O8 M6b
   ...projects.events, // the project registry's M12
+  ...ssh.events, // board ticket 934, Add machine over SSH
 } as const satisfies Record<`${Namespace}.${string}`, z.ZodType>;
 
 export type CommandName = keyof typeof commands;
@@ -281,6 +284,7 @@ export const HOST_EVENTS = [
   'fs.workflowChanged',
   'fs.tasksChanged',
   'fs.foreignWrite',
+  'fs.continued', // board 940
   'plugins.operation',
   'plugins.changed',
   'maws.pane.show',

@@ -626,6 +626,28 @@ describe('TranscriptSlot', () => {
       expect(document.body.textContent).not.toMatch(/Working/);
     });
 
+    // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §6, A2): while the session moves to its
+    // successor the driver's state is the move, its turn not known (the successor's bridge has said nothing yet); an open
+    // turn is not at rest then and stays open: no exit was delivered at the seam.
+    it('keeps an open turn working while the session moves, its turn not known, and closes it only once the port says none runs', async () => {
+      const b = builder();
+      b.turn('u1', 'keep going while it charts');
+      b.text('m1', 0, 'Charting.');
+      running(true);
+      mount(b.events);
+      await settle();
+      expect(divider()).toMatch(/^Working/);
+      act(() => applyLaneAState(id, laneAState(id, { bridge: 'starting', moving: true, reason: 'moved to the background; connecting', ops: [], controls: {}, turn: { running: false, unknown: true } })));
+      await settle();
+      expect(divider(), 'the move: not at rest').toMatch(/^Working/);
+      running(true); // the successor's snapshot: its turn runs
+      await settle();
+      expect(divider()).toMatch(/^Working/);
+      running(false);
+      await settle();
+      expect(document.body.textContent, 'at rest once the port says none runs').not.toMatch(/Working/);
+    });
+
     // The M8 sitting's second defect: Stop dropped the partly streamed reply. The engine writes no row for what an
     // interrupt cut, so the text stays as lane B keeps a stopped reply's: settled, in its turn, never streaming.
     it('keeps the partly streamed reply an interrupt cut, settled, after the rows while no later turn says which turn it was', async () => {

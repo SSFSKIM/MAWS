@@ -5,11 +5,11 @@
 import { open, readdir, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import * as z from 'zod';
-import type { SessionId } from '@shared/graph/ids';
+import type { MessageUuid, SessionId } from '@shared/graph/ids';
 import type { TranscriptSummary } from '@shared/wire/store';
 import type { StorePaths } from './paths';
 import { isMissing, noteReadable, noteUnreadable, readJsonWithRetry } from './sidecars';
-import { HEAD_TAIL_BYTES, headCwd, lineCwd, summarize } from './summarize';
+import { HEAD_TAIL_BYTES, headCwd, headRoot, lineCwd, lineRoot, summarize } from './summarize';
 import { SESSION_ID } from './watcher';
 
 export interface ListedTranscript {
@@ -22,7 +22,8 @@ export interface ListedTranscript {
 
 export const SUMMARY_CONCURRENCY = 16;
 // How far from a transcript's start discovery looks for its first folder when the head window names none (a head of
-// file-history snapshots: seen 2026-11-23, a 620 MB transcript's first `cwd` at byte 473,059), in all; it reads in
+// file-history snapshots: seen 2026-11-23, a 620 MB transcript's first `cwd` at byte 473,059), and for its root row when
+// the head holds none (board 940: a fork's head of copied snapshot rows, M0's answer 7), in all; it reads in
 // chunks of SCAN_CHUNK_BYTES through one buffer, and of each line looks only at its first LINE_START_BYTES, where a
 // record's own keys sit, so a scan holds at most a chunk and a line's start however long the lines are.
 export const LAUNCH_CWD_SCAN_BYTES = 16 * 1024 * 1024;
@@ -33,13 +34,15 @@ const CHANGED_RETRIES = 2;
 // The file shrank under a read (truncated or rewritten after its stat): nothing read describes the stat taken.
 class TranscriptChanged extends Error {}
 
-// What the scan past the head learned of one transcript: the file it read (device and inode), the folder it found or
-// null, and how far it looked: the end of the line that named the folder, else where to go on from (the start of the
-// line it had not seen whole, or the cap). A file replaced (another inode) or shorter than it was is scanned afresh.
+// What the scan past the head learned of one transcript: the file it read (device and inode), the folder and the root
+// it found or null, and how far it looked: the end of the line that named the last of them, else where to go on from
+// (the start of the line it had not seen whole, or the cap). A file replaced (another inode) or shorter than it was is
+// scanned afresh.
 interface LaunchScan {
   dev: number;
   ino: number;
   cwd: string | null;
+  root: MessageUuid | null; // board 940
   scanned: number;
   size: number; // the file's size when it was scanned: an unchanged file is not read again
 }
@@ -101,7 +104,9 @@ export class Discovery {
   // U8c-1 (M1 decision 4): where each asked-for session's transcript lies now, from the names in every project folder
   // (one readdir per folder, no stat); a transcript under two folders (a move caught between its two renames' ends) is
   // the one written last, which alone is stat'ed. A session whose transcript lies nowhere is absent from the answer.
-  async find(sessionIds: ReadonlySet<SessionId>): Promise<Map<SessionId, string>> {
+  // Board 940: `strict` (the exact reads' lookup, whose absence is an answer, M2's review): a folder that cannot be listed
+  // or a candidate that cannot be stat'ed rejects instead of being passed over.
+  async find(sessionIds: ReadonlySet<SessionId>, { strict = false }: { strict?: boolean } = {}): Promise<Map<SessionId, string>> {
     const found = new Map<SessionId, string[]>();
     if (sessionIds.size === 0) return new Map();
     const slugs = await readdirOrEmpty(this.paths.projects);
@@ -109,6 +114,7 @@ export class Discovery {
       slugs.filter((entry) => entry.isDirectory()).map(async ({ name: slug }) => {
         const dir = join(this.paths.projects, slug);
         const entries = await readdirOrEmpty(dir).catch((error: unknown) => {
+          if (strict) throw error;
           console.error(`[fs] cannot list ${dir}:`, error instanceof Error ? error.message : error);
           return [];
         });
@@ -122,7 +128,7 @@ export class Discovery {
     const answer = new Map<SessionId, string>();
     await Promise.all(
       [...found].map(async ([sessionId, paths]) => {
-        const path = paths.length === 1 ? paths[0] : await writtenLast(paths);
+        const path = paths.length === 1 ? paths[0] : await writtenLast(paths, strict);
         if (path !== null) answer.set(sessionId, path);
       }),
     );
@@ -151,31 +157,37 @@ export class Discovery {
       throw error;
     }
     let head: Buffer, tail: Buffer, info;
-    let launchCwd: string | null = null;
+    let past: { cwd: string | null; root: MessageUuid | null } = { cwd: null, root: null };
+    let tailStartsLine: boolean;
     try {
       info = await file.stat();
       head = await readWhole(file, 0, Math.min(HEAD_TAIL_BYTES, info.size), path);
-      tail = info.size <= HEAD_TAIL_BYTES ? head : await readWhole(file, info.size - HEAD_TAIL_BYTES, HEAD_TAIL_BYTES, path);
-      if (info.size > head.length && headCwd(head, info.size) === null) launchCwd = await this.launchCwd(file, path, info);
+      // The tail with the byte before it, which says whether the window begins exactly at a line's start (board 940's review)
+      const before = info.size <= HEAD_TAIL_BYTES ? null : await readWhole(file, info.size - HEAD_TAIL_BYTES - 1, HEAD_TAIL_BYTES + 1, path);
+      tail = before === null ? head : before.subarray(1);
+      tailStartsLine = before !== null && before[0] === 0x0a;
+      const want = info.size > head.length ? { cwd: headCwd(head, info.size) === null, root: headRoot(head, info.size) === null } : null;
+      if (want !== null && (want.cwd || want.root)) past = await this.pastHead(file, path, info, want);
     } finally {
       await file.close();
     }
     const sessionId = basename(path, '.jsonl');
     const sidecarTitle = await this.readSidecarTitle(join(dirname(path), sessionId, 'custom-title.json'));
-    return summarize(head, tail, { size: info.size, mtimeMs: info.mtimeMs, birthtimeMs: info.birthtimeMs }, path, basename(dirname(path)), sidecarTitle, launchCwd);
+    return summarize(head, tail, { size: info.size, mtimeMs: info.mtimeMs, birthtimeMs: info.birthtimeMs }, path, basename(dirname(path)), sidecarTitle, { launchCwd: past.cwd, launchRoot: past.root, tailStartsLine });
   }
 
-  // The first folder of a transcript whose head window names none, from the scan past it (`launchScans`); null when the
-  // first LAUNCH_CWD_SCAN_BYTES name none.
-  private async launchCwd(file: FileHandle, path: string, info: { dev: number; ino: number; size: number }): Promise<string | null> {
+  // The first folder and the root row of a transcript whose head window lacks either (`want`: what it lacks, the same for
+  // as long as the file is the same file, its head being written once), from the scan past it (`launchScans`); each null
+  // when the first LAUNCH_CWD_SCAN_BYTES name none. A scan that found what is wanted is not read again.
+  private async pastHead(file: FileHandle, path: string, info: { dev: number; ino: number; size: number }, want: Want): Promise<{ cwd: string | null; root: MessageUuid | null }> {
     const known = this.launchScans.get(path);
     const same = known !== undefined && known.dev === info.dev && known.ino === info.ino && info.size >= known.size;
-    if (same && (known.cwd !== null || known.size === info.size)) return known.cwd;
+    if (same && (complete(known, want) || known.size === info.size)) return known;
     const from = same ? known.scanned : 0;
-    if (from >= Math.min(info.size, LAUNCH_CWD_SCAN_BYTES)) return null; // the cap reached: nothing more is looked at
-    const { cwd, scanned } = await scanForCwd(file, from, info.size, path);
-    this.launchScans.set(path, { dev: info.dev, ino: info.ino, cwd, scanned, size: info.size });
-    return cwd;
+    if (same && from >= Math.min(info.size, LAUNCH_CWD_SCAN_BYTES)) return known; // the cap reached: nothing more is looked at
+    const found = await scanPastHead(file, from, info.size, path, same ? known : { cwd: null, root: null }, want);
+    this.launchScans.set(path, { dev: info.dev, ino: info.ino, ...found, size: info.size });
+    return found;
   }
 
   // A sidecar that never reads whole (torn, or unreadable) keeps the title it last had; one that is gone has none.
@@ -228,13 +240,14 @@ async function readdirOrEmpty(dir: string) {
   }
 }
 
-// The one of `paths` modified last; null when none is there any longer.
-async function writtenLast(paths: readonly string[]): Promise<string | null> {
+// The one of `paths` modified last; null when none is there any longer. `strict`: a stat that fails otherwise rejects.
+async function writtenLast(paths: readonly string[], strict = false): Promise<string | null> {
   const stated = await Promise.all(
     paths.map(async (path) => {
       try {
         return { path, mtimeMs: (await stat(path)).mtimeMs };
       } catch (error) {
+        if (strict && !isMissing(error)) throw error;
         if (!isMissing(error)) console.error(`[fs] cannot stat ${path}:`, error instanceof Error ? error.message : error);
         return null;
       }
@@ -247,6 +260,13 @@ async function writtenLast(paths: readonly string[]): Promise<string | null> {
 
 type FileHandle = Awaited<ReturnType<typeof open>>;
 
+// What the scan past the head looks for: what the head window lacks.
+interface Want {
+  cwd: boolean;
+  root: boolean;
+}
+const complete = (found: { cwd: string | null; root: MessageUuid | null }, want: Want) => (!want.cwd || found.cwd !== null) && (!want.root || found.root !== null);
+
 // `length` bytes at `position`, which the stat said are there; fewer is a file that shrank since (TranscriptChanged).
 async function readWhole(file: FileHandle, position: number, length: number, path: string): Promise<Buffer> {
   const buffer = await readRange(file, position, length);
@@ -254,10 +274,17 @@ async function readWhole(file: FileHandle, position: number, length: number, pat
   return buffer;
 }
 
-// The first record's top-level `cwd` from `from` (a line's start) up to LAUNCH_CWD_SCAN_BYTES or `size`, and how far it
-// looked (LaunchScan's `scanned`). Each line's first LINE_START_BYTES are kept across chunk edges; the rest of a line is
-// passed over. The last line, unfinished or cut by the cap, is looked at too, but scanned again when the scan goes on.
-async function scanForCwd(file: FileHandle, from: number, size: number, path: string): Promise<{ cwd: string | null; scanned: number }> {
+// The first record's top-level `cwd` and the first root record's uuid (`lineRoot`), each where `found` lacks it, from
+// `from` (a line's start) up to LAUNCH_CWD_SCAN_BYTES or `size`, and how far it looked (LaunchScan's `scanned`). Each
+// line's first LINE_START_BYTES are kept across chunk edges; the rest of a line is passed over. The last line, unfinished
+// or cut by the cap, is looked at too, but scanned again when the scan goes on.
+async function scanPastHead(file: FileHandle, from: number, size: number, path: string, found: { cwd: string | null; root: MessageUuid | null }, want: Want): Promise<{ cwd: string | null; root: MessageUuid | null; scanned: number }> {
+  let { cwd, root } = found;
+  const look = (line: Buffer) => {
+    if (want.cwd) cwd ??= lineCwd(line);
+    if (want.root) root ??= lineRoot(line);
+    return complete({ cwd, root }, want);
+  };
   const end = Math.min(size, LAUNCH_CWD_SCAN_BYTES);
   const chunk = Buffer.alloc(Math.min(SCAN_CHUNK_BYTES, end - from));
   const start = Buffer.alloc(LINE_START_BYTES);
@@ -278,17 +305,15 @@ async function scanForCwd(file: FileHandle, from: number, size: number, path: st
       const take = Math.min(stop - i, LINE_START_BYTES - kept);
       if (take > 0) kept += bytes.copy(start, kept, i, i + take);
       if (newline === -1) break;
-      const cwd = lineCwd(start.subarray(0, kept));
-      if (cwd !== null) return { cwd, scanned: position + newline + 1 };
+      if (look(start.subarray(0, kept))) return { cwd, root, scanned: position + newline + 1 };
       kept = 0;
       lineStart = position + newline + 1;
       i = newline + 1;
     }
     position += length;
   }
-  const cwd = kept > 0 ? lineCwd(start.subarray(0, kept)) : null;
-  if (cwd !== null) return { cwd, scanned: end };
-  return { cwd: null, scanned: end >= LAUNCH_CWD_SCAN_BYTES ? LAUNCH_CWD_SCAN_BYTES : lineStart };
+  if (kept > 0 && look(start.subarray(0, kept))) return { cwd, root, scanned: end };
+  return { cwd, root, scanned: end >= LAUNCH_CWD_SCAN_BYTES ? LAUNCH_CWD_SCAN_BYTES : lineStart };
 }
 
 async function readRange(file: FileHandle, position: number, length: number): Promise<Buffer> {

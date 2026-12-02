@@ -20,6 +20,7 @@ import {
 } from 'org-protocol';
 import { decodeEnrollmentCodeV2, MACHINE_KEY_PATH, REDEEM_PATH, type Redeemed } from 'desk-hub/protocol';
 import { admittedRequest, fetchOrgState, hubRequest, refusalOf, type Credentials, type HubDeps } from './hub-http';
+import { REDEEM_BUDGET_MS } from '@shared/machine/enroll-budgets'; // board ticket 934: beside ADMIT_MS, where the command line reads both
 import type { AdoptResult, EndpointOrg } from './org-sync';
 import type { EndpointState, EnrollmentFile } from './state/store';
 
@@ -52,8 +53,6 @@ export class EnrollError extends Error {
   }
 }
 
-/** How long a redemption answered `busy` or `mint-failed` is retried: from 2 s, doubling, within 60 s in all. */
-const REDEEM_BUDGET_MS = 60_000;
 /** How often `--wait` reads the org state again. */
 const LISTING_POLL_MS = 2000;
 

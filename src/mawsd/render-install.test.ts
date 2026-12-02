@@ -15,7 +15,8 @@ import { buildSync } from 'esbuild';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { RunningProcess } from './release';
 import { releasesRoot } from './release';
-import { flockFile, installRenderRuntime, renderRuntimeStatus, uninstallRenderRuntime, type FileLock, type RenderInstallDeps } from './render-install';
+import { flockFile, type FileLock } from './file-lock';
+import { installRenderRuntime, renderRuntimeStatus, uninstallRenderRuntime, type RenderInstallDeps } from './render-install';
 import { readRenderRuntime, renderCacheRoot, runtimeName, stagingName, type ElectronPin } from './render-runtime';
 
 let dir: string;
@@ -499,6 +500,16 @@ describe('the cache lock’s flock(1) calls', () => {
     release();
   });
 
+  // board ticket 934: `mawsd install --if-newer`'s bounded wait
+  it('held elsewhere, with a timeout: waits with --wait in whole seconds, and past it rejects LockTimeout', async () => {
+    writeFileSync(join(dir, 'busy'), '');
+    const release = await flockFile(join(dir, '.install-lock'), () => {}, { timeoutMs: 119_500 });
+    expect(flockCalls()).toEqual(['--exclusive --nonblock 3', '--exclusive --wait 120 3']);
+    release();
+    Object.assign(process.env, { FLOCK_EXIT: '1' }); // flock's exit past --wait
+    await expect(flockFile(join(dir, '.install-lock'), () => {}, { timeoutMs: 120_000 })).rejects.toEqual(expect.objectContaining({ name: 'LockTimeout', timeoutMs: 120_000 }));
+  });
+
   it('any other failure of flock refuses with its exit and what it said', async () => {
     Object.assign(process.env, { FLOCK_EXIT: '71', FLOCK_SAY: 'flock: 3: Bad file descriptor' });
     await expect(flockFile(join(dir, '.install-lock'), () => {})).rejects.toThrow(/cannot lock .*\.install-lock: flock exited 71: flock: 3: Bad file descriptor/);
@@ -516,7 +527,7 @@ describe.runIf(process.platform === 'linux')('the cache lock', () => {
       stdin: {
         contents: [
           `import { spawnSync } from 'node:child_process';`,
-          `import { flockFile } from './render-install';`,
+          `import { flockFile } from './file-lock';`,
           `const [path, marker] = process.argv.slice(2);`,
           `await flockFile(path, () => {});`,
           `process.on('message', () => spawnSync('sh', ['-c', 'echo $$ > "$0.tmp" && mv "$0.tmp" "$0"; exec sleep 120', marker], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 300_000 }));`,

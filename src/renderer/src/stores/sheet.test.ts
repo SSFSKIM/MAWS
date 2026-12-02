@@ -20,6 +20,7 @@ import {
   selectSheetMemory,
   selectSheetModel,
   selectSheetSession,
+  selectSheetSessions,
   selectSheetSummary,
   SHEET_READ_RESTARTS,
   SHEET_RETRY_MS,
@@ -115,6 +116,23 @@ describe('connectSheets', () => {
     await fake.reply('sheet.list', { sessions: [summary(A, { appSessionId: APP })], door: { known: false } });
     expect(selectSheetSession(useSheets.getState(), APP)).toBe(A);
     expect(selectSheetSession(useSheets.getState(), at('app-b') as AppSessionId)).toBeNull();
+    off();
+  });
+
+  // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §6): a session the engine continued in its
+  // background host joins two records, the old session's and its successor's. With no item named, its sheet is the
+  // record's current engine session's, failing that the newest earlier id's that has one; every one is still listed.
+  it('finds a continued session’s sheet: the current engine session’s, else the newest earlier one’s; and lists them all', async () => {
+    const fake = fakeClient();
+    const off = connectSheets(fake.client);
+    await fake.reply('sheet.list', { sessions: [summary(A, { appSessionId: APP }), summary(B, { appSessionId: APP }), summary(C, { appSessionId: at('app-b') as AppSessionId })], door: { known: false } });
+    const state = useSheets.getState();
+    expect(selectSheetSession(state, APP, { terminal: false, engineSession: B, chain: [A] }), 'the current one’s').toBe(B);
+    expect(selectSheetSession(state, APP, { terminal: false, engineSession: C, chain: [A, B] }), 'the newest earlier one with a record').toBe(B);
+    expect(selectSheetSession(state, APP, { terminal: false, engineSession: C, chain: [A] })).toBe(A);
+    expect(selectSheetSessions(state, APP, { terminal: false, engineSession: A, chain: [] })).toEqual([A, B]);
+    expect(selectSheetSessions(state, APP, { terminal: false, engineSession: B, chain: [A] })).toEqual([B, A]);
+    expect(selectSheetSessions(state, at('app-c') as AppSessionId)).toEqual([]);
     off();
   });
 });

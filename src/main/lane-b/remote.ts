@@ -78,8 +78,9 @@
 //   marked awaiting and the round ends, unsaid if it had not settled. The generation is counted here as the roster counts
 //   it (src/main/machines/manager.ts: each reported `up`, per machine, never reset), a round attached at the roster's
 //   word of the link (as the attention feed's is), or with the machine's first lane. A page that just subscribed is told
-//   the settled generation again (`replay`). M5's three timing lines (./remote-timing.ts): a tab's open, here; a history
-//   read, ./remote-history.ts; New chat's chooser, its two reads timed where the router routes them (`routeLaneB`).
+//   the settled generation again (`replay`), and every page at each probe the link answers while it stays settled
+//   (board 952). M5's three timing lines (./remote-timing.ts): a tab's open, here; a history read,
+//   ./remote-history.ts; New chat's chooser, its two reads timed where the router routes them (`routeLaneB`).
 // - The UX wave (U4b, docs/doperpowers/plans/2026-11-15-ux-wave-U4b-composer-integrations.md, Interfaces C): sending a
 //   waiting message now is an engine-host act behind `rl2.send-now`, never behind a send; it, taking a waiting message
 //   back and a pane's answer act on a live launch alone and never resume a session (`LIVE_ONLY`); and a Send now the
@@ -564,9 +565,24 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
     held?.off();
     const round: Round = { link, state: null, settling: null, settled: null, off: () => {} };
     rounds.set(link.machine, round);
-    round.off = link.onState(() => roundMoved(round, true));
+    const offState = link.onState(() => roundMoved(round, true));
+    const offProbed = link.onProbed(() => probed(round)); // board 952
+    round.off = () => {
+      offState();
+      offProbed();
+    };
     roundMoved(round, evaluateNow);
     return round;
+  }
+
+  /**
+   * board 952: a probe the link answered while its generation stays settled says that generation's word again, the one
+   * word a page hears of a link that proved healthy with no change of state (a history read a transport failure left
+   * waiting reads again at it). A round not settled says its word when it settles.
+   */
+  function probed(round: Round): void {
+    if (rounds.get(round.link.machine) !== round || round.settled === null || round.link.state() !== 'up') return;
+    deps.emit(round.link.machine, 'remote.settled', { machine: round.link.machine, generation: round.settled });
   }
 
   function roundMoved(round: Round, evaluateNow: boolean): void {

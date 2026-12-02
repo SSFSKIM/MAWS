@@ -13,6 +13,13 @@ const OBSERVER_REASON = 'MAWS controls this session'; // the bridge's own word f
 const UNRESOLVED_REASON = 'the bridge is still deciding whether MAWS controls this session';
 const SETTLED_KEPT = 100;
 
+// Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §5; the owner's words, Decision Log 4): the
+// state of a session between its re-point to the successor and the successor's bridge going live, and that of one whose
+// bridge said it moved with no continuation to follow.
+export const MOVING_REASON = 'moved to the background; connecting';
+export const MOVED_REASON = (name: string | null): string => `the session moved to the background (← in the terminal)${name === null ? '' : `; it continues as ${name}`}`;
+export type Moved = { successor: string | null; alias: string | null };
+
 const record = (value: unknown): Record<string, unknown> | null => (value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
 
 // The bridge observes for a MAWS lane B session until its lane verdict is `mismatch` (`sminos_bridge.py` `observing`); a
@@ -49,6 +56,9 @@ export class SessionFold {
   private pending = new Map<string, LaneARaised>();
   private settled = new Map<string, LaneASettled>();
   private tool: (MainTool & { toolUseId: unknown }) | null = null;
+  // Board 940: the bridge's word that its session left this process (sminos 1.71.1's `session` `moved`, and its snapshot's
+  // `sessionInfo.moved`), with the successor and its alias once named; null while it has not said so.
+  private movedTo: Moved | null = null;
 
   constructor(private readonly session: string) {}
 
@@ -63,6 +73,8 @@ export class SessionFold {
     this.pending = new Map(((snap.pending as Event[] | undefined) ?? []).filter((p) => typeof p.request === 'string').map((p) => [String(p.request), raisedOf(p, this.session)]));
     this.settled = new Map();
     for (const s of (snap.settled as Event[] | undefined) ?? []) if (typeof s.request === 'string') this.remember(settledOf(s, this.session));
+    const moved = record(info?.moved);
+    this.movedTo = moved === null ? null : movedOf(moved, null); // a snapshot without it: a process that holds the session
   }
 
   // One event; whether the state changed. A main-loop tool call or result moves only `mainTool()`, which the state leaves
@@ -125,6 +137,12 @@ export class SessionFold {
       this.ran = { model: e.model, effort };
       return true;
     }
+    if (type === 'session' && phase === 'moved') {
+      const next = movedOf(e, this.movedTo);
+      if (this.movedTo !== null && next.successor === this.movedTo.successor && next.alias === this.movedTo.alias) return false; // its socket, which the state does not say
+      this.movedTo = next;
+      return true;
+    }
     if (type === 'session' && phase === 'start' && typeof e.model === 'string') {
       this.model = e.model;
       this.ran = null;
@@ -152,6 +170,11 @@ export class SessionFold {
     return { tool, input, running };
   }
 
+  /** The bridge said its session moved (board 940): where it continues, as far as named; null while it has not. */
+  moved(): Moved | null {
+    return this.movedTo;
+  }
+
   catalogBody(): LaneACatalog | null {
     return this.catalog;
   }
@@ -169,6 +192,12 @@ export class SessionFold {
     this.settled.set(s.request, s);
     while (this.settled.size > SETTLED_KEPT) this.settled.delete(this.settled.keys().next().value as string);
   }
+}
+
+// Each word of the move carries what is known so far; a field it lacks keeps the one heard before.
+function movedOf(e: Record<string, unknown>, before: Moved | null): Moved {
+  const text = (value: unknown) => (typeof value === 'string' && value !== '' ? value : null);
+  return { successor: text(e.successor) ?? before?.successor ?? null, alias: text(e.alias) ?? before?.alias ?? null };
 }
 
 function overrideOf(value: unknown): LaneAState['override'] {

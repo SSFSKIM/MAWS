@@ -335,6 +335,11 @@ export const ADDED_COLUMNS: readonly AddedColumn[] = [
   // first launch served (JSON), written once and only when it is not the full set; null for every other session, which
   // resumes and forks at the full set. A build from before reads the row by column name and never writes this column
   { table: 'sessions', column: 'maws_tools', definition: 'TEXT' },
+  // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §3): the engine session whose transcript the
+  // row's facts describe, while it is not the row's own: set when a continuation re-points the row to a successor that has
+  // no transcript yet (phase 1), cleared when the successor's first summary lands (phase 2). Null means the engine
+  // session id; a build from before never writes it, and reads the row as its engine session's.
+  { table: 'sessions', column: 'described_session_id', definition: 'TEXT' },
 ];
 
 // A table added without moving `user_version` (P5 O8 M7b; the spec's Decision Log, the architect's rulings on M7b Task
@@ -401,6 +406,31 @@ INSERT OR IGNORE INTO index_meta (key, value) VALUES ('index_id', lower(hex(rand
   || substr(lower(hex(randomblob(2))), 2) || '-' || substr('89ab', 1 + abs(random()) % 4, 1) || substr(lower(hex(randomblob(2))), 2) || '-'
   || lower(hex(randomblob(6))));
 INSERT OR IGNORE INTO index_meta (key, value) VALUES ('statements_gen', '0');
+`,
+  },
+  // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §3, "The store"): one row per edge, an old
+  // engine session X continued in its successor Y. A `joined` entry is keyed to the row X is part of (an id has at most
+  // one), and outlives that row as a tombstone (`app_id` null) until X's file is gone; an `apart` entry joins nothing and
+  // keeps its edge from being applied again. `seam_at` is X's seam (the offset past its `continued-in` row; X's size when
+  // the edge was made with no row known), `clear_to` the size up to which X is known to hold no conversation row past it,
+  // `summary` X's last summary (JSON) once the row describes a later transcript.
+  {
+    table: 'session_continuations',
+    sql: `
+CREATE TABLE IF NOT EXISTS session_continuations (
+  engine_session_id TEXT NOT NULL,
+  successor TEXT NOT NULL,
+  app_id TEXT REFERENCES sessions(app_id) ON DELETE SET NULL,
+  state TEXT NOT NULL,
+  seam_at INTEGER,
+  clear_to INTEGER,
+  summary TEXT,
+  source TEXT NOT NULL,
+  at TEXT NOT NULL,
+  PRIMARY KEY (engine_session_id, successor)
+);
+CREATE INDEX IF NOT EXISTS session_continuations_app ON session_continuations(app_id);
+CREATE INDEX IF NOT EXISTS session_continuations_successor ON session_continuations(successor);
 `,
   },
 ];

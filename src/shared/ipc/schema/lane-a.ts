@@ -60,6 +60,11 @@ export const LaneADeliverySchema = z.strictObject({
   // time a prompt takes with nothing the session says to explain it (a panel the engine reports as busy while a
   // background agent runs). Absent from an older bridge's.
   hold: z.enum(['panel', 'stalled']).optional(),
+  // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §5): a refusal's code (`refused`), as
+  // `LaneASendOutput` has it; and, on a send the old bridge refused with `moved` and the driver carried to the session's
+  // successor, the key it was sent again under. Absent from a build before it.
+  code: z.string().optional(),
+  resentAs: DeliveryKeySchema.optional(),
 });
 export type LaneADelivery = z.infer<typeof LaneADeliverySchema>;
 
@@ -124,6 +129,9 @@ export const LaneAStateSchema = z.strictObject({
   // session's machine has said it took (`done` to this device's own act), until the bridge settles them, the plane is
   // reset or the bridge stops being live; the window's mirror lists no request named here.
   accepted: z.array(z.string()).optional(),
+  // Board 940 (§5): set while the session is moving to its successor, from the re-point until the successor's bridge is
+  // live (with `bridge: 'starting'`); absent outside a move and from a build before it.
+  moving: z.literal(true).optional(),
 });
 export type LaneAState = z.infer<typeof LaneAStateSchema>;
 

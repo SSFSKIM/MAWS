@@ -8,7 +8,12 @@
 // and carried by `read status` and each heartbeat the test asks for, as the mod carries it. The session's subagents
 // (UX wave U8d M2) are the `agent` events a test emits, folded into the snapshot's `agents` as the child folds them (every
 // key but `type`, `phase` and `n`; `running` until a stop), in the shape the bridge was recorded sending
-// (spikes/protocol-probe/fixtures/uxwave/u8d-p2-*.terminal.json, key `bridge`).
+// (spikes/protocol-probe/fixtures/uxwave/u8d-p2-*.terminal.json, key `bridge`). Board 940: a session that moved to the
+// background (sminos 1.71.1, doperpowers `bridge-moved.tsx` and `bridge.tsx` `deliver`; M0's `race` set): the stream says
+// `session` `moved`, again as the successor, its alias and its socket are named, and a resync carries it under
+// `sessionInfo.moved`; a `deliver` is then answered `{ok: false, code: 'moved', error, successor?}` before the mark is read,
+// so the post marks nothing; `/status` does not change. A post's answer is lost by a script answering `{drop: true}`,
+// after the mark took its key.
 import { chmodSync, mkdirSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
@@ -42,6 +47,9 @@ export interface FakeBridgeOptions {
   reportsAgents?: boolean; // false: a bridge older than its agent reports, whose snapshot carries no `agents`
 }
 
+// Where a moved session went, as the bridge says it once known (`moveFields`).
+export type FakeMoved = { successor?: string; alias?: string; socket?: string };
+
 // An agent's spawn as the bridge reports it (P2): every key present, null where the engine gave none.
 export type FakeAgentSpawn = { agentId: string; toolUseId: string; parentAgentId?: string | null; subagentType?: string; description?: string; name?: string | null; background?: boolean; model?: string | null };
 
@@ -62,6 +70,10 @@ export interface FakeBridge {
   agentSpawned(spawn: FakeAgentSpawn): void; // an `agent` event, phase spawn
   agentStopped(agentId: string, stop?: { agentType?: string; status?: string }): void; // phase stop; a background agent's carries `status`
   resyncAgents(agents: Record<string, unknown>[]): void; // the mod's resync: the child's agents replaced, every stream ended
+  // board 940: the session left this process; called again as more of where it went is known. `announce: false` leaves
+  // the stream unsaid for now, as when a `deliver`'s answer outruns the stream's word of the same notice
+  move(fields?: FakeMoved, options?: { announce?: boolean }): void;
+  refuseMoved(key: Record<string, unknown>): void; // board 940: a send taken and not entered, settled on the stream as the move
   subscribers(): number;
   reset(): void; // ends every stream (a module reload)
   close(): Promise<void>; // the socket goes; probes then fail
@@ -140,6 +152,14 @@ export async function startFakeBridge(options: FakeBridgeOptions): Promise<FakeB
   let catalog: Record<string, unknown> | null = null;
   let usage: Record<string, unknown> | null = null;
   let mode: FakeMode | null = null;
+  let moved: FakeMoved | null = null;
+  // the bridge's words for a moved session (`movedReason`): with the successor once named, its alias and short id
+  const movedReason = () => {
+    const said = 'the session moved to the background (← in the terminal)';
+    if (moved?.successor === undefined) return said;
+    const short = moved.successor.slice(0, 8);
+    return `${said}; it continues as ${moved.alias !== undefined ? `${moved.alias} (${short})` : short}`;
+  };
   const sessionInfo = options.sessionInfo ?? { session, cwd: home, model: 'claude-opus-4-5', version: '2.1.300' };
   const scripts = new Map<string, (body: Record<string, unknown>) => FakeReply | Promise<FakeReply>>();
   const commands: FakeBridge['commands'] = [];
@@ -188,7 +208,7 @@ export async function startFakeBridge(options: FakeBridgeOptions): Promise<FakeB
   };
 
   const snapshot = () => ({
-    type: 'snapshot', session, protocol: 1, pid: options.pid ?? 4242, sessionInfo,
+    type: 'snapshot', session, protocol: 1, pid: options.pid ?? 4242, sessionInfo: moved === null ? sessionInfo : { ...sessionInfo, moved },
     turns: [...turns.values()], streaming: [...streaming.values()], ...(options.reportsAgents !== false && { agents: [...agents.values()] }), usage, override, capabilities,
     ...(catalog !== null && { catalog }), cut: { main: null }, namedBlocks: true,
     pending: [...pending.values()], settled: [...settled.values()],
@@ -255,6 +275,10 @@ export async function startFakeBridge(options: FakeBridgeOptions): Promise<FakeB
     const relayed = omit(body, 'launch');
     commands.push({ op: body.op, body: relayed });
     if (observing() && CONTROL_OPS.has(body.op)) return json(res, 200, { id, ok: false, error: OBSERVER_REASON, code: 'lane-b' });
+    // board 940: a session gone from this process refuses each delivery at once, before its mark is read
+    if (body.op === 'deliver' && moved !== null) {
+      return json(res, 200, { id, ok: false, error: movedReason(), code: 'moved', ...(moved.successor !== undefined && { successor: moved.successor }) });
+    }
     // deliver's high-water mark per writer: a key at or below it is a repeat (the mod's rule, set before it answers)
     if (body.op === 'deliver') {
       const key = (body.key ?? {}) as Record<string, unknown>;
@@ -440,6 +464,13 @@ export async function startFakeBridge(options: FakeBridgeOptions): Promise<FakeB
     resyncAgents(next) {
       agents = new Map(next.map((a) => [String(a.agentId), { ...a }]));
       for (const sub of [...subscribers]) sub.end();
+    },
+    move(fields = {}, { announce = true } = {}) {
+      moved = { ...(moved ?? {}), ...fields };
+      if (announce) emit({ type: 'session', phase: 'moved', ...moved });
+    },
+    refuseMoved(key) {
+      emit({ type: 'delivered', key, outcome: 'refused', reason: movedReason(), code: 'moved', ...(moved?.successor !== undefined && { successor: moved.successor }) });
     },
     subscribers: () => subscribers.size,
     reset() {

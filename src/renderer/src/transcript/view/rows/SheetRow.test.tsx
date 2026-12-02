@@ -58,7 +58,7 @@ describe('a sheet call’s row', () => {
     const { actions } = draw(row(THREE));
     expect(screen.getAllByRole('button', { name: /^Open q/ }).map((button) => button.getAttribute('aria-label'))).toEqual(['Open q4', 'Open q5']);
     fireEvent.click(screen.getByRole('button', { name: 'Open q5' }));
-    expect(actions.openSheet).toHaveBeenCalledWith(APP, 'q5');
+    expect(actions.openSheet).toHaveBeenCalledWith(APP, 'q5', SESSION);
     cleanup();
     draw(row(THREE), { actions: { ...spyActions(), openSheet: NO_ACTIONS.openSheet } }); // desk-web's rows: no side column
     expect(screen.queryAllByRole('button', { name: /^Open q/ })).toEqual([]);
@@ -92,6 +92,26 @@ describe('a sheet call’s row', () => {
   // The writer's fork ruling (2026-11-27): a record whose floor could not be read restarts at q1, so a row copied from
   // the parent can name an id the fork's record holds for another call. An entry is laid over a line only when it names
   // the row's call, wherever the record gives one.
+  // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §6): a session the engine continued in its
+  // background host joins the old session's sheet record and its successor's. A call's row reads, and opens, the record
+  // whose entries name its call, whichever is the session's own
+  it('reads and opens, of a continued session’s two records, the one whose entries name its call', () => {
+    const NEXT = '5eed0000-0000-4000-8000-0000000000e5';
+    useSheets.setState({
+      summaries: new Map([[NEXT, { ...summary, session: NEXT }], [SESSION, summary]]),
+      models: new Map([[NEXT, model({ session: NEXT, open: [question('q4', { callId: 'toolu_later' })] })], [SESSION, model({ open: [question('q5')] })]]),
+    });
+    const { actions } = draw(row(THREE));
+    expect(screen.getAllByRole('button', { name: /^Open q/ }).map((button) => button.getAttribute('aria-label'))).toEqual(['Open q5']);
+    fireEvent.click(screen.getByRole('button', { name: 'Open q5' }));
+    expect(actions.openSheet).toHaveBeenCalledWith(APP, 'q5', SESSION);
+    cleanup();
+    useSheets.setState({ summaries: new Map([[NEXT, { ...summary, session: NEXT }], [SESSION, summary]]), models: new Map([[NEXT, model({ session: NEXT, open: [question('q4', { callId: 'toolu_later' })] })], [SESSION, model({ open: [question('q5')] })]]) });
+    const later = draw(row(THREE, { id: 'sheet:toolu_later' as never, toolUseId: 'toolu_later' as ToolUseId })); // a call made after the move
+    fireEvent.click(screen.getByRole('button', { name: 'Open q4' }));
+    expect(later.actions.openSheet).toHaveBeenCalledWith(APP, 'q4', NEXT);
+  });
+
   it('lays an entry over a line only when the entry names the row’s call, wherever the record gives one', () => {
     const queued = { key: 'maws-00000001', kind: 'answer' as const, picks: ['Keep the earlier sailing'], text: '', images: [], revision: 1, by: 'maws' as const };
     const closed = { how: 'answered' as const, receipt: 'Tides', places: [1], at: '2026-11-23T09:05:00.000Z', revision: 1, asker: 'main' as const };

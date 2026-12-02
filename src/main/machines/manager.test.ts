@@ -321,7 +321,7 @@ describe('RL2 machines (P5 O7 M1)', () => {
 
   // 2026-11-06 (the New chat's machine first): the machine menu reads who may start a session there and what its endpoint
   // takes, so an up RL2 machine says its member's rights (its caps) and its endpoint's capabilities, again at a caps refresh
-  it('reports an up RL2 link’s member rights and its endpoint’s capabilities, and again when its caps move', () => {
+  it('reports an up RL2 link’s member rights, its endpoint’s capabilities and build, and again when its caps move', () => {
     const remote = fakeRemote([{ ref: D, name: 'mini' }]);
     let grades: string[] | null = null;
     const capsListeners = new Set<() => void>();
@@ -330,6 +330,7 @@ describe('RL2 machines (P5 O7 M1)', () => {
       Object.assign(connect(machine), {
         caps: () => (grades === null ? null : { machine: { grades } }),
         peerCapabilities: () => ['rl2.feeds', 'rl2.spawn-home'],
+        peerBuild: () => '0.1.0+1a2b3c4',
         onCaps: (listener: () => void) => (capsListeners.add(listener), () => void capsListeners.delete(listener)),
       });
     const m = manager([], undefined, remote);
@@ -337,13 +338,15 @@ describe('RL2 machines (P5 O7 M1)', () => {
     expect(m.manager.list().find((x) => x.ref === D)).not.toHaveProperty('rights');
     link.carrierNow = 'relay';
     link.up(D, 'mini');
-    expect(m.manager.list().find((x) => x.ref === D)).toMatchObject({ state: 'up', capabilities: ['rl2.feeds', 'rl2.spawn-home'] });
+    // board ticket 934 (Add machine over SSH, Interfaces 6): and the build its handshake named, which Update mawsd reads
+    expect(m.manager.list().find((x) => x.ref === D)).toMatchObject({ state: 'up', capabilities: ['rl2.feeds', 'rl2.spawn-home'], build: '0.1.0+1a2b3c4' });
     expect(m.manager.list().find((x) => x.ref === D)).not.toHaveProperty('rights'); // no caps yet
     grades = ['machine-admin', 'spawn', 'view'];
     for (const listener of capsListeners) listener();
     expect(m.changes.at(-1)!.find((x) => x.ref === D)).toMatchObject({ rights: ['spawn', 'machine-admin'] });
     link.down();
     expect(m.manager.list().find((x) => x.ref === D)).not.toHaveProperty('capabilities');
+    expect(m.manager.list().find((x) => x.ref === D)).not.toHaveProperty('build');
   });
 
   it('reports a link’s refusal while it holds', () => {

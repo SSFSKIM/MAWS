@@ -42,7 +42,9 @@ export interface SessionControls {
   // P5 O9 M5, the two members lane A needs that lane B never produces. The turn of a session another process runs, as
   // that process reports it (lane A: the bridge's main loop); null where C3's status is the session's own turn (lane B),
   // which the composer reads instead.
-  turn(): { running: boolean } | null;
+  // `unknown`: the process cannot say whether a turn runs (board 940: while the session moves to its successor), which
+  // is not at rest (`turnAtRest`)
+  turn(): { running: boolean; unknown?: true } | null;
   // What the `/` palette lists and opens for this session, from what the editor read (the engine's catalogue and every
   // registered widget): lane B's are those; lane A's are its bridge's catalog, with each command it can't run named and
   // why, and only the widgets a lane A read or op backs.
@@ -60,3 +62,6 @@ export interface QueueControls {
   cancelSteer(args: Args<'session.steer.cancel'>): Promise<CommandResult<'session.steer.cancel'>>;
   sendNow(args: Args<'session.steer.sendNow'>): Promise<CommandResult<'session.steer.sendNow'>>;
 }
+
+/** Whether a session another process runs is at rest: its port says no turn runs, and knows it. */
+export const turnAtRest = (turn: { running: boolean; unknown?: true } | null | undefined): boolean => turn?.running === false && turn.unknown !== true;

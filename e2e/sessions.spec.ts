@@ -2108,13 +2108,14 @@ test.describe('sessions', () => {
 
   // The UX wave, U9 (docs/doperpowers/plans/2026-11-12-ux-wave-U9-other-machines.md, M3; the section's A3 and A6, O-11b):
   // a first read of a session on this Mac that fails because its engine host is away says "Loading…" while it waits, is
-  // made again at the host's next ready, and loads with no click; one that has waited past 15 s says "Couldn’t load this
+  // made again at the host's next ready, and loads with no click; one that has waited past the transport backoff's steps
+  // (the local read again, 2026-12-02: about 61 s, src/renderer/src/transcript/source/ipc.ts) says "Couldn’t load this
   // conversation" with Retry, and a later ready still loads it, again with no click. The host is taken away as C1's
   // ladder leaves it: three unexpected exits within a minute and it stays crashed, so main answers its reads
   // `host_unavailable` until Restart now (`host.restart`, the banners' and Diagnostics' act). Each step settles on what the
   // app shows: the host's state as main reports it, and the pane's words and rows.
-  test('U9 A3 and A6: a first read the engine host’s absence failed says Loading…, and heals at the host’s next ready; one past 15 s says it could not load, and a later ready still loads it', async () => {
-    test.setTimeout(240_000);
+  test('U9 A3 and A6: a first read the engine host’s absence failed says Loading…, and heals at the host’s next ready; one past the backoff says it could not load, and a later ready still loads it', async () => {
+    test.setTimeout(360_000);
     const repo = await ScratchRepo.create();
     const store = await StoreFixture.create();
     const sids = { soon: '5e551011-0000-4000-8000-0000000000a6', late: '5e551011-0000-4000-8000-0000000000a7' } as const;
@@ -2168,11 +2169,11 @@ test.describe('sessions', () => {
       await expect(failed).toHaveCount(0);
     });
 
-    await test.step('past 15 s with no ready: it could not load, with Retry; a later ready still loads it, with no click', async () => {
+    await test.step('past the backoff with no ready: it could not load, with Retry; a later ready still loads it, with no click', async () => {
       await crashForGood();
       await (await sidebarRow(page, { appSessionId: appOf('late') })).click();
       await expect(loading, 'Loading… while it waits').toBeVisible({ timeout: 10_000 });
-      await expect(failed, 'the wait ran out (15 s, and margin for a loaded Mac)').toBeVisible({ timeout: 45_000 });
+      await expect(failed, 'the backoff’s steps ran out (about 61 s, and margin for a loaded Mac)').toBeVisible({ timeout: 120_000 });
       await expect(failed.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
       await restart();
       await expect(main.getByText(words.late, { exact: true }), 'a later ready loads it').toBeVisible({ timeout: 30_000 });

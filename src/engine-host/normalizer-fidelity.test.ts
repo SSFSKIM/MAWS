@@ -106,6 +106,9 @@ describe('the remote reader over the recorded journals', () => {
     // measurements.
     ...readdirSync(join(FIXTURES, 'uxwave')).filter((name) => name.endsWith('.transcript.jsonl')).map((name) => `uxwave/${name}`),
     'uxwave/u5-p2-diffview.jsonl',
+    // The continued session's M0 (2026-12-01): each set is an engine config folder as recorded (transcripts, agent
+    // sidecars, the background host's job timelines), with no probe journal in it.
+    ...files(join(FIXTURES, 'uxwave/bg-move')).map((path) => path.slice(FIXTURES.length + 1)),
     // A `.jsonl` under a fixtures folder named `…-subagents/` is an agent's transcript kept beside its session's, not a journal.
     ...files(FIXTURES).map((path) => path.slice(FIXTURES.length + 1)).filter((name) => name.split('/').slice(0, -1).some((dir) => dir.endsWith('-subagents'))),
   ];

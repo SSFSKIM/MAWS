@@ -5,7 +5,7 @@
 // run, the same shape the wire's `workflow_progress` carries, so a followed session gets one `workflow.progress` per
 // snapshot change. Read-only: files are read, never written.
 import { createHash } from 'node:crypto';
-import { open, readdir } from 'node:fs/promises';
+import { lstat, open, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { SessionEvent } from '@shared/graph/events';
 import type { EventId, SessionId, TaskId } from '@shared/graph/ids';
@@ -42,6 +42,13 @@ export class WorkflowReader {
     ]);
     const runIds = [...new Set([...snapshotFiles, ...journalDirs])].sort();
     return Promise.all(runIds.map((runId) => this.read(sessionDir, runId)));
+  }
+
+  // Board 940: whether `list` would name the run in this folder: its snapshot a file, or its journal's directory a
+  // directory (as `readdir` types them, a link not followed).
+  async has(sessionDir: string, runId: string): Promise<boolean> {
+    const [snapshot, journal] = await Promise.all([entryAt(join(sessionDir, 'workflows', `${runId}.json`)), entryAt(join(sessionDir, 'subagents', 'workflows', runId))]);
+    return snapshot?.isFile() === true || journal?.isDirectory() === true;
   }
 
   async read(sessionDir: string, runId: string): Promise<WorkflowRun> {
@@ -151,6 +158,15 @@ function parseJournal(text: string): WorkflowJournalRow[] {
     }
   }
   return rows;
+}
+
+async function entryAt(path: string) {
+  try {
+    return await lstat(path);
+  } catch (error) {
+    if (isMissing(error)) return null;
+    throw error;
+  }
 }
 
 async function entries(dir: string) {

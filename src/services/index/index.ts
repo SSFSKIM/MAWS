@@ -71,6 +71,7 @@ export class Index {
     this.projects = new ProjectStore(this.db, stamp, (projectId, directory) => this.sessions.attachOrphans(projectId, directory), (from, to) => this.sessions.moveProject(from, to));
     this.sessionSearch = new SessionSearchStore(this.db);
     this.sessions = new SessionStore(this.db, this.projects, stamp);
+    if (!this.db.readOnly) this.sessions.rescanForContinuationsOnce(); // board 940: before this build writes a row
     this.projects.preserveUsedProjects();
     this.attention = new IndexAttentionStore(this.db);
     this.drafts = new DraftStore(this.db);
@@ -123,6 +124,11 @@ export class Index {
   // delivered once, after it commits.
   transaction<T>(fn: () => T): T {
     return this.db.transaction(fn);
+  }
+
+  // Board 940: runs `fn` should the open transaction roll back (the source's in-memory state a failed write consumed).
+  onRollback(fn: () => void): void {
+    this.db.onRollback(fn);
   }
 
   // P5 O6 M5 (docs/doperpowers/plans/2026-10-27-p5-o6-machine-dimension.md, "Persisting and refreshing"): every project's
