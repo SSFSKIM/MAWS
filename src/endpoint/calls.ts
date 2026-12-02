@@ -514,7 +514,7 @@ export class Calls {
       if (!result.ok) break;
       const named = keptOfAnswer(result.output);
       if (named === null || now instanceof SheetUnavailable) {
-        this.ctx.log(`endpoint: a \`${m.name}\` answer not handed over: ${named === null ? 'it named no keeper' : now.message}`);
+        this.ctx.log(`endpoint: a \`${m.name}\` answer not handed over: ${now instanceof SheetUnavailable ? now.message : 'it named no keeper'}`);
         return unavailable();
       }
       answered = named;
