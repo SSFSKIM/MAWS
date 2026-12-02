@@ -4,7 +4,7 @@
 // the board's routes. No new press goes out on a card older than its connection; a line sent before goes again as the
 // bytes it was.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { commentLine, doneLine } from '@shared/task-board/lines';
+import { commentLine, doneLine, reopenLine } from '@shared/task-board/lines';
 import type { BoardTask } from '@shared/task-board/model';
 import { pinTask } from '../../../../src/renderer/src/task-board/test-support/pin';
 import { createApi } from '../api';
@@ -58,7 +58,7 @@ let sockets: Socket[];
 let out: Out[];
 
 const json = (value: unknown) => new Response(JSON.stringify(value), { status: 200, headers: { 'Content-Type': 'application/json' } });
-const snapshot = (task: BoardTask) => json({ ok: true, board: { v: 1, seq: 3, tasks: [task] } });
+const snapshot = (task: BoardTask, set?: number) => json({ ok: true, board: { v: 1, seq: 3, tasks: [task], ...(set !== undefined && { set }) } });
 const reads = () => out.filter((request) => request.url === '/api/tasks');
 const acts = () => out.filter((request) => request.url === '/api/tasks/act');
 // a Response's body is read over more than microtasks, so the answers are let through on the real event loop, which
@@ -82,7 +82,7 @@ function wired() {
     ...pageLive({ store: createStore({ read: () => new Promise(() => {}) }), board, chunks: { opened: () => {} }, paired: () => {}, state: () => {} }),
     open: () => (sockets.push(new Socket()), sockets.at(-1)!),
   });
-  const host = pageBoardHost({ api, current: board.current, pairing: board.pairing, wakesMaws: () => wakesMawsOf(board.state()) });
+  const host = pageBoardHost({ api, current: board.current, pairing: board.pairing, wakesMaws: () => wakesMawsOf(board.state()), takesReopen: board.takesReopen });
   board.show({ task: 't1' });
   return { board, host };
 }
@@ -211,5 +211,43 @@ describe('the board’s live wiring (P21)', () => {
     reads()[1]!.done(snapshot(pinTask()));
     await flush();
     expect(board.current('t1')).toBe(true);
+  });
+  // The Task Board's B6 (§28, W19): a Reopen is offered, and a new reopen line goes, only once a board read of the
+  // present connection said the door takes one; a reconnect waits for its own, which may say an older door now
+  it('takes a reopen only on a board read of the present connection at the set’s version 6, and a reopen sent before goes again as its bytes', async () => {
+    const { board, host } = wired();
+    sockets[0]!.serve();
+    const closed = pinTask({ state: 'done', closed: { how: 'done', seq: 3, at: '2026-11-27T16:15:00.000Z', text: '' } });
+    expect(board.takesReopen()).toBe(false);
+    reads()[0]!.done(snapshot(closed, 6));
+    await flush();
+    expect(host.takesReopen).toBe(true);
+    const line = reopenLine({ key: '5eed0000-0000-4000-8000-00000000c060', task: 't1', revision: 2, text: 'not yet' });
+    const first = host.act(line);
+    await flush();
+    expect(acts()).toHaveLength(1);
+    const bytes = acts()[0]!.body;
+    sockets[0]!.end(1006); // its answer never heard
+    acts()[0]!.fail(new TypeError('Failed to fetch'));
+    await first;
+    expect(host.takesReopen, 'the connection that read it is gone').toBe(false);
+
+    vi.advanceTimersByTime(RETRY_MS[0]!);
+    sockets[1]!.serve(); // its first read held
+    expect(host.takesReopen).toBe(false);
+    const fresh = reopenLine({ key: '5eed0000-0000-4000-8000-00000000c061', task: 't1', revision: 2, text: '' });
+    expect(await host.act(fresh)).toMatchObject({ ok: false, why: 'failed' });
+    const again = host.act(line);
+    await flush();
+    expect(acts()).toHaveLength(2);
+    expect(acts()[1]!.body).toBe(bytes);
+    acts()[1]!.done(json({ ok: true, verdicts: [], reopened: [{ v: 1, key: line.key, act: 'reopen', verdict: 'applied', task: 't1', revision: 3, state: 'open' }] }));
+    await again;
+
+    reads()[1]!.done(snapshot(closed)); // the door was replaced by an older one meanwhile: no `set`
+    await flush();
+    expect(host.takesReopen).toBe(false);
+    expect(await host.act(fresh)).toMatchObject({ ok: false, why: 'failed' });
+    expect(acts()).toHaveLength(2);
   });
 });

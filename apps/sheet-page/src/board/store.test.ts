@@ -482,6 +482,29 @@ describe('what the page’s host reads of it', () => {
     expect(wakesMawsOf(store.state())).toBe(false);
   });
 
+  it('takesReopen: a snapshot read of the present connection carrying the set’s version 6 or more says so; an end of the connection, a reset or an older door unsays it (B6’s W19)', async () => {
+    const six = (seq: number): BoardAnswer => ({ ok: true, read: { ok: true, board: { v: 1, seq, tasks: PIN_LIST.tasks, set: 6 } } });
+    expect(store.takesReopen()).toBe(false);
+    onBoard();
+    reads.board[0]!.done(six(3));
+    await flush();
+    expect(store.takesReopen()).toBe(true);
+    store.ended();
+    expect(store.takesReopen(), 'the board kept, its door not vouched for').toBe(false);
+    store.opened();
+    store.board('-');
+    expect(store.takesReopen(), 'the next connection’s first read held').toBe(false);
+    reads.board[1]!.done(snapshot(3)); // an older door now: no `set`
+    await flush();
+    expect(store.takesReopen()).toBe(false);
+    store.board('a');
+    reads.board[2]!.done(six(4));
+    await flush();
+    expect(store.takesReopen()).toBe(true);
+    store.reset();
+    expect(store.takesReopen()).toBe(false);
+  });
+
   it('remember keeps the memory the surface hands it, and tells its listeners', () => {
     const heard = vi.fn();
     store.subscribe(heard);

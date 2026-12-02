@@ -120,6 +120,27 @@ describe('the history and what closed the task (K7, K11, K14)', () => {
     expect(closingOf(pinTask())).toBeNull();
   });
 
+  it('draws the human\u2019s reopens where the read\u2019s set allows (B6\u2019s K27, W18): a reopen after the closing it undid, a withdrawal from its record', () => {
+    const t3 = pinTask({}, 't3'); // the pin's: withdrawn by its session, then reopened by the human
+    expect(historyOf(t3, 3, 6)).toEqual([
+      { kind: 'withdrawn', seq: 4, at: '2026-11-27T16:05:00.000Z', text: 'not needed after all' },
+      { kind: 'person', seq: 5, at: '2026-11-27T16:10:00.000Z', act: 'reopen', text: 'it is needed after all', outcome: null },
+    ]);
+    // a done reopened: its outcome is in the history, no longer the closing, and the reopen after it; no second record of the done
+    const done = outcome({ key: 't1.1', seq: 4, kind: 'done', text: 'logged in' });
+    const reopenedDone = pinTask({ outcomes: [done], comments: [], reopens: [{ seq: 5, at: '2026-11-27T16:25:00.000Z', text: '', was: { how: 'done', seq: 4, at: '2026-11-27T16:15:00.000Z', text: 'logged in' } }] });
+    expect(historyOf(reopenedDone, 0, 6).map((entry) => [entry.kind, entry.seq, entry.kind === 'person' ? entry.act : null, entry.text])).toEqual([
+      ['person', 4, 'done', 'logged in'],
+      ['person', 5, 'reopen', ''],
+    ]);
+    // reopened and closed again: the reopen stays in the history, the new closing is the closing's
+    const again = { ...reopenedDone, state: 'done' as const, outcomes: [done, outcome({ key: 't1.2', seq: 6, kind: 'done', text: 'really done' })], closed: { how: 'done' as const, seq: 6, at: '2026-11-27T16:30:00.000Z', text: 'really done' } };
+    expect(historyOf(again, 0, 6).map((entry) => entry.seq)).toEqual([4, 5]);
+    // over an older sminos, or a read that printed no set, nothing of a reopen is drawn, whatever the task carries
+    expect(historyOf(t3, 3, 5)).toEqual([]);
+    expect(historyOf(t3, 3)).toEqual([]);
+  });
+
   it('lists the closed tasks newest first', () => {
     const closed = (id: string, seq: number) => pinTask({ id, state: 'done', closed: { how: 'done', seq, at: '2026-11-27T16:15:00.000Z', text: '' } });
     expect(closedOrder([closed('t2', 5), closed('t8', 9), closed('t6', 7)]).map((task) => task.id)).toEqual(['t8', 't6', 't2']);

@@ -2,7 +2,7 @@
 // a new line goes out only for a task read on the present connection, a line sent before goes again as it was, the
 // wake word is the board's last read's, and a key is a lower-case UUID made without a secure context's API (T21).
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { commentLine, doneLine } from '@shared/task-board/lines';
+import { commentLine, doneLine, reopenLine } from '@shared/task-board/lines';
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
 import { pageBoardHost } from './host';
 
@@ -12,11 +12,11 @@ const APPLIED: BoardActResult = { ok: true, verdicts: [{ v: 1, key: KEY, act: 'd
 
 const BUSY: BoardActResult = { ok: false, why: 'busy', message: 'The board is busy.' };
 
-function harness(current: (task: string) => boolean = () => true, wakesMaws = () => false, answer: () => BoardActResult = () => APPLIED) {
+function harness(current: (task: string) => boolean = () => true, wakesMaws = () => false, answer: () => BoardActResult = () => APPLIED, takesReopen = () => true) {
   const sent: BoardActLine[][] = [];
   let pairing = 0;
   const api = { act: vi.fn(async (lines: readonly BoardActLine[]) => (sent.push([...lines]), answer())) };
-  return { host: pageBoardHost({ api, current, pairing: () => pairing, wakesMaws }), api, sent, repair: () => void (pairing += 1) };
+  return { host: pageBoardHost({ api, current, pairing: () => pairing, wakesMaws, takesReopen }), api, sent, repair: () => void (pairing += 1) };
 }
 
 afterEach(() => vi.restoreAllMocks());
@@ -90,6 +90,50 @@ describe('the page’s board host', () => {
     expect(host.wakesMawsSessions).toBe(true);
   });
 
+  // The Task Board's B6 (§28, W19): a reopen is gated by the door's version read on the present connection, never by P21
+  describe('a reopen', () => {
+    const REOPEN = reopenLine({ key: KEY, task: 't8', revision: 2, text: 'wrong month' });
+    const REOPENED: BoardActResult = { ok: true, verdicts: [], reopened: [{ v: 1, key: KEY, act: 'reopen', verdict: 'applied', task: 't8', revision: 3, state: 'open' }] };
+
+    it('says whether the door takes one from the store, each time it is asked', () => {
+      let takes = false;
+      const { host } = harness(undefined, undefined, undefined, () => takes);
+      expect(host.takesReopen).toBe(false);
+      takes = true;
+      expect(host.takesReopen).toBe(true);
+    });
+
+    it('sends a new one only while the door is known to take it, and never holds it to the task being current', async () => {
+      let takes = false;
+      const { host, api, sent } = harness(() => false, undefined, () => REOPENED, () => takes);
+      expect(await host.act(REOPEN)).toEqual({ ok: false, why: 'failed', message: expect.any(String) });
+      expect(api.act).not.toHaveBeenCalled();
+      takes = true;
+      expect(await host.act(REOPEN)).toEqual(REOPENED);
+      expect(sent).toEqual([[REOPEN]]);
+    });
+
+    it('sends one it sent before and not yet answered again as it was, whatever the door is now known to take', async () => {
+      let takes = true;
+      let answer: BoardActResult = BUSY;
+      const { host, sent } = harness(() => false, undefined, () => answer, () => takes);
+      await host.act(REOPEN);
+      takes = false;
+      answer = REOPENED;
+      expect(await host.act({ ...REOPEN, text: 'something else' })).toEqual(REOPENED);
+      expect(sent).toEqual([[REOPEN], [REOPEN]]);
+    });
+
+    it('is answered by its verdict in `reopened`: the line is let go then, and the key is a new line again', async () => {
+      let takes = true;
+      const { host, api } = harness(() => true, undefined, () => REOPENED, () => takes);
+      await host.act(REOPEN);
+      takes = false;
+      expect(await host.act(REOPEN)).toMatchObject({ ok: false, why: 'failed' });
+      expect(api.act).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('makes a key a lower-case UUID from getRandomValues, never randomUUID (T21)', () => {
     const randomUUID = vi.spyOn(crypto, 'randomUUID');
     const { host } = harness();
@@ -101,7 +145,7 @@ describe('the page’s board host', () => {
 
   it('opens a link in a new tab with no opener and no referrer', () => {
     const open = vi.fn();
-    const host = pageBoardHost({ api: { act: vi.fn() }, current: () => true, pairing: () => 0, wakesMaws: () => false, open });
+    const host = pageBoardHost({ api: { act: vi.fn() }, current: () => true, pairing: () => 0, wakesMaws: () => false, takesReopen: () => false, open });
     host.openLink('https://console.example.com/login');
     expect(open).toHaveBeenCalledWith('https://console.example.com/login', '_blank', 'noopener,noreferrer');
   });

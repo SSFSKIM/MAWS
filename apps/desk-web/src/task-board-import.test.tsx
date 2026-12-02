@@ -16,6 +16,7 @@ const host: TaskBoardHost = {
   act: () => Promise.resolve({ ok: false, why: 'failed', message: 'not in this test' }),
   current: () => true,
   wakesMawsSessions: false,
+  takesReopen: false,
   openLink: () => {},
 };
 

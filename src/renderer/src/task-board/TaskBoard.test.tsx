@@ -25,6 +25,10 @@ const applied = (line: BoardActLine): BoardVerdict => {
     : { v: 1, key: line.key, act: line.act, verdict: 'applied', task: line.task, revision: 2, state: line.act === 'comment' ? 'open' : line.act === 'done' ? 'done' : 'declined', outcome: `${line.task}.1`, told: 'now' };
 };
 
+// What the door answers a line by default: applied, a reopen's in `reopened` beside the verdicts (B6's W12)
+const appliedResult = (line: BoardActLine): BoardActResult =>
+  line.act === 'reopen' ? { ok: true, verdicts: [], reopened: [{ v: 1, key: line.key, act: 'reopen', verdict: 'applied', task: line.task, revision: line.revision + 1, state: 'open' }] } : { ok: true, verdicts: [applied(line)] };
+
 function recordingHost(changes: Partial<TaskBoardHost> = {}) {
   const lines: BoardActLine[] = [];
   let keys = 0;
@@ -35,10 +39,11 @@ function recordingHost(changes: Partial<TaskBoardHost> = {}) {
     newKey: () => `00000000-0000-4000-8000-${String((keys += 1)).padStart(12, '0')}`,
     act: (line) => {
       lines.push(line);
-      return Promise.resolve((answers.shift() ?? ((sent) => ({ ok: true, verdicts: [applied(sent)] })))(line));
+      return Promise.resolve((answers.shift() ?? appliedResult)(line));
     },
     current: () => true,
     wakesMawsSessions: false,
+    takesReopen: false,
     openLink: () => {},
     ...changes,
   };
@@ -449,6 +454,35 @@ describe('the acts (K8 to K12; P11, P12, P21)', () => {
     expect(within(cardOf('t7')).queryByRole('button', { name: 'Send again' })).toBeNull();
   });
 
+  it('an unanswered act comes before Reopen (B6’s W19): Send again alone, the same Done under its key; once it is answered, Reopen, under a key the Done’s never was', async () => {
+    wide();
+    const host = recordingHost({ takesReopen: true });
+    host.answer(() => ({ ok: false, why: 'failed', message: 'MAWS did not answer.' })); // the door applied it; the answer was lost
+    const t7 = TASKS.find((task) => task.id === 't7')!;
+    const { rerender } = render(<Surface host={host} board={snapshot(TASKS, 3, 6)} chosen="t7" />);
+    await settle();
+    fireEvent.change(screen.getByLabelText('Your note on t7'), { target: { value: 'logged in' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await settle();
+    const closed = { ...t7, state: 'done' as const, updated: false, closed: { how: 'done' as const, seq: 4, at: '2026-11-27T16:40:00.000Z', text: 'logged in' } };
+    rerender(<Surface host={host} board={snapshot([closed], 4, 6)} chosen="t7" />);
+    expect(cardOf('t7').querySelector('[data-task-closing="done"]')).not.toBeNull();
+    expect(within(cardOf('t7')).getByRole('button', { name: 'Send again' })).toBeTruthy();
+    expect(within(cardOf('t7')).queryByRole('button', { name: 'Reopen' })).toBeNull();
+    expect(within(cardOf('t7')).queryByLabelText('Your reason to reopen t7')).toBeNull();
+    fireEvent.click(within(cardOf('t7')).getByRole('button', { name: 'Send again' }));
+    await settle(); // the default answer: the verdict the door first gave that key, applied
+    expect(host.lines).toHaveLength(2);
+    expect(JSON.stringify(host.lines[1])).toBe(JSON.stringify(host.lines[0]));
+    expect(within(cardOf('t7')).queryByRole('button', { name: 'Send again' })).toBeNull();
+    fireEvent.change(within(cardOf('t7')).getByLabelText('Your reason to reopen t7'), { target: { value: 'not yet' } });
+    fireEvent.click(within(cardOf('t7')).getByRole('button', { name: 'Reopen' }));
+    await settle();
+    expect(host.lines).toHaveLength(3);
+    expect(host.lines[2]).toEqual({ v: 1, key: expect.any(String), act: 'reopen', task: 't7', revision: t7.revision, text: 'not yet' });
+    expect(host.lines[2]!.key).not.toBe(host.lines[0]!.key);
+  });
+
   it('a stale verdict: the note above the task’s text, and the typed note kept (K12)', async () => {
     const host = recordingHost();
     host.answer((line) => ({ ok: true, verdicts: [{ v: 1, key: line.key, act: 'done', verdict: 'stale', task: 't7', revision: 3, state: 'open' }] }));
@@ -481,6 +515,139 @@ describe('the acts (K8 to K12; P11, P12, P21)', () => {
     await settle();
     expect(cardOf('t7').textContent).toContain('Tasks cannot be completed from here: sminos was not found on this Mac.');
     expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
+  });
+});
+
+describe('Reopen on a closed card (B6: K26 to K28; W19)', () => {
+  const T8 = pinTask({ id: 't8', state: 'done', revision: 2, updated: false, outcomes: [{ key: 't8.1', seq: 4, kind: 'done', at: '2026-11-27T16:40:00.000Z', revision: 1, text: 'Paid, receipt R-77120.', wake: true, shown: null, send: null, endedLine: null }], closed: { how: 'done', seq: 4, at: '2026-11-27T16:40:00.000Z', text: 'Paid, receipt R-77120.' } });
+  const open = async (host: TaskBoardHost, tasks: BoardTask[] = [T8, ...TASKS], chosen = 't8') => {
+    wide();
+    const view = render(<Surface host={host} board={snapshot(tasks, 3, 6)} chosen={chosen} />);
+    await settle();
+    return view;
+  };
+  const reason = () => within(cardOf('t8')).getByLabelText('Your reason to reopen t8') as HTMLInputElement;
+  const reopen = () => within(cardOf('t8')).getByRole('button', { name: 'Reopen' }) as HTMLButtonElement;
+
+  it('where the host takes a reopen: under what became of the task its sentence, the one-line field and Reopen (K26); where it does not, K14 as built', async () => {
+    await open(recordingHost({ takesReopen: true }));
+    expect(cardOf('t8').querySelector('[data-task-closing="done"]')).not.toBeNull();
+    expect(reason().tagName).toBe('INPUT');
+    expect(reason().placeholder).toBe('Why you reopen it (optional)');
+    expect(reopen().disabled, 'the reason is optional').toBe(false);
+    expect(cardOf('t8').textContent).toContain('It is kept for 30 days.');
+    expect(cardOf('t8').textContent).not.toContain('The asker can reopen it.');
+    expect(within(cardOf('t8')).queryByRole('button', { name: 'Done' })).toBeNull();
+    cleanup();
+    await open(recordingHost());
+    expect(cardOf('t8').textContent).toContain('The asker can reopen it. It is kept for 30 days.');
+    expect(within(cardOf('t8')).queryByRole('button', { name: 'Reopen' })).toBeNull();
+    expect(cardOf('t8').querySelector('input, textarea')).toBeNull();
+  });
+
+  it('Reopen hands the host one line: the card’s task and revision, the reason, a fresh key and no wake; applied, the surface reads the task again, and the tab it was chosen under stays', async () => {
+    const host = recordingHost({ takesReopen: true });
+    const onActed = vi.fn();
+    wide();
+    const { rerender } = render(<Surface host={host} board={snapshot([T8, ...TASKS], 3, 6)} chosen="t8" onActed={onActed} />);
+    await settle();
+    expect(screen.getByRole('tab', { name: 'Closed' }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.change(reason(), { target: { value: 'the receipt is for the wrong month' } });
+    fireEvent.click(reopen());
+    await settle();
+    expect(host.lines).toEqual([{ v: 1, key: '00000000-0000-4000-8000-000000000001', act: 'reopen', task: 't8', revision: 2, text: 'the receipt is for the wrong month' }]);
+    expect(onActed).toHaveBeenCalledWith('t8');
+    expect(reason().value, 'applied: the reason goes').toBe('');
+    const reopened = { ...T8, state: 'open' as const, revision: 3, closed: null, reopens: [{ seq: 5, at: '2026-11-27T17:00:00.000Z', text: 'the receipt is for the wrong month', was: T8.closed! }] };
+    rerender(<Surface host={host} board={snapshot([reopened, ...TASKS], 5, 6)} chosen="t8" onActed={onActed} />);
+    expect(screen.getByRole('tab', { name: 'Closed' }).getAttribute('aria-selected')).toBe('true');
+    expect(within(cardOf('t8')).getByRole('button', { name: 'Done' })).toBeTruthy();
+    expect(cardOf('t8').querySelector('[data-task-closing]')).toBeNull();
+    const events = [...cardOf('t8').querySelectorAll('[data-task-event]')];
+    expect(events.map((event) => event.textContent)).toEqual([expect.stringContaining('marked it done'), expect.stringContaining('reopened it')]);
+    expect(events[1]!.textContent).toContain('You');
+    expect(events[1]!.textContent).toContain('the receipt is for the wrong month');
+  });
+
+  it('a reopened withdrawal’s history: the withdrawal with its reason, then "You reopened it" with its time and reason (K27); over an older sminos neither', () => {
+    wide();
+    const t3 = pinTask({}, 't3');
+    render(<Surface host={recordingHost()} board={snapshot([t3], 5, 6)} chosen="t3" />);
+    const events = [...cardOf('t3').querySelectorAll('[data-task-event]')];
+    expect(events.map((event) => event.getAttribute('data-task-event'))).toEqual(['withdrawn', 'person']);
+    expect(events[0]!.textContent).toContain('Withdrawn by its session');
+    expect(events[0]!.textContent).toContain('not needed after all');
+    expect(events[1]!.textContent).toContain('reopened it');
+    expect(events[1]!.textContent).toContain('it is needed after all');
+    cleanup();
+    render(<Surface host={recordingHost()} board={snapshot([t3], 5)} chosen="t3" />);
+    expect(cardOf('t3').querySelectorAll('[data-task-event]')).toHaveLength(0);
+    expect(cardOf('t3').textContent).not.toContain('it is needed after all');
+  });
+
+  it('open: K15’s note at the list’s head, "t8 was already reopened" (K28)', async () => {
+    const host = recordingHost({ takesReopen: true });
+    host.answer((line) => ({ ok: true, verdicts: [], reopened: [{ v: 1, key: line.key, act: 'reopen', verdict: 'open', task: 't8', revision: 3, state: 'open' }] }));
+    await open(host);
+    fireEvent.click(reopen());
+    await settle();
+    expect(document.querySelector('[data-task-second="t8"]')!.textContent).toBe('t8 was already reopened');
+  });
+
+  it('stale: K28’s note on the card, the reason still in the field; too-many-open its own; a press after either is a new line under a new key', async () => {
+    const host = recordingHost({ takesReopen: true });
+    host.answer((line) => ({ ok: true, verdicts: [], reopened: [{ v: 1, key: line.key, act: 'reopen', verdict: 'stale', task: 't8', revision: 4, state: 'done' }] }));
+    host.answer((line) => ({ ok: true, verdicts: [], reopened: [{ v: 1, key: line.key, act: 'reopen', verdict: 'refused', reason: 'too-many-open' }] }));
+    await open(host);
+    fireEvent.change(reason(), { target: { value: 'wrong month' } });
+    fireEvent.click(reopen());
+    await settle();
+    expect(cardOf('t8').querySelector('[data-task-stale]')!.textContent).toBe('The task changed before your Reopen arrived, so nothing was applied. Read it again, then choose Reopen.');
+    expect(reason().value).toBe('wrong month');
+    fireEvent.click(reopen());
+    await settle();
+    expect(cardOf('t8').querySelector('[data-task-stale]')!.textContent).toBe('The board holds its most open tasks. Close one, then reopen this.');
+    expect(reason().value).toBe('wrong month');
+    expect(host.lines.map((line) => line.key)).toEqual(['00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002']);
+  });
+
+  it('a reopen the door did not answer is offered again as the same bytes under its key (P11), its reason held in the field', async () => {
+    const host = recordingHost({ takesReopen: true });
+    host.answer(() => ({ ok: false, why: 'failed', message: 'MAWS did not answer.' }));
+    await open(host);
+    fireEvent.change(reason(), { target: { value: 'wrong month' } });
+    fireEvent.click(reopen());
+    await settle();
+    expect(cardOf('t8').querySelector('[data-task-not-sent]')!.textContent).toContain('The answer to what you sent was not received. MAWS did not answer.');
+    expect(within(cardOf('t8')).queryByRole('button', { name: 'Reopen' })).toBeNull();
+    expect(reason().disabled).toBe(true);
+    expect(reason().value).toBe('wrong month');
+    fireEvent.click(within(cardOf('t8')).getByRole('button', { name: 'Send again' }));
+    await settle();
+    expect(host.lines).toHaveLength(2);
+    expect(JSON.stringify(host.lines[1])).toBe(JSON.stringify(host.lines[0]));
+    expect(within(cardOf('t8')).queryByRole('button', { name: 'Send again' })).toBeNull();
+  });
+
+  it('is offered on a closed card whose own read is not current while the host takes a reopen, and a Done on an open card in that state cannot be pressed (P21 stands for the three acts)', async () => {
+    const host = recordingHost({ takesReopen: true, current: () => false });
+    await open(host);
+    expect(reopen().disabled).toBe(false);
+    fireEvent.click(reopen());
+    await settle();
+    expect(host.lines).toHaveLength(1);
+    cleanup();
+    await open(host, [T8, ...TASKS], 't7');
+    expect((screen.getByRole('button', { name: 'Done' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('is asked of the host again at the press: one that no longer takes a reopen sends nothing', async () => {
+    const host = recordingHost({ takesReopen: true });
+    await open(host);
+    (host as { takesReopen: boolean }).takesReopen = false;
+    fireEvent.click(reopen());
+    await settle();
+    expect(host.lines).toEqual([]);
   });
 });
 

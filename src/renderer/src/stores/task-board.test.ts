@@ -338,6 +338,25 @@ describe('a card, and whether it is current (Q5)', () => {
     expect(taskBoard.current('t1')).toBe(true);
   });
 
+  it('takes a reopen only on a snapshot read of the link’s present generation carrying the set’s version 6 or more (B6’s W19)', async () => {
+    const six = (seq: number): BoardRead => ({ ok: true, board: { v: 1, seq, tasks: [T1], set: 6 } });
+    await linked();
+    expect(taskBoard.takesReopen()).toBe(false);
+    taskBoard.show({ task: null });
+    await fake.reply('taskBoard.board', six(3));
+    expect(taskBoard.takesReopen()).toBe(true);
+    fake.event('machines.changed', daemonLink(false));
+    expect(taskBoard.takesReopen(), 'the link that read it is gone').toBe(false);
+    fake.event('machines.changed', daemonLink(true));
+    expect(taskBoard.takesReopen(), 'back, and its first read held').toBe(false);
+    await fake.reply('taskBoard.state', ON(3));
+    await fake.reply('taskBoard.board', read([T1], 3)); // an older door now: no `set`
+    expect(taskBoard.takesReopen()).toBe(false);
+    fake.event('taskBoard.changed', ON(4));
+    await fake.reply('taskBoard.board', six(4));
+    expect(taskBoard.takesReopen()).toBe(true);
+  });
+
   it('reads nothing while the link is not ready', async () => {
     await linked();
     fake.event('machines.changed', daemonLink(false));
