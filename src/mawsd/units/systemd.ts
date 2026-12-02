@@ -45,6 +45,21 @@ export function systemdUnitText({ profileDir, program }: UnitSpec): string {
   ].join('\n');
 }
 
+/**
+ * The profile a unit's text names, read back from the `Environment=MAWS_USER_DATA=…` line systemdUnitText writes; null
+ * when no such line is there. Board ticket 934 (A20): what an install over SSH rechecks under the install lock.
+ */
+export function systemdUnitProfile(text: string): string | null {
+  for (const line of text.split('\n')) {
+    if (!line.startsWith('Environment=')) continue;
+    let value = line.slice('Environment='.length);
+    if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) value = value.slice(1, -1).replace(/\\(["\\])/g, '$1');
+    value = value.replace(/%%/g, '%');
+    if (value.startsWith('MAWS_USER_DATA=')) return value.slice('MAWS_USER_DATA='.length);
+  }
+  return null;
+}
+
 export function systemdUnit(label: string, deps: UnitDeps, { unprivileged = false }: { unprivileged?: boolean } = {}): Unit {
   const name = systemdUnitName(label);
   const file = join(configHome(deps.env, deps.home), 'systemd', 'user', name);

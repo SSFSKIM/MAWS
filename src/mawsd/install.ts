@@ -39,8 +39,8 @@ import type { MachineRef } from '@shared/machine/ref';
 import { flockFile, LockTimeout, type FileLock } from './file-lock';
 import { ifNewer, installedBuild, installRelease, packOf, pruneReleases, releaseIdentity, releaseProgram, releasesRoot, restoreCurrent, type IfNewerDecision, type InstalledBuild, type InstalledRelease, type Pack, type ReleaseFlip } from './release';
 import { launchdUnit } from './units/launchd';
-import { systemdUnit } from './units/systemd';
-import { DEFAULT_LABEL, UnitError, writeWhole, type Unit, type UnitChange, type UnitDeps, type UnitProgram, type UnitSpec } from './units/unit';
+import { systemdUnit, systemdUnitProfile } from './units/systemd';
+import { DEFAULT_LABEL, readIfPresent, UnitError, writeWhole, type Unit, type UnitChange, type UnitDeps, type UnitProgram, type UnitSpec } from './units/unit';
 
 export interface InstallDeps extends UnitDeps {
   platform: NodeJS.Platform;
@@ -55,7 +55,7 @@ const IF_NEWER_LOCK_MS = 120_000; // board ticket 934: how long --if-newer waits
 
 export class InstallRefusal extends UnitError {
   constructor(
-    readonly reason: Exclude<IfNewerDecision, 'install' | 'same'> | 'busy',
+    readonly reason: Exclude<IfNewerDecision, 'install' | 'same'> | 'busy' | 'other-profile',
     message: string,
   ) {
     super(message);
@@ -190,6 +190,15 @@ async function activate(options: InstallOptions, deps: InstallDeps, unit: Unit, 
   const installed = pack !== null && options.ifNewer ? installedBuild(deps.home) : null;
   const decision = pack !== null && installed !== null ? ifNewer(releaseIdentity(pack.root), installed) : 'install';
   if (decision !== 'install' && decision !== 'same') throw refusal(decision, pack!, installed!);
+  // board ticket 934 (A20): what the app checked over SSH is stale by the time it holds the lock, and an install since may
+  // have pointed the canonical unit at another profile, which this one would point back; it is refused, changing nothing
+  if (pack !== null && options.ifNewer) {
+    const text = readIfPresent(unit.file);
+    const named = text === null ? undefined : systemdUnitProfile(text);
+    if (named !== undefined && (named === null || real(named) !== real(profileDir))) {
+      throw new InstallRefusal('other-profile', `--if-newer: ${unit.name} ${named === null ? 'names no profile' : `runs the profile ${named}`}, not ${profileDir}; nothing was changed`);
+    }
+  }
 
   mkdirSync(profileDir, { recursive: true, mode: 0o700 });
   makePrivateDirectory(join(profileDir, DAEMON_FILES.dir));
@@ -230,7 +239,7 @@ async function activate(options: InstallOptions, deps: InstallDeps, unit: Unit, 
   return { unit, change, wrapper, linked, maws: { wrapper: mawsWrapper, linked: mawsLinked }, ref, ignoredDelegationId, release };
 }
 
-function refusal(reason: Exclude<InstallRefusal['reason'], 'busy'>, pack: Pack, installed: InstalledBuild): InstallRefusal {
+function refusal(reason: Exclude<InstallRefusal['reason'], 'busy' | 'other-profile'>, pack: Pack, installed: InstalledBuild): InstallRefusal {
   const named = installed.state === 'absent' ? 'none' : installed.release;
   const why = {
     newer: `the installed release ${named} is newer than ${pack.release}`,

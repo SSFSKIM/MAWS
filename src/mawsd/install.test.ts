@@ -484,6 +484,28 @@ describe('install --if-newer, under the install lock', () => {
     expect(existsSync(join(releasesDir(), '0.0.0-bbbbbbbb', 'out', 'main', 'mawsd.js'))).toBe(true);
   });
 
+  it('the unit is checked under the lock too: one an install since pointed at another profile is refused other-profile, and left as it is', async () => {
+    await install(at('aaaaaaaa', { order: 1 }));
+    // another install, here, while the Mac's check was out: the canonical unit now runs another profile, the release unchanged
+    const elsewhere = join(home, 'else where', 'MAWS'); // a space: the unit quotes the word
+    await installDaemon({ profileDir: elsewhere, label: 'dev.maws.mawsd', program: at('aaaaaaaa', { order: 1 }) }, deps('linux'));
+    const unitFile = join(home, '.config/systemd/user/mawsd.service');
+    const text = readFileSync(unitFile, 'utf8');
+    expect(text).toContain(`MAWS_USER_DATA=${elsewhere}`);
+    managers.calls.length = 0;
+    await expect(install(at('aaaaaaaa', { order: 1 }))).rejects.toEqual(refused('other-profile'));
+    await expect(install(at('bbbbbbbb', { order: 2 }))).rejects.toEqual(refused('other-profile'));
+    expect(readFileSync(unitFile, 'utf8')).toBe(text);
+    expect(readlinkSync(current())).toBe('releases/0.0.0-aaaaaaaa');
+    expect(managers.calls).toEqual([]);
+    // a unit that names no profile at all is not established either
+    writeFileSync(unitFile, text.replace(/^Environment=.*\n/m, ''));
+    await expect(install(at('aaaaaaaa', { order: 1 }))).rejects.toEqual(refused('other-profile'));
+    // its own profile's, written by this very code with a quoted path, passes
+    writeFileSync(unitFile, text.replaceAll(elsewhere, linuxProfile()));
+    await expect(install(at('bbbbbbbb', { order: 2 }))).resolves.toMatchObject({ release: { release: '0.0.0-bbbbbbbb', flipped: true } });
+  });
+
   it('--unprivileged starts no sudo where sudo -n would succeed, and a lingering it cannot enable answers linger with the user', async () => {
     managers.lingerNeedsSudo = true; // sudoAllowed: sudo -n would work here
     const failed = install(at('aaaaaaaa', { order: 1 }), { ifNewer: true, unprivileged: true });

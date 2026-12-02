@@ -110,6 +110,8 @@ function refusalOf(answer: Extract<InstallAnswer, { ok: false }>): MachineFailur
       return machineFailure(answer.reason, {}, answer.detail);
     case 'linger':
       return machineFailure('linger', { user: answer.user ?? '' }, answer.detail);
+    case 'other-profile': // A20 rechecked under the machine's install lock: an install since repointed the unit
+      return machineFailure('other-profile', {}, answer.detail);
     case 'busy': // --if-newer waited its bound for another install's lock: a failed install, said so
       return machineFailure('install', {}, answer.detail || 'another mawsd install held the machine; nothing was changed');
     default:

@@ -129,6 +129,7 @@ describe('installMawsd under a scripted session', () => {
     ['unknown-release', 1, { ok: false, reason: 'unknown-release', detail: 'd' }, { reason: 'unknown-release', values: {} }],
     ['linger', 1, { ok: false, reason: 'linger', detail: 'lingering could not be enabled for probe', user: 'probe' }, { reason: 'linger', values: { user: 'probe' } }],
     ['no-user-manager', 2, { ok: false, reason: 'no-user-manager', detail: 'd' }, { reason: 'no-user-manager', values: {} }],
+    ['other-profile', 1, { ok: false, reason: 'other-profile', detail: '--if-newer: mawsd.service runs the profile /srv/maws' }, { reason: 'other-profile', values: {}, technical: '--if-newer: mawsd.service runs the profile /srv/maws' }],
     ['busy', 1, { ok: false, reason: 'busy', detail: '--if-newer: another mawsd install held the machine for 120 s; nothing was changed' }, { reason: 'install', values: {}, technical: '--if-newer: another mawsd install held the machine for 120 s; nothing was changed' }],
     ['busy with no detail', 1, { ok: false, reason: 'busy', detail: '' }, { reason: 'install', values: {}, technical: expect.stringContaining('another mawsd install held the machine') }],
     ['failed', 1, { ok: false, reason: 'failed', detail: 'EACCES: permission denied' }, { reason: 'install', values: {}, technical: 'EACCES: permission denied' }],
