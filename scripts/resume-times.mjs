@@ -19,10 +19,9 @@
 // No session id, folder, time of day or text from the journals or transcripts is printed.
 import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import process from 'node:process';
 import { createInterface } from 'node:readline';
-import { fileURLToPath } from 'node:url';
 
 const MIB = 1_048_576;
 const LAUNCH_FILE = /^[A-Za-z0-9_-]+\.jsonl$/; // a launch's first file; its rotations are `<launch>.<n>.jsonl`
@@ -150,9 +149,14 @@ function option(argv, name) {
   return resolve(argv[i + 1]);
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Run as a script, never when imported: e2e/release-cost.spec.ts imports `launchOf` through Playwright's CommonJS
+// transform, where neither import.meta nor a top-level await is allowed, so the check reads the script's name
+if (process.argv[1] !== undefined && basename(process.argv[1]) === 'resume-times.mjs') {
   const argv = process.argv.slice(2);
   const profile = option(argv, 'profile') ?? join(homedir(), 'Library', 'Application Support', 'MAWS');
   const claudeDir = option(argv, 'claude-dir') ?? (process.env.CLAUDE_CONFIG_DIR ? resolve(process.env.CLAUDE_CONFIG_DIR) : join(homedir(), '.claude'));
-  process.stdout.write(report(await readResumes({ profile, claudeDir })));
+  readResumes({ profile, claudeDir }).then((resumes) => process.stdout.write(report(resumes)), (error) => {
+    process.stderr.write(`resume-times: ${error instanceof Error ? error.message : String(error)}\n`);
+    process.exitCode = 1;
+  });
 }
