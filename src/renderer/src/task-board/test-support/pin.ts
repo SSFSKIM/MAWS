@@ -4,7 +4,10 @@ import { BoardSnapshotSchema, type BoardTask, type BoardTarget } from '@shared/t
 
 const EXAMPLES = import.meta.glob<string>('../../../../../test/fixtures/task-board/set/examples/list.json', { query: '?raw', import: 'default', eager: true });
 
-/** The pin's `examples/list.json`: t1 blocking and Updated, its asker running; t2 needed, its asker stopped and held. */
+/**
+ * The pin's `examples/list.json`: t1 blocking and Updated, its asker running; t2 needed, its asker stopped and held; t3
+ * optional, reopened by the human from its asker's withdrawal (the set's version 6).
+ */
 export const PIN_LIST = BoardSnapshotSchema.parse(JSON.parse(Object.values(EXAMPLES)[0]!));
 
 /** A task of the pin's list (t1 unless named), with what a test changes of it and of its target. */

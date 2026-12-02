@@ -5,6 +5,7 @@
 // held by board-app-live.test.ts. B2's run's equivalents, which this reuses, are board-live.ts's.
 import { commandOf } from './board-live-lifecycle';
 import { DOPERPOWERS_SOURCE, engineOf, envHas, envValue, freshEvidence, PINNED_MODEL, RELAY_TOKEN, type ConfigDeps, type Row } from './board-live';
+import { readNotice } from './task-notice';
 
 /** The rig's last step that a run may stop after (BOARD_APP_UNTIL): Concrete Steps' M5 list to step 8, the switch. */
 export const APP_LAST_STEP = 8;
@@ -299,16 +300,16 @@ export function tellOutcomeProblems(verdicts: readonly (DoorVerdict | null)[], o
 /**
  * What is wrong with the first request a started session sent the model (step 6): for each act, the start context's
  * own line naming it (`context`, the SessionStart hook's output as the transcript kept it) is among the request's
- * texts. The notice names its own act too, so a line is the start context's only where it is not the notice's, and the
- * notice in the request satisfies nothing here.
+ * texts. The notice names its own act too, so a line is the start context's only where it is not a notice (the pinned
+ * grammar's, ./task-notice.ts), and the notice in the request satisfies nothing here.
  */
-export function startContextProblems(requestTexts: readonly string[], context: string, acts: readonly string[], notice: string): string[] {
+export function startContextProblems(requestTexts: readonly string[], context: string, acts: readonly string[]): string[] {
   const lines = context.split('\n').map((line) => line.trim()).filter(Boolean);
   const all = requestTexts.join('\n');
   return acts.flatMap((act) => {
     const line = lines.find((l) => l.includes(act));
     if (line === undefined) return [`the start context names no ${act}`];
-    if (notice.includes(line) || line.includes(notice)) return [`the start context’s line for ${act} is the notice’s`];
+    if (readNotice(line) !== null) return [`the start context’s line for ${act} is the notice’s`];
     return all.includes(line) ? [] : [`the request does not carry the start context’s line for ${act}`];
   });
 }
@@ -443,8 +444,7 @@ export function processWords(line: string, count = 3): string {
 }
 
 // ---- the board's words as the run reads them ---------------------------------------------------------------------------
-/** The board's notice for a Done, X6's, as sminos sends it. */
-export const doneNotice = (task: string) => `[tasks v1] The human marked ${task} done, a task you assigned. Read it: sminos task show ${task}`;
+// The board's notice (X6) is read by the pinned grammar's own pattern, on decoded text: ./task-notice.ts.
 
 /** What is wrong with a start line's context: each act named (`marked t1 done`), and none of `forbidden` (titles, notes) in it. */
 export function startLineProblems(context: string, named: readonly string[], forbidden: readonly string[]): string[] {

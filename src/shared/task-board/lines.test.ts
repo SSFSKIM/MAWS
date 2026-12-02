@@ -2,7 +2,7 @@
 // compact and in B1's §3 order, the same line is the same bytes, and the check of a line as it came takes only the
 // compact form of its own parse, well formed, of a shape a surface may send.
 import { describe, expect, it } from 'vitest';
-import { BOARD_ACT_MAX, commentLine, declineLine, doneLine, lineText, readLine, readTellLine, seenLine, TELL_KEYS_MAX, tellLine } from './lines';
+import { BOARD_ACT_MAX, commentLine, declineLine, doneLine, lineText, readLine, readTellLine, reopenLine, seenLine, TELL_KEYS_MAX, tellLine } from './lines';
 
 const KEY = '5eed0000-0000-4000-8000-00000000c001';
 
@@ -14,6 +14,8 @@ describe('lineText', () => {
     expect(lineText(declineLine({ key: KEY, task: 't2', revision: 1, text: 'not mine', wake: false }))).toBe(`{"v":1,"key":"${KEY}","act":"decline","task":"t2","revision":1,"text":"not mine","wake":false}`);
     expect(lineText(commentLine({ key: KEY, task: 't1', text: 'which account?', wake: true }))).toBe(`{"v":1,"key":"${KEY}","act":"comment","task":"t1","text":"which account?","wake":true}`);
     expect(lineText(seenLine({ key: KEY, task: 't1', seq: 14 }))).toBe(`{"v":1,"key":"${KEY}","act":"seen","task":"t1","seq":14}`);
+    // B6's §23: a reopen names the revision the closed card showed and carries the reason, and no wake
+    expect(lineText(reopenLine({ text: 'the console still asks for a login', revision: 2, task: 't7', key: KEY }))).toBe(`{"v":1,"key":"${KEY}","act":"reopen","task":"t7","revision":2,"text":"the console still asks for a login"}`);
   });
 
   it('writes text outside ASCII as itself, and the same line as the same bytes', () => {
@@ -46,6 +48,16 @@ describe('readLine', () => {
     expect(readLine(done.replace('"text":""', '"text":"\\udfff"'))).toBeNull();
     expect(readLine(done.replace('"text":""', '"text":"\\ud83d\\ude00"'))).toBeNull(); // a pair, but escaped: not the serializer's form
     expect(readLine(done.replace('"text":""', '"text":"😀"'))).not.toBeNull();
+  });
+
+  it('takes a reopen as lineText writes it, with an empty reason or a reason of its own, and refuses one with a wake or no revision', () => {
+    const reopen = reopenLine({ key: KEY, task: 't1', revision: 2, text: '' });
+    expect(readLine(lineText(reopen))).toEqual(reopen);
+    const said = reopenLine({ key: KEY, task: 't1', revision: 2, text: 'still "asks"\nfor a login' });
+    expect(readLine(lineText(said))).toEqual(said);
+    expect(readLine(lineText(reopen).replace('"text":""', '"text":"","wake":null'))).toBeNull();
+    expect(readLine(lineText(reopen).replace('"revision":2,', ''))).toBeNull();
+    expect(readLine(lineText(reopen).replace('"revision":2', '"revision":2.0'))).toBeNull();
   });
 
   it('refuses a `shown` and a `tell`, a member its act does not list, and a value of another type', () => {

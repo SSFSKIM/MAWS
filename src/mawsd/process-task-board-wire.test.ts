@@ -110,8 +110,8 @@ describe('the board’s data over the wire, as the command gives it (C.a)', () =
     replaceStore('done-current', 'after'); // t1 done
     expect(await ask(app, 'taskBoard.closed')).toEqual({ ok: true, board: printed('list', '--closed', '--json') });
     expect(await ask(app, 'taskBoard.closed')).toMatchObject({ ok: true, board: { seq: 4, tasks: [{ id: 't1', state: 'done' }] } });
-    const shown = printed('show', 't1', '--json') as { seq: number; task: unknown };
-    expect(await ask(app, 'taskBoard.task', { task: 't1' })).toEqual({ ok: true, seq: shown.seq, task: shown.task });
+    const shown = printed('show', 't1', '--json') as { seq: number; set: number; task: unknown };
+    expect(await ask(app, 'taskBoard.task', { task: 't1' })).toEqual({ ok: true, seq: shown.seq, task: shown.task, set: shown.set }); // B6: the reader's set beside the task
     expect(await ask(app, 'taskBoard.task', { task: 't9' })).toEqual({ ok: true, task: null });
     expect(await ask(app, 'taskBoard.task', { task: '../t1' })).toEqual({ ok: true, task: null }); // no task's form: nothing run
     expect(boardRuns().map((call) => call.argv.join(' '))).not.toContain('task show ../t1 --json');

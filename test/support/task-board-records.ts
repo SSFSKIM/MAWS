@@ -40,7 +40,10 @@ export function seedStore(home: string, name: string, side: 'before' | 'after' =
   if (existsSync(from)) cpSync(from, home, { recursive: true });
 }
 
-/** A step staged for the stand-in's door, after any staged before it: its `case.json` and its `after` store. */
+/**
+ * A step staged for the stand-in's door, after any staged before it: its `case.json`, its `after` store, and its `before`
+ * store where it has one, by which the stand-in knows a step that writes nothing.
+ */
 export function stageStep(home: string, name: string): void {
   const next = join(home, 'tasks.next');
   mkdirSync(next, { recursive: true });
@@ -49,6 +52,11 @@ export function stageStep(home: string, name: string): void {
   mkdirSync(join(dir, 'after', 'tasks'), { recursive: true });
   cpSync(join(TASK_BOARD_FIXTURES, name, 'case.json'), join(dir, 'case.json'));
   cpSync(join(TASK_BOARD_FIXTURES, name, 'after', 'tasks', 'state.json'), join(dir, 'after', 'tasks', 'state.json'));
+  const before = join(TASK_BOARD_FIXTURES, name, 'before', 'tasks', 'state.json');
+  if (existsSync(before)) {
+    mkdirSync(join(dir, 'before', 'tasks'), { recursive: true });
+    cpSync(before, join(dir, 'before', 'tasks', 'state.json'));
+  }
 }
 
 /** What the stand-in was handed, one entry a call, from the file FAKE_SMINOS_BOARD_HEARD names. */
