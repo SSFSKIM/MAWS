@@ -25,6 +25,8 @@ import { lockStartedAt, SPINE_REEXECUTE_DEFAULT } from './daemon';
 import { MawsdScene, RawApp, sleep, until, type StandIn } from '../../test/support/mawsd-scene';
 import { GROWTH_BYTES } from '@shared/host/idle-collect';
 import { fetchOverSocket } from '../services/artifacts/scheme/http'; // P5 O5 M2
+import { DaemonStatusSchema } from '@shared/ipc/schema/daemon';
+import { mainDefines } from '../../test/support/build-defines'; // board ticket 934
 
 let scene: MawsdScene;
 
@@ -270,6 +272,23 @@ describe('the upstreams and machine.sock', () => {
       },
     });
     expect(scene.spawn).toHaveBeenCalledOnce();
+  });
+
+  // board ticket 934 (docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M1): the daemon's build is picked
+  // field by field, so the identity a build carries beside its stamp (__MAWS_SOURCE__), or a field the stamp gains later,
+  // never reaches the strict DaemonStatusSchema
+  it('daemon.status built from a stamped build’s own defines parses under its strict schema and carries nothing of __MAWS_SOURCE__', async () => {
+    const defines = await mainDefines();
+    const source = defines.__MAWS_SOURCE__;
+    expect(source).toMatchObject({ sha: expect.stringMatching(/^[0-9a-f]{40}$/) });
+    const grown = { version: defines.__MAWS_VERSION__, ...defines.__MAWS_BUILD__, ...source }; // a stamp that gained the identity's fields
+    await scene.start({ build: grown });
+    const answer = await (await scene.app('machine')).request('daemon.status');
+    expect(answer).toMatchObject({ ok: true });
+    const value = (answer as { value: unknown }).value;
+    expect(DaemonStatusSchema.safeParse(value).success).toBe(true);
+    expect((value as { build: unknown }).build).toEqual({ version: defines.__MAWS_VERSION__, commit: defines.__MAWS_BUILD__.commit, builtAt: defines.__MAWS_BUILD__.builtAt, buildId: expect.any(String), engineHostBuildId: expect.any(String) });
+    expect(JSON.stringify(value)).not.toContain(source!.sha);
   });
 
   // P5 O16 M2 (Interfaces §G): the engine host's session hosts, from its supervisor status; absent while it names none

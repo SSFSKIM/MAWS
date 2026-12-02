@@ -49,11 +49,13 @@ export interface Unit {
   render(spec: UnitSpec): string;
   state(): UnitState;
   // Writes the file when its content changed, loads the unit when it is not loaded, and restarts the daemon when a
-  // loaded unit's content changed. Idempotent: a second call with the same text changes nothing.
-  apply(text: string): Promise<UnitChange>;
+  // loaded unit's content changed. Idempotent: a second call with the same text changes nothing. `fresh`: it started or
+  // restarted the daemon, whatever its change is named (board ticket 934: the installer restarts only when it did not)
+  apply(text: string): Promise<{ change: UnitChange; fresh: boolean }>;
   // Unloads the unit (which ends `mawsd`, whose hosts keep running) and removes its file; false when nothing was there.
   remove(): Promise<boolean>;
   restart(): void;
+  running(): boolean; // board ticket 934: the daemon runs now (systemd: active; launchd: loaded)
   start(): void; // P5 O2 M7: starts a loaded unit that is not running (the app's unit start strategy); kills nothing
 }
 
@@ -65,6 +67,18 @@ export class UnitError extends Error {
   ) {
     super(message);
     this.name = 'UnitError';
+  }
+}
+
+// Lingering could not be enabled for `user`, so mawsd stops at their logout (systemd.ts; board ticket 934: `mawsd install
+// --json` answers it as `linger`, with the user, for the person to run the one command that needs root).
+export class LingerError extends UnitError {
+  constructor(
+    message: string,
+    readonly user: string,
+  ) {
+    super(message);
+    this.name = 'LingerError';
   }
 }
 

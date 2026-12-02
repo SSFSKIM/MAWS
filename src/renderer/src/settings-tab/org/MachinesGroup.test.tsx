@@ -200,7 +200,7 @@ describe('Settings › Org: Machines’ actions and rights (M4b)', () => {
     } as const;
     for (const [problem, line] of Object.entries(words) as [keyof typeof words, string][]) {
       for (const replace of [null, MINI]) {
-        const enrolling = { generation: 3, name: replace === null ? 'gpu-box' : 'mini', replace, expires: '2026-10-28T13:00:00.000Z', candidate: null, problem };
+        const enrolling = { generation: 3, name: replace === null ? 'gpu-box' : 'mini', replace, expires: '2026-10-28T13:00:00.000Z', candidate: null, problem, owner: 'sheet' as const };
         renderSection(signing(ROOT, { enrolling }));
         const at = replace === null ? await findFoot('enroll') : await found('mini');
         expect(within(at).getByText(line)).toBeTruthy();

@@ -18,6 +18,9 @@
 // the steps: the held one ends in `app.exit(0)`, which emits it, and on the unheld one Electron's own quit goes on to it.
 // A fatal start's `app.exit()` emits it too, with nothing to settle; the reaper has nothing to do unless that process
 // also outlives its wait.
+// Board ticket 934 (fix wave B2): a `last` step is synchronous and runs after every step, right before the exit on the
+// held path (once the steps settled or the bound passed) and at the end of the unheld one, so nothing preempts it: what
+// must not outlive the app whatever a slow close did (the SSH run's process groups and askpass directory) ends there.
 
 export interface ShutdownApp {
   on(event: 'will-quit', listener: (event: { preventDefault(): void }) => void): unknown;
@@ -28,6 +31,7 @@ export interface ShutdownApp {
 export interface ShutdownSteps {
   add(name: string, step: () => void | Promise<void>): void;
   drain(name: string, step: () => void | Promise<void>): void; // P4 W2-B: runs before every step `add` lists
+  last(name: string, step: () => void): void; // board ticket 934: synchronous, after every step, right before the exit
   quitting(): boolean;
 }
 
@@ -39,6 +43,7 @@ interface Step {
 export function shutdownSteps(app: ShutdownApp, boundMs: number, reap: () => void = () => {}): ShutdownSteps {
   const drains: Step[] = [];
   const steps: Step[] = [];
+  const lasts: Step[] = [];
   const failed = (name: string) => (error: unknown) => console.error(`[shutdown] ${name} failed; going on`, error);
   // runs each step in order and answers the promises of those that answered one
   const run = (list: Step[]): Promise<void>[] => {
@@ -67,7 +72,7 @@ export function shutdownSteps(app: ShutdownApp, boundMs: number, reap: () => voi
     quitting = true;
     const draining = run(drains);
     const waits = draining.length === 0 ? run(steps) : [];
-    if (draining.length === 0 && waits.length === 0) return;
+    if (draining.length === 0 && waits.length === 0) return void run(lasts);
     holding = true;
     event.preventDefault();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -79,12 +84,14 @@ export function shutdownSteps(app: ShutdownApp, boundMs: number, reap: () => voi
       }
       await Promise.race([Promise.all(waits), bound]);
       clearTimeout(timer);
+      run(lasts);
       app.exit(0);
     })();
   });
   return {
     add: (name, step) => void steps.push({ name, step }),
     drain: (name, step) => void drains.push({ name, step }),
+    last: (name, step) => void lasts.push({ name, step }),
     quitting: () => quitting,
   };
 }

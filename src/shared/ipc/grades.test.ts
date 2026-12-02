@@ -91,6 +91,7 @@ describe('the routing classes', () => {
       'side.comment.content', // UX wave U5a: a comment's content built from this Mac's screenshot, never on a link
       'customization.skillFile', // UX wave U11: this app's Finder on a skill this Mac's inventory lists
       ...NAMES.org.commands, // P5 O8 M1: this app's own sign-in to the org
+      ...NAMES.ssh.commands, // board ticket 934: this Mac's own SSH client and the run that adds a machine through it
     ].sort());
   });
 });

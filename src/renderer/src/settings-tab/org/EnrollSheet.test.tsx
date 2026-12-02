@@ -7,7 +7,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { formatClock } from '@shared/app/date-format';
 import { ENROLL_PROBLEMS, ENROLL_REFUSALS, type EnrollStartResult, type OrgEnrollingStatus, type SignResult } from '@shared/ipc/schema/org';
 import { observed, started as startedRun, type EnrollRun } from './EnrollSheet';
-import { MINI, ROOT, emit, found, group, renderSection, resetHarness, sent, signing, viewWith, foot, findFoot, choose, menuItems } from './test-support';
+import { MINI, ROOT, emit, found, group, openNewEnrollment, renderSection, resetHarness, sent, signing, viewWith, foot, findFoot, choose, menuItems } from './test-support';
 
 vi.hoisted(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -24,7 +24,7 @@ afterEach(() => {
 const CODE = 'mawsenroll2.eyJodWIiOiJodHRwczovL2h1YiJ9-the-secret-k-within';
 const EXPIRES = '2026-10-28T13:00:00.000Z';
 const CANDIDATE = { name: 'gpu-box', ref: 'GpuBoxRef00000000011', keyId: 'gpuBoxKeyId0011', digest: 'candidateDigest0011' };
-const enrolling = (patch: Partial<NonNullable<OrgEnrollingStatus>> = {}): OrgEnrollingStatus => ({ generation: 1, name: 'gpu-box', replace: null, expires: EXPIRES, candidate: null, problem: null, ...patch });
+const enrolling = (patch: Partial<NonNullable<OrgEnrollingStatus>> = {}): OrgEnrollingStatus => ({ generation: 1, name: 'gpu-box', replace: null, expires: EXPIRES, candidate: null, problem: null, owner: 'sheet', ...patch });
 const started: EnrollStartResult = { ok: true, code: CODE, expires: EXPIRES, generation: 1 };
 const DURING = 'The enrollment ended while Touch ID was open. Nothing was signed.';
 const BEFORE = 'The enrollment ended, or its key changed, before Touch ID. Nothing was signed.';
@@ -34,10 +34,10 @@ function deferred<T>() {
   const promise = new Promise<T>((r) => (resolve = r));
   return { promise, resolve };
 }
+// board 934: Enroll a machine… opens the picker, whose Enroll with a code… is this sheet
 async function openEnroll() {
   await group('machines');
-  fireEvent.click(await within(foot('enroll')).findByRole('button', { name: 'Enroll a machine…' }));
-  return screen.findByRole('dialog', { name: 'Enroll a machine' });
+  return openNewEnrollment();
 }
 const makeCode = (sheet: HTMLElement, name: string) => {
   fireEvent.change(within(sheet).getByRole('textbox', { name: 'Name' }), { target: { value: `  ${name} ` } });

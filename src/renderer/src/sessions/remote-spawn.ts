@@ -137,6 +137,14 @@ const targetFor = (chosen: ReadonlyMap<AppSessionId, SpawnTarget>, tab: AppSessi
 };
 /** The machine the tab starts on, its local project's org project being `key`; null: this Mac. */
 export const spawnTargetOf = (tab: AppSessionId, key: string | null): SpawnTarget | null => targetFor(useRemoteSpawn.getState().chosen, tab, key);
+/**
+ * A machine chosen for a tab as the machine menu chooses it: the machine already chosen, chosen again, keeps its place
+ * there and what its setup answered (an accepted trust card). The menu and Add machine…'s picker (A4) both choose here.
+ */
+export function chooseSpawnTarget(tab: AppSessionId, key: string | null, target: SpawnTarget | null): void {
+  const chosen = spawnTargetOf(tab, key);
+  useRemoteSpawn.getState().choose(tab, target !== null && chosen?.machine === target.machine ? chosen : target);
+}
 export const useSpawnTarget = (tab: AppSessionId | undefined, key: string | null): SpawnTarget | null => useRemoteSpawn((s) => (tab === undefined ? null : targetFor(s.chosen, tab, key)));
 export const useSpawning = (tab: AppSessionId): string | null => useRemoteSpawn((s) => s.spawning.get(tab) ?? null);
 /** Whether the tab's last spawn was taken but not confirmed: its next try checks on that start. */

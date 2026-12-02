@@ -19,7 +19,8 @@ import { hostname } from 'node:os';
 import { generateSigningKey, importSigningKey, keyId, machineNameKey, SIGNING_DOMAINS, signRecord, type MachineCert, type ProvisioningCodeV2 } from 'org-protocol';
 import { MACHINE_CERT_PATH } from 'desk-hub/protocol';
 import { current, EnrollError, pinOrg, redeem, refuseIfRefused, refuseIfUnenrolled, refuseOtherOrg, syncAndPromote, type EnrollContext, type EnrollmentState } from './enroll';
-import { ADMIT_MS, admittedRequest, fetchOrgState, hubRequest, refusalOf, type Credentials, type HubDeps, type HubError } from './hub-http';
+import { admittedRequest, fetchOrgState, hubRequest, refusalOf, type Credentials, type HubDeps, type HubError } from './hub-http';
+import { ADMIT_MS } from '@shared/machine/enroll-budgets';
 import type { EndpointOrg } from './org-sync';
 import type { EndpointState, ProvisioningFile } from './state/store';
 
