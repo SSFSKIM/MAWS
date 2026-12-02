@@ -22,7 +22,7 @@
 //
 // mawsd's line adds, about once a minute, the `machine` field: every MAWS process by role with its physical footprint,
 // and the memory pressure (./footprint.ts reads them; this file schedules and publishes).
-import { chmodSync, closeSync, constants, existsSync, fchmodSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync, writeSync, type Stats } from 'node:fs';
+import { chmodSync, closeSync, constants, existsSync, fchmodSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync, writeSync, type Stats } from 'node:fs';
 import { Session } from 'node:inspector';
 import { isAbsolute, join } from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
@@ -325,7 +325,7 @@ function snapshot(probe: Running, path: string): void {
       if (staged.settled) return;
       if (!current(probe)) return abandon();
       try {
-        writeSync(staged.fd, chunk);
+        writeFileSync(staged.fd, chunk); // the whole chunk or a throw: a short write is never published
       } catch {
         abandon();
       }
@@ -361,12 +361,12 @@ function profile(probe: Running, path: string, length: number): void {
           if (staged !== null) {
             let whole = false;
             try {
-              writeSync(staged.fd, JSON.stringify(result.profile));
+              writeFileSync(staged.fd, JSON.stringify(result.profile)); // the whole profile or a throw
               whole = true;
             } catch {
               // unwritable: nothing is published
             }
-            settle(staged, whole);
+            settle(staged, whole && live()); // serializing and writing may cross the deadline
           }
           endCapture(probe, capture);
         });
