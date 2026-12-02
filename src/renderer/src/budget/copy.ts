@@ -3,6 +3,7 @@
 // sessions sheet and the stop sheet. A release is quiet (D-18, §5.7): these words inform, they never ask.
 import type { EngineSessionStatus, HardReason } from '@shared/engine/status';
 import { formatClock } from '@shared/app/date-format';
+import { listedStateful } from '@shared/engine/stateful-servers';
 
 const KIB_PER_GB = 1024 * 1024;
 
@@ -84,7 +85,7 @@ export function reasonWords(reason: HardReason, status: EngineSessionStatus | nu
     case 'held_peer_message':
       return 'held message';
     case 'stateful_mcp': {
-      const names = (status?.mcpServers ?? []).filter((s) => stateful.has(s.name) && (s.status === 'connected' || s.status === 'pending')).map((s) => s.name);
+      const names = (status?.mcpServers ?? []).filter((s) => listedStateful(stateful, s.name) /* board 951: either form of a plugin's server */ && (s.status === 'connected' || s.status === 'pending')).map((s) => s.name);
       return names.length > 0 ? `stateful server ${names.join(', ')}` : 'stateful server';
     }
   }

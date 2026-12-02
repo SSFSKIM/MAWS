@@ -4,6 +4,7 @@
 // (process-table.ts) calls `evaluate` after each memory sample and at a policy change, and acts on the verdict.
 import type { AppSessionId } from '@shared/graph/ids';
 import type { EngineSessionStatus, HardReason } from '@shared/engine/status';
+import { listedStateful } from '@shared/engine/stateful-servers'; // perf-under-load M14
 
 export type { HardReason } from '@shared/engine/status';
 
@@ -53,7 +54,7 @@ export function hardReasons(s: EngineSessionStatus, stateful: ReadonlySet<string
   if (s.pendingRequests > 0 || s.pendingPlan !== null) reasons.push('pending_request');
   if (s.queue.length > 0) reasons.push('queued_messages');
   if (s.heldPeerMessages.length > 0) reasons.push('held_peer_message');
-  if (s.mcpServers.some((m) => stateful.has(m.name) && (m.status === 'connected' || m.status === 'pending'))) reasons.push('stateful_mcp');
+  if (s.mcpServers.some((m) => listedStateful(stateful, m.name) && (m.status === 'connected' || m.status === 'pending'))) reasons.push('stateful_mcp');
   return reasons;
 }
 

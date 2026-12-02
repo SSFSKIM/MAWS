@@ -76,14 +76,28 @@ describe('hard reasons', () => {
     expect(hardReasons(s, new Set(['c12-kernel']))).toEqual([]);
   });
 
-  it('a listed server blocks while pending and while connected, matched by its exact name, and not once failed, disabled or needing auth', () => {
+  it('a listed server blocks while pending and while connected, matched by its name, and not once failed, disabled or needing auth', () => {
     const listed = new Set(['plugin:ptc:ptc']);
     const withStatus = (status: string, name = 'plugin:ptc:ptc') => row('a', { mcpServers: [{ name, status, source: null }] });
     expect(hardReasons(withStatus('connected'), listed)).toEqual(['stateful_mcp']);
     expect(hardReasons(withStatus('pending'), listed)).toEqual(['stateful_mcp']);
     for (const status of ['failed', 'disabled', 'needs-auth']) expect(hardReasons(withStatus(status), listed), status).toEqual([]);
-    expect(hardReasons(withStatus('connected', 'ptc'), listed)).toEqual([]);
     expect(hardReasons(withStatus('connected', 'Plugin:ptc:ptc'), listed)).toEqual([]);
+    expect(hardReasons(withStatus('connected', 'other'), listed)).toEqual([]);
+  });
+
+  // perf-under-load M14 (the spec's M14 Decisions): a plugin's server is reported `plugin:<plugin>:<server>` by an
+  // installed plugin and by its bare name by a --plugin-dir one (spikes/protocol-probe/fixtures: `plugin:cs-plug:cs-pserver`,
+  // `maws-tell`); Settings' row suggests the reported form, and a person may type either. A listing in one form holds a
+  // server reported in the other, so a stateful session is never released for the form its name took.
+  it('a plugin-provided server is held whichever form it was listed in and whichever form the session reports', () => {
+    const plugin = (name: string) => row('a', { mcpServers: [{ name, status: 'connected', source: 'plugin' }] });
+    expect(hardReasons(plugin('plugin:twin:srv'), new Set(['plugin:twin:srv']))).toEqual(['stateful_mcp']); // the suggestion's form
+    expect(hardReasons(plugin('plugin:twin:srv'), new Set(['srv']))).toEqual(['stateful_mcp']); // typed bare
+    expect(hardReasons(plugin('srv'), new Set(['plugin:twin:srv']))).toEqual(['stateful_mcp']); // the plugin loaded from a folder
+    expect(hardReasons(plugin('plugin:odd:co:lon'), new Set(['co:lon']))).toEqual(['stateful_mcp']); // a server name with a colon
+    expect(hardReasons(plugin('plugin:twin:srv'), new Set(['plugin:other:srv']))).toEqual([]); // another plugin's server of that name
+    expect(hardReasons(plugin('plugin:twin:srv'), new Set(['twin']))).toEqual([]); // the plugin's name is not its server's
   });
 
   it("ambient tasks are the engine's housekeeping, not the owner's work: they never block, and a real task beside one still does", () => {
