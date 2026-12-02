@@ -3,6 +3,7 @@
 // and what each of the five rows asks of it. A key pressed while a browser page holds the keyboard never reaches these
 // handlers: main does not dispatch it (`src/main/menu.ts`, its test).
 import type { AppSessionId } from '@shared/graph/ids';
+import { PICKED_FROM_MENU } from '@shared/keymap/actions';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isActionEnabled, runAction } from '../keymap/actions-runtime';
 import { useLayout } from '../stores/layout';
@@ -89,6 +90,26 @@ describe('the session pane a transcript key acts on', () => {
       expect(scene.find.step).not.toHaveBeenCalled();
     });
   }
+
+  // the architect's ruling on a click: main sends a row picked from the menu, and only one, wherever the page's focus sat
+  // (a browser page held the keyboard, and the page's own focus is stale in the side column)
+  it('is the focused pane’s for a row picked from the menu, the focus in the side column notwithstanding', () => {
+    scene.el('#region-panel input').focus();
+    expect(sessionPaneForKeys(true)).toBe(scene.controls);
+    runAction('transcript.nextPrompt', PICKED_FROM_MENU);
+    runAction('transcript.find', PICKED_FROM_MENU);
+    expect(scene.controls.prompt).toHaveBeenCalledExactlyOnceWith(1, 'elsewhere');
+    expect(scene.find.open).toHaveBeenCalledOnce();
+  });
+
+  it('is none for a row picked from the menu while a modal dialog owns the focus', () => {
+    const dialog = document.body.appendChild(document.createElement('div'));
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('data-state', 'open');
+    dialog.appendChild(document.createElement('input')).focus();
+    runAction('transcript.nextPrompt', PICKED_FROM_MENU);
+    expect(scene.controls.prompt).not.toHaveBeenCalled();
+  });
 
   it('is none while a modal dialog owns the focus, whatever its name (Settings’ has none)', () => {
     const dialog = document.body.appendChild(document.createElement('div'));
