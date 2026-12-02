@@ -241,7 +241,13 @@ button.transcript-chip:hover { background: var(--bg-hover); }
 }
 .transcript-prose [data-streamdown="table-wrapper"]:hover > div:first-child:not(:last-child),
 .transcript-prose [data-streamdown="table-wrapper"]:focus-within > div:first-child:not(:last-child) { opacity: 1; }
-@media (hover: none) { .transcript-prose [data-streamdown="table-wrapper"] > div:first-child:not(:last-child) { opacity: 1; } }
+/* Where nothing can point, the control is drawn at rest, so it leaves the overlay for a line of its own above the
+   table, at its right, and covers no header cell (board 842). */
+@media (hover: none) {
+  .transcript-prose [data-streamdown="table-wrapper"] > div:first-child:not(:last-child) {
+    position: static; display: flex; justify-content: flex-end; margin-bottom: 4px; padding: 0; border: 0; background: none; backdrop-filter: none; opacity: 1;
+  }
+}
 .transcript-prose [data-streamdown="table-wrapper"] > div:first-child:not(:last-child) > div > button { padding: 5px; }
 .transcript-prose [data-streamdown="table-wrapper"] > div:last-child { border: 0; border-radius: 0; background: transparent; }
 .transcript-prose a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
