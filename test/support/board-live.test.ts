@@ -15,7 +15,7 @@ import {
   newEvents, outcomeProblems, pinnedCommit, pluginDirs, pluginProblems, RELAY_TOKEN, rowsDiagnostic, runKind, scratchRefusal, CAPTURE_SHELL, daemonEntryChanges, daemonEnvProblems, daemonLogNames, doorEnvProblems, engineDaemonEntry, parseEnv0, pinnedModelProblems, preWakeDaemonProblems, redacted, type DoorEnvDeps, spendBreach, spendOf, taskLine, textsOf, transcriptRows, within, type ConfigDeps, type LogEvent, type Row,
   readerSetProblem, reopenMadeProblems, SET_B6, sendingsOf, standInRecord, startHookCommands, startPayload, tasksNotices,
   LIVE_LAST_STEP, latencyVerdict, logControlProblems, memberProblem, partialOf, recordedOf, showHistoryProblem, withdrawnThenReopenedProblem,
-  reopenEvidence, writerAliases,
+  reopenEvidence, softFailure, writerAliases,
 } from './board-live';
 import { SET_REOPENS } from '@shared/task-board/model';
 
@@ -794,5 +794,13 @@ describe('the log’s writer ids in evidence that leaves the machine: aliased, n
     expect(written).not.toContain(asker);
     expect(JSON.parse(written).ownLine).toEqual({ writer: 'human-writer', seq: 3, text: ownLine.text });
     expect(writers.text(logControlProblems(log, log, ownLine)[0]!)).toBe('the log reader did not see the rig’s own message human-writer#3: what it reads proves nothing about a notice');
+  });
+});
+
+describe('a run’s recorded verdict', () => {
+  it('counts the soft checks that failed, each by its first line, so a run red in its report is red in its steps’ record too', () => {
+    expect(softFailure([])).toBeNull();
+    expect(softFailure([{ message: 'Error: S a stopped member of the scratch project\n\nexpect(received).toBeNull()' }])?.message).toBe('1 soft check failed: Error: S a stopped member of the scratch project');
+    expect(softFailure([{ message: 'a\nb' }, {}])?.message).toBe('2 soft checks failed: a; (no message)');
   });
 });

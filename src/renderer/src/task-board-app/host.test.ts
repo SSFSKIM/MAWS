@@ -146,16 +146,20 @@ describe('appTaskBoardHost', () => {
       expect(await going).toEqual(reopened());
     });
 
-    it('sends one the door gave no verdict again as the same bytes, whatever the door is now known to take, and lets it go at its verdict in `reopened`', async () => {
+    it('holds one the door gave no verdict while the door is not known to take it, sends it again as the same bytes once it is, and lets it go at its verdict in `reopened` (X2; P11)', async () => {
       const { fake, store, host } = setup(false, false, true);
       const first = host.act(REOPEN);
       await fake.fail('taskBoard.act', 'taskBoard.act did not answer within its budget', 'timeout');
       await first;
-      store.takesReopen = () => false;
+      store.takesReopen = () => false; // a reconnect to an older door: its snapshot says it takes none
+      expect(await host.act({ ...REOPEN, text: 'something else' }), 'not sent: answered as a line that did not go').toEqual({ ok: false, why: 'failed', message: expect.any(String) });
+      expect(fake.invoked('taskBoard.act'), 'no call to a door known not to take it').toHaveLength(1);
+      store.takesReopen = () => true;
       const second = host.act({ ...REOPEN, text: 'something else' });
       await fake.reply('taskBoard.act', reopened());
       expect(await second).toEqual(reopened());
       expect((fake.invoked('taskBoard.act') as { lines: string[] }[]).map((call) => call.lines)).toEqual([[lineText(REOPEN)], [lineText(REOPEN)]]);
+      store.takesReopen = () => false;
       expect(await host.act(REOPEN), 'answered: a new line again, which the door is not known to take').toMatchObject({ ok: false, why: 'failed' });
       expect(fake.invoked('taskBoard.act')).toHaveLength(2);
     });

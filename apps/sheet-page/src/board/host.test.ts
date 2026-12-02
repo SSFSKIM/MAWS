@@ -113,15 +113,18 @@ describe('the page’s board host', () => {
       expect(sent).toEqual([[REOPEN]]);
     });
 
-    it('sends one it sent before and not yet answered again as it was, whatever the door is now known to take', async () => {
+    it('holds one it sent before and not yet answered while the door is not known to take it, then sends it again as it was, under its key (X2; P11)', async () => {
       let takes = true;
       let answer: BoardActResult = BUSY;
-      const { host, sent } = harness(() => false, undefined, () => answer, () => takes);
+      const { host, api, sent } = harness(() => false, undefined, () => answer, () => takes);
       await host.act(REOPEN);
-      takes = false;
+      takes = false; // a reconnect to an older door: its snapshot says it takes none
+      expect(await host.act({ ...REOPEN, text: 'something else' }), 'not sent: answered as a line that did not go').toEqual({ ok: false, why: 'failed', message: expect.any(String) });
+      expect(api.act, 'nothing goes to a door known not to take it').toHaveBeenCalledTimes(1);
+      takes = true;
       answer = REOPENED;
       expect(await host.act({ ...REOPEN, text: 'something else' })).toEqual(REOPENED);
-      expect(sent).toEqual([[REOPEN], [REOPEN]]);
+      expect(sent, 'the line kept under its key, byte for byte').toEqual([[REOPEN], [REOPEN]]);
     });
 
     it('is answered by its verdict in `reopened`: the line is let go then, and the key is a new line again', async () => {
