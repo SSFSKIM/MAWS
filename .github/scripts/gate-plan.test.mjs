@@ -435,8 +435,8 @@ test("gate.yml's proven-VM groups run on Solo Mac, or the named VM lane alone; e
   const measured = plan({ ...own, HEAD_MESSAGE: `ci-gate: test\n\nGates: ${own.MEASURED_E2E.split(/\s+/).filter((group) => !own.LIVE_E2E.includes(group)).map((group) => `e2e:${group}`).join(',')}\nRunner: macos\nClass1a: macos` }).outputs;
   // daemon-idle-render's three windows take its own 90 minutes (E2E_MINUTES, P5 O17 M7), and the load scene's groups their
   // own (perf-under-load M1), the home Mac's wait on top.
-  assert.equal(own.E2E_MINUTES, 'daemon-idle-render=90 p1-live=45 default=45 board-live=70 board-app-live=80 load=50 load-stress=60 load-ab=130 load-ab-idle=60 load-ab-stream=70 load-diag=60 load-counts=40');
-  const ownMinutes = { 'daemon-idle-render': 100, load: 60, 'load-stress': 70, 'load-ab': 140, 'load-ab-idle': 70, 'load-ab-stream': 80, 'load-diag': 70 };
+  assert.equal(own.E2E_MINUTES, 'daemon-idle-render=90 p1-live=45 default=45 board-live=70 board-app-live=80 load=75 load-stress=85 load-ab=150 load-ab-idle=85 load-ab-stream=100 load-diag=110 load-counts=40');
+  const ownMinutes = { 'daemon-idle-render': 100, load: 85, 'load-stress': 95, 'load-ab': 160, 'load-ab-idle': 95, 'load-ab-stream': 110, 'load-diag': 120 };
   for (const [group, where] of Object.entries(placement(measured))) assert.deepEqual(where, [homeMac, ownMinutes[group] ?? (UNBUILT_MEASURED.has(group) ? 55 : 70)], group);
   assert.deepEqual(JSON.parse(measured.timeouts), { static: 40, unit: 40, probes: 40, unit_darwin: 40 });
   // A live run of every live group: all on the home Mac; p1-live, every sitting in one invocation, its own 45 minutes.
@@ -1859,12 +1859,12 @@ test("gate.yml's named-peer groups are the load scene's A/B/A, measured on their
   for (const group of ['load', 'load-stress', 'load-ab', 'load-ab-idle', 'load-ab-stream', 'load-diag']) assert.ok(list('MEASURED_E2E').includes(group), group);
   for (const other of ['MEASURED_E2E', 'CLASS1_E2E', 'LINUX_E2E', 'HOSTED_MAC_E2E']) assert.ok(!list(other).includes('load-counts'), `load-counts on ${other}`);
   const minutes = Object.fromEntries(list('E2E_MINUTES').map((entry) => entry.split('=')).filter(([group]) => group.startsWith('load')));
-  assert.deepEqual(minutes, { load: '50', 'load-stress': '60', 'load-ab': '130', 'load-ab-idle': '60', 'load-ab-stream': '70', 'load-diag': '60', 'load-counts': '40' });
+  assert.deepEqual(minutes, { load: '75', 'load-stress': '85', 'load-ab': '150', 'load-ab-idle': '85', 'load-ab-stream': '100', 'load-diag': '110', 'load-counts': '40' });
   // the plan on the workflow's own lists, the home Mac's wait on top of each measured group's minutes
   const own = { ...ownLists(), PEER_E2E: workflowList(workflow, 'PEER_E2E'), PEER_NAMED_E2E: workflowList(workflow, 'PEER_NAMED_E2E') };
   const { outputs } = plan({ ...own, HEAD_MESSAGE: `ci-gate: test\n\nGates: e2e:load,e2e:load-stress,e2e:load-ab,e2e:load-ab-idle,e2e:load-ab-stream,e2e:load-diag,e2e:load-counts\nRunner: macos\n${peerTrailers('3.1', '3.1')}` });
   assert.deepEqual(placement(outputs), {
-    load: [homeMac, 60], 'load-stress': [homeMac, 70], 'load-ab': [homeMac, 140], 'load-ab-idle': [homeMac, 70], 'load-ab-stream': [homeMac, 80], 'load-diag': [homeMac, 70], 'load-counts': [mac, 50],
+    load: [homeMac, 85], 'load-stress': [homeMac, 95], 'load-ab': [homeMac, 160], 'load-ab-idle': [homeMac, 95], 'load-ab-stream': [homeMac, 110], 'load-diag': [homeMac, 120], 'load-counts': [mac, 50],
   });
   const peered = JSON.parse(outputs.e2e).filter((entry) => Object.hasOwn(entry, 'peer')).map((entry) => [entry.group, entry.peer, entry.peer_variant]);
   assert.deepEqual(peered, [['load-ab', PEER, 'harness'], ['load-ab-idle', PEER, 'harness'], ['load-ab-stream', PEER, 'harness']]);
