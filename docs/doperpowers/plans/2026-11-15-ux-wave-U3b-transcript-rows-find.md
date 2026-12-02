@@ -45,6 +45,7 @@ How to see it working: the acceptance section's checks, each a unit run on the b
   - [x] (2026-12-02 UTC) M8 — Find: one reading of what a row draws. Reviewed at `6f59c9381` after one fix wave: attached surfaces, unmatchable breaks, case folding, one cursor, the inert detached drawing. The re-review's one remaining point (normalise before case mapping) is carried into M9's first commit. Green on static and unit (ci-gate run 46916421356).
   - [x] (2026-12-02 UTC) M9 — Find: what is counted, opened and kept current. Reviewed at `b6bad5098` after one fix wave and one finding fixed on the re-review: the types, a keystroke stops the old query's work and its pending step at once, the view's record line, the replacement match revealed, the pager observed while the bar is open, acceptance 21 over the real plane source. Static and unit green at `e8d1fb317`, the head before the re-review's one-line fix (ci-gate run 46935012117, created after the wrapper had given up); a local web typecheck is clean at `b6bad5098`.
   - [x] (2026-12-02 UTC) M10 — Find: the bar, the marks and where the view lands. Built on card 1's place A (the owner did not answer). Reviewed at `357b9459a` after two fix waves: room before the first row under the bar, and the offset kept through its open and close; the keyboard kept by "Search earlier messages"; a closed-bar step from the match it left; a label cut under its ellipsis; the copy control cleared at the list's step; the range resolved again at each pass; the marks grouped in linear time. Class 1a green on `96cc79977` (run 46948960562); static and unit green on `357b9459a` (run 46953836539).
+  - [x] (2026-12-02 UTC) The branch's xhigh panel (22 findings) and its fix wave: eleven fixed, eleven recorded, one confirming review at medium and its three findings fixed. Class 1a green on the merge `37b1693d1` (run 46991215743).
   - [x] (2026-12-02 UTC) M11 — The scenes, the measurements, the record, the last run of landing 2. Master `ede53b5b1` merged clean (`3f27e01fe`); the statements to read again hold. Reviewed after two fix waves: every scene establishes its starting state and asserts its specific outcome; the measured windows run from before the trigger to an acknowledged completion; the anchoring scene mounts as master's harness does. Class 1a (static, unit, probes, e2e:desk-web) green on `b492c8993` (run 46980086075). Every scene written and typechecked, none run (the Mac list is in the execution report).
 
 ## The cut: two landings
@@ -1019,6 +1020,8 @@ export interface FindController {
   step(direction: -1 | 1): void;                   // wraps; on a closed bar, opens it on the last query first
   searchEarlier(): void;  stopEarlier(): void;
   matchesOf(row: RowId): readonly { scope: string; start: number; end: number; current: boolean }[];   // the same array until it changes
+  queueChanged(): void;                            // as built (the panel's fix wave): the mount's queue changed which stored rows it draws; count again
+  // as built: a match also carries `closed`, its place among the matches a closed report head draws (null when that drawing does not show it)
 }
 export function createFindController(deps: {
   storeKey: string;
@@ -1030,7 +1033,8 @@ export function createFindController(deps: {
   pages: () => FindPages | null;                   // as built (M9): `OlderPagesController` with an optional `state.subscribe`
   clock: { now(): number; yield(): Promise<void> };   // performance.now and a macrotask in the app; stepped by hand in tests
   frame(): Promise<void>;                          // as built (M9): the next frame, after a jump
-  reveal(resolve: () => Range | null, open: (disclosure: string) => void, stale: () => boolean): Promise<void>;   // as built (M9, M10): `revealMatch`; the range is resolved again at each pass (a drawing can be replaced between frames); a clip opened through `open` joins the hold; `stale` is the jump's own cancellation
+  reveal(resolve: () => Range | null, open: (disclosure: string) => void, stale: () => boolean): Promise<void>;
+  queueOnly(row: Row): boolean;                    // as built (the panel's fix wave): a stored prompt the transcript does not draw; never counted   // as built (M9, M10): `revealMatch`; the range is resolved again at each pass (a drawing can be replaced between frames); a clip opened through `open` joins the hold; `stale` is the jump's own cancellation
 }): FindController;                                // the deps type is exported as `FindDeps`
 
 // view/find/pass.ts
@@ -1230,6 +1234,16 @@ Each milestone's own review, at its boundary, reads that milestone's diff agains
 
 ## Decision Log
 
+- Decision (2026-12-02 (UTC), the branch's xhigh panel and its fix wave, the architect's triage).
+  - **The panel** (`ede53b5b1..e377fc5ee`) confirmed 22 findings. Eleven are fixed; the other eleven are dated tracker rows, by the architect's rule: fix what a person meets on find's and the prompt keys' own path, anything that breaks a Proof 14 budget, and new cost on the transcript's hot path.
+  - **A part's scan is sliced** (`matchesInSlices`, about 4,096 characters a step, searching all that is folded so far, so no match is split at an edge). Decision 29's "units that cannot be split" no longer include a part's scan, and a keystroke's scan stays within 16 ms for a 100,000-character paste.
+  - **Find counts no prompt the transcript does not draw.** It takes `queueOnly(row)` from `model/derive.ts` (what `withQueueTail` hides), and `queueChanged()` recounts when the queue's visibility changes.
+  - **The reveal.** A fold's faded band (`--find-fade`) counts as outside its box. A reveal that opened a fold places the match once more after the opening motion, unless the reader or a list command moved the list meanwhile (`settleWatching`). Every list command that scrolls raises `LIST_COMMANDED`, and an older page's keep-place correction gives way to it.
+  - **Esc is handled once, at the pane's root** (`find-host`), in decision 32's order: stop a walk, then close and return the focus. An Esc an inline editor took is left alone.
+  - **A walk knows rows by stable identities** (the row id and each part's target), so a page that re-derives a turn begun before the window does not end it.
+  - **A closed report head decides per match** whether its closed drawing shows it (`FindMatch.closed`, its place among the head's drawn matches), and the reveal and the marks use that place while the head is closed. The text-search placement it rests on is a tracker row.
+  - **A prompt jump from a text field inside the transcript** (find's field, an inline editor) keeps the caret, as from the composer (decision 24).
+  - **Edit's compaction rule is one pass over the sorted boundaries**, equivalent to the per-prompt walk on 400 random lists; Fork's check is constant-time again. Landing 2's tracker row on that cost is closed.
 - Decision (2026-12-02 (UTC), M11 as built, reviewed).
   - **The hold scene drew no rows** because it ran in stub mode, whose source answers `session.events` with nothing. It now runs in index mode over a seeded 60-turn engine transcript (`e2e/support/find-session.ts`), and still ends when the app closes.
   - **The harness opts into the keys only on request** (`transcriptKeys`), so the anchoring scene of Proof 11 mounts the transcript as master's harness does and its base-against-landing reading compares the renderer alone.
