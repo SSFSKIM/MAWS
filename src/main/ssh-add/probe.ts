@@ -11,21 +11,8 @@
 // stdin as it goes, and a command that read stdin (systemctl, a release's node) would otherwise eat the rest of it.
 // It prints no path it cannot carry: a home or profile with a newline or a single quote is flagged (`unusual_path`,
 // refused `unusual-home`) before any path is printed, since a line would split and no remote command could quote it.
-// A20's profile is refused unless it is established. Two are read, and both must be the default one: the profile a
-// running mawsd.service's main process has (`/proc/<MainPID>/environ`), and the one the unit is configured with, which
-// the install's reload and restart would bring it up under: the user manager's own merged Environment (`systemctl
-// --user show`), so a drop-in, another search path or several `Environment=` lines count as systemd counts them.
-// Whatever cannot be established prints `unit_unreadable` and is refused as of another profile: a query that fails
-// (LoadState's included), a load state other than loaded or not-found, a unit file in the default place the manager has
-// not loaded, files changed since it loaded them (NeedDaemonReload: the install's reload would apply them), any
-// EnvironmentFile= at all (MAWS's own unit names its profile in Environment= alone, and a file systemd reads, where a
-// quoted value may span lines, is not one this reads), and any drop-in of mawsd.service's own: one the manager lists,
-// or a `mawsd.service.d/*.conf` on disk in the user unit paths (the default ones and those `systemd-analyze --user
-// unit-paths` lists), which a reload would apply even where NeedDaemonReload misses it (systemd 255 misses a first
-// drop-in directory made after the unit loaded). A type-wide `service.d` drop-in, which a distribution may ship for
-// every service, is not refused. The probe never reloads. In the reader, a loaded unit's empty or absent assignment is
-// not established either. Paths are compared as `join` leaves them, so `XDG_CONFIG_HOME=/x/` names the same profile
-// as `/x`.
+// A20's profile is refused unless it is established, by the rule `mawsd install --if-newer` applies again under the
+// install lock: the script's unit lines and their reading are src/shared/daemon/unit-profile.ts's (`unit_facts`).
 // It is written for any POSIX sh (dash, a Mac's bash 3.2), and it computes the default profile as mawsd does
 // (src/shared/daemon/profile.ts: `${XDG_CONFIG_HOME:-~/.config}/MAWS` on Linux, an absolute XDG_CONFIG_HOME only, and
 // `~/Library/Application Support/MAWS` on a Mac). An installed release's identity is read with that release's own Node
@@ -36,7 +23,7 @@
 // a Mac that runs MAWS; a unit of another profile is refused (A20), and so is a path no remote command can quote (A16).
 // `orderBuilds` is this Mac's early answer to how the machine's build stands to the app's (A35); the one that decides is
 // made on the machine, under the install's lock.
-import { posix } from 'node:path';
+import { normalPath, UNIT_FACTS_SH, unitProfileOf, unitProfileRefusal } from '@shared/daemon/unit-profile';
 import { compareIdentity } from '../../../scripts/build-identity.mjs';
 import { SshTimeout, type SshFailure, type SshSession } from '../ssh';
 import { remoteCommand, unquotable } from './commands';
@@ -44,6 +31,7 @@ import { machineFailure, type Enrollment, type Identity, type Installed, type Ma
 
 export const PROBE_SCRIPT = String.raw`probe() {
   say() { printf '%s=%s\n' "$1" "$2"; }
+  ${UNIT_FACTS_SH}
   os=$(uname -s 2>/dev/null)
   say os "$os"
   say arch "$(uname -m 2>/dev/null)"
@@ -102,54 +90,7 @@ export const PROBE_SCRIPT = String.raw`probe() {
   fi
   if systemctl --user show-environment >/dev/null 2>&1; then
     say user_manager yes
-    unit() { systemctl --user show mawsd.service -p "$1" --value 2>/dev/null; }
-    if load=$(unit LoadState); then say unit_load "$load"; else load=unanswered; fi
-    case "$load" in
-      loaded) ;;
-      not-found) [ ! -e "$config/systemd/user/mawsd.service" ] || say unit_unreadable "LoadState not-found, while its unit file is there" ;;
-      *) say unit_unreadable "LoadState $load" ;;
-    esac
-    if [ "$load" = loaded ]; then
-      if environment=$(unit Environment); then say unit_environment "$environment"; else say unit_unreadable Environment; fi
-      if files=$(unit EnvironmentFiles); then
-        entries=$(printf '%s\n' "$files" | sed '/^[[:space:]]*$/d' | tr '\n' ';')
-        [ -z "$entries" ] || say unit_unreadable "EnvironmentFile $entries (MAWS's unit names none)"
-      else
-        say unit_unreadable EnvironmentFiles
-      fi
-      if dropins=$(unit DropInPaths); then
-        own=$(printf '%s\n' "$dropins" | tr ' ' '\n' | sed -e '/^$/d' -e '/\/service\.d\/[^/]*\.conf$/d' | tr '\n' ';')
-        [ -z "$own" ] || say unit_unreadable "drop-in $own (MAWS's unit has none)"
-      else
-        say unit_unreadable DropInPaths
-      fi
-      if reload=$(unit NeedDaemonReload); then
-        [ "$reload" = no ] || say unit_unreadable "NeedDaemonReload $reload (its files changed since they were loaded)"
-      else
-        say unit_unreadable NeedDaemonReload
-      fi
-      if pid=$(unit MainPID); then
-        case "$pid" in
-          ''|0|*[!0-9]*) ;;
-          *)
-            if environ=$(tr '\000' '\n' <"/proc/$pid/environ" 2>/dev/null); then
-              running=$(printf '%s\n' "$environ" | sed -n 's/^MAWS_USER_DATA=//p' | tail -n 1)
-              if [ -n "$running" ]; then say unit_running_profile "$running"; else say unit_unreadable "MAWS_USER_DATA of process $pid"; fi
-            else
-              say unit_unreadable "/proc/$pid/environ"
-            fi
-            ;;
-        esac
-      else
-        say unit_unreadable MainPID
-      fi
-    fi
-    ondisk=$({ printf '%s\n' "$config/systemd/user" /etc/systemd/user "$XDG_RUNTIME_DIR/systemd/user" /run/systemd/user "$HOME/.local/share/systemd/user" /usr/local/lib/systemd/user /usr/lib/systemd/user /lib/systemd/user; systemd-analyze --user unit-paths 2>/dev/null; } | awk 'NF && !seen[$0]++' | while IFS= read -r dir; do
-      for conf in "$dir/mawsd.service.d"/*.conf; do
-        [ ! -e "$conf" ] || printf '%s;' "$conf"
-      done
-    done)
-    [ -z "$ondisk" ] || say unit_unreadable "drop-in $ondisk (MAWS's unit has none)"
+    unit_facts
   else
     say user_manager no
   fi
@@ -183,43 +124,6 @@ function lines(stdout: string): Map<string, string> {
 }
 
 const yesNo = (value: string | undefined): boolean | null => (value === 'yes' ? true : value === 'no' ? false : null);
-
-/** A path as `join` leaves it (src/shared/daemon/profile.ts): no doubled or trailing slash, no `.` segment. */
-export function normalPath(path: string): string {
-  const normal = posix.normalize(path);
-  return normal.length > 1 && normal.endsWith('/') ? normal.slice(0, -1) : normal;
-}
-
-// The assignments of `systemctl show -p Environment --value`: words separated by spaces, each bare, double-quoted with
-// backslash escapes, or single-quoted, as systemd prints a value that holds a space or a quote.
-export function environmentWords(text: string): string[] {
-  const words: string[] = [];
-  const pattern = /\s*(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|(\S+))/g;
-  for (let match = pattern.exec(text); match !== null && match[0] !== ''; match = pattern.exec(text)) {
-    words.push(match[1] !== undefined ? match[1].replace(/\\(.)/g, '$1') : (match[2] ?? match[3]!));
-  }
-  return words;
-}
-
-// The unit's two profiles (A20), and every thing of it that could not be established (each `unit_unreadable` line). The
-// configured one is the last assignment of the manager's merged Environment; none for a unit the manager has not loaded.
-// A loaded unit that assigns it empty, or not at all (its ExecStart's wrapper may name another), is not established.
-function unitOf(values: Map<string, string>, unreadables: readonly string[]): Pick<MachineFacts, 'unitProfile' | 'unitRunningProfile' | 'unitUnreadable'> {
-  const running = values.get('unit_running_profile');
-  const unitRunningProfile = running === undefined || running === '' ? null : normalPath(running);
-  let unreadable = unreadables.length === 0 ? null : [...new Set(unreadables)].join('; ');
-  let configured: string | null = null;
-  if (values.get('unit_load') === 'loaded') {
-    const value = environmentWords(values.get('unit_environment') ?? '')
-      .filter((word) => word.startsWith('MAWS_USER_DATA='))
-      .at(-1)
-      ?.slice('MAWS_USER_DATA='.length);
-    if (value === undefined) unreadable ??= 'MAWS_USER_DATA is not assigned (its ExecStart may name a profile of its own)';
-    else if (value === '') unreadable ??= 'MAWS_USER_DATA is assigned empty';
-    else configured = normalPath(value);
-  }
-  return { unitProfile: configured, unitRunningProfile, unitUnreadable: unreadable };
-}
 
 function identityOf(json: string | undefined): Identity | null {
   if (json === undefined) return null;
@@ -280,7 +184,7 @@ export function readProbe(stdout: string): MachineFacts {
     libc,
     userManager: yesNo(values.get('user_manager')),
     linger: yesNo(values.get('linger')),
-    ...unitOf(values, stdout.split('\n').flatMap((line) => (line.startsWith('unit_unreadable=') ? [line.slice('unit_unreadable='.length)] : []))),
+    ...unitProfileOf(values, stdout.split('\n').flatMap((line) => (line.startsWith('unit_unreadable=') ? [line.slice('unit_unreadable='.length)] : []))),
     profile: values.has('profile') ? normalPath(values.get('profile')!) : '',
     wrapper: values.get('wrapper') ? normalPath(values.get('wrapper')!) : null,
     unusualPath: values.get('unusual_path') === 'yes',
@@ -408,10 +312,8 @@ export function refuseMachine(facts: MachineFacts, pack: { glibc: string } | nul
   if (facts.libc?.kind === 'musl') return machineFailure('old-glibc', { libc: 'musl' });
   if (pack !== null && (facts.libc === null || !versionAtLeast(facts.libc.version, pack.glibc))) return machineFailure('old-glibc', { found: facts.libc?.version ?? 'unknown', floor: pack.glibc });
   if (facts.userManager !== true) return machineFailure('no-user-manager');
-  if (facts.unitUnreadable !== null) return machineFailure('other-profile', {}, `mawsd.service's profile could not be read: ${facts.unitUnreadable}`);
-  for (const named of [facts.unitRunningProfile, facts.unitProfile]) {
-    if (named !== null && named !== facts.profile) return machineFailure('other-profile', { profile: named });
-  }
+  const unit = unitProfileRefusal(facts, facts.profile);
+  if (unit !== null) return unit.profile === null ? machineFailure('other-profile', {}, unit.why) : machineFailure('other-profile', { profile: unit.profile });
   return null;
 }
 

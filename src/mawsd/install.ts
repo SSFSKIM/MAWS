@@ -33,14 +33,15 @@ import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, rmSync, s
 import { basename, dirname, join, resolve } from 'node:path';
 import { DAEMON_FILES } from '@shared/daemon/files';
 import { defaultProfileDir } from '@shared/daemon/profile';
+import { readUnitLines, UNIT_PROFILE_SCRIPT, unitProfileOf, unitProfileRefusal } from '@shared/daemon/unit-profile';
 import { makePrivateDirectory } from '@shared/host/private-listen';
 import { readOrMintMachineRef } from '@shared/machine/identity-file';
 import type { MachineRef } from '@shared/machine/ref';
 import { flockFile, LockTimeout, type FileLock } from './file-lock';
 import { ifNewer, installedBuild, installRelease, packOf, pruneReleases, releaseIdentity, releaseProgram, releasesRoot, restoreCurrent, type IfNewerDecision, type InstalledBuild, type InstalledRelease, type Pack, type ReleaseFlip } from './release';
 import { launchdUnit } from './units/launchd';
-import { systemdUnit, systemdUnitProfile } from './units/systemd';
-import { DEFAULT_LABEL, readIfPresent, UnitError, writeWhole, type Unit, type UnitChange, type UnitDeps, type UnitProgram, type UnitSpec } from './units/unit';
+import { systemdUnit } from './units/systemd';
+import { DEFAULT_LABEL, UnitError, writeWhole, type Unit, type UnitChange, type UnitDeps, type UnitProgram, type UnitSpec } from './units/unit';
 
 export interface InstallDeps extends UnitDeps {
   platform: NodeJS.Platform;
@@ -191,13 +192,19 @@ async function activate(options: InstallOptions, deps: InstallDeps, unit: Unit, 
   const decision = pack !== null && installed !== null ? ifNewer(releaseIdentity(pack.root), installed) : 'install';
   if (decision !== 'install' && decision !== 'same') throw refusal(decision, pack!, installed!);
   // board ticket 934 (A20): what the app checked over SSH is stale by the time it holds the lock, and an install since may
-  // have pointed the canonical unit at another profile, which this one would point back; it is refused, changing nothing
+  // have pointed the canonical unit at another profile, which this one would point back. The unit is established again
+  // here, by the probe's own script and rule (src/shared/daemon/unit-profile.ts), before anything changes; whatever is not
+  // established is refused, changing nothing
   if (pack !== null && options.ifNewer) {
-    const text = readIfPresent(unit.file);
-    const named = text === null ? undefined : systemdUnitProfile(text);
-    if (named !== undefined && (named === null || real(named) !== real(profileDir))) {
-      throw new InstallRefusal('other-profile', `--if-newer: ${unit.name} ${named === null ? 'names no profile' : `runs the profile ${named}`}, not ${profileDir}; nothing was changed`);
-    }
+    const read = deps.run('sh', ['-c', UNIT_PROFILE_SCRIPT]);
+    const { values, unreadables } = readUnitLines(read.stdout);
+    const refused =
+      read.status !== 0
+        ? { why: `mawsd.service's profile could not be read: the check exited ${read.status ?? 'on a signal'}${read.stderr.trim() === '' ? '' : `: ${read.stderr.trim()}`}` }
+        : values.get('user_manager') === 'yes'
+          ? unitProfileRefusal(unitProfileOf(values, unreadables), profileDir)
+          : null; // no user manager answered: no unit runs here, and activating one fails on its own
+    if (refused !== null) throw new InstallRefusal('other-profile', `--if-newer: ${refused.why}, not ${profileDir}; nothing was changed`);
   }
 
   mkdirSync(profileDir, { recursive: true, mode: 0o700 });

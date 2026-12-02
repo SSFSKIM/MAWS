@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FakeManagers } from '../../../test/support/fake-units';
-import { systemdUnit, systemdUnitName, systemdUnitProfile, systemdUnitText } from './systemd';
+import { systemdUnit, systemdUnitName, systemdUnitText } from './systemd';
 import type { UnitSpec } from './unit';
 
 const SPEC: UnitSpec = {
@@ -43,11 +43,6 @@ describe('the systemd user unit’s text', () => {
     const text = systemdUnitText({ ...SPEC, profileDir: '/home/u/My Profile 100%', program: { runtime: '/opt/n"ode', entry: '/opt/$x/mawsd.js' } });
     expect(text).toContain('ExecStart="/opt/n\\"ode" --disable-sigusr1 /opt/$$x/mawsd.js run --unit --dir "/home/u/My Profile 100%%/mawsd"\n');
     expect(text).toContain('Environment="MAWS_USER_DATA=/home/u/My Profile 100%%"\n');
-  });
-
-  it('gives back the profile it names (board 934: rechecked under the install lock), and null for a unit that names none', () => {
-    for (const profileDir of ['/home/u/.config/MAWS', '/home/u/My "Profile" 100%', '/home/u/back\\slash $HOME']) expect(systemdUnitProfile(systemdUnitText({ ...SPEC, profileDir }))).toBe(profileDir);
-    expect(systemdUnitProfile('[Service]\nExecStart=/bin/true\n')).toBeNull();
   });
 });
 

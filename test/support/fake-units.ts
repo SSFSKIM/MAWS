@@ -22,6 +22,9 @@ export class FakeManagers {
   linger = false;
   lingerNeedsSudo = false;
   sudoAllowed = true;
+  // board ticket 934: what the unit profile script (`sh -c`, src/shared/daemon/unit-profile.ts) prints; empty: no user
+  // manager answered it
+  unitLines = '';
 
   // Scripted answers: a call beginning with `prefix` gets `result`, `times` times, before the fake's own logic answers it.
   private readonly scripted: { prefix: string; result: CommandResult; left: number }[] = [];
@@ -31,7 +34,7 @@ export class FakeManagers {
 
   // what the calls that change something were, in order
   changes(): string[] {
-    const queries = [/^launchctl print /, / is-enabled /, / is-active /, / show-environment$/, /^loginctl show-user /];
+    const queries = [/^launchctl print /, / is-enabled /, / is-active /, / show-environment$/, /^loginctl show-user /, /^sh -c /];
     return this.calls.filter((call) => !queries.some((query) => query.test(call)));
   }
 
@@ -43,6 +46,7 @@ export class FakeManagers {
       scripted.left -= 1;
       return scripted.result;
     }
+    if (command === 'sh' && args[0] === '-c') return ok(this.unitLines);
     if (command === 'launchctl') return this.launchctl(args);
     if (command === 'systemctl') return this.systemctl(args);
     if (command === 'loginctl') return this.loginctl(args, false);

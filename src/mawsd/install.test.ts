@@ -1,6 +1,7 @@
 // `mawsd install` and `uninstall` (P5 O2 M6; docs/doperpowers/plans/2026-10-27-p5-o2-mawsd.md, M6's Proves): the command
 // sequence of an install twice (the second changes nothing) and of an uninstall, on each platform, through fake managers
 // in a scratch home; the wrapper and its link; the delegation's ref; the label a profile's unit goes by.
+import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -492,26 +493,60 @@ describe('install --if-newer, under the install lock', () => {
     expect(existsSync(join(releasesDir(), '0.0.0-bbbbbbbb', 'out', 'main', 'mawsd.js'))).toBe(true);
   });
 
-  it('the unit is checked under the lock too: one an install since pointed at another profile is refused other-profile, and left as it is', async () => {
+  // board ticket 934 (A20): what the Mac checked over SSH is stale under the lock; the unit is established again there, by
+  // the probe's own rule and script (src/shared/daemon/unit-profile.ts), before current, the wrappers or the unit change
+  it('the unit is established again under the lock, by the probe’s rule: anything not established is refused other-profile, changing nothing', async () => {
     await install(at('aaaaaaaa', { order: 1 }));
-    // another install, here, while the Mac's check was out: the canonical unit now runs another profile, the release unchanged
-    const elsewhere = join(home, 'else where', 'MAWS'); // a space: the unit quotes the word
-    await installDaemon({ profileDir: elsewhere, label: 'dev.maws.mawsd', program: at('aaaaaaaa', { order: 1 }) }, deps('linux'));
-    const unitFile = join(home, '.config/systemd/user/mawsd.service');
-    const text = readFileSync(unitFile, 'utf8');
-    expect(text).toContain(`MAWS_USER_DATA=${elsewhere}`);
-    managers.calls.length = 0;
-    await expect(install(at('aaaaaaaa', { order: 1 }))).rejects.toEqual(refused('other-profile'));
+    const own = linuxProfile();
+    const loaded = (environment: string, ...more: string[]) => ['user_manager=yes', 'unit_load=loaded', `unit_environment=${environment}`, ...more, ''].join('\n');
+    const refusedWith = [
+      loaded('MAWS_USER_DATA=/srv/elsewhere'), // an install since pointed the unit elsewhere
+      loaded(`MAWS_USER_DATA=${own} MAWS_USER_DATA=/srv/elsewhere`), // a drop-in's assignment, after the unit's: the last rules
+      loaded(`MAWS_USER_DATA=${own}`, 'unit_unreadable=drop-in /home/u/.config/systemd/user/mawsd.service.d/zz.conf;'),
+      loaded(`MAWS_USER_DATA=${own}`, 'unit_unreadable=NeedDaemonReload yes (its files changed since they were loaded)'),
+      loaded(`MAWS_USER_DATA=${own}`, 'unit_running_profile=/srv/running'), // the daemon still runs another profile
+      loaded('OTHER=1'), // none assigned: its ExecStart may name its own
+      ['user_manager=yes', 'unit_load=masked', 'unit_unreadable=LoadState masked', ''].join('\n'), // loaded from elsewhere, or not at all
+    ];
+    for (const lines of refusedWith) {
+      managers.unitLines = lines;
+      managers.calls.length = 0;
+      await expect(install(at('bbbbbbbb', { order: 2 })), lines).rejects.toEqual(refused('other-profile'));
+      expect(readlinkSync(current())).toBe('releases/0.0.0-aaaaaaaa');
+      expect(managers.calls.map((call) => call.split(' ')[0])).toEqual(['sh']); // read, and nothing else touched
+    }
+    // the script not running is nothing established either
+    managers.script('sh -c', { status: 2, stderr: 'sh: syntax error' });
     await expect(install(at('bbbbbbbb', { order: 2 }))).rejects.toEqual(refused('other-profile'));
-    expect(readFileSync(unitFile, 'utf8')).toBe(text);
-    expect(readlinkSync(current())).toBe('releases/0.0.0-aaaaaaaa');
-    expect(managers.calls).toEqual([]);
-    // a unit that names no profile at all is not established either
-    writeFileSync(unitFile, text.replace(/^Environment=.*\n/m, ''));
-    await expect(install(at('aaaaaaaa', { order: 1 }))).rejects.toEqual(refused('other-profile'));
-    // its own profile's, written by this very code with a quoted path, passes
-    writeFileSync(unitFile, text.replaceAll(elsewhere, linuxProfile()));
+    // its own profile's, configured and running, and no unit at all, pass
+    managers.unitLines = loaded(`MAWS_USER_DATA=${own}/`, `unit_running_profile=${own}`);
     await expect(install(at('bbbbbbbb', { order: 2 }))).resolves.toMatchObject({ release: { release: '0.0.0-bbbbbbbb', flipped: true } });
+    managers.unitLines = ['user_manager=yes', 'unit_load=not-found', ''].join('\n');
+    await expect(install(at('cccccccc', { order: 3 }))).resolves.toMatchObject({ release: { release: '0.0.0-cccccccc', flipped: true } });
+  });
+
+  it('runs the probe’s own unit script on the machine: the manager’s merged environment, read as the probe reads it', async () => {
+    const bin = join(home, 'stub-bin');
+    mkdirSync(bin);
+    const environment = { value: '' };
+    const systemctl = () =>
+      writeFileSync(
+        join(bin, 'systemctl'),
+        ['#!/bin/sh', 'case "$*" in', '  "--user show-environment") exit 0 ;;', '  "--user show mawsd.service -p LoadState --value") echo loaded ;;', `  "--user show mawsd.service -p Environment --value") echo '${environment.value}' ;;`, '  "--user show mawsd.service -p NeedDaemonReload --value") echo no ;;', '  "--user show mawsd.service -p MainPID --value") echo 0 ;;', '  "--user show mawsd.service -p "*) echo ;;', '  *) exit 1 ;;', 'esac', ''].join('\n'),
+        { mode: 0o755 },
+      );
+    const runner: InstallDeps['run'] = (command, args, options) => {
+      if (command !== 'sh') return managers.run(command, args, options);
+      const ran = spawnSync('sh', args, { encoding: 'utf8', env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` } });
+      return { status: ran.status, stdout: ran.stdout, stderr: ran.stderr };
+    };
+    const real = { ...deps('linux'), run: runner };
+    environment.value = `MAWS_USER_DATA=${linuxProfile()} "MAWS_USER_DATA=/srv/else where"`;
+    systemctl();
+    await expect(installDaemon({ profileDir: linuxProfile(), label: 'dev.maws.mawsd', program: at('aaaaaaaa', { order: 1 }), ifNewer: true }, real)).rejects.toEqual(refused('other-profile'));
+    environment.value = `MAWS_USER_DATA=${linuxProfile()}`;
+    systemctl();
+    await expect(installDaemon({ profileDir: linuxProfile(), label: 'dev.maws.mawsd', program: at('aaaaaaaa', { order: 1 }), ifNewer: true }, real)).resolves.toMatchObject({ release: { flipped: true } });
   });
 
   it('--unprivileged starts no sudo where sudo -n would succeed, and a lingering it cannot enable answers linger with the user', async () => {
