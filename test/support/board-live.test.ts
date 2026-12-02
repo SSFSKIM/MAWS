@@ -13,7 +13,9 @@ import { GATEWAY_AUTH_TOKEN, RELAY_URL } from '../../src/engine-host/launch';
 import {
   bashCallsFrom, boardLiveConfig, boundFrom, commandProblems, DEFAULT_PORT, doneNoticeProblems, DOPERPOWERS_SOURCE, envHas, envValue, firstMessageFrom, hookContextFrom, inertProblems, installPathOf, isNoticeTo, jsonLines, LAST_STEP, modelCalls,
   newEvents, outcomeProblems, pinnedCommit, pluginDirs, pluginProblems, RELAY_TOKEN, rowsDiagnostic, runKind, scratchRefusal, CAPTURE_SHELL, daemonEntryChanges, daemonEnvProblems, daemonLogNames, doorEnvProblems, engineDaemonEntry, parseEnv0, pinnedModelProblems, preWakeDaemonProblems, redacted, type DoorEnvDeps, spendBreach, spendOf, taskLine, textsOf, transcriptRows, within, type ConfigDeps, type LogEvent, type Row,
+  readerSetProblem, reopenMadeProblems, SET_B6, sendingsOf, standInRecord, startHookCommands, startPayload, tasksNotices,
 } from './board-live';
+import { SET_REOPENS } from '@shared/task-board/model';
 
 const deps = (over: Partial<ConfigDeps> = {}): ConfigDeps => ({
   root: '/work/maws',
@@ -614,5 +616,81 @@ describe('step 9’s evidence', () => {
     const declined = { key: 't3.1', kind: 'declined', text: 'not mine', wake: false, shown: { session: 'S' }, send: null };
     expect(outcomeProblems(declined, { key: 't3.1', kind: 'declined', text: 'not mine', session: 'S', woke: false })).toEqual([]);
     expect(outcomeProblems(declined, { key: 't3.1', kind: 'done', text: 'not mine', session: 'S', woke: false })).toHaveLength(1);
+  });
+});
+
+// The Task Board's B6, M6 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md, M6's Decisions and
+// Concrete Steps): what both rigs decide of their B6 steps without running anything.
+describe('B6’s steps: the installed reader’s set, the asker made a member by the plugin’s start hooks, what a reopen did not make', () => {
+  it('runs on a reader whose set is 6 or more, a later set among them, and names why another cannot', () => {
+    expect(SET_B6, 'the board’s own version of a door that takes a reopen').toBe(SET_REOPENS);
+    expect(readerSetProblem('{"v":1,"set":6,"seq":0,"tasks":[]}')).toBeNull();
+    expect(readerSetProblem('{"v":1,"set":7,"seq":3,"tasks":[]}\n')).toBeNull();
+    expect(readerSetProblem('{"v":1,"set":5,"seq":0,"tasks":[]}')).toMatch(/set 5/);
+    expect(readerSetProblem('{"v":1,"seq":0,"tasks":[]}')).toMatch(/no set/);
+    expect(readerSetProblem('{"v":1,"set":"6","seq":0,"tasks":[]}')).toMatch(/no set/);
+    expect(readerSetProblem('usage: sminos task')).toMatch(/not JSON/);
+  });
+
+  // the sminos plugin's hooks.json as it reads at the set's version 6, a hook of another type beside its own
+  const hooks = {
+    modules: ['./mods/register.tsx'],
+    hooks: {
+      SessionStart: [
+        { matcher: 'startup|resume|clear|fork', hooks: [{ type: 'command', command: '"${CLAUDE_PLUGIN_ROOT}/hooks/smns-record.sh"' }] },
+        { matcher: 'startup|resume|clear|compact|fork', hooks: [{ type: 'command', command: '"${CLAUDE_PLUGIN_ROOT}/hooks/smns-guide.sh"', timeout: 10 }] },
+        { matcher: 'startup|resume|clear|compact|fork', hooks: [{ type: 'command', command: '"${CLAUDE_PLUGIN_ROOT}/hooks/smns-tasks.sh"', timeout: 30 }, { type: 'prompt', prompt: 'not a command' }] },
+        { matcher: 'compact', hooks: [{ type: 'command', command: '"${CLAUDE_PLUGIN_ROOT}/hooks/smns-derive.sh"', timeout: 10 }] },
+      ],
+      Stop: [{ hooks: [{ type: 'command', command: '"${CLAUDE_PLUGIN_ROOT}/hooks/smns-record.sh"' }] }],
+    },
+  };
+
+  it('takes the start hooks the engine runs for a source, each matcher read whole as a pattern, the command hooks alone and in order', () => {
+    const at = (name: string) => `"\${CLAUDE_PLUGIN_ROOT}/hooks/${name}"`;
+    expect(startHookCommands(hooks, 'startup')).toEqual([at('smns-record.sh'), at('smns-guide.sh'), at('smns-tasks.sh')]);
+    expect(startHookCommands(hooks, 'compact')).toEqual([at('smns-guide.sh'), at('smns-tasks.sh'), at('smns-derive.sh')]);
+    expect(startHookCommands(hooks, 'start'), 'a part of a name is no match').toEqual([]);
+    expect(startHookCommands({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'a' }] }, { matcher: '*', hooks: [{ type: 'command', command: 'b' }] }, { matcher: '', hooks: [{ type: 'command', command: 'c' }] }] } }, 'startup'), 'no matcher, "*" and "" match every source').toEqual(['a', 'b', 'c']);
+    expect(startHookCommands({}, 'startup')).toEqual([]);
+    expect(startHookCommands(null, 'startup')).toEqual([]);
+  });
+
+  it('stands in for the engine’s record of a running session and for its start’s payload, as sminos reads them', () => {
+    expect(standInRecord({ pid: 4242, session: 'S', cwd: '/tmp/b2l.x/work', startedAt: 1_700_000_000_000 })).toEqual({ pid: 4242, sessionId: 'S', cwd: '/tmp/b2l.x/work', startedAt: 1_700_000_000_000, kind: 'interactive', entrypoint: 'cli', status: 'idle' });
+    expect(JSON.parse(startPayload({ session: 'S', transcript: '/tmp/b2l.x/home/.stand-in/S.jsonl', cwd: '/tmp/b2l.x/work', source: 'startup' }))).toEqual({ session_id: 'S', transcript_path: '/tmp/b2l.x/home/.stand-in/S.jsonl', cwd: '/tmp/b2l.x/work', hook_event_name: 'SessionStart', source: 'startup' });
+  });
+
+  // three tasks as `sminos task show --json` reads them: a done waiting for its asker, a decline, and one with none
+  const done = { key: 't1.1', kind: 'done', text: 'logged in', wake: false, shown: null, send: null, retold: null };
+  const declined = { key: 't2.1', kind: 'declined', text: 'not mine', wake: false, shown: null, send: null, retold: null };
+  const tasks = [{ id: 't1', outcomes: [done] }, { id: 't2', outcomes: [declined] }, { id: 't3', outcomes: [] }];
+  const notice: LogEvent = { writer: 'm/1', seq: 4, kind: 'human', notice: 'tasks', to: [{ session: 'S' }], text: '[tasks v2] …' };
+  const joined: LogEvent = { writer: 'm/1', seq: 3, kind: 'joined' };
+  const before = { sendings: sendingsOf(tasks), log: [joined, notice] };
+
+  it('reads each task’s outcomes by key with what was sent for each, and the log’s notices of the board whoever they are to', () => {
+    expect(Object.keys(sendingsOf(tasks))).toEqual(['t1', 't2', 't3']);
+    expect(Object.keys(sendingsOf(tasks).t1!)).toEqual(['t1.1']);
+    expect(sendingsOf([{ id: 't9' }]), 'a task with no outcomes field').toEqual({ t9: {} });
+    expect(tasksNotices([joined, notice, { ...notice, seq: 5, to: [{ session: 'T' }] }, { ...notice, seq: 6, notice: undefined }])).toEqual([notice, { ...notice, seq: 5, to: [{ session: 'T' }] }]);
+  });
+
+  it('finds nothing a reopen made where every outcome has the keys it had with what was sent for it, and the log no new notice, whatever else it gained', () => {
+    const after = { sendings: sendingsOf(tasks), log: [notice, joined, { writer: 'm/1', seq: 9, kind: 'say', text: 'hello' }] };
+    expect(reopenMadeProblems(before, after)).toEqual([]);
+  });
+
+  it('names an outcome key a task did not have, one it lost, a sending, showing or retelling that moved, and a notice the log did not hold', () => {
+    const changed = (over: Partial<typeof done>) => sendingsOf([{ id: 't1', outcomes: [{ ...done, ...over }] }, tasks[1]!, tasks[2]!]);
+    expect(reopenMadeProblems(before, { ...before, sendings: sendingsOf([{ id: 't1', outcomes: [done, { ...done, key: 't1.2' }] }, tasks[1]!, tasks[2]!]) })).toEqual(['t1 has an outcome it did not have: t1.2']);
+    expect(reopenMadeProblems(before, { ...before, sendings: sendingsOf([{ id: 't1', outcomes: [done] }, { id: 't2', outcomes: [] }, tasks[2]!]) })).toEqual(['t2 no longer has its outcome t2.1']);
+    expect(reopenMadeProblems(before, { ...before, sendings: sendingsOf([tasks[0]!, tasks[2]!]) })).toEqual(['t2 no longer has its outcome t2.1']);
+    expect(reopenMadeProblems(before, { ...before, sendings: sendingsOf([...tasks, { id: 't4', outcomes: [{ ...done, key: 't4.1' }] }]) })).toEqual(['t4 has an outcome it did not have: t4.1']);
+    expect(reopenMadeProblems(before, { ...before, sendings: changed({ send: { state: 'due' } }) })[0]).toMatch(/^t1\.1: what was sent for it moved/);
+    expect(reopenMadeProblems(before, { ...before, sendings: changed({ shown: { session: 'S' } }) })[0]).toMatch(/^t1\.1: what was sent for it moved/);
+    expect(reopenMadeProblems(before, { ...before, sendings: changed({ retold: '2026-12-01T00:00:00.000Z' }) })[0]).toMatch(/^t1\.1: what was sent for it moved/);
+    expect(reopenMadeProblems(before, { ...before, sendings: changed({ text: 'another note', wake: true }) }), 'only the sending record is held, not the note').toEqual([]);
+    expect(reopenMadeProblems(before, { ...before, log: [joined, notice, { ...notice, seq: 7 }] })).toEqual(['the log holds a tasks notice it did not hold: m/1#7']);
   });
 });
