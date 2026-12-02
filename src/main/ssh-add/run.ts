@@ -417,7 +417,8 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     // the fifth row: enrolled in this org, and the head, read again, does not list its ref
     const keys = facts.keys!;
     const named = { name: keys.name ?? '' };
-    if (keys.keyId !== null && port.signPending()) {
+    // classified whatever the slot holds now: an adoption that cleared it since the read above lists the key on the head
+    if (keys.keyId !== null) {
       const classified = await port.classify(keys.ref, keys.keyId);
       if (classified.kind === 'listed') return { kind: 'already', name: (await port.head())?.lists(keys.ref)?.name ?? keys.name ?? '' };
       if (classified.kind !== 'none') return { kind: 'refused', reason: 'sign-pending', values: named };

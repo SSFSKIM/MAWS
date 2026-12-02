@@ -323,6 +323,23 @@ describe('A19: what the machine already is', () => {
     expect(h.status()).toMatchObject({ step: 'done', outcome: { kind: 'already' } });
   });
 
+  it('the fifth row classifies the key even with no state in the slot: an adoption that clears it mid-check finds the machine already enrolled', async () => {
+    const h = await world({ machine: { wrapper: true, running: true, installed: { state: 'identified', identity: APP } } });
+    h.machine.key = await generateSigningKey();
+    Object.assign(h.machine, { enrollment: 'hub-confirmed', name: 'build-box', org: ORG });
+    const ref = h.machine.ref;
+    const pub = h.machine.key.pub;
+    await h.moveHeadOnHubOnly((s) => {
+      s.machines.push({ name: 'build-box', ref, pub, owners: [h.members.OWNER] });
+      s.machineNames.push({ name: 'build-box', ref });
+    });
+    // the row's own read of the head lands before the adoption, and the slot is empty by then (the adoption cleared it)
+    h.port.reread = async () => {};
+    expect(h.port.signPending()).toBe(false);
+    await ready(h);
+    expect(h.status()).toMatchObject({ step: 'done', outcome: { kind: 'already', name: 'build-box' } });
+  });
+
   it('a machine whose keys say none, with a ref only a newer head lists, is refused `listed-differs` on the head read again, and nothing is minted', async () => {
     const h = await world({ machine: { wrapper: true, running: true, installed: { state: 'identified', identity: APP } } });
     const ref = h.machine.ref;
