@@ -715,6 +715,16 @@ describe('the card (K7, K11, K13, K14) and the tags (K17)', () => {
     expect(screen.getByRole('tab', { name: 'Closed' }).getAttribute('aria-selected')).toBe('true');
   });
 
+  it('the row of the card an address chose, pressed under Open, keeps Open when its task closes (P17)', () => {
+    wide();
+    const { rerender } = render(<Surface host={recordingHost()} board={snapshot(TASKS)} chosen="t4" />);
+    fireEvent.click(row('t4'));
+    const done = { ...TASKS[1]!, state: 'done' as const, closed: { how: 'done' as const, seq: 4, at: '2026-11-27T16:40:00.000Z', text: '' } };
+    rerender(<Surface host={recordingHost()} board={snapshot(TASKS.filter((task) => task.id !== 't4'))} closed={snapshot([done], 4)} chosen="t4" />);
+    expect(cardOf('t4').querySelector('[data-task-closing="done"]'), 'the card reads closed').not.toBeNull();
+    expect(screen.getByRole('tab', { name: /^Open/ }).getAttribute('aria-selected')).toBe('true');
+  });
+
   it('a tag chosen on a card sets the Tag filter of the tab shown (K21), and Show all clears it', () => {
     wide();
     const views: BoardView[] = [];

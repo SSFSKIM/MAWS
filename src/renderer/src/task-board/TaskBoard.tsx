@@ -165,8 +165,10 @@ export function TaskBoard(props: TaskBoardProps) {
     if (task.id !== chosen) {
       begin(task.id);
       from = viewing(memory, task.id);
-      setPicked({ tab, chosen: task.id }); // a row chosen under a tab keeps that tab
     }
+    // a row chosen under a tab keeps that tab, the row of the card already shown included: an address chose it, and the
+    // press is the person's choice of the tab
+    setPicked({ tab, chosen: task.id });
     onChoose(task.id);
     see(task.id, from);
   }
