@@ -35,7 +35,7 @@ describe('the pages on screen', () => {
     expect(sorted(screen.attended())).toEqual(['b']);
   });
 
-  // the Landing 1 panel's scalpel-3#2: the browser is a view of its own in the same window and can hold the keys, the
+  // the M14 panel's scalpel-3#2: the browser is a view of its own in the same window and can hold the keys, the
   // page's document then reporting no focus; attention is the native window's focus, which main reads
   it('attends what a page shows while its window is focused, whatever its document’s focus, and nothing once it blurs', () => {
     const { focus, move } = windows('page-1');

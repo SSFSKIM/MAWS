@@ -864,7 +864,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // spine's.)
   // P5 O2 M2: the sessions this app holds open, which the engine host's idle release never stops. perf-under-load M14:
   // with what the pages draw and attend (on-screen.ts), to a mawsd of their minor
-  // the Landing 1 panel's scalpel-3#2: attention is the native window's focus, which the browser view does not take
+  // the M14 panel's scalpel-3#2: attention is the native window's focus, which the browser view does not take
   const onScreen = createOnScreen({
     focused: (page) => {
       const contents = pageOf(page);

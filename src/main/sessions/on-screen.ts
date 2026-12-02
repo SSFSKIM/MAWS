@@ -2,7 +2,7 @@
 // Design §3, Interfaces §G), from each page's `attention.onScreen`: `shown`, this machine's sessions a page draws while
 // it is not hidden, focused or not. `attended` is what a page shows while its native window is the focused one: main
 // reads that from the window, not the page, because the browser is a view of its own in the same window and can hold
-// the keys while the page's document reports no focus (the Landing 1 panel's scalpel-3#2). Main's interest report sends
+// the keys while the page's document reports no focus (the M14 panel's scalpel-3#2). Main's interest report sends
 // both beside its set (interest.ts), so the engine host's idle release holds the session in front of the person and
 // nothing else a tab merely keeps open. A page's sets end with the page.
 import type { AppSessionId } from '@shared/graph/ids';
