@@ -198,6 +198,7 @@
     // P5 O13 M7: the staging phone run drives desk-web's cards client and device code (DOM-typed), so it is typechecked
     // by apps/desk-web/tsconfig.node.json, as desk-web's own harness over the endpoint (test/local/endpoint.ts) is
     "test/endpoint/staging/**/*",
+    "test/support/render-count.tsx", // perf-under-load M2: JSX (the commit counter's Profiler), typechecked by tsconfig.web.json
     "test/endpoint/staging-phone.live.test.ts",
     "src/main/artifacts/*.dom.test.tsx",
     "src/artifacts/ui/**/*", // portable React/DOM helpers are typechecked by tsconfig.web.json

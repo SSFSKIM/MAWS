@@ -1,0 +1,58 @@
+// The render budget (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, M2, Interfaces §D): for each case of
+// src/renderer/src/perf/render-count.test.tsx, each surface's ceiling on React commits over the case's 100 batches,
+// and for case B the client's work per batch. A ceiling is the count read at the head it names, so the gate passes at
+// that behaviour and fails on any increase. M3 to M7 lower the ceilings toward the targets; a milestone that reaches a
+// target writes the target in as the ceiling, with its own head.
+
+/** The surfaces whose commits are counted, each a component the test wraps in a `Profiler` (render-count.test.tsx). */
+export const SURFACES = ['sidebar', 'tabs', 'transcript', 'composer', 'channel', 'cards', 'panel'] as const;
+export type Surface = (typeof SURFACES)[number];
+
+/**
+ * The renderer client's work on `session.eventBatch` over a case, counted by the load probe's counters in the page
+ * (`collectCounts`; Interfaces §A's H4 names): payloads pre-scanned, validated, and handed to a listener.
+ */
+export const CLIENT_READINGS = ['ipc.prescan', 'ipc.validate', 'ipc.listener'] as const;
+export type ClientReading = (typeof CLIENT_READINGS)[number];
+export type Reading = Surface | ClientReading;
+
+/**
+ * The cases (Interfaces §D), each 100 batches. Session A's tab is in front of its pane and B's behind it; C has no tab
+ * and is the newest session of the project. "Covered": the Projects page over the main region. "Hidden": the document
+ * hidden.
+ */
+export const RENDER_CASES = ['A', 'B', 'C', 'A, covered', 'A, hidden'] as const;
+export type RenderCase = (typeof RENDER_CASES)[number];
+export const BATCHES = 100;
+
+/**
+ * A reading's bound. `target`: what Interfaces §D asks, a number, or in words where no count of a whole surface can say
+ * it. `max` with `since`: the ceiling, a count read at that commit. `pending`: nothing produces the reading yet; it
+ * asserts nothing until the milestone named records its first count, never read as zero.
+ */
+export type Ceiling = { target: number | string } & ({ max: number; since: string } | { pending: string });
+
+// The commit the ceilings below were read on: the gate's own commit counted the renderer of 56a7a218c, which it does not
+// change (its commits add test code alone).
+const M2 = '56a7a218c';
+const at = (max: number, target: number | string): Ceiling => ({ target, max, since: M2 });
+
+// What the transcript may commit while its session streams, and the sidebar for an append (Interfaces §D, A and C): the
+// streaming row's subtree and the follow control, and the appended session's own row. A whole surface's count cannot
+// tell those apart from the rest of it, so the target is stated, not counted, until a milestone counts the parts.
+const STREAMING_ROW = 'the streaming row and the follow control only';
+const OWN_ROW = "the appended session's own row only";
+
+export const RENDER_BUDGET: Record<RenderCase, Partial<Record<Reading, Ceiling>>> = {
+  A: { sidebar: at(0, 0), tabs: at(0, 0), transcript: at(132, STREAMING_ROW), composer: at(100, 0), channel: at(0, 0), cards: at(0, 0), panel: at(0, 0) },
+  B: {
+    sidebar: at(0, 0), tabs: at(0, 0), transcript: at(1, 0), composer: at(0, 0), channel: at(0, 0), cards: at(0, 0), panel: at(0, 0),
+    // per batch of deltas alone for a session with no mounted reader: one pre-scan, no validation, no listener run
+    'ipc.prescan': { target: BATCHES, pending: 'M3 (the client pre-scans no payload before it)' },
+    'ipc.validate': at(700, 0),
+    'ipc.listener': at(700, 0),
+  },
+  C: { sidebar: at(100, OWN_ROW), tabs: at(200, 0), transcript: at(2, 0), composer: at(0, 0), channel: at(100, 0), cards: at(0, 0), panel: at(0, 0) },
+  'A, covered': { sidebar: at(0, 0), tabs: at(0, 0), transcript: at(111, 0), composer: at(100, 0), channel: at(0, 0), cards: at(0, 0), panel: at(0, 0) },
+  'A, hidden': { sidebar: at(0, 0), tabs: at(0, 0), transcript: at(126, 0), composer: at(100, 0), channel: at(0, 0), cards: at(0, 0), panel: at(0, 0) },
+};

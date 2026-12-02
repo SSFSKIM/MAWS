@@ -51,6 +51,8 @@
     "test/support/pin-user-text.ts", // ticket 733a: the pin's reader of a person's row, for the forms' differential
     "test/support/r3-surface.ts",
     "test/support/recorded-joins.ts", // UX wave, ticket 704: the probes' recorded joins (lane-a/joined-answer-older-host.test.ts)
+    "test/support/render-budget.ts", // perf-under-load M2: the render-count gate's ceilings
+    "test/support/render-count.tsx", // perf-under-load M2: the render-count gate's scene, main and commit counter
     "test/support/rule-r.ts", // UX wave U1c, rule R: the inputs every grant reader is pinned on
     "test/support/scenario.ts",
     "test/support/sheet-ring-journal.ts", // the question sheet's C5, M5: the wire sitting's recordings as MAWS's journal holds them (lane-a/sheet-ring-routes.test.ts)

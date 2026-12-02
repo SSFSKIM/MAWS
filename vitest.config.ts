@@ -85,6 +85,9 @@ const TIMING_NODE_TESTS = [
   'test/endpoint/acceptance-local.test.ts', // P5 O10 M11: the endpoint acceptance run end to end against the built mawsd and a Miniflare hub, its direct dials paced under the listener's limit
   'test/support/local-org.test.ts', // P5 O10 M10: the enrolled idle scene's org, a built mawsd enrolling against desk-hub's local runner (wrangler dev)
 ];
+// Suites that hold what the compiled build does, and so run under the React Compiler alone (`renderer-compiled`): the
+// render-count gate's commit counts (perf-under-load M2) are the compiled renderer's, and an uncompiled run counts others.
+const COMPILED_ONLY_RENDERER_TESTS = ['src/renderer/src/perf/render-count.test.tsx'];
 const TIMING_RENDERER_TESTS = [
   'src/renderer/src/App.test.tsx',
   'src/renderer/src/sessions/resource.test.tsx', // a whole-tree mount switched across 20 sessions (gate offload, Decision Log 11)
@@ -193,7 +196,7 @@ export default defineConfig({
           name: 'renderer',
           environment: 'happy-dom',
           include: ['src/renderer/**/*.test.{ts,tsx}', 'src/main/artifacts/*.dom.test.tsx'],
-          exclude: [...configDefaults.exclude, RENDERER_NODE_TESTS, ...TIMING_RENDERER_TESTS],
+          exclude: [...configDefaults.exclude, RENDERER_NODE_TESTS, ...TIMING_RENDERER_TESTS, ...COMPILED_ONLY_RENDERER_TESTS],
           setupFiles: HAPPY_DOM_SETUP,
           env: OWNER_LOCALE, // P4-W2L
         },
