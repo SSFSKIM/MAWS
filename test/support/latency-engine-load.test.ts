@@ -357,7 +357,8 @@ describe('the latency stub in load mode', () => {
     const loud = prompt('load:realistic:2');
     send(child, loud);
     await out.next((f) => isEnd(f) && f.command_uuid === loud.uuid);
-    await expect.poll(() => readCounts(file).directives.at(-1)?.endedAt ?? null, { timeout: 5_000 }).not.toBeNull();
+    // the second directive's own close: the first's would pass a poll of the last directive before the second is written
+    await expect.poll(() => readCounts(file).directives.filter((d) => d.endedAt !== null).length, { timeout: 5_000 }).toBe(2);
     const second = readCounts(file);
     expect(second).toMatchObject({ toolWrites: 6, images: 4 }); // the same again: the image ordinal is the directive's own
     expect(second.transcriptAppended).toBeGreaterThan(0);
