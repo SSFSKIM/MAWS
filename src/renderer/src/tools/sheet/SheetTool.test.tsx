@@ -235,7 +235,8 @@ describe('the side sheet after a fallback (C8)', () => {
   afterEach(() => useSessions.setState({ records: new Map() }));
   const entries = () => [...document.querySelectorAll('[data-sheet-other]')].map((entry) => [entry.getAttribute('data-sheet-other'), entry.textContent]);
 
-  for (const [name, fell] of [['the pin’s two records', FELL], ['a withdrawal alone', { ...FELL, pending: [] }]] as const) {
+  const cases: [string, SheetModel][] = [['the pin’s two records', FELL], ['a withdrawal alone', { ...FELL, pending: [] }]];
+  for (const [name, fell] of cases) {
     it(`shows the successor’s own sheet with an entry for the other record, which shows it, and one back: ${name}`, async () => {
       await listed(summaryOf(fell, facts), summaryOf(OWN, facts));
       mount();
