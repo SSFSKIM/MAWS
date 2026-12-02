@@ -11,7 +11,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId } from '@shared/graph/ids';
 import { LaunchSpecSchema, type LaunchSpec } from '@shared/engine/launch-spec';
 import type { HostEmit, HostOn } from '@shared/host/runtime';
-import type { ClientRef, HandlerContext } from '@shared/ipc/client';
+import { endableClientRef, type ClientRef, type HandlerContext } from '@shared/ipc/client';
 import type { CommandInput, CommandName, CommandOutput, EventName } from '@shared/ipc/schema';
 import { validateCommandOutput, validateEventPayload } from '@shared/ipc/validate';
 import type { BinaryCheck } from './binary-info';
@@ -362,6 +362,25 @@ describe('the internal readers', () => {
     await until(() => host.ipc.table.getAny('app-p' as AppSessionId) === undefined, 'the idle release ended it');
     expect(host.ipc.table.takeReleased('app-p' as AppSessionId)).toBe(false);
     expect(host.named('engine.prestart').map((e) => (e.payload as { state: string }).state)).toEqual(['hidden', 'ended']);
+  });
+
+  // perf-under-load M14 (the panel's F1) keeping D9: on a laptop a New chat's tab is in the window's set but never
+  // attended (it has no record), and its hidden row is held while the tab is open, whether or not it has the focus; once
+  // the tab closes it ends after the idle time from the close
+  it('on a laptop, the open New chat tab holds its hidden row; closed, the row ends an idle time later', async () => {
+    const IDLE = 200;
+    const host = engineHost();
+    await host.prestart('app-p');
+    await hiddenReady(host, 'app-p');
+    const app = endableClientRef('app');
+    host.ipc.table.setInterest(app, ['app-p'] as AppSessionId[], { attended: [] });
+    host.ipc.table.setIdleRelease({ idleMs: IDLE, active: true, byAttention: true });
+    await sleep(3 * IDLE);
+    expect(host.ipc.table.getAny('app-p' as AppSessionId), 'held while its tab is open').toBeDefined();
+    host.ipc.table.setInterest(app, [], { attended: [] }); // the tab closed
+    const closed = Date.now();
+    await until(() => host.ipc.table.getAny('app-p' as AppSessionId) === undefined, 'the idle release ended it');
+    expect(Date.now() - closed).toBeGreaterThanOrEqual(IDLE - 20);
   });
 
   it('a handover ends a hidden row, never freezes it for a successor', async () => {
