@@ -9,9 +9,11 @@
 // (the `disabled-by-default-v8.cpu_profiler` category's Profile and ProfileChunk events on the main thread; the renderer
 // is built unminified, so its functions keep their names): each sample's time goes to the innermost frame that names a
 // phase in PHASES (validation and copy, reduce and derive, the composer's remount, query refetches, measurement), and
-// measurement in script is counted with style and layout. Markdown parse is the page probe's own timers, which the
-// diagnostic reads around each switch; the `session.events` round trip is timed apart by the diagnostic. What no phase
-// names stays `scriptRestMs`, so a reader sees how much of script the names cover. Only part names and times leave.
+// measurement in script is counted with style and layout. A sample counts only for the script time it overlaps (a
+// sample's stack can stand over an idle stretch), and runs to the next sample, the last for one sampling interval.
+// Where the samples cover less than PHASE_COVERAGE of the switch's script time, the phases are withheld (null) rather
+// than guessed. Markdown parse is the page probe's own timers, which the diagnostic reads around each switch. What no
+// phase names stays `scriptRestMs`, so a reader sees how much of script the names cover. Only part names and times leave.
 //
 // Trace events are the protocol's: complete events (`ph: 'X'`) with `ts` and `dur` in microseconds, the main thread
 // (`CrRendererMain`) named by its `thread_name` metadata event.
@@ -54,14 +56,17 @@ export const PHASES: { phase: 'validation' | 'reduce' | 'composer' | 'query' | '
   { phase: 'query', name: /^#?(executeFetch|fetchOptimistic|fetchQuery|refetch|onQueryUpdate|useCommand|useQuery|useBaseQuery|useQueries)$/ },
 ];
 
+export const PHASE_COVERAGE = 0.9;
+
 export interface SwitchParts {
   totalMs: number; // click to paint
   scriptMs: number; // script, less measurement
-  validationMs: number;
-  reduceMs: number;
-  composerMs: number;
-  queryMs: number;
-  scriptRestMs: number; // script no phase names
+  validationMs: number | null; // null: withheld, the samples covering too little of script
+  reduceMs: number | null;
+  composerMs: number | null;
+  queryMs: number | null;
+  scriptRestMs: number | null; // script no phase names
+  phaseCoverage: number; // the share of the switch's script time the samples cover
   layoutMs: number; // style, layout and measurement
   paintMs: number;
   otherMs: number; // the main thread busy in events of no part
@@ -71,12 +76,12 @@ export interface SwitchParts {
 const overlap = (a0: number, a1: number, b0: number, b1: number) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
 
 /** The main thread's sampled stacks: each sample's time and the innermost phase its stack names (null: none). */
-function samplesOf(events: readonly TraceEvent[], pid: number, tid: number): { at: number; phase: string | null }[] {
-  const out: { at: number; phase: string | null }[] = [];
-  const profiles = new Map<string, { at: number; nodes: Map<number, ProfileNode> }>();
+function samplesOf(events: readonly TraceEvent[], pid: number, tid: number): { at: number; end: number; phase: string | null }[] {
+  const out: { at: number; end: number; phase: string | null }[] = [];
+  const profiles = new Map<string, { at: number; nodes: Map<number, ProfileNode>; samples: { at: number; end: number; phase: string | null }[] }>();
   for (const e of events) {
     if (e.ph !== 'P' || e.pid !== pid || e.tid !== tid || e.id === undefined) continue;
-    if (e.name === 'Profile') profiles.set(e.id, { at: e.args?.data?.startTime ?? e.ts, nodes: new Map() });
+    if (e.name === 'Profile') profiles.set(e.id, { at: e.args?.data?.startTime ?? e.ts, nodes: new Map(), samples: [] });
     if (e.name !== 'ProfileChunk') continue;
     const profile = profiles.get(e.id);
     if (!profile) continue;
@@ -89,10 +94,29 @@ function samplesOf(events: readonly TraceEvent[], pid: number, tid: number): { a
         const name = n.callFrame.functionName;
         phase = PHASES.find((p) => p.name.test(name))?.phase ?? null;
       }
-      out.push({ at: profile.at, phase });
+      profile.samples.push({ at: profile.at, end: profile.at, phase });
     });
   }
+  // each sample runs to its profile's next; the last for the interval before it
+  for (const { samples } of profiles.values()) {
+    samples.forEach((s, i) => (s.end = i + 1 < samples.length ? samples[i + 1]!.at : s.at + (i > 0 ? s.at - samples[i - 1]!.at : 0)));
+    out.push(...samples);
+  }
   return out.sort((a, b) => a.at - b.at);
+}
+
+/** The time `[a0, a1)` shares with sorted disjoint `intervals`. */
+function within(a0: number, a1: number, intervals: readonly [number, number][]): number {
+  let lo = 0;
+  let hi = intervals.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (intervals[mid]![1] <= a0) lo = mid + 1;
+    else hi = mid;
+  }
+  let total = 0;
+  for (let i = lo; i < intervals.length && intervals[i]![0] < a1; i += 1) total += overlap(a0, a1, intervals[i]![0], intervals[i]![1]);
+  return total;
 }
 
 /** Each switch's parts, `switches` the click and paint times in the trace's own clock (µs). */
@@ -112,6 +136,18 @@ export function switchParts(events: readonly TraceEvent[], switches: readonly { 
     }
     stack.push(node);
   }
+  // the script events' own time as disjoint intervals: each script event's span less its children's
+  const script: [number, number][] = [];
+  for (const { e, part, children } of nodes) {
+    if (part !== 'script') continue;
+    let at = e.ts;
+    for (const c of [...children].sort((x, y) => x.ts - y.ts)) {
+      if (c.ts > at) script.push([at, c.ts]);
+      at = Math.max(at, c.ts + c.dur!);
+    }
+    if (e.ts + e.dur! > at) script.push([at, e.ts + e.dur!]);
+  }
+  script.sort((a, b) => a[0] - b[0]);
   const samples = samplesOf(events, rendererPid, main.tid);
   const ms = (us: number) => Math.round(us / 10) / 100;
 
@@ -123,24 +159,31 @@ export function switchParts(events: readonly TraceEvent[], switches: readonly { 
       const self = inside - children.reduce((sum, c) => sum + overlap(c.ts, c.ts + c.dur!, from, to), 0);
       parts[part ?? 'other'] += Math.max(0, self);
     }
+    // each sample's time inside the switch and inside script, by its phase; what the samples cover of script
     const phases: Record<string, number> = { validation: 0, reduce: 0, composer: 0, query: 0, measure: 0 };
-    samples.forEach((s, i) => {
-      if (s.phase === null) return;
-      const end = i + 1 < samples.length ? samples[i + 1]!.at : to; // a sample runs to the next; the last to the switch's end
-      phases[s.phase]! += overlap(s.at, end, from, to);
-    });
-    const measure = Math.min(phases.measure!, parts.script);
-    const script = parts.script - measure;
+    let covered = 0;
+    for (const s of samples) {
+      if (s.end <= from || s.at >= to) continue;
+      const t = within(Math.max(s.at, from), Math.min(s.end, to), script);
+      covered += t;
+      if (s.phase !== null) phases[s.phase]! += t;
+    }
+    const coverage = parts.script === 0 ? 1 : covered / parts.script;
+    const known = coverage >= PHASE_COVERAGE;
+    const measure = known ? Math.min(phases.measure!, parts.script) : 0;
+    const scriptOwn = parts.script - measure;
     const named = phases.validation! + phases.reduce! + phases.composer! + phases.query!;
     const busy = parts.script + parts.layout + parts.paint + parts.other;
+    const phase = (us: number) => (known ? ms(us) : null);
     return {
       totalMs: ms(to - from),
-      scriptMs: ms(script),
-      validationMs: ms(phases.validation!),
-      reduceMs: ms(phases.reduce!),
-      composerMs: ms(phases.composer!),
-      queryMs: ms(phases.query!),
-      scriptRestMs: ms(Math.max(0, script - named)),
+      scriptMs: ms(scriptOwn),
+      validationMs: phase(phases.validation!),
+      reduceMs: phase(phases.reduce!),
+      composerMs: phase(phases.composer!),
+      queryMs: phase(phases.query!),
+      scriptRestMs: phase(Math.max(0, scriptOwn - named)),
+      phaseCoverage: Math.round(coverage * 100) / 100,
       layoutMs: ms(parts.layout + measure),
       paintMs: ms(parts.paint),
       otherMs: ms(parts.other),
@@ -160,4 +203,22 @@ export function switchSpans(events: readonly TraceEvent[], rendererPid: number, 
   for (let i = 0; i + 1 < marks.length; i += 1) if (marks[i]!.name === 'load-switch-from' && marks[i + 1]!.name === 'load-switch-to') spans.push({ from: marks[i]!.ts, to: marks[i + 1]!.ts });
   if (spans.length !== expected) throw new Error(`the trace holds ${spans.length} complete switches of ${expected}`);
   return spans;
+}
+
+// The parts a switch spends, of which M18's entry reading is the largest: the wait (the main thread idle, which the
+// round trip and any other awaited answer fill) and the total are read beside them, not among them.
+export const SPENT_PARTS = ['validationMs', 'reduceMs', 'markdownMs', 'layoutMs', 'composerMs', 'queryMs', 'paintMs', 'scriptRestMs', 'otherMs'] as const;
+
+/** The median of each part over the switches that have it (null where none has), and the largest spent part, if known. */
+export function switchSummary(parts: readonly Record<string, number | null>[]): { medians: Record<string, number | null>; largest: string | null } {
+  const keys = [...new Set(parts.flatMap((p) => Object.keys(p)))];
+  const medians: Record<string, number | null> = {};
+  for (const k of keys) {
+    const values = parts.map((p) => p[k]).filter((v): v is number => typeof v === 'number').sort((a, b) => a - b);
+    const mid = Math.floor(values.length / 2);
+    medians[k] = values.length === 0 ? null : values.length % 2 ? values[mid]! : (values[mid - 1]! + values[mid]!) / 2;
+  }
+  const spent = SPENT_PARTS.filter((k) => k in medians);
+  const largest = spent.some((k) => medians[k] === null) ? null : ([...spent].sort((a, b) => medians[b]! - medians[a]!)[0] ?? null);
+  return { medians, largest };
 }

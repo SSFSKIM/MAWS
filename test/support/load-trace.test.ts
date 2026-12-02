@@ -3,7 +3,7 @@
 // children's), by the part of its name or, for a name of no part, of its nearest ancestor's; script is split into the
 // named phases by the sampled stacks; other threads and processes are left out; an incomplete set of switches is refused.
 import { describe, expect, test } from 'vitest';
-import { switchParts, switchSpans, type TraceEvent } from './load-trace';
+import { switchParts, switchSpans, switchSummary, type TraceEvent } from './load-trace';
 
 const X = (name: string, ts: number, dur: number, tid = 1, pid = 7): TraceEvent => ({ name, ph: 'X', ts, dur, pid, tid });
 const META: TraceEvent[] = [
@@ -78,10 +78,38 @@ describe('switchParts: script split by the sampled stacks', () => {
   test('each sample’s time to its innermost named phase: validation and copy, reduce and derive, the composer, measurement, query', () => {
     const [parts] = switchParts(events, [{ from: 1_000, to: 11_000 }], 7);
     // samples at 1 and 2 ms validation (the zod frame under it), 3 reduce, 4 the composer, 5 its measure (innermost:
-    // measurement), 6 query, 7 and 8 nothing named, 9 reduce (the second chunk); each sample runs to the next, the last (2 ms)
-    // to the switch's end
-    expect(parts).toEqual(expect.objectContaining({ scriptMs: 9, validationMs: 2, reduceMs: 3, composerMs: 1, queryMs: 1, scriptRestMs: 2 }));
+    // measurement), 6 query, 7 and 8 nothing named, 9 reduce (the second chunk); each sample runs to the next, the last
+    // for one sampling interval; the samples cover 9 of the switch's 10 ms of script
+    expect(parts).toEqual(expect.objectContaining({ scriptMs: 9, validationMs: 2, reduceMs: 2, composerMs: 1, queryMs: 1, scriptRestMs: 3, phaseCoverage: 0.9 }));
     expect(parts!.layoutMs).toBe(1); // measurement in script is measurement and layout's
+  });
+
+  test('a sample counts only for the script time it overlaps: an idle stretch under a sampled stack is no phase’s', () => {
+    // script from 1 to 3 ms only (the two validation samples); the samples after it, reduce, the composer, measurement and
+    // query, fall in idle time
+    const sparse = [...events.filter((e) => e.ph !== 'X'), X('FunctionCall', 1_000, 2_000)];
+    const [parts] = switchParts(sparse, [{ from: 1_000, to: 11_000 }], 7);
+    expect(parts).toEqual(expect.objectContaining({ scriptMs: 2, validationMs: 2, reduceMs: 0, composerMs: 0, queryMs: 0, scriptRestMs: 0, layoutMs: 0, phaseCoverage: 1 }));
+    expect(parts!.waitMs).toBe(8);
+  });
+
+  test('phases are withheld where the samples cover too little of the switch’s script, or there are none', () => {
+    const unsampled = events.filter((e) => e.ph !== 'P');
+    expect(switchParts(unsampled, [{ from: 1_000, to: 11_000 }], 7)[0]).toEqual(expect.objectContaining({ scriptMs: 10, validationMs: null, reduceMs: null, composerMs: null, queryMs: null, scriptRestMs: null, phaseCoverage: 0 }));
+    const late = [...events.filter((e) => e.ph !== 'X'), X('FunctionCall', 1_000, 10_000), X('FunctionCall', 11_000, 10_000)];
+    expect(switchParts(late, [{ from: 1_000, to: 21_000 }], 7)[0]).toEqual(expect.objectContaining({ validationMs: null, phaseCoverage: 0.45 }));
+  });
+});
+
+describe('switchSummary: the medians, and the largest of the parts a switch spends', () => {
+  const part = (over: Partial<Record<string, number | null>>) => ({ totalMs: 50, validationMs: 1, reduceMs: 2, markdownMs: 3, layoutMs: 4, composerMs: 5, queryMs: 1, paintMs: 1, scriptRestMs: 2, otherMs: 1, waitMs: 30, ...over });
+  test('the median of each part over the switches that have it; the largest among the spent parts, not the wait', () => {
+    const out = switchSummary([part({ composerMs: 9 }), part({ composerMs: 1, layoutMs: 12 }), part({ composerMs: null })]);
+    expect(out.medians).toMatchObject({ composerMs: 5, layoutMs: 4, waitMs: 30, totalMs: 50 });
+    expect(out.largest).toBe('composerMs');
+  });
+  test('no largest while a phase is withheld from every switch', () => {
+    expect(switchSummary([part({ composerMs: null })]).largest).toBeNull();
   });
 });
 
