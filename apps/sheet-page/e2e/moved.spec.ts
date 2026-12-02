@@ -36,8 +36,9 @@ test('a tab left open at the storage session and one opened at the keeper follow
   // a draft typed at X is at Y; the answer sent from Y is appended to X's record, against the revision both show
   await field(page, 'q1').fill('Passkeys, with a magic link on old devices');
   await expect(field(atY, 'q1')).toHaveValue('Passkeys, with a magic link on old devices', { timeout: 20_000 });
+  const had = inboxOf(mawsd.home, X).length; // the fixture's lines, applied before the move
   await foot(atY).getByRole('button', { name: 'Send 1 answer' }).click();
-  await until(() => inboxOf(mawsd.home, X).length === 1, 20_000, 'the answer, in X’s inbox');
-  expect(inboxOf(mawsd.home, X)[0]).toMatchObject({ kind: 'answer', id: 'q1', revision: 2, by: 'page', text: 'Passkeys, with a magic link on old devices' });
+  await until(() => inboxOf(mawsd.home, X).length === had + 1, 20_000, 'the answer, in X’s inbox');
+  expect(inboxOf(mawsd.home, X)[had]).toMatchObject({ kind: 'answer', id: 'q1', revision: 2, by: 'page', text: 'Passkeys, with a magic link on old devices' });
   for (const tab of [page, atY]) await expect(card(tab, 'q1').getByText(/^Queued\./), 'queued, in each tab').toBeVisible({ timeout: 20_000 });
 });
