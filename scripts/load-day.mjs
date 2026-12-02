@@ -19,12 +19,11 @@
 // holds open an app.asar that is the very file at that path now (the same inode, so not one replaced since it started),
 // and that file holds the probe's switch file name, which no build before M0 carries. Its identity is its pid, its start
 // time and its command line; right before each signal the table and the bundle are read again, and a process whose
-// identity moved (it exited, or its pid is another process now) is reported as having left and is not signalled. A
-// process is signalled only once its listener is surely installed, which nothing outside it can see: each entry adds
-// it while its modules evaluate (the hosts at top level after their static imports, main early in its entry, the
-// render host at its root chunk's first call), seconds even on a loaded machine, so a process started less than
-// READY_AFTER_MS ago is not signalled; and one started after the switch file was written read it at its start and is
-// never signalled, only waited for.
+// identity moved (it exited, or its pid is another process now) is reported as having left and is not signalled. And
+// a process is signalled only when the kernel shows it catches SIGUSR2 (its `p_sigcatch` mask, read by `caughtMasks`),
+// so the signal cannot end it whatever it is doing: Node installs the handler when the probe adds its listener, and a
+// process still loading has none. One whose mask shows no handler, or cannot be read, is named with what restarts it;
+// restarted, it reads the switch file at its start.
 //
 // What leaves. The summary carries no session id, title, path, text or timestamp: hours and minutes count from the
 // reading's first line, engine trees are numbered in order of appearance, and every name in it is from a fixed list
@@ -66,18 +65,10 @@ export const RESTART = {
   'render-host': 'it ends when its render work ends, and reads the switch file when it next starts',
 };
 
-export const READY_AFTER_MS = 60_000; // a process this old has run its entry, its SIGUSR2 listener with it (see above)
-
 // ---------------------------------------------------------------------------------------------------------------------
 // The process table
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-/** `ps -o lstart` under LC_ALL=C TZ=UTC (`Mon Jan  5 08:00:00 2026`) as ms since the epoch, to the second. */
-export function startedMs(lstart) {
-  const [, month, day, hour, minute, second, year] = /^\w{3} (\w{3}) +(\d+) (\d\d):(\d\d):(\d\d) (\d{4})$/.exec(lstart) ?? [];
-  return month === undefined ? NaN : Date.UTC(Number(year), MONTHS.indexOf(month), Number(day), Number(hour), Number(minute), Number(second));
-}
 
 /** `ms` as `ps -o lstart` prints it under LC_ALL=C TZ=UTC (tests). */
 export function lstartOf(ms) {
@@ -240,33 +231,71 @@ export function probeCheck(identities, lsofText, holds = new Map()) {
 
 const sameProcess = (a, b) => a.pid === b.pid && a.start === b.start && a.args === b.args && a.role === b.role;
 
+export const SIGUSR2_BIT = 1 << 30; // signal 31's bit in a sigset_t
+
+// The kernel's record of each pid (sysctl CTL_KERN, KERN_PROC, KERN_PROC_PID: a 648-byte kinfo_proc whose extern_proc
+// has p_pid at byte 40 and p_sigcatch at 236), its caught-signal mask in hex, or `-` when it cannot be read. macOS's ps
+// prints no caught mask, and Node has no sysctl, so this runs in the developer tools' own python3.
+const CAUGHT_PY = `import ctypes, struct, sys
+libc = ctypes.CDLL('/usr/lib/libSystem.B.dylib')
+for arg in sys.argv[1:]:
+    pid = int(arg)
+    mib = (ctypes.c_int * 4)(1, 14, 1, pid)
+    size = ctypes.c_size_t(648)
+    buf = ctypes.create_string_buffer(648)
+    ok = libc.sysctl(mib, 4, buf, ctypes.byref(size), None, 0) == 0 and size.value == 648 and struct.unpack_from('<i', buf.raw, 40)[0] == pid
+    print(pid, '%08x' % struct.unpack_from('<I', buf.raw, 236)[0] if ok else '-')`;
+
+/** `caughtMasks`' output as pid → whether SIGUSR2 is caught; a pid it could not read is absent. */
+export function parseCaught(text) {
+  const caught = new Map();
+  for (const line of text.split('\n')) {
+    const match = /^(\d+) ([0-9a-f]{8})$/.exec(line.trim());
+    if (match) caught.set(Number(match[1]), (Number.parseInt(match[2], 16) & SIGUSR2_BIT) !== 0);
+  }
+  return caught;
+}
+
+/**
+ * Whether each of `pids` catches SIGUSR2, as the kernel records it. Read only through an installed developer directory's
+ * python3, named by `xcode-select -p`, never the /usr/bin shim, which without the tools opens an install dialog; with
+ * none installed nothing is known, and nothing is signalled.
+ */
+export function caughtMasks(pids, run = tool) {
+  if (pids.length === 0) return new Map();
+  const developer = run('/usr/bin/xcode-select', ['-p']).trim();
+  const python = developer === '' ? null : join(developer, 'usr', 'bin', 'python3');
+  if (python === null || !existsSync(python)) return new Map();
+  return parseCaught(run(python, ['-I', '-c', CAUGHT_PY, ...pids.map(String)]));
+}
+
 /**
  * Sends SIGUSR2 to each of `targets` that is still the same process (pid, start time, command line, role for this
- * profile), still runs a build with the probe, read again now, and is ready (READY_AFTER_MS old). One started at or
- * after `switchAt` (to ps's second) read the switch file at its start: it is `fresh`, never signalled. One younger than
- * READY_AFTER_MS is `young`, not signalled yet. The rest, and any the signal finds gone, have `left`.
+ * profile), still runs a build with the probe, read again now, and is shown by the kernel to catch SIGUSR2. One whose
+ * mask shows no handler, or could not be read, is `uncaught` and not signalled; the rest, and any the signal finds gone,
+ * have `left`.
  */
-export function signalRoles(deps, profile, targets, { switchAt }) {
-  const result = { signalled: [], left: [], fresh: [], young: [] };
+export function signalRoles(deps, profile, targets) {
+  const result = { signalled: [], left: [], uncaught: [] };
   if (targets.length === 0) return result;
   const now = discover(parsePs(deps.ps()), profile, singletonPid(profile));
   const still = targets.filter((target) => now.some((one) => sameProcess(one, target)));
   for (const target of targets) if (!still.includes(target)) result.left.push({ ...target, why: 'it exited, or its pid is another process now' });
   const checked = still.length === 0 ? [] : probeCheck(still, deps.lsof(still.map(({ pid }) => pid)));
-  const at = deps.now();
-  for (const target of checked) {
-    const started = startedMs(target.start);
-    if (target.problem !== null) result.left.push({ ...target, why: target.problem });
-    else if (!(started < switchAt - 1_000)) result.fresh.push(target); // ps's start is to the second: the same second counts as after
-    else if (at - started < READY_AFTER_MS) result.young.push(target);
-    else {
-      try {
-        deps.kill(target.pid, 'SIGUSR2');
-        result.signalled.push(target);
-      } catch (error) {
-        if (error?.code !== 'ESRCH') throw error;
-        result.left.push({ ...target, why: 'it exited before the signal' });
-      }
+  const ready = checked.filter((target) => target.problem === null);
+  for (const target of checked) if (target.problem !== null) result.left.push({ ...target, why: target.problem });
+  const caught = deps.caught(ready.map(({ pid }) => pid));
+  for (const target of ready) {
+    if (caught.get(target.pid) !== true) {
+      result.uncaught.push({ ...target, why: caught.has(target.pid) ? 'it catches no SIGUSR2 yet (its handler is not installed), so the signal could end it' : 'its caught-signal mask could not be read (the reader is the developer tools\' python3, from Xcode or the Command Line Tools)' });
+      continue;
+    }
+    try {
+      deps.kill(target.pid, 'SIGUSR2');
+      result.signalled.push(target);
+    } catch (error) {
+      if (error?.code !== 'ESRCH') throw error;
+      result.left.push({ ...target, why: 'it exited before the signal' });
     }
   }
   return result;
@@ -414,11 +443,12 @@ export async function start(options, deps) {
   writeNew(staged, JSON.stringify({ dir, until }));
   renameSync(staged, join(profile, SWITCH_FILE));
   const switchAt = deps.now();
-  const { signalled, left, fresh: started, young } = signalRoles(deps, profile, identities, { switchAt });
-  // Fresh lines from every role signalled, and from each that started after the switch file, within two periods
+  const { signalled, left, uncaught } = signalRoles(deps, profile, identities);
+  // Fresh lines from every role signalled, and from each not signalled (one that started as the switch file was written
+  // read it at its start), within two periods
   const deadline = switchAt + 2 * PERIOD_MS + 2_000;
   const fresh = ({ role, pid }) => (lastAt(join(dir, `${role}-${pid}.jsonl`)) ?? -Infinity) >= switchAt;
-  let silent = [...signalled, ...started];
+  let silent = [...signalled, ...uncaught];
   for (;;) {
     silent = silent.filter((one) => !fresh(one));
     if (silent.length === 0 || deps.now() >= deadline) break;
@@ -430,19 +460,21 @@ export async function start(options, deps) {
     if (mine.length === 0) say(`  ${pad(role, 12)} not running; it reads the switch file when it starts\n`);
     for (const { pid } of mine) {
       const gone = left.find((one) => one.pid === pid);
+      const held = uncaught.find((one) => one.pid === pid);
+      const quiet = silent.some((one) => one.pid === pid);
       const state = gone !== undefined
         ? `left before it was signalled (${gone.why})`
-        : young.some((one) => one.pid === pid)
-          ? `started under ${READY_AFTER_MS / 1_000} s ago, so not signalled: its listener may not be installed yet; run start again in a minute`
-          : silent.some((one) => one.pid === pid)
-            ? `silent; ${RESTART[role]}, then run start again`
-            : 'reporting';
+        : !quiet
+          ? 'reporting'
+          : held !== undefined
+            ? `not signalled: ${held.why}; ${RESTART[role]}, then run start again`
+            : `silent; ${RESTART[role]}, then run start again`;
       say(`  ${pad(role, 12)} pid ${pid}: ${state}\n`);
     }
   }
-  const mawsdReports = [...signalled, ...started].some(({ role, pid }) => role === 'mawsd' && !silent.some((one) => one.pid === pid));
-  if (silent.length > 0 || young.length > 0 || !mawsdReports) {
-    say(`The day has not started: ${silent.length > 0 ? 'a running process does not report' : young.length > 0 ? 'a running process was too new to signal' : 'mawsd does not report'}.\n`);
+  const mawsdReports = [...signalled, ...uncaught].some(({ role, pid }) => role === 'mawsd' && !silent.some((one) => one.pid === pid));
+  if (silent.length > 0 || !mawsdReports) {
+    say(`The day has not started: ${silent.length > 0 ? 'a running process does not report' : 'mawsd does not report'}.\n`);
     return 1;
   }
   say(`The day has started. Raw files: ${dir}. The probe stops by itself at ${new Date(until).toLocaleString()}, or at summarize.\n`);
@@ -999,26 +1031,13 @@ function snapshotOf(dir, { role, pid, before: existing, requestedAt }) {
   return null;
 }
 
-// Signals every role running for the profile now (not only those found at the start: one that restarted during the wait
-// started its probe from the switch file), once each is ready; one too young is waited for until it is, and one that
-// started after the switch file was removed read none and needs nothing
-async function stopProbes(deps, profile) {
-  const removedAt = deps.now();
-  const done = new Set();
-  const key = ({ pid, start }) => `${pid} ${start}`;
-  for (;;) {
-    const targets = identitiesOf(deps, profile).filter((one) => !done.has(key(one)));
-    const { signalled, left, young } = signalRoles(deps, profile, targets, { switchAt: removedAt });
-    for (const one of signalled) done.add(key(one));
-    for (const one of left) {
-      done.add(key(one));
-      deps.log(`load-day summarize: ${one.role} (pid ${one.pid}) was not signalled: ${one.why}; its probe stops at its expiry`);
-    }
-    if (young.length === 0) return;
-    const wait = Math.max(...young.map(({ start }) => startedMs(start) + READY_AFTER_MS - deps.now()));
-    deps.log(`load-day summarize: waiting ${Math.ceil(wait / 1_000)} s for ${young.map(({ role }) => role).join(', ')} to be ready for the stop signal`);
-    await deps.sleep(Math.max(wait, 1_000));
-  }
+// Signals every role running for the profile now that has a line file in this run's directory, which is what shows it
+// probing (not only those found at the start: one that restarted during the wait started its probe from the switch
+// file); one with none, started at or after the removal, read no switch file and needs nothing. Read before the files go.
+function stopProbes(deps, profile, dir) {
+  const probing = identitiesOf(deps, profile).filter(({ role, pid }) => existsSync(join(dir, `${role}-${pid}.jsonl`)));
+  const { left, uncaught } = signalRoles(deps, profile, probing);
+  for (const one of [...left, ...uncaught]) deps.log(`load-day summarize: ${one.role} (pid ${one.pid}) was not signalled: ${one.why}; its probe stops at its expiry, or when it restarts`);
 }
 
 /** Asks each daemon for a heap snapshot, stops the probe, reduces the day, deletes the raw files and prints the summary. */
@@ -1067,7 +1086,7 @@ export async function summarize(options, deps) {
   // the probe stopped: the switch file gone, and every process running the probe told to read it again
   if (current !== null && current.dir === dir) {
     unlinkSync(join(profile, SWITCH_FILE));
-    await stopProbes(deps, profile);
+    stopProbes(deps, profile, dir);
   }
   const declared = new Set();
   for (const asar of new Set(verified.map((one) => one.asar).filter((path) => path !== null))) for (const name of declaredNames(asar)) declared.add(name);
@@ -1106,6 +1125,7 @@ const tool = (command, args) => {
 export const systemDeps = {
   ps: () => tool('/bin/ps', ['-axww', '-o', 'pid=,ppid=,lstart=,args=']),
   lsof: (pids) => (pids.length === 0 ? '' : tool('/usr/sbin/lsof', ['-w', '-n', '-P', '-a', '-p', pids.join(','), '-Fpfin'])),
+  caught: (pids) => caughtMasks(pids),
   exec: tool,
   kill: (pid, signal) => process.kill(pid, signal),
   now: () => Date.now(),

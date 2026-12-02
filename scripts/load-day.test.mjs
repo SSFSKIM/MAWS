@@ -8,11 +8,14 @@ import assert from 'node:assert/strict';
 import { chmodSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import process from 'node:process';
 import { pipeline } from 'node:stream/promises';
 import { afterEach, beforeEach, test } from 'node:test';
 import { getHeapSnapshot } from 'node:v8';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { heapOwners } from './heap-owners.mjs';
-import { classify, discover, lstartOf, metricName, outside, parsePs, reduceDay, start, startedMs, summarize } from './load-day.mjs';
+import { caughtMasks, classify, discover, lstartOf, metricName, outside, parseCaught, parsePs, reduceDay, start, summarize } from './load-day.mjs';
 
 const SESSION = '5eed0000-dead-4bee-8000-00000000f00d';
 const SECRET_PATH = '/Users/somebody/Projects/secret-launch';
@@ -77,8 +80,9 @@ function lsofText(pids, file = asar(), inode = String(statSync(file, { bigint: t
   return pids.map((pid) => `p${pid}\nfcwd\ni2\nn/\nf16\ni${inode}\nn${file}`).join('\n');
 }
 
-// A fake probe: lines in `dir` for a signalled pid, a clock that moves only by sleep, a table a test may change
-function fakeDeps({ silent = [], lsof, gone = [] } = {}) {
+// A fake probe: lines in `dir` for a signalled pid, a clock that moves only by sleep, a table a test may change, and a
+// kernel that shows every pid catching SIGUSR2 but those `uncaught` (no handler) and `unreadable` (no mask read)
+function fakeDeps({ silent = [], lsof, gone = [], uncaught = [], unreadable = [] } = {}) {
   let now = ORIGIN;
   const state = { rows: table() };
   const kills = [];
@@ -95,6 +99,7 @@ function fakeDeps({ silent = [], lsof, gone = [] } = {}) {
     deps: {
       ps: () => psText(state.rows),
       lsof: lsof ?? ((pids) => lsofText(pids)),
+      caught: (pids) => new Map(pids.filter((pid) => !unreadable.includes(pid)).map((pid) => [pid, !uncaught.includes(pid)])),
       exec: () => '',
       kill(pid, signal) {
         if (gone.includes(pid)) throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
@@ -182,13 +187,12 @@ test('start revalidates each role right before its signal: a pid that turned ove
   assert.match(text, /engine-host\s+pid 201: left before it was signalled \(it exited before the signal\)/);
 });
 
-test('start never signals a role too new to have its listener, nor one started after the switch file, which it waits for', async () => {
-  assert.equal(startedMs(lstartOf(ORIGIN - 10_000)), ORIGIN - 10_000);
-  const { deps, kills, out, state } = fakeDeps();
+test('start signals only a role the kernel shows catching SIGUSR2: an older one without the handler, or unread, is named with its restart', async () => {
+  const { deps, kills, out, state } = fakeDeps({ uncaught: [210, 230], unreadable: [201] });
   state.rows = [
     ...state.rows,
-    { pid: 210, ppid: 200, start: lstartOf(ORIGIN), args: `maws-pty-host --disable-sigusr1 ${asar()}/out/main/pty.js --detached ${profile}/mawsd/pty-host` }, // started as the switch file was written
-    { pid: 230, ppid: 200, start: lstartOf(ORIGIN - 10_000), args: `maws-render-host --render-host ${profile}` }, // a verified bundle, its entry perhaps still loading
+    { pid: 210, ppid: 200, start: lstartOf(ORIGIN), args: `maws-pty-host --disable-sigusr1 ${asar()}/out/main/pty.js --detached ${profile}/mawsd/pty-host` }, // still loading as the switch file was written
+    { pid: 230, ppid: 200, start: STARTED, args: `maws-render-host --render-host ${profile}` }, // an hour up, a verified bundle, and no handler
   ];
   const sleep = deps.sleep;
   deps.sleep = async (ms) => {
@@ -196,11 +200,40 @@ test('start never signals a role too new to have its listener, nor one started a
     if (existsSync(dir)) writeFileSync(join(dir, 'pty-host-210.jsonl'), `${JSON.stringify({ at: deps.now(), role: 'pty-host', pid: 210 })}\n`); // it read the switch at its start
   };
   assert.equal(await start({ profile, hours: 24, dir: null }, deps), 1);
-  assert.deepEqual(kills, [[100, 'SIGUSR2'], [200, 'SIGUSR2'], [201, 'SIGUSR2']]); // never 210 nor 230
+  assert.deepEqual(kills, [[100, 'SIGUSR2'], [200, 'SIGUSR2']]); // never 201, 210 nor 230, whatever their age
   const text = out.join('');
   assert.match(text, /pty-host\s+pid 210: reporting/);
-  assert.match(text, /render-host\s+pid 230: started under 60 s ago, so not signalled: its listener may not be installed yet/);
-  assert.match(text, /The day has not started: a running process was too new to signal/);
+  assert.match(text, /render-host\s+pid 230: not signalled: it catches no SIGUSR2 yet \(its handler is not installed\), so the signal could end it; it ends when its render work ends/);
+  assert.match(text, /engine-host\s+pid 201: not signalled: its caught-signal mask could not be read .*; run `mawsd restart --engine-host`.*, then run start again/);
+  assert.match(text, /The day has not started: a running process does not report/);
+});
+
+test('the caught-signal mask: SIGUSR2 is bit 30 of the kernel\'s p_sigcatch, and a pid not read is unknown', () => {
+  assert.deepEqual(parseCaught('967 60004602\n968 20004602\n999999 -\n'), new Map([[967, true], [968, false]]));
+});
+
+// Two throwaway node processes, one with a SIGUSR2 listener and one without, read through the developer tools' python3
+const developer = (() => {
+  if (process.platform !== 'darwin') return null;
+  try {
+    const path = execFileSync('/usr/bin/xcode-select', ['-p'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    return existsSync(join(path, 'usr', 'bin', 'python3')) ? path : null;
+  } catch {
+    return null;
+  }
+})();
+
+test('the caught-signal mask as this Mac\'s kernel records it', { skip: developer === null && 'needs macOS with the developer tools' }, async () => {
+  const child = (code) => spawn(process.execPath, ['-e', `${code}; process.stdout.write('ready\\n'); setInterval(() => {}, 1000)`], { stdio: ['ignore', 'pipe', 'ignore'] });
+  const listening = child("process.on('SIGUSR2', () => {})");
+  const plain = child('');
+  try {
+    await Promise.all([once(listening.stdout, 'data'), once(plain.stdout, 'data')]);
+    assert.deepEqual(caughtMasks([listening.pid, plain.pid, 0x7ffffff0]), new Map([[listening.pid, true], [plain.pid, false]]));
+  } finally {
+    listening.kill();
+    plain.kill();
+  }
 });
 
 test('start refuses with mawsd not running, and over an earlier reading\'s files', async () => {
@@ -488,11 +521,11 @@ test('summarize revalidates before every signal: a daemon whose pid turned over 
   assert.deepEqual(summary.heapByOwner.mawsd, { unavailable: 'its snapshot did not arrive in time' });
 });
 
-test('summarize stops a replacement that started its probe from the switch during the wait, once it is ready', async () => {
+test('summarize stops a replacement that started its probe from the switch during the wait', async () => {
   mkdirSync(dir, { mode: 0o700 });
   writeDay(dir);
   writeFileSync(join(profile, 'load-probe.json'), JSON.stringify({ dir, until: ORIGIN + 3_600_000 }));
-  const { deps, kills, killedAt, state } = fakeDeps();
+  const { deps, kills, state } = fakeDeps();
   const replacedAt = ORIGIN + 5_000;
   const sleep = deps.sleep;
   deps.sleep = async (ms) => {
@@ -504,8 +537,31 @@ test('summarize stops a replacement that started its probe from the switch durin
   };
   assert.equal(await summarize({ profile, dir: null, snapshotWaitMs: 30_000 }, deps), 0);
   assert.deepEqual(kills.map(([pid]) => pid).sort(), [100, 201, 220]); // the replacement, not the pid that left
-  const [, at] = killedAt.find(([pid]) => pid === 220);
-  assert.ok(at - startedMs(lstartOf(replacedAt)) >= 60_000, 'signalled only once it had been up for the readiness bound');
+});
+
+test('summarize stops by evidence of probing, not by start time: in the removal\'s ps second, the one with a line file', async () => {
+  mkdirSync(dir, { mode: 0o700 });
+  writeDay(dir);
+  writeFileSync(join(profile, 'load-probe.json'), JSON.stringify({ dir, until: ORIGIN + 3_600_000 }));
+  const { deps, kills, log, state } = fakeDeps({ uncaught: [201] });
+  const ps = deps.ps;
+  deps.ps = () => {
+    if (!existsSync(join(profile, 'load-probe.json')) && !state.rows.some((row) => row.pid === 220)) {
+      // at the removal: mawsd restarted as 220 800 ms before it, read the switch and wrote a line; a pty host started
+      // just after it, read none. ps prints both in the removal's second
+      const second = lstartOf(Math.floor(deps.now() / 1_000) * 1_000);
+      state.rows = [
+        ...state.rows.filter((row) => row.pid !== 200),
+        { pid: 220, ppid: 1, start: second, args: `${exe()} --disable-sigusr1 ${asar()}/out/main/mawsd.js run --unit --dir ${profile}/mawsd` },
+        { pid: 210, ppid: 220, start: second, args: `maws-pty-host --disable-sigusr1 ${asar()}/out/main/pty.js --detached ${profile}/mawsd/pty-host` },
+      ];
+      writeFileSync(join(dir, 'mawsd-220.jsonl'), `${JSON.stringify({ at: deps.now() - 800, role: 'mawsd', pid: 220 })}\n`);
+    }
+    return ps();
+  };
+  assert.equal(await summarize({ profile, dir: null, snapshotWaitMs: 10_000 }, deps), 0);
+  assert.deepEqual(kills.map(([pid]) => pid).sort(), [100, 220]); // never 210, which reads no switch; never 201, which catches no SIGUSR2
+  assert.match(log.join('\n'), /engine-host \(pid 201\) was not signalled: it catches no SIGUSR2 yet .*; its probe stops at its expiry/);
 });
 
 test('summarize keeps a directory that holds anything but the probe\'s files', async () => {
