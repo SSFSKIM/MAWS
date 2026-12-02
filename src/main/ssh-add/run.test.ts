@@ -119,7 +119,7 @@ describe('§11: the run, step by step', () => {
   // prompt's reply in an error): no failure, Technical details or log line holds an answer given on the run
   it('an answer given on the run is in no failure, Technical details or log line, whatever the machine printed back', async () => {
     const SECRET = 'correct-horse-7';
-    const signedIn = async (machine: Parameters<typeof world>[0]['machine'] = {}) => {
+    const signedIn = async (machine: NonNullable<Parameters<typeof world>[0]>['machine'] = {}) => {
       const h = await world({ machine });
       h.questions = [{ kind: 'password', origin: { kind: 'host', host: 'build-box', destination: true }, again: false }];
       const started = await h.run.start(ADD(), WINDOW);
