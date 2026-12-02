@@ -8,10 +8,10 @@
 // requests through the real card's renderer, so the waiting question's form stands in the row of its call (Proof 3,
 // `synthetic/questions`). UX wave U2b (M6): `foldsFile` hands the transcript the runs of a to-human folds file as its stored
 // summaries, as the session's slot hands it what the window read of the mod's file, so a scene measures the labelled
-// record lines. UX wave U3b, landing 2 (M11): once a scene asks (`keys`), the session's transcript opts into the transcript
-// keys as a session pane's does, and `key` runs one on it as the app's handler would (its find bar, its prompt steps and
-// arrows); until then it is mounted as before, so the measured scenes that compare base and landing read the same mount;
-// `deriveTurn` times one turn's derivation for the measured scenes of find.
+// record lines. UX wave U3b, landing 2 (M11): once a scene asks (`transcriptKeys`), the session's transcript opts into the
+// transcript keys as a session pane's does, and `key` runs one on it as the app's handler would (its find bar, its prompt
+// steps and arrows); until then it is mounted as before, so the measured scenes that compare base and landing read the
+// same mount; `deriveTurn` times one turn's derivation for the measured scenes of find.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import type { AppSessionId, AttentionId, MessageUuid } from '@shared/graph/ids';
@@ -179,11 +179,11 @@ export function Harness() {
         flushSync(() => setStored(runs ?? []));
         return runs === null ? null : runs.length;
       },
-      keys: (on) => flushSync(() => setKeys(on)),
+      transcriptKeys: (on) => flushSync(() => setKeys(on)),
       key: (id) => {
         current();
         const controls = paneControlsIn(document.body);
-        if (!controls) throw new Error('no transcript registered its keys (a scene opts in with `keys(true)`)');
+        if (!controls) throw new Error('no transcript registered its keys (a scene opts in with `transcriptKeys(true)`)');
         PANE_KEYS[id](controls);
       },
       deriveTurn: (n) => {

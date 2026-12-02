@@ -53,7 +53,7 @@ export interface HarnessApi {
   // UX wave U3b, landing 2 (M11): the page's one transcript opts into the transcript keys as a session pane's does (its
   // controls registered, its arrows between messages), or out again; off until a scene asks, so a scene that never uses
   // them (the measured anchoring scene, read base against landing) mounts the transcript as before
-  keys(on: boolean): void;
+  transcriptKeys(on: boolean): void; // not `keys`: the #panel page's key counts own that name
   // One of the five keys, as the app's handler runs it once it has picked the session pane (`PANE_KEYS`, with the
   // keyboard's argument), on that transcript; throws while it has not opted in. A scene's keys never reach the menu, so
   // a scene stands for the key through this

@@ -2426,7 +2426,7 @@ test('the last answer before the owner’s next prompt offers Copy, Fork from he
 const harnessKey = (page: Page, id: TranscriptKey) => page.evaluate((key) => (window as unknown as HarnessWindow).__maws_harness.key(key), id);
 // The harness's transcript opted into the five keys, as a session pane's is; a scene that uses them asks first (off by
 // default, so the measured scenes read base against landing mount the transcript as base does)
-const harnessKeys = (page: Page, on = true) => page.evaluate((value) => (window as unknown as HarnessWindow).__maws_harness.keys(value), on);
+const harnessKeys = (page: Page, on = true) => page.evaluate((value) => (window as unknown as HarnessWindow).__maws_harness.transcriptKeys(value), on);
 const FIND_CLIPS = 'events/find-clips';
 
 // The list at its top, settled: a new query's current match is then its first (decision 30)
