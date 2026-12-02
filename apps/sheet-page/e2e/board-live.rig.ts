@@ -696,11 +696,8 @@ test('the board live: a terminal session assigns the human tasks and is answered
         const after = await chatSince(scratch, started);
         const fresh = newEvents(baseline, after);
         expect(doneNoticeProblems(fresh, { notice, session: sid }), 'exactly one new event: the Done’s notice, to the asker').toEqual([]);
-        // the task shows the note: read from the scratch's shell, as the run's other commands are, with no model turn (the
-        // notice already carried the note to the session, checked above)
-        const shown = await boardSminos(scratch, ['task', 'show', ids.console]);
-        expect(shown.status, `\`task show\` from the scratch: ${shown.stderr.trim()}`).toBe(0);
-        expect(shown.stdout, 'the note, in the task as shown').toContain(TYPED.done);
+        // the note in the task is read below with the outcome (`task show --json`, which writes nothing); no model turn is
+        // asked for it, since the notice already carried the note to the session, checked above
         const pinned = pinnedModelProblems(rows().slice(rowsBefore), config.model);
         if (pinned.length > 0) throw new SetupFault(`the woken session’s calls: ${pinned.join('; ')}`);
         // both outcomes by the keys their verdicts named: the Done sent as a notice that woke the asker, both shown to it
