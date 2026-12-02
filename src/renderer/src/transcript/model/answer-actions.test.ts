@@ -223,7 +223,7 @@ describe('what Copy takes', () => {
 // whether Edit may be drawn against the running launch.
 describe('Edit above a compaction', () => {
   /** A compaction boundary the engine host's normaliser produced in launch `launch`, as its row id carries it. */
-  const madeBy = (of: string | null, launch: string, seq: number): Row => ({ ...compaction(of), id: `boundary:app-1:${launch}:${seq}:0` as RowId });
+  const madeBy = (of: string | null, launch: string, seq: number): Row => ({ ...compaction(of), id: `boundary:app-1:${launch}:${seq}:0` as RowId }) as Row;
   const ids = (rows: Row[], i: number) => compactionsCrossed(rows, i).map(String);
 
   it('a rewind crosses every boundary drawn after the row, but a /compact bubble’s own', () => {

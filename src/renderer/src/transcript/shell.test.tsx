@@ -73,7 +73,7 @@ describe('the answer’s Fork', () => {
 describe('the running launch', () => {
   it('is registered, and reads the status’s launch while its process runs', () => {
     expect(registeredActions().useRunningLaunch).toBe(useRunningLaunch);
-    const id = at('app-launch');
+    const id = at('app-launch') as AppSessionId;
     const { result } = renderHook(() => useRunningLaunch(id));
     expect(result.current).toBeNull(); // no status in this window
     act(() => useSessions.setState({ engine: new Map([[id, { ...status(id), launchId: 'L1', process: 'ready' }]]) }));

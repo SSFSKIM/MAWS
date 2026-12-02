@@ -62,7 +62,7 @@ const sourceOf = (events: SessionEvent[]): TranscriptSource => ({ key: at(`app-e
 
 // The session's engine status as the sessions store would hold it: its launch and its process
 const useStatus = create<{ launchId: string; process: 'ready' | 'exiting' | 'exited' } | null>(() => null);
-const useRunningLaunch = vi.fn((_appSessionId: AppSessionId) => useStatus((status) => (status === null || status.process !== 'ready' ? null : status.launchId)));
+const useRunningLaunch = vi.fn((appSessionId: AppSessionId) => (void appSessionId, useStatus((status) => (status === null || status.process !== 'ready' ? null : status.launchId))));
 
 async function mount(actions: Partial<TranscriptActions>) {
   const source = sourceOf(twoProcesses());
