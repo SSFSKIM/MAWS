@@ -6,6 +6,7 @@
 import { useEffect } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionPhase } from '@shared/ipc/schema/session';
+import type { EngineSessionStatus } from '@shared/engine/status'; // UX wave U3b, landing 2
 import type { Slots } from '../app/slots';
 import { machineFor } from '../ipc/machine';
 import { registerSlot } from '../app/slots';
@@ -52,6 +53,10 @@ export const ShellTranscript: Slots['transcript'] = ({ appSessionId, agentId, wa
 // tab carries no session; its machine is the chip's row's session's (P5 O6 M4), else the local one.
 export const openFileInTab = (path: string, line?: number, appSessionId: AppSessionId | null = null) =>
   useLayout.getState().openTab({ kind: 'file', path, line: line ?? null, appSessionId: null, machine: machineFor(appSessionId) });
+
+// RED (decision 35, Interfaces §P): the running launch, not read yet
+export const runningLaunchOf = (status: EngineSessionStatus | undefined): string | null => (void status, null);
+export const useRunningLaunch = (appSessionId: AppSessionId): string | null => (void appSessionId, null);
 
 export function connectTranscript(): () => void {
   registerSlot('transcript', ShellTranscript);

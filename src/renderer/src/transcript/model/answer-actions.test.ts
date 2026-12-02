@@ -6,7 +6,7 @@ import type { MessageUuid } from '@shared/graph/ids';
 import { describe, expect, it } from 'vitest';
 import { loadJournal } from '../../../../../test/support/fixtures';
 import { journalToEvents } from '../dev/journal';
-import { aboveLastCompaction, answerActionsOf, answerMarkdownOf } from './answer-actions';
+import { aboveLastCompaction, answerActionsOf, answerMarkdownOf, compactionLaunchesOf, compactionsCrossed, editCrossing } from './answer-actions';
 import { rowsOf } from './derive';
 import { turnId as turnIdOf } from './keys';
 import { applyEvents, createState, withUi } from './reduce';
@@ -214,5 +214,76 @@ describe('what Copy takes', () => {
 
   it('is empty for a turn the store does not hold', () => {
     expect(answerMarkdownOf(session(), turnIdOf.ofMessage('missing' as MessageUuid))).toBe('');
+  });
+});
+
+// UX wave U3b, landing 2 (decision 35, Interfaces §P, Acceptance 28; ticket 698): a rewind in place onto a message above a
+// compaction works only in the engine process that made every boundary it crosses (Engine facts, 22 and 23). Which
+// boundaries a rewind crosses, which launch made each (read from the boundary's id in the engine host's form), and
+// whether Edit may be drawn against the running launch.
+describe('Edit above a compaction', () => {
+  /** A compaction boundary the engine host's normaliser produced in launch `launch`, as its row id carries it. */
+  const madeBy = (of: string | null, launch: string, seq: number): Row => ({ ...compaction(of), id: `boundary:app-1:${launch}:${seq}:0` as RowId });
+  const ids = (rows: Row[], i: number) => compactionsCrossed(rows, i).map(String);
+
+  it('a rewind crosses every boundary drawn after the row, but a /compact bubble’s own', () => {
+    const rows = [prompt('1'), madeBy(null, 'L1', 10), prompt('2'), command('3', '/compact'), madeBy('3', 'L2', 20), output('o3', '3'), prompt('4')];
+    expect(rows.map((_, i) => ids(rows, i))).toEqual([
+      ['boundary:app-1:L1:10:0', 'boundary:app-1:L2:20:0'],
+      ['boundary:app-1:L2:20:0'],
+      ['boundary:app-1:L2:20:0'],
+      [], // the /compact bubble: its own boundary is written before it
+      [],
+      [],
+      [],
+    ]);
+    // on the file's routes the boundary is drawn before the command's rows: nothing to drop
+    const file = [prompt('1'), compaction(null), command('2', '/compact'), output('o2', null), prompt('3')];
+    expect(file.map((_, i) => compactionsCrossed(file, i).length)).toEqual([1, 0, 0, 0, 0]);
+  });
+
+  it('is one reading with aboveLastCompaction: it holds exactly where a rewind crosses one', () => {
+    for (const rows of [
+      [prompt('1'), answer('a1', '1'), compaction(null), prompt('2'), compaction(null), prompt('3')],
+      [command('1', '/compact'), prompt('2'), command('3', '/compact'), compaction('3'), output('o3', '3')],
+      [prompt('1'), prompt('2'), divider('2'), compaction('2')],
+      [prompt('1'), command('2', '/compact'), compaction('2'), output('o2', '2'), prompt('3'), compaction(null), prompt('4')],
+    ])
+      expect(rows.map((_, i) => aboveLastCompaction(rows, i))).toEqual(rows.map((_, i) => compactionsCrossed(rows, i).length > 0));
+  });
+
+  /** Each message's entry as `[its turn, the launches of the boundaries its rewind crosses]`, in the list's order. */
+  const launches = (rows: Row[], discarded: readonly TurnId[] = []) => [...compactionLaunchesOf(rows, discarded)].map(([id, made]) => [String(id).replace('user:', ''), made]);
+
+  it('names, for each message above a compaction, the launch that made each boundary it crosses; null where the id is a transcript file’s', () => {
+    const rows = [prompt('1'), answer('a1', '1'), madeBy(null, 'L1', 10), prompt('2'), answer('a2', '2'), compaction(null), prompt('3'), answer('a3', '3')];
+    expect(launches(rows)).toEqual([['1', ['L1', null]], ['2', [null]]]);
+    expect(launches([prompt('1'), answer('a1', '1')])).toEqual([]); // no boundary: no entry
+  });
+
+  it('gives a /compact bubble no entry for its own boundary, and an automatic compaction’s prompt one', () => {
+    expect(launches([prompt('1'), command('2', '/compact'), madeBy('2', 'L1', 10), output('o2', '2'), prompt('3')])).toEqual([['1', ['L1']]]);
+    expect(launches([prompt('1'), prompt('2'), divider('2'), madeBy('2', 'L1', 10), answer('a2', '2')])).toEqual([['1', ['L1']], ['2', ['L1']]]);
+  });
+
+  it('reads the live branch only: a boundary of a rewound branch is crossed by no message', () => {
+    const rows = [prompt('1'), prompt('2'), madeBy('2', 'L1', 10), prompt('3')];
+    expect(launches(rows, [turn('2')!])).toEqual([]);
+  });
+
+  it('draws Edit only while the running launch made every boundary the rewind crosses', () => {
+    expect(editCrossing(['L1'], 'L1')).toBe(true);
+    expect(editCrossing(['L1', 'L1'], 'L1')).toBe(true); // several compactions in one process (probe 7b)
+    expect(editCrossing(['L1'], 'L2')).toBe(false); // a later process: the engine refuses (Engine facts, 23)
+    expect(editCrossing(['L0', 'L1'], 'L1')).toBe(false); // the running process never held a message above an earlier one's boundary
+    expect(editCrossing([null], 'L1')).toBe(false); // a boundary read from the transcript file: the window cannot tell
+    expect(editCrossing(['L1'], null)).toBe(false); // no running process, or no status in this window
+  });
+
+  it('two boundaries of two launches: Edit between them and not above the first, while the second’s launch runs', () => {
+    const rows = [prompt('1'), madeBy(null, 'L0', 10), prompt('2'), madeBy(null, 'L1', 4), prompt('3')];
+    const crossed = compactionLaunchesOf(rows);
+    expect([...crossed].map(([id, made]) => [String(id), editCrossing(made, 'L1')])).toEqual([['user:1', false], ['user:2', true]]);
+    expect(crossed.has('user:3' as RowId)).toBe(false); // below the last boundary: today's Edit
   });
 });

@@ -105,6 +105,12 @@ export interface TranscriptActions {
     /** Forks in place from before `rewindTo` (null: the whole conversation). Opens the fork's tab or says why not; never throws. */
     run(appSessionId: AppSessionId, rewindTo: MessageUuid | null): Promise<void>;
   };
+  // UX wave U3b, landing 2 (decision 35, Interfaces §P; ticket 698): Edit above a compaction is drawn only while the
+  // session's running process made every boundary its rewind crosses. Optional, with no default: a mount that omits it
+  // (the desk, another machine's terminal session) draws no Edit above any compaction.
+  /** The launch of the session's engine process while it runs (its status's `launchId`, the process neither `exiting` nor
+   *  `exited`); null when it does not run or this window holds no status for it. A hook. */
+  useRunningLaunch?(appSessionId: AppSessionId): string | null;
 }
 
 // UX wave U1c (the U1c document, Interfaces §D): what the control under a blocked call's line is given: the row's cell (a
@@ -250,6 +256,38 @@ export class AnswerActionsStore implements AnswerActionsSource {
   }
 }
 
+// UX wave U3b, landing 2 (decision 35, Interfaces §P): whether Edit may be drawn on a message above a compaction. The mount
+// publishes, once per change of its list, the launches that made the boundaries each such message's rewind crosses, and
+// its running launch as it changes; a message's entry is whether that launch made every one. A message with no entry is
+// below every compaction. A row reads its own entry, so a change of either re-renders only the rows whose entry changed.
+export interface EditAboveSource {
+  subscribe(listener: () => void): () => void;
+  get(id: RowId): boolean | undefined;
+}
+export class EditAboveStore implements EditAboveSource {
+  private crossed: ReadonlyMap<RowId, readonly (string | null)[]> = new Map();
+  private running: string | null = null;
+  private entries = new Map<RowId, boolean>();
+  private listeners = new Set<() => void>();
+  get = (id: RowId) => this.entries.get(id);
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+  publish(crossed: ReadonlyMap<RowId, readonly (string | null)[]>): void {
+    this.crossed = crossed;
+    this.settle();
+  }
+  setRunningLaunch(launch: string | null): void {
+    if (launch === this.running) return;
+    this.running = launch;
+    this.settle();
+  }
+  private settle(): void {
+    void this.crossed; // RED: weighs nothing yet
+  }
+}
+
 export interface TranscriptContextValue {
   storeKey: string;
   variant: 'session' | 'child';
@@ -268,6 +306,7 @@ export interface TranscriptContextValue {
   // ("Your message"): a session another member owns names its owners
   promptAuthor?: (row: { id: string; messageUuid: string | null }) => string | null;
   answerActions?: AnswerActionsSource; // additive (UX wave U3b): absent outside a mounted transcript, which places none
+  editAbove?: EditAboveSource; // additive (UX wave U3b, landing 2): absent outside a mounted transcript, whose rows keep today's Edit
   // additive (board ticket 789): keep a row where it is on screen for the given time while rows above it open or close;
   // the mounted list's, absent outside one
   keepInPlace?: (rowId: RowId, ms: number) => void;
@@ -289,6 +328,13 @@ export const rowElementId = (idPrefix: string, rowId: string) => `${idPrefix}-${
 // E1: the app session a row belongs to: the store key is the session's id, or `<appSessionId>:<agentId>` for a child's
 // transcript (ipcSource), whose rows act on the parent session; null outside a mounted transcript.
 export const useRowSession = (): AppSessionId | null => sessionOfStoreKey(useContext(TranscriptContext).storeKey);
+const NO_SOURCE = () => () => {};
+/** UX wave U3b, landing 2 (decision 35): the row's entry of its mount's Edit rule above a compaction; undefined below every
+ *  compaction and outside a mounted transcript. */
+export function useEditAbove(id: RowId): boolean | undefined {
+  const source = useContext(TranscriptContext).editAbove;
+  return useSyncExternalStore(source?.subscribe ?? NO_SOURCE, () => source?.get(id));
+}
 /** The session of a transcript's store key (`<appSessionId>` or `<appSessionId>:<agentId>`); null for none. */
 export const sessionOfStoreKey = (storeKey: string): AppSessionId | null =>
   storeKey === '' ? null : ((storeKey.includes(':') ? storeKey.slice(0, storeKey.indexOf(':')) : storeKey) as AppSessionId);

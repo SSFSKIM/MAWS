@@ -59,6 +59,24 @@ export function aboveLastCompaction(rows: readonly Row[], index: number): boolea
   return !(row.kind === 'user' && row.turnId !== null && row.turnId === rows[boundary]!.turnId && commandLineOf(row.text)?.command === 'compact');
 }
 
+/** RED: the compaction boundaries a rewind to the drawn row at `index` crosses (decision 35, Interfaces §P). */
+export function compactionsCrossed(rows: readonly Row[], index: number): RowId[] {
+  void [rows, index];
+  return [];
+}
+
+/** RED: for each owner's message a rewind to which crosses a compaction boundary, the launch that made each. */
+export function compactionLaunchesOf(rows: readonly Row[], discarded: readonly TurnId[] = []): Map<RowId, readonly (string | null)[]> {
+  void [rows, discarded];
+  return new Map();
+}
+
+/** RED: whether Edit may be drawn on a message whose rewind crosses boundaries made by `launches`. */
+export function editCrossing(launches: readonly (string | null)[], running: string | null): boolean {
+  void [launches, running];
+  return true;
+}
+
 /**
  * Placement only: for each drawn answer row that gets the action row, its turn and the message to fork from (the id of
  * the owner's next turn-opening prompt, or null under the list's last answer). Rows not in the map get none.
