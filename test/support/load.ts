@@ -236,10 +236,10 @@ const counterName = (qualified: string) => qualified.slice(qualified.indexOf(':'
  * A window's counts: each hop by session per second (H0 the engine host's frames, H1 its batches out, H2 mawsd's, H3
  * main's to the windows, H4 the page's payloads, validations and listener runs), spawns, listings and reads per minute,
  * the attributed timers in ms per second; and the readings LOAD_COUNT_BUDGET holds (Acceptance 3, 4 and 5).
- * `emitted` is each streaming session's frames as its stub counted them; `roots` the checkouts a visible consumer holds.
+ * `roots` is the number of checkouts a visible consumer holds.
  */
-export function countReadings(input: { counters: Record<string, number>; renderer: Record<string, number>; seconds: number; sessions: SceneSessions; emitted: Record<string, number>; roots: number }): { metrics: Record<string, Metric>; readings: Record<string, number | null> } {
-  const { counters, renderer, seconds, sessions, emitted, roots } = input;
+export function countReadings(input: { counters: Record<string, number>; renderer: Record<string, number>; seconds: number; sessions: SceneSessions; roots: number }): { metrics: Record<string, Metric>; readings: Record<string, number | null> } {
+  const { counters, renderer, seconds, sessions, roots } = input;
   const metrics: Record<string, Metric> = {};
   const perSecond = (n: number) => round(n / seconds);
   const perMinute = (n: number) => round((n * 60) / seconds);
@@ -275,7 +275,6 @@ export function countReadings(input: { counters: Record<string, number>; rendere
   const gitForms = [...byName].filter(([name]) => name.startsWith('spawn.git.') && name !== 'spawn.git.ms' && !name.endsWith('.ms'));
   const readings: Record<string, number | null> = {
     'status.out.unchanged': sessions.live.filter((s) => !sessions.streaming.includes(s)).reduce((sum, s) => sum + hop('engine-host', 'status.out', s), 0),
-    'h0.unmatched': sessions.streaming.filter((s) => Math.abs(frames(s) - (emitted[s] ?? 0)) > Math.max(1, (emitted[s] ?? 0) * 0.01)).length,
     'h1.unshown-share': share(...batches.h1),
     'h2.unshown-share': share(...batches.h2),
     'h3.unshown-share': share(...batches.h3),
@@ -284,6 +283,15 @@ export function countReadings(input: { counters: Record<string, number>; rendere
     'spawn.git.other': perMinute(gitForms.filter(([name]) => name !== 'spawn.git.status').reduce((sum, [, n]) => sum + n, 0)) / roots,
   };
   return { metrics, readings };
+}
+
+/**
+ * H0's parity over a whole run (Acceptance 4): the streaming sessions whose stream rows the engine host received
+ * (`frames.in.stream_event#<session>` at its last line, the streams over) differ from what their stubs wrote by more than
+ * 1%. Read over the run, since the probe's lines and the stubs' counts are taken at different moments of a window's edge.
+ */
+export function h0Unmatched(received: Record<string, number>, written: Record<string, number>, streaming: readonly string[]): number {
+  return streaming.filter((s) => Math.abs((received[s] ?? 0) - (written[s] ?? 0)) > Math.max(1, (written[s] ?? 0) * 0.01)).length;
 }
 
 // ---- the counted budget --------------------------------------------------------------------------------------------
@@ -338,13 +346,23 @@ export function budgetCheck(readings: Record<string, Record<string, number | nul
 
 // ---- the validity checks -------------------------------------------------------------------------------------------
 
+// One directive a stub was given: what it played, and how far (a directive under way has no end yet).
+export interface StubDirective {
+  profile: string;
+  seconds: number;
+  startedAt: number;
+  endedAt: number | null;
+  playedSeconds: number;
+  append?: boolean;
+}
+
 // A stub's counts file (test/support/latency-engine-stub.mjs's load mode, Interfaces §B), one per stub process.
 export interface StubCounts {
   sessionId: string;
   pid: number;
   at: number;
   frames: Record<string, number>;
-  directives: { profile: string; seconds: number; startedAt: number; endedAt: number | null; playedSeconds: number }[];
+  directives: StubDirective[];
   prompts: { asked: number; answered: number };
   transcriptBytes: number;
   toolWrites: number;
@@ -358,14 +376,14 @@ const sumFrames = (counts: readonly StubCounts[]) => {
 };
 
 /** Each streaming session's stub emitted the profile's frame mix (each kind within 5%) and completed every directive given. */
-export function frameMixCheck(sessions: readonly { id: string; counts: readonly StubCounts[]; given: number }[], expected: (profile: string, seconds: number) => Record<string, number>): Validity {
+export function frameMixCheck(sessions: readonly { id: string; counts: readonly StubCounts[]; given: number }[], expected: (directive: StubDirective) => Record<string, number>): Validity {
   const problems: string[] = [];
   for (const { id, counts, given } of sessions) {
     const directives = counts.flatMap((c) => c.directives);
     const done = directives.filter((d) => d.endedAt !== null).length;
     if (done < given) problems.push(`${id} completed ${done} of ${given} directives`);
     const want: Record<string, number> = {};
-    for (const d of directives) for (const [kind, n] of Object.entries(expected(d.profile, d.endedAt === null ? d.playedSeconds : d.seconds))) want[kind] = (want[kind] ?? 0) + n;
+    for (const d of directives) for (const [kind, n] of Object.entries(expected(d))) want[kind] = (want[kind] ?? 0) + n;
     const got = sumFrames(counts);
     for (const kind of new Set([...Object.keys(want), ...Object.keys(got)])) {
       const w = want[kind] ?? 0;

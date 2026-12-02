@@ -191,6 +191,14 @@
     "test/support/prestart-latency.ts", // ticket 851, M5: the prestart measure's arms, counted runs, medians and bound
     "test/support/load-transcript.ts", // perf-under-load M16: the long transcript the pinned engine resumes
     "test/support/release-cost.ts", // perf-under-load M16: the prefix compared, the cache lifetime, the verdict
+    "test/support/load.ts", // perf-under-load M1: the load scene's windows, summary, validity, budget and baseline
+    "test/support/load-profile.d.mts", // perf-under-load M1: the stream planner the stub plays and the scene counts against
+    "test/support/load-trace.ts", // perf-under-load M1: the switch diagnostic's parts from a trace
+    "test/support/load-prices.ts", // perf-under-load M1: the price list of the spawned forms
+    "test/support/heap-summary.ts", // perf-under-load M1: the owners diagnostic's heap summary
+    "test/support/fixtures.ts", // perf-under-load M1: the scene's ClaudeUsage directory is the redacted fixture
+    "scripts/load-compare.d.mts", // perf-under-load M1: the stop rule and the landing table
+    "scripts/heap-owners.d.mts", // perf-under-load M1: through heap-summary.ts
     "scripts/resume-times.d.mts", // perf-under-load M16: the real-profile reading's rule for a launch's time to ready
     "test/support/loopback-pipe.ts", // P5 O15 M2b: the remote scene's pipes, with the states a sleep leaves (§I)
     "test/support/main-log.ts", // P5 O15 M2b: the wake case's reading of main.log, mawsd.log and host.log

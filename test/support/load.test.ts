@@ -14,6 +14,7 @@ import {
   burstCheck,
   countReadings,
   frameMixCheck,
+  h0Unmatched,
   loadVoid,
   probeDelta,
   productRefusal,
@@ -123,20 +124,21 @@ describe('the counted readings and their budget', () => {
     'mawsd:spawn.git.remote': 2,
     'mawsd:files.list': 6,
   };
-  const emitted = { s1: 121, s2: 140, s3: 0 };
   test('each hop by session per second, the unshown share of the shown session’s batches, and spawns per minute', () => {
-    const r = countReadings({ counters, renderer: { 'ipc.in.session.eventBatch': 1800, 'ipc.validate.session.eventBatch': 1800, 'ipc.listener.session.eventBatch': 14400 }, seconds: 60, sessions, emitted, roots: 1 });
+    const r = countReadings({ counters, renderer: { 'ipc.in.session.eventBatch': 1800, 'ipc.validate.session.eventBatch': 1800, 'ipc.listener.session.eventBatch': 14400 }, seconds: 60, sessions, roots: 1 });
     expect(r.metrics['h0.frames#s1']).toEqual({ value: 2.0167, unit: '/s' }); // to four places
     expect(r.metrics['h1.batches#s3']).toEqual({ value: 2.5, unit: '/s' });
     expect(r.metrics['h4.listeners']).toEqual({ value: 240, unit: '/s' });
     expect(r.readings['h1.unshown-share']).toBeCloseTo((590 / 600) * 100);
     expect(r.readings['h2.unshown-share']).toBe(50);
     expect(r.readings['h3.unshown-share']).toBe(0);
-    expect(r.readings['h0.unmatched']).toBe(1); // s2's host received 118 of the 140 its stub emitted
     expect(r.readings['status.out.unchanged']).toBe(2);
     expect(r.readings['spawn.git.status']).toBe(24);
     expect(r.readings['spawn.git.other']).toBe(6);
     expect(r.readings['files.list']).toBe(6);
+  });
+  test('H0 over the run: a streaming session whose rows reached the host other than as its stub wrote them', () => {
+    expect(h0Unmatched({ s1: 1_000, s2: 980, s3: 0 }, { s1: 1_005, s2: 1_000, s3: 0 }, ['s1', 's2', 's3'])).toBe(1); // s2 off by 2%
   });
   test('a pending count asserts nothing; a ceiling is held; an unread count under a ceiling is a miss; a reached target is said', () => {
     const budget = {
@@ -160,7 +162,10 @@ describe('the counted readings and their budget', () => {
 });
 
 describe('the validity checks', () => {
-  const expected = (profile: string, seconds: number) => (profile === 'realistic' ? { ping: 66 * seconds, delta: 34 * seconds } : { delta: 49 * seconds });
+  const expected = (d: { profile: string; seconds: number; endedAt: number | null; playedSeconds: number }) => {
+    const seconds = d.endedAt === null ? d.playedSeconds : d.seconds;
+    return d.profile === 'realistic' ? { ping: 66 * seconds, delta: 34 * seconds } : { delta: 49 * seconds };
+  };
   const counts = (over: Partial<StubCounts> = {}): StubCounts => ({ sessionId: 's1', pid: 1, at: 0, frames: { ping: 660, delta: 340 }, directives: [{ profile: 'realistic', seconds: 10, startedAt: 0, endedAt: 10_000, playedSeconds: 10 }], prompts: { asked: 4, answered: 4 }, transcriptBytes: 1_000, toolWrites: 3, ...over });
   test('the frame mix: within 5% of the profile for what was played, every directive given completed', () => {
     expect(frameMixCheck([{ id: 's1', counts: [counts()], given: 1 }], expected).ok).toBe(true);

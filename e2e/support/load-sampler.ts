@@ -1,0 +1,116 @@
+// The load scene's outside readings (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, M1; Design §1, "What
+// the measured scene records"): every 5 s, for every process of the tree, its physical footprint, CPU time and wakeups
+// through test/support/daemon-idle.ts's reader; the app's own processes labelled from app.getAppMetrics() and the web
+// contents that live in them, the detached ones from the process table by argv0, stub engines and browser tab renderers
+// labelled apart; and the machine's 1-minute load every 30 s. A base build without the probe is read the same way, so
+// these are the readings both arms of Landing 1's comparison carry.
+import { execFileSync } from 'node:child_process';
+import { appendFileSync } from 'node:fs';
+import { loadavg } from 'node:os';
+import type { ElectronApplication } from '@playwright/test';
+import { readFootprints } from '../../test/support/daemon-idle';
+import type { ProcSample, Sample } from '../../test/support/load';
+
+export interface AppProcesses {
+  metrics: { pid: number; type: string }[];
+  contents: { pid: number; type: string; web: boolean }[]; // web: a page from the network (a browser tab), not the app's own
+}
+
+/** The app's processes and its web contents' pids, read in main. */
+export async function appProcesses(app: ElectronApplication): Promise<AppProcesses> {
+  return app.evaluate(({ app: electronApp, webContents }) => ({
+    metrics: electronApp.getAppMetrics().map((m) => ({ pid: m.pid, type: m.type })),
+    contents: webContents.getAllWebContents().map((w) => ({ pid: w.getOSProcessId(), type: w.getType(), web: /^https?:/.test(w.getURL()) })),
+  }));
+}
+
+// A detached process's role by its argv0 (src/main/hosts, src/mawsd): the engine host runs as `maws-supervisor`.
+const DETACHED: Record<string, string> = { mawsd: 'mawsd', 'maws-supervisor': 'engine-host', 'maws-pty-host': 'pty-host', 'maws-session-host': 'session-host' };
+
+/** Every process of the scene's tree with its role; `root` is a path every process MAWS starts for the scratch profile names. */
+export function labelProcesses(table: readonly { pid: number; command: string }[], root: string, app: AppProcesses): { pid: number; role: string }[] {
+  const out = new Map<number, string>();
+  for (const { pid, command } of table) {
+    if (!command.includes(root)) continue;
+    if (command.includes('latency-engine-stub.mjs')) out.set(pid, 'stub');
+    else if (command.includes('--render-host') || command.includes('/render-host')) out.set(pid, 'render-host');
+    else {
+      const argv0 = command.split(' ')[0]!.split('/').at(-1)!;
+      if (argv0 in DETACHED) out.set(pid, DETACHED[argv0]!);
+    }
+  }
+  const tabs = new Set(app.contents.filter((c) => c.web).map((c) => c.pid));
+  const windows = new Set(app.contents.filter((c) => !c.web && c.type === 'window').map((c) => c.pid));
+  for (const { pid, type } of app.metrics) {
+    if (out.has(pid)) continue;
+    const role = type === 'Browser' ? 'main' : type === 'GPU' ? 'gpu' : type === 'Utility' ? 'utility' : type === 'Tab' ? (tabs.has(pid) ? 'tab' : windows.has(pid) ? 'renderer' : 'renderer.other') : `app.${type.toLowerCase().replaceAll(' ', '-')}`;
+    out.set(pid, role);
+  }
+  return [...out].map(([pid, role]) => ({ pid, role }));
+}
+
+export function processTable(): { pid: number; command: string }[] {
+  return execFileSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+    .split('\n')
+    .map((line) => /^\s*(\d+)\s+(.*)$/.exec(line))
+    .filter((m): m is RegExpExecArray => m !== null)
+    .map((m) => ({ pid: Number(m[1]), command: m[2]! }));
+}
+
+/** One sample of every labelled process: footprint, CPU in ms and wakeups, cumulative; null where the reader failed. */
+export function readSample(procs: readonly { pid: number; role: string }[], at: number, window: string | null): Sample {
+  if (procs.length === 0) return { at, window, procs: [] };
+  const { processes, machine } = readFootprints(procs.map((p) => p.pid));
+  const { numer, denom } = machine.timebase;
+  return {
+    at,
+    window,
+    procs: procs.map(({ pid, role }): ProcSample => {
+      const read = processes.get(pid);
+      if (!read || 'errno' in read) return { pid, role, footprintKiB: null, cpuMs: null, wakeups: null };
+      return { pid, role, footprintKiB: read.footprintKiB, cpuMs: (read.cpuTicks * numer) / denom / 1e6, wakeups: read.idleWakeups + read.interruptWakeups };
+    }),
+  };
+}
+
+/**
+ * The sampler: every `everyMs` a sample of the tree into `file` (samples.jsonl) and memory, labelled with the window
+ * `current()` names, and every 30 s the machine's load. A reading that fails is said once in the samples, never thrown,
+ * so a process that exits between the table and the reader does not end the run.
+ */
+export function startSampler(o: { app: () => ElectronApplication | null; root: string; file: string; arm: number; current: () => string | null; everyMs?: number }) {
+  const samples: Sample[] = [];
+  const host: { at: number; load1: number }[] = [];
+  let stopped = false;
+  let busy = false;
+  const tick = async () => {
+    if (busy || stopped) return;
+    busy = true;
+    try {
+      const app = o.app();
+      if (app === null) return;
+      const procs = labelProcesses(processTable(), o.root, await appProcesses(app));
+      const sample = readSample(procs, Date.now(), o.current());
+      samples.push(sample);
+      appendFileSync(o.file, `${JSON.stringify({ arm: o.arm, ...sample })}\n`);
+    } catch (error) {
+      appendFileSync(o.file, `${JSON.stringify({ arm: o.arm, at: Date.now(), error: String(error).slice(0, 200) })}\n`);
+    } finally {
+      busy = false;
+    }
+  };
+  const load = () => host.push({ at: Date.now(), load1: loadavg()[0]! });
+  load();
+  const timers = [setInterval(() => void tick(), o.everyMs ?? 5_000), setInterval(load, 30_000)];
+  void tick();
+  return {
+    samples,
+    host,
+    /** One sample now, outside the period (a window's edge). */
+    now: tick,
+    stop: () => {
+      stopped = true;
+      for (const t of timers) clearInterval(t);
+    },
+  };
+}
