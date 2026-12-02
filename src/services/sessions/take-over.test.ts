@@ -7,12 +7,15 @@ import { releaseHolder, type TakeOverDeps } from './take-over';
 
 const APP = 'app-w7' as AppSessionId;
 const S = '11111111-1111-4111-8111-111111111111' as SessionId;
+const NEXT = '22222222-2222-4222-8222-222222222222' as SessionId; // board 940: the session S continues in
 const TERMINAL: ForeignHolder = { kind: 'terminal', pid: 4242 };
 const JOB: ForeignHolder = { kind: 'background_job', pid: 4343, jobId: 'abcd1234' };
 
 // A host whose registry answers `holders` until the test clears it, and whose process table holds `reserved`.
 // `reads`, when given, answers the registry's successive reads in turn (the last one repeating).
-function host(initial: ForeignHolder[], reserved = false, entrypoint: string | undefined = 'cli', reads: ForeignHolder[][] | null = null) {
+// A read's row is under S unless it names its session (board 940: a successor's custody, listed under the successor)
+type Read = ForeignHolder | { sessionId: SessionId; holder: ForeignHolder };
+function host(initial: ForeignHolder[], reserved = false, entrypoint: string | undefined = 'cli', reads: Read[][] | null = null) {
   let holders = initial;
   let read = 0;
   const calls: CommandName[] = [];
@@ -22,7 +25,7 @@ function host(initial: ForeignHolder[], reserved = false, entrypoint: string | u
     if (name === 'engine.sessions') value = reserved ? [status(APP)] : [];
     else if (name === 'fs.holders') {
       const now = reads === null ? holders : reads[Math.min(read++, reads.length - 1)];
-      value = { refreshedAt: '2026-10-01T18:00:00.000Z', holders: now.map((holder) => ({ sessionId: S, appSessionId: APP, holder, cwd: '/w', ...(entrypoint === undefined ? {} : { entrypoint }) })) };
+      value = { refreshedAt: '2026-10-01T18:00:00.000Z', holders: now.map((one) => ({ sessionId: 'sessionId' in one ? one.sessionId : S, appSessionId: APP, holder: 'sessionId' in one ? one.holder : one, cwd: '/w', ...(entrypoint === undefined ? {} : { entrypoint }) })) };
     }
     else if (name === 'engine.binaryInfo') value = { path: '/pinned/claude', testedVersion: '2.1.283', version: '2.1.283', ok: true, error: null };
     return { ok: true, value } as CommandResult<CommandName>;
@@ -113,8 +116,9 @@ describe('take over a session another process holds', () => {
     it('is refused with reason changed, and nothing is signalled or stopped', async () => {
       const signal = vi.fn();
       const runStop = vi.fn(async () => {});
-      for (const reads of [[[CUSTODY]], [[JOB], [CUSTODY]], [[TERMINAL], [CUSTODY]]]) {
-        const outcome = await releaseHolder(deps(host([], false, 'cli', reads), { signal, runStop }), { engineSessionId: S, appSessionId: APP, expected: reads[0][0] });
+      // the last: ← lands between the two reads, and the second finds the successor's custody, listed under the successor
+      for (const reads of [[[CUSTODY]], [[JOB], [CUSTODY]], [[TERMINAL], [CUSTODY]], [[TERMINAL], [{ sessionId: NEXT, holder: CUSTODY }]]] as Read[][][]) {
+        const outcome = await releaseHolder(deps(host([], false, 'cli', reads), { signal, runStop }), { engineSessionId: S, appSessionId: APP, expected: reads[0][0] as ForeignHolder });
         expect(outcome).toEqual({ status: 'refused', reason: 'changed', message: 'The session is moving to the background; try again in a moment.' });
       }
       expect(signal).not.toHaveBeenCalled();

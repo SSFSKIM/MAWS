@@ -15,7 +15,7 @@ import { isTranscriptMissing } from '@shared/ipc/schema/fs';
 import { EffortSchema } from '@shared/engine/launch-spec';
 import { resolveStorePaths, slugOf } from '../../engine-host/fs/paths';
 import type { ProjectStore } from '../index/projects';
-import { emptyProgress, hostCall, realOrSelf, reservationOf } from './context';
+import { emptyProgress, HostError, hostCall, realOrSelf, reservationOf } from './context';
 import { describeConversation, enumerateConversation, type DeletionManifests } from './delete-manifest';
 import { canonicalPath, holderAuthority } from './holders';
 import type { Setup } from './setup-steps';
@@ -139,8 +139,10 @@ async function stillItsOwn(s: Setup, appSessionId: AppSessionId, seen: SessionRe
     try {
       next = await hostCall(s.dispatch, 'fs.continuation', { sessionId: record.engineSessionId });
     } catch (error) {
-      if (!(error instanceof Error && isTranscriptMissing(error.message))) return { unread: true };
-      next = null; // no file: nothing of it to lose
+      // no file: nothing of it to lose; an engine host too old to know the read (§8): the delete it had before
+      const older = error instanceof HostError && error.code === 'unknown_command';
+      if (!older && !(error instanceof Error && isTranscriptMissing(error.message))) return { unread: true };
+      next = null;
     }
     if (next !== null && s.sessions.continuation(record.engineSessionId, next.successor)?.state !== 'apart') {
       const verdict = await holderAuthority({ dispatch: s.dispatch, sessions: s.sessions }, { engineSessionId: next.successor, appSessionId });

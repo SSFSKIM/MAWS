@@ -59,6 +59,7 @@ export class FakeEngineHost {
   readonly table = new Map<string, EngineSessionStatus>();
   readonly events = new Map<string, SessionEvent[]>();
   readonly forgotten: string[] = [];
+  readonly unknown = new Set<string>(); // board 940: commands this host is too old to know (an older build's engine host)
   readonly continuations = new Map<string, { successor: SessionId; at: number } | 'missing' | 'unreadable' | null>(); // board 940: fs.continuation's answers; absent, none
   relay: RelayHealth = OK_RELAY;
   capabilities: readonly string[] | null = PEER_CAPABILITIES.engineHost; // P5 O7 M9: the welcome's list; null, no host connected
@@ -179,6 +180,7 @@ export class FakeEngineHost {
     this.calls.push({ name, input });
     this.onCall?.(name);
     if (this.unavailable) return { ok: false, error: { code: 'host_unavailable', message: 'the engine host is not connected' } };
+    if (this.unknown.has(name)) return { ok: false, error: { code: 'unknown_command', message: `unknown command: ${name}` } }; // an older host's answer
     try {
       return { ok: true, value: (await this.answer(name, input as Record<string, unknown>)) as never };
     } catch (error) {

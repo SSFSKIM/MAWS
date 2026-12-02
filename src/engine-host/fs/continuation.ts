@@ -9,6 +9,7 @@ import { open, realpath, type FileHandle } from 'node:fs/promises';
 import { basename, sep } from 'node:path';
 import type { SessionId } from '@shared/graph/ids';
 import { Discovery } from './discovery';
+import { isMissing } from './sidecars';
 import type { StorePaths } from './paths';
 import { continuationLine, isConversationLine } from './summarize';
 
@@ -18,12 +19,23 @@ const CHUNK_BYTES = 1024 * 1024;
 export class NotInStore extends Error {}
 
 // A session's transcript, for the exact reads and the registry's `/background` rule alike: where `listed` says it lies,
-// else where a look under `projects/` finds it; null when it lies nowhere. Refused (NotInStore) when its realpath lies
-// outside the store's `projects/` (a link is judged by its target). The reads themselves refuse what is not a regular
-// file, without waiting on it.
+// else (or when that path is gone) where a look under `projects/` finds it; null only when that look, which rejects on a
+// folder it cannot list (board 940, M2's review: null is absence), finds it nowhere. Refused (NotInStore) when its
+// realpath lies outside the store's `projects/` (a link is judged by its target). The reads themselves refuse what is
+// not a regular file, without waiting on it.
 export async function storeTranscript(paths: StorePaths, sessionId: SessionId, listed?: string): Promise<string | null> {
-  const path = listed ?? (await new Discovery(paths).find(new Set([sessionId]))).get(sessionId);
-  if (path === undefined) return null;
+  if (listed !== undefined) {
+    try {
+      return await inStore(paths, sessionId, listed);
+    } catch (error) {
+      if (!isMissing(error)) throw error; // moved or gone since it was listed: looked for afresh
+    }
+  }
+  const path = (await new Discovery(paths).find(new Set([sessionId]), { strict: true })).get(sessionId);
+  return path === undefined ? null : inStore(paths, sessionId, path);
+}
+
+async function inStore(paths: StorePaths, sessionId: SessionId, path: string): Promise<string> {
   const [real, root] = await Promise.all([realpath(path), realpath(paths.projects)]);
   if (!real.startsWith(root + sep)) throw new NotInStore(`transcript outside the engine store: ${sessionId}`);
   return path;

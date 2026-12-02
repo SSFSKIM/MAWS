@@ -67,8 +67,10 @@ export async function releaseHolder(deps: TakeOverDeps, q: { engineSessionId: Se
   if (verdict.live === 'none' || q.engineSessionId === null) return released(); // it exited meanwhile: nothing to end
   // The registry read again (liveness and the pid's start time checked) right before acting: only a row that names the
   // confirmed process is acted on. None left: the holder exited; another one: it is not the process confirmed.
-  const rows = (await hostCall(deps.dispatch, 'fs.holders', { sessionIds: [q.engineSessionId], directories: null })).holders.filter((row) => row.sessionId === q.engineSessionId);
-  if (rows.some((r) => isCustody(r.holder))) return refused('changed', MOVING); // board 940
+  const fresh = (await hostCall(deps.dispatch, 'fs.holders', { sessionIds: [q.engineSessionId], directories: null })).holders;
+  // board 940: custody anywhere in the answer, the successor's listed under it, refuses before the exact-id rows are read
+  if (fresh.some((r) => isCustody(r.holder))) return refused('changed', MOVING);
+  const rows = fresh.filter((row) => row.sessionId === q.engineSessionId);
   const row = rows.find((r) => (r.holder.kind === 'terminal' || r.holder.kind === 'background_job') && sameHolder(r.holder, q.expected));
   if (row === undefined) {
     const other = rows.find((r) => r.holder.kind === 'terminal' || r.holder.kind === 'background_job')?.holder as ForeignHolder | undefined;

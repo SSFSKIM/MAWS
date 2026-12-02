@@ -2,13 +2,14 @@
 // that the summary's two windows cannot answer: its last `continued-in` row wherever it lies, whether a conversation row
 // begins past an offset, and whether the transcript ends with the row (the registry's `/background` rule, §2).
 import { execFileSync } from 'node:child_process';
-import { appendFile, copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, copyFile, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FIXTURE_DIR } from '../../../test/support/fixtures';
-import { readContinuation, readConversationPast, readEndingContinuation } from './continuation';
+import { readContinuation, readConversationPast, readEndingContinuation, storeTranscript } from './continuation';
+import type { StorePaths } from './paths';
 import { HEAD_TAIL_BYTES, summarize } from './summarize';
 
 // A file's summary from its two windows, as discovery reads them, the tail's start aligned when the byte before it ends a line.
@@ -150,5 +151,40 @@ describe('the exact reads of a transcript', () => {
     await expect(readConversationPast(join(dir, `${OTHER}.jsonl`), 0)).rejects.toThrow();
     const path = await file(user('u1'));
     await expect(readConversationPast(path, 10_000)).rejects.toThrow(/shorter/);
+  });
+});
+
+// Board 940 (M2's review): the exact reads' lookup, whose null the index takes as absence: it never answers null for a
+// transcript that is there and was not seen.
+describe('where a session\'s transcript lies, for the exact reads', () => {
+  let root: string;
+  let paths: StorePaths;
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'maws-store-'));
+    paths = { configHome: root, projects: join(root, 'projects'), sessions: join(root, 'sessions'), jobs: join(root, 'jobs'), tasks: join(root, 'tasks'), taskOutput: join(root, 'tmp') };
+    await mkdir(join(paths.projects, '-a'), { recursive: true });
+    await mkdir(join(paths.projects, '-b'), { recursive: true });
+  });
+  afterEach(async () => {
+    await chmod(join(paths.projects, '-b'), 0o755).catch(() => {});
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it('looks afresh when the listed path is gone: a transcript moved to another folder is found there', async () => {
+    const listed = join(paths.projects, '-a', `${X}.jsonl`);
+    await writeFile(listed, user('u1'));
+    expect(await storeTranscript(paths, X as never, listed)).toBe(listed);
+    const moved = join(paths.projects, '-b', `${X}.jsonl`);
+    await rename(listed, moved);
+    expect(await storeTranscript(paths, X as never, listed)).toBe(moved);
+    await rm(moved);
+    expect(await storeTranscript(paths, X as never, listed)).toBeNull();
+  });
+
+  // root reads a folder whatever its mode
+  it.skipIf(process.getuid?.() === 0)('rejects, rather than answering it nowhere, when a project folder cannot be listed', async () => {
+    await writeFile(join(paths.projects, '-b', `${X}.jsonl`), user('u1'));
+    await chmod(join(paths.projects, '-b'), 0o000);
+    await expect(storeTranscript(paths, X as never)).rejects.toThrow(/EACCES|EPERM/);
   });
 });

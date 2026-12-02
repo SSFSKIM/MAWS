@@ -104,7 +104,9 @@ export class Discovery {
   // U8c-1 (M1 decision 4): where each asked-for session's transcript lies now, from the names in every project folder
   // (one readdir per folder, no stat); a transcript under two folders (a move caught between its two renames' ends) is
   // the one written last, which alone is stat'ed. A session whose transcript lies nowhere is absent from the answer.
-  async find(sessionIds: ReadonlySet<SessionId>): Promise<Map<SessionId, string>> {
+  // Board 940: `strict` (the exact reads' lookup, whose absence is an answer, M2's review): a folder that cannot be listed
+  // or a candidate that cannot be stat'ed rejects instead of being passed over.
+  async find(sessionIds: ReadonlySet<SessionId>, { strict = false }: { strict?: boolean } = {}): Promise<Map<SessionId, string>> {
     const found = new Map<SessionId, string[]>();
     if (sessionIds.size === 0) return new Map();
     const slugs = await readdirOrEmpty(this.paths.projects);
@@ -112,6 +114,7 @@ export class Discovery {
       slugs.filter((entry) => entry.isDirectory()).map(async ({ name: slug }) => {
         const dir = join(this.paths.projects, slug);
         const entries = await readdirOrEmpty(dir).catch((error: unknown) => {
+          if (strict) throw error;
           console.error(`[fs] cannot list ${dir}:`, error instanceof Error ? error.message : error);
           return [];
         });
@@ -125,7 +128,7 @@ export class Discovery {
     const answer = new Map<SessionId, string>();
     await Promise.all(
       [...found].map(async ([sessionId, paths]) => {
-        const path = paths.length === 1 ? paths[0] : await writtenLast(paths);
+        const path = paths.length === 1 ? paths[0] : await writtenLast(paths, strict);
         if (path !== null) answer.set(sessionId, path);
       }),
     );
@@ -237,13 +240,14 @@ async function readdirOrEmpty(dir: string) {
   }
 }
 
-// The one of `paths` modified last; null when none is there any longer.
-async function writtenLast(paths: readonly string[]): Promise<string | null> {
+// The one of `paths` modified last; null when none is there any longer. `strict`: a stat that fails otherwise rejects.
+async function writtenLast(paths: readonly string[], strict = false): Promise<string | null> {
   const stated = await Promise.all(
     paths.map(async (path) => {
       try {
         return { path, mtimeMs: (await stat(path)).mtimeMs };
       } catch (error) {
+        if (strict && !isMissing(error)) throw error;
         if (!isMissing(error)) console.error(`[fs] cannot stat ${path}:`, error instanceof Error ? error.message : error);
         return null;
       }

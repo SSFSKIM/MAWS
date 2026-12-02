@@ -38,7 +38,9 @@ type Registry = { sessionId: SessionId; holder: Holder }[];
 function scriptedHost(disk: Map<SessionId, File>, holders: Registry | Promise<Registry> = []) {
   const listeners = new Map<string, Set<Listener>>();
   const reads: { name: CommandName; sessionId: SessionId }[] = [];
-  let readsHeld: Promise<void> | null = null; // the exact reads wait while it is out
+  let readsHeld: Promise<void> | null = null; // the exact reads wait while it is out (of `heldFor` only, when set)
+  let heldFor: SessionId | null = null;
+  let older = false; // an engine host too old to know the exact reads (§8)
   const host: SourceHost = {
     dispatch: vi.fn(async (_owner, name, input) => {
       const ok = (value: unknown) => ({ ok: true, value }) as CommandResult<CommandName>;
@@ -47,7 +49,8 @@ function scriptedHost(disk: Map<SessionId, File>, holders: Registry | Promise<Re
       if (name === 'fs.continuation' || name === 'fs.conversationPast') {
         const { sessionId, offset } = input as { sessionId: SessionId; offset?: number };
         reads.push({ name, sessionId });
-        if (readsHeld !== null) await readsHeld;
+        if (older) return { ok: false, error: ipcError('unknown_command', `unknown command: ${name}`) } as CommandResult<CommandName>;
+        if (readsHeld !== null && (heldFor === null || heldFor === sessionId)) await readsHeld;
         const file = disk.get(sessionId);
         if (file?.fail === true) return { ok: false, error: ipcError('internal', `EACCES reading ${sessionId}`) } as CommandResult<CommandName>;
         if (file === undefined) return { ok: false, error: ipcError('internal', `${TRANSCRIPT_MISSING} ${sessionId}`) } as CommandResult<CommandName>;
@@ -69,13 +72,18 @@ function scriptedHost(disk: Map<SessionId, File>, holders: Registry | Promise<Re
     host,
     reads,
     // the exact reads asked from now on wait until the answer is released
-    holdReads(): () => void {
+    holdReads(only: SessionId | null = null): () => void {
       let release: () => void = () => {};
       readsHeld = new Promise((resolve) => (release = resolve));
+      heldFor = only;
       return () => {
         readsHeld = null;
+        heldFor = null;
         release();
       };
+    },
+    olderHost(): void {
+      older = true;
     },
     fire<N extends EventName>(name: N, payload: EventPayload<N>) {
       const checked = validateEventPayload(name, payload);
@@ -664,6 +672,40 @@ describe('the source continues a session', () => {
       await holder(fake, Y, WORKER);
       expect(rows().map((r) => [r.appId, r.engineSessionId, r.holder])).toEqual([[own, Y, WORKER]]);
       expect(s().continuation(X, Y)).toMatchObject({ clearTo: 150 * 1024 + 500 });
+    });
+
+    it('a summary showing the row settles a fact whose read from the seam failed: Y held then re-points', async () => {
+      const own = s().upsertFromSummary(at(X)).record.appId;
+      const fake = await begin();
+      await discover(fake, moved(X, Y));
+      disk.set(X, { row: { successor: Y, at: 480 }, size: 900, fail: true });
+      await discover(fake, at(X, { size: 900 })); // past the window: its read from the seam fails
+      disk.set(X, { row: { successor: Y, at: 480 }, size: 1_000 });
+      await discover(fake, moved(X, Y, { size: 1_000 })); // the row in the window again, nothing written past it
+      await holder(fake, Y, WORKER);
+      expect(rows().map((r) => [r.appId, r.engineSessionId, r.holder])).toEqual([[own, Y, WORKER]]);
+    });
+
+    it('and a read from the seam still out when such a summary arrives answers nothing', async () => {
+      const own = s().upsertFromSummary(at(X)).record.appId;
+      const fake = await begin();
+      await discover(fake, moved(X, Y));
+      disk.set(X, { row: { successor: Y, at: 480 }, size: 900, rowsFrom: 600 }); // what the late read will say
+      const release = fake.holdReads(X);
+      await discover(fake, at(X, { size: 900 })); // its read from the seam is out
+      await discover(fake, moved(X, Y, { size: 1_000 })); // the row in the window, nothing written past it
+      release();
+      await settle();
+      await holder(fake, Y, WORKER);
+      expect(rows().map((r) => [r.appId, r.engineSessionId, r.holder])).toEqual([[own, Y, WORKER]]);
+    });
+
+    it('with an engine host too old to know the exact reads, a new transcript is a row of its own as before (§8)', async () => {
+      s().upsertFromSummary(at(X));
+      const fake = await begin();
+      fake.olderHost();
+      await discover(fake, at(Y, { birthtimeMs: 2_000 }));
+      expect(ids().sort()).toEqual([X, Y].sort());
     });
 
     it('a kept summary is retired when a newer one of the same transcript applies: its hold\'s end does not write it over', async () => {

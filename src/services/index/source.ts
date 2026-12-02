@@ -757,6 +757,7 @@ export class IndexSessionSource implements SessionSource {
     for (const facts of [...this.waiting.values()]) {
       for (const fact of [...facts.values()]) {
         if (fact.from !== summary.sessionId) continue;
+        this.doubted.delete(`${fact.from} ${fact.to}`); // the row in the window settles what a read from the seam was asked (its answer is dropped)
         if (own !== null && own.to === fact.to) this.wait({ ...own, source: fact.source });
         else if (fact.source === 'transcript' || summary.continuedIn === fact.to) this.unwait(fact);
       }
@@ -788,6 +789,7 @@ export class IndexSessionSource implements SessionSource {
   }
 
   private unwait(fact: Fact): true {
+    this.doubted.delete(`${fact.from} ${fact.to}`); // a read still out about it answers nothing now
     const facts = this.waiting.get(fact.to);
     facts?.delete(fact.from);
     if (facts?.size === 0) this.waiting.delete(fact.to);
@@ -1031,7 +1033,8 @@ export class IndexSessionSource implements SessionSource {
     try {
       const result = await this.host.dispatch('engine-host', name, input);
       if (result.ok) return result.value as CommandOutput<N>;
-      return isTranscriptMissing(result.error.message) ? 'missing' : undefined;
+      // an engine host too old to know the reads (§8) answers as one with no file would: the index does as it did before them
+      return result.error.code === 'unknown_command' || isTranscriptMissing(result.error.message) ? 'missing' : undefined;
     } catch {
       return undefined;
     }

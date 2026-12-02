@@ -944,6 +944,14 @@ describe('session service', () => {
       expect(await h.service.remove(record.appId, false)).toEqual({ status: 'deleted', trashed: [transcript] });
     });
 
+    it('with an engine host too old to know the backstop read, a delete goes ahead as it did before (§8)', async () => {
+      h.trustDirectory(h.work);
+      const transcript = h.writeTranscript(h.work, OLD);
+      const record = h.index.sessions.upsertFromSummary(summary({ sessionId: OLD, directory: h.work, transcriptPath: transcript, slug: '-work' })).record;
+      h.host.unknown.add('fs.continuation');
+      expect(await h.service.remove(record.appId, false)).toEqual({ status: 'deleted', trashed: [transcript] });
+    });
+
     it('a re-point landing during the last check before the Trash stops the delete, and leaves no manifest behind', async () => {
       h.trustDirectory(h.work);
       const transcript = h.writeTranscript(h.work, OLD);
