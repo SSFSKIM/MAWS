@@ -266,6 +266,7 @@ export function factsOf(m: Machine, machineKeyId: string | null): MachineFacts {
     keys: m.wrapper && m.running && m.keysUnread !== true ? { enrollment: m.enrollment, name: m.name, org: m.org, ref: m.ref, delegated: m.delegated, keyId: machineKeyId } : null,
     claude: m.claude,
     unusualPath: false,
+    userland32: null,
     diagnostic: null,
   };
 }

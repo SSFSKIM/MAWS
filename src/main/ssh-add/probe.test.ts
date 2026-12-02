@@ -59,6 +59,7 @@ describe('readProbe: each fact, by key (A17)', () => {
       claude: false,
       unusualPath: false,
       unitUnreadable: null,
+      userland32: null,
       diagnostic: null,
     } satisfies MachineFacts);
   });
@@ -186,7 +187,7 @@ describe('the probe script under this machine’s /bin/sh', () => {
   const linuxHost = (bin: string, libc: 'glibc' | 'musl') => {
     stub(bin, 'uname', 'case "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac');
     stub(bin, 'id', 'echo probe');
-    if (libc === 'glibc') stub(bin, 'getconf', '[ "$1" = GNU_LIBC_VERSION ] && echo "glibc 2.31"');
+    if (libc === 'glibc') stub(bin, 'getconf', 'case "$1" in GNU_LIBC_VERSION) echo "glibc 2.31" ;; LONG_BIT) echo 64 ;; *) exit 1 ;; esac');
     else {
       stub(bin, 'getconf', 'exit 1');
       stub(bin, 'ldd', 'echo "musl libc (x86_64)" >&2; echo "Version 1.2.4" >&2; exit 1');
@@ -272,6 +273,20 @@ describe('the probe script under this machine’s /bin/sh', () => {
     expect(facts.freeBytes).toBeGreaterThan(0);
     expect(refuseMachine(facts, { glibc: '2.28' })).toBeNull();
     expect(tree(home)).toEqual(before);
+  });
+
+  it('reads the userland’s word size, and looks for the 64-bit loader only where getconf does not say it', async () => {
+    const { home, bin } = scratch();
+    linuxHost(bin, 'glibc');
+    stub(bin, 'uname', 'case "$1" in -s) echo Linux ;; -m) echo aarch64 ;; esac');
+    stub(bin, 'getconf', 'case "$1" in GNU_LIBC_VERSION) echo "glibc 2.31" ;; LONG_BIT) echo 32 ;; *) exit 1 ;; esac'); // armhf's
+    const env = { HOME: home, PATH: `${bin}:/usr/bin:/bin`, SHELL: '/bin/sh' };
+    const armhf = await probeMachine(localSession(env));
+    expect(armhf.userland32).toContain('32-bit');
+    expect(refuseMachine(armhf, { glibc: '2.28' })).toMatchObject({ reason: 'unsupported', values: { arch: 'aarch64' } });
+    stub(bin, 'getconf', 'case "$1" in GNU_LIBC_VERSION) echo "glibc 2.31" ;; *) exit 1 ;; esac');
+    const script = await localSession(env).run({ script: PROBE_SCRIPT });
+    expect(script.stdout).toMatch(/^loader=(yes|no) \/lib\/ld-linux-aarch64\.so\.1$/m);
   });
 
   it('refuses a unit whose drop-in points it at another profile, as the manager reports it', async () => {
@@ -551,6 +566,18 @@ describe('refuseMachine (A16, A18, A20)', () => {
     expect(refuseMachine({ ...base, arch: 'arm64' }, pack)).toBeNull();
     expect(targetOf(base)).toEqual({ platform: 'linux', arch: 'x64' });
     expect(targetOf({ ...base, arch: 'aarch64' })).toEqual({ platform: 'linux', arch: 'arm64' });
+  });
+
+  it('refuses a 64-bit kernel over a 32-bit userland before anything is copied (A18): getconf LONG_BIT, else the 64-bit loader', () => {
+    const armhf = readProbe(linux('arch=aarch64', 'long_bit=32'));
+    expect(targetOf(armhf)).toBeNull();
+    expect(refuseMachine(armhf, pack)).toMatchObject({ reason: 'unsupported', values: { os: 'Linux', arch: 'aarch64' }, technical: expect.stringContaining('32-bit') });
+    const noLoader = readProbe(linux('arch=aarch64', 'long_bit=', 'loader=no /lib/ld-linux-aarch64.so.1'));
+    expect(refuseMachine(noLoader, pack)).toMatchObject({ reason: 'unsupported', technical: expect.stringContaining('/lib/ld-linux-aarch64.so.1') });
+    expect(refuseMachine(readProbe(linux('arch=aarch64', 'long_bit=64')), pack)).toBeNull();
+    expect(refuseMachine(readProbe(linux('arch=aarch64', 'long_bit=', 'loader=yes /lib/ld-linux-aarch64.so.1')), pack)).toBeNull();
+    // musl has no glibc loader: it stays musl's refusal
+    expect(refuseMachine(readProbe(linux('libc=musl', 'loader=no /lib64/ld-linux-x86-64.so.2')), pack)).toMatchObject({ reason: 'old-glibc', values: { libc: 'musl' } });
   });
 
   it('refuses another OS or processor, with what it is', () => {

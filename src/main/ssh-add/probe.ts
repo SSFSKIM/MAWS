@@ -32,7 +32,7 @@
 // from `current/package.json`, and judged here by the rule `mawsd install` judges it by (`releaseIdentity` in
 // src/mawsd/release.ts): `mawsd.sha` 40 lower-case hex, `mawsd.order` present and null or a positive safe integer.
 //
-// What is supported (A18): Linux on x64 or arm64 with glibc at or above the pack's floor and a systemd user manager, and
+// What is supported (A18): Linux on x64 or arm64, its userland 64-bit too, with glibc at or above the pack's floor and a systemd user manager, and
 // a Mac that runs MAWS; a unit of another profile is refused (A20), and so is a path no remote command can quote (A16).
 // `orderBuilds` is this Mac's early answer to how the machine's build stands to the app's (A35); the one that decides is
 // made on the machine, under the install's lock.
@@ -72,6 +72,18 @@ export const PROBE_SCRIPT = String.raw`probe() {
     say claude no
   fi
   [ "$os" = Linux ] || return 0
+  bits=$(getconf LONG_BIT 2>/dev/null)
+  say long_bit "$bits"
+  if [ -z "$bits" ]; then
+    case "$(uname -m 2>/dev/null)" in
+      x86_64|amd64) loader=/lib64/ld-linux-x86-64.so.2 ;;
+      aarch64|arm64) loader=/lib/ld-linux-aarch64.so.1 ;;
+      *) loader= ;;
+    esac
+    if [ -n "$loader" ]; then
+      if [ -e "$loader" ]; then say loader "yes $loader"; else say loader "no $loader"; fi
+    fi
+  fi
   libc=$(getconf GNU_LIBC_VERSION 2>/dev/null)
   if [ -n "$libc" ]; then
     say libc "$libc"
@@ -232,12 +244,27 @@ function libcOf(value: string | undefined): MachineFacts['libc'] {
   return glibc ? { kind: 'glibc', version: glibc[1]! } : null;
 }
 
+/**
+ * Why a Linux userland is not 64-bit (A18), or null: a 64-bit kernel may run a 32-bit userland (an armhf one on aarch64),
+ * where `uname -m` and glibc both pass and the pack's Node cannot start. `getconf LONG_BIT` is the userland's own word
+ * size; only where it says nothing, the glibc 64-bit loader of the kernel's processor must be there (musl has none, and
+ * keeps musl's refusal).
+ */
+function userland32Of(values: Map<string, string>, libc: MachineFacts['libc']): string | null {
+  const bits = values.get('long_bit');
+  if (bits === '32') return 'the userland is 32-bit (getconf LONG_BIT is 32)';
+  if (bits !== undefined && bits !== '') return null;
+  const loader = /^no (\/\S+)$/.exec(values.get('loader') ?? '');
+  return loader !== null && libc?.kind === 'glibc' ? `the 64-bit loader ${loader[1]} is not there` : null;
+}
+
 /** The script's output read as facts; `status` and `keys` are the wrapper's, so null here. */
 export function readProbe(stdout: string): MachineFacts {
   const values = lines(stdout);
   const os = values.get('os') ?? '';
   const free = Number(values.get('free_kb'));
   const identityRef = values.get('identity_ref');
+  const libc = libcOf(values.get('libc'));
   return {
     os,
     arch: values.get('arch') ?? '',
@@ -245,13 +272,14 @@ export function readProbe(stdout: string): MachineFacts {
     home: values.get('home') ?? '',
     homeWritable: values.get('home_writable') === 'yes',
     freeBytes: values.get('free_kb') !== undefined && values.get('free_kb') !== '' && Number.isSafeInteger(free) && free >= 0 ? free * 1024 : null,
-    libc: libcOf(values.get('libc')),
+    libc,
     userManager: yesNo(values.get('user_manager')),
     linger: yesNo(values.get('linger')),
     ...unitOf(values, stdout.split('\n').flatMap((line) => (line.startsWith('unit_unreadable=') ? [line.slice('unit_unreadable='.length)] : []))),
     profile: values.has('profile') ? normalPath(values.get('profile')!) : '',
     wrapper: values.get('wrapper') ? normalPath(values.get('wrapper')!) : null,
     unusualPath: values.get('unusual_path') === 'yes',
+    userland32: os === 'Linux' ? userland32Of(values, libc) : null,
     ref: identityRef !== undefined && REF.test(identityRef) ? identityRef : null,
     installed: installedOf(values, os),
     status: null,
@@ -339,7 +367,7 @@ async function bounded(session: SshSession, wrapper: string, command: 'status' |
 export function targetOf(facts: MachineFacts): { platform: 'linux' | 'darwin'; arch: 'x64' | 'arm64' } | null {
   const arch = facts.arch === 'x86_64' || facts.arch === 'amd64' ? 'x64' : facts.arch === 'aarch64' || facts.arch === 'arm64' ? 'arm64' : null;
   if (arch === null) return null;
-  if (facts.os === 'Linux') return { platform: 'linux', arch };
+  if (facts.os === 'Linux') return facts.userland32 === null ? { platform: 'linux', arch } : null;
   if (facts.os === 'Darwin') return { platform: 'darwin', arch };
   return null;
 }
@@ -356,7 +384,7 @@ const versionAtLeast = (found: string, floor: string): boolean => {
  */
 export function refuseMachine(facts: MachineFacts, pack: { glibc: string } | null): MachineFailure | null {
   const target = targetOf(facts);
-  if (target === null) return machineFailure('unsupported', { os: facts.os, arch: facts.arch });
+  if (target === null) return machineFailure('unsupported', { os: facts.os, arch: facts.arch }, facts.userland32 ?? '');
   if (facts.unusualPath || [facts.home, facts.profile, facts.wrapper ?? ''].some(unquotable)) return machineFailure('unusual-home', { home: facts.home });
   if (target.platform === 'darwin') {
     if (facts.wrapper === null) return machineFailure('mac-no-maws');

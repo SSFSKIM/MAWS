@@ -32,6 +32,7 @@ export type MachineFacts = {
   keys: { enrollment: Enrollment; name: string | null; org: string | null; ref: string; delegated: boolean; keyId: string | null } | null; // null: not read (no wrapper, not running, or no answer this reads)
   claude: boolean;
   unusualPath: boolean; // the home or the profile holds what no command or line can carry: a newline or a single quote (A16)
+  userland32: string | null; // why a Linux userland is not 64-bit, under whatever kernel (A18); null when it is or is not known
   diagnostic: string | null; // what a probe command that did not answer as it should printed, bounded
 };
 

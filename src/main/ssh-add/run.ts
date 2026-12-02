@@ -387,7 +387,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     if (!at(run, 'checking')) return;
     run.facts = facts;
     const target = targetOf(facts);
-    if (target === null) return fail(run, 'unsupported', 'checking', { values: { os: facts.os, arch: facts.arch }, technical: facts.diagnostic ?? '' });
+    if (target === null) return fail(run, 'unsupported', 'checking', { values: { os: facts.os, arch: facts.arch }, technical: [facts.userland32, facts.diagnostic].filter(Boolean).join('\n') });
     run.platform = target.platform;
     run.arch = target.arch;
     if (run.purpose === 'update') return checkUpdate(run, facts);
