@@ -184,6 +184,10 @@ export type Harness = {
   openFailure: { reason: string; technical: string } | null;
   /** The opening never answers until aborted. */
   openHangs: boolean;
+  /** The check, in place of the machine's facts read directly (the real probe, say, over the run's session). */
+  probeWith: ((session: SshSession) => Promise<MachineFacts>) | null;
+  /** What a command answers, before the machine's model does; null to leave it to the model. */
+  commands: ((command: string) => { code: number; stdout?: string; stderr?: string } | null) | null;
   /** What an aborted opening does before it rejects (its own teardown: the master joined, the askpass files removed). */
   openTeardown: (() => Promise<void>) | null;
   /** What a session's close does before it is closed (the master's teardown). */
@@ -357,6 +361,8 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
     answers: [],
     openFailure: null,
     openHangs: false,
+    probeWith: null,
+    commands: null,
     openTeardown: null,
     closeTeardown: null,
     installs: 0,
@@ -467,6 +473,8 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
   let keysReads = 0;
   const wrapperSession = () => {
     const s = scriptedSession(async (command, stdin) => {
+      const answered = h.commands?.(command) ?? null;
+      if (answered !== null) return answered;
       const m = h.machine;
       if (command.includes("'keys' '--json'")) {
         const scripted = m.keys?.(++keysReads) ?? null;
@@ -529,7 +537,7 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
       Object.defineProperty(opened, 'closed', { get: () => record.closed });
       return s;
     },
-    probe: async () => factsOf(h.machine, h.machine.key === null ? null : await keyId(h.machine.key.pub)),
+    probe: async (session) => (h.probeWith !== null ? h.probeWith(session) : factsOf(h.machine, h.machine.key === null ? null : await keyId(h.machine.key.pub))),
     packs,
     install: async () => {
       h.installs++;

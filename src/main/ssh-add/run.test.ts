@@ -11,6 +11,7 @@ import { updateOffered } from './links';
 import { CANDIDATE_MS, prefillName, RECONCILE_MS, TargetRefused } from './run';
 import { SshTimeout } from '../ssh';
 import { machineFailure } from './types';
+import { probeMachine } from './probe';
 
 vi.mock('electron', () => ({ systemPreferences: { promptTouchID: () => Promise.reject(new Error('no system prompt in the suites')) } }));
 
@@ -155,6 +156,28 @@ describe('§11: the run, step by step', () => {
     await settled(left.h);
     expect(left.h.logs.some((line) => line.includes('upload directory'))).toBe(true);
     clean(left.h);
+  });
+
+  // A15: the machine's output is scrubbed as it arrives, before a reader clips it to its last 4000 characters or reads it
+  // as JSON, so an answer cut in two by the clip, or echoed JSON-escaped, leaves no part of itself
+  it('an answer the machine echoes is taken out before any clip or JSON: one straddling the 4000-character cut, one with a quote and a backslash', async () => {
+    for (const [secret, echoed] of [
+      ['correct-horse-staple-77', (s: string) => `${'x'.repeat(5_000)}${s}${'y'.repeat(3_990)}`],
+      ['pa"ss\\word-99', (s: string) => `{"reply":${JSON.stringify(s)}} and raw ${s}`],
+    ] as const) {
+      const h = await world();
+      h.questions = [{ kind: 'password', origin: { kind: 'host', host: 'build-box', destination: true }, again: false }];
+      h.probeWith = probeMachine;
+      h.commands = (command) => (command === 'sh' ? { code: 1, stderr: echoed(secret) } : null);
+      const started = await h.run.start(ADD(), WINDOW);
+      await h.until(() => h.run.status()?.prompt !== null, 'the question');
+      h.run.answer({ run: started.ok ? started.run : 0, prompt: h.status().prompt!.id, answer: secret });
+      await h.until(() => step(h) === 'failed', 'the check');
+      const said = [h.status().failure!.technical, ...Object.values(h.status().failure!.values), ...h.logs, ...outward(h)];
+      const escaped = JSON.stringify(secret).slice(1, -1);
+      for (const part of [secret, escaped, secret.slice(0, 10), secret.slice(-10), escaped.slice(-10)]) expect(said.filter((text) => text.includes(part)), part).toEqual([]);
+      expect(h.status().failure!.technical).toContain('an answer]'); // the clip may cut the mark, never the answer
+    }
   });
 
   it('connecting: ssh exits, and the run fails by what it said; a fresh status marks the failed step', async () => {

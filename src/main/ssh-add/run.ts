@@ -318,12 +318,30 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
 
   // ---- the questions ----
 
-  /** A15: `text` with every answer given on the run taken out, the longest first, so one inside another leaves no half of it. */
+  /**
+   * A15: `text` with every answer given on the run taken out, as typed and as JSON escapes it (a quote or a backslash in
+   * it), the longest first, so one inside another leaves no half of it.
+   */
   function scrub(run: Run, text: string): string {
+    const forms = [...run.answers].flatMap((answer) => [answer, JSON.stringify(answer).slice(1, -1)]);
     let out = text;
-    for (const answer of [...run.answers].sort((a, b) => b.length - a.length)) out = out.split(answer).join('[an answer]');
+    for (const form of [...new Set(forms)].sort((a, b) => b.length - a.length)) out = out.split(form).join('[an answer]');
     return out;
   }
+
+  /**
+   * The session the run's steps use: what each command printed is scrubbed as it arrives, whole, before any reader clips it
+   * (the probe's and the install's last 4000 characters) or reads it as JSON, so no clip can cut an answer in two.
+   */
+  const scrubbing = (run: Run, session: SshSession): SshSession => ({
+    resolved: session.resolved,
+    onLost: (listener) => session.onLost(listener),
+    close: () => session.close(),
+    run: async (command, options) => {
+      const ran = await session.run(command, options);
+      return { ...ran, stdout: scrub(run, ran.stdout), stderr: scrub(run, ran.stderr) };
+    },
+  });
 
   const ask = (run: Run): SshAsk => (prompt, withdrawn) =>
     new Promise<string | null>((resolve) => {
@@ -367,7 +385,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
         await release(run);
         return false;
       }
-      run.session = session;
+      run.session = scrubbing(run, session);
       session.onLost((failure) => lost(run, failure.reason));
       return true;
     } catch (error) {
