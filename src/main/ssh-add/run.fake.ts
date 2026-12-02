@@ -269,7 +269,7 @@ export function factsOf(m: Machine, machineKeyId: string | null): MachineFacts {
     status: m.wrapper ? { running: m.running, commit: !m.running ? null : (m.runningCommit ?? (m.installed.state === 'identified' ? m.installed.identity.sha.slice(0, 8) : null)), ref: m.ref } : null,
     keys: m.wrapper && m.running && m.keysUnread !== true ? { enrollment: m.enrollment, name: m.name, org: m.org, ref: m.ref, delegated: m.delegated, keyId: machineKeyId } : null,
     claude: m.claude,
-    unusualPath: false,
+    unusualPath: null,
     userland32: null,
     diagnostic: null,
   };

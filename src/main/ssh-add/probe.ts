@@ -11,6 +11,8 @@
 // stdin as it goes, and a command that read stdin (systemctl, a release's node) would otherwise eat the rest of it.
 // It prints no path it cannot carry: a home or profile with a newline or a single quote is flagged (`unusual_path`,
 // refused `unusual-home`) before any path is printed, since a line would split and no remote command could quote it.
+// Under a csh-family login shell a '!' is flagged as well (`unusual_path=bang`): csh reads it as history even inside
+// single quotes, so every command naming the path would fail there.
 // A20's profile is refused unless it is established, by the rule `mawsd install --if-newer` applies again under the
 // install lock: the script's unit lines and their reading are src/shared/daemon/unit-profile.ts's (`unit_facts`).
 // It is written for any POSIX sh (dash, a Mac's bash 3.2), and it computes the default profile as mawsd does
@@ -44,6 +46,9 @@ export const PROBE_SCRIPT = String.raw`probe() {
   nl='
 '
   case "$HOME$profile" in *"$nl"*|*"'"*) say unusual_path yes; return 0 ;; esac
+  shell=$SHELL
+  [ -n "$shell" ] || shell=/bin/sh
+  case "$shell" in csh|tcsh|*/csh|*/tcsh) case "$HOME$profile" in *!*) say unusual_path bang; return 0 ;; esac ;; esac
   say home "$HOME"
   if [ -d "$HOME" ] && [ -w "$HOME" ]; then say home_writable yes; else say home_writable no; fi
   say free_kb "$(df -Pk "$HOME" 2>/dev/null | awk 'NR == 2 { print $4 }')"
@@ -53,19 +58,19 @@ export const PROBE_SCRIPT = String.raw`probe() {
   if [ -f "$profile/machine.json" ]; then
     say identity_ref "$(sed -n 's/.*"ref"[[:space:]]*:[[:space:]]*"\([A-Za-z0-9_-]*\)".*/\1/p' "$profile/machine.json" | head -n 1)"
   fi
-  shell=$SHELL
-  [ -n "$shell" ] || shell=/bin/sh
   claude=no
   if [ -x "$HOME/.local/bin/claude" ] || command -v claude >/dev/null 2>&1; then
     claude=yes
   else
+    # A csh takes no -l beside -c and has no command -v: it reads .cshrc for -c, and which is its own.
+    case "$shell" in csh|tcsh|*/csh|*/tcsh) set -- -c 'which claude' ;; *) set -- -l -c 'command -v claude' ;; esac
     # The lookup runs in a process group of its own, so what its startup files start ends with it: setsid where
     # there is one, else job control (a sh without it, dash with no terminal, leaves only the shell to end).
     if command -v setsid >/dev/null 2>&1; then
-      setsid "$shell" -l -c 'command -v claude' >/dev/null 2>&1 </dev/null &
+      setsid "$shell" "$@" >/dev/null 2>&1 </dev/null &
     else
       set -m 2>/dev/null
-      "$shell" -l -c 'command -v claude' >/dev/null 2>&1 </dev/null &
+      "$shell" "$@" >/dev/null 2>&1 </dev/null &
       set +m 2>/dev/null
     fi
     lookup=$!
@@ -137,6 +142,10 @@ function lines(stdout: string): Map<string, string> {
   return values;
 }
 
+const UNUSUAL: Readonly<Record<string, string>> = {
+  yes: 'the home or the profile holds a newline or a single quote',
+  bang: "the home or the profile holds a '!' under a csh login shell, which reads it as history even inside quotes",
+};
 const yesNo = (value: string | undefined): boolean | null => (value === 'yes' ? true : value === 'no' ? false : null);
 
 function identityOf(json: string | undefined): Identity | null {
@@ -201,7 +210,7 @@ export function readProbe(stdout: string): MachineFacts {
     ...unitProfileOf(values, stdout.split('\n').flatMap((line) => (line.startsWith('unit_unreadable=') ? [line.slice('unit_unreadable='.length)] : []))),
     profile: values.has('profile') ? normalPath(values.get('profile')!) : '',
     wrapper: values.get('wrapper') ? normalPath(values.get('wrapper')!) : null,
-    unusualPath: values.get('unusual_path') === 'yes',
+    unusualPath: UNUSUAL[values.get('unusual_path') ?? ''] ?? null,
     userland32: os === 'Linux' ? userland32Of(values, libc) : null,
     ref: identityRef !== undefined && REF.test(identityRef) ? identityRef : null,
     installed: installedOf(values, os),
@@ -318,7 +327,7 @@ const versionAtLeast = (found: string, floor: string): boolean => {
 export function refuseMachine(facts: MachineFacts, pack: { glibc: string } | null): MachineFailure | null {
   const target = targetOf(facts);
   if (target === null) return machineFailure('unsupported', { os: facts.os, arch: facts.arch }, facts.userland32 ?? '');
-  if (facts.unusualPath || [facts.home, facts.profile, facts.wrapper ?? ''].some(unquotable)) return machineFailure('unusual-home', { home: facts.home });
+  if (facts.unusualPath !== null || [facts.home, facts.profile, facts.wrapper ?? ''].some(unquotable)) return machineFailure('unusual-home', { home: facts.home }, facts.unusualPath ?? '');
   if (target.platform === 'darwin') {
     if (facts.wrapper === null) return machineFailure('mac-no-maws');
     if (facts.status?.running !== true) return machineFailure('mac-not-running');

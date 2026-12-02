@@ -31,7 +31,7 @@ export type MachineFacts = {
   status: { running: boolean; commit: string | null; ref: string | null } | null; // null: no wrapper
   keys: { enrollment: Enrollment; name: string | null; org: string | null; ref: string; delegated: boolean; keyId: string | null } | null; // null: not read (no wrapper, not running, or no answer this reads)
   claude: boolean | null; // null: the login shell's lookup did not finish in its bound, so not known (not "not installed")
-  unusualPath: boolean; // the home or the profile holds what no command or line can carry: a newline or a single quote (A16)
+  unusualPath: string | null; // why the home or the profile is what no command or line can carry (A16): a newline or a single quote, or a '!' under a csh login shell; null when it is not
   userland32: string | null; // why a Linux userland is not 64-bit, under whatever kernel (A18); null when it is or is not known
   diagnostic: string | null; // what a probe command that did not answer as it should printed, bounded
 };

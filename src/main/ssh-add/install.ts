@@ -131,7 +131,7 @@ export async function installMawsd(session: SshSession, facts: MachineFacts, fet
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   if (targetOf(facts)?.platform !== 'linux') throw new Error(`mawsd is installed over SSH on Linux only, not on ${facts.os}`);
-  if (facts.unusualPath || unquotable(facts.home)) throw machineFailure('unusual-home', { home: facts.home });
+  if (facts.unusualPath !== null || unquotable(facts.home)) throw machineFailure('unusual-home', { home: facts.home });
   const needs = pack.bytes + 2 * pack.unpackedBytes;
   if (facts.freeBytes !== null && facts.freeBytes < needs) throw machineFailure('no-room', { n: String(Math.ceil(needs / MB)) }, `${facts.freeBytes} bytes free; ${needs} needed`);
 

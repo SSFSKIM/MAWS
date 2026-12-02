@@ -273,7 +273,7 @@ describe('installMawsd under a scripted session', () => {
   it('refuses a home a quote would break, an unusual path, and a host that is not Linux, before any command', async () => {
     const session = machine();
     await expect(install(session, {}, { ...FACTS, home: "/home/o'neil" })).rejects.toMatchObject({ reason: 'unusual-home' });
-    await expect(install(session, {}, { ...FACTS, unusualPath: true })).rejects.toMatchObject({ reason: 'unusual-home' });
+    await expect(install(session, {}, { ...FACTS, unusualPath: 'the home or the profile holds a newline or a single quote' })).rejects.toMatchObject({ reason: 'unusual-home' });
     await expect(install(session, {}, { ...FACTS, os: 'Darwin' })).rejects.toThrow(/Linux/);
     expect(session.ran).toEqual([]);
   });

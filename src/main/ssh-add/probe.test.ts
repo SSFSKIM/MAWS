@@ -57,7 +57,7 @@ describe('readProbe: each fact, by key (A17)', () => {
       status: null,
       keys: null,
       claude: false,
-      unusualPath: false,
+      unusualPath: null,
       unitUnreadable: null,
       userland32: null,
       diagnostic: null,
@@ -114,7 +114,8 @@ describe('readProbe: each fact, by key (A17)', () => {
   it('reads paths as join leaves them, and a path the script would not print', () => {
     expect(readProbe(linux('profile=/home/probe/cfg//MAWS/', 'wrapper=/home/probe/cfg//MAWS/mawsd/bin/mawsd')).profile).toBe('/home/probe/cfg/MAWS');
     expect(readProbe(linux('wrapper=/home/probe/cfg//MAWS/mawsd/bin/mawsd')).wrapper).toBe('/home/probe/cfg/MAWS/mawsd/bin/mawsd');
-    expect(readProbe('os=Linux\narch=x86_64\nuser=probe\nunusual_path=yes\n')).toMatchObject({ unusualPath: true, home: '', profile: '' });
+    expect(readProbe('os=Linux\narch=x86_64\nuser=probe\nunusual_path=yes\n')).toMatchObject({ unusualPath: 'the home or the profile holds a newline or a single quote', home: '', profile: '' });
+    expect(readProbe('os=Linux\narch=x86_64\nuser=probe\nunusual_path=bang\n').unusualPath).toContain("a '!' under a csh login shell");
   });
 
   it('reads the three states of what is installed', () => {
@@ -273,7 +274,7 @@ describe('the probe script under this machine’s /bin/sh', () => {
       status: { running: false, commit: null, ref: REF },
       keys: null,
       claude: true,
-      unusualPath: false,
+      unusualPath: null,
       diagnostic: null,
     });
     expect(facts.freeBytes).toBeGreaterThan(0);
@@ -427,9 +428,37 @@ describe('the probe script under this machine’s /bin/sh', () => {
     const session = localSession({ HOME: home, PATH: `${bin}:/usr/bin:/bin`, SHELL: '/bin/sh' });
     expect((await session.run({ script: PROBE_SCRIPT })).stdout).toBe('os=Linux\narch=x86_64\nuser=probe\nunusual_path=yes\n');
     const facts = await probeMachine(session);
-    expect(facts).toMatchObject({ unusualPath: true, wrapper: null, status: null });
+    expect(facts).toMatchObject({ unusualPath: 'the home or the profile holds a newline or a single quote', wrapper: null, status: null });
     expect(refuseMachine(facts, { glibc: '2.28' })).toMatchObject({ reason: 'unusual-home' });
     expect(session.ran.filter(({ command }) => command !== 'sh')).toEqual([]);
+  });
+
+  const tcsh = ['/bin/tcsh', '/usr/bin/tcsh'].find((path) => existsSync(path));
+  it.skipIf(tcsh === undefined)('finds Claude Code that only a csh login shell’s startup files put on the PATH', { timeout: 30_000 }, async () => {
+    const { root, home, bin } = scratch();
+    linuxHost(bin, 'glibc');
+    const tools = join(root, 'only-in-cshrc');
+    mkdirSync(tools);
+    stub(tools, 'claude', 'exit 0');
+    writeFileSync(join(home, '.cshrc'), `set path = ( $path ${tools} )\n`);
+    const facts = await probeMachine(localSession({ HOME: home, PATH: `${bin}:/usr/bin:/bin`, SHELL: tcsh! }));
+    expect(facts).toMatchObject({ claude: true, diagnostic: null });
+  });
+
+  it("flags a home with a '!' under a csh-family login shell, which reads it as history even inside quotes, and not under sh", async () => {
+    const { root, bin } = scratch();
+    linuxHost(bin, 'glibc');
+    const home = join(root, 'bang!home');
+    mkdirSync(home);
+    for (const shell of ['/bin/csh', '/usr/bin/tcsh']) {
+      const session = localSession({ HOME: home, PATH: `${bin}:/usr/bin:/bin`, SHELL: shell });
+      expect((await session.run({ script: PROBE_SCRIPT })).stdout).toBe('os=Linux\narch=x86_64\nuser=probe\nunusual_path=bang\n');
+      const facts = await probeMachine(session);
+      expect(refuseMachine(facts, { glibc: '2.28' })).toMatchObject({ reason: 'unusual-home', values: { home: '' }, technical: expect.stringContaining("a '!' under a csh login shell") });
+    }
+    const facts = await probeMachine(localSession({ HOME: home, PATH: `${bin}:/usr/bin:/bin`, SHELL: '/bin/sh' }));
+    expect(facts).toMatchObject({ unusualPath: null, home });
+    expect(refuseMachine(facts, { glibc: '2.28' })).toBeNull();
   });
 
   it('reads musl, a fresh home with nothing of MAWS, and a release whose package.json names no identity', async () => {
