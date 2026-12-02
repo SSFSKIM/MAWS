@@ -35,6 +35,7 @@ let unavailable: SheetsUnavailable | null;
 let tabs: Tab[];
 
 const service = (): SheetService => ({
+  resolve: () => null, // the question sheet's C8: the service resolves an address itself; the page asks it nothing
   async list() {
     steps.push('list');
     if (listGate) await listGate;
