@@ -231,7 +231,7 @@ export class ProcessTable {
     this.idle = new IdleRelease({
       current: (session) => this.currentStatus(session), stateful: () => this.stateful, log: (line) => this.log(line), interestChanged: () => this.holdChanged(),
       ...(opts.attentionGraceMs !== undefined && { graceMs: opts.attentionGraceMs }), // perf-under-load M14
-      release: (session) => (this.isHiddenRow(session) ? this.hiddenDue(session, 'idle') : this.reapOf(session)?.due('idle')) /* O16 M5; ticket 851: a hidden row is ended, not released */,
+      release: (session) => (this.isHiddenRow(session) ? (this.hiddenDue(session, 'idle'), false) : this.reapOf(session)?.due('idle') === true) /* O16 M5; ticket 851: a hidden row is ended, not released */,
       browserIdleDue: (appSessionId) => {
         if (this.hiddenIds.has(appSessionId)) return; // M2's review, finding 10: never a hidden id
         for (const listener of this.browserIdleListeners) this.safely('browser idle', () => listener(appSessionId));
@@ -647,7 +647,7 @@ export class ProcessTable {
       },
       now: () => Date.now(),
       log: (line) => this.log(line),
-      cancelled: (reason) => (reason === 'idle' ? this.idle.restart(session, 'cancelled') /* M14: attention's veto keeps the clock */ : this.budgetReapEnded(session)),
+      cancelled: (reason, vetoedByInterest) => (reason === 'idle' ? this.idle.restart(session, vetoedByInterest ? 'interest' : 'other') /* M14: attention's veto keeps the clock */ : this.budgetReapEnded(session)),
       ignored: (reason) => {
         if (reason === 'budget') this.budgetReapEnded(session);
         this.idle.restart(session);

@@ -35,7 +35,7 @@ function harness(policy: IdleReleasePolicy = LAPTOP, stateful: readonly string[]
     current: (session) => statuses.get(session) ?? null,
     stateful: () => new Set(stateful),
     log: () => {},
-    release: (session) => void released.push(statuses.get(session)!.appSessionId),
+    release: (session) => (released.push(statuses.get(session)!.appSessionId), true),
   });
   release.setPolicy(policy);
   const sessions = new Map<string, EngineSession>();

@@ -186,6 +186,44 @@ describe('the idle release through the gate', () => {
       o.send({ t: 'armed', fence: 2 });
       await until(() => releasing(s.a!), 'the reap’s end_session');
     });
+
+    // The Keep veto comes before interest's (reap.ts `veto`), so a row kept while its arm is pending is held by Keep, not
+    // attention, even inside attention's grace: its clock is not the arm's, and Keep's clearing starts a whole idle time.
+    it('Keep set while the arm is pending, inside attention’s grace, then cleared: a whole idle time from the clearing, not the arm’s clock', async () => {
+      const { table, s } = await rows(['a'], { attentionGraceMs: GRACE });
+      const o = await observe(s.a!);
+      const app = endableClientRef('app');
+      table.setInterest(app, ['a'] as AppSessionId[], { attended: [] });
+      table.setIdleRelease(LAPTOP);
+      await o.next('arm', IDLE_MS + 1_000);
+      table.setInterest(app, ['a'] as AppSessionId[], { attended: ['a'] as AppSessionId[] });
+      table.setInterest(app, ['a'] as AppSessionId[], { attended: [] }); // attention's grace runs
+      s.a!.session.setKept(true);
+      o.send({ t: 'armed', fence: 1 });
+      expect(await o.next('disarm')).toEqual({ t: 'disarm', fence: 1 });
+      s.a!.session.setKept(false);
+      const cleared = Date.now();
+      expect(await o.next('arm', IDLE_MS + 1_000)).toEqual({ t: 'arm', fence: 2, leaseMs: 10_000 });
+      expect(Date.now() - cleared).toBeGreaterThanOrEqual(IDLE_MS - 20); // the arm's clock would arm at the grace's end
+    });
+
+    it('Keep set and cleared while the arm is pending, then interest’s veto inside the grace: the clearing stands in the kept clock', async () => {
+      const { table, s } = await rows(['a'], { attentionGraceMs: GRACE });
+      const o = await observe(s.a!);
+      const app = endableClientRef('app');
+      table.setInterest(app, ['a'] as AppSessionId[], { attended: [] });
+      table.setIdleRelease(LAPTOP);
+      await o.next('arm', IDLE_MS + 1_000);
+      s.a!.session.setKept(true);
+      s.a!.session.setKept(false);
+      const cleared = Date.now();
+      table.setInterest(app, ['a'] as AppSessionId[], { attended: ['a'] as AppSessionId[] });
+      table.setInterest(app, ['a'] as AppSessionId[], { attended: [] }); // attention's grace runs
+      o.send({ t: 'armed', fence: 1 });
+      expect(await o.next('disarm')).toEqual({ t: 'disarm', fence: 1 }); // held by attention alone: the clock kept
+      expect(await o.next('arm', IDLE_MS + 1_000)).toEqual({ t: 'arm', fence: 2, leaseMs: 10_000 });
+      expect(Date.now() - cleared).toBeGreaterThanOrEqual(IDLE_MS - 20); // the arm's own clock, older than the clearing, would arm at the grace's end
+    });
   });
 
   it('an observer that went silent holds the row, unhealthy, until it says hello again', async () => {
