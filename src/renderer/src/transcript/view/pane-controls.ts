@@ -29,10 +29,19 @@ export function paneControlsIn(pane: HTMLElement): PaneControls | null {
 // run once they have picked the pane (`transcript/keys.ts`) and which the transcript harness runs on its one transcript.
 export type PaneKey = 'transcript.find' | 'transcript.findNext' | 'transcript.findPrevious' | 'transcript.previousPrompt' | 'transcript.nextPrompt';
 
-// Where the keyboard was: in the transcript, or on nothing (the page itself), or elsewhere in the pane (its composer).
+const TEXT_INPUTS = new Set(['', 'text', 'search', 'email', 'url', 'tel', 'password', 'number']);
+// A field a person types in: a text input, a textarea, or editable content (an inline editor's)
+const isField = (element: Element): boolean =>
+  element instanceof HTMLTextAreaElement ||
+  (element instanceof HTMLInputElement ? TEXT_INPUTS.has(element.getAttribute('type')?.toLowerCase() ?? '') : element.closest('[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]') !== null);
+
+// Where the keyboard was: in the transcript, or on nothing (the page itself), or elsewhere: in a field, the find bar's
+// and an inline editor's inside the transcript included, or elsewhere in the pane (its composer). Decision 24 keeps the
+// caret in a field.
 const fromOf = (controls: PaneControls): 'transcript' | 'elsewhere' => {
   const active = document.activeElement;
-  return active === null || active === document.body || controls.root.contains(active) ? 'transcript' : 'elsewhere';
+  if (active === null || active === document.body) return 'transcript';
+  return controls.root.contains(active) && !isField(active) ? 'transcript' : 'elsewhere';
 };
 
 export const PANE_KEYS: Readonly<Record<PaneKey, (controls: PaneControls) => void>> = {
