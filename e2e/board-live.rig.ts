@@ -1166,6 +1166,11 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
 
     // ---- 12 (B6's 4): Done and Decline from their cards; the optional task withdrawn from the shell as S -------------
     await step(12, 'b6-closed', async () => {
+      // the Open tab pressed with the blocking card chosen (step 10's last, kept as the page's address across step 11's
+      // relaunch): a card an address chose and no tab press pinned moves to Closed when its task closes (P17's address
+      // rule), so the tagged row below would not be on the list shown
+      await openBoard();
+      await openTab().click();
       await choose(b6.blocking);
       await noteField(page(), b6.blocking).fill(B6_TYPED.done);
       // the asker is stopped. A wake box drawn is cleared, so the act asks for none and is told at the next start; none is
