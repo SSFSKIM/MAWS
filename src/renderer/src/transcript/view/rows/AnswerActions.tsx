@@ -30,7 +30,7 @@ export function AnswerActions({ row }: { row: Extract<Row, { kind: 'assistant_te
   // a subagent's rows are not the session's prompts: a child's transcript forks nothing
   const forkFrom = entry.fork && variant === 'session' && session !== null ? actions.forkFrom : undefined;
   return (
-    <div className="transcript-answer-actions">
+    <div className="transcript-answer-actions" data-find-skip="">
       <button type="button" onClick={copy}>
         {ANSWER_ACTIONS.copy}
       </button>

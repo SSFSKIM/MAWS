@@ -146,7 +146,9 @@ export function SurfaceAssistantRow({ row }: { row: Extract<Row, { kind: 'assist
   useEffect(() => {
     if (!attached) reportInk(presentation !== null);
   }, [attached, presentation, reportInk]);
-  if (!attached || !input) return presentation ? presentation.render({ live: row.live }) : <AssistantTextRow row={{ ...row, forHuman: false }} />;
+  // UX wave U3b, landing 2 (decision 27): MAWS's own drawing carries find's scope (the presenter's ink, wrapped here; the
+  // plain row, on its root)
+  if (!attached || !input) return presentation ? <div data-find-part={row.live ? undefined : 'text'}>{presentation.render({ live: row.live })}</div> : <AssistantTextRow row={{ ...row, forHuman: false }} />;
   return <SurfaceRow appSessionId={appSessionId} component="AssistantMessage" {...input} onInk={surfaceInk} placeholder={<AssistantTextRow row={row} text="…" />}>
     {(props, { ink }) => assistantPresentation(stripAnsi(props.text))?.render({ live: row.live }) ?? <AssistantTextRow row={{ ...row, forHuman: ink }} text={stripAnsi(props.text)} />}
   </SurfaceRow>;

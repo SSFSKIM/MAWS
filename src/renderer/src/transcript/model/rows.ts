@@ -273,9 +273,10 @@ export function messageMore(row: Extract<Row, { kind: 'agent_message' }>): strin
 }
 // E7 end
 
-/** What a message's line opens onto: a hand-back's report, else the whole message. `AgentMessageRow` draws it. */
-export function messageWhole(_row: Extract<Row, { kind: 'agent_message' }>): string {
-  return '';
+/** What a message's line opens onto: a hand-back's report, else the whole message (the line's words where no caller gave
+ *  one). `AgentMessageRow` draws it and find searches it (UX wave U3b, landing 2, decision 27). */
+export function messageWhole(row: Extract<Row, { kind: 'agent_message' }>): string {
+  return row.report ?? row.peer?.body ?? row.body ?? row.text;
 }
 
 export type RowKind = Row['kind'];

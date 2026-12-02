@@ -18,7 +18,7 @@ export function AssistantTextRow({ row, text }: { row: Extract<Row, { kind: 'ass
   const streaming = row.live ? assistantPresentation(markdown, true) : null;
   if (streaming) return streaming.render({ live: true });
   return (
-    <div className={row.phase === 'answer' || row.forHuman ? 'transcript-answer' : 'transcript-commentary'}>
+    <div className={row.phase === 'answer' || row.forHuman ? 'transcript-answer' : 'transcript-commentary'} data-find-part={row.live ? undefined : 'text'}>
       <Markdown markdown={markdown} live={row.live} />
     </div>
   );
@@ -43,7 +43,8 @@ export function CutTextRow({ row }: { row: Extract<Row, { kind: 'assistant_text'
     <div className="transcript-cut" data-cut="" data-partway={row.partway ? '' : undefined}>
       <div className="transcript-cut-note">{row.partway ? `${CUT_NOTE} · ${PARTWAY_NOTE}` : CUT_NOTE}</div>
       {row.partway && <span className="transcript-cut-partway" aria-hidden="true">…</span>}
-      {hasMessages(markdown) ? <MarkedText text={markdown} live={false} /> : <Markdown markdown={markdown} live={false} />}
+      {/* UX wave U3b, landing 2 (decision 27): its words are the searched part, its note is not */}
+      <div data-find-part="text">{hasMessages(markdown) ? <MarkedText text={markdown} live={false} /> : <Markdown markdown={markdown} live={false} />}</div>
     </div>
   );
 }

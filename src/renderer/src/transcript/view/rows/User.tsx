@@ -21,7 +21,7 @@ import { CLOSE_MOTION, useDisclosureMotion } from '../../../ui/disclosure';
 import type { Anchor } from '@shared/anchor/anchor'; // E3
 import { CONSENT, NOT_SENT, PENDING_CAPTION } from '../../model/copy';
 import type { Attachment, Row, UserComment } from '../../model/rows';
-import { copiedUserText, placeholdersOf } from '../../model/user-text';
+import { bubbleSegmentsOf, copiedUserText, type BubbleSegment } from '../../model/user-text';
 import { useActions, useDisclosure, useEditAbove, useTranscriptContext } from '../context';
 // E4d start
 import { useRowSession } from '../context';
@@ -38,21 +38,19 @@ type UserRowData = Extract<Row, { kind: 'user' }>;
 const EDIT_TIP = 'Edit here · Send rewinds this session to this message';
 // a chip that is no button, taking the keyboard for its tip (ticket 815)
 const LABEL_CHIP = 'transcript-chip rounded-sm outline-accent focus-visible:outline-2';
-type Segment = { kind: 'text'; text: string } | { kind: 'pasted'; n: number; lines: number; attachment: Attachment };
 
-
-// The text split at the placeholders the model put in place of pasted blocks (the places it recorded); a
-// placeholder-shaped string the human typed stays text.
-function segmentsOf(row: UserRowData): Segment[] {
-  const segments: Segment[] = [];
-  let from = 0;
-  for (const placeholder of placeholdersOf(row.text, row.attachments, row.placeholders)) {
-    segments.push({ kind: 'text', text: row.text.slice(from, placeholder.from) });
-    segments.push({ kind: 'pasted', n: placeholder.n, lines: placeholder.lines, attachment: placeholder.attachment });
-    from = placeholder.to;
-  }
-  segments.push({ kind: 'text', text: row.text.slice(from) });
-  return segments.filter((segment) => segment.kind === 'pasted' || segment.text.trim().length > 0);
+// UX wave U3b, landing 2 (decision 27, Interfaces §J): each searched part of a bubble has its scope, `text:<n>` for the n-th
+// text segment and `comment:<n>` for the n-th comment (a block of its own around the markdown, whose root takes no
+// attribute), `pasted:<n>` for an opened pasted block; the line under the bubble, Show more and a pasted block's chip are
+// chrome. The parts are find's `findPartsOf`, read from the same segments.
+function segmentScopes(row: UserRowData): { segment: BubbleSegment; scope: string }[] {
+  let texts = 0;
+  return bubbleSegmentsOf(row).map((segment) => {
+    if (segment.kind === 'pasted') return { segment, scope: `pasted:${segment.n}` };
+    const scope = `text:${texts}`;
+    texts += 1;
+    return { segment, scope };
+  });
 }
 
 export function UserRow({ row }: { row: UserRowData }) {
@@ -126,10 +124,12 @@ function UserBubble({ row }: { row: UserRowData }) {
         <div ref={content} className="transcript-user-content" data-user-content="">
           <div>
             {row.anchor && <AnchorChip anchor={row.anchor} /> /* E3 */}
-            {row.comments?.map((comment, i) => <CommentParts key={`comment-${i}`} comment={comment} image={comment.attachment === undefined ? undefined : row.attachments[comment.attachment]} />) /* UX wave U5a */}
-            {!row.comments && segmentsOf(row).map((segment, i) =>
+            {row.comments?.map((comment, i) => <CommentParts key={`comment-${i}`} scope={`comment:${i}`} comment={comment} image={comment.attachment === undefined ? undefined : row.attachments[comment.attachment]} />) /* UX wave U5a */}
+            {!row.comments && segmentScopes(row).map(({ segment, scope }, i) =>
               segment.kind === 'text' ? (
-                <Markdown key={i} markdown={segment.text} live={false} />
+                <div key={i} data-find-part={scope}>
+                  <Markdown markdown={segment.text} live={false} />
+                </div>
               ) : (
                 <PastedBlock key={i} rowId={row.id} n={segment.n} lines={segment.lines} attachment={segment.attachment} />
               ),
@@ -148,7 +148,7 @@ function UserBubble({ row }: { row: UserRowData }) {
           </div>
         </div>
         {(open || overflows) && (
-          <button type="button" className="transcript-quiet-button" aria-expanded={open} onClick={toggle}>
+          <button type="button" className="transcript-quiet-button" aria-expanded={open} onClick={toggle} data-find-skip="">
             {open ? 'Show less' : 'Show more'}
           </button>
         )}
@@ -160,7 +160,7 @@ function UserBubble({ row }: { row: UserRowData }) {
   // bubble's edge; in a pane too narrow for the line the caption is what shrinks, its sentence as its title. It goes
   // with the bubble: while the composer's editor stands in the bubble's place, the line is not drawn.
   const line = (
-    <div className="transcript-user-line">
+    <div className="transcript-user-line" data-find-skip="">
       <span className="transcript-user-line-actions">
         <span>{formatClock(Date.parse(row.at))}</span>
         <button type="button" onClick={() => copyText(copiedUserText(row))}>
@@ -204,11 +204,15 @@ function UserBubble({ row }: { row: UserRowData }) {
 
 // UX wave U5a (decision 13): one comment of several, as the bubble's direct children so they keep its spacing: its chip,
 // its text, and the screenshot paired with it (drawn as the attachments below draw an image).
-function CommentParts({ comment, image }: { comment: UserComment; image: Attachment | undefined }) {
+function CommentParts({ comment, image, scope }: { comment: UserComment; image: Attachment | undefined; scope: string }) {
   return (
     <>
       <AnchorChip anchor={comment.anchor} />
-      {comment.text.trim().length > 0 && <Markdown markdown={comment.text} live={false} />}
+      {comment.text.trim().length > 0 && (
+        <div data-find-part={scope}>
+          <Markdown markdown={comment.text} live={false} />
+        </div>
+      )}
       {image && (
         <div className="transcript-attachments">
           {image.dataUrl ? (
@@ -239,11 +243,11 @@ function PastedBlock({ rowId, n, lines, attachment }: { rowId: string; n: number
   const [open, toggle] = useDisclosure(`pasted:${rowId}:${n}`);
   return (
     <div className="transcript-pasted">
-      <button type="button" className="transcript-chip transcript-disclosure" aria-expanded={open} onClick={toggle}>
+      <button type="button" className="transcript-chip transcript-disclosure" aria-expanded={open} onClick={toggle} data-find-skip="">
         <Chevron />
         {attachment.name} · {lines} lines
       </button>
-      {open && <pre className="transcript-pasted-text">{attachment.text}</pre>}
+      {open && <pre className="transcript-pasted-text" data-find-part={`pasted:${n}`}>{attachment.text}</pre>}
     </div>
   );
 }

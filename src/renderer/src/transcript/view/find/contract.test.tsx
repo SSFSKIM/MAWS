@@ -28,6 +28,7 @@ import { splitPastedSegments } from '../../model/user-text';
 import { AnswerActionsStore, Disclosures, sessionOfStoreKey } from '../context';
 import { renderRow, storeWith } from '../rows/test-support';
 import { FIND_PART, rangesIn, wordsOfScope } from './scope';
+import { drawnText } from './test-support';
 import { callLineOf, drawnWordsOf } from './words';
 
 beforeEach(() => {
@@ -39,6 +40,8 @@ afterEach(() => {
 });
 
 const NO_CALLS: CallLineOf = () => '';
+// A row's controls and marks: its time and actions, a send's state, Reply, Show more and less, a chip, a copy control
+const CHROME = '.transcript-user-line, .transcript-answer-actions, .transcript-peer-state, .transcript-peer-reply, .transcript-quiet-button, .transcript-chip, .transcript-line-mark, .transcript-command-mark, [data-streamdown="code-block-copy-button"]';
 const at = '2026-12-02T10:00:00.000Z';
 const hand = (id: string, fields: Record<string, unknown>) => ({ id: id as RowId, turnId: 't1' as TurnId, at, ...fields }) as unknown as Row;
 
@@ -62,6 +65,8 @@ function holdsTheContract(mounted: Mounted, queries: string[]): void {
   for (const part of mounted.parts) {
     const scope = scopeOf(mounted.root, part.scope);
     expect(scope, `the scope ${part.scope} is drawn`).not.toBeNull();
+    const chrome = [...scope!.querySelectorAll(CHROME)].filter((element) => element.closest('[data-find-skip], [data-streamdown="code-block-actions"]') === null);
+    expect(chrome.map((element) => element.outerHTML.slice(0, 80)), `${part.scope}: no chrome is read as words`).toEqual([]);
     const words = wordsOf(mounted, part);
     expect(wordsOfScope(scope!), `${part.scope}: the words counted are the words drawn`).toBe(words);
     if (part.words === null) expect(detached.get(part.scope), `${part.scope}: the detached drawing reads as the mounted one`).toBe(words);
@@ -69,7 +74,7 @@ function holdsTheContract(mounted: Mounted, queries: string[]): void {
       const folded = fold(query).folded;
       const marked = rangesIn(scope!, folded);
       expect(marked.length, `${part.scope}, “${query}”: one range per counted match`).toBe(matchesIn(words, folded).length);
-      expect(marked.map((range) => fold(range.toString()).folded)).toEqual(marked.map(() => folded));
+      expect(marked.map((range) => fold(drawnText(range)).folded)).toEqual(marked.map(() => folded));
     }
   }
 }
@@ -157,7 +162,7 @@ describe('a call’s line (decision 27, as corrected on 2026-12-02)', () => {
 
   it('a call whose line and opened output both hold the query: one match, on the line, and no mark in the output', async () => {
     const { store } = await callsOf((b) => {
-      b.toolUse('t1', 'Bash', { command: 'echo needle-mark' });
+      b.toolUse('t1', 'Bash', { command: 'git grep needle-mark' });
       b.result('t1', 'needle-mark', { structured: BASH_RESULT('needle-mark') });
       b.toolUse('t2', 'Bash', { command: 'true' }, 'msg-t2');
       b.result('t2', '', { structured: BASH_RESULT('') });
@@ -243,6 +248,8 @@ describe('a part drawn through markdown, read from the row’s own drawing', () 
     expect(mounted.parts.map((part) => part.scope)).toEqual(['text:0', 'pasted:1', 'text:1']);
     holdsTheContract(mounted, ['gauge', 'south 0.03', 'copy', 'edit']);
     expect(counted(mounted, 'south 0.03')).toBe(1);
+    const clock = mounted.root.querySelector('.transcript-user-line-actions > span')!.textContent!;
+    expect(counted(mounted, clock), `the time, ${clock}`).toBe(0);
     expect(counted(mounted, 'copy')).toBe(1); // the words “copy the edit back”, not the line’s Copy
     expect(counted(mounted, 'edit')).toBe(1);
     expect(markedOutside(mounted, 'copy')).toBe(0);
@@ -269,7 +276,7 @@ describe('a part drawn through markdown, read from the row’s own drawing', () 
     expect(mounted.root.querySelector('.owner-message-ink'), 'the presenter draws the message').not.toBeNull();
     expect(mounted.root.querySelector('.transcript-answer-actions'), 'the action row is drawn').not.toBeNull();
     holdsTheContract(mounted, ['gauge', 'message', '<message>', 'only-the-target', 'copy', 'docs and the gauge notes', 'const gauge']);
-    expect(counted(mounted, 'gauge')).toBe(6);
+    expect(counted(mounted, 'gauge')).toBe(7); // the link's words, the bold one, the table's two, the fence's two (readGauge) and the message's
     expect(counted(mounted, 'message')).toBe(0);
     expect(counted(mounted, 'only-the-target')).toBe(0);
     expect(counted(mounted, 'copy')).toBe(0);
@@ -308,15 +315,24 @@ describe('a command’s output, each drawing (decision 4: one text in both state
     expect(counted(mounted, '### MCP Tools')).toBe(0);
     expect(counted(mounted, 'MCP Tools')).toBeGreaterThan(0);
     expect(counted(mounted, 'Autocompact buffer')).toBe(1);
+    const closed = counted(mounted, 'MCP Tools');
+    cleanup();
+    const disclosures = new Disclosures();
+    disclosures.toggle(`line:${context.id}`);
+    const opened = mount(context, { disclosures });
+    expect(opened.root.querySelector('.transcript-command .transcript-quiet-button')?.textContent).toBe('Show less');
+    holdsTheContract(opened, ['show less', 'MCP Tools']);
+    expect(counted(opened, 'show less')).toBe(0);
+    expect(counted(opened, 'MCP Tools'), 'the same words open as closed').toBe(closed);
   });
 
   it('a terminal’s /context grid, drawn preformatted: its own text', async () => {
     const text = readFileSync(join(FIXTURE_DIR, 'uxwave', 'u3-terminal-commands-r1.transcript.jsonl'), 'utf8');
     const rows = text.split('\n').filter((line) => line.trim() !== '').map((line) => JSON.parse(line) as JsonObject).filter((row) => typeof row.uuid === 'string');
-    const grid = commandRows(await freshSource(rows, SESSION, subagentLookupOf([])).snapshot()).find((row) => row.plain === true)!;
+    const grid = commandRows(await freshSource(rows, SESSION, subagentLookupOf([])).snapshot()).find((row) => row.plain === true && row.text.startsWith('Context Usage'))!;
     const mounted = mount(grid);
     expect(mounted.parts[0].words).toBe(grid.text);
-    holdsTheContract(mounted, ['tokens', 'free space', 'context usage']);
+    holdsTheContract(mounted, ['tokens', 'free space', 'context usage', '⛁ ⛀']);
     expect(counted(mounted, 'tokens')).toBeGreaterThan(0);
   });
 });

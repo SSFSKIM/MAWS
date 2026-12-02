@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { fold } from '../../model/find';
 import { FIND_PART, FIND_SKIP, rangesIn, wordsOfScope } from './scope';
+import { drawnText } from './test-support';
 
 function scope(html: string): HTMLElement {
   const element = document.createElement('div');
@@ -12,7 +13,7 @@ function scope(html: string): HTMLElement {
   element.innerHTML = html;
   return element;
 }
-const ranges = (element: Element, query: string) => rangesIn(element, fold(query).folded).map((range) => range.toString());
+const ranges = (element: Element, query: string) => rangesIn(element, fold(query).folded).map(drawnText);
 
 describe('a scope’s words', () => {
   it('joins inline runs as drawn and puts one line break between blocks', () => {
@@ -37,14 +38,15 @@ describe('a scope’s words', () => {
       '<div class="owner-message-ink"><div class="owner-message-label"><span>●</span>message</div><p>the message’s words</p></div>',
       '<p><button type="button">a button that holds words</button></p>',
     ].join(''));
-    expect(wordsOfScope(element)).toBe('kept words\nlink text\nbody()\ncell\na formula  here\nthe message’s words\na button that holds words');
+    expect(wordsOfScope(element)).toBe('kept \nwords\nlink text\nbody()\ncell\na formula \n here\nthe message’s words\na button that holds words');
   });
 });
 
 describe('the ranges of a query in a scope', () => {
   it('finds a phrase that runs across inline code, bold and a link’s text, as one range over several text nodes', () => {
-    const element = scope('<p>run <code>pnpm</code> <strong>test now</strong> in <a href="https://example.test/">the repo</a></p>');
+    const element = scope('<p>run <code>pnpm</code> <strong>test now</strong> in <a href="https://example.test/">the repo</a><span hidden="">https://example.test/</span> today</p>');
     expect(ranges(element, 'pnpm test now in the')).toEqual(['pnpm test now in the']);
+    expect(ranges(element, 'the repo today')).toEqual(['the repo today']);
     const [range] = rangesIn(element, fold('pnpm test now in the').folded);
     expect(range.startContainer.parentElement?.tagName).toBe('CODE');
     expect(range.endContainer.parentElement?.tagName).toBe('A');
@@ -54,14 +56,15 @@ describe('the ranges of a query in a scope', () => {
     const element = scope('<p>Gauge north</p><p>the <em>GAUGE</em> south</p><p>gau<b>ge</b></p>');
     const query = fold('gauge').folded;
     const found = rangesIn(element, query);
-    expect(found.map((range) => range.toString())).toEqual(['Gauge', 'GAUGE', 'gauge']);
+    expect(found.map(drawnText)).toEqual(['Gauge', 'GAUGE', 'gauge']);
     expect(found.every((range) => fold(range.toString()).folded === query)).toBe(true);
   });
 
-  it('never runs a match across a block’s edge, and never into chrome', () => {
+  it('never runs a match across a block’s edge, and never into or through chrome', () => {
     expect(ranges(scope('<p>end of one</p><p>start of two</p>'), 'one start')).toEqual([]);
     expect(ranges(scope(`<p>keep <span ${FIND_SKIP}="">Copy</span>going</p>`), 'copy')).toEqual([]);
-    expect(ranges(scope(`<p>keep <span ${FIND_SKIP}="">Copy</span>going</p>`), 'keep going')).toEqual(['keep going']);
+    expect(ranges(scope(`<p>keep <span ${FIND_SKIP}="">Copy</span>going</p>`), 'keep going')).toEqual([]);
+    expect(ranges(scope(`<p>keep <span ${FIND_SKIP}="">Copy</span>going</p>`), 'going')).toEqual(['going']);
   });
 
   it('maps a match in decomposed text to the characters drawn', () => {

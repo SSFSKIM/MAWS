@@ -14,7 +14,7 @@
 // `data-peer`, which the live e2e specs and the agents harness select by.
 import { peerLabel } from '@shared/engine/peer-envelope'; // E7
 import { MESSAGE_LINE, messageArrow, messageArrowWords, peerMessageCopy } from '../../model/copy'; // E7
-import type { PeerMessage, Row } from '../../model/rows';
+import { messageWhole, type PeerMessage, type Row } from '../../model/rows';
 import { useSessions } from '../../../stores/sessions'; // P5 O15 M2b
 import { ownerEntries, ownerIdsOf, ownersLabel } from '../../../sidebar/owners'; // P5 O15 M2b
 import { useDisclosure, useRowSession } from '../context'; // E7
@@ -23,9 +23,6 @@ import { ArrivalBody, ArrivalLine } from './Line';
 import { PeerComposer } from './PeerComposer'; // E7
 
 type AgentMessageData = Extract<Row, { kind: 'agent_message' }>;
-
-// What opens under the line: a hand-back's report, else the whole message (the line's words where no caller gave one).
-const wholeOf = (row: AgentMessageData): string => row.report ?? row.peer?.body ?? row.body ?? row.text;
 
 // The other party of a message between sessions: its sender, or for one this session sent, its recipient.
 const partyOf = (peer: PeerMessage): { name: string | null; address: string } => (peer.sender ?? peer.recipient)!;
@@ -39,7 +36,7 @@ export function AgentMessageRow({ row }: { row: AgentMessageData }) {
   const arrow = messageArrow(row);
   const owners = useSenderOwners(peer?.sender?.owners ?? null); // P5 O15 M2b
   const address = peer === null ? null : partyOf(peer).address;
-  const summary = peer !== null && peer.summary !== null && peer.summary.trim() !== wholeOf(row).trim() ? peer.summary : null;
+  const summary = peer !== null && peer.summary !== null && peer.summary.trim() !== messageWhole(row).trim() ? peer.summary : null;
   const everyOwner = owners !== null && owners.every !== owners.label ? owners.every : null; // more than the drawn label
   // The owner's ruling on board ticket 815 (2026-11-28): a bare address tells the person nothing, so a line whose tip would
   // hold only its address has no tip, and nothing stands under it where nothing points; with a fact beyond it (every
@@ -62,12 +59,12 @@ export function AgentMessageRow({ row }: { row: AgentMessageData }) {
           {peer === null ? row.text : <PeerWords peer={peer} who={who} owners={owners} />}
         </ArrivalLine>
         {peer !== null && peer.result !== null && (
-          <span className="transcript-peer-state" data-result={peer.result} title={peer.resultText ?? undefined}>
+          <span className="transcript-peer-state" data-result={peer.result} title={peer.resultText ?? undefined} data-find-skip="">
             {peerMessageCopy.result[peer.result]}
           </span>
         )}
         {peer !== null && peer.replyTo !== null && (
-          <button type="button" className="transcript-quiet-button transcript-peer-reply" data-on-hover="" aria-expanded={replying} onClick={toggleReply}>
+          <button type="button" className="transcript-quiet-button transcript-peer-reply" data-on-hover="" aria-expanded={replying} onClick={toggleReply} data-find-skip="">
             {peerMessageCopy.reply}
           </button>
         )}
@@ -76,7 +73,8 @@ export function AgentMessageRow({ row }: { row: AgentMessageData }) {
       {peer?.result === 'failed' && peer.resultText !== null && <p className="transcript-peer-error">{peer.resultText}</p>}
       <ArrivalBody open={open}>
         <TouchFact block className="ms-6 mb-1 text-ui-sm [overflow-wrap:anywhere]">{summary}</TouchFact>
-        <p className="transcript-peer-body">{wholeOf(row)}</p>
+        {/* UX wave U3b, landing 2 (decision 27): the one searched part of a message, what its line opens onto */}
+        <p className="transcript-peer-body" data-find-part="body">{messageWhole(row)}</p>
       </ArrivalBody>
       {peer !== null && peer.replyTo !== null && replying && (
         <PeerComposer appSessionId={appSessionId} target={{ address: peer.replyTo, name: peer.sender?.name ?? null, mode: 'reply' }} label={who} keptAs={`peer-composer:${row.id}`} />

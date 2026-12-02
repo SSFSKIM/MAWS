@@ -52,6 +52,22 @@ export function splitPastedSegments(text: string): { text: string; attachments: 
   return { text: out + text.slice(from), attachments, placeholders };
 }
 
+// What a bubble draws, in order (UX wave U3b, landing 2, decision 27: the one reading the bubble and find share): its text
+// split at the placeholders the model put in place of pasted blocks (the places it recorded), blank text left out, and
+// each pasted block. A placeholder-shaped string the human typed stays text.
+export type BubbleSegment = { kind: 'text'; text: string } | { kind: 'pasted'; n: number; lines: number; attachment: Attachment };
+export function bubbleSegmentsOf(row: { text: string; attachments: Attachment[]; placeholders: number[] }): BubbleSegment[] {
+  const segments: BubbleSegment[] = [];
+  let from = 0;
+  for (const placeholder of placeholdersOf(row.text, row.attachments, row.placeholders)) {
+    segments.push({ kind: 'text', text: row.text.slice(from, placeholder.from) });
+    segments.push({ kind: 'pasted', n: placeholder.n, lines: placeholder.lines, attachment: placeholder.attachment });
+    from = placeholder.to;
+  }
+  segments.push({ kind: 'text', text: row.text.slice(from) });
+  return segments.filter((segment) => segment.kind === 'pasted' || segment.text.trim().length > 0);
+}
+
 // The recorded placeholders of a user row, in text order: each one's range and its pasted attachment.
 export function placeholdersOf(text: string, attachments: Attachment[], placeholders: number[]): { from: number; to: number; n: number; lines: number; attachment: Attachment }[] {
   const pasted = attachments.filter((attachment) => attachment.kind === 'text');
