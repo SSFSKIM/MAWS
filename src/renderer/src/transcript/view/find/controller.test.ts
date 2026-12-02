@@ -116,7 +116,7 @@ interface Options {
   pages?: FindPages | null;
   frame?: () => Promise<void>;
   drawn?: (store: ReturnType<typeof createTranscriptStore>) => readonly Row[];
-  reveal?: (range: Range, open: (disclosure: string) => void) => void;
+  reveal?: (range: Range, open: (disclosure: string) => void, stale: () => boolean) => void | Promise<void>;
 }
 
 async function harness(events: SessionEvent[], options: Options = {}) {
@@ -168,9 +168,9 @@ async function harness(events: SessionEvent[], options: Options = {}) {
     pages: () => options.pages ?? null,
     clock: options.clock ?? { now: () => 0, yield: () => Promise.resolve() },
     frame: options.frame ?? (() => Promise.resolve()),
-    reveal: async (range, openClip) => {
+    reveal: async (range, openClip, stale) => {
       log.push(`reveal “${range.toString()}”`);
-      options.reveal?.(range, openClip);
+      await options.reveal?.(range, openClip, stale);
     },
   });
   const rows = () => store.getState().entries[KEY].rows;
@@ -306,6 +306,24 @@ describe('the count and the current match (acceptance 17; decision 30)', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(counted(controller)).toEqual({ total: 1, current: 1, phase: 'ready' });
     expect(log.at(-1)).toBe(`jump ${text('m1')}`);
+  });
+
+  it('a keystroke, a step or a close while the reveal waits for its own frame leaves it stale, so it scrolls nothing later (M10)', async () => {
+    const seen: (() => boolean)[] = [];
+    const { controller, elements } = await harness(threeTurns(), { reveal: (_range, _open, stale) => void seen.push(stale) });
+    for (const [m, words] of [['m1', 'The gauge reads north.'], ['m2', 'A gauge, and another gauge.'], ['m3', 'Last gauge here.']]) elements.set(text(m), drawnScope('text', words));
+    controller.open();
+    await search(controller, 'gauge');
+    expect(seen.map((stale) => stale())).toEqual([false]);
+    controller.step(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen.map((stale) => stale()), 'a step: the reveal before it is stale, its own is not').toEqual([true, false]);
+    controller.setQuery('north');
+    expect(seen[1](), 'a keystroke').toBe(true);
+    await vi.advanceTimersByTimeAsync(QUERY_QUIET_MS);
+    expect(seen.at(-1)!()).toBe(false);
+    controller.close();
+    expect(seen.at(-1)!(), 'a close').toBe(true);
   });
 });
 

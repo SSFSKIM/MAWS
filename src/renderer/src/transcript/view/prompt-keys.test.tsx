@@ -81,7 +81,7 @@ describe('the pane controls', () => {
   it('a session transcript registers its own, found by the pane that holds it', async () => {
     const { pane } = await mounted();
     expect(controlsOf(pane).root).toBe(pane.querySelector('.transcript'));
-    expect(controlsOf(pane).find).toBeNull(); // until M10
+    expect(controlsOf(pane).find).not.toBeNull(); // M10: the lazy host's
   });
 
   it('a child transcript registers none', async () => {
