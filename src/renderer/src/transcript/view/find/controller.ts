@@ -8,8 +8,8 @@
 // by the row's content; each row's matches for the query of the moment. All of it is filled by one resumable pass
 // (`pass.ts`) that starts when the bar opens and runs again, at most every 250 ms, while the session changes; nothing of
 // it runs while the bar is closed. A search's states: idle (no bar, or a query under the minimum) → indexing (the pass
-// for a query that has no count yet) → ready ⇄ walking (older pages being asked). A new query moves the generation, and
-// a pass of an older one stops and drops its count.
+// for a query that has no count yet) → ready ⇄ walking (older pages being asked). A keystroke moves the generation: the
+// old query's pass stops and drops its count, and its jump reveals nothing, before the quiet ends.
 import { blockedCallsOf } from '../../model/blocked-list';
 import { expandedTurnRows } from '../../model/derive';
 import { findPartsOf, fold, matchesIn, searchable, type CallLineOf, type FindPart } from '../../model/find';
@@ -55,6 +55,12 @@ export interface FindController {
   matchesOf(row: RowId): readonly FindMatch[]; // the same array until it changes
 }
 
+/** A paged transcript's pager, as find reads it: lane A's plane transcript tells its listeners of each change; a MAWS
+ *  source's pager, which no one can listen to, is looked at while a page is on its way. */
+export interface FindPages extends OlderPagesController {
+  readonly state: OlderPagesController['state'] & { subscribe?(listener: () => void): () => void };
+}
+
 export interface FindDeps {
   storeKey: string;
   store: Pick<typeof useTranscriptStore, 'getState' | 'subscribe'>;
@@ -62,7 +68,7 @@ export interface FindDeps {
   list: () => TranscriptListHandle | null;
   drawn: () => readonly Row[]; // the mount's drawn list, for the first row in view
   mounted: (row: RowId) => Element | null; // the row's element when the virtualiser has it and MAWS draws it
-  pages: () => OlderPagesController | null;
+  pages: () => FindPages | null;
   clock: PassClock; // performance.now and a macrotask in the app; stepped by hand in tests
   /** The next frame (the jump scrolls and the row is drawn in it). */
   frame(): Promise<void>;
@@ -85,13 +91,15 @@ interface Match {
   end: number;
   position: number;
 }
+// The query a pass counts: its folded words, and which application of it this is
+type Search = { folded: string; seq: number } | null;
 interface Counted { query: number; folded: string | null; matches: Match[]; positions: Map<RowId, number>; order: RowId[] }
 interface Indexed { row: Row; parts: { part: FindPart; words: string }[]; calls: boolean; epoch: number; scan?: { folded: string; found: { part: number; nth: number; start: number; end: number }[] } }
 
 // What find opened for the current match, each closed again when the next match does not need it
 type Held =
   | { kind: 'turn'; turn: TurnId }
-  | { kind: 'group'; key: string; row: RowId }
+  | { kind: 'group'; key: RowId; row: RowId }
   | { kind: 'stretch'; key: string; turns: ReadonlySet<TurnId> }
   | { kind: 'disclosure'; id: string };
 
@@ -133,16 +141,16 @@ export function createFindController(deps: FindDeps): FindController {
   let lastQuery = '';
   let generation = 0;
   let querySeq = 0; // a query applied: its first count picks the current match by the view
-  let active: { folded: string; seq: number } | null = null; // the query the pass counts
+  let active: Search = null; // the query the pass counts
   let counted: Counted | null = null; // the count shown
   let assembled: Counted | null = null; // the pass's count, until it is shown
-  let assembledFrom: { entry: TranscriptEntry | undefined; search: typeof active; epoch: number } | null = null; // what it was counted over
+  let assembledFrom: { entry: TranscriptEntry | undefined; search: Search; epoch: number } | null = null; // what it was counted over
   let current = -1;
   let pendingStep: -1 | 1 | null = null;
   let views = new Map<RowId, readonly FindMatch[]>();
   let hold: Held[] = [];
   let going = 0;
-  let walk: { known: Set<RowId>; total: number; asked: { source: unknown; installed: boolean } | null; counting: boolean; timer: ReturnType<typeof setTimeout> | null } | null = null;
+  let walk: { known: Set<RowId>; asked: { source: unknown; installed: boolean } | null; counting: boolean; timer: ReturnType<typeof setTimeout> | null } | null = null;
 
   // Timers and the pump
   let quiet: ReturnType<typeof setTimeout> | null = null;
@@ -241,7 +249,7 @@ export function createFindController(deps: FindDeps): FindController {
   function scan(entryOf: Indexed, folded: string): void {
     entryOf.scan = { folded, found: entryOf.parts.flatMap(({ words }, part) => matchesIn(words, folded).map(({ start, end }, nth) => ({ part, nth, start, end }))) };
   }
-  function assemble(order: readonly Row[], present: ReadonlySet<TurnId>, search: { folded: string; seq: number } | null): void {
+  function assemble(order: readonly Row[], present: ReadonlySet<TurnId>, search: Search): void {
     const positions = new Map<RowId, number>();
     const matches: Match[] = [];
     order.forEach((row, position) => {
@@ -324,7 +332,7 @@ export function createFindController(deps: FindDeps): FindController {
         const result = await runPass(units, deps.clock, () => pass !== generation || !opened);
         if (result !== 'done' || !opened || pass !== generation) continue;
         if (assembled !== null) show(assembled);
-        else if (walk?.counting) settleWalk(); // a recount already showed the page's rows
+        else if (walk?.counting) settleWalk(); // a recount already showed the page's rows, or it brought none
       } while (again && opened);
     } finally {
       pumping = false;
@@ -340,65 +348,73 @@ export function createFindController(deps: FindDeps): FindController {
 
   // ---- The count shown, and the current match
 
+  // The view's top edge in the session's order: its first drawn row's place. A drawn row find does not know (the
+  // to-human view's record line, drawn in the place of the first row it folds) stands just after the known row drawn
+  // before it, so what a closed line folds is below the edge.
+  function topOf(result: Counted): number {
+    const drawn = deps.drawn();
+    const first = Math.max(0, deps.list()?.firstVisibleIndex() ?? 0);
+    if (first >= drawn.length) return Number.POSITIVE_INFINITY;
+    for (let i = first; i >= 0; i -= 1) {
+      const position = result.positions.get(drawn[i].id);
+      if (position !== undefined) return i === first ? position : position + 1;
+    }
+    return 0;
+  }
   // The first match at or below the view's top edge, else the last above it (decision 30)
   function byView(result: Counted): number {
     if (result.matches.length === 0) return -1;
-    const drawn = deps.drawn();
-    const first = deps.list()?.firstVisibleIndex() ?? 0;
-    let top = Number.POSITIVE_INFINITY;
-    for (let i = Math.max(0, first); i < drawn.length; i += 1) {
-      const position = result.positions.get(drawn[i].id);
-      if (position !== undefined) {
-        top = position;
-        break;
-      }
-    }
+    const top = topOf(result);
     const below = result.matches.findIndex((match) => match.position >= top);
     return below >= 0 ? below : result.matches.length - 1;
   }
-  // The same words as before, by row, part and place among the part's matches; when they went, the next match after them
-  function keepCurrent(before: Counted, at: number, result: Counted): number {
-    if (result.matches.length === 0) return -1;
+  // The same words as before, by row, part and place among the part's matches; when they went, the next match after
+  // them, which replaces them (find goes there); with no match before, the view picks one and nothing is gone to
+  function keepCurrent(before: Counted, at: number, result: Counted): { index: number; replaced: boolean } {
+    if (result.matches.length === 0) return { index: -1, replaced: false };
     const old = before.matches[at];
-    if (old === undefined) return byView(result);
+    if (old === undefined) return { index: byView(result), replaced: false };
     const same = result.matches.findIndex((match) => match.row === old.row && match.scope === old.scope && match.nth === old.nth);
-    if (same >= 0) return same;
+    if (same >= 0) return { index: same, replaced: false };
     for (let i = before.positions.get(old.row) ?? 0; i < before.order.length; i += 1) {
       const id = before.order[i];
       const position = result.positions.get(id);
       if (position === undefined) continue;
       const next = result.matches.findIndex((match) => match.position > position || (match.position === position && (id !== old.row || match.part > old.part || (match.part === old.part && match.nth >= old.nth))));
-      return next >= 0 ? next : 0;
+      return { index: next >= 0 ? next : 0, replaced: true };
     }
-    return 0;
+    return { index: 0, replaced: true };
   }
   function show(result: Counted): void {
     const before = counted;
     const fresh = before === null || before.query !== result.query;
     counted = result;
     assembled = null;
+    let go = fresh;
     if (fresh) {
       current = byView(result);
       if (pendingStep === -1 && current >= 0) current = (current - 1 + result.matches.length) % result.matches.length;
       pendingStep = null;
-    } else current = keepCurrent(before, current, result);
-    if (walk?.counting) return settleWalk();
-    finish(fresh);
+    } else ({ index: current, replaced: go } = keepCurrent(before, current, result));
+    if (walk?.counting) return settleWalk(go);
+    finish(go);
   }
-  // The count that holds a page: the walk stops once the count grew, the newest of the new matches then the current
-  // one; else it asks the next page
-  function settleWalk(): void {
+  // The count that holds a page: the walk stops once a match stands among the rows the page put before every row
+  // known when it was asked, the newest of them then the current one; else it asks the next page. A row that streamed
+  // in meanwhile, after them all, is not the page's.
+  function settleWalk(replaced = false): void {
     if (walk === null || counted === null) return;
     walk.counting = false;
-    const grown = counted.matches.length > walk.total;
     const known = walk.known;
-    if (grown || !earlier()) endWalk();
-    if (grown) {
-      const newest = counted.matches.findLastIndex((match) => !known.has(match.row));
-      if (newest >= 0) current = newest;
+    const edge = counted.order.findIndex((id) => known.has(id));
+    const before = edge < 0 ? counted.order.length : edge;
+    const newest = counted.matches.findLastIndex((match) => match.position < before);
+    if (newest >= 0 || !earlier()) endWalk();
+    if (newest >= 0) {
+      current = newest;
       return finish(true);
     }
-    finish(false);
+    finish(replaced);
     if (walk !== null) askPage();
   }
   function finish(go: boolean): void {
@@ -511,7 +527,6 @@ export function createFindController(deps: FindDeps): FindController {
       return;
     }
     walk.known = new Set(counted.positions.keys());
-    walk.total = counted.matches.length;
     walk.asked = { source: view.source, installed: false }; // the pager clears its last failure as it starts a page
     pages.loadOlder();
     const asked = pages.state.getState();
@@ -569,6 +584,12 @@ export function createFindController(deps: FindDeps): FindController {
       useAttention.subscribe((attention) => {
         if (changed(waitingOf(attention), waiting)) askRecount(); // a call's waiting state is part of its line's words
       }),
+      // whether older pages remain, and a page's answer, as the pager says them (a page of rows the transcript holds
+      // already changes nothing but `more`)
+      pager()?.state.subscribe?.(() => {
+        emit();
+        if (walk?.asked) checkPage();
+      }) ?? (() => {}),
     ];
   }
 
@@ -634,8 +655,17 @@ export function createFindController(deps: FindDeps): FindController {
       if (!opened) return;
       endWalk(); // a keystroke stops a walk of earlier messages
       query = next;
+      // and the old query's work at once: its pass stops at its next yield, a jump waiting for its frame reveals
+      // nothing, and its count and marks go; the new query is searched when the quiet ends
+      generation += 1;
+      going += 1;
+      active = null;
+      counted = null;
+      assembled = null;
+      current = -1;
       if (quiet !== null) clearTimeout(quiet);
       quiet = setTimeout(apply, QUERY_QUIET_MS);
+      publishViews();
       emit();
     },
     step(direction) {
