@@ -38,36 +38,94 @@ const isAnswer = (row: Row): row is Extract<Row, { kind: 'assistant_text' }> & {
 const isAnswersHead = (row: Row, answered: ReadonlySet<TurnId>): row is Extract<Row, { kind: 'assistant_text' }> & { turnId: TurnId } =>
   row.kind === 'assistant_text' && row.reportOnly === true && !row.live && row.cut !== true && row.turnId !== null && answered.has(row.turnId);
 
-// The indices of the list's compaction boundaries, in drawn order; read once per list
-const compactionsOfList = new WeakMap<readonly Row[], readonly number[]>();
-function compactions(rows: readonly Row[]): readonly number[] {
-  let at = compactionsOfList.get(rows);
-  if (at === undefined) {
-    at = rows.flatMap((row, i) => (row.kind === 'boundary' && row.boundaryKind === 'compaction' ? [i] : []));
-    compactionsOfList.set(rows, at);
+// A list's compaction boundaries, read once per list (the landing 2 panel, scalpel-4#8: Edit's rule asks for every
+// prompt, Fork's for every placed answer): in drawn order, their indices, row ids, turns and the launches that made them,
+// the last of each turn, and the last whose turn is not the last boundary's (Fork's constant-time check).
+interface Compactions {
+  at: readonly number[];
+  ids: readonly RowId[];
+  turns: readonly (TurnId | null)[];
+  launches: readonly (string | null)[];
+  lastOfTurn: ReadonlyMap<TurnId | null, number>;
+  lastOther: number; // -1: every boundary is of the last one's turn
+  suffixes: (readonly (string | null)[] | undefined)[]; // launches from the nth on, made when first asked
+}
+const compactionsOfList = new WeakMap<readonly Row[], Compactions>();
+function compactions(rows: readonly Row[]): Compactions {
+  let list = compactionsOfList.get(rows);
+  if (list === undefined) {
+    const at: number[] = [];
+    const ids: RowId[] = [];
+    const turns: (TurnId | null)[] = [];
+    const lastOfTurn = new Map<TurnId | null, number>();
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]!;
+      if (row.kind !== 'boundary' || row.boundaryKind !== 'compaction') continue;
+      lastOfTurn.set(row.turnId, at.length);
+      at.push(i);
+      ids.push(row.id);
+      turns.push(row.turnId);
+    }
+    const lastTurn = turns.at(-1);
+    list = { at, ids, turns, launches: ids.map(launchOfBoundary), lastOfTurn, lastOther: turns.findLastIndex((turn) => turn !== lastTurn), suffixes: [] };
+    compactionsOfList.set(rows, list);
   }
-  return at;
+  return list;
+}
+
+// A typed `/compact` bubble's turn: a rewind to it does not cross the boundary its own turn drew (the engine writes the
+// command after the compaction it made); null for any other row
+const compactTurnOf = (row: Row): TurnId | null => (row.kind === 'user' && row.turnId !== null && commandLineOf(row.text)?.command === 'compact' ? row.turnId : null);
+
+/**
+ * The boundaries (by their place in `list`) a rewind to `row` crosses, `from` the first drawn after it: every one from a
+ * start on, as that start; or, for a `/compact` bubble whose own turn has a boundary after one of another turn (no route
+ * draws that today), those listed.
+ */
+function crossedFrom(list: Compactions, row: Row, from: number): number | readonly number[] {
+  const own = compactTurnOf(row);
+  if (own === null) return from;
+  let start = from;
+  while (start < list.at.length && list.turns[start] === own) start++;
+  if ((list.lastOfTurn.get(own) ?? -1) < start) return start;
+  return list.turns.flatMap((turn, nth) => (nth >= start && turn !== own ? [nth] : []));
+}
+
+// The place in `list` of the first boundary drawn after `index`
+function firstAfter(list: Compactions, index: number): number {
+  let [low, high] = [0, list.at.length];
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (list.at[mid]! > index) high = mid;
+    else low = mid + 1;
+  }
+  return low;
 }
 
 /**
  * The compaction boundaries a rewind to the drawn row at `index` crosses: every one drawn after it, but the one in its own
  * turn when it is that turn's typed `/compact` bubble (the engine writes the command after the compaction it made, and
- * accepts a rewind to it). UX wave U3b, landing 2 (decision 35, Interfaces §P): asked by `aboveLastCompaction` for Fork,
- * and by Edit's rule, which needs to know which processes made them.
+ * accepts a rewind to it). UX wave U3b, landing 2 (decision 35, Interfaces §P): the one reading of `aboveLastCompaction`,
+ * Fork's, and of `compactionLaunchesOf`, Edit's, which needs to know which processes made them.
  */
 export function compactionsCrossed(rows: readonly Row[], index: number): RowId[] {
-  const row = rows[index]!;
-  const ownCompact = row.kind === 'user' && row.turnId !== null && commandLineOf(row.text)?.command === 'compact';
-  return compactions(rows).flatMap((at) => (at > index && !(ownCompact && rows[at]!.turnId === row.turnId) ? [rows[at]!.id] : []));
+  const list = compactions(rows);
+  const crossed = crossedFrom(list, rows[index]!, firstAfter(list, index));
+  return typeof crossed === 'number' ? list.ids.slice(crossed) : crossed.map((nth) => list.ids[nth]!);
 }
 
 /**
  * Whether the drawn row at `index` lies above a compaction boundary that a rewind to it would cross, where a new process's
  * rewind no longer reaches (Engine facts, 20 and 23: it refuses any message from before a compaction). Asked by
- * `answerActionsOf` for Fork; one reading with `compactionsCrossed`, which Edit's rule asks.
+ * `answerActionsOf` for Fork: `compactionsCrossed` is not empty, read in constant time once the list's boundaries are.
  */
 export function aboveLastCompaction(rows: readonly Row[], index: number): boolean {
-  return compactionsCrossed(rows, index).length > 0;
+  const list = compactions(rows);
+  const last = list.at.length - 1;
+  if (last < 0 || list.at[last]! <= index) return false;
+  const own = compactTurnOf(rows[index]!);
+  // a /compact bubble of the last boundary's turn crosses one only where a boundary of another turn is drawn after it
+  return own === null || own !== list.turns[last] || (list.lastOther >= 0 && list.at[list.lastOther]! > index);
 }
 
 /**
@@ -120,12 +178,17 @@ const launchOfBoundary = (id: RowId): string | null => liveEventIdOf(id.slice(BO
 export function compactionLaunchesOf(allRows: readonly Row[], discarded: readonly TurnId[] | DiscardedBranch = NO_BRANCH): Map<RowId, readonly (string | null)[]> {
   const rows = liveBranch(allRows, discarded);
   const out = new Map<RowId, readonly (string | null)[]>();
-  if (compactions(rows).length === 0) return out;
-  rows.forEach((row, i) => {
-    if (row.kind !== 'user') return;
-    const crossed = compactionsCrossed(rows, i);
-    if (crossed.length > 0) out.set(row.id, crossed.map(launchOfBoundary));
-  });
+  const list = compactions(rows);
+  // one pass: `next` follows the first boundary after the row, and the messages between two boundaries share one list
+  let next = 0;
+  for (let i = 0; i < rows.length && next < list.at.length; i++) {
+    if (list.at[next] === i) next++;
+    const row = rows[i]!;
+    if (row.kind !== 'user') continue;
+    const crossed = crossedFrom(list, row, next);
+    const launches = typeof crossed === 'number' ? (list.suffixes[crossed] ??= list.launches.slice(crossed)) : crossed.map((nth) => list.launches[nth]!);
+    if (launches.length > 0) out.set(row.id, launches);
+  }
   return out;
 }
 
