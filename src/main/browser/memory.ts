@@ -13,8 +13,8 @@
 //
 // perf-under-load M8 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §4): the same tick, and no
 // timer of its own, suspends every loaded tab that has been in no pane for BROWSER_IDLE_SUSPEND_MS and that nothing
-// spares (`TabStore.unseen`), with no notice; such a tab loads again where it was when a pane next claims it. The probe's
-// `views.loaded` gauge, the loaded tabs' count, is registered here beside them.
+// spares (`TabStore.unseen`), with no notice, before the soft cap is applied; such a tab loads again where it was when a
+// pane next claims it. The probe's `views.loaded` gauge, the loaded tabs' count, is registered here beside them.
 import type { ProcessMetric } from 'electron';
 import { BROWSER_IDLE_SUSPEND_MS, BROWSER_TABS_MEMORY_MAX_MIB } from '@shared/browser/tab';
 import { gauge } from '@shared/perf/load-probe'; // perf-under-load M0
@@ -86,10 +86,13 @@ export class MemorySampler {
     this.timer = null;
   }
 
+  // M8 (board 951 panel): the unseen suspension first, its offsets read and its history kept, then the sample, so the cap
+  // never takes an overdue tab out from under it and counts only what is still loaded once it is done
   private tick(): void {
     if (this.deps.store.all().every((entry) => entry.view === null)) return this.pause();
-    this.suspendUnseen().catch((error: unknown) => console.warn('[browser] the unseen tabs’ suspension failed:', error instanceof Error ? error.message : error));
-    this.sample();
+    void this.suspendUnseen()
+      .catch((error: unknown) => console.warn('[browser] the unseen tabs’ suspension failed:', error instanceof Error ? error.message : error))
+      .then(() => this.sample());
   }
 
   // `sampled`: the loaded tabs whose renderer was measured, by pid.

@@ -356,16 +356,53 @@ export const USAGE = 'usage: node scripts/load-day.mjs start|outside|summarize [
 
 export const defaultProfile = () => join(homedir(), 'Library', 'Application Support', 'MAWS');
 
-function readSwitch(profile) {
+export const SWITCH_MAX_BYTES = 4_096; // load-probe.ts's
+
+/**
+ * The switch file, read as the probe reads it (load-probe.ts `readSwitchText`): only as this user's own regular file of
+ * at most SWITCH_MAX_BYTES, opened without following a symlink and without blocking on a named pipe; null for anything
+ * else, or none.
+ */
+export function readSwitch(profile) {
+  let fd;
   try {
-    const body = JSON.parse(readFileSync(join(profile, SWITCH_FILE), 'utf8'));
-    return typeof body?.dir === 'string' && typeof body?.until === 'number' ? body : null;
+    fd = openSync(join(profile, SWITCH_FILE), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch {
     return null;
   }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.uid !== process.getuid() || stat.size > SWITCH_MAX_BYTES) return null;
+    const buffer = Buffer.alloc(SWITCH_MAX_BYTES + 1);
+    const read = readSync(fd, buffer, 0, buffer.length, 0);
+    if (read > SWITCH_MAX_BYTES) return null;
+    const body = JSON.parse(buffer.subarray(0, read).toString('utf8'));
+    return typeof body?.dir === 'string' && typeof body?.until === 'number' ? body : null;
+  } catch {
+    return null;
+  } finally {
+    closeSync(fd);
+  }
 }
 
-/** Why `dir` is not the owner's private directory (a directory, not a symlink, this user's, mode 0700), or null. */
+/** Whether `ls -lde` lists an ACL on what it shows: a `+` after the mode, or an entry line (load-probe.ts `aclListed`). */
+export function aclListed(lsText) {
+  const [head = '', ...entries] = lsText.split('\n');
+  return /^\S{10}\+/.test(head) || entries.some((line) => /^\s*\d+:\s/.test(line));
+}
+
+// macOS: whether `dir` carries an ACL entry, which could let another account read what a 0700 directory holds; one `ls`
+// cannot list counts as one
+function hasAcl(dir) {
+  if (process.platform !== 'darwin') return false;
+  try {
+    return aclListed(execFileSync('/bin/ls', ['-lde', dir], { encoding: 'utf8', env: { LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'ignore'] }));
+  } catch {
+    return true;
+  }
+}
+
+/** Why `dir` is not the owner's private directory (a directory, not a symlink, this user's, mode 0700, no ACL entry), or null. */
 export function privateDirProblem(dir) {
   let stat;
   try {
@@ -377,6 +414,7 @@ export function privateDirProblem(dir) {
   if (!stat.isDirectory()) return 'is not a directory';
   if (stat.uid !== process.getuid()) return 'is not yours';
   if ((stat.mode & 0o777) !== 0o700) return 'is readable by others (it must be mode 0700)';
+  if (hasAcl(dir)) return 'carries an access control list (ACL) entry, which can let another account read it (`chmod -N` removes them)';
   return null;
 }
 
@@ -459,9 +497,11 @@ export async function start(options, deps) {
     say(`load-day start: refused, nothing written. ${dir} holds an earlier reading's files: run summarize first.\n`);
     return 1;
   }
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const made = !existsSync(dir);
+  if (made) mkdirSync(dir, { recursive: true, mode: 0o700 });
   const problem = privateDirProblem(dir);
   if (problem !== null) {
+    if (made) rmdirSync(dir); // made just now and refused (an ACL it inherited): taken back
     say(`load-day start: refused, nothing written. ${dir} ${problem}.\n`);
     return 1;
   }
@@ -727,12 +767,15 @@ export async function reduceDay(dir, heapByRole = {}) {
   const reported = each(() => new Set()); // hours in which the role wrote a line
   const heap = each(() => new Latest());
   const cpu = each(() => new Map()); // hour → seconds
+  const cpuSpan = each(() => 0); // ms between the lines the CPU seconds were measured over
   const loop = each(() => ({ p99: [], max: 0 }));
   const gauges = each(() => new Latest());
   const counters = each(() => new Map()); // name → { n, bytes }
   const app = { main: new Latest(), 'render-host': new Latest() };
   const hist = new Map(); // name → buckets grown
-  const footprint = new Latest(); // mawsd's machine readings
+  const footprint = new Latest(); // mawsd's machine readings, a failed one as { failed: true }
+  const footprintRead = new Latest(); // the same, those that read a process
+  const footprintFailed = new Map(); // hour → readings that read no process
   const pressure = new Map(); // minute → level
   let machineSeen = false;
   const engines = new Latest();
@@ -746,8 +789,21 @@ export async function reduceDay(dir, heapByRole = {}) {
   const engineLines = []; // [at, hour, engines], numbered in time order below
   for (const { role, path } of files) {
     processes[role] += 1;
-    const seen = new Map(); // a cumulative value's last reading in this process, by key
+    const seen = new Map(); // a cumulative value's last reading in this process's current arming, by key
+    let run; // that arming (the line's `run`, load-probe.ts)
+    let proc; // that process (the line's `proc`, its start)
     for await (const line of lines(path)) {
+      // a successor that reused the pid is another process: nothing seen of the one before carries over, its CPU included
+      if (Number.isFinite(line.proc)) {
+        if (proc !== undefined && line.proc !== proc) seen.clear();
+        proc = line.proc;
+      }
+      // a probe armed again in the process counts from zero: what was seen of the earlier arming goes, but not the CPU,
+      // which is the process's own since it started
+      if (typeof line.run === 'string' || Number.isInteger(line.run)) {
+        if (run !== undefined && line.run !== run) for (const key of [...seen.keys()]) if (key !== 'cpu' && key !== 'cpuAt') seen.delete(key);
+        run = line.run;
+      }
       last = Math.max(last, line.at);
       const hour = hourOf(line.at);
       reported[role].add(hour);
@@ -756,8 +812,12 @@ export async function reduceDay(dir, heapByRole = {}) {
         // cumulative since the process started: only what it used after its first line counts
         const total = line.cpu.user + line.cpu.system;
         const previous = seen.get('cpu');
-        if (previous !== undefined) cpu[role].set(hour, (cpu[role].get(hour) ?? 0) + Math.max(0, total - previous) / 1e6);
+        if (previous !== undefined) {
+          cpu[role].set(hour, (cpu[role].get(hour) ?? 0) + Math.max(0, total - previous) / 1e6);
+          cpuSpan[role] += line.at - seen.get('cpuAt');
+        }
         seen.set('cpu', total);
+        seen.set('cpuAt', line.at);
       }
       if (typeof line.loop?.p99 === 'number') {
         loop[role].p99.push(line.loop.p99);
@@ -771,6 +831,9 @@ export async function reduceDay(dir, heapByRole = {}) {
       if (typeof line.counters === 'object' && line.counters !== null) {
         for (const [raw, value] of Object.entries(line.counters)) {
           if (typeof value?.n !== 'number') continue;
+          // a series the line also keeps whole counts each delivery once there: its per-session twin would count it again
+          const hash = raw.indexOf('#');
+          if (hash !== -1 && line.counters[raw.slice(0, hash)] !== undefined) continue;
           const name = metricName(raw);
           const total = counters[role].get(name) ?? { n: 0, bytes: null };
           total.n += grown(value.n, seen.get(`n${raw}`));
@@ -807,7 +870,12 @@ export async function reduceDay(dir, heapByRole = {}) {
             if (name.startsWith('app.') && Number.isInteger(entry.pid)) entries.set(entry.pid, kibs);
           }
           footprint.offer(hour, line.at, { roles, unread });
+          footprintRead.offer(hour, line.at, { roles, unread });
           appReadings.push({ at: line.at, entries });
+        } else {
+          // a reading that read no process stays in its hour, so an earlier one is never taken for the latest
+          footprint.offer(hour, line.at, { failed: true });
+          footprintFailed.set(hour, (footprintFailed.get(hour) ?? 0) + 1);
         }
       }
       if (role === 'engine-host') {
@@ -871,11 +939,13 @@ export async function reduceDay(dir, heapByRole = {}) {
 
   summary.footprint = !machineSeen
     ? { unavailable: 'no machine reading from mawsd' }
-    : footprint.size === 0
-      ? { unavailable: 'the probe read no footprint' }
-      : { unit: 'KiB', note: 'each hour: the latest reading in it; engines are under engines', byHour: hourList.map((hour) => {
+    : { ...(footprintRead.size === 0 && { unavailable: 'the probe read no footprint' }), unit: 'KiB', note: 'each hour: the latest reading in it, unavailable when that reading read no process; failedReadings: the hour\'s readings that read no process; engines are under engines', byHour: hourList.map((hour) => {
         const reading = footprint.at(hour);
-        return reading === undefined ? { hour, unavailable: 'no reading this hour' } : { hour, total: Object.values(reading.roles).reduce((sum, n) => sum + n, 0), unread: reading.unread, roles: reading.roles };
+        const failed = footprintFailed.get(hour) ?? 0;
+        const more = failed > 0 ? { failedReadings: failed } : {};
+        if (reading === undefined) return { hour, unavailable: 'no reading this hour' };
+        if (reading.failed) return { hour, unavailable: 'footprint read no process at the hour\u2019s latest reading', ...more };
+        return { hour, total: Object.values(reading.roles).reduce((sum, n) => sum + n, 0), unread: reading.unread, roles: reading.roles, ...more };
       }) };
 
   summary.heap = { unit: 'KiB', note: 'heap used; each hour: the latest line of the role in it', byRole: Object.fromEntries(present.map((role) => [role, hourList.map((hour) => {
@@ -883,7 +953,7 @@ export async function reduceDay(dir, heapByRole = {}) {
     return used === undefined ? null : kib(used);
   })])) };
 
-  summary.cpu = { unit: 'CPU seconds', note: 'used after each process\'s first line', byRole: Object.fromEntries(present.map((role) => [role, { perHour: round([...cpu[role].values()].reduce((sum, n) => sum + n, 0) / perHourOf), byHour: hourList.map((hour) => (cpu[role].has(hour) ? round(cpu[role].get(hour)) : null)) }])) };
+  summary.cpu = { unit: 'CPU seconds', note: 'used after each process\'s first line; perHour: the day\'s total over its hours, null when no interval was measured (no process of the role wrote a second line); measuredHours: the intervals between lines that total covers', byRole: Object.fromEntries(present.map((role) => [role, { perHour: cpuSpan[role] === 0 ? null : round([...cpu[role].values()].reduce((sum, n) => sum + n, 0) / perHourOf), measuredHours: round(cpuSpan[role] / HOUR_MS, 3), byHour: hourList.map((hour) => (cpu[role].has(hour) ? round(cpu[role].get(hour)) : null)) }])) };
 
   summary.loop = { unit: 'ms', byRole: Object.fromEntries(ROLES.filter((role) => loop[role].p99.length > 0).map((role) => [role, { p99Median: median(loop[role].p99), max: loop[role].max }])) };
 
@@ -943,17 +1013,18 @@ export async function reduceDay(dir, heapByRole = {}) {
 
   summary.counters = { unit: 'per minute, the day\'s total over its minutes', byRole: Object.fromEntries(ROLES.filter((role) => counters[role].size > 0).map((role) => [role, Object.fromEntries([...counters[role]].sort(([a], [b]) => a.localeCompare(b)).map(([name, value]) => [name, { perMinute: round(value.n / minutes, 3), ...(value.bytes !== null && { kibPerMinute: round(kib(value.bytes) / minutes, 1) }) }]))])) };
 
-  const footprintValues = footprint.values();
+  const footprintValues = footprintRead.values(); // each hour's latest reading that read a process
   const footprintRoles = new Set(footprintValues.flatMap(({ roles }) => Object.keys(roles)));
   const meanFootprint = (role) => {
     const values = footprintValues.map(({ roles }) => roles[role]).filter((n) => typeof n === 'number');
     return values.length === 0 ? null : Math.round(values.reduce((sum, n) => sum + n, 0) / values.length);
   };
-  const enginesMean = (() => {
-    const values = engines.values().map((trees) => trees.reduce((sum, { engineKiB, childrenKiB }) => sum + (engineKiB ?? 0) + (childrenKiB ?? 0), 0));
-    return values.length === 0 ? null : Math.round(values.reduce((sum, n) => sum + n, 0) / values.length);
-  })();
-  summary.ranked = [...[...footprintRoles].map((role) => ({ role, meanKiB: meanFootprint(role), cpuPerHour: summary.cpu.byRole[role]?.perHour ?? null })), ...(enginesMean === null ? [] : [{ role: 'engines (resident)', meanKiB: enginesMean, cpuPerHour: null }])].sort((a, b) => (b.meanKiB ?? 0) - (a.meanKiB ?? 0));
+  // the engines' mean over the hourly readings that read every live tree: one with a tree unread is a partial sum, left out
+  // and counted apart (readings against complete)
+  const engineReadings = engines.values();
+  const completeEngines = engineReadings.filter((trees) => trees.every(({ engineKiB, childrenKiB }) => engineKiB !== null && childrenKiB !== null)).map((trees) => trees.reduce((sum, { engineKiB, childrenKiB }) => sum + engineKiB + childrenKiB, 0));
+  const enginesRanked = engineReadings.length === 0 ? [] : [{ role: 'engines (resident)', meanKiB: completeEngines.length === 0 ? null : Math.round(completeEngines.reduce((sum, n) => sum + n, 0) / completeEngines.length), cpuPerHour: null, readings: engineReadings.length, complete: completeEngines.length }];
+  summary.ranked = [...[...footprintRoles].map((role) => ({ role, meanKiB: meanFootprint(role), cpuPerHour: summary.cpu.byRole[role]?.perHour ?? null })), ...enginesRanked].sort((a, b) => (b.meanKiB ?? 0) - (a.meanKiB ?? 0));
   return summary;
 }
 

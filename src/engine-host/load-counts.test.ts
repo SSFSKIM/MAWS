@@ -2,7 +2,7 @@
 // and session, by delta subtype and ping, and its large frames; the probe off counts nothing.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { collectCounts, probing, readProbe } from '@shared/perf/load-probe';
-import { countInboundFrame, LARGE_FRAME_BYTES, sizeBucketMiB } from './load-counts';
+import { countInboundFrame, engineEntries, LARGE_FRAME_BYTES, sizeBucketMiB } from './load-counts';
 
 const delta = (type: string) => ({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type } } });
 const ping = { type: 'stream_event', event: { type: 'ping' } };
@@ -73,5 +73,21 @@ describe('sizeBucketMiB', () => {
     const MiB = 1_048_576;
     expect([0, 1, MiB, MiB + 1, 2 * MiB, 3 * MiB, 100 * MiB, 300 * MiB].map(sizeBucketMiB)).toEqual([1, 1, 1, 2, 2, 4, 128, 512]);
     expect(sizeBucketMiB(null)).toBeNull();
+  });
+});
+
+describe('engineEntries (the engine host line\'s `engines`)', () => {
+  it('reads each live engine\'s latest raw sample, not the status\'s figure that moves only by 2% (board 951 panel)', () => {
+    const row = (pid: number | null, lifecycle: string, sample: { rssKiB: number | null; treeRssKiB: number | null }, published = { rssKiB: 1, treeRssKiB: 2 }) => ({
+      pid,
+      lifecycle,
+      memorySample: () => ({ ...sample, sampledAt: 't' }),
+      status: () => ({ memory: { ...published, sampledAt: 't0' }, holder: { pid: 77 } }),
+    });
+    // the engine shrank by what its MCP children grew: the tree, and so the status, did not move
+    expect(engineEntries([row(10, 'ready', { rssKiB: 400, treeRssKiB: 1_000 }, { rssKiB: 600, treeRssKiB: 1_000 }), row(11, 'exited', { rssKiB: 9, treeRssKiB: 9 }), row(null, 'starting', { rssKiB: 9, treeRssKiB: 9 }), row(12, 'ready', { rssKiB: null, treeRssKiB: null })])).toEqual([
+      { rssKiB: 400, childrenKiB: 600, hostPid: 77 },
+      { rssKiB: null, childrenKiB: null, hostPid: 77 },
+    ]);
   });
 });

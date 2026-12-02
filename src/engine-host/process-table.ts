@@ -816,6 +816,13 @@ export class ProcessTable {
       const output = live.length > 0 ? await this.ps() : null;
       const tree = output === null ? null : parsePsTree(output);
       const trees = new Map(live.map((session) => [session.pid!, tree?.pids(session.pid!) ?? []]));
+      // the census's RSS recorded now, before any wait for the detail read: an engine that exits during that wait keeps
+      // this sample as its exit row's peak
+      const sampledAt = new Date().toISOString();
+      for (const session of live) {
+        const sample = tree!.sample(session.pid!);
+        session.recordMemory({ rssKiB: sample?.rssKiB ?? null, treeRssKiB: sample?.treeRssKiB ?? null, sampledAt });
+      }
       const under = [...trees.values()].filter((pids) => pids.length > 1);
       let processes = output === null ? null : parseTree(output); // with no process under any engine, the census serves the veto
       let unreadable = false;
@@ -829,10 +836,7 @@ export class ProcessTable {
           unreadable = true;
         }
       } else if (output !== null) this.lastPs = output; // O16 M5
-      const sampledAt = new Date().toISOString();
       for (const session of live) {
-        const sample = tree!.sample(session.pid!);
-        session.recordMemory({ rssKiB: sample?.rssKiB ?? null, treeRssKiB: sample?.treeRssKiB ?? null, sampledAt });
         if (session.pid !== null && session.status().process !== 'exited') { // O16 M5: a read a newer one overtook changes nothing
           if (unreadable && (trees.get(session.pid)?.length ?? 0) > 1) {
             session.noteDescendants('unreadable'); // never zero

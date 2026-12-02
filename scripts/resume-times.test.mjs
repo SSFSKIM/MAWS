@@ -1,7 +1,8 @@
-// node --test scripts/resume-times.test.mjs. scripts/resume-times.mjs (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md,
-// M16): over a fixture profile's engine-host journals and a fixture engine store, the resumed launches' launch-to-ready
-// times by transcript size, and the cache writes by lifetime, and nothing else: no id, path, time or text of the
-// fixtures reaches the output, the command's own included, even when a file cannot be read.
+// node --test scripts/resume-times.test.mjs. scripts/resume-times.mjs
+// (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, M16): over a fixture profile's engine-host journals and
+// a fixture engine store, the resumed launches' spawn-to-initialize times by transcript size (a lower bound on launch
+// to ready, since the journal writes no ready row), and the cache writes by lifetime, and nothing else: no id, path,
+// time or text of the fixtures reaches the output, the command's own included, even when a file cannot be read.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
@@ -70,6 +71,8 @@ function fixture() {
   writeFileSync(join(profile, 'engine-host', 'journal', APP[2], 'launch-e.hseq'), `${SID[3]}\n`);
   // a resume of the 300 KB transcript with neither an initialize nor an exit row: no ready stamp
   launch(APP[2], 'launch-g.jsonl', [[0, 'meta', spawn(CWD1, ['--resume', SID[0]])], [100, 'in', said]]);
+  // a resume that answered its handshake and then failed before ready (its queue could not be recovered)
+  launch(APP[2], 'launch-i.jsonl', [[0, 'meta', spawn(CWD1, ['--resume', SID[0]])], [700, 'meta', initialize], [750, 'meta', { event: 'status_check', verified: 'routed' }], [800, 'meta', { event: 'init_failed', message: `the session's queue could not be recovered: ${TEXT}` }], [850, 'meta', { event: 'exit', code: null, signal: 'SIGTERM', reason: null }]]);
   // a launch file that cannot be read (a directory where the file should be)
   mkdirSync(join(profile, 'engine-host', 'journal', APP[2], 'launch-h.jsonl'));
   transcript(CWD1, SID[0], 300_000);
@@ -78,27 +81,32 @@ function fixture() {
 }
 
 const EXPECTED = [
-  'resume-times: 5 resumed launches in this profile’s engine-host journals',
-  'launch to ready, from the engine’s spawn row to its initialize row: 3 ready, 1 ended before ready, 1 with no ready stamp',
+  'resume-times: 6 resumed launches in this profile’s engine-host journals',
+  'spawn to initialize, from the engine’s spawn row to its initialize row: a lower bound on launch to ready (the journal writes no ready row; a session is ready only after its surface attach, gateway check, grants and queue recovery)',
+  '3 initialized, 1 failed after initialize, 1 ended before initialize, 1 with no initialize stamp',
   '1 journal file or directory could not be read and was skipped',
-  'ready: median 2,345 ms, p90 5,100 ms, max 5,100 ms',
+  'initialized: median 2,345 ms, p90 5,100 ms, max 5,100 ms',
   'by transcript size (its size now, which may have grown since that launch):',
-  '  ≤1 MiB      1 ready, median 2,345 ms; 1 ended before ready; 1 with no ready stamp',
-  '  ≤128 MiB    1 ready, median 5,100 ms',
-  '  not found   1 ready, median 1,500 ms',
-  'each ready launch, slowest first:',
+  '  ≤1 MiB      1 initialized, median 2,345 ms; 1 failed after initialize; 1 ended before initialize; 1 with no initialize stamp',
+  '  ≤128 MiB    1 initialized, median 5,100 ms',
+  '  not found   1 initialized, median 1,500 ms',
+  'each initialized launch, slowest first:',
   '  5,100 ms  ≤128 MiB',
   '  2,345 ms  ≤1 MiB',
   '  1,500 ms  not found',
   '',
 ].join('\n');
 
-test('a launch: a resume when its spawn names --resume, ready at its first initialize row, ended at an exit row first, unstamped with neither', () => {
+test('a launch: a resume when its spawn names --resume, initialized at its first initialize row, ended at an exit row first, failed at an init_failed row after it, unstamped with neither', () => {
   const rows = (frames) => frames.map(([ms, frame]) => ({ direction: 'meta', at: new Date(T0 + ms).toISOString(), frame }));
-  assert.deepEqual(launchOf(rows([[0, spawn(CWD1, ['--resume', SID[0]])], [2_345, initialize], [3_000, initialize]])), { resume: true, sessionId: SID[0], cwd: CWD1, readyMs: 2_345, ended: false });
-  assert.deepEqual(launchOf(rows([[0, spawn(CWD1, ['--session-id', SID[0]])], [900, initialize]])), { resume: false, sessionId: null, cwd: CWD1, readyMs: 900, ended: false });
-  assert.deepEqual(launchOf(rows([[0, spawn(CWD1, ['--resume', SID[0]])], [800, { event: 'exit' }], [900, initialize]])), { resume: true, sessionId: SID[0], cwd: CWD1, readyMs: null, ended: true });
-  assert.deepEqual(launchOf(rows([[0, spawn(CWD1, ['--resume', SID[0]])]])), { resume: true, sessionId: SID[0], cwd: CWD1, readyMs: null, ended: false });
+  assert.deepEqual(launchOf(rows([[0, spawn(CWD1, ['--resume', SID[0]])], [2_345, initialize], [3_000, initialize]])), { resume: true, sessionId: SID[0], cwd: CWD1, initializeMs: 2_345, ended: false, failed: false });
+  assert.deepEqual(launchOf(rows([[0, spawn(CWD1, ['--session-id', SID[0]])], [900, initialize]])), { resume: false, sessionId: null, cwd: CWD1, initializeMs: 900, ended: false, failed: false });
+  assert.deepEqual(launchOf(rows([[0, spawn(CWD1, ['--resume', SID[0]])], [800, { event: 'exit' }], [900, initialize]])), { resume: true, sessionId: SID[0], cwd: CWD1, initializeMs: null, ended: true, failed: false });
+  assert.deepEqual(launchOf(rows([[0, spawn(CWD1, ['--resume', SID[0]])]])), { resume: true, sessionId: SID[0], cwd: CWD1, initializeMs: null, ended: false, failed: false });
+  // the handshake answered, then the start failed before ready: never counted as a start
+  assert.deepEqual(launchOf(rows([[0, spawn(CWD1, ['--resume', SID[0]])], [700, initialize], [800, { event: 'init_failed', message: 'x' }], [850, { event: 'exit' }]])), { resume: true, sessionId: SID[0], cwd: CWD1, initializeMs: null, ended: false, failed: true });
+  // a handover's reconnect after the start is another attempt: its init_failed is not the original spawn's
+  assert.deepEqual(launchOf(rows([[0, spawn(CWD1, ['--resume', SID[0]])], [700, initialize], [60_000, { event: 'reconnect', phase: 'attempting' }], [61_000, { event: 'init_failed', message: 'x' }]])), { resume: true, sessionId: SID[0], cwd: CWD1, initializeMs: 700, ended: false, failed: false });
   assert.equal(launchOf(rows([[0, { event: 'host_attach' }], [10, initialize]])), null);
 });
 
@@ -107,16 +115,17 @@ test('a size bucket doubles from 1 MiB', () => {
   assert.equal(sizeBucket(null), null);
 });
 
-test('the resumed launches of a profile, each with its time to ready and its transcript size bucket, and the files skipped', async () => {
+test('the resumed launches of a profile, each with its spawn to initialize and its transcript size bucket, and the files skipped', async () => {
   fixture();
   const { resumes, skipped } = await readResumes({ profile, claudeDir: claude });
   assert.equal(skipped, 1);
-  assert.deepEqual(resumes.sort((a, b) => (a.readyMs ?? Infinity) - (b.readyMs ?? Infinity) || Number(a.ended) - Number(b.ended)), [
-    { readyMs: 1_500, ended: false, bucketMiB: null },
-    { readyMs: 2_345, ended: false, bucketMiB: 1 },
-    { readyMs: 5_100, ended: false, bucketMiB: 128 },
-    { readyMs: null, ended: false, bucketMiB: 1 },
-    { readyMs: null, ended: true, bucketMiB: 1 },
+  assert.deepEqual(resumes.sort((a, b) => (a.initializeMs ?? Infinity) - (b.initializeMs ?? Infinity) || Number(a.ended) - Number(b.ended) || Number(a.failed) - Number(b.failed)), [
+    { initializeMs: 1_500, ended: false, failed: false, bucketMiB: null },
+    { initializeMs: 2_345, ended: false, failed: false, bucketMiB: 1 },
+    { initializeMs: 5_100, ended: false, failed: false, bucketMiB: 128 },
+    { initializeMs: null, ended: false, failed: false, bucketMiB: 1 },
+    { initializeMs: null, ended: false, failed: true, bucketMiB: 1 },
+    { initializeMs: null, ended: true, failed: false, bucketMiB: 1 },
   ]);
 });
 

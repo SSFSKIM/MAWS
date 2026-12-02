@@ -2,14 +2,14 @@
 // nothing; switched on by the environment or by the profile's switch file it appends one line per period carrying every
 // field of §A; request files make it write a heap snapshot or a CPU profile; the switch file's expiry stops it; a running
 // process starts on SIGUSR2; the histograms and the per-second rows hold known sequences.
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { PassThrough, type Readable } from 'node:stream';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { machineProcesses, machineReading } from './footprint';
-import { appProcesses, bucketOf, extensionPids, collectCounts, count, gauge, lineEntry, lineField, observe, observePerSecond, probing, readProbe, sessionTag, startLoadProbe, stopLoadProbe, timed, SWITCH_FILE, SWITCH_MAX_AHEAD_MS } from './load-probe';
+import { machineProcesses, machineReading, parseStarts } from './footprint';
+import { aclListed, appProcesses, bucketOf, extensionPids, collectCounts, count, gauge, lineEntry, lineField, observe, observePerSecond, probing, readProbe, sessionTag, startLoadProbe, stopLoadProbe, timed, SWITCH_FILE, SWITCH_MAX_AHEAD_MS } from './load-probe';
 
 // every subprocess the probe starts, seen through a pass-through spy (the machine reading's reader, and nothing else)
 const children = vi.hoisted(() => ({ execFile: [] as string[] }));
@@ -195,6 +195,22 @@ describe('a started probe', () => {
     expect((second!.counters as Record<string, { n: number }>)['frames.in.stream_event#s1']!.n).toBe(1); // counters are cumulative
   });
 
+  it('names each arming of the probe on its lines, so a reader splits cumulative counts at a restart in the same process (board 951 panel)', async () => {
+    startLoadProbe('engine-host', { env: env({ MAWS_LOAD_PROBE_DIR: out }) });
+    await vi.waitFor(() => expect(lines().length).toBeGreaterThanOrEqual(1), { timeout: 3_000 });
+    stopLoadProbe();
+    const first = lines().length;
+    startLoadProbe('engine-host', { env: env({ MAWS_LOAD_PROBE_DIR: out }) });
+    await vi.waitFor(() => expect(lines().length).toBeGreaterThan(first), { timeout: 3_000 });
+    const runs = lines().map((line) => line.run);
+    const procs = lines().map((line) => line.proc);
+    // the process's start beside the arming: unique across process lifetimes, so a replacement that reuses the pid splits too
+    expect(new Set(procs)).toEqual(new Set([Math.round(performance.timeOrigin)]));
+    expect(runs.every((run) => typeof run === 'string' && run.startsWith(`${procs[0]}:`))).toBe(true);
+    expect(new Set(runs.slice(0, first)).size).toBe(1);
+    expect(runs.at(-1)).not.toBe(runs[0]);
+  });
+
   it('a snapshot request produces a .heapsnapshot and is removed; a profile request a .cpuprofile', async () => {
     startLoadProbe('pty-host', { env: env({ MAWS_LOAD_PROBE_DIR: out }), profileMs: 100 });
     await vi.waitFor(() => expect(lines().length).toBeGreaterThanOrEqual(1), { timeout: 3_000 });
@@ -239,6 +255,25 @@ describe('a started probe', () => {
     }
     expect(mode(open)).toBe(0o755); // refused, not changed
     expect(readdirSync(open)).toEqual([]);
+  });
+
+  // board 951 panel: a macOS ACL can let another account read what a 0700 directory holds
+  it('reads an ACL from `ls -lde`: a + after the mode, or an entry line', () => {
+    expect(aclListed('drwx------  2 me  staff  64 Dec  2 06:00 /x\n')).toBe(false);
+    expect(aclListed('drwx------+ 2 me  staff  64 Dec  2 06:00 /x\n 0: user:other allow list,search,file_inherit\n')).toBe(true);
+    expect(aclListed('drwx------  2 me  staff  64 Dec  2 06:00 /x\n 0: group:everyone deny delete\n')).toBe(true);
+  });
+
+  it.runIf(process.platform === 'darwin')('refuses a directory, made or taken, that carries an ACL entry (macOS)', () => {
+    mkdirSync(out, { mode: 0o700 });
+    chmodSync(out, 0o700);
+    execFileSync('/bin/chmod', ['+a', 'everyone allow list,search,read,file_inherit,directory_inherit', out]);
+    startLoadProbe('mawsd', { env: env({ MAWS_LOAD_PROBE_DIR: out }) });
+    expect(probing()).toBe(false); // taken: refused as it is
+    expect(readdirSync(out)).toEqual([]);
+    const made = join(out, 'made'); // made under it: the entry inherited
+    startLoadProbe('mawsd', { env: env({ MAWS_LOAD_PROBE_DIR: made }) });
+    expect(probing()).toBe(false);
   });
 
   it('follows no symlink where it writes: not at its line file, nor at an artifact\'s path', async () => {
@@ -344,7 +379,7 @@ describe("main's app field", () => {
 });
 
 describe('mawsd\'s machine reading', () => {
-  const line = (body: Record<string, unknown>) => `${JSON.stringify({ at: 1, ...body })}\n`;
+  const line = (body: Record<string, unknown>, at = 1) => `${JSON.stringify({ at, ...body })}\n`;
 
   it('lists every MAWS process by role: the line files\' live pids, main\'s and the render host\'s Electron processes and the engine host\'s session hosts', () => {
     mkdirSync(out);
@@ -354,8 +389,8 @@ describe('mawsd\'s machine reading', () => {
     writeFileSync(join(out, 'mawsd-30.jsonl'), '');
     writeFileSync(join(out, 'pty-host-40.jsonl'), ''); // exited: not listed
     writeFileSync(join(out, 'snapshot-request-mawsd'), '');
-    const live = new Set([10, 11, 12, 20, 21, 30, 50, 51, 52]);
-    expect(machineProcesses(out, (pid) => live.has(pid)).sort((a, b) => a.pid - b.pid)).toEqual([
+    const live = new Map([10, 11, 12, 20, 21, 30, 50, 51, 52].map((pid) => [pid, 0])); // each started before any line
+    expect(machineProcesses(out, live).sort((a, b) => a.pid - b.pid)).toEqual([
       { role: 'main', pid: 10 },
       { role: 'app.Tab', pid: 11 },
       { role: 'app.GPU', pid: 12 },
@@ -366,6 +401,21 @@ describe('mawsd\'s machine reading', () => {
       { role: 'render-host.Tab', pid: 51 },
       { role: 'render-host.Utility', pid: 52 },
     ]);
+  });
+
+  it('lists a pid only while the process under it started before the line that names it: a recycled one is left out, and so is whatever its old file names (board 951 panel)', () => {
+    mkdirSync(out);
+    const T = Date.UTC(2026, 11, 2, 9, 0, 0);
+    writeFileSync(join(out, 'main-10.jsonl'), line({ app: [{ type: 'Tab', pid: 11 }, { type: 'Tab', pid: 12 }] }, T));
+    writeFileSync(join(out, 'engine-host-20.jsonl'), line({ engines: [{ rssKiB: 1, childrenKiB: 1, hostPid: 21 }] }, T));
+    writeFileSync(join(out, 'mawsd-30.jsonl'), line({}, T));
+    const starts = new Map([[10, T - 60_000], [11, T - 30_000], [12, T + 5_000], [20, T + 120_000], [21, T - 60_000], [30, T - 60_000]]);
+    expect(machineProcesses(out, starts).sort((a, b) => a.pid - b.pid)).toEqual([
+      { role: 'main', pid: 10 },
+      { role: 'app.Tab', pid: 11 }, // 12 started after main named it: another process under that pid now
+      { role: 'mawsd', pid: 30 }, // the engine host's pid is another process's now, so neither it nor its session host is listed
+    ]);
+    expect(parseStarts('   10 Wed Dec  2 08:59:00 2026\n  311 Wed Dec  2 09:00:05 2026\nnonsense\n')).toEqual(new Map([[10, T - 60_000], [311, T + 5_000]]));
   });
 
   it('keeps every process in the reading, null where its pid was not read, and only the footprints unavailable when none was', () => {
@@ -387,14 +437,24 @@ describe('mawsd\'s machine reading', () => {
     expect(children.execFile).toEqual([]);
   });
 
+  it('a start-time read that fails still publishes the reading: the footprints unavailable for that attempt, the pressure kept', async () => {
+    startLoadProbe('mawsd', { env: env({ MAWS_LOAD_PROBE_DIR: out }), machineMs: 0, platform: 'darwin', footprintTool: process.execPath, psTool: join(root, 'no-ps') });
+    await vi.waitFor(() => expect(lines().some((l) => l.machine !== undefined)).toBe(true), { timeout: 3_000 });
+    const { machine } = lines().find((l) => l.machine !== undefined)! as { machine: { pressure: unknown; processes: unknown } };
+    expect(machine.processes).toEqual({ unavailable: 'the processes\' start times could not be read' });
+    expect(machine).toHaveProperty('pressure');
+    expect(children.execFile).not.toContain(process.execPath); // no footprint read without verified processes
+  });
+
   it.runIf(process.platform === 'darwin')('reads the memory pressure and the physical footprint of each, by role, with macOS\'s own tools', async () => {
     const sleeper = (): ChildProcess => spawn('/bin/sleep', ['30'], { stdio: 'ignore' });
     const [main, tab, engineHost, sessionHost, renderHost, view] = [sleeper(), sleeper(), sleeper(), sleeper(), sleeper(), sleeper()];
     try {
       mkdirSync(out, { mode: 0o700 });
-      writeFileSync(join(out, `main-${main.pid}.jsonl`), line({ app: [{ type: 'Browser', pid: main.pid }, { type: 'Tab', pid: tab.pid }] }));
-      writeFileSync(join(out, `engine-host-${engineHost.pid}.jsonl`), line({ engines: [{ rssKiB: 1, childrenKiB: 0, hostPid: sessionHost.pid }] }));
-      writeFileSync(join(out, `render-host-${renderHost.pid}.jsonl`), line({ app: [{ type: 'Browser', pid: renderHost.pid }, { type: 'Tab', pid: view.pid }] }));
+      const now = Date.now() + 1_000; // the lines come after the processes started, as a role's own lines do
+      writeFileSync(join(out, `main-${main.pid}.jsonl`), line({ app: [{ type: 'Browser', pid: main.pid }, { type: 'Tab', pid: tab.pid }] }, now));
+      writeFileSync(join(out, `engine-host-${engineHost.pid}.jsonl`), line({ engines: [{ rssKiB: 1, childrenKiB: 0, hostPid: sessionHost.pid }] }, now));
+      writeFileSync(join(out, `render-host-${renderHost.pid}.jsonl`), line({ app: [{ type: 'Browser', pid: renderHost.pid }, { type: 'Tab', pid: view.pid }] }, now));
       startLoadProbe('mawsd', { env: env({ MAWS_LOAD_PROBE_DIR: out }), machineMs: 0 });
       await vi.waitFor(() => expect(lines().some((l) => l.role === 'mawsd' && l.machine !== undefined)).toBe(true), { timeout: 15_000 });
       const { machine } = lines().find((l) => l.role === 'mawsd' && l.machine !== undefined)! as { machine: { pressure: number; processes: { role: string; pid: number; footprintKiB: number }[] } };
@@ -403,7 +463,7 @@ describe('mawsd\'s machine reading', () => {
         [{ role: 'mawsd', pid: process.pid }, { role: 'main', pid: main.pid }, { role: 'app.Tab', pid: tab.pid }, { role: 'engine-host', pid: engineHost.pid }, { role: 'session-host', pid: sessionHost.pid }, { role: 'render-host', pid: renderHost.pid }, { role: 'render-host.Tab', pid: view.pid }].sort((a, b) => a.pid! - b.pid!),
       );
       for (const p of machine.processes) expect(p.footprintKiB, p.role).toBeGreaterThan(0); // every one read
-      expect([...new Set(children.execFile)].sort()).toEqual(['/usr/bin/footprint', '/usr/sbin/sysctl']); // a reading every tick here: machineMs 0
+      expect([...new Set(children.execFile)].sort()).toEqual(['/bin/ps', '/usr/bin/footprint', '/usr/sbin/sysctl']); // a reading every tick here: machineMs 0
     } finally {
       for (const child of [main, tab, engineHost, sessionHost, renderHost, view]) child.kill();
     }
@@ -478,6 +538,30 @@ describe('the switch file', () => {
     expect(probing()).toBe(false);
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(existsSync(out)).toBe(false);
+  });
+
+  it('is read only as this user\'s own regular file of a few KiB: never through a symlink, never a named pipe (which would hold the start), never an oversized one (board 951 panel)', () => {
+    const body = JSON.stringify({ dir: out, until: Date.now() + 60_000 });
+    const elsewhere = join(root, 'elsewhere.json');
+    writeFileSync(elsewhere, body);
+    const at = join(profile, SWITCH_FILE);
+    const cases: [string, () => void][] = [
+      ['a symlink', () => symlinkSync(elsewhere, at)],
+      ['oversized', () => writeFileSync(at, body + ' '.repeat(64 * 1024))],
+      ['a named pipe', () => execFileSync('mkfifo', [at])],
+    ];
+    for (const [what, make] of cases) {
+      make();
+      const started = Date.now();
+      startLoadProbe('mawsd', { env: env() });
+      expect(probing(), what).toBe(false);
+      expect(Date.now() - started, what).toBeLessThan(2_000);
+      stopLoadProbe();
+      rmSync(at);
+    }
+    writeFileSync(at, body);
+    startLoadProbe('mawsd', { env: env() });
+    expect(probing()).toBe(true); // the plain file starts it
   });
 
   it('a probe the environment switched on reads no switch file at its periods', async () => {

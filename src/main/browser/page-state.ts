@@ -57,3 +57,16 @@ export function scrollAfterLoad(webContents: WebContents, url: string, scroll: S
     webContents.executeJavaScriptInIsolatedWorld(SCROLL_WORLD_ID, [{ code: `scrollTo(${scroll.x}, ${scroll.y})` }]).catch(() => {});
   });
 }
+
+/**
+ * After a history restore landed: scrolls the page to `scroll` if it is at `url`, still the one asked for (`current`),
+ * and at the top, as a page restoring its own scroll by hand comes back in a fresh view. Once, with one bounded read.
+ */
+export function scrollIfAtTop(webContents: WebContents, url: string, scroll: ScrollOffsets, current: () => boolean): void {
+  const here = () => !webContents.isDestroyed() && current() && webContents.getURL() === url;
+  if (!here()) return;
+  void readScroll(webContents).then((now) => {
+    if (now === null || now.x !== 0 || now.y !== 0 || !here()) return;
+    webContents.executeJavaScriptInIsolatedWorld(SCROLL_WORLD_ID, [{ code: `scrollTo(${scroll.x}, ${scroll.y})` }]).catch(() => {});
+  });
+}

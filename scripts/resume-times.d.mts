@@ -4,12 +4,14 @@ export interface Launch {
   resume: boolean;
   sessionId: string | null;
   cwd: string | null;
-  readyMs: number | null;
+  initializeMs: number | null; // spawn to the initialize row: a lower bound on launch to ready, which the journal does not record
   ended: boolean;
+  failed: boolean; // an init_failed row followed the initialize row: the start failed before ready
 }
 export interface Resume {
-  readyMs: number | null;
+  initializeMs: number | null;
   ended: boolean;
+  failed: boolean;
   bucketMiB: number | null;
 }
 export interface ResumeReading {

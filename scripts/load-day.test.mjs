@@ -15,7 +15,7 @@ import { getHeapSnapshot } from 'node:v8';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { heapOwners } from './heap-owners.mjs';
-import { CAUGHT_ABI, caughtMasks, classify, discover, lstartOf, metricName, outside, parseCaught, parsePs, reduceDay, start, summarize } from './load-day.mjs';
+import { CAUGHT_ABI, caughtMasks, classify, discover, lstartOf, metricName, outside, parseCaught, parsePs, privateDirProblem, readSwitch, reduceDay, start, summarize } from './load-day.mjs';
 
 const SESSION = '5eed0000-dead-4bee-8000-00000000f00d';
 const SECRET_PATH = '/Users/somebody/Projects/secret-launch';
@@ -507,6 +507,98 @@ test('the hourly values follow time, not file order: a daemon restarted within t
   assert.equal(day.cpu.byRole['engine-host'].byHour[0], 20 + 25); // each process from its own first line
   assert.deepEqual(day.engines.byHour[0].trees, [{ tree: 2, engineKiB: 2, childrenKiB: 2 }]); // numbered by first appearance in time
   assert.equal(day.processes['engine-host'], 2);
+});
+
+// board 951 panel: what the summary counts once, splits at a restart, and leaves unavailable rather than zero
+test('each delivery is counted once: a series with its per-session twin counts the series alone; a counter kept per session only is summed across sessions', async () => {
+  mkdirSync(dir, { mode: 0o700 });
+  const write = (name, rows) => writeFileSync(join(dir, name), `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`);
+  const minutes = Array.from({ length: 11 }, (_, m) => m);
+  write('mawsd-200.jsonl', minutes.map((m) => line('mawsd', 200, m, { counters: { 'socket.out.session.eventBatch': { n: m * 4, bytes: m * 400 }, 'socket.out.session.eventBatch#1': { n: m * 3, bytes: m * 300 }, 'socket.out.session.eventBatch#2': { n: m, bytes: m * 100 } } })));
+  write('main-100.jsonl', minutes.map((m) => line('main', 100, m, { counters: { 'windows.out.session.eventBatch': { n: m * 2, bytes: null }, 'windows.out.session.eventBatch#1': { n: m * 2, bytes: null }, 'windows.out.events': { n: m * 10, bytes: null }, 'windows.out.events#1': { n: m * 10, bytes: null } } })));
+  write('engine-host-201.jsonl', minutes.map((m) => line('engine-host', 201, m, { counters: { 'frames.in.stream_event#1': { n: m * 3, bytes: m * 30 }, 'frames.in.stream_event#2': { n: m, bytes: m * 10 } } })));
+  const day = await reduceDay(dir);
+  assert.deepEqual(day.counters.byRole.mawsd['socket.out.session.eventBatch'], { perMinute: 4, kibPerMinute: round3(kib(4_000) / 10) });
+  assert.equal(day.counters.byRole.main['windows.out.session.eventBatch'].perMinute, 2);
+  assert.equal(day.counters.byRole.main['windows.out.events'].perMinute, 10);
+  assert.equal(day.counters.byRole['engine-host']['frames.in.stream_event'].perMinute, 4);
+});
+const kib = (bytes) => Math.round(bytes / 1_024);
+
+test('a probe armed again in the same process is split on its run, not only on a decrease: its counts, bytes and buckets start again from zero', async () => {
+  mkdirSync(dir, { mode: 0o700 });
+  const write = (name, rows) => writeFileSync(join(dir, name), `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`);
+  // run 1 ends at 3; run 2's first line already reads 5, more than 3
+  const rows = [[0, 1, 1], [1, 1, 2], [2, 1, 3], [3, 2, 5], [4, 2, 6]].map(([m, run, n]) => line('engine-host', 201, m, { run, counters: { 'frames.ping': { n, bytes: n * 10 }, 'frames.large': { n, bytes: n * 1_024 } }, hist: { 'rows.active': [n, 0, 0, 0, 0, 0, 0, 0, 0] } }));
+  write('engine-host-201.jsonl', rows);
+  const day = await reduceDay(dir);
+  assert.equal(day.mix.ping.n, 3 + 6);
+  assert.equal(day.largeFrames.total, 9);
+  assert.equal(day.streamRows.buckets['1'], 9);
+});
+
+test('a same-role replacement that reused the pid starts again in one file: its counters split on the run, and no CPU delta crosses the two processes', async () => {
+  mkdirSync(dir, { mode: 0o700 });
+  const write = (name, rows) => writeFileSync(join(dir, name), `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`);
+  // process A (started at 100) ends with 4 pings and 10 s of CPU; process B (started at 900), the same pid, starts at 2 pings and 50 s
+  write('engine-host-201.jsonl', [[0, 100, 1, 2], [1, 100, 4, 10], [2, 900, 2, 50], [3, 900, 3, 53]].map(([m, proc, n, cpuS]) => line('engine-host', 201, m, { proc, run: `${proc}:1`, cpu: { user: cpuS * 1e6, system: 0 }, counters: { 'frames.ping': { n, bytes: null } } })));
+  const day = await reduceDay(dir);
+  assert.equal(day.mix.ping.n, 4 + 3);
+  assert.equal(day.cpu.byRole['engine-host'].byHour[0], 8 + 3); // A's own 8 s and B's own 3 s, never B's 50 less A's 10
+});
+
+test('a day whose every footprint attempt read nothing keeps its hours and their failure counts', async () => {
+  mkdirSync(dir, { mode: 0o700 });
+  const write = (name, rows) => writeFileSync(join(dir, name), `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`);
+  write('mawsd-200.jsonl', Array.from({ length: 3 }, (_, m) => line('mawsd', 200, m, { machine: { pressure: 1, processes: { unavailable: 'footprint read none of the processes' } } })));
+  const day = await reduceDay(dir);
+  assert.equal(day.footprint.unavailable, 'the probe read no footprint');
+  assert.deepEqual(day.footprint.byHour, [{ hour: 0, unavailable: 'footprint read no process at the hour\u2019s latest reading', failedReadings: 3 }]);
+});
+
+test('CPU with no measured interval is unavailable, not zero; footprint attempts that read nothing stay in the hour; an unread engine is left out of the mean, with its coverage', async () => {
+  mkdirSync(dir, { mode: 0o700 });
+  const write = (name, rows) => writeFileSync(join(dir, name), `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`);
+  // the pty host: a process and its successor, one line each; mawsd: minutes 0 to 10, its hour's last reading failed
+  write('pty-host-300.jsonl', [line('pty-host', 300, 1)]);
+  write('pty-host-301.jsonl', [line('pty-host', 301, 5)]);
+  const read = (kib) => ({ pressure: 1, processes: [{ role: 'mawsd', pid: 200, footprintKiB: kib }] });
+  write('mawsd-200.jsonl', Array.from({ length: 11 }, (_, m) => line('mawsd', 200, m, { machine: m === 10 ? { pressure: 1, processes: { unavailable: 'footprint read none of the processes' } } : read(60_000 + m) })));
+  // the engine host: two trees, the second unread at the first hour's latest line
+  write('engine-host-201.jsonl', [0, 1, 60, 62].map((m) => line('engine-host', 201, m, { engines: [{ rssKiB: 100, childrenKiB: 50, hostPid: 9001 }, { rssKiB: m === 1 ? null : 200, childrenKiB: m === 1 ? null : 50, hostPid: 9002 }] })));
+  const day = await reduceDay(dir);
+  assert.equal(day.cpu.byRole['pty-host'].perHour, null);
+  assert.equal(day.cpu.byRole['pty-host'].measuredHours, 0);
+  assert.equal(day.cpu.byRole.mawsd.measuredHours, round3(10 / 60));
+  assert.equal(day.footprint.byHour[0].unavailable, 'footprint read no process at the hour’s latest reading');
+  assert.equal(day.footprint.byHour[0].failedReadings, 1);
+  assert.equal(day.ranked.find(({ role }) => role === 'mawsd').meanKiB, 60_009); // the hour's latest reading that read it, the failed one after it left out
+  // the first hour's reading has a tree unread: only the complete one makes the mean, and the coverage says so
+  const engines = day.ranked.find(({ role }) => role === 'engines (resident)');
+  assert.deepEqual(engines, { role: 'engines (resident)', meanKiB: 400, cpuPerHour: null, readings: 2, complete: 1 });
+});
+
+test('the live-profile switch is read only as this user\'s own regular file of a few KiB: never a symlink, a named pipe, or an oversized one', () => {
+  const at = join(profile, 'load-probe.json');
+  const body = JSON.stringify({ dir, until: Date.now() + 60_000 });
+  writeFileSync(join(root, 'elsewhere.json'), body);
+  for (const make of [() => symlinkSync(join(root, 'elsewhere.json'), at), () => writeFileSync(at, body + ' '.repeat(64 * 1_024)), () => execFileSync('mkfifo', [at])]) {
+    make();
+    const started = Date.now();
+    assert.equal(readSwitch(profile), null);
+    assert.ok(Date.now() - started < 2_000);
+    rmSync(at);
+  }
+  writeFileSync(at, body);
+  assert.deepEqual(readSwitch(profile), JSON.parse(body));
+});
+
+test('a directory carrying an ACL entry is not private (macOS)', { skip: process.platform !== 'darwin' }, () => {
+  mkdirSync(dir, { mode: 0o700 });
+  chmodSync(dir, 0o700);
+  assert.equal(privateDirProblem(dir), null);
+  execFileSync('/bin/chmod', ['+a', 'everyone allow list,search,read,file_inherit,directory_inherit', dir]);
+  assert.match(privateDirProblem(dir), /access control list/);
 });
 
 test('summarize takes a heap snapshot of each daemon, stops the probe, deletes the raw files and prints a summary with no string of the fixtures', async () => {

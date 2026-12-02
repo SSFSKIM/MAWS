@@ -70,6 +70,7 @@ import { spawnerProcess, takeSpawnedByMawsd } from './spawner'; // P5 O17 M7 fix
 import { Gate } from './holder/gate'; // O16 M5
 import { keepArtifactWrites } from './ops'; // P5 O7 M5a
 import { gauge, lineField, startLoadProbe } from '@shared/perf/load-probe'; // perf-under-load M0
+import { engineEntries } from './load-counts'; // perf-under-load M0: the line's engines
 
 const HOST_VERSION = __MAWS_VERSION__;
 
@@ -251,16 +252,11 @@ const register: HostRegister = (untimedOn, untrackedEmit, untrackedClient) => {
   registerBrowserWork(on, emit, client, table, { log: (line) => console.log(`[supervisor] ${line}`), hold: e2eHoldFor(process.env, 'MAWS_E2E_BROWSER_WORK_HOLD'), spawnedByMawsd, spawner });
   table.startSampling();
   // perf-under-load M0 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Interfaces §A): the probe's gauges and
-  // its line's engines, each live engine's own resident size and its children's in order of launch, with no session id
-  // (its session host's pid beside them); read only while the probe is on
+  // its line's engines (./load-counts.ts `engineEntries`); read only while the probe is on
   const probed = table;
   gauge('sessions.live', () => probed.all().filter((s) => s.lifecycle !== 'exited').length);
   gauge('follows', () => fs.state().followed.length);
-  lineField('engines', () => probed.all().flatMap((s) => {
-    if (s.pid === null || s.lifecycle === 'exited') return [];
-    const { memory: { rssKiB, treeRssKiB }, holder } = s.status();
-    return [{ rssKiB, childrenKiB: rssKiB === null || treeRssKiB === null ? null : treeRssKiB - rssKiB, hostPid: holder?.pid ?? null }]; // hostPid: its session host, which mawsd's machine reading reads
-  }));
+  lineField('engines', () => engineEntries(probed.all()));
   // A follow lives while some client holds its session open, and FOLLOW_RELEASE_MS after (fs/service.ts)
   const interested = table;
   fs.watchInterest({ set: () => interested.interest(), onChange: (listener) => interested.onHoldChanged(listener) });
