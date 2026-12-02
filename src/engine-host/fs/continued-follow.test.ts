@@ -10,14 +10,15 @@ import { appendFile, cp, rm, symlink, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
-import type { AgentId, AppSessionId, SessionId } from '@shared/graph/ids';
+import type { AgentId, AppSessionId, EventId, SessionId } from '@shared/graph/ids';
 import type { EventName, EventPayload } from '@shared/ipc/schema';
 import { validateEventPayload } from '@shared/ipc/validate';
 import type { JobState } from '@shared/wire/store';
-import { FIXTURE_DIR } from '../../../test/support/fixtures';
+import { BG_MOVES, conversationRows, recordedMove } from '../../../test/support/bg-move';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
 import { StoreFixture } from '../../../test/support/store-fixture';
-import { ChainFollower, type FollowerEvent } from './chain-follower';
+import { ChainFollower, type FollowerEvent, type LastWord } from './chain-follower';
+import { FsFileReader } from './follow';
 import { FsService } from './service';
 import { DEBOUNCE_MS, SETTLE_MS, type WatchFn } from './watcher';
 
@@ -43,17 +44,17 @@ function collect() {
 
 describe('a follower counts its conversation as run while its successor is', () => {
   it('asks about the successor its transcript ends with, and supplies no exit while it is run; once it is not, one', async () => {
-    const asked: (SessionId | null)[] = [];
+    const asked: LastWord[] = [];
     const run = { successor: true };
     const out = collect();
     const follower = new ChainFollower(new MemoryFileReader(OPEN_TURN + continuedIn(X, Y) + costState), X, null, out.sink, {
-      runs: (successor) => {
-        asked.push(successor);
-        return successor === Y && run.successor;
+      runs: (word) => {
+        asked.push(word);
+        return word.successor === Y && run.successor;
       },
     });
     await follower.start();
-    expect(asked.at(-1)).toBe(Y); // bookkeeping rows after the row do not take it back
+    expect(asked.at(-1)).toEqual({ successor: Y, resumed: false }); // bookkeeping rows after the row do not take it back
     expect(follower.successor()).toBe(Y);
     expect(out.exits()).toEqual([]);
     run.successor = false;
@@ -64,17 +65,17 @@ describe('a follower counts its conversation as run while its successor is', () 
   });
 
   it('a conversation row after the row: the row names nothing, and the exit is supplied', async () => {
-    const asked: (SessionId | null)[] = [];
+    const asked: LastWord[] = [];
     const out = collect();
     const resumed = row({ type: 'user', uuid: 'u2', parentUuid: 'att1', timestamp: at(3), message: { role: 'user', content: 'Again.' } });
     const follower = new ChainFollower(new MemoryFileReader(OPEN_TURN + continuedIn(X, Y) + resumed), X, null, out.sink, {
-      runs: (successor) => {
-        asked.push(successor);
-        return successor !== null;
+      runs: (word) => {
+        asked.push(word);
+        return word.successor !== null;
       },
     });
     await follower.start();
-    expect(asked).toEqual([null]);
+    expect(asked).toEqual([{ successor: null, resumed: true }]);
     expect(follower.successor()).toBeNull();
     expect(out.exits()).toHaveLength(1);
   });
@@ -82,7 +83,7 @@ describe('a follower counts its conversation as run while its successor is', () 
   it('a row written under another session’s id, or naming its own, names nothing', async () => {
     for (const text of [continuedIn(OTHER, Y), continuedIn(X, X)]) {
       const out = collect();
-      const follower = new ChainFollower(new MemoryFileReader(OPEN_TURN + text), X, null, out.sink, { runs: (successor) => successor !== null });
+      const follower = new ChainFollower(new MemoryFileReader(OPEN_TURN + text), X, null, out.sink, { runs: (word) => word.successor !== null });
       await follower.start();
       expect(follower.successor()).toBeNull();
       expect(out.exits()).toHaveLength(1);
@@ -93,7 +94,7 @@ describe('a follower counts its conversation as run while its successor is', () 
     const reader = new MemoryFileReader(OPEN_TURN);
     const out = collect();
     const run = { own: true };
-    const follower = new ChainFollower(reader, X, null, out.sink, { runs: (successor) => run.own || successor === Y });
+    const follower = new ChainFollower(reader, X, null, out.sink, { runs: (word) => run.own || word.successor === Y });
     await follower.start();
     expect(follower.successor()).toBeNull();
     reader.append(continuedIn(X, Y));
@@ -113,16 +114,7 @@ describe('a follower counts its conversation as run while its successor is', () 
 });
 
 // The move's fixtures (M0): the old session's transcript and its successor's, as the engine wrote them.
-const MOVES = join(FIXTURE_DIR, 'uxwave/bg-move');
 const SETS = ['plain', 'busy-stream', 'busy-tool', 'busy-wait', 'agent', 'sidecars', 'slash'] as const;
-// The set's old session (its run's record) and its successor (the other transcript in its folder).
-function moveOf(set: string): { x: SessionId; y: SessionId; folder: string } {
-  const x = (JSON.parse(readFileSync(join(MOVES, set, 'run.json'), 'utf8')) as { old: SessionId }).old;
-  const folder = join(MOVES, set, 'config/projects/-scratch-work');
-  const names = readdirSync(folder);
-  const y = names.map((name) => name.replace(/\.jsonl$/, '')).find((id) => id !== x && names.includes(`${id}.jsonl`))!;
-  return { x, y: y as SessionId, folder };
-}
 async function backfill(path: string, sessionId: SessionId, runs: boolean): Promise<SessionEvent[]> {
   const out: FollowerEvent[] = [];
   const follower = new ChainFollower(new MemoryFileReader(readFileSync(path)), sessionId, null, (e) => void out.push(e), { runs: () => runs });
@@ -132,17 +124,10 @@ async function backfill(path: string, sessionId: SessionId, runs: boolean): Prom
 
 describe('identity over the copy (M0’s fixtures)', () => {
   it.each(SETS)('%s: every event of the old transcript’s backfill with a record’s id is given again by the successor’s, equal but for the session id', async (set) => {
-    const { x, y, folder } = moveOf(set);
-    const old = await backfill(join(folder, `${x}.jsonl`), x, false);
-    const next = await backfill(join(folder, `${y}.jsonl`), y, true);
-    const uuids = new Set(readFileSync(join(folder, `${x}.jsonl`), 'utf8').split('\n').flatMap((text) => {
-      try {
-        const record = JSON.parse(text) as { uuid?: unknown };
-        return typeof record.uuid === 'string' ? [record.uuid] : [];
-      } catch {
-        return [];
-      }
-    }));
+    const { x, y, transcript } = recordedMove(set);
+    const old = await backfill(transcript(x), x, false);
+    const next = await backfill(transcript(y), y, true);
+    const uuids = new Set(conversationRows(transcript(x)).map((record) => record.uuid));
     const recordOf = (event: SessionEvent) => event.id.split('#')[0]!;
     const copied = old.filter((event) => uuids.has(recordOf(event)));
     expect(copied.length).toBeGreaterThan(0);
@@ -209,6 +194,7 @@ describe('the engine host across a move', { timeout: 30_000 }, () => {
     emitted.flatMap(({ name, payload }) => (name === 'session.eventBatch' && (payload as EventPayload<'session.eventBatch'>).appSessionId === appSessionId ? (payload as EventPayload<'session.eventBatch'>).events : []));
   const exits = () => sessionEvents().filter((event) => event.kind === 'process.exited' && event.agentId === null);
   const told = <N extends EventName>(name: N) => emitted.filter((e) => e.name === name).map((e) => e.payload as EventPayload<N>);
+  const holderOfY = () => told('fs.holderChanged').filter((e) => e.sessionId === Y).at(-1)?.holder.kind === 'background_job';
   const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   const read = (service: FsService) => service.holdersNow({ sessionIds: null, directories: null }); // a fresh registry read
   const terminal = { kind: 'interactive', entrypoint: 'cli', cwd: '/work/demo' } as const;
@@ -270,6 +256,39 @@ describe('the engine host across a move', { timeout: 30_000 }, () => {
     });
   });
 
+  // The review of M3: what the pair lends X is the successor's running, which a resume of X ends. X resumed elsewhere,
+  // written to past its row and exited, while the parked terminal and Y's worker both live: its own pane gets the exit.
+  it('an old session resumed elsewhere, written past its row and exited while its pair is held: one exit', async () => {
+    const path = await fixture.addTranscript('/work/demo', X, RUNNING);
+    const terminalPid = live();
+    await fixture.addRegistryRecord(terminalPid, { sessionId: X, ...terminal });
+    const service = await start();
+    await followed(service);
+    await fixture.appendLines(path, [continuedIn(X, Y).trimEnd(), costState.trimEnd()]);
+    await fixture.addJob(J, jobOf(Y));
+    await fixture.addRegistryRecord(terminalPid, { sessionId: X, ...terminal, parkedJobId: J }); // ←
+    const workerPid = live();
+    await fixture.addRegistryRecord(workerPid, workerOf(Y));
+    await read(service);
+    expect(told('fs.continued')).toEqual([{ sessionId: X, successor: Y, jobId: J }]);
+    await pause(300);
+    expect(exits()).toEqual([]); // the pair held: X's conversation runs on in Y
+    // `claude --resume X` in another terminal: a turn written past the row, then that process exits
+    await fixture.appendLines(path, [
+      row({ type: 'user', uuid: 'u7', parentUuid: 'r1', timestamp: at(7), message: { role: 'user', content: 'Resumed here.' } }).trimEnd(),
+      row({ type: 'assistant', uuid: 'a7', parentUuid: 'u7', timestamp: at(8), message: { id: 'm7', role: 'assistant', model: 'example-model', content: [{ type: 'text', text: 'On my own now.' }] } }).trimEnd(),
+      row({ type: 'system', subtype: 'turn_duration', uuid: 'd7', parentUuid: 'a7', durationMs: 5, timestamp: at(9) }).trimEnd(),
+    ]);
+    const resumedPid = live();
+    await fixture.addRegistryRecord(resumedPid, { sessionId: X, ...terminal });
+    await read(service);
+    await expect.poll(() => sessionEvents().some((e) => e.id === 'd7'), { timeout: 5_000 }).toBe(true);
+    await end(resumedPid);
+    await read(service);
+    await expect.poll(() => exits().length, { timeout: 5_000 }).toBe(1);
+    expect(holderOfY()).toBe(true); // Y's worker and the parked terminal still live
+  });
+
   describe('a handoff the transcript alone shows', () => {
     // no parked record is ever read, no job state names Y, and no bind with runsAs comes: X's terminal exits after
     // writing the row, and the registry's X → none reaches the follower first
@@ -308,8 +327,7 @@ describe('the engine host across a move', { timeout: 30_000 }, () => {
   });
 
   it('`/background` (M0’s slash set, played as the registry reads it): no exit when the terminal goes, nor when the worker registers', async () => {
-    const { x, y } = moveOf('slash');
-    const config = join(MOVES, 'slash/config');
+    const { x, y, config } = recordedMove('slash');
     await cp(join(config, 'projects'), fixture.paths.projects, { recursive: true });
     const terminalPid = live();
     await fixture.addRegistryRecord(terminalPid, { sessionId: x, ...terminal });
@@ -333,31 +351,53 @@ describe('the engine host across a move', { timeout: 30_000 }, () => {
     await expect.poll(() => exits().length, { timeout: 5_000 }).toBe(1);
   });
 
-  it('the re-follow: a follow of X, then a bind of the same app id to Y once Y exists, follows Y; a tail-first read after the bind reads Y', async () => {
-    const { x, y } = moveOf('plain');
-    await cp(join(MOVES, 'plain/config/projects'), fixture.paths.projects, { recursive: true });
-    const service = await start();
+  // The review of M3: the follow that is open when the bind moves the app id to Y is the one that carries Y's own turn
+  // to its reader, with no read asked after the bind; and a tail-first read after it is answered from Y's end.
+  it('the re-follow: the follow of X open when the bind names Y delivers Y’s prompt and reply; a tail-first read after it answers from Y’s end', async () => {
+    const { x, y, transcript } = recordedMove('plain');
+    await cp(join(BG_MOVES, 'plain/config/projects'), fixture.paths.projects, { recursive: true });
+    const copied = new Set(conversationRows(transcript(x)).map((record) => record.uuid));
+    const own = conversationRows(transcript(y)).filter((record) => !copied.has(record.uuid));
+    const prompt = own.find((record) => record.type === 'user' && typeof record.message?.content === 'string')!.uuid;
+    const reply = own.find((record) => record.type === 'assistant')!.uuid;
+    // the read from the start waits while `gate` is out; a read from a tail's place goes on
+    let gate: Promise<void> | null = null;
+    const openReader = (locate: () => string | null) => {
+      const inner = new FsFileReader(locate);
+      return { get path() { return inner.path; }, stat: () => inner.stat(), read: async (offset: number, length: number) => {
+        if (offset === 0 && gate !== null) await gate;
+        return inner.read(offset, length);
+      } };
+    };
+    // a tail from Y's first conversation row on (its head of bookkeeping left out), and a window of its last turn alone,
+    // so the tail holds the turns before the window that a provisional answer needs
+    const bytes = readFileSync(transcript(y));
+    const firstRow = bytes.indexOf(Buffer.from(`"uuid":"${conversationRows(transcript(y))[0]!.uuid}"`));
+    const service = await start({ openReader, tailRungs: [bytes.length - bytes.lastIndexOf(0x0a, firstRow)], window: { soft: 1, hard: 64 * 1024 } });
     await service.scan([]);
     await service.bind([{ sessionId: x, appSessionId: A1 }]);
-    const prompts = (events: SessionEvent[]) => events.flatMap((e) => (e.kind === 'user.message' && typeof e.content === 'string' ? [e.content] : []));
-    const before = prompts((await service.eventsSnapshot(A1, null)).events);
+    await service.eventsSnapshot(A1, null); // a pane follows X
+    await expect.poll(() => told('fs.followState').some((e) => e.appSessionId === A1 && e.state === 'following'), { timeout: 5_000 }).toBe(true);
+    const delivered = () => sessionEvents().filter((e) => e.sessionId === y).map((e) => e.id);
+    expect(delivered()).toEqual([]);
     await service.bind([{ sessionId: y, appSessionId: A1, earlier: [x] }]);
-    const page = await service.eventsSnapshot(A1, null);
-    const after = prompts(page.events);
-    expect(page.events.every((e) => e.sessionId === y)).toBe(true);
-    expect(after.slice(0, before.length)).toEqual(before);
-    expect(after.length).toBeGreaterThan(before.length); // the successor's own prompt
+    await expect.poll(() => delivered().includes(prompt as EventId) && delivered().some((id) => id.startsWith(reply)), { timeout: 5_000 }).toBe(true);
     await service.unfollow(A1, null);
+    let release: () => void = () => {};
+    gate = new Promise((resolve) => (release = resolve));
     const tail = await service.eventsSnapshot(A1, null, { provisional: true });
-    expect(tail.events.length).toBeGreaterThan(0);
+    expect(tail.provisional).toBe(true); // answered from Y's end, the read from its start still held
     expect(tail.events.every((e) => e.sessionId === y)).toBe(true);
+    expect(tail.events.map((e) => e.id)).toContain(prompt);
+    release();
+    gate = null;
   });
 
   describe('`earlier`: what the move left in the old session’s folder', () => {
     // M0's sidecars set: X has a finished agent, a spilled tool result and its title's sidecar; Y has an agent of its own
     const staged = async (set: string) => {
-      const move = moveOf(set);
-      await cp(join(MOVES, set, 'config/projects'), fixture.paths.projects, { recursive: true });
+      const move = recordedMove(set);
+      await cp(join(move.config, 'projects'), fixture.paths.projects, { recursive: true });
       return { ...move, dir: (id: SessionId) => join(fixture.paths.projects, '-scratch-work', id) };
     };
     const agentIds = (folder: string) => readdirSync(join(folder, 'subagents')).flatMap((name) => /^agent-(.+)\.meta\.json$/.exec(name)?.[1] ?? []);
@@ -413,24 +453,44 @@ describe('the engine host across a move', { timeout: 30_000 }, () => {
       await expect.poll(() => exits().length, { timeout: 5_000 }).toBe(1);
     });
 
-    it('workflow runs: the old folder’s are listed after the successor’s own, and a change there is told for the session whose chain names it', async () => {
+    // A run is read from the newest folder of the chain that holds it, by the listing and by a followed session's live
+    // progress alike (the review of M3): a change to a copy a newer folder shadows delivers nothing.
+    it('workflow runs: the old folder’s are listed after the successor’s own, its changes reach the follow’s progress, and a shadowed copy never does', async () => {
       await fixture.addTranscript('/work/demo', X, RUNNING);
       await fixture.addTranscript('/work/demo', Y, RUNNING);
-      const run = (runId: string) => ({ runId, status: 'running', workflowProgress: [] });
-      await fixture.addSidecar(X, 'workflows/wf-before.json', run('wf-before'));
-      await fixture.addSidecar(Y, 'workflows/wf-after.json', run('wf-after'));
+      const run = (runId: string, progress: string) => ({ runId, status: 'running', workflowProgress: [progress] });
+      const write = (sessionId: SessionId, runId: string, progress: string) => fixture.addSidecar(sessionId, `workflows/${runId}.json`, run(runId, progress));
+      await write(X, 'wf-before', 'before 1');
+      await write(X, 'wf-both', 'old copy 1');
+      await write(Y, 'wf-both', 'new copy 1');
+      await write(Y, 'wf-after', 'after 1');
       const listeners = new Map<string, (event: string, filename: string | null) => void>();
       const watch: WatchFn = (path, _options, listener) => {
         listeners.set(path, listener);
         return Object.assign(new EventEmitter(), { close: () => {} });
       };
-      const service = await start({ watch });
+      const service = await start({ watch, reconcileMs: 60_000 });
       await service.scan([]);
       await service.bind([{ sessionId: Y, appSessionId: A1, earlier: [X] }]);
-      expect((await service.workflows(A1)).runs.map((r) => r.runId)).toEqual(['wf-after', 'wf-before']);
+      const listed = (await service.workflows(A1)).runs;
+      expect(listed.map((r) => [r.runId, r.snapshot?.workflowProgress])).toEqual([['wf-after', ['after 1']], ['wf-before', ['before 1']], ['wf-both', ['new copy 1']]]);
+      const progress = () => sessionEvents().flatMap((e) => (e.kind === 'workflow.progress' ? [(e.progress as string[])[0]!] : []));
+      await service.eventsSnapshot(A1, null);
+      await expect.poll(() => [...progress()].sort(), { timeout: 5_000 }).toEqual(['after 1', 'before 1', 'new copy 1']);
       await pause(SETTLE_MS + DEBOUNCE_MS + 50);
-      listeners.get(fixture.paths.projects)!('change', join(relative(fixture.paths.projects, fixture.transcriptPath(X)).replace(/\.jsonl$/, ''), 'workflows', 'wf-before.json'));
-      await expect.poll(() => told('fs.workflowChanged'), { timeout: 5_000 }).toContainEqual({ appSessionId: A1, runId: 'wf-before' });
+      const changed = (sessionId: SessionId, runId: string) =>
+        listeners.get(fixture.paths.projects)!('change', join(relative(fixture.paths.projects, fixture.transcriptPath(sessionId)).replace(/\.jsonl$/, ''), 'workflows', `${runId}.json`));
+      await write(X, 'wf-before', 'before 2');
+      changed(X, 'wf-before');
+      await expect.poll(progress, { timeout: 5_000 }).toContain('before 2');
+      expect(told('fs.workflowChanged')).toContainEqual({ appSessionId: A1, runId: 'wf-before' });
+      await write(X, 'wf-both', 'old copy 2');
+      changed(X, 'wf-both');
+      await write(Y, 'wf-both', 'new copy 2');
+      changed(Y, 'wf-both');
+      await expect.poll(progress, { timeout: 5_000 }).toContain('new copy 2');
+      expect(progress().filter((p) => p.startsWith('old copy'))).toEqual([]);
+      expect((await service.workflows(A1)).runs.find((r) => r.runId === 'wf-both')?.snapshot?.workflowProgress).toEqual(['new copy 2']);
     });
 
     it('an agent running at the move (M0’s agent set: Y’s folder links X’s file) is listed once, and its rows written after the move reach its follow', async () => {

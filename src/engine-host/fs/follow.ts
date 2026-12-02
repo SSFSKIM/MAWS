@@ -16,7 +16,7 @@ import { boundedBudget, CRON_HISTORY_BYTES, cronHistoryOf, eventBytes, eventUtf8
 import type { AgentId, AppSessionId, EventId, MessageUuid, ParentToolUseId, SessionId } from '@shared/graph/ids';
 import { HostCommandError, type HostEmit } from '@shared/host/runtime';
 import type { SubagentLookup } from './backfill';
-import { ChainFollower, type ChainFollowerOptions, type FileReader, type FollowState } from './chain-follower';
+import { ChainFollower, type ChainFollowerOptions, type FileReader, type FollowState, type LastWord } from './chain-follower';
 import { isMissing } from './sidecars';
 
 // How long a read waits for a fresh follower's backfill before answering: long enough that a transcript of up to a few
@@ -237,6 +237,10 @@ export class Follow {
   // Board 940 (§4): the session the transcript's last word says its conversation continues in, or null.
   successor(): SessionId | null {
     return this.follower.successor();
+  }
+
+  lastWord(): LastWord {
+    return this.follower.lastWord();
   }
 
   // Events the follow carries beside the transcript's own (a workflow run's progress snapshot), delivered and logged

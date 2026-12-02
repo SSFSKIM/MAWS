@@ -1147,12 +1147,13 @@ export class IndexSessionSource implements SessionSource {
       if (this.stopped) return;
       // once a host start: a retry gives the text reads that failed since then no second round
       if (attempt === 0) this.index.sessionSearch.retryFailures();
-      const bindings = this.index.sessions.bindings();
-      // board 940 (§4): a binding's chain goes with its pair, on fs.bind and on a known entry alike
-      const bare = bindings.filter((b) => b.size === null || b.mtimeMs === null).map((binding) => ({ sessionId: binding.sessionId, appSessionId: binding.appSessionId, ...chainOf(binding) }));
-      const known = bindings.flatMap((binding) => (binding.size === null || binding.mtimeMs === null ? [] : [{ sessionId: binding.sessionId, appSessionId: binding.appSessionId, size: binding.size, mtimeMs: binding.mtimeMs, ...chainOf(binding) }]));
+      // board 940 (§4): a binding's chain goes with its pair, on fs.bind and on a known entry alike. Each list is read from
+      // the index as it is sent, so neither carries a binding older than one `flushBindings` sent before it: a change
+      // committed meanwhile is sent after it (the review of M3: the bare bind's wait had let an older scan clear a chain)
+      const bare = this.index.sessions.bindings().filter((b) => b.size === null || b.mtimeMs === null).map((binding) => ({ sessionId: binding.sessionId, appSessionId: binding.appSessionId, ...chainOf(binding) }));
       const generation = this.generation;
       if (bare.length > 0) await this.command('fs.bind', { bindings: bare });
+      const known = this.index.sessions.bindings().flatMap((binding) => (binding.size === null || binding.mtimeMs === null ? [] : [{ sessionId: binding.sessionId, appSessionId: binding.appSessionId, size: binding.size, mtimeMs: binding.mtimeMs, ...chainOf(binding) }]));
       // Keep missing transcripts in known so scan still reports removals; a stale text
       // stamp forces a summary without losing the app/engine binding.
       const scan = await this.command('fs.scan', { known: known.map((entry) => this.index.sessionSearch.current(entry.appSessionId, entry.sessionId, entry.size, entry.mtimeMs) ? entry : { ...entry, size: -1, mtimeMs: -1 }) });

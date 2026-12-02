@@ -64,6 +64,14 @@ export interface FollowerState {
   gap: { parentUuid: string; childUuid: string } | null;
 }
 
+// Board 940 (§4): what a transcript read so far says of where its conversation went. `successor`: the session its last
+// word names (a counting `continued-in` row with no conversation row after it), or null. `resumed`: a conversation row
+// was read after its last counting `continued-in` row, so the session ran again on its own after it continued.
+export interface LastWord {
+  successor: SessionId | null;
+  resumed: boolean;
+}
+
 export type FollowState = 'backfilling' | 'following' | 'reloading' | 'stopped' | 'error';
 export type FollowerFacts = Partial<Pick<TranscriptSummary, 'customTitle' | 'aiTitle' | 'relocatedCwd' | 'gitBranch' | 'engineVersion' | 'leafUuid' | 'lastRecordAt'>>;
 
@@ -86,10 +94,9 @@ export interface ChainFollowerOptions {
   // W7: whether a foreign process holds the session now (charter §4.3 as amended 2026-10-01). While it does, a sibling
   // branch another writer starts does not displace records MAWS wrote; absent, never.
   pinned?: () => boolean;
-  // Board 940 (§4): whether the conversation is run now, so no exit is supplied: asked with the successor this
-  // transcript's last word names (a counting `continued-in` row with no conversation row after it), or null. Absent,
-  // `holders` decides (a live holder runs it).
-  runs?: (successor: SessionId | null) => boolean;
+  // Board 940 (§4): whether the conversation is run now, so no exit is supplied: asked with what this transcript says of
+  // where it went (`LastWord`). Absent, `holders` decides (a live holder runs it).
+  runs?: (word: LastWord) => boolean;
   isOwnRecord?: (record: TranscriptRecord) => boolean; // holder-backed writer attribution; absent, no ownership evidence
   // Where reading starts: a line's first byte (absent, the file's). A tail-first read (tail-first.ts) maps the transcript
   // from there, every offset and every id derived from one still the file's own, so its events carry the ids the read
@@ -778,7 +785,7 @@ export class ChainFollower {
   // Whether a live process holds the session now; one that does arms the next exit (`supplyExit`). Board 940 (§4): or
   // runs its conversation on, in its successor (`runs`).
   private noteHolders(): boolean {
-    const live = this.options.runs ? this.options.runs(this.successor()) : (this.options.holders?.() ?? 0) > 0;
+    const live = this.options.runs ? this.options.runs(this.lastWord()) : (this.options.holders?.() ?? 0) > 0;
     if (live) this.exitArmed = true;
     return live;
   }
@@ -786,8 +793,12 @@ export class ChainFollower {
   // Board 940 (§4): the session this transcript's last word says its conversation continues in: a counting
   // `continued-in` row with no conversation row after it; else null.
   successor(): SessionId | null {
+    return this.lastWord().successor;
+  }
+
+  lastWord(): LastWord {
     const continued = this.core.continued;
-    return continued === null || continued.wrote ? null : continued.successor;
+    return { successor: continued === null || continued.wrote ? null : continued.successor, resumed: continued?.wrote === true };
   }
 
   snapshot(): FollowerState {

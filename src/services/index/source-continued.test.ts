@@ -416,6 +416,35 @@ describe('the source continues a session', () => {
       await until(() => expect(binds(fake).at(-1)).toEqual({ sessionId: Y, appSessionId: own, earlier: [X] }));
     });
 
+    // The review of M3: the sync's scan must not carry a chain older than a bind already sent. A join recorded while the
+    // sync's bare bind is out reaches the host on fs.bind at once; the scan that follows carries it too.
+    it('a chain changed while the sync\'s bare bind is out: the scan after it carries the new chain', async () => {
+      const launched = s().createForLaunch({ directory: '/nowhere/w', additionalDirectories: [], worktree: null, model: { requested: null, resolved: null }, effort: null, permissionMode: { requested: 'default', effective: 'default', refusal: null } }).record;
+      s().bindEngineId(launched.appId, F); // bound, no transcript yet: the sync binds it bare before its scan
+      const own = s().upsertFromSummary(at(Y)).record.appId;
+      const fake = scriptedHost(disk, []);
+      const answer = vi.mocked(fake.host.dispatch).getMockImplementation()!;
+      let release: () => void = () => {};
+      const held = new Promise<void>((resolve) => (release = resolve));
+      let first = true;
+      vi.mocked(fake.host.dispatch).mockImplementation(async (owner, name, input) => {
+        if (name === 'fs.bind' && first) {
+          first = false;
+          await held;
+        }
+        return answer(owner, name, input);
+      });
+      source = new IndexSessionSource(index, fake.host, { emit: () => true, tickMs: 1, successorHoldMs: 10_000, warmLinkedWorktrees: async () => {} });
+      stop = source.start(writer);
+      await until(() => expect(sent(fake, 'fs.bind')).toHaveLength(1)); // the bare bind, out
+      expect(s().continueSession(X, Y, 'transcript', { summary: moved(X, Y) })).toEqual({ outcome: 'recorded', appId: own });
+      await until(() => expect(binds(fake)).toContainEqual({ sessionId: Y, appSessionId: own, earlier: [X] }));
+      release();
+      await until(() => expect(source!.holdersFolded()).toBe(true));
+      const known = sent(fake, 'fs.scan')[0]!.known as { sessionId: SessionId; earlier?: SessionId[] }[];
+      expect(known.find((entry) => entry.sessionId === Y)).toMatchObject({ appSessionId: own, earlier: [X] });
+    });
+
     it('a sync\'s known entry carries the same: a restart in phase 2 and in phase 1', async () => {
       const own = s().upsertFromSummary(at(X)).record.appId;
       s().continueSession(X, Y, 'registry');

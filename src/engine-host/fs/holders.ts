@@ -226,10 +226,16 @@ export class HolderRegistry {
     return this.live.filter((record) => record.sessionId === sessionId).length;
   }
 
-  // Board 940 (§4): whether the conversation of `sessionId` is run now, so a follower of its transcript supplies no exit:
-  // a live record of it (MAWS's own included), a holder (custody included), or a held pair from it to its successor.
+  // Board 940 (§4): whether a process runs `sessionId` itself now: a live record of it (MAWS's own included) or a holder
+  // (custody on it included). A held pair from it is not its own running: that is its successor's (`successorOf`).
   runs(sessionId: SessionId): boolean {
-    return this.liveCount(sessionId) > 0 || this.held.has(sessionId) || [...this.pairs.values()].some((pair) => pair.sessionId === sessionId);
+    return this.liveCount(sessionId) > 0 || this.held.has(sessionId);
+  }
+
+  // Board 940 (§4): the successor of `sessionId`'s pair, while the registry holds the pair; else null.
+  successorOf(sessionId: SessionId): SessionId | null {
+    for (const pair of this.pairs.values()) if (pair.sessionId === sessionId) return pair.successor;
+    return null;
   }
 
   // Every session with a live foreign holder.
