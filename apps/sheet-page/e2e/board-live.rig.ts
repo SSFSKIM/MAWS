@@ -69,7 +69,7 @@ import { machineNames, publicText } from '../../../test/support/board-app-live';
 import { relayDown } from '../../../test/support/board-live-relay';
 import {
   bashCallsFrom, boundFrom, commandProblems, CREDENTIAL_KEYS, rowsDiagnostic, daemonEntryChanges, daemonLogNames, doneNoticeProblems, engineDaemonEntry, pinnedModelProblems, preWakeDaemonProblems, firstMessageFrom, hookContextFrom, inertProblems, isNoticeTo, LAST_STEP, modelCalls, newEvents, outcomeProblems, reopenMadeProblems, sendingsOf, spendBreach, taskLine, tasksNotices, textsOf, type BoardLiveConfig, type LogEvent,
-  cardTimesOf, latencyVerdict, logControlProblems, reopenEvidence, showHistoryProblem, softFailure, withdrawnThenReopenedProblem, writerAliases,
+  cardTimesOf, doneFromCard, latencyVerdict, logControlProblems, reopenEvidence, showHistoryProblem, softFailure, withdrawnThenReopenedProblem, writerAliases,
 } from '../../../test/support/board-live';
 import { machineLoad } from '../../../test/support/latency-budget';
 import { end, exited, quiesce, removal, sweep, takeWoken, type Held } from '../../../test/support/board-live-lifecycle';
@@ -77,7 +77,7 @@ import { holdsNotice, isNotice } from '../../../test/support/task-notice';
 import { PAIRING } from '../src/copy';
 import {
   BOARD_BARRIER, boardConfig, boardSminos, daemonLogOf, wokenSessionProblems, daemonVerdict, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, engineDaemonProcess, chatSince, chromiumMissing, launchBrowser, logFileEvents, membersOf, openTasks, PERMISSION_MODE, processOps, registrations, ROTATED, rowsOf, sessionsOf, SetupFault,
-  gitEnv, hookMember, logControl, readerSetOk, sminosJson, SpendGuard, spendNow, stoppedMemberProblem, storeBytes, storeStamp, taskOf, writeBoardScratch, type BoardScratch, type StoreTask,
+  gitEnv, hookMember, logControl, nothingStarted, readerSetOk, sminosJson, SpendGuard, spendNow, stoppedMemberProblem, storeBytes, storeStamp, taskOf, writeBoardScratch, type BoardScratch, type StoreTask,
 } from './board-live';
 import { Daemon, haltWaitsWhen, idle, ping, presences, refuseOnceHalted, removeScratch, Terminals, until } from './live';
 import { observe } from './observe';
@@ -1007,18 +1007,23 @@ test('the board live: a terminal session assigns the human tasks and is answered
     await step(16, 'b6-closed', async () => {
       await row(page, b6.blocking).click();
       await field(page, b6.blocking).fill(B6_TYPED.done);
-      // the asker is stopped: a box ticked for its wake is cleared, so the act asks for none and nothing starts
+      // the asker is stopped. A wake box drawn is cleared, so the act asks for none and is told at the next start; none is
+      // drawn where its wake is held (no transcript to resume: the stand-in's case), and the line leaves the wake to the
+      // task's class, a blocking one's `wake`, which stays held (doneFromCard): then nothing may start
       const box = card(page, b6.blocking).getByRole('checkbox');
-      if ((await box.count()) > 0 && (await box.isChecked())) await box.click();
+      const boxDrawn = (await box.count()) > 0;
+      if (boxDrawn && (await box.isChecked())) await box.click();
+      const want = doneFromCard(boxDrawn);
       const request = page.waitForRequest(isAct, WAIT);
       const response = page.waitForResponse((r) => isAct(r.request()), WAIT);
       await act(press(page, b6.blocking, BOARD_WORDS.done));
       const line = JSON.parse((await request).postData()!.trim()) as { act: string; task: string; wake: boolean | null };
-      expect(line, 'a Done of the blocking task asking for no wake').toMatchObject({ act: 'done', task: b6.blocking });
-      expect(line.wake === true, 'no wake asked').toBe(false);
+      expect(line, 'a Done of the blocking task, its wake as the card drew it').toMatchObject({ act: 'done', task: b6.blocking, wake: want.wake });
       const answer = (await (await response).json()) as { verdicts?: { verdict: string; told?: string; outcome?: string }[] };
-      expect(answer.verdicts?.[0], 'applied, told at the next start').toMatchObject({ verdict: 'applied', told: 'next-start' });
+      expect(answer.verdicts?.[0], `applied, told ${want.told}`).toMatchObject({ verdict: 'applied', told: want.told });
       b6Done = answer.verdicts![0]!.outcome!;
+      const held = boxDrawn ? null : await nothingStarted(scratch, B6_ASKER, 5_000);
+      expect(held, 'the wake held: nothing started, S stopped').toBeNull();
       const at = async (id: string) => `${id}@${(await taskOf(scratch, id)).revision}`;
       const shellActs = {
         decline: await shell(['task', 'decline', await at(b6.tagged), '--reason', B6_TYPED.decline, '--no-wake']),
@@ -1036,7 +1041,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
       const done = ((await taskOf(scratch, b6.blocking)).outcomes ?? []).find((o) => o.key === b6Done);
       expect(done?.shown ?? null, 'and is shown to no one').toBeNull();
       await picture(page, '16-closed');
-      return { line: { act: line.act, task: line.task, wake: line.wake }, verdict: answer.verdicts![0], shell: Object.fromEntries(Object.entries(shellActs).map(([what, r]) => [what, r.stdout.trim().split('\n').at(-1)])) };
+      return { boxDrawn, line: { act: line.act, task: line.task, wake: line.wake }, verdict: answer.verdicts![0], shell: Object.fromEntries(Object.entries(shellActs).map(([what, r]) => [what, r.stdout.trim().split('\n').at(-1)])) };
     }, { b6Step: true });
 
     // ---- 17 (B6's 6): Reopen on three closed cards, the first with a reason; what the reopens did not make ----------

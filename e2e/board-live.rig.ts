@@ -56,11 +56,11 @@ import { RELAY_URL } from '../src/engine-host/relay-url';
 import { BOARD_WORDS } from '../src/renderer/src/task-board/copy';
 import { TASKS } from '../src/renderer/src/task-board-app/copy';
 import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, deliveredBy, childSnapshot, doorActs, dryReply, machineNames, notesHidden, oneCall, pluginSkills, scratchDaemonProblems, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf, type BoardAppConfig, type DoorAct } from '../test/support/board-app-live';
-import { bashCallsFrom, cardTimesOf, commandProblems, daemonEntryChanges, engineDaemonEntry, firstMessageFrom, hookContextFrom, isNoticeTo, latencyVerdict, logControlProblems, modelCalls, newEvents, reopenMadeProblems, rowsDiagnostic, sendingsOf, spendBreach, tasksNotices, textsOf, reopenEvidence, softFailure, withdrawnThenReopenedProblem, writerAliases, type Row } from '../test/support/board-live';
+import { bashCallsFrom, cardTimesOf, doneFromCard, commandProblems, daemonEntryChanges, engineDaemonEntry, firstMessageFrom, hookContextFrom, isNoticeTo, latencyVerdict, logControlProblems, modelCalls, newEvents, reopenMadeProblems, rowsDiagnostic, sendingsOf, spendBreach, tasksNotices, textsOf, reopenEvidence, softFailure, withdrawnThenReopenedProblem, writerAliases, type Row } from '../test/support/board-live';
 import { machineLoad } from '../test/support/latency-budget';
 import { holdsNotice, isNotice, type NoticeWant } from '../test/support/task-notice';
 import { marked, processOps, removal, sweep, type Held } from '../test/support/board-live-lifecycle';
-import { boardSminos, chatSince, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, gitEnv, hookMember, logControl, logFileEvents, membersOf, openTasks, readerSetOk, rowsOf, sessionsOf, SetupFault, sminosJson, SpendGuard, spendNow, stoppedMemberProblem, taskOf, type StoreTask } from '../test/support/board-live-run';
+import { boardSminos, chatSince, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, gitEnv, hookMember, logControl, logFileEvents, nothingStarted, membersOf, openTasks, readerSetOk, rowsOf, sessionsOf, SetupFault, sminosJson, SpendGuard, spendNow, stoppedMemberProblem, taskOf, type StoreTask } from '../test/support/board-live-run';
 import { relayDown } from '../test/support/board-live-relay';
 import { haltWaitsWhen, refuseOnceHalted, until } from '../test/support/live-waits';
 import { appConfig, bridgeOf, engineProcessOf, engineWant, holderDeliveries, launchApp, removeDoorRecords, scratchDaemonLock, scratchDaemonWords, setSminosPlugin, startScratchDaemon, writeAppScratch, doorCalls, PERMISSION_MODE, type AppScratch } from './support/board-app-live';
@@ -1168,15 +1168,21 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     await step(12, 'b6-closed', async () => {
       await choose(b6.blocking);
       await noteField(page(), b6.blocking).fill(B6_TYPED.done);
-      // the asker is stopped: a box ticked for its wake is cleared, so the act asks for none and nothing starts
+      // the asker is stopped. A wake box drawn is cleared, so the act asks for none and is told at the next start; none is
+      // drawn where its wake is held (no transcript to resume: the stand-in's case), and the line leaves the wake to the
+      // task's class, a blocking one's `wake`, which stays held (doneFromCard): then nothing may start
       const box = taskCard(page(), b6.blocking).getByRole('checkbox');
-      if ((await box.count()) > 0 && (await box.isChecked())) await box.click();
+      const boxDrawn = (await box.count()) > 0;
+      if (boxDrawn && (await box.isChecked())) await box.click();
+      const want = doneFromCard(boxDrawn);
       const done = await press(b6.blocking, BOARD_WORDS.done);
       expect(done.map(actEvidence), 'one line, the Done').toMatchObject([{ act: 'done', task: b6.blocking }]);
-      expect(done[0]!.wake === true, 'no wake asked').toBe(false);
+      expect(done[0]!.wake ?? null, 'its wake as the card drew it').toBe(want.wake);
       const doneVerdict = await verdict(done[0]!);
-      expect(doneVerdict, 'applied, told at the next start').toMatchObject({ verdict: 'applied', told: 'next-start' });
+      expect(doneVerdict, `applied, told ${want.told}`).toMatchObject({ verdict: 'applied', told: want.told });
       b6Done = doneVerdict.outcome!;
+      const held = boxDrawn ? null : await nothingStarted(scratch, B6_ASKER, 5_000);
+      expect(held, 'the wake held: nothing started, S stopped').toBeNull();
       await choose(b6.tagged);
       await noteField(page(), b6.tagged).fill(B6_TYPED.decline);
       const declined = await press(b6.tagged, BOARD_WORDS.decline);
@@ -1192,7 +1198,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       expect((await waitingKeys()).map((w) => w.key), 'the Done waits for S').toContain(b6Done);
       expect((await outcomeOf(b6.blocking, b6Done))?.shown ?? null, 'and is shown to no one').toBeNull();
       await picture('12-closed');
-      return { done: done.map(actEvidence), doneVerdict, declined: declined.map(actEvidence) };
+      return { boxDrawn, done: done.map(actEvidence), doneVerdict, declined: declined.map(actEvidence) };
     }, { b6Step: true });
 
     // ---- 13 (B6's 5): Reopen on the three closed cards, the first with a reason; what the reopens did not make -------

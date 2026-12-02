@@ -15,7 +15,7 @@ import {
   newEvents, outcomeProblems, pinnedCommit, pluginDirs, pluginProblems, RELAY_TOKEN, rowsDiagnostic, runKind, scratchRefusal, CAPTURE_SHELL, daemonEntryChanges, daemonEnvProblems, daemonLogNames, doorEnvProblems, engineDaemonEntry, parseEnv0, pinnedModelProblems, preWakeDaemonProblems, redacted, type DoorEnvDeps, spendBreach, spendOf, taskLine, textsOf, transcriptRows, within, type ConfigDeps, type LogEvent, type Row,
   readerSetProblem, reopenMadeProblems, SET_B6, sendingsOf, standInRecord, startHookCommands, startPayload, tasksNotices,
   LIVE_LAST_STEP, latencyVerdict, logControlProblems, memberProblem, partialOf, recordedOf, showHistoryProblem, withdrawnThenReopenedProblem,
-  reopenEvidence, softFailure, writerAliases,
+  reopenEvidence, softFailure, writerAliases, doneFromCard, namingProcesses,
 } from './board-live';
 import { SET_REOPENS } from '@shared/task-board/model';
 
@@ -802,5 +802,19 @@ describe('a run’s recorded verdict', () => {
     expect(softFailure([])).toBeNull();
     expect(softFailure([{ message: 'Error: S a stopped member of the scratch project\n\nexpect(received).toBeNull()' }])?.message).toBe('1 soft check failed: Error: S a stopped member of the scratch project');
     expect(softFailure([{ message: 'a\nb' }, {}])?.message).toBe('2 soft checks failed: a; (no message)');
+  });
+});
+
+describe('a Done pressed on the card of a stopped asker', () => {
+  it('asks for what the card drew: a box cleared asks no wake and is told at the next start; no box, a held asker’s, leaves the wake to the class', () => {
+    expect(doneFromCard(true)).toEqual({ wake: false, told: 'next-start' });
+    expect(doneFromCard(false)).toEqual({ wake: null, told: 'wake' });
+  });
+
+  it('finds the processes whose command line names a session, the rig’s own reader aside', () => {
+    const sid = '5eed0000-0000-4000-8000-0000000000b6';
+    const ps = ` 101 /bin/sleep 300\n 202 claude --resume ${sid} --print\n 303 /bin/ps -Ao pid=,command=\n`;
+    expect(namingProcesses(ps, sid)).toEqual([`202 claude --resume ${sid} --print`]);
+    expect(namingProcesses(' 101 /bin/sleep 300\n', sid)).toEqual([]);
   });
 });

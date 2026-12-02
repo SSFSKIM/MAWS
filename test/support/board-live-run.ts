@@ -8,7 +8,7 @@
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
-import { daemonEnvProblems, doorEnvProblems, installPathOf, jsonLines, MARKETPLACE, memberProblem, parseEnv0, pluginDirs, pluginProblems, PLUGINS, readerSetProblem, recordedOf, spendBreach, spendOf, standInRecord, startHookCommands, startPayload, transcriptRows, within, type DoorEnvDeps, type DoorEnvWant, type LogEvent, type Row, type Spend } from './board-live';
+import { daemonEnvProblems, doorEnvProblems, installPathOf, jsonLines, MARKETPLACE, memberProblem, namingProcesses, parseEnv0, pluginDirs, pluginProblems, PLUGINS, readerSetProblem, recordedOf, spendBreach, spendOf, standInRecord, startHookCommands, startPayload, transcriptRows, within, type DoorEnvDeps, type DoorEnvWant, type LogEvent, type Row, type Spend } from './board-live';
 import { killMarked, processOps, scratchDaemon, type Held } from './board-live-lifecycle';
 
 /** What failed in a run's setup, its step 0's: the run stops there and says so, which proves nothing of the board. */
@@ -183,6 +183,23 @@ export async function hookMember(s: SminosScratch, plugin: string, sid: string, 
 
 /** The rows of `sminos list --json` for the project of `cwd` (the scratch's own by default): each member, its engine's facts while one runs. */
 export const membersOf = (s: SminosScratch, cwd: string = s.work) => sminosJson<{ session: string; alias: string | null; state: string; engine: { kind: string | null; status: string | null } | null }[]>({ ...s, work: cwd }, ['list', '--json']);
+
+/**
+ * That nothing started for `sid` over `ms` after an act that left its wake held: through the whole window no process
+ * names it and it stays a stopped member. What broke the quiet, or null.
+ */
+export async function nothingStarted(s: SminosScratch, sid: string, ms: number): Promise<string | null> {
+  const until = Date.now() + ms;
+  for (;;) {
+    const ps = spawnSync('/bin/ps', ['-Ao', 'pid=,command='], { encoding: 'utf8' });
+    const started = namingProcesses(ps.stdout ?? '', sid);
+    if (started.length > 0) return `a process started for ${sid}: ${started.join('; ').slice(0, 300)}`;
+    const member = await stoppedMemberProblem(s, sid);
+    if (member !== null) return member;
+    if (Date.now() >= until) return null;
+    await new Promise((wait) => setTimeout(wait, 500));
+  }
+}
 
 /** The asker as the scratch project's members read now: a stopped member, or what it is instead (memberProblem); null when it is one. */
 export const stoppedMemberProblem = async (s: SminosScratch, sid: string): Promise<string | null> => memberProblem(await membersOf(s), sid);

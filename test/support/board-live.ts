@@ -845,3 +845,16 @@ export function softFailure(errors: readonly { message?: string }[]): Error | nu
   if (errors.length === 0) return null;
   return new Error(`${errors.length} soft check${errors.length === 1 ? '' : 's'} failed: ${errors.map((e) => e.message?.split('\n')[0] ?? '(no message)').join('; ')}`);
 }
+
+/**
+ * What a Done pressed on a stopped asker's card asks of the door, by what the card drew (R/task-board/memory.ts,
+ * `wakeChoice`): a wake box, cleared, asks none, and the door tells the asker at its next start; no box, as for an
+ * asker whose wake is held (no transcript to resume), sends `wake: null`, which the door reads by the task's class, so
+ * a blocking one is told `wake` and the wake stays held.
+ */
+export const doneFromCard = (boxDrawn: boolean): { wake: false | null; told: 'next-start' | 'wake' } => (boxDrawn ? { wake: false, told: 'next-start' } : { wake: null, told: 'wake' });
+
+/** The lines of `ps -Ao pid=,command=` whose command names `sid`, trimmed: a process started for that session. */
+export function namingProcesses(ps: string, sid: string): string[] {
+  return ps.split('\n').map((line) => line.trim()).filter((line) => line !== '' && line.includes(sid));
+}
