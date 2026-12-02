@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { machineProcesses, machineReading } from './footprint';
+import { machineProcesses, machineReading, parseStarts } from './footprint';
 import { aclListed, appProcesses, bucketOf, extensionPids, collectCounts, count, gauge, lineEntry, lineField, observe, observePerSecond, probing, readProbe, sessionTag, startLoadProbe, stopLoadProbe, timed, SWITCH_FILE, SWITCH_MAX_AHEAD_MS } from './load-probe';
 
 // every subprocess the probe starts, seen through a pass-through spy (the machine reading's reader, and nothing else)
@@ -376,7 +376,7 @@ describe("main's app field", () => {
 });
 
 describe('mawsd\'s machine reading', () => {
-  const line = (body: Record<string, unknown>) => `${JSON.stringify({ at: 1, ...body })}\n`;
+  const line = (body: Record<string, unknown>, at = 1) => `${JSON.stringify({ at, ...body })}\n`;
 
   it('lists every MAWS process by role: the line files\' live pids, main\'s and the render host\'s Electron processes and the engine host\'s session hosts', () => {
     mkdirSync(out);
@@ -386,8 +386,8 @@ describe('mawsd\'s machine reading', () => {
     writeFileSync(join(out, 'mawsd-30.jsonl'), '');
     writeFileSync(join(out, 'pty-host-40.jsonl'), ''); // exited: not listed
     writeFileSync(join(out, 'snapshot-request-mawsd'), '');
-    const live = new Set([10, 11, 12, 20, 21, 30, 50, 51, 52]);
-    expect(machineProcesses(out, (pid) => live.has(pid)).sort((a, b) => a.pid - b.pid)).toEqual([
+    const live = new Map([10, 11, 12, 20, 21, 30, 50, 51, 52].map((pid) => [pid, 0])); // each started before any line
+    expect(machineProcesses(out, live).sort((a, b) => a.pid - b.pid)).toEqual([
       { role: 'main', pid: 10 },
       { role: 'app.Tab', pid: 11 },
       { role: 'app.GPU', pid: 12 },
@@ -398,6 +398,21 @@ describe('mawsd\'s machine reading', () => {
       { role: 'render-host.Tab', pid: 51 },
       { role: 'render-host.Utility', pid: 52 },
     ]);
+  });
+
+  it('lists a pid only while the process under it started before the line that names it: a recycled one is left out, and so is whatever its old file names (board 951 panel)', () => {
+    mkdirSync(out);
+    const T = Date.UTC(2026, 11, 2, 9, 0, 0);
+    writeFileSync(join(out, 'main-10.jsonl'), line({ app: [{ type: 'Tab', pid: 11 }, { type: 'Tab', pid: 12 }] }, T));
+    writeFileSync(join(out, 'engine-host-20.jsonl'), line({ engines: [{ rssKiB: 1, childrenKiB: 1, hostPid: 21 }] }, T));
+    writeFileSync(join(out, 'mawsd-30.jsonl'), line({}, T));
+    const starts = new Map([[10, T - 60_000], [11, T - 30_000], [12, T + 5_000], [20, T + 120_000], [21, T - 60_000], [30, T - 60_000]]);
+    expect(machineProcesses(out, starts).sort((a, b) => a.pid - b.pid)).toEqual([
+      { role: 'main', pid: 10 },
+      { role: 'app.Tab', pid: 11 }, // 12 started after main named it: another process under that pid now
+      { role: 'mawsd', pid: 30 }, // the engine host's pid is another process's now, so neither it nor its session host is listed
+    ]);
+    expect(parseStarts('   10 Wed Dec  2 08:59:00 2026\n  311 Wed Dec  2 09:00:05 2026\nnonsense\n')).toEqual(new Map([[10, T - 60_000], [311, T + 5_000]]));
   });
 
   it('keeps every process in the reading, null where its pid was not read, and only the footprints unavailable when none was', () => {
@@ -424,9 +439,10 @@ describe('mawsd\'s machine reading', () => {
     const [main, tab, engineHost, sessionHost, renderHost, view] = [sleeper(), sleeper(), sleeper(), sleeper(), sleeper(), sleeper()];
     try {
       mkdirSync(out, { mode: 0o700 });
-      writeFileSync(join(out, `main-${main.pid}.jsonl`), line({ app: [{ type: 'Browser', pid: main.pid }, { type: 'Tab', pid: tab.pid }] }));
-      writeFileSync(join(out, `engine-host-${engineHost.pid}.jsonl`), line({ engines: [{ rssKiB: 1, childrenKiB: 0, hostPid: sessionHost.pid }] }));
-      writeFileSync(join(out, `render-host-${renderHost.pid}.jsonl`), line({ app: [{ type: 'Browser', pid: renderHost.pid }, { type: 'Tab', pid: view.pid }] }));
+      const now = Date.now() + 1_000; // the lines come after the processes started, as a role's own lines do
+      writeFileSync(join(out, `main-${main.pid}.jsonl`), line({ app: [{ type: 'Browser', pid: main.pid }, { type: 'Tab', pid: tab.pid }] }, now));
+      writeFileSync(join(out, `engine-host-${engineHost.pid}.jsonl`), line({ engines: [{ rssKiB: 1, childrenKiB: 0, hostPid: sessionHost.pid }] }, now));
+      writeFileSync(join(out, `render-host-${renderHost.pid}.jsonl`), line({ app: [{ type: 'Browser', pid: renderHost.pid }, { type: 'Tab', pid: view.pid }] }, now));
       startLoadProbe('mawsd', { env: env({ MAWS_LOAD_PROBE_DIR: out }), machineMs: 0 });
       await vi.waitFor(() => expect(lines().some((l) => l.role === 'mawsd' && l.machine !== undefined)).toBe(true), { timeout: 15_000 });
       const { machine } = lines().find((l) => l.role === 'mawsd' && l.machine !== undefined)! as { machine: { pressure: number; processes: { role: string; pid: number; footprintKiB: number }[] } };
@@ -435,7 +451,7 @@ describe('mawsd\'s machine reading', () => {
         [{ role: 'mawsd', pid: process.pid }, { role: 'main', pid: main.pid }, { role: 'app.Tab', pid: tab.pid }, { role: 'engine-host', pid: engineHost.pid }, { role: 'session-host', pid: sessionHost.pid }, { role: 'render-host', pid: renderHost.pid }, { role: 'render-host.Tab', pid: view.pid }].sort((a, b) => a.pid! - b.pid!),
       );
       for (const p of machine.processes) expect(p.footprintKiB, p.role).toBeGreaterThan(0); // every one read
-      expect([...new Set(children.execFile)].sort()).toEqual(['/usr/bin/footprint', '/usr/sbin/sysctl']); // a reading every tick here: machineMs 0
+      expect([...new Set(children.execFile)].sort()).toEqual(['/bin/ps', '/usr/bin/footprint', '/usr/sbin/sysctl']); // a reading every tick here: machineMs 0
     } finally {
       for (const child of [main, tab, engineHost, sessionHost, renderHost, view]) child.kill();
     }
