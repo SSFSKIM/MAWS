@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { modelOf } from '@shared/sheet/read';
 import { SheetStateSchema } from '@shared/sheet/model';
 import { UNREADABLE, listRecords, readRecord, recordIo, sheetRoot, type RecordIo } from './reader';
+import { projectedBeforeC8 } from '../../../test/support/sheet-pin-v3';
 
 const FIXTURES = join(__dirname, '../../../test/fixtures/sheet/set/fixtures');
 const CASES = readdirSync(FIXTURES).sort();
@@ -73,7 +74,7 @@ describe('readRecord', () => {
   it('reads every side of every fixture of the pin as its show.*.json, in place', async () => {
     for (const name of CASES) {
       for (const side of ['before', 'after'] as const) {
-        const want = readJson(join(FIXTURES, name, `show.${side}.json`));
+        const want = projectedBeforeC8(name, readJson(join(FIXTURES, name, `show.${side}.json`)));
         const got = await readRecord(join(FIXTURES, name, side), sessionOf(name));
         expect(got, `${name} ${side}`).toStrictEqual(want === null ? null : { model: want });
       }
