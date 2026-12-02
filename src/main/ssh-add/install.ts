@@ -32,6 +32,8 @@ export interface InstallDeps {
   random?: () => string; // the upload's 32 hex
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
+  uploadIdleMs?: number; // UPLOAD_IDLE_MS, for a test
+  activateMs?: number; // ACTIVATE_MS, for a test
 }
 
 /** The install's outcome; `leftover` names the upload directory the machine could not remove, when it said so. */
@@ -40,7 +42,12 @@ export type Installed = { change: 'installed' | 'replaced' | 'same'; release: st
 const START_WAIT_MS = 30_000;
 const STATUS_POLL_MS = 1_000;
 const STATUS_MS = 10_000;
-const INSTALL_MS = 180_000; // the copy into releases, the unit's start, lingering
+// The upload channel has no total bound, which a slow link would outlive while it moves: the copy ends once no byte
+// has gone for UPLOAD_IDLE_MS, and what follows the last byte (the unpack, the machine's install lock, which --if-newer
+// waits 120 s for, the copy into releases, lingering and the unit's start) has ACTIVATE_MS. Either one past its bound
+// closes the connection, which ends the channel (the session gives a channel no other stop); the run has failed then.
+const UPLOAD_IDLE_MS = 60_000;
+const ACTIVATE_MS = 240_000;
 const MB = 1_000_000;
 const TAIL = 4_000;
 
@@ -131,19 +138,42 @@ export async function installMawsd(session: SshSession, facts: MachineFacts, fet
   const root = `${facts.home}/.local/share/maws/mawsd/upload`;
   const dir = `${root}/${deps.random?.() ?? randomBytes(16).toString('hex')}`;
   onProgress({ phase: 'copy', done: 0, total: pack.bytes });
+  const idleMs = deps.uploadIdleMs ?? UPLOAD_IDLE_MS;
+  const activateMs = deps.activateMs ?? ACTIVATE_MS;
+  let stalled: MachineFailure | null = null;
+  let bound: ReturnType<typeof setTimeout> | null = null;
+  const holdTo = (ms: number, failure: MachineFailure) => {
+    if (bound !== null) clearTimeout(bound);
+    bound = setTimeout(() => {
+      stalled = failure;
+      void session.close().catch(() => undefined);
+    }, ms);
+  };
+  const idle = () => holdTo(idleMs, machineFailure('copy', {}, `the upload made no progress for ${idleMs / 1000} s`));
   let ran: { code: number; stdout: string; stderr: string };
   try {
+    idle();
     ran = await session.run(remoteCommand({ sh: UPLOAD_AND_INSTALL, args: [root, dir, pack.release, facts.profile] }), {
       stdin: createReadStream(archive),
-      timeoutMs: INSTALL_MS,
-      onProgress: (bytes) => onProgress(bytes < pack.bytes ? { phase: 'copy', done: bytes, total: pack.bytes } : { phase: 'install', done: 0, total: null }),
+      onProgress: (bytes) => {
+        if (bytes < pack.bytes) {
+          idle();
+          return onProgress({ phase: 'copy', done: bytes, total: pack.bytes });
+        }
+        holdTo(activateMs, machineFailure('install', {}, `mawsd install did not finish within ${activateMs / 1000} s of the upload`));
+        onProgress({ phase: 'install', done: 0, total: null });
+      },
     });
   } catch (error) {
-    // a timeout ended the channel (the machine's trap removes the directory), or the archive could not be read; a lost
-    // connection is the session's own failure and passes through
+    // a bound passed (the machine's trap removes the directory as the connection ends), or the archive could not be read;
+    // a lost connection is the session's own failure and passes through
+    if (stalled !== null) throw stalled;
     if (error instanceof Error) throw machineFailure('copy', {}, error.message);
     throw error;
+  } finally {
+    if (bound !== null) clearTimeout(bound);
   }
+  if (stalled !== null) throw stalled; // an answer that came as the bound closed the connection: the run has failed
   const left = LEFT.exec(ran.stderr);
   const leftover = left === null ? null : dir;
   const failing = (failure: MachineFailure): MachineFailure =>

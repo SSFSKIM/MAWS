@@ -14,7 +14,7 @@ import { renderRemoteCommand } from '../ssh/args';
 import { remoteCommand } from './commands';
 import { installMawsd, UPLOAD_AND_INSTALL, type InstallDeps } from './install';
 import { readProbe } from './probe';
-import { SshTimeout } from '../ssh';
+import { SshTimeout, type SshSession } from '../ssh';
 import { localSession, scriptedSession } from './session.fake';
 import type { InstallProgress, ManifestPack } from './types';
 
@@ -205,6 +205,64 @@ describe('installMawsd under a scripted session', () => {
     await expect(installMawsd(session, FACTS, { archive: archiveFile(), pack: PACK }, () => undefined, { ...time, random: () => 'f'.repeat(32) })).rejects.toMatchObject({ reason: 'not-started' });
     const reads = session.ran.filter(({ command }) => command.includes("'status'"));
     expect(reads.map(({ timeoutMs }) => timeoutMs)).toEqual([10_000, 10_000, 4_000]); // 30 s left, then 17 s, then 4 s (each read 12 s and a 1 s wait)
+  });
+
+  // A session whose upload channel writes the archive as `pace` says, then answers when `answer` resolves; closing the
+  // session ends the channel as a closed master does
+  function paced(pace: (sent: (bytes: number) => void) => Promise<void>, answer: Promise<Reply>) {
+    let closed = false;
+    let end: (() => void) | null = null;
+    const session = {
+      ...machine(),
+      get closed() {
+        return closed;
+      },
+      async run(command: Parameters<SshSession['run']>[0], options: Parameters<SshSession['run']>[1] = {}) {
+        if (!renderRemoteCommand(command).command.startsWith(`'/bin/sh'`)) return { code: 0, stdout: running('1a2b3c4d'), stderr: '' };
+        (options.stdin as { destroy?: () => void } | undefined)?.destroy?.(); // the archive is not read: `pace` stands for it
+        const ended = new Promise<never>((_, reject) => (end = () => reject({ reason: 'connection-lost', technical: 'the session is closed' })));
+        const answered = (async () => {
+          await pace((bytes) => options.onProgress?.(bytes));
+          const reply = await answer;
+          return { code: reply.code, stdout: reply.stdout ?? '', stderr: reply.stderr ?? '' };
+        })();
+        return Promise.race([ended, answered]);
+      },
+      async close() {
+        closed = true;
+        end?.();
+      },
+    };
+    return session;
+  }
+  const ticks = (n: number, ms: number) => async (sent: (bytes: number) => void) => {
+    for (let i = 1; i <= n; i++) {
+      await new Promise((resolve) => setTimeout(resolve, ms));
+      sent(Math.round((PACK.bytes * i) / n));
+    }
+  };
+  const never = new Promise<Reply>(() => {});
+  const budgets = { uploadIdleMs: 60, activateMs: 120 };
+
+  it('holds the upload to its progress, not to a total: a steady copy longer than the idle bound finishes', async () => {
+    const session = paced(ticks(8, 25), Promise.resolve(installed()));
+    expect(await install(session as never, budgets)).toMatchObject({ change: 'installed' });
+    expect(session.closed).toBe(false);
+  });
+
+  it('ends an upload that stops moving: `copy`, said so, the connection closed', async () => {
+    const session = paced(async (sent) => {
+      sent(1_000);
+      await new Promise(() => {});
+    }, never);
+    await expect(install(session as never, budgets)).rejects.toMatchObject({ reason: 'copy', technical: expect.stringContaining('no progress') });
+    expect(session.closed).toBe(true);
+  });
+
+  it('gives the install after the upload its own budget: one that outlives it fails `install`', async () => {
+    const session = paced(ticks(2, 5), never);
+    await expect(install(session as never, budgets)).rejects.toMatchObject({ reason: 'install', technical: expect.stringContaining('did not finish') });
+    expect(session.closed).toBe(true);
   });
 
   it('lets a lost connection through: the machine’s trap removes the directory', async () => {
