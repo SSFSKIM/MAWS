@@ -119,6 +119,7 @@ export interface SpawnGitInput {
 // SIGKILL), and the exit code. Exit 0 and any accepted code resolve with both streams whole; any other end throws
 // (`GitTimeoutError`, a plain `Error` when git cannot start or overflows, else `GitCommandError` with both streams).
 export function spawnGit({ binary, directory, args, env, timeoutMs, acceptExitCodes, execFile, input }: SpawnGitInput): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+  const started = probing() ? performance.now() : null; // perf-under-load M0: measured only while the probe is on, from before the spawn
   const spawned = new Promise<{ stdout: string; stderr: string; exitCode: number }>((resolve, reject) => {
     const execOptions: GitExecOptions = { env, detached: true, maxBuffer: MAX_BUFFER, encoding: 'utf8', ...(input === undefined ? {} : { input }) };
     const timedOutError = () => new GitTimeoutError(`git ${args[0]} timed out after ${timeoutMs / 1000} s in ${directory}`);
@@ -143,9 +144,7 @@ export function spawnGit({ binary, directory, args, env, timeoutMs, acceptExitCo
       else reject(failure(error, stdout, stderr, binary, args[0]));
     });
   });
-  if (!probing()) return spawned;
-  const started = performance.now(); // perf-under-load M0: measured only while the probe is on
-  return spawned.finally(() => countSpawn('git', performance.now() - started, gitSubcommand(args)));
+  return started === null ? spawned : spawned.finally(() => countSpawn('git', performance.now() - started, gitSubcommand(args)));
 }
 
 // perf-under-load M0: the command form a spawn is counted by, git's subcommand past its leading options (`-c <value>`)

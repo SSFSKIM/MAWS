@@ -102,10 +102,9 @@ const signatureOf = (state: BudgetState): string => JSON.stringify({ ...state, s
 // O16 M5: with each process's state, start time and command line, which the descendant veto reads (parsePsTree reads the
 // first three)
 const runPs = (): Promise<string> => {
+  const started = probing() ? performance.now() : null; // perf-under-load M0: measured only while the probe is on, from before the spawn
   const read = new Promise<string>((resolve, reject) => execFile('/bin/ps', PS_TREE_ARGS, { env: PS_TREE_ENV, timeout: 5_000, maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => (error ? reject(error) : resolve(stdout))));
-  if (!probing()) return read;
-  const started = performance.now(); // perf-under-load M0: measured only while the probe is on
-  return read.finally(() => countSpawn('ps', performance.now() - started));
+  return started === null ? read : read.finally(() => countSpawn('ps', performance.now() - started));
 };
 // perf-under-load M0: the table's synchronous reads of ps (the reap's tree, a process's start time), counted as spawns
 const countedPs = <T>(read: () => T): T => {
