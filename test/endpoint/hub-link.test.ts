@@ -9,6 +9,7 @@ import { createServer, type AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubLink, reconnectDelay, RECONNECT_MAX_MS, STEADY_MS, type ChannelHandler, type HubLinkOptions, type HubStop } from '../../src/endpoint/hub-link';
 import type { SendLimits } from '../../src/endpoint/send-buffer';
+import { SheetReachBeat, type SheetReach } from '../../src/endpoint/sheet-reach';
 import { mintRef } from './fake-services';
 import { FakeHub, until } from './fake-hub';
 
@@ -526,6 +527,42 @@ describe('the socket’s send buffer, against a hub that stops reading', () => {
     socket.resume();
     expect(await closed).toEqual({ code: 1000, got: frames });
     await stopped;
+  });
+
+  it('tells no welcome for a connection its replay of the open projects ended, so no cards registration is judged alive on it (C6.4)', async () => {
+    const hub = await fakeHub();
+    hub.heartbeatMs = 60_000;
+    // The endpoint's side of the hooks: `links.hub` follows them, and the cards registration's beat judges at each
+    const up = { connected: false };
+    const told: string[] = [];
+    const judged: Array<SheetReach | null> = [];
+    let link: HubLink | null = null;
+    const beat = new SheetReachBeat({ sink: { set: (reach) => void judged.push(reach) }, reach: () => (up.connected ? { origin: 'https://desk.example', ref: 'mref-0000000000000001', relayed: link?.relayedProjects() ?? [] } : null), beatMs: 3_600_000, log: () => {} });
+    ({ link } = linkTo(hub, {
+      sendLimits: { soft: 1024, budget: 1024, ceiling: 4096, stallMs: 60_000 },
+      hooks: {
+        welcome: () => {
+          up.connected = true;
+          told.push('welcome');
+          beat.judge();
+        },
+        ended: () => {
+          up.connected = false;
+          told.push('ended');
+          beat.judge();
+        },
+      },
+    }));
+    // a project open before the connection, whose hello is past the socket's ceiling: the welcome's replay ends the attempt
+    link.openProject('p-wide', { hello: () => ({ name: 'wide', have: { ['w'.repeat(8 * 1024)]: 1 } }), down: () => {} });
+    link.start();
+    await until(() => told.length > 0, 'the replay’s end');
+    expect(told).toEqual(['ended']);
+    expect(up.connected).toBe(false);
+    expect(link.connected).toBe(false);
+    expect(judged).toEqual([null]);
+    expect(lines.some((line) => line.includes('past its ceiling'))).toBe(true);
+    beat.stop();
   });
 
   it('answers the hub’s WebSocket ping through its buffer', async () => {

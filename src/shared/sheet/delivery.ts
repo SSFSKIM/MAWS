@@ -1,5 +1,5 @@
 // The delivery's block (contract X3; C2's I7; the pinned set's `schema/delivery.schema.json`): the last line of an
-// envelope, in the terminal form and the steer alike. A reader reads the block and nothing above it: the prose is the
+// envelope, wherever the envelope stands. A reader reads the block and nothing above it: the prose is the
 // model's to read, and its labels can be cut where the block's places never are. Pure.
 import * as z from 'zod';
 import { codePoints } from './text';

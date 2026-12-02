@@ -72,6 +72,9 @@ export interface LazySpineOptions {
   collected(): void; // a release dropped the root: the idle collector's dropped()
   yieldCandidate?(): number | null; // P5 O3-D M5: at each load attempt, a live app's pid to yield to instead of loading (D21's second signal)
   onState(state: SpineState, detail: string | null): void;
+  // The question sheet's C6.4: a yield began (a pid named: every command refused from here, whatever the release's state,
+  // a release waiting on its writers included) or lifted. Told once at each change, before the state that follows it.
+  onYield?(yielding: boolean): void;
   log(line: string): void;
   // test seams
   lockWaitMs?: number;
@@ -411,6 +414,7 @@ export function createLazySpine(options: LazySpineOptions): LazySpine {
     yieldDeadlines.clear();
     log(`[spine] the yield to pid ${yieldTo.pid} lifted`);
     yieldTo = null;
+    options.onYield?.(false);
     if (state === 'loading') events.beginHold(true); // the load goes on: its barrier drains what arrives from here
     if (state === 'yielded') {
       if (!provisional) events.cold();
@@ -452,7 +456,9 @@ export function createLazySpine(options: LazySpineOptions): LazySpine {
       lift();
     }, timing.yieldCheckMs);
     const confirmBy = provisional ? setTimeout(() => confirm(`no hello from pid ${pid} within ${timing.provisionalYieldMs / 1000} s`), timing.provisionalYieldMs) : null;
+    const began = yieldTo === null;
     yieldTo = { pid, procStart, check, provisional: confirmBy };
+    if (began) options.onYield?.(true);
     log(provisional ? `[spine] yielding to pid ${pid}, provisionally: what arrives is held until its hello` : `[spine] yielding to pid ${pid}, an app that runs its own spine`);
     if (quietTimer) clearTimeout(quietTimer);
     quietTimer = null;
