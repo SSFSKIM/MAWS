@@ -28,7 +28,7 @@ import { expect, test } from '@playwright/test';
 import { lines } from '../scripts/load-compare.mjs';
 import { LOAD_BASELINE, baselineSpreads, budgetCheck, productRefusal, type Arm, type LoadSummary } from '../test/support/load';
 import { runDiagnostics } from './support/load-diag';
-import { runArm } from './support/load-scene';
+import { runArm } from './support/load-arm';
 import { gitIn, headCommit, loadConfig, makeCheckout, prepareProduct, removeCheckout, removeProduct, resetCheckout } from './support/load-scratch';
 import { startLoadPages } from './support/load-pages';
 
