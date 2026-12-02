@@ -1,6 +1,8 @@
 // The stand-in for the Task Board's verbs (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §14, M1): it
 // replays every door step of the pinned set to the pin's own output and store, refuses a line the pin did not describe
-// with nothing changed, and answers the readers from the store in the model's shapes.
+// with nothing changed, and answers the readers from the store in the model's shapes. The Task Board's B6 (M2,
+// docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md §25): it reads as the pin's readers at the set's
+// version 6 do, replays the pin's reopen steps, and plays a sminos of version 5 where FAKE_SMINOS_BOARD_SET says so.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -47,8 +49,9 @@ describe('the board’s stand-in, its door', { timeout: 30_000 }, () => {
     expect(BoardWaitingSchema.safeParse(json(waiting.stdout)).error).toBeUndefined();
   });
 
-  it('holds door steps, a deliverer’s `shown` and `tell` and the two with an explicit `wake` among them', () => {
+  it('holds door steps, a deliverer’s `shown` and `tell`, the two with an explicit `wake`, and the human’s reopens among them', () => {
     expect(doorSteps()).toEqual(expect.arrayContaining(['done-current', 'shown-by-a-deliverer', 'tell-sends-now', 'tell-not-running', 'decline-needed-wake', 'done-blocking-no-wake']));
+    expect(doorSteps()).toEqual(expect.arrayContaining(['reopen-a-done', 'reopen-a-declined', 'reopen-a-withdrawn', 'reopen-open', 'reopen-stale', 'reopen-unknown', 'reopen-same-line-twice', 'tell-form-2']));
   });
 
   it('writes a line’s wake on its outcome as the pin’s steps with an explicit `wake` do: the line’s, not the class’s default', () => {
@@ -206,7 +209,7 @@ describe('the board’s stand-in, its readers', { timeout: 30_000 }, () => {
 
   it('answers no store with an empty board, a show with exit 3, and a store it cannot read with exit 1', () => {
     const home = tempDir();
-    expect(standIn(home, ['task', 'list', '--json'])).toMatchObject({ code: 0, stdout: '{"v":1,"seq":0,"tasks":[]}\n' });
+    expect(standIn(home, ['task', 'list', '--json'])).toMatchObject({ code: 0, stdout: '{"v":1,"set":6,"seq":0,"tasks":[]}\n' });
     expect(standIn(home, ['task', 'show', 't1', '--json']).code).toBe(3);
     seedStore(home, 'done-current');
     writeFileSync(join(home, 'tasks', 'state.json'), '{"v":1,');
@@ -287,3 +290,106 @@ describe('the board’s stand-in, its readers', { timeout: 30_000 }, () => {
     }
   });
 });
+
+// The Task Board's B6 (M2, §25): the set's version 6 as its readers print it, and a sminos of version 5 played
+describe('the board’s stand-in, at the set’s version 6 and playing version 5', { timeout: 30_000 }, () => {
+  const playing = (version: number): Record<string, string> => {
+    const file = join(tempDir(), 'set');
+    writeFileSync(file, `${version}\n`);
+    return { FAKE_SMINOS_BOARD_SET: file };
+  };
+  const listOf = (home: string, knobs: Record<string, string> = {}, args = ['task', 'list', '--json']) => json(standIn(home, args, '', knobs).stdout) as { set?: number; tasks: Record<string, unknown>[] };
+
+  it('gives every reader’s answer `set` 6, every task its `updatedAt` and `reopens`, and every outcome and waiting row its `form`', () => {
+    const home = tempDir();
+    seedStore(home, 'reopen-a-done', 'after'); // t1 reopened from a done, its outcome of form 2; t2 open, written by version 5
+    const list = listOf(home);
+    expect(list.set).toBe(6);
+    expect(BoardSnapshotSchema.parse(list).tasks.map((task) => [task.id, task.updatedAt, task.reopens?.length, task.outcomes.map((o) => o.form)])).toEqual([
+      ['t1', '2026-11-27T16:25:00.000Z', 1, [2]],
+      ['t2', '2026-11-27T16:05:00.000Z', 0, []],
+    ]);
+    const shown = BoardShownSchema.parse(json(standIn(home, ['task', 'show', 't1', '--json']).stdout));
+    expect([shown.set, shown.task.reopens?.[0]?.was.how]).toEqual([6, 'done']);
+    const waiting = BoardWaitingSchema.parse(json(standIn(home, ['task', 'waiting', '--json']).stdout));
+    expect([waiting.set, waiting.waiting.map((row) => [row.key, row.form])]).toEqual([6, [['t1.1', 2]]]);
+  });
+
+  it('prints the pin’s reader step byte for byte, `set` and `form` where the pin’s reader puts them', () => {
+    const home = tempDir();
+    seedStore(home, 'waiting-owed-after-shown');
+    const file = join(tempDir(), 'targets.json');
+    writeFileSync(file, JSON.stringify({ '5eed0000-0000-4000-8000-0000000000a3': { runner: 'maws', project: null, project_name: null } }));
+    expect(standIn(home, ['task', 'waiting', '--json'], '', { FAKE_SMINOS_TARGETS: file }).stdout).toBe(boardStep('waiting-owed-after-shown').stdout);
+  });
+
+  it('gives a task with no stored `updatedAt` the latest time it carries, and one whose stored time is older than a comment the comment’s', () => {
+    const home = tempDir();
+    seedStore(home, 'done-current', 'after'); // t1 done at 16:15, its updatedAt stored; t2 written by version 5, none stored
+    const path = join(home, 'tasks', 'state.json');
+    const store = json(readFileSync(path, 'utf8')) as { tasks: Record<string, { updatedAt?: string; comments: unknown[] }> };
+    store.tasks.t1!.updatedAt = '2026-11-27T16:01:00.000Z'; // as an older writer left it after adding a comment later
+    store.tasks.t1!.comments.push({ n: 1, seq: 4, by: 'human', at: '2026-11-27T16:20:00.000Z', text: 'later', outcome: null });
+    writeFileSync(path, JSON.stringify(store));
+    const tasks = Object.fromEntries(listOf(home, {}, ['task', 'list', '--json']).tasks.concat(listOf(home, {}, ['task', 'list', '--closed', '--json']).tasks).map((task) => [task.id, task.updatedAt]));
+    expect(tasks).toEqual({ t1: '2026-11-27T16:20:00.000Z', t2: '2026-11-27T16:05:00.000Z' });
+  });
+
+  it('plays version 5 as such a sminos reads: no `set`, a task’s `updatedAt`, `reopens` and an outcome’s `form` as stored, absent where none is', () => {
+    const home = tempDir();
+    seedStore(home, 'reopen-a-done', 'after');
+    const five = playing(5);
+    const list = listOf(home, five);
+    expect('set' in list).toBe(false);
+    const [t1, t2] = list.tasks;
+    expect([t1!.updatedAt, (t1!.reopens as unknown[]).length, (t1!.outcomes as { form?: number }[]).map((o) => o.form)]).toEqual(['2026-11-27T16:25:00.000Z', 1, [2]]); // handed on as stored
+    expect(['updatedAt' in t2!, 'reopens' in t2!]).toEqual([false, false]);
+    const waiting = json(standIn(home, ['task', 'waiting', '--json'], '', five).stdout) as { waiting: Record<string, unknown>[] };
+    expect(['set' in waiting, waiting.waiting.some((row) => 'form' in row)]).toEqual([false, false]);
+    expect(BoardSnapshotSchema.safeParse(list).success).toBe(true);
+  });
+
+  it('refuses a call of the door that holds a reopen with exit 2 at version 5, nothing applied, and replays it at 6, the version read at each call', () => {
+    const home = tempDir();
+    seedStore(home, 'reopen-a-done');
+    stageStep(home, 'reopen-a-done');
+    const knobs = playing(5);
+    const before = store(home);
+    const line = lineOf('reopen-a-done');
+    expect(act(home, `${line}\n`, knobs)).toMatchObject({ code: 2, stdout: '' });
+    expect(store(home)).toBe(before);
+    expect(existsSync(join(home, 'tasks.next', '1', 'case.json'))).toBe(true);
+    writeFileSync(knobs.FAKE_SMINOS_BOARD_SET!, '6\n');
+    expect(act(home, `${line}\n`, knobs)).toMatchObject({ code: 0, stdout: boardStep('reopen-a-done').stdout });
+    expect(store(home)).toBe(storeOf('reopen-a-done', 'after'));
+  });
+
+  it('writes a door step at version 5 as an older sminos does: a stored `updatedAt` left as it was, none added, and a new outcome with no `form`', () => {
+    const home = tempDir();
+    seedStore(home, 'done-current');
+    const path = join(home, 'tasks', 'state.json');
+    const seeded = json(store(home)) as { tasks: Record<string, Record<string, unknown>> };
+    seeded.tasks.t1!.updatedAt = '2026-11-27T16:01:00.000Z'; // as a door of version 6 left it, before this one at 5
+    writeFileSync(path, JSON.stringify(seeded));
+    stageStep(home, 'done-current');
+    const five = playing(5);
+    expect(act(home, `${lineOf('done-current')}\n`, five)).toMatchObject({ code: 0, stdout: boardStep('done-current').stdout });
+    // the pin's after-image, as a door of version 5 writes it
+    const want = json(storeOf('done-current', 'after')!) as { tasks: Record<string, { updatedAt?: string; outcomes: Record<string, unknown>[] }> };
+    want.tasks.t1!.updatedAt = '2026-11-27T16:01:00.000Z';
+    delete want.tasks.t1!.outcomes[0]!.form;
+    expect(json(store(home))).toEqual(want);
+    // and read back at 5 as written
+    const closed = listOf(home, five, ['task', 'list', '--closed', '--json']).tasks;
+    expect(closed.map((task) => [task.id, task.updatedAt, (task.outcomes as Record<string, unknown>[]).map((o) => 'form' in o)])).toEqual([['t1', '2026-11-27T16:01:00.000Z', [false]]]);
+    expect(listOf(home, five).tasks.map((task) => [task.id, 'updatedAt' in task])).toEqual([['t2', false]]);
+  });
+
+  it('still applies a `seen` at version 5', () => {
+    const home = tempDir();
+    seedStore(home, 'done-current');
+    const seen = `{"v":1,"key":"${KEY}","act":"seen","task":"t2","seq":1}`;
+    expect(json(act(home, `${seen}\n`, playing(5)).stdout)).toMatchObject({ act: 'seen', verdict: 'applied', task: 't2' });
+  });
+});
+

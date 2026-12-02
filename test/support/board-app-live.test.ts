@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { GATEWAY_AUTH_TOKEN, RELAY_URL } from '../../src/engine-host/launch';
 import { lineText, readTellLine, tellLine } from '../../src/shared/task-board/lines';
-import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, boardAppConfig, doneNotice, doorActs, childSnapshot, deliveredBy, dryReply, engineWrapper, machineNames, SESSION_ALLOW, notesHidden, oneCall, pluginSkills, scratchDaemonProblems, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf } from './board-app-live';
+import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, boardAppConfig, doorActs, childSnapshot, deliveredBy, dryReply, engineWrapper, machineNames, SESSION_ALLOW, notesHidden, oneCall, pluginSkills, scratchDaemonProblems, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf } from './board-app-live';
 import { DOPERPOWERS_SOURCE, runKind, type ConfigDeps } from './board-live';
 
 const deps = (over: Partial<ConfigDeps> = {}): ConfigDeps => ({
@@ -272,18 +272,21 @@ describe('a telling, as the door answered it and the store kept it (step 7)', ()
   });
 });
 
+// A Done's notice in the second form (B6), its note holding a quotation mark and a line break
+const doneNotice = (task: string, note = 'used "account B"\nthen signed out') => `[tasks v2] The human marked ${task} done, a task you assigned: ${JSON.stringify(note)}. The task whole: sminos task show ${task}`;
+
 describe('the started session’s first request (step 6)', () => {
   const notice = doneNotice('t1');
   const context = ['Tasks you assigned, as the human left them:', '- the human marked t3 done (t3.1)', '- the human marked t2 done (t2.1)', '- the human marked t1 done (t1.2)'].join('\n');
   const acts = ['marked t3 done', 'marked t2 done', 'marked t1 done'];
 
   it('wants the start context’s line for each act in the request, apart from the notice', () => {
-    expect(startContextProblems([`<system-reminder>${context}</system-reminder>`, notice], context, acts, notice)).toEqual([]);
+    expect(startContextProblems([`<system-reminder>${context}</system-reminder>`, notice], context, acts)).toEqual([]);
   });
 
   it('is not satisfied by the notice alone, which names the act it is for', () => {
-    expect(startContextProblems([notice], context, acts, notice)).toEqual(['the request does not carry the start context’s line for marked t3 done', 'the request does not carry the start context’s line for marked t2 done', 'the request does not carry the start context’s line for marked t1 done']);
-    expect(startContextProblems([notice], notice, acts, notice)).toEqual(['the start context names no marked t3 done', 'the start context names no marked t2 done', 'the start context’s line for marked t1 done is the notice’s']);
+    expect(startContextProblems([notice], context, acts)).toEqual(['the request does not carry the start context’s line for marked t3 done', 'the request does not carry the start context’s line for marked t2 done', 'the request does not carry the start context’s line for marked t1 done']);
+    expect(startContextProblems([notice], notice, acts)).toEqual(['the start context names no marked t3 done', 'the start context names no marked t2 done', 'the start context’s line for marked t1 done is the notice’s']);
   });
 });
 
@@ -355,10 +358,6 @@ describe('what the sweep says of a process it found', () => {
 });
 
 describe('the board’s words, as the run reads them', () => {
-  it('writes the Done’s notice as sminos sends it (X6)', () => {
-    expect(doneNotice('t7')).toBe('[tasks v1] The human marked t7 done, a task you assigned. Read it: sminos task show t7');
-  });
-
   it('wants a start line to name each act and to hold no title and no note', () => {
     const context = 'Since your last start the human acted on tasks you assigned:\n- marked t1 done\n- marked t3 done\nRead them: sminos task show t1';
     expect(startLineProblems(context, ['marked t1 done', 'marked t3 done'], ['Log in to the console', 'account B'])).toEqual([]);
