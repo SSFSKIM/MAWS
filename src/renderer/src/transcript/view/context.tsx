@@ -9,7 +9,7 @@ import type { ArtifactLocation } from '@shared/artifacts/link'; // P4-B4
 import type { MachineRef } from '@shared/machine/ref';
 import type { ArtifactOpenAt } from '../../artifacts/open-at';
 import type { AskRowData, Cell, CellId, Row, RowId, Spill, SubagentRef, TurnId } from '../model/rows';
-import type { AnswerAction } from '../model/answer-actions'; // UX wave U3b
+import { editCrossing, type AnswerAction } from '../model/answer-actions'; // UX wave U3b
 import type { TaskId } from '@shared/graph/ids'; // UX wave U3
 import type { BlockedCall } from '../model/blocked'; // UX wave U1c
 import { WorkMotion } from './motion';
@@ -284,7 +284,16 @@ export class EditAboveStore implements EditAboveSource {
     this.settle();
   }
   private settle(): void {
-    void this.crossed; // RED: weighs nothing yet
+    const next = new Map<RowId, boolean>();
+    let changed = false;
+    for (const [id, launches] of this.crossed) {
+      const edit = editCrossing(launches, this.running);
+      next.set(id, edit);
+      if (this.entries.get(id) !== edit) changed = true;
+    }
+    if (next.size !== this.entries.size) changed = true;
+    this.entries = next;
+    if (changed) for (const listener of this.listeners) listener();
   }
 }
 

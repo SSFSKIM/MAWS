@@ -11,8 +11,13 @@ export interface LiveEventId {
   n: number;
 }
 
+const COUNT = /^\d+$/;
+
 /** The launch, journal row and place a live event's id names; null for an id of another form. */
 export function liveEventIdOf(id: string): LiveEventId | null {
-  void id;
-  return null; // RED: not read yet
+  const parts = id.split(':');
+  if (parts.length < 4) return null;
+  const [launchId, seq, n] = parts.slice(-3) as [string, string, string];
+  if (launchId === '' || !COUNT.test(seq) || !COUNT.test(n)) return null;
+  return { launchId, seq: Number(seq), n: Number(n) };
 }

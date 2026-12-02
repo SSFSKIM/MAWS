@@ -20,12 +20,12 @@ import { NamedGlyph } from '../../ui/glyph'; // ticket 815
 import { Tip } from '../../ui/tip'; // ticket 815
 import { TouchFact } from '../../ui/touch-fact'; // ticket 815
 import { restingRows, withPlacedRows, withQueueTail } from '../model/derive';
-import { answerActionsOf } from '../model/answer-actions'; // UX wave U3b
+import { answerActionsOf, compactionLaunchesOf } from '../model/answer-actions'; // UX wave U3b
 import { compactingRow } from './compacting'; // UX wave U3b (M4)
 import type { CellId, Row, RowId, RowKind, TurnId } from '../model/rows';
 import type { TranscriptSource } from '../source/types';
 import { DEFAULT_ACTIONS } from './default-actions';
-import { AnswerActionsStore, listElementId, rowElementId, sessionOfStoreKey, TranscriptProvider, useDisclosures, type RewindInterface, type TranscriptActions, type TranscriptContextValue } from './context';
+import { AnswerActionsStore, EditAboveStore, listElementId, rowElementId, sessionOfStoreKey, TranscriptProvider, useDisclosures, type RewindInterface, type TranscriptActions, type TranscriptContextValue } from './context';
 import { WorkMotion } from './motion';
 import { keepInPlace } from './keep-in-place'; // board ticket 789
 import { recordTranscriptScroll, scrollSignature, takeTranscriptCarry, type TranscriptScroll } from './scroll-carry'; // P4-B3
@@ -637,6 +637,17 @@ const queuedRows = (rows: Row[], { activity, withdrawn, tail, waiting }: Omit<Co
 const outsideMessages = new Map<string, Map<symbol, boolean>>();
 const outsideHolds = (key: string) => [...(outsideMessages.get(key)?.values() ?? [])].some(Boolean);
 
+// UX wave U3b, landing 2 (decision 35, Interfaces §P): the mount's own reader of the session's running launch, through the
+// hook its actions give, told to the mount's Edit store as it changes. A component of its own, so that a mount whose
+// actions give no hook calls none, and a change of the launch or of its process re-renders the rows whose entry changed,
+// never the transcript.
+function RunningLaunch({ actions, appSessionId, store }: { actions: TranscriptActions; appSessionId: AppSessionId; store: EditAboveStore }) {
+  const launch = actions.useRunningLaunch!(appSessionId); // rendered only where the actions give the hook
+  useLayoutEffect(() => store.setRunningLaunch(launch), [store, launch]);
+  useLayoutEffect(() => () => store.setRunningLaunch(null), [store]);
+  return null;
+}
+
 export function Transcript({ source, variant, actions, rewind, renderRequest, onFollowChange, className, handle, sessionDirectory, sessionCwd, tail = NO_TAIL, withdrawn = NOTHING_WITHDRAWN, startAt, presentation, ownerLane, atRest = false, browserActivity = true, placed = NO_TAIL, promptAuthor, waiting, compacting = null, modDraws, summaries, sheetSession }: TranscriptProps) {
   const storeKey = storeKeyOf(source);
   const stored = useTranscriptStore((state) => state.entries[storeKey]?.rows ?? NO_ROWS);
@@ -748,6 +759,12 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
   const placement = useMemo(() => answerActionsOf(rows, discarded, mirrored ? queued : undefined), [rows, discarded, mirrored, queued]);
   const [answerActions] = useState(() => new AnswerActionsStore());
   useLayoutEffect(() => answerActions.publish(placement), [answerActions, placement]);
+  // UX wave U3b, landing 2 (decision 35, Interfaces §P): beside it, which processes made the compaction boundaries each
+  // message's rewind would cross, read over the rows before the view's own fold, so a closed stretch hides none; the
+  // mount's store weighs them against the session's running launch, which `RunningLaunch` follows
+  const crossed = useMemo(() => compactionLaunchesOf(queued, discarded), [queued, discarded]);
+  const [editAbove] = useState(() => new EditAboveStore());
+  useLayoutEffect(() => editAbove.publish(crossed), [editAbove, crossed]);
   const estimate = useCallback((row: Row) => estimateRow(row, placement.has(row.id)), [placement]);
   const jump = useTranscriptStore((state) => state.entries[storeKey]?.jump ?? null);
   const failed = useTranscriptStore((state) => (state.entries[storeKey]?.phase === 'failed' ? (state.entries[storeKey].error ?? '') : null));
@@ -887,11 +904,13 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
     const merged: TranscriptActions = { ...DEFAULT_ACTIONS, ...actions };
     const acts: TranscriptActions =
       childAgent === null ? merged : { ...merged, openFile: (path, line, appSessionId, options) => merged.openFile(path, line, appSessionId, { ...options, agent: childAgent, ...(childConversation !== null && { conversation: childConversation }) }) };
-    return { storeKey, variant, actions: acts, rewind: rewind ?? null, renderRequest: renderRequest ?? null, disclosures, idPrefix, sessionDirectory: sessionDirectory ?? null, sessionCwd: sessionCwd ?? null, motion, answerActions, keepInPlace: keepRow, ...(presentation && { presentation }), ...(promptAuthor && { promptAuthor }), ...(sheetSession && { sheetSession }) };
-  }, [storeKey, variant, actions, childAgent, childConversation, rewind, renderRequest, disclosures, idPrefix, sessionDirectory, sessionCwd, motion, answerActions, presentation, promptAuthor, keepRow, sheetSession]);
+    return { storeKey, variant, actions: acts, rewind: rewind ?? null, renderRequest: renderRequest ?? null, disclosures, idPrefix, sessionDirectory: sessionDirectory ?? null, sessionCwd: sessionCwd ?? null, motion, answerActions, editAbove, keepInPlace: keepRow, ...(presentation && { presentation }), ...(promptAuthor && { promptAuthor }), ...(sheetSession && { sheetSession }) };
+  }, [storeKey, variant, actions, childAgent, childConversation, rewind, renderRequest, disclosures, idPrefix, sessionDirectory, sessionCwd, motion, answerActions, editAbove, presentation, promptAuthor, keepRow, sheetSession]);
+  const launchSession = sessionOfStoreKey(storeKey);
 
   return (
     <TranscriptProvider value={context}>
+      {context.actions.useRunningLaunch !== undefined && launchSession !== null && <RunningLaunch actions={context.actions} appSessionId={launchSession} store={editAbove} />}
       <WaitingViewProvider view={requests.view} settling={requests.settling}>
       {/* the history read's state, for a scene to settle on: `loading` from the read's start, not from the spinner's half second */}
       <div ref={rootRef} className={`transcript relative min-h-0 ${className ?? ''}`} data-hydration={failed !== null ? 'failed' : reading ? 'loading' : 'ready'} onWheel={moved} onTouchMove={moved} onPointerDown={moved} onKeyDown={moved}>

@@ -2,6 +2,7 @@
 // ruled R17 and the pre-flight's point (a)): which drawn answer carries Copy, "Fork from here" and its time, the message
 // its Fork passes, and what its Copy takes. Placement reads the drawn list, once per change of it; Copy reads the store's
 // whole turn at the press, never what is drawn, folded or mounted (ruled, F4).
+import { liveEventIdOf } from '@shared/graph/event-id'; // UX wave U3b, landing 2 (decision 35)
 import type { MessageUuid } from '@shared/graph/ids';
 import { expandedTurnRows } from './derive';
 import type { TranscriptState } from './reduce';
@@ -36,45 +37,76 @@ const isAnswer = (row: Row): row is Extract<Row, { kind: 'assistant_text' }> & {
 const isAnswersHead = (row: Row, answered: ReadonlySet<TurnId>): row is Extract<Row, { kind: 'assistant_text' }> & { turnId: TurnId } =>
   row.kind === 'assistant_text' && row.reportOnly === true && !row.live && row.cut !== true && row.turnId !== null && answered.has(row.turnId);
 
-const lastCompactions = new WeakMap<readonly Row[], number>();
-function lastCompaction(rows: readonly Row[]): number {
-  let at = lastCompactions.get(rows);
+// The indices of the list's compaction boundaries, in drawn order; read once per list
+const compactionsOfList = new WeakMap<readonly Row[], readonly number[]>();
+function compactions(rows: readonly Row[]): readonly number[] {
+  let at = compactionsOfList.get(rows);
   if (at === undefined) {
-    at = rows.findLastIndex((row) => row.kind === 'boundary' && row.boundaryKind === 'compaction');
-    lastCompactions.set(rows, at);
+    at = rows.flatMap((row, i) => (row.kind === 'boundary' && row.boundaryKind === 'compaction' ? [i] : []));
+    compactionsOfList.set(rows, at);
   }
   return at;
 }
 
 /**
- * Whether the drawn row at `index` lies above the list's last compaction boundary, where the engine's rewind no longer
- * reaches (Engine facts, 20: it refuses any message from before a compaction). The `/compact` bubble whose own turn holds
- * that boundary does not: the engine writes the command after the compaction it made, and accepts a rewind to it. Asked
- * by `answerActionsOf` for Fork, and by landing 2's Edit rule (ticket 698).
+ * The compaction boundaries a rewind to the drawn row at `index` crosses: every one drawn after it, but the one in its own
+ * turn when it is that turn's typed `/compact` bubble (the engine writes the command after the compaction it made, and
+ * accepts a rewind to it). UX wave U3b, landing 2 (decision 35, Interfaces §P): asked by `aboveLastCompaction` for Fork,
+ * and by Edit's rule, which needs to know which processes made them.
+ */
+export function compactionsCrossed(rows: readonly Row[], index: number): RowId[] {
+  const row = rows[index]!;
+  const ownCompact = row.kind === 'user' && row.turnId !== null && commandLineOf(row.text)?.command === 'compact';
+  return compactions(rows).flatMap((at) => (at > index && !(ownCompact && rows[at]!.turnId === row.turnId) ? [rows[at]!.id] : []));
+}
+
+/**
+ * Whether the drawn row at `index` lies above a compaction boundary that a rewind to it would cross, where a new process's
+ * rewind no longer reaches (Engine facts, 20 and 23: it refuses any message from before a compaction). Asked by
+ * `answerActionsOf` for Fork; one reading with `compactionsCrossed`, which Edit's rule asks.
  */
 export function aboveLastCompaction(rows: readonly Row[], index: number): boolean {
-  const boundary = lastCompaction(rows);
-  if (boundary < 0 || index >= boundary) return false;
-  const row = rows[index]!;
-  return !(row.kind === 'user' && row.turnId !== null && row.turnId === rows[boundary]!.turnId && commandLineOf(row.text)?.command === 'compact');
+  return compactionsCrossed(rows, index).length > 0;
 }
 
-/** RED: the compaction boundaries a rewind to the drawn row at `index` crosses (decision 35, Interfaces §P). */
-export function compactionsCrossed(rows: readonly Row[], index: number): RowId[] {
-  void [rows, index];
-  return [];
+// The rows of the live branch: those of `discarded` turns (a rewound branch, drawn muted while its rewind is revealed)
+// are read as if they were not in the list (the branch panel's finding 1)
+function liveBranch(rows: readonly Row[], discarded: readonly TurnId[]): readonly Row[] {
+  if (discarded.length === 0) return rows;
+  const gone = new Set(discarded);
+  return rows.filter((row) => row.turnId === null || !gone.has(row.turnId));
 }
 
-/** RED: for each owner's message a rewind to which crosses a compaction boundary, the launch that made each. */
-export function compactionLaunchesOf(rows: readonly Row[], discarded: readonly TurnId[] = []): Map<RowId, readonly (string | null)[]> {
-  void [rows, discarded];
-  return new Map();
+const BOUNDARY = 'boundary:';
+// The launch that made a compaction boundary, from its row id (`boundary:<event id>`) in the engine host's form of a live
+// event's id; null where the window cannot tell: a boundary read from the transcript file, whose ids are of another form
+const launchOfBoundary = (id: RowId): string | null => liveEventIdOf(id.slice(BOUNDARY.length))?.launchId ?? null;
+
+/**
+ * UX wave U3b, landing 2 (decision 35, Interfaces §P; ticket 698): for each owner's message a rewind to which crosses a
+ * compaction boundary, the launch that made each boundary it crosses (null for one the window cannot place). A message
+ * below every compaction has no entry. Read over the rows before the view's own fold, so a closed stretch of the to-human
+ * view never hides a boundary, and on the live branch only, as `answerActionsOf` reads it.
+ */
+export function compactionLaunchesOf(allRows: readonly Row[], discarded: readonly TurnId[] = []): Map<RowId, readonly (string | null)[]> {
+  const rows = liveBranch(allRows, discarded);
+  const out = new Map<RowId, readonly (string | null)[]>();
+  if (compactions(rows).length === 0) return out;
+  rows.forEach((row, i) => {
+    if (row.kind !== 'user') return;
+    const crossed = compactionsCrossed(rows, i);
+    if (crossed.length > 0) out.set(row.id, crossed.map(launchOfBoundary));
+  });
+  return out;
 }
 
-/** RED: whether Edit may be drawn on a message whose rewind crosses boundaries made by `launches`. */
+/**
+ * Whether Edit may be drawn on a message whose rewind crosses boundaries made by `launches`: only while the session's
+ * engine process is running (`running`, its launch) and made every one of them. In that process the engine restores the
+ * conversation from before the boundaries; any later process refuses the rewind (Engine facts, 22 and 23).
+ */
 export function editCrossing(launches: readonly (string | null)[], running: string | null): boolean {
-  void [launches, running];
-  return true;
+  return running !== null && launches.every((launch) => launch === running);
 }
 
 /**
@@ -95,8 +127,7 @@ export function editCrossing(launches: readonly (string | null)[], running: stri
  * is placed as an answer block is. Without them no head text is.
  */
 export function answerActionsOf(allRows: readonly Row[], discarded: readonly TurnId[] = [], unfolded?: readonly Row[]): Map<RowId, AnswerAction> {
-  const gone = new Set(discarded);
-  const rows = gone.size === 0 ? allRows : allRows.filter((row) => row.turnId === null || !gone.has(row.turnId));
+  const rows = liveBranch(allRows, discarded);
   const answered = new Set<TurnId>();
   for (const row of unfolded ?? []) if (isAnswer(row)) answered.add(row.turnId);
   const running = new Set<TurnId>();

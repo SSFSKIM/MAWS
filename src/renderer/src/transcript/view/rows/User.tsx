@@ -22,7 +22,7 @@ import type { Anchor } from '@shared/anchor/anchor'; // E3
 import { CONSENT, NOT_SENT, PENDING_CAPTION } from '../../model/copy';
 import type { Attachment, Row, UserComment } from '../../model/rows';
 import { copiedUserText, placeholdersOf } from '../../model/user-text';
-import { useActions, useDisclosure, useTranscriptContext } from '../context';
+import { useActions, useDisclosure, useEditAbove, useTranscriptContext } from '../context';
 // E4d start
 import { useRowSession } from '../context';
 // E4d end
@@ -94,6 +94,9 @@ function UserBubble({ row }: { row: UserRowData }) {
   const mark = row.pending || row.dropped ? null : (actions.userRowMark?.(row) ?? null);
   const caption = row.pending ? PENDING_CAPTION[row.pending] : (mark?.name ?? null);
   const notSent = row.dropped ? (actions.droppedRowMark?.(row) ?? NOT_SENT) : null;
+  // UX wave U3b, landing 2 (decision 35): above a compaction, Edit only where the mount says the running process made every
+  // boundary its rewind crosses; no entry, below every compaction, keeps today's test
+  const editAbove = useEditAbove(row.id);
 
   // Measured while folded only: an open bubble has no bound. Open stays in the transcript-wide disclosures while the
   // measurement is this mount's, so an open bubble always offers Show less (a virtualiser remount resets the
@@ -163,7 +166,7 @@ function UserBubble({ row }: { row: UserRowData }) {
         <button type="button" onClick={() => copyText(copiedUserText(row))}>
           Copy
         </button>
-        {row.editable && !row.pending && (
+        {row.editable && !row.pending && editAbove !== false && (
           <Tip content={EDIT_TIP} description={EDIT_TIP}>
             <button type="button" onClick={() => actions.editAndResubmit(row)}>
               Edit

@@ -29,10 +29,12 @@ const NO_ROWS: readonly Row[] = [];
 export function RemoteTranscriptSlot({ appSessionId, className, startAt, presentation, actions: overrides }: TranscriptSlotProps) {
   const registered = useRegisteredActions();
   // UX wave U3b ("Routes"): no "Fork from here": the link finds a session by a MAWS session id, which a terminal session
-  // on another machine has none of (U9's rule for its session menu)
+  // on another machine has none of (U9's rule for its session menu); and no running launch (landing 2, Interfaces §P):
+  // a terminal session has no engine status, so it draws no Edit above a compaction
   const actions = useMemo(() => {
     const merged: Partial<TranscriptActions> = { ...registered, ...overrides };
     delete merged.forkFrom;
+    delete merged.useRunningLaunch;
     return merged;
   }, [registered, overrides]);
   const renderRequest = useRegisteredRequestRenderer();
