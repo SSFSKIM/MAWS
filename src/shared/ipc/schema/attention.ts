@@ -58,11 +58,20 @@ const c61Commands = {
   'attention.snapshot': { input: z.strictObject({}), output: z.strictObject({ items: z.array(AttentionItemSchema), silent: z.array(AttentionIdSchema) }), owner: 'machine' },
 } as const satisfies Record<`attention.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
+// perf-under-load M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3): what a page draws now,
+// for the engine host's idle release. `shown`: this machine's sessions it draws while it is not hidden, focused or not;
+// `attended`: those drawn while it has the focus (what `session.setVisible` reports). Each the whole set, replacing the
+// page's last; both end with the page.
+const m14Commands = {
+  'attention.onScreen': { input: z.strictObject({ shown: z.array(AppSessionIdSchema).max(1_000), attended: z.array(AppSessionIdSchema).max(1_000) }), output: z.void(), owner: 'main' },
+} as const satisfies Record<`attention.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
+
 export const commands = {
   ...c3Commands, // C3
   ...c5Commands, // C5
   ...e11Commands, // E11 F2b
   ...c61Commands, // the question sheet's C6.1
+  ...m14Commands, // perf-under-load M14
 } as const satisfies Record<`attention.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 export const events = {

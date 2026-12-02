@@ -3,6 +3,7 @@
 // added there adds its name here.
 export const commands = [
   'attention.list', 'attention.request', 'attention.viewing', 'attention.pendingNavigate', 'attention.acknowledge',
+  'attention.onScreen', // perf-under-load M14
 ] as const;
 
 export const events = [

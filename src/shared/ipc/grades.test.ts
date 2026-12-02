@@ -84,6 +84,7 @@ describe('the routing classes', () => {
     expect(graded('client')).toEqual([
       ...whole('layout'), ...whole('voice'), ...whole('browser'),
       'attention.viewing', 'attention.pendingNavigate', 'host.status', 'host.restart', 'host.openLog',
+      'attention.onScreen', // perf-under-load M14: what this app's page draws, as attention.viewing
       'presentations.present', 'artifacts.downloadAsset', 'library.saveAs', 'pty.openLink', 'pty.hostState', 'remote.forward.open', 'remote.forward.close' /* P5 O7 M3 */, 'remote.openCopy' /* P5 O7 M5a */,
       // the rubric's row leaves it out; survey §2 keeps it with the client, as pty.hostState (the report's decisions)
       'engine.hostState',

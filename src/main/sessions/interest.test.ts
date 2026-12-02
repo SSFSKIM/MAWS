@@ -140,6 +140,37 @@ describe('startInterest', () => {
     expect(sent).toEqual([[id(1)], [id(1)]]);
   });
 
+  // perf-under-load M14 (Design §3, Interfaces §G): what the pages show and attend, beside the set, to a host that knows them
+  describe('with what is on screen (perf-under-load M14)', () => {
+    let screen: { shown: AppSessionId[]; attended: AppSessionId[] };
+    let known: boolean;
+    let inputs: unknown[];
+    const withScreen = (): InterestDeps => ({ ...deps(), onScreen: () => screen, attentionKnown: () => known, dispatch: (input) => (inputs.push(input), answer() as never) });
+    beforeEach(() => {
+      screen = { shown: [id(1)], attended: [id(1)] };
+      known = true;
+      inputs = [];
+    });
+
+    it('sends the shown and attended sets beside the set, which holds every shown session, and sends a change of attention alone', async () => {
+      current = [id(1), id(2)];
+      screen = { shown: [id(3), id(1)], attended: [id(1)] }; // a side thread drawn in a window without focus is shown
+      startInterest(withScreen());
+      expect(inputs).toEqual([{ sessions: [id(1), id(2), id(3)], shown: [id(1), id(3)], attended: [id(1)] }]);
+      screen = { shown: [id(3), id(1)], attended: [] }; // the window lost focus
+      change();
+      await vi.advanceTimersByTimeAsync(INTEREST_COALESCE_MS);
+      expect(inputs.at(-1)).toEqual({ sessions: [id(1), id(2), id(3)], shown: [id(1), id(3)], attended: [] });
+    });
+
+    it('sends the set alone to a host that does not know them', async () => {
+      known = false;
+      screen = { shown: [id(3)], attended: [id(3)] };
+      startInterest(withScreen());
+      expect(inputs).toEqual([{ sessions: [id(1), id(3)] }]);
+    });
+  });
+
   it('stops: no send after its stop', async () => {
     const stop = startInterest(deps());
     current = [id(2)];

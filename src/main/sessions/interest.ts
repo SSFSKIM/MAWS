@@ -4,7 +4,10 @@
 // `main.tabs` (src/main/layout/open-session-tabs.ts), with the sessions on screen (the spine's view's visible set). It goes out as `host.interest`, the whole set replacing the last, on every change
 // (coalesced to one send per 250 ms) and at once at every engine-host streaming, since the host now serving (a restart,
 // another supervisor) holds no set from this app until told. Nothing goes out while the host is not streaming; the
-// engine host ends this client's set itself when its connection ends.
+// engine host ends this client's set itself when its connection ends. perf-under-load M14
+// (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3, Interfaces §G): with what the pages draw
+// (on-screen.ts): `shown`, and `attended`, what is drawn in the focused window, the only sessions a laptop's idle release
+// holds for this app; sent only to a host of their minor, and the set holds every shown session.
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandInput, CommandResult } from '@shared/ipc/schema';
 import type { MachineRef } from '@shared/machine/ref';
@@ -49,6 +52,8 @@ export interface InterestDeps {
   streaming(): boolean;
   onStreaming(listener: () => void): () => void;
   dispatch(input: CommandInput<'host.interest'>): Promise<CommandResult<'host.interest'>>;
+  onScreen?(): { shown: Iterable<AppSessionId>; attended: Iterable<AppSessionId> }; // M14: what the pages draw now
+  attentionKnown?(): boolean; // M14: the host streaming now reads `shown` and `attended` (its minor)
 }
 
 export function startInterest(deps: InterestDeps): () => void {
@@ -59,15 +64,18 @@ export function startInterest(deps: InterestDeps): () => void {
     if (timer) clearTimeout(timer);
     timer = null;
     if (stopped || !deps.streaming()) return;
-    const sessions = [...new Set(deps.sessions())].sort();
-    const key = sessions.join('\n');
+    const screen = deps.onScreen?.();
+    const sorted = (ids: Iterable<AppSessionId>) => [...new Set(ids)].sort();
+    const sessions = sorted([...deps.sessions(), ...(screen?.shown ?? []), ...(screen?.attended ?? [])]);
+    const input: CommandInput<'host.interest'> = screen && deps.attentionKnown?.() ? { sessions, shown: sorted(screen.shown), attended: sorted(screen.attended) } : { sessions };
+    const key = JSON.stringify(input);
     if (key === sent) return;
     sent = key;
     const failed = (error: unknown) => {
       if (sent === key) sent = null; // sent again at the next change
       console.warn('[sessions] host.interest failed', error);
     };
-    deps.dispatch({ sessions }).then((result) => {
+    deps.dispatch(input).then((result) => {
       if (!result.ok) failed(result.error);
     }, failed);
   };
