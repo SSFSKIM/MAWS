@@ -250,6 +250,16 @@ In `sminos_sheet.py`:
 
 `sminos.py`'s parser registers the new arguments of `probe` and of `put`.
 
+**As M1 built it, for the module** (M1's report; the step's docstring holds the whole table):
+
+- A seam whose row was not found reads `"seam": {"transcript": "", "end": 0, …}`, and a transcript that could not be read refuses the `fallback` event as `not-read` (a code beside §T3's five) and makes no transition at a start, with the probe's `move` `null` and a note on standard error. Both mean *no evidence*: the module orders neither `landed` nor `cleared` from them.
+- `start` takes an optional `transcript` (the starting session's own transcript path, at most 4,096 characters), from which the step finds the keeper's transcript beside it; without it the index is asked. `start.adopt` is the shell's own member, and an event that carries it is refused `bad-event`. The adopting start drops `today` from its event: adoption imports nothing.
+- Adoption sets `acrossStop: true` on each outcome it hands to the main conversation, as `run_start` does. The start's `context` leaves out held and not-delivered outcomes, as `ready` does.
+- The fallback takes `seam` off each outcome it marks not delivered.
+- What is due is `asked` for any successor that already has a role on a record (it keeps one through a pointer, is a predecessor, or its own record fell back), so adoption never deletes a record that has a role.
+- The adopting start ordered again is a replay only while the record still names that session keeper at the receipt's generation; otherwise it adopts again. A replay rewrites neither the receipt nor the staging.
+- Discovery and the seam look a transcript up through `sminos.transcript_now`, which repeats a miss against the directories as they are now (the index's listing can be up to 0.25 s old).
+
 ### §T5 · The door, the reader and the cleanup (M1)
 
     resolve_record(session) -> {"storage", "role", "keeper", "keeperGen", "fallback"} | None
