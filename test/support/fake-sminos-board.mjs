@@ -16,11 +16,23 @@
 // version 4). `list --json` gives the open tasks by their ids' numbers, `list --closed --json` the closed ones (all of
 // them: the stand-in keeps no clock), `waiting --json` the outcomes no start has shown and, from the set's version 5,
 // the shown ones still owed a telling, by `seq`, each row with its `shown`, its `retold` and its task's target. No store
-// is `{"v":1,"seq":0,"tasks":[]}`; a store that cannot be read is exit 1; `show` of an id the store does not hold is
-// exit 3.
+// is `{"v":1,"set":6,"seq":0,"tasks":[]}`; a store that cannot be read is exit 1; `show` of an id the store does not
+// hold is exit 3.
+//
+// The set's version 6 (the Task Board's B6, docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md §25):
+// every reader's answer carries `set` beside `v`, every task its `updatedAt` (the later of the stored one and every time
+// the task carries: its `createdAt`, each comment's, outcome's and reopen's `at`, its closing's) and its `reopens` (none
+// where the store holds none), and every outcome and waiting row its `form` (1 where the store has none). Played at
+// version 5 (FAKE_SMINOS_BOARD_SET), it is an older sminos as such a one really reads: no `set`, a task's `updatedAt`
+// and `reopens` and an outcome's `form` handed on exactly as the store holds them and absent where it holds none, no
+// `form` on a waiting row, and a call of the door that holds a `reopen` exits 2 with nothing applied, as a door refuses
+// a line whose act it does not know. Its door writes a staged step's `after` as a door of version 5 does: no `updatedAt`
+// or `form` added, a task's stored `updatedAt` and `reopens` and an outcome's stored `form` left as they were. A staged
+// `reopen-*` step is replayed as any door step.
 //
 // The door. A test stages one or more of the pin's steps, in order, under `<SMINOS_HOME>/tasks.next/<n>/` (each the
-// step's `case.json` and its `after/tasks/state.json`; test/support/task-board-records.ts). A call takes the first. The
+// step's `case.json`, its `after/tasks/state.json` and its `before/tasks/state.json`; test/support/task-board-records.ts).
+// A call takes the first. The
 // lines it is handed must be the step's own `stdin` lines with nothing changed but two things: the `key`, which the
 // first staged step that names a key binds to the key received (`tasks.next/bindings.json`), every later step meeting
 // it again under the same binding; and a `wake` the step has as null, which may come as `true` or `false` and is then
@@ -30,8 +42,9 @@
 // all, since the door answers a line sent again only when it is the same line. A call that does not meet its step
 // prints nothing, exits 1 and changes nothing, so a test cannot pass on a line the pin did not describe. One that meets
 // it prints the step's `stdout` and puts the step's `after` in place of the store (each of the step's keys replaced by
-// its binding), and the step's staging is removed; where that `after` is the store as it stands, the store is not
-// written at all, as the door writes nothing for a line it answers from its kept verdict, so its stamp stays. A step's
+// its binding), and the step's staging is removed; where that `after` is the store as it stands, or is the step's own
+// `before` (staged beside it), the store is not written at all, as the door writes nothing for a line it answers from
+// its kept verdict, so its stamp stays. A step's
 // `world` (the sessions and notices its door saw) is not read: the step's `stdout` and `after` already hold what the
 // door made of it. With nothing staged, a `seen` is applied as the README reads it (`seenSeq` raised to the line's
 // `seq`, never lowered and never past the store's; the verdict kept by its key), and any other line exits 1.
@@ -42,6 +55,8 @@
 // - FAKE_SMINOS_BOARD_EXIT: a file; while it exists, the next `act` takes the exit code it holds, removes it, and
 //   exits with that code having applied nothing.
 // - FAKE_SMINOS_TARGETS: the targets above.
+// - FAKE_SMINOS_BOARD_SET: a file holding the set's version to play, 6 or 5, read at each call, so that a test moves a
+//   running daemon's door between the two; no file is 6.
 // And it exits 3 from `act` whenever CLAUDE_CODE_SESSION_ID is in its environment, as the door does.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -101,6 +116,18 @@ const replaceStore = (text) => {
 const number = (id) => BigInt(id.slice(1));
 const byNumber = (a, b) => (number(a.id) < number(b.id) ? -1 : number(a.id) > number(b.id) ? 1 : 0);
 const targets = () => (env.FAKE_SMINOS_TARGETS && existsSync(env.FAKE_SMINOS_TARGETS) ? readJson(env.FAKE_SMINOS_TARGETS) : {});
+// The set's version this call plays: 6, or 5 (an older sminos), as FAKE_SMINOS_BOARD_SET's file says
+const playing = env.FAKE_SMINOS_BOARD_SET && existsSync(env.FAKE_SMINOS_BOARD_SET) ? Number(readFileSync(env.FAKE_SMINOS_BOARD_SET, 'utf8').trim()) : 6;
+if (playing !== 5 && playing !== 6) die(1, `stand-in board: FAKE_SMINOS_BOARD_SET names version ${playing}, not 5 or 6`);
+const SIX = playing === 6;
+// When a task last changed, as a reader of the set's version 6 gives it: the later of the stored time and every time
+// the task carries (each is the set's one form of a time, so the later is the greater string)
+const changedAt = (task) =>
+  [task.updatedAt, task.createdAt, ...(task.comments ?? []).map((c) => c.at), ...(task.outcomes ?? []).map((o) => o.at), ...(task.reopens ?? []).map((r) => r.at), task.closed?.at]
+    .filter((at) => typeof at === 'string')
+    .reduce((latest, at) => (at > latest ? at : latest));
+// A reader's answer: `set` beside `v` from the set's version 6, none before it
+const answer = (rest) => JSON.stringify(SIX ? { v: 1, set: 6, ...rest } : { v: 1, ...rest });
 
 function targetOf(task, given) {
   const asker = task.askers[0];
@@ -111,9 +138,11 @@ function targetOf(task, given) {
 function readerTask(task, given) {
   const target = targetOf(task, given);
   const named = 'project_name' in target ? { project_name: target.project_name } : {};
-  // Each outcome with its `retold`, null where the store has none, as the readers give it from the set's version 4.
-  const outcomes = (task.outcomes ?? []).map((outcome) => ({ ...outcome, retold: outcome.retold ?? null }));
-  return { ...task, outcomes, ...named, target, updated: task.agentSeq > task.seenSeq };
+  // Each outcome with its `retold`, null where the store has none, as the readers give it from the set's version 4, and
+  // from version 6 its `form`, 1 where the store has none.
+  const outcomes = (task.outcomes ?? []).map((outcome) => ({ ...outcome, retold: outcome.retold ?? null, ...(SIX ? { form: outcome.form ?? 1 } : {}) }));
+  const times = SIX ? { updatedAt: changedAt(task), reopens: task.reopens ?? [] } : {};
+  return { ...task, outcomes, ...times, ...named, target, updated: task.agentSeq > task.seenSeq };
 }
 
 const [, verb, ...rest] = argv;
@@ -124,13 +153,13 @@ if (verb === 'list' || verb === 'show' || verb === 'waiting') {
   const tasks = Object.values(store.tasks).sort(byNumber);
   if (verb === 'list') {
     const listed = tasks.filter((task) => (rest.includes('--closed') ? task.state !== 'open' : task.state === 'open'));
-    process.stdout.write(`${JSON.stringify({ v: 1, seq: store.seq, tasks: listed.map((task) => readerTask(task, given)) })}\n`);
+    process.stdout.write(`${answer({ seq: store.seq, tasks: listed.map((task) => readerTask(task, given)) })}\n`);
   } else if (verb === 'show') {
     const id = rest.find((word) => word !== '--json');
     if (!/^t[1-9][0-9]*$/.test(id ?? '')) die(2, 'stand-in board: show takes a task id');
     const task = store.tasks[id];
     if (task === undefined) die(3, `no task ${id} on this machine's board`);
-    process.stdout.write(`${JSON.stringify({ v: 1, seq: store.seq, task: readerTask(task, given) })}\n`);
+    process.stdout.write(`${answer({ seq: store.seq, task: readerTask(task, given) })}\n`);
   } else {
     const rows = [];
     for (const task of tasks) {
@@ -140,11 +169,11 @@ if (verb === 'list' || verb === 'show' || verb === 'waiting') {
         const retold = outcome.retold ?? null;
         const owed = outcome.wake === true && retold === null && (outcome.send === null || outcome.send.state === 'none');
         if (outcome.shown !== null && !owed) continue;
-        rows.push({ key: outcome.key, task: task.id, state: task.state, kind: outcome.kind, seq: outcome.seq, at: outcome.at, wake: outcome.wake, shown: outcome.shown, send: outcome.send, retold, target: targetOf(task, given) });
+        rows.push({ key: outcome.key, task: task.id, state: task.state, kind: outcome.kind, seq: outcome.seq, at: outcome.at, wake: outcome.wake, shown: outcome.shown, send: outcome.send, retold, ...(SIX ? { form: outcome.form ?? 1 } : {}), target: targetOf(task, given) });
       }
     }
     rows.sort((a, b) => a.seq - b.seq || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-    process.stdout.write(`${JSON.stringify({ v: 1, seq: store.seq, waiting: rows })}\n`);
+    process.stdout.write(`${answer({ seq: store.seq, waiting: rows })}\n`);
   }
   process.exit(0);
 }
@@ -166,6 +195,9 @@ const parse = (text) => {
   }
 };
 
+// A door older than the set's version 6 knows no `reopen`: the whole call is refused, nothing applied
+if (!SIX && texts.some((text) => parse(text)?.act === 'reopen')) die(2, 'stand-in board: a sminos of the set’s version 5 knows no reopen');
+
 const staged = existsSync(next)
   ? readdirSync(next)
       .filter((name) => /^[0-9]+$/.test(name))
@@ -175,6 +207,24 @@ if (staged.length > 0) replay(join(next, staged[0]));
 else applySeen();
 
 // The first staged step, met by the lines or refused with nothing changed.
+// A step's after-image as a door of the set's version 5 writes it: it knows no `updatedAt`, `reopens` or outcome `form`,
+// so it adds none and leaves what the store held of them (a door of version 6 wrote it) as it was
+function asFive(text) {
+  const store = JSON.parse(text);
+  const held = readStore()?.tasks ?? {};
+  const keep = (into, from, name) => {
+    if (from !== undefined && name in from) into[name] = from[name];
+    else delete into[name];
+  };
+  for (const [id, task] of Object.entries(store.tasks)) {
+    const was = held[id];
+    keep(task, was, 'updatedAt');
+    keep(task, was, 'reopens');
+    for (const outcome of task.outcomes ?? []) keep(outcome, was?.outcomes?.find((o) => o.key === outcome.key), 'form');
+  }
+  return documentText(store);
+}
+
 function replay(dir) {
   const step = readJson(join(dir, 'case.json'));
   const expected = (step.stdin ?? '').split('\n').filter((line) => line !== '');
@@ -214,8 +264,14 @@ function replay(dir) {
     }
     after = documentText(store);
   }
+  if (!SIX) after = asFive(after);
   writeFileSync(bindingsPath, JSON.stringify({ keys: bindings, lines: sent }));
-  if (!existsSync(storePath) || readFileSync(storePath, 'utf8') !== after) replaceStore(after);
+  // A step whose store the door left as it was (its `before` is its `after`: a line answered from its kept verdict, a
+  // key reused) writes nothing, whatever the store holds: a step staged after another may start from a `before` an older
+  // version of the set wrote, which the store as the earlier step left it is not, byte for byte
+  const before = join(dir, 'before', 'tasks', 'state.json');
+  const unwritten = existsSync(before) && readFileSync(before, 'utf8') === readFileSync(join(dir, 'after', 'tasks', 'state.json'), 'utf8');
+  if (!unwritten && (!existsSync(storePath) || readFileSync(storePath, 'utf8') !== after)) replaceStore(after);
   rmSync(dir, { recursive: true });
   process.stdout.write(stdout);
   process.exit(0);

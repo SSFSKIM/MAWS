@@ -25,26 +25,21 @@
 // present while a daemon is welcomed on it and absent while none is; src/main/machines/project-acts-peer.ts), not the
 // engine host's state `host.status` says. Each time the link is ready a generation starts; a link that leaves ready
 // makes every task not current at once, the board staying on screen, and a card read before it offers no new act until
-// a read of the new generation has landed.
+// a read of the new generation has landed. That rule and the reader that queues the reads are the local page's store's
+// too, stated once in @shared/task-board/reads (B6's §26).
 //
 // Its client is a parameter, as `stores/sheet.ts`'s is: the store imports no IPC client of its own.
 import { create } from 'zustand';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import type { BoardState } from '@shared/ipc/schema/task-board';
-import type { BoardRead, BoardTask, TaskRead } from '@shared/task-board/model';
+import type { BoardRead, TaskRead } from '@shared/task-board/model';
+import { cardOf as cardOfReads, chosenOf as chosenOfReads, createReader, type ReadMark, type ReadTrouble } from '@shared/task-board/reads';
 import { EMPTY_BOARD_MEMORY, type BoardMemory } from '../task-board';
 
+export type { ReadMark, ReadTrouble } from '@shared/task-board/reads';
+
 export const BOARD_SHOWN_MS = 4_000; // B2's P8: a window showing the board reads it this often while visible
-
-export type ReadTrouble = 'unavailable' | 'failed'; // a read the wire did not answer: the services away, or anything else
-
-// What the store knows of an applied read: when it was started, in one order every kind of read shares (never the order
-// answers arrive in), and the generation of the link it was started and applied in, null where it was not
-export interface ReadMark {
-  at: number;
-  fresh: number | null;
-}
 
 export interface TaskBoardState {
   state: BoardState | null; // the board's state as last heard (`taskBoard.state` or `taskBoard.changed`); null before either
@@ -65,41 +60,11 @@ const empty = (): TaskBoardState => ({ state: null, stateTrouble: null, live: nu
 
 export const useTaskBoard = create<TaskBoardState>(() => empty());
 
-/**
- * The task a card draws, from the one read it draws from: whichever read carries it at the later `seq` (the snapshot,
- * its own, or the closed tasks'), and of two at one `seq` the one started later, since a task's `seq` does not move
- * when its asker stops. `seq` is that read's, which a `seen` names; `current` is that same read's (Q5): started and
- * applied in the link's present generation. A task drawn from the closed list is never current: it offers no act.
- */
-export function cardOf(state: TaskBoardState, id: string): { task: BoardTask; seq: number; current: boolean } | null {
-  const reads: { seq: number; task: BoardTask | undefined; mark: ReadMark | null; acts: boolean }[] = [];
-  if (state.board?.ok) reads.push({ seq: state.board.board.seq, task: state.board.board.tasks.find((task) => task.id === id), mark: state.marks.board, acts: true });
-  const own = state.tasks[id];
-  if (own?.ok && own.task !== null) reads.push({ seq: own.seq, task: own.task, mark: state.marks.tasks[id] ?? null, acts: true });
-  if (state.closed?.ok) reads.push({ seq: state.closed.board.seq, task: state.closed.board.tasks.find((task) => task.id === id), mark: state.marks.closed, acts: false });
-  let best: (typeof reads)[number] | null = null;
-  for (const read of reads) {
-    if (read.task === undefined) continue;
-    if (best === null || read.seq > best.seq || (read.seq === best.seq && (read.mark?.at ?? 0) > (best.mark?.at ?? 0))) best = read;
-  }
-  if (best === null) return null;
-  return { task: best.task!, seq: best.seq, current: best.acts && state.live !== null && best.mark?.fresh === state.live };
-}
+/** The task a card draws, over the window's store: @shared/task-board/reads' `cardOf`. */
+export const cardOf: (state: TaskBoardState, id: string) => ReturnType<typeof cardOfReads> = cardOfReads;
 
-/** What B2's `TaskBoard` is handed for a card: the task, 'none' where the store holds no such task, why it could not be read, or null while it is not read. */
-export function chosenOf(
-  state: TaskBoardState,
-  id: string,
-): { task: BoardTask; seq: number } | 'none' | Extract<TaskRead, { ok: false }> | { trouble: ReadTrouble } | null {
-  const card = cardOf(state, id);
-  if (card !== null) return { task: card.task, seq: card.seq };
-  const trouble = state.taskTrouble[id];
-  if (trouble !== undefined) return { trouble };
-  const own = state.tasks[id];
-  if (own === undefined) return null;
-  if (!own.ok) return own;
-  return own.task === null ? 'none' : null;
-}
+/** What B2's `TaskBoard` is handed for a card, over the window's store: @shared/task-board/reads' `chosenOf`. */
+export const chosenOf: (state: TaskBoardState, id: string) => ReturnType<typeof chosenOfReads> = chosenOfReads;
 
 /** Q7: MAWS on this machine starts a MAWS-run session an act asked to wake, as the board's state last said; false while off or unknown. */
 export const wakesMawsOf = (state: Pick<TaskBoardState, 'state'>): boolean => state.state?.on === true && state.state.wakesMaws;
@@ -138,16 +103,6 @@ export const taskBoard = {
   },
 };
 
-// One kind of read: one in flight (`out`, its count) and one queued; an answer applied only where no read of its kind
-// started after it has been
-interface Serial {
-  asked: number;
-  applied: number;
-  out: number | null;
-  queued: boolean;
-}
-const serial = (): Serial => ({ asked: 0, applied: 0, out: null, queued: false });
-
 type Answer<T> = { ok: true; value: T } | { ok: false; trouble: ReadTrouble };
 
 const documentVisible = () => typeof document === 'undefined' || document.visibilityState === 'visible';
@@ -171,11 +126,10 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
   let alive = true;
   let place: { task: string | null } | null = null;
   let closedShown = false;
-  let generation = 0;
-  let started = 0; // each read's place in the order reads were started, shared by every kind
   let heard = 0; // the state changes heard, so a state read answered after one is not applied over it
   let machinesHeard = 0; // likewise for the machines' states, which say the link's
-  const reads = { state: serial(), board: serial(), closed: serial() };
+  const reader = createReader(() => get().live);
+  const reads = { state: reader.serial(), board: reader.serial(), closed: reader.serial() };
   const tasks = { out: null as number | null, act: null as string | null, choice: null as string | null, applied: new Map<string, number>() };
   let timer: ReturnType<typeof setInterval> | null = null;
 
@@ -208,31 +162,6 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
     }
   }
 
-  // A read of one kind, run now or queued behind the one in flight; `may` is asked when it would start, a queued one
-  // included. `apply` is handed the answer and the mark of its application.
-  function run<T>(reader: Serial, may: () => boolean, ask: () => Promise<T>, apply: (answer: T, mark: ReadMark) => void): void {
-    if (!may()) return;
-    if (reader.out !== null) return void (reader.queued = true);
-    reader.asked += 1;
-    const count = reader.asked;
-    reader.out = count;
-    started += 1;
-    const at = { generation, started };
-    void ask().then((answer) => {
-      if (!alive) return;
-      if (count > reader.applied) {
-        reader.applied = count;
-        apply(answer, { at: at.started, fresh: at.generation === generation && get().live === generation ? generation : null });
-      }
-      if (reader.out !== count) return; // let go of at the link's return: a later read is the one in flight
-      reader.out = null;
-      if (reader.queued) {
-        reader.queued = false;
-        run(reader, may, ask, apply);
-      }
-    });
-  }
-
   // The board's state, from a read or a change heard. A change of the store's `seq` reads what the page shows again.
   function applyState(next: BoardState): void {
     const before = get().state;
@@ -246,7 +175,7 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
 
   function readState(): void {
     const since = heard;
-    run(reads.state, linked, () => asked(() => client.invoke('taskBoard.state', {})), (answer) => {
+    reader.run(reads.state, linked, () => asked(() => client.invoke('taskBoard.state', {})), (answer) => {
       if (heard !== since) return; // a change heard since it was asked is newer
       if (answer.ok) applyState(answer.value);
       else set({ stateTrouble: answer.trouble });
@@ -254,7 +183,7 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
   }
 
   function readBoard(): void {
-    run(reads.board, onScreen, () => asked(() => client.invoke('taskBoard.board', {})), (answer, mark) => {
+    reader.run(reads.board, onScreen, () => asked(() => client.invoke('taskBoard.board', {})), (answer, mark) => {
       if (!answer.ok) {
         set({ trouble: answer.trouble });
         return readPlaced();
@@ -265,7 +194,7 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
   }
 
   function readClosed(): void {
-    run(reads.closed, () => closedShown && onScreen(), () => asked(() => client.invoke('taskBoard.closed', {})), (answer, mark) => {
+    reader.run(reads.closed, () => closedShown && onScreen(), () => asked(() => client.invoke('taskBoard.closed', {})), (answer, mark) => {
       if (!answer.ok) return set({ closedTrouble: answer.trouble });
       set({ closed: answer.value, closedTrouble: null, marks: { ...get().marks, closed: mark } });
     });
@@ -280,22 +209,21 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
       else tasks.act ??= ask.task;
       return;
     }
-    started += 1;
-    const at = { generation, started };
-    tasks.out = at.started;
+    const read = reader.start();
+    tasks.out = read.at;
     const id = ask.task;
     void asked(() => client.invoke('taskBoard.task', { task: id })).then((answer) => {
-      if (!alive) return;
-      if (at.started > (tasks.applied.get(id) ?? 0)) {
-        tasks.applied.set(id, at.started);
-        const mark = { at: at.started, fresh: at.generation === generation && get().live === generation ? generation : null };
+      if (!read.held()) return;
+      if (read.at > (tasks.applied.get(id) ?? 0)) {
+        tasks.applied.set(id, read.at);
+        const mark = read.mark();
         if (!answer.ok) set({ taskTrouble: { ...get().taskTrouble, [id]: answer.trouble } });
         else {
           const taskTrouble = Object.fromEntries(Object.entries(get().taskTrouble).filter(([task]) => task !== id));
           set({ tasks: { ...get().tasks, [id]: answer.value }, taskTrouble, marks: { ...get().marks, tasks: { ...get().marks.tasks, [id]: mark } } });
         }
       }
-      if (tasks.out !== at.started) return; // let go of at the link's return: a later read is the one out
+      if (tasks.out !== read.at) return; // let go of at the link's return: a later read is the one out
       tasks.out = null;
       const act = tasks.act;
       if (act !== null) {
@@ -325,10 +253,7 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
   // The link's reads are its generation's: what was in flight before no longer holds a read back, and is applied only
   // where nothing read since has been
   const freshReads = () => {
-    for (const reader of [reads.state, reads.board, reads.closed]) {
-      reader.out = null;
-      reader.queued = false;
-    }
+    reader.letGo();
     tasks.out = null;
     tasks.act = tasks.choice = null;
   };
@@ -337,13 +262,13 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
   // every task not current and the board on screen as it was
   function link(ready: boolean): void {
     if (ready === (get().live !== null)) return;
-    generation += 1;
+    const live = reader.next();
     if (!ready) {
       set({ live: null });
       return tick();
     }
     freshReads();
-    set({ live: generation });
+    set({ live });
     tick();
     readState();
     readBoard();
@@ -395,6 +320,7 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
 
   return () => {
     alive = false;
+    reader.forget();
     for (const off of offs) off();
     if (timer !== null) clearInterval(timer);
     timer = null;
