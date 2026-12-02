@@ -194,13 +194,14 @@ export function fileLinksTurned(): boolean {
 }
 
 // Open/closed flags by id, kept per mounted transcript rather than in a row's own state; and the values a part keeps
-// past its own mount (a folded or virtualised composer's draft), by id.
+// past its own mount (a folded or virtualised composer's draft), by id. UX wave U3b, landing 2 (M9; Interfaces §K):
+// `open` and `close` set a flag outright, for find, which opens what holds a match and closes it again.
 export class Disclosures {
-  private open = new Set<string>();
+  private opened = new Set<string>();
   private values = new Map<string, unknown>();
   private keepers = new Map<string, Map<object, () => void>>();
   private listeners = new Set<() => void>();
-  isOpen = (id: string) => this.open.has(id);
+  isOpen = (id: string) => this.opened.has(id);
   has = (id: string) => this.values.has(id);
   kept = <T,>(id: string) => this.values.get(id) as T;
   // `by`, the mount that kept it, is not told: it holds the value already
@@ -218,9 +219,11 @@ export class Disclosures {
     };
   };
   toggle = (id: string) => {
-    if (!this.open.delete(id)) this.open.add(id);
+    if (!this.opened.delete(id)) this.opened.add(id);
     for (const listener of this.listeners) listener();
   };
+  open = (id: string) => void id; // tests first: not built yet
+  close = (id: string) => void id;
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
