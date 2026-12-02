@@ -24,3 +24,21 @@ export function registerPaneControls(controls: PaneControls): () => void {
 export function paneControlsIn(pane: HTMLElement): PaneControls | null {
   return registered.findLast((controls) => controls.root.isConnected && pane.contains(controls.root)) ?? null;
 }
+
+// What each of the five keys does to the pane it acts on (decisions 20, 24 and 32). One table, which the app's handlers
+// run once they have picked the pane (`transcript/keys.ts`) and which the transcript harness runs on its one transcript.
+export type PaneKey = 'transcript.find' | 'transcript.findNext' | 'transcript.findPrevious' | 'transcript.previousPrompt' | 'transcript.nextPrompt';
+
+// Where the keyboard was: in the transcript, or on nothing (the page itself), or elsewhere in the pane (its composer).
+const fromOf = (controls: PaneControls): 'transcript' | 'elsewhere' => {
+  const active = document.activeElement;
+  return active === null || active === document.body || controls.root.contains(active) ? 'transcript' : 'elsewhere';
+};
+
+export const PANE_KEYS: Readonly<Record<PaneKey, (controls: PaneControls) => void>> = {
+  'transcript.find': (controls) => controls.find?.open(),
+  'transcript.findNext': (controls) => controls.find?.step(1),
+  'transcript.findPrevious': (controls) => controls.find?.step(-1),
+  'transcript.previousPrompt': (controls) => controls.prompt(-1, fromOf(controls)),
+  'transcript.nextPrompt': (controls) => controls.prompt(1, fromOf(controls)),
+};

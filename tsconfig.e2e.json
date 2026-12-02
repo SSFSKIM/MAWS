@@ -126,6 +126,7 @@
     "src/renderer/src/composer/dev/resume-spec.ts",
     "src/renderer/src/harness/agents/api.ts",
     "src/renderer/src/harness/api.ts",
+    "src/renderer/src/transcript/view/pane-controls.ts", // UX wave U3b, landing 2 (M11): the harness API's key ids
     "src/renderer/src/harness/code/api.ts",
     "src/renderer/src/harness/composer/api.ts",
     "src/renderer/src/harness/composer/editor-api.ts",

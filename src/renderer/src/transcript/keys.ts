@@ -11,7 +11,7 @@ import { registerAction } from '../keymap/actions-runtime';
 import { modalOwnsFocus } from '../keymap/shell-navigation';
 import { paneDomId } from '../main/pane-dom';
 import { useLayout } from '../stores/layout';
-import { paneControlsIn, type PaneControls } from './view/pane-controls';
+import { PANE_KEYS, paneControlsIn, type PaneControls } from './view/pane-controls';
 
 // The regions a key pressed from acts on no session pane: the side column, the card column and an open page.
 const OUTSIDE_PANES = '#region-panel, [data-region="cards"], #region-page';
@@ -29,25 +29,11 @@ export function sessionPaneForKeys(picked = false): PaneControls | null {
   return pane === null ? null : paneControlsIn(pane);
 }
 
-// Where the keyboard was: in the transcript, or on nothing (the page itself), or elsewhere in the pane (its composer).
-const fromOf = (controls: PaneControls): 'transcript' | 'elsewhere' => {
-  const active = document.activeElement;
-  return active === null || active === document.body || controls.root.contains(active) ? 'transcript' : 'elsewhere';
-};
-
-const HANDLERS: Record<'transcript.find' | 'transcript.findNext' | 'transcript.findPrevious' | 'transcript.previousPrompt' | 'transcript.nextPrompt', (controls: PaneControls) => void> = {
-  'transcript.find': (controls) => controls.find?.open(),
-  'transcript.findNext': (controls) => controls.find?.step(1),
-  'transcript.findPrevious': (controls) => controls.find?.step(-1),
-  'transcript.previousPrompt': (controls) => controls.prompt(-1, fromOf(controls)),
-  'transcript.nextPrompt': (controls) => controls.prompt(1, fromOf(controls)),
-};
-
 export function connectTranscriptKeys(): () => void {
-  const offs = (Object.keys(HANDLERS) as (keyof typeof HANDLERS & ActionId)[]).map((id) =>
+  const offs = (Object.keys(PANE_KEYS) as (keyof typeof PANE_KEYS & ActionId)[]).map((id) =>
     registerAction(id, (arg) => {
       const controls = sessionPaneForKeys(arg === PICKED_FROM_MENU);
-      if (controls) HANDLERS[id](controls);
+      if (controls) PANE_KEYS[id](controls);
     }),
   );
   return () => offs.forEach((off) => off());

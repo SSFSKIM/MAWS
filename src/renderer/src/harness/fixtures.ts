@@ -6,7 +6,7 @@
 import { SessionEventSchema, type SessionEvent } from '@shared/graph/events';
 import type { ApiMessageId } from '@shared/graph/ids';
 import { parseJournalRow } from '@shared/wire/journal';
-import { synthesise } from '../../../../test/support/synth-transcript';
+import { BIG_ANSWER_CHARS, BIG_TURN_CALLS, bigUnitAt, synthesise, type SynthOptions } from '../../../../test/support/synth-transcript';
 import { journalToEvents } from '../transcript/dev/journal';
 import { QUESTIONS_FIXTURE, questionsFixture } from './questions'; // UX wave U1b
 
@@ -47,9 +47,14 @@ const eventFixtures: [string, Loader][] = Object.entries(events).map(([path, loa
   async () => ({ events: lines(await load()).map((row) => SessionEventSchema.parse(row)), streamFrom: null }),
 ]);
 
-// The synthetic transcript streams its last answer: everything before that answer's first delta is history.
-function synthetic(turns: number): LoadedFixture {
-  const all = synthesise({ turns, seed: 1, streamLast: true });
+// The synthetic transcript streams its last answer: everything before that answer's first delta is history. UX wave U3b,
+// landing 2 (M11, acceptance 26): `big`, one very large turn or answer at the middle turn (`synthetic/<turns>/big-turn`,
+// `synthetic/<turns>/big-answer`).
+function synthetic(turns: number, big: 'big-turn' | 'big-answer' | null = null): LoadedFixture {
+  const options: SynthOptions = { turns, seed: 1, streamLast: true };
+  if (big === 'big-turn') options.bigTurn = { turn: bigUnitAt(turns), calls: BIG_TURN_CALLS };
+  if (big === 'big-answer') options.bigAnswer = { turn: bigUnitAt(turns), chars: BIG_ANSWER_CHARS };
+  const all = synthesise(options);
   const last = all.findLast((event) => event.kind === 'assistant.block.delta');
   const first = all.find((event) => event.kind === 'assistant.block.delta' && last?.kind === 'assistant.block.delta' && event.apiMessageId === last.apiMessageId);
   return { events: all, streamFrom: first?.seq ?? null };
@@ -96,7 +101,7 @@ const LOADERS = new Map<string, Loader>([
 export const FIXTURES: string[] = [...LOADERS.keys()];
 
 export function loadFixture(name: string): Promise<LoadedFixture> {
-  const [, turns, view] = /^synthetic\/(\d+)(\/report)?$/.exec(name) ?? [];
-  const loader = LOADERS.get(name) ?? (turns ? () => Promise.resolve(view ? report(synthetic(Number(turns))) : synthetic(Number(turns))) : null);
+  const [, turns, view] = /^synthetic\/(\d+)(?:\/(report|big-turn|big-answer))?$/.exec(name) ?? [];
+  const loader = LOADERS.get(name) ?? (turns ? () => Promise.resolve(view === 'report' ? report(synthetic(Number(turns))) : synthetic(Number(turns), view === 'big-turn' || view === 'big-answer' ? view : null)) : null);
   return loader ? loader() : Promise.reject(new Error(`unknown fixture ${name}`));
 }

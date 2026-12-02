@@ -8,18 +8,22 @@
 // requests through the real card's renderer, so the waiting question's form stands in the row of its call (Proof 3,
 // `synthetic/questions`). UX wave U2b (M6): `foldsFile` hands the transcript the runs of a to-human folds file as its stored
 // summaries, as the session's slot hands it what the window read of the mod's file, so a scene measures the labelled
-// record lines.
+// record lines. UX wave U3b, landing 2 (M11): the session's transcript opts into the transcript keys as a session pane's
+// does, and `key` runs one on it as the app's handler would (its find bar, its prompt steps and arrows); `deriveTurn`
+// times one turn's derivation for the measured scenes of find.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import type { AppSessionId, AttentionId, MessageUuid } from '@shared/graph/ids';
 import { storedRunsOf, type StoredRun } from '@shared/owner/folds'; // UX wave U2b
 import { renderSessionRequest } from '../request-card'; // UX wave U1b
 import { useTranscriptStore } from '../stores/transcript';
+import { expandedTurnRows } from '../transcript/model/derive'; // UX wave U3b, landing 2 (M11)
 import { rowId } from '../transcript/model/keys';
 import type { Row, SubagentRef } from '../transcript/model/rows';
 import type { TranscriptSource } from '../transcript/source/types';
 import type { TranscriptActions, RewindInterface } from '../transcript/view/context';
 import { NO_ACTIONS } from '../transcript/view/context'; // E7
+import { PANE_KEYS, paneControlsIn } from '../transcript/view/pane-controls'; // UX wave U3b, landing 2 (M11)
 import { Transcript, type TranscriptListHandle } from '../transcript/view/Transcript';
 import type { HarnessApi, HarnessMetrics } from './api';
 import { FIXTURES, loadFixture } from './fixtures';
@@ -172,6 +176,20 @@ export function Harness() {
         flushSync(() => setStored(runs ?? []));
         return runs === null ? null : runs.length;
       },
+      key: (id) => {
+        current();
+        const controls = paneControlsIn(document.body);
+        if (!controls) throw new Error('no transcript registered its keys');
+        PANE_KEYS[id](controls);
+      },
+      deriveTurn: (n) => {
+        const session = current();
+        const state = useTranscriptStore.getState().entries[session.key]?.state;
+        if (!state) throw new Error('the session is not attached');
+        const started = performance.now();
+        expandedTurnRows(state, session.turnId(n));
+        return performance.now() - started;
+      },
     };
     const frameMetrics = frames.current;
     window.__maws_harness = api;
@@ -246,7 +264,7 @@ export function Harness() {
       </div>
       {session ? (
         <div className="flex min-h-0 flex-1">
-          <Transcript key={session.id} source={session.source} variant="session" actions={actions} rewind={rewind} renderRequest={cards ? exampleRequestCard : realCards ? renderSessionRequest : undefined} handle={listRef} className="min-w-0 flex-1" ownerLane={session.ownerLane} summaries={summaries} />
+          <Transcript key={session.id} source={session.source} variant="session" actions={actions} rewind={rewind} renderRequest={cards ? exampleRequestCard : realCards ? renderSessionRequest : undefined} handle={listRef} className="min-w-0 flex-1" ownerLane={session.ownerLane} summaries={summaries} navigationKeys />
           {child && (
             <section className="flex w-[44%] min-w-0 flex-col border-l border-border" aria-label="Child transcript" data-harness-child="">
               <div className="flex items-center justify-between border-b border-border bg-bg-raised px-3 py-1 text-ui-sm text-fg-muted">

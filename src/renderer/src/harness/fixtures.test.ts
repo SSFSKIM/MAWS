@@ -33,3 +33,17 @@ describe('synthetic/<turns>/report', () => {
     expect(drawn.filter((shown) => shown.kind === 'record_fold').length).toBeGreaterThan(0);
   });
 });
+
+// UX wave U3b, landing 2 (M11, acceptance 26): the measured scenes' two sessions, the big unit at the middle turn.
+describe('synthetic/<turns>/big-turn and big-answer', () => {
+  it('puts 2,000 calls in the middle turn, or a 200,000-character answer, and refuses another suffix', async () => {
+    const turn = await loadFixture('synthetic/20/big-turn');
+    const middle = turn.events.filter((event) => event.kind === 'tool.use' && event.agentId === null && String(event.toolUseId).startsWith('toolu_10_big_'));
+    expect(middle).toHaveLength(2_000);
+    expect(turn.streamFrom).not.toBeNull();
+    const answer = await loadFixture('synthetic/20/big-answer');
+    const long = answer.events.find((event) => event.kind === 'assistant.block.complete' && event.block.type === 'text' && event.block.text.length >= 200_000);
+    expect(long?.apiMessageId).toMatch(/^msg_10_/);
+    await expect(loadFixture('synthetic/20/huge')).rejects.toThrow('unknown fixture synthetic/20/huge');
+  });
+});

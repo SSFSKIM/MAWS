@@ -1,5 +1,6 @@
 // The transcript harness's automation surface, `window.__maws_harness` (C6 execution document, "Replay stub, synthetic
 // fixtures and harness"); Playwright drives the harness through it. Types only, so the e2e project can import them.
+import type { PaneKey } from '../transcript/view/pane-controls';
 
 export interface HarnessMetrics {
   frameIntervals: number[]; // requestAnimationFrame intervals (ms) since the last play()
@@ -48,6 +49,13 @@ export interface HarnessApi {
   // its stored summaries; answers how many runs it read, or null for a file not of the contract's shape (no runs). The
   // next load drops them.
   foldsFile(text: string): number | null;
+  // UX wave U3b, landing 2 (M11): one of the five transcript keys, as the app's handler runs it once it has picked the
+  // session pane (`PANE_KEYS`, with the keyboard's argument), on the page's one transcript, which opts into the keys as a
+  // session pane's does; a scene's keys never reach the menu, so a scene stands for the key through this
+  key(id: PaneKey): void;
+  // The milliseconds of one derivation of the n-th turn with its work open (`expandedTurnRows`, the unit find's first pass
+  // derives a turn by), against the store's state of the moment (acceptance 26's budget for one very large turn)
+  deriveTurn(n: number): number;
 }
 
 export interface HarnessQuestion {
