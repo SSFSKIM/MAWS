@@ -9,7 +9,7 @@ import type { CommandName, CommandOutput, CommandResult, IpcError, MawsBridge } 
 import { bareOf, isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { isAppSynthesised } from '@shared/sessions/app-events';
-import { PAGE_LOG_PREFIX } from '@shared/app/page-log'; // the local read again (2026-12-02)
+import { firstReadFailedLine } from '@shared/app/page-log'; // the local read again (2026-12-02)
 import { ipc } from '../../ipc/client';
 import { useTranscriptStore } from '../../stores/transcript';
 import { useHosts } from '../../stores/hosts'; // the UX wave, U9 (O-11b)
@@ -98,6 +98,19 @@ const backfilling = (page: CommandOutput<'session.events'>) => !page.complete &&
 export const UNREACHABLE_REASK_MS = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000] as const;
 const unreachable = <N extends CommandName>(result: CommandResult<N>) => !result.ok && (result.error.code === 'host_unavailable' || result.error.code === 'timeout');
 
+// A read's wait listens until it returns or its subscription ends, whichever is first: a read still out when the key is
+// let go may settle only at main's bound (10 s), and nothing it would hear matters by then. The returned release is
+// called again as the wait returns, a no-op once done.
+function listening(ended: AbortSignal | null, offs: (() => void)[]): () => void {
+  const release = () => {
+    ended?.removeEventListener('abort', release);
+    for (const off of offs.splice(0)) off();
+  };
+  if (ended?.aborted) release();
+  else ended?.addEventListener('abort', release);
+  return release;
+}
+
 async function reaskedWhileUnreachable<N extends CommandName>(client: MawsBridge, appSessionId: AppSessionId, watch: KnownWatch | null, read: () => Promise<CommandResult<N>>): Promise<CommandResult<N>> {
   const machine = machineOf(appSessionId);
   const local = machine === client.localMachine;
@@ -116,8 +129,9 @@ async function reaskedWhileUnreachable<N extends CommandName>(client: MawsBridge
     const host = engineHost();
     return host?.state === 'ready' && host.revision > readAt;
   };
+  const ended = watch?.ended.signal ?? null;
   // listened for before the first read, so a sign while its failure is on its way is not missed
-  const offs = [
+  const release = listening(ended, [
     client.on('session.status', (payload) => payload.appSessionId === appSessionId && signal()),
     ...(local
       ? [useHosts.subscribe(() => newerReady() && signal())]
@@ -125,7 +139,7 @@ async function reaskedWhileUnreachable<N extends CommandName>(client: MawsBridge
           client.on('remote.session', ({ address, link }) => address === appSessionId && link.state === 'up' && signal()),
           client.on('remote.settled', (payload) => payload.machine === machine && signal()),
         ]),
-  ];
+  ]);
   const batch = watch?.batch ?? null; // the snapshot's own wait hears the batches too
   if (watch) {
     watch.batch = () => {
@@ -133,7 +147,6 @@ async function reaskedWhileUnreachable<N extends CommandName>(client: MawsBridge
       signal();
     };
   }
-  const ended = watch?.ended.signal ?? null;
   const down = () => !local && selectOffline(useMachines.getState(), machine);
   // the roster says the machine is not up: its phase's words (a phase that is not `up` always has them)
   const parked = (code: IpcError['code']): CommandResult<N> => {
@@ -174,7 +187,7 @@ async function reaskedWhileUnreachable<N extends CommandName>(client: MawsBridge
       result = await ask();
     }
   } finally {
-    for (const off of offs) off();
+    release();
     if (watch) watch.batch = batch;
   }
 }
@@ -223,20 +236,20 @@ async function eventsOnceKnown(client: MawsBridge, appSessionId: AppSessionId, w
     signalled = true;
     wake?.();
   };
-  const offs = [
+  const ended = watch?.ended.signal ?? null;
+  const release = listening(ended, [
     client.on('session.status', (payload) => payload.appSessionId === appSessionId && signal()),
     client.on('session.changed', (payload) => payload.record.appId === appSessionId && signal()),
     client.on('fs.followState', (payload) => payload.appSessionId === appSessionId && payload.agentId === null && payload.state !== 'backfilling' && signal()),
-  ];
+  ]);
   if (watch) watch.batch = signal;
-  const ended = watch?.ended.signal ?? null;
   const deadline = Date.now() + KNOWN_WAIT_MS;
   let backfillDeadline: number | null = null; // board 913: from the first incomplete answer, so re-asks before it spend none of it
   let reasks = 0; // board 913
   let asked = false; // the local read again: a first read's failure is said in main's log, by its key and code alone
   const read = async () => {
     const result = await client.invoke('session.events', { appSessionId, afterSeq: null, limit: null, ...(provisional && { provisional: true as const }) });
-    if (!asked && !result.ok) console.info(`${PAGE_LOG_PREFIX}transcript: first read of ${appSessionId} failed: ${result.error.code}`);
+    if (!asked && !result.ok) console.info(firstReadFailedLine(appSessionId, result.error.code)); // main writes it, once checked (src/main/page-log.ts)
     asked = true;
     return result;
   };
@@ -267,7 +280,7 @@ async function eventsOnceKnown(client: MawsBridge, appSessionId: AppSessionId, w
       if (!signalled) reasks += 1;
     }
   } finally {
-    for (const off of offs) off();
+    release();
     if (watch) watch.batch = null;
   }
 }
@@ -308,6 +321,8 @@ function readAgainAtReady(key: string, after: number): void {
     const host = engineHost();
     if (host?.state !== 'ready' || host.revision <= after) return;
     stop();
+    // The local read again: the retry's hydration has a backoff of its own, steps and all. A newer revision is a new
+    // engine host, and a fresh bounded budget (about 61 s) for it is the intent; readies are rare.
     void transcripts().retry(key);
   };
   const offHosts = useHosts.subscribe(check);
@@ -770,6 +785,7 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
         if (machine !== client.localMachine && isRemoteLaneB(appSessionId) && !historyReadsNow(machine)) await whenHistoryReads(machine, subscription?.ended.signal);
         if (subscription?.ended.signal.aborted) return []; // board 952: let go while it waited; its hydration discards any answer
         const read = valueOf(await eventsOnceKnown(client, appSessionId, subscription, machine === client.localMachine));
+        if (subscription?.ended.signal.aborted) return []; // let go while it was read: a late answer asks nothing more
         const answer = withOmittedBar(withHistoryGap(read, bareOf(appSessionId), tooLargeWords('newest')), bareOf(appSessionId), omittedWords); // P5 O7 M2: the gap bar at a page partly gone; M4: and the omitted bar after its rows
         const app = valueOf(await reaskedWhileUnreachable(client, appSessionId, subscription, () => client.invoke('session.appEvents', { appSessionId }))).events; // board 952
         const earlier = answer.earlier ?? null;
