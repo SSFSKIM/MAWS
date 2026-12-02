@@ -252,10 +252,10 @@ async function eventsOnceKnown(client: MawsBridge, appSessionId: AppSessionId, w
     const result = await client.invoke('session.events', { appSessionId, afterSeq: null, limit: null, ...(provisional && { provisional: true as const }) });
     if (!asked && !result.ok) {
       console.info(firstReadFailedLine(appSessionId, result.error.code)); // main writes it, once checked (src/main/page-log.ts)
-      failed = { code: result.error.code, at: Date.now() };
+      failed = { code: result.error.code, at: performance.now() }; // monotonic: a wall-clock step can't lose or skew the line below
     } else if (result.ok && failed !== null && !ended?.aborted) {
       // board 972: and the first read after it that succeeds, with the whole ms since; none once the key is let go
-      console.info(readAfterFailureLine(appSessionId, failed.code, Date.now() - failed.at));
+      console.info(readAfterFailureLine(appSessionId, failed.code, Math.round(performance.now() - failed.at)));
       failed = null;
     }
     asked = true;
