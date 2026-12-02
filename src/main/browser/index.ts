@@ -26,7 +26,7 @@ import { browserInspector } from './inspect';
 import { attachInputSeams } from './input';
 import { attachKeys, canShowBookmarksBar } from './keys';
 import { SessionMachines, type EmitFrom } from './machines';
-import { MemorySampler } from './memory';
+import { MemorySampler, unseenSuspendMs } from './memory';
 import { Navigator } from './navigation';
 import { Partitions, readProfiles, tabPartition, type BrowserProfile } from './partition';
 import { guardPage, preparePermissions } from './permissions';
@@ -71,7 +71,7 @@ export interface BrowserDeps {
   data: Pick<BrowserData, 'history' | 'bookmarks' | 'activity' | 'reattach' | 'sessionChanged'>;
   register: typeof registerMainHandler;
   emit: BrowserEmit;
-  env: NodeJS.ProcessEnv; // MAWS_BROWSER_FOCUS_EMULATION; MAWS_E2E with MAWS_E2E_OPEN_LOG (seam.ts) and MAWS_E2E_SAVE_PATH
+  env: NodeJS.ProcessEnv; // MAWS_BROWSER_FOCUS_EMULATION; MAWS_E2E with MAWS_E2E_OPEN_LOG (seam.ts), MAWS_E2E_SAVE_PATH and MAWS_E2E_BROWSER_IDLE_SUSPEND_MS (memory.ts)
   // The imported Chrome profiles, for a new tab's partition and `browser.profiles.list` alike: `profiles.json` read
   // from disk by default; E4b's block hands its in-memory owner here (Decision Log 40).
   profiles?(): BrowserProfile[];
@@ -163,7 +163,7 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
     setFocusEmulation,
     ...(zoomOf && { zoomOf }), // UX wave U6b-5b
   });
-  const memory = new MemorySampler({ store, emit, metrics: () => app.getAppMetrics() });
+  const memory = new MemorySampler({ store, emit, metrics: () => app.getAppMetrics(), unseenMs: unseenSuspendMs(env) }); // perf-under-load M8
 
   const seam = browserSeam(env);
   const downloads = new Downloads({

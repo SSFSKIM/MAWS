@@ -46,10 +46,22 @@ vi.mock('electron', () => ({
     dock: { hide: () => calls.push('dock.hide'), show: () => calls.push('dock.show') },
     focus: () => calls.push('focus'),
     requestSingleInstanceLock: () => (calls.push('requestSingleInstanceLock'), true),
+    isReady: () => true,
+    getAppMetrics: () => [
+      { type: 'Browser', pid: 500, memory: { workingSetSize: 90_000 }, cpu: { percentCPUUsage: 1, cumulativeCPUUsage: 2 } },
+      { type: 'Tab', pid: 501, memory: { workingSetSize: 120_000 }, cpu: { percentCPUUsage: 0 } },
+    ],
   },
   session: { fromPartition: () => sessions.capture, defaultSession: sessions.default },
 }));
 vi.mock('node:fs', async (importOriginal) => ({ ...(await importOriginal<typeof import('node:fs')>()), writeSync: (_fd: number, text: string) => written.push(text) }));
+// perf-under-load M0: the render host's own probe, and the line field that names its Electron processes
+const probe = vi.hoisted(() => ({ started: [] as string[], fields: new Map<string, () => unknown>() }));
+vi.mock('@shared/perf/load-probe', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@shared/perf/load-probe')>()),
+  startLoadProbe: (role: string) => void probe.started.push(role),
+  lineField: (name: string, read: () => unknown) => void probe.fields.set(name, read),
+}));
 let startedWith: import('./host').RenderHostDeps | null = null;
 vi.mock('./host', async (importOriginal) => ({ ...(await importOriginal<typeof import('./host')>()), startRenderHost: (deps: import('./host').RenderHostDeps) => ((startedWith = deps), started) }));
 
@@ -122,5 +134,18 @@ describe('the render host root (src/render-host/root.ts)', () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       await rm(dir, { recursive: true, force: true });
     }
+  });
+
+  // perf-under-load M0 (Interfaces §A): the render host's line names its own Electron processes, its offscreen views' among
+  // them, with pid, type and working set, which mawsd's machine reading takes as `render-host.<type>`
+  it('starts its probe as the render host and publishes its own app processes on its line', async () => {
+    started = Promise.resolve();
+    probe.started.length = 0;
+    await root.runRenderHost('/app/out/main');
+    expect(probe.started).toEqual(['render-host']);
+    expect(probe.fields.get('app')!()).toEqual([
+      { type: 'Browser', pid: 500, workingSetKiB: 90_000, cpu: { percent: 1, seconds: 2 } },
+      { type: 'Tab', pid: 501, workingSetKiB: 120_000, cpu: { percent: 0, seconds: null } },
+    ]);
   });
 });

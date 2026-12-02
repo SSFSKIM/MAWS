@@ -9,6 +9,7 @@ import { openSupervisorLog } from '../engine-host/supervisor-log';
 import { runHost } from '@shared/host/runtime';
 import { runPtyHostDetached } from './detached';
 import { ptyHostRegister } from './register';
+import { startLoadProbe } from '@shared/perf/load-probe'; // perf-under-load M0
 
 const HOST_VERSION = __MAWS_VERSION__;
 
@@ -17,6 +18,7 @@ const detachedAt = process.argv.indexOf('--detached');
 const detachedDir = detachedAt === -1 ? undefined : process.argv[detachedAt + 1];
 const mode = (process as { parentPort?: unknown }).parentPort ? 'utility' : detachedDir ? 'detached' : null;
 if (mode === null) throw new Error('the pty host runs as a utility process (process.parentPort) or detached (--detached <dir>)');
+startLoadProbe('pty-host'); // perf-under-load M0: nothing unless switched on
 
 const host = ptyHostRegister({ hostVersion: HOST_VERSION, ...(mode === 'detached' && { opsDir: detachedDir }) }); // P5 O7 M3: the ledger beside the lock
 

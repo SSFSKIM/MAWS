@@ -549,8 +549,11 @@ describe('navigation: commands (browser.tabs.navigate, zoom, find, dismiss, devt
     wc.forward = true;
     expect(h.navigator.navigate(id, 'forward')).toBe(true);
     expect(wc.navigationHistory.goForward).toHaveBeenCalled();
+    const stopping = vi.spyOn(h.store, 'loadStopRequested');
     expect(h.navigator.navigate(id, 'stop')).toBe(true);
     expect(wc.stop).toHaveBeenCalled();
+    expect(stopping).toHaveBeenCalledWith(id); // perf-under-load M8: a restore Stop cuts short is cancelled
+    expect(stopping.mock.invocationCallOrder[0]).toBeLessThan(wc.stop.mock.invocationCallOrder[0]!);
 
     h.store.suspend(id);
     expect(h.navigator.navigate(id, 'back')).toBe(false);

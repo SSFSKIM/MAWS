@@ -71,7 +71,8 @@ const c11Commands = {
 // C12 start: the memory budget (C12 execution document, Interfaces "X2 additions"; charter §4.4). Owner engine-host.
 // `engine.policy.set` is pushed by main from settings (the budget in KiB and the stateful MCP servers by exact name) and
 // evaluates at once; `engine.budget` answers the table's budget state, and the event of the same name carries it
-// whenever any field but `sampledAt` changes and at every release. `overWithoutCandidate` is the host's two-sample
+// whenever any field but `sampledAt` changes and at every release (perf-under-load M10: `totalKiB` once it moved by 2% or
+// more of the last published total). `overWithoutCandidate` is the host's two-sample
 // flag (over budget with no candidate on two consecutive samples); the renderer never counts samples.
 // W7 start: `enabled` is settings' `engine.memoryBudget.enabled` (charter §4.4 as amended 2026-10-01). Off, the host
 // releases nothing and `over` and `overWithoutCandidate` read false, while it keeps sampling and the state keeps the

@@ -5,6 +5,7 @@ import type { PreloadBridge } from '@shared/ipc/schema';
 import { addressOf, bareOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { createClient, onCommandRefused } from './client';
+import { collectCounts } from '@shared/perf/counters';
 import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
 import { record } from '../../../../test/support/builders';
 
@@ -275,5 +276,27 @@ describe('renderer ipc client', () => {
     off();
     deliver('settings.changed', LIGHT);
     expect(listener).not.toHaveBeenCalled();
+  });
+});
+
+// perf-under-load M0 (board 951; Interfaces §A): H4, counted in the page: each payload a listener's bridge copy received,
+// each validation and each listener run; an invalid payload runs no listener
+describe('the load probe\'s page counts', () => {
+  it('counts payloads, validations and listener runs per event name, and nothing while off', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { bridge, deliver } = fakeBridge(undefined);
+    const client = createClient(() => bridge);
+    const heard: unknown[] = [];
+    client.on('settings.changed', (payload) => heard.push(payload));
+    deliver('settings.changed', LIGHT); // off: not counted
+    const stop = collectCounts();
+    deliver('settings.changed', LIGHT);
+    deliver('settings.changed', { ...LIGHT, resolvedTheme: 'sepia' });
+    expect(stop()).toEqual({
+      'ipc.in.settings.changed': { n: 2, bytes: null },
+      'ipc.validate.settings.changed': { n: 2, bytes: null },
+      'ipc.listener.settings.changed': { n: 1, bytes: null },
+    });
+    expect(heard).toHaveLength(2);
   });
 });

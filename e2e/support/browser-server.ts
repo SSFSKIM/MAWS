@@ -15,6 +15,7 @@
 //   load of the page, and a text field `#field` a person types in (autocomplete off: a reload leaves it empty).
 // - UX wave U6b-5b M1: `/cells.html` ("Cells"), the viewport filled with 48 numbered cells (8 across, 6 down), each
 //   showing in `#pressed` which took the last press, for the zoom probe's look at the frame's corners.
+// - perf-under-load M8: `/long.html` ("Long"), a page 6000 px tall, so a case scrolls it and reads the offset it returns at.
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 // E4d start
@@ -101,6 +102,7 @@ const HTML: Record<string, string> = {
 
 // UX wave U6b-5b M1: the numbered cells, a press on one named in `#pressed` (and kept in `window.__cellsPressed`)
 const CELLS = Array.from({ length: 48 }, (_, k) => `<div class="cell" data-cell="${k + 1}">${k + 1}</div>`).join('');
+HTML['/long.html'] = page('Long', '<h1 id="heading">Long</h1><div style="height:6000px"></div><p id="end">The end</p>'); // perf-under-load M8
 HTML['/cells.html'] =
   '<!doctype html><html><head><meta charset="utf-8"><title>Cells</title><style>' +
   'html,body{margin:0;height:100%;font:600 15px system-ui;background:#fdfdfb;color:#1b1b1b}' +

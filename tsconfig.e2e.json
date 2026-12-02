@@ -189,6 +189,9 @@
     "test/support/latency-engine.ts", // P5 O1 M1: the local-latency bench's engine wrapper and markers
     "test/support/local-latency.ts", // P5 O1 M1: the local-latency bench's statistics, baseline and budget
     "test/support/prestart-latency.ts", // ticket 851, M5: the prestart measure's arms, counted runs, medians and bound
+    "test/support/load-transcript.ts", // perf-under-load M16: the long transcript the pinned engine resumes
+    "test/support/release-cost.ts", // perf-under-load M16: the prefix compared, the cache lifetime, the verdict
+    "scripts/resume-times.d.mts", // perf-under-load M16: the real-profile reading's rule for a launch's time to ready
     "test/support/loopback-pipe.ts", // P5 O15 M2b: the remote scene's pipes, with the states a sleep leaves (§I)
     "test/support/main-log.ts", // P5 O15 M2b: the wake case's reading of main.log, mawsd.log and host.log
     "test/support/remote-latency.ts", // P5 O7 M7: the remote bench's bounds, validity and live clock

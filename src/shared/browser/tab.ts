@@ -33,6 +33,9 @@ export const BROWSER_HANDBACK_IDLE_MS = 3000; // takeover grace after the human'
 export const BROWSER_AGENT_IDLE_MS = 10_000; // E4c: `control: 'agent'` lapses to idle this long after the agent's last action
 export const BROWSER_LOADED_TABS_MAX = 12; // loaded tabs across the app (Design §2; Decision Log 6)
 export const BROWSER_TABS_MEMORY_MAX_MIB = 2048; // the soft cap on loaded tabs' sampled working sets
+// perf-under-load M8 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §4): a loaded tab in no pane for
+// this long is suspended, and loads again where it was when a pane next shows it
+export const BROWSER_IDLE_SUSPEND_MS = 600_000;
 export const BROWSER_DENIED_MAX = 8; // a document's denied permission requests kept for the banner
 export const BROWSER_PLACEHOLDER_MAX_BYTES = 400 * 1024; // the cover's JPEG; larger, and main sends null
 export const BROWSER_SUGGESTIONS_MAX = 8; // the address field's history rows
