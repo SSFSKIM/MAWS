@@ -452,13 +452,13 @@ export class SessionStore {
   // a first sighting is not an advance. Board 940: the row is the one whose engine id is the summary's, else the one whose
   // facts describe that transcript (phase 1); a superseded transcript no row describes is ignored (the source has checked
   // that it did not diverge), its summary kept in its entry. The successor's first summary on a row that still describes
-  // the old transcript is phase 2. A continued row keeps its first prompt, the engine titles the summary does not carry,
+  // the old transcript is phase 2, once it holds a conversation row (before that it is ignored). A continued row keeps its first prompt, the engine titles the summary does not carry,
   // its root and the earliest birth time its chain has shown.
   // `upsertFromSummary` is for a summary the caller knows is no superseded transcript's (it throws for one); the source,
   // which meets every summary, asks `applySummary`, which answers `{ ignored: true }` instead.
   upsertFromSummary(summary: TranscriptSummary): Upserted {
     const result = this.applySummary(summary);
-    if ('ignored' in result) throw new Error(`the transcript of ${summary.sessionId} is superseded; its summary is ignored`);
+    if ('ignored' in result) throw new Error(`the summary of ${summary.sessionId} is ignored: its transcript is superseded, or a successor's with no conversation yet`);
     return result;
   }
 
@@ -474,6 +474,10 @@ export class SessionStore {
       }
       // Board 940, phase 2: the successor's first summary on a row whose facts are still the old transcript's
       const phase2 = existing !== null && existing.engine_session_id === summary.sessionId && existing.described_session_id != null && existing.described_session_id !== summary.sessionId;
+      // A successor's transcript that holds no conversation row yet (created empty, or bookkeeping alone) has none of the
+      // history phase 2 rebinds to, and phase 1's undo stands on the row still describing the old one: it is ignored, and
+      // its next summary is read again, its size not stored (the panel's scalpel-4#5)
+      if (phase2 && !summary.hasMessages) return { ignored: true as const };
       let split: TranscriptSummary | null = null; // the old transcript's summary, when the roots say Y does not repeat it
       if (existing !== null && phase2) {
         const previous = existing.summary === null ? null : (JSON.parse(existing.summary) as TranscriptSummary);
@@ -1405,12 +1409,14 @@ function continuationOf(entry: EntryRow): Continuation {
 }
 
 // The seam and how far X is clear past it: what the caller read, else what X's summary at hand shows (its
-// `continued-in` row naming `to` with nothing after it: the seam and its size), else X's size when the edge is made.
+// `continued-in` row naming `to` with nothing after it: the seam and its size), else X's size when the edge is made. A
+// seam so estimated is known clear nowhere (`clearTo` null, also when the caller says so) until X's row naming `to` is
+// read: the rows X wrote past the estimate may be its old turn's last, which are no divergence (the panel's sweep#1).
 function evidenceOf(from: SessionId, to: SessionId, opts: ContinueOptions, summary: TranscriptSummary | null): { seamAt: number | null; clearTo: number | null } {
   const own = summary !== null && summary.sessionId === from ? summary : null;
   const shown = own !== null && own.continuedIn === to && own.continuedThenWrote === false;
   const seamAt = opts.seamAt ?? (shown ? (own.continuedAt ?? null) : (own?.size ?? null));
-  const clearTo = opts.clearTo ?? (shown ? own.size : seamAt);
+  const clearTo = opts.clearTo !== undefined ? opts.clearTo : shown ? own.size : null;
   return { seamAt, clearTo };
 }
 

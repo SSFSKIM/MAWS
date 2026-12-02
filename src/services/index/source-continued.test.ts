@@ -9,6 +9,7 @@ import type { SessionRecord } from '@shared/graph/session';
 import { ipcError } from '@shared/ipc/errors';
 import { TRANSCRIPT_MISSING } from '@shared/ipc/schema/fs';
 import type { CommandName, CommandResult, EventName, EventPayload } from '@shared/ipc/schema';
+import { EngineSessionStatusSchema, type EngineSessionStatus } from '@shared/engine/status';
 import { validateEventPayload } from '@shared/ipc/validate';
 import type { Holder, TranscriptSummary } from '@shared/wire/store';
 import { sessionIdFor, summary, tempDir } from '../../../test/support/index-fixture';
@@ -92,6 +93,19 @@ function scriptedHost(disk: Map<SessionId, File>, holders: Registry | Promise<Re
     },
   };
 }
+
+// C3's status as its process table reports it (src/shared/engine/status.ts), validated (as source.test.ts builds it)
+const status = (appSessionId: AppSessionId, over: Partial<EngineSessionStatus> = {}): EngineSessionStatus =>
+  EngineSessionStatusSchema.parse({
+    appSessionId, engineSessionId: null, pid: 42, launchId: 'L1', launchedAt: '2026-09-28T10:00:00.000Z', taskListId: null, cwd: '/x', pendingPlan: null,
+    process: 'ready', exit: null, engineState: 'idle', activity: null, turn: null, model: { requested: null, resolved: 'claude-opus-5' }, effort: null,
+    permissionMode: { requested: 'default', effective: 'default', refusal: null }, prePlanMode: null,
+    gateway: { mode: 'gateway', baseUrl: 'http://127.0.0.1:8641', verified: 'routed', autoModeServer: 'enabled', localLane: null },
+    subagentModel: null, modelOverrides: {}, engineVersion: '2.1.283', fileCheckpointing: true, bin: '/b/claude',
+    fastMode: { state: null, disabledReason: null }, plugins: [], pluginErrors: [], pluginWarnings: [], pluginsObservedAt: null,
+    backgroundTasks: [], grants: [], mcpServers: [], heldPeerMessages: [], pendingRequests: 0, queue: { length: 0, paused: false }, keepAlive: [], busy: false, lastUsedAt: '2026-09-28T10:00:00.000Z',
+    memory: { rssKiB: null, treeRssKiB: null, sampledAt: null }, journalPath: '/j', hostHooks: [], lastEventSeq: 0, trust: { attested: false, recorded: null }, ...over,
+  });
 
 const writer: ReadModelWriter = { observeRecord: () => {}, observeRemoved: () => {}, observeProject: () => {}, observeProjectRemoved: () => {}, setDigest: () => {} };
 const until = (check: () => void) => vi.waitFor(check, { timeout: 5_000, interval: 2 });
@@ -601,6 +615,75 @@ describe('the source continues a session', () => {
       expect(rows().map((r) => [r.appId, r.engineSessionId, r.holder])).toEqual([[own, Y, WORKER]]);
       expect(announced.map(([r]) => [r.appId, r.engineSessionId, r.holder])).toEqual([[own, Y, WORKER]]);
       expect(s().continuation(X, Y)).toMatchObject({ state: 'joined', seamAt: 480, clearTo: 500 });
+    });
+  });
+
+  // The panel's review of the branch (board 940): the registry's edge before X's row, a stale pair, answers that outlived
+  // their round, and an old status replayed
+  describe('the panel\'s review', () => {
+    const move = (fake: ReturnType<typeof scriptedHost>) => {
+      fake.fire('fs.holderChanged', { sessionId: Y, holder: WORKER, appSessionId: null, registry: null, job: null });
+      fake.fire('fs.continued', { sessionId: X, successor: Y, jobId: Y.slice(0, 8) });
+      fake.fire('fs.holderChanged', { sessionId: X, holder: NONE, appSessionId: null, registry: null, job: null });
+    };
+
+    // sweep#1: the seam is estimated at X's indexed size when the registry is faster than the row
+    it('with no row naming Y in X yet, the rows of X\'s old turn past the estimate are no divergence; X\'s row then joins', async () => {
+      const own = s().upsertFromSummary(at(X)).record.appId;
+      const fake = await begin([{ sessionId: X, holder: TERMINAL }]);
+      disk.set(X, { row: null, size: 300 });
+      move(fake);
+      await until(() => expect(rows().map((r) => [r.appId, r.engineSessionId])).toEqual([[own, Y]]));
+      disk.set(X, { row: null, size: 450, rowsFrom: 320 }); // the old turn's last rows, past what the index had read
+      await discover(fake, at(X, { size: 450 }));
+      expect(s().continuation(X, Y)?.state).toBe('joined');
+      expect(rows().map((r) => [r.appId, r.engineSessionId])).toEqual([[own, Y]]);
+      disk.set(X, { row: { successor: Y, at: 480 }, size: 500, rowsFrom: 320 });
+      await discover(fake, moved(X, Y));
+      expect(s().continuation(X, Y)).toMatchObject({ state: 'joined', seamAt: 480, clearTo: 500 });
+      await discover(fake, at(Y, { birthtimeMs: 2_000 }));
+      expect(rows().map((r) => [r.appId, r.engineSessionId])).toEqual([[own, Y]]);
+    });
+
+    // scalpel-1#1
+    it('a parked pair X → Y whose X ends with a row naming Z is refused: nothing re-pointed, nothing recorded', async () => {
+      const own = s().upsertFromSummary(at(X)).record.appId;
+      const fake = await begin([{ sessionId: X, holder: TERMINAL }]);
+      disk.set(X, { row: { successor: Z, at: 480 }, size: 500 });
+      move(fake);
+      await until(() => expect(fake.reads.filter((r) => r.sessionId === X).map((r) => r.name)).toEqual(['fs.continuation', 'fs.conversationPast']));
+      await settle();
+      expect(s().continuation(X, Y)).toBeNull();
+      expect(rows().map((r) => [r.appId, r.engineSessionId])).toEqual([[own, X]]);
+    });
+
+    // scalpel-5#2
+    it('an exact read answers only the round that asked it: X read for a fork, then X moved, does not let Y make a row', async () => {
+      const own = s().upsertFromSummary(at(X)).record.appId;
+      const fake = await begin();
+      disk.set(X, { row: null, size: 300 });
+      await discover(fake, at(F, { birthtimeMs: 5_000 })); // a fork of X's root, born later: X is read and names nobody
+      expect(fake.reads.filter((r) => r.sessionId === X && r.name === 'fs.continuation')).toHaveLength(1);
+      disk.set(X, { row: { successor: Y, at: 480 }, size: 500 });
+      disk.set(Y, { row: null, size: 300 });
+      fake.fire('fs.sessionChanged', { summary: at(Y, { birthtimeMs: 3_000 }), appSessionId: null });
+      fake.fire('fs.holderChanged', { sessionId: Y, holder: WORKER, appSessionId: null, registry: null, job: null }); // applies what it may first
+      await until(() => expect(source!.discoveryApplied()).toBe(true));
+      await settle();
+      expect(s().getByEngineId(Y)?.appId).toBe(own);
+      expect(rows().map((r) => r.engineSessionId).sort()).toEqual([F, Y].sort());
+    });
+
+    // scalpel-1#2
+    it('a status of the old engine session, replayed at a reconnect, binds nothing: the record stays on its successor', async () => {
+      const own = s().upsertFromSummary(at(X)).record.appId;
+      s().continueSession(X, Y, 'registry', { holder: WORKER });
+      s().upsertFromSummary(at(Y, { birthtimeMs: 2_000 }));
+      const fake = await begin([{ sessionId: Y, holder: WORKER }]);
+      fake.fire('session.status', { appSessionId: own, status: status(own, { engineSessionId: X, process: 'exited' }) });
+      await settle();
+      expect(rows().map((r) => [r.appId, r.engineSessionId, r.holder])).toEqual([[own, Y, WORKER]]);
+      expect(s().continuation(X, Y)).toMatchObject({ state: 'joined', appId: own });
     });
   });
 

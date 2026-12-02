@@ -69,6 +69,27 @@ describe('the index continues a session on one record', () => {
       expect(s().summaryOf(record.appId)?.sessionId).toBe(X); // its transcript facts are X's
     });
 
+    // the panel's scalpel-4#5: a file created empty, or bookkeeping alone, holds none of the history phase 2 rebinds to
+    it('a successor\'s summary that holds no conversation row yet is ignored: the row keeps describing X, and its undo stands', () => {
+      const { record } = rowOf(X);
+      s().continueSession(X, Y, 'registry', { holder: CUSTODY });
+      bindings = [];
+      const empty = at(Y, { size: 0, directory: null, hasMessages: false, firstRecordAt: null, lastRecordAt: null, firstPrompt: null, rootUuid: null, leafUuid: null });
+      expect(s().applySummary(empty)).toEqual({ ignored: true });
+      expect(s().describedSessionOf(record.appId)).toBe(X);
+      expect(s().summaryOf(record.appId)?.sessionId).toBe(X);
+      expect(bindings).toEqual([]); // the host keeps following X
+      expect(s().withdrawContinuation(record.appId)).toMatchObject({ appId: record.appId, engineSessionId: X });
+    });
+
+    it('and the successor\'s first summary that holds one is phase 2', () => {
+      const { record } = rowOf(X);
+      s().continueSession(X, Y, 'registry', { holder: CUSTODY });
+      expect(s().applySummary(at(Y, { size: 0, hasMessages: false }))).toEqual({ ignored: true });
+      expect('record' in s().applySummary(at(Y, { birthtimeMs: 2_000 }))).toBe(true);
+      expect(s().describedSessionOf(record.appId)).toBe(Y);
+    });
+
     it('a summary of X still updates the row', () => {
       const { record } = rowOf(X);
       s().continueSession(X, Y, 'registry');
