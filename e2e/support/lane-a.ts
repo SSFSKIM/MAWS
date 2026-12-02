@@ -7,7 +7,9 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { LiveSessionRecord } from '@shared/wire/store';
 import { startFakeBridge, type FakeBridge, type FakeBridgeOptions } from '../../test/support/fake-bridge';
+import { registerWorker, type StagedMove } from '../../test/support/staged-move'; // board 940
 import type { StoreFixture } from '../../test/support/store-fixture';
 import { REPO_ROOT } from './launch';
 
@@ -33,6 +35,7 @@ export const CATALOG = {
 export interface TerminalSession {
   bridge: FakeBridge;
   pid: number;
+  record: Partial<LiveSessionRecord>; // board 940: its registry record as written, which ← parks in place
   close(): Promise<void>; // the terminal's process ends, then its bridge's socket goes and its record with it
 }
 
@@ -58,16 +61,44 @@ export async function terminalSession(opts: { store: StoreFixture; sminosHome: s
   const { child, pid, procStart } = liveProcess();
   const bridge = opts.bridged === false ? null : await startFakeBridge({ home: opts.sminosHome, session: opts.sessionId, pid, sessionInfo: { session: opts.sessionId, cwd: opts.cwd, model: 'claude-opus-4-5', version: '2.1.300' }, ...opts.bridge });
   bridge?.emit({ type: 'catalog', ...CATALOG });
-  await opts.store.addRegistryRecord(pid, { pid, sessionId: opts.sessionId, cwd: opts.cwd, kind: 'interactive', procStart, status: 'idle' });
+  const record = { pid, sessionId: opts.sessionId, cwd: opts.cwd, kind: 'interactive', procStart, status: 'idle' };
+  await opts.store.addRegistryRecord(pid, record);
   return {
     get bridge() {
       if (!bridge) throw new Error('this terminal session has no bridge');
       return bridge;
     },
     pid,
+    record,
     async close() {
       await ended(child);
       await bridge?.close();
+      await opts.store.removeRegistryRecord(pid);
+    },
+  };
+}
+
+// Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, M5): the background host's worker that
+// carries a moved session on (test/support/staged-move.ts stages the move around it): a live process, its bridge serving
+// the successor under `sminosHome` (its event streams held, snapshot unsent, while `held`, so the move stays in progress
+// until the case lets it end), then its registry record. Closing it ends the process and its bridge, and removes its record.
+export interface BackgroundWorker {
+  bridge: FakeBridge;
+  pid: number;
+  close(): Promise<void>;
+}
+export async function backgroundWorker(opts: { store: StoreFixture; sminosHome: string; move: StagedMove; held?: boolean }): Promise<BackgroundWorker> {
+  const { child, pid, procStart } = liveProcess();
+  const bridge = await startFakeBridge({ home: opts.sminosHome, session: opts.move.y, pid, sessionInfo: { session: opts.move.y, cwd: opts.move.cwd, model: 'claude-opus-4-5', version: '2.1.333' } });
+  if (opts.held === true) bridge.holdStreams(true);
+  bridge.emit({ type: 'catalog', ...CATALOG });
+  await registerWorker(opts.store, opts.move, { pid, procStart });
+  return {
+    bridge,
+    pid,
+    async close() {
+      await ended(child);
+      await bridge.close();
       await opts.store.removeRegistryRecord(pid);
     },
   };

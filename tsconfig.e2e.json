@@ -210,6 +210,7 @@
     "test/support/shell-home.ts",
     "test/support/spine-files.ts", // P5 O3-D M6: the spine's files and those a process holds open, shared with src/mawsd/process-yield.test.ts
     "test/support/store-fixture.ts",
+    "test/support/staged-move.ts", // board 940 (the continued session's M5): e2e:lane-a stages the engine's move
     "test/support/stub-engine-bin.ts", // P5 O16 M2b: the hosted supervisor scenes' engine (e2e/support/stub-engine.ts)
     "test/support/synth-transcript.ts",
     "test/support/terminal-lines.ts", // UX wave U8b (Addendum 5): the terminal spec reads soft-wrapped rows joined
