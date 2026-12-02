@@ -475,4 +475,21 @@ describe('the load probe\'s socket counts', () => {
       'socket.out.res': { n: 1, bytes: lines[2] },
     });
   });
+
+  it('counts only what was written: nothing for a send refused over the cap or after the close, and an answer\'s error by its own bytes', async () => {
+    const { server, client } = await pair();
+    const bytes: Buffer[] = [];
+    client.on('data', (chunk: Buffer) => void bytes.push(chunk));
+    const log = vi.fn();
+    const port = new SocketPort(server, Buffer.alloc(0), { lineCap: 300, log });
+    const stop = collectCounts();
+    expect(port.postMessage({ t: 'evt', name: 'session.eventBatch', payload: { appSessionId: 'a1', events: ['x'.repeat(400)] } })).toBe(true); // over the cap: dropped
+    expect(port.postMessage({ t: 'res', id: '7', ok: true, value: 'y'.repeat(400) })).toBe(true); // over the cap: its error goes instead
+    await until(() => Buffer.concat(bytes).toString('utf8').endsWith('\n'));
+    const written = Buffer.concat(bytes).toString('utf8');
+    port.close();
+    await until(() => !port.postMessage({ t: 'evt', name: 'x', payload: 1 })); // closed: refused
+    expect(stop()).toEqual({ 'socket.out.res': { n: 1, bytes: Buffer.byteLength(written) } });
+    expect(JSON.parse(written)).toMatchObject({ t: 'res', id: '7', ok: false });
+  });
 });

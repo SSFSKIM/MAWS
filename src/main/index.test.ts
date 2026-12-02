@@ -36,7 +36,7 @@ vi.mock('./chromium-features', async (importOriginal) => ({
 }));
 vi.mock('../render/scheme', () => ({ registerStoreSchemes: () => order.push('registerStoreSchemes') }));
 // perf-under-load M0: main's probe, started by the entry for the app alone (the render host's root starts its own)
-vi.mock('@shared/perf/load-probe', () => ({ startLoadProbe: (role: string, options: { profileDir: string }) => order.push(`startLoadProbe ${role} ${options.profileDir}`), lineField: () => {} }));
+vi.mock('@shared/perf/load-probe', () => ({ startLoadProbe: (role: string, options: { profileDir: string }) => order.push(`startLoadProbe ${role} ${options.profileDir}`), lineField: () => {}, appProcesses: () => [] }));
 // Each root as the test's stand-in, registered afresh before each import (a case may stand in one that fails to load)
 function standInRoots(): void {
   vi.doMock('./app', () => {

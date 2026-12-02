@@ -94,13 +94,16 @@ export class SocketPort implements HostPort {
   postMessage(message: unknown): boolean {
     const frame = this.ptyFrames ? ptyFrameOf(message) : null; // P5 O2 M4
     if (frame) {
-      if (probing()) countOut(message, frame.length); // perf-under-load M0
-      return this.write(frame);
+      const sent = this.write(frame);
+      if (sent && probing()) countOut(message, frame.length); // perf-under-load M0
+      return sent;
     }
     const line = encodeJsonLine(message);
-    if (probing()) countOut(message, Buffer.byteLength(line) + 1); // perf-under-load M0: H1 in the engine host, H2 in mawsd
     const bytes = line.length > this.lineCap / 3 ? Buffer.byteLength(line) : 0; // UTF-8 takes at most three bytes a unit
-    return bytes > this.lineCap ? this.overCap(message, bytes) : this.write(`${line}\n`);
+    if (bytes > this.lineCap) return this.overCap(message, bytes);
+    const sent = this.write(`${line}\n`);
+    if (sent && probing()) countOut(message, Buffer.byteLength(line) + 1); // perf-under-load M0: H1 in the engine host, H2 in mawsd; what was written
+    return sent;
   }
 
   // The long-transcript window (docs/doperpowers/plans/2026-10-30-long-transcript-window.md): a line over the cap the
@@ -122,7 +125,9 @@ export class SocketPort implements HostPort {
       this.log(`refused to write its error too: ${replyBytes} bytes, over the ${this.lineCap}-byte line cap`);
       return true;
     }
-    return this.write(`${reply}\n`);
+    const sent = this.write(`${reply}\n`);
+    if (sent && probing()) countOut(record, replyBytes + 1); // perf-under-load M0: the error that went in the answer's place
+    return sent;
   }
 
   // P3-A M5 start: a document frame for `channel`, under postMessage's rules.

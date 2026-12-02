@@ -2,11 +2,19 @@
 // nothing; switched on by the environment or by the profile's switch file it appends one line per period carrying every
 // field of §A; request files make it write a heap snapshot or a CPU profile; the switch file's expiry stops it; a running
 // process starts on SIGUSR2; the histograms and the per-second rows hold known sequences.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { bucketOf, collectCounts, count, gauge, lineEntry, lineField, observe, observePerSecond, probing, readProbe, sessionTag, startLoadProbe, stopLoadProbe, timed, SWITCH_FILE, SWITCH_MAX_AHEAD_MS } from './load-probe';
+import { appProcesses, bucketOf, collectCounts, count, gauge, lineEntry, lineField, machineProcesses, observe, observePerSecond, probing, readProbe, sessionTag, startLoadProbe, stopLoadProbe, timed, SWITCH_FILE, SWITCH_MAX_AHEAD_MS } from './load-probe';
+
+// every subprocess the probe starts, seen through a pass-through spy (the machine reading's reader, and nothing else)
+const children = vi.hoisted(() => ({ execFile: [] as string[] }));
+vi.mock('node:child_process', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:child_process')>();
+  return { ...real, execFile: ((file: string, ...rest: unknown[]) => (children.execFile.push(file), (real.execFile as (...a: unknown[]) => unknown)(file, ...rest))) as typeof real.execFile };
+});
 
 let root: string;
 let profile: string;
@@ -23,7 +31,10 @@ afterEach(() => {
   stopLoadProbe();
   vi.useRealTimers();
   rmSync(root, { recursive: true, force: true });
+  children.execFile.length = 0;
 });
+
+const mode = (path: string) => statSync(path).mode & 0o777;
 
 const lines = (dir = out): Record<string, unknown>[] =>
   existsSync(dir)
@@ -83,15 +94,16 @@ describe('collectCounts', () => {
   });
 
   it('times synchronous work once even when its timer nests in itself', () => {
-    const stop = collectCounts();
-    const spin = (ms: number) => {
-      const until = performance.now() + ms;
-      while (performance.now() < until);
-    };
-    timed('work', () => timed('work', () => spin(5)));
-    const counted = stop()['time.work']!;
-    expect(counted.n).toBeGreaterThanOrEqual(5);
-    expect(counted.n).toBeLessThan(500);
+    // each clock reading 5 ms after the last: timed once, the span is the outer run's 5 ms; timed twice, it would be 20
+    let clock = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => (clock += 5));
+    try {
+      const stop = collectCounts();
+      expect(timed('work', () => timed('work', () => 'done'))).toBe('done');
+      expect(stop()).toEqual({ 'time.work': { n: 5, bytes: null } });
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });
 
@@ -173,15 +185,106 @@ describe('a started probe', () => {
     expect(names).toContain('snapshot-request-mawsd');
     const profileFile = names.find((name) => name.endsWith('.cpuprofile'))!;
     expect(JSON.parse(readFileSync(join(out, profileFile), 'utf8'))).toMatchObject({ nodes: expect.any(Array), startTime: expect.any(Number) });
+    // the owner's alone: the directory 0700, every file the probe wrote 0600
+    expect(mode(out)).toBe(0o700);
+    for (const name of [`pty-host-${process.pid}.jsonl`, `pty-host-${process.pid}-1.heapsnapshot`, profileFile]) expect(mode(join(out, name)), name).toBe(0o600);
+  });
+
+  it('makes an existing directory the owner\'s alone, and refuses one that is not a directory', async () => {
+    mkdirSync(out, { mode: 0o755 });
+    chmodSync(out, 0o755);
+    writeFileSync(join(out, `mawsd-${process.pid}.jsonl`), '', { mode: 0o644 });
+    chmodSync(join(out, `mawsd-${process.pid}.jsonl`), 0o644);
+    startLoadProbe('mawsd', { env: env({ MAWS_LOAD_PROBE_DIR: out }) });
+    expect(probing()).toBe(true);
+    expect(mode(out)).toBe(0o700);
+    expect(mode(join(out, `mawsd-${process.pid}.jsonl`))).toBe(0o600);
+    stopLoadProbe();
+    const file = join(root, 'not-a-directory');
+    writeFileSync(file, '');
+    startLoadProbe('mawsd', { env: env({ MAWS_LOAD_PROBE_DIR: file }) });
+    expect(probing()).toBe(false);
+  });
+
+  it('a CPU profile under way when the probe stops is ended, and never written', async () => {
+    startLoadProbe('pty-host', { env: env({ MAWS_LOAD_PROBE_DIR: out }), profileMs: 400 });
+    writeFileSync(join(out, 'profile-request-pty-host'), '');
+    await vi.waitFor(() => expect(existsSync(join(out, 'profile-request-pty-host'))).toBe(false), { timeout: 3_000, interval: 10 }); // claimed: the capture started
+    stopLoadProbe();
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(readdirSync(out).filter((name) => name.endsWith('.cpuprofile'))).toEqual([]);
+  });
+
+  it('a CPU profile that would end past the switch file\'s expiry is never written', async () => {
+    writeSwitch({ dir: out, until: Date.now() + 400 });
+    startLoadProbe('pty-host', { env: env(), profileMs: 600 });
+    await vi.waitFor(() => expect(lines().length).toBeGreaterThanOrEqual(1), { timeout: 3_000, interval: 10 });
+    writeFileSync(join(out, 'profile-request-pty-host'), '');
+    await vi.waitFor(() => expect(probing()).toBe(false), { timeout: 3_000 });
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect(readdirSync(out).filter((name) => name.endsWith('.cpuprofile'))).toEqual([]);
+  });
+});
+
+describe("main's app field", () => {
+  it('carries each app process\'s type and pid beside its working set and CPU', () => {
+    expect(appProcesses([{ type: 'Browser', pid: 10, memory: { workingSetSize: 2048 }, cpu: { percentCPUUsage: 1.5, cumulativeCPUUsage: 3 } }, { type: 'Tab', pid: 11, memory: { workingSetSize: 4096 }, cpu: { percentCPUUsage: 0 } }])).toEqual([
+      { type: 'Browser', pid: 10, workingSetKiB: 2048, cpu: { percent: 1.5, seconds: 3 } },
+      { type: 'Tab', pid: 11, workingSetKiB: 4096, cpu: { percent: 0, seconds: null } },
+    ]);
   });
 });
 
 describe('mawsd\'s machine reading', () => {
-  it.runIf(process.platform === 'darwin')('adds the memory pressure and the footprint of each process with a line file, by role', async () => {
-    startLoadProbe('mawsd', { env: env({ MAWS_LOAD_PROBE_DIR: out }), machineMs: 0 });
-    await vi.waitFor(() => expect(lines().some((line) => line.machine !== undefined)).toBe(true), { timeout: 10_000 });
-    const { machine } = lines().find((line) => line.machine !== undefined)!;
-    expect(machine).toEqual({ pressure: expect.any(Number), processes: [{ role: 'mawsd', pid: process.pid, footprintKiB: expect.any(Number) }] });
+  const line = (body: Record<string, unknown>) => `${JSON.stringify({ at: 1, ...body })}\n`;
+
+  it('lists every MAWS process by role: the line files\' live pids, main\'s app processes and the engine host\'s session hosts', () => {
+    mkdirSync(out);
+    writeFileSync(join(out, 'main-10.jsonl'), line({ app: [] }) + line({ app: [{ type: 'Browser', pid: 10 }, { type: 'Tab', pid: 11 }, { type: 'GPU', pid: 12 }, { type: 'Tab', pid: 99 }] }));
+    writeFileSync(join(out, 'engine-host-20.jsonl'), line({ engines: [{ rssKiB: 1, childrenKiB: 2, hostPid: 21 }, { rssKiB: 1, childrenKiB: null, hostPid: null }] }));
+    writeFileSync(join(out, 'mawsd-30.jsonl'), '');
+    writeFileSync(join(out, 'pty-host-40.jsonl'), ''); // exited: not listed
+    writeFileSync(join(out, 'snapshot-request-mawsd'), '');
+    const live = new Set([10, 11, 12, 20, 21, 30]);
+    expect(machineProcesses(out, (pid) => live.has(pid)).sort((a, b) => a.pid - b.pid)).toEqual([
+      { role: 'main', pid: 10 },
+      { role: 'app.Tab', pid: 11 },
+      { role: 'app.GPU', pid: 12 },
+      { role: 'engine-host', pid: 20 },
+      { role: 'session-host', pid: 21 },
+      { role: 'mawsd', pid: 30 },
+    ]);
+  });
+
+  it('spawns nothing and says the field is unavailable where the footprint reader is not', async () => {
+    startLoadProbe('mawsd', { env: env({ MAWS_LOAD_PROBE_DIR: out }), machineMs: 0, platform: 'darwin', footprintTool: join(root, 'no-footprint') });
+    await vi.waitFor(() => expect(lines().filter((l) => l.machine !== undefined).length).toBeGreaterThanOrEqual(1), { timeout: 3_000 });
+    expect(lines().find((l) => l.machine !== undefined)!.machine).toEqual({ unavailable: `${join(root, 'no-footprint')} is missing` });
+    stopLoadProbe();
+    startLoadProbe('mawsd', { env: env({ MAWS_LOAD_PROBE_DIR: out }), machineMs: 0, platform: 'linux' });
+    await vi.waitFor(() => expect(lines().some((l) => (l.machine as { unavailable?: string } | undefined)?.unavailable === 'no footprint reader on linux')).toBe(true), { timeout: 3_000 });
+    expect(children.execFile).toEqual([]);
+  });
+
+  it.runIf(process.platform === 'darwin')('reads the memory pressure and the physical footprint of each, by role, with macOS\'s own tools', async () => {
+    const sleeper = (): ChildProcess => spawn('/bin/sleep', ['30'], { stdio: 'ignore' });
+    const [main, tab, engineHost, sessionHost] = [sleeper(), sleeper(), sleeper(), sleeper()];
+    try {
+      mkdirSync(out, { mode: 0o700 });
+      writeFileSync(join(out, `main-${main.pid}.jsonl`), line({ app: [{ type: 'Browser', pid: main.pid }, { type: 'Tab', pid: tab.pid }] }));
+      writeFileSync(join(out, `engine-host-${engineHost.pid}.jsonl`), line({ engines: [{ rssKiB: 1, childrenKiB: 0, hostPid: sessionHost.pid }] }));
+      startLoadProbe('mawsd', { env: env({ MAWS_LOAD_PROBE_DIR: out }), machineMs: 0 });
+      await vi.waitFor(() => expect(lines().some((l) => l.role === 'mawsd' && l.machine !== undefined)).toBe(true), { timeout: 15_000 });
+      const { machine } = lines().find((l) => l.role === 'mawsd' && l.machine !== undefined)! as { machine: { pressure: number; processes: { role: string; pid: number; footprintKiB: number }[] } };
+      expect(machine.pressure).toEqual(expect.any(Number));
+      expect(machine.processes.map(({ role, pid }) => ({ role, pid })).sort((a, b) => a.pid - b.pid)).toEqual(
+        [{ role: 'mawsd', pid: process.pid }, { role: 'main', pid: main.pid }, { role: 'app.Tab', pid: tab.pid }, { role: 'engine-host', pid: engineHost.pid }, { role: 'session-host', pid: sessionHost.pid }].sort((a, b) => a.pid! - b.pid!),
+      );
+      for (const p of machine.processes) expect(p.footprintKiB, p.role).toBeGreaterThan(0);
+      expect([...new Set(children.execFile)].sort()).toEqual(['/usr/bin/footprint', '/usr/sbin/sysctl']); // a reading every tick here: machineMs 0
+    } finally {
+      for (const child of [main, tab, engineHost, sessionHost]) child.kill();
+    }
   });
 });
 

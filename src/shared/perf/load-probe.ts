@@ -13,16 +13,23 @@
 // While on, every period it appends one line to `<dir>/<role>-<pid>.jsonl` (synchronously: a line is small, and an
 // asynchronous write would be I/O in flight for the idle collector), and serves a request file found then:
 // `<dir>/snapshot-request-<role>` a heap snapshot, `<dir>/profile-request-<role>` 30 s of CPU profile (files, not a
-// signal: the hosts run with --disable-sigusr1). mawsd's line adds, once a minute, the machine's memory pressure and the
-// physical footprint of every process that has a line file in the directory, by role (./footprint.ts's reader).
-import { execFile, execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+// signal: the hosts run with --disable-sigusr1). A CPU profile belongs to the probe that started it: a stop or an expiry
+// ends it, and nothing is written once the probe is gone or past its expiry. The directory is the owner's alone (0700,
+// made so when it already exists, else refused) and every file the probe writes is 0600: profiles name paths.
+//
+// mawsd's line adds, about once a minute, the machine's memory pressure and the physical footprint (./footprint.ts) of
+// every MAWS process by role: each process with a line file in the directory, the app's processes main's last line
+// names (`app`, by type), and the session hosts the engine host's last line names (`engines[].hostPid`). The reader
+// is macOS's own `footprint` and `sysctl`; elsewhere, or where `footprint` is missing, the field says it is unavailable
+// and nothing is spawned.
+import { execFile } from 'node:child_process';
+import { appendFileSync, chmodSync, closeSync, existsSync, fchmodSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { Session } from 'node:inspector';
 import { isAbsolute, join } from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { writeHeapSnapshot } from 'node:v8';
 import { gauge, holdProbe, lineField, readProbe, type LoadProbeRole } from './counters';
-import { FOOTPRINT_READER, footprints, readerMachine } from './footprint';
+import { FOOTPRINT_TOOL, footprintArgs, parseFootprint, parsePressure, PRESSURE_ARGS, SYSCTL_TOOL } from './footprint';
 
 export * from './counters';
 
@@ -37,6 +44,8 @@ export interface LoadProbeOptions {
   profileDir?: string; // the profile's data directory; default the environment's MAWS_USER_DATA (main passes its userData)
   profileMs?: number; // a requested CPU profile's length; default PROFILE_MS
   machineMs?: number; // mawsd's machine reading's period; default MACHINE_MS
+  platform?: NodeJS.Platform; // default process.platform (tests)
+  footprintTool?: string; // default FOOTPRINT_TOOL (tests)
 }
 
 interface Config {
@@ -46,6 +55,13 @@ interface Config {
   periodMs: number;
   profileMs: number;
   machineMs: number;
+  platform: NodeJS.Platform;
+  footprintTool: string;
+}
+
+interface Capture {
+  session: Session;
+  timer: ReturnType<typeof setTimeout> | null;
 }
 
 interface Running {
@@ -57,8 +73,9 @@ interface Running {
   loop: LoopHistogram | null;
   release: () => void;
   served: number; // snapshots and profiles written, numbering the next
-  profiling: boolean;
+  capture: Capture | null; // the CPU profile under way
   machineAt: number; // when mawsd's machine reading last started
+  machine: unknown; // mawsd's last machine reading, not yet in a line
 }
 
 type LoopHistogram = ReturnType<typeof monitorEventLoopDelay>;
@@ -66,9 +83,14 @@ type LoopHistogram = ReturnType<typeof monitorEventLoopDelay>;
 let config: Config | null = null;
 let running: Running | null = null;
 let listening = false;
-let machine: unknown; // mawsd's last machine reading, not yet in a line
 
 gauge('timers', () => process.getActiveResourcesInfo().filter((resource) => resource === 'Timeout').length);
+lineField('machine', () => {
+  if (running === null) return undefined;
+  const taken = running.machine;
+  running.machine = undefined;
+  return taken;
+});
 
 /** Nothing unless switched on (see above). Installs the SIGUSR2 listener either way, so a switch file can start it later. */
 export function startLoadProbe(role: LoadProbeRole, options: LoadProbeOptions = {}): void {
@@ -82,6 +104,8 @@ export function startLoadProbe(role: LoadProbeRole, options: LoadProbeOptions = 
     periodMs: Number.isInteger(period) && period > 0 ? period : PROBE_PERIOD_MS,
     profileMs: options.profileMs ?? PROFILE_MS,
     machineMs: options.machineMs ?? MACHINE_MS,
+    platform: options.platform ?? process.platform,
+    footprintTool: options.footprintTool ?? FOOTPRINT_TOOL,
   };
   if (!listening) {
     process.on('SIGUSR2', reread);
@@ -126,10 +150,35 @@ function readSwitch(profileDir: string | null, now: number): { dir: string; unti
   return until > now && until <= now + SWITCH_MAX_AHEAD_MS ? { dir, until } : null;
 }
 
+// The output directory, the owner's alone: made 0700, or made so when it exists; one that cannot be (another owner's,
+// not a directory) is refused.
+function privateDir(dir: string): boolean {
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (!statSync(dir).isDirectory()) return false;
+    chmodSync(dir, 0o700);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// A file the probe writes, 0600 even when it existed
+function privateFile(path: string): void {
+  const fd = openSync(path, 'a', 0o600);
+  try {
+    fchmodSync(fd, 0o600);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function start(dir: string, until: number | null, source: Running['source']): void {
   const { role, periodMs } = config!;
+  const file = join(dir, `${role}-${process.pid}.jsonl`);
+  if (!privateDir(dir)) return;
   try {
-    mkdirSync(dir, { recursive: true });
+    privateFile(file);
   } catch {
     return; // nowhere to write
   }
@@ -142,18 +191,21 @@ function start(dir: string, until: number | null, source: Running['source']): vo
   }
   const timer = setInterval(tick, periodMs);
   timer.unref();
-  running = { source, dir, until, file: join(dir, `${role}-${process.pid}.jsonl`), timer, loop, release: holdProbe(source === 'file' ? 'ordinal' : 'id'), served: 0, profiling: false, machineAt: -Infinity };
-  if (role === 'mawsd' && process.platform === 'darwin' && hasPython()) lineField('machine', takeMachine);
+  running = { source, dir, until, file, timer, loop, release: holdProbe(source === 'file' ? 'ordinal' : 'id'), served: 0, capture: null, machineAt: -Infinity, machine: undefined };
 }
 
 function stopRunning(): void {
-  if (running === null) return;
-  clearInterval(running.timer);
-  running.loop?.disable();
-  running.release();
+  const probe = running;
+  if (probe === null) return;
   running = null;
-  machine = undefined;
+  clearInterval(probe.timer);
+  probe.loop?.disable();
+  endCapture(probe);
+  probe.release();
 }
+
+// Whether `probe` is still the running one and before its expiry: what any write it started rechecks first
+const current = (probe: Running): boolean => running === probe && (probe.until === null || Date.now() < probe.until);
 
 const ms = (ns: number): number => (Number.isFinite(ns) ? Math.round(ns / 10_000) / 100 : 0);
 
@@ -181,14 +233,14 @@ function tick(): void {
     ...reading.fields,
   };
   try {
-    appendFileSync(probe.file, `${JSON.stringify(line)}\n`);
+    appendFileSync(probe.file, `${JSON.stringify(line)}\n`, { mode: 0o600 });
   } catch {
     // a full or vanished directory loses the line, never the process
   }
   serveRequests(probe, config);
-  if (config.role === 'mawsd' && process.platform === 'darwin' && now - probe.machineAt >= config.machineMs) {
+  if (config.role === 'mawsd' && now - probe.machineAt >= config.machineMs) {
     probe.machineAt = now;
-    readMachine(probe.dir);
+    readMachine(probe, config);
   }
 }
 
@@ -207,98 +259,149 @@ function serveRequests(probe: Running, { role, profileMs }: Config): void {
   const named = (extension: string) => join(probe.dir, `${role}-${process.pid}-${++probe.served}.${extension}`);
   if (claim(join(probe.dir, `snapshot-request-${role}`))) {
     try {
-      writeHeapSnapshot(named('heapsnapshot'));
+      const path = named('heapsnapshot');
+      writeHeapSnapshot(path);
+      chmodSync(path, 0o600);
     } catch {
       // unwritable: the request is gone and nothing is written
     }
   }
-  if (!probe.profiling && claim(join(probe.dir, `profile-request-${role}`))) profile(probe, named('cpuprofile'), profileMs);
+  if (probe.capture === null && claim(join(probe.dir, `profile-request-${role}`))) profile(probe, named('cpuprofile'), profileMs);
 }
 
+// A CPU profile of `length` ms, owned by `probe`: written only if `probe` is still running and before its expiry when it
+// ends; a stop ends it first (endCapture).
 function profile(probe: Running, path: string, length: number): void {
-  const session = new Session();
-  const done = () => {
-    probe.profiling = false;
-    session.disconnect();
-  };
+  const capture: Capture = { session: new Session(), timer: null };
   try {
-    session.connect();
+    capture.session.connect();
   } catch {
     return;
   }
-  probe.profiling = true;
-  session.post('Profiler.enable', (enabled) => {
-    if (enabled) return done();
-    session.post('Profiler.start', (started) => {
-      if (started) return done();
-      setTimeout(() => {
-        session.post('Profiler.stop', (stopped, result) => {
-          if (!stopped) {
+  probe.capture = capture;
+  const live = () => probe.capture === capture && current(probe);
+  capture.session.post('Profiler.enable', (enabled) => {
+    if (enabled || !live()) return endCapture(probe, capture);
+    capture.session.post('Profiler.start', (started) => {
+      if (started || !live()) return endCapture(probe, capture);
+      capture.timer = setTimeout(() => {
+        capture.timer = null;
+        if (!live()) return endCapture(probe, capture);
+        capture.session.post('Profiler.stop', (stopped, result) => {
+          if (!stopped && live()) {
             try {
-              writeFileSync(path, JSON.stringify(result.profile));
+              writeFileSync(path, JSON.stringify(result.profile), { mode: 0o600 });
             } catch {
               // as a snapshot
             }
           }
-          done();
+          endCapture(probe, capture);
         });
-      }, length).unref();
+      }, length);
+      capture.timer.unref();
     });
   });
 }
 
-// The system's python3 is a stub that asks to install the developer tools when they are missing: the machine reading
-// runs only where they are, so a probe never raises that dialog.
-let python: boolean | null = null;
-function hasPython(): boolean {
-  if (python === null) {
-    try {
-      execFileSync('/usr/bin/xcode-select', ['-p'], { stdio: 'ignore', timeout: 5_000 });
-      python = true;
-    } catch {
-      python = false;
-    }
+// Ends `probe`'s capture (or only `which`, if it is still the one under way): its timer cleared, its session closed.
+function endCapture(probe: Running, which?: Capture): void {
+  const capture = probe.capture;
+  if (capture === null || (which !== undefined && which !== capture)) return;
+  probe.capture = null;
+  if (capture.timer !== null) clearTimeout(capture.timer);
+  try {
+    capture.session.disconnect();
+  } catch {
+    // already closed
   }
-  return python;
 }
 
 const LINE_FILE = /^(main|mawsd|engine-host|pty-host|render-host)-(\d+)\.jsonl$/;
+const TAIL_BYTES = 1 << 20;
 
-// Every process with a line file in the directory that is still running, by role, read in one call; what it read waits
-// for the next line.
-function readMachine(dir: string): void {
-  let processes: { role: string; pid: number }[];
+// The last whole line of a line file, parsed; null when there is none
+function lastLine(path: string): Record<string, unknown> | null {
+  let fd: number | null = null;
   try {
-    processes = readdirSync(dir).flatMap((name) => {
-      const match = LINE_FILE.exec(name);
-      return match ? [{ role: match[1]!, pid: Number(match[2]) }] : [];
-    });
-  } catch {
-    return;
-  }
-  processes = processes.filter(({ pid }) => alive(pid));
-  const pids = processes.map(({ pid }) => pid);
-  execFile('/usr/bin/python3', ['-I', '-c', FOOTPRINT_READER, ...pids.map(String)], { encoding: 'utf8', timeout: 10_000 }, (error, text) => {
-    if (error || running === null) return;
-    try {
-      const read = footprints(text, pids);
-      machine = {
-        pressure: readerMachine(text).pressureLevel,
-        processes: processes.flatMap(({ role, pid }) => {
-          const footprint = read.get(pid);
-          return footprint !== undefined && 'footprintKiB' in footprint ? [{ role, pid, footprintKiB: Math.round(footprint.footprintKiB) }] : [];
-        }),
-      };
-    } catch {
-      // a reader that printed something else reads nothing this minute
+    fd = openSync(path, 'r');
+    const size = statSync(path).size;
+    const length = Math.min(size, TAIL_BYTES);
+    const buffer = Buffer.alloc(length);
+    readSync(fd, buffer, 0, length, size - length);
+    const lines = buffer.toString('utf8').split('\n').filter((line) => line.trim() !== '');
+    for (let at = lines.length - 1; at >= 0; at -= 1) {
+      try {
+        return JSON.parse(lines[at]!) as Record<string, unknown>;
+      } catch {
+        // a torn first line of the tail; an earlier whole one is older still
+      }
     }
-  });
+    return null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
 }
 
-function takeMachine(): unknown {
-  const taken = machine;
-  machine = undefined;
-  return taken;
+/**
+ * Every MAWS process mawsd's machine reading covers, by role: each live process with a line file in `dir`; the app's
+ * processes main's last line names (`app.<type>`); the session hosts the engine host's last line names (`session-host`).
+ * A pid is listed once, under its first role.
+ */
+export function machineProcesses(dir: string, isAlive: (pid: number) => boolean = alive): { role: string; pid: number }[] {
+  const listed = new Map<number, string>();
+  const add = (role: string, pid: unknown) => {
+    if (typeof pid === 'number' && Number.isInteger(pid) && pid > 0 && !listed.has(pid) && isAlive(pid)) listed.set(pid, role);
+  };
+  let files: { role: string; pid: number; name: string }[];
+  try {
+    files = readdirSync(dir).flatMap((name) => {
+      const match = LINE_FILE.exec(name);
+      return match ? [{ role: match[1]!, pid: Number(match[2]), name }] : [];
+    });
+  } catch {
+    return [];
+  }
+  for (const { role, pid } of files) add(role, pid);
+  for (const { role, pid, name } of files) {
+    if (!listed.has(pid) || (role !== 'main' && role !== 'engine-host')) continue;
+    const line = lastLine(join(dir, name));
+    if (role === 'main' && Array.isArray(line?.app)) for (const entry of line.app as { type?: unknown; pid?: unknown }[]) add(`app.${typeof entry.type === 'string' ? entry.type : 'unknown'}`, entry.pid);
+    if (role === 'engine-host' && Array.isArray(line?.engines)) for (const entry of line.engines as { hostPid?: unknown }[]) add('session-host', entry.hostPid);
+  }
+  return [...listed].map(([pid, role]) => ({ role, pid }));
+}
+
+// mawsd's machine reading: started on a tick, kept on the probe for its next line; nothing spawned where the reader is not
+function readMachine(probe: Running, { platform, footprintTool }: Config): void {
+  if (platform !== 'darwin') return void (probe.machine = { unavailable: `no footprint reader on ${platform}` });
+  if (!existsSync(footprintTool)) return void (probe.machine = { unavailable: `${footprintTool} is missing` });
+  const processes = machineProcesses(probe.dir);
+  if (processes.length === 0) return;
+  const pids = processes.map(({ pid }) => pid);
+  let footprintText: string | null = null;
+  let pressureText: string | null = null;
+  const settle = () => {
+    if (footprintText === null || pressureText === null || running !== probe) return;
+    const read = parseFootprint(footprintText);
+    probe.machine = {
+      pressure: parsePressure(pressureText),
+      processes: processes.flatMap(({ role, pid }) => {
+        const bytes = read.get(pid);
+        return bytes === undefined ? [] : [{ role, pid, footprintKiB: Math.round(bytes / 1_024) }];
+      }),
+    };
+  };
+  // `footprint` exits non-zero only when it found none of the pids; what it printed for the others is still read
+  execFile(footprintTool, footprintArgs(pids), { encoding: 'utf8', timeout: 20_000 }, (_error, text) => {
+    footprintText = text ?? '';
+    settle();
+  });
+  execFile(SYSCTL_TOOL, PRESSURE_ARGS, { encoding: 'utf8', timeout: 5_000 }, (_error, text) => {
+    pressureText = text ?? '';
+    settle();
+  });
 }
 
 function alive(pid: number): boolean {
@@ -308,4 +411,9 @@ function alive(pid: number): boolean {
   } catch {
     return false;
   }
+}
+
+/** Main's `app` line field from `app.getAppMetrics()`: each process's type and pid, working set in KiB and CPU. */
+export function appProcesses(metrics: readonly { type: string; pid: number; memory: { workingSetSize: number }; cpu: { percentCPUUsage: number; cumulativeCPUUsage?: number } }[]): { type: string; pid: number; workingSetKiB: number; cpu: { percent: number; seconds: number | null } }[] {
+  return metrics.map((p) => ({ type: p.type, pid: p.pid, workingSetKiB: p.memory.workingSetSize, cpu: { percent: p.cpu.percentCPUUsage, seconds: p.cpu.cumulativeCPUUsage ?? null } }));
 }

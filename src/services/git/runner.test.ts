@@ -273,4 +273,11 @@ describe('the load probe\'s spawn counts', () => {
     expect(counted).toMatchObject({ 'spawn.git': { n: 4 }, 'spawn.git.status': { n: 1 }, 'spawn.git.diff': { n: 1 }, 'spawn.git.ls-files': { n: 1 }, 'spawn.git.rev-parse': { n: 1 } });
     expect(counted['spawn.git.ms']!.n).toBeGreaterThanOrEqual(0);
   });
+
+  it('reads no clock while the probe is off: a run does its own work only', async () => {
+    const now = vi.spyOn(performance, 'now');
+    await createGitRunner({ execFile: answering('', '', 0) })('/r', ['status', '--porcelain']);
+    expect(now).not.toHaveBeenCalled();
+    now.mockRestore();
+  });
 });

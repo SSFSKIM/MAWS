@@ -297,11 +297,11 @@ function stampOf(stat: fs.Stats): string {
 // listed; `moved` when `real` names another object than `identity` before or after the readdir, so the names are not
 // the watched directory's.
 async function listingOf(real: string, identity: Identity): Promise<Map<string, string> | null | 'moved'> {
-  count('files.list'); // perf-under-load M0: directories listed
   const named = () => fs.promises.stat(real, { bigint: true }).then((stat) => sameIdentity(stat, identity), () => null);
   let names: string[];
   try {
     if ((await named()) !== true) return 'moved';
+    count('files.list'); // perf-under-load M0: directories listed, at the readdir
     names = await fs.promises.readdir(real);
     if ((await named()) !== true) return 'moved';
   } catch {
