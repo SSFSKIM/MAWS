@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { createRef } from 'react';
 import { _resetIOSDetectionForTests } from '@tanstack/react-virtual';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Row, RowId } from '../model/rows';
 import { TranscriptList, type TranscriptListHandle } from './Transcript';
 import { compactingRow } from './compacting'; // UX wave U3b (M4)
@@ -69,15 +69,17 @@ async function scene(ios = false, observedMeasurements = ios) {
   const rows: Row[] = Array.from({ length: 60 }, (_, i) => ({ id: `scroll-row-${i}` as RowId, turnId: null, at: '', kind: 'time', label: `Line ${i}` }));
   const handle = createRef<TranscriptListHandle>();
   const changed = vi.fn();
-  const draw = (next: Row[]) => <TranscriptList rows={next} renderRow={(row) => <div>{row.id}</div>} handle={handle} onFollowChange={changed} />;
+  const moved = vi.fn(); // UX wave U3b, landing 2 (M7's review)
+  const draw = (next: Row[]) => <TranscriptList rows={next} renderRow={(row) => <div>{row.id}</div>} handle={handle} onFollowChange={changed} onMoved={moved} />;
   const view = render(draw(rows));
   await waitFor(() => expect(top).toBeGreaterThan(1000));
   const scroller = handle.current!.scrollElement!;
   act(() => { fireEvent.scroll(scroller); });
   writes.length = 0;
   changed.mockClear();
+  moved.mockClear();
   return {
-    handle, changed, writes, scroller,
+    handle, changed, moved, writes, scroller,
     freezeDOMSize: () => { frozenSize = size(scroller); },
     commitDOMSize: () => {
       frozenSize = null;
@@ -858,3 +860,59 @@ for (const [input, give] of [
     expect(a.place()).toBeNull();
   });
 }
+
+// UX wave U3b, landing 2 (M7's review): what moved the list, for the place a prompt jump keeps (Transcript's chords): the
+// reader's own input on it and the handle's commands, never the virtualiser re-aiming at its rows or the list following
+describe('what the list tells moved it', () => {
+  it('a wheel, a touch, a press on its scroll bar, each on the list itself', async () => {
+    const s = await scene();
+    act(() => { fireEvent.wheel(s.scroller, { deltaY: -100 }); });
+    expect(s.moved).toHaveBeenCalledTimes(1);
+    act(() => {
+      fireEvent.touchStart(s.scroller, { touches: [{ clientY: 100 }] });
+      fireEvent.touchMove(s.scroller, { touches: [{ clientY: 140 }] });
+    });
+    expect(s.moved).toHaveBeenCalledTimes(2);
+    act(() => { fireEvent.pointerDown(s.scroller, { pointerType: 'mouse', button: 0 }); });
+    expect(s.moved).toHaveBeenCalledTimes(3);
+  });
+
+  it('not a wheel a nested scroller takes, nor a press on a row', async () => {
+    const s = await scene();
+    const group = document.createElement('div');
+    group.style.overflowY = 'auto';
+    Object.defineProperties(group, { scrollHeight: { value: 600 }, clientHeight: { value: 224 }, scrollTop: { value: 100 } });
+    s.scroller.querySelector('[data-index]')!.appendChild(group);
+    act(() => { fireEvent.wheel(group, { deltaY: -100 }); });
+    act(() => { fireEvent.pointerDown(s.scroller.querySelector('[data-index]')!, { pointerType: 'mouse', button: 0 }); });
+    expect(s.moved).not.toHaveBeenCalled();
+  });
+
+  it('a key once the list saw it scroll, and not a key that scrolled nothing here', async () => {
+    const s = await scene();
+    act(() => { fireEvent.keyDown(document.body, { key: 'PageUp' }); });
+    expect(s.moved).not.toHaveBeenCalled(); // the key alone says nothing: it may scroll another list, or none
+    s.move(-200);
+    expect(s.moved).toHaveBeenCalledTimes(1);
+  });
+
+  it('the handle’s commands', async () => {
+    const s = await scene();
+    act(() => s.handle.current!.scrollToIndex(3, 'start', 20));
+    expect(s.moved).toHaveBeenCalledTimes(1);
+    act(() => s.handle.current!.scrollToEnd());
+    expect(s.moved).toHaveBeenCalledTimes(2);
+  });
+
+  it('not the virtualiser re-aiming as rows measure, a following list keeping the end, or a key’s window over them', async () => {
+    const s = await scene(false, true);
+    s.stream(); // followed
+    s.resizeRow('last', 40); // followed
+    act(() => s.handle.current!.scrollToIndex(10, 'start', 20));
+    s.moved.mockClear();
+    act(() => { fireEvent.keyDown(document.body, { key: 'ArrowDown', altKey: true, metaKey: true }); }); // a chord's own keydown, which the menu takes
+    s.resizeRow('first', 40); // a row above the reader measures taller: the virtualiser keeps them on their row
+    act(() => { fireEvent.scroll(s.scroller); });
+    expect(s.moved).not.toHaveBeenCalled();
+  });
+});

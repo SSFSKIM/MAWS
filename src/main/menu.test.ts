@@ -327,56 +327,67 @@ describe('shell focus actions from native browser views', () => {
   });
 });
 
-// UX wave U3b, landing 2 (M7; the architect's key check of 2026-12-02): a transcript key pressed while a browser page
-// holds the keyboard is the page's. The guest's keydown passes to the menu unhandled (⌘G, ⇧⌘G, ⌥⌘↑, ⌥⌘↓), and the
-// window's page cannot tell (its `document.hasFocus()` reads true and its active element is stale), so main dispatches
-// none of the five rows from an accelerator while contents other than an app window's page hold the keyboard. A click on
-// the menu item is the person's choice of the session pane and is dispatched.
-describe('the transcript keys while a browser page holds the keyboard', () => {
+// UX wave U3b, landing 2 (M7; the architect's key check of 2026-12-02, and the controller's rulings on M7's review): a
+// transcript row goes to the one app page that holds the keyboard, and to none while a browser page (or other contents)
+// holds it or nothing does, whether a key or a click on the menu fired it. A browser page passes ⌘G, ⇧⌘G and the ⌥⌘
+// arrows to the menu unhandled, and the window's page cannot tell (its document reads focused and its active element is
+// stale), so main decides.
+describe('the transcript rows go to the app page that holds the keyboard', () => {
   const contents = (id: number): Contents => ({ id, selectAll: vi.fn(), focus: vi.fn(), undo: vi.fn(), redo: vi.fn(), send: vi.fn(), isDestroyed: () => false });
   const FIVE = ['transcript.find', 'transcript.findNext', 'transcript.findPrevious', 'transcript.previousPrompt', 'transcript.nextPrompt'] as const;
+  const HOW = [['its accelerator', true], ['a click on the item', false]] as const;
   const press = (id: ActionId, send: Parameters<typeof menuTemplate>[3], accelerator: boolean) =>
     (byId(menuTemplate(ACTIONS, {}, ALL, send), id)!.click as (item: unknown, window: unknown, event: unknown) => void)({}, undefined, { triggeredByAccelerator: accelerator });
+  // two app windows, the first holding a browser page
   const scene = () => {
     const hostPage = contents(1);
     const browserPage = contents(2);
-    electron.windows = [{ webContents: hostPage, contentView: { children: [{ webContents: browserPage }] } }];
-    return { hostPage, browserPage };
+    const otherPage = contents(3);
+    electron.windows = [
+      { webContents: hostPage, contentView: { children: [{ webContents: browserPage }] } },
+      { webContents: otherPage, contentView: { children: [] } },
+    ];
+    return { hostPage, browserPage, otherPage };
   };
-  afterEach(() => {
-    electron.windows = [];
-    electron.focused = null;
-  });
-
-  it.each(FIVE)('%s from its accelerator is not dispatched while the page holds the keyboard', (id) => {
-    const { hostPage, browserPage } = scene();
-    electron.focused = browserPage;
-    const send = vi.fn();
-    press(id, send, true);
-    expect(send).not.toHaveBeenCalled();
-    expect(hostPage.send).not.toHaveBeenCalled();
-    expect(hostPage.focus).not.toHaveBeenCalled(); // the page keeps the keyboard
-  });
-
-  it.each(FIVE)('%s from its accelerator is dispatched while the window’s own page holds the keyboard, or nothing does', (id) => {
-    const { hostPage } = scene();
-    for (const focused of [hostPage, null]) {
-      electron.focused = focused;
-      const send = vi.fn();
-      press(id, send, true);
-      expect(send).toHaveBeenCalledWith('layout.action', { action: id, arg: null });
+  const untouched = (...pages: Contents[]) => {
+    for (const page of pages) {
+      expect(page.send).not.toHaveBeenCalled();
+      expect(page.focus).not.toHaveBeenCalled();
     }
+  };
+
+  describe.each(HOW)('fired by %s', (_how, accelerator) => {
+    it.each(FIVE)('%s goes to the focused app page alone, another app window open', (id) => {
+      const { hostPage, browserPage, otherPage } = scene();
+      electron.focused = otherPage;
+      const send = vi.fn();
+      press(id, send, accelerator);
+      expect(otherPage.send).toHaveBeenCalledExactlyOnceWith(eventChannel('layout.action'), { action: id, arg: null });
+      expect(otherPage.focus).not.toHaveBeenCalled(); // the page has the keyboard already
+      expect(send).not.toHaveBeenCalled(); // no broadcast
+      untouched(hostPage, browserPage);
+    });
+
+    it.each(FIVE)('%s goes nowhere while a browser page holds the keyboard', (id) => {
+      const { hostPage, browserPage, otherPage } = scene();
+      electron.focused = browserPage;
+      const send = vi.fn();
+      press(id, send, accelerator);
+      expect(send).not.toHaveBeenCalled();
+      untouched(hostPage, browserPage, otherPage); // the page keeps the keyboard
+    });
+
+    it.each(FIVE)('%s goes nowhere while nothing holds the keyboard', (id) => {
+      const { hostPage, browserPage, otherPage } = scene();
+      electron.focused = null;
+      const send = vi.fn();
+      press(id, send, accelerator);
+      expect(send).not.toHaveBeenCalled();
+      untouched(hostPage, browserPage, otherPage);
+    });
   });
 
-  it.each(FIVE)('%s clicked in the menu is dispatched though the page holds the keyboard', (id) => {
-    const { browserPage } = scene();
-    electron.focused = browserPage;
-    const send = vi.fn();
-    press(id, send, false);
-    expect(send).toHaveBeenCalledWith('layout.action', { action: id, arg: null });
-  });
-
-  it('holds back no other row’s accelerator', () => {
+  it('leaves another row’s dispatch as it was', () => {
     const { browserPage } = scene();
     electron.focused = browserPage;
     const send = vi.fn();

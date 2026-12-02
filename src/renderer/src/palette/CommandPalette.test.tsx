@@ -31,6 +31,9 @@ import { projectNodeId } from '../sidebar/tree';
 import { ipc } from '../ipc/client';
 import { openConversationSearch, CommandPalette, listable, paletteEntries, usePalette } from './CommandPalette';
 import { RECENT_MAX } from './recent';
+import { connectTranscriptKeys } from '../transcript/keys'; // UX wave U3b, landing 2 (M7)
+import { registerPaneControls } from '../transcript/view/pane-controls';
+import { paneDomId } from '../main/pane-dom';
 
 const file = scenarioFile('nine-sessions');
 const nine = pageScenario(file); // P5 O6 M2: the scenario as the page holds it
@@ -276,6 +279,23 @@ describe('command palette', () => {
     await user.click(within(group('Actions')!).getAllByRole('option').find((o) => o.dataset.value === `action:${id}`)!);
     expect(screen.queryByRole('dialog')).toBeNull();
     await vi.waitFor(() => expect(seen).toEqual([composer]));
+  });
+
+  // UX wave U3b, landing 2 (M7's review): a transcript row acts on the focused session pane, which a modal holding the
+  // keyboard hides, so from the palette it runs once the dialog has given the keyboard back to its opener in that pane
+  it.each([['Jump to next prompt', 'transcript.nextPrompt', 1], ['Jump to previous prompt', 'transcript.previousPrompt', -1]] as const)('runs %s on the session pane it was opened from', async (title, id, direction) => {
+    const user = userEvent.setup();
+    useLayout.getState().openTab({ kind: 'session', appSessionId: idOf(nine.sessions[0].title.text) });
+    const prompt = vi.fn();
+    offs.push(connectTranscriptKeys());
+    render(<><div id={paneDomId(useLayout.getState().main.focusedPane)}><div className="transcript"><div tabIndex={-1} data-testid="row">a row</div></div></div><CommandPalette /></>);
+    offs.push(registerPaneControls({ root: document.querySelector<HTMLElement>('.transcript')!, prompt, find: null }));
+    act(() => screen.getByTestId('row').focus());
+    act(() => runAction('palette.open'));
+    await user.keyboard(title);
+    await user.click(within(group('Actions')!).getAllByRole('option').find((o) => o.dataset.value === `action:${id}`)!);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await vi.waitFor(() => expect(prompt).toHaveBeenCalledExactlyOnceWith(direction, 'transcript'));
   });
 
   it('a project reveals it in the sidebar: shown, its row expanded', async () => {
