@@ -15,6 +15,7 @@ import {
   newEvents, outcomeProblems, pinnedCommit, pluginDirs, pluginProblems, RELAY_TOKEN, rowsDiagnostic, runKind, scratchRefusal, CAPTURE_SHELL, daemonEntryChanges, daemonEnvProblems, daemonLogNames, doorEnvProblems, engineDaemonEntry, parseEnv0, pinnedModelProblems, preWakeDaemonProblems, redacted, type DoorEnvDeps, spendBreach, spendOf, taskLine, textsOf, transcriptRows, within, type ConfigDeps, type LogEvent, type Row,
   readerSetProblem, reopenMadeProblems, SET_B6, sendingsOf, standInRecord, startHookCommands, startPayload, tasksNotices,
   LIVE_LAST_STEP, latencyVerdict, logControlProblems, memberProblem, partialOf, recordedOf, showHistoryProblem, withdrawnThenReopenedProblem,
+  reopenEvidence, writerAliases,
 } from './board-live';
 import { SET_REOPENS } from '@shared/task-board/model';
 
@@ -762,5 +763,36 @@ describe('B6’s steps, held to what they claim: the stopped member, the log rea
     expect(showHistoryProblem('t3\n  withdrawn  x  not needed now\n', 'not needed now')).toBe('no reopened line');
     expect(showHistoryProblem('t3\n  reopened  y\n  withdrawn  x  not needed now\n', 'not needed now')).toBe('the withdrawn line is not before the reopened one');
     expect(showHistoryProblem('t3\n  withdrawn  x\n  reopened  y\n', 'not needed now')).toBe('the withdrawn line does not keep its reason, “not needed now”');
+  });
+});
+
+describe('the log’s writer ids in evidence that leaves the machine: aliased, never raw', () => {
+  const HOST = 'harbour-mini.example';
+  const human = `${HOST}/human`;
+  const asker = `${HOST}/5eed0000-0000-4000-8000-0000000000b6`;
+  const log: LogEvent[] = [
+    { writer: asker, seq: 2, kind: 'say', text: 'joined' },
+    { writer: human, seq: 1, kind: 'human', notice: 'tasks', text: 'a notice' },
+  ];
+
+  it('gives each writer one alias for the run, the human’s its own name, and rewrites a text naming a writer or its machine', () => {
+    const writers = writerAliases();
+    expect(writers.events(log).map((e) => e.writer)).toEqual(['session-writer-1', 'human-writer']);
+    expect(writers.of(asker), 'the same alias on every read').toBe('session-writer-1');
+    expect(writers.of(`${HOST}/another`)).toBe('session-writer-2');
+    expect(writers.text(`the log holds a tasks notice it did not hold: ${human}#1, from ${HOST}`)).toBe('the log holds a tasks notice it did not hold: human-writer#1, from this-machine');
+    expect(writers.text('nothing of the log'), 'a text naming no writer as it was').toBe('nothing of the log');
+  });
+
+  it('writes a reopen step’s evidence with no raw writer id and no machine name, its aliases those of the diagnostics', () => {
+    const writers = writerAliases();
+    const sendings = { t1: { 't1.1': JSON.stringify({ state: 'sent', how: 'notice', writer: human, project: 'local-work' }) } };
+    const ownLine = { writer: human, seq: 3, text: 'the run’s own line' };
+    const written = reopenEvidence(writers, { sendings, log }, { sendings, log: [...log, { writer: human, seq: 3, kind: 'human', text: ownLine.text }] }, ownLine);
+    expect(written).not.toContain(HOST);
+    expect(written).not.toContain(human);
+    expect(written).not.toContain(asker);
+    expect(JSON.parse(written).ownLine).toEqual({ writer: 'human-writer', seq: 3, text: ownLine.text });
+    expect(writers.text(logControlProblems(log, log, ownLine)[0]!)).toBe('the log reader did not see the rig’s own message human-writer#3: what it reads proves nothing about a notice');
   });
 });
