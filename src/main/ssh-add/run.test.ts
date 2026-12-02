@@ -202,12 +202,15 @@ describe('§11: the run, step by step', () => {
     await h.run.start(ADD(), WINDOW);
     await h.until(() => step(h) === 'failed', 'the failure');
     expect(h.status().failure).toMatchObject({ reason: 'host-key-changed', values: { hostname: '[build-box.example]:2222', file: '/scratch/custom_known_hosts' } });
-    // where ssh's text was cut to the matched words (after an answer, A15), the alias stands, with no file
-    const g = await world();
-    g.openFailure = { reason: 'host-key-changed', technical: 'REMOTE HOST IDENTIFICATION HAS CHANGED' };
-    await g.run.start(ADD(), WINDOW);
-    await g.until(() => step(g) === 'failed', 'the failure');
-    expect(g.status().failure!.values).toEqual({ hostname: 'build-box' });
+    // where ssh's text does not name both (cut to the matched words after an answer, A15, or with no Offending line),
+    // nothing is guessed: no entry, no file, and the sheet shows no command
+    for (const technical of ['REMOTE HOST IDENTIFICATION HAS CHANGED', warning.split('\n').filter((line) => !line.startsWith('Offending')).join('\n')]) {
+      const g = await world();
+      g.openFailure = { reason: 'host-key-changed', technical };
+      await g.run.start(ADD(), WINDOW);
+      await g.until(() => step(g) === 'failed', 'the failure');
+      expect(g.status().failure!.values).toEqual({});
+    }
   });
 
   it('checking: the facts refuse (A18), the failed step marked and the earlier ones done', async () => {

@@ -392,7 +392,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
       run.opening = null;
       if (!at(run, 'connecting')) return false;
       const failure = failureOf(error);
-      fail(run, failure.reason, 'connecting', { technical: failure.technical, values: failure.reason === 'host-key-refused' && run.refusedOrigin !== null ? { origin: run.refusedOrigin } : hostKeyValues(run, failure.reason, failure.technical) });
+      fail(run, failure.reason, 'connecting', { technical: failure.technical, values: failure.reason === 'host-key-refused' && run.refusedOrigin !== null ? { origin: run.refusedOrigin } : hostKeyValues(failure.reason, failure.technical) });
       return false;
     }
   }
@@ -400,14 +400,14 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
   /**
    * A changed key's entry as ssh checked it, for the command that removes it: the identity from ssh's "Host key for
    * <host> has changed" (`[host]:port` off port 22, the HostName an alias leads to) and the file from its "Offending … key
-   * in <file>:<line>", which may be one the config names. Where ssh's text was cut to the matched words (an answer was
-   * given, A15), the target as typed or picked stands, with no file.
+   * in <file>:<line>", which may be one the config names. Both or neither: where ssh's text does not name both (it was cut
+   * to the matched words once an answer was given, A15), nothing is guessed, and the sheet shows no command.
    */
-  const hostKeyValues = (run: Run, reason: string, technical: string): Record<string, string> => {
+  const hostKeyValues = (reason: string, technical: string): Record<string, string> => {
     if (reason !== 'host-key-changed') return {};
-    const identity = /^Host key for (\S+) has changed and you have requested strict checking/m.exec(technical)?.[1];
+    const hostname = /^Host key for (\S+) has changed and you have requested strict checking/m.exec(technical)?.[1];
     const file = /^Offending .*\bkey in (.+):\d+\s*$/m.exec(technical)?.[1];
-    return { hostname: identity ?? (run.target.kind === 'typed' ? run.target.host : run.target.alias), ...(file === undefined ? {} : { file }) };
+    return hostname === undefined || file === undefined ? {} : { hostname, file };
   };
 
   /** The connection ended under the run (§11): before the approval it fails the run; during it, the approval goes on. */
