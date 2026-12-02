@@ -109,7 +109,9 @@ function readAnswer(stdout: string): InstallAnswer | null {
   return null;
 }
 
-function refusalOf(answer: Extract<InstallAnswer, { ok: false }>): MachineFailure {
+/** A refusal of `install --json`, its detail and its user being what the machine printed: redacted (A15) before they go on. */
+function refusalOf(refusal: Extract<InstallAnswer, { ok: false }>, redact: (text: string) => string): MachineFailure {
+  const answer = { ...refusal, detail: redact(refusal.detail), ...(refusal.user === undefined ? {} : { user: redact(refusal.user) }) };
   switch (answer.reason) {
     case 'newer':
     case 'incomparable':
@@ -186,7 +188,7 @@ export async function installMawsd(session: SshSession, facts: MachineFacts, fet
   const answer = readAnswer(ran.stdout);
   const printed = clip(`${ran.stdout}\n${stderr}`) || `mawsd install exited ${ran.code}`;
   if (answer === null) throw failing(machineFailure('install', {}, printed));
-  if (!answer.ok) throw failing(ran.code === 1 || ran.code === 2 ? refusalOf(answer) : machineFailure('install', {}, `${printed} (a refusal with exit ${ran.code})`));
+  if (!answer.ok) throw failing(ran.code === 1 || ran.code === 2 ? refusalOf(answer, redact) : machineFailure('install', {}, `${printed} (a refusal with exit ${ran.code})`));
   if (ran.code !== 0) throw failing(machineFailure('install', {}, `${printed} (a success with exit ${ran.code})`));
 
   const release = answer.release.release;

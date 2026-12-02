@@ -147,6 +147,20 @@ describe('installMawsd under a scripted session', () => {
     await expect(install(machine(installed(JSON.stringify(refusal), code)))).rejects.toMatchObject(expected);
   });
 
+  it('redacts what a refusal carries from the machine: its detail and its user, whatever the reason', async () => {
+    const redact = (text: string) => text.split('correct-horse-staple-77').join('[an answer]');
+    for (const refusal of [
+      { ok: false, reason: 'other-profile', detail: 'mawsd.service runs /home/correct-horse-staple-77/maws' },
+      { ok: false, reason: 'linger', detail: 'lingering failed: correct-horse-staple-77', user: 'correct-horse-staple-77' },
+      { ok: false, reason: 'failed', detail: 'EACCES correct-horse-staple-77' },
+      { ok: false, reason: 'busy', detail: 'held by correct-horse-staple-77' },
+    ]) {
+      const failure = await install(machine(installed(JSON.stringify(refusal), 1)), { redact }).catch((error: { technical: string; values: Record<string, string> }) => error);
+      expect(JSON.stringify(failure), refusal.reason).not.toContain('correct-horse-staple-77');
+      expect(failure.technical, refusal.reason).toContain('[an answer]');
+    }
+  });
+
   it('counts an answer only with the exit code its contract gives', async () => {
     await expect(install(machine(installed(answer(), 1)))).rejects.toMatchObject({ reason: 'install', technical: expect.stringContaining('a success with exit 1') });
     await expect(install(machine(installed(JSON.stringify({ ok: false, reason: 'newer', detail: 'd' }), 0)))).rejects.toMatchObject({ reason: 'install', technical: expect.stringContaining('a refusal with exit 0') });
